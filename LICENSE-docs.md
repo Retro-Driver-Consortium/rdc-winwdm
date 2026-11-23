@@ -16,11 +16,22 @@ Every Markdown (`.md`) file tracked in this repository: `README.md`,
 `src/qa/RESULTS.md`. That includes the roadmap, the design records, the test
 records and the provenance record.
 
+Each of those files carries, as the line under its title, this notice line,
+in the same wording everywhere (`docs/roadmap.md`, question 26):
+
+    Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+The exceptions carry no notice line and are covered by this file: this file
+and `LICENSE` themselves, and `src/qa/RESULTS.md`, an imported record kept as
+it arrived. The captured evidence named below carries no notice line either;
+it stays exactly as captured, and this file states its terms.
+
 Everything else is unchanged:
 
 - The source code, scripts, build files, INF files and the text evidence of
-  `src/qa/evidence/` stay under `GPL-2.0-or-later` ([LICENSE](LICENSE);
-  [README.md](README.md), "License").
+  `src/qa/evidence/` and of the folders under `docs/testing/` (the captured
+  logs and program output a test record cites) stay under `GPL-2.0-or-later`
+  ([LICENSE](LICENSE); [README.md](README.md), "License").
 - Third-party material quoted in the documentation keeps its own terms. That
   covers quotations from specifications, licence texts and other projects'
   documents ([docs/legal-provenance.md](docs/legal-provenance.md)).

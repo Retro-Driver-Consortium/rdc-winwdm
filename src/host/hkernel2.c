@@ -324,7 +324,6 @@ static NTSTATUS NTAPI ioValidateDeviceIoControlAccess(PIRP irp, ULONG required)
 }
 
 /* The host's PnP manager enumerates once; there is nothing to re-query. */
-static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type) { (void)device; (void)type; }
 static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT device) { (void)device; }
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT device) { (void)device; }
 static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure) { (void)device; (void)structure; return STATUS_SUCCESS; }
@@ -697,7 +696,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("IoGetStackLimits", ioGetStackLimits), E("IoGetInitialStack", ioGetInitialStack), E("IoWithinStackLimits", ioWithinStackLimits),
     E("IoForwardIrpSynchronously", ioForwardIrpSynchronously), E("IoSetCompletionRoutineEx", ioSetCompletionRoutineEx),
     E("IoValidateDeviceIoControlAccess", ioValidateDeviceIoControlAccess),
-    E("IoInvalidateDeviceRelations", ioInvalidateDeviceRelations), E("IoInvalidateDeviceState", ioInvalidateDeviceState),
+    E("IoInvalidateDeviceRelations", WhIoInvalidateDeviceRelations), E("IoInvalidateDeviceState", ioInvalidateDeviceState),
     E("IoRequestDeviceEject", ioRequestDeviceEject), E("IoReportTargetDeviceChange", ioReportTargetDeviceChange),
     E("IoReportTargetDeviceChangeAsynchronous", ioReportTargetDeviceChangeAsynchronous),
     E("IoCreateNotificationEvent", ioCreateNotificationEvent), E("IoCreateSystemThread", ioCreateSystemThread),

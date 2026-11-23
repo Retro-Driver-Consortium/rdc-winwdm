@@ -1,0 +1,118 @@
+/* Pure parts of the driver host's Plug and Play manager (design record 0003):
+ * the logic that decides, without calling the kernel, so that it runs in the
+ * host tests as it runs in WDMHOST.SYS (src/qa/htree_test.c).
+ *
+ *   - which hosted driver a device's IDs select, and in what rank;
+ *   - the order a PCI scan visits functions in, following bridges to every
+ *     bus behind them rather than stopping at bus 3;
+ *   - what a base address register pair decodes to, 64-bit BARs included,
+ *     and whether NT 3.1 - 4.0 can use it;
+ *   - the order a subtree is torn down in, children before parents;
+ *   - the answer IoIsWdmVersionAvailable gives.
+ *
+ * No NT type is used here: the host passes its WCHAR strings as WH_WCHAR,
+ * which has WCHAR's 16 bits on both compilers.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_HTREE_H
+#define WINWDM_HTREE_H
+
+typedef unsigned short WH_WCHAR;
+typedef unsigned int WH_U32;
+typedef unsigned long long WH_U64;
+
+/* ------------------------------------------------------------ driver IDs */
+
+#define WH_RANK_NONE 0xffffffffu
+#define WH_RANK_COMPATIBLE 0x1000u
+
+WH_U32 WhMultiLength(const WH_WCHAR *multi);   /* characters, both NULs included */
+int WhIdEqual(const WH_WCHAR *a, const WH_WCHAR *b);
+/* The rank of the best of a device's IDs that a driver's list names: the
+ * position of a hardware ID, or WH_RANK_COMPATIBLE plus the position of a
+ * compatible ID, as Windows 2000's setup orders them; WH_RANK_NONE when no
+ * ID is named. A lower rank is a better match. */
+WH_U32 WhIdRank(const WH_WCHAR *driverIds, const WH_WCHAR *hardwareIds, const WH_WCHAR *compatibleIds);
+/* A device ID made into one registry key name: '\' becomes '#', as the
+ * host's AddReg keys have it. Returns the characters written. */
+WH_U32 WhIdKeyName(const WH_WCHAR *id, WH_WCHAR *out, WH_U32 capacity);
+
+/* A 32-bit hash of a key name, letters folded to upper case (FNV-1a), to
+ * qualify a child's key with its parent's. */
+WH_U32 WhKeyHash(const WH_WCHAR *text);
+
+/* ---------------------------------------------------------------- PCI walk */
+
+/* Reads one configuration dword; 0xffffffff where nothing answers. */
+typedef WH_U32 (*WH_PCI_READ)(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, WH_U32 offset);
+/* Called once per function present, in the walk's order. */
+typedef void (*WH_PCI_VISIT)(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function);
+
+typedef struct {
+    unsigned char Queued[32];          /* one bit per bus number */
+    unsigned char Order[256];          /* buses in the order they are walked */
+    WH_U32 Count;
+} WH_PCI_WALK;
+
+void WhPciWalkInit(WH_PCI_WALK *walk);
+/* Adds a bus to walk (a root bus the HAL knows); a bus already queued is
+ * not added twice. */
+void WhPciWalkAddBus(WH_PCI_WALK *walk, WH_U32 bus);
+/* Walks every queued bus and every bus a PCI-to-PCI or CardBus bridge on
+ * them names as its secondary bus, each once; returns the functions seen. */
+WH_U32 WhPciWalk(WH_PCI_WALK *walk, WH_PCI_READ read, void *readContext, WH_PCI_VISIT visit, void *visitContext);
+
+/* ---------------------------------------------------------------- BARs */
+
+#define WH_BAR_NONE 0
+#define WH_BAR_IO 1
+#define WH_BAR_MEM32 2
+#define WH_BAR_MEM64 3
+
+typedef struct {
+    WH_U32 Kind;
+    WH_U32 Prefetchable;
+    WH_U64 Base;
+    WH_U64 Length;
+} WH_BAR;
+
+/* Decodes one BAR from its value and the value read back after all ones
+ * were written; for a 64-bit BAR the next register's value and read-back
+ * are given too (ignored otherwise). Returns how many registers the BAR
+ * takes: 0 for an unused register, 1, or 2 for a 64-bit BAR. */
+WH_U32 WhBarDecode(WH_U32 value, WH_U32 sized, WH_U32 valueHigh, WH_U32 sizedHigh, WH_BAR *bar);
+/* Whether a decoded BAR lies where NT 3.1 - 4.0 can use it: I/O below 64 KB,
+ * memory wholly below 4 GB with a length a CM descriptor can carry. */
+int WhBarUsable(const WH_BAR *bar);
+
+/* ------------------------------------------------------------- teardown */
+
+typedef struct {
+    void *(*FirstChild)(void *node);
+    void *(*NextSibling)(void *node);
+    void *(*Parent)(void *node);
+} WH_TREE_OPS;
+
+/* The first node of root's subtree in post-order (its deepest first child,
+ * or root itself), and the node after current, NULL after root. Children
+ * come before their parent, so a removal or a power-down walked this way
+ * reaches each node after everything below it. No recursion: the host runs
+ * on NT 3.1's 12 KB kernel stacks. */
+void *WhPostOrderFirst(const WH_TREE_OPS *ops, void *root);
+void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current);
+
+/* --------------------------------------------------------------- version */
+
+/* The WDM version the host reports on NT 3.1 - 4.0 (maintainers: "Report
+ * 1.10 (Recommended)"): Windows 2000's. */
+#define WH_WDM_MAJOR 1u
+#define WH_WDM_MINOR 0x10u
+/* The USBDI version and USB version Windows 2000 reports, which the host's
+ * USBD stand-in gives so that a driver sees one system. */
+#define WH_USBDI_VERSION 0x300u
+#define WH_USB_VERSION 0x110u
+int WhWdmVersionAvailable(unsigned major, unsigned minor);
+
+#endif

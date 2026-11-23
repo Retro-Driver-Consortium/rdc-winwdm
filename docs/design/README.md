@@ -1,5 +1,7 @@
 # Design records
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 One numbered record per design, written and agreed before its code (`AGENTS.md`, "How work is done"). The records are agreed under the maintainers' blanket decision (maintainers: "Existing and future"), which covers this repository (maintainers: "Yes, covers rdc-winwdm (Recommended)") (roadmap question 11), once an independent review agrees them; until then each is proposed, and its status line says which.
 
 ## What a record contains
@@ -20,3 +22,4 @@ A record carries no date, copies no code of another project, names no review too
 |---|---|---|---|
 | [0001](0001-winwdm-as-found.md) | WINWDM as found | agreed | 0.2 |
 | [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | agreed (its decisions the maintainers') | 6.1, 6.8 |
+| [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | proposed | 4.4, 4.5, 4.6 |

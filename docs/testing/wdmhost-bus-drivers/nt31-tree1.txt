@@ -1,0 +1,18 @@
+0 started wkbus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 [0] \Device\WdmPdo0
+
+  4 started wkbus upper:wkfilt WKBUS\CHILD1 [1] \Device\00000001
+
+  5 started wkbus upper:wkfilt WKBUS\CHILD2 [2] \Device\00000002
+
+1 started - upper:wkfilt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 [1] \Device\WdmPdo1
+
+2 started rdcuxhci PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01 [2] \Device\WdmPdo2
+
+  6 started rdcuxhci USB\RDCUXHCI_ROOT_HUB [0] \Device\RDCURH1
+
+    8 no-driver - USB\VID_0627&PID_0001 [89126-0000:00:07.0-1] \Device\RDCUDEV1
+
+3 started rdcuxhci PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01 [3] \Device\WdmPdo3
+
+  7 started rdcuxhci USB\RDCUXHCI_ROOT_HUB [0] \Device\RDCURH2
+

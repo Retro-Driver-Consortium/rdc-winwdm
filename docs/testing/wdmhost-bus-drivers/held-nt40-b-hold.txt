@@ -1,0 +1,2 @@
+hold \\.\WDMIF4: open for 60 s
+hold \\.\WDMIF4: closed

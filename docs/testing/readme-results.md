@@ -1,5 +1,7 @@
 # Test results moved from README.md
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 The guest and host results the imported `README.md` stated, moved here at the maintainers' answer to roadmap question 14 (maintainers: "Accept all (Recommended)"), so that `README.md` says what the software does (`AGENTS.md`, "Commits and tracked text"). Each piece is the README's own text, word for word, under the README section it came from; only its links into `src/` are rewritten to be relative to this folder. Every reading is on QEMU, as `src/qa/RESULTS.md` says; none was taken again for this record.
 
 ## From the opening paragraphs

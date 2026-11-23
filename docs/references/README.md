@@ -1,5 +1,7 @@
 # references
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 Specifications, driver kits and other third-party documents are not tracked (`AGENTS.md`, "Third-party material and provenance"). This file records where to fetch each one: filename, version, SHA-256, URL. Anything placed in this folder but this file is git-ignored.
 
 Named by the imported tree and not yet recorded with a SHA-256:

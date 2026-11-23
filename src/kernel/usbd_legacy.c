@@ -151,8 +151,16 @@ done:
 VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info)
 {
     if (info) {
+#ifdef WK_HOST
+        /* The driver host reports WDM 1.10, Windows 2000's; its USBD gives
+         * Windows 2000's USBDI and USB versions so that a driver sees one
+         * system (src/host/htree.h, WH_USBDI_VERSION and WH_USB_VERSION). */
+        info->USBDI_Version = 0x300;
+        info->Supported_USB_Version = 0x110;
+#else
         info->USBDI_Version = 0x101;
         info->Supported_USB_Version = 0x100;
+#endif
     }
 }
 

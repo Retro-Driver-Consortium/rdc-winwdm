@@ -1,13 +1,29 @@
 /* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
  * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
  *
- *   HOSTCTL install NAME SYSFILE [/inf INFFILE] [/quirks N] [HWID ...]
+ *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
+ *                            several /inf options may be given; the hardware
+ *                            IDs of all of them are recorded
  *   HOSTCTL remove NAME
  *   HOSTCTL start            start the host service (demand start)
  *   HOSTCTL boot [auto]      start the host with the system (system start),
  *                            or with "auto" from the Service Control Manager;
  *                            NT 3.1 keeps demand start (WDMWAVE.DLL starts it)
- *   HOSTCTL log              print the host's diagnostic log
+ *   HOSTCTL log [/saved]     print the host's diagnostic log, or with /saved
+ *                            the log the host saved at its last shutdown
+ *   HOSTCTL tree             print the host's device tree with node numbers
+ *   HOSTCTL eject N          ask the host to remove node N
+ *   HOSTCTL restart N        ask the host to stop and start node N again
+ *   HOSTCTL rescan [N]       ask the host to enumerate node N's children
+ *                            again, or those of every node
+ *   HOSTCTL busctl add N | del N | stat | fail
+ *                            add or take away test child N of WKBUS.SYS
+ *                            (src/qa/bus_test.c), show its children, or make
+ *                            its bus FDO's next start fail
+ *   HOSTCTL hold PATH SECONDS
+ *                            open PATH (\\.\WDMIF3, say) and keep it open
+ *                            that long, for a surprise removal with a handle
+ *                            open
  *   HOSTCTL list             list the device interfaces the host registered
  *   HOSTCTL play [SECONDS] [REFERENCE] [RATE]
  *                            render a 997 Hz (left) / 1511 Hz (right) tone
@@ -39,6 +55,12 @@
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_REMOVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_ALL_NODES 0xFFFFFFFFUL
 typedef struct {
     ULONG Id;
     USHORT Vid, Pid, BcdDevice, BcdUsb;
@@ -121,12 +143,25 @@ static char *nextId(char *p)
     return best;
 }
 
-/* Collects every PCI and USB hardware ID of an INF (models of all sections). */
-static int infIds(const char *inf, char *multi, int capacity)
+/* The HardwareIds value being built: used bytes of strings, each with its
+ * NUL, and the list's closing NUL at multi[used]. */
+typedef struct { char *multi; int used, capacity; } IDLIST;
+
+static void addId(IDLIST *l, const char *id)
+{
+    int n = (int)strlen(id), i;
+    for (i = 0; i < l->used; i += (int)strlen(l->multi + i) + 1) if (!strcmp(l->multi + i, id)) return;
+    if (l->used + n + 2 < l->capacity) { strcpy(l->multi + l->used, id); l->used += n + 1; }
+    l->multi[l->used] = 0;
+}
+
+/* Collects every PCI and USB hardware ID of an INF (models of all sections).
+ * Kept beside the models walk of infAllIds because it also finds the IDs of
+ * decorated models sections, which an existing installation may rely on. */
+static int infIds(const char *inf, IDLIST *l)
 {
     FILE *f = fopen(inf, "rb");
     char line[512];
-    int used = 0, count = 0;
     if (!f) return -1;
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
@@ -134,30 +169,30 @@ static int infIds(const char *inf, char *multi, int capacity)
         p = line;
         while ((p = nextId(p)) != NULL) {
             char id[128];
-            int n = 0, i;
+            int n = 0;
             while (p[n] && p[n] != ',' && p[n] != ' ' && p[n] != '\t' && p[n] != '\r' && p[n] != '\n' && p[n] != ';' && n < 127) {
                 id[n] = (char)toupper((unsigned char)p[n]);
                 ++n;
             }
             id[n] = 0;
-            for (i = 0; i < used; i += (int)strlen(multi + i) + 1) if (!strcmp(multi + i, id)) break;
-            if (i >= used && used + n + 2 < capacity) { strcpy(multi + used, id); used += n + 1; ++count; }
+            addId(l, id);
             p += n;
             if (!*p) break;
         }
     }
     fclose(f);
-    multi[used] = 0;
-    return used + 1;
+    return 0;
 }
 
 /* ------------------------------------------------------- INF AddReg import
- * For every PCI hardware ID of the INF's models the HKR entries of the
- * install section's AddReg sections (driver key), of its .HW section
- * (hardware key) and of its .Interfaces AddInterface sections (per
- * reference string) are stored under Drivers\<NAME>\AddReg\<ID>. The host
- * copies them to the device when it starts it. NT decorations (.NTX86,
- * .NT) are preferred like Windows 2000 setup does. */
+ * For every hardware ID of the INF's models the HKR entries of the install
+ * section's AddReg sections (driver key), of its .HW section (hardware key)
+ * and of its .Interfaces AddInterface sections (per reference string) are
+ * stored under Drivers\<NAME>\AddReg\<ID>, with the DWORD Function telling
+ * the host whether NAME is the device's function driver or is installed
+ * on it otherwise (an upper filter). The host copies them to the device
+ * when it starts it. NT decorations (.NTX86, .NT) are preferred like
+ * Windows 2000 setup does. */
 #define INF_LINES 4096
 static char *infText, *infLine[INF_LINES];
 static int infCount;
@@ -324,61 +359,135 @@ static int infInstall(const char *base, const char *suffix, char *chosen)
     return -1;
 }
 
-static void importInf(const char *inf, const char *name)
+/* Calls visit with the install section and each hardware ID of every models
+ * section [Manufacturer] names. Only the undecorated models section is read
+ * (the first field after '='): the IDs of a decorated one stand for systems
+ * newer than the host's. IDs are upper-cased, as the host compares them. */
+typedef void (*INFVISIT)(const char *install, const char *id, void *context);
+
+static void infModels(INFVISIT visit, void *context)
 {
-    static char f[8][256], value[1024], section[300], key[400];
-    int m, total = 0, ids = 0;
-    infLoad(inf);
-    m = infSection("Manufacturer");
+    static char f[16][256], models[1][256];
+    int m = infSection("Manufacturer");
     for (; m >= 0 && m < infCount && infLine[m][0] != '['; ++m) {
-        char *eq = strchr(infLine[m], '='), models[256];
+        char *eq = strchr(infLine[m], '=');
         int s, k;
         if (!eq) continue;
-        infFields(eq + 1, (char (*)[256])models, 1);
-        for (s = infSection(models), k = s; s >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
+        infFields(eq + 1, models, 1);
+        for (s = infSection(models[0]), k = s; s >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
             char *e = strchr(infLine[k], '=');
-            int c, id, install, w = 0;
-            HKEY h;
+            int c, id;
             if (!e) continue;
-            c = infFields(e + 1, f, 8);
+            c = infFields(e + 1, f, 16);
             for (id = 1; id < c; ++id) {
                 char *p;
-                if (strnicmp(f[id], "PCI\\", 4)) continue;
-                sprintf(key, HOST_KEY "\\Drivers\\%s\\AddReg\\%s", name, f[id]);
-                for (p = key + strlen(HOST_KEY "\\Drivers\\") + strlen(name) + strlen("\\AddReg\\"); *p; ++p) if (*p == '\\') *p = '#';
-                if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) continue;
-                if ((install = infInstall(f[0], "", section)) >= 0 && infValue(install, "AddReg", value)) {
-                    HKEY d;
-                    if (!RegCreateKey(h, "Driver", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
-                }
-                if ((install = infInstall(f[0], ".HW", section)) >= 0 && infValue(install, "AddReg", value)) {
-                    HKEY d;
-                    if (!RegCreateKey(h, "Hardware", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
-                }
-                if ((install = infInstall(f[0], ".Interfaces", section)) >= 0) {
-                    int i;
-                    for (i = install; i < infCount && infLine[i][0] != '['; ++i) {
-                        char *q = strchr(infLine[i], '=');
-                        static char a[4][256];
-                        HKEY d;
-                        if (!q) continue;
-                        infExpand(infLine[i], (int)(q - infLine[i]), value, 256);
-                        if (stricmp(value, "AddInterface") || infFields(q + 1, a, 4) < 3) continue;
-                        sprintf(section, "Interfaces\\%s", a[1]);
-                        if (!RegCreateKey(h, section, &d)) {
-                            int sub = infSection(a[2]);
-                            if (sub >= 0 && infValue(sub, "AddReg", value)) w += infAddReg(d, value);
-                            RegCloseKey(d);
-                        }
-                    }
-                }
-                RegCloseKey(h);
-                total += w;
-                ++ids;
+                if (!f[id][0]) continue;
+                for (p = f[id]; *p; ++p) *p = (char)toupper((unsigned char)*p);
+                visit(f[0], f[id], context);
             }
         }
     }
-    printf("INF settings: %d value(s) for %d hardware ID(s)\n", total, ids);
+}
+
+static void collectId(const char *install, const char *id, void *context)
+{
+    (void)install;
+    addId((IDLIST *)context, id);
+}
+
+/* The IDs of the raw scan of infIds and of the models sections. */
+static int infAllIds(const char *inf, IDLIST *l)
+{
+    if (infIds(inf, l) < 0) return -1;
+    infLoad(inf);
+    infModels(collectId, l);
+    free(infText);
+    infText = NULL;
+    return 0;
+}
+
+/* Function value of service NAME for a device of this install section: 1
+ * when an AddService line names NAME with SPSVCINST_ASSOCSERVICE (0x2), so
+ * NAME is the device's function driver; 0 when NAME is installed for the
+ * device without it, as a filter the .HW section names in UpperFilters; -1
+ * when no line names NAME, which leaves the host's older assumption that
+ * NAME is the function driver. Include= and Needs= are not followed: what
+ * they pull in names other services (machine.inf's PCI_DRV names pci). */
+static int infFunction(const char *install, const char *name)
+{
+    static char key[256], a[3][256], section[300];
+    int s = infInstall(install, ".Services", section), i, function = -1;
+    for (i = s; i >= 0 && i < infCount && infLine[i][0] != '['; ++i) {
+        char *q = strchr(infLine[i], '=');
+        int c;
+        if (!q) continue;
+        infExpand(infLine[i], (int)(q - infLine[i]), key, 256);
+        if (stricmp(key, "AddService")) continue;
+        c = infFields(q + 1, a, 3);
+        if (c < 1 || stricmp(a[0], name)) continue;
+        if (c > 1 && (strtoul(a[1], NULL, 0) & 2)) function = 1;
+        else if (function < 0) function = 0;
+    }
+    return function;
+}
+
+typedef struct { const char *name; int values, ids, function[2]; } INFIMPORT;
+
+static void importId(const char *installName, const char *id, void *context)
+{
+    INFIMPORT *x = (INFIMPORT *)context;
+    static char value[1024], section[300], key[600];
+    int install, w = 0, function;
+    char *p;
+    HKEY h;
+    sprintf(key, HOST_KEY "\\Drivers\\%s\\AddReg\\%s", x->name, id);
+    for (p = key + strlen(HOST_KEY "\\Drivers\\") + strlen(x->name) + strlen("\\AddReg\\"); *p; ++p) if (*p == '\\') *p = '#';
+    if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return;
+    if ((install = infInstall(installName, "", section)) >= 0 && infValue(install, "AddReg", value)) {
+        HKEY d;
+        if (!RegCreateKey(h, "Driver", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+    }
+    if ((install = infInstall(installName, ".HW", section)) >= 0 && infValue(install, "AddReg", value)) {
+        HKEY d;
+        if (!RegCreateKey(h, "Hardware", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+    }
+    if ((install = infInstall(installName, ".Interfaces", section)) >= 0) {
+        int i;
+        for (i = install; i < infCount && infLine[i][0] != '['; ++i) {
+            char *q = strchr(infLine[i], '=');
+            static char a[4][256];
+            HKEY d;
+            if (!q) continue;
+            infExpand(infLine[i], (int)(q - infLine[i]), value, 256);
+            if (stricmp(value, "AddInterface") || infFields(q + 1, a, 4) < 3) continue;
+            sprintf(section, "Interfaces\\%s", a[1]);
+            if (!RegCreateKey(h, section, &d)) {
+                int sub = infSection(a[2]);
+                if (sub >= 0 && infValue(sub, "AddReg", value)) w += infAddReg(d, value);
+                RegCloseKey(d);
+            }
+        }
+    }
+    function = infFunction(installName, x->name);
+    if (function >= 0) {
+        DWORD v = (DWORD)function;
+        RegSetValueEx(h, "Function", 0, REG_DWORD, (BYTE *)&v, 4);
+        ++x->function[function];
+    } else RegDeleteValue(h, "Function");          /* a reinstalled INF may no longer name NAME */
+    RegCloseKey(h);
+    x->values += w;
+    ++x->ids;
+}
+
+static void importInf(const char *inf, const char *name)
+{
+    INFIMPORT x;
+    memset(&x, 0, sizeof(x));
+    x.name = name;
+    infLoad(inf);
+    infModels(importId, &x);
+    printf("INF settings: %d value(s) for %d hardware ID(s) of %s; Function 1 for %d, Function 0 for %d\n",
+           x.values, x.ids, inf, x.function[1], x.function[0]);
     free(infText);
     infText = NULL;
 }
@@ -386,11 +495,13 @@ static void importInf(const char *inf, const char *name)
 static int install(int argc, char **argv)
 {
     SC_HANDLE scm, svc;
-    char path[MAX_PATH], from[MAX_PATH], image[MAX_PATH], key[256], multi[4096];
+    char path[MAX_PATH], from[MAX_PATH], image[MAX_PATH], key[256];
+    static char multi[32768];                       /* several INFs; an xHCI INF alone takes 3.4 KB */
+    IDLIST ids;
     HKEY h;
-    int i, bytes = 0;
+    int i;
     DWORD start = 3, quirks = 0;
-    if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF] [/quirks N] [HWID ...]\n"); return 2; }
+    if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF ...] [/quirks N] [HWID ...]\n"); return 2; }
     hostPath(path);
     GetModuleFileName(NULL, from, MAX_PATH);
     strcpy(strrchr(from, '\\') + 1, "WDMHOST.SYS");
@@ -416,24 +527,27 @@ static int install(int argc, char **argv)
         sprintf(image, "\\SystemRoot\\System32\\drivers\\%s", base);
     }
     multi[0] = multi[1] = 0;
+    ids.multi = multi;
+    ids.used = 0;
+    ids.capacity = sizeof(multi);
     for (i = 4; i < argc; ++i) {
         if (!stricmp(argv[i], "/inf") && i + 1 < argc) {
-            bytes = infIds(argv[++i], multi, sizeof(multi));
-            if (bytes < 0) return fail("open INF");
+            if (infAllIds(argv[++i], &ids) < 0) return fail("open INF");
         } else if (!stricmp(argv[i], "/quirks") && i + 1 < argc) {
             quirks = (DWORD)strtoul(argv[++i], NULL, 0);
         } else {
             int n = (int)strlen(argv[i]);
-            if (bytes == 0) bytes = 1;
-            strcpy(multi + bytes - 1, argv[i]);
-            bytes += n + 1;
-            multi[bytes - 1] = 0;
+            if (ids.used + n + 2 < ids.capacity) {
+                strcpy(multi + ids.used, argv[i]);
+                ids.used += n + 1;
+                multi[ids.used] = 0;
+            }
         }
     }
     sprintf(key, HOST_KEY "\\Drivers\\%s", argv[2]);
     if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return fail("RegCreateKey");
     RegSetValueEx(h, "ImagePath", 0, REG_SZ, (BYTE *)image, (DWORD)strlen(image) + 1);
-    if (bytes > 1) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)multi, bytes);
+    if (ids.used) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)multi, ids.used + 1);
     RegSetValueEx(h, "Start", 0, REG_DWORD, (BYTE *)&start, 4);
     if (quirks) RegSetValueEx(h, "PortQuirks", 0, REG_DWORD, (BYTE *)&quirks, 4);
     else RegDeleteValue(h, "PortQuirks");
@@ -445,7 +559,7 @@ static int install(int argc, char **argv)
         for (i = 4; i < argc; ++i) if (!stricmp(argv[i], "/inf") && i + 1 < argc) importInf(argv[i + 1], argv[2]);
     }
     printf("installed %s: %s\n", argv[2], image);
-    for (i = 0; i < bytes - 1; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
+    for (i = 0; i < ids.used; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
     return 0;
 }
 
@@ -458,9 +572,86 @@ static int removeDriver(const char *name)
     return 0;
 }
 
+static HANDLE openHost(void)
+{
+    return CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+/* Closes the host's handle after a failed request without losing its error. */
+static int hostFail(HANDLE h, const char *what)
+{
+    DWORD error = GetLastError();
+    CloseHandle(h);
+    SetLastError(error);
+    return fail(what);
+}
+
+/* Prints the text the host returns for a request without input. */
+static int hostText(DWORD code, const char *what)
+{
+    static char text[65536];
+    DWORD got = 0;
+    HANDLE h = openHost();
+    if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+    if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text), &got, NULL)) return hostFail(h, what);
+    CloseHandle(h);
+    fwrite(text, 1, got, stdout);
+    if (got == sizeof(text)) printf("\n(%s filled the whole %lu-byte buffer and may be cut)\n", what, (DWORD)sizeof(text));
+    return 0;
+}
+
+/* Sends a node request (eject, restart, rescan) and prints the NTSTATUS the
+ * host returns for it; the request itself succeeds whatever that status. */
+static int hostNode(DWORD code, const char *verb, ULONG node)
+{
+    ULONG status = 0;
+    DWORD got = 0;
+    HANDLE h = openHost();
+    if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+    if (!DeviceIoControl(h, code, &node, sizeof(node), &status, sizeof(status), &got, NULL)) return hostFail(h, verb);
+    CloseHandle(h);
+    if (got < sizeof(status)) { printf("%s: the host returned no status\n", verb); return 1; }
+    if (node == WH_ALL_NODES) printf("%s all: status %08lX\n", verb, status);
+    else printf("%s %lu: status %08lX\n", verb, node, status);
+    return (LONG)status < 0 ? 1 : 0;
+}
+
+/* WKBUS.SYS's control device (src/qa/bus_test.c): a test child added or
+ * taken away, so that the host sees a bus driver's relations change. */
+static int busControl(const char *verb, ULONG child)
+{
+    static char text[256];
+    DWORD code = !stricmp(verb, "add") ? 0x222004 : !stricmp(verb, "del") ? 0x222008 :
+                 !stricmp(verb, "fail") ? 0x222010 : 0x22200C, got = 0;
+    HANDLE h = CreateFile("\\\\.\\WKBUSCTL", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return fail("open WKBUSCTL");
+    if (code == 0x22200C) {
+        if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text) - 1, &got, NULL)) return hostFail(h, "busctl stat");
+        text[got] = 0;
+        fputs(text, stdout);
+    } else if (!DeviceIoControl(h, code, &child, sizeof(child), NULL, 0, &got, NULL)) return hostFail(h, verb);
+    else printf("busctl %s %lu: done\n", verb, child);
+    CloseHandle(h);
+    return 0;
+}
+
+/* Keeps a device open for a time: the host holds the final removal of a
+ * surprise-removed device until its handles close (design record 0003). */
+static int holdOpen(const char *path, DWORD seconds)
+{
+    HANDLE h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return fail("open");
+    printf("hold %s: open for %lu s\n", path, seconds);
+    fflush(stdout);
+    Sleep(seconds * 1000);
+    CloseHandle(h);
+    printf("hold %s: closed\n", path);
+    return 0;
+}
+
 static void printLog(void)
 {
-    HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = openHost();
     static char log[16384];
     DWORD got = 0, status[2];
     if (h == INVALID_HANDLE_VALUE) { printf("host not running (error %lu)\n", GetLastError()); return; }
@@ -1252,17 +1443,36 @@ static int waveDriver(const char *action)
     return 0;
 }
 
+static int usage(void)
+{
+    printf("HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
+           "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
+           "  tree        the host's device tree; N is a node number it prints\n"
+           "  eject N     remove node N; restart N: stop and start it again\n"
+           "  rescan [N]  enumerate node N's children again, or every node's\n"
+           "  log /saved  the log the host saved at its last shutdown\n"
+           "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
+           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n");
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc < 2) {
-        printf("HOSTCTL install|remove|start|boot|log|list|play|record|wave|kstest|midi\n");
-        return 2;
-    }
+    if (argc < 2) return usage();
     if (!stricmp(argv[1], "install")) return install(argc, argv);
     if (!stricmp(argv[1], "remove") && argc > 2) return removeDriver(argv[2]);
     if (!stricmp(argv[1], "start")) return startHost();
     if (!stricmp(argv[1], "boot")) return setBoot(!(argc > 2 && !stricmp(argv[2], "auto")));
+    if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
+    if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
+    if (!stricmp(argv[1], "eject") && argc > 2) return hostNode(WH_IOCTL_REMOVE, "eject", strtoul(argv[2], NULL, 10));
+    if (!stricmp(argv[1], "restart") && argc > 2) return hostNode(WH_IOCTL_RESTART, "restart", strtoul(argv[2], NULL, 10));
+    if (!stricmp(argv[1], "rescan"))
+        return hostNode(WH_IOCTL_RESCAN, "rescan", argc > 2 ? strtoul(argv[2], NULL, 10) : WH_ALL_NODES);
+    if (!stricmp(argv[1], "hold") && argc > 3) return holdOpen(argv[2], strtoul(argv[3], NULL, 10));
+    if (!stricmp(argv[1], "busctl") && argc > 2)
+        return busControl(argv[2], argc > 3 ? strtoul(argv[3], NULL, 10) : 0);
     if (!stricmp(argv[1], "list")) { char p[260]; findInterface(NULL, p, 1); return 0; }
     if (!stricmp(argv[1], "play"))
         return play(argc > 2 ? atoi(argv[2]) : 3, argc > 3 ? argv[3] : "Wave", argc > 4 ? (ULONG)atol(argv[4]) : 48000);
@@ -1321,5 +1531,5 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "midi")) return miditest(argc > 2 ? argv[2] : "Uart");
     if (!stricmp(argv[1], "kstest")) return kstest(argc > 2 ? argv[2] : "Wave", argc > 3 ? (ULONG)atol(argv[3]) : 48000);
     printf("unknown command %s\n", argv[1]);
-    return 2;
+    return usage();
 }

@@ -49,6 +49,7 @@ typedef struct WH_DRIVER {
     PVOID ObjectBlock;
     PWCHAR HardwareIds;                /* REG_MULTI_SZ, upper case */
     ULONG Devices;
+    NTSTATUS Status;                   /* written to HostStatus once every stack is started */
     struct WH_EXTENSION *Extensions;
 } WH_DRIVER;
 
@@ -83,7 +84,59 @@ typedef struct WH_PDO {
     DEVICE_POWER_STATE Power;
     ULONG UsbId;                       /* a USB device of WINUSB (husb.c), 0: a PCI function */
     PVOID Usb;                         /* husb.c's state of that device */
+    struct WH_NODE *Node;              /* its node in the host's device tree (hbus.c) */
 } WH_PDO;
+
+/* A node of the host's device tree (hbus.c, design record 0003): one for
+ * every physical device object the host knows, whether the host made it
+ * (a PCI function, a WINUSB device) or a hosted bus driver reported it in
+ * its bus relations. The PnP manager's services on a PDO (properties,
+ * registry keys, device interfaces, power state) read the node, so they work
+ * on a hosted driver's own children as on the host's PCI PDOs. */
+#define WH_NODE_ADDED 0                /* known, no stack started */
+#define WH_NODE_STARTED 1
+#define WH_NODE_STOPPED 2
+#define WH_NODE_SURPRISE 3             /* surprise-removed, REMOVE not yet sent */
+#define WH_NODE_REMOVED 4              /* removed on request; kept so it is not enumerated again */
+#define WH_NODE_FAILED 5               /* AddDevice or START failed */
+#define WH_NODE_NODRIVER 6             /* no hosted driver for its IDs */
+#define WH_MAX_FILTERS 4
+#define WH_WAIT_SUBTREE 1              /* gone: the whole subtree, the node too, then forgotten */
+#define WH_WAIT_BELOW 2                /* its children, then its own REMOVE; the node is kept */
+
+typedef struct WH_NODE {
+    struct WH_NODE *Parent, *Child, *Sibling, *NextAll;
+    LONG Refs;                         /* the tree's, and each lookup's until released */
+    BOOLEAN Gone;                      /* out of the tree, freed at the last release */
+    UCHAR Wait;                        /* a removal held for open handles: WH_WAIT_* */
+    UCHAR AfterState;                  /* WH_WAIT_BELOW: the node's state once removed */
+    ULONG Number;                      /* as HOSTCTL tree shows it */
+    ULONG State;
+    PDEVICE_OBJECT Pdo;
+    WH_PDO *HostPdo;                   /* the host's own PDO, NULL for a hosted driver's child */
+    WH_DRIVER *Function;               /* NULL: no function driver (raw) */
+    WH_DRIVER *Lower[WH_MAX_FILTERS], *Upper[WH_MAX_FILTERS];
+    ULONG LowerCount, UpperCount;
+    WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
+    BOOLEAN Reported;                  /* in the parent's last bus relations */
+    BOOLEAN EnumPending;               /* bus relations to be asked */
+    BOOLEAN HaveCaps;
+    BOOLEAN HaveBusInfo;
+    DEVICE_POWER_STATE Power;
+    DEVICE_CAPABILITIES Caps;
+    GUID BusType;
+    ULONG LegacyBus, BusNumber;
+    WCHAR DeviceId[128];
+    WCHAR HardwareIds[512];            /* REG_MULTI_SZ */
+    WCHAR CompatibleIds[256];          /* REG_MULTI_SZ */
+    WCHAR InstanceId[64];
+    WCHAR Description[64];
+    WCHAR Location[64];
+    WCHAR Name[48];                    /* the PDO's object name, empty when it has none */
+    WCHAR KeyPath[160];                /* its key under the host's Devices key */
+    WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
+    ULONG Interfaces;
+} WH_NODE;
 
 extern PDRIVER_OBJECT WhHostDriver;
 extern UNICODE_STRING WhHostRegistryPath;
@@ -123,6 +176,7 @@ ULONG WhMajorFunctions(PDRIVER_OBJECT object);
 extern PDRIVER_OBJECT WhBusDriver;
 NTSTATUS WhCreateBusDriver(PDRIVER_DISPATCH dispatch);
 void WhAdoptDevice(PDRIVER_OBJECT object, PDEVICE_OBJECT device);
+PVOID WhObjectBody(ULONG size);        /* pool memory that ObDereferenceObject leaves alone */
 
 /* hpnp.c */
 NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
@@ -134,6 +188,8 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp);
 WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);
 NTSTATUS WhSendPower(PDEVICE_OBJECT top, UCHAR minor, POWER_STATE_TYPE type, POWER_STATE state);
+NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
+NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
@@ -145,6 +201,38 @@ NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 NTSTATUS NTAPI WhIoOpenDeviceRegistryKey(PDEVICE_OBJECT device, ULONG type, ACCESS_MASK access, PHANDLE key);
 NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key);
 PDEVICE_OBJECT WhBottomDevice(PDEVICE_OBJECT device);
+NTSTATUS WhPnpStartAll(void);
+void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *node, PCWSTR id);
+NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key);
+ULONG NTAPI WhHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length);
+ULONG NTAPI WhHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length);
+ULONG NTAPI WhHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length);
+ULONG NTAPI WhHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length);
+
+/* hbus.c: the device tree, bus relations, removal, restart and shutdown */
+NTSTATUS WhBusInit(void);
+WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);   /* any device of a stack; referenced */
+void WhNodeRelease(WH_NODE *node);
+WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo);
+NTSTATUS WhNodeStart(WH_NODE *node, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated);
+void WhNodeChooseDrivers(WH_NODE *node);
+WH_DRIVER *WhDriverByService(PCWSTR service);
+BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id);
+void WhPnpLock(void);
+void WhPnpUnlock(void);
+void WhPnpRun(void);                   /* asks every pending bus relations; caller holds the PnP lock */
+void WhQueueEnumeration(WH_NODE *node);
+VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type);
+NTSTATUS WhNodeRemove(ULONG number);
+NTSTATUS WhNodeRestart(ULONG number);
+NTSTATUS WhNodeRescan(ULONG number);
+ULONG WhTreeText(PCHAR buffer, ULONG capacity);
+void WhShutdown(void);
+void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
+PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
+VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
+PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
+BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity);
 
 /* hdma.c */
 PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG mapRegisters);
@@ -168,12 +256,14 @@ NTSTATUS WhOpenKey(PHANDLE key, HANDLE root, PCWSTR path, BOOLEAN create);
 NTSTATUS WhSetValue(HANDLE key, PCWSTR name, ULONG type, const VOID *data, ULONG bytes);
 NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG bytes);
 void WhInvokeDpcWait(void);
+void WhTickInit(void);
 
 /* hmain.c */
 extern KSPIN_LOCK WhGlobalLock;
 
 /* husb.c: WINUSB client bridge */
 NTSTATUS WhUsbBridgeStart(void);
+BOOLEAN WhUsbBridgePresent(void);
 ULONG WhUsbList(PVOID buffer, ULONG capacity);
 
 /* PortCls / KS (pc*.c) */

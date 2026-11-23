@@ -1,8 +1,12 @@
 # Test records
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 Records of test runs: what was run, on what, and what was read. A record carries no date; it names the commit it read and the versions of what it ran on (`AGENTS.md`, "Commits and tracked text"). A reading on an emulator is called that, and a single reading is called single.
 
 The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, read as they stand; every guest reading in them is on QEMU. They are brought into this folder as the phases of `docs/roadmap.md` take each system up.
 
 - [readme-results.md](readme-results.md): the guest and host results the imported `README.md` stated, moved here word for word (roadmap question 14); every reading on QEMU.
 - [import-and-host-tests.md](import-and-host-tests.md): the import checked against its `SHA256SUMS`; the tree's host tests (`make check`) before and after the text normalisation; the text check on the tree and on planted faults.
+- [build-reproduction.md](build-reproduction.md): the NT kernel images, the class modules, the driver host and `HOSTCTL.EXE` built from source on a recorded toolchain and compared with `bin/` (roadmap task 0.7, in part).
+- [wdmhost-bus-drivers.md](wdmhost-bus-drivers.md): design record 0003's host tests, import resolution and guest readings on QEMU of the driver host with child PDOs, filters, removal, restart and shutdown, and `rdcuxhci.sys` under it on NT 3.1, 3.5, 3.51 and 4.0; its evidence in [wdmhost-bus-drivers/](wdmhost-bus-drivers/).

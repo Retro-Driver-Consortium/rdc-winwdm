@@ -1,5 +1,7 @@
 # Documentation
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 The documents of this repository:
 
 - [Roadmap](roadmap.md): the phases and tasks, the decisions and the open questions

@@ -1,0 +1,231 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe3f3000
+host: kernel 4.00 at 80100000, HAL at 80001000
+host: loading rdcuxhci from \SystemRoot\System32\drivers\rdcuxhci.sys
+host: mapped rdcuxhci.sys at 804c0000 (491520 bytes, alignment 20/20)
+host: rdcuxhci DriverEntry -> 0
+host: rdcuxhci matches PCI 0:3.0 PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01
+host:   interrupt line 12 -> vector b2 irql 10
+host:   memory ffafc000 length 4000
+host: rdcuxhci AddDevice -> 0
+rdcuxhci: hcd: controller PnP minor=00000009
+rdcuxhci: hcd: controller PnP minor=00000009
+host: query capabilities -> 0
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: counters start=00000001
+rdcuxhci: counters start=00000001
+rdcuxhci: counters size=00000518
+rdcuxhci: counters size=00000518
+rdcuxhci: counters VA low=80497C78
+rdcuxhci: counters VA low=80497C78
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00000000 00000000
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00000000 00000000
+host: DMA adapter master=1 sg=1 max=ffffffff map registers=524289
+host: common buffer 409600 bytes at 8040f000 (40f000)
+host: common buffer 4608 bytes at 8040d000 (40d000)
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: CAPLENGTH/HCIVERSION dword=00000000
+rdcuxhci: CAPLENGTH/HCIVERSION dword=00000000
+rdcuxhci: init REFUSED at step=00000004
+rdcuxhci: init REFUSED at step=00000004
+rdcuxhci: init refusal status=00000003
+rdcuxhci: init refusal status=00000003
+rdcuxhci: hcd: release: poller
+rdcuxhci: hcd: release: poller
+rdcuxhci: hcd: release: interrupt
+rdcuxhci: hcd: release: interrupt
+rdcuxhci: hcd: release: DPC
+rdcuxhci: hcd: release: DPC
+rdcuxhci: hcd: release: timers
+rdcuxhci: hcd: release: timers
+rdcuxhci: hcd: release: DMA
+rdcuxhci: hcd: release: DMA
+rdcuxhci: stage: copies through a TransferBuffer=00000000
+rdcuxhci: stage: copies through a TransferBuffer=00000000
+rdcuxhci: stage: copies through an MDL's system address=00000000
+rdcuxhci: stage: copies through an MDL's system address=00000000
+rdcuxhci: stage: copies through an address below 0x80000000=00000000
+rdcuxhci: stage: copies through an address below 0x80000000=00000000
+rdcuxhci: stage: window maps=00000000
+rdcuxhci: stage: window maps=00000000
+rdcuxhci: stage: window map failures=00000000
+rdcuxhci: stage: window map failures=00000000
+rdcuxhci: stage: copies for a record already detached=00000000
+rdcuxhci: stage: copies for a record already detached=00000000
+rdcuxhci: urb.log: in, total=00000000
+rdcuxhci: urb.log: in, total=00000000
+rdcuxhci: urb.log: out, total=00000000
+rdcuxhci: urb.log: out, total=00000000
+rdcuxhci: dma.alloc: made, freed, kept, left (n/pages each)+00: 00000002 00000066 00000002 00000066
+rdcuxhci: dma.alloc: made, freed, kept, left (n/pages each)+00: 00000002 00000066 00000002 00000066
+rdcuxhci: dma.alloc: made, freed, kept, left (n/pages each)+10: 00000000 00000000 00000000 00000000
+rdcuxhci: dma.alloc: made, freed, kept, left (n/pages each)+10: 00000000 00000000 00000000 00000000
+rdcuxhci: dma.ledger: after the release, live/kept+00: 00000000 00000000
+rdcuxhci: dma.ledger: after the release, live/kept+00: 00000000 00000000
+rdcuxhci: hcd: release: BAR
+rdcuxhci: hcd: release: BAR
+rdcuxhci: devices addressed=00000000
+rdcuxhci: devices addressed=00000000
+rdcuxhci: slots enabled=00000000
+rdcuxhci: slots enabled=00000000
+rdcuxhci: port speed decoded - high speed=00000000
+rdcuxhci: port speed decoded - high speed=00000000
+rdcuxhci: port speed decoded - full speed=00000000
+rdcuxhci: port speed decoded - full speed=00000000
+rdcuxhci: port speed decoded - low speed=00000000
+rdcuxhci: port speed decoded - low speed=00000000
+rdcuxhci: slot context speed - high speed=00000000
+rdcuxhci: slot context speed - high speed=00000000
+rdcuxhci: slot context speed - full speed=00000000
+rdcuxhci: slot context speed - full speed=00000000
+rdcuxhci: slot context speed - low speed=00000000
+rdcuxhci: slot context speed - low speed=00000000
+rdcuxhci: slot speed disagreeing with port speed=00000000
+rdcuxhci: slot speed disagreeing with port speed=00000000
+rdcuxhci: endpoints opened=00000000
+rdcuxhci: endpoints opened=00000000
+rdcuxhci: select endpoints requested=00000000
+rdcuxhci: select endpoints requested=00000000
+rdcuxhci: select endpoints refused=00000000
+rdcuxhci: select endpoints refused=00000000
+rdcuxhci: endpoint refusals - type=00000000
+rdcuxhci: endpoint refusals - type=00000000
+rdcuxhci: endpoint refusals - params=00000000
+rdcuxhci: endpoint refusals - params=00000000
+rdcuxhci: endpoint refusals - ring pool=00000000
+rdcuxhci: endpoint refusals - ring pool=00000000
+rdcuxhci: endpoint configure failures=00000000
+rdcuxhci: endpoint configure failures=00000000
+rdcuxhci: endpoints refused - no bandwidth=00000000
+rdcuxhci: endpoints refused - no bandwidth=00000000
+rdcuxhci: endpoints refused - no resources=00000000
+rdcuxhci: endpoints refused - no resources=00000000
+rdcuxhci: URBs refused - malformed=00000000
+rdcuxhci: URBs refused - malformed=00000000
+rdcuxhci: selects failed=00000000
+rdcuxhci: selects failed=00000000
+rdcuxhci: fatal controller status=00000000
+rdcuxhci: fatal controller status=00000000
+rdcuxhci: transfer events for no open endpoint=00000000
+rdcuxhci: transfer events for no open endpoint=00000000
+rdcuxhci: interrupt mask failures=00000000
+rdcuxhci: interrupt mask failures=00000000
+rdcuxhci: commands the engine gave up on=00000000
+rdcuxhci: commands the engine gave up on=00000000
+rdcuxhci: transfers submitted=00000000
+rdcuxhci: transfers submitted=00000000
+rdcuxhci: transfers completed=00000000
+rdcuxhci: transfers completed=00000000
+rdcuxhci: transfers cancelled=00000000
+rdcuxhci: transfers cancelled=00000000
+rdcuxhci: iso packets answered=00000000
+rdcuxhci: iso packets answered=00000000
+rdcuxhci: iso missed service errors=00000000
+rdcuxhci: iso missed service errors=00000000
+rdcuxhci: iso packet errors=00000000
+rdcuxhci: iso packet errors=00000000
+rdcuxhci: hubs started by the bus=00000000
+rdcuxhci: hubs started by the bus=00000000
+rdcuxhci: topology: hub descriptors folded=00000000
+rdcuxhci: topology: hub descriptors folded=00000000
+rdcuxhci: topology: hub descriptors malformed=00000000
+rdcuxhci: topology: hub descriptors malformed=00000000
+rdcuxhci: topology: hub slots marked=00000000
+rdcuxhci: topology: hub slots marked=00000000
+rdcuxhci: topology: nodes dropped=00000000
+rdcuxhci: topology: nodes dropped=00000000
+rdcuxhci: topology: behind-hub devices addressed=00000000
+rdcuxhci: topology: behind-hub devices addressed=00000000
+rdcuxhci: topology: behind-hub opens=00000000
+rdcuxhci: topology: behind-hub opens=00000000
+rdcuxhci: topology: behind-hub refused - too deep=00000000
+rdcuxhci: topology: behind-hub refused - too deep=00000000
+rdcuxhci: topology: TT pairs programmed=00000000
+rdcuxhci: topology: TT pairs programmed=00000000
+rdcuxhci: port speed decoded - superspeed=00000000
+rdcuxhci: port speed decoded - superspeed=00000000
+rdcuxhci: slot context speed - superspeed=00000000
+rdcuxhci: slot context speed - superspeed=00000000
+rdcuxhci: port rate above gen 1 - superspeedplus=00000000
+rdcuxhci: port rate above gen 1 - superspeedplus=00000000
+rdcuxhci: superspeed: warm resets=00000000
+rdcuxhci: superspeed: warm resets=00000000
+rdcuxhci: superspeed: hot resets converted to warm=00000000
+rdcuxhci: superspeed: hot resets converted to warm=00000000
+rdcuxhci: superspeed: links given up=00000000
+rdcuxhci: superspeed: links given up=00000000
+rdcuxhci: superspeed: usb 3 devices on usb 2.0=00000000
+rdcuxhci: superspeed: usb 3 devices on usb 2.0=00000000
+rdcuxhci: superspeed: BOS reads failed=00000000
+rdcuxhci: superspeed: BOS reads failed=00000000
+rdcuxhci: superspeed: endpoints refused - ESIT=00000000
+rdcuxhci: superspeed: endpoints refused - ESIT=00000000
+rdcuxhci: hold: paired=00000000
+rdcuxhci: hold: paired=00000000
+rdcuxhci: hold: unidentified=00000000
+rdcuxhci: hold: unidentified=00000000
+rdcuxhci: hold: orphan=00000000
+rdcuxhci: hold: orphan=00000000
+rdcuxhci: hold: released=00000000
+rdcuxhci: hold: released=00000000
+rdcuxhci: hold: companion visits by another device=00000000
+rdcuxhci: hold: companion visits by another device=00000000
+rdcuxhci: hold: requests refused=00000000
+rdcuxhci: hold: requests refused=00000000
+rdcuxhci: hold: dropped by a controller reset=00000000
+rdcuxhci: hold: dropped by a controller reset=00000000
+rdcuxhci: superspeed hubs: started=00000000
+rdcuxhci: superspeed hubs: started=00000000
+rdcuxhci: superspeed hubs: halves paired=00000000
+rdcuxhci: superspeed hubs: halves paired=00000000
+rdcuxhci: superspeed hubs: refused - hub depth=00000000
+rdcuxhci: superspeed hubs: refused - hub depth=00000000
+rdcuxhci: superspeed hubs: port warm resets=00000000
+rdcuxhci: superspeed hubs: port warm resets=00000000
+rdcuxhci: superspeed hubs: port links given up=00000000
+rdcuxhci: superspeed hubs: port links given up=00000000
+rdcuxhci: superspeed hubs: port config errors=00000000
+rdcuxhci: superspeed hubs: port config errors=00000000
+rdcuxhci: superspeed hubs: superspeedplus devices=00000000
+rdcuxhci: superspeed hubs: superspeedplus devices=00000000
+rdcuxhci: superspeed hubs: rates without an ID=00000000
+rdcuxhci: superspeed hubs: rates without an ID=00000000
+rdcuxhci: iso pages built=00000000
+rdcuxhci: iso pages built=00000000
+rdcuxhci: iso pages refused - budget=00000000
+rdcuxhci: iso pages refused - budget=00000000
+rdcuxhci: iso pages refused - memory=00000000
+rdcuxhci: iso pages refused - memory=00000000
+rdcuxhci: iso pages retired=00000000
+rdcuxhci: iso pages retired=00000000
+rdcuxhci: iso budget counted=00000000
+rdcuxhci: iso budget counted=00000000
+rdcuxhci: iso page largest request TRBs=00000000
+rdcuxhci: iso page largest request TRBs=00000000
+rdcuxhci: iso page largest request packets=00000000
+rdcuxhci: iso page largest request packets=00000000
+rdcuxhci: iso BEI TDs=00000000
+rdcuxhci: iso BEI TDs=00000000
+rdcuxhci: pdo ghost starts=00000000
+rdcuxhci: pdo ghost starts=00000000
+rdcuxhci: pdo ghost answers=00000000
+rdcuxhci: pdo ghost answers=00000000
+rdcuxhci: pdo ghost held=00000000
+rdcuxhci: pdo ghost held=00000000
+rdcuxhci: URBs served - short header=00000000
+rdcuxhci: URBs served - short header=00000000
+rdcuxhci: M86 S 0001 0000 0001 00000000 00000001 00000000 00000000 00000000 00000001 00000001 C0000182 cF1
+rdcuxhci: M86 S 0001 0000 0001 00000000 00000001 00000000 00000000 00000000 00000001 00000001 C0000182 cF1
+host: rdcuxhci start device -> c0000182
+host: rdcuxhci started 0 device(s) (c000000e)
+host: WINUSB not present (c0000034)

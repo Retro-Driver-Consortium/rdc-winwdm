@@ -193,7 +193,8 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	mkdir -p build/DESKTOP
 	makensis -V2 installer/desktop.nsi
 
-check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/portcls_dispatch_test
+check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/portcls_dispatch_test \
+    build/htree_test build/hrundown_test
 	./build/bitmap_test
 	./build/csq_test
 	./build/remove_test
@@ -201,6 +202,14 @@ check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test 
 	./build/resident_test
 	./build/dma_test
 	./build/portcls_dispatch_test
+	./build/htree_test
+	./build/hrundown_test
+
+build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
@@ -275,7 +284,7 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # NTOSKRNL/HAL additions, a PCI Plug and Play manager, PortCls and KS.
 HOST_CFLAGS = $(DDK_CFLAGS) -march=i486 -DWK_HOST -include kernel/nt_legacy.h -Wno-cast-function-type -Wno-missing-braces
 HOST_SOURCES = host/hmain.c host/hlog.c host/hload.c host/hexport.c host/hdriver.c host/hkernel.c host/hkernel2.c \
-    host/hpnp.c host/hdma.c host/husb.c host/hksusb.c host/hport.c host/pcadapter.c host/pcmisc.c host/pcport.c host/pcevent.c \
+    host/hkernel3.c host/hbus.c host/htree.c host/hrundown.c host/hpnp.c host/hdma.c host/husb.c host/hksusb.c host/hport.c host/pcadapter.c host/pcmisc.c host/pcport.c host/pcevent.c \
     host/pcmidi.c host/pcwavert.c
 HOST_REUSED = kernel/portcls.c kernel/portcls_resources.c kernel/ks_property.c kernel/ks_connect.c \
     kernel/ks_intersection.c kernel/usbd_legacy.c
@@ -286,7 +295,7 @@ build/host:
 # The zero-initialized data goes into the image's .data section so that no
 # section of WDMHOST.SYS is marked as uninitialized data for NT 3.1's loader.
 HOST_BSS = $(CROSS)objcopy --rename-section .bss=.data,alloc,load,contents,data $@
-build/host/%.o: host/%.c host/host.h host/pcint.h host/pcwavert.h kernel/nt_legacy.h | build/host
+build/host/%.o: host/%.c host/host.h host/htree.h host/hrundown.h host/pcint.h host/pcwavert.h kernel/nt_legacy.h | build/host
 	$(CC32) $(HOST_CFLAGS) -c $< -o $@
 	$(HOST_BSS)
 build/host/k_%.o: kernel/%.c | build/host
@@ -317,6 +326,10 @@ build/WKLOADT.SYS: qa/vmm_load_test.c | build
 # USB function driver for the WINUSB bridge test (QEMU usb-bulkperf, HOSTCTL usbtest).
 build/WKUSBT.SYS: qa/usb_test_drv.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl -lusbd
+# Plug and Play test driver for the host's device tree (design record 0003): a bus FDO
+# with child PDOs, their function driver and a filter (HOSTCTL install wkbus / wkfilt).
+build/WKBUS.SYS: qa/bus_test.c | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
 build/LOADTEST.EXE: qa/load_client.c | build
 	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/load_client.obj $<
 	wlink system nt option quiet runtime console=3.10 name $@ file build/load_client.obj

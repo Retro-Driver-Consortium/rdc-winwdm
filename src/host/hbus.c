@@ -1,0 +1,1136 @@
+/* The host's device tree (design record 0003): bus relations, child
+ * enumeration, filters, removal, restart and shutdown for hosted stacks.
+ *
+ * NT 3.1 - 4.0 have no Plug and Play manager, so WDMHOST.SYS is one for the
+ * stacks it hosts, in the manner of Windows 2000's: a stack that reports
+ * children in IRP_MN_QUERY_DEVICE_RELATIONS/BusRelations (after its start,
+ * and whenever its driver calls IoInvalidateDeviceRelations) gets a node for
+ * each new child PDO, the child's IDs, capabilities and texts asked of it,
+ * a hosted driver chosen by those IDs from the INFs HOSTCTL imported, its
+ * filters attached from the UpperFilters and LowerFilters values its INF
+ * settings write, and a start; a child no longer reported is surprise-
+ * removed and removed, its own children first. Removal and restart on
+ * request (HOSTCTL eject and restart) and the system's shutdown walk the
+ * tree the same way, children before parents.
+ *
+ * Every PnP request is sent from a system thread at PASSIVE_LEVEL with the
+ * PnP lock held, one at a time, as Windows 2000 serialises them; the tree's
+ * links are also guarded by a spin lock so that drivers can look nodes up
+ * (IoGetDeviceProperty and the other services) at any time.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "host.h"
+#include "htree.h"
+#include "hrundown.h"
+
+NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByPointer(PVOID object, ACCESS_MASK access, POBJECT_TYPE type, KPROCESSOR_MODE mode);
+
+static KSPIN_LOCK treeLock;
+static WH_NODE *allNodes, *lastNode;
+static ULONG nextNumber;
+static KEVENT pnpMutex;                /* a synchronisation event: signalled while free */
+static WORK_QUEUE_ITEM pnpWork;
+static BOOLEAN workQueued;
+/* Surprise-removed subtrees whose REMOVE waits for their open handles to
+ * close: looked at again every second (surpriseTimer) until none is left. */
+static ULONG surpriseWaiting;         /* nodes with a held removal (Wait) */
+static BOOLEAN surpriseRetry;
+static KTIMER surpriseTimer;
+static KDPC surpriseDpc;
+static void finishWaits(void);
+
+typedef struct WH_NAME {
+    struct WH_NAME *Next;
+    PDEVICE_OBJECT Device;
+    WCHAR Name[48];
+} WH_NAME;
+static WH_NAME *names;
+
+static VOID NTAPI pnpWorker(PVOID context);
+
+static VOID NTAPI surpriseTick(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+
+NTSTATUS WhBusInit(void)
+{
+    KeInitializeSpinLock(&treeLock);
+    KeInitializeEvent(&pnpMutex, SynchronizationEvent, TRUE);
+    ExInitializeWorkItem(&pnpWork, pnpWorker, NULL);
+    KeInitializeTimer(&surpriseTimer);
+    KeInitializeDpc(&surpriseDpc, surpriseTick, NULL);
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------ the PnP lock */
+
+void WhPnpLock(void)
+{
+    KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, NULL);
+}
+
+static BOOLEAN anyPending(void)
+{
+    WH_NODE *n;
+    for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
+    return FALSE;
+}
+
+static void queueWorker(void)
+{
+    KIRQL old;
+    BOOLEAN queue = FALSE;
+    KeAcquireSpinLock(&treeLock, &old);
+    if (!workQueued && (anyPending() || surpriseRetry)) { workQueued = TRUE; queue = TRUE; }
+    KeReleaseSpinLock(&treeLock, old);
+    if (queue) ExQueueWorkItem(&pnpWork, DelayedWorkQueue);
+}
+
+/* Requests that came while the lock was held are run by the next worker:
+ * the holder may have checked for them before they came. */
+void WhPnpUnlock(void)
+{
+    KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
+    queueWorker();
+}
+
+/* The worker never waits for the lock: a hosted driver's start may wait
+ * for a work item of its own on the same queue, and a worker blocked here
+ * would hold one of the few threads it needs. Whoever holds the lock runs
+ * what is pending before releasing it. */
+static VOID NTAPI pnpWorker(PVOID context)
+{
+    LARGE_INTEGER zero;
+    KIRQL old;
+    (void)context;
+    KeAcquireSpinLock(&treeLock, &old);
+    workQueued = FALSE;
+    KeReleaseSpinLock(&treeLock, old);
+    zero.QuadPart = 0;
+    if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
+    WhPnpRun();
+    WhPnpUnlock();
+}
+
+/* -------------------------------------------------------------- names */
+
+void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name)
+{
+    WH_NAME *n = WhAlloc(NonPagedPool, sizeof(*n));
+    KIRQL old;
+    if (!n) return;
+    n->Device = device;
+    WhWcsCopy(n->Name, name, 48);
+    KeAcquireSpinLock(&treeLock, &old);
+    n->Next = names;
+    names = n;
+    KeReleaseSpinLock(&treeLock, old);
+}
+
+BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity)
+{
+    WH_NAME *n;
+    KIRQL old;
+    BOOLEAN found = FALSE;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = names; n; n = n->Next)
+        if (n->Device == device) { WhWcsCopy(out, n->Name, capacity); found = TRUE; break; }
+    KeReleaseSpinLock(&treeLock, old);
+    return found;
+}
+
+static void forgetName(PDEVICE_OBJECT device)
+{
+    WH_NAME **link, *gone = NULL;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (link = &names; *link; link = &(*link)->Next)
+        if ((*link)->Device == device) { gone = *link; *link = gone->Next; break; }
+    KeReleaseSpinLock(&treeLock, old);
+    WhFree(gone);
+}
+
+/* Devices whose deletion waits for the devices attached above them: a
+ * fixed table, so that holding a deletion never depends on an allocation. */
+#define WH_DEFERRED_MAX 64
+static PDEVICE_OBJECT deferred[WH_DEFERRED_MAX];
+
+/* IoDeleteDevice for hosted drivers. A WDM bus driver deletes a missing
+ * child's PDO in IRP_MN_REMOVE_DEVICE, which reaches it before the function
+ * driver and filters above have detached (they detach after the request
+ * returns to them), and Windows 2000's I/O manager lets it; NT 4.0 stops
+ * with DEVICE_REFERENCE_COUNT_NOT_ZERO (0x36) when a device is deleted with
+ * a device still attached. The host holds such a deletion until the last
+ * device above detaches (WhCompleteDeferredDelete, from IoDetachDevice). */
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
+{
+    if (device->AttachedDevice) {
+        KIRQL old;
+        ULONG i;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (i = 0; i < WH_DEFERRED_MAX && deferred[i]; ++i) ;
+        if (i < WH_DEFERRED_MAX) deferred[i] = device;
+        KeReleaseSpinLock(&treeLock, old);
+        if (i < WH_DEFERRED_MAX) WhLog("host: deletion of %p waits for %p above it to detach\n", device, device->AttachedDevice);
+        /* With the table full the device is kept, never deleted under an
+         * attached device: a leak, not the 0x36 stop. */
+        else WhLog("host: deletion of %p with %p attached refused: table full, device kept\n", device, device->AttachedDevice);
+        return;
+    }
+    forgetName(device);
+    IoDeleteDevice(device);
+}
+
+VOID NTAPI WhCompleteDeferredDelete(PDEVICE_OBJECT device)
+{
+    KIRQL old;
+    ULONG i;
+    BOOLEAN found = FALSE;
+    if (device->AttachedDevice) return;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (i = 0; i < WH_DEFERRED_MAX; ++i)
+        if (deferred[i] == device) { deferred[i] = NULL; found = TRUE; break; }
+    KeReleaseSpinLock(&treeLock, old);
+    if (!found) return;
+    WhLog("host: deferred deletion of %p done\n", device);
+    forgetName(device);
+    IoDeleteDevice(device);
+}
+
+/* ----------------------------------------------------- attach and detach */
+
+/* A stack's AttachedDevice links are read under the tree lock (node lookups,
+ * open counts, possibly at DISPATCH_LEVEL). Attaching takes the lock around
+ * the kernel's routine. Detaching cannot (IoDetachDevice is a PASSIVE_LEVEL
+ * routine whose unload path may wait): the device to be detached is
+ * referenced under the lock first, the kernel's routine runs without it, and
+ * the reference is dropped only after the lock has been taken once more, by
+ * which time every walk that could have reached the device has ended; so a
+ * device a driver detaches and then deletes is never freed under a walk. */
+typedef PDEVICE_OBJECT (NTAPI *WH_ATTACH)(PDEVICE_OBJECT, PDEVICE_OBJECT);
+typedef VOID (NTAPI *WH_DETACH)(PDEVICE_OBJECT);
+VOID NTAPI WhCompleteDeferredDelete(PDEVICE_OBJECT device);
+
+PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    static WH_ATTACH attach;
+    PDEVICE_OBJECT below;
+    KIRQL old;
+    if (!attach) attach = (WH_ATTACH)WhSystemRoutine("IoAttachDeviceToDeviceStack");
+    if (!attach) attach = WhAttachFallback;
+    KeAcquireSpinLock(&treeLock, &old);
+    below = attach(source, target);
+    KeReleaseSpinLock(&treeLock, old);
+    return below;
+}
+
+/* The sequence itself is hrundown.c's WhDetachWithBarrier, host-tested. */
+static KIRQL detachIrql;
+static WH_DETACH kernelDetach;
+static void dLock(void) { KIRQL old; KeAcquireSpinLock(&treeLock, &old); detachIrql = old; }
+static void dUnlock(void) { KeReleaseSpinLock(&treeLock, detachIrql); }
+static void *dAbove(void *target) { return ((PDEVICE_OBJECT)target)->AttachedDevice; }
+static void dReference(void *device) { ObReferenceObjectByPointer(device, 0, NULL, KernelMode); }
+static void dDereference(void *device) { ObDereferenceObject(device); }
+static void dDetach(void *target)
+{
+    if (kernelDetach) kernelDetach(target);
+    else { dLock(); ((PDEVICE_OBJECT)target)->AttachedDevice = NULL; dUnlock(); }
+}
+static const WH_DETACH_OPS detachOps = { dLock, dUnlock, dAbove, dReference, dDereference, dDetach };
+
+VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target)
+{
+    if (!kernelDetach) kernelDetach = (WH_DETACH)WhSystemRoutine("IoDetachDevice");
+    WhDetachWithBarrier(&detachOps, target);
+    WhCompleteDeferredDelete(target);
+}
+
+/* IoGetAttachedDevice and IoGetAttachedDeviceReference for kernels that do
+ * not export them (hkernel.c's fallback table): no NT 3.1 to 4.0 kernel
+ * exports IoGetAttachedDeviceReference, so a driver's call always comes here;
+ * NT 3.51 and 4.0 export IoGetAttachedDevice, whose kernel copy is used there
+ * and, as on Windows, gives the pointer without a reference. Both walk a
+ * stack as the host's other walks do, under the tree lock; the reference is
+ * taken before the lock is let go, so the detach barrier above covers it. */
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDevice(PDEVICE_OBJECT device)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    while (device->AttachedDevice) device = device->AttachedDevice;
+    KeReleaseSpinLock(&treeLock, old);
+    return device;
+}
+
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    while (device->AttachedDevice) device = device->AttachedDevice;
+    ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
+    KeReleaseSpinLock(&treeLock, old);
+    return device;
+}
+
+/* -------------------------------------------------------------- nodes */
+
+/* A node found from any device of its stack, with a reference the caller
+ * gives back with WhNodeRelease: a driver's call (IoGetDeviceProperty and
+ * the rest) may run while the PnP thread takes the node out of the tree,
+ * and the node is freed only at its last release. */
+WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device)
+{
+    WH_NODE *n, *found = NULL;
+    KIRQL old;
+    if (!device) return NULL;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n && !found; n = n->NextAll) {
+        PDEVICE_OBJECT d;
+        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { found = n; break; }
+    }
+    if (found) ++found->Refs;
+    KeReleaseSpinLock(&treeLock, old);
+    return found;
+}
+
+void WhNodeRelease(WH_NODE *n)
+{
+    KIRQL old;
+    LONG left;
+    if (!n) return;
+    KeAcquireSpinLock(&treeLock, &old);
+    left = --n->Refs;
+    KeReleaseSpinLock(&treeLock, old);
+    if (!left) WhFree(n);
+}
+
+/* Only from the PnP thread with the PnP lock held: nodes leave the tree
+ * only there, so the pointer stays good while the lock is held. */
+static WH_NODE *nodeByNumber(ULONG number)
+{
+    WH_NODE *n;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n && n->Number != number; n = n->NextAll) ;
+    KeReleaseSpinLock(&treeLock, old);
+    return n;
+}
+
+WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo)
+{
+    WH_NODE *n = WhAlloc(NonPagedPool, sizeof(*n)), **link;
+    KIRQL old;
+    if (!n) return NULL;
+    WhZero(n, sizeof(*n));
+    n->Pdo = pdo;
+    n->HostPdo = hostPdo;
+    n->Parent = parent;
+    n->Power = PowerDeviceD0;
+    n->State = WH_NODE_ADDED;
+    n->Refs = 1;                       /* the tree's */
+    if (hostPdo) WhWcsCopy(n->Name, hostPdo->Name, 48);
+    else WhDeviceName(pdo, n->Name, 48);
+    KeAcquireSpinLock(&treeLock, &old);
+    n->Number = nextNumber++;
+    if (parent) {
+        for (link = &parent->Child; *link; link = &(*link)->Sibling) ;
+        *link = n;
+    }
+    if (lastNode) lastNode->NextAll = n; else allNodes = n;
+    lastNode = n;
+    KeReleaseSpinLock(&treeLock, old);
+    return n;
+}
+
+/* Takes a node out of the tree and drops the tree's reference; its children
+ * must be gone. A lookup still holding it frees it at its release. */
+static void nodeDelete(WH_NODE *n)
+{
+    WH_NODE **link, *previous = NULL, *p;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    if (n->Parent) {
+        for (link = &n->Parent->Child; *link && *link != n; link = &(*link)->Sibling) ;
+        if (*link) *link = n->Sibling;
+    }
+    for (p = allNodes; p && p != n; p = p->NextAll) previous = p;
+    if (p) {
+        if (previous) previous->NextAll = n->NextAll; else allNodes = n->NextAll;
+        if (lastNode == n) lastNode = previous;
+    }
+    n->Gone = TRUE;
+    n->Parent = n->Child = n->Sibling = n->NextAll = NULL;
+    KeReleaseSpinLock(&treeLock, old);
+    WhNodeRelease(n);
+}
+
+static void *opFirstChild(void *n) { return ((WH_NODE *)n)->Child; }
+static void *opNextSibling(void *n) { return ((WH_NODE *)n)->Sibling; }
+static void *opParent(void *n) { return ((WH_NODE *)n)->Parent; }
+static const WH_TREE_OPS treeOps = { opFirstChild, opNextSibling, opParent };
+
+static BOOLEAN hasStack(WH_NODE *n) { return n->Pdo->AttachedDevice != NULL; }
+
+/* Each driver counts the started stacks it is in, as function or filter
+ * (HostDevices). */
+static void countStack(WH_NODE *n, LONG delta)
+{
+    ULONG i;
+    if (n->Function) n->Function->Devices += delta;
+    for (i = 0; i < n->LowerCount; ++i) n->Lower[i]->Devices += delta;
+    for (i = 0; i < n->UpperCount; ++i) n->Upper[i]->Devices += delta;
+}
+
+static const char *stateName(ULONG state)
+{
+    static const char *const text[] = { "added", "started", "stopped", "surprise", "removed", "failed", "no-driver" };
+    return state < sizeof(text) / sizeof(text[0]) ? text[state] : "?";
+}
+
+/* ---------------------------------------------------------- driver choice */
+
+static BOOLEAN multiHas(PCWSTR multi, PCWSTR id)
+{
+    PCWSTR p;
+    if (!multi) return FALSE;
+    for (p = multi; *p; p += WhWcsLen(p) + 1) if (WhIdEqual((const WH_WCHAR *)p, (const WH_WCHAR *)id)) return TRUE;
+    return FALSE;
+}
+
+/* Whether HOSTCTL recorded the driver as the function driver for this ID:
+ * an INF that installs a service for a device without SPSVCINST_ASSOCSERVICE
+ * (rdcucmf.inf's AddService=rdcucm,,...) names a filter, not the function
+ * driver. With no record the driver is taken as the function driver, as
+ * the host did before records were kept. */
+BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id)
+{
+    HANDLE key;
+    ULONG value = 1, bytes = 4, type;
+    if (NT_SUCCESS(WhOpenAddReg(driver, id, NULL, &key))) {
+        if (!NT_SUCCESS(WhQueryValue(key, L"Function", &type, &value, &bytes)) || type != REG_DWORD) value = 1;
+        ZwClose(key);
+    }
+    return value != 0;
+}
+
+WH_DRIVER *WhDriverByService(PCWSTR service)
+{
+    WH_DRIVER *d;
+    for (d = WhDrivers; d; d = d->Next)
+        if (WhIdEqual((const WH_WCHAR *)d->Service, (const WH_WCHAR *)service)) return d;
+    return NULL;
+}
+
+/* The function driver for a node: its IDs in rank order (hardware IDs, then
+ * compatible IDs), and for each the first hosted driver that lists it as its
+ * function driver and has an AddDevice routine. */
+static WH_DRIVER *functionFor(WH_NODE *n, PWCHAR matched, ULONG capacity)
+{
+    PCWSTR lists[2], id;
+    ULONG l;
+    WH_DRIVER *d;
+    lists[0] = n->HardwareIds;
+    lists[1] = n->CompatibleIds;
+    for (l = 0; l < 2; ++l)
+        for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
+            for (d = WhDrivers; d; d = d->Next)
+                if (d->Object->DriverExtension->AddDevice && multiHas(d->HardwareIds, id) && WhDriverIsFunction(d, id)) {
+                    WhWcsCopy(matched, id, capacity);
+                    return d;
+                }
+    return NULL;
+}
+
+/* The first of a node's IDs a driver lists (for a driver installed for the
+ * device only as a filter). */
+static BOOLEAN firstId(WH_DRIVER *d, WH_NODE *n, PWCHAR out, ULONG capacity)
+{
+    PCWSTR lists[2], id;
+    ULONG l;
+    lists[0] = n->HardwareIds;
+    lists[1] = n->CompatibleIds;
+    for (l = 0; l < 2; ++l)
+        for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
+            if (multiHas(d->HardwareIds, id)) { WhWcsCopy(out, id, capacity); return TRUE; }
+    return FALSE;
+}
+
+/* ----------------------------------------------------------- the device key */
+
+static void appendHex8(PWCHAR out, ULONG value, ULONG capacity) { WhWcsAppendHex(out, value, 8, capacity); }
+
+/* Devices\<key> of a hosted driver's child: its device ID and instance ID,
+ * with the parent's key folded in when the child's instance ID is unique
+ * only among its siblings (capabilities UniqueID FALSE), as Windows 2000
+ * qualifies such instance IDs with its parent. */
+static void childKey(WH_NODE *n)
+{
+    WCHAR part[128];
+    ULONG capacity = sizeof(n->KeyPath) / sizeof(WCHAR);
+    WhIdKeyName((const WH_WCHAR *)n->DeviceId, (WH_WCHAR *)n->KeyPath, capacity);
+    WhWcsAppend(n->KeyPath, L"#", capacity);
+    if (!(n->HaveCaps && n->Caps.UniqueID) && n->Parent) {
+        appendHex8(n->KeyPath, WhKeyHash((const WH_WCHAR *)n->Parent->KeyPath), capacity);
+        WhWcsAppend(n->KeyPath, L"&", capacity);
+    }
+    WhIdKeyName((const WH_WCHAR *)n->InstanceId, (WH_WCHAR *)part, 128);
+    WhWcsAppend(n->KeyPath, part, capacity);
+}
+
+/* ------------------------------------------------------- asking a child */
+
+static void takeText(PWCHAR out, ULONG capacity, ULONG_PTR information, BOOLEAN multi)
+{
+    PWCHAR text = (PWCHAR)information;
+    out[0] = 0;
+    if (capacity > 1) out[1] = 0;
+    if (!text) return;
+    if (multi) {
+        ULONG n = WhMultiLength((const WH_WCHAR *)text);
+        if (n > capacity) {
+            /* Keep whole strings only and end the list properly. */
+            ULONG used = 0;
+            PCWSTR p;
+            for (p = text; *p; p += WhWcsLen(p) + 1) {
+                ULONG len = (ULONG)WhWcsLen(p) + 1;
+                if (used + len + 1 > capacity) break;
+                WhCopy(out + used, p, len * sizeof(WCHAR));
+                used += len;
+            }
+            out[used] = 0;
+        } else WhCopy(out, text, n * sizeof(WCHAR));
+    } else WhWcsCopy(out, text, capacity);
+    ExFreePool(text);
+}
+
+static void askChild(WH_NODE *n)
+{
+    ULONG_PTR info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_ID, (PVOID)BusQueryDeviceID, NULL, &info))) takeText(n->DeviceId, 128, info, FALSE);
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_ID, (PVOID)BusQueryHardwareIDs, NULL, &info))) takeText(n->HardwareIds, 512, info, TRUE);
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_ID, (PVOID)BusQueryCompatibleIDs, NULL, &info))) takeText(n->CompatibleIds, 256, info, TRUE);
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_ID, (PVOID)BusQueryInstanceID, NULL, &info))) takeText(n->InstanceId, 64, info, FALSE);
+    /* A device ID with no hardware IDs is matched by its device ID, as
+     * setup does. */
+    if (!n->HardwareIds[0] && n->DeviceId[0]) {
+        WhWcsCopy(n->HardwareIds, n->DeviceId, 511);
+        n->HardwareIds[WhWcsLen(n->HardwareIds) + 1] = 0;
+    }
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_DEVICE_TEXT, (PVOID)DeviceTextDescription, (PVOID)0x409, &info)))
+        takeText(n->Description, 64, info, FALSE);
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_DEVICE_TEXT, (PVOID)DeviceTextLocationInformation, (PVOID)0x409, &info)))
+        takeText(n->Location, 64, info, FALSE);
+    WhZero(&n->Caps, sizeof(n->Caps));
+    n->Caps.Size = sizeof(n->Caps);
+    n->Caps.Version = 1;
+    n->Caps.Address = n->Caps.UINumber = (ULONG)-1;
+    n->HaveCaps = NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_CAPABILITIES, &n->Caps, NULL, NULL));
+    info = 0;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_BUS_INFORMATION, NULL, NULL, &info)) && info) {
+        PPNP_BUS_INFORMATION b = (PPNP_BUS_INFORMATION)info;
+        n->BusType = b->BusTypeGuid;
+        n->LegacyBus = b->LegacyBusType;
+        n->BusNumber = b->BusNumber;
+        n->HaveBusInfo = TRUE;
+        ExFreePool(b);
+    }
+}
+
+/* ------------------------------------------------------------ the stack */
+
+static ULONG readFilters(WH_NODE *n, PCWSTR value, WH_DRIVER **out, ULONG max)
+{
+    WCHAR list[128];
+    HANDLE key;
+    ULONG count = 0, pass;
+    for (pass = 0; pass < 2; ++pass) {
+        ULONG bytes = sizeof(list) - 4, type;
+        PCWSTR p;
+        if (!NT_SUCCESS(WhOpenDeviceKey(n->Pdo, pass == 0, KEY_READ, &key))) continue;
+        WhZero(list, sizeof(list));
+        if (NT_SUCCESS(WhQueryValue(key, value, &type, list, &bytes)) && (type == REG_MULTI_SZ || type == REG_SZ)) {
+            for (p = list; *p && p < list + 126; p += WhWcsLen(p) + 1) {
+                WH_DRIVER *d = WhDriverByService(p);
+                ULONG i;
+                if (!d) { WhLog("host: node %u %S names %S, which is not hosted\n", n->Number, value, p); continue; }
+                if (d == n->Function) continue;
+                for (i = 0; i < count && out[i] != d; ++i) ;
+                if (i < count || count >= max) continue;
+                if (!d->Object->DriverExtension->AddDevice) { WhLog("host: filter %S has no AddDevice\n", p); continue; }
+                out[count++] = d;
+            }
+        }
+        ZwClose(key);
+    }
+    return count;
+}
+
+typedef NTSTATUS (NTAPI *WH_ADD_DEVICE)(PDRIVER_OBJECT, PDEVICE_OBJECT);
+
+static NTSTATUS addOne(WH_NODE *n, WH_DRIVER *d, const char *role)
+{
+    NTSTATUS status = ((WH_ADD_DEVICE)d->Object->DriverExtension->AddDevice)(d->Object, n->Pdo);
+    WhLog("host: node %u %s %S AddDevice -> %x\n", n->Number, role, d->Service, status);
+    return status;
+}
+
+/* Lower filters, the function driver, upper filters: each AddDevice
+ * attaches above what is there, so the stack is built bottom up as Windows
+ * 2000 builds it. */
+static NTSTATUS buildStack(WH_NODE *n)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    PDEVICE_OBJECT d;
+    ULONG i;
+    for (i = 0; i < n->LowerCount && NT_SUCCESS(status); ++i) status = addOne(n, n->Lower[i], "lower filter");
+    if (NT_SUCCESS(status) && n->Function) status = addOne(n, n->Function, "function");
+    for (i = 0; i < n->UpperCount && NT_SUCCESS(status); ++i) status = addOne(n, n->Upper[i], "upper filter");
+    for (d = n->Pdo->AttachedDevice; d; d = d->AttachedDevice) d->Flags &= ~DO_DEVICE_INITIALIZING;
+    if (!NT_SUCCESS(status) && hasStack(n)) {
+        /* What attached is told to go, as after a failed start. */
+        WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+    }
+    return status;
+}
+
+/* Chooses the drivers of a node and copies their INF settings into its keys:
+ * the function driver's, and those of any driver installed for the device
+ * only as a filter (whose .HW settings name it in UpperFilters). */
+void WhNodeChooseDrivers(WH_NODE *n)
+{
+    WCHAR id[96];
+    WH_DRIVER *d;
+    n->Function = functionFor(n, id, 96);
+    for (d = WhDrivers; d; d = d->Next) {
+        WCHAR filterId[96];
+        if (d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
+        WhApplyAddReg(d, n, filterId);
+    }
+    if (n->Function) WhApplyAddReg(n->Function, n, id);
+    n->LowerCount = readFilters(n, L"LowerFilters", n->Lower, WH_MAX_FILTERS);
+    n->UpperCount = readFilters(n, L"UpperFilters", n->Upper, WH_MAX_FILTERS);
+}
+
+static void removeBelow(WH_NODE *n);
+
+NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
+{
+    NTSTATUS status;
+    ULONG_PTR state = 0;
+    DEVICE_CAPABILITIES caps;
+    if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK)) {
+        n->State = WH_NODE_NODRIVER;
+        WhLog("host: node %u %S: no hosted driver\n", n->Number, n->DeviceId);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+    if (!hasStack(n)) {
+        status = buildStack(n);
+        if (!NT_SUCCESS(status)) { n->State = WH_NODE_FAILED; return status; }
+    }
+    WhZero(&caps, sizeof(caps));
+    caps.Size = sizeof(caps);
+    caps.Version = 1;
+    caps.Address = caps.UINumber = (ULONG)-1;
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_CAPABILITIES, &caps, NULL, NULL))) { n->Caps = caps; n->HaveCaps = TRUE; }
+    status = WhSendPnp(n->Pdo, IRP_MN_START_DEVICE, raw, translated, NULL);
+    WhLog("host: node %u %S start device -> %x\n", n->Number, n->Function ? n->Function->Service : L"(raw)", status);
+    if (!NT_SUCCESS(status)) {
+        /* A restarted bus driver keeps its children while stopped: when its
+         * start fails they go first, surprise-removed and removed, before
+         * the failed stack is removed. */
+        if (n->Child) {
+            WhLog("host: node %u failed with children: they go first\n", n->Number);
+            removeBelow(n);
+            return status;
+        }
+        n->State = WH_NODE_FAILED;
+        WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+        return status;
+    }
+    n->State = WH_NODE_STARTED;
+    if (n->HostPdo) {
+        POWER_STATE power;
+        power.SystemState = PowerSystemWorking;
+        WhSendPower(n->Pdo, IRP_MN_SET_POWER, SystemPowerState, power);
+    }
+    if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_PNP_DEVICE_STATE, NULL, NULL, &state)) && state)
+        WhLog("host: node %u device state %x\n", n->Number, (ULONG)state);
+    countStack(n, 1);
+    n->EnumPending = TRUE;
+    return STATUS_SUCCESS;
+}
+
+/* A new child of a hosted bus driver: what it is, its key, its drivers and
+ * its start. */
+static void setupChild(WH_NODE *n)
+{
+    askChild(n);
+    childKey(n);
+    WhNodeChooseDrivers(n);
+    WhLog("host: node %u child of %u: %S (%S) instance %S -> %S\n", n->Number, n->Parent ? n->Parent->Number : 0,
+          n->DeviceId, n->Description, n->InstanceId, n->Function ? n->Function->Service : L"no function driver");
+    WhNodeStart(n, NULL, NULL);
+}
+
+/* --------------------------------------------------------------- removal */
+
+static NTSTATUS removeOne(WH_NODE *n)
+{
+    NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+    WhLog("host: node %u remove -> %x\n", n->Number, status);
+    if (n->State == WH_NODE_STARTED) countStack(n, -1);
+    return status;
+}
+
+/* Forgets a node whose PDO its bus driver reported missing or deletes
+ * with its parent: the PnP manager's reference to the PDO goes last. */
+static void forget(WH_NODE *n)
+{
+    PDEVICE_OBJECT pdo = n->Pdo;
+    BOOLEAN host = n->HostPdo != NULL;
+    nodeDelete(n);
+    if (!host) ObDereferenceObject(pdo);
+}
+
+/* Whether a program still has a device of the stack open: the I/O manager
+ * counts each open in the device it was opened on (ReferenceCount). */
+static ULONG openHandles(WH_NODE *n)
+{
+    PDEVICE_OBJECT d;
+    ULONG count = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (d = n->Pdo; d; d = d->AttachedDevice) count += d->ReferenceCount;
+    KeReleaseSpinLock(&treeLock, old);
+    return count;
+}
+
+/* The handles still open on the surprise-removed devices of a subtree:
+ * what every removal path waits for before a final IRP_MN_REMOVE_DEVICE
+ * reaches one of them or a parent above. */
+static ULONG subtreeOpen(WH_NODE *root)
+{
+    WH_NODE *n;
+    ULONG count = 0;
+    for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n))
+        if (n->State == WH_NODE_SURPRISE) count += openHandles(n);
+    return count;
+}
+
+static void surpriseAll(WH_NODE *root, BOOLEAN withRoot)
+{
+    WH_NODE *n;
+    for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n))
+        if ((withRoot || n != root) && (n->State == WH_NODE_STARTED || n->State == WH_NODE_STOPPED)) {
+            NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_SURPRISE_REMOVAL, NULL, NULL, NULL);
+            WhLog("host: node %u surprise removal -> %x\n", n->Number, status);
+            if (n->State == WH_NODE_STARTED) countStack(n, -1);
+            n->State = WH_NODE_SURPRISE;
+        }
+}
+
+/* REMOVE for every node of the subtree, children first, and the nodes and
+ * their references dropped; the root too unless withRoot is FALSE. */
+static void removeAll(WH_NODE *root, BOOLEAN withRoot)
+{
+    WH_NODE *n, *next;
+    for (n = WhPostOrderFirst(&treeOps, root); n; n = next) {
+        next = WhPostOrderNext(&treeOps, root, n);
+        if (!withRoot && n == root) break;
+        if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
+        if (n->State != WH_NODE_REMOVED) {
+            NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+            WhLog("host: node %u remove -> %x\n", n->Number, status);
+        }
+        forget(n);
+    }
+}
+
+static void armSurprise(void);
+
+/* A node's own final removal after its children's, the node kept in the
+ * tree in the state it was given (failed, removed). */
+static void finishBelow(WH_NODE *n)
+{
+    removeAll(n, FALSE);
+    if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
+    if (n->State == WH_NODE_STARTED) removeOne(n);
+    else WhLog("host: node %u remove -> %x\n", n->Number, WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL));
+    n->State = n->AfterState;
+}
+
+/* Idempotent: a node already held stays held once, counted once. */
+static void holdBelow(WH_NODE *n, ULONG open, UCHAR after)
+{
+    WhLog("host: node %u: %u open handle(s) below, its removal waits for them\n", n->Number, open);
+    n->AfterState = after;
+    if (n->Wait == WH_WAIT_BELOW) return;
+    if (!n->Wait) ++surpriseWaiting;
+    n->Wait = WH_WAIT_BELOW;
+    armSurprise();
+}
+
+/* What is below a node whose own stack is going (a failed restart):
+ * surprise removal, then, once their handles are closed, their removal and
+ * the node's. */
+static void removeBelow(WH_NODE *n)
+{
+    ULONG open;
+    surpriseAll(n, FALSE);
+    open = subtreeOpen(n);
+    n->State = WH_NODE_FAILED;
+    if (open) { holdBelow(n, open, WH_NODE_FAILED); return; }
+    n->AfterState = WH_NODE_FAILED;
+    finishBelow(n);
+}
+
+static VOID NTAPI surpriseTick(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    KeAcquireSpinLockAtDpcLevel(&treeLock);
+    surpriseRetry = TRUE;
+    KeReleaseSpinLockFromDpcLevel(&treeLock);
+    queueWorker();
+}
+
+static void armSurprise(void)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -10LL * 1000 * 1000;    /* 1 s */
+    KeSetTimer(&surpriseTimer, due, &surpriseDpc);
+}
+
+/* A subtree whose root its bus driver no longer reports: surprise removal
+ * for what was started, children first; then, once no program has a device
+ * of the subtree open, removal, children first, as Windows 2000 holds the
+ * final IRP_MN_REMOVE_DEVICE of a surprise-removed device until its last
+ * handle closes. Open handles are looked at again every second. */
+static void depart(WH_NODE *root)
+{
+    ULONG open;
+    WhLog("host: node %u %S is gone\n", root->Number, root->DeviceId);
+    surpriseAll(root, TRUE);
+    open = subtreeOpen(root);
+    if (open) {
+        WhLog("host: node %u: %u open handle(s), removal waits for them\n", root->Number, open);
+        root->Wait = WH_WAIT_SUBTREE;
+        ++surpriseWaiting;
+        armSurprise();
+        return;
+    }
+    removeAll(root, TRUE);
+}
+
+static void finishWaits(void)
+{
+    WH_NODE *n, *next;
+    for (n = allNodes; n; n = next) {
+        next = n->NextAll;
+        if (!n->Wait || subtreeOpen(n)) continue;
+        WhLog("host: node %u: the handles are closed\n", n->Number);
+        /* next may be in n's subtree, which goes: start again from the top. */
+        if (n->Wait == WH_WAIT_SUBTREE) removeAll(n, TRUE);
+        else finishBelow(n);
+        next = allNodes;
+    }
+    if (surpriseWaiting) armSurprise();
+}
+
+/* ---------------------------------------------------------- bus relations */
+
+static void enumerate(WH_NODE *n)
+{
+    ULONG_PTR info = 0;
+    PDEVICE_RELATIONS relations;
+    NTSTATUS status;
+    WH_NODE *c, *next;
+    ULONG i, added = 0;
+    if (n->State != WH_NODE_STARTED || n->Wait) return;
+    status = WhSendPnp(n->Pdo, IRP_MN_QUERY_DEVICE_RELATIONS, (PVOID)BusRelations, NULL, &info);
+    relations = (PDEVICE_RELATIONS)info;
+    if (!NT_SUCCESS(status)) {
+        /* No bus driver in the stack: nothing changes. */
+        if (status != STATUS_NOT_SUPPORTED) WhLog("host: node %u bus relations -> %x\n", n->Number, status);
+        return;
+    }
+    for (c = n->Child; c; c = c->Sibling) c->Reported = FALSE;
+    for (i = 0; relations && i < relations->Count; ++i) {
+        PDEVICE_OBJECT pdo = relations->Objects[i];
+        for (c = n->Child; c && c->Pdo != pdo; c = c->Sibling) ;
+        if (c) {
+            c->Reported = TRUE;
+            ObDereferenceObject(pdo);          /* known: the bus driver's new reference goes */
+            continue;
+        }
+        /* New: the bus driver's reference is the PnP manager's, kept until removal. */
+        c = WhNodeCreate(n, pdo, NULL);
+        if (!c) { ObDereferenceObject(pdo); continue; }
+        c->Reported = TRUE;
+        c->State = WH_NODE_ADDED;
+        c->EnumPending = FALSE;
+        ++added;
+    }
+    WhLog("host: node %u bus relations: %u reported, %u new\n", n->Number, relations ? relations->Count : 0, added);
+    if (relations) ExFreePool(relations);
+    for (c = n->Child; c; c = next) {
+        next = c->Sibling;
+        if (!c->Reported && !c->Wait) depart(c);
+    }
+    for (c = n->Child; c; c = c->Sibling)
+        if (c->State == WH_NODE_ADDED && !hasStack(c)) setupChild(c);
+}
+
+void WhPnpRun(void)
+{
+    KIRQL old;
+    BOOLEAN retry;
+    KeAcquireSpinLock(&treeLock, &old);
+    retry = surpriseRetry;
+    surpriseRetry = FALSE;
+    KeReleaseSpinLock(&treeLock, old);
+    if (retry) finishWaits();
+    for (;;) {
+        WH_NODE *n;
+        KIRQL old;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (n = allNodes; n && !n->EnumPending; n = n->NextAll) ;
+        if (n) n->EnumPending = FALSE;
+        KeReleaseSpinLock(&treeLock, old);
+        if (!n) break;
+        enumerate(n);
+    }
+}
+
+void WhQueueEnumeration(WH_NODE *n)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    n->EnumPending = TRUE;
+    KeReleaseSpinLock(&treeLock, old);
+    queueWorker();
+}
+
+/* IoInvalidateDeviceRelations: callable up to DISPATCH_LEVEL, so it only
+ * marks the node; the bus relations are asked from a system thread. */
+VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type)
+{
+    WH_NODE *n;
+    KIRQL old;
+    BOOLEAN found = FALSE;
+    if (type != BusRelations || !device) return;
+    /* The node is found and marked under one hold of the lock, so no pointer
+     * to it outlives the lock. */
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n && !found; n = n->NextAll) {
+        PDEVICE_OBJECT d;
+        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { n->EnumPending = found = TRUE; break; }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    if (!found) { WhLog("host: IoInvalidateDeviceRelations on an unknown device %p\n", device); return; }
+    queueWorker();
+}
+
+/* ------------------------------------------------ removal and restart on request */
+
+NTSTATUS WhNodeRemove(ULONG number)
+{
+    WH_NODE *root, *n, *next;
+    NTSTATUS status = STATUS_SUCCESS;
+    WhPnpLock();
+    root = nodeByNumber(number);
+    if (!root || root->State == WH_NODE_REMOVED) { WhPnpUnlock(); return STATUS_NO_SUCH_DEVICE; }
+    if (root->Wait == WH_WAIT_BELOW) {
+        /* Its removal is already under way, held for open handles. */
+        WhLog("host: node %u: removal already held\n", root->Number);
+        WhPnpUnlock();
+        return STATUS_SUCCESS;
+    }
+    /* Every started node of the subtree is asked first; one refusal cancels. */
+    for (n = WhPostOrderFirst(&treeOps, root); n && NT_SUCCESS(status); n = WhPostOrderNext(&treeOps, root, n))
+        if (n->State == WH_NODE_STARTED) {
+            status = WhSendPnp(n->Pdo, IRP_MN_QUERY_REMOVE_DEVICE, NULL, NULL, NULL);
+            WhLog("host: node %u query remove -> %x\n", n->Number, status);
+            if (!NT_SUCCESS(status)) {
+                WH_NODE *m;
+                for (m = WhPostOrderFirst(&treeOps, root); m != n; m = WhPostOrderNext(&treeOps, root, m))
+                    if (m->State == WH_NODE_STARTED) WhSendPnp(m->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
+                WhSendPnp(n->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
+            }
+        }
+    if (NT_SUCCESS(status)) {
+        /* Children first; a node with open handles on a surprise-removed
+         * device at or below it keeps its removal, and so does every node
+         * above it: the root then waits (WH_WAIT_BELOW), and the rest goes
+         * when the handles close. */
+        for (n = WhPostOrderFirst(&treeOps, root); n; n = next) {
+            next = WhPostOrderNext(&treeOps, root, n);
+            if (n == root) break;
+            if (subtreeOpen(n)) continue;
+            if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
+            if (n->State != WH_NODE_REMOVED) removeOne(n);
+            forget(n);                         /* its parent's driver deletes it with the parent */
+        }
+        if (subtreeOpen(root)) holdBelow(root, subtreeOpen(root), WH_NODE_REMOVED);
+        else {
+            if (root->Wait) { root->Wait = 0; --surpriseWaiting; }
+            if (root->State != WH_NODE_REMOVED) removeOne(root);
+            root->State = WH_NODE_REMOVED;
+        }
+    }
+    WhPnpUnlock();
+    return status;
+}
+
+NTSTATUS WhNodeRestart(ULONG number)
+{
+    WH_NODE *n;
+    NTSTATUS status;
+    PCM_RESOURCE_LIST raw, translated;
+    WhPnpLock();
+    n = nodeByNumber(number);
+    if (!n) { WhPnpUnlock(); return STATUS_NO_SUCH_DEVICE; }
+    if (n->Wait) { WhPnpUnlock(); return STATUS_DEVICE_BUSY; }   /* its removal is still held */
+    raw = n->HostPdo ? n->HostPdo->Raw : NULL;
+    translated = n->HostPdo ? n->HostPdo->Translated : NULL;
+    if (n->HostPdo && !n->HostPdo->UsbId && !raw) {
+        /* A PCI function whose resources were never assigned cannot start. */
+        WhPnpUnlock();
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    if (n->State == WH_NODE_STARTED) {
+        /* A stop and start of this device alone, with the resources it
+         * had, as Windows 2000 rebalances: its children stay. */
+        status = WhSendPnp(n->Pdo, IRP_MN_QUERY_STOP_DEVICE, NULL, NULL, NULL);
+        WhLog("host: node %u query stop -> %x\n", n->Number, status);
+        if (!NT_SUCCESS(status)) {
+            WhSendPnp(n->Pdo, IRP_MN_CANCEL_STOP_DEVICE, NULL, NULL, NULL);
+            WhPnpUnlock();
+            return status;
+        }
+        status = WhSendPnp(n->Pdo, IRP_MN_STOP_DEVICE, NULL, NULL, NULL);
+        WhLog("host: node %u stop -> %x\n", n->Number, status);
+        n->State = WH_NODE_STOPPED;
+        countStack(n, -1);
+    } else if (n->State != WH_NODE_REMOVED && n->State != WH_NODE_STOPPED && n->State != WH_NODE_FAILED) {
+        WhPnpUnlock();
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    if (n->State != WH_NODE_STOPPED && !hasStack(n)) WhNodeChooseDrivers(n);
+    status = WhNodeStart(n, raw, translated);
+    WhPnpRun();
+    WhPnpUnlock();
+    return status;
+}
+
+NTSTATUS WhNodeRescan(ULONG number)
+{
+    WH_NODE *n;
+    NTSTATUS status = STATUS_NO_SUCH_DEVICE;
+    KIRQL old;
+    WhPnpLock();
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n; n = n->NextAll)
+        if ((number == 0xffffffffUL || n->Number == number) && n->State == WH_NODE_STARTED) {
+            n->EnumPending = TRUE;
+            status = STATUS_SUCCESS;
+        }
+    KeReleaseSpinLock(&treeLock, old);
+    WhPnpRun();
+    WhPnpUnlock();
+    return status;
+}
+
+/* --------------------------------------------------------------- shutdown */
+
+/* At the system's shutdown (the host's IRP_MJ_SHUTDOWN): every started
+ * stack gets IRP_MN_SET_POWER for PowerSystemShutdown, children before
+ * their parents, each waited for, so that a host controller driver halts
+ * its controller and hands it back as on Windows 2000. A stack that does
+ * not answer in time is passed over rather than holding the shutdown. */
+void WhShutdown(void)
+{
+    LARGE_INTEGER wait;
+    WH_NODE *root, *n;
+    NTSTATUS locked;
+    ULONG count = 0;
+    wait.QuadPart = -10LL * 1000 * 1000 * 10;  /* 10 s */
+    locked = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait);
+    if (locked != STATUS_SUCCESS) {
+        /* The tree may be changing under a request that does not finish:
+         * walking it unlocked could reach freed nodes, so the power-down is
+         * left out rather than done unsafely. */
+        WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
+        return;
+    }
+    for (root = allNodes; root; root = root->NextAll) {
+        if (root->Parent) continue;
+        for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n)) {
+            POWER_STATE s;
+            NTSTATUS status;
+            if (n->State != WH_NODE_STARTED) continue;
+            s.SystemState = PowerSystemShutdown;
+            status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
+            WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
+            ++count;
+        }
+    }
+    WhLog("host: shutdown: %u stack(s) told\n", count);
+    KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
+}
+
+/* ------------------------------------------------------------ the tree as text */
+
+typedef struct { PCHAR Out; ULONG Used, Capacity; } TEXT;
+
+static void put(TEXT *t, const char *s) { while (*s && t->Used < t->Capacity) t->Out[t->Used++] = *s++; }
+static void putWide(TEXT *t, PCWSTR s) { while (s && *s && t->Used < t->Capacity) t->Out[t->Used++] = (char)(*s < 0x80 && *s >= 0x20 ? *s : '?'), ++s; }
+static void putNumber(TEXT *t, ULONG v)
+{
+    char d[12];
+    int n = 0;
+    do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n && t->Used < t->Capacity) t->Out[t->Used++] = d[--n];
+}
+
+static ULONG depth(WH_NODE *n) { ULONG k = 0; while ((n = n->Parent) != NULL) ++k; return k; }
+
+ULONG WhTreeText(PCHAR buffer, ULONG capacity)
+{
+    TEXT t;
+    WH_NODE *n;
+    ULONG i;
+    t.Out = buffer; t.Used = 0; t.Capacity = capacity;
+    WhPnpLock();
+    for (n = allNodes; n; n = n->NextAll) {
+        /* Parents come before their children in the list; the order of a
+         * pre-order walk is rebuilt here from it. */
+        if (n->Parent) continue;            /* roots: their subtrees follow */
+        {
+            WH_NODE *m = n;
+            while (m) {
+                for (i = depth(m); i; --i) put(&t, "  ");
+                putNumber(&t, m->Number); put(&t, " "); put(&t, stateName(m->State)); put(&t, " ");
+                putWide(&t, m->Function ? m->Function->Service : L"-");
+                for (i = 0; i < m->LowerCount; ++i) { put(&t, " lower:"); putWide(&t, m->Lower[i]->Service); }
+                for (i = 0; i < m->UpperCount; ++i) { put(&t, " upper:"); putWide(&t, m->Upper[i]->Service); }
+                if (m->Wait) put(&t, " (removal held)");
+                put(&t, " "); putWide(&t, m->DeviceId);
+                if (m->InstanceId[0]) { put(&t, " ["); putWide(&t, m->InstanceId); put(&t, "]"); }
+                if (m->Name[0]) { put(&t, " "); putWide(&t, m->Name); }
+                put(&t, "\r\n");
+                if (m->Child) m = m->Child;
+                else {
+                    while (m && m != n && !m->Sibling) m = m->Parent;
+                    m = m && m != n ? m->Sibling : NULL;
+                }
+            }
+        }
+    }
+    WhPnpUnlock();
+    return t.Used;
+}

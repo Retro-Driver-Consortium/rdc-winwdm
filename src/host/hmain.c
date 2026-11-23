@@ -6,6 +6,13 @@
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* The device tree (design record 0003): HOSTCTL tree, eject, restart, rescan, log /saved. */
+#define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_REMOVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
@@ -17,6 +24,98 @@ WH_DRIVER *WhDrivers;
 ULONG WhNtVersion;
 KSPIN_LOCK WhGlobalLock;
 static PDEVICE_OBJECT control;
+
+/* The log as it stood after the shutdown requests, kept in the registry
+ * (flushed after the drivers' shutdown notices) for HOSTCTL log /saved. */
+static void saveLog(void)
+{
+    PCHAR text = WhAlloc(PagedPool, WH_SAVED_LOG);
+    HANDLE key;
+    ULONG n;
+    if (!text) return;
+    n = WhLogCopy(text, WH_SAVED_LOG);
+    if (NT_SUCCESS(WhOpenKey(&key, NULL, WhHostRegistryPath.Buffer, FALSE))) {
+        WhSetValue(key, L"SavedLog", REG_BINARY, text, n);
+        ZwClose(key);
+    }
+    WhFree(text);
+}
+
+static ULONG savedLog(PVOID buffer, ULONG capacity)
+{
+    HANDLE key;
+    ULONG bytes = capacity, type;
+    if (!NT_SUCCESS(WhOpenKey(&key, NULL, WhHostRegistryPath.Buffer, FALSE))) return 0;
+    if (!NT_SUCCESS(WhQueryValue(key, L"SavedLog", &type, buffer, &bytes))) bytes = 0;
+    ZwClose(key);
+    return bytes;
+}
+
+/* PnP requests reach drivers from system threads on Windows 2000, and the
+ * handles a driver opens in its start (its threads') belong to the process
+ * it runs in: requests made through the control device, and the shutdown,
+ * which come in a program's thread, are carried out in a system worker. */
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    KEVENT Done;
+    NTSTATUS (*Action)(ULONG);
+    ULONG Argument;
+    NTSTATUS Status;
+    volatile LONG Parties;             /* the caller and the work item */
+} WH_SYSTEM_CALL;
+
+static void systemRelease(WH_SYSTEM_CALL *c)
+{
+    if (__sync_sub_and_fetch(&c->Parties, 1) == 0) WhFree(c);
+}
+
+static VOID NTAPI systemCall(PVOID context)
+{
+    WH_SYSTEM_CALL *c = context;
+    c->Status = c->Action(c->Argument);
+    KeSetEvent(&c->Done, IO_NO_INCREMENT, FALSE);
+    systemRelease(c);
+}
+
+/* seconds 0: wait until it is done. Otherwise the caller goes on after that
+ * long and the work item finishes on its own. */
+static NTSTATUS inSystem(NTSTATUS (*action)(ULONG), ULONG argument, ULONG seconds)
+{
+    WH_SYSTEM_CALL *c = WhAlloc(NonPagedPool, sizeof(*c));
+    LARGE_INTEGER wait;
+    NTSTATUS status = STATUS_TIMEOUT;
+    if (!c) return STATUS_INSUFFICIENT_RESOURCES;
+    KeInitializeEvent(&c->Done, NotificationEvent, FALSE);
+    c->Action = action;
+    c->Argument = argument;
+    c->Parties = 2;
+    ExInitializeWorkItem(&c->Item, systemCall, c);
+    ExQueueWorkItem(&c->Item, DelayedWorkQueue);
+    wait.QuadPart = -10LL * 1000 * 1000 * (LONGLONG)seconds;
+    if (KeWaitForSingleObject(&c->Done, Executive, KernelMode, FALSE, seconds ? &wait : NULL) == STATUS_SUCCESS)
+        status = c->Status;
+    systemRelease(c);
+    return status;
+}
+
+static NTSTATUS shutdownAll(ULONG unused)
+{
+    (void)unused;
+    WhShutdown();
+    saveLog();
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS nodeRequest(PIRP irp, PIO_STACK_LOCATION s, NTSTATUS (*action)(ULONG))
+{
+    ULONG number;
+    if (s->Parameters.DeviceIoControl.InputBufferLength < 4 || s->Parameters.DeviceIoControl.OutputBufferLength < 4)
+        return STATUS_BUFFER_TOO_SMALL;
+    number = *(PULONG)irp->AssociatedIrp.SystemBuffer;
+    *(PNTSTATUS)irp->AssociatedIrp.SystemBuffer = inSystem(action, number, 0);
+    irp->IoStatus.Information = 4;
+    return STATUS_SUCCESS;
+}
 
 static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
@@ -49,9 +148,23 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         case WH_IOCTL_USB:
             irp->IoStatus.Information = WhUsbList(irp->AssociatedIrp.SystemBuffer, out);
             break;
+        case WH_IOCTL_TREE:
+            irp->IoStatus.Information = WhTreeText(irp->AssociatedIrp.SystemBuffer, out);
+            break;
+        case WH_IOCTL_REMOVE: status = nodeRequest(irp, s, WhNodeRemove); break;
+        case WH_IOCTL_RESTART: status = nodeRequest(irp, s, WhNodeRestart); break;
+        case WH_IOCTL_RESCAN: status = nodeRequest(irp, s, WhNodeRescan); break;
+        case WH_IOCTL_SAVEDLOG:
+            irp->IoStatus.Information = savedLog(irp->AssociatedIrp.SystemBuffer, out);
+            break;
         default:
             status = STATUS_INVALID_DEVICE_REQUEST;
         }
+    } else if (s->MajorFunction == IRP_MJ_SHUTDOWN) {
+        /* The whole of the host's part in the shutdown is bounded: 10 s for
+         * the PnP lock, at most 10 s for each stack, and 120 s in all, after
+         * which the system's shutdown goes on whatever is still running. */
+        if (inSystem(shutdownAll, 0, 120) == STATUS_TIMEOUT) WhLog("host: shutdown: not done in 120 s, going on\n");
     } else if (s->MajorFunction != IRP_MJ_CREATE && s->MajorFunction != IRP_MJ_CLOSE &&
                s->MajorFunction != IRP_MJ_CLEANUP) status = STATUS_INVALID_DEVICE_REQUEST;
     irp->IoStatus.Status = status;
@@ -109,6 +222,21 @@ static void report(HANDLE key, NTSTATUS status, ULONG devices)
     WhSetValue(key, L"HostDevices", REG_DWORD, &devices, 4);
 }
 
+/* After every driver's entry point and the PCI walk: each driver's result.
+ * A driver with hardware IDs that is in no started stack reports
+ * STATUS_NO_SUCH_DEVICE, as before. */
+static void reportAll(HANDLE drivers)
+{
+    WH_DRIVER *d;
+    for (d = WhDrivers; d; d = d->Next) {
+        HANDLE key;
+        NTSTATUS status = d->Status;
+        if (NT_SUCCESS(status) && d->HardwareIds && !d->Devices) status = STATUS_NO_SUCH_DEVICE;
+        WhLog("host: %S in %u stack(s) (%x)\n", d->Service, d->Devices, status);
+        if (NT_SUCCESS(WhOpenKey(&key, drivers, d->Service, FALSE))) { report(key, status, d->Devices); ZwClose(key); }
+    }
+}
+
 static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
 {
     WCHAR value[260], path[300];
@@ -141,8 +269,14 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
         WhWcsAppend(dn, service, WhWcsLen(service) + 16);
         RtlInitUnicodeString(&driver->DriverName, dn);
     }
+    /* An INF of many models (rdcuxhci.inf lists 157 IDs) needs more than a
+     * first guess: the value's size is asked when it does not fit. */
     bytes = 2048;
     driver->HardwareIds = WhAlloc(NonPagedPool, bytes + 4);
+    if (driver->HardwareIds && WhQueryValue(key, L"HardwareIds", &type, driver->HardwareIds, &bytes) == STATUS_BUFFER_OVERFLOW) {
+        WhFree(driver->HardwareIds);
+        driver->HardwareIds = bytes < 0x10000 ? WhAlloc(NonPagedPool, bytes + 4) : NULL;
+    }
     if (driver->HardwareIds && NT_SUCCESS(WhQueryValue(key, L"HardwareIds", &type, driver->HardwareIds, &bytes))) {
         PWCHAR p;
         driver->HardwareIds[bytes / 2] = 0;
@@ -169,12 +303,13 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     driver->Object->DriverInit = (PDRIVER_INITIALIZE)entry;
     status = entry(driver->Object, &driver->RegistryPath);
     WhLog("host: %S DriverEntry -> %x\n", service, status);
-    if (NT_SUCCESS(status)) {
-        status = WhPnpStartDriver(driver);
-        WhLog("host: %S started %u device(s) (%x)\n", service, driver->Devices, status);
-        if (status == STATUS_NO_SUCH_DEVICE && !driver->HardwareIds) status = STATUS_SUCCESS;
+    driver->Status = status;
+    if (!NT_SUCCESS(status)) {
+        /* Not matched to any device: its entry point refused. */
+        WhFree(driver->HardwareIds);
+        driver->HardwareIds = NULL;
     }
-    report(key, status, driver->Devices);
+    report(key, status, 0);
     ZwClose(key);
     return status;
 }
@@ -197,16 +332,21 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhKernelInit();
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) return status;
+    WhTickInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
     status = WhCreateBusDriver(hostDispatch);
     if (!NT_SUCCESS(status)) return status;
+    WhBusInit();
     RtlInitUnicodeString(&name, L"\\Device\\WdmHost");
     status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &control);
     if (!NT_SUCCESS(status)) return status;
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;
+    /* The hosted stacks are told of the system's shutdown (design record 0003). */
+    status = IoRegisterShutdownNotification(control);
+    if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
     if (!NT_SUCCESS(status)) return STATUS_SUCCESS;
     deleteTree(root, L"Interfaces");
@@ -222,6 +362,11 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
             service[n] = 0;
             hostDriver(drivers, service);
         }
+        /* Every driver is loaded before any device is started, so that a
+         * child a bus driver reports finds its driver whatever the order the
+         * drivers were installed in. */
+        WhPnpStartAll();
+        reportAll(drivers);
         ZwClose(drivers);
     }
     ZwClose(root);

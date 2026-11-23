@@ -132,6 +132,20 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
         if (WhNtVersion < 0x0300 || WhNtVersion == 0x030a) WhNtVersion = 0x0310;   /* NT 3.1 marks its kernel 1.0 */
         if (WhNtVersion == 0x0332) WhNtVersion = 0x0350;
         if (WhNtVersion == 0x0333) WhNtVersion = 0x0351;
+        {
+            /* The image header does not tell NT 3.5 from 3.1: both kernels
+             * mark themselves 1.0 (read from the systems' own NTOSKRNL.EXE).
+             * The build number NT 3.51 and 4.0 export tells those (1057,
+             * 1381); of the two without it, NT 3.5 exports KeTickCount and
+             * NT 3.1 does not. */
+            WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
+            PULONG build = WhModuleExport(kernel, "NtBuildNumber", 0, FALSE);
+            ULONG number = build ? *build & 0x3fff : 0;
+            if (number >= 1381) WhNtVersion = 0x0400;
+            else if (number >= 1057) WhNtVersion = 0x0351;
+            else if (number) WhNtVersion = 0x0350;
+            else WhNtVersion = WhModuleExport(kernel, "KeTickCount", 0, FALSE) ? 0x0350 : 0x0310;
+        }
         WhLog("host: kernel %x.%02x at %p, HAL at %p\n", WhNtVersion >> 8, WhNtVersion & 0xff,
               WhFindModule("ntoskrnl.exe")->Base, WhFindModule("hal.dll")->Base);
     }

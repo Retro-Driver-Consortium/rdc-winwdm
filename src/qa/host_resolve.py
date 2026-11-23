@@ -1,0 +1,115 @@
+"""How WDMHOST.SYS resolves a hosted driver's imports on NT 3.1 to 4.0.
+
+For each import list and each system, every name is resolved in the order of
+src/host/hexport.c: the host's override table and its HAL configuration
+calls first, on NT 3.1 to 3.51 its exact interlocked routines too, then the
+running kernel's and HAL's own exports, then the host's fallback tables; a name none of them has would make the host refuse the
+image. The host's tables are read from src/host/*.c; the systems' exports
+from each system's own NTOSKRNL.EXE and HAL.DLL, which are not in this
+repository (supply them).
+
+    python3 -I src/qa/host_resolve.py --exports DIR LIST...
+
+DIR holds one folder per system (nt31, nt35, nt351, nt40), each with that
+system's NTOSKRNL.EXE and HAL.DLL as installed. A LIST is a text file with one
+import per line, "module!name" first on the line ("#" starts a comment), the
+form of rdc-usb-windows' scripts/imports/*.allow. Prints, for each list and
+system, how many names the host supplies and which are missing; exit 1 when
+any is missing.
+
+Written for design record 0003. Python 3.5 or later, standard library only.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+SYSTEMS = ("nt31", "nt35", "nt351", "nt40")
+HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host")
+
+
+def pe_exports(path):
+    """The names a PE image exports."""
+    data = open(path, "rb").read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    count, optional = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    table = pe + 24 + optional
+    sections = [struct.unpack_from("<IIII", data, table + 40 * i + 8) for i in range(count)]
+
+    def offset(rva):
+        for size, address, raw_size, raw in sections:
+            if address <= rva < address + max(size, raw_size):
+                return raw + rva - address
+        raise ValueError("%s: RVA %#x outside the sections" % (path, rva))
+
+    directory = offset(struct.unpack_from("<I", data, pe + 24 + 96)[0])
+    names, name_table = struct.unpack_from("<I", data, directory + 24)[0], struct.unpack_from("<I", data, directory + 32)[0]
+    result = set()
+    for i in range(names):
+        at = offset(struct.unpack_from("<I", data, offset(name_table) + 4 * i)[0])
+        result.add(data[at:data.index(b"\0", at)].decode("ascii"))
+    return result
+
+
+def host_table(name):
+    """The names of one of the host's export tables, read from its source."""
+    for file in sorted(os.listdir(HOST)):
+        if file.endswith(".c"):
+            text = open(os.path.join(HOST, file)).read()
+            match = re.search(r"WH_EXPORT %s\[\] = \{(.*?)\{ NULL, NULL \}" % re.escape(name), text, re.S)
+            if match:
+                return set(re.findall(r'"([A-Za-z_0-9]+)"', match.group(1)))
+    raise SystemExit("host table %s not found under %s" % (name, HOST))
+
+
+def read_list(path):
+    names = []
+    for line in open(path):
+        line = line.split("#", 1)[0].strip()
+        if line:
+            names.append(line.split()[0])
+    return names
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--exports", required=True, help="folder with nt31, nt35, nt351 and nt40")
+    parser.add_argument("lists", nargs="+")
+    args = parser.parse_args()
+    first = host_table("WhKernelOverride") | host_table("halBusData")
+    exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
+    fallback = set()
+    for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhHalFallback"):
+        fallback |= host_table(name)
+    systems = {}
+    for system in SYSTEMS:
+        folder = os.path.join(args.exports, system)
+        systems[system] = pe_exports(os.path.join(folder, "NTOSKRNL.EXE")) | pe_exports(os.path.join(folder, "HAL.DLL"))
+    failed = False
+    for path in args.lists:
+        names = read_list(path)
+        for system in SYSTEMS:
+            hosted, missing = 0, []
+            for full in names:
+                name = full.split("!", 1)[-1]
+                if name in first or (system != "nt40" and name in exact):
+                    hosted += 1
+                elif name in systems[system]:
+                    continue
+                elif name in fallback:
+                    hosted += 1
+                else:
+                    missing.append(full)
+            print("%-28s %-6s %3d imports, %2d from the host, missing: %s"
+                  % (os.path.basename(path), system, len(names), hosted, " ".join(missing) or "none"))
+            failed = failed or bool(missing)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

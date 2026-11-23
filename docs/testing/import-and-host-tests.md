@@ -1,5 +1,7 @@
 # The import, the host tests and the text check
 
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
 What was read when the tree was imported and the standards added (roadmap tasks 0.2, 0.4 and 0.5). Each reading here was taken once: single readings. No guest was run and the full build was not run.
 
 ## 1. The import against its `SHA256SUMS`

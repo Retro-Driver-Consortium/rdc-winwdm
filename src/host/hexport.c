@@ -2,6 +2,25 @@
 #include "host.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
+extern const WH_EXPORT WhKernelFallback4[];
+
+/* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
+ * value of the right sign only, not the result (exact from NT 4.0); drivers
+ * written for later systems use the result (read: rdcuxhci.sys numbered two
+ * controllers alike on NT 3.51 and its second device name collided). */
+extern const WH_EXPORT WhExactInterlocked[];
+#define exactInterlocked WhExactInterlocked
+
+/* The HAL's PCI configuration calls, always the host's: they are the HAL's
+ * own wherever it has a handler for the bus, and reach the buses it has
+ * none for (hpnp.c). */
+static const WH_EXPORT halBusData[] = {
+    { "HalGetBusData", (PVOID)WhHalGetBusData },
+    { "HalGetBusDataByOffset", (PVOID)WhHalGetBusDataByOffset },
+    { "HalSetBusData", (PVOID)WhHalSetBusData },
+    { "HalSetBusDataByOffset", (PVOID)WhHalSetBusDataByOffset },
+    { NULL, NULL }
+};
 
 static PVOID lookup(const WH_EXPORT *table, const char *name)
 {
@@ -24,19 +43,24 @@ PVOID WhResolveImport(const char *module, const char *name)
     PVOID p;
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if ((p = lookup(WhKernelOverride, name))) return p;
+        if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
+        if ((p = lookup(halBusData, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;
         if ((p = lookup(WhKernelFallback3, name))) return p;
+        if ((p = lookup(WhKernelFallback4, name))) return p;
         return lookup(WhHalFallback, name);
     }
     if (!WhStrICmp(module, "hal.dll")) {
+        if ((p = lookup(halBusData, name))) return p;
         if ((p = real("hal.dll", name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = lookup(WhHalFallback, name))) return p;
         if ((p = lookup(WhKernelOverride, name))) return p;
-        return lookup(WhKernelFallback, name);
+        if ((p = lookup(WhKernelFallback, name))) return p;
+        return lookup(WhKernelFallback4, name);
     }
     if (!WhStrICmp(module, "portcls.sys")) return lookup(WhPortClsExports, name);
     if (!WhStrICmp(module, "ks.sys")) return lookup(WhKsExports, name);

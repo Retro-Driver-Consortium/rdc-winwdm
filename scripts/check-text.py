@@ -21,6 +21,16 @@ reader sees them:
   -text, and an LF entry that .gitattributes does not give eol=lf are faults,
   so no named file can escape the check unseen.
 
+Every Markdown file must also carry the document notice line as its third
+line, under its title and a blank line (AGENTS.md, "Third-party material and
+provenance"; docs/roadmap.md, question 26), in the one wording of NOTICE
+below. Not held to it: the licence files at the root, by their names in
+NOTICE_LICENSES, a file in NOTICE_EXEMPT below with its reason, and captured
+evidence (anything under a folder of docs/testing/ or under src/qa/evidence/),
+which stays exactly as captured. A NOTICE_EXEMPT entry naming no listed file
+is a fault, and so is a Markdown file .gitattributes marks -text, since
+neither its text nor its notice line would be read.
+
 Before any file is read the detector runs on cases in memory, each with the
 number of faults it must find; a detector whose catching has not been seen to
 work proves nothing by finding a tree clean. A failure of git stops the check,
@@ -67,6 +77,57 @@ EXCEPTIONS = {
 }
 
 
+# The document notice line every Markdown file carries (question 26).
+NOTICE = ("Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 "
+          "(SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.")
+
+# Markdown files that carry no notice line, and why; each covered by
+# LICENSE-docs.md. The licence files and captured evidence are exempt by
+# name and by place.
+NOTICE_LICENSES = {"LICENSE", "LICENSE-docs.md"}
+NOTICE_EXEMPT = {
+    "src/qa/RESULTS.md": "an imported record, kept as it arrived (AGENTS.md, "
+                         "\"What not to do\")",
+}
+
+
+def needs_notice(rel, exempt):
+    """Whether a listed path must carry the document notice line."""
+    if not rel.lower().endswith(".md") or rel in exempt:
+        return False
+    if rel in NOTICE_LICENSES:
+        return False
+    if rel.startswith("src/qa/evidence/"):
+        return False
+    if rel.startswith("docs/testing/") and "/" in rel[len("docs/testing/"):]:
+        return False
+    return True
+
+
+def binary_doc_faults(paths, text_attr):
+    """(path, why) for each Markdown file marked -text: the check would not
+    read it, so its notice line would go unchecked."""
+    return [(rel, "a Markdown file marked -text, so neither its text nor its notice "
+                  "line would be read")
+            for rel in paths
+            if rel.lower().endswith(".md") and text_attr.get(rel) == "unset"]
+
+
+def notice_faults(data):
+    """The faults of one Markdown file's notice: its first line a title, its
+    second blank, its third the notice line exactly."""
+    lines = data.split(b"\n", 3)[:3]
+    lines = [x[:-1] if x.endswith(b"\r") else x for x in lines]
+    while len(lines) < 3:
+        lines.append(None)
+    if lines[0] is None or not lines[0].startswith(b"# "):
+        return ["first line is not a title (\"# ...\"), so the notice line has no place"]
+    if lines[1] != b"" or lines[2] != NOTICE.encode("ascii"):
+        return ["the document notice line is not the third line, under the title and a "
+                "blank line: \"%s\"" % NOTICE]
+    return []
+
+
 def exception_faults(table, paths, deleted, text_attr, eol_attr):
     """(path, why) for each entry of an exceptions table that would let a
     file escape the check: one naming no listed file, one deleted from the
@@ -105,6 +166,52 @@ EXCEPTION_CASES = [
     ("an entry deleted from the working tree", "deleted.sh", 1),
     ("an entry marked -text", "binary.sh", 1),
     ("an LF entry without eol=lf", "no-eol.sh", 1),
+]
+
+
+# The notice check's cases: (what, path, bytes, faults expected), a path
+# exempt giving 0 whatever its bytes.
+NOTICE_GOOD = b"# T\r\n\r\n" + NOTICE.encode("ascii") + b"\r\n\r\nText.\r\n"
+NOTICE_CASES = [
+    ("a document with the notice line", "docs/a.md", NOTICE_GOOD, 0),
+    ("a document with the notice line and nothing after it", "a.md",
+     b"# T\r\n\r\n" + NOTICE.encode("ascii"), 0),
+    ("a document with no notice line", "docs/a.md", b"# T\r\n\r\nText.\r\n", 1),
+    ("a document with the notice line a word short", "docs/a.md",
+     NOTICE_GOOD.replace(b" 4.0 ", b" "), 1),
+    ("a document with the notice line without its year", "docs/a.md",
+     NOTICE_GOOD.replace(b"(c) 2026 ", b"(c) "), 1),
+    ("a document with the notice line given another year", "docs/a.md",
+     NOTICE_GOOD.replace(b"(c) 2026 ", b"(c) 2025 "), 1),
+    ("a document with the notice line after a second blank line", "docs/a.md",
+     b"# T\r\n\r\n\r\n" + NOTICE.encode("ascii") + b"\r\n", 1),
+    ("a document with no title", "docs/a.md", NOTICE.encode("ascii") + b"\r\n", 1),
+    ("an empty document", "docs/a.md", b"", 1),
+    ("a document in upper case without the line", "DOCS/A.MD", b"# T\r\n", 1),
+    ("a LICENSE file without the line", "LICENSE-docs.md", b"# T\r\n", 0),
+    ("a document whose name starts with LICENSE, in a folder, without the line",
+     "docs/LICENSE-docs.md", b"# T\r\n", 1),
+    ("a document whose name starts with license, without the line",
+     "docs/license-policy.md", b"# T\r\n", 1),
+    ("a root document whose name starts with LICENSE, without the line",
+     "LICENSE-other.md", b"# T\r\n", 1),
+    ("an exempt record without the line", "src/qa/RESULTS.md", b"# T\r\n", 0),
+    ("a capture under a test record's folder", "docs/testing/r/log.md", b"# T\r\n", 0),
+    ("a capture under src/qa/evidence", "src/qa/evidence/log.md", b"# T\r\n", 0),
+    ("a test record itself without the line", "docs/testing/r.md", b"# T\r\n", 1),
+    ("a text file", "docs/a.txt", b"Text.\r\n", 0),
+]
+
+
+# The -text check's cases, on a fake listing: (what, path, faults expected).
+BINARY_TEXT = {"docs/a.md": "unset", "DOCS/B.MD": "unset", "docs/c.md": "auto",
+               "bin/x.sys": "unset", "src/qa/RESULTS.md": "unset"}
+BINARY_CASES = [
+    ("a document marked -text", "docs/a.md", 1),
+    ("a document in upper case marked -text", "DOCS/B.MD", 1),
+    ("an exempt record marked -text", "src/qa/RESULTS.md", 1),
+    ("a document read as text", "docs/c.md", 0),
+    ("a binary marked -text", "bin/x.sys", 0),
 ]
 
 
@@ -192,7 +299,19 @@ def self_test():
             print("ERROR: text check self-test: %s: %d faults found, %d expected. "
                   "The exception check is broken; nothing was checked." % (what, got, want))
             return None
-    return len(CASES) + 1 + len(EXCEPTION_CASES)
+    for what, rel, data, want in NOTICE_CASES:
+        got = len(notice_faults(data)) if needs_notice(rel, NOTICE_EXEMPT) else 0
+        if got != want:
+            print("ERROR: text check self-test: %s: %d faults found, %d expected. "
+                  "The notice check is broken; nothing was checked." % (what, got, want))
+            return None
+    for what, rel, want in BINARY_CASES:
+        got = len(binary_doc_faults([rel], BINARY_TEXT))
+        if got != want:
+            print("ERROR: text check self-test: %s: %d faults found, %d expected. "
+                  "The -text check is broken; nothing was checked." % (what, got, want))
+            return None
+    return len(CASES) + 1 + len(EXCEPTION_CASES) + len(NOTICE_CASES) + len(BINARY_CASES)
 
 
 def git(root, args, stdin=None):
@@ -266,6 +385,11 @@ def main(argv):
 
     report = ["  %s: %s" % (rel, why)
               for rel, why in exception_faults(EXCEPTIONS, paths, deleted, text_attr, eol_attr)]
+    report.extend("  %s: named in NOTICE_EXEMPT but not a listed file" % rel
+                  for rel in sorted(NOTICE_EXEMPT) if rel not in paths)
+    report.extend("  %s: %s" % (rel, why) for rel, why in binary_doc_faults(paths, text_attr))
+
+    noticed = 0
 
     checked = 0
     binary = 0
@@ -287,6 +411,9 @@ def main(argv):
             continue
         kind = EXCEPTIONS.get(rel, (None,))[0]
         found = faults(data, LF if kind == LF else "crlf", kind != NON_ASCII)
+        if needs_notice(rel, NOTICE_EXEMPT):
+            noticed += 1
+            found.extend(notice_faults(data))
         checked += 1
         if len(found) <= 3:
             report.extend("  %s: %s" % (rel, x) for x in found)
@@ -298,15 +425,16 @@ def main(argv):
         return 1
     if report:
         print("ERROR: text check: these files are not ASCII with CRLF line endings and no "
-              "control byte but TAB, CR and LF, or the exceptions are out of step:")
+              "control byte but TAB, CR and LF, a document lacks its notice line, or the "
+              "exceptions are out of step:")
         for r in report:
             print(r)
         print("Write a non-ASCII character out in ASCII. LF endings mostly mean a file was "
               "written or checked out without CRLF.")
         return 1
     print("OK: text check: %d files, ASCII with CRLF line endings (%d of them under a named "
-          "exception); %d files marked -text not read (%d self-test cases)"
-          % (checked, len(EXCEPTIONS), binary, cases))
+          "exception); %d documents with the notice line; %d files marked -text not read "
+          "(%d self-test cases)" % (checked, len(EXCEPTIONS), noticed, binary, cases))
     return 0
 
 

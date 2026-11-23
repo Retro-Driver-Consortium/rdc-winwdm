@@ -1,6 +1,7 @@
 /* NT kernel and HAL services that WDM drivers import but NT 3.1 - 4.0 lack,
  * plus small runtime helpers shared by the host. */
 #include "host.h"
+#include "htree.h"
 
 #undef ExAllocatePoolWithTag
 #undef ExFreePoolWithTag
@@ -124,6 +125,11 @@ NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG b
         else WhCopy(data, info->Data, info->DataLength);
         *bytes = info->DataLength;
         if (type) *type = info->Type;
+    } else if ((status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL) &&
+               got > FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data)) {
+        /* Too small: the size the value needs, for the caller to ask again. */
+        *bytes = got - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+        status = STATUS_BUFFER_OVERFLOW;
     }
     WhFree(info);
     return status;
@@ -374,10 +380,14 @@ static NTSTATUS NTAPI ioWmiRegistrationControl(PDEVICE_OBJECT device, ULONG acti
     return STATUS_SUCCESS;
 }
 
+/* The host reports Windows 2000's WDM 1.10 on NT 3.1 - 4.0 (maintainers:
+ * "Report 1.10 (Recommended)"; design record 0003): the drivers it hosts
+ * take their NT paths, not the Windows 98 ones that WDM 1.00 selects, and
+ * the host gives those paths the Plug and Play manager they expect. Its
+ * USBD stand-in reports Windows 2000's USBDI version to match. */
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    /* The host implements the Windows 2000 (WDM 1.10) driver interfaces. */
-    return major < 1 || (major == 1 && minor <= 0x10);
+    return (BOOLEAN)WhWdmVersionAvailable(major, minor);
 }
 
 static PDEVICE_OBJECT topOf(PDEVICE_OBJECT device)
@@ -386,16 +396,10 @@ static PDEVICE_OBJECT topOf(PDEVICE_OBJECT device)
     return device;
 }
 
-static PDEVICE_OBJECT NTAPI ioGetAttachedDevice(PDEVICE_OBJECT device) { return topOf(device); }
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDevice(PDEVICE_OBJECT device);
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
 
-static PDEVICE_OBJECT NTAPI ioGetAttachedDeviceReference(PDEVICE_OBJECT device)
-{
-    device = topOf(device);
-    ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
-    return device;
-}
-
-static PDEVICE_OBJECT NTAPI ioAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
 {
     KIRQL old;
     PDEVICE_OBJECT top;
@@ -410,10 +414,7 @@ static PDEVICE_OBJECT NTAPI ioAttachDeviceToDeviceStack(PDEVICE_OBJECT source, P
     return top;
 }
 
-static VOID NTAPI ioDetachDevice(PDEVICE_OBJECT target)
-{
-    target->AttachedDevice = NULL;
-}
+
 
 static NTSTATUS NTAPI ioAllocateDriverObjectExtension(PDRIVER_OBJECT object, PVOID id, ULONG size, PVOID *out)
 {
@@ -499,10 +500,15 @@ static VOID NTAPI poStartNextPowerIrp(PIRP irp) { (void)irp; }
 
 static POWER_STATE NTAPI poSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state)
 {
-    WH_PDO *pdo = WhPdoFromDevice(WhBottomDevice(device));
+    WH_NODE *n = WhNodeFromDevice(device);
     POWER_STATE old;
     old.DeviceState = PowerDeviceD0;
-    if (pdo && type == DevicePowerState) { old.DeviceState = pdo->Power; pdo->Power = state.DeviceState; }
+    if (n && type == DevicePowerState) {
+        old.DeviceState = n->Power;
+        n->Power = state.DeviceState;
+        if (n->HostPdo) n->HostPdo->Power = state.DeviceState;
+    }
+    WhNodeRelease(n);
     return old;
 }
 
@@ -861,10 +867,9 @@ const WH_EXPORT WhKernelFallback[] = {
     E("KeQueryTickCount", keQueryTickCountShim),
     E("IoWMIRegistrationControl", ioWmiRegistrationControl),
     E("IoIsWdmVersionAvailable", ioIsWdmVersionAvailable),
-    E("IoGetAttachedDevice", ioGetAttachedDevice),
-    E("IoGetAttachedDeviceReference", ioGetAttachedDeviceReference),
-    E("IoAttachDeviceToDeviceStack", ioAttachDeviceToDeviceStack),
-    E("IoDetachDevice", ioDetachDevice),
+    E("IoGetAttachedDevice", WhIoGetAttachedDevice),
+    E("IoGetAttachedDeviceReference", WhIoGetAttachedDeviceReference),
+
     E("IoAllocateWorkItem", ioAllocateWorkItem),
     E("IoFreeWorkItem", ioFreeWorkItem),
     E("IoQueueWorkItem", ioQueueWorkItem),
@@ -903,9 +908,21 @@ const WH_EXPORT WhKernelFallback[] = {
     { NULL, NULL }
 };
 
+/* Used before the kernel's own on NT 3.1 to 3.51 (hexport.c). */
+const WH_EXPORT WhExactInterlocked[] = {
+    E("InterlockedIncrement", interlockedIncrement),
+    E("InterlockedDecrement", interlockedDecrement),
+    { NULL, NULL }
+};
+
 /* Always used, even when the kernel exports the name. */
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);
+
 const WH_EXPORT WhKernelOverride[] = {
     E("IoCreateDevice", WhIoCreateDevice),
+    E("IoDeleteDevice", WhIoDeleteDevice),
+    E("IoDetachDevice", WhIoDetachDevice),
+    E("IoAttachDeviceToDeviceStack", WhIoAttachDeviceToDeviceStack),
     E("KeCancelTimer", keCancelTimer),
     E("IoReportResourceUsage", ioReportResourceUsageShim),
     E("IoRegisterDriverReinitialization", ioRegisterDriverReinitialization),
@@ -939,8 +956,11 @@ const WH_EXPORT WhKernelFallback2[] = {
     { NULL, NULL }
 };
 
+void WhCallbackInit(void);
+
 NTSTATUS WhKernelInit(void)
 {
     KeInitializeSpinLock(&timerLock);
+    WhCallbackInit();
     return STATUS_SUCCESS;
 }

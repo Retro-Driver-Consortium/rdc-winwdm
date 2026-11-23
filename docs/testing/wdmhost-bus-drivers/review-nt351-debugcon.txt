@@ -1,0 +1,996 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fa4f0000
+host: kernel 3.51 at 80100000, HAL at 80400000
+host: loading rdcuxhci from \SystemRoot\System32\drivers\rdcuxhci.sys
+host: mapped rdcuxhci.sys at fcc94000 (491520 bytes, alignment 20/20)
+host: rdcuxhci DriverEntry -> 0
+host: loading wkbus from \SystemRoot\System32\drivers\wkbus.sys
+host: mapped wkbus.sys at fcc8b000 (32768 bytes, alignment 1000/1000)
+wkbus: DriverEntry service wkbus
+wkbus: control device 00000000
+host: wkbus DriverEntry -> 0
+host: loading wkfilt from \SystemRoot\System32\drivers\wkbus.sys
+wkbus: DriverEntry service wkfilt
+host: wkfilt DriverEntry -> 0
+host: rdcuxhci matches PCI 0:5.0 PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01
+host:   64-bit BAR 0: ffffffff efff8004 as the HAL left it
+host:   interrupt line 10 -> vector 3a irql 17
+host:   memory efff8000 length 4000
+host: INF settings of PCI\VEN_1B36&DEV_000D (rdcuxhci) applied to node 0
+host: node 0 function rdcuxhci AddDevice -> 0
+rdcuxhci: hcd: controller PnP minor=00000009
+rdcuxhci: hcd: controller PnP minor=00000009
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: counters start=00000001
+rdcuxhci: counters start=00000001
+rdcuxhci: counters size=00000518
+rdcuxhci: counters size=00000518
+rdcuxhci: counters VA low=FCC61C78
+rdcuxhci: counters VA low=FCC61C78
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00000000 00000000
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00000000 00000000
+host: DMA adapter master=1 sg=1 max=ffffffff map registers=524289
+host: common buffer 409600 bytes at fcbd9000 (48a000)
+host: common buffer 4608 bytes at fcbd7000 (488000)
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: CAPLENGTH/HCIVERSION dword=01000040
+rdcuxhci: CAPLENGTH/HCIVERSION dword=01000040
+rdcuxhci: HCIVERSION=00000100
+rdcuxhci: HCIVERSION=00000100
+rdcuxhci: CAPLENGTH=00000040
+rdcuxhci: CAPLENGTH=00000040
+rdcuxhci: MaxSlots=00000040
+rdcuxhci: MaxSlots=00000040
+rdcuxhci: MaxPorts=00000008
+rdcuxhci: MaxPorts=00000008
+rdcuxhci: MaxIntrs=00000010
+rdcuxhci: MaxIntrs=00000010
+rdcuxhci: scratchpad buffers=00000000
+rdcuxhci: scratchpad buffers=00000000
+rdcuxhci: context size=00000020
+rdcuxhci: context size=00000020
+rdcuxhci: PPC=00000000
+rdcuxhci: PPC=00000000
+rdcuxhci: AC64 (recorded, unused)=00000001
+rdcuxhci: AC64 (recorded, unused)=00000001
+rdcuxhci: RTSOFF=00001000
+rdcuxhci: RTSOFF=00001000
+rdcuxhci: DBOFF=00002000
+rdcuxhci: DBOFF=00002000
+rdcuxhci: xECP dwords=00000008
+rdcuxhci: xECP dwords=00000008
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000000
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000000
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: handoff: no legacy capability, status=00000008
+rdcuxhci: handoff: no legacy capability, status=00000008
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000001
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000001
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: PAGESIZE=00000001
+rdcuxhci: PAGESIZE=00000001
+rdcuxhci: MaxSlotsEn=00000020
+rdcuxhci: MaxSlotsEn=00000020
+rdcuxhci: layout total bytes=00064000
+rdcuxhci: layout total bytes=00064000
+rdcuxhci: port power: ports transitioned to powered=00000000
+rdcuxhci: port power: ports transitioned to powered=00000000
+rdcuxhci: port power: managed ports powered=00000008
+rdcuxhci: port power: managed ports powered=00000008
+rdcuxhci: port power: ports held unpowered=00000000
+rdcuxhci: port power: ports held unpowered=00000000
+rdcuxhci: port power: ports that did not reach target=00000000
+rdcuxhci: port power: ports that did not reach target=00000000
+rdcuxhci: No Op command issued at TRB=0048B000
+rdcuxhci: No Op command issued at TRB=0048B000
+rdcuxhci: No Op submit status=00000000
+rdcuxhci: No Op submit status=00000000
+rdcuxhci: init complete, USBSTS=00000008
+rdcuxhci: init complete, USBSTS=00000008
+rdcuxhci: command ring PA=0048B000
+rdcuxhci: command ring PA=0048B000
+rdcuxhci: event ring PA=0048C000
+rdcuxhci: event ring PA=0048C000
+rdcuxhci: hcd: interrupt routing, decision=00000003
+rdcuxhci: hcd: interrupt routing, decision=00000003
+rdcuxhci: hcd: interrupt routing probe, this function at device=00000005
+rdcuxhci: hcd: interrupt routing probe, this function at device=00000005
+rdcuxhci: hcd: interrupt routing probe, 00:1F.0 bytes=00000002
+rdcuxhci: hcd: interrupt routing probe, 00:1F.0 bytes=00000002
+rdcuxhci: hcd: interrupt routing probe, raw count=00000001
+rdcuxhci: hcd: interrupt routing probe, raw count=00000001
+rdcuxhci: hcd: interrupt routing probe, raw level=0000000A
+rdcuxhci: hcd: interrupt routing probe, raw level=0000000A
+rdcuxhci: hcd: interrupt routing probe, raw vector=0000000A
+rdcuxhci: hcd: interrupt routing probe, raw vector=0000000A
+rdcuxhci: hcd: no-route offer, decision=00000003
+rdcuxhci: hcd: no-route offer, decision=00000003
+rdcuxhci: hcd: no-route offer, GSI=FFFFFFFF
+rdcuxhci: hcd: no-route offer, GSI=FFFFFFFF
+rdcuxhci: hcd: no-route offer, grant=00000002
+rdcuxhci: hcd: no-route offer, grant=00000002
+rdcuxhci: EnableInterrupts: the controller was already holding events, pending=00000001
+rdcuxhci: EnableInterrupts: the controller was already holding events, pending=00000001
+rdcuxhci: event: command completion, code=00000001
+rdcuxhci: event: command completion, code=00000001
+rdcuxhci: No Op self-test completion matched TRB=0048B000
+rdcuxhci: No Op self-test completion matched TRB=0048B000
+rdcuxhci: No Op self-test completion code=00000001
+rdcuxhci: No Op self-test completion code=00000001
+rdcuxhci: M86 S 0001 0000 0001 00000000 00000001 00000000 00000000 00000000 00000001 00000001 00000000 cD3
+rdcuxhci: M86 S 0001 0000 0001 00000000 00000001 00000000 00000000 00000000 00000001 00000001 00000000 cD3
+host: interface 3abf6f2d-71c4-462a-8a92-1e6861e6af27 \DosDevices\WDMIF0 -> \Device\WdmPdo0
+host: interface \DosDevices\WDMIF0 enabled (0)
+rdcuxhci: hcd: root hub PDO created
+rdcuxhci: hcd: root hub PDO created
+host: node 0 rdcuxhci start device -> 0
+rdcuxhci: hcd: power minor, type, state=00020001
+rdcuxhci: hcd: power minor, type, state=00020001
+rdcuxhci: hcd: controller PnP minor=00000014
+rdcuxhci: hcd: controller PnP minor=00000014
+host: PCI 0:6.0 (1b36:0001) is not shown by the HAL: read with mechanism 1
+host: wkfilt matches PCI 0:6.0 PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00
+host:   memory fea15000 length 100
+host:   interrupt line 10 -> vector 3a irql 17
+host: INF settings of PCI\VEN_1B36&DEV_0001&CC_0604 (wkfilt) applied to node 1
+wkbus: AddDevice service wkfilt pdo fcbd6030 id PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 (00000000)
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 added fcbd5e40 over fcbd6030
+host: node 1 upper filter wkfilt AddDevice -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x09
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x00
+host: node 1 (raw) start device -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 power 0x02 type 0 state 1 action 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x14
+host: wkbus matches PCI 0:7.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
+host:   memory fffbf000 length 1000
+host:   port d000 length 100
+host: INF settings of PCI\VEN_1B36&DEV_0005 (wkbus) applied to node 2
+wkbus: AddDevice service wkbus pdo fcbd68f0 id PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 (00000000)
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 added fcbd4e20 over fcbd68f0
+host: node 2 function wkbus AddDevice -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x09
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x00
+wkbus: bus start below 00000000
+wkbus: bus child 1 created fcbd5d10
+wkbus: bus child 2 created fcbd4cf0
+host: node 2 wkbus start device -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 power 0x02 type 0 state 1 action 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x14
+host: PCI 1:1.0 (1b36:0001) is not shown by the HAL: read with mechanism 1
+host: wkfilt matches PCI 1:1.0 PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00
+host:   memory fe800000 length 100
+host:   interrupt line 11 -> vector 3b irql 16
+host: INF settings of PCI\VEN_1B36&DEV_0001&CC_0604 (wkfilt) applied to node 3
+wkbus: AddDevice service wkfilt pdo fcbd3030 id PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 (00000000)
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 added fcbd2e40 over fcbd3030
+host: node 3 upper filter wkfilt AddDevice -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x09
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x00
+host: node 3 (raw) start device -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 power 0x02 type 0 state 1 action 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x14
+host: rdcuxhci matches PCI 2:1.0 PCI\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01
+host: PCI 2:1.0 is behind a bridge: firmware BARs
+host:   memory fe600000 length 4000
+host:   interrupt line 11 -> vector 3b irql 16
+host: INF settings of PCI\VEN_1B36&DEV_000D (rdcuxhci) applied to node 4
+host: node 4 function rdcuxhci AddDevice -> 0
+rdcuxhci: hcd: controller PnP minor=00000009
+rdcuxhci: hcd: controller PnP minor=00000009
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: hcd: controller PnP minor=00000000
+rdcuxhci: counters start=00000002
+rdcuxhci: counters start=00000002
+rdcuxhci: counters size=00000518
+rdcuxhci: counters size=00000518
+rdcuxhci: counters VA low=FCBA9C78
+rdcuxhci: counters VA low=FCBA9C78
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00066000 00000000
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00066000 00000000
+host: DMA adapter master=1 sg=1 max=ffffffff map registers=524289
+host: common buffer 409600 bytes at fe37a000 (301000)
+host: common buffer 4608 bytes at fcb83000 (434000)
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: RdcUsbDmaStaging, effective=00000000
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: start, map registers granted=00080001
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: CAPLENGTH/HCIVERSION dword=01000040
+rdcuxhci: CAPLENGTH/HCIVERSION dword=01000040
+rdcuxhci: HCIVERSION=00000100
+rdcuxhci: HCIVERSION=00000100
+rdcuxhci: CAPLENGTH=00000040
+rdcuxhci: CAPLENGTH=00000040
+rdcuxhci: MaxSlots=00000040
+rdcuxhci: MaxSlots=00000040
+rdcuxhci: MaxPorts=00000008
+rdcuxhci: MaxPorts=00000008
+rdcuxhci: MaxIntrs=00000010
+rdcuxhci: MaxIntrs=00000010
+rdcuxhci: scratchpad buffers=00000000
+rdcuxhci: scratchpad buffers=00000000
+rdcuxhci: context size=00000020
+rdcuxhci: context size=00000020
+rdcuxhci: PPC=00000000
+rdcuxhci: PPC=00000000
+rdcuxhci: AC64 (recorded, unused)=00000001
+rdcuxhci: AC64 (recorded, unused)=00000001
+rdcuxhci: RTSOFF=00001000
+rdcuxhci: RTSOFF=00001000
+rdcuxhci: DBOFF=00002000
+rdcuxhci: DBOFF=00002000
+rdcuxhci: xECP dwords=00000008
+rdcuxhci: xECP dwords=00000008
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000000
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000000
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: handoff: no legacy capability, status=00000008
+rdcuxhci: handoff: no legacy capability, status=00000008
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000001
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000001
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci:   port count=00000004
+rdcuxhci:   slot type=00000000
+rdcuxhci:   slot type=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci:   PSI entries=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: unclaimed ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2-only ports=00000000
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: USB3 orphan ports=00000000
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: port map: debug capability offset=00000000
+rdcuxhci: PAGESIZE=00000001
+rdcuxhci: PAGESIZE=00000001
+rdcuxhci: MaxSlotsEn=00000020
+rdcuxhci: MaxSlotsEn=00000020
+rdcuxhci: layout total bytes=00064000
+rdcuxhci: layout total bytes=00064000
+rdcuxhci: port power: ports transitioned to powered=00000000
+rdcuxhci: port power: ports transitioned to powered=00000000
+rdcuxhci: port power: managed ports powered=00000008
+rdcuxhci: port power: managed ports powered=00000008
+rdcuxhci: port power: ports held unpowered=00000000
+rdcuxhci: port power: ports held unpowered=00000000
+rdcuxhci: port power: ports that did not reach target=00000000
+rdcuxhci: port power: ports that did not reach target=00000000
+rdcuxhci: No Op command issued at TRB=00302000
+rdcuxhci: No Op command issued at TRB=00302000
+rdcuxhci: No Op submit status=00000000
+rdcuxhci: No Op submit status=00000000
+rdcuxhci: init complete, USBSTS=00000008
+rdcuxhci: init complete, USBSTS=00000008
+rdcuxhci: command ring PA=00302000
+rdcuxhci: command ring PA=00302000
+rdcuxhci: event ring PA=00303000
+rdcuxhci: event ring PA=00303000
+rdcuxhci: hcd: interrupt routing, decision=00000003
+rdcuxhci: hcd: interrupt routing, decision=00000003
+rdcuxhci: hcd: interrupt routing probe, this function at device=FFFFFFFF
+rdcuxhci: hcd: interrupt routing probe, this function at device=FFFFFFFF
+rdcuxhci: hcd: interrupt routing probe, 00:1F.0 bytes=00000002
+rdcuxhci: hcd: interrupt routing probe, 00:1F.0 bytes=00000002
+rdcuxhci: hcd: interrupt routing probe, raw count=00000001
+rdcuxhci: hcd: interrupt routing probe, raw count=00000001
+rdcuxhci: hcd: interrupt routing probe, raw level=0000000B
+rdcuxhci: hcd: interrupt routing probe, raw level=0000000B
+rdcuxhci: hcd: interrupt routing probe, raw vector=0000000B
+rdcuxhci: hcd: interrupt routing probe, raw vector=0000000B
+rdcuxhci: hcd: no-route offer, decision=00000003
+rdcuxhci: hcd: no-route offer, decision=00000003
+rdcuxhci: hcd: no-route offer, GSI=FFFFFFFF
+rdcuxhci: hcd: no-route offer, GSI=FFFFFFFF
+rdcuxhci: hcd: no-route offer, grant=00000002
+rdcuxhci: hcd: no-route offer, grant=00000002
+rdcuxhci: No Op self-test completion matched TRB=00302000
+rdcuxhci: No Op self-test completion matched TRB=00302000
+rdcuxhci: No Op self-test completion code=00000001
+rdcuxhci: No Op self-test completion code=00000001
+rdcuxhci: M86 S 0002 0000 0002 00000000 00000001 00000000 00000000 00000000 00000001 00000001 00000000 cD5
+rdcuxhci: M86 S 0002 0000 0002 00000000 00000001 00000000 00000000 00000000 00000001 00000001 00000000 cD5
+host: interface 3abf6f2d-71c4-462a-8a92-1e6861e6af27 \DosDevices\WDMIF1 -> \Device\WdmPdo4
+host: interface \DosDevices\WDMIF1 enabled (0)
+rdcuxhci: hcd: root hub PDO created
+rdcuxhci: hcd: root hub PDO created
+host: node 4 rdcuxhci start device -> 0
+rdcuxhci: hcd: power minor, type, state=00020001
+rdcuxhci: hcd: power minor, type, state=00020001
+rdcuxhci: hcd: controller PnP minor=00000014
+rdcuxhci: hcd: controller PnP minor=00000014
+rdcuxhci: hcd: controller PnP minor=00000007
+rdcuxhci: hcd: controller PnP minor=00000007
+host: node 0 bus relations: 1 reported, 1 new
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: root hub PDO PnP minor=00000015
+rdcuxhci: hcd: root hub PDO PnP minor=00000015
+host: INF settings of USB\RDCUXHCI_ROOT_HUB (rdcuxhci) applied to node 5
+host: node 5 child of 0: USB\RDCUXHCI_ROOT_HUB (USB 3 Root Hub (RDC)) instance 0 -> rdcuxhci
+rdcuxhci: hcd: root hub FDO attached
+rdcuxhci: hcd: root hub FDO attached
+host: node 5 function rdcuxhci AddDevice -> 0
+rdcuxhci: hcd: root hub FDO PnP minor=00000009
+rdcuxhci: hcd: root hub FDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: root hub FDO PnP minor=00000000
+rdcuxhci: hcd: root hub FDO PnP minor=00000000
+rdcuxhci: hcd: root hub PDO PnP minor=00000000
+rdcuxhci: hcd: root hub PDO PnP minor=00000000
+host: interface f18a0e88-c30c-11d0-8815-00a0c906bed8 \DosDevices\WDMIF2 -> \Device\RDCURH1
+host: interface \DosDevices\WDMIF2 enabled (0)
+host: node 5 rdcuxhci start device -> 0
+rdcuxhci: hcd: root hub FDO PnP minor=00000014
+rdcuxhci: hcd: root hub FDO PnP minor=00000014
+rdcuxhci: hcd: root hub PDO PnP minor=00000014
+rdcuxhci: hcd: root hub PDO PnP minor=00000014
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x07 relations 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x07 relations 0
+wkbus: bus relations: 2 object(s), 0 from below
+host: node 2 bus relations: 2 reported, 2 new
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x0c
+wkbus: child 1 pnp 0x0c
+wkbus: child 1 pnp 0x09
+wkbus: child 1 pnp 0x15
+host: INF settings of WKBUS\CHILD (wkfilt) applied to node 6
+host: INF settings of WKBUS\CHILD (wkbus) applied to node 6
+host: node 6 child of 2: WKBUS\CHILD1 (WKBUS test child 1) instance 1 -> wkbus
+wkbus: AddDevice service wkbus pdo fcbd5d10 id WKBUS\CHILD1 (00000000)
+wkbus: func WKBUS\CHILD1 added fcb80e20 over fcbd5d10
+host: node 6 function wkbus AddDevice -> 0
+wkbus: AddDevice service wkfilt pdo fcbd5d10 id WKBUS\CHILD1 (00000000)
+wkbus: filt WKBUS\CHILD1 added fcb81c40 over fcb80e20
+host: node 6 upper filter wkfilt AddDevice -> 0
+wkbus: filt WKBUS\CHILD1 pnp 0x09
+wkbus: func WKBUS\CHILD1 pnp 0x09
+wkbus: child 1 pnp 0x09
+wkbus: filt WKBUS\CHILD1 pnp 0x00
+wkbus: func WKBUS\CHILD1 pnp 0x00
+wkbus: child 1 pnp 0x00
+wkbus: func start below 00000000
+wkbus: func property HardwareID: 00000000 length 52 "WKBUS\CHILD1"
+wkbus: func property HardwareID: + "WKBUS\CHILD"
+wkbus: func property CompatibleIDs: 00000000 length 30 "WKBUS\GENERIC"
+wkbus: func property DeviceDescription: 00000000 length 38 "WKBUS test child 1"
+wkbus: func property Address: 00000000 1
+wkbus: func property UINumber: 00000000 1
+wkbus: func property BusNumber: 00000000 0
+wkbus: func property LocationInformation: 00000000 length 26 "WKBUS slot 1"
+wkbus: func property PhysicalDeviceObjectName: 00000000 length 34 "\Device\00000001"
+wkbus: func property DriverKeyName: 00000000 length 48 "WKBUS#CHILD1#370CABD5&1"
+wkbus: func device key: open 00000000, WkBusSeen=1 00000000
+wkbus: func driver key: open 00000000, WkBusSeen=1 00000000
+host: interface c3a4d959-fb6d-49a7-b427-a97eb5df7df2 \DosDevices\WDMIF3 -> \Device\00000001
+wkbus: func register interface 00000000 \DosDevices\WDMIF3
+host: interface \DosDevices\WDMIF3 enabled (0)
+wkbus: func interface on 00000000
+wkbus: child 1 pnp 0x08
+wkbus: func query interface: 00000000 size 20 version 1 number 1
+host: node 6 wkbus start device -> 0
+wkbus: filt WKBUS\CHILD1 pnp 0x14
+wkbus: func WKBUS\CHILD1 pnp 0x14
+wkbus: child 1 pnp 0x14
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x0c
+wkbus: child 2 pnp 0x0c
+wkbus: child 2 pnp 0x09
+wkbus: child 2 pnp 0x15
+host: INF settings of WKBUS\CHILD (wkfilt) applied to node 7
+host: INF settings of WKBUS\CHILD (wkbus) applied to node 7
+host: node 7 child of 2: WKBUS\CHILD2 (WKBUS test child 2) instance 2 -> wkbus
+wkbus: AddDevice service wkbus pdo fcbd4cf0 id WKBUS\CHILD2 (00000000)
+wkbus: func WKBUS\CHILD2 added fcb7fe20 over fcbd4cf0
+host: node 7 function wkbus AddDevice -> 0
+wkbus: AddDevice service wkfilt pdo fcbd4cf0 id WKBUS\CHILD2 (00000000)
+wkbus: filt WKBUS\CHILD2 added fcb7fc40 over fcb7fe20
+host: node 7 upper filter wkfilt AddDevice -> 0
+wkbus: filt WKBUS\CHILD2 pnp 0x09
+wkbus: func WKBUS\CHILD2 pnp 0x09
+wkbus: child 2 pnp 0x09
+wkbus: filt WKBUS\CHILD2 pnp 0x00
+wkbus: func WKBUS\CHILD2 pnp 0x00
+wkbus: child 2 pnp 0x00
+wkbus: func start below 00000000
+wkbus: func property HardwareID: 00000000 length 52 "WKBUS\CHILD2"
+wkbus: func property HardwareID: + "WKBUS\CHILD"
+wkbus: func property CompatibleIDs: 00000000 length 30 "WKBUS\GENERIC"
+wkbus: func property DeviceDescription: 00000000 length 38 "WKBUS test child 2"
+wkbus: func property Address: 00000000 2
+wkbus: func property UINumber: 00000000 2
+wkbus: func property BusNumber: 00000000 0
+wkbus: func property LocationInformation: 00000000 length 26 "WKBUS slot 2"
+wkbus: func property PhysicalDeviceObjectName: 00000000 length 34 "\Device\00000002"
+wkbus: func property DriverKeyName: 00000000 length 48 "WKBUS#CHILD2#370CABD5&2"
+wkbus: func device key: open 00000000, WkBusSeen=2 00000000
+wkbus: func driver key: open 00000000, WkBusSeen=2 00000000
+host: interface c3a4d959-fb6d-49a7-b427-a97eb5df7df2 \DosDevices\WDMIF4 -> \Device\00000002
+wkbus: func register interface 00000000 \DosDevices\WDMIF4
+host: interface \DosDevices\WDMIF4 enabled (0)
+wkbus: func interface on 00000000
+wkbus: child 2 pnp 0x08
+wkbus: func query interface: 00000000 size 20 version 1 number 2
+host: node 7 wkbus start device -> 0
+wkbus: filt WKBUS\CHILD2 pnp 0x14
+wkbus: func WKBUS\CHILD2 pnp 0x14
+wkbus: child 2 pnp 0x14
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 pnp 0x07 relations 0
+rdcuxhci: hcd: controller PnP minor=00000007
+rdcuxhci: hcd: controller PnP minor=00000007
+host: node 4 bus relations: 1 reported, 1 new
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: root hub PDO PnP minor=00000015
+rdcuxhci: hcd: root hub PDO PnP minor=00000015
+host: INF settings of USB\RDCUXHCI_ROOT_HUB (rdcuxhci) applied to node 8
+host: node 8 child of 4: USB\RDCUXHCI_ROOT_HUB (USB 3 Root Hub (RDC)) instance 0 -> rdcuxhci
+rdcuxhci: hcd: root hub FDO attached
+rdcuxhci: hcd: root hub FDO attached
+host: node 8 function rdcuxhci AddDevice -> 0
+rdcuxhci: hcd: root hub FDO PnP minor=00000009
+rdcuxhci: hcd: root hub FDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: root hub FDO PnP minor=00000000
+rdcuxhci: hcd: root hub FDO PnP minor=00000000
+rdcuxhci: hcd: root hub PDO PnP minor=00000000
+rdcuxhci: hcd: root hub PDO PnP minor=00000000
+host: interface f18a0e88-c30c-11d0-8815-00a0c906bed8 \DosDevices\WDMIF5 -> \Device\RDCURH2
+host: interface \DosDevices\WDMIF5 enabled (0)
+host: node 8 rdcuxhci start device -> 0
+rdcuxhci: hcd: root hub FDO PnP minor=00000014
+rdcuxhci: hcd: root hub FDO PnP minor=00000014
+rdcuxhci: hcd: root hub PDO PnP minor=00000014
+rdcuxhci: hcd: root hub PDO PnP minor=00000014
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: devices addressed=00000000
+rdcuxhci: devices addressed=00000000
+rdcuxhci: slots enabled=00000000
+rdcuxhci: slots enabled=00000000
+rdcuxhci: port speed decoded - high speed=00000000
+rdcuxhci: port speed decoded - high speed=00000000
+rdcuxhci: port speed decoded - full speed=00000000
+rdcuxhci: port speed decoded - full speed=00000000
+rdcuxhci: port speed decoded - low speed=00000000
+rdcuxhci: port speed decoded - low speed=00000000
+rdcuxhci: slot context speed - high speed=00000000
+rdcuxhci: slot context speed - high speed=00000000
+rdcuxhci: slot context speed - full speed=00000000
+rdcuxhci: slot context speed - full speed=00000000
+rdcuxhci: slot context speed - low speed=00000000
+rdcuxhci: slot context speed - low speed=00000000
+rdcuxhci: slot speed disagreeing with port speed=00000000
+rdcuxhci: slot speed disagreeing with port speed=00000000
+rdcuxhci: endpoints opened=00000000
+rdcuxhci: endpoints opened=00000000
+rdcuxhci: select endpoints requested=00000000
+rdcuxhci: select endpoints requested=00000000
+rdcuxhci: select endpoints refused=00000000
+rdcuxhci: select endpoints refused=00000000
+rdcuxhci: endpoint refusals - type=00000000
+rdcuxhci: endpoint refusals - type=00000000
+rdcuxhci: endpoint refusals - params=00000000
+rdcuxhci: endpoint refusals - params=00000000
+rdcuxhci: endpoint refusals - ring pool=00000000
+rdcuxhci: endpoint refusals - ring pool=00000000
+rdcuxhci: endpoint configure failures=00000000
+rdcuxhci: endpoint configure failures=00000000
+rdcuxhci: endpoints refused - no bandwidth=00000000
+rdcuxhci: endpoints refused - no bandwidth=00000000
+rdcuxhci: endpoints refused - no resources=00000000
+rdcuxhci: endpoints refused - no resources=00000000
+rdcuxhci: URBs refused - malformed=00000000
+rdcuxhci: URBs refused - malformed=00000000
+rdcuxhci: selects failed=00000000
+rdcuxhci: selects failed=00000000
+rdcuxhci: fatal controller status=00000000
+rdcuxhci: fatal controller status=00000000
+rdcuxhci: transfer events for no open endpoint=00000000
+rdcuxhci: transfer events for no open endpoint=00000000
+rdcuxhci: interrupt mask failures=00000000
+rdcuxhci: interrupt mask failures=00000000
+rdcuxhci: commands the engine gave up on=00000000
+rdcuxhci: commands the engine gave up on=00000000
+rdcuxhci: transfers submitted=00000000
+rdcuxhci: transfers submitted=00000000
+rdcuxhci: transfers completed=00000000
+rdcuxhci: transfers completed=00000000
+rdcuxhci: transfers cancelled=00000000
+rdcuxhci: transfers cancelled=00000000
+rdcuxhci: iso packets answered=00000000
+rdcuxhci: iso packets answered=00000000
+rdcuxhci: iso missed service errors=00000000
+rdcuxhci: iso missed service errors=00000000
+rdcuxhci: iso packet errors=00000000
+rdcuxhci: iso packet errors=00000000
+rdcuxhci: hubs started by the bus=00000000
+rdcuxhci: hubs started by the bus=00000000
+rdcuxhci: topology: hub descriptors folded=00000000
+rdcuxhci: topology: hub descriptors folded=00000000
+rdcuxhci: topology: hub descriptors malformed=00000000
+rdcuxhci: topology: hub descriptors malformed=00000000
+rdcuxhci: topology: hub slots marked=00000000
+rdcuxhci: topology: hub slots marked=00000000
+rdcuxhci: topology: nodes dropped=00000000
+rdcuxhci: topology: nodes dropped=00000000
+rdcuxhci: topology: behind-hub devices addressed=00000000
+rdcuxhci: topology: behind-hub devices addressed=00000000
+rdcuxhci: topology: behind-hub opens=00000000
+rdcuxhci: topology: behind-hub opens=00000000
+rdcuxhci: topology: behind-hub refused - too deep=00000000
+rdcuxhci: topology: behind-hub refused - too deep=00000000
+rdcuxhci: topology: TT pairs programmed=00000000
+rdcuxhci: topology: TT pairs programmed=00000000
+rdcuxhci: port speed decoded - superspeed=00000000
+rdcuxhci: port speed decoded - superspeed=00000000
+rdcuxhci: slot context speed - superspeed=00000000
+rdcuxhci: slot context speed - superspeed=00000000
+rdcuxhci: port rate above gen 1 - superspeedplus=00000000
+rdcuxhci: port rate above gen 1 - superspeedplus=00000000
+rdcuxhci: superspeed: warm resets=00000000
+rdcuxhci: superspeed: warm resets=00000000
+rdcuxhci: superspeed: hot resets converted to warm=00000000
+rdcuxhci: superspeed: hot resets converted to warm=00000000
+rdcuxhci: superspeed: links given up=00000000
+rdcuxhci: superspeed: links given up=00000000
+rdcuxhci: superspeed: usb 3 devices on usb 2.0=00000000
+rdcuxhci: superspeed: usb 3 devices on usb 2.0=00000000
+rdcuxhci: superspeed: BOS reads failed=00000000
+rdcuxhci: superspeed: BOS reads failed=00000000
+rdcuxhci: superspeed: endpoints refused - ESIT=00000000
+rdcuxhci: superspeed: endpoints refused - ESIT=00000000
+rdcuxhci: hold: paired=00000000
+rdcuxhci: hold: paired=00000000
+rdcuxhci: hold: unidentified=00000000
+rdcuxhci: hold: unidentified=00000000
+rdcuxhci: hold: orphan=00000000
+rdcuxhci: hold: orphan=00000000
+rdcuxhci: hold: released=00000000
+rdcuxhci: hold: released=00000000
+rdcuxhci: hold: companion visits by another device=00000000
+rdcuxhci: hold: companion visits by another device=00000000
+rdcuxhci: hold: requests refused=00000000
+rdcuxhci: hold: requests refused=00000000
+rdcuxhci: hold: dropped by a controller reset=00000000
+rdcuxhci: hold: dropped by a controller reset=00000000
+rdcuxhci: superspeed hubs: started=00000000
+rdcuxhci: superspeed hubs: started=00000000
+rdcuxhci: superspeed hubs: halves paired=00000000
+rdcuxhci: superspeed hubs: halves paired=00000000
+rdcuxhci: superspeed hubs: refused - hub depth=00000000
+rdcuxhci: superspeed hubs: refused - hub depth=00000000
+rdcuxhci: superspeed hubs: port warm resets=00000000
+rdcuxhci: superspeed hubs: port warm resets=00000000
+rdcuxhci: superspeed hubs: port links given up=00000000
+rdcuxhci: superspeed hubs: port links given up=00000000
+rdcuxhci: superspeed hubs: port config errors=00000000
+rdcuxhci: superspeed hubs: port config errors=00000000
+rdcuxhci: superspeed hubs: superspeedplus devices=00000000
+rdcuxhci: superspeed hubs: superspeedplus devices=00000000
+rdcuxhci: superspeed hubs: rates without an ID=00000000
+rdcuxhci: superspeed hubs: rates without an ID=00000000
+rdcuxhci: iso pages built=00000000
+rdcuxhci: iso pages built=00000000
+rdcuxhci: iso pages refused - budget=00000000
+rdcuxhci: iso pages refused - budget=00000000
+rdcuxhci: iso pages refused - memory=00000000
+rdcuxhci: iso pages refused - memory=00000000
+rdcuxhci: iso pages retired=00000000
+rdcuxhci: iso pages retired=00000000
+rdcuxhci: iso budget counted=00000000
+rdcuxhci: iso budget counted=00000000
+rdcuxhci: iso page largest request TRBs=00000000
+rdcuxhci: iso page largest request TRBs=00000000
+rdcuxhci: iso page largest request packets=00000000
+rdcuxhci: iso page largest request packets=00000000
+rdcuxhci: iso BEI TDs=00000000
+rdcuxhci: iso BEI TDs=00000000
+rdcuxhci: pdo ghost starts=00000000
+rdcuxhci: pdo ghost starts=00000000
+rdcuxhci: pdo ghost answers=00000000
+rdcuxhci: pdo ghost answers=00000000
+rdcuxhci: pdo ghost held=00000000
+rdcuxhci: pdo ghost held=00000000
+rdcuxhci: URBs served - short header=00000000
+rdcuxhci: URBs served - short header=00000000
+rdcuxhci: event: port status change on port=00000005
+rdcuxhci: event: port status change on port=00000005
+rdcuxhci: event: port status change on port=00000005
+rdcuxhci: event: port status change on port=00000005
+rdcuxhci: hcd: port reset, location/ok/speed=00050103
+rdcuxhci: hcd: port reset, location/ok/speed=00050103
+rdcuxhci: command: completion matched outstanding TRB=0048B010
+rdcuxhci: command: completion matched outstanding TRB=0048B010
+rdcuxhci: hcd: enable slot, code/slot=00000101
+rdcuxhci: hcd: enable slot, code/slot=00000101
+rdcuxhci: command: completion matched outstanding TRB=0048B020
+rdcuxhci: command: completion matched outstanding TRB=0048B020
+rdcuxhci: hcd: port reset, location/ok/speed=00050103
+rdcuxhci: hcd: port reset, location/ok/speed=00050103
+rdcuxhci: command: completion matched outstanding TRB=00302010
+rdcuxhci: command: completion matched outstanding TRB=00302010
+rdcuxhci: hcd: enable slot, code/slot=00000101
+rdcuxhci: hcd: enable slot, code/slot=00000101
+rdcuxhci: command: completion matched outstanding TRB=00302020
+rdcuxhci: command: completion matched outstanding TRB=00302020
+rdcuxhci: hcd: address device, ok=00000001
+rdcuxhci: hcd: address device, ok=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: hcd: device descriptor, idVendor/idProduct=06270001
+rdcuxhci: hcd: device descriptor, idVendor/idProduct=06270001
+rdcuxhci: hcd: configuration descriptor, bytes=00000022
+rdcuxhci: hcd: configuration descriptor, bytes=00000022
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: hcd: device PDOs created, port/count=00050001
+rdcuxhci: hcd: device PDOs created, port/count=00050001
+rdcuxhci: hcd: address device, ok=00000001
+rdcuxhci: hcd: address device, ok=00000001
+rdcuxhci: hcd: device descriptor, idVendor/idProduct=06270001
+rdcuxhci: hcd: device descriptor, idVendor/idProduct=06270001
+rdcuxhci: hcd: configuration descriptor, bytes=00000022
+rdcuxhci: hcd: configuration descriptor, bytes=00000022
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: hcd: device PDOs created, port/count=00050001
+rdcuxhci: hcd: device PDOs created, port/count=00050001
+rdcuxhci: hcd: device enumerated at location=00000005
+rdcuxhci: hcd: device enumerated at location=00000005
+rdcuxhci: devices addressed=00000001
+rdcuxhci: devices addressed=00000001
+rdcuxhci: slots enabled=00000001
+rdcuxhci: slots enabled=00000001
+rdcuxhci: port speed decoded - high speed=00000001
+rdcuxhci: port speed decoded - high speed=00000001
+rdcuxhci: slot context speed - high speed=00000001
+rdcuxhci: slot context speed - high speed=00000001
+rdcuxhci: hcd: settle, generation settled=00000001
+rdcuxhci: hcd: settle, generation settled=00000001
+rdcuxhci: hcd: device enumerated at location=00000005
+rdcuxhci: hcd: device enumerated at location=00000005
+rdcuxhci: hcd: settle, generation settled=00000001
+rdcuxhci: hcd: settle, generation settled=00000001
+rdcuxhci: hcd: settle, first answer after ms (bits 30-31: why)=000000A0
+rdcuxhci: hcd: settle, first answer after ms (bits 30-31: why)=000000A0
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+host: node 5 bus relations: 1 reported, 1 new
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=00000009
+rdcuxhci: hcd: device PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities, address/parent serial=00050000
+rdcuxhci: hcd: capabilities, address/parent serial=00050000
+rdcuxhci: hcd: device PDO PnP minor=00000015
+rdcuxhci: hcd: device PDO PnP minor=00000015
+host: node 9 child of 5: USB\VID_0627&PID_0001 (QEMU USB Mouse) instance 89126-0000:00:05.0-1 -> no function driver
+host: node 9 USB\VID_0627&PID_0001: no hosted driver
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+host: node 5 bus relations: 1 reported, 0 new
+wkbus: filt WKBUS\CHILD1 pnp 0x07 relations 0
+wkbus: func WKBUS\CHILD1 pnp 0x07 relations 0
+wkbus: child 1 pnp 0x07
+wkbus: filt WKBUS\CHILD2 pnp 0x07 relations 0
+wkbus: func WKBUS\CHILD2 pnp 0x07 relations 0
+wkbus: child 2 pnp 0x07
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: settle, first answer after ms (bits 30-31: why)=00000000
+rdcuxhci: hcd: settle, first answer after ms (bits 30-31: why)=00000000
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+host: node 8 bus relations: 1 reported, 1 new
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=00000009
+rdcuxhci: hcd: device PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities, address/parent serial=00050000
+rdcuxhci: hcd: capabilities, address/parent serial=00050000
+rdcuxhci: hcd: device PDO PnP minor=00000015
+rdcuxhci: hcd: device PDO PnP minor=00000015
+host: node 10 child of 8: USB\VID_0627&PID_0001 (QEMU USB Mouse) instance 89126-0000:00:06.0:01.0:01.0-1 -> no function driver
+host: node 10 USB\VID_0627&PID_0001: no hosted driver
+host: PCI walk: 3 bus(es), 10 function(s), 5 stack(s) started
+host: wkfilt in 4 stack(s) (0)
+host: wkbus in 3 stack(s) (0)
+host: rdcuxhci in 4 stack(s) (0)
+host: WINUSB not present (c0000034)
+wkbus: control remove child 2
+wkbus: bus remove child 2: 00000000
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x07 relations 0
+wkbus: bus relations: 1 object(s), 0 from below
+host: node 2 bus relations: 1 reported, 0 new
+host: node 7 WKBUS\CHILD2 is gone
+wkbus: filt WKBUS\CHILD2 pnp 0x17
+wkbus: func WKBUS\CHILD2 pnp 0x17
+host: interface \DosDevices\WDMIF4 disabled (0)
+wkbus: func interface off 00000000
+wkbus: child 2 pnp 0x17
+host: node 7 surprise removal -> 0
+host: node 7: 1 open handle(s), removal waits for them
+host: node 7: its handles are closed
+wkbus: filt WKBUS\CHILD2 pnp 0x02
+wkbus: func WKBUS\CHILD2 pnp 0x02
+wkbus: child 2 pnp 0x02
+wkbus: child 2 remove: deleted
+host: deletion of fcbd4cf0 waits for fcb7fe20 above it to detach
+host: deferred deletion of fcbd4cf0 done
+host: deletion of fcb7fe20 waits for fcb7fc40 above it to detach
+host: deferred deletion of fcb7fe20 done
+host: node 7 remove -> 0
+wkbus: control: the next bus start fails
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x05
+host: node 2 query stop -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x04
+host: node 2 stop -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x09
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x00
+wkbus: bus start below 00000000
+wkbus: bus start failed as asked
+host: node 2 wkbus start device -> c0000001
+host: node 2 failed with children: they go first
+wkbus: filt WKBUS\CHILD1 pnp 0x17
+wkbus: func WKBUS\CHILD1 pnp 0x17
+host: interface \DosDevices\WDMIF3 disabled (0)
+wkbus: func interface off 00000000
+wkbus: child 1 pnp 0x17
+host: node 6 surprise removal -> 0
+wkbus: filt WKBUS\CHILD1 pnp 0x02
+wkbus: func WKBUS\CHILD1 pnp 0x02
+wkbus: child 1 pnp 0x02
+wkbus: child 1 remove: kept, still present
+host: deletion of fcb80e20 waits for fcb81c40 above it to detach
+host: deferred deletion of fcb80e20 done
+host: node 6 remove -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x02
+wkbus: bus remove: deleting 1 child(ren)
+host: node 5 shutdown power -> 0
+rdcuxhci: hcd: power minor, type, state=00020006
+rdcuxhci: hcd: power minor, type, state=00020006
+rdcuxhci: hcd: power minor, type, state=00020104
+rdcuxhci: hcd: power minor, type, state=00020104
+rdcuxhci: quiesce: halted, USBSTS=00000001
+rdcuxhci: quiesce: halted, USBSTS=00000001
+rdcuxhci: SuspendController: halted, USBCMD=00000000
+rdcuxhci: SuspendController: halted, USBCMD=00000000
+rdcuxhci: save: declined - the controller does not declare FSC, HCIVERSION=00000100
+rdcuxhci: save: declined - the controller does not declare FSC, HCIVERSION=00000100
+host: node 0 shutdown power -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 power 0x02 type 0 state 6 action 4
+host: node 1 shutdown power -> 0
+wkbus: filt PCI\VEN_1B36&DEV_0001&SUBSYS_00000000&REV_00 power 0x02 type 0 state 6 action 4
+host: node 3 shutdown power -> 0
+host: node 8 shutdown power -> 0
+rdcuxhci: hcd: power minor, type, state=00020006
+rdcuxhci: hcd: power minor, type, state=00020006
+rdcuxhci: hcd: power minor, type, state=00020104
+rdcuxhci: hcd: power minor, type, state=00020104
+rdcuxhci: quiesce: halted, USBSTS=00000001
+rdcuxhci: quiesce: halted, USBSTS=00000001
+rdcuxhci: SuspendController: halted, USBCMD=00000000
+rdcuxhci: SuspendController: halted, USBCMD=00000000
+host: node 4 shutdown power -> 0
+host: shutdown: 6 stack(s) told

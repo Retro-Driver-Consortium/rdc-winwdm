@@ -1,0 +1,189 @@
+/* Host test of the driver host's pure Plug and Play logic (src/host/htree.c,
+ * design record 0003): driver ranking by IDs, the PCI walk through bridges,
+ * BAR decoding with 64-bit BARs, the post-order of a teardown and the WDM
+ * version answer.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <string.h>
+#include "../host/htree.h"
+
+static int failures, checks;
+
+#define CHECK(cond) do { ++checks; if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
+
+/* An ASCII multi-string ("a\0b\0\0") as WH_WCHAR. */
+static const WH_WCHAR *wide(const char *text, size_t bytes, WH_WCHAR *out)
+{
+    size_t i;
+    for (i = 0; i < bytes; ++i) out[i] = (unsigned char)text[i];
+    return out;
+}
+#define W(buf, lit) wide(lit, sizeof(lit), buf)
+
+static void testIds(void)
+{
+    WH_WCHAR d[256], h[256], c[256], k[64];
+    const WH_WCHAR *driver = W(d, "PCI\\CC_0C0330\0USB\\RDCUXHCI_ROOT_HUB\0PCI\\VEN_1B36&DEV_000D\0");
+    const WH_WCHAR *hw = W(h, "PCI\\VEN_1B36&DEV_000D&SUBSYS_11001AF4&REV_01\0pci\\ven_1b36&dev_000d\0");
+    const WH_WCHAR *compat = W(c, "PCI\\VEN_1B36&CC_0C03\0PCI\\CC_0C0330\0PCI\\CC_0C03\0");
+    CHECK(WhIdRank(driver, hw, compat) == 1);                       /* second hardware ID, any case */
+    CHECK(WhIdRank(W(d, "PCI\\CC_0C0330\0"), hw, compat) == WH_RANK_COMPATIBLE + 1);
+    CHECK(WhIdRank(W(d, "PCI\\CC_0C0320\0"), hw, compat) == WH_RANK_NONE);
+    CHECK(WhIdRank(NULL, hw, compat) == WH_RANK_NONE);
+    CHECK(WhIdRank(W(d, "WKBUS\\CHILD\0"), W(h, "WKBUS\\CHILD1\0WKBUS\\CHILD\0"), NULL) == 1);
+    CHECK(WhMultiLength(W(h, "AB\0C\0")) == 6);
+    CHECK(WhMultiLength(W(h, "\0")) == 1);
+    CHECK(WhIdEqual(W(h, "usb\\Root_Hub\0"), W(c, "USB\\ROOT_HUB\0")));
+    CHECK(!WhIdEqual(W(h, "USB\\ROOT\0"), W(c, "USB\\ROOT_HUB\0")));
+    CHECK(WhIdKeyName(W(h, "USB\\RDCUXHCI_ROOT_HUB\0"), k, 64) == 21);
+    CHECK(k[3] == '#' && k[21] == 0);
+    CHECK(WhIdKeyName(W(h, "ABCDEF\0"), k, 4) == 3 && k[3] == 0);
+    /* FNV-1a of "A" is 0xc40bf6cc; case does not change a key's hash. */
+    CHECK(WhKeyHash(W(h, "A\0")) == 0xc40bf6ccu);
+    CHECK(WhKeyHash(W(h, "pci#3\0")) == WhKeyHash(W(c, "PCI#3\0")));
+    CHECK(WhKeyHash(W(h, "0\0")) != WhKeyHash(W(c, "1\0")));
+    CHECK(WhKeyHash(NULL) == 2166136261u);
+}
+
+/* A configuration space: bus 0 holds a host bridge, a multifunction device
+ * with functions 0 and 2, a bridge to bus 5, an unconfigured bridge
+ * (secondary 0) and a bridge naming bus 0 again; bus 5 a bridge to bus 9 and
+ * a device; bus 9 an xHCI and a bridge back to bus 5. */
+typedef struct { unsigned bus, slot, function, header, secondary; } FAKE;
+static const FAKE fakes[] = {
+    { 0, 0, 0, 0x00, 0 },
+    { 0, 1, 0, 0x80, 0 }, { 0, 1, 2, 0x00, 0 },
+    { 0, 2, 0, 0x01, 5 },
+    { 0, 3, 0, 0x01, 0 },
+    { 0, 4, 0, 0x01, 0 },
+    { 5, 0, 0, 0x01, 9 }, { 5, 1, 0, 0x00, 0 },
+    { 9, 0, 0, 0x00, 0 }, { 9, 1, 0, 0x01, 5 },
+    { 7, 0, 0, 0x00, 0 },                       /* not behind any bridge: not reached */
+};
+#define FAKES (sizeof(fakes) / sizeof(fakes[0]))
+static unsigned reads;
+
+static WH_U32 fakeRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, WH_U32 offset)
+{
+    size_t i;
+    (void)context;
+    ++reads;
+    for (i = 0; i < FAKES; ++i)
+        if (fakes[i].bus == bus && fakes[i].slot == slot && fakes[i].function == function) {
+            if (offset == 0) return 0x00d1b36u;
+            if (offset == 0x0c) return fakes[i].header << 16;
+            if (offset == 0x18) return (fakes[i].secondary << 8) | bus;
+            return 0;
+        }
+    return 0xffffffffu;
+}
+
+static char order[256];
+static void fakeVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
+{
+    char item[16];
+    (void)context;
+    sprintf(item, "%u:%u.%u ", bus, slot, function);
+    strcat(order, item);
+}
+
+static void testWalk(void)
+{
+    WH_PCI_WALK walk;
+    WhPciWalkInit(&walk);
+    WhPciWalkAddBus(&walk, 0);
+    WhPciWalkAddBus(&walk, 0);
+    CHECK(walk.Count == 1);
+    order[0] = 0;
+    CHECK(WhPciWalk(&walk, fakeRead, NULL, fakeVisit, NULL) == 10);
+    CHECK(!strcmp(order, "0:0.0 0:1.0 0:1.2 0:2.0 0:3.0 0:4.0 5:0.0 5:1.0 9:0.0 9:1.0 "));
+    CHECK(walk.Count == 3 && walk.Order[1] == 5 && walk.Order[2] == 9);
+    /* A root the HAL names (bus 7) is walked when it is added. */
+    WhPciWalkInit(&walk);
+    WhPciWalkAddBus(&walk, 7);
+    order[0] = 0;
+    CHECK(WhPciWalk(&walk, fakeRead, NULL, fakeVisit, NULL) == 1);
+    CHECK(!strcmp(order, "7:0.0 "));
+    WhPciWalkAddBus(&walk, 256);
+    CHECK(walk.Count == 1);
+}
+
+static void testBars(void)
+{
+    WH_BAR b;
+    /* I/O BAR of 32 ports at 0xc000, upper bits not implemented. */
+    CHECK(WhBarDecode(0xc001, 0xffe1, 0, 0, &b) == 1);
+    CHECK(b.Kind == WH_BAR_IO && b.Base == 0xc000 && b.Length == 32 && WhBarUsable(&b));
+    /* 32-bit memory, 16 KB, prefetchable. */
+    CHECK(WhBarDecode(0xfebf0008u, 0xffffc008u, 0, 0, &b) == 1);
+    CHECK(b.Kind == WH_BAR_MEM32 && b.Prefetchable && b.Base == 0xfebf0000u && b.Length == 0x4000 && WhBarUsable(&b));
+    /* 64-bit memory below 4 GB (qemu-xhci's BAR 0): two registers. */
+    CHECK(WhBarDecode(0xfebf4004u, 0xffffc004u, 0, 0xffffffffu, &b) == 2);
+    CHECK(b.Kind == WH_BAR_MEM64 && b.Base == 0xfebf4000u && b.Length == 0x4000 && WhBarUsable(&b));
+    /* The same BAR placed above 4 GB: decoded whole, not usable here. */
+    CHECK(WhBarDecode(0x00000004u, 0xffffc004u, 0x8u, 0xffffffffu, &b) == 2);
+    CHECK(b.Base == 0x800000000ull && !WhBarUsable(&b));
+    /* A 64-bit BAR of 8 GB: its length cannot be carried. */
+    CHECK(WhBarDecode(0x0000000cu, 0x0000000cu, 0x0u, 0xfffffffeu, &b) == 2);
+    CHECK(b.Length == 0x200000000ull && !WhBarUsable(&b));
+    /* A 64-bit BAR ending exactly at 4 GB is usable; one byte more is not. */
+    CHECK(WhBarDecode(0xffffc004u, 0xffffc004u, 0, 0xffffffffu, &b) == 2 && WhBarUsable(&b));
+    /* An unimplemented register. */
+    CHECK(WhBarDecode(0, 0, 0, 0, &b) == 1 && b.Kind == WH_BAR_NONE && !WhBarUsable(&b));
+}
+
+typedef struct NODE { const char *Name; struct NODE *Parent, *Child, *Sibling; } NODE;
+static void *firstChild(void *n) { return ((NODE *)n)->Child; }
+static void *nextSibling(void *n) { return ((NODE *)n)->Sibling; }
+static void *parent(void *n) { return ((NODE *)n)->Parent; }
+static const WH_TREE_OPS ops = { firstChild, nextSibling, parent };
+
+static void walkTree(NODE *root, char *out)
+{
+    void *n;
+    out[0] = 0;
+    for (n = WhPostOrderFirst(&ops, root); n; n = WhPostOrderNext(&ops, root, n)) strcat(out, ((NODE *)n)->Name);
+}
+
+static void testPostOrder(void)
+{
+    /* A(B(D,E),C(F)) */
+    NODE a = { "A", NULL, NULL, NULL }, b = { "B", &a, NULL, NULL }, c = { "C", &a, NULL, NULL };
+    NODE d = { "D", &b, NULL, NULL }, e = { "E", &b, NULL, NULL }, f = { "F", &c, NULL, NULL };
+    char out[16];
+    a.Child = &b; b.Sibling = &c; b.Child = &d; d.Sibling = &e; c.Child = &f;
+    walkTree(&a, out);
+    CHECK(!strcmp(out, "DEBFCA"));
+    walkTree(&b, out);                         /* a subtree stops at its root */
+    CHECK(!strcmp(out, "DEB"));
+    walkTree(&f, out);
+    CHECK(!strcmp(out, "F"));
+    CHECK(WhPostOrderFirst(&ops, NULL) == NULL);
+}
+
+static void testVersion(void)
+{
+    CHECK(WhWdmVersionAvailable(1, 0x00));
+    CHECK(WhWdmVersionAvailable(1, 0x05));
+    CHECK(WhWdmVersionAvailable(1, 0x10));
+    CHECK(!WhWdmVersionAvailable(1, 0x20));
+    CHECK(!WhWdmVersionAvailable(6, 0));
+    CHECK(WhWdmVersionAvailable(0, 0xff));
+    CHECK(WH_USBDI_VERSION == 0x300 && WH_USB_VERSION == 0x110);
+}
+
+int main(void)
+{
+    testIds();
+    testWalk();
+    testBars();
+    testPostOrder();
+    testVersion();
+    if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
+    printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
+           "teardown order and the version answer passed.\n", checks);
+    return 0;
+}

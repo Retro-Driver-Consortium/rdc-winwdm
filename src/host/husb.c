@@ -687,6 +687,19 @@ NTSTATUS WhUsbBridgeStart(void)
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
+/* Whether WINUSB's NT driver is loaded, before the bridge registers: it
+ * drives the USB host controllers itself, so the host leaves them alone. */
+BOOLEAN WhUsbBridgePresent(void)
+{
+    UNICODE_STRING name;
+    PDEVICE_OBJECT device;
+    PFILE_OBJECT file;
+    RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
+    if (!NT_SUCCESS(IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device))) return FALSE;
+    ObDereferenceObject(file);
+    return TRUE;
+}
+
 /* WH_IOCTL_USB: the device list. */
 ULONG WhUsbList(PVOID buffer, ULONG capacity)
 {
