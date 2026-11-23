@@ -12,7 +12,6 @@ src/qa/evidence/*.bin -text
 
 # Files whose LF endings the build or a host relies on, each named in
 # scripts/check-text.py with its reason (docs/roadmap.md, question 4).
-SHA256SUMS text eol=lf
 src/installer/DISK.TXT text eol=lf
 src/installer/cloud-build.sh text eol=lf
 src/installer/mkmedia.sh text eol=lf

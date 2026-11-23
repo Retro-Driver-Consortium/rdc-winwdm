@@ -1,4 +1,4 @@
-WINWDM driver host: additional kernel services (src/host/hkernel2.c), QEMU only (worker WD2)
+WINWDM driver host: additional kernel services (src/host/hkernel2.c), QEMU only
 
 The host links these names for hosted drivers when the running kernel does not export them
 (WhKernelFallback3): executive resources (ERESOURCE "Lite" routines; NT 3.1 exports only the older
@@ -89,9 +89,9 @@ Open problem on NT 3.1: in runs 2 and 4 of the four NT 3.1 runs of this build th
 right after the host had started ICHAUD.SYS and before HOSTCTL's next request reached the host
 (STOP 0x0A in PsReturnPoolQuota; STOP 0x1E, access to user address 0026b491 in
 Exi386InterlockedDecrementLong with KiDeliverApc on the stack). Earlier in the same session about ten
-NT 3.1 demand-start runs of the previous builds did not stop, and worker WD had one such stop in four
+NT 3.1 demand-start runs of the previous builds did not stop, and one such stop had been seen in four
 runs before any of this work. The cause has not been found; the stops resemble the NT 3.1 boot-start
 failure described in host-winmm-nt.txt.
 
-Resolved (WD3): the stops came from the host's DriverEntry filling 28 MajorFunction entries of
+Resolved: the stops came from the host's DriverEntry filling 28 MajorFunction entries of
 NT 3.1's 22-entry DRIVER_OBJECT and overwriting the next pool block; see host-nt31-start.txt.

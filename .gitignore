@@ -3,6 +3,10 @@
 # so no binary extension is ignored here: a new file there stays visible.
 /src/build/
 
+# The release listing: src/installer/release.py writes it into each release
+# archive; not tracked (docs/roadmap.md, question 2).
+/SHA256SUMS
+
 # Local reference material and toolchains: never tracked
 external/*
 !external/README.md

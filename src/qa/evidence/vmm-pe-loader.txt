@@ -1,5 +1,4 @@
-WINWDM.386 (VMM backend): PE loader for WDM driver images, first stage. QEMU only (worker WD3,
-23 November 2026)
+WINWDM.386 (VMM backend): PE loader for WDM driver images, first stage. QEMU only
 
 What it does (src/kernel/vxd_loader.c, IOCTL WK_IOCTL_LOAD = 8337201Ch through W32_DEVICEIOCONTROL)
   A Win32 program (src/qa/load_client.c, LOADTEST.EXE) sends the bytes of an x86 .SYS file. The

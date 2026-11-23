@@ -36,6 +36,9 @@ RDC repositories (rdc-usb-core's and rdc-usb-windows's scripts/check-text.ps1,
 rdc-usb-dos's scripts/check-text.py): read, no code copied.
 
 Python 3.5 or later, standard library only.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
 """
 
 import os
@@ -50,8 +53,6 @@ NON_ASCII = "non-ascii"
 
 # Each file held to the rule with one part relaxed, and why.
 EXCEPTIONS = {
-    "SHA256SUMS": (LF, "written by src/installer/release.py with LF endings; "
-                       "whether it stays tracked is question 2"),
     "src/installer/DISK.TXT": (LF, "src/installer/mkmedia.sh adds a CR to every line "
                                    "when it writes the floppy's README.TXT"),
     "src/installer/QEMUAUD.INF": (LF, "the Makefile adds a CR to every line when it "

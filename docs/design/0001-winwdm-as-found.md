@@ -1,6 +1,6 @@
 # 0001 - WINWDM as found
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the standards were merged into `dev` agreeing and its findings written in. A later change is agreed once an independent review agrees it.
 
 ## 1. What this record is
 
@@ -9,7 +9,7 @@ The architecture of the WINWDM 1.1-pre tree as the maintainers placed it, the fi
 ## 2. What it rests on
 
 - The tree itself: `README.md`, `src/Makefile`, the opening comments of the files under `src`, `src/qa/RESULTS.md` and `src/qa/evidence`, read at the import.
-- The scope (maintainers): WDM 1.0 on Windows 3.0 in 386 enhanced mode through Windows 95 and NT 3.1 to 4.0, and NDIS 3.0 to 5.0 (`docs/roadmap.md`, "Decided").
+- The scope (maintainers): WDM 1.0 on Windows 3.0 in 386 enhanced mode through Windows 95 and NT 3.1 to 4.0, and NDIS 3.0 to 5.0, as first set; since then WDM 1.0 is the floor, 1.20 the target, 1.10 first, and NDIS 5.1 the target, 5.0 first (`docs/roadmap.md`, "Decided").
 - Nothing was built or run for this record but the host tests (`docs/testing/import-and-host-tests.md`). Where this record says what a part does on a guest, it repeats what `README.md` or the evidence says, and names it.
 
 ## 3. The parts
@@ -55,7 +55,7 @@ Native NT modules with the framework's names and this project's code: `PORTCLS.S
 
 Facts for Phase 1 and question 6, not conclusions:
 
-- The tree's reference is WDM 6.0 (`README.md`, first paragraph); its default target is 6.0. The scope is WDM 1.0.
+- The tree's reference is WDM 6.0 (`README.md`, first paragraph); its default target is 6.0. WDM 1.0 is the floor, 1.20 the target.
 - Windows 3.0 to 3.11 and Windows 95: the VMM backend's kernel image is read on each (`RESULTS.md`, the first table); unchanged WDM binaries are loaded only by the PE loader's first stage, read on Windows 95 and 98 (`evidence/vmm-pe-loader.txt`), with no client on Windows 3.x (`README.md`).
 - NT 3.1 to 4.0: the NT backend's image is read on each; the driver host is read on NT 3.1 and 4.0, not on 3.50 and 3.51 (`README.md`).
 - NDIS: nothing in the tree. The MinGW-w64 DDK headers the build uses carry `ndis*.h` (`licenses/MinGW-w64.txt`), unused.

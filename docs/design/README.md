@@ -1,6 +1,6 @@
 # Design records
 
-One numbered record per design, written and agreed before its code (`AGENTS.md`, "How work is done"). The records are agreed under the maintainers' blanket decision once an independent review agrees them (roadmap question 11); until then each is proposed, and its status line is updated when the record is next edited.
+One numbered record per design, written and agreed before its code (`AGENTS.md`, "How work is done"). The records are agreed under the maintainers' blanket decision (maintainers: "Existing and future"), which covers this repository (maintainers: "Yes, covers rdc-winwdm (Recommended)") (roadmap question 11), once an independent review agrees them; until then each is proposed, and its status line says which.
 
 ## What a record contains
 
@@ -18,5 +18,5 @@ A record carries no date, copies no code of another project, names no review too
 
 | Record | Title | Status | Roadmap task |
 |---|---|---|---|
-| [0001](0001-winwdm-as-found.md) | WINWDM as found | proposed | 0.2 |
-| [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | proposed (its decision the maintainers') | 6.1 |
+| [0001](0001-winwdm-as-found.md) | WINWDM as found | agreed | 0.2 |
+| [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | agreed (its decisions the maintainers') | 6.1, 6.8 |
