@@ -1,0 +1,108 @@
+WINWDM.386 (VMM backend): PE loader for WDM driver images, first stage. QEMU only (worker WD3,
+23 November 2026)
+
+What it does (src/kernel/vxd_loader.c, IOCTL WK_IOCTL_LOAD = 8337201Ch through W32_DEVICEIOCONTROL)
+  A Win32 program (src/qa/load_client.c, LOADTEST.EXE) sends the bytes of an x86 .SYS file. The
+  VxD maps the image into locked system pages (_PageAllocate), applies the HIGHLOW base
+  relocations, links the imports against the services of the VMM backend and reports every name
+  it lacks ("module!name"; such slots are linked to a stub returning STATUS_NOT_IMPLEMENTED).
+  When nothing is missing (or with "run") it creates a DRIVER_OBJECT with a DRIVER_EXTENSION,
+  calls DriverEntry, sends IRP_MJ_CREATE, one buffered IRP_MJ_DEVICE_CONTROL and IRP_MJ_CLOSE to
+  the driver's first device, calls DriverUnload and frees the pages.
+  Linked names: IoCreateDevice (unnamed devices), IoDeleteDevice, IoAttachDeviceToDeviceStack,
+  IoDetachDevice, IoGetAttachedDevice, IoAllocateIrp, IoFreeIrp, IoInitializeIrp, IoReuseIrp,
+  IofCallDriver, IofCompleteRequest, the four remove-lock routines, RtlInitUnicodeString,
+  RtlInitAnsiString, ExAllocatePool(WithTag), ExFreePool(WithTag) (resident pool), KeGetCurrentIrql,
+  DbgPrint (QEMU debug console), KeInitializeSpinLock, KfAcquire/KfReleaseSpinLock,
+  KefAcquire/KefReleaseSpinLock(At/From)DpcLevel, KfRaiseIrql, KfLowerIrql (DISPATCH_LEVEL =
+  interrupts masked, uniprocessor), Interlocked{Increment,Decrement,Exchange,ExchangeAdd,
+  CompareExchange} (386-safe), READ/WRITE_PORT_UCHAR/USHORT/ULONG, KeStallExecutionProcessor,
+  _allmul/_alldiv/_aulldiv/_allrem/_aullrem/_allshl/_allshr/_aullshr (src/host/hmath.S), memset,
+  memcpy.
+  Test driver src/qa/vmm_load_test.c (WKLOADT.SYS, built by MinGW as an ordinary NT driver,
+  imports DbgPrint, ExAllocatePoolWithTag, ExFreePool, IoCreateDevice, IoDeleteDevice and
+  IofCompleteRequest from NTOSKRNL.EXE): its control code returns input XOR 57444D21h plus the
+  number of creates; for input 12345678h the expected reply is 45701B5Ah.
+
+Runs: QEMU 8.2.2 TCG, -machine pc,acpi=off -cpu pentium2 -m 64, src/qa/w9x_boot.py (copies
+WINWDM.386 to C:\WINDOWS\SYSTEM and adds device=WINWDM.386 to [386Enh], one boot, StartUp batch).
+SHA-256: WINWDM.386 3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea,
+WKLOADT.SYS 45df76601060af3a7347fdddd03ecef11eb6868c8661d842acf3cf26b7f0aaa4,
+LOADTEST.EXE 3d7c751c0fc153a512baadb2d96bc78e428e156872c7650e171e30132d74e6d0,
+ICHAUD.SYS 06f87017fd0ea01e6203418864c6819990edc85ee54ed8199e3f37ccc73a3f15.
+Batch: LOADTEST WKLOADT.SYS, LOADTEST ICHAUD.SYS, LOADTEST ES1370MP.SYS, LOADTEST WKLOADT.SYS.
+
+Windows 95 (w9x/win95q.raw) and Windows 98 (w9x/win98q.raw, run with -nic none) printed the same
+lines; the QEMU debug console of both showed the kit's own start-up checks, then
+"WINWDM loader: image mapped / WKLOADT: DriverEntry / WINWDM loader: DriverEntry succeeded /
+WKLOADT: unloaded" for both test loads. COM1 output (Windows 95):
+  C:\WDMQA\WKLOADT.SYS: 20480 bytes, loader status 00000000, image 20480 bytes, 6 import(s), 0 missing
+  DriverEntry 00000000, 1 device(s)
+  create 00000000, control 00000000 reply 45701b5a (4 bytes), close 00000000, unloaded 1
+  loader test PASS
+  C:\WDMQA\ICHAUD.SYS: 36240 bytes, loader status 00000000, image 36864 bytes, 30 import(s), 11 missing
+  missing:
+  portcls.sys!PcRegisterSubdevice
+  portcls.sys!PcRegisterPhysicalConnection
+  portcls.sys!PcRegisterAdapterPowerManagement
+  portcls.sys!PcAddAdapterDevice
+  portcls.sys!PcNewMiniport
+  portcls.sys!PcNewPort
+  portcls.sys!PcNewRegistryKey
+  portcls.sys!PcNewInterruptSync
+  portcls.sys!PcNewServiceGroup
+  portcls.sys!PcInitializeAdapterDriver
+  portcls.sys!PcGetTimeInterval
+  DriverEntry 00000103, 0 device(s)
+  create 00000103, control 00000103 reply 00000000 (0 bytes), close 00000103, unloaded 0
+  C:\WDMQA\ES1370MP.SYS: 37520 bytes, loader status 00000000, image 40960 bytes, 53 import(s), 31 missing
+  missing:
+  ntoskrnl.exe!IoAllocateWorkItem
+  ntoskrnl.exe!KeInitializeEvent
+  ntoskrnl.exe!IoQueueWorkItem
+  ntoskrnl.exe!KeDelayExecutionThread
+  ntoskrnl.exe!RtlConvertLongToLargeInteger
+  ntoskrnl.exe!IoFreeWorkItem
+  ntoskrnl.exe!ObReferenceObjectByPointer
+  ntoskrnl.exe!PoSetPowerState
+  ntoskrnl.exe!RtlFreeUnicodeString
+  ntoskrnl.exe!IoGetDmaAdapter
+  ntoskrnl.exe!PoStartNextPowerIrp
+  ntoskrnl.exe!KeSetTimer
+  ntoskrnl.exe!KeInitializeDpc
+  ntoskrnl.exe!KeInitializeTimer
+  ntoskrnl.exe!KeCancelTimer
+  ntoskrnl.exe!RtlAnsiStringToUnicodeString
+  HAL.dll!ExAcquireFastMutex
+  HAL.dll!ExReleaseFastMutex
+  portcls.sys!PcNewResourceSublist
+  portcls.sys!PcAddAdapterDevice
+  portcls.sys!PcRegisterSubdevice
+  portcls.sys!PcNewMiniport
+  portcls.sys!PcNewPort
+  portcls.sys!PcRegisterPhysicalConnection
+  portcls.sys!PcRegisterAdapterPowerManagement
+  portcls.sys!PcInitializeAdapterDriver
+  portcls.sys!PcNewInterruptSync
+  portcls.sys!PcNewRegistryKey
+  portcls.sys!PcNewServiceGroup
+  portcls.sys!PcForwardIrpSynchronous
+  portcls.sys!PcDispatchIrp
+  DriverEntry 00000103, 0 device(s)
+  create 00000103, control 00000103 reply 00000000 (0 bytes), close 00000103, unloaded 0
+  C:\WDMQA\WKLOADT.SYS: 20480 bytes, loader status 00000000, image 20480 bytes, 6 import(s), 0 missing
+  DriverEntry 00000000, 1 device(s)
+  create 00000000, control 00000000 reply 45701b5a (4 bytes), close 00000000, unloaded 1
+  loader test PASS
+
+So the first stage maps, relocates, links and runs an unmodified-format NT/WDM driver image
+inside the Windows 9x VMM, and ICHAUD.SYS now lacks only its eleven PortCls imports there
+(ES1370MP.SYS: 31 names, mostly DPCs, timers, work items, events, IoGetDmaAdapter and PortCls).
+Not done (next stages, in this order): the host's PortCls/KS code (src/host/pc*.c) on this
+backend, which needs DPCs and timers (VMM global events and Set_Global_Time_Out), KEVENT waits
+(VMM semaphores), a PCI enumerator and resource assignment (PCI BIOS / configuration mechanism 1,
+already used by the kit's PCI test), interrupts through VPICD (VPICD_Virtualize_IRQ),
+IoGetDmaAdapter with physically contiguous common buffers (_PageAllocate PG_SYS with a 4 GB
+limit), work items, registry keys (VMM _RegOpenKey) and a Win32 or WinMM client path (a 9x wave
+driver that talks to the VxD through DeviceIoControl, like WDMWAVE.DLL on NT). Windows 3.1 needs a
+16-bit client for the loader (the PM API entry point takes no buffers yet); it was not run.

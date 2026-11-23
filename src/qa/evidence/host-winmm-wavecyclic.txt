@@ -1,0 +1,88 @@
+WINWDM driver host: WDMWAVE.DLL over a WaveCyclic port (ES1370MP.SYS) on NT 4.0, QEMU only
+(worker WD3, 23 November 2026)
+
+Report being checked (host-winmm-nt.txt, rebuild-matrix.txt): over ES1370MP.SYS's WaveCyclic port
+the WinMM driver completed buffers too early and QEMU recorded the wrong pitch, while HOSTCTL's
+own KS client played correctly on the same pin.
+
+Setup: NT 4.0 build 1381 (vhd/nt4.raw copy), QEMU 8.2.2 TCG, -cpu pentium -m 64, -device ES1370,
+wav backend at 48 kHz, unchanged ES1370MP.SYS 4.90.2481.1 (SHA-256 0e7d6434...b1b6) with
+WDMA_ENS.INF and PortQuirks 2 (QEMU's ES1370 drops byte writes, see host-es1370-nt4.txt).
+Script: HOSTCTL install ES1370 ... /quirks 2, HOSTCTL start, HOSTCTL wave install, WAVETEST list,
+WAVETEST play (48000/16/2, 44100/16/2, 22050/8/1, 11025/16/1, four 250 ms buffers each),
+WAVETEST control, WAVETEST sound TADA.WAV, HOSTCTL play 2.
+
+1. What the problem was
+The shared test machine ran at a load average of 5 to 7 on two cores. Without -icount QEMU's
+audio timer and the ES1370 DMA follow host real time while the guest is descheduled for whole
+seconds (the WDMWAVE trace below showed its HIGHEST-priority worker idle for 1.2 s and 2.4 s in the
+middle of a stream). A WaveCyclic buffer then keeps playing stale data, so the recordings had
+gaps, repeats and lowered zero-crossing frequencies (e.g. 878/1333 Hz for HOSTCTL's 997/1511 Hz
+tone in the same runs, so HOSTCTL was affected as well). Runs without -icount (e1, e4-e6) are
+therefore not usable for pitch or timing. With "-icount shift=3,sleep=off" the guest's clock and
+QEMU's audio consumption both follow the instruction count and the load no longer matters.
+
+Baseline under -icount with the unchanged main build (WDMHOST.SYS c4ea35f7..., WDMWAVE.DLL
+f3261bf3...), run e8:
+  48000 Hz 16-bit 2 ch: 4 of 4 buffers done in 1112 ms   44100 Hz 16-bit 2 ch: 1112 ms
+  22050 Hz 8-bit 1 ch: 1032 ms                           11025 Hz 16-bit 1 ch: 1042 ms
+  control: 0 failure(s); HOSTCTL play 2: 88200 frames in 2143 ms
+  tone_measure.py --window 0.5: 997.0/1511.0 Hz inside the stereo streams, 997.0/997.0 inside
+  the mono streams, 997.0/1511.0 for HOSTCTL.
+So the main build also plays at the right pitch and in time once the host load is taken out.
+
+2. Defects found and fixed anyway (code review and traces)
+- src/host/pcport.c cyclicUpdate: the miniport position was read before the pin lock was taken.
+  The routine runs both from the 10 ms timer DPC and from a client's IOCTL_KS_WRITE_STREAM at
+  PASSIVE_LEVEL; a position read at PASSIVE_LEVEL and used after the DPC had stored a newer one
+  looked like almost a whole buffer played. The port clamped that to the bytes ahead, completed
+  the queued packets at once and could then overwrite data the hardware had not played. The
+  position is now read under the lock (GetPosition is a DISPATCH_LEVEL call).
+- cyclicUpdate: when the hardware position passed the end of the written data (an underrun),
+  the port kept writing behind it, a whole buffer length before the hardware would reach the
+  new data, and counted the new data as played. It now continues writing at the hardware
+  position (logged as "portcls: underrun ..."); a position up to two notification frames behind
+  the last one is treated as no progress.
+- src/mmdrv/wdmwave.c: a request slot kept the header pointer of its previous request. Once the
+  client's data was all converted, an idle slot passed that stale pointer to retireRender, which
+  then returned every queued header, including ones still playing. The pointer is cleared when
+  the request completes.
+- wdmwave.c: a render pin was set to KSSTATE_RUN before the first request was queued, so a
+  WaveCyclic buffer started on silence; it now runs once requests are queued.
+- wdmwave.c: the pin format is 16-bit stereo whenever the pin offers it (rate as before); the
+  worker converts mono and 8-bit client data. With ES1370MP.SYS's mono and 8-bit pin formats the
+  positions the miniport returned jumped back and forth (non-icount runs: 6820 -> 6380, 9496 ->
+  4656 bytes); its 16-bit stereo streams kept time.
+- wdmwave.c: environment variable WDMWAVE_TRACE=<file> writes a stream trace (open, submit,
+  completion, WOM_DONE with GetTickCount times).
+
+3. Fixed build under -icount (WDMHOST.SYS a17e37cc..., WDMWAVE.DLL 6b260607..., WAVETEST.EXE
+daf9e561...)
+ES1370MP.SYS, run e7:
+  pin formats (trace): 48000/2/16 -> pin 44100/2/16; 22050/1/8 -> pin 22050/2/16;
+                       11025/1/16 -> pin 11025/2/16
+  48000 Hz 16-bit 2 ch: buffers done at 311, 571, 862, 1122 ms, position 48480 samples
+  44100 Hz 16-bit 2 ch: 301, 571, 862, 1112 ms, position 44541 samples
+  22050 Hz 8-bit 1 ch: 301, 541, 822, 1072 ms, position 22440 samples
+  11025 Hz 16-bit 1 ch: 281, 551, 802, 1052 ms, position 11330 samples
+  (no header before its data could have played: each stream starts with about 80 ms of prefilled
+  WaveCyclic buffer, so the last header returns 50-120 ms after 1000 ms)
+  control: loop x3 + tail 861 ms (800 expected), pause held 500 ms, reset 10 ms, 0 failure(s)
+  sndPlaySound TADA.WAV: TRUE, 1392 ms; HOSTCTL play 2: 88200 frames in 2243 ms
+  QEMU recording, 0.5 s windows: 997.0/1511.0 (0.0-1.0 s, 48 kHz client), 997.0/1511.0 (1.5 s,
+  44.1 kHz), 997.0/997.0 (2.5 s, 22.05 kHz 8-bit mono), 997.0/997.0 (3.5 s, 11.025 kHz mono),
+  997.0/1511.0 (7.0-8.5 s, HOSTCTL); windows containing a stream boundary, the pause test or
+  TADA.WAV read lower. The port logged 0 underruns; its 25 silence fills were all after the last
+  packet of a stream.
+ICHAUD.SYS on AC'97 (WavePci, regression), run i1:
+  48000/44100/22050 8-bit mono/11025 mono: 4 of 4 buffers in 992, 1002, 1002, 1012 ms, positions
+  exact; control 0 failure(s); sndPlaySound TADA 1302 ms; SNDREC32 exit 0; kstest 0 failure(s)
+Capture with -audiodev none (QEMU supplies silence, so byte counts and timing only):
+  AC'97 (r1):  22050/16/1 88200 of 88200 bytes 2263 ms; 48000/16/2 384000 bytes 2023 ms;
+               11025/8/1 11025 bytes 1703 ms
+  ES1370 (r2): 22050/16/1 88200 of 88200 bytes 2393 ms; 44100/16/2 352800 bytes 2243 ms;
+               11025/8/1 11025 bytes 1302 ms
+Result: WinMM playback and capture over the WaveCyclic port pass for pitch, order and timing
+under -icount. Without -icount on a loaded machine both builds and HOSTCTL suffer from guest
+stalls; the fixed build was not shown to be better or worse there (the runs were too noisy to
+compare). NT 3.1 was not rerun with ES1370MP.SYS.

@@ -1,0 +1,72 @@
+WINWDM driver host on NT 3.1: the start-up stops (STOP 0x0A / 0x1E) and the boot-start stop,
+QEMU only (worker WD3, 23 November 2026)
+
+Symptom (host-kernel-services.txt, host-winmm-nt.txt): NT 3.1 stopped in about half of the runs
+right after "HOSTCTL start" (STOP 0x0A in PsReturnPoolQuota, STOP 0x1E in
+Exi386InterlockedDecrementLong with KiDeliverApc on the stack), and every time the host was a
+system-start or automatic service (STOP 0x0A in ExAllocatePool).
+
+How it was found
+  QEMU 8.2.2 TCG, -M pc -cpu pentium -m 64, AC97, nt31/base.raw copy (WINAUDIO.SYS removed), the
+  WINAUDIO agent, src/qa/host_vm.py with "--qemu -gdb tcp:127.0.0.1:1235" and a gdb script that
+  sets hardware breakpoints on KeBugCheckEx (80147ec6) and KeBugCheck (80147ea6) of NT 3.1's
+  NTOSKRNL.EXE (it runs at its image base 80100000) and dumps registers, 32 KB of stack, the PCR and
+  the current thread. Return addresses were matched against NTOSKRNL/HAL exports and an unstripped
+  link of WDMHOST.SYS (build/WDMHOST.SYS.dbg, written next to the driver by the Makefile). The gdb
+  script is src/qa/bugcheck_gdb.py.
+
+  Run s1: STOP 0x0A (00000000, 2, 1, 80116c6f) - a write to address 0 at DISPATCH_LEVEL inside
+          ExAllocatePool, called from DriverEntry -> WhFindSystemModules -> addModule -> WhAlloc,
+          i.e. the second pool allocation the host made.
+  Run s4: the same STOP from DriverEntry -> IoCreateDevice -> ObCreateObject -> ExAllocatePool.
+  (s2 and s3 of the same build passed.) The non-paged pool was already damaged a few
+  instructions into DriverEntry.
+
+  Run d1: breakpoint on the host's DriverEntry, dump of the driver object the I/O manager passed:
+    fe773310: 00900004 ...            Type 4, Size 0x90
+    fe773348 - fe77339f: 22 x 80145326 MajorFunction[0..0x15] (IopInvalidDeviceRequest)
+    fe7733a0: 00410120 ...            header of the next pool block
+  NT 3.1's DRIVER_OBJECT ends after IRP_MJ_SET_SECURITY (0x15): 22 dispatch entries. DriverEntry
+  filled MajorFunction[0..IRP_MJ_MAXIMUM_FUNCTION] with the DDK's value 0x1b, i.e. 28 entries, and
+  wrote six host addresses over the following pool header and block. What that block was decided
+  the symptom: a damaged free list (ExAllocatePool), a header that now carried the quota bit
+  (PsReturnPoolQuota on free) or a damaged IRP/file object (KiDeliverApc ->
+  ExInterlockedDecrementLong). At boot the next block is always the same kind, so boot start
+  always stopped. The host's PCI physical device objects belonged to that driver object, and the
+  out-of-bounds entries were also what NT 3.1's IoCallDriver read for IRP_MJ_POWER (0x16),
+  IRP_MJ_SYSTEM_CONTROL (0x17) and IRP_MJ_PNP (0x1b) sent to them.
+
+Fix (src/host/hdriver.c, hmain.c, hpnp.c)
+  - WhMajorFunctions() derives the entry count from DRIVER_OBJECT.Size (NT 3.1: 22, NT 4.0: 28);
+    the host fills only those entries of the object the I/O manager made.
+  - The PCI physical device objects now belong to a host-made driver object "\Driver\WdmHostBus"
+    with all 28 entries (made the same way as the hosted drivers' objects), so PnP, power and WMI
+    IRPs sent to a PDO reach the host on every NT version.
+  - HOSTCTL boot no longer keeps NT 3.1 on demand start.
+
+Runs with the fixed build (WDMHOST.SYS SHA-256
+85f68edfdf72185b3d1840d556108ba2e82bdf36d37449d2ddb99c159252552a, ICHAUD.SYS 4.90.2509.1)
+
+  Demand start, four runs f1-f4 of: HOSTCTL install ICHAUD ... /inf WDMA_INT.INF, HOSTCTL start,
+  HOSTCTL selftest, HOSTCTL wave install, WAVETEST play, HOSTCTL kstest:
+    every run: selftest 0 failure(s), WAVETEST play 0 failure(s), kstest 0 failure(s), no STOP
+    (gdb breakpoint on KeBugCheckEx not hit). Before the fix 2 of 4 runs of the same script
+    stopped (s1-s4 above; WD2's runs 2 and 4).
+
+  System start ("HOSTCTL boot"), two boots on one disk copy:
+    boot 1: install, HOSTCTL boot ("WDMHOST starts with the kernel (system start)"), wave install
+    boot 2: the host started with the kernel (no STOP), Winlogon's WinMM found the device
+      waveOut devices: 1, waveIn devices: 1
+        out 0: AC'97 Sound Card, formats 00000fff, 2 channel(s), support 0000002c
+    QEMU recording of boot 2 compared with the guest's own files (22,050 Hz originals
+    interpolated to 48 kHz, 0.2 s chunks):
+      TADA.WAV (NT 3.1's logon sound) at 0.0 s: chunks 0.2-1.0 s correlate 0.993-0.996
+        (first 0.2 s chunk 0.47: the ramp-in of the AC'97 output)
+      CHIMES.WAV (SNDREC32 /play /close) at 1.247 s: correlation 0.9945
+    So the NT 3.1 logon sound now plays through the unchanged ICHAUD.SYS.
+
+  Automatic start ("HOSTCTL boot auto"), two boots on one disk copy:
+    boot 2: no STOP; WAVETEST list showed "AC'97 Sound Card" (the host started by the Service
+    Control Manager). Winlogon had already enumerated WinMM devices before the service started,
+    so there was no logon sound, and in this run SNDREC32 /play /close did not open a pin either
+    (QEMU recorded nothing); not investigated further. Use system start (HOSTCTL boot) on NT 3.1.

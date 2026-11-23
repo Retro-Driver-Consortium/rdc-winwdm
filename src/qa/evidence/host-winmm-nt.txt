@@ -1,0 +1,176 @@
+WINWDM driver host: WinMM wave driver (WDMWAVE.DLL), capture, KS events, clocks, allocators,
+stream cancellation and INF AddReg import on native NT, QEMU only (worker WD2, 23 November 2026)
+
+QEMU 8.2.2 (TCG), -M pc -cpu pentium -m 64, IDE system disk, -device AC97 (8086:2415) or ES1370,
+wav audio backend at 48000 Hz (or -audiodev none for capture runs: QEMU then feeds silence to the
+AC'97 PCM-in and microphone voices, so capture is checked for byte counts, timing and completion,
+not content). The guest ran src/qa/qaagent.c from Winlogon; src/qa/host_vm.py drove QEMU.
+Unchanged Microsoft ICHAUD.SYS 4.90.2509.1 / WDMA_INT.INF and ES1370MP.SYS 4.90.2481.1 / WDMA_ENS.INF
+from the tester's Windows Me cabinets (hashes in host-ichaud-nt.txt and host-es1370-nt4.txt).
+Guest programs: HOSTCTL.EXE (src/qa/hostctl.c), WAVETEST.EXE (src/qa/wave_client.c, plain WinMM
+waveOut/waveIn/sndPlaySound calls), the guests' own SNDREC32.EXE.
+
+Setup in each guest
+  HOSTCTL install ICHAUD <dir>\ICHAUD.SYS /inf <dir>\WDMA_INT.INF   (also imports the INF settings)
+  HOSTCTL start
+  HOSTCTL wave install     copies WDMWAVE.DLL to System32 and registers it in [Drivers32]
+                           (NT 4.0: first free waveN entry -> wave1; NT 3.1 loads only "wave", whose
+                           previous value is kept in wdmwave.prev and restored by "wave remove")
+
+==================================================================
+1. WinMM playback through the hosted driver (WAVETEST list / play / control, sndPlaySound, SNDREC32)
+
+Windows NT 4.0 build 1381 (vhd/nt4.raw copy), ICHAUD.SYS on AC'97:
+WDMWAVE.DLL registered as wave1
+waveOut devices: 1, waveIn devices: 1
+  out 0: WINWDM Wave Out 1, formats 00000fff, 2 channel(s), support 0000002c
+  in 0: WINWDM Wave In 1, formats 00000fff, 2 channel(s)
+  buffers done at 240, 491, 741, 981 ms
+48000 Hz 16-bit 2 ch: 4 of 4 buffers done in 981 ms, position 48000 samples
+  buffers done at 250, 491, 751, 991 ms
+44100 Hz 16-bit 2 ch: 4 of 4 buffers done in 991 ms, position 44100 samples
+  buffers done at 270, 500, 761, 1001 ms
+22050 Hz 8-bit 1 ch: 4 of 4 buffers done in 1001 ms, position 22050 samples
+  buffers done at 30, 270, 530, 771 ms
+11025 Hz 16-bit 1 ch: 4 of 4 buffers done in 771 ms, position 11025 samples
+play: 0 failure(s)
+loop header done at 591 ms, tail at 801 ms
+loop x3 + tail: 801 ms (800 expected), position 800 ms, loop done 1
+paused at 950 ms, after 500 ms paused 950 ms
+400 ms buffer with 500 ms pause: 891 ms
+reset: 0 ms, headers done 1 1
+control: 0 failure(s)
+sndPlaySound C:\WINNT4\MEDIA\TADA.WAV: TRUE, 1362 ms
+sndrec32 exit 0
+pin 0: render, up to 2 channel(s), 16-16 bit, 48000-48000 Hz
+QEMU recording of an identical earlier run (src/qa/tone_measure.py out.wav --gap 100):
+  0.000 s + 0.995 s: 997.0 Hz / 1511.0 Hz      48000 Hz 16-bit stereo
+  1.430 s + 2.990 s: 997.0 / 1511.0 then 997.0 / 997.0 (44100 Hz stereo, then 22050 Hz 8-bit mono:
+                     a mono client tone is the left tone on both channels; 0.1 s windows 997 Hz)
+  4.855 s + 1.290 s: TADA.WAV (sndPlaySound)   6.595 s: CHIMES.WAV (SNDREC32 /play /close)
+The 44.1 and 22.05 kHz streams were converted by WDMWAVE.DLL to the pin's only rate, 48 kHz
+(linear interpolation); the pitch is correct in every format.
+
+Windows NT 3.1 build 528 (nt31/base.raw copy, WINAUDIO.SYS removed), ICHAUD.SYS on AC'97:
+WDMWAVE.DLL registered as wave
+waveOut devices: 1, waveIn devices: 1
+  out 0: WINWDM Wave Out 1, formats 00000fff, 2 channel(s), support 0000002c
+  in 0: WINWDM Wave In 1, formats 00000fff, 2 channel(s)
+  buffers done at 270, 510, 750, 990 ms
+48000 Hz 16-bit 2 ch: 4 of 4 buffers done in 990 ms, position 48000 samples
+  buffers done at 270, 510, 750, 990 ms
+44100 Hz 16-bit 2 ch: 4 of 4 buffers done in 990 ms, position 44100 samples
+  buffers done at 270, 510, 750, 990 ms
+22050 Hz 8-bit 1 ch: 4 of 4 buffers done in 990 ms, position 22050 samples
+  buffers done at 270, 510, 750, 990 ms
+11025 Hz 16-bit 1 ch: 4 of 4 buffers done in 990 ms, position 11025 samples
+play: 0 failure(s)
+loop header done at 600 ms, tail at 810 ms
+loop x3 + tail: 810 ms (800 expected), position 800 ms, loop done 1
+paused at 951 ms, after 500 ms paused 951 ms
+400 ms buffer with 500 ms pause: 960 ms
+reset: 0 ms, headers done 1 1
+control: 0 failure(s)
+sndPlaySound C:\WINNT31\TADA.WAV: TRUE, 1515 ms
+QEMU recording (tone_measure.py --gap 60):
+  1.015 s + 0.990 s: 997.0 Hz / 1511.0 Hz   48000 Hz stereo
+  2.990 s + 1.000 s: 997.0 Hz / 1511.0 Hz   44100 Hz stereo
+  4.975 s + 0.985 s: 997.0 Hz / 997.0 Hz    22050 Hz 8-bit mono (and 11025 Hz mono follows)
+  6.960 s + 2.345 s: TADA.WAV (sndPlaySound) and 9.535 s: CHIMES.WAV (SNDREC32)
+  11.250 s + 1.995 s: 997.0 Hz / 1511.0 Hz  HOSTCTL kstest
+NT 3.1's KERNEL32 has no lstrcpynA; WDMWAVE.DLL imports only names NT 3.1 exports (checked with
+the guest's KERNEL32/USER32/ADVAPI32 export tables).
+
+==================================================================
+2. Logon and logoff sounds (NT 4.0): the host starting with the system
+
+First boot: HOSTCTL install ..., HOSTCTL boot (system start), HOSTCTL wave install. Second boot (automatic
+logon, nothing else played): WAVETEST wait 12, WAVETEST list, SNDREC32 /play /close CHIMES.WAV,
+shutdown. QEMU recorded 20.65 s. Cross-correlation with the guest's own media files
+(22050 Hz originals interpolated to 48 kHz):
+  "Windows NT Logon Sound.wav": 0.5 s chunks 2.0 - 7.5 s match at -4 ms offset with correlation
+    0.998 - 1.000; RMS envelope per 0.5 s (original / recording): 402/388 452/439 680/673
+    1160/1152 2911/2932 2584/2555 2698/2697 2978/2973 2821/2801 2491/2483 3185/3171 3934/3922
+    2648/2631 1792/1786 1386/1371 910/902 388/385 204/201 172/170 (the quiet start and tail
+    correlate poorly against QEMU's noise floor).
+  CHIMES.WAV at 9.960 s, correlation 0.9987.
+  "Windows NT Logoff Sound.wav" at 10.691 s (played by Windows at shutdown), correlation 0.9910.
+So the logon sound, an application sound and the logoff sound played through the unchanged
+ICHAUD.SYS with no change to WinMM or the applications.
+
+(WD3: the NT 3.1 stops below were caused by the host overrunning NT 3.1's 22-entry DRIVER_OBJECT
+dispatch table and are fixed; system start and the NT 3.1 logon sound now work, see
+host-nt31-start.txt.)
+NT 3.1: with the host as a system-start or automatic (Service Control Manager) driver NT 3.1
+stopped while the host started on the next boot (STOP 0x0A inside ExAllocatePool, four runs, two
+start types; the same image started on demand after a reboot with the same registry contents played
+normally). The cause was not found. On NT 3.1 "HOSTCTL boot" therefore leaves the host on demand
+start and WDMWAVE.DLL starts it the first time a program enumerates wave devices (not from
+Winlogon, CSRSS or the service controller: asking the SCM from Winlogon stopped NT 3.1 at its start
+screen). Second-boot run: "WAVETEST list" started the host, which then listed
+  out 0: AC'97 Sound Card, in 0: AC'97 Sound Card     (the FriendlyName from WDMA_INT.INF)
+The QEMU recording of that run was lost (the shared host disk was full); playback after an
+on-demand start is covered by section 1. The NT 3.1 logon sound is not played (WinMM in Winlogon
+finds no running host).
+
+==================================================================
+3. Capture (waveIn and KS read stream)
+
+NT 4.0, ICHAUD.SYS, -audiodev none:
+  record 22050 Hz 16-bit 1 ch: 88200 of 88200 bytes in 9 buffers, 2263 ms, position 99666 bytes, peak 0
+  record 48000 Hz 16-bit 2 ch: 384000 of 384000 bytes in 8 buffers, 1992 ms, position 387836 bytes, peak 0
+  record 11025 Hz 8-bit 1 ch: 11025 of 11025 bytes in 5 buffers, 1272 ms
+  HOSTCTL record 1: pin 2 (capture, 48 kHz), captured 192000 bytes (48000 frames) in 40 packets, 1462 ms
+NT 3.1, same: 22050 Hz 16-bit mono 88200 bytes in 2310 ms; 11025 Hz 8-bit stereo 22050 bytes in
+1680 ms; HOSTCTL record 1 captured 48000 frames in 40 packets, 1035 ms.
+The WavePci port fills read requests from the miniport's capture mappings and returns DataUsed;
+the WaveCyclic port copies from the DMA buffer behind the hardware position. Peak 0: QEMU's
+capture source was silence, so recorded content is not verified.
+
+==================================================================
+4. KS events, clock, allocator, cancellation (HOSTCTL kstest, render pin 0 of ICHAUD.SYS)
+
+NT 4.0 and NT 3.1 both reported (NT 3.1 values shown above in section 1):
+  clock create: status 00000000         KSNAME_Clock opened relative to the pin
+  clock time 489 ms at 501 ms ... (NT 4.0)   KSPROPERTY_CLOCK_TIME follows the played bytes
+  end-of-stream event: signaled         KSEVENT_CONNECTION_ENDOFSTREAM after the packet with
+                                        KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM completed
+  looped-streaming position event (1 s): signaled
+  clock position mark (500 ms): signaled
+  clock interval mark (250 ms): 8 signal(s)     (semaphore notification, 2 s stream)
+  correlated time 2000 ms, clock state 3 (RUN)
+  allocator create: status 00000000; allocator status: 4 frame(s) of 4096 bytes, 0 allocated
+  queued request 0..3 after thread exit: error 995 (ERROR_OPERATION_ABORTED)
+The last test queues four write requests on a paused pin from a thread that exits: the I/O manager
+cancels them, the host's cancel routine revokes the WavePci mappings the miniport holds for them
+("revoked 2 mapping(s) of a cancelled request" four times in the host log) and completes them.
+kstest: 0 failure(s) on both systems.
+
+==================================================================
+5. INF AddReg import (ES1370MP.SYS, NT 4.0)
+
+HOSTCTL install ES1370 ... /inf WDMA_ENS.INF /quirks 2 printed
+  "INF settings: 240 value(s) for 10 hardware ID(s)"
+The host logged "host: INF settings of PCI\VEN_1274&DEV_5000 applied"; the device's driver key
+(Services\WDMHOST\Devices\0) then held AssociatedFilters, Driver, NTMPDriver and the
+Drivers\wave|midi|mixer\wdmaud.drv entries of [ES1370.AddReg], and the Wave interface entry got
+FriendlyName "Creative Sound Blaster PCI" and the CLSID of W_ES1370.Interface.Wave.AddReg.
+WAVETEST list showed "out 0: Creative Sound Blaster PCI".
+ICHAUD.SYS: "INF settings: 160 value(s) for 8 hardware ID(s)"; the wave device is named
+"AC'97 Sound Card".
+
+==================================================================
+Problems found and fixed during these runs
+- Microsoft ICHAUD.SYS and ES1370MP.SYS hand the port a DMA channel without a reference for it; the
+  port released it at pin close and the miniport's next stream used freed memory (STOP 0x1E on the
+  second pin). The port now takes its own reference.
+- ICHAUD.SYS released mappings of a closed stream from a pending service call once; closed pins
+  now answer as closed for two seconds before their memory is freed.
+- NT 3.1 does not allocate memory for an image section without file data: the host's zero-
+  initialized data now lives in .data, and the host no longer probes HAL pages with
+  MmIsAddressValid while it locates the HAL.
+- NT 3.1's 12 KB kernel stacks overflowed (double fault) when the registry copy for the INF
+  settings kept its buffers on the stack; they come from pool now.
+- NT 3.1 refuses a DLL loaded by a system process when its PE checksum is wrong
+  (STOP c0000221 naming wdmwave.dll); the build writes the checksum (installer/pe_checksum.py,
+  verified against NT 3.1's and NT 4.0's WINMM.DLL).

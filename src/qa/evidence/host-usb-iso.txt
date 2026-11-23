@@ -1,0 +1,36 @@
+WINWDM driver host: isochronous URBs through WINUSB's SubmitIso (client interface version 4), QEMU only
+
+NT 4.0 (vhd/nt4.raw), QEMU qemu-xhci + usb-audio (46F4:0002, USB Audio 1.0 speaker, 48 kHz 16-bit stereo,
+isochronous OUT 0x01, 192 bytes a millisecond), WINUSB's winusbnt.sys with SubmitIso (USBINST /install),
+HOSTCTL install WKUSBT ... /inf WKUSBT.INF, HOSTCTL boot; after the restart HOSTCTL usbtest.
+WKUSBT.SYS sends 125 URB_FUNCTION_ISOCH_TRANSFER URBs of 16 packets (2 s of a 1 kHz sine), four in flight.
+
+USB devices through WINUSB: 1
+  1: 46F4:0002 class 00/00/00 speed 0, 2 interface(s), "QEMU USB Audio"
+     device descriptor via bridge: status 0, bcdUSB 100, ep0 64 bytes, 1 configuration(s); GET_STATUS 1; INF match: WKUSBT
+host: NT 4.00, 1 hosted device(s)
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe4f1000
+host: kernel 4.00 at 80100000, HAL at 80010000
+host: loading WKUSBT from \SystemRoot\System32\drivers\WKUSBT.SYS
+host: mapped wkusbt.sys at 8066d000 (24576 bytes, alignment 1000/1000)
+host: WKUSBT DriverEntry -> 0
+host: WKUSBT started 0 device(s) (c000000e)
+host: WINUSB client interface version 4, register -> 0
+host: WKUSBT AddDevice -> 0
+host: query capabilities -> 0
+host: WKUSBT start device -> 0
+host: WKUSBT on USB device 1 (46f4:0002) -> 0
+host: USB device 1 46f4:0002 class 00 (QEMU USB Audio), descriptor 0, bcdUSB 100, matches WKUSBT
+device descriptor: 00000000, 18 bytes, 46F4:0002
+GET_DESCRIPTOR device (46F4:00B5 / 0002)             PASS
+GET_DESCRIPTOR configuration (9, then wTotalLength)  PASS
+SELECT_CONFIGURATION (control and streaming interfaces) PASS
+  streaming interface 1 alternate 1: 00000000, 1 pipe(s), endpoint 01, max packet 192
+SELECT_INTERFACE 1/1: an isochronous OUT pipe        PASS
+  URB 0: status 00000000 / 00000000, 0 packet error(s)
+  URB 1: status 00000000 / 00000000, 0 packet error(s)
+  isochronous: 125 URBs (2000 ms of 1 kHz), 125 completed with success, 0 packet error(s)
+125 isochronous OUT URBs of 16 packets, no error     PASS
+RESULT PASS (0 failure(s))
+
+QEMU's WAV output (wav audiodev, 48 kHz), tools/wavan.py of WINAUDIO: 1000.0 Hz, 1.98 s, SNR 81.9 dB, 0 glitches.

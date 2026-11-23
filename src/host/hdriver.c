@@ -1,0 +1,139 @@
+/* Driver objects for host-mapped drivers.
+ *
+ * NT 3.1 - 4.0 offer no IoCreateDriver. The host gives each hosted driver
+ * its own DRIVER_OBJECT body placed behind a copy of the host driver's object
+ * header, so dispatch through DeviceObject->DriverObject reaches the hosted
+ * routines and object-manager reference counting on it stays harmless. Device
+ * objects are created by the I/O manager for the host driver and then moved
+ * to the hosted driver's device list. */
+#include "host.h"
+
+NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
+
+#define HEADER_COPY 0x60
+
+NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;
+    irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object)
+{
+    WH_DRIVER *d;
+    for (d = WhDrivers; d; d = d->Next) if (d->Object == object) return d;
+    return NULL;
+}
+
+PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object)
+{
+    return WhDriverFromObject(object) ? WhHostDriver : object;
+}
+
+/* Number of MajorFunction entries in a driver object the I/O manager made.
+ * NT 3.1's DRIVER_OBJECT is 0x90 bytes with 22 entries (IRP_MJ_SET_SECURITY
+ * is its last major function); writing the 28 entries of later kernels ran
+ * over the pool block that followed the host's driver object. */
+ULONG WhMajorFunctions(PDRIVER_OBJECT object)
+{
+    ULONG size = (USHORT)object->Size, n;
+    if (size <= FIELD_OFFSET(DRIVER_OBJECT, MajorFunction)) return 0;
+    n = (size - FIELD_OFFSET(DRIVER_OBJECT, MajorFunction)) / sizeof(PVOID);
+    return n > IRP_MJ_MAXIMUM_FUNCTION + 1u ? IRP_MJ_MAXIMUM_FUNCTION + 1u : n;
+}
+
+/* A driver object body of the current DDK size behind a copy of the host's
+ * object header. Every major function is set, so IRPs the old I/O managers
+ * do not know (IRP_MJ_POWER, IRP_MJ_SYSTEM_CONTROL, IRP_MJ_PNP) can be sent
+ * to devices that belong to it. */
+static PDRIVER_OBJECT newObject(PUNICODE_STRING name, PVOID start, ULONG size, PDRIVER_DISPATCH dispatch, PVOID *blockOut)
+{
+    PUCHAR block, header = (PUCHAR)WhHostDriver - HEADER_COPY;
+    PDRIVER_OBJECT object;
+    PDRIVER_EXTENSION extension;
+    PLONG count;
+    ULONG i, copy = (USHORT)WhHostDriver->Size;
+    block = WhAlloc(NonPagedPool, HEADER_COPY + sizeof(DRIVER_OBJECT) + sizeof(DRIVER_EXTENSION) + 64);
+    if (!block) return NULL;
+    if (MmIsAddressValid(header) && MmIsAddressValid(header + HEADER_COPY - 1)) WhCopy(block, header, HEADER_COPY);
+    object = (PDRIVER_OBJECT)(block + HEADER_COPY);
+    extension = (PDRIVER_EXTENSION)(object + 1);
+    WhCopy(object, WhHostDriver, copy < sizeof(*object) ? copy : sizeof(*object));
+    object->Size = sizeof(*object);
+    /* OBJECT_HEADER.PointerCount precedes the body by 0x18 bytes on NT 3.x/4.0. */
+    count = (PLONG)((PUCHAR)object - 0x18);
+    if (*count > 0 && *count < 0x10000) *count += 0x100000;
+    object->DeviceObject = NULL;
+    object->Flags = 0;
+    object->DriverStart = start;
+    object->DriverSize = size;
+    object->DriverSection = NULL;
+    object->DriverExtension = extension;
+    object->DriverName = *name;
+    object->HardwareDatabase = WhHostDriver->HardwareDatabase;
+    object->FastIoDispatch = NULL;
+    object->DriverInit = NULL;
+    object->DriverStartIo = NULL;
+    object->DriverUnload = NULL;
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) object->MajorFunction[i] = dispatch;
+    extension->DriverObject = object;
+    extension->AddDevice = NULL;
+    extension->Count = 0;
+    *blockOut = block;
+    return object;
+}
+
+NTSTATUS WhCreateDriver(WH_DRIVER *driver)
+{
+    PDRIVER_OBJECT object = newObject(&driver->DriverName, driver->Image->Base, driver->Image->Size,
+                                      WhInvalidRequest, &driver->ObjectBlock);
+    if (!object) return STATUS_INSUFFICIENT_RESOURCES;
+    RtlInitUnicodeString(&object->DriverExtension->ServiceKeyName, driver->Service);
+    driver->Object = object;
+    return STATUS_SUCCESS;
+}
+
+/* The owner of the host's physical device objects: PnP and power IRPs to a
+ * PDO must find a dispatch routine even where the kernel's own driver object
+ * ends before IRP_MJ_PNP (NT 3.1). */
+PDRIVER_OBJECT WhBusDriver;
+
+NTSTATUS WhCreateBusDriver(PDRIVER_DISPATCH dispatch)
+{
+    static UNICODE_STRING name;
+    PVOID block;
+    RtlInitUnicodeString(&name, L"\\Driver\\WdmHostBus");
+    WhBusDriver = newObject(&name, WhHostDriver->DriverStart, WhHostDriver->DriverSize, dispatch, &block);
+    return WhBusDriver ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* Moves a device the I/O manager created for the host driver to another
+ * (host-made) driver object's device list. */
+void WhAdoptDevice(PDRIVER_OBJECT object, PDEVICE_OBJECT device)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    {
+        PDEVICE_OBJECT *link = &WhHostDriver->DeviceObject;
+        while (*link && *link != device) link = &(*link)->NextDevice;
+        if (*link) *link = device->NextDevice;
+        device->NextDevice = object->DeviceObject;
+        object->DeviceObject = device;
+        device->DriverObject = object;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+}
+
+NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT object, ULONG extensionSize, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
+{
+    WH_DRIVER *driver = WhDriverFromObject(object);
+    NTSTATUS status;
+    status = IoCreateDevice(driver ? WhHostDriver : object, extensionSize, name, type, characteristics, exclusive, device);
+    if (!NT_SUCCESS(status) || !driver) return status;
+    WhAdoptDevice(object, *device);
+    return status;
+}

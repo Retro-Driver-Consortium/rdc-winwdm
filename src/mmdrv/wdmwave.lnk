@@ -1,0 +1,6 @@
+system nt_dll initinstance terminstance
+option quiet
+runtime windows=3.10
+export DriverProc='_DriverProc@20'
+export wodMessage='_wodMessage@20'
+export widMessage='_widMessage@20'

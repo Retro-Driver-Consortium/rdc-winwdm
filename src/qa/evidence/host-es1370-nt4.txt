@@ -1,0 +1,227 @@
+WINWDM driver host: unchanged Microsoft ES1370MP.SYS (WaveCyclic port) on Windows NT 4.0, QEMU only
+
+QEMU 8.2.2 (TCG), -M pc -cpu pentium -m 64, -device ES1370 (1274:5000), wav backend at 48000 Hz,
+NT 4.0 Workstation build 1381 (vhd/nt4.raw copy).
+
+Files
+0e7d6434de2c72b37ede75ec445d07c828a38eea893b8092b41b1d377efbc1b6  es1370mp.sys
+a03155a3b34550e0a9cc74bb992abafaf5177ce49a4c98f205c9d228a78ec26e  wdma_ens.inf
+ES1370MP.SYS file version 4.90.2481.1, from the Windows Me cabinets of the tester's disk.
+Imports include IoGetDmaAdapter, IoAllocateWorkItem/IoQueueWorkItem, PoSetPowerState, InterlockedExchange,
+_allmul/_alldiv, ExAcquireFastMutex and thirteen PortCls routines.
+
+Run 1: HOSTCTL install/start, HOSTCTL play 1 (44100 Hz; the pin's range is 11025-44100 Hz)
+--- host log ---
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST
+host: kernel 4.00 at 80100000, HAL at 80010000
+host: loading ES1370 from \DosDevices\C:\WDMQA\ES1370MP.SYS
+host: mapped es1370mp.sys at 80545000 (40960 bytes, alignment 20/20)
+portcls: x_PcInitializeAdapterDriver 8054fee8
+host: ES1370 DriverEntry -> 0
+host: ES1370 matches PCI 0:4.0 PCI\VEN_1274&DEV_5000&SUBSYS_4C4C4942&REV_00
+host:   interrupt line 11 -> vector 3b irql 16
+host:   port c000 length 100
+portcls: x_PcAddAdapterDevice fdo 80543020 on 8054f850, 5 subdevices
+host: ES1370 AddDevice -> 0
+host: query capabilities -> 0
+portcls: StartDevice with 2 resources
+portcls: adapter power management 0
+portcls: x_PcNewPort b4c90a32-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: port kind 3 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 1 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 4 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 5 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 6 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 7 flow 2 communication 0 ranges 1 max 0
+portcls: subdevice Topology registered (8 pins, 23 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF0 -> \Device\WdmPdo0\Topology
+host: interface \DosDevices\WDMIF0 enabled (0)
+portcls: x_PcNewPort b4c90a2a-5791-11d0-86f9-00a0c911b544 -> 0
+host: DMA adapter master=1 sg=0 max=4000 map registers=5
+host: common buffer 16384 bytes at 8053c000 (53c000)
+host: DMA adapter master=1 sg=0 max=4000 map registers=5
+host: common buffer 16384 bytes at 80538000 (538000)
+host: DMA adapter master=1 sg=0 max=4000 map registers=5
+host: common buffer 16384 bytes at 80534000 (534000)
+portcls: port kind 2 miniport Init -> 0
+portcls:   pin 0 flow 2 communication 1 ranges 1 max 1
+portcls:   pin 1 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 1 communication 1 ranges 1 max 1
+portcls:   pin 3 flow 2 communication 0 ranges 1 max 0
+portcls: subdevice Wave registered (4 pins, 2 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF1 -> \Device\WdmPdo0\Wave
+host: interface \DosDevices\WDMIF1 enabled (0)
+portcls: x_PcNewPort b4c90a43-5791-11d0-86f9-00a0c911b544 -> c00000bb
+portcls: physical connection pin 7 -> pin 1
+portcls: physical connection pin 3 -> pin 0
+portcls: StartDevice -> 0, 2 subdevice(s)
+host: ES1370 start device -> 0
+host: ES1370 started 1 device(s) (0)
+portcls: filter Topology opened
+portcls: filter Wave opened
+portcls: pin 2 create 44100 Hz, 2 channel(s), 16 bit
+portcls: cyclic buffer 8053c000, 16384 bytes, frame 1764
+portcls: NewStream -> 0 (dma 80543308, group 80543368)
+portcls: pin 2 STOP -> ACQUIRE: 0
+portcls: cyclic position 0 (last 0, ahead 0, written 0)
+portcls: pin 2 ACQUIRE -> PAUSE: 0
+portcls: pin 2 PAUSE -> RUN: 0
+portcls: cyclic position 0 (last 0, ahead 1764, written 1764)
+portcls: cyclic position 0 (last 0, ahead 6564, written 6564)
+portcls: cyclic position 0 (last 0, ahead 11364, written 11364)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 472 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 696 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 920 (last 696, ahead 14620, written 15316)
+portcls: cyclic position 1140 (last 920, ahead 14620, written 15540)
+portcls: cyclic position 1364 (last 1140, ahead 14620, written 15760)
+portcls: cyclic position 1584 (last 1364, ahead 14620, written 15984)
+portcls: cyclic position 1764 (last 1584, ahead 14620, written 16204)
+portcls: cyclic position 2028 (last 1764, ahead 14620, written 16384)
+portcls: cyclic position 2248 (last 2028, ahead 14620, written 16648)
+portcls: cyclic position 2472 (last 2248, ahead 14620, written 16868)
+portcls: cyclic position 2696 (last 2472, ahead 14620, written 17092)
+portcls: cyclic position 2916 (last 2696, ahead 14620, written 17316)
+portcls: cyclic position 3140 (last 2916, ahead 14620, written 17536)
+portcls: cyclic position 3364 (last 3140, ahead 14620, written 17760)
+portcls: cyclic position 3528 (last 3364, ahead 14620, written 17984)
+portcls: cyclic position 3836 (last 3528, ahead 14620, written 18148)
+portcls: cyclic position 4060 (last 3836, ahead 14620, written 18456)
+portcls: cyclic position 4280 (last 4060, ahead 14620, written 18680)
+portcls: cyclic position 4504 (last 4280, ahead 14620, written 18900)
+portcls: cyclic position 4728 (last 4504, ahead 14620, written 19124)
+portcls: cyclic position 4992 (last 4728, ahead 14620, written 19348)
+portcls: cyclic position 5212 (last 4992, ahead 14620, written 19612)
+portcls: cyclic position 5292 (last 5212, ahead 14620, written 19832)
+portcls: cyclic position 5656 (last 5292, ahead 14620, written 19912)
+portcls: cyclic position 5876 (last 5656, ahead 14620, written 20276)
+portcls: cyclic position 6100 (last 5876, ahead 14620, written 20496)
+portcls: pin 2 RUN -> PAUSE: 0
+portcls: pin 2 PAUSE -> ACQUIRE: 0
+portcls: pin 2 ACQUIRE -> STOP: 0
+portcls: pin 2 closed, 176400 bytes queued, 0 released
+--- client ---
+    audio: up to 2 channel(s), 8-16 bit, 11025-44100 Hz
+pin 2 create at 44100 Hz: status 00000000
+position: play 178548, write 176400 bytes
+played 44100 of 44100 frames in 8092 ms
+portcls: pin 2 create 44100 Hz, 2 channel(s), 16 bit
+portcls: cyclic position 0 (last 0, ahead 0, written 0)
+portcls: cyclic position 0 (last 0, ahead 1764, written 1764)
+portcls: cyclic position 0 (last 0, ahead 6564, written 6564)
+portcls: cyclic position 0 (last 0, ahead 11364, written 11364)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 0 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 472 (last 0, ahead 14620, written 14620)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 472 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 696 (last 472, ahead 14620, written 15092)
+portcls: cyclic position 920 (last 696, ahead 14620, written 15316)
+portcls: cyclic position 1140 (last 920, ahead 14620, written 15540)
+portcls: cyclic position 1364 (last 1140, ahead 14620, written 15760)
+portcls: cyclic position 1584 (last 1364, ahead 14620, written 15984)
+portcls: cyclic position 1764 (last 1584, ahead 14620, written 16204)
+portcls: cyclic position 2028 (last 1764, ahead 14620, written 16384)
+portcls: cyclic position 2248 (last 2028, ahead 14620, written 16648)
+portcls: cyclic position 2472 (last 2248, ahead 14620, written 16868)
+portcls: cyclic position 2696 (last 2472, ahead 14620, written 17092)
+portcls: cyclic position 2916 (last 2696, ahead 14620, written 17316)
+portcls: cyclic position 3140 (last 2916, ahead 14620, written 17536)
+portcls: cyclic position 3364 (last 3140, ahead 14620, written 17760)
+portcls: cyclic position 3528 (last 3364, ahead 14620, written 17984)
+portcls: cyclic position 3836 (last 3528, ahead 14620, written 18148)
+portcls: cyclic position 4060 (last 3836, ahead 14620, written 18456)
+portcls: cyclic position 4280 (last 4060, ahead 14620, written 18680)
+portcls: cyclic position 4504 (last 4280, ahead 14620, written 18900)
+portcls: cyclic position 4728 (last 4504, ahead 14620, written 19124)
+portcls: cyclic position 4992 (last 4728, ahead 14620, written 19348)
+portcls: cyclic position 5212 (last 4992, ahead 14620, written 19612)
+portcls: cyclic position 5292 (last 5212, ahead 14620, written 19832)
+portcls: cyclic position 5656 (last 5292, ahead 14620, written 19912)
+portcls: cyclic position 5876 (last 5656, ahead 14620, written 20276)
+portcls: cyclic position 6100 (last 5876, ahead 14620, written 20496)
+
+Run 2: HOSTCTL play 2 Wave 22050, then HOSTCTL play 2 Wave 11025
+pin 2 create at 22050 Hz: status 00000000
+played 44100 of 44100 frames in 7861 ms
+pin 2 create at 11025 Hz: status 00000000
+played 22050 of 22050 frames in 4046 ms
+
+Run 3: HOSTCTL play 3 (44100 Hz)
+pin 2 create at 44100 Hz: status 00000000
+position: play 399712, write 451200 bytes
+played 98400 of 132300 frames in 18006 ms
+
+Findings
+The host loaded and started the driver, which created a Topology port (23 nodes) and a WaveCyclic port
+with three 16 KB common buffers obtained through IoGetDmaAdapter/DMA_OPERATIONS. The DirectMusic port
+(CLSID b4c90a43) is not provided; the driver continued without it. The KS client created a 16-bit stereo
+render pin, ran it through ACQUIRE/PAUSE/RUN and back to STOP, and every queued packet completed.
+The emulated device consumed the stream at one eighth of the requested 44100 Hz: QEMU recorded the
+997/1511 Hz test tones at 124.6/188.8 Hz (997/8 and 1511/8), and 22050 and 11025 Hz streams took
+7.9 s and 4.0 s for 2 s of audio, i.e. QEMU's ES1370 ran at 5512 Hz for every requested rate. The
+WaveCyclic position trace above advances by the hardware's real consumption, so the port's copy and
+completion follow the device; why the driver's rate setting does not reach QEMU's ES1370 model was
+not identified (calling SetFormat after NewStream made no difference). This is not a pass for audible
+ES1370 playback.
+
+==================================================================
+Rate problem: cause and host workaround (worker WD2, 23 November 2026)
+
+Cause. With PortQuirks=1 the host logged the driver's HAL port writes (I/O base c000):
+  port: out16 c002 = 2800        control register bytes 2-3 (PCLKDIV)
+  port: out8 c001 = 20           control register byte 1: WTSRSEL = 2 (22050 Hz, DAC1)
+  port: out8 c021 = 1            serial control byte 1: P1_INTEN
+  port: out8 c000 = 4a           control register byte 0: DAC1_EN
+ES1370MP.SYS plays through DAC1 and selects its rate with byte writes. QEMU 8.2's ES1370 model
+(hw/audio/es1370.c, MemoryRegionOps impl.min_access_size = 4) passes a byte or word access to its
+handler as a 32-bit access at the original offset: writes to offsets 1-3 match no register and are
+dropped, and the byte write of DAC1_EN to offset 0 stores 0x0000004a, clearing WTSRSEL. DAC1 therefore
+always ran at dac1_samplerate[0] = 5512 Hz. Real ES1370 hardware decodes byte writes; this is an
+emulator limitation, not a driver or host bug.
+
+Workaround. PortQuirks bit 1 (HOSTCTL install ... /quirks 2) makes the host link the driver's
+WRITE_PORT_UCHAR/USHORT imports to wrappers that write each byte or word as a read-modify-write of the
+enclosing DWORD (src/host/hport.c). The flag is per hosted driver and off by default.
+
+Run (NT 4.0 build 1381, QEMU 8.2.2 TCG, -device ES1370, wav backend at 48000 Hz)
+d565920d2c4968918dd240566047b1bfece1329e737aecbbd57e461c7d959ae2  WDMHOST.SYS
+e9106efabed6359c577f6da98cfbecd58a75b2de133200481de2158a9f516bed  HOSTCTL.EXE
+  HOSTCTL install ES1370 C:\WDMQA\ES1370MP.SYS /inf C:\WDMQA\WDMA_ENS.INF /quirks 2
+  HOSTCTL start
+  HOSTCTL play 2 Wave 22050 / play 2 Wave 44100 / play 2 Wave 11025
+client:
+  pin 2 create at 22050 Hz: status 00000000   played 44100 of 44100 frames in 2023 ms
+  pin 2 create at 44100 Hz: status 00000000   played 88200 of 88200 frames in 2053 ms
+  pin 2 create at 11025 Hz: status 00000000   played 22050 of 22050 frames in 2113 ms
+host: "host: ES1370 port quirks 2"; each pin closed with 176400 / 352800 / 88200 bytes queued.
+QEMU recording (python3 src/qa/tone_measure.py out.wav --window 0.5 --period 997), the three streams
+back to back (22050 Hz 0-2 s, 44100 Hz 2-4 s, 11025 Hz 4-6 s):
+  window 0.50 s: 997.0 / 1511.0     window 2.00 s: 997.0 / 1511.0     window 4.00 s: 997.0 / 1511.0
+  window 2.50 s: 996.2 / 1511.7     window 4.50 s: 997.0 / 1511.0     window 5.00 s: 997.0 / 1511.0
+  5498 cycles, 17 irregular (stream starts/ends and nine 10-11 ms runs of digital zero inside streams)
+All three rates now play at the requested pitch and in real time. The windows that contain a stream
+boundary or a gap read lower. The host logged silence fills only after the last packet of each stream
+(new "silence at ..." diagnostics), so the 10 ms zero runs inside the streams were not inserted by the
+WaveCyclic port; they come from QEMU's ES1370 DAC1 path under host load (the AC'97 WavePci control run
+in the same session had 0 irregular cycles in 3 s). Result: PASS for pitch and duration at 11025,
+22050 and 44100 Hz with the QEMU workaround; occasional 10 ms dropouts remain in QEMU's ES1370 output.

@@ -1,0 +1,58 @@
+WINWDM driver host: MIDI port (IPortMidi), the UART (MPU-401) miniport and the WaveRT port
+(src/host/pcport.c, pcmidi.c, pcwavert.c, pcwavert.h; HOSTCTL midi), QEMU only (coordinator,
+for worker WD2)
+
+What was added:
+- IPortMidi (CLSID_PortMidi b4c90a43): Init with IMiniportMidi, Notify, RegisterServiceGroup;
+  pins created through IMiniportMidi::NewStream; KS MIDI pins (KSDATAFORMAT_TYPE_MUSIC /
+  SUBTYPE_MIDI) carry KSMUSICFORMAT events through IOCTL_KS_WRITE_STREAM / READ_STREAM.
+  Render: at KSSTATE_RUN each event is written with IMiniportMidiStream::Write when its time
+  has come (TimeDeltaMs from the previous event; the pin timer runs every 10 ms, the port's
+  service group too); a short Write leaves the rest for the next round. Capture: what Read
+  returns becomes one event (delta since the last one) in the first queued packet, completed
+  as soon as it holds data; stop returns pending reads. The port's group (the miniport's
+  interrupt) runs the miniport's Service and then every open pin of the port.
+- Plain (non-audio) data range intersection for ranges without an audio part (MIDI).
+- PcNewMiniport(CLSID_MiniportDriverUart b4c90ae1): an MPU-401 UART miniport (4 pins as
+  Microsoft's: render stream, out jack bridge, in jack bridge, capture stream), I/O port of
+  the resource list, its interrupt through PcNewInterruptSync when there is one, else polled.
+  A port that reads FFh takes the bytes and drops them.
+- IPortWaveRT (CLSID_PortWaveRT cc9be57a) with IPortWaveRTStream (AllocatePagesForMdl,
+  AllocateContiguousPagesForMdl, MapAllocatedPages, UnmapAllocatedPages, FreePagesFromMdl,
+  GetPhysicalPagesCount, GetPhysicalPageAddress): NT 3.1 - 4.0 have no
+  MmAllocatePagesForMdl, so each allocation is contiguous nonpaged memory with an MDL. The
+  port asks the miniport's stream for a 200 ms buffer (AllocateAudioBuffer) and fills it
+  from the stream requests like the WaveCyclic buffer (position from
+  IMiniportWaveRTStream::GetPosition; silence written by the port).
+- New imports: KeStallExecutionProcessor, READ_PORT_UCHAR, WRITE_PORT_UCHAR,
+  MmAllocateContiguousMemory, MmFreeContiguousMemory (all present on NT 3.1).
+- Not done: IPortDMus / CLSID_MiniportDriverDMusUART (DirectMusic); ES1370MP.SYS asks for
+  CLSID_PortMidi (b4c90a43), not the DMus port.
+
+Test, NT 4.0 (vhd/nt4.raw) with QEMU's ES1370 and Microsoft's ES1370MP.SYS / WDMA_ENS.INF of the
+Windows Me cabinets (not in the tree), HOSTCTL install ES1370 ... /quirks 2, HOSTCTL midi Uart,
+HOSTCTL kstest Wave 44100:
+
+portcls: x_PcNewPort b4c90a43-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: port kind 5 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 1 ranges 1 max 1
+portcls:   pin 1 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 2 communication 1 ranges 1 max 1
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls: subdevice Uart registered (4 pins, 0 nodes)
+portcls: StartDevice -> 0, 3 subdevice(s)
+filter Uart: 4 pin(s)
+MIDI pin 0 create: status 00000000
+MIDI packet 0 done at 10 ms
+MIDI packet 1 done at 301 ms
+MIDI packet 2 done at 411 ms
+MIDI render: 3 packets in 411 ms (events at 0, 300, 400 ms)
+MIDI pin 2 create: status 00000000
+MIDI capture: nothing arrived, read returned at stop (error 995)
+miditest: 0 failure(s)
+kstest: 0 failure(s)         (the WaveCyclic path after the change: unchanged)
+
+ES1370MP.SYS brings its own UART miniport, so the host's UART miniport (pcmidi.c) did not run in
+this test; QEMU's ES1370 has no UART, so no MIDI byte reached hardware (the ES1370MP miniport
+took them). The WaveRT port is build-tested only: no WaveRT miniport exists for these systems
+(WaveRT is Vista+), none was found to test with.

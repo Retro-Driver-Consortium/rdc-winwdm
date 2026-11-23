@@ -1,0 +1,1325 @@
+/* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
+ * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
+ *
+ *   HOSTCTL install NAME SYSFILE [/inf INFFILE] [/quirks N] [HWID ...]
+ *   HOSTCTL remove NAME
+ *   HOSTCTL start            start the host service (demand start)
+ *   HOSTCTL boot [auto]      start the host with the system (system start),
+ *                            or with "auto" from the Service Control Manager;
+ *                            NT 3.1 keeps demand start (WDMWAVE.DLL starts it)
+ *   HOSTCTL log              print the host's diagnostic log
+ *   HOSTCTL list             list the device interfaces the host registered
+ *   HOSTCTL play [SECONDS] [REFERENCE] [RATE]
+ *                            render a 997 Hz (left) / 1511 Hz (right) tone
+ *                            through the first matching KS render pin
+ *   HOSTCTL record [SECONDS] [REFERENCE] [RATE] [WAVFILE]
+ *                            capture 16-bit stereo through the first KS
+ *                            capture pin and optionally save it
+ *   HOSTCTL wave install|remove
+ *                            copy WDMWAVE.DLL to System32 and register it as
+ *                            a WinMM wave driver ([Drivers32] waveN)
+ *   HOSTCTL selftest         run the host's kernel service self test
+ *   HOSTCTL usb              USB devices the host sees through WINUSB's client
+ *                            interface (descriptor read through the bridge)
+ *   HOSTCTL kstest [REFERENCE] [RATE]
+ *   HOSTCTL midi [REFERENCE]           KS MIDI render (timed) and capture pins
+ *                            clock, events (end of stream, looped position,
+ *                            clock marks) and cancellation of queued
+ *                            stream requests on a render pin
+ */
+#include <windows.h>
+#include <winioctl.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+#define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST"
+#define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
+typedef struct {
+    ULONG Id;
+    USHORT Vid, Pid, BcdDevice, BcdUsb;
+    UCHAR Class, SubClass, Protocol, Speed;
+    UCHAR NumInterfaces, MaxPacket0, Configurations, DescriptorStatus;
+    ULONG DeviceStatus;
+    char Product[48];
+    char Match[64];
+} WH_USB_DEVICE;
+#define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0x000, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_KS_WRITE_STREAM CTL_CODE(0x2f, 0x004, METHOD_NEITHER, FILE_WRITE_ACCESS)
+#define IOCTL_KS_READ_STREAM CTL_CODE(0x2f, 0x005, METHOD_NEITHER, FILE_READ_ACCESS)
+#define IOCTL_KS_ENABLE_EVENT CTL_CODE(0x2f, 0x001, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_KS_DISABLE_EVENT CTL_CODE(0x2f, 0x002, METHOD_NEITHER, FILE_ANY_ACCESS)
+
+typedef struct { GUID Set; ULONG Id; ULONG Flags; } KSPROPERTY;
+typedef struct { KSPROPERTY Property; ULONG PinId; ULONG Reserved; } KSP_PIN;
+typedef struct { KSPROPERTY Property; ULONG NodeId; ULONG Reserved; } KSNODEPROPERTY;
+typedef struct { KSNODEPROPERTY NodeProperty; LONG Channel; ULONG Reserved; } KSNODEPROPERTY_AUDIO_CHANNEL;
+typedef struct { GUID Set; ULONG Id; ULONG Flags; } KSIDENTIFIER;
+typedef struct { ULONG Size; ULONG Count; } KSMULTIPLE_ITEM;
+typedef struct { ULONG PriorityClass; ULONG PrioritySubClass; } KSPRIORITY;
+typedef struct { KSIDENTIFIER Interface; KSIDENTIFIER Medium; ULONG PinId; HANDLE PinToHandle; KSPRIORITY Priority; } KSPIN_CONNECT;
+typedef struct { ULONG FormatSize, Flags, SampleSize, Reserved; GUID MajorFormat, SubFormat, Specifier; } KSDATAFORMAT;
+typedef struct { KSDATAFORMAT DataRange; ULONG MaximumChannels, MinimumBitsPerSample, MaximumBitsPerSample,
+                 MinimumSampleFrequency, MaximumSampleFrequency; } KSDATARANGE_AUDIO;
+#pragma pack(push, 1)
+typedef struct { WORD wFormatTag, nChannels; DWORD nSamplesPerSec, nAvgBytesPerSec; WORD nBlockAlign, wBitsPerSample, cbSize; } WAVEFMT;
+#pragma pack(pop)
+typedef struct { KSDATAFORMAT DataFormat; WAVEFMT WaveFormatEx; UCHAR Pad[6]; } KSDATAFORMAT_WAVE;
+typedef struct { LONGLONG Time; ULONG Numerator, Denominator; } KSTIME;
+typedef struct { ULONG Size, TypeSpecificFlags; KSTIME PresentationTime; LONGLONG Duration;
+                 ULONG FrameExtent, DataUsed; PVOID Data; ULONG OptionsFlags; ULONG Pad; } KSSTREAM_HEADER;
+typedef struct { ULONGLONG PlayOffset, WriteOffset; } KSAUDIO_POSITION;
+
+typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } USTRING;
+typedef struct { ULONG Length; HANDLE RootDirectory; USTRING *ObjectName; ULONG Attributes; PVOID Sd, Qos; } OBJATTR;
+typedef struct { LONG Status; ULONG Information; } IOSB;
+typedef LONG (WINAPI *NTCREATEFILE)(PHANDLE, ACCESS_MASK, OBJATTR *, IOSB *, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+
+static const GUID KSPROPSETID_Pin = {0x8C134960, 0x51AD, 0x11CF, {0x87, 0x8A, 0x94, 0xF8, 0x01, 0xC1, 0x00, 0x00}};
+static const GUID KSPROPSETID_Connection = {0x1D58C920, 0xAC9B, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSPROPSETID_Topology = {0x720D4AC0, 0x7533, 0x11D0, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSPROPSETID_Audio = {0x45FFAAA0, 0x6E1B, 0x11D0, {0xBC, 0xF2, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+static const GUID KSINTERFACESETID_Standard = {0x1A8766A0, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSMEDIUMSETID_Standard = {0x4747B320, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSDATAFORMAT_TYPE_AUDIO = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+static const GUID KSDATAFORMAT_SUBTYPE_PCM = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+static const GUID KSDATAFORMAT_SPECIFIER_WAVEFORMATEX = {0x05589f81, 0xc356, 0x11ce, {0xbf, 0x01, 0x00, 0xaa, 0x00, 0x55, 0x59, 0x5a}};
+static const GUID KSNODETYPE_VOLUME = {0x3A5ACC00, 0xC557, 0x11D0, {0x8A, 0x2B, 0x00, 0xA0, 0xC9, 0x25, 0x5A, 0xC1}};
+static const GUID KSNODETYPE_MUTE = {0x02B223C0, 0xC557, 0x11D0, {0x8A, 0x2B, 0x00, 0xA0, 0xC9, 0x25, 0x5A, 0xC1}};
+static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
+static const WCHAR clockName[] = L"{53172480-4791-11D0-A5D6-28DB04C10000}\\";
+static const WCHAR allocatorName[] = L"{642F5D00-4791-11D0-A5D6-28DB04C10000}\\";
+static const GUID KSPROPSETID_StreamAllocator = {0xCF6E4342, 0xEC87, 0x11CF, {0xA1, 0x30, 0x00, 0x20, 0xAF, 0xD1, 0x56, 0xE4}};
+typedef struct { ULONG OptionsFlags, PoolType, Frames, FrameSize, FileAlignment, Reserved; } KSALLOCATOR_FRAMING;
+static const GUID KSEVENTSETID_Connection = {0x7f4bcbe0, 0x9ea5, 0x11cf, {0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00}};
+static const GUID KSEVENTSETID_LoopedStreaming = {0x4682B940, 0xC6EF, 0x11D0, {0x96, 0xD8, 0x00, 0xAA, 0x00, 0x51, 0xE5, 0x1D}};
+static const GUID KSEVENTSETID_Clock = {0x364D8E20, 0x62C7, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSPROPSETID_Clock = {0xDF12A4C0, 0xAC17, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+
+static int fail(const char *what)
+{
+    printf("%s failed, error %lu\n", what, GetLastError());
+    return 1;
+}
+
+static void hostPath(char *out)
+{
+    GetSystemDirectory(out, MAX_PATH);
+    strcat(out, "\\drivers\\WDMHOST.SYS");
+}
+
+/* the next PCI\VEN_, USB\VID_ or USB\CLASS_ ID in an upper-cased line */
+static char *nextId(char *p)
+{
+    char *a = strstr(p, "PCI\\VEN_"), *b = strstr(p, "USB\\VID_"), *c = strstr(p, "USB\\CLASS_"), *best = a;
+    if (b && (!best || b < best)) best = b;
+    if (c && (!best || c < best)) best = c;
+    return best;
+}
+
+/* Collects every PCI and USB hardware ID of an INF (models of all sections). */
+static int infIds(const char *inf, char *multi, int capacity)
+{
+    FILE *f = fopen(inf, "rb");
+    char line[512];
+    int used = 0, count = 0;
+    if (!f) return -1;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        for (p = line; *p; ++p) *p = (char)toupper((unsigned char)*p);
+        p = line;
+        while ((p = nextId(p)) != NULL) {
+            char id[128];
+            int n = 0, i;
+            while (p[n] && p[n] != ',' && p[n] != ' ' && p[n] != '\t' && p[n] != '\r' && p[n] != '\n' && p[n] != ';' && n < 127) {
+                id[n] = (char)toupper((unsigned char)p[n]);
+                ++n;
+            }
+            id[n] = 0;
+            for (i = 0; i < used; i += (int)strlen(multi + i) + 1) if (!strcmp(multi + i, id)) break;
+            if (i >= used && used + n + 2 < capacity) { strcpy(multi + used, id); used += n + 1; ++count; }
+            p += n;
+            if (!*p) break;
+        }
+    }
+    fclose(f);
+    multi[used] = 0;
+    return used + 1;
+}
+
+/* ------------------------------------------------------- INF AddReg import
+ * For every PCI hardware ID of the INF's models the HKR entries of the
+ * install section's AddReg sections (driver key), of its .HW section
+ * (hardware key) and of its .Interfaces AddInterface sections (per
+ * reference string) are stored under Drivers\<NAME>\AddReg\<ID>. The host
+ * copies them to the device when it starts it. NT decorations (.NTX86,
+ * .NT) are preferred like Windows 2000 setup does. */
+#define INF_LINES 4096
+static char *infText, *infLine[INF_LINES];
+static int infCount;
+
+static void infLoad(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    long n;
+    char *p, *q;
+    infCount = 0;
+    if (!f) return;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    infText = malloc(n + 2);
+    n = (long)fread(infText, 1, n, f);
+    fclose(f);
+    infText[n] = 0;
+    for (p = infText; *p && infCount < INF_LINES;) {
+        int quoted = 0;
+        q = p;
+        while (*q && *q != '\n') {
+            if (*q == '"') quoted = !quoted;
+            if (*q == ';' && !quoted) *q = 0;      /* comment: cut the rest */
+            ++q;
+        }
+        if (*q) *q++ = 0;
+        {
+            char *e = p + strlen(p);
+            while (e > p && (e[-1] == '\r' || e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+            while (*p == ' ' || *p == '\t') ++p;
+        }
+        if (*p) infLine[infCount++] = p;
+        p = q;
+    }
+}
+
+/* Returns the index of the first line after [name], or -1. */
+static int infSection(const char *name)
+{
+    int i;
+    for (i = 0; i < infCount; ++i)
+        if (infLine[i][0] == '[') {
+            char *e = strchr(infLine[i], ']');
+            if (e && (int)(e - infLine[i] - 1) == (int)strlen(name) && !strnicmp(infLine[i] + 1, name, strlen(name))) return i + 1;
+        }
+    return -1;
+}
+
+/* Copies a field, expanding %strings% and removing quotes. */
+static void infExpand(const char *in, int length, char *out, int capacity)
+{
+    int n = 0, i;
+    for (i = 0; i < length && n + 1 < capacity;) {
+        if (in[i] == '"') { ++i; continue; }
+        if (in[i] == '%') {
+            int j = i + 1, k, s;
+            while (j < length && in[j] != '%') ++j;
+            if (j < length && j > i + 1 && (s = infSection("Strings")) >= 0) {
+                for (k = s; k < infCount && infLine[k][0] != '['; ++k)
+                    if (!strnicmp(infLine[k], in + i + 1, j - i - 1)) {
+                        char *v = infLine[k] + (j - i - 1);
+                        while (*v == ' ' || *v == '\t') ++v;
+                        if (*v == '=') {
+                            ++v;
+                            while (*v == ' ' || *v == '\t') ++v;
+                            while (*v && n + 1 < capacity) { if (*v != '"') out[n++] = *v; ++v; }
+                            break;
+                        }
+                    }
+                i = j + 1;
+                continue;
+            }
+        }
+        out[n++] = in[i++];
+    }
+    while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\t')) --n;
+    out[n] = 0;
+    for (i = 0; out[i] == ' ' || out[i] == '\t'; ++i) ;
+    if (i) memmove(out, out + i, strlen(out + i) + 1);
+}
+
+/* Splits "a, b, c" (respecting quotes) into expanded fields. */
+static int infFields(const char *line, char fields[][256], int max)
+{
+    int count = 0, quoted = 0;
+    const char *start = line, *p;
+    for (p = line;; ++p) {
+        if (*p == '"') quoted = !quoted;
+        if ((*p == ',' && !quoted) || !*p) {
+            if (count < max) infExpand(start, (int)(p - start), fields[count++], 256);
+            if (!*p) break;
+            start = p + 1;
+        }
+    }
+    return count;
+}
+
+/* Value of "key = value" in a section (first match), expanded. */
+static int infValue(int section, const char *key, char *out)
+{
+    int i;
+    for (i = section; i >= 0 && i < infCount && infLine[i][0] != '['; ++i) {
+        char *eq = strchr(infLine[i], '=');
+        if (!eq) continue;
+        infExpand(infLine[i], (int)(eq - infLine[i]), out, 256);
+        if (!stricmp(out, key)) { infExpand(eq + 1, (int)strlen(eq + 1), out, 1024); return 1; }
+    }
+    return 0;
+}
+
+/* Writes the HKR lines of the AddReg sections listed in "list" below key. */
+static int infAddReg(HKEY key, const char *list)
+{
+    static char names[16][256], f[6][256];
+    int n = infFields(list, names, 16), i, written = 0;
+    for (i = 0; i < n; ++i) {
+        int s = infSection(names[i]), k;
+        for (k = s; k >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
+            int c = infFields(infLine[k], f, 6);
+            DWORD flags = c > 3 && f[3][0] ? strtoul(f[3], NULL, 0) : 0;
+            HKEY sub;
+            if (c < 3 || stricmp(f[0], "HKR")) continue;
+            if (!f[1][0]) sub = key;                    /* RegCreateKey rejects an empty name */
+            else if (RegCreateKey(key, f[1], &sub)) continue;
+            if (flags & 4) RegDeleteValue(sub, f[2]);
+            else if ((flags & 0x10001) == 0x10001) {
+                DWORD v = 0;
+                int b;
+                if (c == 5 && !strchr(f[4], ' ')) v = strtoul(f[4], NULL, 0);
+                for (b = 4; b < c && b < 8; ++b) v |= (DWORD)strtoul(f[b], NULL, 16) << (8 * (b - 4));
+                if (c == 5) v = strtoul(f[4], NULL, 0);
+                RegSetValueEx(sub, f[2], 0, REG_DWORD, (BYTE *)&v, 4);
+            } else if (flags & 1) {
+                BYTE data[64];
+                int b, m = 0;
+                for (b = 4; b < c && m < 64; ++b) data[m++] = (BYTE)strtoul(f[b], NULL, 16);
+                RegSetValueEx(sub, f[2], 0, REG_BINARY, data, m);
+            } else {
+                char *value = c > 4 ? f[4] : "";
+                DWORD type = flags & 0x20000 ? REG_EXPAND_SZ : REG_SZ;
+                if (flags & 0x10000) {
+                    static char multi[512];
+                    int b, m = 0;
+                    for (b = 4; b < c; ++b) { strcpy(multi + m, f[b]); m += (int)strlen(f[b]) + 1; }
+                    multi[m++] = 0;
+                    RegSetValueEx(sub, f[2], 0, REG_MULTI_SZ, (BYTE *)multi, m);
+                } else RegSetValueEx(sub, f[2], 0, type, (BYTE *)value, (DWORD)strlen(value) + 1);
+            }
+            if (sub != key) RegCloseKey(sub);
+            ++written;
+        }
+    }
+    return written;
+}
+
+/* Finds the install section to use: NTX86, NT or undecorated. */
+static int infInstall(const char *base, const char *suffix, char *chosen)
+{
+    static const char *decorations[] = { ".NTX86", ".NT", "" };
+    int i;
+    for (i = 0; i < 3; ++i) {
+        sprintf(chosen, "%s%s%s", base, decorations[i], suffix);
+        if (infSection(chosen) >= 0) return infSection(chosen);
+    }
+    return -1;
+}
+
+static void importInf(const char *inf, const char *name)
+{
+    static char f[8][256], value[1024], section[300], key[400];
+    int m, total = 0, ids = 0;
+    infLoad(inf);
+    m = infSection("Manufacturer");
+    for (; m >= 0 && m < infCount && infLine[m][0] != '['; ++m) {
+        char *eq = strchr(infLine[m], '='), models[256];
+        int s, k;
+        if (!eq) continue;
+        infFields(eq + 1, (char (*)[256])models, 1);
+        for (s = infSection(models), k = s; s >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
+            char *e = strchr(infLine[k], '=');
+            int c, id, install, w = 0;
+            HKEY h;
+            if (!e) continue;
+            c = infFields(e + 1, f, 8);
+            for (id = 1; id < c; ++id) {
+                char *p;
+                if (strnicmp(f[id], "PCI\\", 4)) continue;
+                sprintf(key, HOST_KEY "\\Drivers\\%s\\AddReg\\%s", name, f[id]);
+                for (p = key + strlen(HOST_KEY "\\Drivers\\") + strlen(name) + strlen("\\AddReg\\"); *p; ++p) if (*p == '\\') *p = '#';
+                if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) continue;
+                if ((install = infInstall(f[0], "", section)) >= 0 && infValue(install, "AddReg", value)) {
+                    HKEY d;
+                    if (!RegCreateKey(h, "Driver", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+                }
+                if ((install = infInstall(f[0], ".HW", section)) >= 0 && infValue(install, "AddReg", value)) {
+                    HKEY d;
+                    if (!RegCreateKey(h, "Hardware", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+                }
+                if ((install = infInstall(f[0], ".Interfaces", section)) >= 0) {
+                    int i;
+                    for (i = install; i < infCount && infLine[i][0] != '['; ++i) {
+                        char *q = strchr(infLine[i], '=');
+                        static char a[4][256];
+                        HKEY d;
+                        if (!q) continue;
+                        infExpand(infLine[i], (int)(q - infLine[i]), value, 256);
+                        if (stricmp(value, "AddInterface") || infFields(q + 1, a, 4) < 3) continue;
+                        sprintf(section, "Interfaces\\%s", a[1]);
+                        if (!RegCreateKey(h, section, &d)) {
+                            int sub = infSection(a[2]);
+                            if (sub >= 0 && infValue(sub, "AddReg", value)) w += infAddReg(d, value);
+                            RegCloseKey(d);
+                        }
+                    }
+                }
+                RegCloseKey(h);
+                total += w;
+                ++ids;
+            }
+        }
+    }
+    printf("INF settings: %d value(s) for %d hardware ID(s)\n", total, ids);
+    free(infText);
+    infText = NULL;
+}
+
+static int install(int argc, char **argv)
+{
+    SC_HANDLE scm, svc;
+    char path[MAX_PATH], from[MAX_PATH], image[MAX_PATH], key[256], multi[4096];
+    HKEY h;
+    int i, bytes = 0;
+    DWORD start = 3, quirks = 0;
+    if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF] [/quirks N] [HWID ...]\n"); return 2; }
+    hostPath(path);
+    GetModuleFileName(NULL, from, MAX_PATH);
+    strcpy(strrchr(from, '\\') + 1, "WDMHOST.SYS");
+    if (!CopyFile(from, path, FALSE)) return fail("copy WDMHOST.SYS");
+    scm = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    if (!scm) return fail("OpenSCManager");
+    svc = CreateService(scm, "WDMHOST", "WINWDM driver host", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
+                        SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, "\\SystemRoot\\System32\\drivers\\WDMHOST.SYS",
+                        NULL, NULL, NULL, NULL, NULL);
+    if (!svc && GetLastError() != ERROR_SERVICE_EXISTS) return fail("CreateService");
+    if (svc) CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    /* The driver goes to System32\Drivers like an INF installation, so that
+     * the host also finds it when it starts with the system (drive letters
+     * do not exist yet then). */
+    {
+        char full[MAX_PATH], *base, target[MAX_PATH];
+        GetFullPathName(argv[3], MAX_PATH, full, &base);
+        GetSystemDirectory(target, MAX_PATH);
+        strcat(target, "\\drivers\\");
+        strcat(target, base);
+        if (stricmp(full, target) && !CopyFile(full, target, FALSE)) return fail("copy driver");
+        sprintf(image, "\\SystemRoot\\System32\\drivers\\%s", base);
+    }
+    multi[0] = multi[1] = 0;
+    for (i = 4; i < argc; ++i) {
+        if (!stricmp(argv[i], "/inf") && i + 1 < argc) {
+            bytes = infIds(argv[++i], multi, sizeof(multi));
+            if (bytes < 0) return fail("open INF");
+        } else if (!stricmp(argv[i], "/quirks") && i + 1 < argc) {
+            quirks = (DWORD)strtoul(argv[++i], NULL, 0);
+        } else {
+            int n = (int)strlen(argv[i]);
+            if (bytes == 0) bytes = 1;
+            strcpy(multi + bytes - 1, argv[i]);
+            bytes += n + 1;
+            multi[bytes - 1] = 0;
+        }
+    }
+    sprintf(key, HOST_KEY "\\Drivers\\%s", argv[2]);
+    if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return fail("RegCreateKey");
+    RegSetValueEx(h, "ImagePath", 0, REG_SZ, (BYTE *)image, (DWORD)strlen(image) + 1);
+    if (bytes > 1) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)multi, bytes);
+    RegSetValueEx(h, "Start", 0, REG_DWORD, (BYTE *)&start, 4);
+    if (quirks) RegSetValueEx(h, "PortQuirks", 0, REG_DWORD, (BYTE *)&quirks, 4);
+    else RegDeleteValue(h, "PortQuirks");
+    RegCloseKey(h);
+    {
+        char key2[256];
+        sprintf(key2, HOST_KEY "\\Drivers\\%s\\AddReg", argv[2]);
+        RegDeleteKey(HKEY_LOCAL_MACHINE, key2);     /* only removes an empty key; old IDs are overwritten */
+        for (i = 4; i < argc; ++i) if (!stricmp(argv[i], "/inf") && i + 1 < argc) importInf(argv[i + 1], argv[2]);
+    }
+    printf("installed %s: %s\n", argv[2], image);
+    for (i = 0; i < bytes - 1; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
+    return 0;
+}
+
+static int removeDriver(const char *name)
+{
+    char key[256];
+    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
+    if (RegDeleteKey(HKEY_LOCAL_MACHINE, key)) return fail("RegDeleteKey");
+    printf("removed %s (takes effect at the next host start)\n", name);
+    return 0;
+}
+
+static void printLog(void)
+{
+    HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    static char log[16384];
+    DWORD got = 0, status[2];
+    if (h == INVALID_HANDLE_VALUE) { printf("host not running (error %lu)\n", GetLastError()); return; }
+    if (DeviceIoControl(h, WH_IOCTL_STATUS, NULL, 0, status, sizeof(status), &got, NULL))
+        printf("host: NT %lx.%02lx, %lu hosted device(s)\n", status[0] >> 8, status[0] & 0xff, status[1]);
+    if (DeviceIoControl(h, WH_IOCTL_LOG, NULL, 0, log, sizeof(log) - 1, &got, NULL)) {
+        log[got] = 0;
+        fputs(log, stdout);
+    }
+    CloseHandle(h);
+}
+
+static int setBoot(int early)
+{
+    SC_HANDLE scm = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS), svc;
+    if (!scm) return fail("OpenSCManager");
+    svc = OpenService(scm, "WDMHOST", SERVICE_ALL_ACCESS);
+    if (!svc) return fail("OpenService");
+    if (!ChangeServiceConfig(svc, SERVICE_NO_CHANGE, early ? SERVICE_SYSTEM_START : SERVICE_AUTO_START, SERVICE_NO_CHANGE,
+                             NULL, NULL, NULL, NULL, NULL, NULL, NULL))
+        return fail("ChangeServiceConfig");
+    printf("WDMHOST starts %s\n", early ? "with the kernel (system start)" : "automatically (Service Control Manager)");
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return 0;
+}
+
+static int startHost(void)
+{
+    SC_HANDLE scm = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS), svc;
+    if (!scm) return fail("OpenSCManager");
+    svc = OpenService(scm, "WDMHOST", SERVICE_ALL_ACCESS);
+    if (!svc) return fail("OpenService");
+    if (!StartService(svc, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) {
+        printf("StartService failed, error %lu\n", GetLastError());
+        CloseServiceHandle(svc);
+        return 1;
+    }
+    printf("WDMHOST running\n");
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    printLog();
+    return 0;
+}
+
+/* Finds the user-mode path of the interface registered with a reference string. */
+static int findInterface(const char *reference, char *path, int show)
+{
+    HKEY list, entry;
+    char name[32], value[260], ref[64];
+    DWORD i, bytes, type, enabled;
+    int found = 0;
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY "\\Interfaces", &list)) return 0;
+    for (i = 0; !RegEnumKey(list, i, name, sizeof(name)); ++i) {
+        if (RegOpenKey(list, name, &entry)) continue;
+        ref[0] = 0;
+        bytes = sizeof(ref);
+        RegQueryValueEx(entry, "Reference", NULL, &type, (BYTE *)ref, &bytes);
+        bytes = sizeof(value);
+        RegQueryValueEx(entry, "Path", NULL, &type, (BYTE *)value, &bytes);
+        bytes = 4;
+        enabled = 0;
+        RegQueryValueEx(entry, "Enabled", NULL, &type, (BYTE *)&enabled, &bytes);
+        if (show) {
+            char category[64], target[260];
+            bytes = sizeof(category); category[0] = 0;
+            RegQueryValueEx(entry, "Category", NULL, &type, (BYTE *)category, &bytes);
+            bytes = sizeof(target); target[0] = 0;
+            RegQueryValueEx(entry, "Target", NULL, &type, (BYTE *)target, &bytes);
+            printf("%s %s %s -> %s%s\n", value, category, ref, target, enabled ? "" : " (disabled)");
+        }
+        if (!found && reference && enabled && !stricmp(ref, reference)) { strcpy(path, value); found = 1; }
+        RegCloseKey(entry);
+    }
+    RegCloseKey(list);
+    return found;
+}
+
+static BOOL property(HANDLE h, const GUID *set, ULONG id, ULONG flags, void *in, ULONG inBytes, void *out, ULONG outBytes, ULONG *got)
+{
+    KSPROPERTY *p = in;
+    DWORD n = 0;
+    BOOL ok;
+    p->Set = *set;
+    p->Id = id;
+    p->Flags = flags;
+    ok = DeviceIoControl(h, IOCTL_KS_PROPERTY, in, inBytes, out, outBytes, &n, NULL);
+    if (got) *got = n;
+    return ok;
+}
+
+static BOOL pinProperty(HANDLE h, ULONG pin, ULONG id, void *out, ULONG bytes, ULONG *got)
+{
+    KSP_PIN p;
+    memset(&p, 0, sizeof(p));
+    p.PinId = pin;
+    return property(h, &KSPROPSETID_Pin, id, 1, &p, sizeof(p), out, bytes, got);
+}
+
+/* Unmutes and raises every volume and mute node of the topology filter. */
+static void openMixer(void)
+{
+    char path[260];
+    HANDLE h;
+    static BYTE buffer[4096];
+    KSMULTIPLE_ITEM *nodes = (KSMULTIPLE_ITEM *)buffer;
+    ULONG got, i;
+    KSPROPERTY p;
+    if (!findInterface("Topology", path, 0)) { printf("no topology filter\n"); return; }
+    h = CreateFile(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) { printf("open %s failed, error %lu\n", path, GetLastError()); return; }
+    memset(&p, 0, sizeof(p));
+    if (!property(h, &KSPROPSETID_Topology, 1, 1, &p, sizeof(p), buffer, sizeof(buffer), &got)) {
+        printf("topology nodes query failed, error %lu\n", GetLastError());
+        CloseHandle(h);
+        return;
+    }
+    for (i = 0; i < nodes->Count; ++i) {
+        const GUID *type = (const GUID *)(nodes + 1) + i;
+        KSNODEPROPERTY_AUDIO_CHANNEL c;
+        LONG channel, level;
+        int changed = 0;
+        for (channel = 0; channel < 2; ++channel) {
+            memset(&c, 0, sizeof(c));
+            c.NodeProperty.NodeId = i;
+            c.Channel = channel;
+            if (!memcmp(type, &KSNODETYPE_VOLUME, sizeof(GUID))) {
+                level = -6 * 65536;                          /* -6 dB */
+                changed += property(h, &KSPROPSETID_Audio, 4, 2 | 0x10000000, &c, sizeof(c), &level, 4, &got) ? 1 : 0;
+            } else if (!memcmp(type, &KSNODETYPE_MUTE, sizeof(GUID))) {
+                BOOL off = FALSE;
+                changed += property(h, &KSPROPSETID_Audio, 13, 2 | 0x10000000, &c, sizeof(c), &off, 4, &got) ? 1 : 0;
+            }
+        }
+        if (changed) printf("node %lu: %s set on %d channel(s)\n", i, !memcmp(type, &KSNODETYPE_VOLUME, sizeof(GUID)) ? "volume" : "mute", changed);
+    }
+    CloseHandle(h);
+}
+
+#define RATE rate
+#define CHUNK 4800                      /* 25 ms of 16-bit stereo */
+#define DEPTH 12
+
+static int play(int seconds, const char *reference, ULONG wanted)
+{
+    char path[260];
+    HANDLE filter, pin = NULL;
+    ULONG pins = 0, got, i, chosen = (ULONG)-1, rate = wanted;
+    static BYTE ranges[2048];
+    NTCREATEFILE create = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    struct { KSPIN_CONNECT c; KSDATAFORMAT_WAVE f; } connect;
+    BYTE name[sizeof(pinName) + sizeof(connect) + 2];
+    USTRING u;
+    OBJATTR oa;
+    IOSB io;
+    LONG status;
+    ULONG state;
+    KSPROPERTY p;
+    static short audio[DEPTH][CHUNK / 2];
+    KSSTREAM_HEADER headers[DEPTH];
+    OVERLAPPED ov[DEPTH];
+    ULONG total = 0, written = 0, completed = 0, frame = 0, start;
+    KSAUDIO_POSITION position;
+    if (!findInterface(reference, path, 0)) { printf("no enabled interface with reference %s\n", reference); return 1; }
+    openMixer();
+    filter = CreateFile(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (filter == INVALID_HANDLE_VALUE) return fail("open filter");
+    if (!pinProperty(filter, 0, 1, &pins, 4, &got)) return fail("KSPROPERTY_PIN_CTYPES");
+    printf("filter %s: %lu pin factories\n", path, pins);
+    for (i = 0; i < pins; ++i) {
+        ULONG flow = 0, comm = 0;
+        KSMULTIPLE_ITEM *list = (KSMULTIPLE_ITEM *)ranges;
+        pinProperty(filter, i, 2, &flow, 4, &got);
+        pinProperty(filter, i, 7, &comm, 4, &got);
+        if (!pinProperty(filter, i, 3, ranges, sizeof(ranges), &got)) list->Count = 0;
+        printf("  pin %lu: data flow %lu, communication %lu, %lu data range(s)\n", i, flow, comm, list->Count);
+        if (chosen == (ULONG)-1 && flow == 1 && (comm == 1 || comm == 3) && list->Count) {
+            KSDATARANGE_AUDIO *r = (KSDATARANGE_AUDIO *)(list + 1);
+            if (!memcmp(&r->DataRange.MajorFormat, &KSDATAFORMAT_TYPE_AUDIO, sizeof(GUID))) {
+                printf("    audio: up to %lu channel(s), %lu-%lu bit, %lu-%lu Hz\n", r->MaximumChannels,
+                       r->MinimumBitsPerSample, r->MaximumBitsPerSample, r->MinimumSampleFrequency, r->MaximumSampleFrequency);
+                chosen = i;
+                if (rate > r->MaximumSampleFrequency) rate = r->MaximumSampleFrequency;
+                if (rate < r->MinimumSampleFrequency) rate = r->MinimumSampleFrequency;
+            }
+        }
+    }
+    if (chosen == (ULONG)-1) { printf("no PCM render sink pin\n"); return 1; }
+    total = (ULONG)seconds * rate;
+    memset(&connect, 0, sizeof(connect));
+    connect.c.Interface.Set = KSINTERFACESETID_Standard;
+    connect.c.Medium.Set = KSMEDIUMSETID_Standard;
+    connect.c.PinId = chosen;
+    connect.c.Priority.PriorityClass = 0x40000000;
+    connect.c.Priority.PrioritySubClass = 1;
+    connect.f.DataFormat.FormatSize = sizeof(connect.f);
+    connect.f.DataFormat.SampleSize = 4;
+    connect.f.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+    connect.f.DataFormat.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    connect.f.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    connect.f.WaveFormatEx.wFormatTag = 1;
+    connect.f.WaveFormatEx.nChannels = 2;
+    connect.f.WaveFormatEx.nSamplesPerSec = RATE;
+    connect.f.WaveFormatEx.nAvgBytesPerSec = RATE * 4;
+    connect.f.WaveFormatEx.nBlockAlign = 4;
+    connect.f.WaveFormatEx.wBitsPerSample = 16;
+    memcpy(name, pinName, sizeof(pinName) - 2);
+    memcpy(name + sizeof(pinName) - 2, &connect, sizeof(connect));
+    u.Length = u.MaximumLength = (USHORT)((sizeof(pinName) - 2 + sizeof(connect) + 1) & ~1u);
+    u.Buffer = (PWSTR)name;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = filter;
+    oa.ObjectName = &u;
+    oa.Attributes = 0x40;
+    status = create(&pin, GENERIC_WRITE | GENERIC_READ, &oa, &io, NULL, 0, 0, 1 /* FILE_OPEN */, 0, NULL, 0);
+    printf("pin %lu create at %lu Hz: status %08lx\n", chosen, rate, status);
+    if (status < 0) return 1;
+    for (state = 1; state <= 3; ++state) {
+        memset(&p, 0, sizeof(p));
+        if (!property(pin, &KSPROPSETID_Connection, 0, 2, &p, sizeof(p), &state, 4, &got))
+            printf("set state %lu failed, error %lu\n", state, GetLastError());
+    }
+    start = GetTickCount();
+    memset(headers, 0, sizeof(headers));
+    for (i = 0; i < DEPTH; ++i) { memset(&ov[i], 0, sizeof(ov[i])); ov[i].hEvent = CreateEvent(NULL, TRUE, TRUE, NULL); }
+    while (completed < total) {
+        for (i = 0; i < DEPTH; ++i) {
+            DWORD n;
+            if (WaitForSingleObject(ov[i].hEvent, 0) != WAIT_OBJECT_0) continue;
+            if (headers[i].Size) {
+                if (!GetOverlappedResult(pin, &ov[i], &n, FALSE)) { printf("stream write failed, error %lu\n", GetLastError()); total = 0; break; }
+                completed += headers[i].DataUsed / 4;
+                headers[i].Size = 0;
+            }
+            if (written < total) {
+                ULONG f, frames = CHUNK / 4;
+                if (frames > total - written) frames = total - written;
+                for (f = 0; f < frames; ++f, ++frame) {
+                    audio[i][2 * f] = (short)(8000.0 * sin(2 * 3.14159265358979 * 997.0 * frame / RATE));
+                    audio[i][2 * f + 1] = (short)(8000.0 * sin(2 * 3.14159265358979 * 1511.0 * frame / RATE));
+                }
+                memset(&headers[i], 0, sizeof(headers[i]));
+                headers[i].Size = 48;
+                headers[i].PresentationTime.Numerator = headers[i].PresentationTime.Denominator = 1;
+                headers[i].FrameExtent = CHUNK;
+                headers[i].DataUsed = frames * 4;
+                headers[i].Data = audio[i];
+                ResetEvent(ov[i].hEvent);
+                written += frames;
+                if (!DeviceIoControl(pin, IOCTL_KS_WRITE_STREAM, NULL, 0, &headers[i], 48, &n, &ov[i]) &&
+                    GetLastError() != ERROR_IO_PENDING) { printf("stream write error %lu\n", GetLastError()); total = 0; break; }
+            }
+        }
+        if (GetTickCount() - start > (DWORD)seconds * 1000 + 15000) { printf("timeout\n"); break; }
+        Sleep(5);
+    }
+    memset(&p, 0, sizeof(p));
+    if (property(pin, &KSPROPSETID_Audio, 5, 1, &p, sizeof(p), &position, sizeof(position), &got))
+        printf("position: play %lu, write %lu bytes\n", (ULONG)position.PlayOffset, (ULONG)position.WriteOffset);
+    printf("played %lu of %lu frames in %lu ms\n", completed, (ULONG)seconds * RATE, GetTickCount() - start);
+    for (state = 3; state-- > 0;) {
+        memset(&p, 0, sizeof(p));
+        property(pin, &KSPROPSETID_Connection, 0, 2, &p, sizeof(p), &state, 4, &got);
+    }
+    CloseHandle(pin);
+    CloseHandle(filter);
+    return completed == (ULONG)seconds * RATE ? 0 : 1;
+}
+
+/* Opens the first PCM pin of the given data flow (1 = render sink, 2 =
+ * capture) on the filter with the reference string, at the nearest rate. */
+static HANDLE openStream(const char *reference, ULONG flow, ULONG *rate, HANDLE *filterOut, ULONG *pinOut)
+{
+    char path[260];
+    HANDLE filter, pin = NULL;
+    ULONG pins = 0, got, i, chosen = (ULONG)-1;
+    static BYTE ranges[2048];
+    NTCREATEFILE create = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    struct { KSPIN_CONNECT c; KSDATAFORMAT_WAVE f; } connect;
+    BYTE name[sizeof(pinName) + sizeof(connect) + 2];
+    USTRING u;
+    OBJATTR oa;
+    IOSB io;
+    LONG status;
+    if (!findInterface(reference, path, 0)) { printf("no enabled interface with reference %s\n", reference); return NULL; }
+    filter = CreateFile(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (filter == INVALID_HANDLE_VALUE) { fail("open filter"); return NULL; }
+    pinProperty(filter, 0, 1, &pins, 4, &got);
+    for (i = 0; i < pins && chosen == (ULONG)-1; ++i) {
+        ULONG f = 0, comm = 0;
+        KSMULTIPLE_ITEM *list = (KSMULTIPLE_ITEM *)ranges;
+        pinProperty(filter, i, 2, &f, 4, &got);
+        pinProperty(filter, i, 7, &comm, 4, &got);
+        if (!pinProperty(filter, i, 3, ranges, sizeof(ranges), &got)) list->Count = 0;
+        if (f == flow && (comm == 1 || comm == 3) && list->Count) {
+            KSDATARANGE_AUDIO *r = (KSDATARANGE_AUDIO *)(list + 1);
+            if (memcmp(&r->DataRange.MajorFormat, &KSDATAFORMAT_TYPE_AUDIO, sizeof(GUID))) continue;
+            printf("pin %lu: %s, up to %lu channel(s), %lu-%lu bit, %lu-%lu Hz\n", i, flow == 1 ? "render" : "capture",
+                   r->MaximumChannels, r->MinimumBitsPerSample, r->MaximumBitsPerSample, r->MinimumSampleFrequency, r->MaximumSampleFrequency);
+            chosen = i;
+            if (*rate > r->MaximumSampleFrequency) *rate = r->MaximumSampleFrequency;
+            if (*rate < r->MinimumSampleFrequency) *rate = r->MinimumSampleFrequency;
+        }
+    }
+    if (chosen == (ULONG)-1) { printf("no PCM %s pin\n", flow == 1 ? "render" : "capture"); CloseHandle(filter); return NULL; }
+    memset(&connect, 0, sizeof(connect));
+    connect.c.Interface.Set = KSINTERFACESETID_Standard;
+    connect.c.Medium.Set = KSMEDIUMSETID_Standard;
+    connect.c.PinId = chosen;
+    connect.c.Priority.PriorityClass = 0x40000000;
+    connect.c.Priority.PrioritySubClass = 1;
+    connect.f.DataFormat.FormatSize = sizeof(connect.f);
+    connect.f.DataFormat.SampleSize = 4;
+    connect.f.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+    connect.f.DataFormat.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    connect.f.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    connect.f.WaveFormatEx.wFormatTag = 1;
+    connect.f.WaveFormatEx.nChannels = 2;
+    connect.f.WaveFormatEx.nSamplesPerSec = *rate;
+    connect.f.WaveFormatEx.nAvgBytesPerSec = *rate * 4;
+    connect.f.WaveFormatEx.nBlockAlign = 4;
+    connect.f.WaveFormatEx.wBitsPerSample = 16;
+    memcpy(name, pinName, sizeof(pinName) - 2);
+    memcpy(name + sizeof(pinName) - 2, &connect, sizeof(connect));
+    u.Length = u.MaximumLength = (USHORT)((sizeof(pinName) - 2 + sizeof(connect) + 1) & ~1u);
+    u.Buffer = (PWSTR)name;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = filter;
+    oa.ObjectName = &u;
+    oa.Attributes = 0x40;
+    status = create(&pin, GENERIC_WRITE | GENERIC_READ, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    printf("pin %lu create at %lu Hz: status %08lx\n", chosen, *rate, status);
+    if (status < 0) { CloseHandle(filter); return NULL; }
+    *filterOut = filter;
+    if (pinOut) *pinOut = chosen;
+    return pin;
+}
+
+static void setPinState(HANDLE pin, ULONG target)
+{
+    KSPROPERTY p;
+    ULONG got;
+    memset(&p, 0, sizeof(p));
+    if (!property(pin, &KSPROPSETID_Connection, 0, 2, &p, sizeof(p), &target, 4, &got))
+        printf("set state %lu failed, error %lu\n", target, GetLastError());
+}
+
+static void putLong(FILE *f, ULONG v) { fwrite(&v, 4, 1, f); }
+
+static int record(int seconds, const char *reference, ULONG rate, const char *file)
+{
+    HANDLE filter, pin;
+    static short audio[DEPTH][CHUNK / 2];
+    KSSTREAM_HEADER headers[DEPTH];
+    OVERLAPPED ov[DEPTH];
+    ULONG total, captured = 0, submitted = 0, i, start, packets = 0, state;
+    int peak = 0;
+    FILE *out = NULL;
+    pin = openStream(reference, 2, &rate, &filter, NULL);
+    if (!pin) return 1;
+    total = (ULONG)seconds * rate * 4;
+    if (file && (out = fopen(file, "wb")) != NULL) {
+        fwrite("RIFF", 4, 1, out); putLong(out, 36 + total); fwrite("WAVEfmt ", 8, 1, out);
+        putLong(out, 16); putLong(out, 0x00020001); putLong(out, rate); putLong(out, rate * 4); putLong(out, 0x00100004);
+        fwrite("data", 4, 1, out); putLong(out, total);
+    }
+    for (state = 1; state <= 3; ++state) setPinState(pin, state);
+    start = GetTickCount();
+    memset(headers, 0, sizeof(headers));
+    for (i = 0; i < DEPTH; ++i) { memset(&ov[i], 0, sizeof(ov[i])); ov[i].hEvent = CreateEvent(NULL, TRUE, TRUE, NULL); }
+    while (captured < total) {
+        for (i = 0; i < DEPTH; ++i) {
+            DWORD n;
+            if (WaitForSingleObject(ov[i].hEvent, 0) != WAIT_OBJECT_0) continue;
+            if (headers[i].Size) {
+                ULONG k, used;
+                if (!GetOverlappedResult(pin, &ov[i], &n, FALSE)) { printf("stream read failed, error %lu\n", GetLastError()); total = 0; break; }
+                used = headers[i].DataUsed;
+                if (used > total - captured) used = total - captured;
+                for (k = 0; k < used / 2; ++k) if (abs(audio[i][k]) > peak) peak = abs(audio[i][k]);
+                if (out) fwrite(audio[i], 1, used, out);
+                captured += used;
+                ++packets;
+                headers[i].Size = 0;
+            }
+            if (submitted < total) {
+                memset(&headers[i], 0, sizeof(headers[i]));
+                headers[i].Size = 48;
+                headers[i].PresentationTime.Numerator = headers[i].PresentationTime.Denominator = 1;
+                headers[i].FrameExtent = CHUNK;
+                headers[i].Data = audio[i];
+                ResetEvent(ov[i].hEvent);
+                submitted += CHUNK;
+                if (!DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &headers[i], 48, &n, &ov[i]) &&
+                    GetLastError() != ERROR_IO_PENDING) { printf("stream read error %lu\n", GetLastError()); total = 0; break; }
+            }
+        }
+        if (GetTickCount() - start > (DWORD)seconds * 1000 + 15000) { printf("timeout\n"); break; }
+        Sleep(5);
+    }
+    printf("captured %lu bytes (%lu frames) in %lu packets, %lu ms, peak %d\n", captured, captured / 4, packets,
+           GetTickCount() - start, peak);
+    for (state = 3; state-- > 0;) setPinState(pin, state);
+    if (out) fclose(out);
+    CloseHandle(pin);
+    CloseHandle(filter);
+    return captured == (ULONG)seconds * rate * 4 ? 0 : 1;
+}
+
+typedef struct { ULONG NotificationType; HANDLE Handle; ULONG Reserved; LONG Adjustment; } EVENTDATA;
+typedef struct { EVENTDATA Data; ULONGLONG Value; ULONGLONG Value2; } EVENTDATA_EX;
+
+static BOOL enableEvent(HANDLE h, const GUID *set, ULONG id, EVENTDATA_EX *data, ULONG bytes)
+{
+    KSPROPERTY e;
+    DWORD n;
+    e.Set = *set;
+    e.Id = id;
+    e.Flags = 1;
+    if (!DeviceIoControl(h, IOCTL_KS_ENABLE_EVENT, &e, sizeof(e), data, bytes, &n, NULL)) {
+        printf("enable event %lu failed, error %lu\n", id, GetLastError());
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static short cancelAudio[4][CHUNK / 2];
+static KSSTREAM_HEADER cancelHeaders[4];
+static OVERLAPPED cancelOv[4];
+
+static DWORD WINAPI cancelThread(LPVOID context)
+{
+    HANDLE pin = context;
+    short (*audio)[CHUNK / 2] = cancelAudio;
+    KSSTREAM_HEADER *headers = cancelHeaders;
+    OVERLAPPED *ov = cancelOv;
+    ULONG i;
+    DWORD n;
+    for (i = 0; i < 4; ++i) {
+        memset(&headers[i], 0, sizeof(headers[i]));
+        headers[i].Size = 48;
+        headers[i].PresentationTime.Numerator = headers[i].PresentationTime.Denominator = 1;
+        headers[i].FrameExtent = headers[i].DataUsed = CHUNK;
+        headers[i].Data = audio[i];
+        ov[i].hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        if (!DeviceIoControl(pin, IOCTL_KS_WRITE_STREAM, NULL, 0, &headers[i], 48, &n, &ov[i]) && GetLastError() != ERROR_IO_PENDING)
+            printf("cancel test write error %lu\n", GetLastError());
+    }
+    return 0;                          /* thread exit cancels the pending requests */
+}
+
+static int kstest(const char *reference, ULONG rate)
+{
+    HANDLE filter, pin, clock = NULL, eos, mark, ticks, looped, thread;
+    NTCREATEFILE create = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    BYTE name[sizeof(clockName) + 8];
+    ULONG flags = 0, got, i, frame = 0, total, written = 0, completed = 0, start, tickCount = 0, failures = 0;
+    USTRING u;
+    OBJATTR oa;
+    IOSB io;
+    LONG status;
+    EVENTDATA_EX eosData, markData, tickData, loopData;
+    static short audio[DEPTH][CHUNK / 2];
+    KSSTREAM_HEADER headers[DEPTH];
+    OVERLAPPED ov[DEPTH];
+    KSPROPERTY p;
+    LONGLONG t;
+    struct { LONGLONG Time, System; } correlated;
+    DWORD tid;
+    pin = openStream(reference, 1, &rate, &filter, NULL);
+    if (!pin) return 1;
+    memcpy(name, clockName, sizeof(clockName) - 2);
+    memcpy(name + sizeof(clockName) - 2, &flags, 4);
+    u.Length = u.MaximumLength = (USHORT)(sizeof(clockName) - 2 + 4);
+    u.Buffer = (PWSTR)name;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = pin;
+    oa.ObjectName = &u;
+    oa.Attributes = 0x40;
+    status = create(&clock, GENERIC_READ, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    printf("clock create: status %08lx\n", status);
+    if (status < 0) { ++failures; clock = NULL; }
+    eos = CreateEvent(NULL, TRUE, FALSE, NULL);
+    mark = CreateEvent(NULL, TRUE, FALSE, NULL);
+    looped = CreateEvent(NULL, TRUE, FALSE, NULL);
+    ticks = CreateSemaphore(NULL, 0, 1000, NULL);
+    memset(&eosData, 0, sizeof(eosData)); eosData.Data.NotificationType = 1; eosData.Data.Handle = eos;
+    memset(&loopData, 0, sizeof(loopData)); loopData.Data.NotificationType = 1; loopData.Data.Handle = looped;
+    loopData.Value = rate * 4;                                 /* one second of data */
+    failures += !enableEvent(pin, &KSEVENTSETID_Connection, 4, &eosData, sizeof(EVENTDATA));
+    failures += !enableEvent(pin, &KSEVENTSETID_LoopedStreaming, 0, &loopData, sizeof(EVENTDATA) + 8);
+    if (clock) {
+        memset(&markData, 0, sizeof(markData)); markData.Data.NotificationType = 1; markData.Data.Handle = mark;
+        markData.Value = 5000000;                              /* 500 ms */
+        memset(&tickData, 0, sizeof(tickData)); tickData.Data.NotificationType = 2; tickData.Data.Handle = ticks;
+        tickData.Data.Adjustment = 1;
+        tickData.Value = 0; tickData.Value2 = 2500000;         /* every 250 ms */
+        failures += !enableEvent(clock, &KSEVENTSETID_Clock, 1, &markData, sizeof(EVENTDATA) + 8);
+        failures += !enableEvent(clock, &KSEVENTSETID_Clock, 0, &tickData, sizeof(EVENTDATA) + 16);
+    }
+    for (i = 1; i <= 3; ++i) setPinState(pin, i);
+    total = 2 * rate;
+    start = GetTickCount();
+    memset(headers, 0, sizeof(headers));
+    for (i = 0; i < DEPTH; ++i) { memset(&ov[i], 0, sizeof(ov[i])); ov[i].hEvent = CreateEvent(NULL, TRUE, TRUE, NULL); }
+    while (completed < total) {
+        for (i = 0; i < DEPTH; ++i) {
+            DWORD n;
+            if (WaitForSingleObject(ov[i].hEvent, 0) != WAIT_OBJECT_0) continue;
+            if (headers[i].Size) {
+                if (!GetOverlappedResult(pin, &ov[i], &n, FALSE)) { printf("stream write failed, error %lu\n", GetLastError()); total = 0; break; }
+                completed += headers[i].DataUsed / 4;
+                headers[i].Size = 0;
+            }
+            if (written < total) {
+                ULONG f, frames = CHUNK / 4;
+                if (frames > total - written) frames = total - written;
+                for (f = 0; f < frames; ++f, ++frame) {
+                    audio[i][2 * f] = (short)(8000.0 * sin(2 * 3.14159265358979 * 997.0 * frame / rate));
+                    audio[i][2 * f + 1] = (short)(8000.0 * sin(2 * 3.14159265358979 * 1511.0 * frame / rate));
+                }
+                memset(&headers[i], 0, sizeof(headers[i]));
+                headers[i].Size = 48;
+                headers[i].PresentationTime.Numerator = headers[i].PresentationTime.Denominator = 1;
+                headers[i].FrameExtent = CHUNK;
+                headers[i].DataUsed = frames * 4;
+                headers[i].Data = audio[i];
+                written += frames;
+                if (written == total) headers[i].OptionsFlags = 0x200;   /* KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM */
+                ResetEvent(ov[i].hEvent);
+                if (!DeviceIoControl(pin, IOCTL_KS_WRITE_STREAM, NULL, 0, &headers[i], 48, &n, &ov[i]) &&
+                    GetLastError() != ERROR_IO_PENDING) { printf("stream write error %lu\n", GetLastError()); total = 0; break; }
+            }
+        }
+        if (clock && GetTickCount() - start >= 500 * (tickCount + 1) && tickCount < 4) {
+            memset(&p, 0, sizeof(p));
+            if (property(clock, &KSPROPSETID_Clock, 0, 1, &p, sizeof(p), &t, 8, &got))
+                printf("clock time %lu ms at %lu ms\n", (ULONG)(t / 10000), GetTickCount() - start);
+            else { printf("clock time failed, error %lu\n", GetLastError()); ++failures; }
+            ++tickCount;
+        }
+        if (GetTickCount() - start > 20000) { printf("timeout\n"); break; }
+        Sleep(5);
+    }
+    printf("played %lu of %lu frames in %lu ms\n", completed, 2 * rate, GetTickCount() - start);
+    i = WaitForSingleObject(eos, 2000);
+    printf("end-of-stream event: %s\n", i == WAIT_OBJECT_0 ? "signaled" : "not signaled");
+    failures += i != WAIT_OBJECT_0;
+    i = WaitForSingleObject(looped, 0);
+    printf("looped-streaming position event (1 s): %s\n", i == WAIT_OBJECT_0 ? "signaled" : "not signaled");
+    failures += i != WAIT_OBJECT_0;
+    if (clock) {
+        ULONG count = 0;
+        i = WaitForSingleObject(mark, 0);
+        printf("clock position mark (500 ms): %s\n", i == WAIT_OBJECT_0 ? "signaled" : "not signaled");
+        failures += i != WAIT_OBJECT_0;
+        while (WaitForSingleObject(ticks, 0) == WAIT_OBJECT_0) ++count;
+        printf("clock interval mark (250 ms): %lu signal(s)\n", count);
+        failures += count < 6;
+        memset(&p, 0, sizeof(p));
+        if (property(clock, &KSPROPSETID_Clock, 2, 1, &p, sizeof(p), &correlated, sizeof(correlated), &got))
+            printf("correlated time %lu ms, system %lu ms\n", (ULONG)(correlated.Time / 10000), (ULONG)(correlated.System / 10000));
+        else ++failures;
+        memset(&p, 0, sizeof(p));
+        if (property(clock, &KSPROPSETID_Clock, 5, 1, &p, sizeof(p), &flags, 4, &got)) printf("clock state %lu\n", flags);
+        else ++failures;
+    }
+    {
+        /* Default allocator opened relative to the pin. */
+        struct { KSALLOCATOR_FRAMING Framing; ULONG Allocated, Reserved; } st;
+        KSALLOCATOR_FRAMING framing;
+        BYTE an[sizeof(allocatorName) + sizeof(KSALLOCATOR_FRAMING)];
+        HANDLE allocator = NULL;
+        memset(&framing, 0, sizeof(framing));
+        framing.Frames = 4;
+        framing.FrameSize = 4096;
+        framing.FileAlignment = 3;
+        memcpy(an, allocatorName, sizeof(allocatorName) - 2);
+        memcpy(an + sizeof(allocatorName) - 2, &framing, sizeof(framing));
+        u.Length = u.MaximumLength = (USHORT)(sizeof(allocatorName) - 2 + sizeof(framing));
+        u.Buffer = (PWSTR)an;
+        status = create(&allocator, GENERIC_READ, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+        printf("allocator create: status %08lx\n", status);
+        memset(&p, 0, sizeof(p));
+        if (status >= 0 && property(allocator, &KSPROPSETID_StreamAllocator, 1, 1, &p, sizeof(p), &st, sizeof(st), &got))
+            printf("allocator status: %lu frame(s) of %lu bytes, %lu allocated\n", st.Framing.Frames, st.Framing.FrameSize, st.Allocated);
+        else ++failures;
+        if (status >= 0) CloseHandle(allocator);
+    }
+    /* Cancellation: queue requests on a paused pin from a thread that exits. */
+    setPinState(pin, 2);
+    thread = CreateThread(NULL, 0, cancelThread, pin, 0, &tid);
+    WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    for (i = 0; i < 4; ++i) {
+        DWORD n, error = 0;
+        if (WaitForSingleObject(cancelOv[i].hEvent, 3000) != WAIT_OBJECT_0) { printf("queued request %lu still pending\n", i); ++failures; continue; }
+        if (!GetOverlappedResult(pin, &cancelOv[i], &n, FALSE)) error = GetLastError();
+        printf("queued request %lu after thread exit: error %lu\n", i, error);
+        failures += error != ERROR_OPERATION_ABORTED;
+    }
+    for (i = 3; i-- > 0;) setPinState(pin, i);
+    if (clock) CloseHandle(clock);
+    CloseHandle(pin);
+    CloseHandle(filter);
+    printf("kstest: %lu failure(s)\n", failures);
+    return failures ? 1 : 0;
+}
+
+/* MIDI through a KS MIDI pin (IPortMidi): every filter whose reference is REFERENCE (or,
+ * without one, the first with a MIDI render pin) gets a render pin; three packets of
+ * KSMUSICFORMAT events (note on / note off 300 ms later / all notes off) are written at
+ * KSSTATE_RUN and timed; a capture pin, when there is one, gets one read that is
+ * cancelled after 500 ms when nothing arrives. */
+static const GUID KSDATAFORMAT_TYPE_MUSIC = {0xE725D360, 0x62CC, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSDATAFORMAT_SUBTYPE_MIDI = {0x1D262760, 0xE957, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSDATAFORMAT_SPECIFIER_NONE = {0x0F6417D6, 0xC318, 0x11D0, {0xA4, 0x3F, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96}};
+
+static HANDLE midiPin(HANDLE filter, ULONG pinId)
+{
+    NTCREATEFILE create = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    struct { KSPIN_CONNECT c; KSDATAFORMAT f; } connect;
+    BYTE name[sizeof(pinName) + sizeof(connect) + 2];
+    USTRING u;
+    OBJATTR oa;
+    IOSB io;
+    LONG status;
+    HANDLE pin = NULL;
+    memset(&connect, 0, sizeof(connect));
+    connect.c.Interface.Set = KSINTERFACESETID_Standard;
+    connect.c.Medium.Set = KSMEDIUMSETID_Standard;
+    connect.c.PinId = pinId;
+    connect.c.Priority.PriorityClass = 0x40000000;
+    connect.c.Priority.PrioritySubClass = 1;
+    connect.f.FormatSize = sizeof(connect.f);
+    connect.f.MajorFormat = KSDATAFORMAT_TYPE_MUSIC;
+    connect.f.SubFormat = KSDATAFORMAT_SUBTYPE_MIDI;
+    connect.f.Specifier = KSDATAFORMAT_SPECIFIER_NONE;
+    memcpy(name, pinName, sizeof(pinName) - 2);
+    memcpy(name + sizeof(pinName) - 2, &connect, sizeof(connect));
+    u.Length = u.MaximumLength = (USHORT)((sizeof(pinName) - 2 + sizeof(connect) + 1) & ~1u);
+    u.Buffer = (PWSTR)name;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = filter;
+    oa.ObjectName = &u;
+    oa.Attributes = 0x40;
+    status = create(&pin, GENERIC_WRITE | GENERIC_READ, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    printf("MIDI pin %lu create: status %08lx\n", pinId, status);
+    return status < 0 ? NULL : pin;
+}
+
+static int miditest(const char *reference)
+{
+    char path[260];
+    HANDLE filter, pin;
+    ULONG pins = 0, got, i, render = (ULONG)-1, capture = (ULONG)-1, failures = 0, start, took;
+    static BYTE ranges[1024];
+    static ULONG events[3][8];
+    KSSTREAM_HEADER headers[3], rh;
+    OVERLAPPED ov[3], rov;
+    static BYTE in[256];
+    if (!findInterface(reference, path, 0)) { printf("no enabled interface with reference %s\n", reference); return 1; }
+    filter = CreateFile(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (filter == INVALID_HANDLE_VALUE) return fail("open filter");
+    pinProperty(filter, 0, 1, &pins, 4, &got);
+    printf("filter %s: %lu pin(s)\n", reference, pins);
+    for (i = 0; i < pins; ++i) {
+        ULONG f = 0, comm = 0;
+        KSMULTIPLE_ITEM *list = (KSMULTIPLE_ITEM *)ranges;
+        KSDATAFORMAT *r = (KSDATAFORMAT *)(list + 1);
+        pinProperty(filter, i, 2, &f, 4, &got);
+        pinProperty(filter, i, 7, &comm, 4, &got);
+        if (!pinProperty(filter, i, 3, ranges, sizeof(ranges), &got)) list->Count = 0;
+        printf("pin %lu: flow %lu, communication %lu, %lu range(s)%s\n", i, f, comm, list->Count,
+               list->Count && !memcmp(&r->MajorFormat, &KSDATAFORMAT_TYPE_MUSIC, sizeof(GUID)) ?
+               (!memcmp(&r->SubFormat, &KSDATAFORMAT_SUBTYPE_MIDI, sizeof(GUID)) ? ", MIDI" : ", music (bridge)") : "");
+        if (!list->Count || memcmp(&r->MajorFormat, &KSDATAFORMAT_TYPE_MUSIC, sizeof(GUID)) ||
+            memcmp(&r->SubFormat, &KSDATAFORMAT_SUBTYPE_MIDI, sizeof(GUID)) || (comm != 1 && comm != 3)) continue;
+        if (f == 1 && render == (ULONG)-1) render = i;
+        if (f == 2 && capture == (ULONG)-1) capture = i;
+    }
+    if (render == (ULONG)-1) { printf("no MIDI render pin\n"); CloseHandle(filter); return 1; }
+    pin = midiPin(filter, render);
+    if (!pin) { CloseHandle(filter); return 1; }
+    for (i = 1; i <= 3; ++i) setPinState(pin, i);
+    /* KSMUSICFORMAT: delta ms, byte count, bytes padded to 4 */
+    events[0][0] = 0;   events[0][1] = 3; events[0][2] = 0x00403C90;      /* note on C4 */
+    events[1][0] = 300; events[1][1] = 3; events[1][2] = 0x00003C80;      /* note off after 300 ms */
+    events[2][0] = 100; events[2][1] = 3; events[2][2] = 0x00007BB0;      /* all notes off after 100 ms */
+    start = GetTickCount();
+    for (i = 0; i < 3; ++i) {
+        DWORD n;
+        memset(&headers[i], 0, sizeof(headers[i]));
+        memset(&ov[i], 0, sizeof(ov[i]));
+        ov[i].hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        headers[i].Size = 48;
+        headers[i].PresentationTime.Numerator = headers[i].PresentationTime.Denominator = 1;
+        headers[i].FrameExtent = headers[i].DataUsed = 12;
+        headers[i].Data = events[i];
+        if (!DeviceIoControl(pin, IOCTL_KS_WRITE_STREAM, NULL, 0, &headers[i], 48, &n, &ov[i]) &&
+            GetLastError() != ERROR_IO_PENDING) { printf("MIDI write %lu error %lu\n", i, GetLastError()); ++failures; }
+    }
+    for (i = 0; i < 3; ++i) {
+        DWORD n;
+        if (WaitForSingleObject(ov[i].hEvent, 5000) != WAIT_OBJECT_0) { printf("MIDI packet %lu still pending\n", i); ++failures; continue; }
+        if (!GetOverlappedResult(pin, &ov[i], &n, FALSE)) { printf("MIDI packet %lu failed, error %lu\n", i, GetLastError()); ++failures; }
+        else printf("MIDI packet %lu done at %lu ms\n", i, GetTickCount() - start);
+    }
+    took = GetTickCount() - start;
+    printf("MIDI render: 3 packets in %lu ms (events at 0, 300, 400 ms)\n", took);
+    if (took < 350 || took > 1500) { printf("MIDI render timing off\n"); ++failures; }
+    for (i = 3; i-- > 0;) setPinState(pin, i);
+    CloseHandle(pin);
+    if (capture != (ULONG)-1 && (pin = midiPin(filter, capture)) != NULL) {
+        DWORD n, error = 0;
+        for (i = 1; i <= 3; ++i) setPinState(pin, i);
+        memset(&rh, 0, sizeof(rh));
+        memset(&rov, 0, sizeof(rov));
+        rov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        rh.Size = 48;
+        rh.PresentationTime.Numerator = rh.PresentationTime.Denominator = 1;
+        rh.FrameExtent = sizeof(in);
+        rh.Data = in;
+        if (!DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &rh, 48, &n, &rov) && GetLastError() != ERROR_IO_PENDING) {
+            printf("MIDI read error %lu\n", GetLastError());
+            ++failures;
+        } else if (WaitForSingleObject(rov.hEvent, 500) == WAIT_OBJECT_0) {
+            GetOverlappedResult(pin, &rov, &n, FALSE);
+            printf("MIDI capture: %lu byte(s) arrived\n", rh.DataUsed);
+        } else {
+            setPinState(pin, 0);                             /* stop returns the request */
+            if (WaitForSingleObject(rov.hEvent, 2000) != WAIT_OBJECT_0) { printf("MIDI read not returned at stop\n"); ++failures; }
+            else {
+                if (!GetOverlappedResult(pin, &rov, &n, FALSE)) error = GetLastError();
+                printf("MIDI capture: nothing arrived, read returned at stop (error %lu)\n", error);
+            }
+        }
+        for (i = 3; i-- > 0;) setPinState(pin, i);
+        CloseHandle(pin);
+    }
+    CloseHandle(filter);
+    printf("miditest: %lu failure(s)\n", failures);
+    return failures ? 1 : 0;
+}
+
+/* Registers WDMWAVE.DLL as a [Drivers32] wave driver; NT maps the section
+ * to HKLM\Software\Microsoft\Windows NT\CurrentVersion\Drivers32. NT 3.1's
+ * WinMM loads only the "wave" entry, so there the previous value is kept in
+ * "wdmwave.prev" and restored on removal; later releases also load wave1 -
+ * wave9 and get the first free one. */
+static int waveDriver(const char *action)
+{
+    static const char *keys[] = { "wave", "wave1", "wave2", "wave3", "wave4", "wave5", "wave6", "wave7", "wave8", "wave9" };
+    char value[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
+    int i, free = -1, only = (GetVersion() & 0xffff) == 0x0a03;     /* 3.10 */
+    for (i = 0; i < 10; ++i) {
+        GetPrivateProfileString("Drivers32", keys[i], "", value, sizeof(value), "system.ini");
+        if (!stricmp(value, "wdmwave.dll")) break;
+        if (!value[0] && free < 0 && (i || !only)) free = i;
+    }
+    if (!stricmp(action, "remove")) {
+        if (i < 10) {
+            GetPrivateProfileString("Drivers32", "wdmwave.prev", "", value, sizeof(value), "system.ini");
+            WritePrivateProfileString("Drivers32", keys[i], value[0] && !i ? value : NULL, "system.ini");
+            WritePrivateProfileString("Drivers32", "wdmwave.prev", NULL, "system.ini");
+        }
+        printf("WDMWAVE.DLL %s\n", i < 10 ? "unregistered" : "was not registered");
+        return 0;
+    }
+    GetModuleFileName(NULL, from, MAX_PATH);
+    strcpy(strrchr(from, '\\') + 1, "WDMWAVE.DLL");
+    GetSystemDirectory(to, MAX_PATH);
+    strcat(to, "\\WDMWAVE.DLL");
+    if (!CopyFile(from, to, FALSE)) return fail("copy WDMWAVE.DLL");
+    if (i == 10) {
+        if (only) {
+            GetPrivateProfileString("Drivers32", "wave", "", value, sizeof(value), "system.ini");
+            if (value[0]) WritePrivateProfileString("Drivers32", "wdmwave.prev", value, "system.ini");
+            i = 0;
+        } else if (free < 0) { printf("no free [Drivers32] wave entry\n"); return 1; }
+        else i = free;
+        if (!WritePrivateProfileString("Drivers32", keys[i], "wdmwave.dll", "system.ini")) return fail("WritePrivateProfileString");
+    }
+    printf("WDMWAVE.DLL registered as %s\n", keys[i]);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("HOSTCTL install|remove|start|boot|log|list|play|record|wave|kstest|midi\n");
+        return 2;
+    }
+    if (!stricmp(argv[1], "install")) return install(argc, argv);
+    if (!stricmp(argv[1], "remove") && argc > 2) return removeDriver(argv[2]);
+    if (!stricmp(argv[1], "start")) return startHost();
+    if (!stricmp(argv[1], "boot")) return setBoot(!(argc > 2 && !stricmp(argv[2], "auto")));
+    if (!stricmp(argv[1], "log")) { printLog(); return 0; }
+    if (!stricmp(argv[1], "list")) { char p[260]; findInterface(NULL, p, 1); return 0; }
+    if (!stricmp(argv[1], "play"))
+        return play(argc > 2 ? atoi(argv[2]) : 3, argc > 3 ? argv[3] : "Wave", argc > 4 ? (ULONG)atol(argv[4]) : 48000);
+    if (!stricmp(argv[1], "record"))
+        return record(argc > 2 ? atoi(argv[2]) : 3, argc > 3 ? argv[3] : "Wave", argc > 4 ? (ULONG)atol(argv[4]) : 48000,
+                      argc > 5 ? argv[5] : NULL);
+    if (!stricmp(argv[1], "wave") && argc > 2) return waveDriver(argv[2]);
+    if (!stricmp(argv[1], "selftest")) {
+        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD failures = 1, got = 0;
+        if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+        if (!DeviceIoControl(h, WH_IOCTL_SELFTEST, NULL, 0, &failures, 4, &got, NULL)) failures = 1;
+        CloseHandle(h);
+        printLog();
+        printf("selftest: %lu failure(s)\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (!stricmp(argv[1], "usb")) {
+        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        static WH_USB_DEVICE list[16];
+        DWORD got = 0, i;
+        if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+        if (!DeviceIoControl(h, WH_IOCTL_USB, NULL, 0, list, sizeof(list), &got, NULL)) got = 0;
+        CloseHandle(h);
+        printf("USB devices through WINUSB: %lu\n", got / sizeof(WH_USB_DEVICE));
+        for (i = 0; i < got / sizeof(WH_USB_DEVICE); ++i) {
+            WH_USB_DEVICE *d = &list[i];
+            printf("  %lu: %04X:%04X class %02X/%02X/%02X speed %u, %u interface(s), \"%s\"\n", d->Id, d->Vid, d->Pid,
+                   d->Class, d->SubClass, d->Protocol, d->Speed, d->NumInterfaces, d->Product);
+            printf("     device descriptor via bridge: status %u, bcdUSB %X, ep0 %u bytes, %u configuration(s); GET_STATUS %lX%s%s\n",
+                   d->DescriptorStatus, d->BcdUsb, d->MaxPacket0, d->Configurations, d->DeviceStatus,
+                   d->Match[0] ? "; INF match: " : "", d->Match);
+        }
+        printLog();
+        return got ? 0 : 1;
+    }
+    if (!stricmp(argv[1], "usbtest")) {                 /* the result text of WKUSBT.SYS */
+        static char text[4096];
+        HANDLE h = INVALID_HANDLE_VALUE;
+        DWORD got = 0, tries;
+        for (tries = 0; tries < 30 && h == INVALID_HANDLE_VALUE; ++tries) {
+            h = CreateFile("\\\\.\\WKUSBT", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+            if (h == INVALID_HANDLE_VALUE) Sleep(1000);
+        }
+        if (h == INVALID_HANDLE_VALUE) { printLog(); return fail("open WKUSBT"); }
+        for (tries = 0; tries < 30; ++tries) {
+            if (DeviceIoControl(h, 0x222000, NULL, 0, text, sizeof(text) - 1, &got, NULL)) break;
+            Sleep(1000);
+        }
+        CloseHandle(h);
+        text[got] = 0;
+        printf("%s", text);
+        printLog();
+        return strstr(text, "RESULT PASS") ? 0 : 1;
+    }
+    if (!stricmp(argv[1], "midi")) return miditest(argc > 2 ? argv[2] : "Uart");
+    if (!stricmp(argv[1], "kstest")) return kstest(argc > 2 ? argv[2] : "Wave", argc > 3 ? (ULONG)atol(argv[3]) : 48000);
+    printf("unknown command %s\n", argv[1]);
+    return 2;
+}

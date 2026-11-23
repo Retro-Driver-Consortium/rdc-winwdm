@@ -1,0 +1,71 @@
+Native x86 Kernel Streaming verification on QEMU 10.0.13 and Microsoft NT.
+The independently linked WKKS.SYS imports five functions from WINWDM KS.SYS. Each system opened the native QA filter from Win32.
+KsPinPropertyHandler and KsTopologyPropertyHandler handled seven pin properties and three topology queries.
+KsPinDataIntersection called the separately linked miniport callback and negotiated 48 kHz, 16-bit stereo PCM.
+KsCreatePin submitted real relative IRP_MJ_CREATE requests. KsValidateConnectRequest returned a pool-owned copy of the negotiated format.
+The filter rejected 44.1 kHz and an invalid pin ID. Two successful creates returned separate native render and capture handles.
+The kernel client tried a write while stopped, set ACQUIRE, PAUSE and RUN, submitted IOCTL_KS_WRITE_STREAM, then IOCTL_KS_READ_STREAM.
+All 512 PCM bytes matched through the QA filter's software loopback. Its packet dispatch accepts kernel-mode callers.
+Hardware playback on pre-WDM NT and general-purpose user-mode stream transport remain open.
+KS.SYS SHA-256 c6b4500848cd477e8588b0598d0d7cda5b7206f558544afc0e4b55950781f4b9
+WKKS.SYS SHA-256 828268b26dd17e2ed09a21d76fbb7fe19c0428d87dd1ae24d706c3d66e998379
+
+Windows NT 3.1
+GetVersion 0x02100A03
+KS.SYS start error 0
+WKKS.SYS start error 0
+Native filter pin round trip error 0
+PASS
+KS pin count, dataflow, communication, category, interface and medium PASS
+KS extended data ranges, length query, alignment, padding and short buffer PASS
+KS topology categories, node types and directed connections PASS
+KS empty descriptors, invalid pin, oversized and unsupported ranges, IRP ownership PASS
+KS ordered PCM intersection, 48000 Hz stereo 16-bit format and callback ABI PASS
+KS wildcards, size query, short buffer, no match and invalid packed input PASS
+KS native pin handles: render and capture at 48000 Hz stereo PASS
+KS state transitions, WRITE_STREAM and READ_STREAM: 512 matching PCM bytes PASS
+
+Windows NT 3.50
+GetVersion 0x03273203
+KS.SYS start error 0
+WKKS.SYS start error 0
+Native filter pin round trip error 0
+PASS
+KS pin count, dataflow, communication, category, interface and medium PASS
+KS extended data ranges, length query, alignment, padding and short buffer PASS
+KS topology categories, node types and directed connections PASS
+KS empty descriptors, invalid pin, oversized and unsupported ranges, IRP ownership PASS
+KS ordered PCM intersection, 48000 Hz stereo 16-bit format and callback ABI PASS
+KS wildcards, size query, short buffer, no match and invalid packed input PASS
+KS native pin handles: render and capture at 48000 Hz stereo PASS
+KS state transitions, WRITE_STREAM and READ_STREAM: 512 matching PCM bytes PASS
+
+Windows NT 3.51
+GetVersion 0x04213303
+KS.SYS start error 0
+WKKS.SYS start error 0
+Native filter pin round trip error 0
+PASS
+KS pin count, dataflow, communication, category, interface and medium PASS
+KS extended data ranges, length query, alignment, padding and short buffer PASS
+KS topology categories, node types and directed connections PASS
+KS empty descriptors, invalid pin, oversized and unsupported ranges, IRP ownership PASS
+KS ordered PCM intersection, 48000 Hz stereo 16-bit format and callback ABI PASS
+KS wildcards, size query, short buffer, no match and invalid packed input PASS
+KS native pin handles: render and capture at 48000 Hz stereo PASS
+KS state transitions, WRITE_STREAM and READ_STREAM: 512 matching PCM bytes PASS
+
+Windows NT 4.0
+GetVersion 0x05650004
+KS.SYS start error 0
+WKKS.SYS start error 0
+Native filter pin round trip error 0
+PASS
+KS pin count, dataflow, communication, category, interface and medium PASS
+KS extended data ranges, length query, alignment, padding and short buffer PASS
+KS topology categories, node types and directed connections PASS
+KS empty descriptors, invalid pin, oversized and unsupported ranges, IRP ownership PASS
+KS ordered PCM intersection, 48000 Hz stereo 16-bit format and callback ABI PASS
+KS wildcards, size query, short buffer, no match and invalid packed input PASS
+KS native pin handles: render and capture at 48000 Hz stereo PASS
+KS state transitions, WRITE_STREAM and READ_STREAM: 512 matching PCM bytes PASS

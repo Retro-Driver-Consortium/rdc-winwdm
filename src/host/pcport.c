@@ -1,0 +1,1638 @@
+/* PortCls port drivers (WavePci, WaveCyclic, Topology) with their Kernel
+ * Streaming filters and pins: KS property dispatch, pin creation, state
+ * transitions and the stream transport (packet queuing, WavePci mappings
+ * and the WaveCyclic buffer copy). */
+#include "pcint.h"
+
+NTKERNELAPI PVOID NTAPI MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
+NTKERNELAPI VOID NTAPI MmUnmapLockedPages(PVOID base, PMDL mdl);
+
+extern const GUID KSPROPSETID_Pin, KSPROPSETID_Topology, KSPROPSETID_Connection, KSPROPSETID_Audio,
+    KSDATAFORMAT_TYPE_AUDIO, KSDATAFORMAT_SUBTYPE_PCM, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX, KSCATEGORY_AUDIO;
+static const GUID eventConnection = {STATIC_KSEVENTSETID_Connection};
+static const GUID propStream = {STATIC_KSPROPSETID_Stream};
+static const GUID wildcard = {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};
+static const GUID iidPortClsVersion = {0x7d89a7bb, 0x869b, 0x4567, {0x8d, 0xbe, 0x1e, 0x16, 0x8c, 0xc8, 0x53, 0xde}};
+static const GUID generalPropType = {0x97e99ba0, 0xbdea, 0x11cf, {0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00}};
+static const GUID iidPortMidi = {0xb4c90a40, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID iidMiniportMidi = {0xb4c90a41, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID iidPortWaveRT = {0x339ff909, 0x68a9, 0x4310, {0xb0, 0x9b, 0x27, 0x4e, 0x96, 0xee, 0x4c, 0xbd}};
+static const GUID iidMiniportWaveRT = {0x0f9fc4d6, 0x6061, 0x4f3c, {0xb1, 0xfc, 0x07, 0x5e, 0x35, 0xf7, 0x96, 0x0a}};
+static const GUID typeMusic = {STATIC_KSDATAFORMAT_TYPE_MUSIC};
+
+static const IPortWavePciVtbl pciVtbl;
+static const IPortWaveCyclicVtbl cyclicVtbl;
+static const IPortTopologyVtbl topologyVtbl;
+static const IPortMidiVtbl midiVtbl;
+static const IPortWaveRTVtbl rtVtbl;
+static const IServiceSinkVtbl portSinkVtbl;
+static const IServiceSinkVtbl pinSinkVtbl;
+static const IPortWavePciStreamVtbl pciStreamVtbl;
+
+static const char *stateName(KSSTATE s)
+{
+    return s == KSSTATE_STOP ? "STOP" : s == KSSTATE_ACQUIRE ? "ACQUIRE" : s == KSSTATE_PAUSE ? "PAUSE" : "RUN";
+}
+
+PC_PORT *PcPortFromUnknown(PUNKNOWN unknown)
+{
+    const void *v = unknown ? unknown->lpVtbl : NULL;
+    if (v == &pciVtbl || v == &cyclicVtbl || v == &topologyVtbl || v == &midiVtbl || v == &rtVtbl) return (PC_PORT *)unknown;
+    return NULL;
+}
+
+/* ----------------------------------------------------------------- port */
+
+static NTSTATUS NTAPI portQuery(PPORT iface, REFIID id, PVOID *out)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    const GUID *own = p->Kind == PC_PORT_WAVEPCI ? &IID_IPortWavePci :
+                      p->Kind == PC_PORT_WAVECYCLIC ? &IID_IPortWaveCyclic :
+                      p->Kind == PC_PORT_MIDI ? &iidPortMidi : p->Kind == PC_PORT_WAVERT ? &iidPortWaveRT : &IID_IPortTopology;
+    *out = NULL;
+    if (PcIsUnknown(id) || PcGuidEqual(id, &IID_IPort) || PcGuidEqual(id, own)) *out = p;
+    else if (PcGuidEqual(id, &IID_IPortEvents)) *out = &p->EventsVtbl;
+    else if (PcGuidEqual(id, &iidPortClsVersion)) return PcVersionObject(out);
+    if (!*out) { WhLog("portcls: port does not provide %G\n", id); return STATUS_NOINTERFACE; }
+    WhInterlockedAdd(&p->References, 1);
+    return STATUS_SUCCESS;
+}
+
+static ULONG NTAPI portAddRef(PPORT iface) { return (ULONG)WhInterlockedAdd(&((PC_PORT *)iface)->References, 1); }
+
+static ULONG NTAPI portRelease(PPORT iface)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    LONG n = WhInterlockedAdd(&p->References, -1);
+    if (!n) {
+        if (p->Group) {
+            p->Group->lpVtbl->RemoveMember(p->Group, (PSERVICESINK)&p->SinkVtbl);
+            p->Group->lpVtbl->Release(p->Group);
+        }
+        if (p->Miniport) ((PUNKNOWN)p->Miniport)->lpVtbl->Release(p->Miniport);
+        WhFree(p->NodeTypes);
+        WhFree(p);
+    }
+    return (ULONG)n;
+}
+
+static void describe(PC_PORT *p)
+{
+    PPCFILTER_DESCRIPTOR d = p->Description;
+    ULONG i;
+    for (i = 0; i < d->PinCount && i < PC_MAX_PINS; ++i) {
+        const PCPIN_DESCRIPTOR *pin = (const PCPIN_DESCRIPTOR *)((const UCHAR *)d->Pins + i * d->PinSize);
+        p->KsPins[i] = pin->KsPinDescriptor;
+        WhLog("portcls:   pin %u flow %u communication %u ranges %u max %u\n", i, pin->KsPinDescriptor.DataFlow,
+              pin->KsPinDescriptor.Communication, pin->KsPinDescriptor.DataRangesCount, pin->MaxFilterInstanceCount);
+    }
+    p->Topology.CategoriesCount = d->CategoryCount;
+    p->Topology.Categories = d->Categories;
+    p->Topology.TopologyNodesCount = d->NodeCount;
+    if (d->NodeCount) {
+        p->NodeTypes = WhAlloc(NonPagedPool, d->NodeCount * sizeof(GUID));
+        if (p->NodeTypes)
+            for (i = 0; i < d->NodeCount; ++i) {
+                const PCNODE_DESCRIPTOR *n = (const PCNODE_DESCRIPTOR *)((const UCHAR *)d->Nodes + i * d->NodeSize);
+                p->NodeTypes[i] = n->Type ? *n->Type : wildcard;
+            }
+    }
+    p->Topology.TopologyNodes = p->NodeTypes;
+    p->Topology.TopologyConnectionsCount = d->ConnectionCount;
+    p->Topology.TopologyConnections = (const KSTOPOLOGY_CONNECTION *)d->Connections;
+}
+
+static NTSTATUS NTAPI portInit(PPORT iface, PDEVICE_OBJECT device, PIRP irp, PUNKNOWN miniport,
+                               PUNKNOWN adapter, PRESOURCELIST resources)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    NTSTATUS status;
+    PSERVICEGROUP group = NULL;
+    (void)irp;
+    if (p->Initialized) return STATUS_INVALID_DEVICE_REQUEST;
+    p->Fdo = device;
+    p->Device = PcDeviceFromFdo(device);
+    switch (p->Kind) {
+    case PC_PORT_WAVEPCI: {
+        PMINIPORTWAVEPCI m;
+        status = miniport->lpVtbl->QueryInterface(miniport, &IID_IMiniportWavePci, (PVOID *)&m);
+        if (!NT_SUCCESS(status)) break;
+        p->Miniport = m;
+        status = m->lpVtbl->Init(m, adapter, resources, (PPORTWAVEPCI)p, &group);
+        if (NT_SUCCESS(status) && group) {
+            p->Group = group;
+            group->lpVtbl->AddMember(group, (PSERVICESINK)&p->SinkVtbl);
+        }
+        break;
+    }
+    case PC_PORT_WAVECYCLIC: {
+        PMINIPORTWAVECYCLIC m;
+        status = miniport->lpVtbl->QueryInterface(miniport, &IID_IMiniportWaveCyclic, (PVOID *)&m);
+        if (!NT_SUCCESS(status)) break;
+        p->Miniport = m;
+        status = m->lpVtbl->Init(m, adapter, resources, (PPORTWAVECYCLIC)p);
+        break;
+    }
+    case PC_PORT_MIDI: {
+        PMINIPORTMIDI m;
+        status = miniport->lpVtbl->QueryInterface(miniport, &iidMiniportMidi, (PVOID *)&m);
+        if (!NT_SUCCESS(status)) break;
+        p->Miniport = m;
+        status = m->lpVtbl->Init(m, adapter, resources, (PPORTMIDI)p, &group);
+        /* the group may also have come through RegisterServiceGroup */
+        if (NT_SUCCESS(status) && group && group != p->Group) {
+            if (p->Group) {
+                p->Group->lpVtbl->RemoveMember(p->Group, (PSERVICESINK)&p->SinkVtbl);
+                p->Group->lpVtbl->Release(p->Group);
+            }
+            p->Group = group;
+            group->lpVtbl->AddMember(group, (PSERVICESINK)&p->SinkVtbl);
+        } else if (group) group->lpVtbl->Release(group);
+        break;
+    }
+    case PC_PORT_WAVERT: {
+        PMINIPORTWAVERT m;
+        status = miniport->lpVtbl->QueryInterface(miniport, &iidMiniportWaveRT, (PVOID *)&m);
+        if (!NT_SUCCESS(status)) break;
+        p->Miniport = m;
+        status = m->lpVtbl->Init(m, adapter, resources, (PPORTWAVERT)p);
+        break;
+    }
+    default: {
+        PMINIPORTTOPOLOGY m;
+        status = miniport->lpVtbl->QueryInterface(miniport, &IID_IMiniportTopology, (PVOID *)&m);
+        if (!NT_SUCCESS(status)) break;
+        p->Miniport = m;
+        status = m->lpVtbl->Init(m, adapter, resources, (PPORTTOPOLOGY)p);
+        break;
+    }
+    }
+    WhLog("portcls: port kind %u miniport Init -> %x\n", p->Kind, status);
+    if (!NT_SUCCESS(status)) return status;
+    status = ((PMINIPORT)p->Miniport)->lpVtbl->GetDescription(p->Miniport, &p->Description);
+    if (!NT_SUCCESS(status) || !p->Description) { WhLog("portcls: GetDescription failed %x\n", status); return STATUS_UNSUCCESSFUL; }
+    if (p->Description->PinCount > PC_MAX_PINS) return STATUS_NOT_SUPPORTED;
+    describe(p);
+    p->Initialized = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI portGetDeviceProperty(PPORT iface, DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID buffer, PULONG result)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    return WhIoGetDeviceProperty(p->Device ? p->Device->Pdo : p->Fdo, property, length, buffer, result);
+}
+
+static NTSTATUS NTAPI portNewRegistryKey(PPORT iface, PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, ACCESS_MASK access,
+                                         POBJECT_ATTRIBUTES attributes, ULONG options, PULONG disposition)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    return PcNewRegistryKey(out, outer, type, access, p->Device ? (PVOID)p->Device->Pdo : (PVOID)p->Fdo, NULL,
+                            attributes, options, disposition);
+}
+
+static VOID NTAPI portNotify(PPORT iface, PSERVICEGROUP group)
+{
+    (void)iface;
+    if (group) group->lpVtbl->RequestService(group);
+}
+
+static NTSTATUS masterDma(PC_PORT *p, PDMACHANNEL *out, BOOLEAN sg, BOOLEAN dma32, BOOLEAN dma64, BOOLEAN ignore,
+                          DMA_WIDTH width, DMA_SPEED speed, ULONG maximum, ULONG port)
+{
+    DEVICE_DESCRIPTION d;
+    WhZero(&d, sizeof(d));
+    d.Version = DEVICE_DESCRIPTION_VERSION1;
+    d.Master = TRUE;
+    d.ScatterGather = sg;
+    d.Dma32BitAddresses = dma32 || !dma64;
+    d.IgnoreCount = ignore;
+    d.InterfaceType = PCIBus;
+    d.DmaWidth = width;
+    d.DmaSpeed = speed;
+    d.MaximumLength = maximum ? maximum : 0x10000;
+    d.DmaPort = port;
+    return PcNewMasterDma(out, p->Device, &d, d.MaximumLength, FALSE);
+}
+
+static NTSTATUS NTAPI pciNewMasterDma(PPORTWAVEPCI iface, PDMACHANNEL *out, PUNKNOWN outer, POOL_TYPE pool,
+    PRESOURCELIST resources, BOOLEAN sg, BOOLEAN dma32, BOOLEAN dma64, BOOLEAN ignore, DMA_WIDTH width,
+    DMA_SPEED speed, ULONG maximum, ULONG port)
+{
+    (void)outer; (void)pool; (void)resources;
+    return masterDma((PC_PORT *)iface, out, sg, dma32, dma64, ignore, width, speed, maximum, port);
+}
+
+static NTSTATUS NTAPI cyclicNewMasterDma(PPORTWAVECYCLIC iface, PDMACHANNEL *out, PUNKNOWN outer, PRESOURCELIST resources,
+    ULONG maximum, BOOLEAN dma32, BOOLEAN dma64, DMA_WIDTH width, DMA_SPEED speed)
+{
+    (void)outer; (void)resources;
+    return masterDma((PC_PORT *)iface, out, FALSE, dma32, dma64, FALSE, width, speed, maximum, 0);
+}
+
+static NTSTATUS NTAPI cyclicNewSlaveDma(PPORTWAVECYCLIC iface, PDMACHANNELSLAVE *out, PUNKNOWN outer,
+    PRESOURCELIST resources, ULONG index, ULONG maximum, BOOLEAN demand, DMA_SPEED speed)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR dma = resources ? resources->lpVtbl->FindTranslatedEntry(resources, CmResourceTypeDma, index) : NULL;
+    DEVICE_DESCRIPTION d;
+    (void)outer;
+    if (!dma) return STATUS_INVALID_PARAMETER;
+    WhZero(&d, sizeof(d));
+    d.Version = DEVICE_DESCRIPTION_VERSION1;
+    d.AutoInitialize = TRUE;
+    d.DemandMode = demand;
+    d.DmaChannel = dma->u.Dma.Channel;
+    d.InterfaceType = Isa;
+    d.DmaWidth = d.DmaChannel >= 4 ? Width16Bits : Width8Bits;
+    d.DmaSpeed = speed;
+    d.MaximumLength = maximum;
+    return PcNewMasterDma((PDMACHANNEL *)out, p->Device, &d, maximum, TRUE);
+}
+
+static const IPortWavePciVtbl pciVtbl = {
+    (PVOID)portQuery, (PVOID)portAddRef, (PVOID)portRelease, (PVOID)portInit, (PVOID)portGetDeviceProperty,
+    (PVOID)portNewRegistryKey, (PVOID)portNotify, pciNewMasterDma
+};
+static const IPortWaveCyclicVtbl cyclicVtbl = {
+    (PVOID)portQuery, (PVOID)portAddRef, (PVOID)portRelease, (PVOID)portInit, (PVOID)portGetDeviceProperty,
+    (PVOID)portNewRegistryKey, (PVOID)portNotify, cyclicNewSlaveDma, cyclicNewMasterDma
+};
+static const IPortTopologyVtbl topologyVtbl = {
+    (PVOID)portQuery, (PVOID)portAddRef, (PVOID)portRelease, (PVOID)portInit, (PVOID)portGetDeviceProperty,
+    (PVOID)portNewRegistryKey
+};
+
+/* IPortMidi::RegisterServiceGroup: a miniport hands its group over before Init returns */
+static NTSTATUS NTAPI midiRegisterServiceGroup(PPORTMIDI iface, PSERVICEGROUP group)
+{
+    PC_PORT *p = (PC_PORT *)iface;
+    if (!group) return STATUS_INVALID_PARAMETER;
+    if (p->Group == group) return STATUS_SUCCESS;
+    if (p->Group) {
+        p->Group->lpVtbl->RemoveMember(p->Group, (PSERVICESINK)&p->SinkVtbl);
+        p->Group->lpVtbl->Release(p->Group);
+    }
+    group->lpVtbl->AddRef(group);
+    p->Group = group;
+    return group->lpVtbl->AddMember(group, (PSERVICESINK)&p->SinkVtbl);
+}
+
+static const IPortMidiVtbl midiVtbl = {
+    (PVOID)portQuery, (PVOID)portAddRef, (PVOID)portRelease, (PVOID)portInit, (PVOID)portGetDeviceProperty,
+    (PVOID)portNewRegistryKey, (PVOID)portNotify, midiRegisterServiceGroup
+};
+static const IPortWaveRTVtbl rtVtbl = {
+    (PVOID)portQuery, (PVOID)portAddRef, (PVOID)portRelease, (PVOID)portInit, (PVOID)portGetDeviceProperty,
+    (PVOID)portNewRegistryKey
+};
+
+/* The port's sink in the miniport's own service group (WavePci). */
+static NTSTATUS NTAPI portSinkQuery(PSERVICESINK iface, REFIID id, PVOID *out)
+{
+    if (PcIsUnknown(id) || PcGuidEqual(id, &IID_IServiceSink)) { *out = iface; return STATUS_SUCCESS; }
+    *out = NULL;
+    return STATUS_NOINTERFACE;
+}
+static ULONG NTAPI portSinkAddRef(PSERVICESINK iface) { return portAddRef((PPORT)PC_PORT_FROM_SINK(iface)); }
+static ULONG NTAPI portSinkRelease(PSERVICESINK iface) { return portRelease((PPORT)PC_PORT_FROM_SINK(iface)); }
+static void midiUpdate(PC_PIN *pin);
+
+/* MIDI: the miniport's group (its interrupt) runs the miniport's Service, then every
+ * open pin: capture pins read what arrived, render pins write what is due. */
+static void midiServicePins(PC_PORT *p)
+{
+    PC_PIN *pins[PC_MAX_PINS * 4];
+    ULONG n = 0, i;
+    LIST_ENTRY *e;
+    KIRQL old;
+    KeAcquireSpinLock(&p->Lock, &old);
+    for (e = p->PinList.Flink; e && e != &p->PinList && n < sizeof(pins) / sizeof(pins[0]); e = e->Flink) {
+        pins[n] = CONTAINING_RECORD(e, PC_PIN, PortLink);
+        WhInterlockedAdd(&pins[n]->References, 1);
+        n++;
+    }
+    KeReleaseSpinLock(&p->Lock, old);
+    for (i = 0; i < n; ++i) {
+        midiUpdate(pins[i]);
+        WhInterlockedAdd(&pins[i]->References, -1);
+    }
+}
+
+static VOID NTAPI portSinkService(PSERVICESINK iface)
+{
+    PC_PORT *p = PC_PORT_FROM_SINK(iface);
+    if (p->Kind == PC_PORT_WAVEPCI && p->Miniport) ((PMINIPORTWAVEPCI)p->Miniport)->lpVtbl->Service(p->Miniport);
+    if (p->Kind == PC_PORT_MIDI && p->Miniport) {
+        ((PMINIPORTMIDI)p->Miniport)->lpVtbl->Service(p->Miniport);
+        midiServicePins(p);
+    }
+}
+static const IServiceSinkVtbl portSinkVtbl = { portSinkQuery, portSinkAddRef, portSinkRelease, portSinkService };
+
+static const GUID clsidPortWavePci = {0xb4c90a54, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID clsidPortWaveCyclic = {0xb4c90a2a, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID clsidPortTopology = {0xb4c90a32, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID clsidPortMidi = {0xb4c90a43, 0x5791, 0x11d0, {0x86, 0xf9, 0x00, 0xa0, 0xc9, 0x11, 0xb5, 0x44}};
+static const GUID clsidPortWaveRT = {0xcc9be57a, 0xeb9e, 0x42b4, {0x94, 0xfc, 0x0c, 0xad, 0x3d, 0xbc, 0xe7, 0xfa}};
+
+NTSTATUS PcCreatePort(PPORT *out, REFCLSID id)
+{
+    PC_PORT *p;
+    ULONG kind;
+    if (!out) return STATUS_INVALID_PARAMETER;
+    *out = NULL;
+    if (PcGuidEqual(id, &clsidPortWavePci)) kind = PC_PORT_WAVEPCI;
+    else if (PcGuidEqual(id, &clsidPortWaveCyclic)) kind = PC_PORT_WAVECYCLIC;
+    else if (PcGuidEqual(id, &clsidPortTopology)) kind = PC_PORT_TOPOLOGY;
+    else if (PcGuidEqual(id, &clsidPortMidi)) kind = PC_PORT_MIDI;
+    else if (PcGuidEqual(id, &clsidPortWaveRT)) kind = PC_PORT_WAVERT;
+    else return STATUS_NOT_SUPPORTED;
+    p = WhAlloc(NonPagedPool, sizeof(*p));
+    if (!p) return STATUS_INSUFFICIENT_RESOURCES;
+    p->Vtbl = kind == PC_PORT_WAVEPCI ? (const void *)&pciVtbl : kind == PC_PORT_WAVECYCLIC ? (const void *)&cyclicVtbl :
+              kind == PC_PORT_MIDI ? (const void *)&midiVtbl : kind == PC_PORT_WAVERT ? (const void *)&rtVtbl :
+              (const void *)&topologyVtbl;
+    p->EventsVtbl = &PcPortEventsVtbl;
+    p->SinkVtbl = &portSinkVtbl;
+    p->References = 1;
+    p->Kind = kind;
+    KeInitializeSpinLock(&p->Lock);
+    InitializeListHead(&p->PinList);
+    *out = (PPORT)p;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS PcRegisterPortInterfaces(PC_DEVICE *dev, PC_PORT *port, PCWSTR name)
+{
+    UNICODE_STRING reference, link;
+    const GUID *categories = port->Description ? port->Description->Categories : NULL;
+    ULONG count = port->Description ? port->Description->CategoryCount : 0, i;
+    RtlInitUnicodeString(&reference, name);
+    if (!count) { categories = &KSCATEGORY_AUDIO; count = 1; }
+    for (i = 0; i < count; ++i)
+        if (NT_SUCCESS(WhIoRegisterDeviceInterface(dev->Pdo, &categories[i], &reference, &link))) {
+            WhIoSetDeviceInterfaceState(&link, TRUE);
+            ExFreePool(link.Buffer);
+            break;                                   /* one link per subdevice is enough */
+        }
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------- objects */
+
+NTSTATUS PcFilterCreate(PC_PORT *port, PIRP irp, PFILE_OBJECT file)
+{
+    PC_FILTER *f;
+    (void)irp;
+    if (!port->Initialized) return STATUS_DEVICE_NOT_READY;
+    f = WhAlloc(NonPagedPool, sizeof(*f));
+    if (!f) return STATUS_INSUFFICIENT_RESOURCES;
+    f->Type = PC_OBJ_FILTER;
+    f->Port = port;
+    portAddRef((PPORT)port);
+    file->FsContext = f;
+    file->FsContext2 = NULL;
+    WhLog("portcls: filter %S opened\n", port->Name);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS setState(PC_PIN *pin, KSSTATE target);
+static void cancelPackets(PC_PIN *pin, NTSTATUS status);
+
+static VOID NTAPI pinTimer(PKDPC dpc, PVOID context, PVOID a, PVOID b);
+static VOID NTAPI freePin(PKDPC dpc, PVOID context, PVOID a, PVOID b);
+
+/* WaveRT: the miniport's stream and its cyclic buffer, which the port fills from the
+ * stream requests as it does the WaveCyclic buffer (no client maps the buffer here). */
+static NTSTATUS rtPinCreate(PC_PIN *pin)
+{
+    PMINIPORTWAVERT m = pin->Port->Miniport;
+    PMINIPORTWAVERTSTREAM s = NULL;
+    MEMORY_CACHING_TYPE cache = MmNonCached;
+    ULONG rate = PcPinByteRate(pin), want, actual = 0, offset = 0;
+    PMDL mdl = NULL;
+    NTSTATUS status;
+    pin->RtStreamVtbl = &PcRtStreamVtbl;
+    status = m->lpVtbl->NewStream(m, &s, (PPORTWAVERTSTREAM)&pin->RtStreamVtbl, pin->PinId, pin->Capture, pin->Format);
+    pin->Stream = s;
+    if (!NT_SUCCESS(status)) return status;
+    want = rate ? rate / 5 : 0x8000;            /* 200 ms */
+    want = (want + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    status = s->lpVtbl->AllocateAudioBuffer(s, want, &mdl, &actual, &offset, &cache);
+    WhLog("portcls: WaveRT buffer %u bytes asked, %u given at +%u (%x)\n", want, actual, offset, status);
+    if (!NT_SUCCESS(status)) return status;
+    if (!mdl || !actual || !(pin->Buffer = PcRtBufferAddress(mdl))) {
+        if (mdl) s->lpVtbl->FreeAudioBuffer(s, mdl, actual);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    pin->Buffer += offset;
+    pin->RtMdl = mdl;
+    pin->RtOffset = offset;
+    pin->RtSize = actual;
+    pin->BufferSize = actual;
+    pin->FrameSize = actual / 4;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS PcPinCreate(PC_FILTER *filter, PIRP irp, PFILE_OBJECT file)
+{
+    PC_PORT *port = filter->Port;
+    PKSPIN_CONNECT connect;
+    PKSDATAFORMAT format;
+    const PCPIN_DESCRIPTOR *descriptor;
+    PC_PIN *pin;
+    NTSTATUS status;
+    if (port->Kind == PC_PORT_TOPOLOGY) return STATUS_NOT_SUPPORTED;
+    status = KsValidateConnectRequest(irp, port->Description->PinCount, port->KsPins, &connect);
+    if (!NT_SUCCESS(status)) { WhLog("portcls: connect request rejected %x\n", status); return status; }
+    format = (PKSDATAFORMAT)(connect + 1);
+    descriptor = (const PCPIN_DESCRIPTOR *)((const UCHAR *)port->Description->Pins + connect->PinId * port->Description->PinSize);
+    if (port->Instances[connect->PinId] >= descriptor->MaxFilterInstanceCount) { ExFreePool(connect); return STATUS_UNSUCCESSFUL; }
+    pin = WhAlloc(NonPagedPool, sizeof(*pin));
+    if (!pin) { ExFreePool(connect); return STATUS_INSUFFICIENT_RESOURCES; }
+    pin->Format = WhAlloc(NonPagedPool, format->FormatSize);
+    if (!pin->Format) { WhFree(pin); ExFreePool(connect); return STATUS_INSUFFICIENT_RESOURCES; }
+    WhCopy(pin->Format, format, format->FormatSize);
+    pin->Type = PC_OBJ_PIN;
+    pin->PciStreamVtbl = &pciStreamVtbl;
+    pin->SinkVtbl = &pinSinkVtbl;
+    pin->References = 1;
+    pin->Port = port;
+    pin->PinId = connect->PinId;
+    pin->Capture = port->KsPins[pin->PinId].DataFlow == KSPIN_DATAFLOW_OUT;
+    pin->State = KSSTATE_STOP;
+    KeInitializeSpinLock(&pin->Lock);
+    InitializeListHead(&pin->Packets);
+    KeInitializeTimer(&pin->Timer);
+    KeInitializeDpc(&pin->TimerDpc, pinTimer, pin);
+    ExFreePool(connect);
+    if (format->FormatSize >= sizeof(KSDATAFORMAT_WAVEFORMATEX)) {
+        PWAVEFORMATEX w = &((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx;
+        WhLog("portcls: pin %u create %u Hz, %u channel(s), %u bit\n", pin->PinId, w->nSamplesPerSec, w->nChannels, w->wBitsPerSample);
+    }
+    if (port->Kind == PC_PORT_WAVEPCI) {
+        PMINIPORTWAVEPCI m = port->Miniport;
+        PMINIPORTWAVEPCISTREAM s = NULL;
+        status = m->lpVtbl->NewStream(m, &s, NULL, NonPagedPool, (PPORTWAVEPCISTREAM)&pin->PciStreamVtbl, pin->PinId,
+                                      pin->Capture, pin->Format, &pin->Dma, &pin->Group);
+        pin->Stream = s;
+    } else if (port->Kind == PC_PORT_MIDI) {
+        PMINIPORTMIDI m = port->Miniport;
+        PMINIPORTMIDISTREAM s = NULL;
+        status = m->lpVtbl->NewStream(m, &s, NULL, NonPagedPool, pin->PinId, pin->Capture, pin->Format, &pin->Group);
+        pin->Stream = s;
+    } else if (port->Kind == PC_PORT_WAVERT) {
+        status = rtPinCreate(pin);
+    } else {
+        PMINIPORTWAVECYCLIC m = port->Miniport;
+        PMINIPORTWAVECYCLICSTREAM s = NULL;
+        status = m->lpVtbl->NewStream(m, &s, NULL, NonPagedPool, pin->PinId, pin->Capture, pin->Format, &pin->Dma, &pin->Group);
+        pin->Stream = s;
+        if (NT_SUCCESS(status)) {
+            ULONG frame = 0;
+            if (!pin->Dma) status = STATUS_UNSUCCESSFUL;
+            else {
+                pin->Buffer = pin->Dma->lpVtbl->SystemAddress(pin->Dma);
+                pin->BufferSize = pin->Dma->lpVtbl->BufferSize(pin->Dma);
+                s->lpVtbl->SetNotificationFreq(s, 10, &frame);
+                pin->FrameSize = frame && frame < pin->BufferSize ? frame : pin->BufferSize / 4;
+                WhLog("portcls: cyclic buffer %p, %u bytes, frame %u\n", pin->Buffer, pin->BufferSize, pin->FrameSize);
+                if (!pin->Buffer || !pin->BufferSize) status = STATUS_UNSUCCESSFUL;
+            }
+        }
+    }
+    WhLog("portcls: NewStream -> %x (dma %p, group %p)\n", status, pin->Dma, pin->Group);
+    /* Miniports differ in whether the channel they return carries a
+     * reference for the port (Microsoft's ICHAUD.SYS and ES1370MP.SYS hand
+     * out channels they keep owning). Take one here so that the Release at
+     * close never frees a channel the miniport still uses. */
+    if (NT_SUCCESS(status) && pin->Dma) pin->Dma->lpVtbl->AddRef(pin->Dma);
+    if (!NT_SUCCESS(status)) {
+        if (pin->RtMdl) ((PMINIPORTWAVERTSTREAM)pin->Stream)->lpVtbl->FreeAudioBuffer(pin->Stream, pin->RtMdl, pin->RtSize);
+        if (pin->Stream) ((PUNKNOWN)pin->Stream)->lpVtbl->Release(pin->Stream);
+        if (pin->Dma) pin->Dma->lpVtbl->Release(pin->Dma);
+        if (pin->Group) pin->Group->lpVtbl->Release(pin->Group);
+        WhFree(pin->Format);
+        WhFree(pin);
+        return status;
+    }
+    if (pin->Group) pin->Group->lpVtbl->AddMember(pin->Group, (PSERVICESINK)&pin->SinkVtbl);
+    if (port->Kind == PC_PORT_MIDI) {
+        KIRQL old;
+        KeAcquireSpinLock(&port->Lock, &old);
+        InsertTailList(&port->PinList, &pin->PortLink);
+        KeReleaseSpinLock(&port->Lock, old);
+    }
+    port->Instances[pin->PinId]++;
+    portAddRef((PPORT)port);
+    file->FsContext = pin;
+    file->FsContext2 = NULL;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI freePin(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    (void)dpc; (void)a; (void)b;
+    WhFree(context);
+}
+
+NTSTATUS PcObjectClose(PIRP irp, PFILE_OBJECT file)
+{
+    ULONG type = file && file->FsContext ? *(PULONG)file->FsContext : 0;
+    (void)irp;
+    if (file && type) PcDisableFileEvents(file);
+    if (type == PC_OBJ_FILTER) {
+        PC_FILTER *f = file->FsContext;
+        portRelease((PPORT)f->Port);
+        WhFree(f);
+    } else if (type == PC_OBJ_CLOCK) {
+        PcClockClose(file->FsContext);
+    } else if (type == PC_OBJ_ALLOCATOR) {
+        PcAllocatorClose(file->FsContext);
+    } else if (type == PC_OBJ_PIN) {
+        PC_PIN *pin = file->FsContext;
+        setState(pin, KSSTATE_STOP);
+        cancelPackets(pin, STATUS_CANCELLED);
+        pin->TimerArmed = FALSE;
+        KeCancelTimer(&pin->Timer);
+        PcClockDetach(pin->Clock);
+        if (pin->Group) {
+            pin->Group->lpVtbl->RemoveMember(pin->Group, (PSERVICESINK)&pin->SinkVtbl);
+            pin->Group->lpVtbl->Release(pin->Group);
+        }
+        if (pin->Port->Kind == PC_PORT_MIDI) {
+            KIRQL old;
+            KeAcquireSpinLock(&pin->Port->Lock, &old);
+            RemoveEntryList(&pin->PortLink);
+            KeReleaseSpinLock(&pin->Port->Lock, old);
+        }
+        if (pin->RtMdl) ((PMINIPORTWAVERTSTREAM)pin->Stream)->lpVtbl->FreeAudioBuffer(pin->Stream, pin->RtMdl, pin->RtSize);
+        pin->RtMdl = NULL;
+        ((PUNKNOWN)pin->Stream)->lpVtbl->Release(pin->Stream);
+        if (pin->Dma) pin->Dma->lpVtbl->Release(pin->Dma);
+        pin->Port->Instances[pin->PinId]--;
+        WhLog("portcls: pin %u closed, %u bytes queued, %u silence fill(s), %u overrun(s)\n", pin->PinId,
+              (ULONG)pin->Queued, pin->Underruns, pin->Overruns);
+        portRelease((PPORT)pin->Port);
+        WhFree(pin->Format);
+        pin->Format = NULL;
+        /* A miniport may still call the port stream from a pending interrupt
+         * (ICHAUD.SYS released mappings of a closed stream once, which then
+         * hit the next pin allocated at the same address): keep the pin
+         * answering as closed for two seconds before freeing it. */
+        pin->Closed = TRUE;
+        pin->Stream = NULL;
+        {
+            LARGE_INTEGER due;
+            KeRemoveQueueDpc(&pin->TimerDpc);
+            KeInitializeDpc(&pin->TimerDpc, freePin, pin);
+            due.QuadPart = -20000000;
+            KeSetTimer(&pin->Timer, due, &pin->TimerDpc);
+        }
+    }
+    if (file) file->FsContext = NULL;
+    return STATUS_SUCCESS;
+}
+
+/* IRP_MJ_CLEANUP: the last handle of a pin went away; stop it and return
+ * its queued stream requests so that IRP_MJ_CLOSE can follow. */
+void PcObjectCleanup(PFILE_OBJECT file)
+{
+    if (!file || !file->FsContext) return;
+    PcDisableFileEvents(file);
+    if (*(PULONG)file->FsContext == PC_OBJ_PIN) {
+        PC_PIN *pin = file->FsContext;
+        setState(pin, KSSTATE_STOP);
+        cancelPackets(pin, STATUS_CANCELLED);
+    }
+}
+
+/* ------------------------------------------------------------- packets */
+
+/* Completes stream IRPs whose packets have all been retired: the headers
+ * (with DataUsed for capture) go back to the caller's buffer. */
+static void finishIrps(LIST_ENTRY *done)
+{
+    while (!IsListEmpty(done)) {
+        LIST_ENTRY *e = RemoveHeadList(done);
+        PIRP irp = CONTAINING_RECORD(e, IRP, Tail.Overlay.ListEntry);
+        PC_IRP *info = irp->Tail.Overlay.DriverContext[0];
+        PC_PIN *pin = info->Pin;
+        BOOLEAN eos = info->EndOfStream && NT_SUCCESS(info->Status);
+        (void)IoSetCancelRoutine(irp, NULL);
+        if (info->MappedHeaders) WhCopy(info->MappedHeaders, info->Headers, info->HeaderBytes);
+        if (info->HeaderMdl) {
+            MmUnmapLockedPages(info->MappedHeaders, info->HeaderMdl);
+            MmUnlockPages(info->HeaderMdl);
+            IoFreeMdl(info->HeaderMdl);
+        }
+        irp->IoStatus.Status = info->Status;
+        irp->IoStatus.Information = info->HeaderBytes;
+        WhFree(info->Headers);
+        WhFree(info);
+        IoCompleteRequest(irp, IO_SOUND_INCREMENT);
+        if (eos) PcSignalEvents(pin, &eventConnection, KSEVENT_CONNECTION_ENDOFSTREAM);
+    }
+}
+
+/* Caller holds pin->Lock. */
+static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTATUS status)
+{
+    PC_IRP *info = packet->Irp->Tail.Overlay.DriverContext[0];
+    if (info->Capture) {
+        packet->Header->DataUsed = pin->Port->Kind == PC_PORT_WAVEPCI ? packet->Done : packet->Offset;
+        if (packet->Header->DataUsed > packet->Length) packet->Header->DataUsed = packet->Length;
+    }
+    RemoveEntryList(&packet->Link);
+    if (packet->Mdl) {
+        if (packet->System) MmUnmapLockedPages(packet->System, packet->Mdl);
+        MmUnlockPages(packet->Mdl);
+        IoFreeMdl(packet->Mdl);
+    }
+    if (!NT_SUCCESS(status)) info->Status = status;
+    if (!--info->Packets) InsertTailList(done, &packet->Irp->Tail.Overlay.ListEntry);
+    WhFree(packet);
+}
+
+static void cancelPackets(PC_PIN *pin, NTSTATUS status)
+{
+    LIST_ENTRY done;
+    KIRQL old;
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    while (!IsListEmpty(&pin->Packets))
+        retirePacket(pin, CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link), &done, status);
+    pin->MapCount = 0;
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+}
+
+/* Cancel routine of a queued stream IRP: packets the miniport holds no
+ * mappings for are retired at once; the others are cut short and retire
+ * when their mappings are released. */
+static void cancelIrpPackets(PC_PIN *pin, PIRP irp)
+{
+    LIST_ENTRY done, *e;
+    KIRQL old;
+    ULONG i, first = ULONG_MAX, last = 0;
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    /* WavePci: take back the mappings the miniport holds for this IRP. Its
+     * packets are adjacent in the queue, so their mappings are adjacent. */
+    for (i = 0; pin->Port->Kind == PC_PORT_WAVEPCI && i < pin->MapCount; ++i)
+        if (pin->Map[i].Packet->Irp == irp) { if (first == ULONG_MAX) first = i; last = i; }
+    if (first != ULONG_MAX) {
+        ULONG revoked = 0;
+        PVOID firstTag = pin->Map[first].Tag, lastTag = pin->Map[last].Tag;
+        KeReleaseSpinLock(&pin->Lock, old);
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->RevokeMappings(pin->Stream, firstTag, lastTag, &revoked);
+        KeLowerIrql(old);
+        KeAcquireSpinLock(&pin->Lock, &old);
+        for (i = 0; i < pin->MapCount;)
+            if (pin->Map[i].Packet->Irp == irp) {
+                pin->Map[i].Packet->Mappings--;
+                WhCopy(&pin->Map[i], &pin->Map[i + 1], (pin->MapCount - i - 1) * sizeof(pin->Map[0]));
+                pin->MapCount--;
+            } else ++i;
+        WhLog("portcls: revoked %u mapping(s) of a cancelled request\n", revoked);
+    }
+    for (e = pin->Packets.Flink; e != &pin->Packets;) {
+        PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
+        e = e->Flink;
+        if (p->Irp != irp) continue;
+        ((PC_IRP *)irp->Tail.Overlay.DriverContext[0])->Status = STATUS_CANCELLED;
+        if (!p->Mappings) retirePacket(pin, p, &done, STATUS_CANCELLED);
+        else p->Offset = p->Length;
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+}
+
+static VOID NTAPI cancelStream(PDEVICE_OBJECT device, PIRP irp)
+{
+    PC_PIN *pin = irp->Tail.Overlay.DriverContext[1];
+    (void)device;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    WhLog("portcls: pin %u stream request cancelled\n", pin->PinId);
+    cancelIrpPackets(pin, irp);
+}
+
+/* ---------------------------------------------------- WavePci mappings */
+
+static NTSTATUS NTAPI pciStreamQuery(PPORTWAVEPCISTREAM iface, REFIID id, PVOID *out)
+{
+    if (PcIsUnknown(id) || PcGuidEqual(id, &IID_IPortWavePciStream)) {
+        WhInterlockedAdd(&PC_PIN_FROM_STREAM(iface)->References, 1);
+        *out = iface;
+        return STATUS_SUCCESS;
+    }
+    *out = NULL;
+    return STATUS_NOINTERFACE;
+}
+
+/* The pin's lifetime follows its file object; references from the miniport
+ * are counted but do not free it. */
+static ULONG NTAPI pciStreamAddRef(PPORTWAVEPCISTREAM iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_STREAM(iface)->References, 1); }
+static ULONG NTAPI pciStreamRelease(PPORTWAVEPCISTREAM iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_STREAM(iface)->References, -1); }
+
+static NTSTATUS NTAPI pciGetMapping(PPORTWAVEPCISTREAM iface, PVOID tag, PPHYSICAL_ADDRESS physical, PVOID *virt,
+                                    PULONG bytes, PULONG flags)
+{
+    PC_PIN *pin = PC_PIN_FROM_STREAM(iface);
+    LIST_ENTRY *e;
+    KIRQL old;
+    NTSTATUS status = STATUS_NOT_FOUND;
+    if (pin->Closed) return STATUS_NOT_FOUND;
+    KeAcquireSpinLock(&pin->Lock, &old);
+    if (pin->MapCount < PC_MAX_MAPPINGS)
+        for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
+            PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
+            ULONG position, within, chunk, frame;
+            if (p->Offset >= p->Length) continue;
+            position = p->Mdl->ByteOffset + p->Offset;
+            within = position & (PAGE_SIZE - 1);
+            frame = ((PULONG)(p->Mdl + 1))[position >> PAGE_SHIFT];
+            chunk = PAGE_SIZE - within;
+            if (chunk > p->Length - p->Offset) chunk = p->Length - p->Offset;
+            physical->QuadPart = ((ULONGLONG)frame << PAGE_SHIFT) + within;
+            *virt = p->System + p->Offset;
+            *bytes = chunk;
+            p->Offset += chunk;
+            p->Mappings++;
+            *flags = p->Offset == p->Length ? 1 : 0;
+            pin->Map[pin->MapCount].Tag = tag;
+            pin->Map[pin->MapCount].Packet = p;
+            pin->Map[pin->MapCount].Length = chunk;
+            pin->MapCount++;
+            status = STATUS_SUCCESS;
+            break;
+        }
+    KeReleaseSpinLock(&pin->Lock, old);
+    return status;
+}
+
+static NTSTATUS NTAPI pciReleaseMapping(PPORTWAVEPCISTREAM iface, PVOID tag)
+{
+    PC_PIN *pin = PC_PIN_FROM_STREAM(iface);
+    LIST_ENTRY done;
+    KIRQL old;
+    ULONG i;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    if (pin->Closed) return STATUS_UNSUCCESSFUL;
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    for (i = 0; i < pin->MapCount; ++i)
+        if (pin->Map[i].Tag == tag) {
+            PC_PACKET *p = pin->Map[i].Packet;
+            p->Done += pin->Map[i].Length;
+            pin->Released += pin->Map[i].Length;
+            p->Mappings--;
+            WhCopy(&pin->Map[i], &pin->Map[i + 1], (pin->MapCount - i - 1) * sizeof(pin->Map[0]));
+            pin->MapCount--;
+            if (p->Offset >= p->Length && !p->Mappings) retirePacket(pin, p, &done, STATUS_SUCCESS);
+            status = STATUS_SUCCESS;
+            break;
+        }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+    return status;
+}
+
+static NTSTATUS NTAPI pciTerminatePacket(PPORTWAVEPCISTREAM iface)
+{
+    PC_PIN *pin = PC_PIN_FROM_STREAM(iface);
+    LIST_ENTRY done, *e;
+    KIRQL old;
+    if (pin->Closed) return STATUS_SUCCESS;
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
+        PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
+        if (p->Offset < p->Length && p->Offset) {
+            p->Offset = p->Length;
+            if (!p->Mappings) retirePacket(pin, p, &done, STATUS_SUCCESS);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+    return STATUS_SUCCESS;
+}
+
+static const IPortWavePciStreamVtbl pciStreamVtbl = {
+    pciStreamQuery, pciStreamAddRef, pciStreamRelease, pciGetMapping, pciReleaseMapping, pciTerminatePacket
+};
+
+static void mappingAvailable(PC_PIN *pin)
+{
+    KIRQL old;
+    if (pin->Port->Kind != PC_PORT_WAVEPCI || pin->State < KSSTATE_PAUSE) return;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->MappingAvailable(pin->Stream);
+    KeLowerIrql(old);
+}
+
+/* -------------------------------------------------------- MIDI transport */
+
+/* KS MIDI streams carry KSMUSICFORMAT events (time since the previous event in ms, byte
+ * count, the bytes, padded to 4). Render: at KSSTATE_RUN every event is written to the
+ * miniport stream when its time has come (the pin timer runs every 10 ms); a Write that
+ * takes fewer bytes leaves the rest for the next round. Capture: what the stream's Read
+ * returns becomes one event in the first queued packet; a packet is completed as soon as
+ * it holds data. */
+static void midiUpdate(PC_PIN *pin)
+{
+    PMINIPORTMIDISTREAM s = pin->Stream;
+    LIST_ENTRY done;
+    LARGE_INTEGER t;
+    ULONGLONG now;
+    KIRQL old;
+    if (pin->Closed || !s || pin->State != KSSTATE_RUN) return;
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    KeQuerySystemTime(&t);
+    now = (ULONGLONG)t.QuadPart;
+    if (pin->Capture) {
+        LIST_ENTRY *e;
+        for (;;) {
+            PC_PACKET *p = NULL;
+            PKSMUSICFORMAT f;
+            ULONG room, got = 0;
+            for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
+                PC_PACKET *q = CONTAINING_RECORD(e, PC_PACKET, Link);
+                if (q->Length >= q->Offset + sizeof(KSMUSICFORMAT) + 4) { p = q; break; }
+            }
+            if (!p) break;
+            room = p->Length - p->Offset - sizeof(KSMUSICFORMAT);
+            if (room > 64) room = 64;
+            f = (PKSMUSICFORMAT)(p->System + p->Offset);
+            if (!NT_SUCCESS(s->lpVtbl->Read(s, f + 1, room, &got)) || !got) break;
+            if (got > room) got = room;
+            f->TimeDeltaMs = (ULONG)((now - pin->MidiLast) / 10000);
+            f->ByteCount = got;
+            pin->MidiLast = now;
+            p->Offset += (sizeof(KSMUSICFORMAT) + got + 3) & ~3UL;
+            if (p->Offset > p->Length) p->Offset = p->Length;
+            pin->Written += got;
+            pin->Played += got;
+        }
+        while (!IsListEmpty(&pin->Packets)) {
+            PC_PACKET *p = CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link);
+            if (!p->Offset) break;
+            retirePacket(pin, p, &done, STATUS_SUCCESS);
+        }
+    } else {
+        while (!IsListEmpty(&pin->Packets)) {
+            PC_PACKET *p = CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link);
+            PKSMUSICFORMAT f;
+            ULONG left, n = 0;
+            if (p->Offset + sizeof(KSMUSICFORMAT) > p->Length) { retirePacket(pin, p, &done, STATUS_SUCCESS); continue; }
+            f = (PKSMUSICFORMAT)(p->System + p->Offset);
+            if (f->ByteCount > p->Length - p->Offset - sizeof(KSMUSICFORMAT)) {
+                WhLog("portcls: MIDI event of %u bytes in %u, packet dropped\n", f->ByteCount, p->Length - p->Offset);
+                retirePacket(pin, p, &done, STATUS_SUCCESS);
+                continue;
+            }
+            if (!pin->MidiTimed) {
+                pin->MidiDue = pin->MidiLast + (ULONGLONG)f->TimeDeltaMs * 10000;
+                pin->MidiTimed = TRUE;
+            }
+            if (now < pin->MidiDue) break;
+            left = f->ByteCount - pin->MidiSub;
+            if (left) {
+                if (!NT_SUCCESS(s->lpVtbl->Write(s, (PUCHAR)(f + 1) + pin->MidiSub, left, &n))) n = 0;
+                if (n > left) n = left;
+                pin->MidiSub += n;
+                pin->Played += n;
+                if (n < left) break;                    /* the device is busy: next round */
+            }
+            pin->MidiLast = pin->MidiDue;
+            pin->MidiTimed = FALSE;
+            pin->MidiSub = 0;
+            p->Offset += (sizeof(KSMUSICFORMAT) + f->ByteCount + 3) & ~3UL;
+            if (p->Offset >= p->Length) { p->Offset = p->Length; retirePacket(pin, p, &done, STATUS_SUCCESS); }
+        }
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+}
+
+/* --------------------------------------------------- WaveCyclic transport */
+
+static void cyclicUpdate(PC_PIN *pin)
+{
+    PMINIPORTWAVECYCLICSTREAM s = pin->Stream;
+    BOOLEAN rt = pin->Port->Kind == PC_PORT_WAVERT;
+    LIST_ENTRY done, *e;
+    ULONG position = 0, played, guard, space;
+    KIRQL old;
+    if (pin->State < KSSTATE_PAUSE || (!rt && !pin->Dma) || !pin->Buffer) return;
+    /* Both the 10 ms timer DPC and a client's write call this routine. The
+     * hardware position is read under the pin lock: a position read at
+     * PASSIVE_LEVEL and used after the DPC had stored a newer one looked
+     * like almost a whole buffer played, which completed packets early and
+     * let later writes overwrite data the hardware had not played yet. */
+    KeAcquireSpinLock(&pin->Lock, &old);
+    if (!rt) {
+        /* Miniports may shrink the buffer to whole notification frames. */
+        ULONG size = pin->Dma->lpVtbl->BufferSize(pin->Dma);
+        if (size != pin->BufferSize && size) {
+            WhLog("portcls: cyclic buffer size %u -> %u\n", pin->BufferSize, size);
+            pin->BufferSize = size;
+            pin->WriteOffset %= size;
+            pin->LastPosition %= size;
+            if (pin->Ahead > size) pin->Ahead = size;
+            if (pin->FrameSize >= size) pin->FrameSize = size / 4;
+        }
+    }
+    if (!pin->BufferSize) { KeReleaseSpinLock(&pin->Lock, old); return; }
+    if (pin->State == KSSTATE_RUN && rt) {
+        KSAUDIO_POSITION a;
+        WhZero(&a, sizeof(a));
+        ((PMINIPORTWAVERTSTREAM)pin->Stream)->lpVtbl->GetPosition(pin->Stream, &a);
+        position = (ULONG)(pin->Capture ? a.WriteOffset : a.PlayOffset);
+    } else if (pin->State == KSSTATE_RUN) s->lpVtbl->GetPosition(s, &position);
+    else position = pin->LastPosition;
+    if (pin->Trace < 8) { pin->Trace++; WhLog("portcls: cyclic position %u (last %u, ahead %u, written %u)\n", position, pin->LastPosition, pin->Ahead, (ULONG)pin->Written); }
+    if (position >= pin->BufferSize) position %= pin->BufferSize;
+    InitializeListHead(&done);
+    if (pin->Capture) {
+        /* The hardware has written up to position: move the recorded bytes
+         * into the queued packets in order and complete full packets. */
+        ULONG recorded = position >= pin->LastPosition ? position - pin->LastPosition
+                                                       : pin->BufferSize - pin->LastPosition + position;
+        while (recorded) {
+            PC_PACKET *p = NULL;
+            ULONG n;
+            for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
+                PC_PACKET *q = CONTAINING_RECORD(e, PC_PACKET, Link);
+                if (q->Offset < q->Length) { p = q; break; }
+            }
+            n = recorded;
+            if (n > pin->BufferSize - pin->LastPosition) n = pin->BufferSize - pin->LastPosition;
+            if (p) {
+                if (n > p->Length - p->Offset) n = p->Length - p->Offset;
+                WhCopy(p->System + p->Offset, pin->Buffer + pin->LastPosition, n);
+                p->Offset += n;
+                if (p->Offset == p->Length) retirePacket(pin, p, &done, STATUS_SUCCESS);
+            } else pin->Overruns++;
+            pin->LastPosition = (pin->LastPosition + n) % pin->BufferSize;
+            pin->Played += n;
+            pin->Written += n;
+            recorded -= n;
+        }
+        KeReleaseSpinLock(&pin->Lock, old);
+        finishIrps(&done);
+        return;
+    }
+    played = position >= pin->LastPosition ? position - pin->LastPosition : pin->BufferSize - pin->LastPosition + position;
+    if (played > pin->Ahead) {
+        ULONG back = pin->BufferSize - played;
+        if (back <= 2 * pin->FrameSize) {
+            /* A position slightly behind the last one: keep the last. */
+            played = 0;
+            position = pin->LastPosition;
+        } else {
+            /* The hardware ran past the written data: continue writing at
+             * its position instead of a buffer length behind it. */
+            if (pin->Underruns < 12)
+                WhLog("portcls: underrun at played %u, position %u passed write offset %u\n",
+                      (ULONG)pin->Played, position, pin->WriteOffset);
+            played = pin->Ahead;
+            pin->WriteOffset = position;
+        }
+    }
+    pin->Ahead -= played;
+    pin->Played += played;
+    pin->LastPosition = position;
+    guard = pin->FrameSize;
+    space = pin->BufferSize > pin->Ahead + guard ? pin->BufferSize - pin->Ahead - guard : 0;
+    for (e = pin->Packets.Flink; e != &pin->Packets && space;) {
+        PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
+        ULONG n = p->Length - p->Offset;
+        e = e->Flink;
+        if (!n) continue;
+        if (n > space) n = space;
+        if (n > pin->BufferSize - pin->WriteOffset) n = pin->BufferSize - pin->WriteOffset;
+        if (pin->Capture) WhCopy(p->System + p->Offset, pin->Buffer + pin->WriteOffset, n);
+        else WhCopy(pin->Buffer + pin->WriteOffset, p->System + p->Offset, n);
+        p->Offset += n;
+        pin->WriteOffset = (pin->WriteOffset + n) % pin->BufferSize;
+        pin->Ahead += n;
+        pin->Written += n;
+        space -= n;
+        if (p->Offset == p->Length) p->EndPosition = pin->Written;
+        else break;
+    }
+    /* Underrun: keep the hardware playing silence instead of stale data. */
+    if (!pin->Capture && space && pin->Ahead < 2 * guard) {
+        ULONG n = guard;
+        if (n > space) n = space;
+        if (n > pin->BufferSize - pin->WriteOffset) n = pin->BufferSize - pin->WriteOffset;
+        if (!IsListEmpty(&pin->Packets) || pin->State == KSSTATE_RUN) {
+            if (pin->Underruns++ < 12) {
+                ULONG packets = 0;
+                for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) packets++;
+                WhLog("portcls: silence at played %u written %u ahead %u position %u, %u packet(s) queued\n",
+                      (ULONG)pin->Played, (ULONG)pin->Written, pin->Ahead, position, packets);
+            }
+        }
+        if (rt) {
+            /* 8-bit PCM is silent at 80h */
+            UCHAR fill = pin->Format->FormatSize >= sizeof(KSDATAFORMAT_WAVEFORMATEX) &&
+                ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.wBitsPerSample == 8 ? 0x80 : 0;
+            ULONG k;
+            for (k = 0; k < n; ++k) pin->Buffer[pin->WriteOffset + k] = fill;
+        } else s->lpVtbl->Silence(s, pin->Buffer + pin->WriteOffset, n);
+        pin->WriteOffset = (pin->WriteOffset + n) % pin->BufferSize;
+        pin->Ahead += n;
+        pin->Written += n;
+    }
+    while (!IsListEmpty(&pin->Packets)) {
+        PC_PACKET *p = CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link);
+        if (p->Offset < p->Length || p->EndPosition > pin->Played) break;
+        retirePacket(pin, p, &done, STATUS_SUCCESS);
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+}
+
+ULONG PcPinByteRate(PC_PIN *pin)
+{
+    if (pin->Format && pin->Format->FormatSize >= sizeof(KSDATAFORMAT_WAVEFORMATEX))
+        return ((PKSDATAFORMAT_WAVEFORMATEX)pin->Format)->WaveFormatEx.nAvgBytesPerSec;
+    return 0;
+}
+
+/* Bytes the device has played (render) or recorded (capture). */
+ULONGLONG PcPinPosition(PC_PIN *pin)
+{
+    if (pin->Port->Kind == PC_PORT_WAVEPCI) {
+        ULONGLONG p = 0;
+        if (pin->State >= KSSTATE_PAUSE) ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->GetPosition(pin->Stream, &p);
+        else p = pin->Capture ? pin->Released : pin->Released;
+        return p;
+    }
+    return pin->Played;
+}
+
+/* Runs every 10 ms while a wave pin is in KSSTATE_RUN: moves WaveCyclic data
+ * and fires position-dependent events. */
+static VOID NTAPI pinTimer(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+{
+    PC_PIN *pin = context;
+    LARGE_INTEGER due;
+    (void)dpc; (void)a; (void)b;
+    if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
+    else {
+        if (pin->Port->Kind != PC_PORT_WAVEPCI) cyclicUpdate(pin);
+        PcCheckPositionEvents(pin, pin->Clock, PcPinPosition(pin), PcPinByteRate(pin));
+    }
+    if (pin->TimerArmed) { due.QuadPart = -100000; KeSetTimer(&pin->Timer, due, &pin->TimerDpc); }
+}
+
+/* The pin's sink in the stream's service group. */
+static NTSTATUS NTAPI pinSinkQuery(PSERVICESINK iface, REFIID id, PVOID *out)
+{
+    if (PcIsUnknown(id) || PcGuidEqual(id, &IID_IServiceSink)) { *out = iface; return STATUS_SUCCESS; }
+    *out = NULL;
+    return STATUS_NOINTERFACE;
+}
+static ULONG NTAPI pinSinkAddRef(PSERVICESINK iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_SINK(iface)->References, 1); }
+static ULONG NTAPI pinSinkRelease(PSERVICESINK iface) { return (ULONG)WhInterlockedAdd(&PC_PIN_FROM_SINK(iface)->References, -1); }
+static VOID NTAPI pinSinkService(PSERVICESINK iface)
+{
+    PC_PIN *pin = PC_PIN_FROM_SINK(iface);
+    if (pin->Closed) return;
+    if (pin->Port->Kind == PC_PORT_WAVEPCI) ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->Service(pin->Stream);
+    else if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
+    else cyclicUpdate(pin);
+}
+static const IServiceSinkVtbl pinSinkVtbl = { pinSinkQuery, pinSinkAddRef, pinSinkRelease, pinSinkService };
+
+/* ---------------------------------------------------------------- state */
+
+static NTSTATUS streamSetState(PC_PIN *pin, KSSTATE state)
+{
+    if (pin->Port->Kind == PC_PORT_WAVEPCI)
+        return ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->SetState(pin->Stream, state);
+    if (pin->Port->Kind == PC_PORT_MIDI)
+        return ((PMINIPORTMIDISTREAM)pin->Stream)->lpVtbl->SetState(pin->Stream, state);
+    if (pin->Port->Kind == PC_PORT_WAVERT)
+        return ((PMINIPORTWAVERTSTREAM)pin->Stream)->lpVtbl->SetState(pin->Stream, state);
+    return ((PMINIPORTWAVECYCLICSTREAM)pin->Stream)->lpVtbl->SetState(pin->Stream, state);
+}
+
+static NTSTATUS setState(PC_PIN *pin, KSSTATE target)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    while (pin->State != target) {
+        KSSTATE next = pin->State < target ? pin->State + 1 : pin->State - 1;
+        if (pin->Port->Kind == PC_PORT_WAVECYCLIC || pin->Port->Kind == PC_PORT_WAVERT) {
+            if (next == KSSTATE_PAUSE && pin->State == KSSTATE_ACQUIRE) {
+                pin->LastPosition = pin->WriteOffset = pin->Ahead = 0;
+                pin->State = next;
+                cyclicUpdate(pin);              /* prefill the buffer */
+                pin->State = KSSTATE_ACQUIRE;
+            }
+            if (pin->State == KSSTATE_RUN) cyclicUpdate(pin);
+        }
+        if (pin->State == KSSTATE_RUN) { pin->TimerArmed = FALSE; KeCancelTimer(&pin->Timer); }
+        if (next == KSSTATE_STOP && pin->Port->Kind == PC_PORT_WAVEPCI && pin->MapCount) {
+            ULONG revoked = 0;
+            KIRQL old;
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->RevokeMappings(pin->Stream, pin->Map[0].Tag,
+                pin->Map[pin->MapCount - 1].Tag, &revoked);
+            KeLowerIrql(old);
+            WhLog("portcls: revoked %u mapping(s)\n", revoked);
+        }
+        status = streamSetState(pin, next);
+        WhLog("portcls: pin %u %s -> %s: %x\n", pin->PinId, stateName(pin->State), stateName(next), status);
+        if (!NT_SUCCESS(status)) break;
+        pin->State = next;
+        if (next == KSSTATE_STOP) {
+            cancelPackets(pin, STATUS_CANCELLED);
+            pin->Written = pin->Played = 0;
+            pin->LastPosition = pin->WriteOffset = pin->Ahead = 0;
+        }
+        if (next == KSSTATE_PAUSE && target > next) mappingAvailable(pin);
+        if (next == KSSTATE_RUN && pin->Port->Kind == PC_PORT_MIDI) {
+            LARGE_INTEGER now;
+            KeQuerySystemTime(&now);
+            pin->MidiLast = (ULONGLONG)now.QuadPart;   /* the first event's delta counts from here */
+            pin->MidiTimed = FALSE;
+        }
+        if (next == KSSTATE_RUN) {
+            LARGE_INTEGER due;
+            due.QuadPart = -100000;
+            pin->TimerArmed = TRUE;
+            KeSetTimer(&pin->Timer, due, &pin->TimerDpc);
+            if (pin->Port->Kind == PC_PORT_WAVEPCI) mappingAvailable(pin);
+        }
+    }
+    return status;
+}
+
+/* --------------------------------------------------------------- stream I/O */
+
+static BOOLEAN userRange(PIRP irp, const VOID *p, ULONG bytes)
+{
+    ULONG_PTR a = (ULONG_PTR)p;
+    if (irp->RequestorMode == KernelMode) return p != NULL;
+    return a && a + bytes >= a && a + bytes <= 0x7fff0000UL;
+}
+
+static NTSTATUS streamIo(PC_PIN *pin, PIRP irp, PIO_STACK_LOCATION s, BOOLEAN write)
+{
+    PVOID user = irp->UserBuffer;
+    ULONG bytes = s->Parameters.DeviceIoControl.OutputBufferLength, offset, count = 0;
+    PC_IRP *info;
+    PC_PACKET *packets[64];
+    LIST_ENTRY done;
+    KIRQL old;
+    ULONG i;
+    BOOLEAN queued, cancelled;
+    if (bytes < sizeof(KSSTREAM_HEADER)) {
+        user = s->Parameters.DeviceIoControl.Type3InputBuffer;
+        bytes = s->Parameters.DeviceIoControl.InputBufferLength;
+    }
+    if (write == pin->Capture) return STATUS_INVALID_DEVICE_REQUEST;
+    if (bytes < sizeof(KSSTREAM_HEADER) || bytes > 64 * sizeof(KSSTREAM_HEADER) * 4 || !userRange(irp, user, bytes))
+        return STATUS_INVALID_BUFFER_SIZE;
+    info = WhAlloc(NonPagedPool, sizeof(*info));
+    if (!info) return STATUS_INSUFFICIENT_RESOURCES;
+    info->Headers = WhAlloc(NonPagedPool, bytes);
+    if (!info->Headers) { WhFree(info); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (irp->RequestorMode != KernelMode) {
+        /* Lock the caller's headers so completion can write them back from
+         * any thread context. */
+        info->HeaderMdl = IoAllocateMdl(user, bytes, FALSE, FALSE, NULL);
+        if (!info->HeaderMdl) { WhFree(info->Headers); WhFree(info); return STATUS_INSUFFICIENT_RESOURCES; }
+        MmProbeAndLockPages(info->HeaderMdl, irp->RequestorMode, IoWriteAccess);
+        info->MappedHeaders = MmMapLockedPages(info->HeaderMdl, KernelMode);
+    } else info->MappedHeaders = user;
+    WhCopy(info->Headers, info->MappedHeaders, bytes);
+    info->HeaderBytes = bytes;
+    info->UserHeaders = user;
+    info->Pin = pin;
+    info->Status = STATUS_SUCCESS;
+    info->Capture = !write;
+    for (offset = 0; offset < bytes && count < 64;) {
+        PKSSTREAM_HEADER h = (PKSSTREAM_HEADER)((PUCHAR)info->Headers + offset);
+        ULONG size = h->Size ? h->Size : sizeof(KSSTREAM_HEADER), length = write ? h->DataUsed : h->FrameExtent;
+        PC_PACKET *p;
+        if (size < sizeof(KSSTREAM_HEADER) || size > bytes - offset) break;
+        p = WhAlloc(NonPagedPool, sizeof(*p));
+        if (!p) break;
+        p->Irp = irp;
+        p->Header = h;
+        if (!write) h->DataUsed = 0;
+        if (write && (h->OptionsFlags & KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM)) info->EndOfStream = TRUE;
+        if (length && h->Data && userRange(irp, h->Data, length)) {
+            p->Mdl = IoAllocateMdl(h->Data, length, FALSE, FALSE, NULL);
+            if (!p->Mdl) { WhFree(p); break; }
+            MmProbeAndLockPages(p->Mdl, irp->RequestorMode, write ? IoReadAccess : IoWriteAccess);
+            p->System = MmMapLockedPages(p->Mdl, KernelMode);
+            p->Length = length;
+        }
+        packets[count++] = p;
+        offset += size;
+    }
+    if (!count) {
+        if (info->HeaderMdl) { MmUnmapLockedPages(info->MappedHeaders, info->HeaderMdl); MmUnlockPages(info->HeaderMdl); IoFreeMdl(info->HeaderMdl); }
+        WhFree(info->Headers); WhFree(info);
+        return STATUS_INVALID_PARAMETER;
+    }
+    info->Packets = (LONG)count;
+    irp->Tail.Overlay.DriverContext[0] = info;
+    irp->Tail.Overlay.DriverContext[1] = pin;
+    IoMarkIrpPending(irp);
+    for (i = 0; i < count && !packets[i]->Length; ++i) ;
+    queued = i < count;                         /* FALSE: only empty packets, completed below */
+    cancelled = FALSE;
+    if (queued) {
+        (void)IoSetCancelRoutine(irp, cancelStream);
+        /* Cancelled before the routine was set: IoCancelIrp did not call it. */
+        if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) cancelled = TRUE;
+    }
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    for (i = 0; i < count; ++i) {
+        InsertTailList(&pin->Packets, &packets[i]->Link);
+        pin->Queued += packets[i]->Length;
+        if (!packets[i]->Length || cancelled) retirePacket(pin, packets[i], &done, cancelled ? STATUS_CANCELLED : STATUS_SUCCESS);
+    }
+    KeReleaseSpinLock(&pin->Lock, old);
+    finishIrps(&done);
+    if (pin->Port->Kind == PC_PORT_WAVEPCI) mappingAvailable(pin);
+    else if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
+    else if (pin->State >= KSSTATE_PAUSE) cyclicUpdate(pin);
+    return STATUS_PENDING;
+}
+
+/* ---------------------------------------------------------- properties */
+
+typedef struct {
+    PIRP Irp;
+    PKSPROPERTY Property;
+    ULONG InputLength;
+    PVOID Output;
+    ULONG OutputLength;
+    ULONG_PTR Information;
+} PC_REQUEST;
+
+static NTSTATUS value(PC_REQUEST *r, const VOID *data, ULONG bytes)
+{
+    r->Information = bytes;
+    if (!r->OutputLength) return STATUS_BUFFER_OVERFLOW;
+    if (r->OutputLength < bytes) return STATUS_BUFFER_TOO_SMALL;
+    WhCopy(r->Output, data, bytes);
+    return STATUS_SUCCESS;
+}
+
+static const PCPROPERTY_ITEM *findItem(const PCAUTOMATION_TABLE *t, const GUID *set, ULONG id, BOOLEAN anyId)
+{
+    ULONG i;
+    if (!t || !t->Properties) return NULL;
+    for (i = 0; i < t->PropertyCount; ++i) {
+        const PCPROPERTY_ITEM *item = (const PCPROPERTY_ITEM *)((const UCHAR *)t->Properties + i * t->PropertyItemSize);
+        if (item->Set && PcGuidEqual(item->Set, set) && (anyId || item->Id == id)) return item;
+    }
+    return NULL;
+}
+
+static NTSTATUS automation(PC_PORT *port, PC_PIN *pin, PC_REQUEST *r)
+{
+    PPCFILTER_DESCRIPTOR d = port->Description;
+    const PCAUTOMATION_TABLE *table = d->AutomationTable;
+    const PCPROPERTY_ITEM *item = NULL;
+    PCPROPERTY_REQUEST request;
+    ULONG node = ULONG_MAX, header = sizeof(KSPROPERTY), verb = r->Property->Flags & ~KSPROPERTY_TYPE_TOPOLOGY;
+    NTSTATUS status;
+    if (r->Property->Flags & KSPROPERTY_TYPE_TOPOLOGY) {
+        const PCNODE_DESCRIPTOR *n;
+        if (r->InputLength < sizeof(KSP_NODE)) return STATUS_INVALID_BUFFER_SIZE;
+        node = ((PKSP_NODE)r->Property)->NodeId;
+        if (node >= d->NodeCount) return STATUS_INVALID_DEVICE_REQUEST;
+        n = (const PCNODE_DESCRIPTOR *)((const UCHAR *)d->Nodes + node * d->NodeSize);
+        table = n->AutomationTable;
+        header = sizeof(KSNODEPROPERTY);
+    } else if (pin) {
+        const PCPIN_DESCRIPTOR *pd = (const PCPIN_DESCRIPTOR *)((const UCHAR *)d->Pins + pin->PinId * d->PinSize);
+        if (findItem(pd->AutomationTable, &r->Property->Set, r->Property->Id, FALSE)) table = pd->AutomationTable;
+    }
+    if (verb == KSPROPERTY_TYPE_SETSUPPORT)
+        return findItem(table, &r->Property->Set, 0, TRUE) ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+    item = findItem(table, &r->Property->Set, r->Property->Id, FALSE);
+    if (!item) return STATUS_NOT_FOUND;
+    if ((verb & KSPROPERTY_TYPE_BASICSUPPORT) && !(item->Flags & PCPROPERTY_ITEM_FLAG_BASICSUPPORT)) {
+        ULONG access = item->Flags & (KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET);
+        if (r->OutputLength >= sizeof(KSPROPERTY_DESCRIPTION)) {
+            KSPROPERTY_DESCRIPTION desc;
+            WhZero(&desc, sizeof(desc));
+            desc.AccessFlags = access;
+            desc.DescriptionSize = sizeof(desc);
+            desc.PropTypeSet.Set = generalPropType;
+            return value(r, &desc, sizeof(desc));
+        }
+        return value(r, &access, sizeof(access));
+    }
+    if (((verb & KSPROPERTY_TYPE_GET) && !(item->Flags & PCPROPERTY_ITEM_FLAG_GET)) ||
+        ((verb & KSPROPERTY_TYPE_SET) && !(item->Flags & PCPROPERTY_ITEM_FLAG_SET)) || !item->Handler)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    request.MajorTarget = (PUNKNOWN)port->Miniport;
+    request.MinorTarget = pin ? (PUNKNOWN)pin->Stream : NULL;
+    request.Node = node;
+    request.PropertyItem = item;
+    request.Verb = verb;
+    request.InstanceSize = r->InputLength > header ? r->InputLength - header : 0;
+    request.Instance = request.InstanceSize ? (PUCHAR)r->Property + header : NULL;
+    request.ValueSize = r->OutputLength;
+    request.Value = r->OutputLength ? r->Output : NULL;
+    request.Irp = r->Irp;
+    status = ((PC_PROPERTY_HANDLER)item->Handler)(&request);
+    r->Information = request.ValueSize;
+    return status;
+}
+
+static ULONG alignedSize(const KSDATARANGE *range) { return (range->FormatSize + 7) & ~7UL; }
+
+static BOOLEAN guidMatch(const GUID *a, const GUID *b, const GUID *wild)
+{
+    return PcGuidEqual(a, b) || PcGuidEqual(a, wild) || PcGuidEqual(b, wild);
+}
+
+/* PortCls's default audio intersection for miniports that leave it to the port. */
+static NTSTATUS defaultIntersection(const KSDATARANGE *client, const KSDATARANGE *mine, PC_REQUEST *r)
+{
+    const KSDATARANGE_AUDIO *a = (const KSDATARANGE_AUDIO *)client, *b = (const KSDATARANGE_AUDIO *)mine;
+    KSDATAFORMAT_WAVEFORMATEX f;
+    ULONG channels, bits, rate;
+    if (client->FormatSize < sizeof(KSDATARANGE_AUDIO) || mine->FormatSize < sizeof(KSDATARANGE_AUDIO) ||
+        !PcGuidEqual(&mine->Specifier, &KSDATAFORMAT_SPECIFIER_WAVEFORMATEX)) return STATUS_NO_MATCH;
+    channels = a->MaximumChannels < b->MaximumChannels ? a->MaximumChannels : b->MaximumChannels;
+    bits = a->MaximumBitsPerSample < b->MaximumBitsPerSample ? a->MaximumBitsPerSample : b->MaximumBitsPerSample;
+    rate = a->MaximumSampleFrequency < b->MaximumSampleFrequency ? a->MaximumSampleFrequency : b->MaximumSampleFrequency;
+    if (!channels || bits < b->MinimumBitsPerSample || rate < b->MinimumSampleFrequency ||
+        bits < a->MinimumBitsPerSample || rate < a->MinimumSampleFrequency) return STATUS_NO_MATCH;
+    WhZero(&f, sizeof(f));
+    f.DataFormat.FormatSize = sizeof(f);
+    f.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+    f.DataFormat.SubFormat = mine->SubFormat;
+    f.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    f.WaveFormatEx.wFormatTag = WAVE_FORMAT_PCM;
+    f.WaveFormatEx.nChannels = (WORD)channels;
+    f.WaveFormatEx.nSamplesPerSec = rate;
+    f.WaveFormatEx.wBitsPerSample = (WORD)bits;
+    f.WaveFormatEx.nBlockAlign = (WORD)(channels * bits / 8);
+    f.WaveFormatEx.nAvgBytesPerSec = rate * f.WaveFormatEx.nBlockAlign;
+    f.DataFormat.SampleSize = f.WaveFormatEx.nBlockAlign;
+    return value(r, &f, sizeof(f));
+}
+
+/* Ranges with no audio part (MIDI, KSDATAFORMAT_TYPE_MUSIC): the format is the range,
+ * a wildcard taken from the client's range. */
+static NTSTATUS plainIntersection(const KSDATARANGE *client, const KSDATARANGE *mine, PC_REQUEST *r)
+{
+    KSDATAFORMAT f;
+    f = *mine;
+    f.FormatSize = sizeof(f);
+    f.Flags = 0;
+    if (PcGuidEqual(&f.MajorFormat, &wildcard)) f.MajorFormat = client->MajorFormat;
+    if (PcGuidEqual(&f.SubFormat, &wildcard)) f.SubFormat = client->SubFormat;
+    if (PcGuidEqual(&f.Specifier, &wildcard)) f.Specifier = client->Specifier;
+    return value(r, &f, sizeof(f));
+}
+
+static NTSTATUS dataIntersection(PC_PORT *port, PC_REQUEST *r)
+{
+    PKSP_PIN request = (PKSP_PIN)r->Property;
+    const KSMULTIPLE_ITEM *list;
+    const KSDATARANGE *client;
+    const KSPIN_DESCRIPTOR *pin;
+    ULONG i, j, offset;
+    if (r->InputLength < sizeof(KSP_PIN) + sizeof(KSMULTIPLE_ITEM)) return STATUS_INVALID_BUFFER_SIZE;
+    if (request->PinId >= port->Description->PinCount) return STATUS_INVALID_PARAMETER;
+    pin = &port->KsPins[request->PinId];
+    list = (const KSMULTIPLE_ITEM *)(request + 1);
+    if (list->Size > r->InputLength - sizeof(KSP_PIN)) return STATUS_INVALID_BUFFER_SIZE;
+    for (i = 0, offset = sizeof(*list); i < list->Count && offset + sizeof(KSDATARANGE) <= list->Size; ++i) {
+        client = (const KSDATARANGE *)((const UCHAR *)list + offset);
+        if (client->FormatSize < sizeof(KSDATARANGE)) break;
+        for (j = 0; j < pin->DataRangesCount; ++j) {
+            const KSDATARANGE *mine = pin->DataRanges[j];
+            ULONG got = 0;
+            NTSTATUS status;
+            if (!guidMatch(&client->MajorFormat, &mine->MajorFormat, &wildcard) ||
+                !guidMatch(&client->SubFormat, &mine->SubFormat, &wildcard) ||
+                !guidMatch(&client->Specifier, &mine->Specifier, &wildcard)) continue;
+            status = ((PMINIPORT)port->Miniport)->lpVtbl->DataRangeIntersection(port->Miniport, request->PinId,
+                (PKSDATARANGE)client, (PKSDATARANGE)mine, r->OutputLength, r->OutputLength ? r->Output : NULL, &got);
+            if (status == STATUS_NOT_IMPLEMENTED)
+                status = PcGuidEqual(&mine->MajorFormat, &typeMusic) || mine->FormatSize < sizeof(KSDATARANGE_AUDIO) ?
+                         plainIntersection(client, mine, r) : defaultIntersection(client, mine, r);
+            else r->Information = got;
+            if (status == STATUS_BUFFER_OVERFLOW && r->OutputLength) status = STATUS_BUFFER_TOO_SMALL;
+            if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL) return status;
+        }
+        offset += alignedSize(client);
+    }
+    return STATUS_NO_MATCH;
+}
+
+static NTSTATUS filterProperty(PC_PORT *port, PC_REQUEST *r)
+{
+    const GUID *set = &r->Property->Set;
+    NTSTATUS status;
+    if (PcGuidEqual(set, &KSPROPSETID_Pin)) {
+        PKSP_PIN p = (PKSP_PIN)r->Property;
+        const PCPIN_DESCRIPTOR *pd = NULL;
+        if (r->Property->Id != KSPROPERTY_PIN_CTYPES) {
+            if (r->InputLength < sizeof(KSP_PIN)) return STATUS_INVALID_BUFFER_SIZE;
+            if (p->PinId >= port->Description->PinCount) return STATUS_INVALID_PARAMETER;
+            pd = (const PCPIN_DESCRIPTOR *)((const UCHAR *)port->Description->Pins + p->PinId * port->Description->PinSize);
+        }
+        switch (r->Property->Id) {
+        case KSPROPERTY_PIN_CINSTANCES: case KSPROPERTY_PIN_GLOBALCINSTANCES: {
+            KSPIN_CINSTANCES c;
+            c.PossibleCount = r->Property->Id == KSPROPERTY_PIN_CINSTANCES ? pd->MaxFilterInstanceCount : pd->MaxGlobalInstanceCount;
+            c.CurrentCount = port->Instances[p->PinId];
+            return value(r, &c, sizeof(c));
+        }
+        case KSPROPERTY_PIN_NECESSARYINSTANCES: {
+            ULONG n = pd->MinFilterInstanceCount;
+            return value(r, &n, sizeof(n));
+        }
+        case KSPROPERTY_PIN_DATAINTERSECTION:
+            return dataIntersection(port, r);
+        case KSPROPERTY_PIN_PHYSICALCONNECTION:
+            return STATUS_NOT_FOUND;
+        default:
+            r->Irp->IoStatus.Information = 0;
+            status = KsPinPropertyHandler(r->Irp, r->Property, r->Output, port->Description->PinCount, port->KsPins);
+            r->Information = r->Irp->IoStatus.Information;
+            return status;
+        }
+    }
+    if (PcGuidEqual(set, &KSPROPSETID_Topology)) {
+        r->Irp->IoStatus.Information = 0;
+        status = KsTopologyPropertyHandler(r->Irp, r->Property, r->Output, &port->Topology);
+        r->Information = r->Irp->IoStatus.Information;
+        return status;
+    }
+    return automation(port, NULL, r);
+}
+
+static NTSTATUS pinProperty(PC_PIN *pin, PC_REQUEST *r)
+{
+    const GUID *set = &r->Property->Set;
+    BOOLEAN get = (r->Property->Flags & KSPROPERTY_TYPE_GET) != 0, put = (r->Property->Flags & KSPROPERTY_TYPE_SET) != 0;
+    if (PcGuidEqual(set, &KSPROPSETID_Connection) && !(r->Property->Flags & KSPROPERTY_TYPE_TOPOLOGY)) {
+        switch (r->Property->Id) {
+        case KSPROPERTY_CONNECTION_STATE:
+            if (get) return value(r, &pin->State, sizeof(KSSTATE));
+            if (put) {
+                if (r->OutputLength < sizeof(KSSTATE)) return STATUS_BUFFER_TOO_SMALL;
+                return setState(pin, *(KSSTATE *)r->Output);
+            }
+            break;
+        case KSPROPERTY_CONNECTION_DATAFORMAT:
+            if (get) return value(r, pin->Format, pin->Format->FormatSize);
+            if (put) {
+                PKSDATAFORMAT f = r->Output, copy;
+                NTSTATUS status;
+                if (r->OutputLength < sizeof(KSDATAFORMAT) || f->FormatSize > r->OutputLength) return STATUS_INVALID_BUFFER_SIZE;
+                status = pin->Port->Kind == PC_PORT_WAVEPCI ?
+                    ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->SetFormat(pin->Stream, f) :
+                    pin->Port->Kind == PC_PORT_MIDI ?
+                    ((PMINIPORTMIDISTREAM)pin->Stream)->lpVtbl->SetFormat(pin->Stream, f) :
+                    pin->Port->Kind == PC_PORT_WAVERT ?
+                    ((PMINIPORTWAVERTSTREAM)pin->Stream)->lpVtbl->SetFormat(pin->Stream, f) :
+                    ((PMINIPORTWAVECYCLICSTREAM)pin->Stream)->lpVtbl->SetFormat(pin->Stream, f);
+                if (NT_SUCCESS(status) && (copy = WhAlloc(NonPagedPool, f->FormatSize))) {
+                    WhCopy(copy, f, f->FormatSize);
+                    WhFree(pin->Format);
+                    pin->Format = copy;
+                }
+                return status;
+            }
+            break;
+        case KSPROPERTY_CONNECTION_ALLOCATORFRAMING:
+            if (get) {
+                KSALLOCATOR_FRAMING f;
+                WhZero(&f, sizeof(f));
+                f.PoolType = NonPagedPool;
+                f.Frames = 8;
+                f.FrameSize = PAGE_SIZE;
+                f.FileAlignment = FILE_LONG_ALIGNMENT;
+                if (pin->Port->Kind == PC_PORT_WAVEPCI)
+                    ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->GetAllocatorFraming(pin->Stream, &f);
+                return value(r, &f, sizeof(f));
+            }
+            break;
+        }
+        return STATUS_NOT_FOUND;
+    }
+    if (PcGuidEqual(set, &KSPROPSETID_Audio) && r->Property->Id == KSPROPERTY_AUDIO_POSITION &&
+        !(r->Property->Flags & KSPROPERTY_TYPE_TOPOLOGY)) {
+        KSAUDIO_POSITION position;
+        if (put) return STATUS_SUCCESS;
+        if (pin->Port->Kind == PC_PORT_WAVEPCI) {
+            ULONGLONG p = 0;
+            ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->GetPosition(pin->Stream, &p);
+            position.PlayOffset = p;
+        } else position.PlayOffset = pin->Played;
+        position.WriteOffset = pin->Queued;
+        return value(r, &position, sizeof(position));
+    }
+    if (PcGuidEqual(set, &propStream) && !(r->Property->Flags & KSPROPERTY_TYPE_TOPOLOGY) &&
+        (r->Property->Id == KSPROPERTY_STREAM_ALLOCATOR || r->Property->Id == KSPROPERTY_STREAM_MASTERCLOCK)) {
+        HANDLE *slot = r->Property->Id == KSPROPERTY_STREAM_ALLOCATOR ? &pin->Allocator : &pin->MasterClock;
+        if (get) return value(r, slot, sizeof(HANDLE));
+        if (put) {
+            if (r->OutputLength < sizeof(HANDLE)) return STATUS_BUFFER_TOO_SMALL;
+            *slot = *(HANDLE *)r->Output;
+            return STATUS_SUCCESS;
+        }
+    }
+    return automation(pin->Port, pin, r);
+}
+
+static NTSTATUS propertyIoctl(PIRP irp, PIO_STACK_LOCATION s, ULONG type, PVOID object)
+{
+    ULONG in = s->Parameters.DeviceIoControl.InputBufferLength, out = s->Parameters.DeviceIoControl.OutputBufferLength;
+    PVOID userIn = s->Parameters.DeviceIoControl.Type3InputBuffer, userOut = irp->UserBuffer;
+    PUCHAR buffer;
+    PC_REQUEST r;
+    NTSTATUS status;
+    if (in < sizeof(KSPROPERTY) || in > 0x10000 || out > 0x100000 || !userRange(irp, userIn, in) ||
+        (out && !userRange(irp, userOut, out))) return STATUS_INVALID_PARAMETER;
+    buffer = WhAlloc(NonPagedPool, ((in + 7) & ~7UL) + out);
+    if (!buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    WhCopy(buffer, userIn, in);
+    if (out) WhCopy(buffer + ((in + 7) & ~7UL), userOut, out);
+    r.Irp = irp;
+    r.Property = (PKSPROPERTY)buffer;
+    r.InputLength = in;
+    r.Output = buffer + ((in + 7) & ~7UL);
+    r.OutputLength = out;
+    r.Information = 0;
+    if (type == PC_OBJ_FILTER) status = filterProperty(((PC_FILTER *)object)->Port, &r);
+    else if (type == PC_OBJ_PIN) status = pinProperty(object, &r);
+    else if (type == PC_OBJ_CLOCK) status = PcClockProperty(object, irp, r.Property, r.Output, r.OutputLength, &r.Information);
+    else status = PcAllocatorProperty(object, irp, r.Property, r.Output, r.OutputLength, &r.Information);
+    if (NT_SUCCESS(status) && out && r.Information) WhCopy(userOut, r.Output, r.Information < out ? r.Information : out);
+    if (!NT_SUCCESS(status) && status != STATUS_BUFFER_OVERFLOW) r.Information = 0;
+    WhFree(buffer);
+    irp->IoStatus.Information = r.Information;
+    return status;
+}
+
+NTSTATUS PcObjectIoctl(PIRP irp, PFILE_OBJECT file)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    ULONG type = *(PULONG)file->FsContext;
+    NTSTATUS status;
+    switch (s->Parameters.DeviceIoControl.IoControlCode) {
+    case IOCTL_KS_PROPERTY:
+        status = propertyIoctl(irp, s, type, file->FsContext);
+        break;
+    case IOCTL_KS_WRITE_STREAM: case IOCTL_KS_READ_STREAM:
+        if (type != PC_OBJ_PIN) { status = STATUS_INVALID_DEVICE_REQUEST; break; }
+        status = streamIo(file->FsContext, irp, s, s->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM);
+        if (status == STATUS_PENDING) return status;
+        irp->IoStatus.Information = 0;
+        break;
+    case IOCTL_KS_RESET_STATE:
+        if (type == PC_OBJ_PIN) cancelPackets(file->FsContext, STATUS_CANCELLED);
+        status = STATUS_SUCCESS;
+        irp->IoStatus.Information = 0;
+        break;
+    case IOCTL_KS_ENABLE_EVENT:
+        status = PcEnableEvent(irp, s, type, file->FsContext);
+        irp->IoStatus.Information = 0;
+        break;
+    case IOCTL_KS_DISABLE_EVENT:
+        status = PcDisableEvent(irp, s);
+        irp->IoStatus.Information = 0;
+        break;
+    case IOCTL_KS_METHOD: {
+        ULONG in = s->Parameters.DeviceIoControl.InputBufferLength, out = s->Parameters.DeviceIoControl.OutputBufferLength;
+        ULONG_PTR information = 0;
+        if (type != PC_OBJ_ALLOCATOR || in < sizeof(KSMETHOD) || irp->RequestorMode != KernelMode) status = STATUS_NOT_FOUND;
+        else status = PcAllocatorMethod(file, irp, s->Parameters.DeviceIoControl.Type3InputBuffer, irp->UserBuffer, out, &information);
+        irp->IoStatus.Information = information;
+        break;
+    }
+    default:
+        status = STATUS_INVALID_DEVICE_REQUEST;
+        irp->IoStatus.Information = 0;
+        break;
+    }
+    irp->IoStatus.Status = status;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}

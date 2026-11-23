@@ -1,0 +1,803 @@
+/* Further kernel services for hosted drivers, used where the running NT
+ * 3.1 - 4.0 kernel does not export the name: executive resources (NT 3.1
+ * has only the older, differently sized ERESOURCE routines), lookaside
+ * lists, interlocked singly linked lists, executive reader/writer spin
+ * locks, Plug and Play notification for device interfaces, stack limits and
+ * a set of RTL string, GUID and resource-descriptor helpers. */
+#include "host.h"
+
+NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
+
+typedef PVOID (NTAPI *GETTHREAD)(VOID);
+static PVOID currentThread(void)
+{
+    static GETTHREAD get;
+    if (!get) get = (GETTHREAD)WhSystemRoutine("KeGetCurrentThread");
+    return get ? get() : NULL;
+}
+
+static ULONG processors(void)
+{
+    PCCHAR count = WhSystemRoutine("KeNumberProcessors");
+    return count && *count > 0 ? (ULONG)*count : 1;
+}
+
+/* Interrupt-safe global lock for the list primitives (uniprocessor hosts). */
+static ULONG lockAll(void)
+{
+    ULONG flags;
+    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+static void unlockAll(ULONG flags) { __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc"); }
+
+/* ------------------------------------------------- executive resources */
+
+typedef struct {
+    KSPIN_LOCK Lock;
+    LONG Shared;                       /* shared owners (counting recursion) */
+    PVOID Owner;                       /* exclusive owner thread */
+    ULONG Recursion;                   /* exclusive recursion count */
+    ULONG ExclusiveWaiters, SharedWaiters;
+    KEVENT Wake;
+} WH_RESOURCE;
+typedef char whResourceFits[sizeof(WH_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
+
+static NTSTATUS NTAPI exInitializeResourceLite(PVOID r)
+{
+    WH_RESOURCE *x = r;
+    WhZero(r, sizeof(ERESOURCE));
+    KeInitializeSpinLock(&x->Lock);
+    KeInitializeEvent(&x->Wake, SynchronizationEvent, FALSE);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NTAPI exReinitializeResourceLite(PVOID r) { return exInitializeResourceLite(r); }
+static NTSTATUS NTAPI exDeleteResourceLite(PVOID r) { (void)r; return STATUS_SUCCESS; }
+
+static void sleepShort(WH_RESOURCE *x)
+{
+    LARGE_INTEGER t;
+    t.QuadPart = -100000;              /* 10 ms: one waiter is woken per release, the others poll */
+    KeWaitForSingleObject(&x->Wake, Executive, KernelMode, FALSE, &t);
+}
+
+/* mode 0: exclusive; 1: shared, waits behind exclusive owners only;
+ * 2: shared, also waits while exclusive waiters exist. */
+static BOOLEAN acquire(PVOID r, BOOLEAN wait, int mode)
+{
+    WH_RESOURCE *x = r;
+    PVOID self = currentThread();
+    KIRQL old;
+    for (;;) {
+        BOOLEAN ok;
+        KeAcquireSpinLock(&x->Lock, &old);
+        if (mode == 0) {
+            ok = (!x->Owner && !x->Shared) || x->Owner == self;
+            if (ok) { x->Owner = self; x->Recursion++; }
+        } else {
+            ok = x->Owner == self || (!x->Owner && (mode == 1 || !x->ExclusiveWaiters || x->Shared));
+            if (ok) { if (x->Owner == self) x->Recursion++; else x->Shared++; }
+        }
+        if (ok || !wait) { KeReleaseSpinLock(&x->Lock, old); return ok; }
+        if (mode == 0) x->ExclusiveWaiters++; else x->SharedWaiters++;
+        KeReleaseSpinLock(&x->Lock, old);
+        sleepShort(x);
+        KeAcquireSpinLock(&x->Lock, &old);
+        if (mode == 0) x->ExclusiveWaiters--; else x->SharedWaiters--;
+        KeReleaseSpinLock(&x->Lock, old);
+    }
+}
+static BOOLEAN NTAPI exAcquireResourceExclusiveLite(PVOID r, BOOLEAN wait) { return acquire(r, wait, 0); }
+static BOOLEAN NTAPI exAcquireResourceSharedLite(PVOID r, BOOLEAN wait) { return acquire(r, wait, 2); }
+static BOOLEAN NTAPI exAcquireSharedStarveExclusive(PVOID r, BOOLEAN wait) { return acquire(r, wait, 1); }
+static BOOLEAN NTAPI exAcquireSharedWaitForExclusive(PVOID r, BOOLEAN wait) { return acquire(r, wait, 2); }
+
+static void release(PVOID r)
+{
+    WH_RESOURCE *x = r;
+    KIRQL old;
+    BOOLEAN wake;
+    KeAcquireSpinLock(&x->Lock, &old);
+    if (x->Owner) { if (!--x->Recursion) x->Owner = NULL; }
+    else if (x->Shared > 0) x->Shared--;
+    wake = !x->Owner && !x->Shared && (x->ExclusiveWaiters || x->SharedWaiters);
+    if (!x->Owner && x->Shared && x->SharedWaiters && !x->ExclusiveWaiters) wake = TRUE;
+    KeReleaseSpinLock(&x->Lock, old);
+    if (wake) KeSetEvent(&x->Wake, 0, FALSE);
+}
+static VOID __fastcall exReleaseResourceLite(PVOID r) { release(r); }
+static VOID NTAPI exReleaseResourceForThreadLite(PVOID r, ULONG_PTR thread) { (void)thread; release(r); }
+
+static VOID NTAPI exConvertExclusiveToSharedLite(PVOID r)
+{
+    WH_RESOURCE *x = r;
+    KIRQL old;
+    KeAcquireSpinLock(&x->Lock, &old);
+    if (x->Owner) { x->Shared += (LONG)x->Recursion; x->Recursion = 0; x->Owner = NULL; }
+    KeReleaseSpinLock(&x->Lock, old);
+    KeSetEvent(&x->Wake, 0, FALSE);
+}
+static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PVOID r) { return ((WH_RESOURCE *)r)->Owner == currentThread(); }
+/* Per-thread shared ownership is not tracked: reports the owners' count. */
+static ULONG NTAPI exIsResourceAcquiredSharedLite(PVOID r)
+{
+    WH_RESOURCE *x = r;
+    return x->Owner == currentThread() ? x->Recursion : (ULONG)x->Shared;
+}
+static ULONG NTAPI exGetExclusiveWaiterCount(PVOID r) { return ((WH_RESOURCE *)r)->ExclusiveWaiters; }
+static ULONG NTAPI exGetSharedWaiterCount(PVOID r) { return ((WH_RESOURCE *)r)->SharedWaiters; }
+static VOID NTAPI exSetResourceOwnerPointer(PVOID r, PVOID owner)
+{
+    WH_RESOURCE *x = r;
+    if (x->Owner) x->Owner = owner;
+}
+
+/* ------------------------------------------------- singly linked lists */
+
+static PSLIST_ENTRY push(PSLIST_HEADER h, PSLIST_ENTRY e)
+{
+    ULONG f = lockAll();
+    PSLIST_ENTRY first = h->Next.Next;
+    e->Next = first;
+    h->Next.Next = e;
+    h->Depth++;
+    h->Sequence++;
+    unlockAll(f);
+    return first;
+}
+static PSLIST_ENTRY pop(PSLIST_HEADER h)
+{
+    ULONG f = lockAll();
+    PSLIST_ENTRY first = h->Next.Next;
+    if (first) { h->Next.Next = first->Next; h->Depth--; h->Sequence++; }
+    unlockAll(f);
+    return first;
+}
+static PSLIST_ENTRY __fastcall exInterlockedPushEntrySList(PSLIST_HEADER h, PSLIST_ENTRY e, PKSPIN_LOCK lock)
+{ (void)lock; return push(h, e); }
+static PSLIST_ENTRY __fastcall exInterlockedPopEntrySList(PSLIST_HEADER h, PKSPIN_LOCK lock) { (void)lock; return pop(h); }
+static PSLIST_ENTRY __fastcall expInterlockedPushEntrySList(PSLIST_HEADER h, PSLIST_ENTRY e) { return push(h, e); }
+static PSLIST_ENTRY __fastcall expInterlockedPopEntrySList(PSLIST_HEADER h) { return pop(h); }
+static PSLIST_ENTRY __fastcall exInterlockedFlushSList(PSLIST_HEADER h)
+{
+    ULONG f = lockAll();
+    PSLIST_ENTRY first = h->Next.Next;
+    h->Next.Next = NULL;
+    h->Depth = 0;
+    h->Sequence++;
+    unlockAll(f);
+    return first;
+}
+static VOID __fastcall exInterlockedAddLargeStatistic(PLARGE_INTEGER addend, ULONG increment)
+{
+    ULONG f = lockAll();
+    addend->QuadPart += increment;
+    unlockAll(f);
+}
+
+/* ------------------------------------------------------ lookaside lists */
+
+typedef PVOID (NTAPI *LA_ALLOCATE)(POOL_TYPE, SIZE_T, ULONG);
+typedef VOID (NTAPI *LA_FREE)(PVOID);
+static PVOID NTAPI laAllocate(POOL_TYPE pool, SIZE_T bytes, ULONG tag) { (void)tag; return ExAllocatePool(pool, bytes); }
+static VOID NTAPI laFree(PVOID p) { ExFreePool(p); }
+
+static void initLookaside(PGENERAL_LOOKASIDE l, POOL_TYPE pool, PVOID allocate, PVOID free, SIZE_T size, ULONG tag, USHORT depth)
+{
+    WhZero(l, sizeof(*l));
+    l->Type = pool;
+    l->Tag = tag;
+    l->Size = (ULONG)size;
+    l->Depth = depth ? depth : 4;
+    l->MaximumDepth = 256;
+    l->Allocate = allocate ? allocate : (PVOID)laAllocate;
+    l->Free = free ? free : (PVOID)laFree;
+}
+static VOID NTAPI exInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST l, PVOID allocate, PVOID free, ULONG flags,
+                                                   SIZE_T size, ULONG tag, USHORT depth)
+{
+    (void)flags;
+    initLookaside(&l->L, NonPagedPool, allocate, free, size, tag, depth);
+    KeInitializeSpinLock((PKSPIN_LOCK)&l->Lock__ObsoleteButDoNotDelete);
+}
+static VOID NTAPI exInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST l, PVOID allocate, PVOID free, ULONG flags,
+                                                  SIZE_T size, ULONG tag, USHORT depth)
+{
+    (void)flags;
+    initLookaside(&l->L, PagedPool, allocate, free, size, tag, depth);
+}
+static void deleteLookaside(PGENERAL_LOOKASIDE l)
+{
+    PSLIST_ENTRY e;
+    while ((e = pop(&l->ListHead))) ((LA_FREE)l->Free)(e);
+}
+static VOID NTAPI exDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST l) { deleteLookaside(&l->L); }
+static VOID NTAPI exDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST l) { deleteLookaside(&l->L); }
+static PVOID allocateFrom(PGENERAL_LOOKASIDE l)
+{
+    PVOID e;
+    l->TotalAllocates++;
+    if ((e = pop(&l->ListHead))) return e;
+    l->AllocateMisses++;
+    return ((LA_ALLOCATE)l->Allocate)(l->Type, l->Size, l->Tag);
+}
+static void freeTo(PGENERAL_LOOKASIDE l, PVOID e)
+{
+    l->TotalFrees++;
+    if (l->ListHead.Depth >= l->Depth) { l->FreeMisses++; ((LA_FREE)l->Free)(e); }
+    else push(&l->ListHead, e);
+}
+static PVOID NTAPI exAllocateFromPagedLookasideList(PPAGED_LOOKASIDE_LIST l) { return allocateFrom(&l->L); }
+static VOID NTAPI exFreeToPagedLookasideList(PPAGED_LOOKASIDE_LIST l, PVOID e) { freeTo(&l->L, e); }
+
+/* ------------------------------------------- executive reader/writer locks */
+
+#define EX_EXCLUSIVE 0x80000000UL
+static void spinExclusive(volatile LONG *lock)
+{
+    for (;;) {
+        LONG v = *lock;
+        if (!v && __atomic_compare_exchange_n(lock, &v, (LONG)EX_EXCLUSIVE, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+        __asm__ volatile ("pause");
+    }
+}
+static void spinShared(volatile LONG *lock)
+{
+    for (;;) {
+        LONG v = *lock;
+        if (!(v & (LONG)EX_EXCLUSIVE) && __atomic_compare_exchange_n(lock, &v, v + 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+        __asm__ volatile ("pause");
+    }
+}
+static KIRQL NTAPI exAcquireSpinLockExclusive(volatile LONG *lock) { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); spinExclusive(lock); return old; }
+static VOID NTAPI exAcquireSpinLockExclusiveAtDpcLevel(volatile LONG *lock) { spinExclusive(lock); }
+static KIRQL NTAPI exAcquireSpinLockShared(volatile LONG *lock) { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); spinShared(lock); return old; }
+static VOID NTAPI exAcquireSpinLockSharedAtDpcLevel(volatile LONG *lock) { spinShared(lock); }
+static VOID NTAPI exReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock) { __atomic_store_n(lock, 0, __ATOMIC_RELEASE); }
+static VOID NTAPI exReleaseSpinLockExclusive(volatile LONG *lock, KIRQL old) { exReleaseSpinLockExclusiveFromDpcLevel(lock); KeLowerIrql(old); }
+static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock) { __atomic_sub_fetch(lock, 1, __ATOMIC_RELEASE); }
+static VOID NTAPI exReleaseSpinLockShared(volatile LONG *lock, KIRQL old) { exReleaseSpinLockSharedFromDpcLevel(lock); KeLowerIrql(old); }
+static ULONG NTAPI exTryConvertSharedSpinLockExclusive(volatile LONG *lock)
+{
+    LONG one = 1;
+    return __atomic_compare_exchange_n(lock, &one, (LONG)EX_EXCLUSIVE, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
+/* ------------------------------------------------------- spin lock tests */
+
+static BOOLEAN __fastcall keTestSpinLock(PKSPIN_LOCK lock) { return *(volatile KSPIN_LOCK *)lock == 0; }
+/* Uniprocessor kernels do not mark their spin locks at DISPATCH_LEVEL. */
+static BOOLEAN __fastcall keTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
+{
+    return processors() == 1 || !__atomic_exchange_n((volatile LONG *)lock, 1, __ATOMIC_ACQUIRE);
+}
+static KAFFINITY NTAPI keQueryActiveProcessors(VOID) { ULONG n = processors(); return n >= 32 ? ~0UL : (1UL << n) - 1; }
+static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity) { (void)affinity; }
+
+/* ----------------------------------------------------------- stack limits */
+
+/* KTHREAD keeps InitialStack at 0x18 and StackLimit at 0x1C from NT 3.1 to XP. */
+static VOID NTAPI ioGetStackLimits(PULONG_PTR low, PULONG_PTR high)
+{
+    PUCHAR t = currentThread();
+    ULONG_PTR sp = (ULONG_PTR)&t, top = t ? *(PULONG_PTR)(t + 0x18) : 0, bottom = t ? *(PULONG_PTR)(t + 0x1c) : 0;
+    if (!(bottom < sp && sp <= top && top - bottom <= 0x10000)) {
+        top = (sp | 0x0fff) + 1;
+        bottom = top - 0x3000;
+    }
+    *low = bottom;
+    *high = top;
+}
+static PVOID NTAPI ioGetInitialStack(VOID) { ULONG_PTR low, high; ioGetStackLimits(&low, &high); return (PVOID)high; }
+static BOOLEAN NTAPI ioWithinStackLimits(ULONG_PTR region, SIZE_T size)
+{
+    ULONG_PTR low, high;
+    ioGetStackLimits(&low, &high);
+    return region >= low && region + size <= high && region + size >= region;
+}
+
+/* --------------------------------------------------------- I/O manager */
+
+static BOOLEAN NTAPI ioForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
+{
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    WhCallSync(device, irp);
+    return TRUE;
+}
+
+static NTSTATUS NTAPI ioSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp, PIO_COMPLETION_ROUTINE routine,
+                                               PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
+{
+    (void)device;
+    IoSetCompletionRoutine(irp, routine, context, success, error, cancel);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioValidateDeviceIoControlAccess(PIRP irp, ULONG required)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    if (irp->RequestorMode == KernelMode) return STATUS_SUCCESS;
+    if (!s->FileObject) return STATUS_ACCESS_DENIED;
+    if ((required & FILE_READ_ACCESS) && !s->FileObject->ReadAccess) return STATUS_ACCESS_DENIED;
+    if ((required & FILE_WRITE_ACCESS) && !s->FileObject->WriteAccess) return STATUS_ACCESS_DENIED;
+    return STATUS_SUCCESS;
+}
+
+/* The host's PnP manager enumerates once; there is nothing to re-query. */
+static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type) { (void)device; (void)type; }
+static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT device) { (void)device; }
+static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT device) { (void)device; }
+static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure) { (void)device; (void)structure; return STATUS_SUCCESS; }
+static NTSTATUS NTAPI ioReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT device, PVOID structure, PVOID callback, PVOID context)
+{ (void)device; (void)structure; (void)callback; (void)context; return STATUS_SUCCESS; }
+
+typedef NTSTATUS (NTAPI *ZWCREATEEVENT)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, EVENT_TYPE, BOOLEAN);
+static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
+{
+    ZWCREATEEVENT create = (ZWCREATEEVENT)WhSystemRoutine("ZwCreateEvent");
+    POBJECT_TYPE *type = (POBJECT_TYPE *)WhSystemRoutine("ExEventObjectType");
+    OBJECT_ATTRIBUTES a;
+    PKEVENT event = NULL;
+    HANDLE h;
+    if (!create || !type) return NULL;
+    InitializeObjectAttributes(&a, name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(create(&h, EVENT_ALL_ACCESS, &a, NotificationEvent, TRUE))) return NULL;
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, *type, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
+    ObDereferenceObject(event);        /* valid while the handle is open */
+    *handle = h;
+    return event;
+}
+
+typedef NTSTATUS (NTAPI *PSCREATESYSTEMTHREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PVOID, PVOID, PVOID);
+static NTSTATUS NTAPI ioCreateSystemThread(PVOID object, PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES attributes,
+                                           HANDLE process, PVOID client, PVOID start, PVOID context)
+{
+    PSCREATESYSTEMTHREAD create = (PSCREATESYSTEMTHREAD)WhSystemRoutine("PsCreateSystemThread");
+    (void)object;
+    return create ? create(handle, access, attributes, process, client, start, context) : STATUS_NOT_SUPPORTED;
+}
+
+/* ----------------------------------------------- miscellaneous kernel */
+
+static VOID NTAPI mmPageEntireDriver(PVOID address) { (void)address; }    /* host images are non-paged */
+static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
+
+static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }
+
+static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
+{
+    PULONG number = WhResolveImport("ntoskrnl.exe", "NtBuildNumber");   /* host value on NT 3.1 */
+    if (major) *major = WhNtVersion >> 8;
+    if (minor) *minor = WhNtVersion == 0x0310 ? 10 : WhNtVersion == 0x0350 ? 50 : WhNtVersion == 0x0351 ? 51 : WhNtVersion & 0xff;
+    if (build) *build = number ? *number & 0x3fff : 0;
+    if (csd) csd->Length = 0;
+    return FALSE;                      /* free build */
+}
+
+typedef VOID (NTAPI *EXRAISESTATUS)(NTSTATUS);
+static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULONG alignment)
+{
+    EXRAISESTATUS raise = (EXRAISESTATUS)WhSystemRoutine("ExRaiseStatus");
+    ULONG_PTR a = (ULONG_PTR)address;
+    PULONG_PTR limit = WhSystemRoutine("MmUserProbeAddress");
+    if (!length) return;
+    if (alignment > 1 && (a & (alignment - 1))) { if (raise) raise(STATUS_DATATYPE_MISALIGNMENT); return; }
+    if (a + length < a || a + length > (limit ? *limit : 0x7fff0000UL)) { if (raise) raise(STATUS_ACCESS_VIOLATION); }
+}
+
+static ULONG cpuidEdx(void)
+{
+    ULONG before, after, edx = 0, eax = 1, ebx, ecx = 0;
+    __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
+                      : "=&r"(before), "=&r"(after));
+    if (!((before ^ after) & 0x200000)) return 0;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    return edx;
+}
+static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)
+{
+    ULONG edx = cpuidEdx();
+    switch (feature) {
+    case 1: return !(edx & 1);                       /* PF_FLOATING_POINT_EMULATED */
+    case 2: return (edx >> 8) & 1;                   /* PF_COMPARE_EXCHANGE_DOUBLE (CMPXCHG8B) */
+    case 3: return (edx >> 23) & 1;                  /* PF_MMX_INSTRUCTIONS_AVAILABLE */
+    case 8: return (edx >> 4) & 1;                   /* PF_RDTSC_INSTRUCTION_AVAILABLE */
+    default: return FALSE;                           /* SSE and later need OS support NT 3.x/4.0 lacks */
+    }
+}
+
+static BOOLEAN NTAPI keRegisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD record, PVOID routine, PVOID buffer, ULONG length, PUCHAR component)
+{
+    /* Accepted and recorded but never called: the host has no hook into
+     * the NT 3.1 bug check path. */
+    (void)routine; (void)buffer; (void)length; (void)component;
+    if (record) record->State = BufferInserted;
+    return TRUE;
+}
+static BOOLEAN NTAPI keDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD record)
+{
+    if (!record || record->State != BufferInserted) return FALSE;
+    record->State = BufferEmpty;
+    return TRUE;
+}
+
+static VOID NTAPI dbgBreakPointWithStatus(ULONG status) { (void)status; WhLog("host: DbgBreakPointWithStatus(%x) ignored\n", status); }
+static NTSTATUS NTAPI kdDisableDebugger(VOID) { return STATUS_SUCCESS; }
+static NTSTATUS NTAPI kdEnableDebugger(VOID) { return STATUS_SUCCESS; }
+static NTSTATUS NTAPI kdChangeOption(ULONG option, ULONG inLength, PVOID in, ULONG outLength, PVOID out, PULONG outNeeded)
+{ (void)option; (void)inLength; (void)in; (void)outLength; (void)out; if (outNeeded) *outNeeded = 0; return STATUS_DEBUGGER_INACTIVE; }
+static BOOLEAN NTAPI kdRefreshDebuggerNotPresent(VOID) { return TRUE; }
+static ULONG NTAPI vDbgPrintEx(ULONG component, ULONG level, PCCH format, __builtin_va_list args)
+{ (void)component; (void)level; WhLogV(format, args); return STATUS_SUCCESS; }
+static ULONG NTAPI vDbgPrintExWithPrefix(PCCH prefix, ULONG component, ULONG level, PCCH format, __builtin_va_list args)
+{ (void)component; (void)level; WhLog("%s", prefix); WhLogV(format, args); return STATUS_SUCCESS; }
+
+/* ------------------------------------------------------------------ RTL */
+
+static ULONG NTAPI rtlxAnsiStringToUnicodeSize(PANSI_STRING s) { return (s->Length + 1u) * 2; }
+static ULONG NTAPI rtlxUnicodeStringToAnsiSize(PUNICODE_STRING s) { return s->Length / 2u + 1; }
+static WCHAR NTAPI rtlDowncaseUnicodeChar(WCHAR c)
+{
+    if ((c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7)) return c + 32;
+    return c;
+}
+
+static NTSTATUS NTAPI rtlInitStringEx(PSTRING s, PCSZ text)
+{
+    SIZE_T n = text ? WhStrLen(text) : 0;
+    if (n > 0xfffe) return STATUS_NAME_TOO_LONG;
+    s->Buffer = (PCHAR)text;
+    s->Length = (USHORT)n;
+    s->MaximumLength = (USHORT)(text ? n + 1 : 0);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS toUnicode(ULONGLONG value, ULONG base, PUNICODE_STRING out)
+{
+    WCHAR digits[66];
+    ULONG n = 0, i;
+    if (!base) base = 10;
+    if (base != 2 && base != 8 && base != 10 && base != 16) return STATUS_INVALID_PARAMETER;
+    do {
+        ULONG d = (ULONG)(value % base);
+        digits[n++] = (WCHAR)(d < 10 ? '0' + d : 'A' + d - 10);
+        value /= base;
+    } while (value && n < 64);
+    if ((n + 1) * 2 > out->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < n; ++i) out->Buffer[i] = digits[n - 1 - i];
+    out->Buffer[n] = 0;
+    out->Length = (USHORT)(n * 2);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NTAPI rtlInt64ToUnicodeString(ULONGLONG value, ULONG base, PUNICODE_STRING out) { return toUnicode(value, base, out); }
+static NTSTATUS NTAPI rtlIntPtrToUnicodeString(ULONG_PTR value, ULONG base, PUNICODE_STRING out) { return toUnicode(value, base, out); }
+
+static NTSTATUS NTAPI rtlHashUnicodeString(PCUNICODE_STRING s, BOOLEAN insensitive, ULONG algorithm, PULONG hash)
+{
+    ULONG h = 0, i;
+    if (!s || !hash || algorithm > 1) return STATUS_INVALID_PARAMETER;   /* 0 default, 1 X65599 */
+    for (i = 0; i < s->Length / 2u; ++i) {
+        WCHAR c = s->Buffer[i];
+        if (insensitive && c >= 'a' && c <= 'z') c -= 32;
+        h = h * 65599 + c;
+    }
+    *hash = h;
+    return STATUS_SUCCESS;
+}
+
+static const UCHAR guidOrder[16] = { 3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15 };
+static NTSTATUS NTAPI rtlStringFromGUID(const GUID *g, PUNICODE_STRING out)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const UCHAR *b = (const UCHAR *)g;
+    PWCHAR p = ExAllocatePool(PagedPool, 39 * 2);
+    ULONG i, n = 0;
+    if (!p) return STATUS_NO_MEMORY;
+    p[n++] = '{';
+    for (i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) p[n++] = '-';
+        p[n++] = (WCHAR)hex[b[guidOrder[i]] >> 4];
+        p[n++] = (WCHAR)hex[b[guidOrder[i]] & 15];
+    }
+    p[n++] = '}';
+    p[n] = 0;
+    out->Buffer = p;
+    out->Length = 38 * 2;
+    out->MaximumLength = 39 * 2;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NTAPI rtlGUIDFromString(PCUNICODE_STRING s, GUID *g)
+{
+    UCHAR b[16];
+    ULONG i, n = 1;
+    if (s->Length != 38 * 2 || s->Buffer[0] != '{' || s->Buffer[37] != '}') return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < 16; ++i) {
+        int k, v = 0;
+        if (i == 4 || i == 6 || i == 8 || i == 10) { if (s->Buffer[n++] != '-') return STATUS_INVALID_PARAMETER; }
+        for (k = 0; k < 2; ++k) {
+            WCHAR c = s->Buffer[n++];
+            v <<= 4;
+            if (c >= '0' && c <= '9') v |= c - '0';
+            else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') v |= c - 'A' + 10;
+            else return STATUS_INVALID_PARAMETER;
+        }
+        b[guidOrder[i]] = (UCHAR)v;
+    }
+    WhCopy(g, b, 16);
+    return STATUS_SUCCESS;
+}
+
+/* Large memory descriptors (CM_RESOURCE_MEMORY_LARGE_40/48/64). */
+static ULONG largeShift(USHORT flags) { return flags & 0x200 ? 8 : flags & 0x400 ? 16 : flags & 0x800 ? 32 : 0; }
+static ULONGLONG NTAPI rtlCmDecodeMemIoResource(PCM_PARTIAL_RESOURCE_DESCRIPTOR d, PULONGLONG start)
+{
+    ULONG shift = d->Type == CmResourceTypeMemoryLarge ? largeShift(d->Flags) : 0;
+    if (start) *start = (ULONGLONG)d->u.Memory.Start.QuadPart;
+    if (d->Type != CmResourceTypeMemory && d->Type != CmResourceTypePort && d->Type != CmResourceTypeMemoryLarge) return 0;
+    return (ULONGLONG)d->u.Memory.Length << shift;
+}
+static NTSTATUS NTAPI rtlCmEncodeMemIoResource(PCM_PARTIAL_RESOURCE_DESCRIPTOR d, UCHAR type, ULONGLONG length, ULONGLONG start)
+{
+    ULONG shift = 0;
+    d->Type = type;
+    d->u.Memory.Start.QuadPart = (LONGLONG)start;
+    if (type == CmResourceTypeMemoryLarge) {
+        d->Flags &= ~0xe00;
+        if (length < (1ULL << 40)) { d->Flags |= 0x200; shift = 8; }
+        else if (length < (1ULL << 48)) { d->Flags |= 0x400; shift = 16; }
+        else { d->Flags |= 0x800; shift = 32; }
+        if (length & ((1ULL << shift) - 1)) return STATUS_INVALID_PARAMETER;
+    } else if (length > 0xffffffffULL) return STATUS_INVALID_PARAMETER;
+    d->u.Memory.Length = (ULONG)(length >> shift);
+    return STATUS_SUCCESS;
+}
+static ULONGLONG NTAPI rtlIoDecodeMemIoResource(PIO_RESOURCE_DESCRIPTOR d, PULONGLONG alignment, PULONGLONG minimum, PULONGLONG maximum)
+{
+    ULONG shift = d->Type == CmResourceTypeMemoryLarge ? largeShift(d->Flags) : 0;
+    if (alignment) *alignment = (ULONGLONG)d->u.Memory.Alignment << shift;
+    if (minimum) *minimum = (ULONGLONG)d->u.Memory.MinimumAddress.QuadPart;
+    if (maximum) *maximum = (ULONGLONG)d->u.Memory.MaximumAddress.QuadPart;
+    return (ULONGLONG)d->u.Memory.Length << shift;
+}
+static NTSTATUS NTAPI rtlIoEncodeMemIoResource(PIO_RESOURCE_DESCRIPTOR d, UCHAR type, ULONGLONG length, ULONGLONG alignment,
+                                               ULONGLONG minimum, ULONGLONG maximum)
+{
+    ULONG shift = 0;
+    d->Type = type;
+    if (type == CmResourceTypeMemoryLarge) {
+        d->Flags &= ~0xe00;
+        if (length < (1ULL << 40)) { d->Flags |= 0x200; shift = 8; }
+        else if (length < (1ULL << 48)) { d->Flags |= 0x400; shift = 16; }
+        else { d->Flags |= 0x800; shift = 32; }
+    } else if (length > 0xffffffffULL || alignment > 0xffffffffULL) return STATUS_INVALID_PARAMETER;
+    d->u.Memory.Length = (ULONG)(length >> shift);
+    d->u.Memory.Alignment = (ULONG)(alignment >> shift);
+    d->u.Memory.MinimumAddress.QuadPart = (LONGLONG)minimum;
+    d->u.Memory.MaximumAddress.QuadPart = (LONGLONG)maximum;
+    return STATUS_SUCCESS;
+}
+
+/* ----------------------------------------- Plug and Play notification */
+
+typedef NTSTATUS (NTAPI *PNP_CALLBACK)(PVOID, PVOID);
+typedef struct WH_NOTIFY {
+    struct WH_NOTIFY *Next;
+    GUID Category;
+    PNP_CALLBACK Callback;
+    PVOID Context;
+} WH_NOTIFY;
+static WH_NOTIFY *notifications;
+
+static void notifyOne(WH_NOTIFY *n, const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
+{
+    DEVICE_INTERFACE_CHANGE_NOTIFICATION c;
+    static const GUID arrivalGuid = {0xcb3a4004, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
+    static const GUID removalGuid = {0xcb3a4005, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
+    WhZero(&c, sizeof(c));
+    c.Version = 1;
+    c.Size = sizeof(c);
+    c.Event = arrival ? arrivalGuid : removalGuid;
+    c.InterfaceClassGuid = *category;
+    c.SymbolicLinkName = link;
+    n->Callback(&c, n->Context);
+}
+
+static BOOLEAN sameGuid(const GUID *a, const GUID *b)
+{
+    const ULONG *x = (const ULONG *)a, *y = (const ULONG *)b;
+    return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
+}
+
+/* Called by the device interface code when an interface is enabled or disabled. */
+void WhNotifyInterface(const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
+{
+    WH_NOTIFY *n;
+    for (n = notifications; n; n = n->Next) if (sameGuid(&n->Category, category)) notifyOne(n, category, link, arrival);
+}
+
+static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data, PDRIVER_OBJECT driver,
+                                                     PNP_CALLBACK callback, PVOID context, PVOID *entry)
+{
+    WH_NOTIFY *n;
+    (void)driver;
+    if (!entry || !callback) return STATUS_INVALID_PARAMETER;
+    *entry = NULL;
+    if (category != 2 /* EventCategoryDeviceInterfaceChange */) {
+        /* Target device and hardware profile changes never occur under the host. */
+        n = WhAlloc(NonPagedPool, sizeof(*n));
+        if (!n) return STATUS_INSUFFICIENT_RESOURCES;
+        *entry = n;
+        return STATUS_SUCCESS;
+    }
+    if (!data) return STATUS_INVALID_PARAMETER;
+    n = WhAlloc(NonPagedPool, sizeof(*n));
+    if (!n) return STATUS_INSUFFICIENT_RESOURCES;
+    n->Category = *(const GUID *)data;
+    n->Callback = callback;
+    n->Context = context;
+    n->Next = notifications;
+    notifications = n;
+    *entry = n;
+    if (flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */) {
+        PWSTR list = NULL, p;
+        extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
+        if (NT_SUCCESS(WhIoGetDeviceInterfaces(&n->Category, NULL, 0, &list)) && list) {
+            for (p = list; *p; p += WhWcsLen(p) + 1) {
+                UNICODE_STRING u;
+                RtlInitUnicodeString(&u, p);
+                notifyOne(n, &n->Category, &u, TRUE);
+            }
+            ExFreePool(list);
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry)
+{
+    WH_NOTIFY **p;
+    for (p = &notifications; *p; p = &(*p)->Next)
+        if (*p == entry) { *p = (*p)->Next; break; }
+    WhFree(entry);
+    return STATUS_SUCCESS;
+}
+
+/* --------------------------------------------------------------- table */
+
+extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
+extern NTSTATUS NTAPI WhIoGetDeviceInterfaceAlias(PUNICODE_STRING, const GUID *, PUNICODE_STRING);
+
+#define E(name, fn) { name, (PVOID)(fn) }
+const WH_EXPORT WhKernelFallback3[] = {
+    E("ExInitializeResourceLite", exInitializeResourceLite), E("ExReinitializeResourceLite", exReinitializeResourceLite),
+    E("ExDeleteResourceLite", exDeleteResourceLite), E("ExAcquireResourceExclusiveLite", exAcquireResourceExclusiveLite),
+    E("ExAcquireResourceSharedLite", exAcquireResourceSharedLite), E("ExAcquireSharedStarveExclusive", exAcquireSharedStarveExclusive),
+    E("ExAcquireSharedWaitForExclusive", exAcquireSharedWaitForExclusive), E("ExReleaseResourceLite", exReleaseResourceLite),
+    E("ExReleaseResourceForThreadLite", exReleaseResourceForThreadLite), E("ExConvertExclusiveToSharedLite", exConvertExclusiveToSharedLite),
+    E("ExIsResourceAcquiredExclusiveLite", exIsResourceAcquiredExclusiveLite), E("ExIsResourceAcquiredSharedLite", exIsResourceAcquiredSharedLite),
+    E("ExGetExclusiveWaiterCount", exGetExclusiveWaiterCount), E("ExGetSharedWaiterCount", exGetSharedWaiterCount),
+    E("ExSetResourceOwnerPointer", exSetResourceOwnerPointer),
+    E("ExInterlockedPushEntrySList", exInterlockedPushEntrySList), E("ExInterlockedPopEntrySList", exInterlockedPopEntrySList),
+    E("ExpInterlockedPushEntrySList", expInterlockedPushEntrySList), E("ExpInterlockedPopEntrySList", expInterlockedPopEntrySList),
+    E("InterlockedPushEntrySList", expInterlockedPushEntrySList), E("InterlockedPopEntrySList", expInterlockedPopEntrySList),
+    E("ExInterlockedFlushSList", exInterlockedFlushSList), E("ExInterlockedAddLargeStatistic", exInterlockedAddLargeStatistic),
+    E("ExInitializeNPagedLookasideList", exInitializeNPagedLookasideList), E("ExInitializePagedLookasideList", exInitializePagedLookasideList),
+    E("ExDeleteNPagedLookasideList", exDeleteNPagedLookasideList), E("ExDeletePagedLookasideList", exDeletePagedLookasideList),
+    E("ExAllocateFromPagedLookasideList", exAllocateFromPagedLookasideList), E("ExFreeToPagedLookasideList", exFreeToPagedLookasideList),
+    E("ExAcquireSpinLockExclusive", exAcquireSpinLockExclusive), E("ExAcquireSpinLockExclusiveAtDpcLevel", exAcquireSpinLockExclusiveAtDpcLevel),
+    E("ExAcquireSpinLockShared", exAcquireSpinLockShared), E("ExAcquireSpinLockSharedAtDpcLevel", exAcquireSpinLockSharedAtDpcLevel),
+    E("ExReleaseSpinLockExclusive", exReleaseSpinLockExclusive), E("ExReleaseSpinLockExclusiveFromDpcLevel", exReleaseSpinLockExclusiveFromDpcLevel),
+    E("ExReleaseSpinLockShared", exReleaseSpinLockShared), E("ExReleaseSpinLockSharedFromDpcLevel", exReleaseSpinLockSharedFromDpcLevel),
+    E("ExTryConvertSharedSpinLockExclusive", exTryConvertSharedSpinLockExclusive),
+    E("ExIsProcessorFeaturePresent", exIsProcessorFeaturePresent),
+    E("KeTestSpinLock", keTestSpinLock), E("KeTryToAcquireSpinLockAtDpcLevel", keTryToAcquireSpinLockAtDpcLevel),
+    E("KeQueryActiveProcessors", keQueryActiveProcessors), E("KeSetSystemAffinityThread", keSetSystemAffinityThread),
+    E("KeRegisterBugCheckCallback", keRegisterBugCheckCallback), E("KeDeregisterBugCheckCallback", keDeregisterBugCheckCallback),
+    E("IoGetStackLimits", ioGetStackLimits), E("IoGetInitialStack", ioGetInitialStack), E("IoWithinStackLimits", ioWithinStackLimits),
+    E("IoForwardIrpSynchronously", ioForwardIrpSynchronously), E("IoSetCompletionRoutineEx", ioSetCompletionRoutineEx),
+    E("IoValidateDeviceIoControlAccess", ioValidateDeviceIoControlAccess),
+    E("IoInvalidateDeviceRelations", ioInvalidateDeviceRelations), E("IoInvalidateDeviceState", ioInvalidateDeviceState),
+    E("IoRequestDeviceEject", ioRequestDeviceEject), E("IoReportTargetDeviceChange", ioReportTargetDeviceChange),
+    E("IoReportTargetDeviceChangeAsynchronous", ioReportTargetDeviceChangeAsynchronous),
+    E("IoCreateNotificationEvent", ioCreateNotificationEvent), E("IoCreateSystemThread", ioCreateSystemThread),
+    E("IoRegisterPlugPlayNotification", ioRegisterPlugPlayNotification),
+    E("IoUnregisterPlugPlayNotification", ioUnregisterPlugPlayNotification),
+    E("IoGetDeviceInterfaces", WhIoGetDeviceInterfaces), E("IoGetDeviceInterfaceAlias", WhIoGetDeviceInterfaceAlias),
+    E("MmPageEntireDriver", mmPageEntireDriver), E("MmResetDriverPaging", mmResetDriverPaging),
+    E("PsGetCurrentThread", psGetCurrentThread), E("PsGetVersion", psGetVersion), E("ProbeForRead", probeForRead),
+    E("DbgBreakPointWithStatus", dbgBreakPointWithStatus), E("KdDisableDebugger", kdDisableDebugger),
+    E("KdEnableDebugger", kdEnableDebugger), E("KdChangeOption", kdChangeOption),
+    E("KdRefreshDebuggerNotPresent", kdRefreshDebuggerNotPresent), E("vDbgPrintEx", vDbgPrintEx),
+    E("vDbgPrintExWithPrefix", vDbgPrintExWithPrefix),
+    E("RtlxAnsiStringToUnicodeSize", rtlxAnsiStringToUnicodeSize), E("RtlxUnicodeStringToAnsiSize", rtlxUnicodeStringToAnsiSize),
+    E("RtlDowncaseUnicodeChar", rtlDowncaseUnicodeChar), E("RtlInitStringEx", rtlInitStringEx),
+    E("RtlInt64ToUnicodeString", rtlInt64ToUnicodeString), E("RtlIntPtrToUnicodeString", rtlIntPtrToUnicodeString),
+    E("RtlHashUnicodeString", rtlHashUnicodeString), E("RtlStringFromGUID", rtlStringFromGUID),
+    E("RtlGUIDFromString", rtlGUIDFromString),
+    E("RtlCmDecodeMemIoResource", rtlCmDecodeMemIoResource), E("RtlCmEncodeMemIoResource", rtlCmEncodeMemIoResource),
+    E("RtlIoDecodeMemIoResource", rtlIoDecodeMemIoResource), E("RtlIoEncodeMemIoResource", rtlIoEncodeMemIoResource),
+    { NULL, NULL }
+};
+
+/* ------------------------------------------------------------ self test */
+
+/* Exercises the services above through the same table hosted drivers link
+ * against (HOSTCTL selftest); returns the number of failed checks. */
+ULONG WhKernel2SelfTest(void)
+{
+    static const GUID audio = {0x6994ad04, 0x93ef, 0x11d0, {0xa3, 0xcc, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96}};
+    ULONG failures = 0, hash = 0, i;
+    ERESOURCE resource;
+    SLIST_HEADER head;
+    SLIST_ENTRY a, b;
+    NPAGED_LOOKASIDE_LIST np;
+    PAGED_LOOKASIDE_LIST pl;
+    UNICODE_STRING text, back;
+    WCHAR digits[24];
+    GUID g;
+    PWSTR list = NULL;
+    ULONG_PTR low, high;
+    LONG rw = 0;
+    KIRQL old;
+    PVOID p, q;
+#define CHECK(c, what) do { if (!(c)) { ++failures; WhLog("selftest: %s FAILED\n", what); } else WhLog("selftest: %s ok\n", what); } while (0)
+    exInitializeResourceLite(&resource);
+    CHECK(exAcquireResourceExclusiveLite(&resource, TRUE) && exAcquireResourceExclusiveLite(&resource, TRUE) &&
+          exIsResourceAcquiredExclusiveLite(&resource), "resource exclusive (recursive)");
+    exReleaseResourceLite(&resource);
+    exConvertExclusiveToSharedLite(&resource);
+    CHECK(!exIsResourceAcquiredExclusiveLite(&resource) && exAcquireResourceSharedLite(&resource, FALSE) &&
+          !exAcquireResourceExclusiveLite(&resource, FALSE), "resource convert to shared, shared reentry, exclusive refused");
+    exReleaseResourceLite(&resource);
+    exReleaseResourceForThreadLite(&resource, 0);
+    CHECK(exAcquireResourceExclusiveLite(&resource, FALSE), "resource free again");
+    exReleaseResourceLite(&resource);
+    WhZero(&head, sizeof(head));
+    expInterlockedPushEntrySList(&head, &a);
+    exInterlockedPushEntrySList(&head, &b, NULL);
+    CHECK(head.Depth == 2 && exInterlockedPopEntrySList(&head, NULL) == &b && expInterlockedPopEntrySList(&head) == &a &&
+          !expInterlockedPopEntrySList(&head), "singly linked list LIFO");
+    exInitializeNPagedLookasideList(&np, NULL, NULL, 0, 48, 0x74736554UL, 0);
+    p = allocateFrom(&np.L);
+    freeTo(&np.L, p);
+    q = allocateFrom(&np.L);
+    CHECK(p && q == p && np.L.TotalAllocates == 2 && np.L.AllocateMisses == 1, "non-paged lookaside reuse");
+    freeTo(&np.L, q);
+    exDeleteNPagedLookasideList(&np);
+    exInitializePagedLookasideList(&pl, NULL, NULL, 0, 64, 0x74736554UL, 0);
+    p = exAllocateFromPagedLookasideList(&pl);
+    exFreeToPagedLookasideList(&pl, p);
+    CHECK(p && pl.L.ListHead.Depth == 1, "paged lookaside");
+    exDeletePagedLookasideList(&pl);
+    old = exAcquireSpinLockShared(&rw);
+    CHECK(rw == 1 && exTryConvertSharedSpinLockExclusive(&rw), "executive spin lock shared -> exclusive");
+    exReleaseSpinLockExclusive(&rw, old);
+    CHECK(rtlStringFromGUID(&audio, &text) == STATUS_SUCCESS && NT_SUCCESS(rtlGUIDFromString(&text, &g)) && sameGuid(&g, &audio),
+          "GUID string round trip");
+    if (text.Buffer) { WhLog("selftest: %Z\n", &text); ExFreePool(text.Buffer); }
+    back.Buffer = digits; back.MaximumLength = sizeof(digits);
+    CHECK(NT_SUCCESS(rtlInt64ToUnicodeString(0x123456789ULL, 16, &back)) && back.Length == 18 && digits[0] == '1' && digits[8] == '9',
+          "RtlInt64ToUnicodeString");
+    RtlInitUnicodeString(&text, L"Ab");
+    CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 1, &hash)) && hash == 'A' * 65599u + 'B', "RtlHashUnicodeString");
+    ioGetStackLimits(&low, &high);
+    CHECK(low < (ULONG_PTR)&low && (ULONG_PTR)&low < high && ioWithinStackLimits((ULONG_PTR)&hash, 4), "stack limits");
+    WhLog("selftest: stack %p - %p\n", (PVOID)low, (PVOID)high);
+    CHECK(NT_SUCCESS(WhIoGetDeviceInterfaces(&audio, NULL, 0, &list)) && list && *list, "IoGetDeviceInterfaces(KSCATEGORY_AUDIO)");
+    if (list) {
+        PWSTR s;
+        for (i = 0, s = list; *s; s += WhWcsLen(s) + 1, ++i) WhLogWide("selftest: interface ", s, (ULONG)WhWcsLen(s));
+        ExFreePool(list);
+    }
+    {
+        ULONG major = 0, minor = 0, build = 0;
+        psGetVersion(&major, &minor, &build, NULL);
+        WhLog("selftest: PsGetVersion %u.%u build %u, processors %x, RDTSC %u CX8 %u MMX %u\n", major, minor, build,
+              keQueryActiveProcessors(), exIsProcessorFeaturePresent(8), exIsProcessorFeaturePresent(2), exIsProcessorFeaturePresent(3));
+        CHECK(major == (WhNtVersion >> 8) && build > 0, "PsGetVersion");
+    }
+#undef CHECK
+    WhLog("selftest: %u failure(s)\n", failures);
+    return failures;
+}

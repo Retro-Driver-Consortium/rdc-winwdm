@@ -1,0 +1,29 @@
+; WKUSBT.INF - the WINWDM host's USB bridge test driver on QEMU usb-bulkperf (46F4:00B5) and usb-audio (46F4:0002)
+[Version]
+Signature="$CHICAGO$"
+Class=USB
+Provider=%Prov%
+
+[Manufacturer]
+%Prov%=Models
+
+[Models]
+%Desc%=WkUsbT.Install,USB\VID_46F4&PID_00B5
+%Desc%=WkUsbT.Install,USB\VID_46F4&PID_0002
+
+[WkUsbT.Install]
+CopyFiles=WkUsbT.Copy
+AddReg=WkUsbT.AddReg
+
+[WkUsbT.AddReg]
+HKR,,TestValue,0x00010001,1
+
+[WkUsbT.Copy]
+WKUSBT.SYS
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Strings]
+Prov="WINWDM QA"
+Desc="WINWDM USB bridge test device"

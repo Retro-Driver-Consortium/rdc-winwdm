@@ -1,0 +1,1047 @@
+Documentation page,Identifier,Status,Basis
+nf-wdm-_bittest64~r1.md,_bittest64,not-applicable,64-bit only intrinsic or x64 variant
+nf-wdm-_bittestandcomplement64~r1.md,_bittestandcomplement64,not-applicable,64-bit only intrinsic or x64 variant
+nf-wdm-_bittestandreset64~r1.md,_bittestandreset64,not-applicable,64-bit only intrinsic or x64 variant
+nf-wdm-_bittestandset64~r1.md,_bittestandset64,not-applicable,64-bit only intrinsic or x64 variant
+nf-wdm-_readwritebarrier~r2.md,_ReadWriteBarrier,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-addraw.md,AddRaw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-addraw64.md,AddRaw64,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-address_and_size_to_span_pages.md,ADDRESS_AND_SIZE_TO_SPAN_PAGES,header,macro of wdm.h
+nf-wdm-addulong64raw.md,AddULong64Raw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-addulongraw.md,AddULongRaw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-appendtaillist.md,AppendTailList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-arm64_sysreg_crm.md,ARM64_SYSREG_CRM,header,macro of wdm.h
+nf-wdm-arm64_sysreg_crn.md,ARM64_SYSREG_CRN,header,macro of wdm.h
+nf-wdm-arm64_sysreg_op1.md,ARM64_SYSREG_OP1,header,macro of wdm.h
+nf-wdm-arm64_sysreg_op2.md,ARM64_SYSREG_OP2,header,macro of wdm.h
+nf-wdm-assertmsg.md,ASSERTMSG,header,macro of wdm.h
+nf-wdm-barrierafterread.md,BarrierAfterRead,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-barrierafterread~r1.md,BarrierAfterRead,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-barrierafterread~r2.md,BarrierAfterRead,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-byte_offset.md,BYTE_OFFSET,header,macro of wdm.h
+nf-wdm-bytes_to_pages.md,BYTES_TO_PAGES,header,macro of wdm.h
+nf-wdm-clfsaddlogcontainer.md,ClfsAddLogContainer,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsaddlogcontainerset.md,ClfsAddLogContainerSet,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsadvancelogbase.md,ClfsAdvanceLogBase,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsalignreservedlog.md,ClfsAlignReservedLog,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsallocreservedlog.md,ClfsAllocReservedLog,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscloseandresetlogfile.md,ClfsCloseAndResetLogFile,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscloselogfileobject.md,ClfsCloseLogFileObject,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscreatelogfile.md,ClfsCreateLogFile,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscreatemarshallingarea.md,ClfsCreateMarshallingArea,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscreatemarshallingareaex.md,ClfsCreateMarshallingAreaEx,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfscreatescancontext.md,ClfsCreateScanContext,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsdeletelogbypointer.md,ClfsDeleteLogByPointer,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsdeletelogfile.md,ClfsDeleteLogFile,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsdeletemarshallingarea.md,ClfsDeleteMarshallingArea,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsflushbuffers.md,ClfsFlushBuffers,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsflushtolsn.md,ClfsFlushToLsn,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsgetcontainername.md,ClfsGetContainerName,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsgetiostatistics.md,ClfsGetIoStatistics,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsnblockoffset.md,ClfsLsnBlockOffset,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsncontainer.md,ClfsLsnContainer,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsncreate.md,ClfsLsnCreate,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsnequal.md,ClfsLsnEqual,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsngreater.md,ClfsLsnGreater,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsnless.md,ClfsLsnLess,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsnnull.md,ClfsLsnNull,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfslsnrecordsequence.md,ClfsLsnRecordSequence,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtderegistermanagedclient.md,ClfsMgmtDeregisterManagedClient,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmthandlelogfilefull.md,ClfsMgmtHandleLogFileFull,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtinstallpolicy.md,ClfsMgmtInstallPolicy,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtquerypolicy.md,ClfsMgmtQueryPolicy,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtregistermanagedclient.md,ClfsMgmtRegisterManagedClient,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtremovepolicy.md,ClfsMgmtRemovePolicy,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtsetlogfilesize.md,ClfsMgmtSetLogFileSize,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmtsetlogfilesizeasclient.md,ClfsMgmtSetLogFileSizeAsClient,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsmgmttailadvancefailure.md,ClfsMgmtTailAdvanceFailure,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsquerylogfileinformation.md,ClfsQueryLogFileInformation,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreadlogrecord.md,ClfsReadLogRecord,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreadnextlogrecord.md,ClfsReadNextLogRecord,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreadpreviousrestartarea.md,ClfsReadPreviousRestartArea,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreadrestartarea.md,ClfsReadRestartArea,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsremovelogcontainer.md,ClfsRemoveLogContainer,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsremovelogcontainerset.md,ClfsRemoveLogContainerSet,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreserveandappendlog.md,ClfsReserveAndAppendLog,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsreserveandappendlogaligned.md,ClfsReserveAndAppendLogAligned,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsscanlogcontainers.md,ClfsScanLogContainers,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfssetarchivetail.md,ClfsSetArchiveTail,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfssetendoflog.md,ClfsSetEndOfLog,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfssetlogfileinformation.md,ClfsSetLogFileInformation,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfsterminatereadlog.md,ClfsTerminateReadLog,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-clfswriterestartarea.md,ClfsWriteRestartArea,not-applicable,Common Log File System (Vista CLFS.SYS)
+nf-wdm-cmcallbackgetkeyobjectid.md,CmCallbackGetKeyObjectID,planned,no NT 3.x/4.0 export
+nf-wdm-cmcallbackgetkeyobjectidex.md,CmCallbackGetKeyObjectIDEx,planned,no NT 3.x/4.0 export
+nf-wdm-cmcallbackreleasekeyobjectidex.md,CmCallbackReleaseKeyObjectIDEx,planned,no NT 3.x/4.0 export
+nf-wdm-cmgetboundtransaction.md,CmGetBoundTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-cmgetcallbackversion.md,CmGetCallbackVersion,planned,no NT 3.x/4.0 export
+nf-wdm-cmregistercallback.md,CmRegisterCallback,planned,no NT 3.x/4.0 export
+nf-wdm-cmregistercallbackex.md,CmRegisterCallbackEx,planned,no NT 3.x/4.0 export
+nf-wdm-cmsetcallbackobjectcontext.md,CmSetCallbackObjectContext,planned,no NT 3.x/4.0 export
+nf-wdm-cmunregistercallback.md,CmUnRegisterCallback,planned,no NT 3.x/4.0 export
+nf-wdm-dbgbreakpoint.md,DbgBreakPoint,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-dbgbreakpointwithstatus.md,DbgBreakPointWithStatus,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-dbgprint.md,DbgPrint,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-dbgprintex.md,DbgPrintEx,implemented-host,WDMHOST.SYS export
+nf-wdm-etwactivityidcontrol.md,EtwActivityIdControl,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etweventenabled.md,EtwEventEnabled,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwproviderenabled.md,EtwProviderEnabled,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwregister.md,EtwRegister,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwsetinformation.md,EtwSetInformation,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwunregister.md,EtwUnregister,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwwrite.md,EtwWrite,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwwriteex.md,EtwWriteEx,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwwritestring.md,EtwWriteString,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-etwwritetransfer.md,EtwWriteTransfer,not-applicable,Event Tracing for Windows providers (Vista)
+nf-wdm-exacquirefastmutex.md,ExAcquireFastMutex,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquirefastmutexunsafe.md,ExAcquireFastMutexUnsafe,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquirepushlockexclusive.md,ExAcquirePushLockExclusive,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquirepushlockshared.md,ExAcquirePushLockShared,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquireresourceexclusivelite.md,ExAcquireResourceExclusiveLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquireresourcesharedlite.md,ExAcquireResourceSharedLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquirerundownprotection.md,ExAcquireRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquirerundownprotectioncacheaware.md,ExAcquireRundownProtectionCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquirerundownprotectioncacheawareex.md,ExAcquireRundownProtectionCacheAwareEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquirerundownprotectionex.md,ExAcquireRundownProtectionEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exacquiresharedstarveexclusive.md,ExAcquireSharedStarveExclusive,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquiresharedwaitforexclusive.md,ExAcquireSharedWaitForExclusive,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exacquirespinlockexclusive.md,ExAcquireSpinLockExclusive,implemented-host,WDMHOST.SYS export
+nf-wdm-exacquirespinlockexclusiveatdpclevel.md,ExAcquireSpinLockExclusiveAtDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-exacquirespinlockshared.md,ExAcquireSpinLockShared,implemented-host,WDMHOST.SYS export
+nf-wdm-exacquirespinlocksharedatdpclevel.md,ExAcquireSpinLockSharedAtDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-exallocatecacheawarerundownprotection.md,ExAllocateCacheAwareRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatefromlookasidelistex.md,ExAllocateFromLookasideListEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatefromnpagedlookasidelist.md,ExAllocateFromNPagedLookasideList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-exallocatefrompagedlookasidelist.md,ExAllocateFromPagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exallocatepool.md,ExAllocatePool,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exallocatepool2.md,ExAllocatePool2,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepool3.md,ExAllocatePool3,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolpriorityuninitialized.md,ExAllocatePoolPriorityUninitialized,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolpriorityzero.md,ExAllocatePoolPriorityZero,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolquotauninitialized.md,ExAllocatePoolQuotaUninitialized,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolquotazero.md,ExAllocatePoolQuotaZero,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepooluninitialized.md,ExAllocatePoolUninitialized,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolwithquota.md,ExAllocatePoolWithQuota,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exallocatepoolwithquotatag.md,ExAllocatePoolWithQuotaTag,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exallocatepoolwithtag.md,ExAllocatePoolWithTag,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exallocatepoolwithtagpriority.md,ExAllocatePoolWithTagPriority,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatepoolzero.md,ExAllocatePoolZero,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exallocatetimer.md,ExAllocateTimer,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-excanceltimer.md,ExCancelTimer,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exconvertexclusivetosharedlite.md,ExConvertExclusiveToSharedLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-excreatecallback.md,ExCreateCallback,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-excreatepool.md,ExCreatePool,planned,no NT 3.x/4.0 export
+nf-wdm-exdeletelookasidelistex.md,ExDeleteLookasideListEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exdeletenpagedlookasidelist.md,ExDeleteNPagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exdeletepagedlookasidelist.md,ExDeletePagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exdeleteresourcelite.md,ExDeleteResourceLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exdeletetimer.md,ExDeleteTimer,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exdestroypool.md,ExDestroyPool,planned,no NT 3.x/4.0 export
+nf-wdm-exentercriticalregionandacquireresourceexclusive.md,ExEnterCriticalRegionAndAcquireResourceExclusive,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exflushlookasidelistex.md,ExFlushLookasideListEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exfreecacheawarerundownprotection.md,ExFreeCacheAwareRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exfreepool.md,ExFreePool,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exfreepool2.md,ExFreePool2,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exfreepoolwithtag.md,ExFreePoolWithTag,implemented-host,WDMHOST.SYS export
+nf-wdm-exfreetolookasidelistex.md,ExFreeToLookasideListEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exfreetonpagedlookasidelist.md,ExFreeToNPagedLookasideList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-exfreetopagedlookasidelist.md,ExFreeToPagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exgetexclusivewaitercount.md,ExGetExclusiveWaiterCount,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exgetfirmwareenvironmentvariable.md,ExGetFirmwareEnvironmentVariable,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exgetfirmwaretype.md,ExGetFirmwareType,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exgetpreviousmode.md,ExGetPreviousMode,planned,exported only by nt4
+nf-wdm-exgetsharedwaitercount.md,ExGetSharedWaiterCount,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinitializedeletetimerparameters.md,ExInitializeDeleteTimerParameters,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializedeviceats.md,ExInitializeDeviceAts,planned,no NT 3.x/4.0 export
+nf-wdm-exinitializedriverruntime.md,ExInitializeDriverRuntime,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializefastmutex.md,ExInitializeFastMutex,header,inline routine or macro of the x86 wdm.h
+nf-wdm-exinitializelookasidelistex.md,ExInitializeLookasideListEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializenpagedlookasidelist.md,ExInitializeNPagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinitializepagedlookasidelist.md,ExInitializePagedLookasideList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinitializepushlock.md,ExInitializePushLock,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializeresourcelite.md,ExInitializeResourceLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinitializerundownprotection.md,ExInitializeRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializerundownprotectioncacheaware.md,ExInitializeRundownProtectionCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializerundownprotectioncacheawareex.md,ExInitializeRundownProtectionCacheAwareEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializesettimerparameters.md,ExInitializeSetTimerParameters,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exinitializeworkitem.md,ExInitializeWorkItem,header,inline routine or macro of the x86 wdm.h
+nf-wdm-exinterlockedaddlargeinteger.md,ExInterlockedAddLargeInteger,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedaddlargestatistic.md,ExInterlockedAddLargeStatistic,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinterlockedaddulong.md,ExInterlockedAddUlong,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedcompareexchange64.md,ExInterlockedCompareExchange64,not-applicable,64-bit only intrinsic or x64 variant
+nf-wdm-exinterlockedflushslist.md,ExInterlockedFlushSList,implemented-host,WDMHOST.SYS export
+nf-wdm-exinterlockedinsertheadlist.md,ExInterlockedInsertHeadList,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedinserttaillist.md,ExInterlockedInsertTailList,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedpopentrylist.md,ExInterlockedPopEntryList,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedpopentryslist.md,ExInterlockedPopEntrySList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinterlockedpushentrylist.md,ExInterlockedPushEntryList,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exinterlockedpushentryslist.md,ExInterlockedPushEntrySList,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exinterlockedremoveheadlist.md,ExInterlockedRemoveHeadList,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exisprocessorfeaturepresent.md,ExIsProcessorFeaturePresent,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exisresourceacquiredexclusivelite.md,ExIsResourceAcquiredExclusiveLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exisresourceacquiredsharedlite.md,ExIsResourceAcquiredSharedLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exissoftboot.md,ExIsSoftBoot,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exlocaltimetosystemtime.md,ExLocalTimeToSystemTime,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exnotifycallback.md,ExNotifyCallback,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-expinterlockedpopentryslist.md,ExpInterlockedPopEntrySList,implemented-host,WDMHOST.SYS export
+nf-wdm-expinterlockedpushentryslist.md,ExpInterlockedPushEntrySList,implemented-host,WDMHOST.SYS export
+nf-wdm-exquerydepthslist.md,ExQueryDepthSList,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exquerytimerresolution.md,ExQueryTimerResolution,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exqueueworkitem.md,ExQueueWorkItem,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exraisestatus.md,ExRaiseStatus,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-exregistercallback.md,ExRegisterCallback,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreinitializeresourcelite.md,ExReinitializeResourceLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exreinitializerundownprotection.md,ExReInitializeRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreinitializerundownprotectioncacheaware.md,ExReInitializeRundownProtectionCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleasefastmutex.md,ExReleaseFastMutex,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exreleasefastmutexunsafe.md,ExReleaseFastMutexUnsafe,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exreleasepushlockexclusive.md,ExReleasePushLockExclusive,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleasepushlockshared.md,ExReleasePushLockShared,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleaseresourceandleavecriticalregion.md,ExReleaseResourceAndLeaveCriticalRegion,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleaseresourceforthreadlite.md,ExReleaseResourceForThreadLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exreleaseresourcelite.md,ExReleaseResourceLite,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exreleaserundownprotection.md,ExReleaseRundownProtection,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleaserundownprotectioncacheaware.md,ExReleaseRundownProtectionCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleaserundownprotectioncacheawareex.md,ExReleaseRundownProtectionCacheAwareEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleaserundownprotectionex.md,ExReleaseRundownProtectionEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exreleasespinlockexclusive.md,ExReleaseSpinLockExclusive,implemented-host,WDMHOST.SYS export
+nf-wdm-exreleasespinlockexclusivefromdpclevel.md,ExReleaseSpinLockExclusiveFromDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-exreleasespinlockshared.md,ExReleaseSpinLockShared,implemented-host,WDMHOST.SYS export
+nf-wdm-exreleasespinlocksharedfromdpclevel.md,ExReleaseSpinLockSharedFromDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-exrundowncompleted.md,ExRundownCompleted,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exrundowncompletedcacheaware.md,ExRundownCompletedCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exsecurepoolupdate.md,ExSecurePoolUpdate,planned,no NT 3.x/4.0 export
+nf-wdm-exsecurepoolvalidate.md,ExSecurePoolValidate,planned,no NT 3.x/4.0 export
+nf-wdm-exsetfirmwareenvironmentvariable.md,ExSetFirmwareEnvironmentVariable,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exsetresourceownerpointer.md,ExSetResourceOwnerPointer,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exsetresourceownerpointerex.md,ExSetResourceOwnerPointerEx,planned,no NT 3.x/4.0 export
+nf-wdm-exsettimer.md,ExSetTimer,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exsettimerresolution.md,ExSetTimerResolution,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exsizeofrundownprotectioncacheaware.md,ExSizeOfRundownProtectionCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exsystemtimetolocaltime.md,ExSystemTimeToLocalTime,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-extryacquirepushlockexclusive.md,ExTryAcquirePushLockExclusive,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-extryacquirepushlockexclusiveex.md,ExTryAcquirePushLockExclusiveEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-extryacquirepushlockshared.md,ExTryAcquirePushLockShared,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-extryacquirepushlocksharedex.md,ExTryAcquirePushLockSharedEx,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-extryconvertsharedspinlockexclusive.md,ExTryConvertSharedSpinLockExclusive,implemented-host,WDMHOST.SYS export
+nf-wdm-extrytoacquirefastmutex.md,ExTryToAcquireFastMutex,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-exunregistercallback.md,ExUnregisterCallback,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exwaitforrundownprotectionrelease.md,ExWaitForRundownProtectionRelease,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-exwaitforrundownprotectionreleasecacheaware.md,ExWaitForRundownProtectionReleaseCacheAware,not-applicable,executive service of Windows 2000 SP4 or later
+nf-wdm-field_offset.md,FIELD_OFFSET,header,macro of wdm.h
+nf-wdm-firstentryslist.md,FirstEntrySList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-image_policy_override.md,IMAGE_POLICY_OVERRIDE,header,macro of wdm.h
+nf-wdm-initializelisthead.md,InitializeListHead,header,inline routine or macro of the x86 wdm.h
+nf-wdm-initializeslisthead.md,InitializeSListHead,header,inline routine or macro of the x86 wdm.h
+nf-wdm-insertheadlist.md,InsertHeadList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-inserttaillist.md,InsertTailList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-interlockedand.md,InterlockedAnd,header,inline routine or macro of the x86 wdm.h
+nf-wdm-interlockedcompareexchange.md,InterlockedCompareExchange,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-interlockedcompareexchangepointer.md,InterlockedCompareExchangePointer,header,inline routine or macro of the x86 wdm.h
+nf-wdm-interlockeddecrement.md,InterlockedDecrement,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-interlockedexchange.md,InterlockedExchange,implemented-sdk,VMM adapter
+nf-wdm-interlockedexchangeadd.md,InterlockedExchangeAdd,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-interlockedexchangepointer.md,InterlockedExchangePointer,header,inline routine or macro of the x86 wdm.h
+nf-wdm-interlockedincrement.md,InterlockedIncrement,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-interlockedor.md,InterlockedOr,header,inline routine or macro of the x86 wdm.h
+nf-wdm-interlockedxor.md,InterlockedXor,header,inline routine or macro of the x86 wdm.h
+nf-wdm-ioacquirecancelspinlock.md,IoAcquireCancelSpinLock,implemented-sdk,VMM adapter
+nf-wdm-ioacquireksrpersistentmemory.md,IoAcquireKsrPersistentMemory,not-applicable,service of Windows XP or later
+nf-wdm-ioacquireksrpersistentmemoryex.md,IoAcquireKsrPersistentMemoryEx,not-applicable,service of Windows XP or later
+nf-wdm-ioacquireremovelock.md,IoAcquireRemoveLock,implemented-sdk,SDK
+nf-wdm-ioadjustpagingpathcount.md,IoAdjustPagingPathCount,planned,no NT 3.x/4.0 export
+nf-wdm-ioallocatedriverobjectextension.md,IoAllocateDriverObjectExtension,implemented-host,WDMHOST.SYS export
+nf-wdm-ioallocateerrorlogentry.md,IoAllocateErrorLogEntry,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioallocateirp.md,IoAllocateIrp,implemented-sdk,VMM adapter
+nf-wdm-ioallocateirpex.md,IoAllocateIrpEx,not-applicable,service of Windows XP or later
+nf-wdm-ioallocatemdl.md,IoAllocateMdl,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioallocateworkitem.md,IoAllocateWorkItem,implemented-host,WDMHOST.SYS export
+nf-wdm-ioattachdevice.md,IoAttachDevice,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioattachdevicetodevicestack.md,IoAttachDeviceToDeviceStack,implemented-sdk,VMM adapter
+nf-wdm-iobuildasynchronousfsdrequest.md,IoBuildAsynchronousFsdRequest,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iobuilddeviceiocontrolrequest.md,IoBuildDeviceIoControlRequest,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iobuildpartialmdl.md,IoBuildPartialMdl,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iobuildsynchronousfsdrequest.md,IoBuildSynchronousFsdRequest,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iocalldriver.md,IoCallDriver,implemented-sdk,VMM adapter
+nf-wdm-iocancelirp.md,IoCancelIrp,implemented-sdk,VMM adapter
+nf-wdm-iochecklinkshareaccess.md,IoCheckLinkShareAccess,not-applicable,service of Windows XP or later
+nf-wdm-iocheckshareaccess.md,IoCheckShareAccess,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iocheckshareaccessex.md,IoCheckShareAccessEx,not-applicable,service of Windows XP or later
+nf-wdm-iocompleterequest.md,IoCompleteRequest,implemented-sdk,VMM adapter
+nf-wdm-ioconnectinterrupt.md,IoConnectInterrupt,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioconnectinterruptex.md,IoConnectInterruptEx,implemented-sdk,NT SDK (fully specified line interrupt)
+nf-wdm-iocopycurrentirpstacklocationtonext.md,IoCopyCurrentIrpStackLocationToNext,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iocreatedevice.md,IoCreateDevice,implemented-sdk,VMM adapter
+nf-wdm-iocreatedriverproxyextension.md,IoCreateDriverProxyExtension,not-applicable,I/O manager service of XP or later
+nf-wdm-iocreatefile.md,IoCreateFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iocreatenotificationevent.md,IoCreateNotificationEvent,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-iocreatesymboliclink.md,IoCreateSymbolicLink,implemented-sdk,VMM adapter
+nf-wdm-iocreatesynchronizationevent.md,IoCreateSynchronizationEvent,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iocreatesystemthread.md,IoCreateSystemThread,implemented-host,WDMHOST.SYS export
+nf-wdm-iocreateunprotectedsymboliclink.md,IoCreateUnprotectedSymbolicLink,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iocsqinitialize.md,IoCsqInitialize,implemented-sdk,SDK
+nf-wdm-iocsqinitializeex.md,IoCsqInitializeEx,implemented-sdk,SDK
+nf-wdm-iocsqinsertirp.md,IoCsqInsertIrp,implemented-sdk,SDK
+nf-wdm-iocsqinsertirpex.md,IoCsqInsertIrpEx,implemented-sdk,SDK
+nf-wdm-iocsqremoveirp.md,IoCsqRemoveIrp,implemented-sdk,SDK
+nf-wdm-iocsqremovenextirp.md,IoCsqRemoveNextIrp,implemented-sdk,SDK
+nf-wdm-iodeletedevice.md,IoDeleteDevice,implemented-sdk,VMM adapter
+nf-wdm-iodeletesymboliclink.md,IoDeleteSymbolicLink,implemented-sdk,VMM adapter
+nf-wdm-iodetachdevice.md,IoDetachDevice,implemented-sdk,VMM adapter
+nf-wdm-iodisconnectinterrupt.md,IoDisconnectInterrupt,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iodisconnectinterruptex.md,IoDisconnectInterruptEx,implemented-sdk,NT SDK (fully specified line interrupt)
+nf-wdm-iodriverproxycreatehotswappableworkerthread.md,IoDriverProxyCreateHotSwappableWorkerThread,not-applicable,I/O manager service of XP or later
+nf-wdm-ioenumerateksrpersistentmemoryex.md,IoEnumerateKsrPersistentMemoryEx,not-applicable,service of Windows XP or later
+nf-wdm-iofcalldriver.md,IofCallDriver,implemented-sdk,VMM adapter
+nf-wdm-iofgetdriverproxywrapperfromendpoint.md,IofGetDriverProxyWrapperFromEndpoint,not-applicable,I/O manager service of XP or later
+nf-wdm-ioforwardirpsynchronously.md,IoForwardIrpSynchronously,implemented-host,WDMHOST.SYS export
+nf-wdm-iofreeerrorlogentry.md,IoFreeErrorLogEntry,planned,no NT 3.x/4.0 export
+nf-wdm-iofreeirp.md,IoFreeIrp,implemented-sdk,VMM adapter
+nf-wdm-iofreeksrpersistentmemory.md,IoFreeKsrPersistentMemory,not-applicable,service of Windows XP or later
+nf-wdm-iofreemdl.md,IoFreeMdl,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iofreeworkitem.md,IoFreeWorkItem,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetaffinityinterrupt.md,IoGetAffinityInterrupt,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-iogetattacheddevicereference.md,IoGetAttachedDeviceReference,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetbootdiskinformation.md,IoGetBootDiskInformation,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetcontainerinformation.md,IoGetContainerInformation,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetcurrentirpstacklocation.md,IoGetCurrentIrpStackLocation,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iogetcurrentprocess.md,IoGetCurrentProcess,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iogetdevicedirectory.md,IoGetDeviceDirectory,not-applicable,service of Windows XP or later
+nf-wdm-iogetdeviceinterfacealias.md,IoGetDeviceInterfaceAlias,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetdeviceinterfacepropertydata.md,IoGetDeviceInterfacePropertyData,not-applicable,service of Windows XP or later
+nf-wdm-iogetdeviceinterfaces.md,IoGetDeviceInterfaces,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetdevicenumanode.md,IoGetDeviceNumaNode,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-iogetdeviceobjectpointer.md,IoGetDeviceObjectPointer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iogetdeviceproperty.md,IoGetDeviceProperty,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetdevicepropertydata.md,IoGetDevicePropertyData,not-applicable,service of Windows XP or later
+nf-wdm-iogetdmaadapter.md,IoGetDmaAdapter,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetdriverdirectory.md,IoGetDriverDirectory,not-applicable,service of Windows XP or later
+nf-wdm-iogetdriverobjectextension.md,IoGetDriverObjectExtension,implemented-host,WDMHOST.SYS export
+nf-wdm-iogetdriverproxyendpointwrapper.md,IoGetDriverProxyEndpointWrapper,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetdriverproxyextensionfromdriverobject.md,IoGetDriverProxyExtensionFromDriverObject,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetdriverproxyfeatures.md,IoGetDriverProxyFeatures,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetdriverproxywrapperfromendpoint.md,IoGetDriverProxyWrapperFromEndpoint,not-applicable,I/O manager service of XP or later
+nf-wdm-iogetfunctioncodefromctlcode.md,IoGetFunctionCodeFromCtlCode,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iogetinitialstack.md,IoGetInitialStack,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-iogetiommuinterface.md,IoGetIommuInterface,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-iogetiommuinterfaceex.md,IoGetIommuInterfaceEx,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-iogetiopriorityhint.md,IoGetIoPriorityHint,not-applicable,service of Windows XP or later
+nf-wdm-iogetksrpersistentmemorybuffer.md,IoGetKsrPersistentMemoryBuffer,not-applicable,service of Windows XP or later
+nf-wdm-iogetnextirpstacklocation.md,IoGetNextIrpStackLocation,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iogetrelateddeviceobject.md,IoGetRelatedDeviceObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iogetremainingstacksize.md,IoGetRemainingStackSize,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iogetstacklimits.md,IoGetStackLimits,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-iogettoplevelirp.md,IoGetTopLevelIrp,planned,exported only by nt35 nt351 nt4
+nf-wdm-ioinitializedpcrequest.md,IoInitializeDpcRequest,header,inline routine or macro of the x86 wdm.h
+nf-wdm-ioinitializeirp.md,IoInitializeIrp,implemented-sdk,VMM adapter
+nf-wdm-ioinitializeremovelock.md,IoInitializeRemoveLock,implemented-sdk,SDK
+nf-wdm-ioinitializetimer.md,IoInitializeTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioinitializeworkitem.md,IoInitializeWorkItem,not-applicable,service of Windows XP or later
+nf-wdm-ioinvalidatedevicerelations.md,IoInvalidateDeviceRelations,implemented-host,WDMHOST.SYS export
+nf-wdm-ioinvalidatedevicestate.md,IoInvalidateDeviceState,implemented-host,WDMHOST.SYS export
+nf-wdm-iois32bitprocess.md,IoIs32bitProcess,not-applicable,service of Windows XP or later
+nf-wdm-ioiserroruserinduced.md,IoIsErrorUserInduced,header,inline routine or macro of the x86 wdm.h
+nf-wdm-ioiswdmversionavailable.md,IoIsWdmVersionAvailable,implemented-host,WDMHOST.SYS export
+nf-wdm-iomapksrpersistentmemoryex.md,IoMapKsrPersistentMemoryEx,not-applicable,service of Windows XP or later
+nf-wdm-iomarkirppending.md,IoMarkIrpPending,header,inline routine or macro of the x86 wdm.h
+nf-wdm-ioopendeviceinterfaceregistrykey.md,IoOpenDeviceInterfaceRegistryKey,not-applicable,service of Windows XP or later
+nf-wdm-ioopendeviceregistrykey.md,IoOpenDeviceRegistryKey,implemented-host,WDMHOST.SYS export
+nf-wdm-ioopendriverregistrykey.md,IoOpenDriverRegistryKey,not-applicable,service of Windows XP or later
+nf-wdm-ioqueryksrpersistentmemorysize.md,IoQueryKsrPersistentMemorySize,not-applicable,service of Windows XP or later
+nf-wdm-ioqueryksrpersistentmemorysizeex.md,IoQueryKsrPersistentMemorySizeEx,not-applicable,service of Windows XP or later
+nf-wdm-ioqueueworkitem.md,IoQueueWorkItem,implemented-host,WDMHOST.SYS export
+nf-wdm-ioqueueworkitemex.md,IoQueueWorkItemEx,not-applicable,service of Windows XP or later
+nf-wdm-ioregistercontainernotification.md,IoRegisterContainerNotification,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-ioregisterdeviceinterface.md,IoRegisterDeviceInterface,implemented-host,WDMHOST.SYS export
+nf-wdm-ioregisterdriverproxyendpoints.md,IoRegisterDriverProxyEndpoints,not-applicable,I/O manager service of XP or later
+nf-wdm-ioregisterlastchanceshutdownnotification.md,IoRegisterLastChanceShutdownNotification,not-applicable,service of Windows XP or later
+nf-wdm-ioregisterplugplaynotification.md,IoRegisterPlugPlayNotification,implemented-host,WDMHOST.SYS export
+nf-wdm-ioregistershutdownnotification.md,IoRegisterShutdownNotification,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioreleasecancelspinlock.md,IoReleaseCancelSpinLock,implemented-sdk,VMM adapter
+nf-wdm-ioreleaseremovelock.md,IoReleaseRemoveLock,implemented-sdk,SDK
+nf-wdm-ioreleaseremovelockandwait.md,IoReleaseRemoveLockAndWait,implemented-sdk,SDK
+nf-wdm-ioremovelinkshareaccess.md,IoRemoveLinkShareAccess,not-applicable,service of Windows XP or later
+nf-wdm-ioremovelinkshareaccessex.md,IoRemoveLinkShareAccessEx,not-applicable,service of Windows XP or later
+nf-wdm-ioremoveshareaccess.md,IoRemoveShareAccess,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioreportinterruptactive.md,IoReportInterruptActive,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-ioreportinterruptinactive.md,IoReportInterruptInactive,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-ioreporttargetdevicechange.md,IoReportTargetDeviceChange,implemented-host,WDMHOST.SYS export
+nf-wdm-ioreporttargetdevicechangeasynchronous.md,IoReportTargetDeviceChangeAsynchronous,implemented-host,WDMHOST.SYS export
+nf-wdm-iorequestdeviceeject.md,IoRequestDeviceEject,implemented-host,WDMHOST.SYS export
+nf-wdm-iorequestdpc.md,IoRequestDpc,header,inline routine or macro of the x86 wdm.h
+nf-wdm-ioreserveksrpersistentmemory.md,IoReserveKsrPersistentMemory,not-applicable,service of Windows XP or later
+nf-wdm-ioreserveksrpersistentmemoryex.md,IoReserveKsrPersistentMemoryEx,not-applicable,service of Windows XP or later
+nf-wdm-ioreuseirp.md,IoReuseIrp,implemented-sdk,SDK
+nf-wdm-iosb64toiosb.md,Iosb64ToIosb,not-applicable,service of Windows XP or later
+nf-wdm-iosbtoiosb64.md,IosbToIosb64,not-applicable,service of Windows XP or later
+nf-wdm-iosetcancelroutine.md,IoSetCancelRoutine,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iosetcompletionroutine.md,IoSetCompletionRoutine,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iosetcompletionroutineex.md,IoSetCompletionRoutineEx,implemented-host,WDMHOST.SYS export
+nf-wdm-iosetdeviceinterfacepropertydata.md,IoSetDeviceInterfacePropertyData,not-applicable,service of Windows XP or later
+nf-wdm-iosetdeviceinterfacestate.md,IoSetDeviceInterfaceState,implemented-host,WDMHOST.SYS export
+nf-wdm-iosetdevicepropertydata.md,IoSetDevicePropertyData,not-applicable,service of Windows XP or later
+nf-wdm-iosetiopriorityhint.md,IoSetIoPriorityHint,not-applicable,service of Windows XP or later
+nf-wdm-iosetlinkshareaccess.md,IoSetLinkShareAccess,not-applicable,service of Windows XP or later
+nf-wdm-iosetnextirpstacklocation.md,IoSetNextIrpStackLocation,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iosetshareaccess.md,IoSetShareAccess,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iosetshareaccessex.md,IoSetShareAccessEx,not-applicable,service of Windows XP or later
+nf-wdm-iosetstartioattributes.md,IoSetStartIoAttributes,not-applicable,service of Windows XP or later
+nf-wdm-iosettoplevelirp.md,IoSetTopLevelIrp,planned,exported only by nt35 nt351 nt4
+nf-wdm-iosizeofirp.md,IoSizeOfIrp,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iosizeofworkitem.md,IoSizeofWorkItem,not-applicable,service of Windows XP or later
+nf-wdm-ioskipcurrentirpstacklocation.md,IoSkipCurrentIrpStackLocation,header,inline routine or macro of the x86 wdm.h
+nf-wdm-iostartnextpacket.md,IoStartNextPacket,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iostartnextpacketbykey.md,IoStartNextPacketByKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iostartpacket.md,IoStartPacket,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iostarttimer.md,IoStartTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iostoptimer.md,IoStopTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iouninitializeworkitem.md,IoUninitializeWorkItem,not-applicable,service of Windows XP or later
+nf-wdm-iounregistercontainernotification.md,IoUnregisterContainerNotification,not-applicable,Windows 7+ I/O manager extension
+nf-wdm-iounregisterplugplaynotification.md,IoUnregisterPlugPlayNotification,implemented-host,WDMHOST.SYS export
+nf-wdm-iounregisterplugplaynotificationex.md,IoUnregisterPlugPlayNotificationEx,not-applicable,I/O manager service of XP or later
+nf-wdm-iounregistershutdownnotification.md,IoUnregisterShutdownNotification,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ioupdatelinkshareaccess.md,IoUpdateLinkShareAccess,not-applicable,service of Windows XP or later
+nf-wdm-ioupdatelinkshareaccessex.md,IoUpdateLinkShareAccessEx,not-applicable,service of Windows XP or later
+nf-wdm-ioupdateshareaccess.md,IoUpdateShareAccess,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iovalidatedeviceiocontrolaccess.md,IoValidateDeviceIoControlAccess,implemented-host,WDMHOST.SYS export
+nf-wdm-iowithinstacklimits.md,IoWithinStackLimits,implemented-host,WDMHOST.SYS export
+nf-wdm-iowmiallocateinstanceids.md,IoWMIAllocateInstanceIds,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmideviceobjecttoinstancename.md,IoWMIDeviceObjectToInstanceName,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmideviceobjecttoproviderid.md,IoWMIDeviceObjectToProviderId,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiexecutemethod.md,IoWMIExecuteMethod,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmihandletoinstancename.md,IoWMIHandleToInstanceName,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiopenblock.md,IoWMIOpenBlock,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiqueryalldata.md,IoWMIQueryAllData,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiqueryalldatamultiple.md,IoWMIQueryAllDataMultiple,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiquerysingleinstance.md,IoWMIQuerySingleInstance,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiquerysingleinstancemultiple.md,IoWMIQuerySingleInstanceMultiple,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiregistrationcontrol.md,IoWMIRegistrationControl,implemented-host,WDMHOST.SYS export
+nf-wdm-iowmisetnotificationcallback.md,IoWMISetNotificationCallback,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmisetsingleinstance.md,IoWMISetSingleInstance,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmisetsingleitem.md,IoWMISetSingleItem,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmisuggestinstancename.md,IoWMISuggestInstanceName,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowmiwriteevent.md,IoWMIWriteEvent,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-iowriteerrorlogentry.md,IoWriteErrorLogEntry,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-iowriteksrpersistentmemory.md,IoWriteKsrPersistentMemory,not-applicable,service of Windows XP or later
+nf-wdm-islistempty.md,IsListEmpty,header,inline routine or macro of the x86 wdm.h
+nf-wdm-kdbreakpointwithstatus.md,KdBreakPointWithStatus,header,inline routine or macro of the x86 wdm.h
+nf-wdm-kdchangeoption.md,KdChangeOption,implemented-host,WDMHOST.SYS export
+nf-wdm-kddisabledebugger.md,KdDisableDebugger,implemented-host,WDMHOST.SYS export
+nf-wdm-kdenabledebugger.md,KdEnableDebugger,implemented-host,WDMHOST.SYS export
+nf-wdm-kdprint.md,KdPrint,header,inline routine or macro of the x86 wdm.h
+nf-wdm-kdprintex.md,KdPrintEx,header,inline routine or macro of the x86 wdm.h
+nf-wdm-kdrefreshdebuggernotpresent.md,KdRefreshDebuggerNotPresent,implemented-host,WDMHOST.SYS export
+nf-wdm-keacquireguardedmutex.md,KeAcquireGuardedMutex,not-applicable,kernel service of Windows XP or later
+nf-wdm-keacquireguardedmutexunsafe.md,KeAcquireGuardedMutexUnsafe,not-applicable,kernel service of Windows XP or later
+nf-wdm-keacquireinstackqueuedspinlock.md,KeAcquireInStackQueuedSpinLock,implemented-host,WDMHOST.SYS export
+nf-wdm-keacquireinstackqueuedspinlockatdpclevel.md,KeAcquireInStackQueuedSpinLockAtDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-keacquireinstackqueuedspinlockfordpc.md,KeAcquireInStackQueuedSpinLockForDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-keacquireinterruptspinlock.md,KeAcquireInterruptSpinLock,not-applicable,kernel service of Windows XP or later
+nf-wdm-keacquirespinlock.md,KeAcquireSpinLock,implemented-sdk,VMM adapter
+nf-wdm-keacquirespinlockatdpclevel.md,KeAcquireSpinLockAtDpcLevel,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keacquirespinlockfordpc.md,KeAcquireSpinLockForDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-keacquirespinlockraisetodpc.md,KeAcquireSpinLockRaiseToDpc,not-applicable,entry point of non-x86 kernels (x86 uses KfAcquireSpinLock)
+nf-wdm-keaddtriagedumpdatablock.md,KeAddTriageDumpDataBlock,not-applicable,kernel service of Vista or later
+nf-wdm-keareallapcsdisabled.md,KeAreAllApcsDisabled,not-applicable,kernel service of Vista or later
+nf-wdm-keareapcsdisabled.md,KeAreApcsDisabled,not-applicable,kernel service of Vista or later
+nf-wdm-kebugcheckex.md,KeBugCheckEx,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kecanceltimer.md,KeCancelTimer,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keclearevent.md,KeClearEvent,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keconvertauxiliarycountertoperformancecounter.md,KeConvertAuxiliaryCounterToPerformanceCounter,not-applicable,kernel service of Vista or later
+nf-wdm-keconvertperformancecountertoauxiliarycounter.md,KeConvertPerformanceCounterToAuxiliaryCounter,not-applicable,kernel service of Vista or later
+nf-wdm-kedelayexecutionthread.md,KeDelayExecutionThread,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kederegisterboundcallback.md,KeDeregisterBoundCallback,not-applicable,kernel service of Windows XP or later
+nf-wdm-kederegisterbugcheckcallback.md,KeDeregisterBugCheckCallback,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-kederegisterbugcheckreasoncallback.md,KeDeregisterBugCheckReasonCallback,planned,no NT 3.x/4.0 export
+nf-wdm-kederegisternmicallback.md,KeDeregisterNmiCallback,not-applicable,kernel service of Windows XP or later
+nf-wdm-kederegisterprocessorchangecallback.md,KeDeregisterProcessorChangeCallback,not-applicable,kernel service of Vista or later
+nf-wdm-keentercriticalregion.md,KeEnterCriticalRegion,planned,exported only by nt35 nt351 nt4
+nf-wdm-keenterguardedregion.md,KeEnterGuardedRegion,not-applicable,kernel service of Windows XP or later
+nf-wdm-kefacquirespinlockatdpclevel.md,KefAcquireSpinLockAtDpcLevel,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keflushiobuffers.md,KeFlushIoBuffers,header,inline routine or macro of the x86 wdm.h
+nf-wdm-keflushqueueddpcs.md,KeFlushQueuedDpcs,not-applicable,kernel service of Windows XP or later
+nf-wdm-kefreleasespinlockfromdpclevel.md,KefReleaseSpinLockFromDpcLevel,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-kegetcurrentirql.md,KeGetCurrentIrql,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kegetcurrentnodenumber.md,KeGetCurrentNodeNumber,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kegetcurrentprocessorindex.md,KeGetCurrentProcessorIndex,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kegetcurrentprocessornumberex.md,KeGetCurrentProcessorNumberEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kegetcurrentthread.md,KeGetCurrentThread,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kegetprocessorindexfromnumber.md,KeGetProcessorIndexFromNumber,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kegetprocessornumberfromindex.md,KeGetProcessorNumberFromIndex,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kegetrecommendedshareddataalignment.md,KeGetRecommendedSharedDataAlignment,not-applicable,kernel service of Vista or later
+nf-wdm-keinitializecallbackrecord.md,KeInitializeCallbackRecord,header,inline routine or macro of the x86 wdm.h
+nf-wdm-keinitializecrashdumpheader.md,KeInitializeCrashDumpHeader,not-applicable,kernel service of Vista or later
+nf-wdm-keinitializedevicequeue.md,KeInitializeDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializedpc.md,KeInitializeDpc,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializeevent.md,KeInitializeEvent,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializeguardedmutex.md,KeInitializeGuardedMutex,not-applicable,kernel service of Windows XP or later
+nf-wdm-keinitializemutex.md,KeInitializeMutex,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializesemaphore.md,KeInitializeSemaphore,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializespinlock.md,KeInitializeSpinLock,implemented-sdk,VMM adapter
+nf-wdm-keinitializethreadeddpc.md,KeInitializeThreadedDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-keinitializetimer.md,KeInitializeTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinitializetimerex.md,KeInitializeTimerEx,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keinitializetriagedumpdataarray.md,KeInitializeTriageDumpDataArray,not-applicable,kernel service of Vista or later
+nf-wdm-keinsertbykeydevicequeue.md,KeInsertByKeyDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinsertdevicequeue.md,KeInsertDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keinsertqueuedpc.md,KeInsertQueueDpc,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keipigenericcall.md,KeIpiGenericCall,not-applicable,kernel service of Windows XP or later
+nf-wdm-keisexecutingdpc.md,KeIsExecutingDpc,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keleavecriticalregion.md,KeLeaveCriticalRegion,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keleaveguardedregion.md,KeLeaveGuardedRegion,not-applicable,kernel service of Windows XP or later
+nf-wdm-kelowerirql.md,KeLowerIrql,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kememorybarrier.md,KeMemoryBarrier,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequeryactivegroupcount.md,KeQueryActiveGroupCount,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequeryactiveprocessorcount.md,KeQueryActiveProcessorCount,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequeryactiveprocessorcountex.md,KeQueryActiveProcessorCountEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequeryactiveprocessors.md,KeQueryActiveProcessors,implemented-host,WDMHOST.SYS export
+nf-wdm-kequeryauxiliarycounterfrequency.md,KeQueryAuxiliaryCounterFrequency,not-applicable,kernel service of Vista or later
+nf-wdm-kequerydpcwatchdoginformation.md,KeQueryDpcWatchdogInformation,not-applicable,kernel service of Vista or later
+nf-wdm-kequerygroupaffinity.md,KeQueryGroupAffinity,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequeryhighestnodenumber.md,KeQueryHighestNodeNumber,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequeryinterrupttime.md,KeQueryInterruptTime,implemented-host,WDMHOST.SYS export
+nf-wdm-kequeryinterrupttimeprecise.md,KeQueryInterruptTimePrecise,not-applicable,kernel service of Vista or later
+nf-wdm-kequerylogicalprocessorrelationship.md,KeQueryLogicalProcessorRelationship,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequerymaximumgroupcount.md,KeQueryMaximumGroupCount,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequerymaximumprocessorcount.md,KeQueryMaximumProcessorCount,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequerymaximumprocessorcountex.md,KeQueryMaximumProcessorCountEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequerynodeactiveaffinity.md,KeQueryNodeActiveAffinity,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequerynodeactiveaffinity2.md,KeQueryNodeActiveAffinity2,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequerynodeactiveprocessorcount.md,KeQueryNodeActiveProcessorCount,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequerynodemaximumprocessorcount.md,KeQueryNodeMaximumProcessorCount,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kequeryperformancecounter.md,KeQueryPerformanceCounter,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kequeryprioritythread.md,KeQueryPriorityThread,planned,no NT 3.x/4.0 export
+nf-wdm-kequeryruntimethread.md,KeQueryRuntimeThread,not-applicable,kernel service of Windows XP or later
+nf-wdm-kequerysystemtimeprecise.md,KeQuerySystemTimePrecise,not-applicable,kernel service of Vista or later
+nf-wdm-kequerysystemtime~r1.md,KeQuerySystemTime,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kequerytickcount.md,KeQueryTickCount,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-kequerytimeincrement.md,KeQueryTimeIncrement,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kequerytotalcycletimethread.md,KeQueryTotalCycleTimeThread,not-applicable,kernel service of Vista or later
+nf-wdm-kequeryunbiasedinterrupttime.md,KeQueryUnbiasedInterruptTime,not-applicable,kernel service of Windows XP or later
+nf-wdm-keraiseirql.md,KeRaiseIrql,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keraiseirqltodpclevel.md,KeRaiseIrqlToDpcLevel,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-kercureadlock.md,KeRcuReadLock,planned,no NT 3.x/4.0 export
+nf-wdm-kercureadunlock.md,KeRcuReadUnlock,planned,no NT 3.x/4.0 export
+nf-wdm-kercusynchronize.md,KeRcuSynchronize,planned,no NT 3.x/4.0 export
+nf-wdm-kereadstateevent.md,KeReadStateEvent,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kereadstatemutex.md,KeReadStateMutex,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kereadstatesemaphore.md,KeReadStateSemaphore,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kereadstatetimer.md,KeReadStateTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keregisterboundcallback.md,KeRegisterBoundCallback,not-applicable,kernel service of Windows XP or later
+nf-wdm-keregisterbugcheckcallback.md,KeRegisterBugCheckCallback,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keregisterbugcheckreasoncallback.md,KeRegisterBugCheckReasonCallback,planned,no NT 3.x/4.0 export
+nf-wdm-keregisternmicallback.md,KeRegisterNmiCallback,not-applicable,kernel service of Windows XP or later
+nf-wdm-keregisterprocessorchangecallback.md,KeRegisterProcessorChangeCallback,not-applicable,kernel service of Vista or later
+nf-wdm-kereleaseguardedmutex.md,KeReleaseGuardedMutex,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereleaseguardedmutexunsafe.md,KeReleaseGuardedMutexUnsafe,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereleaseinstackqueuedspinlock.md,KeReleaseInStackQueuedSpinLock,implemented-host,WDMHOST.SYS export
+nf-wdm-kereleaseinstackqueuedspinlockfordpc.md,KeReleaseInStackQueuedSpinLockForDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereleaseinstackqueuedspinlockfromdpclevel.md,KeReleaseInStackQueuedSpinLockFromDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-kereleaseinterruptspinlock.md,KeReleaseInterruptSpinLock,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereleasemutex.md,KeReleaseMutex,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kereleasesemaphore.md,KeReleaseSemaphore,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kereleasespinlock.md,KeReleaseSpinLock,implemented-sdk,VMM adapter
+nf-wdm-kereleasespinlockfordpc.md,KeReleaseSpinLockForDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereleasespinlockfromdpclevel.md,KeReleaseSpinLockFromDpcLevel,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keremovebykeydevicequeue.md,KeRemoveByKeyDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keremovedevicequeue.md,KeRemoveDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keremoveentrydevicequeue.md,KeRemoveEntryDeviceQueue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keremovequeuedpc.md,KeRemoveQueueDpc,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-keresetevent.md,KeResetEvent,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kerestoreextendedprocessorstate.md,KeRestoreExtendedProcessorState,not-applicable,kernel service of Vista or later
+nf-wdm-kerestorefloatingpointstate.md,KeRestoreFloatingPointState,planned,exported only by nt4
+nf-wdm-kereverttouseraffinitythreadex.md,KeRevertToUserAffinityThreadEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kereverttousergroupaffinitythread.md,KeRevertToUserGroupAffinityThread,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kesaveextendedprocessorstate.md,KeSaveExtendedProcessorState,not-applicable,kernel service of Vista or later
+nf-wdm-kesavefloatingpointstate.md,KeSaveFloatingPointState,planned,exported only by nt4
+nf-wdm-kesetcoalescabletimer.md,KeSetCoalescableTimer,not-applicable,kernel service of Windows XP or later
+nf-wdm-kesetevent.md,KeSetEvent,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kesetimportancedpc.md,KeSetImportanceDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-kesetprioritythread.md,KeSetPriorityThread,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kesetsystemaffinitythread.md,KeSetSystemAffinityThread,implemented-host,WDMHOST.SYS export
+nf-wdm-kesetsystemaffinitythreadex.md,KeSetSystemAffinityThreadEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kesetsystemgroupaffinitythread.md,KeSetSystemGroupAffinityThread,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-kesettargetprocessordpc.md,KeSetTargetProcessorDpc,not-applicable,kernel service of Windows XP or later
+nf-wdm-kesettargetprocessordpcex.md,KeSetTargetProcessorDpcEx,not-applicable,kernel service of Windows XP or later
+nf-wdm-kesettimer.md,KeSetTimer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kesettimerex.md,KeSetTimerEx,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-keshouldyieldprocessor.md,KeShouldYieldProcessor,not-applicable,kernel service of Vista or later
+nf-wdm-kesrcuallocate.md,KeSrcuAllocate,planned,no NT 3.x/4.0 export
+nf-wdm-kesrcufree.md,KeSrcuFree,planned,no NT 3.x/4.0 export
+nf-wdm-kesrcureadlock.md,KeSrcuReadLock,planned,no NT 3.x/4.0 export
+nf-wdm-kesrcureadunlock.md,KeSrcuReadUnlock,planned,no NT 3.x/4.0 export
+nf-wdm-kesrcusynchronize.md,KeSrcuSynchronize,planned,no NT 3.x/4.0 export
+nf-wdm-kestallexecutionprocessor.md,KeStallExecutionProcessor,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kesynchronizeexecution.md,KeSynchronizeExecution,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ketestspinlock.md,KeTestSpinLock,implemented-host,WDMHOST.SYS export
+nf-wdm-ketrytoacquireguardedmutex.md,KeTryToAcquireGuardedMutex,not-applicable,kernel service of Windows XP or later
+nf-wdm-ketrytoacquirespinlockatdpclevel.md,KeTryToAcquireSpinLockAtDpcLevel,implemented-host,WDMHOST.SYS export
+nf-wdm-kewaitformultipleobjects.md,KeWaitForMultipleObjects,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kewaitforsingleobject.md,KeWaitForSingleObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-kfacquirespinlock.md,KfAcquireSpinLock,implemented-sdk,VMM adapter
+nf-wdm-kfreleasespinlock.md,KfReleaseSpinLock,implemented-sdk,VMM adapter
+nf-wdm-kzlowerirql.md,KzLowerIrql,not-applicable,kernel service of Windows XP or later
+nf-wdm-kzraiseirql.md,KzRaiseIrql,not-applicable,kernel service of Windows XP or later
+nf-wdm-mmadvancemdl.md,MmAdvanceMdl,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatecontiguousmemory.md,MmAllocateContiguousMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmallocatecontiguousmemoryex.md,MmAllocateContiguousMemoryEx,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatecontiguousmemoryspecifycache.md,MmAllocateContiguousMemorySpecifyCache,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatecontiguousmemoryspecifycachenode.md,MmAllocateContiguousMemorySpecifyCacheNode,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-mmallocatecontiguousnodememory.md,MmAllocateContiguousNodeMemory,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-mmallocatemappingaddress.md,MmAllocateMappingAddress,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatemappingaddressex.md,MmAllocateMappingAddressEx,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatemdlforiospace.md,MmAllocateMdlForIoSpace,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatenodepagesformdlex.md,MmAllocateNodePagesForMdlEx,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-mmallocatepagesformdl.md,MmAllocatePagesForMdl,not-applicable,memory manager service of XP or later
+nf-wdm-mmallocatepagesformdlex.md,MmAllocatePagesForMdlEx,not-applicable,memory manager service of XP or later
+nf-wdm-mmbuildmdlfornonpagedpool.md,MmBuildMdlForNonPagedPool,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmfreecontiguousmemory.md,MmFreeContiguousMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmfreecontiguousmemoryspecifycache.md,MmFreeContiguousMemorySpecifyCache,not-applicable,memory manager service of XP or later
+nf-wdm-mmfreemappingaddress.md,MmFreeMappingAddress,not-applicable,memory manager service of XP or later
+nf-wdm-mmfreepagesfrommdl.md,MmFreePagesFromMdl,not-applicable,memory manager service of XP or later
+nf-wdm-mmgetmdlbytecount.md,MmGetMdlByteCount,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmgetmdlbyteoffset.md,MmGetMdlByteOffset,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmgetmdlpfnarray.md,MmGetMdlPfnArray,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmgetmdlvirtualaddress.md,MmGetMdlVirtualAddress,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmgetsystemaddressformdl.md,MmGetSystemAddressForMdl,not-applicable,memory manager service of XP or later
+nf-wdm-mmgetsystemaddressformdlsafe.md,MmGetSystemAddressForMdlSafe,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmgetsystemroutineaddress.md,MmGetSystemRoutineAddress,implemented-host,WDMHOST.SYS export
+nf-wdm-mmgetsystemroutineaddressex.md,mmgetsystemroutineaddressex,not-applicable,service of Windows XP or later
+nf-wdm-mminitializemdl.md,MmInitializeMdl,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmisdriversuspectforverifier.md,MmIsDriverSuspectForVerifier,not-applicable,memory manager service of XP or later
+nf-wdm-mmisdriververifying.md,MmIsDriverVerifying,not-applicable,memory manager service of XP or later
+nf-wdm-mmisdriververifyingbyaddress.md,MmIsDriverVerifyingByAddress,not-applicable,memory manager service of XP or later
+nf-wdm-mmlockpagablecodesection.md,MmLockPagableCodeSection,not-applicable,memory manager service of XP or later
+nf-wdm-mmlockpagabledatasection.md,MmLockPagableDataSection,not-applicable,memory manager service of XP or later
+nf-wdm-mmmapiospace.md,MmMapIoSpace,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmmapiospaceex.md,MmMapIoSpaceEx,not-applicable,memory manager service of XP or later
+nf-wdm-mmmaplockedpages.md,MmMapLockedPages,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmmaplockedpagesspecifycache.md,MmMapLockedPagesSpecifyCache,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-mmmaplockedpageswithreservedmapping.md,MmMapLockedPagesWithReservedMapping,not-applicable,memory manager service of XP or later
+nf-wdm-mmmapmdl.md,MmMapMdl,not-applicable,memory manager service of XP or later
+nf-wdm-mmmapmemorydumpmdlex.md,MmMapMemoryDumpMdlEx,not-applicable,memory manager service of XP or later
+nf-wdm-mmpageentiredriver.md,MmPageEntireDriver,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-mmpreparemdlforreuse.md,MmPrepareMdlForReuse,header,inline routine or macro of the x86 wdm.h
+nf-wdm-mmprobeandlockpages.md,MmProbeAndLockPages,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmprobeandlockselectedpages.md,MmProbeAndLockSelectedPages,not-applicable,memory manager service of XP or later
+nf-wdm-mmprotectdriversection.md,MmProtectDriverSection,not-applicable,memory manager service of XP or later
+nf-wdm-mmprotectmdlsystemaddress.md,MmProtectMdlSystemAddress,not-applicable,memory manager service of XP or later
+nf-wdm-mmquerysystemsize.md,MmQuerySystemSize,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmresetdriverpaging.md,MmResetDriverPaging,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-mmsizeofmdl.md,MmSizeOfMdl,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmunlockpagableimagesection.md,MmUnlockPagableImageSection,not-applicable,memory manager service of XP or later
+nf-wdm-mmunlockpages.md,MmUnlockPages,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmunmapiospace.md,MmUnmapIoSpace,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmunmaplockedpages.md,MmUnmapLockedPages,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-mmunmapreservedmapping.md,MmUnmapReservedMapping,not-applicable,memory manager service of XP or later
+nf-wdm-ntcommitcomplete.md,NtCommitComplete,planned,no NT 3.x/4.0 export
+nf-wdm-ntcommitenlistment.md,NtCommitEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntcommittransaction.md,NtCommitTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntcreateenlistment.md,NtCreateEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntcreateresourcemanager.md,NtCreateResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntcreatetransaction.md,NtCreateTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntcreatetransactionmanager.md,NtCreateTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntenumeratetransactionobject.md,NtEnumerateTransactionObject,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntgetnotificationresourcemanager.md,NtGetNotificationResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntmanagepartition.md,NtManagePartition,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntopenenlistment.md,NtOpenEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntopenresourcemanager.md,NtOpenResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntopentransaction.md,NtOpenTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntopentransactionmanager.md,NtOpenTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntpowerinformation.md,NtPowerInformation,planned,no NT 3.x/4.0 export
+nf-wdm-ntpreparecomplete.md,NtPrepareComplete,planned,no NT 3.x/4.0 export
+nf-wdm-ntprepareenlistment.md,NtPrepareEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntprepreparecomplete.md,NtPrePrepareComplete,planned,no NT 3.x/4.0 export
+nf-wdm-ntpreprepareenlistment.md,NtPrePrepareEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntqueryinformationenlistment.md,NtQueryInformationEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntqueryinformationresourcemanager.md,NtQueryInformationResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntqueryinformationtransaction.md,NtQueryInformationTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntqueryinformationtransactionmanager.md,NtQueryInformationTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntreadonlyenlistment.md,NtReadOnlyEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrecoverenlistment.md,NtRecoverEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrecoverresourcemanager.md,NtRecoverResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrecovertransactionmanager.md,NtRecoverTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrenametransactionmanager.md,NtRenameTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrollbackcomplete.md,NtRollbackComplete,planned,no NT 3.x/4.0 export
+nf-wdm-ntrollbackenlistment.md,NtRollbackEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrollbacktransaction.md,NtRollbackTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntrollforwardtransactionmanager.md,NtRollforwardTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntsetinformationenlistment.md,NtSetInformationEnlistment,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntsetinformationresourcemanager.md,NtSetInformationResourceManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntsetinformationtransaction.md,NtSetInformationTransaction,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntsetinformationtransactionmanager.md,NtSetInformationTransactionManager,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-ntsinglephasereject.md,NtSinglePhaseReject,planned,no NT 3.x/4.0 export
+nf-wdm-obclosehandle.md,ObCloseHandle,not-applicable,service of Windows XP or later
+nf-wdm-obdereferenceobject.md,ObDereferenceObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-obdereferenceobjectdeferdelete.md,ObDereferenceObjectDeferDelete,not-applicable,service of Windows XP or later
+nf-wdm-obdereferenceobjectdeferdeletewithtag.md,ObDereferenceObjectDeferDeleteWithTag,not-applicable,service of Windows XP or later
+nf-wdm-obdereferenceobjectwithtag.md,ObDereferenceObjectWithTag,not-applicable,service of Windows XP or later
+nf-wdm-obfreferenceobject.md,ObfReferenceObject,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-obgetobjectsecurity.md,ObGetObjectSecurity,not-applicable,security subsystem (left to the native kernel)
+nf-wdm-obreferenceobject.md,ObReferenceObject,header,inline routine or macro of the x86 wdm.h
+nf-wdm-obreferenceobjectbyhandle.md,ObReferenceObjectByHandle,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-obreferenceobjectbyhandlewithtag.md,ObReferenceObjectByHandleWithTag,not-applicable,service of Windows XP or later
+nf-wdm-obreferenceobjectbypointer.md,ObReferenceObjectByPointer,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-obreferenceobjectbypointerwithtag.md,ObReferenceObjectByPointerWithTag,not-applicable,service of Windows XP or later
+nf-wdm-obreferenceobjectsafe.md,ObReferenceObjectSafe,not-applicable,service of Windows XP or later
+nf-wdm-obreferenceobjectwithtag.md,ObReferenceObjectWithTag,not-applicable,service of Windows XP or later
+nf-wdm-obregistercallbacks.md,ObRegisterCallbacks,not-applicable,service of Windows XP or later
+nf-wdm-obreleaseobjectsecurity.md,ObReleaseObjectSecurity,not-applicable,security subsystem (left to the native kernel)
+nf-wdm-obunregistercallbacks.md,ObUnRegisterCallbacks,not-applicable,service of Windows XP or later
+nf-wdm-page_align.md,PAGE_ALIGN,header,macro of wdm.h
+nf-wdm-pcwaddinstance.md,PcwAddInstance,not-applicable,performance counter library (Windows 7)
+nf-wdm-pcwcloseinstance.md,PcwCloseInstance,not-applicable,performance counter library (Windows 7)
+nf-wdm-pcwcreateinstance.md,PcwCreateInstance,not-applicable,performance counter library (Windows 7)
+nf-wdm-pcwregister.md,PcwRegister,not-applicable,performance counter library (Windows 7)
+nf-wdm-pcwunregister.md,PcwUnregister,not-applicable,performance counter library (Windows 7)
+nf-wdm-pocalldriver.md,PoCallDriver,implemented-host,WDMHOST.SYS export
+nf-wdm-poclearpowerrequest.md,PoClearPowerRequest,not-applicable,service of Windows XP or later
+nf-wdm-pocreatepowerlimitrequest.md,PoCreatePowerLimitRequest,not-applicable,service of Windows XP or later
+nf-wdm-pocreatepowerrequest.md,PoCreatePowerRequest,not-applicable,service of Windows XP or later
+nf-wdm-podeletepowerlimitrequest.md,PoDeletePowerLimitRequest,planned,no NT 3.x/4.0 export
+nf-wdm-podeletepowerrequest.md,PoDeletePowerRequest,not-applicable,service of Windows XP or later
+nf-wdm-poenddevicebusy.md,PoEndDeviceBusy,not-applicable,service of Windows XP or later
+nf-wdm-pofxactivatecomponent.md,PoFxActivateComponent,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxcompletedevicepowernotrequired.md,PoFxCompleteDevicePowerNotRequired,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxcompletedirectedpowerdown.md,PoFxCompleteDirectedPowerDown,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxcompleteidlecondition.md,PoFxCompleteIdleCondition,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxcompleteidlestate.md,PoFxCompleteIdleState,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxidlecomponent.md,PoFxIdleComponent,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxissuecomponentperfstatechange.md,PoFxIssueComponentPerfStateChange,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxissuecomponentperfstatechangemultiple.md,PoFxIssueComponentPerfStateChangeMultiple,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxnotifysurprisepoweron.md,PoFxNotifySurprisePowerOn,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxpowercontrol.md,PoFxPowerControl,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxpoweroncrashdumpdevice.md,PoFxPowerOnCrashdumpDevice,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxquerycurrentcomponentperfstate.md,PoFxQueryCurrentComponentPerfState,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxregistercomponentperfstates.md,PoFxRegisterComponentPerfStates,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxregistercrashdumpdevice.md,PoFxRegisterCrashdumpDevice,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxregisterdevice.md,PoFxRegisterDevice,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxreportdevicepoweredon.md,PoFxReportDevicePoweredOn,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxsetcomponentlatency.md,PoFxSetComponentLatency,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxsetcomponentresidency.md,PoFxSetComponentResidency,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxsetcomponentwake.md,PoFxSetComponentWake,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxsetdeviceidletimeout.md,PoFxSetDeviceIdleTimeout,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxsettargetdripsdevicepowerstate.md,PoFxSetTargetDripsDevicePowerState,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxstartdevicepowermanagement.md,PoFxStartDevicePowerManagement,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pofxunregisterdevice.md,PoFxUnregisterDevice,not-applicable,runtime power framework (Windows 8)
+nf-wdm-pogetsystemwake.md,PoGetSystemWake,not-applicable,service of Windows XP or later
+nf-wdm-popentrylist.md,PopEntryList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-poquerypowerlimitattributes.md,PoQueryPowerLimitAttributes,planned,no NT 3.x/4.0 export
+nf-wdm-poquerypowerlimitvalue.md,PoQueryPowerLimitValue,planned,no NT 3.x/4.0 export
+nf-wdm-poquerywatchdogtime.md,PoQueryWatchdogTime,not-applicable,service of Windows XP or later
+nf-wdm-poregisterdeviceforidledetection.md,PoRegisterDeviceForIdleDetection,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-poregisterforeffectivepowermodenotifications.md,PoRegisterForEffectivePowerModeNotifications,planned,no NT 3.x/4.0 export
+nf-wdm-poregisterpowersettingcallback.md,PoRegisterPowerSettingCallback,not-applicable,service of Windows XP or later
+nf-wdm-poregistersystemstate.md,PoRegisterSystemState,implemented-host,WDMHOST.SYS export
+nf-wdm-porequestpowerirp.md,PoRequestPowerIrp,implemented-host,WDMHOST.SYS export
+nf-wdm-posetdevicebusy.md,PoSetDeviceBusy,implemented-host,WDMHOST.SYS export
+nf-wdm-posetdevicebusyex.md,PoSetDeviceBusyEx,not-applicable,service of Windows XP or later
+nf-wdm-posetpowerlimitvalue.md,PoSetPowerLimitValue,planned,no NT 3.x/4.0 export
+nf-wdm-posetpowerrequest.md,PoSetPowerRequest,not-applicable,service of Windows XP or later
+nf-wdm-posetpowerstate.md,PoSetPowerState,implemented-host,WDMHOST.SYS export
+nf-wdm-posetsystemstate.md,PoSetSystemState,not-applicable,service of Windows XP or later
+nf-wdm-posetsystemwake.md,PoSetSystemWake,not-applicable,service of Windows XP or later
+nf-wdm-posetsystemwakedevice.md,PoSetSystemWakeDevice,not-applicable,service of Windows XP or later
+nf-wdm-postartdevicebusy.md,PoStartDeviceBusy,not-applicable,service of Windows XP or later
+nf-wdm-postartnextpowerirp.md,PoStartNextPowerIrp,implemented-host,WDMHOST.SYS export
+nf-wdm-pounregisterfromeffectivepowermodenotifications.md,PoUnregisterFromEffectivePowerModeNotifications,planned,no NT 3.x/4.0 export
+nf-wdm-pounregisterpowersettingcallback.md,PoUnregisterPowerSettingCallback,not-applicable,service of Windows XP or later
+nf-wdm-pounregistersystemstate.md,PoUnregisterSystemState,implemented-host,WDMHOST.SYS export
+nf-wdm-probeforread.md,ProbeForRead,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-probeforwrite.md,ProbeForWrite,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-ps_available_cpus_change_callback.md,PS_AVAILABLE_CPUS_CHANGE_CALLBACK,header,macro of wdm.h
+nf-wdm-psallocateaffinitytoken.md,PsAllocateAffinityToken,planned,no NT 3.x/4.0 export
+nf-wdm-pscreatesystemthread.md,PsCreateSystemThread,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-psfreeaffinitytoken.md,PsFreeAffinityToken,planned,no NT 3.x/4.0 export
+nf-wdm-psgetcurrentthread.md,PsGetCurrentThread,implemented-host,WDMHOST.SYS export
+nf-wdm-psgetversion.md,PsGetVersion,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-psqueryprocessavailablecpus.md,PsQueryProcessAvailableCpus,planned,no NT 3.x/4.0 export
+nf-wdm-psqueryprocessavailablecpuscount.md,PsQueryProcessAvailableCpusCount,planned,no NT 3.x/4.0 export
+nf-wdm-psquerysystemavailablecpus.md,PsQuerySystemAvailableCpus,planned,no NT 3.x/4.0 export
+nf-wdm-psquerysystemavailablecpuscount.md,PsQuerySystemAvailableCpusCount,planned,no NT 3.x/4.0 export
+nf-wdm-psquerytotalcycletimeprocess.md,PsQueryTotalCycleTimeProcess,planned,no NT 3.x/4.0 export
+nf-wdm-psregisterprocessavailablecpuschangenotification.md,PsRegisterProcessAvailableCpusChangeNotification,planned,no NT 3.x/4.0 export
+nf-wdm-psregistersystemavailablecpuschangenotification.md,PsRegisterSystemAvailableCpusChangeNotification,planned,no NT 3.x/4.0 export
+nf-wdm-psreverttousermultiplegroupaffinitythread.md,PsRevertToUserMultipleGroupAffinityThread,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-pssetsystemmultiplegroupaffinitythread.md,PsSetSystemMultipleGroupAffinityThread,not-applicable,processor groups and NUMA (Windows 7)
+nf-wdm-psterminatesystemthread.md,PsTerminateSystemThread,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-psunregisteravailablecpuschangenotification.md,PsUnregisterAvailableCpusChangeNotification,planned,no NT 3.x/4.0 export
+nf-wdm-pushentrylist.md,PushEntryList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-read_port_buffer_uchar.md,READ_PORT_BUFFER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_port_buffer_ulong.md,READ_PORT_BUFFER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_port_buffer_ushort.md,READ_PORT_BUFFER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_port_uchar.md,READ_PORT_UCHAR,implemented-sdk,VMM adapter
+nf-wdm-read_port_ulong.md,READ_PORT_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_port_ushort.md,READ_PORT_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_buffer_uchar.md,READ_REGISTER_BUFFER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_buffer_ulong.md,READ_REGISTER_BUFFER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_buffer_ulong64.md,READ_REGISTER_BUFFER_ULONG64,header,macro of wdm.h
+nf-wdm-read_register_buffer_ushort.md,READ_REGISTER_BUFFER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_uchar.md,READ_REGISTER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_ulong.md,READ_REGISTER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-read_register_ulong64.md,READ_REGISTER_ULONG64,header,macro of wdm.h
+nf-wdm-read_register_ushort.md,READ_REGISTER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-readbooleanraw.md,ReadBooleanRaw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readint32acquire.md,ReadInt32Acquire,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readint32nofence.md,ReadInt32NoFence,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readint32raw.md,ReadInt32Raw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readraw16~r1.md,ReadRaw16,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readraw64~r1.md,ReadRaw64,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readraw8~r1.md,ReadRaw8,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readraw~r1.md,ReadRaw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readuint32acquire.md,ReadUInt32Acquire,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readuint32nofence.md,ReadUInt32NoFence,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-readuint32raw.md,ReadUInt32Raw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-removeentrylist.md,RemoveEntryList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-removeheadlist.md,RemoveHeadList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-removetaillist.md,RemoveTailList,header,inline routine or macro of the x86 wdm.h
+nf-wdm-round_to_pages.md,ROUND_TO_PAGES,header,macro of wdm.h
+nf-wdm-rtlansistringtounicodesize.md,RtlAnsiStringToUnicodeSize,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlansistringtounicodestring.md,RtlAnsiStringToUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlappendunicodestringtostring.md,RtlAppendUnicodeStringToString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlappendunicodetostring.md,RtlAppendUnicodeToString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlarebitsclear.md,RtlAreBitsClear,implemented-sdk,SDK
+nf-wdm-rtlarebitsset.md,RtlAreBitsSet,implemented-sdk,SDK
+nf-wdm-rtlcheckbit.md,RtlCheckBit,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlcheckregistrykey.md,RtlCheckRegistryKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlclearallbits.md,RtlClearAllBits,implemented-sdk,SDK
+nf-wdm-rtlclearbit.md,RtlClearBit,implemented-sdk,SDK
+nf-wdm-rtlclearbits.md,RtlClearBits,implemented-sdk,SDK
+nf-wdm-rtlcmdecodememioresource.md,RtlCmDecodeMemIoResource,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlcmencodememioresource.md,RtlCmEncodeMemIoResource,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlcomparedevicememory.md,RtlCompareDeviceMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlcomparememory.md,RtlCompareMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlcompareunicodestring.md,RtlCompareUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlconstanttimeequalmemory.md,RtlConstantTimeEqualMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlconvertlongtolargeinteger.md,RtlConvertLongToLargeInteger,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlconvertulongtolargeinteger.md,RtlConvertUlongToLargeInteger,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlcopydevicememory.md,RtlCopyDeviceMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlcopymemory.md,RtlCopyMemory,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlcopymemorynontemporal.md,RtlCopyMemoryNonTemporal,planned,no NT 3.x/4.0 export
+nf-wdm-rtlcopyunicodestring.md,RtlCopyUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlcopyvolatilememory.md,RtlCopyVolatileMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlcreateregistrykey.md,RtlCreateRegistryKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlcreatesecuritydescriptor.md,RtlCreateSecurityDescriptor,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtldeleteregistryvalue.md,RtlDeleteRegistryValue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtldowncaseunicodechar.md,RtlDowncaseUnicodeChar,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlequaldevicememory.md,RtlEqualDeviceMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlequalluid.md,RtlEqualLuid,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlequalmemory.md,RtlEqualMemory,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlequalunicodestring.md,RtlEqualUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlfilldevicememory.md,RtlFillDeviceMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlfillmemory.md,RtlFillMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlfillmemorynontemporal.md,RtlFillMemoryNonTemporal,planned,no NT 3.x/4.0 export
+nf-wdm-rtlfillvolatilememory.md,RtlFillVolatileMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlfindclearbits.md,RtlFindClearBits,implemented-sdk,SDK
+nf-wdm-rtlfindclearbitsandset.md,RtlFindClearBitsAndSet,implemented-sdk,SDK
+nf-wdm-rtlfindclearruns.md,RtlFindClearRuns,implemented-sdk,SDK
+nf-wdm-rtlfindfirstrunclear.md,RtlFindFirstRunClear,implemented-sdk,SDK
+nf-wdm-rtlfindlastbackwardrunclear.md,RtlFindLastBackwardRunClear,implemented-sdk,SDK
+nf-wdm-rtlfindleastsignificantbit.md,RtlFindLeastSignificantBit,implemented-sdk,SDK
+nf-wdm-rtlfindlongestrunclear.md,RtlFindLongestRunClear,implemented-sdk,SDK
+nf-wdm-rtlfindmostsignificantbit.md,RtlFindMostSignificantBit,implemented-sdk,SDK
+nf-wdm-rtlfindnextforwardrunclear.md,RtlFindNextForwardRunClear,implemented-sdk,SDK
+nf-wdm-rtlfindsetbits.md,RtlFindSetBits,implemented-sdk,SDK
+nf-wdm-rtlfindsetbitsandclear.md,RtlFindSetBitsAndClear,implemented-sdk,SDK
+nf-wdm-rtlfreeansistring.md,RtlFreeAnsiString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlfreeunicodestring.md,RtlFreeUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlfreeutf8string.md,RtlFreeUTF8String,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlgetversion.md,RtlGetVersion,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlguidfromstring.md,RtlGUIDFromString,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlhashunicodestring.md,RtlHashUnicodeString,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlinitansistring.md,RtlInitAnsiString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlinitemptyansistring.md,RtlInitEmptyAnsiString,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlinitemptyunicodestring.md,RtlInitEmptyUnicodeString,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlinitializebitmap.md,RtlInitializeBitMap,implemented-sdk,SDK
+nf-wdm-rtlinitstring.md,RtlInitString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlinitstringex.md,RtlInitStringEx,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlinitunicodestring.md,RtlInitUnicodeString,implemented-sdk,VMM adapter
+nf-wdm-rtlinitutf8string.md,RtlInitUTF8String,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlinitutf8stringex.md,RtlInitUTF8StringEx,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlint64tounicodestring.md,RtlInt64ToUnicodeString,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlintegertounicodestring.md,RtlIntegerToUnicodeString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlintptrtounicodestring.md,RtlIntPtrToUnicodeString,implemented-host,WDMHOST.SYS export
+nf-wdm-rtliodecodememioresource.md,RtlIoDecodeMemIoResource,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlioencodememioresource.md,RtlIoEncodeMemIoResource,implemented-host,WDMHOST.SYS export
+nf-wdm-rtlisntddiversionavailable.md,RtlIsNtDdiVersionAvailable,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlisservicepackversioninstalled.md,RtlIsServicePackVersionInstalled,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtliszeroluid.md,RtlIsZeroLuid,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtllengthsecuritydescriptor.md,RtlLengthSecurityDescriptor,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlmovememory.md,RtlMoveMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlmovevolatilememory.md,RtlMoveVolatileMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlnumberofclearbits.md,RtlNumberOfClearBits,implemented-sdk,SDK
+nf-wdm-rtlnumberofsetbits.md,RtlNumberOfSetBits,implemented-sdk,SDK
+nf-wdm-rtlnumberofsetbitsulongptr.md,RtlNumberOfSetBitsUlongPtr,implemented-sdk,SDK
+nf-wdm-rtlprefetchmemorynontemporal.md,RtlPrefetchMemoryNonTemporal,planned,no NT 3.x/4.0 export
+nf-wdm-rtlqueryregistryvalues.md,RtlQueryRegistryValues,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlretrieveulong.md,RtlRetrieveUlong,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlretrieveushort.md,RtlRetrieveUshort,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlsanitizeunicodestringpadding.md,RtlSanitizeUnicodeStringPadding,planned,no NT 3.x/4.0 export
+nf-wdm-rtlsecurezeromemory.md,RtlSecureZeroMemory,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlsecurezeromemory2.md,RtlSecureZeroMemory2,planned,no NT 3.x/4.0 export
+nf-wdm-rtlsetallbits.md,RtlSetAllBits,implemented-sdk,SDK
+nf-wdm-rtlsetbit.md,RtlSetBit,implemented-sdk,SDK
+nf-wdm-rtlsetbits.md,RtlSetBits,implemented-sdk,SDK
+nf-wdm-rtlsetdaclsecuritydescriptor.md,RtlSetDaclSecurityDescriptor,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlsetvolatilememory.md,RtlSetVolatileMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlstoreulong.md,RtlStoreUlong,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlstoreulonglong.md,RtlStoreUlonglong,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlstoreulongptr.md,RtlStoreUlongPtr,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlstoreushort.md,RtlStoreUshort,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlstringfromguid.md,RtlStringFromGUID,implemented-host,WDMHOST.SYS export
+nf-wdm-rtltestbit.md,RtlTestBit,implemented-sdk,SDK
+nf-wdm-rtltimefieldstotime.md,RtlTimeFieldsToTime,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtltimetotimefields.md,RtlTimeToTimeFields,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlulongbyteswap.md,RtlUlongByteSwap,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlulonglongbyteswap.md,RtlUlonglongByteSwap,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlunicodestringtoansisize.md,RtlUnicodeStringToAnsiSize,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlunicodestringtoansistring.md,RtlUnicodeStringToAnsiString,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlunicodestringtointeger.md,RtlUnicodeStringToInteger,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-rtlunicodestringtoutf8string.md,RtlUnicodeStringToUTF8String,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlunicodetoutf8n.md,RtlUnicodeToUTF8N,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlupcaseunicodechar.md,RtlUpcaseUnicodeChar,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlushortbyteswap.md,RtlUshortByteSwap,header,inline routine or macro of the x86 wdm.h
+nf-wdm-rtlutf8stringtounicodestring.md,RtlUTF8StringToUnicodeString,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlutf8tounicoden.md,RtlUTF8ToUnicodeN,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlvalidrelativesecuritydescriptor.md,RtlValidRelativeSecurityDescriptor,planned,no NT 3.x/4.0 export
+nf-wdm-rtlvalidsecuritydescriptor.md,RtlValidSecurityDescriptor,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlverifyversioninfo.md,RtlVerifyVersionInfo,not-applicable,run-time library routine of Vista or later
+nf-wdm-rtlwriteregistryvalue.md,RtlWriteRegistryValue,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlxansistringtounicodesize.md,RtlxAnsiStringToUnicodeSize,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-rtlxunicodestringtoansisize.md,RtlxUnicodeStringToAnsiSize,implemented-host,WDMHOST.SYS export (fallback where the kernel lacks it)
+nf-wdm-rtlzerodevicememory.md,RtlZeroDeviceMemory,planned,no NT 3.x/4.0 export
+nf-wdm-rtlzeromemory.md,RtlZeroMemory,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-rtlzerovolatilememory.md,RtlZeroVolatileMemory,planned,no NT 3.x/4.0 export
+nf-wdm-seaccesscheck.md,SeAccessCheck,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-seassignsecurity.md,SeAssignSecurity,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-seassignsecurityex.md,SeAssignSecurityEx,not-applicable,security subsystem (left to the native kernel)
+nf-wdm-secapturesubjectcontext.md,SeCaptureSubjectContext,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-sedeassignsecurity.md,SeDeassignSecurity,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-seetwwritekmcveevent.md,SeEtwWriteKMCveEvent,not-applicable,security subsystem (left to the native kernel)
+nf-wdm-selocksubjectcontext.md,SeLockSubjectContext,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-sereleasesubjectcontext.md,SeReleaseSubjectContext,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-seunlocksubjectcontext.md,SeUnlockSubjectContext,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-sevalidsecuritydescriptor.md,SeValidSecurityDescriptor,not-applicable,security subsystem (left to the native kernel)
+nf-wdm-tmcommitcomplete.md,TmCommitComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmcommitenlistment.md,TmCommitEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmcommittransaction.md,TmCommitTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmcreateenlistment.md,TmCreateEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmdereferenceenlistmentkey.md,TmDereferenceEnlistmentKey,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmenablecallbacks.md,TmEnableCallbacks,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmgettransactionid.md,TmGetTransactionId,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tminitializetransactionmanager.md,TmInitializeTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmistransactionactive.md,TmIsTransactionActive,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmpreparecomplete.md,TmPrepareComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmprepareenlistment.md,TmPrepareEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmprepreparecomplete.md,TmPrePrepareComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmpreprepareenlistment.md,TmPrePrepareEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmreadonlyenlistment.md,TmReadOnlyEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrecoverenlistment.md,TmRecoverEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrecoverresourcemanager.md,TmRecoverResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrecovertransactionmanager.md,TmRecoverTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmreferenceenlistmentkey.md,TmReferenceEnlistmentKey,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrenametransactionmanager.md,TmRenameTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrequestoutcomeenlistment.md,TmRequestOutcomeEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrollbackcomplete.md,TmRollbackComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrollbackenlistment.md,TmRollbackEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmrollbacktransaction.md,TmRollbackTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-tmsinglephasereject.md,TmSinglePhaseReject,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-vdbgprintex.md,vDbgPrintEx,implemented-host,WDMHOST.SYS export
+nf-wdm-vdbgprintexwithprefix.md,vDbgPrintExWithPrefix,implemented-host,WDMHOST.SYS export
+nf-wdm-vslcreatesecuresection.md,VslCreateSecureSection,planned,no NT 3.x/4.0 export
+nf-wdm-vsldeletesecuresection.md,VslDeleteSecureSection,planned,no NT 3.x/4.0 export
+nf-wdm-wmiquerytraceinformation.md,WmiQueryTraceInformation,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-wmitracemessage.md,WmiTraceMessage,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-wmitracemessageva.md,WmiTraceMessageVa,not-applicable,WMI data providers (no WMI on NT 3.x/4.0)
+nf-wdm-write_port_buffer_uchar.md,WRITE_PORT_BUFFER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_port_buffer_ulong.md,WRITE_PORT_BUFFER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_port_buffer_ushort.md,WRITE_PORT_BUFFER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_port_uchar.md,WRITE_PORT_UCHAR,implemented-sdk,VMM adapter
+nf-wdm-write_port_ulong.md,WRITE_PORT_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_port_ushort.md,WRITE_PORT_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_buffer_uchar.md,WRITE_REGISTER_BUFFER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_buffer_ulong.md,WRITE_REGISTER_BUFFER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_buffer_ulong64.md,WRITE_REGISTER_BUFFER_ULONG64,header,macro of wdm.h
+nf-wdm-write_register_buffer_ushort.md,WRITE_REGISTER_BUFFER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_uchar.md,WRITE_REGISTER_UCHAR,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_ulong.md,WRITE_REGISTER_ULONG,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-write_register_ulong64.md,WRITE_REGISTER_ULONG64,header,macro of wdm.h
+nf-wdm-write_register_ushort.md,WRITE_REGISTER_USHORT,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-writeint32nofence.md,WriteInt32NoFence,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeint32raw.md,WriteInt32Raw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeint32release.md,WriteInt32Release,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeraw16~r1.md,WriteRaw16,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeraw64~r1.md,WriteRaw64,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeraw8~r1.md,WriteRaw8,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeraw~r1.md,WriteRaw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeuint32nofence.md,WriteUInt32NoFence,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeuint32raw.md,WriteUInt32Raw,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-writeuint32release.md,WriteUInt32Release,not-applicable,ARM/ARM64 memory model or raw atomics
+nf-wdm-zwclose.md,ZwClose,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwcommitcomplete.md,ZwCommitComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcommitenlistment.md,ZwCommitEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcommittransaction.md,ZwCommitTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcreatedirectoryobject.md,ZwCreateDirectoryObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwcreateenlistment.md,ZwCreateEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcreatefile.md,ZwCreateFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwcreatekey.md,ZwCreateKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwcreatekeytransacted.md,ZwCreateKeyTransacted,planned,no NT 3.x/4.0 export
+nf-wdm-zwcreateresourcemanager.md,ZwCreateResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcreatesection.md,ZwCreateSection,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwcreatetransaction.md,ZwCreateTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwcreatetransactionmanager.md,ZwCreateTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwdeletekey.md,ZwDeleteKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwdeletevaluekey.md,ZwDeleteValueKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwenumeratekey.md,ZwEnumerateKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwenumeratetransactionobject.md,ZwEnumerateTransactionObject,not-applicable,Kernel Transaction Manager or memory partitions (Vista+)
+nf-wdm-zwenumeratevaluekey.md,ZwEnumerateValueKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwflushkey.md,ZwFlushKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwgetnotificationresourcemanager.md,ZwGetNotificationResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwloaddriver.md,ZwLoadDriver,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwmaketemporaryobject.md,ZwMakeTemporaryObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwmapviewofsection.md,ZwMapViewOfSection,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwmapviewofsectionex.md,ZwMapViewOfSectionEx,planned,no NT 3.x/4.0 export
+nf-wdm-zwopenenlistment.md,ZwOpenEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwopenevent.md,ZwOpenEvent,planned,exported only by nt35 nt351 nt4
+nf-wdm-zwopenfile.md,ZwOpenFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwopenkey.md,ZwOpenKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwopenkeyex.md,ZwOpenKeyEx,planned,no NT 3.x/4.0 export
+nf-wdm-zwopenkeytransacted.md,ZwOpenKeyTransacted,planned,no NT 3.x/4.0 export
+nf-wdm-zwopenkeytransactedex.md,ZwOpenKeyTransactedEx,planned,no NT 3.x/4.0 export
+nf-wdm-zwopenresourcemanager.md,ZwOpenResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwopensection.md,ZwOpenSection,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwopensymboliclinkobject.md,ZwOpenSymbolicLinkObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwopentransaction.md,ZwOpenTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwopentransactionmanager.md,ZwOpenTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwpreparecomplete.md,ZwPrepareComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwprepareenlistment.md,ZwPrepareEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwprepreparecomplete.md,ZwPrePrepareComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwpreprepareenlistment.md,ZwPrePrepareEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwqueryfullattributesfile.md,ZwQueryFullAttributesFile,planned,no NT 3.x/4.0 export
+nf-wdm-zwqueryinformationbyname.md,ZwQueryInformationByName,planned,no NT 3.x/4.0 export
+nf-wdm-zwqueryinformationenlistment.md,ZwQueryInformationEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwqueryinformationfile.md,ZwQueryInformationFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwqueryinformationresourcemanager.md,ZwQueryInformationResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwqueryinformationtransaction.md,ZwQueryInformationTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwqueryinformationtransactionmanager.md,ZwQueryInformationTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwquerykey.md,ZwQueryKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwquerysymboliclinkobject.md,ZwQuerySymbolicLinkObject,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwqueryvaluekey.md,ZwQueryValueKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwreadfile.md,ZwReadFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwreadonlyenlistment.md,ZwReadOnlyEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrecoverenlistment.md,ZwRecoverEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrecoverresourcemanager.md,ZwRecoverResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrecovertransactionmanager.md,ZwRecoverTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrollbackcomplete.md,ZwRollbackComplete,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrollbackenlistment.md,ZwRollbackEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrollbacktransaction.md,ZwRollbackTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwrollforwardtransactionmanager.md,ZwRollforwardTransactionManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwsetinformationenlistment.md,ZwSetInformationEnlistment,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwsetinformationfile.md,ZwSetInformationFile,planned,exported only by nt35 nt351 nt4
+nf-wdm-zwsetinformationresourcemanager.md,ZwSetInformationResourceManager,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwsetinformationtransaction.md,ZwSetInformationTransaction,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwsetvaluekey.md,ZwSetValueKey,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwsinglephasereject.md,ZwSinglePhaseReject,not-applicable,Kernel Transaction Manager (Vista)
+nf-wdm-zwunloaddriver.md,ZwUnloadDriver,planned,exported only by nt4
+nf-wdm-zwunmapviewofsection.md,ZwUnmapViewOfSection,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"
+nf-wdm-zwwritefile.md,ZwWriteFile,native,"exported by NT 3.1, 3.5, 3.51 and 4.0"

@@ -1,0 +1,97 @@
+WINWDM driver host: additional kernel services (src/host/hkernel2.c), QEMU only (worker WD2)
+
+The host links these names for hosted drivers when the running kernel does not export them
+(WhKernelFallback3): executive resources (ERESOURCE "Lite" routines; NT 3.1 exports only the older
+ERESOURCE API), lookaside lists, interlocked singly linked lists (Ex/Exp/Interlocked*EntrySList,
+ExInterlockedFlushSList, ExInterlockedAddLargeStatistic), executive reader/writer spin locks,
+KeTestSpinLock, KeTryToAcquireSpinLockAtDpcLevel, KeQueryActiveProcessors,
+KeSetSystemAffinityThread, bug check callback registration (recorded, never called),
+IoGetStackLimits / IoGetInitialStack / IoWithinStackLimits (KTHREAD InitialStack/StackLimit),
+IoForwardIrpSynchronously, IoSetCompletionRoutineEx, IoValidateDeviceIoControlAccess,
+IoCreateNotificationEvent, IoCreateSystemThread, IoRegisterPlugPlayNotification /
+IoUnregisterPlugPlayNotification (device interface arrival and removal, including existing
+interfaces), IoGetDeviceInterfaces, IoGetDeviceInterfaceAlias, IoInvalidateDeviceRelations /
+IoInvalidateDeviceState / IoRequestDeviceEject / IoReportTargetDeviceChange(Asynchronous) (no
+effect: the host's PnP manager enumerates once), MmPageEntireDriver / MmResetDriverPaging (host
+images are never paged), PsGetCurrentThread, PsGetVersion, ProbeForRead, ExIsProcessorFeaturePresent
+(CPUID; SSE and later report FALSE), DbgBreakPointWithStatus, Kd*Debugger, KdChangeOption,
+KdRefreshDebuggerNotPresent, vDbgPrintEx(WithPrefix), RtlGUIDFromString, RtlStringFromGUID,
+RtlHashUnicodeString, RtlInitStringEx, RtlInt64ToUnicodeString, RtlIntPtrToUnicodeString,
+RtlDowncaseUnicodeChar, RtlxAnsiStringToUnicodeSize, RtlxUnicodeStringToAnsiSize and the
+Rtl{Cm,Io}{En,De}codeMemIoResource large-descriptor helpers.
+
+WDMHOST.SYS imports only names NT 3.1's NTOSKRNL.EXE and HAL.DLL export (checked against the guest
+files). qa/wdm_classify.py now reports:
+implemented-sdk   61
+implemented-host  138
+native            187
+header            81
+planned           84
+not-applicable    495
+total             1046
+(before: implemented-host 53, header 77, planned 173). Pages moved to "header" because the x86
+wdm.h defines them as macros or inline routines (KdPrint, KdPrintEx, KdBreakPointWithStatus,
+KeFlushIoBuffers, RtlIsZeroLuid, IoGetRemainingStackSize) and KeAcquireSpinLockRaiseToDpc is
+not-applicable (declared only for non-x86 kernels).
+
+Self test: HOSTCTL selftest asks the host (IOCTL 0x902) to call the routines through the same code
+hosted drivers link to. QEMU 8.2.2, -cpu pentium, AC97, ICHAUD.SYS hosted.
+SHA-256 7cac93eb2e4044722df38741c9be21b4d93320e125de714f7a885b58d6047614 WDMHOST.SYS (NT 3.1 run 3;
+the NT 4.0 run used the build before the NT 3.1 build-number fix, which differs only in that value)
+
+Windows NT 4.0 build 1381:
+selftest: resource exclusive (recursive) ok
+selftest: resource convert to shared, shared reentry, exclusive refused ok
+selftest: resource free again ok
+selftest: singly linked list LIFO ok
+selftest: non-paged lookaside reuse ok
+selftest: paged lookaside ok
+selftest: executive spin lock shared -> exclusive ok
+selftest: GUID string round trip ok
+selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
+selftest: RtlInt64ToUnicodeString ok
+selftest: RtlHashUnicodeString ok
+selftest: stack limits ok
+selftest: stack f8c9c000 - f8ca0000
+selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) ok
+selftest: interface \DosDevices\WDMIF0
+selftest: interface \DosDevices\WDMIF1
+selftest: PsGetVersion 4.0 build 1381, processors 1, RDTSC 1 CX8 1 MMX 1
+selftest: PsGetVersion ok
+selftest: 0 failure(s)
+  then: WAVETEST play: 0 failure(s); HOSTCTL kstest: 0 failure(s)
+
+Windows NT 3.1 build 528 (run 3):
+selftest: resource exclusive (recursive) ok
+selftest: resource convert to shared, shared reentry, exclusive refused ok
+selftest: resource free again ok
+selftest: singly linked list LIFO ok
+selftest: non-paged lookaside reuse ok
+selftest: paged lookaside ok
+selftest: executive spin lock shared -> exclusive ok
+selftest: GUID string round trip ok
+selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
+selftest: RtlInt64ToUnicodeString ok
+selftest: RtlHashUnicodeString ok
+selftest: stack limits ok
+selftest: stack fe2f1000 - fe2f4000
+selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) ok
+selftest: interface \DosDevices\WDMIF0
+selftest: interface \DosDevices\WDMIF1
+selftest: PsGetVersion 3.10 build 528, processors 1, RDTSC 1 CX8 1 MMX 1
+selftest: PsGetVersion ok
+selftest: 0 failure(s)
+  then: WAVETEST play: 0 failure(s); HOSTCTL kstest: 0 failure(s); QEMU recorded 997/1511 Hz.
+Run 1 on NT 3.1 passed every check except PsGetVersion (build 0: NT 3.1 exports no NtBuildNumber;
+the host now reports 528).
+
+Open problem on NT 3.1: in runs 2 and 4 of the four NT 3.1 runs of this build the guest stopped
+right after the host had started ICHAUD.SYS and before HOSTCTL's next request reached the host
+(STOP 0x0A in PsReturnPoolQuota; STOP 0x1E, access to user address 0026b491 in
+Exi386InterlockedDecrementLong with KiDeliverApc on the stack). Earlier in the same session about ten
+NT 3.1 demand-start runs of the previous builds did not stop, and worker WD had one such stop in four
+runs before any of this work. The cause has not been found; the stops resemble the NT 3.1 boot-start
+failure described in host-winmm-nt.txt.
+
+Resolved (WD3): the stops came from the host's DriverEntry filling 28 MajorFunction entries of
+NT 3.1's 22-entry DRIVER_OBJECT and overwriting the next pool block; see host-nt31-start.txt.

@@ -1,0 +1,408 @@
+/* PE image loader for kernel-mode drivers that NT's own loader rejects or
+ * cannot link (NT 3.1 rejects 32-byte section alignment; NT 3.1 - 4.0 lack
+ * many WDM imports). The image is mapped into non-paged pool, relocated and
+ * linked against the loaded system modules and the host's export tables. */
+#include "host.h"
+
+NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
+#ifndef IMAGE_REL_BASED_ABSOLUTE
+#define IMAGE_REL_BASED_ABSOLUTE 0
+#define IMAGE_REL_BASED_HIGH 1
+#define IMAGE_REL_BASED_LOW 2
+#define IMAGE_REL_BASED_HIGHLOW 3
+#define IMAGE_REL_BASED_HIGHADJ 4
+#endif
+
+WH_MODULE *WhModules;
+
+typedef struct {
+    LIST_ENTRY InLoadOrderLinks;
+    LIST_ENTRY InMemoryOrderLinks;
+    LIST_ENTRY InInitializationOrderLinks;
+    PVOID DllBase;
+    PVOID EntryPoint;
+    ULONG SizeOfImage;
+    UNICODE_STRING FullDllName;
+    UNICODE_STRING BaseDllName;
+} WH_LDR_ENTRY;
+
+static BOOLEAN readable(const VOID *p, ULONG bytes)
+{
+    ULONG_PTR a = (ULONG_PTR)p, end = a + bytes;
+    if ((ULONG_PTR)p < 0x80000000UL || end < a) return FALSE;
+    for (a &= ~(ULONG_PTR)(PAGE_SIZE - 1); a < end; a += PAGE_SIZE)
+        if (!MmIsAddressValid((PVOID)a)) return FALSE;
+    return TRUE;
+}
+
+static PIMAGE_NT_HEADERS headers(PUCHAR base)
+{
+    PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)base;
+    PIMAGE_NT_HEADERS nt;
+    if (!readable(base, sizeof(*dos)) || dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew > 0x1000) return NULL;
+    nt = (PIMAGE_NT_HEADERS)(base + dos->e_lfanew);
+    if (!readable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    return nt;
+}
+
+static void baseName(char *out, PCWSTR name, ULONG chars)
+{
+    ULONG i, n = 0;
+    for (i = 0; i < chars && n + 1 < WH_MAX_NAME; ++i) {
+        WCHAR c = name[i];
+        if (c == L'\\' || c == L'/' || c == L':') { n = 0; continue; }
+        out[n++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    }
+    out[n] = 0;
+}
+
+static WH_MODULE *addModule(const char *name, PUCHAR base, ULONG size, BOOLEAN hosted)
+{
+    WH_MODULE *m = WhAlloc(NonPagedPool, sizeof(*m)), **tail = &WhModules;
+    if (!m) return NULL;
+    WhCopy(m->Name, name, WhStrLen(name) + 1);
+    m->Base = base;
+    m->Size = size;
+    m->Hosted = hosted;
+    while (*tail) tail = &(*tail)->Next;
+    *tail = m;
+    return m;
+}
+
+WH_MODULE *WhFindModule(const char *name)
+{
+    WH_MODULE *m;
+    for (m = WhModules; m; m = m->Next) if (!WhStrICmp(m->Name, name)) return m;
+    return NULL;
+}
+
+extern PVOID importedKernel __asm__("__imp__IoCreateDevice@28");
+extern PVOID importedHal __asm__("__imp__HalGetBusData@20");
+
+/* NT 3.1: walks down from a routine of the module to its image header.
+ * The pages between a resident routine and the header of the same
+ * non-paged image are present, so they are read directly; MmIsAddressValid
+ * on the HAL's pages crashed NT 3.1 (STOP 0x0A) while the system started. */
+static void scanModule(const char *name, PVOID routine)
+{
+    ULONG_PTR page = (ULONG_PTR)routine & ~(ULONG_PTR)(PAGE_SIZE - 1), stop = page > 0x00400000 ? page - 0x00400000 : 0;
+    for (; page > stop && page >= 0x80000000UL; page -= PAGE_SIZE) {
+        PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)page;
+        PIMAGE_NT_HEADERS nt;
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x0f00) continue;
+        nt = (PIMAGE_NT_HEADERS)(page + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE || (ULONG_PTR)routine >= page + nt->OptionalHeader.SizeOfImage) continue;
+        addModule(name, (PUCHAR)page, nt->OptionalHeader.SizeOfImage, FALSE);
+        WhLog("host: %s found at %p by address scan\n", name, (PVOID)page);
+        return;
+    }
+}
+
+/* The loaded module list of NT 3.5 - 4.0 starts with the kernel and the HAL. */
+NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
+{
+    WH_LDR_ENTRY *own = self->DriverSection, *e;
+    LIST_ENTRY *link;
+    ULONG guard = 0;
+    if (!own || !readable(own, sizeof(*own))) return STATUS_NOT_FOUND;
+    for (link = own->InLoadOrderLinks.Flink; link && link != &own->InLoadOrderLinks && guard < 512; link = link->Flink, ++guard) {
+        char name[WH_MAX_NAME];
+        if (!readable(link, sizeof(*link))) break;
+        e = CONTAINING_RECORD(link, WH_LDR_ENTRY, InLoadOrderLinks);
+        if (!readable(e, sizeof(*e)) || !e->DllBase || !e->BaseDllName.Buffer ||
+            !readable(e->BaseDllName.Buffer, e->BaseDllName.Length) || !headers(e->DllBase)) continue;
+        baseName(name, e->BaseDllName.Buffer, e->BaseDllName.Length / 2u);
+        if (!WhStrICmp(name, "ntkrnlmp.exe") || !WhStrICmp(name, "ntkrnlpa.exe") || !WhStrICmp(name, "ntkrpamp.exe"))
+            WhCopy(name, "ntoskrnl.exe", 13);
+        if (!WhStrICmp(name, "halmps.dll") || !WhStrICmp(name, "halapic.dll") || !WhStrICmp(name, "halaacpi.dll"))
+            WhCopy(name, "hal.dll", 8);
+        if (!WhFindModule(name)) addModule(name, e->DllBase, e->SizeOfImage, FALSE);
+    }
+    /* NT 3.1 keeps a different record behind DriverSection: find the
+     * kernel and the HAL from routines this image imports from them. */
+    if (!WhFindModule("ntoskrnl.exe")) scanModule("ntoskrnl.exe", (PVOID)importedKernel);
+    if (!WhFindModule("hal.dll")) scanModule("hal.dll", (PVOID)importedHal);
+    if (!WhFindModule("ntoskrnl.exe") || !WhFindModule("hal.dll")) {
+        WhLog("host: kernel module list incomplete\n");
+        return STATUS_NOT_FOUND;
+    }
+    {
+        PIMAGE_NT_HEADERS nt = headers(WhFindModule("ntoskrnl.exe")->Base);
+        WhNtVersion = (nt->OptionalHeader.MajorOperatingSystemVersion << 8) | nt->OptionalHeader.MinorOperatingSystemVersion;
+        if (WhNtVersion < 0x0300 || WhNtVersion == 0x030a) WhNtVersion = 0x0310;   /* NT 3.1 marks its kernel 1.0 */
+        if (WhNtVersion == 0x0332) WhNtVersion = 0x0350;
+        if (WhNtVersion == 0x0333) WhNtVersion = 0x0351;
+        WhLog("host: kernel %x.%02x at %p, HAL at %p\n", WhNtVersion >> 8, WhNtVersion & 0xff,
+              WhFindModule("ntoskrnl.exe")->Base, WhFindModule("hal.dll")->Base);
+    }
+    return STATUS_SUCCESS;
+}
+
+PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
+{
+    PIMAGE_NT_HEADERS nt = headers(module->Base);
+    PIMAGE_DATA_DIRECTORY dir;
+    PIMAGE_EXPORT_DIRECTORY exp;
+    PULONG functions, names;
+    PUSHORT ordinals;
+    ULONG index = (ULONG)-1, rva;
+    LONG low, high;
+    if (!nt) return NULL;
+    dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dir->VirtualAddress || !dir->Size) return NULL;
+    exp = (PIMAGE_EXPORT_DIRECTORY)(module->Base + dir->VirtualAddress);
+    if (!readable(exp, sizeof(*exp))) return NULL;
+    functions = (PULONG)(module->Base + exp->AddressOfFunctions);
+    names = (PULONG)(module->Base + exp->AddressOfNames);
+    ordinals = (PUSHORT)(module->Base + exp->AddressOfNameOrdinals);
+    if (byOrdinal) {
+        index = ordinal - exp->Base;
+    } else {
+        low = 0;
+        high = (LONG)exp->NumberOfNames - 1;
+        while (low <= high) {
+            LONG mid = (low + high) / 2;
+            const char *candidate = (const char *)(module->Base + names[mid]);
+            const char *a = name, *b = candidate;
+            int cmp;
+            while (*a && *a == *b) ++a, ++b;
+            cmp = (UCHAR)*a - (UCHAR)*b;
+            if (!cmp) { index = ordinals[mid]; break; }
+            if (cmp < 0) high = mid - 1; else low = mid + 1;
+        }
+        if (index == (ULONG)-1) {             /* unsorted tables of hand-made images */
+            ULONG i;
+            for (i = 0; i < exp->NumberOfNames; ++i) {
+                const char *candidate = (const char *)(module->Base + names[i]);
+                const char *a = name, *b = candidate;
+                while (*a && *a == *b) ++a, ++b;
+                if (!*a && !*b) { index = ordinals[i]; break; }
+            }
+        }
+    }
+    if (index >= exp->NumberOfFunctions) return NULL;
+    rva = functions[index];
+    if (!rva) return NULL;
+    if (rva >= dir->VirtualAddress && rva < dir->VirtualAddress + dir->Size) {
+        char dll[WH_MAX_NAME];
+        const char *forward = (const char *)(module->Base + rva), *dot = forward;
+        ULONG n;
+        while (*dot && *dot != '.') ++dot;
+        n = (ULONG)(dot - forward);
+        if (!*dot || n + 5 > sizeof(dll)) return NULL;
+        WhCopy(dll, forward, n);
+        WhCopy(dll + n, ".sys", 5);
+        if (!WhStrICmp(dll, "ntoskrnl.sys")) WhCopy(dll, "ntoskrnl.exe", 13);
+        if (!WhStrICmp(dll, "hal.sys")) WhCopy(dll, "hal.dll", 8);
+        return WhResolveImport(dll, dot + 1);
+    }
+    return module->Base + rva;
+}
+
+PVOID WhSystemRoutine(const char *name)
+{
+    WH_MODULE *m = WhFindModule("ntoskrnl.exe");
+    PVOID p = m ? WhModuleExport(m, name, 0, FALSE) : NULL;
+    if (!p && (m = WhFindModule("hal.dll"))) p = WhModuleExport(m, name, 0, FALSE);
+    return p;
+}
+
+NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size)
+{
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK io;
+    FILE_STANDARD_INFORMATION info;
+    HANDLE file;
+    NTSTATUS status;
+    PVOID buffer;
+    *data = NULL;
+    InitializeObjectAttributes(&attributes, (PUNICODE_STRING)path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwCreateFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(status)) return status;
+    status = ZwQueryInformationFile(file, &io, &info, sizeof(info), FileStandardInformation);
+    if (NT_SUCCESS(status) && (info.EndOfFile.HighPart || info.EndOfFile.LowPart > 64 * 1024 * 1024))
+        status = STATUS_FILE_TOO_LARGE;
+    if (NT_SUCCESS(status)) {
+        buffer = WhAlloc(PagedPool, info.EndOfFile.LowPart);
+        if (!buffer) status = STATUS_INSUFFICIENT_RESOURCES;
+        else {
+            LARGE_INTEGER offset;
+            offset.QuadPart = 0;
+            status = ZwReadFile(file, NULL, NULL, NULL, &io, buffer, info.EndOfFile.LowPart, &offset, NULL);
+            if (NT_SUCCESS(status) && io.Information != info.EndOfFile.LowPart) status = STATUS_END_OF_FILE;
+            if (NT_SUCCESS(status)) { *data = buffer; *size = info.EndOfFile.LowPart; }
+            else WhFree(buffer);
+        }
+    }
+    ZwClose(file);
+    return status;
+}
+
+static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
+{
+    PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    LONG delta = (LONG)((ULONG_PTR)base - nt->OptionalHeader.ImageBase);
+    PUCHAR p, end;
+    if (!delta) return STATUS_SUCCESS;
+    if (!dir->VirtualAddress || !dir->Size) {
+        if (nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) return STATUS_ILLEGAL_DLL_RELOCATION;
+        return STATUS_SUCCESS;
+    }
+    if (dir->VirtualAddress + dir->Size > imageSize) return STATUS_INVALID_IMAGE_FORMAT;
+    p = base + dir->VirtualAddress;
+    end = p + dir->Size;
+    while (p + sizeof(IMAGE_BASE_RELOCATION) <= end) {
+        PIMAGE_BASE_RELOCATION block = (PIMAGE_BASE_RELOCATION)p;
+        ULONG count, i;
+        PUSHORT entry = (PUSHORT)(block + 1);
+        if (block->SizeOfBlock < sizeof(*block) || p + block->SizeOfBlock > end) break;
+        count = (block->SizeOfBlock - sizeof(*block)) / 2;
+        for (i = 0; i < count; ++i) {
+            ULONG type = entry[i] >> 12, offset = block->VirtualAddress + (entry[i] & 0xfff);
+            PUCHAR at = base + offset;
+            if (type == IMAGE_REL_BASED_ABSOLUTE) continue;
+            if (offset + 4 > imageSize) return STATUS_INVALID_IMAGE_FORMAT;
+            switch (type) {
+            case IMAGE_REL_BASED_HIGHLOW: *(PULONG)at += (ULONG)delta; break;
+            case IMAGE_REL_BASED_HIGH: *(PUSHORT)at = (USHORT)((((ULONG)*(PUSHORT)at << 16) + (ULONG)delta) >> 16); break;
+            case IMAGE_REL_BASED_LOW: *(PUSHORT)at = (USHORT)(*(PUSHORT)at + delta); break;
+            case IMAGE_REL_BASED_HIGHADJ:
+                if (i + 1 < count) {
+                    LONG v = (*(PUSHORT)at << 16) + (SHORT)entry[++i];
+                    *(PUSHORT)at = (USHORT)((v + delta + 0x8000) >> 16);
+                }
+                break;
+            default:
+                WhLog("host: relocation type %u not supported\n", type);
+                return STATUS_INVALID_IMAGE_FORMAT;
+            }
+        }
+        p += block->SizeOfBlock;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
+{
+    /* Export drivers next to the importing image, then in System32\Drivers. */
+    WCHAR path[260];
+    UNICODE_STRING u;
+    WH_MODULE *m;
+    ULONG i, cut = 0, n;
+    NTSTATUS status;
+    n = from->Length / 2u;
+    for (i = 0; i < n && i < 200; ++i) { path[i] = from->Buffer[i]; if (path[i] == L'\\') cut = i + 1; }
+    for (i = 0; dll[i] && cut + i < 250; ++i) path[cut + i] = (WCHAR)dll[i];
+    path[cut + i] = 0;
+    RtlInitUnicodeString(&u, path);
+    status = WhLoadImage(&u, dll, &m);
+    if (!NT_SUCCESS(status)) {
+        WhWcsCopy(path, L"\\SystemRoot\\System32\\Drivers\\", 260);
+        n = (ULONG)WhWcsLen(path);
+        for (i = 0; dll[i] && n + i < 250; ++i) path[n + i] = (WCHAR)dll[i];
+        path[n + i] = 0;
+        RtlInitUnicodeString(&u, path);
+        status = WhLoadImage(&u, dll, &m);
+    }
+    if (NT_SUCCESS(status)) {
+        typedef NTSTATUS (NTAPI *DLLINIT)(PUNICODE_STRING);
+        DLLINIT init = (DLLINIT)WhModuleExport(m, "DllInitialize", 0, FALSE);
+        if (init) init(&WhHostRegistryPath);
+    }
+    return status;
+}
+
+static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING path)
+{
+    PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    PIMAGE_IMPORT_DESCRIPTOR d;
+    PUCHAR base = module->Base;
+    ULONG missing = 0;
+    if (!dir->VirtualAddress || !dir->Size) return STATUS_SUCCESS;
+    for (d = (PIMAGE_IMPORT_DESCRIPTOR)(base + dir->VirtualAddress); d->Name; ++d) {
+        const char *dll = (const char *)(base + d->Name);
+        PULONG lookup = (PULONG)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        PULONG iat = (PULONG)(base + d->FirstThunk);
+        WH_MODULE *target = NULL;
+        BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
+                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll");
+        if (!virtualModule) {
+            target = WhFindModule(dll);
+            if (!target && NT_SUCCESS(loadDependency(dll, path))) target = WhFindModule(dll);
+            if (!target) { WhLog("host: %s: dependency %s not found\n", module->Name, dll); ++missing; continue; }
+        }
+        for (; *lookup; ++lookup, ++iat) {
+            PVOID address;
+            if (*lookup & IMAGE_ORDINAL_FLAG32) {
+                USHORT ordinal = (USHORT)(*lookup & 0xffff);
+                address = target ? WhModuleExport(target, NULL, ordinal, TRUE) : NULL;
+                if (!address) { WhLog("host: %s: unresolved %s!#%u\n", module->Name, dll, ordinal); ++missing; continue; }
+            } else {
+                const char *name = (const char *)(base + *lookup + 2);
+                address = target ? WhModuleExport(target, name, 0, FALSE) : WhResolveImport(dll, name);
+                if (!address) { WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name); ++missing; continue; }
+                if (!target) address = WhPortWrap(name, address);
+            }
+            *iat = (ULONG)(ULONG_PTR)address;
+        }
+    }
+    return missing ? STATUS_PROCEDURE_NOT_FOUND : STATUS_SUCCESS;
+}
+
+NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
+{
+    PVOID file;
+    ULONG size, imageSize, i;
+    PIMAGE_DOS_HEADER dos;
+    PIMAGE_NT_HEADERS nt, mapped;
+    PIMAGE_SECTION_HEADER section;
+    PUCHAR image;
+    WH_MODULE *module;
+    NTSTATUS status;
+    *out = NULL;
+    if ((module = WhFindModule(name))) { *out = module; return STATUS_SUCCESS; }
+    status = WhReadFile(path, &file, &size);
+    if (!NT_SUCCESS(status)) { WhLog("host: cannot read %Z (%x)\n", path, status); return status; }
+    status = STATUS_INVALID_IMAGE_FORMAT;
+    dos = file;
+    if (size < sizeof(*dos) || dos->e_magic != IMAGE_DOS_SIGNATURE || (ULONG)dos->e_lfanew > size - sizeof(*nt)) goto done;
+    nt = (PIMAGE_NT_HEADERS)((PUCHAR)file + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) goto done;
+    imageSize = (nt->OptionalHeader.SizeOfImage + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    if (!imageSize || imageSize > 32 * 1024 * 1024 || nt->OptionalHeader.SizeOfHeaders > size) goto done;
+    image = WhAlloc(NonPagedPool, imageSize);
+    if (!image) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
+    WhCopy(image, file, nt->OptionalHeader.SizeOfHeaders);
+    section = IMAGE_FIRST_SECTION(nt);
+    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        ULONG raw = section->SizeOfRawData, virt = section->Misc.VirtualSize ? section->Misc.VirtualSize : raw;
+        if (section->VirtualAddress + virt > imageSize) goto bad;
+        if (raw > virt) raw = virt;
+        if (raw && (section->PointerToRawData > size || raw > size - section->PointerToRawData)) goto bad;
+        if (raw) WhCopy(image + section->VirtualAddress, (PUCHAR)file + section->PointerToRawData, raw);
+    }
+    mapped = (PIMAGE_NT_HEADERS)(image + dos->e_lfanew);
+    status = relocate(image, mapped, imageSize);
+    if (!NT_SUCCESS(status)) goto bad;
+    module = addModule(name, image, imageSize, TRUE);
+    if (!module) { status = STATUS_INSUFFICIENT_RESOURCES; goto bad; }
+    module->Allocation = image;
+    status = link(module, mapped, path);
+    if (!NT_SUCCESS(status)) {
+        WH_MODULE **p;
+        for (p = &WhModules; *p; p = &(*p)->Next) if (*p == module) { *p = module->Next; break; }
+        WhFree(module);
+        goto bad;
+    }
+    WhLog("host: mapped %s at %p (%u bytes, alignment %x/%x)\n", name, image, imageSize,
+          nt->OptionalHeader.SectionAlignment, nt->OptionalHeader.FileAlignment);
+    *out = module;
+    goto done;
+bad:
+    WhFree(image);
+done:
+    WhFree(file);
+    return status;
+}

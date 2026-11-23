@@ -1,0 +1,54 @@
+Rebuilt distribution (bin/) and guest regression of the rebuilt images, QEMU only (worker WD2)
+
+Toolchain: GCC 13 (i686-w64-mingw32-gcc 13-win32) with MinGW-w64 11 headers, Open Watcom v2 in
+/opt/watcom, NASM, JWlink c1d62bc567324c144da7be7bab9d2bda96aa1bb3 built from source with
+GccUnix.mak, NSIS 3.11 (deb.debian.org nsis_3.11.orig.tar.gz, SHA-256
+9643566e50357918f23c0c4afdac0be8b5305b031b3aeb69f86c17a0a7eb469d) built from source with SCons 4.7.0
+and installer/nsis-i386.patch (Linux makensis; i386 ANSI zlib stub, nsDialogs and System plugins;
+Modern UI resources). Commands: see README "Build on Linux". qa/check_media.py: "PASS: all
+twenty-three executable files match the distribution floppy, loader headers and 16-color icons."
+make check: all host unit tests passed. The images differ from v1.0's bytes (different compiler).
+
+Final bin/ hashes (after merging wdm-midi):
+d543bdba954df9c68e34a6cf3b0d50b2bf9e8675183ca84acdb9161a9277cd0b  bin/WINWDM.IMA
+44929be624058ebc5d5d50b876dbbeac4bb66ad0d33ffba1946497af010bb4e1  bin/DESKTOP/SETUP.EXE
+95c1d8f72980d42dfe6fde7d99748308a274a7aeb6ee420a872dbaa954bb0e6d  bin/WIN3/SETUP.EXE
+ac712e49369798c71ec03f79ed58eaef917e78755bdfe66ad693d001ed19e722  bin/WIN3/WINWDM.386
+b59425e7e85b693277d760f980ea5c6191bce8e9c97ed0a8f124a43cb0e6e644  bin/NT3/SETUP.EXE
+d8f400df936d03a7881e72900e1a87fd5155325c6861046b067927f5a3bad90c  bin/NT3/WINWDM.SYS
+e40cfa1a25fc6193edbff08a0995e37506be0ee26eaa28eaa43379c2a010621c  bin/HOST/HOSTCTL.EXE
+e44cc01b41e9a2b00f25c8418462886c87ebdb3c0cdb068eeda5b1ee4ff87271  bin/HOST/WAVETEST.EXE
+c4ea35f7279800270ca719b5d8d993de9d070f77557c40cd9f4f292cf0b09b9c  bin/HOST/WDMHOST.SYS
+e8ea0e5b83016c20192bd37cf8f2c74dc43396f5c7743a474f8c94ba0a9e9917  bin/HOST/WDMWAVE.DLL
+
+Guest runs (one CPU, TCG; QEMU 8.2.2; pci-testdev attached). These used the same WIN3, NT3 and
+DESKTOP kernel images as above; DESKTOP\SETUP.EXE and HOST\* were rebuilt once more after the
+MIDI merge (host files only).
+
+Windows NT 4.0 build 1381 (vhd/nt4.raw copy): DESKTOP\SETUP.EXE /S /WDM=6.0 -> exit 0, WINWDM\HOST
+  held WDMHOST.SYS, HOSTCTL.EXE, WDMWAVE.DLL, WAVETEST.EXE; KITCHK /pci=6.0: "Kernel check PASS"
+  (seven-device dispatch, filter, PCI PnP/power counter reply 2, overlapped I/O); then
+  WINWDM\HOST\HOSTCTL install ICHAUD ..., start, wave install, WAVETEST play: 0 failure(s).
+Windows 98 FE (w9x/win98q.raw, qcow2 overlay, GetVersion 0xC0000A04): boot 1 start /w SETUP.EXE /S
+  /WDM=6.0 installed INFO.EXE, WINWDM.386 and UNINST.EXE; boot 2 KITCHK /pci=6.0: active 6.0,
+  "VMM deferred request error 0", PCI PnP/power/counter error 0, "Kernel check PASS".
+Windows 95 (w9x/win95q.raw, volume WIN95RTM, GetVersion 0xC0000004): the same two boots and the
+  same KITCHK result ("Kernel check PASS"); the New Hardware wizard for the PCI test device was
+  answered "Do not install a driver" by key presses.
+Windows 3.1 (win31/base.raw, qcow2 overlay, floppy = rebuilt WINWDM.IMA): boot 1 W16CHECK
+  /install=6.0 operated A:\WIN3\SETUP.EXE ("All six labels and the default passed. Setup installed
+  the selected target. PASS"); boot 2 W16CHECK /check=6.0: "Active target 6.0 / Enhanced mode,
+  filter, deferred I/O and PCI counter passed. PASS" (GetWinFlags 0x00000C29).
+Not rerun in this round: Windows 3.0, standard 3.11, WfW 3.11, Windows 95 OSR2, NT 3.51 (their
+  kernel sources did not change; only the compiler did). NT 3.50: its disk does not boot under
+  QEMU 8.2 (worker WD's run timed out with no output), so nothing was run there. The host and the
+  WinMM driver were run on NT 3.1 and NT 4.0 only (see host-winmm-nt.txt, host-kernel-services.txt).
+
+Final NT 4.0 smoke test of the merged host with ES1370MP.SYS (WaveCyclic, /quirks 2):
+  HOSTCTL selftest 0 failures; "subdevice Uart registered (4 pins)"; HOSTCTL midi: 3 packets
+  completed at 0, 300 and 400 ms as timed; HOSTCTL kstest Wave 44100: 0 failures.
+  WDMWAVE.DLL on this WaveCyclic pin did NOT work correctly: WAVETEST play reported every buffer
+  done but too early (4 x 250 ms of 48 kHz in 671 ms, positions above the queued data), "control"
+  had 1 failure (a 800 ms loop finished in 420 ms), and QEMU recorded tones at 490 - 960 Hz instead
+  of 997/1511 Hz. HOSTCTL's own KS client plays correctly on the same pin; the WinMM driver over
+  WaveCyclic ports needs more work (it was verified on ICHAUD.SYS's WavePci port only).

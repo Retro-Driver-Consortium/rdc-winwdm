@@ -1,0 +1,222 @@
+WINWDM driver host (WDMHOST.SYS): unchanged Microsoft ICHAUD.SYS on native NT, QEMU only
+
+QEMU 8.2.2 (TCG), -M pc -cpu pentium -m 64, IDE system disk, -device AC97 (8086:2415) with the wav
+audio backend at 48000 Hz. The guest ran src/qa/qaagent.c from Winlogon; src/qa/host_vm.py drove QEMU.
+
+Files
+1a301ddfe663bf2204fd905e45273b5780394cebb72faee3cfb46eb5a67ee12b  WDMHOST.SYS
+b63b4cc7c2ec211954ef273c76438ce3988db594c456fa39b9ffb1806f162b1f  HOSTCTL.EXE
+06f87017fd0ea01e6203418864c6819990edc85ee54ed8199e3f37ccc73a3f15  ichaud.sys
+a8377c50a29797ff829781060875411a0145cc2e4515419aa6bbfcd8fabee635  wdma_int.inf
+ICHAUD.SYS 4.90.2509.1 and WDMA_INT.INF were extracted from DRIVER6.CAB / WIN_18.CAB of the tester's
+Windows Me disk (same SHA-256 as the file of evidence/ich-audio-nt.txt). PE section and file alignment 0x20.
+
+Guest commands (AUTORUN.BAT)
+  HOSTCTL install ICHAUD <dir>\ICHAUD.SYS /inf <dir>\WDMA_INT.INF
+  HOSTCTL start      (demand start of the host service through the Service Control Manager)
+  HOSTCTL list
+  HOSTCTL play 3     (3 s of 16-bit 48 kHz stereo, 997 Hz left / 1511 Hz right, 12 x 25 ms
+                      KSSTREAM_HEADER packets in flight through IOCTL_KS_WRITE_STREAM)
+
+==================================================================
+Windows NT 4.0 Workstation build 1381 (vhd/nt4.raw copy)
+--- host log (QEMU debug console, port 0xE9) ---
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST
+host: kernel 4.00 at 80100000, HAL at 80010000
+host: loading ICHAUD from \DosDevices\C:\WDMQA\ICHAUD.SYS
+host: mapped ichaud.sys at 80545000 (36864 bytes, alignment 20/20)
+portcls: x_PcInitializeAdapterDriver 8054ee88
+host: ICHAUD DriverEntry -> 0
+host: ICHAUD matches PCI 0:4.0 PCI\VEN_8086&DEV_2415&SUBSYS_11001AF4&REV_01
+host:   interrupt line 11 -> vector 3b irql 16
+host:   port fc00 length 400
+host:   port c400 length 100
+portcls: x_PcAddAdapterDevice fdo 80550760 on 80544030, 3 subdevices
+host: ICHAUD AddDevice -> 0
+host: query capabilities -> 0
+portcls: StartDevice with 3 resources
+portcls: x_PcNewPort b4c90a2a-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: adapter power management 0
+portcls: x_PcNewPort b4c90a32-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: port kind 3 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 1 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 4 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 5 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 6 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 7 flow 2 communication 0 ranges 1 max 0
+portcls: subdevice Topology registered (8 pins, 18 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF0 -> \Device\WdmPdo0\Topology
+host: interface \DosDevices\WDMIF0 enabled (0)
+portcls: x_PcNewPort b4c90a54-5791-11d0-86f9-00a0c911b544 -> 0
+host: DMA adapter master=1 sg=1 max=10000 map registers=17
+portcls: port kind 1 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 1 ranges 7 max 1
+portcls:   pin 1 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 2 communication 1 ranges 7 max 1
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls: subdevice Wave registered (4 pins, 2 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF1 -> \Device\WdmPdo0\Wave
+host: interface \DosDevices\WDMIF1 enabled (0)
+portcls: physical connection pin 1 -> pin 0
+portcls: physical connection pin 7 -> pin 3
+portcls: StartDevice -> 0, 2 subdevice(s)
+host: ICHAUD start device -> 0
+host: ICHAUD started 1 device(s) (0)
+portcls: filter Topology opened
+portcls: filter Wave opened
+portcls: pin 0 create 48000 Hz, 2 channel(s), 16 bit
+host: common buffer 512 bytes at 80541b88 (541b88)
+portcls: NewStream -> 0 (dma 80550448, group 80543cc8)
+portcls: pin 0 STOP -> ACQUIRE: 0
+portcls: pin 0 ACQUIRE -> PAUSE: 0
+portcls: pin 0 PAUSE -> RUN: 0
+portcls: pin 0 RUN -> PAUSE: 0
+portcls: pin 0 PAUSE -> ACQUIRE: 0
+portcls: pin 0 ACQUIRE -> STOP: 0
+portcls: pin 0 closed, 576000 bytes queued, 576000 released
+--- client output (OUT.TXT, hardware ID list shortened) ---
+installed ICHAUD: C:\WDMQA\ICHAUD.SYS
+WDMHOST running
+\\.\WDMIF0 {6994AD04-93EF-11D0-A3CC-00A0C9223196} Topology -> \Device\WdmPdo0\Topology
+\\.\WDMIF1 {6994AD04-93EF-11D0-A3CC-00A0C9223196} Wave -> \Device\WdmPdo0\Wave
+node 0: volume set on 2 channel(s)
+node 1: mute set on 2 channel(s)
+node 3: volume set on 1 channel(s)
+node 4: mute set on 1 channel(s)
+node 5: volume set on 2 channel(s)
+node 6: mute set on 2 channel(s)
+node 7: volume set on 2 channel(s)
+node 8: mute set on 2 channel(s)
+node 10: volume set on 2 channel(s)
+node 11: mute set on 2 channel(s)
+node 13: volume set on 1 channel(s)
+node 14: volume set on 2 channel(s)
+node 15: volume set on 2 channel(s)
+node 16: volume set on 2 channel(s)
+node 17: volume set on 1 channel(s)
+filter \\.\WDMIF1: 4 pin factories
+  pin 0: data flow 1, communication 1, 7 data range(s)
+    audio: up to 2 channel(s), 16-16 bit, 48000-48000 Hz
+  pin 1: data flow 2, communication 0, 1 data range(s)
+  pin 2: data flow 2, communication 1, 7 data range(s)
+  pin 3: data flow 1, communication 0, 1 data range(s)
+pin 0 create: status 00000000
+position: play 576000, write 576000 bytes
+played 144000 of 144000 frames in 3005 ms
+--- QEMU recording ---
+Stereo PCM at 48000 Hz. Measured left 996.98 Hz and right 1511.02 Hz.
+tone 2.985 s, longest gap inside 0 ms (5 ms windows)
+
+==================================================================
+Windows NT 3.1 build 528 (nt31/base.raw copy, WINAUDIO.SYS removed from the copy)
+--- host log (QEMU debug console, port 0xE9) ---
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST
+host: ntoskrnl.exe found at 80100000 by address scan
+host: hal.dll found at 80400000 by address scan
+host: kernel 3.10 at 80100000, HAL at 80400000
+host: loading ICHAUD from \DosDevices\C:\WINAUDIO\TEST\ICHAUD.SYS
+host: mapped ichaud.sys at fe760000 (36864 bytes, alignment 20/20)
+portcls: x_PcInitializeAdapterDriver fe769c08
+host: ICHAUD DriverEntry -> 0
+host: HAL has no PCI handler, using configuration mechanism 1
+host: ICHAUD matches PCI 0:4.0 PCI\VEN_8086&DEV_2415&SUBSYS_11001AF4&REV_01
+host:   port c000 length 400
+host:   port c400 length 100
+host:   interrupt line 11 -> vector 3b irql 16
+portcls: x_PcAddAdapterDevice fdo fe75fe30 on fe75f090, 3 subdevices
+host: ICHAUD AddDevice -> 0
+host: query capabilities -> 0
+portcls: StartDevice with 3 resources
+portcls: x_PcNewPort b4c90a2a-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: adapter power management 0
+portcls: x_PcNewPort b4c90a32-5791-11d0-86f9-00a0c911b544 -> 0
+portcls: port kind 3 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 1 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 4 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 5 flow 1 communication 0 ranges 1 max 0
+portcls:   pin 6 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 7 flow 2 communication 0 ranges 1 max 0
+portcls: subdevice Topology registered (8 pins, 18 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF0 -> \Device\WdmPdo0\Topology
+host: interface \DosDevices\WDMIF0 enabled (0)
+portcls: x_PcNewPort b4c90a54-5791-11d0-86f9-00a0c911b544 -> 0
+host: DMA adapter master=1 sg=1 max=10000 map registers=16
+portcls: port kind 1 miniport Init -> 0
+portcls:   pin 0 flow 1 communication 1 ranges 7 max 1
+portcls:   pin 1 flow 2 communication 0 ranges 1 max 0
+portcls:   pin 2 flow 2 communication 1 ranges 7 max 1
+portcls:   pin 3 flow 1 communication 0 ranges 1 max 0
+portcls: subdevice Wave registered (4 pins, 2 nodes)
+host: interface 6994ad04-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF1 -> \Device\WdmPdo0\Wave
+host: interface \DosDevices\WDMIF1 enabled (0)
+portcls: physical connection pin 1 -> pin 0
+portcls: physical connection pin 7 -> pin 3
+portcls: StartDevice -> 0, 2 subdevice(s)
+host: ICHAUD start device -> 0
+host: ICHAUD started 1 device(s) (0)
+portcls: filter Topology opened
+portcls: filter Wave opened
+portcls: pin 0 create 48000 Hz, 2 channel(s), 16 bit
+host: common buffer 512 bytes at fe76f428 (7fd428)
+portcls: NewStream -> 0 (dma fe75f7c8, group fe76ae48)
+portcls: pin 0 STOP -> ACQUIRE: 0
+portcls: pin 0 ACQUIRE -> PAUSE: 0
+portcls: pin 0 PAUSE -> RUN: 0
+portcls: pin 0 RUN -> PAUSE: 0
+portcls: pin 0 PAUSE -> ACQUIRE: 0
+portcls: pin 0 ACQUIRE -> STOP: 0
+portcls: pin 0 closed, 576000 bytes queued, 576000 released
+--- client output (OUT.TXT, hardware ID list shortened) ---
+installed ICHAUD: C:\WINAUDIO\TEST\ICHAUD.SYS
+WDMHOST running
+\\.\WDMIF0 {6994AD04-93EF-11D0-A3CC-00A0C9223196} Topology -> \Device\WdmPdo0\Topology
+\\.\WDMIF1 {6994AD04-93EF-11D0-A3CC-00A0C9223196} Wave -> \Device\WdmPdo0\Wave
+node 0: volume set on 2 channel(s)
+node 1: mute set on 2 channel(s)
+node 3: volume set on 1 channel(s)
+node 4: mute set on 1 channel(s)
+node 5: volume set on 2 channel(s)
+node 6: mute set on 2 channel(s)
+node 7: volume set on 2 channel(s)
+node 8: mute set on 2 channel(s)
+node 10: volume set on 2 channel(s)
+node 11: mute set on 2 channel(s)
+node 13: volume set on 1 channel(s)
+node 14: volume set on 2 channel(s)
+node 15: volume set on 2 channel(s)
+node 16: volume set on 2 channel(s)
+node 17: volume set on 1 channel(s)
+filter \\.\WDMIF1: 4 pin factories
+  pin 0: data flow 1, communication 1, 7 data range(s)
+    audio: up to 2 channel(s), 16-16 bit, 48000-48000 Hz
+  pin 1: data flow 2, communication 0, 1 data range(s)
+  pin 2: data flow 2, communication 1, 7 data range(s)
+  pin 3: data flow 1, communication 0, 1 data range(s)
+pin 0 create: status 00000000
+position: play 576000, write 576000 bytes
+played 144000 of 144000 frames in 3015 ms
+--- QEMU recording ---
+Stereo PCM at 48000 Hz. Measured left 996.98 Hz and right 1511.02 Hz.
+tone 2.985 s, longest gap inside 0 ms (5 ms windows)
+
+==================================================================
+Repeatability
+NT 4.0: three runs during development, all played 144000 frames (997.07/1511.05 Hz,
+996.98/1511.02 Hz and the run above).
+NT 3.1: four runs with the final image. Three played 144000 frames (996.98/1511.02 Hz and the
+two runs above). One run stopped with STOP 0x0000000A (IRQL_NOT_LESS_OR_EQUAL, address c03b20d4
+read at IRQL 2 from ntoskrnl 80119ca9) after the host had started the device and before the
+first filter handle was opened; the stack held the host's dispatch routine. Not yet explained.
+
+Windows NT 3.50 SP3 (vhd/nt350.raw): not tested. Under the provided QEMU 8.2.2 the copy did not
+boot before WINWDM was involved: the stock kernel stopped with 0x50 during boot (pentium and 486
+CPU models), and the BOOT.INI default entry /KERNEL=NTKRCPU.EXE failed in the Windows 2000 NTLDR.
+The v1.0 report used QEMU 10.0.13. No NT 3.51 disk is available on this machine.

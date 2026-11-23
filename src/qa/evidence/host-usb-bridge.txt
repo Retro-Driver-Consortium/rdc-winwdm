@@ -1,0 +1,26 @@
+WINWDM driver host: bridge to WINUSB's NT client interface, first stage (src/host/husb.c,
+HOSTCTL usb), QEMU only
+
+What it does: at DriverEntry the host opens \Device\WinUsbDev of WINUSB (winusbnt.sys) and
+registers as a client of its interface (version 3; winusbcli.h). WINUSB reports every device it
+enumerates (and the ones already present at registration); the host records them in its
+callback and reads each device descriptor and GET_STATUS(device) through the bridge in a system
+worker thread (the callbacks must not block). For each device it names the hosted driver whose
+INF hardware ids contain USB\VID_vvvv&PID_pppp or USB\CLASS_cc. HOSTCTL usb prints the list.
+
+Not done yet (next stage): a USB physical device object for a matching hosted driver and the
+translation of its URBs (IOCTL_INTERNAL_USB_SUBMIT_URB) to the bridge's Control / Transfer /
+Submit calls. So no hosted USB WDM driver runs through WINUSB yet.
+
+Test, NT 4.0 (vhd/nt4.raw), QEMU qemu-xhci with usb-kbd and usb-tablet, WINUSB's winusbnt.sys
+installed with USBINST /install, the host at boot (HOSTCTL boot, ICHAUD.SYS as the hosted
+driver), after the restart HOSTCTL usb:
+
+USB devices through WINUSB: 2
+  1: 0627:0001 class 00/00/00 speed 2, 1 interface(s), "QEMU USB Keyboard"
+     device descriptor via bridge: status 0, bcdUSB 200, ep0 64 bytes, 1 configuration(s); GET_STATUS 0
+  2: 0627:0001 class 00/00/00 speed 2, 1 interface(s), "QEMU USB Tablet"
+     device descriptor via bridge: status 0, bcdUSB 200, ep0 64 bytes, 1 configuration(s); GET_STATUS 0
+host: WINUSB client interface version 3, register -> 0
+host: USB device 1 0627:0001 class 00 (QEMU USB Keyboard), descriptor 0, bcdUSB 200
+host: USB device 2 0627:0001 class 00 (QEMU USB Tablet), descriptor 0, bcdUSB 200

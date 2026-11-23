@@ -1,0 +1,54 @@
+WINWDM driver host: bridge to WINUSB, second stage (USB physical device objects, URB translation), QEMU only
+
+Test: /tmp script usb2.sh (copied below as steps). NT 4.0 (vhd/nt4.raw), QEMU (WINUSB's test build with
+src/tests/qemu/dev-bulkperf.c) qemu-xhci + usb-bulkperf (46F4:00B5), WINUSB's winusbnt.sys by USBINST /install,
+HOSTCTL install WKUSBT WKUSBT.SYS /inf WKUSBT.INF, HOSTCTL boot; after the restart HOSTCTL usb and HOSTCTL usbtest.
+WKUSBT.SYS (src/qa/usb_test_drv.c) is an ordinary WDM USB function driver; it imports USBD.SYS
+(USBD_ParseConfigurationDescriptorEx, USBD_CreateConfigurationRequestEx) from the host.
+
+USB devices through WINUSB: 1
+  1: 46F4:00B5 class 00/00/00 speed 3, 1 interface(s), "Bulk Perf Source/Sink"
+     device descriptor via bridge: status 0, bcdUSB 300, ep0 9 bytes, 1 configuration(s); GET_STATUS 1; INF match: WKUSBT
+host: NT 4.00, 1 hosted device(s)
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe4f1000
+host: kernel 4.00 at 80100000, HAL at 80010000
+host: loading WKUSBT from \SystemRoot\System32\drivers\WKUSBT.SYS
+host: mapped wkusbt.sys at 80671000 (24576 bytes, alignment 1000/1000)
+host: WKUSBT DriverEntry -> 0
+host: WKUSBT started 0 device(s) (c000000e)
+host: WINUSB client interface version 3, register -> 0
+host: WKUSBT AddDevice -> 0
+host: query capabilities -> 0
+host: WKUSBT start device -> 0
+host: WKUSBT on USB device 1 (46f4:00b5) -> 0
+host: USB device 1 46f4:00b5 class 00 (Bulk Perf Source/Sink), descriptor 0, bcdUSB 300, matches WKUSBT
+device descriptor: 00000000, 18 bytes, 46F4:00B5
+GET_DESCRIPTOR device (46F4:00B5)                    PASS
+GET_DESCRIPTOR configuration (9, then wTotalLength)  PASS
+  pipe 0: endpoint 81 type 2 max packet 1024 handle 55000181
+  pipe 1: endpoint 02 type 2 max packet 1024 handle 55000102
+  pipe 2: endpoint 83 type 3 max packet 8 handle 55000183
+SELECT_CONFIGURATION, three pipes                    PASS
+vendor request C0 01 (counters)                      PASS
+bulk OUT 4096 bytes                                  PASS
+bulk IN 4096 bytes (buffer)                          PASS
+bulk IN 4096 bytes (MDL)                             PASS
+  interrupt IN: 00000000, 8 bytes, counter 00000001
+interrupt IN 8 bytes                                 PASS
+four bulk INs in flight at once                      PASS
+  counters before: IN 0 OUT 0 bytes; after: IN 10240 OUT 4096 bytes
+the device saw 4096 bytes OUT, 4 x 4096 + 4 x 512 IN PASS
+GET_STATUS device                                    PASS
+  cancelled 64 KB bulk IN: status 00000000, 65536 bytes
+IoCancelIrp on a 64 KB bulk IN: it completes         PASS
+RESET_PIPE bulk IN                                   PASS
+bulk IN after the reset                              PASS
+RESULT PASS (0 failure(s))
+
+Notes: the label "4 x 4096 + 4 x 512 IN" of this run was wrong (the check is 2 x 4096 + 4 x 512 bytes:
+two 4096-byte INs and four of 512; the device counted 10240); corrected in usb_test_drv.c afterwards.
+The model answered the 64 KB bulk IN at once, so IoCancelIrp found it finished: the cancel path
+(cancel routine, WINUSB Cancel from a worker) was built but not exercised. The first run failed
+RESET_PIPE: QEMU's generic descriptor code stalls CLEAR_FEATURE(ENDPOINT_HALT); dev-bulkperf.c now
+answers it as a real device does (WINUSB src/tests/qemu), and the run above passed. Isochronous
+URBs are not translated (WINUSB's client interface has no isochronous transfers).
