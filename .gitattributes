@@ -1,3 +1,25 @@
+# Text is ASCII with CRLF line endings in the working tree (AGENTS.md,
+# "Commits and tracked text"); git stores it with LF.
+* text=auto eol=crlf
+
+# Built binaries, images and captured data are never converted (whether bin/
+# stays tracked is docs/roadmap.md, question 1).
+bin/** -text
+*.png -text
+*.ico -text
+*.bmp -text
+src/qa/evidence/*.bin -text
+
+# Files whose LF endings the build or a host relies on, each named in
+# scripts/check-text.py with its reason (docs/roadmap.md, question 4).
+SHA256SUMS text eol=lf
+src/installer/DISK.TXT text eol=lf
+src/installer/cloud-build.sh text eol=lf
+src/installer/mkmedia.sh text eol=lf
+src/installer/nsis-i386.patch text eol=lf
+src/qa/host_vm.py text eol=lf
+src/qa/w9x_boot.py text eol=lf
+
 # Keep the INF source portable and preserve the exact DOS file tested by Setup.
 src/installer/QEMUAUD.INF text eol=lf
 bin/FEAUDIO/QEMUAUD.INF -text whitespace=trailing-space,space-before-tab,cr-at-eol
