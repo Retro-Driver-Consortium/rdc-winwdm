@@ -1,2 +1,23 @@
+# Build outputs: the Makefile writes everything it builds under src/build.
+# bin/ is tracked as the maintainers placed it (docs/roadmap.md, question 1),
+# so no binary extension is ignored here: a new file there stays visible.
 /src/build/
+
+# Local reference material and toolchains: never tracked
+external/*
+!external/README.md
+tools/*
+!tools/README.md
+docs/references/*
+!docs/references/README.md
+
+# Guest disks and overlays of the QEMU runs
+*.qcow2
+
+# Signing keys
+*.pfx
+*.pvk
+
+# Python caches
 __pycache__/
+*.pyc

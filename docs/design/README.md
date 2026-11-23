@@ -1,0 +1,22 @@
+# Design records
+
+One numbered record per design, written and agreed before its code (`AGENTS.md`, "How work is done"). The records are agreed under the maintainers' blanket decision once an independent review agrees them (roadmap question 11); until then each is proposed, and its status line is updated when the record is next edited.
+
+## What a record contains
+
+- **A number and a title,** `NNNN-short-name.md`, numbered in the order the records are opened; a number is never reused.
+- **Its status:** proposed, agreed, or replaced (by which record). A record changes nothing until it is agreed.
+- **What it is:** the roadmap task it answers, and what it decides or proposes.
+- **What it rests on:** the decisions it follows (`docs/roadmap.md`, "Decided"), the records it builds on, and the sources it read, each named by version and commit or by file and SHA-256. What was not read is called not read.
+- **The design:** for each point, what exists, what is asked, and what is proposed. Options are listed where the choice is the maintainers', and the record's proposal is marked as a proposal.
+- **What changes, what stays, and how it will be tested,** with the readings named as on an emulator or on a machine.
+- **The open points and the questions for the maintainers,** each also a numbered question of `docs/roadmap.md`.
+
+A record carries no date, copies no code of another project, names no review tool, reviewer or review round and no development machine, and states no legal conclusion (`AGENTS.md`).
+
+## The records
+
+| Record | Title | Status | Roadmap task |
+|---|---|---|---|
+| [0001](0001-winwdm-as-found.md) | WINWDM as found | proposed | 0.2 |
+| [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | proposed (its decision the maintainers') | 6.1 |
