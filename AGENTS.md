@@ -33,7 +33,7 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/include` | The headers of the SDK and the private protocol between the kernel and its programs |
 | `src/host` | `WDMHOST.SYS`, the WDM driver host for NT 3.1 to 4.0: loader, kernel additions, Plug and Play manager, PortCls and KS, the bridge to WINUSB's NT client interface |
 | `src/mmdrv` | `WDMWAVE.DLL`, the WinMM wave driver over the host's KS filters |
-| `src/gui` | Setup, Info and Uninstall, for Program Manager (Win16 and NT 3.x) and Explorer |
+| `src/gui` | Setup, Info and Uninstall: Win16 for Windows 3.x, Win32 for NT 3.x's Program Manager and for Explorer |
 | `src/installer` | The build's scripts, the NSIS installer, the floppy image and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |

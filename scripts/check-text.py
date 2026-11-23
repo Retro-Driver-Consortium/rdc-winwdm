@@ -17,8 +17,9 @@ reader sees them:
 - A file in EXCEPTIONS below is held to the rule with one part relaxed, for
   the reason written beside it: LF endings where the build or a host relies
   on them (question 4), or bytes above 0x7F in a third-party notice. An entry
-  that names no listed file, and an LF entry that .gitattributes does not
-  give eol=lf, are faults, so the table cannot go stale unseen.
+  that names no listed file, one deleted from the working tree, one marked
+  -text, and an LF entry that .gitattributes does not give eol=lf are faults,
+  so no named file can escape the check unseen.
 
 Before any file is read the detector runs on cases in memory, each with the
 number of faults it must find; a detector whose catching has not been seen to
@@ -63,6 +64,47 @@ EXCEPTIONS = {
     "licenses/MinGW-w64.txt": (NON_ASCII, "a third-party notice; its contributors' "
                                           "names are written in UTF-8"),
 }
+
+
+def exception_faults(table, paths, deleted, text_attr, eol_attr):
+    """(path, why) for each entry of an exceptions table that would let a
+    file escape the check: one naming no listed file, one deleted from the
+    working tree, one .gitattributes marks -text (it would not be read at
+    all), and an LF entry .gitattributes does not give eol=lf."""
+    found = []
+    for rel in sorted(table):
+        kind = table[rel][0]
+        if rel not in paths:
+            found.append((rel, "named in EXCEPTIONS but not a listed file"))
+        elif rel in deleted:
+            found.append((rel, "named in EXCEPTIONS but deleted from the working tree"))
+        elif text_attr.get(rel) == "unset":
+            found.append((rel, "named in EXCEPTIONS but marked -text, so it would not be read"))
+        elif kind == LF and eol_attr.get(rel) != "lf":
+            found.append((rel, "kept with LF in EXCEPTIONS, but .gitattributes does not "
+                               "give it eol=lf"))
+    return found
+
+
+# The exception check's cases, on a fake listing: what each entry must give.
+EXCEPTIONS_FAKE = {
+    "ok-lf.sh": (LF, ""), "ok-hi.txt": (NON_ASCII, ""), "gone.sh": (LF, ""),
+    "deleted.sh": (LF, ""), "binary.sh": (LF, ""), "no-eol.sh": (LF, ""),
+}
+EXC_PATHS = ["ok-lf.sh", "ok-hi.txt", "deleted.sh", "binary.sh", "no-eol.sh"]
+EXC_DELETED = {"deleted.sh"}
+EXC_TEXT = {"ok-lf.sh": "set", "ok-hi.txt": "auto", "deleted.sh": "set",
+            "binary.sh": "unset", "no-eol.sh": "auto"}
+EXC_EOL = {"ok-lf.sh": "lf", "ok-hi.txt": "crlf", "deleted.sh": "lf",
+           "binary.sh": "lf", "no-eol.sh": "crlf"}
+EXCEPTION_CASES = [
+    ("an LF entry with eol=lf", "ok-lf.sh", 0),
+    ("a non-ASCII entry", "ok-hi.txt", 0),
+    ("an entry naming no listed file", "gone.sh", 1),
+    ("an entry deleted from the working tree", "deleted.sh", 1),
+    ("an entry marked -text", "binary.sh", 1),
+    ("an LF entry without eol=lf", "no-eol.sh", 1),
+]
 
 
 def faults(data, endings="crlf", ascii_only=True):
@@ -142,7 +184,14 @@ def self_test():
         print("ERROR: text check self-test: the place of a fault is not reported as "
               "offset 5, line 2, column 3. The detector is broken; nothing was checked.")
         return None
-    return len(CASES) + 1
+    for what, rel, want in EXCEPTION_CASES:
+        got = len(exception_faults({rel: EXCEPTIONS_FAKE[rel]}, EXC_PATHS, EXC_DELETED,
+                                   EXC_TEXT, EXC_EOL))
+        if got != want:
+            print("ERROR: text check self-test: %s: %d faults found, %d expected. "
+                  "The exception check is broken; nothing was checked." % (what, got, want))
+            return None
+    return len(CASES) + 1 + len(EXCEPTION_CASES)
 
 
 def git(root, args, stdin=None):
@@ -214,14 +263,8 @@ def main(argv):
     if text_attr is None or eol_attr is None:
         return 1
 
-    report = []
-    for rel in sorted(EXCEPTIONS):
-        kind = EXCEPTIONS[rel][0]
-        if rel not in paths:
-            report.append("  %s: named in EXCEPTIONS but not a listed file" % rel)
-        elif kind == LF and eol_attr.get(rel) != "lf":
-            report.append("  %s: kept with LF in EXCEPTIONS, but .gitattributes does not "
-                          "give it eol=lf" % rel)
+    report = ["  %s: %s" % (rel, why)
+              for rel, why in exception_faults(EXCEPTIONS, paths, deleted, text_attr, eol_attr)]
 
     checked = 0
     binary = 0
