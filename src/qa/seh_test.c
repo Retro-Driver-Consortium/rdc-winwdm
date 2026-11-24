@@ -48,10 +48,13 @@ static void survival(void)
         was, other, lost, lostWaits, waits, last);
 }
 
-/* Each service called with the other selector in FS: what FS is after it. */
-static ULONG keptBy(ULONG was, ULONG other, int which)
+/* Each service called with the other selector in FS: FS after the first call
+ * and after the second (the one that undoes it), and whether each ran. A
+ * second call that did not run because the first failed is told so. */
+struct kept { ULONG after, last; int first, second; };
+
+static void keptBy(ULONG was, ULONG other, int which, struct kept *k)
 {
-    ULONG after;
     PHYSICAL_ADDRESS bios;
     PVOID p;
     KEVENT event;
@@ -59,25 +62,26 @@ static ULONG keptBy(ULONG was, ULONG other, int which)
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES attributes;
     HANDLE key;
+    k->first = 1;
+    k->second = 0;
     setFs(other);
     switch (which) {
-    case 0: p = ExAllocatePool(NonPagedPool, 64); after = getFs(); setFs(other); if (p) ExFreePool(p); break;
-    case 1: bios.QuadPart = 0xf0000; p = MmMapIoSpace(bios, 4096, MmNonCached); after = getFs(); setFs(other); if (p) MmUnmapIoSpace(p, 4096); break;
+    case 0: p = ExAllocatePool(NonPagedPool, 64); k->after = getFs(); k->first = p != NULL; setFs(other); if (p) { ExFreePool(p); k->second = 1; } break;
+    case 1: bios.QuadPart = 0xf0000; p = MmMapIoSpace(bios, 4096, MmNonCached); k->after = getFs(); k->first = p != NULL; setFs(other); if (p) { MmUnmapIoSpace(p, 4096); k->second = 1; } break;
     case 2:
         RtlInitUnicodeString(&name, L"\\Registry\\Machine\\System");
         InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
-        if (NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &attributes))) { after = getFs(); setFs(other); ZwClose(key); }
-        else after = 0xdead;
+        k->first = NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &attributes));
+        k->after = getFs();
+        setFs(other);
+        if (k->first) { ZwClose(key); k->second = 1; }
         break;
-    case 3: KeInitializeEvent(&event, NotificationEvent, FALSE); KeSetEvent(&event, 0, FALSE); after = getFs(); break;
-    case 4: { KTIMER timer; LARGE_INTEGER due; due.QuadPart = -10000000; KeInitializeTimer(&timer); KeSetTimer(&timer, due, NULL); after = getFs(); setFs(other); KeCancelTimer(&timer); } break;
-    default: KeQuerySystemTime(&time); after = getFs(); break;
+    case 3: KeInitializeEvent(&event, NotificationEvent, FALSE); KeSetEvent(&event, 0, FALSE); k->after = getFs(); k->second = -1; break;
+    case 4: { KTIMER timer; LARGE_INTEGER due; due.QuadPart = -10000000; KeInitializeTimer(&timer); KeSetTimer(&timer, due, NULL); k->after = getFs(); setFs(other); KeCancelTimer(&timer); k->second = 1; } break;
+    default: KeQuerySystemTime(&time); k->after = getFs(); k->second = -1; break;
     }
-    {
-        ULONG last = getFs();
-        setFs(was);
-        return after == other && last == other ? 0 : (after != other ? after : last);
-    }
+    k->last = getFs();
+    setFs(was);
 }
 
 static void services(ULONG was, ULONG other)
@@ -86,8 +90,11 @@ static void services(ULONG was, ULONG other)
         "ZwOpenKey and ZwClose", "KeSetEvent", "KeSetTimer and KeCancelTimer", "KeQuerySystemTime" };
     int i;
     for (i = 0; i < 6; ++i) {
-        ULONG lost = keptBy(was, other, i);
-        DbgPrint("WKSEHT: %s with %x in FS: %s %x\n", names[i], other, lost ? "lost, then" : "kept", lost ? lost : other);
+        struct kept k;
+        keptBy(was, other, i, &k);
+        DbgPrint("WKSEHT: %s with %x in FS: first %s, FS %x (%s); second %s, FS %x (%s)\n", names[i], other,
+            k.first ? "ran" : "failed", k.after, k.after == other ? "kept" : "lost",
+            k.second > 0 ? "ran" : k.second < 0 ? "none" : "not called", k.last, k.last == other ? "kept" : "lost");
     }
 }
 
