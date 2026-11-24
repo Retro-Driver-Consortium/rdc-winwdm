@@ -181,13 +181,18 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
     return TRUE;
 }
 
+static VOID directoryClosed(PVOID body);
+
 static NTSTATUS NTAPI zwClose(HANDLE handle)
 {
     UCHAR kind;
     ULONG_PTR value;
     if (!WkHandleRemove(handle, &kind, &value)) return STATUS_INVALID_HANDLE;
-    if (kind == WK_HANDLE_KEY) WkPlatRegCloseKey((WK_HKEY)value);
-    else if (kind == WK_HANDLE_OBJECT) WkObjectDereference((PVOID)value);
+    if (kind == WK_HANDLE_KEY) WkRegCloseKey(value);
+    else if (kind == WK_HANDLE_OBJECT) {
+        if (WkObjectIs((PVOID)value, WK_OBJECT_DIRECTORY)) directoryClosed((PVOID)value);
+        WkObjectDereference((PVOID)value);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -301,6 +306,186 @@ PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name)
         name = entry->Value;
     }
     return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Directory objects                                                   */
+/* ------------------------------------------------------------------ */
+
+/* The name space is flat: a directory is a name of its own kind, and a
+ * device's name does not need its directory. What a directory object gives a
+ * driver here is its handle, the collision of names, and the name's life: as
+ * long as a handle is open, or until ZwMakeTemporaryObject for a permanent
+ * one. */
+#define WK_NAME_DIRECTORY 4
+
+typedef struct {
+    UNICODE_STRING Name;               /* empty once the name is gone, or for none */
+    ULONG Handles;
+    BOOLEAN Permanent;                 /* holds a reference of its own */
+} WK_DIRECTORY;
+
+static VOID dropDirectoryName(WK_DIRECTORY *directory)
+{
+    if (!directory->Name.Buffer) return;
+    WkNameRemove(&directory->Name, WK_NAME_DIRECTORY);
+    WkPoolFree(directory->Name.Buffer);
+    directory->Name.Buffer = NULL;
+    directory->Name.Length = 0;
+}
+
+static VOID removeDirectory(PVOID body) { dropDirectoryName(body); }
+
+static VOID directoryClosed(PVOID body)
+{
+    WK_DIRECTORY *directory = body;
+    if (--directory->Handles == 0 && !directory->Permanent) dropDirectoryName(directory);
+}
+
+static NTSTATUS newDirectory(PCUNICODE_STRING name, BOOLEAN permanent, WK_DIRECTORY **result)
+{
+    WK_DIRECTORY *directory = WkObjectCreate(sizeof(*directory), WK_OBJECT_DIRECTORY, removeDirectory);
+    NTSTATUS status;
+    if (!directory) return STATUS_INSUFFICIENT_RESOURCES;
+    if (name) {
+        UNICODE_STRING kept;
+        if (!copyName(name, &kept)) {
+            WkObjectDereference(directory);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        status = WkNameInsert(name, WK_NAME_DIRECTORY, directory);
+        if (!NT_SUCCESS(status)) {
+            WkPoolFree(kept.Buffer);
+            WkObjectDereference(directory);
+            return status;
+        }
+        directory->Name = kept;
+        if (permanent) {
+            directory->Permanent = TRUE;
+            WkObjectReference(directory);
+        }
+    }
+    *result = directory;
+    return STATUS_SUCCESS;
+}
+
+/* The directories NT has from boot, under which drivers put their own. */
+static VOID systemDirectories(VOID)
+{
+    static const char *const system[] = { "\\Device", "\\??", "\\DosDevices", "\\Driver", "\\Callback", "\\BaseNamedObjects" };
+    static BOOLEAN made;
+    ULONG i, n;
+    if (made) return;
+    made = TRUE;
+    for (i = 0; i < sizeof(system) / sizeof(system[0]); ++i) {
+        WCHAR text[24];
+        UNICODE_STRING name;
+        WK_DIRECTORY *directory;
+        for (n = 0; system[i][n]; ++n) text[n] = (WCHAR)system[i][n];
+        name.Buffer = text;
+        name.Length = name.MaximumLength = (USHORT)(n * sizeof(WCHAR));
+        if (NT_SUCCESS(newDirectory(&name, TRUE, &directory))) WkObjectDereference(directory);
+    }
+}
+
+/* The attributes' name as an absolute one, in pool; an empty one when they
+ * give none. */
+static NTSTATUS absoluteName(POBJECT_ATTRIBUTES attributes, UNICODE_STRING *full)
+{
+    PUNICODE_STRING name = attributes ? attributes->ObjectName : NULL;
+    const UNICODE_STRING *root = NULL;
+    ULONG_PTR value;
+    ULONG chars, n = 0, i;
+    full->Buffer = NULL;
+    full->Length = full->MaximumLength = 0;
+    if (!name || !name->Buffer || !name->Length) return STATUS_SUCCESS;
+    if (attributes->RootDirectory) {
+        if (!WkHandleLookup(attributes->RootDirectory, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
+        if (!WkObjectIs((PVOID)value, WK_OBJECT_DIRECTORY)) return STATUS_OBJECT_TYPE_MISMATCH;
+        root = &((WK_DIRECTORY *)value)->Name;
+        if (!root->Buffer || name->Buffer[0] == '\\') return STATUS_OBJECT_PATH_SYNTAX_BAD;
+    } else if (name->Buffer[0] != '\\') return STATUS_OBJECT_PATH_SYNTAX_BAD;
+    chars = name->Length / sizeof(WCHAR) + (root ? root->Length / sizeof(WCHAR) + 1 : 0);
+    if (chars > 0x7ffe) return STATUS_NAME_TOO_LONG;
+    full->Buffer = WkPoolAllocate((chars + 1) * sizeof(WCHAR));
+    if (!full->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    if (root) {
+        for (i = 0; i < root->Length / sizeof(WCHAR); ++i) full->Buffer[n++] = root->Buffer[i];
+        full->Buffer[n++] = '\\';
+    }
+    for (i = 0; i < name->Length / sizeof(WCHAR); ++i) full->Buffer[n++] = name->Buffer[i];
+    full->Buffer[n] = 0;
+    full->Length = (USHORT)(n * sizeof(WCHAR));
+    full->MaximumLength = (USHORT)(full->Length + sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
+/* TRUE when the name's parent is the root or a directory that is there. */
+static BOOLEAN parentThere(PCUNICODE_STRING name)
+{
+    UNICODE_STRING parent = *name;
+    WK_NAME *entry;
+    while (parent.Length && parent.Buffer[parent.Length / sizeof(WCHAR) - 1] != '\\') parent.Length -= sizeof(WCHAR);
+    if (parent.Length <= sizeof(WCHAR)) return TRUE;
+    parent.Length -= sizeof(WCHAR);
+    entry = findName(&parent);
+    return entry && entry->Kind == WK_NAME_DIRECTORY;
+}
+
+static NTSTATUS NTAPI zwCreateDirectoryObject(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    ULONG flags = attributes ? attributes->Attributes : 0;
+    WK_DIRECTORY *directory = NULL;
+    UNICODE_STRING name;
+    NTSTATUS status;
+    (void)access;
+    if (!handle) return STATUS_INVALID_PARAMETER;
+    *handle = NULL;
+    systemDirectories();
+    status = absoluteName(attributes, &name);
+    if (!NT_SUCCESS(status)) return status;
+    if (name.Buffer) {
+        WK_NAME *entry = findName(&name);
+        if (entry && !(flags & OBJ_OPENIF)) status = STATUS_OBJECT_NAME_COLLISION;
+        else if (entry && entry->Kind != WK_NAME_DIRECTORY) status = STATUS_OBJECT_TYPE_MISMATCH;
+        else if (entry) {
+            directory = entry->Value;
+            WkObjectReference(directory);
+            status = STATUS_OBJECT_NAME_EXISTS;
+        } else if (!parentThere(&name)) status = STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    if (NT_SUCCESS(status) && !directory)
+        status = newDirectory(name.Buffer ? &name : NULL, (flags & OBJ_PERMANENT) != 0, &directory);
+    WkPoolFree(name.Buffer);
+    if (!NT_SUCCESS(status)) return status;
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)directory);
+    if (*handle) {
+        ++directory->Handles;
+        return status;
+    }
+    /* Nothing but this call has seen a directory it made. */
+    if (status != STATUS_OBJECT_NAME_EXISTS && directory->Permanent) {
+        directory->Permanent = FALSE;
+        WkObjectDereference(directory);
+    }
+    WkObjectDereference(directory);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* Only directories are made permanent here; any other object already has the
+ * life the call asks for. */
+static NTSTATUS NTAPI zwMakeTemporaryObject(HANDLE handle)
+{
+    ULONG_PTR value;
+    if (!WkHandleLookup(handle, 0, &value)) return STATUS_INVALID_HANDLE;
+    if (WkHandleLookup(handle, WK_HANDLE_OBJECT, &value) && WkObjectIs((PVOID)value, WK_OBJECT_DIRECTORY)) {
+        WK_DIRECTORY *directory = (WK_DIRECTORY *)value;
+        if (directory->Permanent) {
+            directory->Permanent = FALSE;
+            WkObjectDereference(directory);    /* the handle still holds it */
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 /* ------------------------------------------------------------------ */
@@ -664,6 +849,8 @@ const WK_EXPORT WkObjectExports[] = {
     { "ObReferenceObjectByPointer", (PVOID)obReferenceObjectByPointer },
     { "ObReferenceObjectByHandle", (PVOID)obReferenceObjectByHandle },
     { "ZwClose", (PVOID)zwClose },
+    { "ZwCreateDirectoryObject", (PVOID)zwCreateDirectoryObject },
+    { "ZwMakeTemporaryObject", (PVOID)zwMakeTemporaryObject },
     { "NtClose", (PVOID)zwClose },
     { "ExCreateCallback", (PVOID)exCreateCallback },
     { "ExRegisterCallback", (PVOID)exRegisterCallback },

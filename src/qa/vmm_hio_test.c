@@ -28,7 +28,7 @@ VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { return 0; }
 VOID WkPlatRestore(ULONG t) { (void)t; }
 VOID WkPlatDebug(PCSTR text) { (void)text; }
-LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; return 0; }
+VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))

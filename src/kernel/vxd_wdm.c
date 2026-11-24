@@ -17,7 +17,15 @@
 static PVOID service(const char *name) { return WkLoaderLookup("ntoskrnl.exe", name); }
 
 void *WkRtlAllocate(unsigned long bytes) { return WkPoolAllocate(bytes); }
+PVOID WkSvcAllocate(ULONG bytes) { return WkPoolAllocate(bytes); }
 VOID WkSvcFree(PVOID block) { WkPoolFree(block); }
+PVOID WkSvcThread(VOID) { return WkSchedCurrentThread(); }
+BOOLEAN WkSvcCanWait(VOID) { return WkIrql <= APC_LEVEL && (WkSchedInThread() || !WkSchedInPass()); }
+VOID WkSvcInitializeEvent(PKEVENT event) { WvKeInitializeEvent(event, SynchronizationEvent, FALSE); }
+VOID WkSvcSignal(PKEVENT event) { WvKeSetEvent(event, IO_NO_INCREMENT, FALSE); }
+VOID WkSvcWait(PKEVENT event) { WvKeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL); }
+VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
+VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
 KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
 VOID WkSvcUnlock(KIRQL old) { WvKfLowerIrql(old); }
 
@@ -651,6 +659,108 @@ static NTSTATUS NTAPI ioAttachDevice(PDEVICE_OBJECT source, PUNICODE_STRING targ
     return *attached ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
 }
 
+/* ------------------------------------------------------------------ */
+/* Sections: the one section there is, \Device\PhysicalMemory             */
+/* ------------------------------------------------------------------ */
+
+/* A view is at a system address, for ring-0 code: no program of Windows 95
+ * is given one. The VMM maps physical memory and cannot unmap it, so a view
+ * let go keeps its address for the next view of the same range. */
+#define VIEW_UNIT 0x10000UL            /* NT's allocation granularity */
+typedef struct _WK_VIEW {
+    struct _WK_VIEW *Next;
+    ULONG Physical, Bytes;
+    PUCHAR Base;
+    BOOLEAN Open;
+} WK_VIEW;
+static WK_VIEW *views;
+static PVOID physicalMemory;           /* the section object, while one is open */
+
+static VOID removeSection(PVOID body) { if (physicalMemory == body) physicalMemory = NULL; }
+
+static NTSTATUS NTAPI zwOpenSection(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    static const char wanted[] = "\\DEVICE\\PHYSICALMEMORY";
+    PUNICODE_STRING name = attributes ? attributes->ObjectName : NULL;
+    ULONG i;
+    (void)access;
+    if (!handle) return STATUS_INVALID_PARAMETER;
+    *handle = NULL;
+    if (!name || !name->Buffer || attributes->RootDirectory) return STATUS_OBJECT_NAME_NOT_FOUND;
+    for (i = 0; wanted[i] && i < name->Length / sizeof(WCHAR) && fold(name->Buffer[i]) == (WCHAR)wanted[i]; ++i) ;
+    if (wanted[i] || i != name->Length / sizeof(WCHAR)) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (physicalMemory) WkObjectReference(physicalMemory);
+    else physicalMemory = WkObjectCreate(sizeof(ULONG), WK_OBJECT_OTHER, removeSection);
+    if (!physicalMemory) return STATUS_INSUFFICIENT_RESOURCES;
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)physicalMemory);
+    if (*handle) return STATUS_SUCCESS;
+    WkObjectDereference(physicalMemory);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* The offset goes down to 64 KB and the view grows by as much, so that the
+ * caller finds its bytes at base + (what it asked for - the offset it gets),
+ * as on NT. */
+static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *base, ULONG_PTR zeroBits, SIZE_T commit,
+    PLARGE_INTEGER offset, PSIZE_T size, SECTION_INHERIT inherit, ULONG type, ULONG protect)
+{
+    ULONG_PTR object;
+    ULONG physical = 0, below, bytes;
+    WK_VIEW *view;
+    (void)commit; (void)inherit; (void)type; (void)protect;
+    if (!WkHandleLookup(section, WK_HANDLE_OBJECT, &object)) return STATUS_INVALID_HANDLE;
+    if (!object || (PVOID)object != physicalMemory) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (!base || !size) return STATUS_INVALID_PARAMETER;
+    /* The current process alone, and an address of the system's choice: the
+     * high address bits are never zero. */
+    if (process != (HANDLE)(LONG_PTR)-1) return STATUS_INVALID_HANDLE;
+    if (*base) return STATUS_CONFLICTING_ADDRESSES;
+    if (zeroBits > 20) return STATUS_INVALID_PARAMETER_4;
+    if (zeroBits) return STATUS_NO_MEMORY;
+    if (offset) {
+        if (offset->QuadPart < 0 || offset->QuadPart > 0xffffffffLL) return STATUS_INVALID_VIEW_SIZE;
+        physical = offset->LowPart;
+    }
+    below = physical & (VIEW_UNIT - 1);
+    physical -= below;
+    /* "To the end of the section" would be all 4 GB. */
+    if (!*size || *size > 0x7fffffffUL) return STATUS_INVALID_VIEW_SIZE;
+    bytes = (ULONG)((*size + below + 4095) & ~(SIZE_T)4095);
+    if (bytes > (ULONGLONG)0x100000000ULL - physical) return STATUS_INVALID_VIEW_SIZE;
+    for (view = views; view; view = view->Next)
+        if (!view->Open && view->Physical == physical && view->Bytes == bytes) break;
+    if (!view) {
+        view = WkPoolAllocate(sizeof(*view));
+        if (!view) return STATUS_INSUFFICIENT_RESOURCES;
+        view->Base = WkPlatMapPhysical(physical, bytes);
+        if (!view->Base) {
+            WkPoolFree(view);
+            return STATUS_NO_MEMORY;
+        }
+        view->Physical = physical;
+        view->Bytes = bytes;
+        view->Next = views;
+        views = view;
+    }
+    view->Open = TRUE;
+    *base = view->Base;
+    *size = bytes;
+    if (offset) offset->QuadPart = physical;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI zwUnmapViewOfSection(HANDLE process, PVOID address)
+{
+    WK_VIEW *view;
+    if (process != (HANDLE)(LONG_PTR)-1) return STATUS_INVALID_HANDLE;
+    for (view = views; view; view = view->Next)
+        if (view->Open && (PUCHAR)address >= view->Base && (ULONG_PTR)((PUCHAR)address - view->Base) < view->Bytes) {
+            view->Open = FALSE;
+            return STATUS_SUCCESS;
+        }
+    return STATUS_NOT_MAPPED_VIEW;
+}
+
 /* Object types: ObReferenceObjectByHandle and ByPointer take any. */
 static UCHAR typeBodies[3];
 static PVOID eventType = &typeBodies[0], semaphoreType = &typeBodies[1], fileType = &typeBodies[2];
@@ -700,6 +810,9 @@ const WK_EXPORT WkWdmExports[] = {
     { "MmCreateMdl", (PVOID)mmCreateMdl },
     { "MmGetSystemRoutineAddress", (PVOID)mmGetSystemRoutineAddress },
     { "IoAttachDevice", (PVOID)ioAttachDevice },
+    { "ZwOpenSection", (PVOID)zwOpenSection },
+    { "ZwMapViewOfSection", (PVOID)zwMapViewOfSection },
+    { "ZwUnmapViewOfSection", (PVOID)zwUnmapViewOfSection },
     { "ExEventObjectType", (PVOID)&eventType },
     { "ExSemaphoreObjectType", (PVOID)&semaphoreType },
     { "IoFileObjectType", (PVOID)&fileType },

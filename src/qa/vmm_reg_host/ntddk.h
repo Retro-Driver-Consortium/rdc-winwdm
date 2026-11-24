@@ -133,4 +133,27 @@ typedef struct _CALLBACK_OBJECT *PCALLBACK_OBJECT;
 
 #define STATUS_UNMAPPABLE_CHARACTER ((NTSTATUS)0xC0000162L)
 
+/* Design record 0005's second part. */
+#ifndef OBJ_PERMANENT
+#define OBJ_PERMANENT 0x00000010L
+#endif
+#ifndef STATUS_OBJECT_NAME_EXISTS
+#define STATUS_OBJECT_NAME_EXISTS ((NTSTATUS)0x40000000L)
+#endif
+#ifndef STATUS_OBJECT_PATH_NOT_FOUND
+#define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xc000003aL)
+#endif
+#ifndef STATUS_OBJECT_PATH_SYNTAX_BAD
+#define STATUS_OBJECT_PATH_SYNTAX_BAD ((NTSTATUS)0xc000003bL)
+#endif
+#ifndef STATUS_NAME_TOO_LONG
+#define STATUS_NAME_TOO_LONG ((NTSTATUS)0xc0000106L)
+#endif
+#ifndef STATUS_CANNOT_DELETE
+#define STATUS_CANNOT_DELETE ((NTSTATUS)0xc0000121L)
+#endif
+typedef struct { LARGE_INTEGER LastWriteTime; ULONG TitleIndex, ClassOffset, ClassLength, NameLength; WCHAR Name[1]; } KEY_NODE_INFORMATION;
+typedef struct { LARGE_INTEGER LastWriteTime; ULONG TitleIndex, ClassOffset, ClassLength, SubKeys, MaxNameLen, MaxClassLen,
+    Values, MaxValueNameLen, MaxValueDataLen; WCHAR Class[1]; } KEY_FULL_INFORMATION;
+
 #endif

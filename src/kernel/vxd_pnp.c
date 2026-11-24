@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_pnp.h"
+#include "wdmnotify.h"
 
 #define WK_REG_SZ 1
 #define WK_NAME_CHARS 64
@@ -26,7 +27,7 @@ enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUE
     REQUEST_QUERY, REQUEST_CANCEL };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
-enum { REQUEST_PREREMOVE = 20 };
+enum { REQUEST_PREREMOVE = 20, REQUEST_NOTICES };
 
 typedef struct _WK_IMAGE {
     struct _WK_IMAGE *Next;
@@ -83,13 +84,30 @@ typedef struct {
     WK_SYNC *Sync;                     /* NULL for work nobody waits for */
 } WK_REQUEST;
 
+/* An interface is its device, class and reference string: registered again
+ * it is the same entry, with the same link, when its device has come back
+ * too (a device with no id of its own is not known again). */
 typedef struct _WK_INTERFACE {
     struct _WK_INTERFACE *Next;
+    GUID Class;
+    char DeviceId[200];
+    char *Reference;                   /* "" for none */
     UNICODE_STRING Link;               /* \??\WDMIF#... */
     UNICODE_STRING Device;             /* \Device\WinWdmIf<n>, the PDO's name for it */
-    PDEVICE_OBJECT Pdo;
+    PDEVICE_OBJECT Pdo;                /* NULL while its device is gone */
     BOOLEAN Enabled;
 } WK_INTERFACE;
+
+/* An interface's change, told in the PnP thread: the routines a driver
+ * registered must not run inside another driver's IoSetDeviceInterfaceState. */
+typedef struct _WK_NOTICE {
+    struct _WK_NOTICE *Next;
+    GUID Class;
+    BOOLEAN Arrival;
+    ULONG Sequence;
+    UNICODE_STRING Link;
+} WK_NOTICE;
+static WK_NOTICE *notices;
 
 static WK_NODE *nodes;
 static WK_IMAGE *images;
@@ -807,6 +825,8 @@ static VOID freeNodeIds(WK_NODE *node)
     node->IdDevice = node->IdInstance = node->IdHardware = node->IdCompatible = node->Description = NULL;
 }
 
+static VOID nodeInterfacesGone(WK_NODE *node);
+
 static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
 {
     WK_NODE *child;
@@ -818,7 +838,9 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         if (node->Image && node->Image->Devices) --node->Image->Devices;
     } else if (node->Pdo && !node->OwnPdo)
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    nodeInterfacesGone(node);
     node->State = NODE_REMOVED;
+    WkNotifyTarget(node, WK_TARGET_COMPLETE);
     if (node->Devnode && node->Parent) WkCmRemoveSubTree(node->Devnode, 0);
     if (node->Pdo) {
         if (node->OwnPdo) WvIoDeleteDevice(node->Pdo);
@@ -939,10 +961,18 @@ static NTSTATUS queryNode(WK_NODE *node, ULONG what)
                     return status;
                 }
             }
-    status = simplePnp(node, what == QUERY_STOP ? IRP_MN_QUERY_STOP_DEVICE : IRP_MN_QUERY_REMOVE_DEVICE);
-    plog("%s: %s %08lx", node->DeviceId, what == QUERY_STOP ? "QUERY_STOP_DEVICE" : "QUERY_REMOVE_DEVICE", status);
+    /* Those that asked to be told of the device are asked before its stack. */
+    status = what == QUERY_REMOVE ? WkNotifyTarget(node, WK_TARGET_QUERY_REMOVE) : STATUS_SUCCESS;
+    if (!NT_SUCCESS(status)) plog("%s: removal refused by a notification, %08lx", node->DeviceId, status);
+    else {
+        status = simplePnp(node, what == QUERY_STOP ? IRP_MN_QUERY_STOP_DEVICE : IRP_MN_QUERY_REMOVE_DEVICE);
+        plog("%s: %s %08lx", node->DeviceId, what == QUERY_STOP ? "QUERY_STOP_DEVICE" : "QUERY_REMOVE_DEVICE", status);
+        if (!NT_SUCCESS(status)) {
+            simplePnp(node, what == QUERY_STOP ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE);
+            if (what == QUERY_REMOVE) WkNotifyTarget(node, WK_TARGET_CANCELLED);
+        }
+    }
     if (!NT_SUCCESS(status)) {
-        simplePnp(node, what == QUERY_STOP ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE);
         /* The children already agreed to the removal: they are told too. */
         if (what == QUERY_REMOVE)
             for (child = nodes; child; child = child->Next)
@@ -964,6 +994,7 @@ static VOID cancelNode(WK_NODE *node)
     if (node->QueryRemove) {
         plog("%s: CANCEL_REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_CANCEL_REMOVE_DEVICE));
         node->QueryRemove = FALSE;
+        WkNotifyTarget(node, WK_TARGET_CANCELLED);
         for (child = nodes; child; child = child->Next)
             if (child->Parent == node) cancelNode(child);
     }
@@ -1058,6 +1089,17 @@ static VOID shutdownAll(VOID)
 
 static PVOID pnpThreadObject;          /* the PnP thread, for runSync's identity check */
 
+static VOID tellNotices(VOID)
+{
+    WK_NOTICE *notice;
+    while ((notice = notices) != NULL) {
+        notices = notice->Next;
+        WkNotifyInterface(NULL, &notice->Class, &notice->Link, notice->Arrival, notice->Sequence);
+        WkPoolFree(notice->Link.Buffer);
+        WkPoolFree(notice);
+    }
+}
+
 static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
 {
     switch (kind) {
@@ -1068,6 +1110,7 @@ static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
     case REQUEST_QUERY: return queryNode(node, argument);
     case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
     case REQUEST_PREREMOVE: return preremove(node);
+    case REQUEST_NOTICES: tellNotices(); return STATUS_SUCCESS;
     case REQUEST_SHUTDOWN: shutdownAll(); shutdownDone = 1; return STATUS_SUCCESS;
     default: return STATUS_INVALID_PARAMETER;
     }
@@ -1496,13 +1539,40 @@ static VOID hexGuid(char *out, const GUID *guid)
 static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *guid, PUNICODE_STRING reference,
     PUNICODE_STRING link)
 {
-    WK_INTERFACE *entry;
-    char text[96], number[8], guidText[40];
+    WK_INTERFACE *entry, **tail;
+    WK_NODE *node = nodeOfPdo(pdo);
+    char text[96], number[8], guidText[40], *referenceText, *full;
     ULONG n;
-    (void)reference;
-    if (!pdo || !guid || !link) return STATUS_INVALID_PARAMETER;
+    if (!guid || !link) return STATUS_INVALID_PARAMETER;
+    if (!node) return STATUS_INVALID_DEVICE_REQUEST;
+    link->Buffer = NULL;
+    link->Length = link->MaximumLength = 0;
+    n = reference && reference->Buffer ? reference->Length / sizeof(WCHAR) : 0;
+    /* MAX_PATH characters, the 98 SE DDK's limit; in ASCII (D11). */
+    if (n > 260) return STATUS_INVALID_PARAMETER;
+    referenceText = WkPoolAllocate(n + 1);
+    if (!referenceText) return STATUS_INSUFFICIENT_RESOURCES;
+    if (n && !WkUnicodeToAnsi(reference, referenceText, n + 1)) {
+        WkPoolFree(referenceText);
+        return STATUS_INVALID_PARAMETER;
+    }
+    for (entry = interfaces; entry; entry = entry->Next)
+        if (sameGuid(&entry->Class, guid) && same(entry->Reference, referenceText) &&
+            (entry->Pdo ? entry->Pdo == node->Pdo : node->DeviceId[0] && same(entry->DeviceId, node->DeviceId))) break;
+    if (entry) {
+        WkPoolFree(referenceText);
+        link->Buffer = copyWide(entry->Link.Buffer, entry->Link.Length / 2 + 1);
+        if (!link->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+        link->Length = entry->Link.Length;
+        link->MaximumLength = entry->Link.MaximumLength;
+        entry->Pdo = node->Pdo;
+        return STATUS_SUCCESS;
+    }
     entry = WkPoolAllocate(sizeof(*entry));
-    if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!entry) {
+        WkPoolFree(referenceText);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     n = ++interfaceCount;
     number[0] = (char)('0' + n / 100 % 10);
     number[1] = (char)('0' + n / 10 % 10);
@@ -1514,9 +1584,20 @@ static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *
     append(text, sizeof(text), guidText);
     append(text, sizeof(text), "#");
     append(text, sizeof(text), number);
-    entry->Link.Buffer = widen(text);
-    entry->Link.Length = (USHORT)(length(text) * sizeof(WCHAR));
-    entry->Link.MaximumLength = (USHORT)(entry->Link.Length + sizeof(WCHAR));
+    /* The reference string is a path component of the link's. */
+    n = length(text) + 1 + length(referenceText) + 1;
+    full = WkPoolAllocate(n);
+    if (full) {
+        append(full, n, text);
+        if (referenceText[0]) {
+            append(full, n, "\\");
+            append(full, n, referenceText);
+        }
+        entry->Link.Buffer = widen(full);
+        entry->Link.Length = (USHORT)(length(full) * sizeof(WCHAR));
+        entry->Link.MaximumLength = (USHORT)(entry->Link.Length + sizeof(WCHAR));
+        WkPoolFree(full);
+    }
     text[0] = 0;
     append(text, sizeof(text), "\\Device\\WinWdmIf");
     append(text, sizeof(text), number);
@@ -1528,39 +1609,216 @@ static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *
         WkPoolFree(entry->Link.Buffer);
         WkPoolFree(entry->Device.Buffer);
         WkPoolFree(link->Buffer);
+        WkPoolFree(referenceText);
         WkPoolFree(entry);
         link->Buffer = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     link->Length = entry->Link.Length;
     link->MaximumLength = entry->Link.MaximumLength;
-    entry->Pdo = pdo;
-    entry->Next = interfaces;
-    interfaces = entry;
-    {
-        char a[96];
-        WkUnicodeToAnsi(&entry->Link, a, sizeof(a));
-        plog("interface %s registered", a);
-    }
+    entry->Pdo = node->Pdo;
+    entry->Class = *guid;
+    entry->Reference = referenceText;
+    copy(entry->DeviceId, node->DeviceId, sizeof(entry->DeviceId));
+    for (tail = &interfaces; *tail; tail = &(*tail)->Next) ;
+    *tail = entry;                     /* in the order of their registration */
+    plog("interface %s registered", text);
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+static VOID noticeChange(WK_INTERFACE *entry, BOOLEAN arrival)
+{
+    WK_NOTICE *notice = WkPoolAllocate(sizeof(*notice)), **tail;
+    if (notice) notice->Link.Buffer = copyWide(entry->Link.Buffer, entry->Link.Length / 2 + 1);
+    if (!notice || !notice->Link.Buffer) {
+        WkPoolFree(notice);
+        plog("no memory to tell of an interface");
+        return;
+    }
+    notice->Link.Length = entry->Link.Length;
+    notice->Link.MaximumLength = entry->Link.MaximumLength;
+    notice->Class = entry->Class;
+    notice->Arrival = arrival;
+    notice->Sequence = WkNotifySequence();
+    for (tail = &notices; *tail; tail = &(*tail)->Next) ;
+    *tail = notice;
+    queue(REQUEST_NOTICES, NULL);
+}
+
+static VOID disable(WK_INTERFACE *entry)
+{
+    WkNameRemove(&entry->Link, WK_NAME_LINK);
+    WkNameRemove(&entry->Device, WK_NAME_DEVICE);
+    entry->Enabled = FALSE;
+    noticeChange(entry, FALSE);
+}
+
+/* The names of a removed device's interfaces go before its PDO does,
+ * whatever its drivers left enabled. */
+static VOID nodeInterfacesGone(WK_NODE *node)
 {
     WK_INTERFACE *entry;
     for (entry = interfaces; entry; entry = entry->Next)
-        if (wideEqual(&entry->Link, link)) break;
+        if (node->Pdo && entry->Pdo == node->Pdo) {
+            if (entry->Enabled) disable(entry);
+            entry->Pdo = NULL;
+        }
+}
+
+static WK_INTERFACE *interfaceOf(PUNICODE_STRING link)
+{
+    WK_INTERFACE *entry = interfaces;
+    if (!link || !link->Buffer) return NULL;
+    while (entry && !wideEqual(&entry->Link, link)) entry = entry->Next;
+    return entry;
+}
+
+static NTSTATUS NTAPI ioGetDeviceInterfaces(CONST GUID *guid, PDEVICE_OBJECT pdo, ULONG flags, PWSTR *list)
+{
+    WK_NODE *node = pdo ? nodeOfPdo(pdo) : NULL;
+    WK_INTERFACE *entry;
+    ULONG chars = 1, pass;
+    PWSTR result = NULL;
+    if (!guid || !list) return STATUS_INVALID_PARAMETER;
+    *list = NULL;
+    if (pdo && !node) return STATUS_INVALID_DEVICE_REQUEST;
+    for (pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            result = WkPoolAllocate(chars * sizeof(WCHAR));
+            if (!result) return STATUS_INSUFFICIENT_RESOURCES;
+            chars = 0;
+        }
+        for (entry = interfaces; entry; entry = entry->Next) {
+            ULONG n = entry->Link.Length / 2 + 1;
+            if (!sameGuid(&entry->Class, guid) || (node && entry->Pdo != node->Pdo) ||
+                (!entry->Enabled && !(flags & 1 /* DEVICE_INTERFACE_INCLUDE_NONACTIVE */))) continue;
+            if (pass) copy(result + chars, entry->Link.Buffer, n * sizeof(WCHAR));
+            chars += n;
+        }
+    }
+    *list = result;                    /* zeroed: its last terminator is there */
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioGetDeviceInterfaceAlias(PUNICODE_STRING link, CONST GUID *guid, PUNICODE_STRING alias)
+{
+    WK_INTERFACE *mine = interfaceOf(link), *entry;
+    if (!guid || !alias) return STATUS_INVALID_PARAMETER;
+    if (!mine) return STATUS_OBJECT_NAME_NOT_FOUND;
+    for (entry = interfaces; entry; entry = entry->Next)
+        if (sameGuid(&entry->Class, guid) && same(entry->Reference, mine->Reference) &&
+            (mine->Pdo ? entry->Pdo == mine->Pdo
+                       : !entry->Pdo && mine->DeviceId[0] && same(entry->DeviceId, mine->DeviceId))) break;
     if (!entry) return STATUS_OBJECT_NAME_NOT_FOUND;
+    alias->Buffer = copyWide(entry->Link.Buffer, entry->Link.Length / 2 + 1);
+    if (!alias->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    alias->Length = entry->Link.Length;
+    alias->MaximumLength = entry->Link.MaximumLength;
+    return STATUS_SUCCESS;
+}
+
+/* The key is named by what the interface is, not by its link, whose number
+ * changes between boots, under Control\DeviceClasses\{class}, where Windows
+ * 98 keeps its own: ##WDMIF#device#id#reference\Device Parameters. */
+static NTSTATUS NTAPI ioOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+{
+    WK_INTERFACE *entry = interfaceOf(link);
+    char guidText[40], *path;
+    ULONG bytes, start, i;
+    NTSTATUS status;
+    (void)access;
+    if (!key) return STATUS_INVALID_PARAMETER;
+    *key = NULL;
+    if (!entry || !entry->DeviceId[0]) return STATUS_OBJECT_NAME_NOT_FOUND;
+    /* A registry name is at most 255 characters. */
+    if (8 + length(entry->DeviceId) + 1 + length(entry->Reference) > 255) return STATUS_NAME_TOO_LONG;
+    bytes = 512;
+    path = WkPoolAllocate(bytes);
+    if (!path) return STATUS_INSUFFICIENT_RESOURCES;
+    hexGuid(guidText, &entry->Class);
+    append(path, bytes, "System\\CurrentControlSet\\Control\\DeviceClasses\\");
+    append(path, bytes, guidText);
+    append(path, bytes, "\\");
+    start = length(path);
+    append(path, bytes, "##WDMIF#");
+    append(path, bytes, entry->DeviceId);
+    if (entry->Reference[0]) {
+        append(path, bytes, "#");
+        append(path, bytes, entry->Reference);
+    }
+    for (i = start; path[i]; ++i) if (path[i] == '\\') path[i] = '#';
+    append(path, bytes, "\\Device Parameters");
+    status = WkRegOpenAnsi(WK_HKEY_LOCAL_MACHINE, path, TRUE, key);
+    WkPoolFree(path);
+    return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* Notification                                                        */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data,
+    PDRIVER_OBJECT driver, PVOID routine, PVOID context, PVOID *result)
+{
+    WK_NOTIFY_CALL call = (WK_NOTIFY_CALL)routine;
+    NTSTATUS status;
+    switch (category) {
+    case WK_NOTIFY_PROFILE:
+        /* Windows 95's profile changes do not reach stage 2. */
+        return WkNotifyAdd(category, NULL, NULL, NULL, driver, call, context, result);
+    case WK_NOTIFY_TARGET: {
+        PFILE_OBJECT file = data;
+        WK_NODE *node = file && file->DeviceObject ? nodeOfPdo(file->DeviceObject) : NULL;
+        if (!file) return STATUS_INVALID_PARAMETER;
+        if (!node) return STATUS_NO_SUCH_DEVICE;
+        return WkNotifyAdd(category, NULL, node, file, driver, call, context, result);
+    }
+    case WK_NOTIFY_INTERFACE: {
+        PWSTR list = NULL, p;
+        if (!data) return STATUS_INVALID_PARAMETER;
+        status = WkNotifyAdd(category, data, NULL, NULL, driver, call, context, result);
+        if (!NT_SUCCESS(status) || !(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */)) return status;
+        /* The interfaces enabled now; their own notices are older than the
+         * registration and pass it by. */
+        status = ioGetDeviceInterfaces(data, NULL, 0, &list);
+        if (!NT_SUCCESS(status)) {
+            WkNotifyRemove(*result);
+            *result = NULL;
+            return status;
+        }
+        for (p = list; *p; p += wideLength(p) + 1) {
+            UNICODE_STRING link;
+            link.Buffer = p;
+            link.Length = (USHORT)(wideLength(p) * sizeof(WCHAR));
+            link.MaximumLength = (USHORT)(link.Length + sizeof(WCHAR));
+            WkNotifyInterface(*result, data, &link, TRUE, 0);
+        }
+        WkPoolFree(list);
+        return STATUS_SUCCESS;
+    }
+    default:
+        return STATUS_INVALID_PARAMETER;
+    }
+}
+
+static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry) { return WkNotifyRemove(entry); }
+
+static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+{
+    WK_INTERFACE *entry = interfaceOf(link);
+    if (!entry || !entry->Pdo) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (enable && !entry->Enabled) {
         NTSTATUS status = WkNameInsert(&entry->Device, WK_NAME_DEVICE, entry->Pdo);
-        if (NT_SUCCESS(status)) status = WkNameInsert(&entry->Link, WK_NAME_LINK, &entry->Device);
         if (!NT_SUCCESS(status)) return status;
+        status = WkNameInsert(&entry->Link, WK_NAME_LINK, &entry->Device);
+        if (!NT_SUCCESS(status)) {
+            WkNameRemove(&entry->Device, WK_NAME_DEVICE);
+            return status;
+        }
         entry->Enabled = TRUE;
-    } else if (!enable && entry->Enabled) {
-        WkNameRemove(&entry->Link, WK_NAME_LINK);
-        WkNameRemove(&entry->Device, WK_NAME_DEVICE);
-        entry->Enabled = FALSE;
-    }
+        noticeChange(entry, TRUE);
+    } else if (!enable && entry->Enabled)
+        disable(entry);
     return STATUS_SUCCESS;
 }
 
@@ -1568,8 +1826,9 @@ static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT pdo) { (void)pdo; }
 
 static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT pdo, PVOID notification)
 {
-    (void)pdo; (void)notification;
-    return STATUS_SUCCESS;
+    WK_NODE *node = nodeOfPdo(pdo);
+    if (!node) return STATUS_INVALID_DEVICE_REQUEST;
+    return WkNotifyCustom(node, notification);
 }
 
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT pdo) { (void)pdo; }
@@ -1579,6 +1838,11 @@ const WK_EXPORT WkPnpExports[] = {
     { "IoOpenDeviceRegistryKey", (PVOID)ioOpenDeviceRegistryKey },
     { "IoRegisterDeviceInterface", (PVOID)ioRegisterDeviceInterface },
     { "IoSetDeviceInterfaceState", (PVOID)ioSetDeviceInterfaceState },
+    { "IoGetDeviceInterfaces", (PVOID)ioGetDeviceInterfaces },
+    { "IoGetDeviceInterfaceAlias", (PVOID)ioGetDeviceInterfaceAlias },
+    { "IoOpenDeviceInterfaceRegistryKey", (PVOID)ioOpenDeviceInterfaceRegistryKey },
+    { "IoRegisterPlugPlayNotification", (PVOID)ioRegisterPlugPlayNotification },
+    { "IoUnregisterPlugPlayNotification", (PVOID)ioUnregisterPlugPlayNotification },
     { "IoInvalidateDeviceState", (PVOID)ioInvalidateDeviceState },
     { "IoReportTargetDeviceChange", (PVOID)ioReportTargetDeviceChange },
     { "IoRequestDeviceEject", (PVOID)ioRequestDeviceEject },

@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "host.h"
+#include "hpure.h"
 #include "../kernel/wdmsvc.h"
 
 /* ------------------------------------------------------------------ */
@@ -15,7 +16,16 @@
 static KSPIN_LOCK svcLock;             /* zero is free */
 
 void *WkRtlAllocate(unsigned long bytes) { return ExAllocatePool(PagedPool, bytes); }
+PVOID WkSvcAllocate(ULONG bytes) { return ExAllocatePool(NonPagedPool, bytes); }
 VOID WkSvcFree(PVOID block) { ExFreePool(block); }
+PVOID WkSvcThread(VOID) { return KeGetCurrentThread(); }
+BOOLEAN WkSvcCanWait(VOID) { return KeGetCurrentIrql() <= APC_LEVEL; }
+VOID WkSvcInitializeEvent(PKEVENT event) { KeInitializeEvent(event, SynchronizationEvent, FALSE); }
+VOID WkSvcSignal(PKEVENT event) { KeSetEvent(event, IO_NO_INCREMENT, FALSE); }
+VOID WkSvcWait(PKEVENT event) { KeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL); }
+/* A hosted image stays mapped until the host itself goes. */
+VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { (void)driver; }
+VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { (void)driver; }
 ULONG WkSvcTimeIncrement(VOID) { return KeQueryTimeIncrement(); }
 
 KIRQL WkSvcLock(VOID)
@@ -66,21 +76,63 @@ static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID)
     return IoGetCurrentProcess() == PsInitialSystemProcess ? KernelMode : UserMode;
 }
 
-/* No NT release of the scope exports it, 4.0 included; KeSetPriorityThread
- * gives the priority it replaces. At DISPATCH_LEVEL nothing runs between
- * the two calls that could see the first. */
+/* No NT release of the scope exports it, 4.0 included, and none has a
+ * documented service that gives a thread's priority without setting one:
+ * KeSetPriorityThread's answer would mean setting it and setting it back,
+ * which another processor sees and may undo a change by. The priority is a
+ * byte of the thread object, whose place no header documents and each
+ * release chooses: it is found, once, as the one byte of the object that
+ * followed every priority given to a thread of the host's own, at
+ * DISPATCH_LEVEL on its processor. Where it is not exactly one byte, the
+ * service answers 0, no thread's priority. */
 typedef KPRIORITY (NTAPI *SET_PRIORITY)(PKTHREAD thread, KPRIORITY priority);
-static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
+typedef NTSTATUS (NTAPI *CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
+#define THREAD_BYTES 0x100UL           /* within every release's thread object */
+static const UCHAR tried[] = { 17, 30, 19, 27, 22, 25 };       /* real-time: no boost, no decay */
+static ULONG priorityAt;
+
+static VOID NTAPI findPriority(PVOID copies)
 {
     SET_PRIORITY set = (SET_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
-    KPRIORITY priority;
+    PKTHREAD thread = KeGetCurrentThread();
+    ULONG i, k;
     KIRQL old;
-    if (!set) return 0;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
-    priority = set(thread, LOW_REALTIME_PRIORITY);
-    set(thread, priority);
+    for (i = 0; i < sizeof(tried); ++i) {
+        set(thread, tried[i]);
+        for (k = 0; k < THREAD_BYTES; ++k)
+            ((PUCHAR)copies)[i * THREAD_BYTES + k] = ((volatile UCHAR *)thread)[k];
+    }
     KeLowerIrql(old);
-    return priority;
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* At the host's start, before any hosted driver can ask. */
+VOID WhWdmInit(VOID)
+{
+    CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    PUCHAR copies = ExAllocatePool(NonPagedPool, sizeof(tried) * THREAD_BYTES);
+    HANDLE handle;
+    PVOID thread;
+    if (copies && create && WhSystemRoutine("KeSetPriorityThread") &&
+        NT_SUCCESS(create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, findPriority, copies))) {
+        /* The thread object is signaled when the thread has ended: neither
+         * its code nor the copies are wanted any more. */
+        NTSTATUS status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &thread, NULL);
+        ZwClose(handle);
+        if (NT_SUCCESS(status)) {
+            KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL);
+            ObDereferenceObject(thread);
+            priorityAt = WhFollowingByte(copies, THREAD_BYTES, sizeof(DISPATCHER_HEADER), tried, sizeof(tried));
+        } else copies = NULL;          /* the thread may still write them */
+    }
+    if (copies) ExFreePool(copies);
+    WhLog("host: a thread's priority is its byte %x%s\n", priorityAt, priorityAt ? "" : " (not found)");
+}
+
+static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
+{
+    return priorityAt ? (KPRIORITY)((volatile SCHAR *)thread)[priorityAt] : 0;
 }
 
 /* ------------------------------------------------------------------ */

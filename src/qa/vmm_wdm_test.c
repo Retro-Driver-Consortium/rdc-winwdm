@@ -30,7 +30,7 @@ VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { return 0; }
 VOID WkPlatRestore(ULONG t) { (void)t; }
 VOID WkPlatDebug(PCSTR text) { snprintf(debugText, sizeof(debugText), "%s", text); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; return 0; }
+VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 static ULONG portValue = 0x44332211, portWrites, portLast;
 ULONG WkPlatPortRead(USHORT port, ULONG width) { CHECK(port == 0x3f8); return width == 1 ? portValue & 0xff : width == 2 ? portValue & 0xffff : portValue; }
 VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value) { CHECK(port == 0x3f8 && width); ++portWrites; portLast = value; }
@@ -535,9 +535,86 @@ static void others(void)
     CHECK(bugCode == 0x1e);
 }
 
+/* ------------------------------------------------------------- sections */
+
+static ULONG mapBase, mapBytes, maps;
+static int mapFails;
+PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
+{
+    if (mapFails) return NULL;
+    mapBase = physical;
+    mapBytes = bytes;
+    return (PVOID)(ULONG_PTR)(0xc1000000u + 0x1000000u * maps++);
+}
+
+static void sections(void)
+{
+    typedef NTSTATUS (*OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+    typedef NTSTATUS (*MAP)(HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, PLARGE_INTEGER, PSIZE_T, SECTION_INHERIT, ULONG, ULONG);
+    typedef NTSTATUS (*UNMAP)(HANDLE, PVOID);
+    OPEN open = CALL(OPEN, "ZwOpenSection");
+    MAP map = CALL(MAP, "ZwMapViewOfSection");
+    UNMAP unmap = CALL(UNMAP, "ZwUnmapViewOfSection");
+    static WCHAR text[] = u"\\Device\\physicalmemory";
+    const HANDLE self = (HANDLE)(LONG_PTR)-1;
+    UNICODE_STRING name = { sizeof(text) - 2, sizeof(text), text };
+    OBJECT_ATTRIBUTES oa;
+    HANDLE a, b;
+    PVOID base = NULL, again = NULL;
+    LARGE_INTEGER offset;
+    SIZE_T size = 0x2100;
+    long before = blocksOut;
+    memset(&oa, 0, sizeof(oa));
+    oa.ObjectName = &name;
+    name.Length -= 2;
+    CHECK(open(&a, 0, &oa) == STATUS_OBJECT_NAME_NOT_FOUND && !a);
+    name.Length += 2;
+    CHECK(open(&a, 0, &oa) == STATUS_SUCCESS && open(&b, 0, &oa) == STATUS_SUCCESS && a != b);
+    /* 64 KB down, the view longer by as much, whole pages. */
+    offset.QuadPart = 0xfebf3010;
+    CHECK(map(a, self, &base, 0, 0, &offset, &size, 1, 0, 4) == STATUS_SUCCESS && mapBase == 0xfebf0000u && mapBytes == 0x6000 &&
+          offset.QuadPart == 0xfebf0000 && size == 0x6000 && base == (PVOID)(ULONG_PTR)0xc1000000u);
+    CHECK(unmap(self, (PUCHAR)base + 0x6000) == STATUS_NOT_MAPPED_VIEW && unmap((HANDLE)4, base) == STATUS_INVALID_HANDLE);
+    /* The VMM does not unmap: the same range comes back, another does not,
+     * and neither does one still in use. */
+    CHECK(unmap(self, (PUCHAR)base + 0x3010) == STATUS_SUCCESS && unmap(self, base) == STATUS_NOT_MAPPED_VIEW);
+    CHECK(map(b, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_SUCCESS && again == base && maps == 1);
+    again = NULL;
+    CHECK(map(b, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_SUCCESS && again != base && maps == 2);
+    CHECK(unmap(self, again) == STATUS_SUCCESS && unmap(self, base) == STATUS_SUCCESS);
+    /* Refusals. */
+    again = (PVOID)(ULONG_PTR)0x10000;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_CONFLICTING_ADDRESSES);
+    again = NULL;
+    CHECK(map(a, (HANDLE)8, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_HANDLE);
+    CHECK(map(a, self, &again, 21, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_PARAMETER_4);
+    CHECK(map(a, self, &again, 1, 0, &offset, &size, 1, 0, 4) == STATUS_NO_MEMORY);
+    size = 0;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_VIEW_SIZE);
+    size = 0x1000;
+    offset.QuadPart = 0x100000000LL;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_VIEW_SIZE);
+    offset.QuadPart = 0xfffff000u;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_SUCCESS && mapBase == 0xffff0000u && size == 0x10000);
+    CHECK(unmap(self, again) == STATUS_SUCCESS);
+    again = NULL;
+    size = 0x1001;
+    offset.QuadPart = 0xfffff000u;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_VIEW_SIZE);
+    mapFails = 1;
+    size = 0x1000;
+    offset.QuadPart = 0;
+    CHECK(map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_NO_MEMORY && !again);
+    mapFails = 0;
+    CHECK(CALL(NTSTATUS (*)(HANDLE), "ZwClose")(a) == STATUS_SUCCESS && map(a, self, &again, 0, 0, &offset, &size, 1, 0, 4) == STATUS_INVALID_HANDLE);
+    CHECK(CALL(NTSTATUS (*)(HANDLE), "ZwClose")(b) == STATUS_SUCCESS);
+    CHECK(blocksOut == before + 3);    /* the three views' records stay */
+}
+
 int main(void)
 {
     WkSchedInitialize();
+    sections();
     removeLocks();
     queues();
     timers();
@@ -549,6 +626,6 @@ int main(void)
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WDM 1.10 service checks: remove locks waited for on the scheduler, device queues and StartIo with cancellation, "
            "I/O timers across stops and deletions, share access, lookaside lists, named events, WMI names and numbers, error log "
-           "entries, MDLs, routine lookup; nothing leaked.\n", checks);
+           "entries, MDLs, routine lookup, views of physical memory; nothing leaked.\n", checks);
     return 0;
 }

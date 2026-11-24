@@ -19,7 +19,7 @@ static int keysClosed;
 ULONG WkPlatDisable(VOID) { return 0; }
 VOID WkPlatRestore(ULONG t) { (void)t; }
 VOID WkPlatDebug(PCSTR text) { strncat(debugText, text, sizeof(debugText) - strlen(debugText) - 1); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; ++keysClosed; return 0; }
+VOID WkRegCloseKey(ULONG_PTR value) { (void)value; ++keysClosed; }
 PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
@@ -190,12 +190,70 @@ int main(void)
         CHECK(*(CCHAR *)find("KeNumberProcessors") == 1);
     }
 
+    /* Directories: names of their own, gone with the last handle, or with
+     * ZwMakeTemporaryObject and the last handle for a permanent one. */
+    {
+        typedef NTSTATUS (*CREATEDIR)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+        typedef NTSTATUS (*BYHANDLE)(HANDLE);
+        CREATEDIR create = (CREATEDIR)find("ZwCreateDirectoryObject");
+        BYHANDLE temporary = (BYHANDLE)find("ZwMakeTemporaryObject"), close = (BYHANDLE)find("ZwClose");
+        WCHAR b[64];
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES oa;
+        HANDLE h, again, inner;
+        long before;
+        memset(&oa, 0, sizeof(oa));
+        oa.ObjectName = &name;
+        init(&name, "\\Device", b);
+        CHECK(create(&h, 0, &oa) == STATUS_OBJECT_NAME_COLLISION && !h);      /* NT's own directories are there */
+        before = blocksOut;
+        oa.Attributes = OBJ_OPENIF;
+        CHECK(create(&h, 0, &oa) == STATUS_OBJECT_NAME_EXISTS && h && close(h) == STATUS_SUCCESS);
+        oa.Attributes = 0;
+        init(&name, "\\Device\\Harddisk0", b);
+        CHECK(create(&h, 0, &oa) == STATUS_SUCCESS && h);
+        CHECK(create(&again, 0, &oa) == STATUS_OBJECT_NAME_COLLISION);
+        /* Relative to it, and with a parent that is not there. */
+        oa.RootDirectory = h;
+        init(&name, "Inner", b);
+        CHECK(create(&inner, 0, &oa) == STATUS_SUCCESS);
+        oa.RootDirectory = NULL;
+        init(&name, "\\Device\\Harddisk0\\Inner", b);
+        CHECK(create(&again, 0, &oa) == STATUS_OBJECT_NAME_COLLISION);
+        CHECK(close(inner) == STATUS_SUCCESS && create(&inner, 0, &oa) == STATUS_SUCCESS && close(inner) == STATUS_SUCCESS);
+        init(&name, "\\Device\\None\\Inner", b);
+        CHECK(create(&again, 0, &oa) == STATUS_OBJECT_PATH_NOT_FOUND);
+        init(&name, "Relative", b);
+        CHECK(create(&again, 0, &oa) == STATUS_OBJECT_PATH_SYNTAX_BAD);
+        oa.RootDirectory = (HANDLE)(ULONG_PTR)0x7f4;
+        CHECK(create(&again, 0, &oa) == STATUS_INVALID_HANDLE);
+        oa.RootDirectory = NULL;
+        /* Another kind of object's name. */
+        init(&name, "\\Callback\\PowerState", b);
+        oa.Attributes = OBJ_OPENIF;
+        CHECK(create(&again, 0, &oa) == STATUS_OBJECT_TYPE_MISMATCH);
+        oa.Attributes = 0;
+        CHECK(close(h) == STATUS_SUCCESS && blocksOut == before);
+        /* Permanent: there after its last handle; temporary again, gone with it. */
+        init(&name, "\\Keep", b);
+        oa.Attributes = OBJ_PERMANENT;
+        CHECK(create(&h, 0, &oa) == STATUS_SUCCESS && close(h) == STATUS_SUCCESS && blocksOut > before);
+        CHECK(create(&h, 0, &oa) == STATUS_OBJECT_NAME_COLLISION);
+        oa.Attributes = OBJ_OPENIF;
+        CHECK(create(&h, 0, &oa) == STATUS_OBJECT_NAME_EXISTS && temporary(h) == STATUS_SUCCESS && temporary(h) == STATUS_SUCCESS);
+        CHECK(close(h) == STATUS_SUCCESS && blocksOut == before);
+        CHECK(temporary(h) == STATUS_INVALID_HANDLE);
+        /* Without a name: the handle alone. */
+        CHECK(create(&h, 0, NULL) == STATUS_SUCCESS && close(h) == STATUS_SUCCESS && blocksOut == before);
+        blocksOut -= 6 * 4;            /* NT's own six stay too */
+    }
+
     CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */
     if (failures) {
         printf("FAIL: %d of %d object checks\n", failures, checks);
         return 1;
     }
     printf("PASS: %d object checks: references and removal, handles of both kinds and their table's limit, "
-           "names and links with both DOS prefixes, callback objects, DbgPrint formats.\n", checks);
+           "names and links with both DOS prefixes, directories, callback objects, DbgPrint formats.\n", checks);
     return 0;
 }

@@ -110,6 +110,14 @@ static ULONG expectedRun(PPFN_NUMBER frames, ULONG position, ULONG length)
     return run < length ? run : length;
 }
 
+static int plainCalls;
+static IO_ALLOCATION_ACTION NTAPI plainControl(PDEVICE_OBJECT d, PIRP irp, PVOID base, PVOID context)
+{
+    (void)d; (void)irp;
+    if (base && context == &plainCalls) ++plainCalls;
+    return DeallocateObject;
+}
+
 int main(void)
 {
     PDMA_ADAPTER wide, narrow, other;
@@ -411,6 +419,19 @@ int main(void)
     i = seen.calls;
     CHECK(ops->GetScatterGatherList(wide, &device, mdl, va, 0x100, listControl, NULL, FALSE) == STATUS_INSUFFICIENT_RESOURCES);
     CHECK(seen.calls == (int)i);
+
+    /* The obsolete import is the adapter's operation, for an adapter. */
+    {
+        const WK_EXPORT *e;
+        NTSTATUS (*obsolete)(PVOID, PDEVICE_OBJECT, ULONG, PDRIVER_CONTROL, PVOID) = NULL;
+        for (e = WkDmaExports; e->Name; ++e)
+            if (!strcmp(e->Name, "IoAllocateAdapterChannel"))
+                obsolete = (NTSTATUS (*)(PVOID, PDEVICE_OBJECT, ULONG, PDRIVER_CONTROL, PVOID))e->Address;
+        CHECK(obsolete && obsolete(mdl, &device, 1, plainControl, NULL) == STATUS_INVALID_PARAMETER);
+        plainCalls = 0;
+        CHECK(obsolete && obsolete(wide, &device, 1, plainControl, &plainCalls) == STATUS_SUCCESS && plainCalls == 1);
+        CHECK(obsolete && obsolete(wide, &device, 0x10000, plainControl, &plainCalls) == STATUS_INSUFFICIENT_RESOURCES && plainCalls == 1);
+    }
 
     WvIoFreeMdl(high);
     WvIoFreeMdl(contiguousMdl);

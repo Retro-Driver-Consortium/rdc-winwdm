@@ -491,7 +491,19 @@ PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION des
     return &adapter->Adapter;
 }
 
+/* The obsolete form, for a driver that imports it rather than call through
+ * the adapter's operations (the 98 SE DDK's documentation: "exported only to
+ * support existing drivers"): the adapter is IoGetDmaAdapter's. */
+static NTSTATUS NTAPI ioAllocateAdapterChannel(PVOID adapter, PDEVICE_OBJECT device, ULONG mapRegisters,
+    PDRIVER_CONTROL execution, PVOID context)
+{
+    if (!WkObjectIs(adapter, WK_OBJECT_ADAPTER))
+        return STATUS_INVALID_PARAMETER;
+    return allocateAdapterChannel(adapter, device, mapRegisters, execution, context);
+}
+
 const WK_EXPORT WkDmaExports[] = {
+    { "IoAllocateAdapterChannel", (PVOID)ioAllocateAdapterChannel },
     { "IoGetDmaAdapter", (PVOID)WvIoGetDmaAdapter },
     { NULL, NULL }
 };

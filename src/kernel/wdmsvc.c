@@ -35,26 +35,30 @@ static NTSTATUS NTAPI ioWMIAllocateInstanceIds(GUID *guid, ULONG count, ULONG *f
 {
     INSTANCES *entry, *fresh;
     KIRQL old;
+    GUID wanted;
+    ULONG number = 0;
     NTSTATUS status = STATUS_SUCCESS;
     if (!guid || !first || !count) return STATUS_INVALID_PARAMETER;
-    fresh = WkRtlAllocate(sizeof(*fresh));
+    wanted = *guid;                    /* the caller's memory may be paged */
+    fresh = WkSvcAllocate(sizeof(*fresh));
     old = WkSvcLock();
-    for (entry = instances; entry && !same(&entry->Guid, guid); entry = entry->Next) ;
+    for (entry = instances; entry && !same(&entry->Guid, &wanted); entry = entry->Next) ;
     if (!entry && fresh) {
         entry = fresh;
         fresh = NULL;
-        entry->Guid = *guid;
+        entry->Guid = wanted;
         entry->NextId = 0;
         entry->Next = instances;
         instances = entry;
     }
     if (!entry || entry->NextId + count < count) status = STATUS_INSUFFICIENT_RESOURCES;
     else {
-        *first = entry->NextId;
+        number = entry->NextId;
         entry->NextId += count;
     }
     WkSvcUnlock(old);
     if (fresh) WkSvcFree(fresh);
+    if (NT_SUCCESS(status)) *first = number;
     return status;
 }
 

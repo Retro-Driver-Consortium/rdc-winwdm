@@ -5,6 +5,8 @@
  * locks, Plug and Play notification for device interfaces, stack limits and
  * a set of RTL string, GUID and resource-descriptor helpers. */
 #include "host.h"
+#include "../kernel/wdmsvc.h"
+#include "../kernel/wdmnotify.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
 
@@ -583,88 +585,45 @@ static NTSTATUS NTAPI rtlIoEncodeMemIoResource(PIO_RESOURCE_DESCRIPTOR d, UCHAR 
 
 /* ----------------------------------------- Plug and Play notification */
 
-typedef NTSTATUS (NTAPI *PNP_CALLBACK)(PVOID, PVOID);
-typedef struct WH_NOTIFY {
-    struct WH_NOTIFY *Next;
-    GUID Category;
-    PNP_CALLBACK Callback;
-    PVOID Context;
-} WH_NOTIFY;
-static WH_NOTIFY *notifications;
-
-static void notifyOne(WH_NOTIFY *n, const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
-{
-    DEVICE_INTERFACE_CHANGE_NOTIFICATION c;
-    static const GUID arrivalGuid = {0xcb3a4004, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
-    static const GUID removalGuid = {0xcb3a4005, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
-    WhZero(&c, sizeof(c));
-    c.Version = 1;
-    c.Size = sizeof(c);
-    c.Event = arrival ? arrivalGuid : removalGuid;
-    c.InterfaceClassGuid = *category;
-    c.SymbolicLinkName = link;
-    n->Callback(&c, n->Context);
-}
-
 static BOOLEAN sameGuid(const GUID *a, const GUID *b)
 {
     const ULONG *x = (const ULONG *)a, *y = (const ULONG *)b;
     return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
 }
 
-/* Called by the device interface code when an interface is enabled or disabled. */
+/* The registrations and their calls are the shared ones (kernel/wdmnotify.c).
+ * Called by the device interface code when an interface is enabled or
+ * disabled, in the caller's thread. */
 void WhNotifyInterface(const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
 {
-    WH_NOTIFY *n;
-    for (n = notifications; n; n = n->Next) if (sameGuid(&n->Category, category)) notifyOne(n, category, link, arrival);
+    WkNotifyInterface(NULL, category, link, arrival, WkNotifySequence());
 }
 
 static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data, PDRIVER_OBJECT driver,
-                                                     PNP_CALLBACK callback, PVOID context, PVOID *entry)
+                                                     WK_NOTIFY_CALL callback, PVOID context, PVOID *entry)
 {
-    WH_NOTIFY *n;
-    (void)driver;
-    if (!entry || !callback) return STATUS_INVALID_PARAMETER;
-    *entry = NULL;
-    if (category != 2 /* EventCategoryDeviceInterfaceChange */) {
-        /* Target device and hardware profile changes never occur under the host. */
-        n = WhAlloc(NonPagedPool, sizeof(*n));
-        if (!n) return STATUS_INSUFFICIENT_RESOURCES;
-        *entry = n;
-        return STATUS_SUCCESS;
-    }
-    if (!data) return STATUS_INVALID_PARAMETER;
-    n = WhAlloc(NonPagedPool, sizeof(*n));
-    if (!n) return STATUS_INSUFFICIENT_RESOURCES;
-    n->Category = *(const GUID *)data;
-    n->Callback = callback;
-    n->Context = context;
-    n->Next = notifications;
-    notifications = n;
-    *entry = n;
-    if (flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */) {
-        PWSTR list = NULL, p;
-        extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
-        if (NT_SUCCESS(WhIoGetDeviceInterfaces(&n->Category, NULL, 0, &list)) && list) {
-            for (p = list; *p; p += WhWcsLen(p) + 1) {
-                UNICODE_STRING u;
-                RtlInitUnicodeString(&u, p);
-                notifyOne(n, &n->Category, &u, TRUE);
-            }
-            ExFreePool(list);
+    extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
+    PWSTR list = NULL, p;
+    NTSTATUS status;
+    if (category == WK_NOTIFY_TARGET || category == WK_NOTIFY_PROFILE)
+        /* Accepted; the host tells of neither (record 0005, section 3.6). */
+        return category == WK_NOTIFY_TARGET && !data ? STATUS_INVALID_PARAMETER
+            : WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, entry);
+    if (category != WK_NOTIFY_INTERFACE || !data) return STATUS_INVALID_PARAMETER;
+    status = WkNotifyAdd(category, data, NULL, NULL, driver, callback, context, entry);
+    if (!NT_SUCCESS(status) || !(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */)) return status;
+    if (NT_SUCCESS(WhIoGetDeviceInterfaces(data, NULL, 0, &list)) && list) {
+        for (p = list; *p; p += WhWcsLen(p) + 1) {
+            UNICODE_STRING u;
+            RtlInitUnicodeString(&u, p);
+            WkNotifyInterface(*entry, data, &u, TRUE, 0);
         }
+        ExFreePool(list);
     }
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry)
-{
-    WH_NOTIFY **p;
-    for (p = &notifications; *p; p = &(*p)->Next)
-        if (*p == entry) { *p = (*p)->Next; break; }
-    WhFree(entry);
-    return STATUS_SUCCESS;
-}
+static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry) { return WkNotifyRemove(entry); }
 
 /* --------------------------------------------------------------- table */
 

@@ -15,6 +15,7 @@
 #define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
+VOID WhWdmInit(VOID);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -334,6 +335,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) return status;
     WhTickInit();
+    WhWdmInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
     status = WhCreateBusDriver(hostDispatch);

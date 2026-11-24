@@ -38,6 +38,7 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
 LONG WkVmmRegCloseKey(WK_HKEY key);
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
+LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
 LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
     PULONG type, PVOID data, PULONG bytes);
 LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
@@ -281,6 +282,7 @@ LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, UL
     return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
 }
 LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return WkVmmRegDeleteValue(key, name); }
+LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return WkVmmRegDeleteKey(parent, subkey); }
 LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { return WkVmmRegEnumKey(key, index, name, chars); }
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
 {

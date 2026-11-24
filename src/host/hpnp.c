@@ -4,6 +4,7 @@
  * function's raw and translated resources. The PDOs implement the PCI bus
  * driver side of the WDM PnP and power IRPs. */
 #include "host.h"
+#include "hpure.h"
 #include "htree.h"
 typedef NTSTATUS (NTAPI *WH_ASSIGN_SLOT)(PUNICODE_STRING, PUNICODE_STRING, PDRIVER_OBJECT, PDEVICE_OBJECT,
                                          INTERFACE_TYPE, ULONG, ULONG, PCM_RESOURCE_LIST *);
@@ -834,11 +835,10 @@ NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     WCHAR key[12], target[160];
     HANDLE root, list, entry;
-    ULONG i, index = 0, bytes = sizeof(target) - 2, type, flag = enable;
+    ULONG index, bytes = sizeof(target) - 2, type, flag = enable;
     UNICODE_STRING t;
     NTSTATUS status;
-    if (!link || link->Length < 30) return STATUS_INVALID_PARAMETER;
-    for (i = 17; i < link->Length / 2u; ++i) index = index * 10 + (link->Buffer[i] - L'0');
+    if (!link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) return STATUS_INVALID_PARAMETER;
     key[0] = 0;
     WhWcsAppendDec(key, index, 12);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
@@ -908,14 +908,18 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT devi
     WH_NODE *node = device ? WhNodeFromDevice(device) : NULL;
     WCHAR nodeName[48];
     PWSTR result;
-    ULONG used = 0, index, capacity = 2048;
+    ULONG used = 0, index, all = interfaceCount, capacity;
     WCHAR target[160];
     *out = NULL;
     nodeName[0] = 0;
+    if (device && !node) { if (list) ZwClose(list); return STATUS_INVALID_DEVICE_REQUEST; }
     if (node) { WhWcsCopy(nodeName, node->Name, 48); WhNodeRelease(node); }
+    /* A link is its prefix, 17 characters, a number of at most 10 and its end;
+     * interfaces registered from here on are not looked at. */
+    capacity = all * 28 + 1;
     result = ExAllocatePool(PagedPool, capacity * 2);
     if (!result) { if (list) ZwClose(list); return STATUS_INSUFFICIENT_RESOURCES; }
-    for (index = 0; list && index < interfaceCount; ++index) {
+    for (index = 0; list && index < all; ++index) {
         GUID g;
         ULONG enabled, n;
         WCHAR link[40];
@@ -928,7 +932,6 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT devi
         WhWcsCopy(link, L"\\DosDevices\\WDMIF", 40);
         WhWcsAppendDec(link, index, 40);
         n = (ULONG)WhWcsLen(link) + 1;
-        if (used + n + 1 > capacity) break;
         WhCopy(result + used, link, n * 2);
         used += n;
     }
@@ -944,12 +947,11 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaceAlias(PUNICODE_STRING link, const GUID *cat
 {
     HANDLE list = openInterfaceList();
     WCHAR mine[160], target[160];
-    ULONG index = 0, i, enabled;
+    ULONG index, i, enabled;
     GUID g;
     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (!list) return status;
-    if (!link || link->Length < 30) { ZwClose(list); return STATUS_INVALID_PARAMETER; }
-    for (i = 17; i < link->Length / 2u; ++i) index = index * 10 + (link->Buffer[i] - L'0');
+    if (!link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) { ZwClose(list); return STATUS_INVALID_PARAMETER; }
     if (interfaceEntry(list, index, &g, mine, &enabled))
         for (i = 0; i < interfaceCount; ++i)
             if (interfaceEntry(list, i, &g, target, &enabled) && guidSame(&g, category) && !WhStrICmpW(mine, target)) {
@@ -974,12 +976,10 @@ NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_M
 {
     HANDLE list, entry;
     WCHAR number[12];
-    ULONG i, index = 0;
+    ULONG index;
     NTSTATUS status;
     (void)access;                      /* the host's keys are opened for everything */
-    if (!link || !key || link->Length < 30) return STATUS_INVALID_PARAMETER;
-    for (i = 17; i < link->Length / 2u && link->Buffer[i] >= L'0' && link->Buffer[i] <= L'9'; ++i)
-        index = index * 10 + (link->Buffer[i] - L'0');
+    if (!key || !link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) return STATUS_INVALID_PARAMETER;
     list = openInterfaceList();
     if (!list) return STATUS_OBJECT_NAME_NOT_FOUND;
     number[0] = 0;
