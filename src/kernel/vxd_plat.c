@@ -116,9 +116,11 @@ VOID WkPlatRequestPass(VOID)
     WkPlatRestore(token);
 }
 
-/* What FS the VMM's calls brought (vxd_plat.asm), told when it has changed. */
+/* What FS the VMM's calls brought (vxd_plat.asm), told when it has changed;
+ * a hardware interrupt's also when its entries have, so that no line for it
+ * means that it was not entered. Each line is read with interrupts masked. */
 extern volatile ULONG WkFsEntries[4], WkFsOther[4], WkFsLast[4];
-static ULONG fsToldOther[4];
+static ULONG fsToldOther[4], fsToldEntries[4];
 static VOID format(char *line, ULONG size, PCSTR text, ...)
 {
     va_list arguments;
@@ -130,14 +132,18 @@ static VOID tellFs(VOID)
 {
     static const char *const names[4] = { "event", "time-out", "tick", "interrupt" };
     ULONG i;
-    for (i = 0; i < 4; ++i)
-        if (WkFsOther[i] != fsToldOther[i]) {
+    for (i = 0; i < 4; ++i) {
+        ULONG token = WkPlatDisable(), entries = WkFsEntries[i], other = WkFsOther[i], last = WkFsLast[i];
+        WkPlatRestore(token);
+        if (other != fsToldOther[i] || (i == 3 && entries != fsToldEntries[i])) {
             char line[120];
-            fsToldOther[i] = WkFsOther[i];
+            fsToldOther[i] = other;
+            fsToldEntries[i] = entries;
             format(line, sizeof(line), "WINWDM: FS at the VMM's %s: %lu of %lu entries another selector, last %lx\r\n",
-                names[i], WkFsOther[i], WkFsEntries[i], WkFsLast[i]);
+                names[i], other, entries, last);
             WkPlatDebug(line);
         }
+    }
 }
 
 VOID WkPlatOnEvent(VOID)
