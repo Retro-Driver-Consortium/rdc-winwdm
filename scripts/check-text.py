@@ -78,7 +78,8 @@ EXCEPTIONS = {
 
 
 # The document notice line every Markdown file carries (question 26).
-NOTICE = ("Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 "
+NOTICE = ("Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and "
+          "yeokm1. Licensed under CC BY 4.0 "
           "(SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.")
 
 # Markdown files that carry no notice line, and why; each covered by

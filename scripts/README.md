@@ -1,6 +1,6 @@
 # scripts
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 The checks of this repository. The build itself is the Makefile in `src` and the scripts in `src/installer`, as they arrived (`README.md`, "Build on Linux"); the checks here are not wired into it yet (`docs/roadmap.md`, task 0.4).
 

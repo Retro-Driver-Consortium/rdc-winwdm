@@ -1,6 +1,6 @@
 # 0002 - NDIS 5 miniports beside each system's NDIS
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the standards were merged into `dev` agreeing. The decisions it carries are the maintainers' (sections 2 and 5); section 5's answer was written in after that review and is theirs. A later change of the design is agreed once an independent review agrees it. Each part still gets its own record before code.
 
