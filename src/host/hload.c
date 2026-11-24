@@ -420,3 +420,5 @@ done:
     WhFree(file);
     return status;
 }
+
+PIMAGE_NT_HEADERS WhImageHeaders(PVOID base) { return headers(base); }

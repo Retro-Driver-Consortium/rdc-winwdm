@@ -15,7 +15,7 @@
 #define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
-VOID WhWdmInit(VOID);
+NTSTATUS WhWdmInit(VOID);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -335,7 +335,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) return status;
     WhTickInit();
-    WhWdmInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
     status = WhCreateBusDriver(hostDispatch);
@@ -347,6 +346,9 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;
+    /* Its thread runs from here on: nothing below fails the host's load. */
+    status = WhWdmInit();
+    if (!NT_SUCCESS(status)) WhLog("host: no thread for interfaces' notices -> %x\n", status);
     /* The hosted stacks are told of the system's shutdown (design record 0003). */
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);

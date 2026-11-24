@@ -29,20 +29,4 @@ static inline int WhInterfaceNumber(const unsigned short *text, unsigned long ch
     *number = value;
     return 1;
 }
-
-/* Of count copies of one object, size bytes each: the offset, from first on,
- * of the byte that holds values[i] in copy i for every i; 0 when no byte does
- * or more than one. */
-static inline unsigned long WhFollowingByte(const unsigned char *copies, unsigned long size, unsigned long first,
-    const unsigned char *values, unsigned long count)
-{
-    unsigned long at, i, found = 0;
-    for (at = first; at < size; ++at) {
-        for (i = 0; i < count && copies[i * size + at] == values[i]; ++i) ;
-        if (i < count) continue;
-        if (found) return 0;
-        found = at;
-    }
-    return found;
-}
 #endif

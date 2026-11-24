@@ -8,6 +8,7 @@
 #include "host.h"
 #include "hpure.h"
 #include "../kernel/wdmsvc.h"
+#include "../kernel/wdmnotify.h"
 
 /* ------------------------------------------------------------------ */
 /* Hooks of the portable routines                                      */
@@ -18,11 +19,6 @@ static KSPIN_LOCK svcLock;             /* zero is free */
 void *WkRtlAllocate(unsigned long bytes) { return ExAllocatePool(PagedPool, bytes); }
 PVOID WkSvcAllocate(ULONG bytes) { return ExAllocatePool(NonPagedPool, bytes); }
 VOID WkSvcFree(PVOID block) { ExFreePool(block); }
-PVOID WkSvcThread(VOID) { return KeGetCurrentThread(); }
-BOOLEAN WkSvcCanWait(VOID) { return KeGetCurrentIrql() <= APC_LEVEL; }
-VOID WkSvcInitializeEvent(PKEVENT event) { KeInitializeEvent(event, SynchronizationEvent, FALSE); }
-VOID WkSvcSignal(PKEVENT event) { KeSetEvent(event, IO_NO_INCREMENT, FALSE); }
-VOID WkSvcWait(PKEVENT event) { KeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL); }
 /* A hosted image stays mapped until the host itself goes. */
 VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { (void)driver; }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { (void)driver; }
@@ -80,60 +76,108 @@ static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID)
  * documented service that gives a thread's priority without setting one:
  * KeSetPriorityThread's answer would mean setting it and setting it back,
  * which another processor sees and may undo a change by. The priority is a
- * byte of the thread object, whose place no header documents and each
- * release chooses: it is found, once, as the one byte of the object that
- * followed every priority given to a thread of the host's own, at
- * DISPATCH_LEVEL on its processor. Where it is not exactly one byte, the
- * service answers 0, no thread's priority. */
+ * byte of the thread object that each kernel chooses the place of. The places
+ * here are read from the kernels' own files, where KeSetPriorityThread loads
+ * the priority it returns from that byte of its thread: the byte is the
+ * object's (design record 0005, section 3.5). A kernel is known by its
+ * image's time stamp and checksum; at the host's start the place is verified
+ * at PASSIVE_LEVEL on a thread of the host's own. Another kernel, or a place
+ * that does not verify, has the service answer 0, no thread's priority. */
+static const struct { ULONG Stamp, Checksum, At; } priorities[] = {
+    { 0x2c51c0e8, 0x000c967a, 0x1cd },     /* NT 3.1, build 528 */
+    { 0x2e6a07f7, 0x000bcfce, 0x1a1 },     /* NT 3.5, build 807 */
+    { 0x2fc653bc, 0x000cec3e, 0x02f },     /* NT 3.51, build 1057 */
+    { 0x3255a915, 0x000d90d0, 0x033 },     /* NT 4.0, build 1381 */
+    { 0x3255a937, 0x000e76ab, 0x033 },     /* the same, NTKRNLMP.EXE */
+};
 typedef KPRIORITY (NTAPI *SET_PRIORITY)(PKTHREAD thread, KPRIORITY priority);
 typedef NTSTATUS (NTAPI *CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
-#define THREAD_BYTES 0x200UL           /* NT 3.5 has the byte at 1A1h; pool behind a shorter object follows nothing */
-static const UCHAR tried[] = { 17, 30, 19, 27, 22, 25 };       /* real-time: no boost, no decay */
 static ULONG priorityAt;
+static KEVENT verified;
 
-static VOID NTAPI findPriority(PVOID copies)
+static VOID NTAPI verifiedThread(PVOID context)
 {
-    SET_PRIORITY set = (SET_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
-    PKTHREAD thread = KeGetCurrentThread();
-    BOOLEAN there = MmIsAddressValid((PUCHAR)thread + THREAD_BYTES - 1);     /* no page boundary between */
-    ULONG i, k;
-    KIRQL old;
-    KeRaiseIrql(DISPATCH_LEVEL, &old);
-    for (i = 0; i < sizeof(tried); ++i) {
-        set(thread, tried[i]);
-        for (k = 0; k < THREAD_BYTES; ++k)
-            ((PUCHAR)copies)[i * THREAD_BYTES + k] = there ? ((volatile UCHAR *)thread)[k] : 0;
-    }
-    KeLowerIrql(old);
+    (void)context;
+    KeWaitForSingleObject(&verified, Executive, KernelMode, FALSE, NULL);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-/* At the host's start, before any hosted driver can ask. */
-VOID WhWdmInit(VOID)
+/* Real-time priorities, which are neither boosted nor lowered, on a thread
+ * that waits and that nobody else knows. */
+static BOOLEAN verifyPriority(ULONG at)
 {
+    static const UCHAR tried[] = { 17, 30, 19, 27 };
+    SET_PRIORITY set = (SET_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
-    PUCHAR copies = ExAllocatePool(NonPagedPool, sizeof(tried) * THREAD_BYTES);
     HANDLE handle;
     PVOID thread;
-    if (copies && create && WhSystemRoutine("KeSetPriorityThread") &&
-        NT_SUCCESS(create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, findPriority, copies))) {
-        /* The thread object is signaled when the thread has ended: neither
-         * its code nor the copies are wanted any more. */
-        NTSTATUS status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &thread, NULL);
-        ZwClose(handle);
-        if (NT_SUCCESS(status)) {
-            KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL);
-            ObDereferenceObject(thread);
-            priorityAt = WhFollowingByte(copies, THREAD_BYTES, sizeof(DISPATCHER_HEADER), tried, sizeof(tried));
-        } else copies = NULL;          /* the thread may still write them */
+    ULONG i;
+    BOOLEAN ok = FALSE;
+    NTSTATUS status;
+    if (!set || !create) return FALSE;
+    KeInitializeEvent(&verified, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, verifiedThread, NULL))) return FALSE;
+    status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &thread, NULL);
+    ZwClose(handle);
+    if (NT_SUCCESS(status)) {
+        for (i = 0, ok = TRUE; ok && i < sizeof(tried); ++i) {
+            set(thread, tried[i]);
+            ok = ((volatile UCHAR *)thread)[at] == tried[i];
+        }
     }
-    if (copies) ExFreePool(copies);
-    WhLog("host: a thread's priority is its byte %x%s\n", priorityAt, priorityAt ? "" : " (not found)");
+    KeSetEvent(&verified, IO_NO_INCREMENT, FALSE);
+    if (NT_SUCCESS(status)) {
+        KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(thread);
+    }
+    return ok;
 }
 
 static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
 {
     return priorityAt ? (KPRIORITY)((volatile SCHAR *)thread)[priorityAt] : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Interfaces' notices                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Their routines run in a thread of the host's own: not inside the
+ * IoSetDeviceInterfaceState that makes the change, where the device may not
+ * have started, and not in a system worker, which a driver's start may wait
+ * for. */
+static KEVENT noticesEvent;
+
+static VOID NTAPI noticesThread(PVOID context)
+{
+    (void)context;
+    for (;;) {
+        KeWaitForSingleObject(&noticesEvent, Executive, KernelMode, FALSE, NULL);
+        WkNoticeTell();
+    }
+}
+
+VOID WhNoticesPending(VOID) { KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE); }
+
+/* At the host's start, before any hosted driver is loaded. */
+NTSTATUS WhWdmInit(VOID)
+{
+    CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    PIMAGE_NT_HEADERS nt = WhImageHeaders(WhFindModule("ntoskrnl.exe")->Base);
+    HANDLE handle;
+    NTSTATUS status;
+    ULONG i;
+    for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
+        if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
+            verifyPriority(priorities[i].At)) priorityAt = priorities[i].At;
+    WhLog("host: kernel image %08x %08x, a thread's priority is %s %x\n", nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum,
+          priorityAt ? "its byte" : "not known", priorityAt);
+    KeInitializeEvent(&noticesEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&WhInterfaceLock, SynchronizationEvent, TRUE);
+    if (!create) return STATUS_PROCEDURE_NOT_FOUND;
+    status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, noticesThread, NULL);
+    if (NT_SUCCESS(status)) ZwClose(handle);
+    return status;
 }
 
 /* ------------------------------------------------------------------ */

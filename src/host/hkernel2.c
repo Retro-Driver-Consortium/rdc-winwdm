@@ -591,35 +591,47 @@ static BOOLEAN sameGuid(const GUID *a, const GUID *b)
     return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
 }
 
-/* The registrations and their calls are the shared ones (kernel/wdmnotify.c).
- * Called by the device interface code when an interface is enabled or
- * disabled, in the caller's thread. */
-void WhNotifyInterface(const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
-{
-    WkNotifyInterface(NULL, category, link, arrival, WkNotifySequence());
-}
+/* The registrations and their calls are the shared ones (kernel/wdmnotify.c). */
+
+NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, BOOLEAN started, PWSTR *out);
+KEVENT WhInterfaceLock;
 
 static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data, PDRIVER_OBJECT driver,
                                                      WK_NOTIFY_CALL callback, PVOID context, PVOID *entry)
 {
-    extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
     PWSTR list = NULL, p;
-    NTSTATUS status;
+    PVOID made;
+    GUID class;
+    NTSTATUS status, listed;
     if (category == WK_NOTIFY_TARGET || category == WK_NOTIFY_PROFILE)
         /* Accepted; the host tells of neither (record 0005, section 3.6). */
         return category == WK_NOTIFY_TARGET && !data ? STATUS_INVALID_PARAMETER
-            : WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, entry);
+            : WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, FALSE, entry);
     if (category != WK_NOTIFY_INTERFACE || !data) return STATUS_INVALID_PARAMETER;
-    status = WkNotifyAdd(category, data, NULL, NULL, driver, callback, context, entry);
-    if (!NT_SUCCESS(status) || !(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */)) return status;
-    if (NT_SUCCESS(WhIoGetDeviceInterfaces(data, NULL, 0, &list)) && list) {
-        for (p = list; *p; p += WhWcsLen(p) + 1) {
-            UNICODE_STRING u;
-            RtlInitUnicodeString(&u, p);
-            WkNotifyInterface(*entry, data, &u, TRUE, 0);
-        }
-        ExFreePool(list);
+    if (!(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */))
+        return WkNotifyAdd(category, data, NULL, NULL, driver, callback, context, FALSE, entry);
+    /* The registration and its look at what exists are one against the
+     * changes; those whose device has not started are told when it has. */
+    class = *(const GUID *)data;
+    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    status = WkNotifyAdd(category, &class, NULL, NULL, driver, callback, context, TRUE, entry);
+    made = NT_SUCCESS(status) ? *entry : NULL;
+    listed = made ? WhListInterfaces(&class, NULL, 0, TRUE, &list) : status;
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    if (!made) return status;
+    if (!NT_SUCCESS(listed)) {
+        WkNotifyRemove(made);
+        WkNotifyPrimed(made);
+        *entry = NULL;
+        return listed;
     }
+    for (p = list; *p; p += WhWcsLen(p) + 1) {
+        UNICODE_STRING u;
+        RtlInitUnicodeString(&u, p);
+        WkNotifyExisting(made, &class, &u);
+    }
+    WkNotifyPrimed(made);
+    ExFreePool(list);
     return STATUS_SUCCESS;
 }
 

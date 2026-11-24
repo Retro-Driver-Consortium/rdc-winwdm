@@ -6,8 +6,13 @@
  * A routine may wait, register, and unregister any registration, its own
  * among them, so a walk holds the registration it is calling, not the lock:
  * an entry unregistered meanwhile stays linked until the last call of it
- * returns. Registrations are kept in the order of their sequence numbers,
- * which is how a walk finds its place again.
+ * returns, and unregistering does not wait for that call: the caller may hold
+ * what the routine wants. Registrations are kept in the order of their
+ * sequence numbers, which is how a walk finds its place again.
+ *
+ * An interface's change is a notice, told later and in order by the backend's
+ * own thread. An arrival is held until the device it is on has started, so
+ * that a routine finds a device it can open.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -43,11 +48,17 @@ static const GUID targetGuids[3] = {
     { 0xcb3a4008, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } },   /* remove complete */
 };
 
-/* One call under way, on its caller's stack. */
-typedef struct _WK_CALL {
-    struct _WK_CALL *Next;
-    PVOID Thread;
-} WK_CALL;
+/* A change of an interface to be told. Link's characters follow. */
+typedef struct _WK_NOTICE {
+    struct _WK_NOTICE *Next;
+    PVOID Owner;                       /* the device's node, opaque */
+    GUID Class;
+    ULONG Sequence;
+    BOOLEAN Arrival;
+    BOOLEAN Held;                      /* its device has not started */
+    UNICODE_STRING Link;
+    WCHAR Text[1];
+} WK_NOTICE;
 
 typedef struct _WK_REGISTRATION {
     struct _WK_REGISTRATION *Next;
@@ -59,14 +70,15 @@ typedef struct _WK_REGISTRATION {
     PDRIVER_OBJECT Driver;
     WK_NOTIFY_CALL Call;
     PVOID Context;
-    WK_CALL *Calls;
-    ULONG Waiters;
+    ULONG Holds;                       /* calls under way, and who primes it */
+    BOOLEAN Priming;                   /* existing interfaces are being told */
+    WK_NOTICE *Kept;                   /* notices that came meanwhile */
     BOOLEAN Removed;
     BOOLEAN Asked;                     /* told of a query whose outcome it has not been told */
-    KEVENT Returned;
 } WK_REGISTRATION;
 
 static WK_REGISTRATION *registrations;
+static WK_NOTICE *notices;             /* in order */
 static ULONG sequence;
 
 static BOOLEAN sameGuid(const GUID *a, const GUID *b)
@@ -89,13 +101,20 @@ ULONG WkNotifySequence(VOID)
 static VOID settle(WK_REGISTRATION *entry, KIRQL old)
 {
     WK_REGISTRATION **link = &registrations;
-    if (!entry->Removed || entry->Calls || entry->Waiters) {
+    WK_NOTICE *kept = NULL;
+    if (!entry->Removed || entry->Holds) {
         WkSvcUnlock(old);
         return;
     }
+    kept = entry->Kept;
     while (*link && *link != entry) link = &(*link)->Next;
     if (*link) *link = entry->Next;
     WkSvcUnlock(old);
+    while (kept) {
+        WK_NOTICE *next = kept->Next;
+        WkSvcFree(kept);
+        kept = next;
+    }
     WkSvcReleaseDriver(entry->Driver);
     WkSvcFree(entry);
 }
@@ -108,7 +127,6 @@ typedef struct {
     PVOID Only;
     BOOLEAN Asked;                     /* only those asked */
     ULONG After, Before;
-    WK_CALL Call;
 } WK_WALK;
 
 /* The next registration of the walk, held; NULL at its end. */
@@ -124,29 +142,24 @@ static WK_REGISTRATION *nextOf(WK_WALK *walk)
             (!walk->Asked || entry->Asked)) break;
     if (entry) {
         walk->After = entry->Sequence;
-        walk->Call.Thread = WkSvcThread();
-        walk->Call.Next = entry->Calls;
-        entry->Calls = &walk->Call;
+        ++entry->Holds;
     }
     WkSvcUnlock(old);
     return entry;
 }
 
 /* Calls the registration nextOf holds and lets it go. */
-static NTSTATUS callHeld(WK_WALK *walk, WK_REGISTRATION *entry, PVOID structure)
+static NTSTATUS callHeld(WK_REGISTRATION *entry, PVOID structure)
 {
     NTSTATUS status = entry->Call(structure, entry->Context);
-    WK_CALL **link;
     KIRQL old = WkSvcLock();
-    for (link = &entry->Calls; *link != &walk->Call; link = &(*link)->Next) ;
-    *link = walk->Call.Next;
-    WkSvcSignal(&entry->Returned);
+    --entry->Holds;
     settle(entry, old);
     return status;
 }
 
 NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, PFILE_OBJECT file,
-    PDRIVER_OBJECT driver, WK_NOTIFY_CALL call, PVOID context, PVOID *result)
+    PDRIVER_OBJECT driver, WK_NOTIFY_CALL call, PVOID context, BOOLEAN prime, PVOID *result)
 {
     WK_REGISTRATION *entry, **tail;
     KIRQL old;
@@ -162,10 +175,10 @@ NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, P
     entry->Driver = driver;
     entry->Call = call;
     entry->Context = context;
-    entry->Calls = NULL;
-    entry->Waiters = 0;
+    entry->Holds = prime ? 1 : 0;
+    entry->Priming = prime;
+    entry->Kept = NULL;
     entry->Removed = entry->Asked = FALSE;
-    WkSvcInitializeEvent(&entry->Returned);
     WkSvcHoldDriver(driver);
     old = WkSvcLock();
     entry->Sequence = ++sequence;
@@ -176,13 +189,10 @@ NTSTATUS WkNotifyAdd(ULONG category, const GUID *interfaceClass, PVOID target, P
     return STATUS_SUCCESS;
 }
 
-/* Waits for the routine to return when another thread is in it, so that its
- * driver may go once this returns; a routine that unregisters itself is not
- * waited for, and no wait is made where none is possible. */
+/* Does not wait for a routine another thread is in: the legacy call's caller
+ * may hold a mutex the routine waits for. No call is begun after this. */
 NTSTATUS WkNotifyRemove(PVOID registration)
 {
-    BOOLEAN wait = WkSvcCanWait();
-    PVOID thread = WkSvcThread();
     KIRQL old = WkSvcLock();
     WK_REGISTRATION *entry = registrations;
     while (entry && entry != registration) entry = entry->Next;
@@ -191,16 +201,6 @@ NTSTATUS WkNotifyRemove(PVOID registration)
         return STATUS_INVALID_PARAMETER;
     }
     entry->Removed = TRUE;
-    ++entry->Waiters;
-    while (wait) {
-        WK_CALL *call = entry->Calls;
-        while (call && call->Thread == thread) call = call->Next;
-        if (!call) break;
-        WkSvcUnlock(old);
-        WkSvcWait(&entry->Returned);
-        old = WkSvcLock();
-    }
-    --entry->Waiters;
     settle(entry, old);
     return STATUS_SUCCESS;
 }
@@ -222,20 +222,213 @@ static VOID startWalk(WK_WALK *walk, ULONG category, ULONG before)
     walk->Before = before;
 }
 
-VOID WkNotifyInterface(PVOID only, const GUID *interfaceClass, PUNICODE_STRING link, BOOLEAN arrival, ULONG when)
+static VOID callInterface(WK_REGISTRATION *entry, const GUID *class, PUNICODE_STRING link, BOOLEAN arrival)
 {
     WK_INTERFACE_NOTIFICATION structure;
+    fill(&structure.Header, (USHORT)sizeof(structure), arrival ? &arrivalGuid : &removalGuid);
+    structure.InterfaceClass = *class;
+    structure.Link = link;
+    callHeld(entry, &structure);
+}
+
+static WK_NOTICE *newNotice(PVOID owner, const GUID *class, PUNICODE_STRING link, BOOLEAN arrival)
+{
+    ULONG i, chars = link->Length / sizeof(WCHAR);
+    WK_NOTICE *notice = WkSvcAllocate((ULONG)sizeof(*notice) + chars * (ULONG)sizeof(WCHAR));
+    if (!notice) return NULL;
+    notice->Next = NULL;
+    notice->Owner = owner;
+    notice->Class = *class;
+    notice->Sequence = 0;
+    notice->Arrival = arrival;
+    notice->Held = FALSE;
+    for (i = 0; i < chars; ++i) notice->Text[i] = link->Buffer[i];
+    notice->Text[chars] = 0;
+    notice->Link.Buffer = notice->Text;
+    notice->Link.Length = (USHORT)(chars * sizeof(WCHAR));
+    notice->Link.MaximumLength = (USHORT)(notice->Link.Length + sizeof(WCHAR));
+    return notice;
+}
+
+static VOID appendNotice(WK_NOTICE **list, WK_NOTICE *notice)
+{
+    while (*list) list = &(*list)->Next;
+    notice->Next = NULL;
+    *list = notice;
+}
+
+static BOOLEAN sameLink(const UNICODE_STRING *a, const UNICODE_STRING *b)
+{
+    USHORT i;
+    if (a->Length != b->Length) return FALSE;
+    for (i = 0; i < a->Length / sizeof(WCHAR); ++i) {
+        WCHAR x = a->Buffer[i], y = b->Buffer[i];
+        if (x >= 'a' && x <= 'z') x = (WCHAR)(x - 32);
+        if (y >= 'a' && y <= 'z') y = (WCHAR)(y - 32);
+        if (x != y) return FALSE;
+    }
+    return TRUE;
+}
+
+/* A removal whose arrival is still held takes it away instead: neither is
+ * told. The caller serializes the changes of interfaces. */
+BOOLEAN WkNoticePost(PVOID owner, BOOLEAN started, const GUID *class, PUNICODE_STRING link, BOOLEAN arrival)
+{
+    WK_NOTICE *notice = newNotice(owner, class, link, arrival), **at, *held = NULL;
+    BOOLEAN pending;
+    KIRQL old;
+    if (!notice) return FALSE;
+    notice->Held = arrival && !started;
+    old = WkSvcLock();
+    if (!arrival)
+        for (at = &notices; *at; at = &(*at)->Next)
+            if ((*at)->Held && sameLink(&(*at)->Link, &notice->Link)) {
+                held = *at;
+                *at = held->Next;
+                break;
+            }
+    if (!held) {
+        if (!notice->Held) notice->Sequence = ++sequence;
+        appendNotice(&notices, notice);
+    }
+    pending = !held && !notice->Held;
+    WkSvcUnlock(old);
+    if (held) {
+        WkSvcFree(held);
+        WkSvcFree(notice);
+    }
+    return pending;
+}
+
+BOOLEAN WkNoticeHeld(PUNICODE_STRING link)
+{
+    WK_NOTICE *copy, *notice;
+    GUID none = { 0 };
+    BOOLEAN held;
+    KIRQL old;
+    copy = newNotice(NULL, &none, link, TRUE);   /* the caller's text may be paged */
+    if (!copy) return FALSE;
+    old = WkSvcLock();
+    for (notice = notices; notice && !(notice->Held && sameLink(&notice->Link, &copy->Link)); notice = notice->Next) ;
+    held = notice != NULL;
+    WkSvcUnlock(old);
+    WkSvcFree(copy);
+    return held;
+}
+
+/* The held ones go behind what is already to be told, in their own order. */
+BOOLEAN WkNoticeStarted(PVOID owner)
+{
+    WK_NOTICE **at = &notices, *mine = NULL, *notice;
+    BOOLEAN any;
+    KIRQL old = WkSvcLock();
+    while ((notice = *at) != NULL) {
+        if (!notice->Held || notice->Owner != owner) {
+            at = &notice->Next;
+            continue;
+        }
+        *at = notice->Next;
+        notice->Held = FALSE;
+        notice->Sequence = 0;
+        appendNotice(&mine, notice);
+    }
+    any = mine != NULL;
+    while ((notice = mine) != NULL) {
+        mine = notice->Next;
+        notice->Sequence = ++sequence;
+        appendNotice(&notices, notice);
+    }
+    WkSvcUnlock(old);
+    return any;
+}
+
+VOID WkNoticeDrop(PVOID owner)
+{
+    WK_NOTICE **at = &notices, *gone = NULL, *notice;
+    KIRQL old = WkSvcLock();
+    while ((notice = *at) != NULL)
+        if (notice->Held && notice->Owner == owner) {
+            *at = notice->Next;
+            notice->Next = gone;
+            gone = notice;
+        } else at = &notice->Next;
+    WkSvcUnlock(old);
+    while ((notice = gone) != NULL) {
+        gone = notice->Next;
+        WkSvcFree(notice);
+    }
+}
+
+/* A registration that is being told of existing interfaces keeps the notice
+ * for after them: WkNotifyPrimed tells it. TRUE when it was kept. */
+static BOOLEAN keepForPriming(WK_REGISTRATION *entry, WK_NOTICE *notice)
+{
+    WK_NOTICE *copy;
+    KIRQL old;
+    if (!entry->Priming) return FALSE;
+    copy = newNotice(notice->Owner, &notice->Class, &notice->Link, notice->Arrival);
+    old = WkSvcLock();
+    if (!entry->Priming) {             /* primed meanwhile */
+        WkSvcUnlock(old);
+        if (copy) WkSvcFree(copy);
+        return FALSE;
+    }
+    if (copy) appendNotice(&entry->Kept, copy);
+    --entry->Holds;
+    settle(entry, old);
+    return TRUE;
+}
+
+/* One caller at a time: the backend's thread. */
+VOID WkNoticeTell(VOID)
+{
+    for (;;) {
+        WK_NOTICE **at = &notices, *notice;
+        WK_REGISTRATION *entry;
+        WK_WALK walk;
+        KIRQL old = WkSvcLock();
+        while (*at && (*at)->Held) at = &(*at)->Next;
+        notice = *at;
+        if (notice) *at = notice->Next;
+        WkSvcUnlock(old);
+        if (!notice) return;
+        startWalk(&walk, WK_NOTIFY_INTERFACE, notice->Sequence);
+        walk.Class = &notice->Class;
+        while ((entry = nextOf(&walk)) != NULL)
+            if (!keepForPriming(entry, notice)) callInterface(entry, &notice->Class, &notice->Link, notice->Arrival);
+        WkSvcFree(notice);
+    }
+}
+
+VOID WkNotifyExisting(PVOID registration, const GUID *interfaceClass, PUNICODE_STRING link)
+{
     GUID class = *interfaceClass;      /* the caller's may be paged */
     WK_REGISTRATION *entry;
     WK_WALK walk;
-    startWalk(&walk, WK_NOTIFY_INTERFACE, only ? ~0UL : when);
-    walk.Only = only;
-    walk.Class = &class;
-    while ((entry = nextOf(&walk)) != NULL) {
-        fill(&structure.Header, (USHORT)sizeof(structure), arrival ? &arrivalGuid : &removalGuid);
-        structure.InterfaceClass = class;
-        structure.Link = link;
-        callHeld(&walk, entry, &structure);
+    startWalk(&walk, WK_NOTIFY_INTERFACE, (ULONG)-1);
+    walk.Only = registration;
+    if ((entry = nextOf(&walk)) != NULL) callInterface(entry, &class, link, TRUE);
+}
+
+VOID WkNotifyPrimed(PVOID registration)
+{
+    WK_REGISTRATION *entry = registration;       /* held since WkNotifyAdd */
+    for (;;) {
+        KIRQL old = WkSvcLock();
+        WK_NOTICE *notice = entry->Kept;
+        BOOLEAN tell;
+        if (!notice) {
+            entry->Priming = FALSE;
+            --entry->Holds;
+            settle(entry, old);
+            return;
+        }
+        entry->Kept = notice->Next;
+        tell = !entry->Removed;
+        if (tell) ++entry->Holds;
+        WkSvcUnlock(old);
+        if (tell) callInterface(entry, &notice->Class, &notice->Link, notice->Arrival);
+        WkSvcFree(notice);
     }
 }
 
@@ -252,7 +445,7 @@ NTSTATUS WkNotifyTarget(PVOID target, ULONG event)
         fill(&structure.Header, (USHORT)sizeof(structure), &targetGuids[event]);
         structure.File = entry->File;
         entry->Asked = event == WK_TARGET_QUERY_REMOVE;
-        status = callHeld(&walk, entry, &structure);
+        status = callHeld(entry, &structure);
         if (event != WK_TARGET_QUERY_REMOVE || NT_SUCCESS(status)) continue;
         /* The one that refused and those asked before it: the removal will
          * not come. */
@@ -275,7 +468,7 @@ NTSTATUS WkNotifyCustom(PVOID target, PVOID structure)
     walk.Target = target;
     while ((entry = nextOf(&walk)) != NULL) {
         custom->File = entry->File;
-        callHeld(&walk, entry, structure);
+        callHeld(entry, structure);
     }
     custom->File = NULL;
     return STATUS_SUCCESS;

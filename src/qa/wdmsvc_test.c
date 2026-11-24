@@ -25,8 +25,7 @@ static int failures, checks;
 static unsigned char *paged;
 static size_t pagedUsed;
 static long nonpagedOut, driverRefs;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, eventLock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t eventSet = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread int holding;
 
 static void *pagedAllocate(size_t bytes)
@@ -64,26 +63,6 @@ NTSTATUS WkSvcDescription(PDEVICE_OBJECT pdo, ULONG bytes, PVOID buffer, PULONG 
     (void)pdo; (void)bytes; (void)buffer; (void)needed;
     return STATUS_NOT_IMPLEMENTED;
 }
-PVOID WkSvcThread(VOID) { return (PVOID)(ULONG_PTR)pthread_self(); }
-BOOLEAN WkSvcCanWait(VOID) { return TRUE; }
-VOID WkSvcInitializeEvent(PKEVENT event) { event->Header.SignalState = 0; }
-VOID WkSvcSignal(PKEVENT event)
-{
-    pthread_mutex_lock(&eventLock);
-    event->Header.SignalState = 1;
-    pthread_cond_broadcast(&eventSet);
-    pthread_mutex_unlock(&eventLock);
-}
-static int waits;
-VOID WkSvcWait(PKEVENT event)
-{
-    CHECK(!holding);
-    pthread_mutex_lock(&eventLock);
-    ++waits;
-    while (!event->Header.SignalState) pthread_cond_wait(&eventSet, &eventLock);
-    event->Header.SignalState = 0;
-    pthread_mutex_unlock(&eventLock);
-}
 VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { (void)driver; ++driverRefs; }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { (void)driver; --driverRefs; }
 
@@ -109,15 +88,26 @@ static void numbers(void)
 }
 
 static GUID *class;
-static int entered, released, calls, order[8], orders;
+static UNICODE_STRING *linkOf(int n)
+{
+    UNICODE_STRING *link = pagedAllocate(sizeof(*link));
+    link->Buffer = pagedAllocate(8);
+    link->Buffer[0] = 'L';
+    link->Buffer[1] = (WCHAR)('0' + n);
+    link->Length = 4;
+    link->MaximumLength = 8;
+    return link;
+}
+static pthread_mutex_t held = PTHREAD_MUTEX_INITIALIZER;
+static int entered, order[16], orders;
+static char told[64];
 static PVOID second;
-static NTSTATUS NTAPI slow(PVOID structure, PVOID context)
+static NTSTATUS NTAPI wantsMutex(PVOID structure, PVOID context)
 {
     (void)structure; (void)context;
     __atomic_store_n(&entered, 1, __ATOMIC_SEQ_CST);
-    while (!__atomic_load_n(&released, __ATOMIC_SEQ_CST)) usleep(1000);
-    usleep(20000);
-    __atomic_store_n(&calls, calls + 1, __ATOMIC_SEQ_CST);
+    pthread_mutex_lock(&held);
+    pthread_mutex_unlock(&held);
     return STATUS_SUCCESS;
 }
 static NTSTATUS NTAPI ordered(PVOID structure, PVOID context)
@@ -132,51 +122,87 @@ static NTSTATUS NTAPI dropsNext(PVOID structure, PVOID context)
     CHECK(WkNotifyRemove(second) == STATUS_SUCCESS);
     return STATUS_SUCCESS;
 }
-static void *teller(void *unused)
+typedef struct { USHORT Version, Size; GUID Event, Class; PUNICODE_STRING Link; } CHANGE;
+static NTSTATUS NTAPI writes(PVOID structure, PVOID context)
 {
-    UNICODE_STRING *link = pagedAllocate(sizeof(*link));
-    WkNotifyInterface(NULL, class, link, TRUE, WkNotifySequence());
-    return unused;
+    CHANGE *c = structure;
+    size_t n = strlen(told);
+    (void)context;
+    told[n] = c->Event.Data1 == 0xcb3a4004 ? '+' : '-';
+    told[n + 1] = (char)c->Link->Buffer[1];
+    told[n + 2] = 0;
+    return STATUS_SUCCESS;
 }
-static void *releaser(void *unused)
+static NTSTATUS NTAPI writesAndChanges(PVOID structure, PVOID context)
 {
-    while (!__atomic_load_n(&waits, __ATOMIC_SEQ_CST)) usleep(1000);
-    __atomic_store_n(&released, 1, __ATOMIC_SEQ_CST);
-    return unused;
+    writes(structure, context);
+    /* While an existing one is told, its end comes: told after, in order. */
+    if (strlen(told) == 2) {
+        WkNoticePost(NULL, TRUE, class, linkOf(1), FALSE);
+        WkNoticeTell();
+    }
+    return STATUS_SUCCESS;
 }
+static void *teller(void *unused) { WkNoticeTell(); return unused; }
 
 static void notification(void)
 {
-    UNICODE_STRING *link = pagedAllocate(sizeof(*link));
-    pthread_t t, r;
+    static int owner1, owner2;
+    pthread_t t;
     PVOID a, b, c;
     long before = nonpagedOut;
     class = pagedAllocate(sizeof(GUID));
     class->Data1 = 7;
-    /* Unregistering waits for the routine another thread is in. */
-    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, slow, NULL, &a) == STATUS_SUCCESS && driverRefs == 1);
+    /* Unregistered by one who holds what the running routine waits for: no
+     * wait, and the registration goes when the routine returns. */
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, wantsMutex, NULL, FALSE, &a) == STATUS_SUCCESS && driverRefs == 1);
+    CHECK(WkNoticePost(&owner1, TRUE, class, linkOf(1), TRUE));
+    pthread_mutex_lock(&held);
     pthread_create(&t, NULL, teller, NULL);
     while (!__atomic_load_n(&entered, __ATOMIC_SEQ_CST)) usleep(1000);
-    pthread_create(&r, NULL, releaser, NULL);
-    CHECK(WkNotifyRemove(a) == STATUS_SUCCESS && __atomic_load_n(&calls, __ATOMIC_SEQ_CST) == 1 && waits == 1);
+    CHECK(WkNotifyRemove(a) == STATUS_SUCCESS && driverRefs == 1 && WkNotifyRemove(a) == STATUS_INVALID_PARAMETER);
+    pthread_mutex_unlock(&held);
     pthread_join(t, NULL);
-    pthread_join(r, NULL);
-    CHECK(nonpagedOut == before && driverRefs == 0 && WkNotifyRemove(a) == STATUS_INVALID_PARAMETER);
+    CHECK(nonpagedOut == before && driverRefs == 0);
     /* In the order of registration; one dropped by an earlier routine of the
      * same walk is not called; a later registration is not for the event. */
-    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, dropsNext, (PVOID)1, &a) == STATUS_SUCCESS);
-    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)2, &second) == STATUS_SUCCESS);
-    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)3, &b) == STATUS_SUCCESS);
-    {
-        ULONG when = WkNotifySequence();
-        CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)4, &c) == STATUS_SUCCESS);
-        WkNotifyInterface(NULL, class, link, TRUE, when);
-    }
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, dropsNext, (PVOID)1, FALSE, &a) == STATUS_SUCCESS);
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)2, FALSE, &second) == STATUS_SUCCESS);
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)3, FALSE, &b) == STATUS_SUCCESS);
+    CHECK(WkNoticePost(&owner1, TRUE, class, linkOf(1), TRUE));
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, ordered, (PVOID)4, FALSE, &c) == STATUS_SUCCESS);
+    WkNoticeTell();
     CHECK(orders == 2 && order[0] == 1 && order[1] == 3);
-    WkNotifyInterface(c, class, link, TRUE, 0);
-    CHECK(orders == 3 && order[2] == 4);
     CHECK(WkNotifyRemove(a) == STATUS_SUCCESS && WkNotifyRemove(b) == STATUS_SUCCESS && WkNotifyRemove(c) == STATUS_SUCCESS);
-    CHECK(nonpagedOut == before && driverRefs == 0);
+    /* Held until the owner starts, in order behind what is not; a removal
+     * takes a held arrival away; a dropped owner's go. */
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, writes, NULL, FALSE, &a) == STATUS_SUCCESS);
+    CHECK(!WkNoticePost(&owner1, FALSE, class, linkOf(1), TRUE) && !WkNoticePost(&owner1, FALSE, class, linkOf(2), TRUE));
+    CHECK(!WkNoticePost(&owner2, FALSE, class, linkOf(3), TRUE) && WkNoticePost(NULL, TRUE, class, linkOf(4), TRUE));
+    CHECK(WkNoticeHeld(linkOf(2)) && !WkNoticeHeld(linkOf(4)));
+    CHECK(!WkNoticePost(&owner1, FALSE, class, linkOf(2), FALSE) && !WkNoticeHeld(linkOf(2)));
+    WkNoticeTell();
+    CHECK(!strcmp(told, "+4"));
+    CHECK(WkNoticeStarted(&owner1) && !WkNoticeStarted(&owner1) && WkNoticePost(&owner1, TRUE, class, linkOf(1), FALSE));
+    WkNoticeTell();
+    CHECK(!strcmp(told, "+4+1-1"));
+    WkNoticeDrop(&owner2);
+    CHECK(!WkNoticeStarted(&owner2) && WkNotifyRemove(a) == STATUS_SUCCESS && nonpagedOut == before);
+    /* A registration told of existing ones gets what comes meanwhile after
+     * them; one that failed, or was dropped meanwhile, gets nothing. */
+    told[0] = 0;
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, writesAndChanges, NULL, TRUE, &a) == STATUS_SUCCESS);
+    WkNotifyExisting(a, class, linkOf(1));
+    WkNotifyExisting(a, class, linkOf(2));
+    WkNotifyPrimed(a);
+    CHECK(!strcmp(told, "+1+2-1"));
+    WkNoticePost(NULL, TRUE, class, linkOf(5), TRUE);
+    WkNoticeTell();
+    CHECK(!strcmp(told, "+1+2-1+5") && WkNotifyRemove(a) == STATUS_SUCCESS);
+    CHECK(WkNotifyAdd(WK_NOTIFY_INTERFACE, class, NULL, NULL, NULL, writes, NULL, TRUE, &a) == STATUS_SUCCESS && WkNotifyRemove(a) == STATUS_SUCCESS);
+    WkNotifyExisting(a, class, linkOf(1));
+    WkNotifyPrimed(a);
+    CHECK(!strcmp(told, "+1+2-1+5") && nonpagedOut == before && driverRefs == 0);
 }
 
 int main(void)

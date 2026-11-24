@@ -101,11 +101,6 @@ PVOID WkSvcAllocate(ULONG bytes) { return WkPoolAllocate(bytes); }
 VOID WkSvcFree(PVOID block) { WkPoolFree(block); }
 KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
 VOID WkSvcUnlock(KIRQL old) { WvKfLowerIrql(old); }
-PVOID WkSvcThread(VOID) { return WkSchedCurrentThread(); }
-BOOLEAN WkSvcCanWait(VOID) { return WkIrql <= APC_LEVEL && (WkSchedInThread() || !WkSchedInPass()); }
-VOID WkSvcInitializeEvent(PKEVENT event) { WvKeInitializeEvent(event, SynchronizationEvent, FALSE); }
-VOID WkSvcSignal(PKEVENT event) { WvKeSetEvent(event, 0, FALSE); }
-VOID WkSvcWait(PKEVENT event) { WvKeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL); }
 VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
 
@@ -747,6 +742,24 @@ static void interfacesAndNotification(void)
     CHECK(drop(e3) == STATUS_INVALID_PARAMETER && drop(e1) == STATUS_SUCCESS);
     CHECK(add(7, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_INVALID_PARAMETER && add(2, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_INVALID_PARAMETER);
     CHECK(add(1, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS && drop(e1) == STATUS_SUCCESS);
+    /* An arrival waits for the device's start: enabled while stopped it is
+     * told by the restart, to one that registers meanwhile too, and once. */
+    CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS);
+    s1.Arrivals = s1.Removals = s2.Arrivals = s2.Removals = 0;
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS);
+    drain();
+    CHECK(config_(root, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS && set(&l1, TRUE) == STATUS_SUCCESS);
+    drain();
+    CHECK(s1.Arrivals == 0 && s1.Removals == 1);
+    memset(&s3, 0, sizeof(s3));
+    CHECK(add(2, 1, (PVOID)&one, NULL, (PVOID)seenCall, &s3, &e3) == STATUS_SUCCESS && s3.Arrivals == 1);     /* l3 alone */
+    /* Disabled again before the start: neither is told. */
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS && set(&l1, TRUE) == STATUS_SUCCESS);
+    CHECK(config_(root, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(s1.Arrivals == 1 && s1.Removals == 1 && s3.Arrivals == 2 && !s3.Removals && s2.Arrivals == 1);
+    CHECK(drop(e1) == STATUS_SUCCESS && drop(e3) == STATUS_SUCCESS);
+    s2.Removals = 1;
     /* The target device: asked before its stack, told of the outcome. */
     memset(&file, 0, sizeof(file));
     CHECK(add(3, 0, &file, NULL, (PVOID)seenCall, &t1, &et1) == STATUS_NO_SUCH_DEVICE);

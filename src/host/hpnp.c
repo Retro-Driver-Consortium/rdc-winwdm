@@ -5,6 +5,8 @@
  * driver side of the WDM PnP and power IRPs. */
 #include "host.h"
 #include "hpure.h"
+#include "../kernel/wdmsvc.h"
+#include "../kernel/wdmnotify.h"
 #include "htree.h"
 typedef NTSTATUS (NTAPI *WH_ASSIGN_SLOT)(PUNICODE_STRING, PUNICODE_STRING, PDRIVER_OBJECT, PDEVICE_OBJECT,
                                          INTERFACE_TYPE, ULONG, ULONG, PCM_RESOURCE_LIST *);
@@ -738,7 +740,6 @@ static void guidText(PWCHAR out, const GUID *g, SIZE_T capacity)
 }
 
 static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry);
-void WhNotifyInterface(const GUID *category, PUNICODE_STRING link, BOOLEAN arrival);
 
 static int WhStrICmpW(PCWSTR a, PCWSTR b)
 {
@@ -831,11 +832,11 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     WCHAR key[12], target[160];
     HANDLE root, list, entry;
-    ULONG index, bytes = sizeof(target) - 2, type, flag = enable;
+    ULONG index, bytes = sizeof(target) - 2, type, flag = enable, before = 0, beforeBytes = 4;
     UNICODE_STRING t;
     NTSTATUS status;
     if (!link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) return STATUS_INVALID_PARAMETER;
@@ -853,6 +854,7 @@ NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
     if (NT_SUCCESS(status)) {
         target[bytes / 2] = 0;
         RtlInitUnicodeString(&t, target);
+        WhQueryValue(entry, L"Enabled", &type, &before, &beforeBytes);
         IoDeleteSymbolicLink(link);
         status = enable ? IoCreateSymbolicLink(link, &t) : STATUS_SUCCESS;
         WhSetValue(entry, L"Enabled", REG_DWORD, &flag, 4);
@@ -862,12 +864,23 @@ NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
         GUID category;
         ULONG n = sizeof(category);
         if (NT_SUCCESS(status) && NT_SUCCESS(WhQueryValue(entry, L"CategoryGuid", &type, &category, &n)) && n == sizeof(category)) {
-            ZwClose(entry);
-            WhNotifyInterface(&category, link, enable);
-            return status;
+            PVOID owner;
+            BOOLEAN started = WhNodeStarted(target, &owner);
+            /* A change only, and told later: the caller's device may be in
+             * the middle of its start. */
+            if (!before != !enable && WkNoticePost(owner, started, &category, link, enable)) WhNoticesPending();
         }
     }
     ZwClose(entry);
+    return status;
+}
+
+NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+{
+    NTSTATUS status;
+    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    status = setInterfaceState(link, enable);
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
     return status;
 }
 
@@ -901,8 +914,9 @@ static HANDLE openInterfaceList(void)
 
 static BOOLEAN guidSame(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
 
-/* IoGetDeviceInterfaces: the \DosDevices\WDMIF<n> links of a category. */
-NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, PWSTR *out)
+/* IoGetDeviceInterfaces: the \DosDevices\WDMIF<n> links of a category; with
+ * started, without those whose arrival waits for their device's start. */
+NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, BOOLEAN started, PWSTR *out)
 {
     HANDLE list = openInterfaceList();
     WH_NODE *node = device ? WhNodeFromDevice(device) : NULL;
@@ -931,6 +945,11 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT devi
         }
         WhWcsCopy(link, L"\\DosDevices\\WDMIF", 40);
         WhWcsAppendDec(link, index, 40);
+        if (started) {
+            UNICODE_STRING name;
+            RtlInitUnicodeString(&name, link);
+            if (WkNoticeHeld(&name)) continue;
+        }
         n = (ULONG)WhWcsLen(link) + 1;
         WhCopy(result + used, link, n * 2);
         used += n;
@@ -939,6 +958,11 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT devi
     if (list) ZwClose(list);
     *out = result;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, PWSTR *out)
+{
+    return WhListInterfaces(category, device, flags, FALSE, out);
 }
 
 /* IoGetDeviceInterfaceAlias: the interface of another category on the same

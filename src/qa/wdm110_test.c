@@ -420,6 +420,27 @@ static VOID objects(VOID)
 
 static PDEVICE_OBJECT volatile physicalDevice;
 static volatile LONG arrivals, departures;
+/* An interface enabled before its device has started (in AddDevice) is told
+ * when it has: earlySeen is what had been told at AddDevice's end. */
+static const GUID earlyGuid = { 0x57444d31, 0x3130, 0x0003, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+static volatile LONG early, earlySeen = -1;
+static NTSTATUS NTAPI earlyNoticed(PVOID structure, PVOID context)
+{
+    (void)context;
+    if (((GUID *)((PUCHAR)structure + 4))->Data1 == 0xcb3a4004) ++early;
+    return STATUS_SUCCESS;
+}
+static VOID earlyInterface(PDEVICE_OBJECT pdo)
+{
+    UNICODE_STRING link;
+    if (!NT_SUCCESS(F(IoRegisterDeviceInterface, NTSTATUS (NTAPI *)(PDEVICE_OBJECT, const GUID *, PUNICODE_STRING, PUNICODE_STRING))
+            (pdo, &earlyGuid, NULL, &link))) return;
+    F(IoSetDeviceInterfaceState, NTSTATUS (NTAPI *)(PUNICODE_STRING, BOOLEAN))(&link, TRUE);
+    F(RtlFreeUnicodeString, VOID (NTAPI *)(PUNICODE_STRING))(&link);
+    pause(500);
+    earlySeen = early;
+}
+
 static NTSTATUS NTAPI noticed(PVOID structure, PVOID context)
 {
     (void)context;
@@ -450,6 +471,9 @@ static VOID interfaces(VOID)
         print("WKW110: no device was added; its interfaces are not checked\n");
         return;
     }
+    for (waited = 0; !early && waited < 100; ++waited) pause(100);
+    print("WKW110: %d told before the device's start, %d after\n", earlySeen, early);
+    check(earlySeen == 0 && early == 1, "an arrival waits for its device's start");
     status = F(IoRegisterDeviceInterface, REGISTER)(physicalDevice, &one, NULL, &first);
     check(NT_SUCCESS(status) && NT_SUCCESS(F(IoRegisterDeviceInterface, REGISTER)(physicalDevice, &two, NULL, &second)), "IoRegisterDeviceInterface");
     if (!NT_SUCCESS(status)) return;
@@ -649,6 +673,7 @@ static VOID NTAPI worker(PVOID context)
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 {
     (void)driver;
+    earlyInterface(pdo);
     physicalDevice = pdo;
     return STATUS_SUCCESS;
 }
@@ -657,11 +682,14 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     typedef NTSTATUS (NTAPI *CREATE)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING, ULONG, ULONG, BOOLEAN, PDEVICE_OBJECT *);
     HANDLE thread;
+    PVOID entry;
     (void)registry;
     self = driver;
     driver->DriverExtension->AddDevice = addDevice;
     driver->DriverStartIo = startIo;
     if (!NT_SUCCESS(F(IoCreateDevice, CREATE)(driver, 8, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device))) device = NULL;
+    F(IoRegisterPlugPlayNotification, NTSTATUS (NTAPI *)(ULONG, ULONG, PVOID, PDRIVER_OBJECT, PVOID, PVOID, PVOID *))
+        (2, 0, (PVOID)&earlyGuid, driver, (PVOID)earlyNoticed, NULL, &entry);
     print("WKW110: DriverEntry, device %s\n", device ? "made" : "not made");
     if (NT_SUCCESS(F(PsCreateSystemThread, CREATE_THREAD)(&thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, worker, NULL)))
         F(ZwClose, CLOSE)(thread);

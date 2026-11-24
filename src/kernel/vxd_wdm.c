@@ -19,11 +19,6 @@ static PVOID service(const char *name) { return WkLoaderLookup("ntoskrnl.exe", n
 void *WkRtlAllocate(unsigned long bytes) { return WkPoolAllocate(bytes); }
 PVOID WkSvcAllocate(ULONG bytes) { return WkPoolAllocate(bytes); }
 VOID WkSvcFree(PVOID block) { WkPoolFree(block); }
-PVOID WkSvcThread(VOID) { return WkSchedCurrentThread(); }
-BOOLEAN WkSvcCanWait(VOID) { return WkIrql <= APC_LEVEL && (WkSchedInThread() || !WkSchedInPass()); }
-VOID WkSvcInitializeEvent(PKEVENT event) { WvKeInitializeEvent(event, SynchronizationEvent, FALSE); }
-VOID WkSvcSignal(PKEVENT event) { WvKeSetEvent(event, IO_NO_INCREMENT, FALSE); }
-VOID WkSvcWait(PKEVENT event) { WvKeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL); }
 VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
 KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }

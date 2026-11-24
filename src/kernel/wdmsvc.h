@@ -26,12 +26,6 @@ VOID WkSvcUnlock(KIRQL old);
 /* IoGetDeviceProperty for DevicePropertyDeviceDescription; a short buffer
  * gives STATUS_BUFFER_TOO_SMALL and the bytes needed. */
 NTSTATUS WkSvcDescription(PDEVICE_OBJECT pdo, ULONG bytes, PVOID buffer, PULONG needed);
-/* The running thread; whether it may wait here; a synchronization event. */
-PVOID WkSvcThread(VOID);
-BOOLEAN WkSvcCanWait(VOID);
-VOID WkSvcInitializeEvent(PKEVENT event);
-VOID WkSvcSignal(PKEVENT event);
-VOID WkSvcWait(PKEVENT event);
 /* Keeps a driver while it has a registration. */
 VOID WkSvcHoldDriver(PDRIVER_OBJECT driver);
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver);
