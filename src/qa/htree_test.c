@@ -175,6 +175,44 @@ static void testVersion(void)
     CHECK(WH_USBDI_VERSION == 0x300 && WH_USB_VERSION == 0x110);
 }
 
+/* Design record 0006, section 3 and 4.1: the choice of a hosted image's level. */
+static void testLevels(void)
+{
+    WH_LEVEL_VALUE none = { 0, 0 }, own10 = { 1, 0x100 }, own110 = { 1, 0x110 }, own120 = { 1, 0x120 },
+                   bad = { 1, 0x105 }, zero = { 1, 0 };
+    unsigned why, notes;
+    CHECK(WH_LEVEL_HOST == 0x110);
+    /* Automatic without a value. */
+    CHECK(WhLevelChoose(none, none, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && !notes);
+    /* Its own value first, lowering. */
+    CHECK(WhLevelChoose(own10, none, 0x110, 0, &why, &notes) == 0x100 && why == WH_WHY_OWN && !notes);
+    CHECK(WhLevelChoose(own10, own110, 0x110, 0, &why, &notes) == 0x100 && why == WH_WHY_OWN && !notes);
+    CHECK(WhLevelChoose(own110, own10, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_OWN && !notes);
+    /* It never raises: above the host's level is the host's, noted. */
+    CHECK(WhLevelChoose(own120, none, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_OWN && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChoose(none, own120, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_SYSTEM && notes == WH_NOTE_NOT_RAISED);
+    /* Once 1.20 is reported, 1.10 lowers and 1.20 is taken as asked. */
+    CHECK(WhLevelChoose(own110, none, 0x120, 0, &why, &notes) == 0x110 && why == WH_WHY_OWN && !notes);
+    CHECK(WhLevelChoose(none, own110, 0x120, 0, &why, &notes) == 0x110 && why == WH_WHY_SYSTEM && !notes);
+    /* Not understood: as if there were none, the system's value behind it. */
+    CHECK(WhLevelChoose(bad, none, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && notes == WH_NOTE_OWN_NOT_UNDERSTOOD);
+    CHECK(WhLevelChoose(zero, own110, 0x120, 0, &why, &notes) == 0x110 && why == WH_WHY_SYSTEM && notes == WH_NOTE_OWN_NOT_UNDERSTOOD);
+    CHECK(WhLevelChoose(none, bad, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && notes == WH_NOTE_SYSTEM_NOT_UNDERSTOOD);
+    CHECK(WhLevelChoose(bad, bad, 0x110, 0, &why, &notes) == 0x110 &&
+          notes == (WH_NOTE_OWN_NOT_UNDERSTOOD | WH_NOTE_SYSTEM_NOT_UNDERSTOOD));
+    /* A system-wide 1.0 is not honoured (question 51); an image's own is. */
+    CHECK(WhLevelChoose(none, own10, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && notes == WH_NOTE_SYSTEM_10);
+    CHECK(WhLevelChoose(own10, own10, 0x110, 0, &why, &notes) == 0x100 && why == WH_WHY_OWN && !notes);
+    /* Ignored: automatic, noted only where a value was there. */
+    CHECK(WhLevelChoose(own10, none, 0x110, 1, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && notes == WH_NOTE_IGNORED);
+    CHECK(WhLevelChoose(none, own110, 0x110, 1, &why, &notes) == 0x110 && notes == WH_NOTE_IGNORED);
+    CHECK(WhLevelChoose(none, none, 0x110, 1, &why, &notes) == 0x110 && !notes);
+    /* The answers at each level. */
+    CHECK(WhLevelAvailable(0x100, 1, 0) && !WhLevelAvailable(0x100, 1, 5) && !WhLevelAvailable(0x100, 1, 0x10));
+    CHECK(WhLevelAvailable(0x110, 1, 0x10) && !WhLevelAvailable(0x110, 1, 0x20) && WhLevelAvailable(0x120, 1, 0x20));
+    CHECK(WhLevelAvailable(0x100, 0, 0xff) && !WhLevelAvailable(0x120, 2, 0));
+}
+
 int main(void)
 {
     testIds();
@@ -182,8 +220,9 @@ int main(void)
     testBars();
     testPostOrder();
     testVersion();
+    testLevels();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order and the version answer passed.\n", checks);
+           "teardown order, the version answer and the choice of an image's level passed.\n", checks);
     return 0;
 }

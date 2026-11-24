@@ -37,6 +37,11 @@ typedef struct WH_MODULE {
     ULONG Size;
     PVOID Allocation;                  /* host-mapped images only */
     BOOLEAN Hosted;
+    /* The level its IoIsWdmVersionAvailable import is bound to, and why
+     * (design record 0006, section 3; htree.h's WH_WHY_ and WH_NOTE_). */
+    USHORT Level;
+    UCHAR Why, Notes;
+    struct WH_MODULE *Uses[4];         /* the hosted libraries it imports from */
 } WH_MODULE;
 
 typedef struct WH_DRIVER {
@@ -162,6 +167,17 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
 NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
+/* The override of the level an image is told (design record 0006): read the
+ * host key's values once at the start, choose for each image before it is
+ * linked, take the mark away once the drivers are loaded and their devices
+ * started; the text HOSTCTL level shows. */
+void WhLevelBegin(HANDLE hostKey);
+void WhLevelForImage(HANDLE entry, PCWSTR name);
+void WhLevelEnd(void);
+ULONG WhLevelText(PCHAR buffer, ULONG capacity);
+/* hkernel.c: IoIsWdmVersionAvailable at a level; the system-wide answer. */
+PVOID WhLevelRoutine(unsigned level);
+extern unsigned WhSystemLevel;
 
 /* hport.c */
 extern ULONG WhPortQuirks;

@@ -115,4 +115,29 @@ void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current);
 #define WH_USB_VERSION 0x110u
 int WhWdmVersionAvailable(unsigned major, unsigned minor);
 
+/* The override of the level a hosted image is told (design record 0006,
+ * section 3): a value as wdm.h writes the version (0x100, 0x110, 0x120),
+ * the image's own, else the system-wide one, else automatic (the host's
+ * level). It only lowers; on NT a system-wide 1.0 is not honoured (section
+ * 4.1, question 51); ignore (IgnoreLevels, or the mark of a start that did
+ * not finish) leaves every image automatic. */
+#define WH_LEVEL_10  0x100u
+#define WH_LEVEL_110 0x110u
+#define WH_LEVEL_120 0x120u
+#define WH_LEVEL_HOST (WH_WDM_MAJOR << 8 | WH_WDM_MINOR)
+enum { WH_WHY_AUTOMATIC, WH_WHY_OWN, WH_WHY_SYSTEM };
+#define WH_NOTE_OWN_NOT_UNDERSTOOD    1u
+#define WH_NOTE_SYSTEM_NOT_UNDERSTOOD 2u
+#define WH_NOTE_NOT_RAISED            4u     /* the value was above the host's level */
+#define WH_NOTE_SYSTEM_10             8u     /* a system-wide 1.0, not honoured */
+#define WH_NOTE_IGNORED               16u    /* a value there was ignored */
+typedef struct {
+    int Have;                          /* the value is there */
+    unsigned Value;
+} WH_LEVEL_VALUE;
+unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
+                       unsigned *why, unsigned *notes);
+/* IoIsWdmVersionAvailable's answer at a level. */
+int WhLevelAvailable(unsigned level, unsigned major, unsigned minor);
+
 #endif

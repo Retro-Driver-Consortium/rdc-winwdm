@@ -65,6 +65,7 @@
 #define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_ALL_NODES 0xFFFFFFFFUL
 typedef struct {
     ULONG Id;
@@ -619,6 +620,27 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
     if (node == WH_ALL_NODES) printf("%s all: status %08lX\n", verb, status);
     else printf("%s %lu: status %08lX\n", verb, node, status);
     return (LONG)status < 0 ? 1 : 0;
+}
+
+/* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
+ * entry (design record 0006; the names and the wording are section 9's
+ * drafts). It takes effect at the driver's next load. The host reports
+ * 1.10; a higher value would not be honoured, so it is not written. */
+static int setLevel(const char *name, const char *value)
+{
+    char key[300];
+    HKEY h;
+    DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
+    if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
+    if (level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", value); return 1; }
+    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) { printf("no driver %s is installed\n", name); return 1; }
+    if (level) RegSetValueEx(h, "WdmLevel", 0, REG_DWORD, (BYTE *)&level, 4);
+    else RegDeleteValue(h, "WdmLevel");
+    RegCloseKey(h);
+    if (level) printf("%s will be told WDM %s from its next start.\n", name, value);
+    else printf("%s will be told what the host reports from its next start.\n", name);
+    return 0;
 }
 
 /* A node named by its number, or by its device ID as the tree prints it, so
@@ -1495,7 +1517,8 @@ static int usage(void)
            "  log /saved  the log the host saved at its last shutdown\n"
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
-           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n");
+           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
+           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n");
     return 2;
 }
 
@@ -1509,6 +1532,8 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
+    if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
+    if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
     if (!stricmp(argv[1], "eject") && argc > 2) return hostNode(WH_IOCTL_REMOVE, "eject", nodeArg(argv[2]));
     if (!stricmp(argv[1], "restart") && argc > 2) return hostNode(WH_IOCTL_RESTART, "restart", nodeArg(argv[2]));
     if (!stricmp(argv[1], "rescan"))

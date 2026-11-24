@@ -189,7 +189,39 @@ void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current)
 
 /* --------------------------------------------------------------- version */
 
+int WhLevelAvailable(unsigned level, unsigned major, unsigned minor)
+{
+    return major < (level >> 8) || (major == (level >> 8) && minor <= (level & 0xffu));
+}
+
 int WhWdmVersionAvailable(unsigned major, unsigned minor)
 {
-    return major < WH_WDM_MAJOR || (major == WH_WDM_MAJOR && minor <= WH_WDM_MINOR);
+    return WhLevelAvailable(WH_LEVEL_HOST, major, minor);
+}
+
+static int isLevel(unsigned value) { return value == WH_LEVEL_10 || value == WH_LEVEL_110 || value == WH_LEVEL_120; }
+
+unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
+                       unsigned *why, unsigned *notes)
+{
+    *why = WH_WHY_AUTOMATIC;
+    *notes = 0;
+    if (ignore) {
+        if (own.Have || system.Have) *notes = WH_NOTE_IGNORED;
+        return host;
+    }
+    if (own.Have && !isLevel(own.Value)) *notes |= WH_NOTE_OWN_NOT_UNDERSTOOD;
+    else if (own.Have) {
+        *why = WH_WHY_OWN;
+        if (own.Value > host) { *notes |= WH_NOTE_NOT_RAISED; return host; }
+        return own.Value;
+    }
+    if (system.Have && !isLevel(system.Value)) *notes |= WH_NOTE_SYSTEM_NOT_UNDERSTOOD;
+    else if (system.Have && system.Value == WH_LEVEL_10 && host > WH_LEVEL_10) *notes |= WH_NOTE_SYSTEM_10;
+    else if (system.Have) {
+        *why = WH_WHY_SYSTEM;
+        if (system.Value > host) { *notes |= WH_NOTE_NOT_RAISED; return host; }
+        return system.Value;
+    }
+    return host;
 }
