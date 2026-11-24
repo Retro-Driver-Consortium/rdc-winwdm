@@ -229,6 +229,20 @@ static void testMdls(void)
     unlock(plain);
     CHECK(lockedPages == 0);
 
+    /* MmProbeAndLockProcessPages is the same lock, whatever the process. */
+    {
+        typedef VOID (*PROBE_PROCESS)(PMDL, PVOID, KPROCESSOR_MODE, LOCK_OPERATION);
+        PROBE_PROCESS probeProcess = (PROBE_PROCESS)find("MmProbeAndLockProcessPages");
+        PMDL processMdl = WvIoAllocateMdl(va, 0x1000, FALSE, FALSE, NULL);
+        ULONG held = lockedPages;
+        probeProcess(processMdl, &held, 0, IoWriteAccess);
+        CHECK((processMdl->MdlFlags & MDL_PAGES_LOCKED) && (processMdl->MdlFlags & MDL_WRITE_OPERATION) && lockedPages > held &&
+              (ULONG)((PPFN_NUMBER)(processMdl + 1))[0] == (ULONG)(WvMmGetPhysicalAddress(va).LowPart >> 12));
+        unlock(processMdl);
+        CHECK(lockedPages == held && !(processMdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_WRITE_OPERATION)));
+        WvIoFreeMdl(processMdl);
+    }
+
     /* A page that will not lock: no flag, no frames, nothing left locked,
      * and the MDL marked so that nothing maps it or gives it to a device. */
     unlockablePage = (void *)(((uintptr_t)va & ~(uintptr_t)4095) + 4096);

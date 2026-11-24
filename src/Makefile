@@ -194,9 +194,9 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	makensis -V2 installer/desktop.nsi
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test
 check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/portcls_dispatch_test \
-    build/htree_test build/hrundown_test $(VMM2_TESTS)
+    build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test $(VMM2_TESTS)
 	./build/bitmap_test
 	./build/csq_test
 	./build/remove_test
@@ -206,13 +206,21 @@ check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test 
 	./build/portcls_dispatch_test
 	./build/htree_test
 	./build/hrundown_test
+	./build/hpure_test
+	./build/wdmsvc_test
 	for t in $(VMM2_TESTS); do ./$$t || exit 1; done
+	python3 qa/wdm_level_surface.py selftest
 
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
 # hosted WDM drivers import, each module built for the VxD and tested on the
 # build host against a stand-in platform of its own test's.
-VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid plat
-VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd2_platasm.obj
+VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid plat wdm
+VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd_wdmsvc.res.o build/vxd_wdmnotify.res.o build/vxd_wdmrtl.res.o build/vxd2_platasm.obj
+build/vxd_wdmrtl.o: kernel/wdmrtl.c kernel/wdmrtl.h | build
+	$(CC32) $(DRIVER_CFLAGS) -DWK_VMM -c $< -o $@
+build/vxd_wdmsvc.o build/vxd_wdmnotify.o: build/vxd_%.o: kernel/%.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h | build
+	$(CC32) $(VMM_CFLAGS) -c $< -o $@
+build/vxd2_wdm.o build/vxd2_pnp.o build/vxd_loader.o: kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h
 build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
@@ -234,8 +242,12 @@ build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
-build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
+build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
+build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter %.c,$^) -o $@
+build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c host/hmathc.c kernel/wdmrtl.h | build
+	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 
@@ -244,6 +256,13 @@ build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
+
+build/hpure_test: qa/hpure_test.c host/hpure.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The shared services over hooks that make paged memory unreadable under the lock.
+build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host -pthread $(filter %.c,$^) -o $@
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
@@ -318,10 +337,10 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # NTOSKRNL/HAL additions, a PCI Plug and Play manager, PortCls and KS.
 HOST_CFLAGS = $(DDK_CFLAGS) -march=i486 -DWK_HOST -include kernel/nt_legacy.h -Wno-cast-function-type -Wno-missing-braces
 HOST_SOURCES = host/hmain.c host/hlog.c host/hload.c host/hexport.c host/hdriver.c host/hkernel.c host/hkernel2.c \
-    host/hkernel3.c host/hbus.c host/htree.c host/hrundown.c host/hpnp.c host/hdma.c host/husb.c host/hksusb.c host/hport.c host/pcadapter.c host/pcmisc.c host/pcport.c host/pcevent.c \
+    host/hkernel3.c host/hbus.c host/htree.c host/hrundown.c host/hpnp.c host/hdma.c host/hwdm.c host/husb.c host/hksusb.c host/hport.c host/pcadapter.c host/pcmisc.c host/pcport.c host/pcevent.c \
     host/pcmidi.c host/pcwavert.c
 HOST_REUSED = kernel/portcls.c kernel/portcls_resources.c kernel/ks_property.c kernel/ks_connect.c \
-    kernel/ks_intersection.c kernel/usbd_legacy.c
+    kernel/ks_intersection.c kernel/usbd_legacy.c kernel/remove_lock.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmrtl.c
 HOST_OBJECTS = $(patsubst host/%.c,build/host/%.o,$(HOST_SOURCES)) \
     $(patsubst kernel/%.c,build/host/k_%.o,$(HOST_REUSED)) build/host/hmath.o build/host/hmathc.o build/ks_memory.o
 build/host:
@@ -329,7 +348,7 @@ build/host:
 # The zero-initialized data goes into the image's .data section so that no
 # section of WDMHOST.SYS is marked as uninitialized data for NT 3.1's loader.
 HOST_BSS = $(CROSS)objcopy --rename-section .bss=.data,alloc,load,contents,data $@
-build/host/%.o: host/%.c host/host.h host/htree.h host/hrundown.h host/pcint.h host/pcwavert.h kernel/nt_legacy.h | build/host
+build/host/%.o: host/%.c host/host.h host/htree.h host/hrundown.h host/hpure.h host/pcint.h host/pcwavert.h kernel/nt_legacy.h | build/host
 	$(CC32) $(HOST_CFLAGS) -c $< -o $@
 	$(HOST_BSS)
 build/host/k_%.o: kernel/%.c | build/host
@@ -364,6 +383,15 @@ build/WKUSBT.SYS: qa/usb_test_drv.c | build
 # with child PDOs, their function driver and a filter (HOSTCTL install wkbus / wkfilt).
 build/WKBUS.SYS: qa/bus_test.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
+# Every name of WDM 1.10's wdm.lib imported, a selection called (design record 0005).
+build/libwdm110-%.a: qa/wdm110_%.def | build
+	$(CROSS)dlltool -d $< -l $@
+build/libwdm110v-%.a: qa/wdm110v_%.def | build
+	$(CROSS)dlltool -d $< -l $@
+build/WKW110V.SYS: qa/wdm110_test.c qa/wdm110v_names.h build/libwdm110v-ntoskrnl.a build/libwdm110v-hal.a | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_VMM_NAMES $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwdm110v-ntoskrnl.a build/libwdm110v-hal.a
+build/WKW110.SYS: qa/wdm110_test.c qa/wdm110_names.h build/libwdm110-ntoskrnl.a build/libwdm110-hal.a | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwdm110-ntoskrnl.a build/libwdm110-hal.a
 build/LOADTEST.EXE: qa/load_client.c | build
 	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/load_client.obj $<
 	wlink system nt option quiet runtime console=3.10 name $@ file build/load_client.obj

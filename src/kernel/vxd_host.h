@@ -116,6 +116,8 @@ LONG WkPlatRegCloseKey(WK_HKEY key);
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes);
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes);
 LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name);
+/* Takes the key's subkeys with it (Windows 95): a caller looks first. */
+LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey);
 LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars,
     PULONG type, PVOID data, PULONG bytes);
@@ -168,6 +170,7 @@ VOID FASTCALL WvKfLowerIrql(KIRQL irql);
 #define WK_OBJECT_ADAPTER  5
 #define WK_OBJECT_DRIVER   6
 #define WK_OBJECT_OTHER    7
+#define WK_OBJECT_DIRECTORY 8
 
 /* An object stage 2 makes: body zeroed, one reference held by the caller.
  * remove runs when the last reference goes, before the memory is freed. */
@@ -177,7 +180,7 @@ VOID WkObjectReference(PVOID body);
 VOID WkObjectDereference(PVOID body);
 
 #define WK_HANDLE_OBJECT 1                    /* value: a referenced object */
-#define WK_HANDLE_KEY    2                    /* value: a WK_HKEY */
+#define WK_HANDLE_KEY    2                    /* value: vxd_reg.c's record of an open key */
 HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value);
 BOOLEAN WkHandleLookup(HANDLE handle, UCHAR kind, ULONG_PTR *value);
 /* Removes the entry; the caller releases what it held. */
@@ -218,6 +221,8 @@ BOOLEAN WkAnsiToUnicode(PCSTR source, PWSTR target, ULONG bytes, PUSHORT lengthB
 /* A registry handle for root\subkey (subkey ANSI, under a platform root
  * such as WK_HKEY_LOCAL_MACHINE), created when create is TRUE. */
 NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handle);
+/* What a WK_HANDLE_KEY handle held, given back (ZwClose). */
+VOID WkRegCloseKey(ULONG_PTR value);
 
 /* ------------------------------------------------------------------ */
 /* Memory (vxd_mem.c)                                                  */
@@ -315,5 +320,10 @@ extern const WK_EXPORT WkDmaExports[];
 extern const WK_EXPORT WkRegistryExports[];
 extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
+extern const WK_EXPORT WkWdmExports[];
+
+/* The address a hosted image's import links to (vxd_loader.c): every table
+ * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */
+PVOID WkLoaderLookup(const char *module, const char *name);
 
 #endif

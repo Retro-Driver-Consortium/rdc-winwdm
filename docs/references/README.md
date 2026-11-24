@@ -37,4 +37,16 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
 | `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
 
+Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
+
+| File | Kit | SHA-256 | Taken from it |
+|---|---|---|---|
+| `libfre/i386/wdm.lib` | the Windows 2000 DDK, 5.00.2195 | `deaa3f2a63bfa4cb7f4ba641fc8529dd7758263709611abc67db904fb59f2fb0` | the 354 names of WDM 1.10 |
+| `inc/wdm.h` | the same | `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85` | `WDM_MAJORVERSION` and `WDM_MINORVERSION`, calling forms |
+| `HELP_WIN98DDK.CHM` | the Windows 98 Second Edition DDK above | `3992be16cbefb6e40c1ebc34b3904dca6d7c5db542cf6d177d91f663e081926b` | the documented behaviour of the services of record 0005's section 3.6 and 3.7 |
+| `HELP_OTHER.CHM` | the same | `e9c3e8ec6e5042661dbd6c04dd762238a33ece80b295013c1f9a37cd5e283d6f` | `Install_Exception_Handler` |
+| `LIB_I386_FREE_WDM.LIB` | the Windows 98 Second Edition DDK above | `e5be9c5bb3b7b7b26109b49f4c9146212dbff63d9c9daffd5841430a076ae21a` | the 336 names of the floor's nearest kit |
+
+The Windows 2000 DDK: `WIN2KDDK.EXE`, 68,905,688 bytes, the copy rdc-usb-windows records with its SHA-256 and source in its `docs/build-and-test.md`.
+
 To check a copy: `sha256sum <file>`, or `certutil -hashfile <file> SHA256`.

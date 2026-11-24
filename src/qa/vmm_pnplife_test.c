@@ -39,7 +39,7 @@ VOID WkPlatDebug(PCSTR text)
     size_t used = strlen(debugText);
     if (used + strlen(text) + 1 < sizeof(debugText)) strcat(debugText, text);
 }
-LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; return 0; }
+VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
@@ -60,7 +60,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+/* Allocation number poolFailAt from here fails, or every one with -1. */
+static int poolFailAt;
+PVOID WkPoolAllocate(SIZE_T n)
+{
+    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) return NULL;
+    ++blocksOut;
+    return calloc(1, n);
+}
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
@@ -95,9 +102,19 @@ ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VO
     return length;
 }
 
+static char keyPath[600];
+/* What wdmnotify.c is given (vxd_wdm.c gives the VxD the same). */
+PVOID WkSvcAllocate(ULONG bytes) { return WkPoolAllocate(bytes); }
+VOID WkSvcFree(PVOID block) { WkPoolFree(block); }
+KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
+VOID WkSvcUnlock(KIRQL old) { WvKfLowerIrql(old); }
+VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
+VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
+
 NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handle)
 {
-    (void)root; (void)subkey; (void)create;
+    (void)root; (void)create;
+    snprintf(keyPath, sizeof(keyPath), "%s", subkey);
     *handle = NULL;
     return STATUS_NOT_IMPLEMENTED;
 }
@@ -106,7 +123,10 @@ BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes)
 {
     ULONG i, n = source ? source->Length / 2 : 0;
     if (n + 1 > bytes) return FALSE;
-    for (i = 0; i < n; ++i) target[i] = (char)source->Buffer[i];
+    for (i = 0; i < n; ++i) {
+        if (source->Buffer[i] > 0x7f) return FALSE;
+        target[i] = (char)source->Buffer[i];
+    }
     target[n] = 0;
     return TRUE;
 }
@@ -152,7 +172,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
 
 /* ----------------------------------------------------- CONFIGMG's stand-in */
 
-#define DEVNODES 16
+#define DEVNODES 32
 typedef struct {
     char Id[200];
     WK_CMCONFIGHANDLER Handler;
@@ -319,7 +339,7 @@ static PDRIVER_OBJECT modelDriver;
 static char removals[32];               /* c: a child FDO removed, r: a root FDO */
 static int entries, addDevices, children;
 static char entryPath[128];
-static PDEVICE_OBJECT fdos[16];
+static PDEVICE_OBJECT fdos[32];
 static int fdoCount;
 
 static EXT *ext(PDEVICE_OBJECT d) { return d->DeviceExtension; }
@@ -516,7 +536,7 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         growNextChild = 0;
     }
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
-    if (fdoCount < 16) fdos[fdoCount++] = fdo;
+    if (fdoCount < 32) fdos[fdoCount++] = fdo;
     return STATUS_SUCCESS;
 }
 
@@ -539,6 +559,7 @@ PVOID WkLoaderLookupTest(const char *name)
     const WK_EXPORT *e;
     for (e = WkIoExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
     for (e = WkSchedExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    for (e = WkPnpExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
     printf("FAIL: export %s missing\n", name);
     exit(1);
 }
@@ -612,6 +633,196 @@ static void startController(WK_DEVNODE *root, PDEVICE_OBJECT fdo[3], int grow)
 }
 
 static void watchdog(int signal_) { (void)signal_; printf("FAIL: the test hung\n"); _exit(1); }
+
+/* ------------------------------ interfaces and notification (record 0005) */
+
+typedef NTSTATUS (*REGISTER_INTERFACE)(PDEVICE_OBJECT, const GUID *, PUNICODE_STRING, PUNICODE_STRING);
+typedef NTSTATUS (*SET_INTERFACE)(PUNICODE_STRING, BOOLEAN);
+typedef NTSTATUS (*GET_INTERFACES)(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
+typedef NTSTATUS (*GET_ALIAS)(PUNICODE_STRING, const GUID *, PUNICODE_STRING);
+typedef NTSTATUS (*OPEN_INTERFACE_KEY)(PUNICODE_STRING, ACCESS_MASK, PHANDLE);
+typedef NTSTATUS (*REGISTER_NOTIFY)(ULONG, ULONG, PVOID, PDRIVER_OBJECT, PVOID, PVOID, PVOID *);
+typedef NTSTATUS (*UNREGISTER_NOTIFY)(PVOID);
+
+typedef struct { USHORT Version, Size; GUID Event; GUID Class; PUNICODE_STRING Link; } IFACE_CHANGE;
+typedef struct { USHORT Version, Size; GUID Event; PFILE_OBJECT File; LONG NameOffset; UCHAR Data[4]; } TARGET_CHANGE;
+
+typedef struct {
+    int Arrivals, Removals, Queries, Cancels, Completes, Customs;
+    NTSTATUS Answer;                   /* to a query */
+    PVOID Entry;
+    int UnregisterSelf;
+    PFILE_OBJECT File;
+    WCHAR Last[128];
+} SEEN;
+
+static NTSTATUS NTAPI seenCall(PVOID structure, PVOID context)
+{
+    IFACE_CHANGE *c = structure;
+    SEEN *s = context;
+    CHECK(c->Version == 1 && WkIrql == PASSIVE_LEVEL);
+    switch (c->Event.Data1) {
+    case 0xcb3a4004: ++s->Arrivals; break;
+    case 0xcb3a4005: ++s->Removals; break;
+    case 0xcb3a4006: ++s->Queries; s->File = ((TARGET_CHANGE *)structure)->File; return s->Answer;
+    case 0xcb3a4007: ++s->Cancels; return 0;
+    case 0xcb3a4008: ++s->Completes; return 0;
+    default: ++s->Customs; s->File = ((TARGET_CHANGE *)structure)->File; return 0;
+    }
+    CHECK(c->Size == sizeof(*c));
+    memcpy(s->Last, c->Link->Buffer, c->Link->Length < sizeof(s->Last) - 2 ? c->Link->Length + 2u : sizeof(s->Last));
+    if (s->UnregisterSelf) CHECK(((UNREGISTER_NOTIFY)WkLoaderLookupTest("IoUnregisterPlugPlayNotification"))(s->Entry) == STATUS_SUCCESS);
+    return 0;
+}
+
+static int sameString(const UNICODE_STRING *a, const UNICODE_STRING *b)
+{
+    return a->Length == b->Length && !memcmp(a->Buffer, b->Buffer, a->Length);
+}
+
+static void interfacesAndNotification(void)
+{
+    static const GUID one = { 0x11111111, 0x2222, 0x3333, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    static const GUID two = { 0x99999999, 0x2222, 0x3333, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    REGISTER_INTERFACE registerInterface = (REGISTER_INTERFACE)WkLoaderLookupTest("IoRegisterDeviceInterface");
+    SET_INTERFACE set = (SET_INTERFACE)WkLoaderLookupTest("IoSetDeviceInterfaceState");
+    GET_INTERFACES get = (GET_INTERFACES)WkLoaderLookupTest("IoGetDeviceInterfaces");
+    GET_ALIAS alias = (GET_ALIAS)WkLoaderLookupTest("IoGetDeviceInterfaceAlias");
+    OPEN_INTERFACE_KEY openKey = (OPEN_INTERFACE_KEY)WkLoaderLookupTest("IoOpenDeviceInterfaceRegistryKey");
+    REGISTER_NOTIFY add = (REGISTER_NOTIFY)WkLoaderLookupTest("IoRegisterPlugPlayNotification");
+    UNREGISTER_NOTIFY drop = (UNREGISTER_NOTIFY)WkLoaderLookupTest("IoUnregisterPlugPlayNotification");
+    NTSTATUS (*report)(PDEVICE_OBJECT, PVOID) = (NTSTATUS (*)(PDEVICE_OBJECT, PVOID))WkLoaderLookupTest("IoReportTargetDeviceChange");
+    static WCHAR subText[] = u"sub", badText[] = { 0x263a, 0 };
+    static const char expected[] = "System\\CurrentControlSet\\Control\\DeviceClasses\\"
+        "{11111111-2222-3333-0102-030405060708}\\##WDMIF#PCI#VEN_1234&DEV_0001#BUS_00&DEV_";
+    UNICODE_STRING sub = { 6, 8, subText }, bad = { 2, 4, badText }, l1, l1b, l2, l3, a;
+    WK_DEVNODE root;
+    PDEVICE_OBJECT f[3], pdo;
+    FILE_OBJECT file;
+    TARGET_CHANGE custom;
+    SEEN s1, s2, s3, t1, t2;
+    PVOID e1, e2, e3, et1, et2;
+    PWSTR list = NULL;
+    HANDLE key;
+    long before;
+    ULONG n;
+    memset(&s1, 0, sizeof(s1)); memset(&s2, 0, sizeof(s2)); memset(&s3, 0, sizeof(s3));
+    memset(&t1, 0, sizeof(t1)); memset(&t2, 0, sizeof(t2));
+    startController(&root, f, 0);
+    pdo = ext(f[0])->Lower;
+    /* Registered twice it is one interface; a reference string makes another. */
+    CHECK(registerInterface(pdo, &one, NULL, &l1) == STATUS_SUCCESS && registerInterface(pdo, &one, NULL, &l1b) == STATUS_SUCCESS && sameString(&l1, &l1b));
+    CHECK(registerInterface(pdo, &two, NULL, &l2) == STATUS_SUCCESS && !sameString(&l1, &l2));
+    CHECK(registerInterface(pdo, &one, &sub, &l3) == STATUS_SUCCESS && !sameString(&l1, &l3) && !memcmp(l3.Buffer + l3.Length / 2 - 4, u"\\sub", 8));
+    CHECK(registerInterface(pdo, &one, &bad, &a) == STATUS_INVALID_PARAMETER);
+    CHECK(registerInterface((PDEVICE_OBJECT)imageBytes, &one, NULL, &a) == STATUS_INVALID_DEVICE_REQUEST);
+    /* Aliases: the same device and reference string. */
+    CHECK(alias(&l1, &two, &a) == STATUS_SUCCESS && sameString(&a, &l2));
+    WkPoolFree(a.Buffer);
+    CHECK(alias(&l3, &two, &a) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* The key is named by the device, the class and the reference. */
+    keyPath[0] = 0;
+    CHECK(openKey(&l3, 0, &key) == STATUS_NOT_IMPLEMENTED && !strncmp(keyPath, expected, sizeof(expected) - 1) && strstr(keyPath, "#sub\\Device Parameters"));
+    CHECK(openKey(&sub, 0, &key) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* Lists: enabled ones, all of them when asked, one device's. */
+    CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && list && !list[0]);
+    WkPoolFree(list);
+    CHECK(get(&one, pdo, 1, &list) == STATUS_SUCCESS && !memcmp(list, l1.Buffer, l1.Length + 2) &&
+          !memcmp(list + l1.Length / 2 + 1, l3.Buffer, l3.Length + 2) && !list[l1.Length / 2 + 1 + l3.Length / 2 + 1]);
+    WkPoolFree(list);
+    CHECK(get(&one, (PDEVICE_OBJECT)imageBytes, 1, &list) == STATUS_INVALID_DEVICE_REQUEST && !list);
+    /* Told in the PnP thread, later; existing ones at once, and not again. */
+    CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS);
+    /* Without memory the enabling is refused whole, at each allocation. */
+    for (n = 1; n < 20; ++n) {
+        long blocks = blocksOut;
+        NTSTATUS status;
+        poolFailAt = (int)n;
+        status = set(&l1, TRUE);
+        poolFailAt = 0;
+        if (NT_SUCCESS(status)) break;
+        CHECK(status == STATUS_INSUFFICIENT_RESOURCES && blocksOut == blocks);
+        CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && list && !list[0]);
+        WkPoolFree(list);
+    }
+    CHECK(n > 2 && n < 20);
+    CHECK(set(&l1, TRUE) == STATUS_SUCCESS && s1.Arrivals == 0 && set(&l3, TRUE) == STATUS_SUCCESS && set(&l2, TRUE) == STATUS_SUCCESS);
+    CHECK(add(2, 1, (PVOID)&one, NULL, (PVOID)seenCall, &s2, &e2) == STATUS_SUCCESS && s2.Arrivals == 2);
+    drain();
+    CHECK(s1.Arrivals == 2 && s2.Arrivals == 2 && !s1.Removals && !memcmp(s1.Last, l3.Buffer, l3.Length));
+    CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && !memcmp(list, l1.Buffer, l1.Length + 2));
+    WkPoolFree(list);
+    /* One that unregisters itself in its routine is called once. */
+    s3.UnregisterSelf = 1;
+    CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s3, &e3) == STATUS_SUCCESS);
+    s3.Entry = e3;
+    poolFailAt = -1;                   /* a disabling takes none */
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS);
+    poolFailAt = 0;
+    CHECK(set(&l1, TRUE) == STATUS_SUCCESS);
+    drain();
+    CHECK(s1.Removals == 1 && s1.Arrivals == 3 && s2.Removals == 1 && s2.Arrivals == 3 && s3.Removals == 1 && s3.Arrivals == 0);
+    CHECK(drop(e3) == STATUS_INVALID_PARAMETER && drop(e1) == STATUS_SUCCESS);
+    CHECK(add(7, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_INVALID_PARAMETER && add(2, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_INVALID_PARAMETER);
+    CHECK(add(1, 0, NULL, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS && drop(e1) == STATUS_SUCCESS);
+    /* An arrival waits for the device's start: enabled while stopped it is
+     * told by the restart, to one that registers meanwhile too, and once. */
+    CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS);
+    s1.Arrivals = s1.Removals = s2.Arrivals = s2.Removals = 0;
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS);
+    drain();
+    CHECK(config_(root, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS && set(&l1, TRUE) == STATUS_SUCCESS);
+    drain();
+    CHECK(s1.Arrivals == 0 && s1.Removals == 1);
+    memset(&s3, 0, sizeof(s3));
+    CHECK(add(2, 1, (PVOID)&one, NULL, (PVOID)seenCall, &s3, &e3) == STATUS_SUCCESS && s3.Arrivals == 1);     /* l3 alone */
+    /* Disabled again before the start: neither is told. */
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS && set(&l1, TRUE) == STATUS_SUCCESS);
+    CHECK(config_(root, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(s1.Arrivals == 1 && s1.Removals == 1 && s3.Arrivals == 2 && !s3.Removals && s2.Arrivals == 1);
+    CHECK(drop(e1) == STATUS_SUCCESS && drop(e3) == STATUS_SUCCESS);
+    s2.Removals = 1;
+    /* The target device: asked before its stack, told of the outcome. */
+    memset(&file, 0, sizeof(file));
+    CHECK(add(3, 0, &file, NULL, (PVOID)seenCall, &t1, &et1) == STATUS_NO_SUCH_DEVICE);
+    file.DeviceObject = f[0];
+    CHECK(add(3, 0, &file, NULL, (PVOID)seenCall, &t1, &et1) == STATUS_SUCCESS && add(3, 0, &file, NULL, (PVOID)seenCall, &t2, &et2) == STATUS_SUCCESS);
+    CHECK(config_(root, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS && t1.Queries == 1 && t2.Queries == 1 && t1.File == &file);
+    CHECK(config_(root, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS && t1.Cancels == 1 && t2.Cancels == 1);
+    n = (ULONG)ext(f[0])->Counts[IRP_MN_QUERY_REMOVE_DEVICE];
+    t2.Answer = STATUS_UNSUCCESSFUL;
+    CHECK(config_(root, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED &&
+          (ULONG)ext(f[0])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == n && t1.Queries == 2 && t1.Cancels == 2);
+    t2.Answer = 0;
+    /* A stack's veto reaches those asked too. */
+    ext(f[0])->VetoRemove = 1;
+    CHECK(config_(root, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED && t1.Queries == 3 && t1.Cancels == 3);
+    ext(f[0])->VetoRemove = 0;
+    /* Custom events, the file filled in for each. */
+    memset(&custom, 0, sizeof(custom));
+    custom.Version = 1;
+    custom.Size = sizeof(custom);
+    custom.Event = one;
+    t1.File = NULL;
+    CHECK(report(pdo, &custom) == STATUS_SUCCESS && t1.Customs == 1 && t2.Customs == 1 && t1.File == &file && !custom.File);
+    custom.Event.Data1 = 0xcb3a4006; custom.Event.Data2 = 0x46f0; custom.Event.Data3 = 0x11d0;
+    memcpy(custom.Event.Data4, "\xb0\x8f\x00\x60\x97\x13\x05\x3f", 8);
+    CHECK(report(pdo, &custom) == STATUS_INVALID_DEVICE_REQUEST && t1.Customs == 1);
+    CHECK(report((PDEVICE_OBJECT)imageBytes, &custom) == STATUS_INVALID_DEVICE_REQUEST);
+    /* The removal: names gone before the PDO, its interfaces' removal and
+     * its completion told, and nothing enabled on it again. */
+    CHECK(drop(et2) == STATUS_SUCCESS);
+    CHECK(config_(root, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(t1.Completes == 1 && !t2.Completes && s2.Removals == 3 && WkNameResolve(&l1) == NULL && set(&l1, TRUE) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && !list[0]);
+    WkPoolFree(list);
+    CHECK(drop(et1) == STATUS_SUCCESS && drop(e2) == STATUS_SUCCESS);
+    before = blocksOut;
+    WkPoolFree(l1.Buffer); WkPoolFree(l1b.Buffer); WkPoolFree(l2.Buffer); WkPoolFree(l3.Buffer);
+    CHECK(blocksOut == before - 4);
+}
 
 int main(void)
 {
@@ -928,6 +1139,9 @@ int main(void)
     removals[0] = 0;
     strcpy(removals, "cr");                 /* the earlier controllers' record, for the cases below */
 
+    interfacesAndNotification();
+    removals[0] = 0;
+    strcpy(removals, "cr");
     /* CONFIG_SHUTDOWN sends shutdown power to every started stack, once,
      * though System_Exit's WkPnpShutdown follows. */
     CHECK(config_(a, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
@@ -951,6 +1165,6 @@ int main(void)
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
            "shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "
-           "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks.\n", checks);
+           "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices.\n", checks);
     return 0;
 }

@@ -1,8 +1,9 @@
 /* Import resolution for host-mapped images. */
 #include "host.h"
+#include "../kernel/wdmsvc.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
-extern const WH_EXPORT WhKernelFallback4[];
+extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -32,6 +33,16 @@ static PVOID lookup(const WH_EXPORT *table, const char *name)
     return NULL;
 }
 
+static BOOLEAN listed(const WH_EXPORT *table, const char *name)
+{
+    for (; table->Name; ++table) {
+        const char *a = table->Name, *b = name;
+        while (*a && *a == *b) ++a, ++b;
+        if (!*a && !*b) return TRUE;
+    }
+    return FALSE;
+}
+
 static PVOID real(const char *module, const char *name)
 {
     WH_MODULE *m = WhFindModule(module);
@@ -44,6 +55,8 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if ((p = lookup(WhKernelOverride, name))) return p;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
+        if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
+        if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;
         if ((p = lookup(halBusData, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
@@ -51,6 +64,9 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhKernelFallback2, name))) return p;
         if ((p = lookup(WhKernelFallback3, name))) return p;
         if ((p = lookup(WhKernelFallback4, name))) return p;
+        if ((p = lookup(WhKernelFallback5, name))) return p;
+        if ((p = lookup((const WH_EXPORT *)WkSvcExports, name))) return p;
+        if ((p = lookup((const WH_EXPORT *)WkRtlExports, name))) return p;
         return lookup(WhHalFallback, name);
     }
     if (!WhStrICmp(module, "hal.dll")) {
@@ -60,7 +76,8 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhHalFallback, name))) return p;
         if ((p = lookup(WhKernelOverride, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
-        return lookup(WhKernelFallback4, name);
+        if ((p = lookup(WhKernelFallback4, name))) return p;
+        return lookup((const WH_EXPORT *)WkRtlExports, name);
     }
     if (!WhStrICmp(module, "portcls.sys")) return lookup(WhPortClsExports, name);
     if (!WhStrICmp(module, "ks.sys")) return lookup(WhKsExports, name);

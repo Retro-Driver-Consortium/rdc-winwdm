@@ -5,6 +5,8 @@
  * locks, Plug and Play notification for device interfaces, stack limits and
  * a set of RTL string, GUID and resource-descriptor helpers. */
 #include "host.h"
+#include "../kernel/wdmsvc.h"
+#include "../kernel/wdmnotify.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
 
@@ -338,10 +340,14 @@ static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE han
     OBJECT_ATTRIBUTES a;
     PKEVENT event = NULL;
     HANDLE h;
-    if (!create || !type) return NULL;
+    /* NT 3.1 exports no ZwCreateEvent. NtCreateEvent is the same service,
+     * which takes the caller's previous mode: from a user's thread it
+     * refuses the kernel's pointers, and the answer is none. */
+    if (!create) create = (ZWCREATEEVENT)WhSystemRoutine("NtCreateEvent");
+    if (!create) return NULL;
     InitializeObjectAttributes(&a, name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (!NT_SUCCESS(create(&h, EVENT_ALL_ACCESS, &a, NotificationEvent, TRUE))) return NULL;
-    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, *type, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, type ? *type : NULL, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
     ObDereferenceObject(event);        /* valid while the handle is open */
     *handle = h;
     return event;
@@ -358,7 +364,7 @@ static NTSTATUS NTAPI ioCreateSystemThread(PVOID object, PHANDLE handle, ULONG a
 
 /* ----------------------------------------------- miscellaneous kernel */
 
-static VOID NTAPI mmPageEntireDriver(PVOID address) { (void)address; }    /* host images are non-paged */
+static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }    /* host images are non-paged */
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
 
 static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }
@@ -579,88 +585,57 @@ static NTSTATUS NTAPI rtlIoEncodeMemIoResource(PIO_RESOURCE_DESCRIPTOR d, UCHAR 
 
 /* ----------------------------------------- Plug and Play notification */
 
-typedef NTSTATUS (NTAPI *PNP_CALLBACK)(PVOID, PVOID);
-typedef struct WH_NOTIFY {
-    struct WH_NOTIFY *Next;
-    GUID Category;
-    PNP_CALLBACK Callback;
-    PVOID Context;
-} WH_NOTIFY;
-static WH_NOTIFY *notifications;
-
-static void notifyOne(WH_NOTIFY *n, const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
-{
-    DEVICE_INTERFACE_CHANGE_NOTIFICATION c;
-    static const GUID arrivalGuid = {0xcb3a4004, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
-    static const GUID removalGuid = {0xcb3a4005, 0x46f0, 0x11d0, {0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f}};
-    WhZero(&c, sizeof(c));
-    c.Version = 1;
-    c.Size = sizeof(c);
-    c.Event = arrival ? arrivalGuid : removalGuid;
-    c.InterfaceClassGuid = *category;
-    c.SymbolicLinkName = link;
-    n->Callback(&c, n->Context);
-}
-
 static BOOLEAN sameGuid(const GUID *a, const GUID *b)
 {
     const ULONG *x = (const ULONG *)a, *y = (const ULONG *)b;
     return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
 }
 
-/* Called by the device interface code when an interface is enabled or disabled. */
-void WhNotifyInterface(const GUID *category, PUNICODE_STRING link, BOOLEAN arrival)
-{
-    WH_NOTIFY *n;
-    for (n = notifications; n; n = n->Next) if (sameGuid(&n->Category, category)) notifyOne(n, category, link, arrival);
-}
+/* The registrations and their calls are the shared ones (kernel/wdmnotify.c). */
+
+NTSTATUS WhListInterfaces(const GUID *category, PDEVICE_OBJECT device, ULONG flags, BOOLEAN started, PWSTR *out);
+KEVENT WhInterfaceLock;
 
 static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data, PDRIVER_OBJECT driver,
-                                                     PNP_CALLBACK callback, PVOID context, PVOID *entry)
+                                                     WK_NOTIFY_CALL callback, PVOID context, PVOID *entry)
 {
-    WH_NOTIFY *n;
-    (void)driver;
-    if (!entry || !callback) return STATUS_INVALID_PARAMETER;
-    *entry = NULL;
-    if (category != 2 /* EventCategoryDeviceInterfaceChange */) {
-        /* Target device and hardware profile changes never occur under the host. */
-        n = WhAlloc(NonPagedPool, sizeof(*n));
-        if (!n) return STATUS_INSUFFICIENT_RESOURCES;
-        *entry = n;
-        return STATUS_SUCCESS;
+    PWSTR list = NULL, p;
+    PVOID made;
+    GUID class;
+    NTSTATUS status, listed;
+    if (category == WK_NOTIFY_TARGET || category == WK_NOTIFY_PROFILE)
+        /* Accepted; the host tells of neither (record 0005, section 3.6). */
+        return category == WK_NOTIFY_TARGET && !data ? STATUS_INVALID_PARAMETER
+            : WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, FALSE, entry);
+    if (category != WK_NOTIFY_INTERFACE || !data) return STATUS_INVALID_PARAMETER;
+    if (!(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */))
+        return WkNotifyAdd(category, data, NULL, NULL, driver, callback, context, FALSE, entry);
+    /* The registration and its look at what exists are one against the
+     * changes; those whose device has not started are told when it has. */
+    class = *(const GUID *)data;
+    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    status = WkNotifyAdd(category, &class, NULL, NULL, driver, callback, context, TRUE, entry);
+    made = NT_SUCCESS(status) ? *entry : NULL;
+    listed = made ? WhListInterfaces(&class, NULL, 0, TRUE, &list) : status;
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+    if (!made) return status;
+    if (!NT_SUCCESS(listed)) {
+        WkNotifyRemove(made);
+        WkNotifyPrimed(made);
+        *entry = NULL;
+        return listed;
     }
-    if (!data) return STATUS_INVALID_PARAMETER;
-    n = WhAlloc(NonPagedPool, sizeof(*n));
-    if (!n) return STATUS_INSUFFICIENT_RESOURCES;
-    n->Category = *(const GUID *)data;
-    n->Callback = callback;
-    n->Context = context;
-    n->Next = notifications;
-    notifications = n;
-    *entry = n;
-    if (flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */) {
-        PWSTR list = NULL, p;
-        extern NTSTATUS NTAPI WhIoGetDeviceInterfaces(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
-        if (NT_SUCCESS(WhIoGetDeviceInterfaces(&n->Category, NULL, 0, &list)) && list) {
-            for (p = list; *p; p += WhWcsLen(p) + 1) {
-                UNICODE_STRING u;
-                RtlInitUnicodeString(&u, p);
-                notifyOne(n, &n->Category, &u, TRUE);
-            }
-            ExFreePool(list);
-        }
+    for (p = list; *p; p += WhWcsLen(p) + 1) {
+        UNICODE_STRING u;
+        RtlInitUnicodeString(&u, p);
+        WkNotifyExisting(made, &class, &u);
     }
+    WkNotifyPrimed(made);
+    ExFreePool(list);
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry)
-{
-    WH_NOTIFY **p;
-    for (p = &notifications; *p; p = &(*p)->Next)
-        if (*p == entry) { *p = (*p)->Next; break; }
-    WhFree(entry);
-    return STATUS_SUCCESS;
-}
+static NTSTATUS NTAPI ioUnregisterPlugPlayNotification(PVOID entry) { return WkNotifyRemove(entry); }
 
 /* --------------------------------------------------------------- table */
 

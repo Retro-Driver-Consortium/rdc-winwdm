@@ -14,6 +14,9 @@
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
+ULONG WhWdmSelfTest(void);
+NTSTATUS WhWdmInit(VOID);
+VOID WhWdmExit(VOID);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -142,7 +145,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         }
         case WH_IOCTL_SELFTEST:
             if (out < 4) { status = STATUS_BUFFER_TOO_SMALL; break; }
-            *(PULONG)irp->AssociatedIrp.SystemBuffer = WhKernel2SelfTest();
+            *(PULONG)irp->AssociatedIrp.SystemBuffer = WhKernel2SelfTest() + WhWdmSelfTest();
             irp->IoStatus.Information = 4;
             break;
         case WH_IOCTL_USB:
@@ -332,15 +335,20 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhKernelInit();
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) return status;
-    WhTickInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
-    status = WhCreateBusDriver(hostDispatch);
-    if (!NT_SUCCESS(status)) return status;
-    WhBusInit();
+    /* Without its thread no interface would be told of: the host does not
+     * load. Nothing that runs on its own is left behind by a failure here. */
+    status = WhWdmInit();
+    if (!NT_SUCCESS(status)) { WhLog("host: no thread for interfaces' notices -> %x\n", status); return status; }
     RtlInitUnicodeString(&name, L"\\Device\\WdmHost");
     status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &control);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) { WhWdmExit(); return status; }
+    status = WhCreateBusDriver(hostDispatch);
+    if (!NT_SUCCESS(status)) { IoDeleteDevice(control); WhWdmExit(); return status; }
+    /* Nothing below fails the host's load. */
+    WhTickInit();
+    WhBusInit();
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;

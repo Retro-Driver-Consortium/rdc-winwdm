@@ -136,12 +136,17 @@ typedef struct WH_NODE {
     WCHAR KeyPath[160];                /* its key under the host's Devices key */
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     ULONG Interfaces;
+    BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
 } WH_NODE;
 
 extern PDRIVER_OBJECT WhHostDriver;
 extern UNICODE_STRING WhHostRegistryPath;
 extern WH_MODULE *WhModules;
 extern WH_DRIVER *WhDrivers;
+PIMAGE_NT_HEADERS WhImageHeaders(PVOID base);
+extern KEVENT WhInterfaceLock;         /* a change of an interface, and a registration's look at them */
+void WhNoticesPending(void);
+BOOLEAN WhNodeStarted(PCWSTR target, PVOID *owner);
 extern ULONG WhNtVersion;              /* 0x0310, 0x0350, 0x0351, 0x0400 */
 
 /* hlog.c */

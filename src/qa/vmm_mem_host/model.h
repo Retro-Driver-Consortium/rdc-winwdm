@@ -201,6 +201,7 @@ PVOID WkObjectCreate(ULONG bytes, UCHAR kind, VOID (*remove)(PVOID body))
     ++liveObjects;
     return head + 1;
 }
+BOOLEAN WkObjectIs(PVOID body, UCHAR kind) { return body && ((OBJECT_HEAD *)body - 1)->kind == kind; }
 VOID WkObjectDereference(PVOID body)
 {
     OBJECT_HEAD *head = (OBJECT_HEAD *)body - 1;

@@ -36,6 +36,7 @@ VXDJMP _WkVmmPageCommitPhys,   00010128h    ; _PageCommitPhys(page, count, physi
 VXDJMP _WkVmmRegOpenKey,       00010148h    ; _RegOpenKey
 VXDJMP _WkVmmRegCloseKey,      00010149h    ; _RegCloseKey
 VXDJMP _WkVmmRegCreateKey,     0001014Ah    ; _RegCreateKey
+VXDJMP _WkVmmRegDeleteKey,     0001014Bh    ; _RegDeleteKey
 VXDJMP _WkVmmRegEnumKey,       0001014Ch    ; _RegEnumKey
 VXDJMP _WkVmmRegDeleteValue,   0001014Fh    ; _RegDeleteValue
 VXDJMP _WkVmmRegEnumValue,     00010150h    ; _RegEnumValue

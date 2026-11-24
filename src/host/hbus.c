@@ -24,6 +24,8 @@
 #include "host.h"
 #include "htree.h"
 #include "hrundown.h"
+#include "../kernel/wdmsvc.h"
+#include "../kernel/wdmnotify.h"
 
 NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByPointer(PVOID object, ACCESS_MASK access, POBJECT_TYPE type, KPROCESSOR_MODE mode);
 
@@ -301,7 +303,33 @@ void WhNodeRelease(WH_NODE *n)
     KeAcquireSpinLock(&treeLock, &old);
     left = --n->Refs;
     KeReleaseSpinLock(&treeLock, old);
-    if (!left) WhFree(n);
+    if (left) return;
+    WkNoticeDrop(n);
+    WhFree(n);
+}
+
+/* Whether the device an interface's target names (its PDO's name, and a
+ * reference string behind it) has started; a device that is gone holds
+ * nothing up. owner is for comparing only. */
+BOOLEAN WhNodeStarted(PCWSTR target, PVOID *owner)
+{
+    WH_NODE *n;
+    BOOLEAN started = TRUE;
+    KIRQL old;
+    WCHAR text[160];                   /* the caller's may be paged */
+    ULONG length;
+    WhWcsCopy(text, target, 160);
+    *owner = NULL;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n; n = n->NextAll) {
+        for (length = 0; n->Name[length] && n->Name[length] == text[length]; ++length) ;
+        if (!length || n->Name[length] || (text[length] && text[length] != L'\\')) continue;
+        *owner = n;
+        started = n->InterfacesReady;
+        break;
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return started;
 }
 
 /* Only from the PnP thread with the PnP lock held: nodes leave the tree
@@ -662,6 +690,12 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
         WhLog("host: node %u device state %x\n", n->Number, (ULONG)state);
     countStack(n, 1);
     n->EnumPending = TRUE;
+    /* Its drivers' interfaces are told of now that it can be opened. The
+     * state and the notices against a change under way. */
+    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    n->InterfacesReady = TRUE;
+    if (WkNoticeStarted(n)) WhNoticesPending();
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -1014,6 +1048,7 @@ NTSTATUS WhNodeRestart(ULONG number)
         }
         status = WhSendPnp(n->Pdo, IRP_MN_STOP_DEVICE, NULL, NULL, NULL);
         WhLog("host: node %u stop -> %x\n", n->Number, status);
+        n->InterfacesReady = FALSE;
         n->State = WH_NODE_STOPPED;
         countStack(n, -1);
     } else if (n->State != WH_NODE_REMOVED && n->State != WH_NODE_STOPPED && n->State != WH_NODE_FAILED) {

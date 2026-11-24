@@ -65,7 +65,8 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
 
 typedef struct Value { char name[64]; ULONG type; UCHAR data[512]; ULONG bytes; struct Value *next; } Value;
 typedef struct Node { char name[64]; struct Node *child, *next; Value *values; } Node;
-static Node machine, users;
+static Node machine, users, deletedNode;
+static void freeTree(Node *n);
 static Node *keys[256];
 static int openKeys;
 
@@ -160,6 +161,25 @@ LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name)
         if (same((*p)->name, name ? name : "")) { Value *v = *p; *p = v->next; free(v); return 0; }
     return WK_ERROR_FILE_NOT_FOUND;
 }
+LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey)
+{
+    char path[512], *cut;
+    Node *holder = nodeOf(parent), **p;
+    strcpy(path, subkey);
+    cut = strrchr(path, '\\');
+    if (cut) { *cut = 0; holder = walk(holder, path, 0); }
+    for (p = &holder->child; holder && *p; p = &(*p)->next)
+        if (same((*p)->name, cut ? cut + 1 : path)) {
+            Node *n = *p;
+            WK_HKEY k;
+            *p = n->next;
+            freeTree(n);
+            for (k = 1; k < 256; ++k) if (keys[k] == n) keys[k] = &deletedNode;
+            free(n);
+            return 0;
+        }
+    return WK_ERROR_FILE_NOT_FOUND;
+}
 LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
 {
     Node *n = nodeOf(key), *c;
@@ -230,7 +250,7 @@ static int wideIs(const WCHAR *w, const char *a)
 static void closeHandle(HANDLE h)
 {
     UCHAR kind; ULONG_PTR value;
-    if (WkHandleRemove(h, &kind, &value) && kind == WK_HANDLE_KEY) WkPlatRegCloseKey((WK_HKEY)value);
+    if (WkHandleRemove(h, &kind, &value) && kind == WK_HANDLE_KEY) WkRegCloseKey(value);
 }
 
 static void testPaths(void)
@@ -410,6 +430,17 @@ static void testQueryTable(void)
     CHECK(write(RTL_REGISTRY_SERVICES, u"Drv", u"Bin", REG_BINARY, bin, 8) == STATUS_SUCCESS);
     CHECK(write(RTL_REGISTRY_SERVICES, u"Drv\\Params", u"Inner", REG_DWORD, &def, 4) == STATUS_SUCCESS);
     CHECK(at(&machine, "System\\CurrentControlSet\\Services\\Drv\\Params") != NULL);
+
+    /* RtlDeleteRegistryValue: the value, a missing one, a missing key (not made). */
+    {
+        NTSTATUS (*delete)(ULONG, PCWSTR, PCWSTR) = service("RtlDeleteRegistryValue");
+        CHECK(write(RTL_REGISTRY_SERVICES, u"Drv", u"Gone", REG_DWORD, &d, 4) == STATUS_SUCCESS);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", u"Gone") == STATUS_SUCCESS);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", u"Gone") == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"NoKey", u"Gone") == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(at(&machine, "System\\CurrentControlSet\\Services\\NoKey") == NULL);
+        CHECK(delete(99, u"Drv", u"Gone") == STATUS_INVALID_PARAMETER);
+    }
 
     /* DIRECT: a ULONG, an allocated string, a default. */
     resetTable(t, 6);
@@ -634,10 +665,87 @@ static void testConversions(void)
     CHECK(!WkAnsiToUnicode("abcdefgh", wide, sizeof(wide), &length));
 }
 
+/* ZwQueryKey, ZwEnumerateKey's other forms and ZwDeleteKey. */
+static void testKeys(void)
+{
+    CREATEKEY create = (CREATEKEY)service("ZwCreateKey");
+    OPENKEY open = (OPENKEY)service("ZwOpenKey");
+    SETVALUE set = (SETVALUE)service("ZwSetValueKey");
+    ENUMKEY enumerate = (ENUMKEY)service("ZwEnumerateKey");
+    typedef NTSTATUS (*QUERYKEY)(HANDLE, KEY_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+    QUERYKEY query = (QUERYKEY)service("ZwQueryKey");
+    NTSTATUS (*delete)(HANDLE) = (NTSTATUS (*)(HANDLE))service("ZwDeleteKey");
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING name = us(u"\\Registry\\Machine\\Software\\Query\\");
+    HANDLE top, sub, other, root;
+    ULONG got = 0, four = 4;
+    union { LARGE_INTEGER align; UCHAR bytes[256]; } b;
+    KEY_BASIC_INFORMATION *basic = (KEY_BASIC_INFORMATION *)b.bytes;
+    KEY_NODE_INFORMATION *node = (KEY_NODE_INFORMATION *)b.bytes;
+    KEY_FULL_INFORMATION *full = (KEY_FULL_INFORMATION *)b.bytes;
+    const ULONG fullBytes = (ULONG)offsetof(KEY_FULL_INFORMATION, Class);
+    int before = outstanding;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.ObjectName = &name;
+    CHECK(create(&top, 0, &oa, 0, NULL, 0, NULL) == STATUS_SUCCESS);
+    oa.RootDirectory = top;
+    name = us(u"LongName");
+    CHECK(create(&sub, 0, &oa, 0, NULL, 0, NULL) == STATUS_SUCCESS);
+    name = us(u"Two");
+    CHECK(create(&other, 0, &oa, 0, NULL, 0, NULL) == STATUS_SUCCESS);
+    closeHandle(other);
+    name = us(u"Number");
+    CHECK(set(top, &name, 0, 4, &four, 4) == STATUS_SUCCESS);
+    name = us(u"Text");
+    CHECK(set(top, &name, 0, 1, (PVOID)u"abcd", 10) == STATUS_SUCCESS);
+    CHECK(query(top, KeyBasicInformation, &b, sizeof(b), &got) == STATUS_SUCCESS && basic->NameLength == 10 && !memcmp(basic->Name, u"Query", 10));
+    CHECK(query(sub, KeyNodeInformation, &b, sizeof(b), &got) == STATUS_SUCCESS && node->NameLength == 16 &&
+          node->ClassOffset == 0xffffffffu && !node->ClassLength && !memcmp(node->Name, u"LongName", 16) &&
+          got == offsetof(KEY_NODE_INFORMATION, Name) + 16);
+    CHECK(query(sub, KeyNodeInformation, &b, got - 2, &got) == STATUS_BUFFER_OVERFLOW);
+    CHECK(query(top, KeyFullInformation, &b, sizeof(b), &got) == STATUS_SUCCESS && got == fullBytes && full->SubKeys == 2 &&
+          full->MaxNameLen == 16 && full->Values == 2 && full->MaxValueNameLen == 12 && full->MaxValueDataLen == 10);
+    CHECK(query(top, KeyFullInformation, &b, fullBytes - 1, &got) == STATUS_BUFFER_TOO_SMALL && got == fullBytes);
+    CHECK(query(top, (KEY_INFORMATION_CLASS)9, &b, sizeof(b), &got) == STATUS_INVALID_PARAMETER);
+    CHECK(query((HANDLE)(ULONG_PTR)0x3fc, KeyBasicInformation, &b, sizeof(b), &got) == STATUS_INVALID_HANDLE);
+    /* Two was made last: the model lists it first. */
+    CHECK(enumerate(top, 1, KeyNodeInformation, &b, sizeof(b), &got) == STATUS_SUCCESS && node->NameLength == 16);
+    CHECK(enumerate(top, 0, KeyFullInformation, &b, sizeof(b), &got) == STATUS_SUCCESS && !full->SubKeys && !full->Values);
+    CHECK(enumerate(top, 2, KeyFullInformation, &b, sizeof(b), &got) == STATUS_NO_MORE_ENTRIES);
+    /* The root's own name, and that it is not deleted. */
+    oa.RootDirectory = NULL;
+    name = us(u"\\Registry\\Machine");
+    CHECK(open(&root, 0, &oa) == STATUS_SUCCESS && query(root, KeyBasicInformation, &b, sizeof(b), &got) == STATUS_SUCCESS &&
+          basic->NameLength == 14 && !memcmp(basic->Name, u"MACHINE", 14) && delete(root) == STATUS_CANNOT_DELETE);
+    closeHandle(root);
+    /* A key with subkeys stays; a deleted key's handles are invalid, all of
+     * them, whatever the case of the name they were opened by. */
+    CHECK(delete(top) == STATUS_CANNOT_DELETE && at(&machine, "Software\\Query\\Two"));
+    name = us(u"\\REGISTRY\\Machine\\software\\query\\LONGNAME");
+    CHECK(open(&other, 0, &oa) == STATUS_SUCCESS);
+    CHECK(delete(sub) == STATUS_SUCCESS && !at(&machine, "Software\\Query\\LongName"));
+    CHECK(query(sub, KeyBasicInformation, &b, sizeof(b), &got) == STATUS_INVALID_HANDLE && delete(other) == STATUS_INVALID_HANDLE);
+    oa.RootDirectory = sub;
+    name = us(u"Below");
+    CHECK(create(&root, 0, &oa, 0, NULL, 0, NULL) == STATUS_INVALID_HANDLE);
+    closeHandle(sub);
+    closeHandle(other);
+    /* Deleted through a name relative to its parent. */
+    oa.RootDirectory = top;
+    name = us(u"Two");
+    CHECK(open(&sub, 0, &oa) == STATUS_SUCCESS && delete(sub) == STATUS_SUCCESS && !at(&machine, "Software\\Query\\Two"));
+    closeHandle(sub);
+    CHECK(delete(top) == STATUS_SUCCESS && at(&machine, "Software") && !at(&machine, "Software\\Query"));
+    closeHandle(top);
+    CHECK(outstanding == before);
+}
+
 int main(void)
 {
     testPaths();
     testZw();
+    testKeys();
     testQueryTable();
     testStrings();
     testConversions();
@@ -649,7 +757,7 @@ int main(void)
         printf("FAIL: %d of %d registry and string checks failed\n", failures, checks);
         return 1;
     }
-    printf("PASS: %d registry and string checks: every RelativeTo mapped, Zw keys and values with short buffers, "
+    printf("PASS: %d registry and string checks: every RelativeTo mapped, Zw keys and values with short buffers, keys asked and deleted, "
            "RtlQueryRegistryValues direct, routines, defaults, subkeys, deletion and optional keys, "
            "string conversions, no pool block or key left open.\n", checks);
     return 0;

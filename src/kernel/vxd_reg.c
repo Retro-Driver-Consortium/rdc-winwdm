@@ -154,12 +154,70 @@ static BOOLEAN appendW(PSTR buffer, ULONG *used, PCWSTR text, ULONG chars)
     return TRUE;
 }
 
-static BOOLEAN keyOfHandle(HANDLE handle, WK_HKEY *key)
+/* An open key: its platform handle and where it is, which the platform does
+ * not tell of a handle and ZwQueryKey, ZwDeleteKey and names relative to it
+ * need. A deleted key's handle is open to ZwClose only. */
+typedef struct _WK_KEY {
+    struct _WK_KEY *Next;
+    WK_HKEY Key, Root;
+    BOOLEAN Deleted;
+    char Path[1];                      /* under Root, "" for the root itself */
+} WK_KEY;
+static WK_KEY *openKeys;
+
+static WK_KEY *recordOfHandle(HANDLE handle)
 {
     ULONG_PTR value;
-    if (!WkHandleLookup(handle, WK_HANDLE_KEY, &value)) return FALSE;
-    *key = (WK_HKEY)value;
+    if (!WkHandleLookup(handle, WK_HANDLE_KEY, &value) || ((WK_KEY *)value)->Deleted) return NULL;
+    return (WK_KEY *)value;
+}
+
+static BOOLEAN keyOfHandle(HANDLE handle, WK_HKEY *key)
+{
+    WK_KEY *record = recordOfHandle(handle);
+    if (!record) return FALSE;
+    *key = record->Key;
     return TRUE;
+}
+
+/* A handle for an open platform key, which is closed when none can be had. */
+static NTSTATUS handleOf(WK_HKEY key, WK_HKEY root, PCSTR parent, PCSTR path, PHANDLE handle)
+{
+    ULONG p = 0, n = 0, i;
+    WK_KEY *record;
+    while (parent[p]) ++p;
+    while (path[n]) ++n;
+    record = WkPoolAllocate(sizeof(*record) + p + 1 + n);
+    if (record) {
+        record->Key = key;
+        record->Root = root;
+        record->Deleted = FALSE;
+        for (i = 0; i < p; ++i) record->Path[i] = parent[i];
+        if (p && n) record->Path[p++] = '\\';
+        for (i = 0; i < n; ++i) record->Path[p + i] = path[i];
+        /* A name may end in separators: the path is the key's alone. */
+        for (i = p + n; i && record->Path[i - 1] == '\\'; --i) ;
+        record->Path[i] = 0;
+        *handle = WkHandleCreate(WK_HANDLE_KEY, (ULONG_PTR)record);
+        if (*handle) {
+            record->Next = openKeys;
+            openKeys = record;
+            return STATUS_SUCCESS;
+        }
+        WkPoolFree(record);
+    }
+    WkPlatRegCloseKey(key);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+VOID WkRegCloseKey(ULONG_PTR value)
+{
+    WK_KEY *record = (WK_KEY *)value, **link;
+    for (link = &openKeys; *link && *link != record; link = &(*link)->Next) ;
+    if (!*link) return;
+    *link = record->Next;
+    if (!record->Deleted) WkPlatRegCloseKey(record->Key);
+    WkPoolFree(record);
 }
 
 /* RtlXxxRegistry's RelativeTo and Path: a root and, in buffer, the subkey. */
@@ -182,17 +240,20 @@ static NTSTATUS locate(ULONG relativeTo, PCWSTR path, PSTR buffer, WK_HKEY *root
 }
 
 /* OBJECT_ATTRIBUTES: a name relative to RootDirectory, or absolute. */
-static NTSTATUS locateAttributes(POBJECT_ATTRIBUTES attributes, PSTR buffer, WK_HKEY *root)
+static NTSTATUS locateAttributes(POBJECT_ATTRIBUTES attributes, PSTR buffer, WK_HKEY *root, WK_KEY **parent)
 {
     ULONG used = 0;
     PCUNICODE_STRING name;
     buffer[0] = 0;
+    *parent = NULL;
     if (!attributes) return STATUS_INVALID_PARAMETER;
     name = attributes->ObjectName;
     if (attributes->RootDirectory) {
         PCWSTR text = name && name->Buffer ? name->Buffer : NULL;
         ULONG chars = text ? name->Length / sizeof(WCHAR) : 0;
-        if (!keyOfHandle(attributes->RootDirectory, root)) return STATUS_INVALID_HANDLE;
+        *parent = recordOfHandle(attributes->RootDirectory);
+        if (!*parent) return STATUS_INVALID_HANDLE;
+        *root = (*parent)->Key;
         while (chars && *text == '\\') ++text, --chars;
         return appendW(buffer, &used, text, chars) ? STATUS_SUCCESS : STATUS_NAME_TOO_LONG;
     }
@@ -284,14 +345,14 @@ static NTSTATUS openKey(PHANDLE result, POBJECT_ATTRIBUTES attributes, BOOLEAN c
 {
     PSTR path;
     WK_HKEY root, key;
+    WK_KEY *parent;
     LONG error;
     NTSTATUS status;
-    HANDLE handle;
     if (!result) return STATUS_INVALID_PARAMETER;
     *result = NULL;
     path = pathBuffer();
     if (!path) return STATUS_INSUFFICIENT_RESOURCES;
-    status = locateAttributes(attributes, path, &root);
+    status = locateAttributes(attributes, path, &root, &parent);
     if (NT_SUCCESS(status)) {
         /* A new handle even for the root itself: the caller closes it. */
         error = WkPlatRegOpenKey(root, path, &key);
@@ -301,14 +362,8 @@ static NTSTATUS openKey(PHANDLE result, POBJECT_ATTRIBUTES attributes, BOOLEAN c
             if (disposition) *disposition = REG_CREATED_NEW_KEY;
         }
         status = fromWin32(error);
-        if (NT_SUCCESS(status)) {
-            handle = WkHandleCreate(WK_HANDLE_KEY, key);
-            if (handle) *result = handle;
-            else {
-                WkPlatRegCloseKey(key);
-                status = STATUS_INSUFFICIENT_RESOURCES;
-            }
-        }
+        if (NT_SUCCESS(status))
+            status = handleOf(key, parent ? parent->Root : root, parent ? parent->Path : "", path, result);
     }
     WkPoolFree(path);
     return status;
@@ -424,22 +479,121 @@ static NTSTATUS NTAPI wvZwDeleteValueKey(HANDLE handle, PUNICODE_STRING valueNam
     return fromWin32(WkPlatRegDeleteValue(key, name));
 }
 
+static NTSTATUS valueNameAt(WK_HKEY key, ULONG index, PSTR name);
+
+/* The counts and the longest of key's subkeys and values, in NT's lengths;
+ * what cannot be read as Unicode is counted and has no length. */
+static VOID measureKey(WK_HKEY key, KEY_FULL_INFORMATION *fixed)
+{
+    char name[WK_NAME_CHARS];
+    ULONG i, chars, type, bytes;
+    PUCHAR data;
+    for (i = 0; WkPlatRegEnumKey(key, i, name, sizeof(name)) == WK_ERROR_SUCCESS; ++i) {
+        for (chars = 0; name[chars]; ++chars) ;
+        if (chars * sizeof(WCHAR) > fixed->MaxNameLen) fixed->MaxNameLen = chars * sizeof(WCHAR);
+    }
+    fixed->SubKeys = i;
+    for (i = 0; NT_SUCCESS(valueNameAt(key, i, name)); ++i) {
+        for (chars = 0; name[chars]; ++chars) ;
+        if (chars * sizeof(WCHAR) > fixed->MaxValueNameLen) fixed->MaxValueNameLen = chars * sizeof(WCHAR);
+        if (!NT_SUCCESS(readValue(key, name, &type, &data, &bytes))) continue;
+        WkPoolFree(data);
+        if (bytes > fixed->MaxValueDataLen) fixed->MaxValueDataLen = bytes;
+    }
+    fixed->Values = i;
+}
+
+/* A key's information for ZwQueryKey and ZwEnumerateKey; key is asked for
+ * the full form only. Windows 95 keeps no class, title or write time. */
+static NTSTATUS describeKey(WK_HKEY key, PCSTR name, KEY_INFORMATION_CLASS kind,
+    PVOID buffer, ULONG length, PULONG resultLength)
+{
+    ULONG chars = 0;
+    while (name[chars]) ++chars;
+    switch (kind) {
+    case KeyBasicInformation: {
+        KEY_BASIC_INFORMATION fixed;
+        ULONG at = (ULONG)FIELD_OFFSET(KEY_BASIC_INFORMATION, Name);
+        zero(&fixed, sizeof(fixed));
+        fixed.NameLength = chars * sizeof(WCHAR);
+        return deliver(buffer, length, resultLength, &fixed, at, at, name, 0, NULL, 0);
+    }
+    case KeyNodeInformation: {
+        KEY_NODE_INFORMATION fixed;
+        ULONG at = (ULONG)FIELD_OFFSET(KEY_NODE_INFORMATION, Name);
+        zero(&fixed, sizeof(fixed));
+        fixed.ClassOffset = 0xffffffffUL;
+        fixed.NameLength = chars * sizeof(WCHAR);
+        return deliver(buffer, length, resultLength, &fixed, at, at, name, 0, NULL, 0);
+    }
+    case KeyFullInformation: {
+        KEY_FULL_INFORMATION fixed;
+        zero(&fixed, sizeof(fixed));
+        fixed.ClassOffset = 0xffffffffUL;
+        measureKey(key, &fixed);
+        return deliver(buffer, length, resultLength, &fixed, (ULONG)FIELD_OFFSET(KEY_FULL_INFORMATION, Class),
+            0, NULL, 0, NULL, 0);
+    }
+    default:
+        return STATUS_INVALID_PARAMETER;
+    }
+}
+
 static NTSTATUS NTAPI wvZwEnumerateKey(HANDLE handle, ULONG index, KEY_INFORMATION_CLASS kind,
     PVOID buffer, ULONG length, PULONG resultLength)
 {
     char name[WK_NAME_CHARS];
-    KEY_BASIC_INFORMATION fixed;
-    WK_HKEY key;
-    ULONG at = (ULONG)FIELD_OFFSET(KEY_BASIC_INFORMATION, Name), chars = 0;
+    WK_HKEY key, subkey;
+    NTSTATUS status;
     LONG error;
     if (!keyOfHandle(handle, &key)) return STATUS_INVALID_HANDLE;
-    if (kind != KeyBasicInformation) return STATUS_INVALID_PARAMETER;
     error = WkPlatRegEnumKey(key, index, name, sizeof(name));
     if (error != WK_ERROR_SUCCESS) return fromWin32(error);
-    while (name[chars]) ++chars;
-    zero(&fixed, sizeof(fixed));
-    fixed.NameLength = chars * sizeof(WCHAR);
-    return deliver(buffer, length, resultLength, &fixed, at, at, name, 0, NULL, 0);
+    if (kind != KeyFullInformation) return describeKey(key, name, kind, buffer, length, resultLength);
+    error = WkPlatRegOpenKey(key, name, &subkey);
+    if (error != WK_ERROR_SUCCESS) return fromWin32(error);
+    status = describeKey(subkey, name, kind, buffer, length, resultLength);
+    WkPlatRegCloseKey(subkey);
+    return status;
+}
+
+static NTSTATUS NTAPI wvZwQueryKey(HANDLE handle, KEY_INFORMATION_CLASS kind,
+    PVOID buffer, ULONG length, PULONG resultLength)
+{
+    WK_KEY *record = recordOfHandle(handle);
+    PCSTR name, p;
+    if (!record) return STATUS_INVALID_HANDLE;
+    if (record->Path[0]) name = record->Path;
+    else name = record->Root == WK_HKEY_LOCAL_MACHINE ? "MACHINE" : record->Root == WK_HKEY_USERS ? "USER" : "";
+    for (p = name; *p; ++p) if (*p == '\\') name = p + 1;
+    return describeKey(record->Key, name, kind, buffer, length, resultLength);
+}
+
+static BOOLEAN samePath(PCSTR a, PCSTR b)
+{
+    while (*a && lowerA((UCHAR)*a) == lowerA((UCHAR)*b)) ++a, ++b;
+    return !*a && !*b;
+}
+
+/* NT refuses a key that has subkeys; the platform would take them with it.
+ * Every handle to the key is invalid from here on (the 98 SE DDK's
+ * documentation of ZwDeleteKey). */
+static NTSTATUS NTAPI wvZwDeleteKey(HANDLE handle)
+{
+    WK_KEY *record = recordOfHandle(handle), *other;
+    char name[WK_NAME_CHARS];
+    LONG error;
+    if (!record) return STATUS_INVALID_HANDLE;
+    if (!record->Path[0] || WkPlatRegEnumKey(record->Key, 0, name, sizeof(name)) != WK_ERROR_NO_MORE_ITEMS)
+        return STATUS_CANNOT_DELETE;
+    error = WkPlatRegDeleteKey(record->Root, record->Path);
+    if (error != WK_ERROR_SUCCESS) return fromWin32(error);
+    for (other = openKeys; other; other = other->Next)
+        if (!other->Deleted && other->Root == record->Root && samePath(other->Path, record->Path)) {
+            other->Deleted = TRUE;
+            WkPlatRegCloseKey(other->Key);
+        }
+    return STATUS_SUCCESS;
 }
 
 /* The index-th value's name; FALSE with the status when there is none. */
@@ -476,10 +630,7 @@ NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handl
     error = WkPlatRegOpenKey(root, subkey ? subkey : "", &key);
     if (error == WK_ERROR_FILE_NOT_FOUND && create) error = WkPlatRegCreateKey(root, subkey ? subkey : "", &key);
     if (error != WK_ERROR_SUCCESS) return fromWin32(error);
-    *handle = WkHandleCreate(WK_HANDLE_KEY, key);
-    if (*handle) return STATUS_SUCCESS;
-    WkPlatRegCloseKey(key);
-    return STATUS_INSUFFICIENT_RESOURCES;
+    return handleOf(key, root, "", subkey ? subkey : "", handle);
 }
 
 /* ---------------------------------------------- the RtlXxx registry */
@@ -499,6 +650,25 @@ static NTSTATUS NTAPI wvRtlWriteRegistryValue(ULONG relativeTo, PCWSTR path, PCW
         status = STATUS_NAME_TOO_LONG;
     if (NT_SUCCESS(status)) status = openAt(root, sub, TRUE, &key, &owned);
     if (NT_SUCCESS(status)) status = writeValue(key, name, type, data, bytes);
+    if (owned) WkPlatRegCloseKey(key);
+    WkPoolFree(sub);
+    return status;
+}
+
+static NTSTATUS NTAPI wvRtlDeleteRegistryValue(ULONG relativeTo, PCWSTR path, PCWSTR valueName)
+{
+    char name[WK_NAME_CHARS];
+    PSTR sub = pathBuffer();
+    WK_HKEY root, key;
+    BOOLEAN owned = FALSE;
+    NTSTATUS status;
+    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
+    status = locate(relativeTo, path, sub, &root);
+    name[0] = 0;
+    if (NT_SUCCESS(status) && valueName && !wideToAnsiZ(valueName, wideLength(valueName), name, sizeof(name)))
+        status = STATUS_NAME_TOO_LONG;
+    if (NT_SUCCESS(status)) status = openAt(root, sub, FALSE, &key, &owned);
+    if (NT_SUCCESS(status)) status = fromWin32(WkPlatRegDeleteValue(key, name));
     if (owned) WkPlatRegCloseKey(key);
     WkPoolFree(sub);
     return status;
@@ -879,6 +1049,7 @@ static BOOLEAN NTAPI wvRtlEqualUnicodeString(PCUNICODE_STRING a, PCUNICODE_STRIN
 const WK_EXPORT WkRegistryExports[] = {
     { "RtlQueryRegistryValues", (PVOID)wvRtlQueryRegistryValues },
     { "RtlWriteRegistryValue", (PVOID)wvRtlWriteRegistryValue },
+    { "RtlDeleteRegistryValue", (PVOID)wvRtlDeleteRegistryValue },
     { "RtlCheckRegistryKey", (PVOID)wvRtlCheckRegistryKey },
     { "RtlCreateRegistryKey", (PVOID)wvRtlCreateRegistryKey },
     { "ZwOpenKey", (PVOID)wvZwOpenKey },
@@ -886,6 +1057,8 @@ const WK_EXPORT WkRegistryExports[] = {
     { "ZwQueryValueKey", (PVOID)wvZwQueryValueKey },
     { "ZwSetValueKey", (PVOID)wvZwSetValueKey },
     { "ZwDeleteValueKey", (PVOID)wvZwDeleteValueKey },
+    { "ZwQueryKey", (PVOID)wvZwQueryKey },
+    { "ZwDeleteKey", (PVOID)wvZwDeleteKey },
     { "ZwEnumerateKey", (PVOID)wvZwEnumerateKey },
     { "ZwEnumerateValueKey", (PVOID)wvZwEnumerateValueKey },
     { "RtlInitString", (PVOID)wvRtlInitString },
