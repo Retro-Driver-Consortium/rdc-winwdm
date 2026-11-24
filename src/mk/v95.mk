@@ -51,7 +51,7 @@ CHECK_TESTS += $(VMM2_TESTS)
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
 # hosted WDM drivers import, each module built for the VxD and tested on the
 # build host against a stand-in platform of its own test's.
-VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm file
+VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm file cm95
 VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd_wdmsvc.res.o build/vxd_wdmnotify.res.o build/vxd_wdmrtl.res.o build/vxd2_platasm.obj
 build/vxd_wdmrtl.o: kernel/wdmrtl.c kernel/wdmrtl.h | build
 	$(CC32) $(DRIVER_CFLAGS) -DWK_VMM -c $< -o $@
@@ -59,7 +59,7 @@ build/vxd_wdmsvc.o build/vxd_wdmnotify.o: build/vxd_%.o: kernel/%.c kernel/wdmsv
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 build/vxd2_seh.o build/vxd2_pnp.o build/vxd_loader.o: kernel/vxd_seh.h
 build/vxd2_wdm.o build/vxd2_pnp.o build/vxd_loader.o: kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h
-build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h | build
+build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h kernel/vxd_tree.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
 	$(NASM) -f win32 $< -o $@
@@ -99,7 +99,7 @@ build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
-build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
+build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
 # Files for hosted drivers (docs/design/0008-vmm-file-services.md, section 5).
 build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build

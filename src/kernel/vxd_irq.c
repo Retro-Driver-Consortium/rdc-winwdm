@@ -12,6 +12,18 @@
  */
 #include "vxd_host.h"
 #include "vxd_vmm.h"
+#include "vxd_plat31.h"
+
+#ifndef WK_HOST_TEST
+/* VPICD 3.x reads the descriptor up to VID_IRET_Time_Out, 28 bytes (VPICD.INC of
+ * the Windows 3.0 and 3.1 DDKs); the 4.0 fields come after it (record 0009,
+ * section 3.2). Checked on the x86 build only, where the layout is VPICD's. */
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_IRQ_Number) == 0, "VID_IRQ_Number");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Options) == 2, "VID_Options");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Hw_Int_Proc) == 4, "VID_Hw_Int_Proc");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_IRET_Time_Out) == 24, "VID_IRET_Time_Out");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Hw_Int_Ref) >= 28, "the 4.0 fields after the 3.x prefix");
+#endif
 
 typedef struct _WK_IRQ WK_IRQ;
 
@@ -46,6 +58,19 @@ static KIRQL highestIrql(WK_IRQ *line)
 
 /* VPICD's handler (through WkVpicdHardwareThunk), interrupts masked. */
 static ULONG claimedCount;
+int WkIrqDispatch(unsigned long reference);
+
+/* VPICD 3.x's handler (through WkVpicdHardwareThunk31): the line found by
+ * the IRQ handle, since VPICD 3.x passes no reference data (record 0009,
+ * section 3.2). A handle not on the list, as in the moment between the
+ * virtualization and the line's place on it, is not ours. */
+int WkIrqDispatchByHandle(unsigned long handle)
+{
+    WK_IRQ *line;
+    for (line = lines; line; line = line->Next)
+        if (line->Handle == handle) return WkIrqDispatch((unsigned long)(ULONG_PTR)line);
+    return 0;
+}
 
 int WkIrqDispatch(unsigned long reference)
 {
@@ -110,10 +135,17 @@ static NTSTATUS NTAPI ioConnectInterrupt(PKINTERRUPT *result, PKSERVICE_ROUTINE 
     line->First = interrupt;
     interrupt->Line = line;
     line->Descriptor.VID_IRQ_Number = (unsigned short)vector;
-    line->Descriptor.VID_Options = WK_VPICD_OPT_CAN_SHARE | WK_VPICD_OPT_REF_DATA;
-    line->Descriptor.VID_Hw_Int_Proc = (unsigned long)(ULONG_PTR)WkVpicdHardwareThunk;
     line->Descriptor.VID_IRET_Time_Out = 500;
-    line->Descriptor.VID_Hw_Int_Ref = (unsigned long)(ULONG_PTR)line;
+    if (WkPlatKind() == WK_PLATFORM_3X) {
+        /* VPICD 3.x's descriptor ends at VID_IRET_Time_Out and knows only
+         * the options Read_Hw_IRR and Can_Share (record 0009, section 3.2). */
+        line->Descriptor.VID_Options = WK_VPICD_OPT_CAN_SHARE;
+        line->Descriptor.VID_Hw_Int_Proc = (unsigned long)(ULONG_PTR)WkVpicdHardwareThunk31;
+    } else {
+        line->Descriptor.VID_Options = WK_VPICD_OPT_CAN_SHARE | WK_VPICD_OPT_REF_DATA;
+        line->Descriptor.VID_Hw_Int_Proc = (unsigned long)(ULONG_PTR)WkVpicdHardwareThunk;
+        line->Descriptor.VID_Hw_Int_Ref = (unsigned long)(ULONG_PTR)line;
+    }
     line->Handle = WkVpicdVirtualize(&line->Descriptor);
     if (!line->Handle) {
         WkPlatDebug("WINWDM: VPICD refused the IRQ\r\n");
