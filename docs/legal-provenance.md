@@ -47,7 +47,7 @@ How each part sits beside GPL-2.0-or-later is the maintainers' to judge; on the 
 ## Declarations and facts taken from other projects
 
 - **`src/host/pcwavert.h`:** "The WaveRT interfaces of portcls.h, which declares them only for NTDDI_VISTA and later (the host is built for 0x0500): lines 1745-1979 of mingw-w64 portcls.h." (its lines 1 and 2). The mingw-w64 version those lines were read at is not named.
-- **`src/host/husb.c`:** "The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same author), version 3." (its lines 22 and 23). WINUSB's repository and commit are not named.
+- **`src/host/husb.c`:** "The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same author), version 3." (its lines 22 and 23). WINUSB's repository and commit are not named. The "same author" is ages2001, WINUSB's author (maintainers: "Yes, ages2001"; put to them as: "rdc-winwdm husb.c follows winusbcli.h of WINUSB, 'same author'. Is WINUSB's author (the 'same author') ages2001?").
 - **The WDM version constants** come from Microsoft's `wdm.h` of the Microsoft.Windows.WDK.x64 10.0.28000.2526 package (`README.md`, first paragraph, and "Build on Linux"); the header itself is not tracked.
 - **QEMU's devices** (`pci-testdev`, the EDU device, `usb-bulkperf`, the AC'97 and ES1370 models) are read as the guests' hardware, from QEMU's documentation, which `README.md` links.
 
