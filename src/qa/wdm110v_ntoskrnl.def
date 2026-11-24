@@ -65,6 +65,7 @@ EXPORTS
     InterlockedIncrement
     IoAcquireCancelSpinLock
     IoAcquireRemoveLockEx
+    IoAllocateAdapterChannel
     IoAllocateDriverObjectExtension
     IoAllocateErrorLogEntry
     IoAllocateIrp
@@ -95,6 +96,8 @@ EXPORTS
     IoFreeWorkItem
     IoGetAttachedDeviceReference
     IoGetCurrentProcess
+    IoGetDeviceInterfaceAlias
+    IoGetDeviceInterfaces
     IoGetDeviceObjectPointer
     IoGetDeviceProperty
     IoGetDmaAdapter
@@ -106,9 +109,11 @@ EXPORTS
     IoInvalidateDeviceRelations
     IoInvalidateDeviceState
     IoIsWdmVersionAvailable
+    IoOpenDeviceInterfaceRegistryKey
     IoOpenDeviceRegistryKey
     IoQueueWorkItem
     IoRegisterDeviceInterface
+    IoRegisterPlugPlayNotification
     IoRegisterShutdownNotification
     IoReleaseCancelSpinLock
     IoReleaseRemoveLockAndWaitEx
@@ -122,6 +127,7 @@ EXPORTS
     IoStartPacket
     IoStartTimer
     IoStopTimer
+    IoUnregisterPlugPlayNotification
     IoUnregisterShutdownNotification
     IoWMIAllocateInstanceIds
     IoWMIRegistrationControl
@@ -305,10 +311,17 @@ EXPORTS
     WRITE_REGISTER_ULONG
     WRITE_REGISTER_USHORT
     ZwClose
+    ZwCreateDirectoryObject
     ZwCreateKey
+    ZwDeleteKey
     ZwEnumerateKey
     ZwEnumerateValueKey
+    ZwMakeTemporaryObject
+    ZwMapViewOfSection
     ZwOpenKey
+    ZwOpenSection
     ZwPowerInformation
+    ZwQueryKey
     ZwQueryValueKey
     ZwSetValueKey
+    ZwUnmapViewOfSection

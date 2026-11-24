@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks.
+**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part.
 
 ## 1. What this record is
 
@@ -49,7 +49,7 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 
 ### 3.3 The shared services
 
-- **WMI:** nothing on these systems collects data. `IoWMIAllocateInstanceIds` gives numbers per GUID and never twice; `IoWMISuggestInstanceName` gives the device's description, the link, or both joined by `_`; `IoWMIWriteEvent` fails, which leaves the event the caller's.
+- **WMI:** nothing on these systems collects data. `IoWMIAllocateInstanceIds` gives numbers per GUID and never twice, its records in memory that is never paged and nothing of the caller's touched under the lock, which on NT is a spin lock; `IoWMISuggestInstanceName` gives the device's description, the link, or both joined by `_`; `IoWMIWriteEvent` fails, which leaves the event the caller's.
 - **`KeSaveFloatingPointState` refuses** (`STATUS_ILLEGAL_FLOAT_CONTEXT`) on the VMM backend and on NT 3.1 to 3.51; NT 4.0 exports its own. A driver must look at the answer (question 43).
 - **`ExSetTimerResolution`** answers the clock's period and changes nothing.
 - **Paging:** a hosted image is never paged: the sections lock and unlock at no cost, `MmPageEntireDriver` gives back its argument (the host's, as found, gave none).
@@ -75,7 +75,7 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 - **Remove locks:** `src/kernel/remove_lock.c`, the SDK's, under the names drivers import. No NT release of the scope has them, so until now a driver that used them was refused by a host that answers 1.10.
 - **Critical regions on NT 3.1,** which exports `KeLeaveCriticalRegion` and not its other half: both halves are the host's and do nothing, so that they stay a pair. A thread may then be suspended inside the region.
 - **`ExGetPreviousMode`** (NT 3.1 to 3.51): `KernelMode` in the system process, else `UserMode`, so that a driver which probes users' buffers probes (question 42).
-- **`KeQueryPriorityThread`** (no release exports it): `KeSetPriorityThread`'s answer, set and set back at DISPATCH_LEVEL.
+- **`KeQueryPriorityThread`** (no release exports it, and none has a documented service that gives a priority without setting one): the priority is read from the thread object. Setting it and setting it back, as this record first had it, is seen by another processor, which may run the thread meanwhile or change its priority between the two. The place of the byte is an internal of each release that no header documents, so it is found and not assumed: at the host's start a thread of its own is given six real-time priorities in turn at DISPATCH_LEVEL, and the one byte of the first 256 that followed all six is it. Where no byte did, or two, the service answers 0, which is no thread's priority, and the log says so.
 - **`RtlRaiseException`:** `ExRaiseException` on 3.51, before it `ExRaiseStatus` with the record's code alone.
 - **`MmProbeAndLockProcessPages`:** the current process's pages; another process's raise `STATUS_NOT_SUPPORTED`, since a probe that raises while attached would leave the thread attached.
 - **`IoOpenDeviceInterfaceRegistryKey`:** a `Device Parameters` key under the interface's entry in the host's key.
@@ -85,28 +85,49 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 
 **By name, the driver host:** nothing; every name of the 1.10 library resolves on the four releases.
 
-**By name, the VMM backend:** 23, all names of the floor too, in six groups, each its own work; the loader refuses an image that imports one:
+**By name, the VMM backend:** 10 of the 23 this record began with, all names of the floor too, in two groups; the loader refuses an image that imports one. The other 13 are section 3.7's.
 
-| Group | Names |
-|---|---|
-| Structured exceptions | `ExRaiseStatus`, `RtlRaiseException`, `RtlUnwind`, `ProbeForRead`, `ProbeForWrite`: a hosted image's handlers need the VMM's fault path |
-| Files | `IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile` |
-| Device interfaces and notification | `IoGetDeviceInterfaces`, `IoGetDeviceInterfaceAlias`, `IoOpenDeviceInterfaceRegistryKey`, `IoRegisterPlugPlayNotification`, `IoUnregisterPlugPlayNotification` |
-| Sections | `ZwOpenSection`, `ZwMapViewOfSection`, `ZwUnmapViewOfSection` |
-| Registry and directories | `ZwQueryKey`, `ZwDeleteKey`, `ZwCreateDirectoryObject`, `ZwMakeTemporaryObject` |
-| DMA | `IoAllocateAdapterChannel`: `wdm.h` of 1.10 has it inline over the adapter's operations, which stage 2 supplies |
+| Group | Names | Why not yet |
+|---|---|---|
+| Structured exceptions | `ExRaiseStatus`, `RtlRaiseException`, `RtlUnwind`, `ProbeForRead`, `ProbeForWrite` | a driver's compiler keeps its chain of handlers at FS:[0]. Read on Windows 95 OSR2, in a hosted thread: FS is 30h, the flat segment of base 0 (`docs/testing/wdm-110-surface.md`, section 4.6), so that FS:[0] is linear address 0, the interrupt vectors of the current virtual machine. A hosted image's `__try` would write there, and does so today without a word where it compiles one in. What is needed first: a segment of WINWDM's own in FS at every entry into hosted code (threads, DPCs, interrupt routines, CONFIGMG's and stage 1's callers) and the VMM's put back at every leaving, interrupts of either between; then the chain a thread's own; then the two raises and the unwinding; last the VMM's faults (`Install_Exception_Handler`, by address range). Supplying the raises without it would send an exception through the interrupt vectors |
+| Files | `IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile` | a file of the system's is IFSMgr's ring-0 service, which may wait for what the code the pass interrupted holds. The loader calls it once, at the end of the system's start; a driver may call at any time, so it needs a thread of the VMM's own to run in, as its own work. The half that opens a hosted device by name would be refused its other half at run time, so neither is supplied |
 
-**By behaviour, not measured here:** what the names already supplied before this record do against 1.10's documentation (target device and hardware profile notifications on NT, idle detection and device power on both, and others); the answers section 3.3 refuses; `IoIsWdmVersionAvailable` on the VMM backend.
+**By behaviour,** read against the 98 Second Edition DDK's documentation, the one of the kits at hand that documents these names (the Windows 2000 DDK's own documentation is not held; `docs/references/README.md`):
+
+| Where | What is documented | What is done |
+|---|---|---|
+| VMM | `IoRegisterDeviceInterface` again gives the existing interface; a reference string is part of the name; a PDO that is none gives `STATUS_INVALID_DEVICE_REQUEST` | done (section 3.7); it made a second interface, dropped the string and took any pointer |
+| VMM | `IoReportTargetDeviceChange` tells the registrants, and refuses a system event | done; it succeeded and told nobody |
+| VMM | `ZwEnumerateKey`'s three forms | done; it had the basic one |
+| VMM | a hardware profile's change | a registration is taken, and never called: CONFIGMG's profile changes do not reach stage 2 |
+| NT | a notification's routine may register and unregister | done (section 3.7); the list was walked and changed with no lock, and an entry freed under its caller |
+| NT | an interface's link is opaque and another name refused | done; any text of 15 characters or more was read as a link, of interface 0 when it had no digits |
+| NT | `IoGetDeviceInterfaces` lists every match, and refuses a PDO that is none | done; a list past 2,048 characters was cut, and a wrong PDO got an empty one |
+| NT | target devices and hardware profiles | a registration is taken and never called, and `IoReportTargetDeviceChange` tells nobody, as before. Telling of removals in the host's tree lock needs record 0003's locking looked at first |
+| NT | `IoOpenDeviceInterfaceRegistryKey`'s key is not volatile | it is in the host's `Interfaces` key, which the host empties at each start: a value does not outlast it. Left, since the entry has no name of its device that outlasts it either |
+| Both | idle detection, `PoSetDeviceBusy` | none: no device goes to a lower power state by idleness, which a driver is told by the null pointer it must look for |
+| Both | `IoReportTargetDeviceChangeAsynchronous` | not a name of 1.10's `wdm.lib`; the NT host has it, the VMM backend not |
+
+Not read against documentation: the other names supplied before this record, and the answers section 3.3 refuses; `IoIsWdmVersionAvailable` on the VMM backend.
+
+### 3.7 The second part: 13 names on the VMM backend, and notification on both
+
+- **Registry** (`vxd_reg.c`): an open key is a record of its platform handle and its place, which the platform does not tell of a handle. `ZwQueryKey` gives a key's own name, and the counts and lengths in NT's terms, without class, title or write time, which Windows 95 does not keep. `ZwDeleteKey` refuses a key with subkeys, which `_RegDeleteKey` would take along, and a root; every handle to the deleted key is invalid from then on.
+- **Directories** (`vxd_obj.c`): the name space is flat, so a directory is a name of its own kind. What a driver gets is the handle, the collision, names relative to it, `OBJ_OPENIF`, and the name's life: until its last handle closes, or for a permanent one until `ZwMakeTemporaryObject` and then that. NT's own directories are there. A device's name does not need its directory.
+- **Sections** (`vxd_wdm.c`): `\Device\PhysicalMemory` alone. The offset goes down to 64 KB as documented and the view grows by as much. The VMM maps physical memory and does not unmap it, so a view let go keeps its address for the next of the same range. A view is at a system address, for ring 0: no program is given one.
+- **`IoAllocateAdapterChannel`** is the adapter's operation, for an adapter `IoGetDmaAdapter` gave.
+- **Device interfaces** (`vxd_pnp.c`): an interface is its device's id, its class and its reference string; registered again it is the same entry and link, also when its device has come back. A device's removal takes its interfaces' names away before its PDO goes, which nothing did. The registry key is named by the interface and not by its link, whose number changes between boots: `...\Control\DeviceClasses\{class}\##WDMIF#<device id>#<reference>\Device Parameters`.
+- **Notification** (`kernel/wdmnotify.c`, both backends): a walk holds the registration it calls and not the lock; an entry unregistered meanwhile stays until its last call returns, and unregistering waits for a call in another thread, not for its own. A registration is not told of what happened before it, so that one asking for existing interfaces is told of each once. On the VMM backend an interface's change is told in the PnP thread and not inside the driver's `IoSetDeviceInterfaceState`; a target device's removal is asked before its stack is, a refusal is CONFIGMG's answer, and those asked hear of the outcome (`REMOVE_CANCELLED`, `REMOVE_COMPLETE`). On NT an interface's change is told in the caller's thread, as before (question 46).
 
 ## 4. What changes, what stays
 
-New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, and the critical region on NT 3.1. The images' versions, names and reported levels stay.
+New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5; with the second part `kernel/wdmnotify.c`, `wdmnotify.h` and `host/hpure.h`. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, the critical region on NT 3.1, and, with the second part, what the rows of section 3.6's second table say was done. The images' versions, names and reported levels stay.
 
 ## 5. How it is tested
 
-- **Host tests** (`make check`): `wdmrtl_test` (the portable run time), `vmm_wdm_test` (sections 3.3 and 3.4 over the real scheduler, objects and I/O manager), `vmm_reg_test` (the registry service), and the surface tool's self-test.
+- **Host tests** (`make check`): `wdmrtl_test` (the portable run time), `vmm_wdm_test` (sections 3.3 and 3.4 over the real scheduler, objects and I/O manager), `vmm_reg_test` (the registry services), `vmm_obj_test` (directories), `vmm_dma_test`, `vmm_mem_test` (`MmProbeAndLockProcessPages`), `vmm_pnplife_test` (interfaces and notification over the real Plug and Play manager), `wdmsvc_test` (the shared services with real threads, and paged memory that cannot be touched under the lock), `hpure_test` (the host's links and the byte of a priority), and the surface tool's self-test.
 - **Names:** `wdm_level_surface.py cover` for the VMM backend, `host_resolve.py` for the host on each NT release.
-- **Guests, on QEMU:** `WKW110.SYS`, a driver that imports all 354 names and calls a selection through its own import table, under the host on NT 3.1, 3.5, 3.51 and 4.0, with the host's own self-test; on Windows 95 the same driver, which stage 2 must refuse naming the 23, and `WKW110V.SYS`, the same checks with the names stage 2 supplies.
+- **Guests, on QEMU:** `WKW110.SYS`, a driver that imports all 354 names and calls a selection through its own import table, under the host on NT 3.1, 3.5, 3.51 and 4.0, with the host's own self-test; on Windows 95 the same driver, which stage 2 must refuse naming what is left, and `WKW110V.SYS`, the same checks with the names stage 2 supplies. The structured exceptions are in `WKW110.SYS`, taken by a frame of the thread's own chain as a compiler's `__try` has it. NT 4.0 with its multiprocessor kernel and two processors as well.
 
 The record is `docs/testing/wdm-110-surface.md`.
 
@@ -114,5 +135,7 @@ The record is `docs/testing/wdm-110-surface.md`.
 
 Each is also a numbered question of `docs/roadmap.md`; taken as recommended, delegated.
 
-- **42:** `ExGetPreviousMode` on NT 3.1 to 3.51.
-- **43:** `KeSaveFloatingPointState` where it is refused.
+- **42:** `ExGetPreviousMode` on NT 3.1 to 3.51; an independent review agreed.
+- **43:** `KeSaveFloatingPointState` where it is refused; an independent review agreed.
+- **46:** in whose thread an interface's change is told on NT.
+- **47:** a thread's priority where the kernel does not give it.

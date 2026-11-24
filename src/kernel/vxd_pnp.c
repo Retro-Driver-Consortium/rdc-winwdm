@@ -1622,7 +1622,7 @@ static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *
     copy(entry->DeviceId, node->DeviceId, sizeof(entry->DeviceId));
     for (tail = &interfaces; *tail; tail = &(*tail)->Next) ;
     *tail = entry;                     /* in the order of their registration */
-    plog("interface %s registered", text);
+    plog("%s: interface %s registered", node->DeviceId, guidText);
     return STATUS_SUCCESS;
 }
 

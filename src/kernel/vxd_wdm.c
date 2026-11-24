@@ -698,9 +698,10 @@ static NTSTATUS NTAPI zwOpenSection(PHANDLE handle, ACCESS_MASK access, POBJECT_
     return STATUS_INSUFFICIENT_RESOURCES;
 }
 
-/* The offset goes down to 64 KB and the view grows by as much, so that the
- * caller finds its bytes at base + (what it asked for - the offset it gets),
- * as on NT. */
+/* The offset goes down to 64 KB, as documented, and the view grows by as
+ * much, so that the caller finds its bytes at base + (what it asked for - the
+ * offset it gets), as drivers do on NT. (NT 4.0 gives this section's offset
+ * back as it was, and a base that fits it.) */
 static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *base, ULONG_PTR zeroBits, SIZE_T commit,
     PLARGE_INTEGER offset, PSIZE_T size, SECTION_INHERIT inherit, ULONG type, ULONG protect)
 {

@@ -8,6 +8,10 @@
  *   WKW110: <what> ok | FAILED
  *   WKW110: <n> names imported, <m> null; <k> checks, <f> failed
  *
+ * Its device's part (interfaces, notification, their registry key) runs when
+ * AddDevice has given it a device; the structured exceptions are in
+ * WKW110.SYS alone, since the VMM backend does not give their names.
+ *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -253,6 +257,377 @@ static VOID others(VOID)
     check(!*(PBOOLEAN)imp_Mm64BitPhysicalAddress && imp_KeFlushWriteBuffer != NULL, "data imports");
 }
 
+/* ------------------------------------------------- a thread's priority */
+
+typedef KPRIORITY (NTAPI *SET_PRIORITY)(PVOID, KPRIORITY);
+typedef KPRIORITY (NTAPI *QUERY_PRIORITY)(PVOID);
+typedef NTSTATUS (NTAPI *BY_HANDLE)(HANDLE, ACCESS_MASK, PVOID, KPROCESSOR_MODE, PVOID *, PVOID);
+static volatile LONG prioritySteps, priorityWrong;
+
+/* Sets its own priority, time and again; each set gives back what the last
+ * one set unless someone else set it meanwhile. */
+static VOID NTAPI setter(PVOID context)
+{
+    PVOID me = F(KeGetCurrentThread, PVOID (NTAPI *)(VOID))();
+    KPRIORITY last = 0;
+    ULONG i;
+    (void)context;
+    for (i = 0; i < 200; ++i) {
+        KPRIORITY next = 18 + (KPRIORITY)(i & 1), was = F(KeSetPriorityThread, SET_PRIORITY)(me, next);
+        if (i && was != last) ++priorityWrong;
+        last = next;
+        ++prioritySteps;
+        pause(10);
+    }
+    prioritySteps = -1;
+    F(PsTerminateSystemThread, NTSTATUS (NTAPI *)(NTSTATUS))(STATUS_SUCCESS);
+}
+
+static VOID priorities(VOID)
+{
+    HANDLE handle;
+    PVOID thread;
+    ULONG queries = 0, strange = 0;
+    if (!NT_SUCCESS(F(PsCreateSystemThread, CREATE_THREAD)(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, setter, NULL))) {
+        check(FALSE, "the setter's thread");
+        return;
+    }
+    if (!NT_SUCCESS(F(ObReferenceObjectByHandle, BY_HANDLE)(handle, 0, NULL, KernelMode, &thread, NULL))) thread = NULL;
+    F(ZwClose, CLOSE)(handle);
+    check(thread != NULL, "the setter's thread object");
+    if (!thread) return;
+    while (!prioritySteps) pause(10);
+    /* On a second processor the thread runs while it is asked about. */
+    while (prioritySteps > 0) {
+        ULONG i;
+        for (i = 0; i < 2000 && prioritySteps > 0; ++i, ++queries) {
+            KPRIORITY p = F(KeQueryPriorityThread, QUERY_PRIORITY)(thread);
+            if (p != 18 && p != 19) ++strange;
+        }
+        pause(1);
+    }
+    print("WKW110: %d priority queries, %d other than the two set; the thread saw %d changes not its own\n", queries, strange, priorityWrong);
+    check(queries && !strange && !priorityWrong, "KeQueryPriorityThread changes nothing");
+    F(ObfDereferenceObject, VOID (FASTCALL *)(PVOID))(thread);
+}
+
+/* ------------------------------------- keys, directories, sections, MDLs */
+
+typedef NTSTATUS (NTAPI *CREATE_KEY)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, PUNICODE_STRING, ULONG, PULONG);
+typedef NTSTATUS (NTAPI *OPEN_KEY)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+typedef NTSTATUS (NTAPI *QUERY_KEY)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+typedef NTSTATUS (NTAPI *SET_VALUE)(HANDLE, PUNICODE_STRING, ULONG, ULONG, PVOID, ULONG);
+typedef NTSTATUS (NTAPI *QUERY_VALUE)(HANDLE, PUNICODE_STRING, ULONG, PVOID, ULONG, PULONG);
+
+static VOID attributes(POBJECT_ATTRIBUTES oa, PUNICODE_STRING name, HANDLE root, PCWSTR text)
+{
+    F(RtlInitUnicodeString, INIT_STRING)(name, text);
+    oa->Length = sizeof(*oa);
+    oa->RootDirectory = root;
+    oa->ObjectName = name;
+    oa->Attributes = OBJ_CASE_INSENSITIVE;
+    oa->SecurityDescriptor = oa->SecurityQualityOfService = NULL;
+}
+
+static VOID objects(VOID)
+{
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING name;
+    HANDLE key = NULL, sub = NULL, again = NULL, section = NULL;
+    union { LARGE_INTEGER align; UCHAR bytes[256]; KEY_BASIC_INFORMATION basic; KEY_FULL_INFORMATION full; } b;
+    ULONG got = 0, value = 0x1234, i;
+    NTSTATUS status, deleted;
+    PVOID base = NULL;
+    PUCHAR mapped;
+    LARGE_INTEGER offset;
+    PHYSICAL_ADDRESS physical;
+    SIZE_T size = 0x2000;
+    BOOLEAN ok;
+    PMDL mdl;
+    PVOID block;
+    /* Left behind only where the test fails. */
+    attributes(&oa, &name, NULL, L"\\Registry\\Machine\\Software\\Wkw110");
+    status = F(ZwCreateKey, CREATE_KEY)(&key, KEY_ALL_ACCESS, &oa, 0, NULL, 0, NULL);
+    check(NT_SUCCESS(status), "ZwCreateKey");
+    if (NT_SUCCESS(status)) {
+        attributes(&oa, &name, key, L"Below");
+        status = F(ZwCreateKey, CREATE_KEY)(&sub, KEY_ALL_ACCESS, &oa, 0, NULL, 0, NULL);
+        F(RtlInitUnicodeString, INIT_STRING)(&name, L"Number");
+        if (NT_SUCCESS(status)) status = F(ZwSetValueKey, SET_VALUE)(key, &name, 0, REG_DWORD, &value, sizeof(value));
+        check(NT_SUCCESS(status) && F(ZwQueryKey, QUERY_KEY)(key, KeyBasicInformation, &b, sizeof(b), &got) == STATUS_SUCCESS &&
+              b.basic.NameLength == 12 && b.basic.Name[0] == 'W' && b.basic.Name[5] == '0', "ZwQueryKey, the name");
+        status = F(ZwQueryKey, QUERY_KEY)(key, KeyFullInformation, &b, sizeof(b), &got);
+        print("WKW110: %d subkeys (%d), %d values (%d, %d)\n", b.full.SubKeys, b.full.MaxNameLen, b.full.Values,
+            b.full.MaxValueNameLen, b.full.MaxValueDataLen);
+        check(NT_SUCCESS(status) && b.full.SubKeys == 1 && b.full.Values == 1 && b.full.MaxNameLen == 10 &&
+              b.full.MaxValueNameLen == 12 && b.full.MaxValueDataLen == 4, "ZwQueryKey, the counts");
+        deleted = F(ZwDeleteKey, CLOSE)(key);
+        check(!NT_SUCCESS(deleted), "ZwDeleteKey refuses a key with a subkey");
+        if (sub) deleted = F(ZwDeleteKey, CLOSE)(sub);
+        if (sub) F(ZwClose, CLOSE)(sub);
+        status = F(ZwDeleteKey, CLOSE)(key);
+        F(ZwClose, CLOSE)(key);
+        attributes(&oa, &name, NULL, L"\\Registry\\Machine\\Software\\Wkw110");
+        check(NT_SUCCESS(deleted) && NT_SUCCESS(status) &&
+              F(ZwOpenKey, OPEN_KEY)(&key, KEY_READ, &oa) == STATUS_OBJECT_NAME_NOT_FOUND, "ZwDeleteKey");
+    }
+    attributes(&oa, &name, NULL, L"\\Wkw110Directory");
+    status = F(ZwCreateDirectoryObject, OPEN_KEY)(&key, DIRECTORY_ALL_ACCESS, &oa);
+    check(NT_SUCCESS(status) && F(ZwCreateDirectoryObject, OPEN_KEY)(&again, DIRECTORY_ALL_ACCESS, &oa) == STATUS_OBJECT_NAME_COLLISION &&
+          NT_SUCCESS(F(ZwMakeTemporaryObject, CLOSE)(key)), "a directory object, and its name taken");
+    if (NT_SUCCESS(status)) {
+        F(ZwClose, CLOSE)(key);
+        status = F(ZwCreateDirectoryObject, OPEN_KEY)(&key, DIRECTORY_ALL_ACCESS, &oa);
+        check(NT_SUCCESS(status), "its name free again");
+        if (NT_SUCCESS(status)) F(ZwClose, CLOSE)(key);
+    }
+    /* The end of the BIOS, through a view and through MmMapIoSpace. */
+    attributes(&oa, &name, NULL, L"\\Device\\PhysicalMemory");
+    status = F(ZwOpenSection, OPEN_KEY)(&section, SECTION_MAP_READ, &oa);
+    check(NT_SUCCESS(status), "ZwOpenSection");
+    if (NT_SUCCESS(status)) {
+        offset.QuadPart = 0xfe000;
+        status = F(ZwMapViewOfSection, NTSTATUS (NTAPI *)(HANDLE, HANDLE, PVOID *, ULONG, ULONG, PLARGE_INTEGER, PSIZE_T, ULONG, ULONG, ULONG))
+            (section, (HANDLE)-1, &base, 0, 0x2000, &offset, &size, 2 /* ViewUnmap */, 0, PAGE_READONLY);
+        print("WKW110: ZwMapViewOfSection %x, base %x, offset %x, size %x\n", status, base, offset.LowPart, size);
+        physical.QuadPart = 0xfe000;
+        mapped = F(MmMapIoSpace, PVOID (NTAPI *)(PHYSICAL_ADDRESS, SIZE_T, ULONG))(physical, 0x2000, 0);
+        /* The offset may come back lower, by at most NT's 64 KB unit: a
+         * driver goes on from what it asked less what it got. NT 4.0 gives
+         * this section's back as it was. */
+        ok = NT_SUCCESS(status) && mapped && offset.LowPart >= 0xf0000 && offset.LowPart <= 0xfe000 &&
+            size >= 0xfe000 - offset.LowPart + 0x2000;
+        for (i = 0; ok && i < 0x2000; ++i) ok = ((PUCHAR)base)[0xfe000 - offset.LowPart + i] == mapped[i];
+        check(ok, "a view of physical memory");
+        if (mapped) F(MmUnmapIoSpace, VOID (NTAPI *)(PVOID, SIZE_T))(mapped, 0x2000);
+        check(NT_SUCCESS(status) && NT_SUCCESS(F(ZwUnmapViewOfSection, NTSTATUS (NTAPI *)(HANDLE, PVOID))((HANDLE)-1, base)), "ZwUnmapViewOfSection");
+        F(ZwClose, CLOSE)(section);
+    }
+    block = F(ExAllocatePoolWithTag, PVOID (NTAPI *)(ULONG, SIZE_T, ULONG))(NonPagedPool, 0x1800, 0x31314457);
+    mdl = block ? F(IoAllocateMdl, PMDL (NTAPI *)(PVOID, ULONG, BOOLEAN, BOOLEAN, PIRP))(block, 0x1800, FALSE, FALSE, NULL) : NULL;
+    if (mdl) {
+        F(MmProbeAndLockProcessPages, VOID (NTAPI *)(PMDL, PVOID, KPROCESSOR_MODE, ULONG))
+            (mdl, F(IoGetCurrentProcess, PVOID (NTAPI *)(VOID))(), KernelMode, IoWriteAccess);
+        ok = (mdl->MdlFlags & MDL_PAGES_LOCKED) != 0 && ((PULONG)(mdl + 1))[0] && ((PULONG)(mdl + 1))[1];
+        F(MmUnlockPages, VOID (NTAPI *)(PMDL))(mdl);
+        check(ok && !(mdl->MdlFlags & MDL_PAGES_LOCKED), "MmProbeAndLockProcessPages");
+        F(IoFreeMdl, VOID (NTAPI *)(PMDL))(mdl);
+    } else check(FALSE, "an MDL");
+    if (block) F(ExFreePool, VOID (NTAPI *)(PVOID))(block);
+}
+
+/* -------------------------------------------- interfaces and notification */
+
+static PDEVICE_OBJECT volatile physicalDevice;
+static volatile LONG arrivals, departures;
+static NTSTATUS NTAPI noticed(PVOID structure, PVOID context)
+{
+    (void)context;
+    if (((GUID *)((PUCHAR)structure + 4))->Data1 == 0xcb3a4004) ++arrivals;
+    if (((GUID *)((PUCHAR)structure + 4))->Data1 == 0xcb3a4005) ++departures;
+    return STATUS_SUCCESS;
+}
+
+static VOID interfaces(VOID)
+{
+    typedef NTSTATUS (NTAPI *REGISTER)(PDEVICE_OBJECT, const GUID *, PUNICODE_STRING, PUNICODE_STRING);
+    typedef NTSTATUS (NTAPI *SET_STATE)(PUNICODE_STRING, BOOLEAN);
+    typedef NTSTATUS (NTAPI *ALIAS)(PUNICODE_STRING, const GUID *, PUNICODE_STRING);
+    typedef NTSTATUS (NTAPI *LIST)(const GUID *, PDEVICE_OBJECT, ULONG, PWSTR *);
+    typedef NTSTATUS (NTAPI *KEY)(PUNICODE_STRING, ACCESS_MASK, PHANDLE);
+    typedef NTSTATUS (NTAPI *NOTIFY)(ULONG, ULONG, PVOID, PDRIVER_OBJECT, PVOID, PVOID, PVOID *);
+    static const GUID one = { 0x57444d31, 0x3130, 0x0001, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    static const GUID two = { 0x57444d31, 0x3130, 0x0002, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    UNICODE_STRING first, second, alias, name;
+    union { LARGE_INTEGER align; KEY_VALUE_PARTIAL_INFORMATION value; UCHAR bytes[64]; } b;
+    ULONG number = 0x110, got = 0, waited;
+    PWSTR list = NULL;
+    HANDLE key = NULL;
+    PVOID entry = NULL;
+    NTSTATUS status;
+    for (waited = 0; !physicalDevice && waited < 100; ++waited) pause(100);
+    if (!physicalDevice) {
+        print("WKW110: no device was added; its interfaces are not checked\n");
+        return;
+    }
+    status = F(IoRegisterDeviceInterface, REGISTER)(physicalDevice, &one, NULL, &first);
+    check(NT_SUCCESS(status) && NT_SUCCESS(F(IoRegisterDeviceInterface, REGISTER)(physicalDevice, &two, NULL, &second)), "IoRegisterDeviceInterface");
+    if (!NT_SUCCESS(status)) return;
+    status = F(IoGetDeviceInterfaceAlias, ALIAS)(&first, &two, &alias);
+    check(NT_SUCCESS(status) && alias.Length == second.Length && !F(wcscmp, int (__cdecl *)(PCWSTR, PCWSTR))(alias.Buffer, second.Buffer), "IoGetDeviceInterfaceAlias");
+    check(NT_SUCCESS(F(IoGetDeviceInterfaces, LIST)(&one, NULL, 0, &list)) && list && !list[0], "IoGetDeviceInterfaces, none enabled");
+    if (list) F(ExFreePool, VOID (NTAPI *)(PVOID))(list);
+    status = F(IoRegisterPlugPlayNotification, NOTIFY)(2, 0, (PVOID)&one, self, (PVOID)noticed, NULL, &entry);
+    check(NT_SUCCESS(status) && NT_SUCCESS(F(IoSetDeviceInterfaceState, SET_STATE)(&first, TRUE)), "enabled, with a registration");
+    for (waited = 0; !arrivals && waited < 30; ++waited) pause(100);
+    list = NULL;
+    check(arrivals == 1 && NT_SUCCESS(F(IoGetDeviceInterfaces, LIST)(&one, NULL, 0, &list)) && list &&
+          !F(wcscmp, int (__cdecl *)(PCWSTR, PCWSTR))(list, first.Buffer), "told of it, and listed");
+    if (list) F(ExFreePool, VOID (NTAPI *)(PVOID))(list);
+    F(IoSetDeviceInterfaceState, SET_STATE)(&first, FALSE);
+    for (waited = 0; !departures && waited < 30; ++waited) pause(100);
+    check(departures == 1 && NT_SUCCESS(F(IoUnregisterPlugPlayNotification, CLOSE)(entry)), "told of its end; unregistered");
+    F(IoSetDeviceInterfaceState, SET_STATE)(&first, TRUE);
+    F(IoSetDeviceInterfaceState, SET_STATE)(&first, FALSE);
+    pause(300);
+    check(arrivals == 1 && departures == 1, "and told no more");
+    status = F(IoOpenDeviceInterfaceRegistryKey, KEY)(&first, KEY_ALL_ACCESS, &key);
+    F(RtlInitUnicodeString, INIT_STRING)(&name, L"Number");
+    if (NT_SUCCESS(status)) {
+        status = F(ZwSetValueKey, SET_VALUE)(key, &name, 0, REG_DWORD, &number, sizeof(number));
+        F(ZwClose, CLOSE)(key);
+    }
+    check(NT_SUCCESS(status) && NT_SUCCESS(F(IoOpenDeviceInterfaceRegistryKey, KEY)(&first, KEY_READ, &key)), "IoOpenDeviceInterfaceRegistryKey");
+    if (NT_SUCCESS(status)) {
+        status = F(ZwQueryValueKey, QUERY_VALUE)(key, &name, KeyValuePartialInformation, &b, sizeof(b), &got);
+        check(NT_SUCCESS(status) && *(PULONG)b.value.Data == 0x110, "its value read back");
+        F(ZwClose, CLOSE)(key);
+    }
+    F(RtlInitUnicodeString, INIT_STRING)(&name, L"\\DosDevices\\NOTALINK0");
+    check(!NT_SUCCESS(F(IoOpenDeviceInterfaceRegistryKey, KEY)(&name, KEY_READ, &key)), "no key for another name");
+    F(RtlFreeUnicodeString, VOID (NTAPI *)(PUNICODE_STRING))(&first);
+    F(RtlFreeUnicodeString, VOID (NTAPI *)(PUNICODE_STRING))(&second);
+    if (alias.Buffer) F(RtlFreeUnicodeString, VOID (NTAPI *)(PUNICODE_STRING))(&alias);
+}
+
+/* -------------------------------------------------- structured exceptions */
+
+#ifndef WK_VMM_NAMES
+/* ULONG wkGuard(fn, argument): fn called under a frame of the thread's
+ * exception list, as a driver's __try is; the code of the exception its
+ * handler took, or 0. The handler unwinds with RtlUnwind, by its import, and
+ * goes on after the call, as a driver's compiler has it. One caller at a
+ * time: the frame and the code are kept in the two variables. */
+ULONG __cdecl wkGuard(VOID (__cdecl *fn)(PVOID), PVOID argument);
+__asm__(
+    ".text\n"
+    ".globl _wkGuard\n"
+    "_wkGuard:\n"
+    "    pushl %ebp\n"
+    "    movl %esp, %ebp\n"
+    "    pushl %ebx\n"
+    "    pushl %esi\n"
+    "    pushl %edi\n"
+    "    pushl %ebp\n"                  /* the frame: its chain, its handler, EBP */
+    "    pushl $wkHandler\n"
+    "    pushl %fs:0\n"
+    "    movl %esp, %fs:0\n"
+    "    pushl 12(%ebp)\n"
+    "    call *8(%ebp)\n"
+    "    addl $4, %esp\n"
+    "    xorl %eax, %eax\n"
+    "wkGone:\n"
+    "    popl %fs:0\n"
+    "    addl $8, %esp\n"
+    "    popl %edi\n"
+    "    popl %esi\n"
+    "    popl %ebx\n"
+    "    popl %ebp\n"
+    "    ret\n"
+    "wkHandler:\n"                      /* cdecl: record, frame, context, dispatcher */
+    "    movl 4(%esp), %eax\n"
+    "    testl $6, 4(%eax)\n"           /* unwinding: go on */
+    "    jnz wkSearch\n"
+    "    movl 8(%esp), %ecx\n"
+    "    movl %ecx, wkFrame\n"
+    "    movl (%eax), %edx\n"
+    "    movl %edx, wkCode\n"
+    "    pushl $0\n"
+    "    pushl %eax\n"
+    "    pushl $wkUnwound\n"
+    "    pushl %ecx\n"
+    "    call *__imp__RtlUnwind\n"
+    "wkUnwound:\n"
+    "    movl wkFrame, %esp\n"
+    "    movl 8(%esp), %ebp\n"
+    "    movl wkCode, %eax\n"
+    "    jmp wkGone\n"
+    "wkSearch:\n"
+    "    movl $1, %eax\n"               /* ExceptionContinueSearch */
+    "    ret\n"
+    ".data\n"
+    "wkFrame: .long 0\n"
+    "wkCode: .long 0\n"
+    ".text\n");
+
+typedef VOID (NTAPI *PROBE)(PVOID, ULONG, ULONG);
+static VOID __cdecl raiseStatus(PVOID context) { F(ExRaiseStatus, VOID (NTAPI *)(NTSTATUS))((NTSTATUS)(ULONG_PTR)context); }
+static VOID __cdecl raiseRecord(PVOID context)
+{
+    EXCEPTION_RECORD record;
+    (void)context;
+    record.ExceptionCode = (NTSTATUS)0xe0001101;
+    record.ExceptionFlags = 1;          /* EXCEPTION_NONCONTINUABLE */
+    record.ExceptionRecord = NULL;
+    record.ExceptionAddress = NULL;
+    record.NumberParameters = 0;
+    F(RtlRaiseException, VOID (NTAPI *)(PEXCEPTION_RECORD))(&record);
+}
+static VOID __cdecl probeRead(PVOID context) { F(ProbeForRead, PROBE)(context, 4, 4); }
+static VOID __cdecl probeWrite(PVOID context) { F(ProbeForWrite, PROBE)(context, 4, 4); }
+static VOID __cdecl nothing(PVOID context) { (void)context; }
+static VOID __cdecl nested(PVOID context)
+{
+    /* The inner frame takes its own; the outer sees the one after it. */
+    ULONG frame = wkGuard(raiseStatus, (PVOID)(ULONG_PTR)0xc0000111);
+    (void)context;
+    raiseStatus((PVOID)(ULONG_PTR)(frame == 0xc0000111 ? 0xc0000222 : 0xc0000333));
+}
+static VOID __cdecl lockPages(PVOID mdl) { F(MmProbeAndLockPages, VOID (NTAPI *)(PMDL, KPROCESSOR_MODE, ULONG))(mdl, UserMode, IoReadAccess); }
+static VOID __cdecl lockProcess(PVOID mdl)
+{
+    F(MmProbeAndLockProcessPages, VOID (NTAPI *)(PMDL, PVOID, KPROCESSOR_MODE, ULONG))
+        (mdl, (PUCHAR)F(IoGetCurrentProcess, PVOID (NTAPI *)(VOID))() + 8, UserMode, IoReadAccess);
+}
+
+static VOID exceptions(VOID)
+{
+    PMDL mdl;
+    ULONG code, lockCode, record;
+    check(!wkGuard(nothing, NULL), "no exception");
+    check(wkGuard(raiseStatus, (PVOID)(ULONG_PTR)0xc0000123) == 0xc0000123, "ExRaiseStatus, taken");
+    record = wkGuard(raiseRecord, NULL);
+    print("WKW110: RtlRaiseException gave %x\n", record);
+    check(record == 0xe0001101, "RtlRaiseException, taken");
+    check(wkGuard(nested, NULL) == 0xc0000222, "an exception inside another's frame");
+    check(wkGuard(probeRead, (PVOID)(ULONG_PTR)0x10001) == 0x80000002, "ProbeForRead, a misaligned address");
+    code = wkGuard(probeRead, (PVOID)(ULONG_PTR)0xfffffffc);
+    print("WKW110: ProbeForRead of a system address %x\n", code);
+    check(code == 0xc0000005, "ProbeForRead, a system address");
+    code = wkGuard(probeWrite, (PVOID)(ULONG_PTR)0xfffffffc);
+    check(code == 0xc0000005, "ProbeForWrite, a system address");
+    mdl = F(IoAllocateMdl, PMDL (NTAPI *)(PVOID, ULONG, BOOLEAN, BOOLEAN, PIRP))((PVOID)(ULONG_PTR)0x10000000, 64, FALSE, FALSE, NULL);
+    if (mdl) {
+        lockCode = wkGuard(lockPages, mdl);
+        check(lockCode == 0xc0000005 && !(mdl->MdlFlags & MDL_PAGES_LOCKED), "MmProbeAndLockPages, an address not there");
+        /* The host's, which no release of the scope exports: compared, never
+         * looked into. */
+        check(wkGuard(lockProcess, mdl) == 0xc00000bb, "MmProbeAndLockProcessPages, another process refused");
+        F(IoFreeMdl, VOID (NTAPI *)(PMDL))(mdl);
+    }
+}
+#else
+/* What the chain of a hosted image's handlers would stand on: FS in this
+ * thread, the segment it names and the first doubleword there (record 0005,
+ * section 3.6). */
+static VOID exceptions(VOID)
+{
+    USHORT fs = 0;
+    ULONG limit = 0, head = 0;
+    UCHAR valid = 0;
+    struct { USHORT Limit; ULONG Base; } __attribute__((packed)) gdt;
+    __asm__ volatile ("movw %%fs, %0" : "=r"(fs));
+    __asm__ volatile ("sgdt %0" : "=m"(gdt));
+    __asm__ volatile ("lsll %2, %0; setz %1" : "+r"(limit), "=q"(valid) : "r"((ULONG)fs) : "cc");
+    if (valid && fs & ~3 && fs < gdt.Limit) {
+        PUCHAR d = (PUCHAR)gdt.Base + (fs & ~7);
+        ULONG base = d[2] | (d[3] << 8) | (d[4] << 16) | ((ULONG)d[7] << 24);
+        if (limit >= 3) __asm__ volatile ("movl %%fs:0, %0" : "=r"(head));
+        print("WKW110: FS %x, base %x, limit %x, access %x, first doubleword %x\n", fs, base, limit, d[5], head);
+    } else print("WKW110: FS %x, not a segment of the GDT\n", fs);
+}
+#endif
+
 static VOID NTAPI worker(PVOID context)
 {
     ULONG i, nulls = 0, count = sizeof(imports) / sizeof(imports[0]);
@@ -262,12 +637,21 @@ static VOID NTAPI worker(PVOID context)
     locks();
     devices();
     others();
+    priorities();
+    objects();
+    interfaces();
+    exceptions();
     print("WKW110: %d names imported, %d null; %d checks, %d failed\n", count, nulls, checks, failed);
     F(PsTerminateSystemThread, NTSTATUS (NTAPI *)(NTSTATUS))(STATUS_SUCCESS);
 }
 
 /* Nothing is ever attached: AddDevice lets the stack go on without it. */
-static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (void)driver; (void)pdo; return STATUS_SUCCESS; }
+static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    (void)driver;
+    physicalDevice = pdo;
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
