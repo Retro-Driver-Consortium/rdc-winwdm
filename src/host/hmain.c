@@ -16,6 +16,7 @@
 ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
 NTSTATUS WhWdmInit(VOID);
+VOID WhWdmExit(VOID);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -334,21 +335,23 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhKernelInit();
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) return status;
-    WhTickInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
-    status = WhCreateBusDriver(hostDispatch);
-    if (!NT_SUCCESS(status)) return status;
-    WhBusInit();
+    /* Without its thread no interface would be told of: the host does not
+     * load. Nothing that runs on its own is left behind by a failure here. */
+    status = WhWdmInit();
+    if (!NT_SUCCESS(status)) { WhLog("host: no thread for interfaces' notices -> %x\n", status); return status; }
     RtlInitUnicodeString(&name, L"\\Device\\WdmHost");
     status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &control);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) { WhWdmExit(); return status; }
+    status = WhCreateBusDriver(hostDispatch);
+    if (!NT_SUCCESS(status)) { IoDeleteDevice(control); WhWdmExit(); return status; }
+    /* Nothing below fails the host's load. */
+    WhTickInit();
+    WhBusInit();
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;
-    /* Its thread runs from here on: nothing below fails the host's load. */
-    status = WhWdmInit();
-    if (!NT_SUCCESS(status)) WhLog("host: no thread for interfaces' notices -> %x\n", status);
     /* The hosted stacks are told of the system's shutdown (design record 0003). */
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);

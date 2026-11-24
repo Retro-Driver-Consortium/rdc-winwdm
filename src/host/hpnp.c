@@ -834,12 +834,19 @@ static NTSTATUS registerInterfaceOf(WH_NODE *n, CONST GUID *category, PUNICODE_S
 
 static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
-    WCHAR key[12], target[160];
+    WCHAR key[12], target[160], own[40];
     HANDLE root, list, entry;
-    ULONG index, bytes = sizeof(target) - 2, type, flag = enable, before = 0, beforeBytes = 4;
-    UNICODE_STRING t;
+    ULONG index, bytes = sizeof(target) - 2, type, flag = enable, before = 0, beforeBytes = 4, n;
+    UNICODE_STRING t, name;
+    GUID category;
+    BOOLEAN told = FALSE;
+    struct _WK_NOTICE *notice = NULL;
     NTSTATUS status;
     if (!link || !WhInterfaceNumber(link->Buffer, link->Length / 2, &index)) return STATUS_INVALID_PARAMETER;
+    /* The link as registered, and on the stack: the caller's may be paged. */
+    WhWcsCopy(own, L"\\DosDevices\\WDMIF", 40);
+    WhWcsAppendDec(own, index, 40);
+    RtlInitUnicodeString(&name, own);
     key[0] = 0;
     WhWcsAppendDec(key, index, 12);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
@@ -854,23 +861,38 @@ static NTSTATUS setInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
     if (NT_SUCCESS(status)) {
         target[bytes / 2] = 0;
         RtlInitUnicodeString(&t, target);
-        WhQueryValue(entry, L"Enabled", &type, &before, &beforeBytes);
-        IoDeleteSymbolicLink(link);
-        status = enable ? IoCreateSymbolicLink(link, &t) : STATUS_SUCCESS;
-        WhSetValue(entry, L"Enabled", REG_DWORD, &flag, 4);
-        WhLog("host: interface %Z %s (%x)\n", link, enable ? "enabled" : "disabled", status);
+        status = WhQueryValue(entry, L"Enabled", &type, &before, &beforeBytes);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_SUCCESS;    /* never enabled */
+        n = sizeof(category);
+        if (NT_SUCCESS(status)) status = WhQueryValue(entry, L"CategoryGuid", &type, &category, &n);
+        if (NT_SUCCESS(status) && n != sizeof(category)) status = STATUS_OBJECT_NAME_NOT_FOUND;
     }
-    {
-        GUID category;
-        ULONG n = sizeof(category);
-        if (NT_SUCCESS(status) && NT_SUCCESS(WhQueryValue(entry, L"CategoryGuid", &type, &category, &n)) && n == sizeof(category)) {
+    /* What can fail goes before what is told. */
+    if (NT_SUCCESS(status) && enable && !before && (notice = WkNoticePrepare(&category, &name)) == NULL)
+        status = STATUS_INSUFFICIENT_RESOURCES;
+    if (NT_SUCCESS(status)) {
+        IoDeleteSymbolicLink(&name);
+        status = enable ? IoCreateSymbolicLink(&name, &t) : STATUS_SUCCESS;
+        if (NT_SUCCESS(status)) status = WhSetValue(entry, L"Enabled", REG_DWORD, &flag, 4);
+        if (!NT_SUCCESS(status)) {
+            /* As it was before. */
+            IoDeleteSymbolicLink(&name);
+            if (before) IoCreateSymbolicLink(&name, &t);
+        }
+        WhLog("host: interface %Z %s (%x)\n", &name, enable ? "enabled" : "disabled", status);
+    }
+    if (NT_SUCCESS(status) && !before != !enable) {
+        if (enable) {
             PVOID owner;
             BOOLEAN started = WhNodeStarted(target, &owner);
-            /* A change only, and told later: the caller's device may be in
-             * the middle of its start. */
-            if (!before != !enable && WkNoticePost(owner, started, &category, link, enable)) WhNoticesPending();
-        }
+            /* Told later: the caller's device may be in the middle of its
+             * start. */
+            told = WkNoticeArrival(notice, owner, started);
+            notice = NULL;
+        } else told = WkNoticeRemoval(&name);
     }
+    WkNoticeDiscard(notice);
+    if (told) WhNoticesPending();
     ZwClose(entry);
     return status;
 }

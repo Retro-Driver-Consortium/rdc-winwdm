@@ -54,6 +54,7 @@ typedef struct _WK_NOTICE {
     PVOID Owner;                       /* the device's node, opaque */
     GUID Class;
     ULONG Sequence;
+    ULONG After;                       /* the registrations to it have been told */
     BOOLEAN Arrival;
     BOOLEAN Held;                      /* its device has not started */
     UNICODE_STRING Link;
@@ -79,6 +80,7 @@ typedef struct _WK_REGISTRATION {
 
 static WK_REGISTRATION *registrations;
 static WK_NOTICE *notices;             /* in order */
+static WK_NOTICE *reserved;            /* the removals of the interfaces that are enabled */
 static ULONG sequence;
 
 static BOOLEAN sameGuid(const GUID *a, const GUID *b)
@@ -239,7 +241,7 @@ static WK_NOTICE *newNotice(PVOID owner, const GUID *class, PUNICODE_STRING link
     notice->Next = NULL;
     notice->Owner = owner;
     notice->Class = *class;
-    notice->Sequence = 0;
+    notice->Sequence = notice->After = 0;
     notice->Arrival = arrival;
     notice->Held = FALSE;
     for (i = 0; i < chars; ++i) notice->Text[i] = link->Buffer[i];
@@ -270,50 +272,80 @@ static BOOLEAN sameLink(const UNICODE_STRING *a, const UNICODE_STRING *b)
     return TRUE;
 }
 
+/* An arrival takes its removal's notice with it, so that the removal, which
+ * nothing can refuse, has its memory when it comes. */
+struct _WK_NOTICE *WkNoticePrepare(const GUID *class, PUNICODE_STRING link)
+{
+    WK_NOTICE *notice = newNotice(NULL, class, link, TRUE);
+    if (!notice) return NULL;
+    notice->Next = newNotice(NULL, class, link, FALSE);
+    if (notice->Next) return notice;
+    WkSvcFree(notice);
+    return NULL;
+}
+
+VOID WkNoticeDiscard(struct _WK_NOTICE *notice)
+{
+    if (!notice) return;
+    if (notice->Next) WkSvcFree(notice->Next);
+    WkSvcFree(notice);
+}
+
+/* Takes the notice of link off a list; with held, a held arrival. */
+static WK_NOTICE *takeNotice(WK_NOTICE **at, const UNICODE_STRING *link, BOOLEAN held)
+{
+    WK_NOTICE *notice;
+    for (; (notice = *at) != NULL; at = &notice->Next)
+        if ((!held || notice->Held) && sameLink(&notice->Link, link)) {
+            *at = notice->Next;
+            notice->Next = NULL;
+            return notice;
+        }
+    return NULL;
+}
+
+BOOLEAN WkNoticeArrival(struct _WK_NOTICE *notice, PVOID owner, BOOLEAN started)
+{
+    WK_NOTICE *removal = notice->Next, *old;
+    KIRQL irql = WkSvcLock();
+    old = takeNotice(&reserved, &removal->Link, FALSE);
+    appendNotice(&reserved, removal);
+    notice->Owner = owner;
+    notice->Held = !started;
+    if (started) notice->Sequence = ++sequence;
+    appendNotice(&notices, notice);
+    WkSvcUnlock(irql);
+    if (old) WkSvcFree(old);
+    return started;
+}
+
 /* A removal whose arrival is still held takes it away instead: neither is
  * told. The caller serializes the changes of interfaces. */
-BOOLEAN WkNoticePost(PVOID owner, BOOLEAN started, const GUID *class, PUNICODE_STRING link, BOOLEAN arrival)
+BOOLEAN WkNoticeRemoval(PUNICODE_STRING link)
 {
-    WK_NOTICE *notice = newNotice(owner, class, link, arrival), **at, *held = NULL;
-    BOOLEAN pending;
-    KIRQL old;
-    if (!notice) return FALSE;
-    notice->Held = arrival && !started;
-    old = WkSvcLock();
-    if (!arrival)
-        for (at = &notices; *at; at = &(*at)->Next)
-            if ((*at)->Held && sameLink(&(*at)->Link, &notice->Link)) {
-                held = *at;
-                *at = held->Next;
-                break;
-            }
-    if (!held) {
-        if (!notice->Held) notice->Sequence = ++sequence;
-        appendNotice(&notices, notice);
+    WK_NOTICE *held, *removal;
+    KIRQL old = WkSvcLock();
+    removal = takeNotice(&reserved, link, FALSE);
+    held = takeNotice(&notices, link, TRUE);
+    if (removal && !held) {
+        removal->Sequence = ++sequence;
+        appendNotice(&notices, removal);
     }
-    pending = !held && !notice->Held;
     WkSvcUnlock(old);
     if (held) {
         WkSvcFree(held);
-        WkSvcFree(notice);
+        if (removal) WkSvcFree(removal);
     }
-    return pending;
+    return removal && !held;
 }
 
 BOOLEAN WkNoticeHeld(PUNICODE_STRING link)
 {
-    WK_NOTICE *copy, *notice;
-    GUID none = { 0 };
-    BOOLEAN held;
-    KIRQL old;
-    copy = newNotice(NULL, &none, link, TRUE);   /* the caller's text may be paged */
-    if (!copy) return FALSE;
-    old = WkSvcLock();
-    for (notice = notices; notice && !(notice->Held && sameLink(&notice->Link, &copy->Link)); notice = notice->Next) ;
-    held = notice != NULL;
+    WK_NOTICE *notice;
+    KIRQL old = WkSvcLock();
+    for (notice = notices; notice && !(notice->Held && sameLink(&notice->Link, link)); notice = notice->Next) ;
     WkSvcUnlock(old);
-    WkSvcFree(copy);
-    return held;
+    return notice != NULL;
 }
 
 /* The held ones go behind what is already to be told, in their own order. */
@@ -344,13 +376,18 @@ BOOLEAN WkNoticeStarted(PVOID owner)
 
 VOID WkNoticeDrop(PVOID owner)
 {
-    WK_NOTICE **at = &notices, *gone = NULL, *notice;
+    WK_NOTICE **at = &notices, *gone = NULL, *notice, *removal;
     KIRQL old = WkSvcLock();
     while ((notice = *at) != NULL)
         if (notice->Held && notice->Owner == owner) {
             *at = notice->Next;
             notice->Next = gone;
             gone = notice;
+            removal = takeNotice(&reserved, &notice->Link, FALSE);
+            if (removal) {
+                removal->Next = gone;
+                gone = removal;
+            }
         } else at = &notice->Next;
     WkSvcUnlock(old);
     while ((notice = gone) != NULL) {
@@ -360,42 +397,57 @@ VOID WkNoticeDrop(PVOID owner)
 }
 
 /* A registration that is being told of existing interfaces keeps the notice
- * for after them: WkNotifyPrimed tells it. TRUE when it was kept. */
-static BOOLEAN keepForPriming(WK_REGISTRATION *entry, WK_NOTICE *notice)
+ * for after them: WkNotifyPrimed tells it. */
+enum { KEEP_CALL, KEEP_KEPT, KEEP_NO_MEMORY };
+static int keepForPriming(WK_REGISTRATION *entry, WK_NOTICE *notice)
 {
     WK_NOTICE *copy;
     KIRQL old;
-    if (!entry->Priming) return FALSE;
+    if (!entry->Priming) return KEEP_CALL;
     copy = newNotice(notice->Owner, &notice->Class, &notice->Link, notice->Arrival);
     old = WkSvcLock();
     if (!entry->Priming) {             /* primed meanwhile */
         WkSvcUnlock(old);
         if (copy) WkSvcFree(copy);
-        return FALSE;
+        return KEEP_CALL;
     }
     if (copy) appendNotice(&entry->Kept, copy);
     --entry->Holds;
     settle(entry, old);
-    return TRUE;
+    return copy ? KEEP_KEPT : KEEP_NO_MEMORY;
 }
 
-/* One caller at a time: the backend's thread. */
-VOID WkNoticeTell(VOID)
+/* One caller at a time: the backend's thread. FALSE when there was no memory
+ * to go on with: the notice is first in the list again, from the registration
+ * it stopped at, and the caller calls again after a while. */
+BOOLEAN WkNoticeTell(VOID)
 {
     for (;;) {
         WK_NOTICE **at = &notices, *notice;
         WK_REGISTRATION *entry;
         WK_WALK walk;
+        ULONG place;
         KIRQL old = WkSvcLock();
         while (*at && (*at)->Held) at = &(*at)->Next;
         notice = *at;
         if (notice) *at = notice->Next;
         WkSvcUnlock(old);
-        if (!notice) return;
+        if (!notice) return TRUE;
         startWalk(&walk, WK_NOTIFY_INTERFACE, notice->Sequence);
         walk.Class = &notice->Class;
-        while ((entry = nextOf(&walk)) != NULL)
-            if (!keepForPriming(entry, notice)) callInterface(entry, &notice->Class, &notice->Link, notice->Arrival);
+        walk.After = notice->After;
+        while (place = walk.After, (entry = nextOf(&walk)) != NULL) {
+            int keep = keepForPriming(entry, notice);
+            if (keep == KEEP_CALL) callInterface(entry, &notice->Class, &notice->Link, notice->Arrival);
+            else if (keep == KEEP_NO_MEMORY) {
+                notice->After = place;
+                old = WkSvcLock();
+                notice->Next = notices;
+                notices = notice;
+                WkSvcUnlock(old);
+                return FALSE;
+            }
+        }
         WkSvcFree(notice);
     }
 }

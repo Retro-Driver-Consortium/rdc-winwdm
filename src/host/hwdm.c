@@ -147,15 +147,23 @@ static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
  * IoSetDeviceInterfaceState that makes the change, where the device may not
  * have started, and not in a system worker, which a driver's start may wait
  * for. */
+typedef NTSTATUS (NTAPI *WAIT_HANDLE)(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
 static KEVENT noticesEvent;
+static PVOID noticesThreadObject;
+static volatile BOOLEAN noticesStop;
 
 static VOID NTAPI noticesThread(PVOID context)
 {
     (void)context;
+    LARGE_INTEGER again;
+    BOOLEAN untold = FALSE;
     for (;;) {
-        KeWaitForSingleObject(&noticesEvent, Executive, KernelMode, FALSE, NULL);
-        WkNoticeTell();
+        again.QuadPart = -500000;      /* 50 ms, when there was no memory to tell with */
+        KeWaitForSingleObject(&noticesEvent, Executive, KernelMode, FALSE, untold ? &again : NULL);
+        if (noticesStop) break;
+        untold = !WkNoticeTell();
     }
+    PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 VOID WhNoticesPending(VOID) { KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE); }
@@ -164,6 +172,8 @@ VOID WhNoticesPending(VOID) { KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
 NTSTATUS WhWdmInit(VOID)
 {
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    /* NT 3.1 exports it by this name alone. */
+    WAIT_HANDLE wait = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     PIMAGE_NT_HEADERS nt = WhImageHeaders(WhFindModule("ntoskrnl.exe")->Base);
     HANDLE handle;
     NTSTATUS status;
@@ -175,10 +185,28 @@ NTSTATUS WhWdmInit(VOID)
           priorityAt ? "its byte" : "not known", priorityAt);
     KeInitializeEvent(&noticesEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&WhInterfaceLock, SynchronizationEvent, TRUE);
-    if (!create) return STATUS_PROCEDURE_NOT_FOUND;
+    if (!create || !wait) return STATUS_PROCEDURE_NOT_FOUND;
     status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, noticesThread, NULL);
-    if (NT_SUCCESS(status)) ZwClose(handle);
+    if (!NT_SUCCESS(status)) return status;
+    status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &noticesThreadObject, NULL);
+    if (!NT_SUCCESS(status)) {
+        /* Its end is waited for by its handle, so that the host can go. */
+        noticesStop = TRUE;
+        KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
+        wait(handle, FALSE, NULL);
+    }
+    ZwClose(handle);
     return status;
+}
+
+/* The host's load has failed after WhWdmInit: the thread ends before the
+ * image goes. */
+VOID WhWdmExit(VOID)
+{
+    noticesStop = TRUE;
+    KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
+    KeWaitForSingleObject(noticesThreadObject, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(noticesThreadObject);
 }
 
 /* ------------------------------------------------------------------ */

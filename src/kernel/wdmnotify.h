@@ -23,17 +23,24 @@ NTSTATUS WkNotifyRemove(PVOID entry);
 ULONG WkNotifySequence(VOID);
 
 /* Interfaces' changes, told in order to the registrations of their class made
- * before them. owner is the device's node; an arrival is held until
- * WkNoticeStarted(owner) when the device has not started, and goes with
- * WkNoticeDrop(owner). TRUE when there is something for WkNoticeTell, which
- * the backend calls in a thread of its own. The backend serializes a change
- * with a registration that lists what exists, so that each interface is told
- * once. */
-BOOLEAN WkNoticePost(PVOID owner, BOOLEAN started, const GUID *interfaceClass, PUNICODE_STRING link, BOOLEAN arrival);
+ * before them. All memory is taken by WkNoticePrepare, before the interface
+ * is enabled (NULL: the enabling is refused); then the arrival, or
+ * WkNoticeDiscard, and later the removal, cannot fail. owner is the device's
+ * node; an arrival is held until WkNoticeStarted(owner) when the device has
+ * not started, and goes with WkNoticeDrop(owner). TRUE when there is something
+ * for WkNoticeTell, which the backend calls in a thread of its own, and again
+ * after a while when it returns FALSE. The backend serializes a change with a
+ * registration that lists what exists, so that each interface is told once.
+ * Links given to WkNoticeRemoval and WkNoticeHeld are in memory that is never
+ * paged. */
+struct _WK_NOTICE *WkNoticePrepare(const GUID *interfaceClass, PUNICODE_STRING link);
+VOID WkNoticeDiscard(struct _WK_NOTICE *notice);
+BOOLEAN WkNoticeArrival(struct _WK_NOTICE *notice, PVOID owner, BOOLEAN started);
+BOOLEAN WkNoticeRemoval(PUNICODE_STRING link);
 BOOLEAN WkNoticeHeld(PUNICODE_STRING link);
 BOOLEAN WkNoticeStarted(PVOID owner);
 VOID WkNoticeDrop(PVOID owner);
-VOID WkNoticeTell(VOID);
+BOOLEAN WkNoticeTell(VOID);
 enum { WK_TARGET_QUERY_REMOVE, WK_TARGET_CANCELLED, WK_TARGET_COMPLETE };
 /* The first refusal of a WK_TARGET_QUERY_REMOVE, when those asked have been
  * told of the cancellation; else success. WK_TARGET_CANCELLED reaches those

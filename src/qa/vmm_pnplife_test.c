@@ -60,7 +60,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+/* Allocation number poolFailAt from here fails, or every one with -1. */
+static int poolFailAt;
+PVOID WkPoolAllocate(SIZE_T n)
+{
+    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) return NULL;
+    ++blocksOut;
+    return calloc(1, n);
+}
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
@@ -726,6 +733,19 @@ static void interfacesAndNotification(void)
     CHECK(get(&one, (PDEVICE_OBJECT)imageBytes, 1, &list) == STATUS_INVALID_DEVICE_REQUEST && !list);
     /* Told in the PnP thread, later; existing ones at once, and not again. */
     CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s1, &e1) == STATUS_SUCCESS);
+    /* Without memory the enabling is refused whole, at each allocation. */
+    for (n = 1; n < 20; ++n) {
+        long blocks = blocksOut;
+        NTSTATUS status;
+        poolFailAt = (int)n;
+        status = set(&l1, TRUE);
+        poolFailAt = 0;
+        if (NT_SUCCESS(status)) break;
+        CHECK(status == STATUS_INSUFFICIENT_RESOURCES && blocksOut == blocks);
+        CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && list && !list[0]);
+        WkPoolFree(list);
+    }
+    CHECK(n > 2 && n < 20);
     CHECK(set(&l1, TRUE) == STATUS_SUCCESS && s1.Arrivals == 0 && set(&l3, TRUE) == STATUS_SUCCESS && set(&l2, TRUE) == STATUS_SUCCESS);
     CHECK(add(2, 1, (PVOID)&one, NULL, (PVOID)seenCall, &s2, &e2) == STATUS_SUCCESS && s2.Arrivals == 2);
     drain();
@@ -736,7 +756,10 @@ static void interfacesAndNotification(void)
     s3.UnregisterSelf = 1;
     CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s3, &e3) == STATUS_SUCCESS);
     s3.Entry = e3;
-    CHECK(set(&l1, FALSE) == STATUS_SUCCESS && set(&l1, TRUE) == STATUS_SUCCESS);
+    poolFailAt = -1;                   /* a disabling takes none */
+    CHECK(set(&l1, FALSE) == STATUS_SUCCESS);
+    poolFailAt = 0;
+    CHECK(set(&l1, TRUE) == STATUS_SUCCESS);
     drain();
     CHECK(s1.Removals == 1 && s1.Arrivals == 3 && s2.Removals == 1 && s2.Arrivals == 3 && s3.Removals == 1 && s3.Arrivals == 0);
     CHECK(drop(e3) == STATUS_INVALID_PARAMETER && drop(e1) == STATUS_SUCCESS);
