@@ -26,6 +26,9 @@ Two things are kept from going stale:
 
 --self-test runs the cases only. Every other run first runs them, and if one
 gives the wrong answer nothing is checked and the exit is 1.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
 """
 
 import os
@@ -42,9 +45,10 @@ LIST = r"%s(?:, %s)*(?: and %s)?" % (NUM, NUM, NUM)
 # "are ticked" followed by a word, a comma or a bracket is a qualified list.
 TICKED_RE = re.compile(r"(?<![A-Za-z])(Tasks|tasks) (%s) are ticked(?![A-Za-z ,(])|"
                        r"(?<![A-Za-z])No task is ticked yet" % LIST)
-ITEM = r"(?:%s|%s to %s)" % (NUM, NUM, NUM)
-BEGUN_RE = re.compile(r"(?<![A-Za-z])(?:[Tt]asks (%s(?:, %s)*(?: and %s)?) are begun|"
-                      r"Begun tasks include (%s))" % (ITEM, ITEM, ITEM, LIST))
+ITEM = r"(?:%s to %s|%s)" % (NUM, NUM, NUM)
+ITEMS = r"%s(?:, %s)*(?: and %s)?" % (ITEM, ITEM, ITEM)
+BEGUN_RE = re.compile(r"(?<![A-Za-z])(?:[Tt]asks (%s) are begun|Begun tasks include (%s))"
+                      % (ITEMS, ITEMS))
 DONE_RE = re.compile(r"^- \[[xX]\] (%s)(?![\d.])" % NUM, re.M)
 PHRASES = ("Adopted for the work, open to the maintainers", "Stays the maintainers'",
            "proposed, not decided")
@@ -133,7 +137,8 @@ def lint(roadmap, others):
     other documents' {file: text}."""
     out = set()
     found = entries(roadmap)
-    decided = {n for n, lines in found.items() if any(MARK_RE.search(l) for _, l in lines)}
+    decided = {n for n, lines in found.items()
+               if any(MARK_RE.search(unquoted(l)) for _, l in lines)}
     inentry = {i: n for n, lines in found.items() for i, _ in lines}
     for i, line in enumerate(roadmap.split("\n"), 1):
         line = unquoted(line.rstrip("\r"))
@@ -168,17 +173,26 @@ def self_test():
     ]
     good = "A. Tasks 0.1, 0.9, 0.10 and 2.1 are ticked. B\r\n"
     checks.append(("a right sentence is left", rewrite(good, tasks) == (good, [])))
-    for what, text in (
-            ("a task missing", "Tasks 0.1, 0.9 and 0.10 are ticked."),
-            ("a task too many", "Tasks 0.1, 0.2, 0.9, 0.10 and 2.1 are ticked."),
-            ("a wrong order", "Tasks 0.1, 0.10, 0.9 and 2.1 are ticked."),
-            ("a comma where and belongs", "Tasks 0.1, 0.9, 0.10, 2.1 are ticked."),
-            ("a lower-case sentence", "x; tasks 0.1 and 0.9 are ticked."),
-            ("a sentence before a semicolon", "Tasks 0.1 and 2.1 are ticked; more."),
-            ("no task is ticked yet", "No task is ticked yet; a task begun.")):
+    for what, text, found, want in (
+            ("a task missing", "Tasks 0.1, 0.9 and 0.10 are ticked.",
+             "Tasks 0.1, 0.9 and 0.10 are ticked", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked."),
+            ("a task too many", "Tasks 0.1, 0.2, 0.9, 0.10 and 2.1 are ticked.",
+             "Tasks 0.1, 0.2, 0.9, 0.10 and 2.1 are ticked", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked."),
+            ("a wrong order", "Tasks 0.1, 0.10, 0.9 and 2.1 are ticked.",
+             "Tasks 0.1, 0.10, 0.9 and 2.1 are ticked", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked."),
+            ("a comma where and belongs", "Tasks 0.1, 0.9, 0.10, 2.1 are ticked.",
+             "Tasks 0.1, 0.9, 0.10, 2.1 are ticked", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked."),
+            ("a lower-case sentence", "x; tasks 0.1 and 0.9 are ticked.",
+             "tasks 0.1 and 0.9 are ticked", "x; tasks 0.1, 0.9, 0.10 and 2.1 are ticked."),
+            ("a sentence before a semicolon", "Tasks 0.1 and 2.1 are ticked; more.",
+             "Tasks 0.1 and 2.1 are ticked", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked; more."),
+            ("no task is ticked yet", "No task is ticked yet; a task begun.",
+             "No task is ticked yet", "Tasks 0.1, 0.9, 0.10 and 2.1 are ticked; a task begun.")):
         new, faults = rewrite(text, tasks)
-        checks.append((what + " is caught and fixed",
-                       len(faults) == 1 and new != text and rewrite(new, tasks)[1] == []))
+        checks.append((what + " is caught, with the sentence found and the one wanted, and fixed as written",
+                       new == want and len(faults) == 1 and faults[0][:2] == (1, found)
+                       and faults[0][2] in want
+                       and rewrite(new, tasks)[1] == []))
     new, faults = rewrite("a\r\nTasks 0.1 and 2.1 are ticked.\r\nb\r\n", tasks)
     checks.append(("the CRLF kept",
                    new == "a\r\nTasks 0.1, 0.9, 0.10 and 2.1 are ticked.\r\nb\r\n"))
@@ -191,6 +205,8 @@ def self_test():
                    begun_faults("x Tasks 0.5 to 0.9 and 3.1 are begun.", tasks) == [(1, ["0.9"])]))
     checks.append(("a begun list in the other form",
                    begun_faults("Begun tasks include 2.1, 3.4 and 6.1,", tasks) == [(1, ["2.1"])]))
+    checks.append(("a begun list in the other form with a range",
+                   begun_faults("Begun tasks include 2.1 to 2.3.", ["2.2"]) == [(1, ["2.2"])]))
     checks.append(("a begun list clear of them",
                    begun_faults("Tasks 0.2 to 0.8 and 3.1 are begun.", tasks) == []))
     q = ("## Open questions\r\n\r\n1. **One.** Answered: \"x\".\r\n"
@@ -213,6 +229,10 @@ def self_test():
     checks.append(("a reference in another file",
                    ("docs/d.md", 1) in [(f, i) for f, i, _ in
                                         lint(q, {"docs/d.md": "(proposed; roadmap question 3)"})]))
+    qq = ("## Open questions\r\n\r\n1. **One.** Open; the maintainers' \"Decided\" is quoted.\r\n"
+          "   - proposed, not decided; (proposed; roadmap question 1)\r\n")
+    checks.append(("a quoted Decided does not decide an entry",
+                   lint(qq, {"d.md": "(proposed; roadmap question 1)"}) == []))
     checks.append(("a reference to an open question is left",
                    all(f == ROADMAP for f, _, _ in lint(q, {"d.md": "(proposed; roadmap question 2)"}))))
     for what, ok in checks:
