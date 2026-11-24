@@ -22,6 +22,7 @@
 #include "resident.h"
 #include "vxd_host.h"
 #include "wdmsvc.h"
+#include "vxd_seh.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -386,6 +387,15 @@ int WkVxdLoad(DIOC_PARAMS *p)
         PVOID entry;
         r->Status = WkLoaderMap((const UCHAR *)(q + 1), q->ImageBytes, &image, &handle, &r->ImageSize,
             &entry, &r->Imports, &r->Missing, noteMissing, r);
+    }
+    {
+        unsigned long where;
+        int exceptions = WkSehScan((const UCHAR *)(q + 1), q->ImageBytes, &where);
+        /* Reported with the missing names, so that only WK_LOAD_RUN runs it. */
+        if (NT_SUCCESS(r->Status) && exceptions != WK_SEH_NONE) {
+            ++r->Missing;
+            noteMissing(r, "fs", "structured exceptions");
+        }
     }
     debugText(NT_SUCCESS(r->Status) ? "WINWDM loader: image mapped\r\n" : "WINWDM loader: image rejected\r\n");
     if (NT_SUCCESS(r->Status) && (!r->Missing || (q->Flags & WK_LOAD_RUN))) {

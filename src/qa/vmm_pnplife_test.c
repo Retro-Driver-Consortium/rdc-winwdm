@@ -127,18 +127,38 @@ BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes)
 /* ----------------------------------------------- files and the loader */
 
 static int filesOpened;
+static const char *driverFile = "model.sys", *allowExceptions;
 unsigned long WkFileOpen(const char *path)
 {
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
-    if (strcmp(path, tail)) return 0;
     ++filesOpened;
-    return 7;
+    if (!strcmp(path, tail)) return 7;
+    /* Two that store at FS:[0]. */
+    if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\sehno.sys") ||
+        !strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\sehyes.sys")) return 8;
+    --filesOpened;
+    return 0;
 }
-unsigned long WkFileSize(unsigned long handle) { return handle == 7 ? 100 : 0; }
+unsigned long WkFileSize(unsigned long handle) { return handle == 7 || handle == 8 ? 256 : 0; }
 unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes)
 {
-    (void)handle; (void)position;
-    memset(buffer, 0x90, bytes);
+    /* An image of one code section, as far as the load check looks. */
+    UCHAR file[256];
+    static const UCHAR store[] = { 0x64, 0x89, 0x25, 0, 0, 0, 0 };
+    memset(file, 0x90, sizeof(file));
+    file[0] = 'M';
+    file[1] = 'Z';
+    memset(file + 0x3c, 0, 0xe0 - 0x3c);
+    file[0x3c] = 0x40;
+    file[0x40] = 'P';
+    file[0x41] = 'E';
+    file[0x46] = 1;
+    file[0x54] = 96;
+    file[0xb8 + 8] = file[0xb8 + 16] = 0x20;
+    file[0xb8 + 20] = 0xe0;
+    file[0xb8 + 36] = 0x20;
+    if (handle == 8) memcpy(file + 0xe4, store, sizeof(store));
+    memcpy(buffer, file + position, bytes);
     return bytes;
 }
 void WkFileClose(unsigned long handle) { (void)handle; }
@@ -266,8 +286,13 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
 {
     (void)devnode; (void)subkey; (void)type; (void)flags;
     if (!strcmp(name, "NTMPDriver")) {
-        strncpy(buffer, "model.sys", *length);
-        *length = 10;
+        strncpy(buffer, driverFile, *length);
+        *length = (unsigned long)strlen(driverFile) + 1;
+        return WK_CR_SUCCESS;
+    }
+    if (!strcmp(name, "AllowExceptions") && type == 1 /* REG_SZ */ && allowExceptions) {
+        strncpy(buffer, allowExceptions, *length);
+        *length = (unsigned long)strlen(allowExceptions) + 1;
         return WK_CR_SUCCESS;
     }
     return WK_CR_NO_SUCH_VALUE;
@@ -1117,6 +1142,30 @@ int main(void)
     strcpy(removals, "cr");                 /* the earlier controllers' record, for the cases below */
 
     interfacesAndNotification();
+    removals[0] = 0;
+    strcpy(removals, "cr");
+    /* The load check: an image that stores at FS:[0] is mapped and not run,
+     * but where its software key allows it, at its first load (record 0007). */
+    {
+        static const char *const values[] = { NULL, "0", "1" };
+        static const char *const names[] = { "sehno.sys", "sehno.sys", "sehyes.sys" };
+        int k, entriesBefore, addsBefore, mapsBefore = maps;
+        for (k = 0; k < 3; ++k) {
+            WK_DEVNODE s = newDevnode(k == 0 ? "PCI\\VEN_1234&DEV_0071\\1" : k == 1 ? "PCI\\VEN_1234&DEV_0071\\2"
+                : "PCI\\VEN_1234&DEV_0071\\3", 0);
+            driverFile = names[k];
+            allowExceptions = values[k];
+            entriesBefore = entries;
+            addsBefore = addDevices;
+            CHECK(WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+            config_(s, WK_CONFIG_START, 0);
+            drain();
+            CHECK(entries == entriesBefore + (k == 2) && addDevices == addsBefore + (k == 2));
+            CHECK(maps == mapsBefore + (k == 2 ? 2 : 1));
+        }
+        driverFile = "model.sys";
+        allowExceptions = NULL;
+    }
     removals[0] = 0;
     strcpy(removals, "cr");
     /* CONFIG_SHUTDOWN sends shutdown power to every started stack, once,

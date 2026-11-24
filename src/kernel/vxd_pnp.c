@@ -13,6 +13,7 @@
  */
 #include "vxd_pnp.h"
 #include "wdmnotify.h"
+#include "vxd_seh.h"
 
 #define WK_REG_SZ 1
 #define WK_NAME_CHARS 64
@@ -329,6 +330,8 @@ static WK_IMAGE *loadImage(WK_NODE *node)
     WK_IMAGE *image;
     char path[260];
     ULONG file = 0, size = 0, imports = 0, missing = 0, f, done;
+    unsigned long where = 0;
+    int exceptions;
     PUCHAR bytes;
     PVOID entry = NULL;
     NTSTATUS status;
@@ -367,11 +370,29 @@ static WK_IMAGE *loadImage(WK_NODE *node)
     copy(image->File, node->Driver, length(node->Driver) + 1);
     status = WkLoaderMap(bytes, size, &image->Base, &image->Pages, &image->Size, &entry,
         &imports, &missing, noteMissing, NULL);
+    exceptions = WkSehScan(bytes, size, &where);
     WkPoolFree(bytes);
     plog("%s: map status %08lx, %lu bytes at %p, %lu imports, %lu missing",
         node->Driver, status, image->Size, image->Base, imports, missing);
     image->Next = images;
     images = image;
+    /* Not run: its first __try would write the interrupt vectors. Allowed by
+     * name for a driver whose handlers are known not to be reached (record
+     * 0007, section 3). */
+    if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
+        char allow[8];
+        unsigned long bytesRead = sizeof(allow);
+        BOOLEAN allowed = WkCmReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
+            WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead && allow[0] == '1';
+        plog("%s: %s at %08lx; %s", node->Driver, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
+            : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
+            : "cannot be looked through for structured exceptions", where,
+            allowed ? "allowed by AllowExceptions" : "not loaded, AllowExceptions is not set");
+        if (!allowed) {
+            image->EntryStatus = STATUS_NOT_SUPPORTED;
+            return image;
+        }
+    }
     if (!NT_SUCCESS(status) || missing) {
         image->EntryStatus = NT_SUCCESS(status) ? STATUS_PROCEDURE_NOT_FOUND : status;
         return image;
