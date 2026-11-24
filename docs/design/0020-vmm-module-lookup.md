@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its six questions, 101 to 106 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' picks; they stay open until an independent review agrees with the record (`AGENTS.md`, "How work is done").
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `0775627` left it, its open points (section 8) kept open. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its six questions, 101 to 106 of `docs/roadmap.md`, are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 7), not as the maintainers' picks.
 
 ## 1. What this record is
 

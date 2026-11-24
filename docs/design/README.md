@@ -28,4 +28,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed; design only | 1.6 |
 | [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | agreed | 1.4 |
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
-| [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | proposed | 1.4, 3.2 |
+| [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |

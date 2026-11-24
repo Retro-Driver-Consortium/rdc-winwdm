@@ -24,7 +24,7 @@ The machine and its set-up are in each evidence file's head: an overlay over the
 
 ### 2.3 After: dev's image with this branch's library code
 
-So that the library code could be read where the base's image cannot reach it, `WINWDM.386` was built from `dev` at `87d27ab` with `vxd_modlib.h`, `wdmmodhook.h` and `vxd_loader.c` of commit `07ab682`, the three names of dev's image reads and its Windows folder call put in place of the base's, and the file services' export table left out (`dev` has none). This is not the branch's image. Read, in this order (evidence: `vmm-libraries/osr2-after.txt`):
+So that the library code could be read where the base's image cannot reach it, `WINWDM.386` was built from `dev` at `87d27ab` with `vxd_modlib.h`, `wdmmodhook.h` and `vxd_loader.c` of commit `07ab682`, the four names of dev's image-file calls and its Windows folder call put in place of the base's, and the file services' export table left out (`dev` has none). This is not the branch's image. Read, in this order (evidence: `vmm-libraries/osr2-after.txt`):
 
 - `Init_Complete` with two devnodes owned; stage 2 loaded `WKLIBV.SYS` first.
 - `WKLIBT.SYS` loaded from `C:\WINDOWS\WINWDM`: its `DllInitialize` ran ("wklib library: DllInitialize") and the loader logged "library WKLIBT.SYS loaded, DllInitialize succeeded".
