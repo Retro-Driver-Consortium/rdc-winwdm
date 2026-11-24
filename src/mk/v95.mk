@@ -68,8 +68,9 @@ build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
 # vxd_plat.asm and the lines that report them, built only with WK_FS_COUNT. The
 # option is off in every other target; the objects and the image go in
 # build/fsdiag, so that a release build never takes them. The stage-2 objects
-# are read at the second expansion, so that a module another fragment adds to
-# VMM2_MODULES is linked here too.
+# are read at the second expansion, so that modules another fragment adds to
+# VMM2_MODULES become prerequisites here too. Their objects must also be
+# listed in kernel/vxd.lnk to be linked.
 fsdiag: build/fsdiag/WINWDM.386
 build/fsdiag:
 	mkdir -p $@
