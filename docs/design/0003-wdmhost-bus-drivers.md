@@ -1,6 +1,6 @@
 # 0003 - WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). The code it describes is written on its branch beside it, so that the record can name what was read; nothing of it is on `dev` until the record is agreed.
 

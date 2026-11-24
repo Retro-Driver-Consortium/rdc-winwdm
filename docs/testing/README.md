@@ -1,6 +1,6 @@
 # Test records
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 Records of test runs: what was run, on what, and what was read. A record carries no date; it names the commit it read and the versions of what it ran on (`AGENTS.md`, "Commits and tracked text"). A reading on an emulator is called that, and a single reading is called single.
 

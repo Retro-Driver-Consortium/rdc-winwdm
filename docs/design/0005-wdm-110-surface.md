@@ -1,6 +1,6 @@
 # 0005 - The WDM 1.10 import surface on both backends
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 **Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part.
 

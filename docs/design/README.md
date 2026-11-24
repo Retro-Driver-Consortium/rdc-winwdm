@@ -1,6 +1,6 @@
 # Design records
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 One numbered record per design, written and agreed before its code (`AGENTS.md`, "How work is done"). The records are agreed under the maintainers' blanket decision (maintainers: "Existing and future"), which covers this repository (maintainers: "Yes, covers rdc-winwdm (Recommended)") (roadmap question 11), once an independent review agrees them; until then each is proposed, and its status line says which.
 

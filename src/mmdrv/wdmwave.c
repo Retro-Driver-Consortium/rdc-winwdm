@@ -12,7 +12,7 @@
  * interpolation), keeps up to PACKETS stream requests in flight and returns
  * the wave headers in order with WOM_DONE / WIM_DATA.
  *
- * Copyright (c) 2026 Retro Driver Consortium. Original author: ages2001.
+ * Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <windows.h>

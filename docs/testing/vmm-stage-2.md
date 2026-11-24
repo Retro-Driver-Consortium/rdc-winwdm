@@ -1,6 +1,6 @@
 # The VMM backend's second stage
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 What was read for design record 0004 (roadmap task 3.2) and for the part of task 0.7 it needs: the VMM images built again from source, the stage-2 services' host tests, and the guest readings. Every reading here was taken once, a single reading, unless it says otherwise. Each section names the commit it read.
 

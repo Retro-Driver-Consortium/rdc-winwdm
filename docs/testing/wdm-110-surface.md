@@ -1,6 +1,6 @@
 # The WDM 1.10 import surface: names, host tests and guest readings
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 What was read for design record 0005 (roadmap task 1.4, in part). Every guest reading here is on QEMU and was taken once: single readings. Captured evidence is under `docs/testing/evidence/`.
 

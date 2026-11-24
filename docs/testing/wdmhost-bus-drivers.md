@@ -1,6 +1,6 @@
 # The driver host as the host of bus drivers: host tests, imports and guest readings
 
-Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 What was read for design record 0003 (roadmap tasks 4.4 to 4.6). Every guest reading here is on QEMU, and each was taken once: single readings. The host's log lines quoted are as it wrote them to I/O port 0xE9, which QEMU's debug console wrote to a file on the host side; the files named in section 6 hold them whole.
 
