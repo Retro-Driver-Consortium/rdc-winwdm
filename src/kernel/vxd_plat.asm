@@ -22,6 +22,35 @@ global %1
 
 extern _WkPlatOnEvent, _WkPlatOnTimeOut, _WkPlatOnTick, _WkIrqDispatch
 
+%ifdef WK_FS_COUNT
+global _WkFsEntries, _WkFsOther, _WkFsLast
+
+; Built only with WK_FS_COUNT, the test option of the FS readings (the Makefile's
+; fsdiag target); a release image carries none of it.
+; Each of the VMM's calls into stage 2 counts its entries, and those whose FS
+; is not the flat data selector the VMM gives DS, with the last such FS: what
+; FS the VMM's own handlers run with (design record 0007, section 4, step 1).
+; 0 the pass's event, 1 the time-out, 2 the tick, 3 a hardware interrupt.
+%macro FSSEEN 1
+    push eax
+    push edx
+    mov eax, fs
+    mov edx, ds
+    inc dword [_WkFsEntries + %1*4]
+    cmp ax, dx
+    je %%same
+    inc dword [_WkFsOther + %1*4]
+    movzx eax, ax
+    mov [_WkFsLast + %1*4], eax
+%%same:
+    pop edx
+    pop eax
+%endmacro
+%else
+%macro FSSEEN 1
+%endmacro
+%endif
+
 ; ------------------------------------------------------------ VMM, cdecl
 VXDJMP _WkVmmHeapAllocate,     0001004Fh    ; _HeapAllocate(bytes, flags)
 VXDJMP _WkVmmHeapFree,         00010051h    ; _HeapFree(address, flags)
@@ -164,6 +193,7 @@ _WkVmmGetDdb:
     ret
 
 event_thunk:
+    FSSEEN 0
     pushad
     cld
     call _WkPlatOnEvent
@@ -171,6 +201,7 @@ event_thunk:
     ret
 
 timeout_thunk:
+    FSSEEN 1
     pushad
     cld
     call _WkPlatOnTimeOut
@@ -178,6 +209,7 @@ timeout_thunk:
     ret
 
 tick_thunk:
+    FSSEEN 2
     pushad
     cld
     call _WkPlatOnTick
@@ -288,6 +320,7 @@ _WkVpicdForceDefaultBehavior:
 ; Every register comes back as VPICD gave it; the answer is kept in a slot
 ; above the saved registers and read after they are restored.
 _WkVpicdHardwareThunk:
+    FSSEEN 3
     sub esp, 4
     pushad
     cld
@@ -326,3 +359,12 @@ _WkPlatSwitchStacks:
     pop ebx
     pop ebp
     ret
+
+%ifdef WK_FS_COUNT
+; In the code section, as the C objects' data is (their .res.o), so that they
+; are in the image's first object with the rest, not in an object of their own.
+align 4
+_WkFsEntries dd 0, 0, 0, 0
+_WkFsOther dd 0, 0, 0, 0
+_WkFsLast dd 0, 0, 0, 0
+%endif
