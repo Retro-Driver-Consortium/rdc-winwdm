@@ -1,0 +1,25 @@
+Design record 0020, guest reading on QEMU (an emulator reading, single), the reading before:
+WINWDM.386 of dev at 87d27ab, built from source, SHA-256
+8aa64c10c5c33390f9dc23d2b23b04650512e452f7484ce4246d8b90bb83fec7, with no library lookup. Windows 95
+OSR2 (4.00.1111), a fresh qcow2 overlay over the read-only OSR2 base image (SHA-256
+61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50), QEMU 11.1.0, -machine pc,usb=off
+-cpu pentium -m 64 -icount shift=2. Before the first boot a DOS 7.1 floppy copied WINWDM.386 to
+C:\WINDOWS\SYSTEM (device=WINWDM.386 in [386Enh]), WKLIBU.SYS and WKLIBV.SYS to
+C:\WINDOWS\SYSTEM32\DRIVERS and WKLIBT.SYS to C:\WINDOWS\WINWDM, and imported with the real-mode
+REGEDIT a registry file giving the xHCI devnode (PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00)
+DevLoader *WDMKIT and NTMPDriver WKLIBU.SYS; QEMU qemu-xhci at 00:05.0 (no EHCI, so the WKLIBV.SYS
+devnode is absent). WKLIBT.SYS SHA-256
+14d394f828aae3b37cc14e6f49b3366b83b067fe9b5fa10ef44daa4721ffed93, WKLIBU.SYS
+9e3d9793e2c01b2ad98f12a0d7f6a42227a6eed98d6149c39079a670e3b9019b, WKLIBV.SYS
+0947ecbef005c1807b7dec61e10653ff9f2427a85f10bea381ec639078f23106 (src/qa/vmm_lib_drv.c). First boot
+of the overlay, single reading. QEMU's debug console (port E9h), as captured, blank lines left out.
+
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: WKLIBU.SYS, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\WKLIBU.SYS
+WINWDM PnP: missing import WKLIBT.SYS!WkltValue
+WINWDM PnP: WKLIBU.SYS: map status 00000000, 20480 bytes at C541F000, 2 imports, 1 missing
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: not started (DriverEntry or imports failed)
