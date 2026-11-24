@@ -914,6 +914,7 @@ static NTSTATUS transfer(BOOLEAN write, HANDLE handle, HANDLE eventHandle, PIO_A
     /* Position, transfer and move are one step on a synchronous handle. */
     if (sync) WvKeWaitForSingleObject(&file->File.Lock, Executive, KernelMode, FALSE, NULL);
     WvKeClearEvent(&file->File.Event);
+    if (event) WvKeClearEvent(event);      /* set again when the call is done */
     if (file->System) {
         ULONG at = atEnd ? 0 : current ? file->File.CurrentByteOffset.LowPart : offset->LowPart;
         status = transferSystemFile(file, write, atEnd, buffer, length, &at, &moved);

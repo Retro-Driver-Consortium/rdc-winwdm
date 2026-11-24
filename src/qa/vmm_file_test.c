@@ -897,7 +897,7 @@ int main(void)
         PRKEVENT ev = WkObjectCreate(sizeof(KEVENT), WK_OBJECT_OTHER, evRemove);
         unsigned char *filler = WkObjectCreate(64, WK_OBJECT_OTHER, NULL), copyOf[64];
         HANDLE fillerHandle;
-        WvKeInitializeEvent(ev, NotificationEvent, FALSE);
+        WvKeInitializeEvent(ev, NotificationEvent, TRUE);   /* set: cleared when the call begins */
         WkObjectReference(ev);                 /* the test's own, to look at it after */
         evHandle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)ev);
         memset(filler, 0xAB, 64);
@@ -905,7 +905,7 @@ int main(void)
         workerHeld = 1;
         CHECK(NT_SUCCESS(WkSchedCreateThread(evReader, NULL, NULL)));
         for (i = 0; i < 10; ++i) WkSchedPass();
-        CHECK(evStatus == 1);
+        CHECK(evStatus == 1 && !ev->Header.SignalState);
         CHECK(zwClose(evHandle) == STATUS_SUCCESS && !evRemoved);
         fillerHandle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)filler);
         CHECK(fillerHandle == evHandle);       /* the slot given again */
