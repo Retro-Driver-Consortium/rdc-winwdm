@@ -42,8 +42,9 @@ SUMMARY_FILES = (ROADMAP, "AGENTS.md")
 
 NUM = r"\d+(?:\.\d+)+"
 LIST = r"%s(?:, %s)*(?: and %s)?" % (NUM, NUM, NUM)
-# "are ticked" followed by a word, a comma or a bracket is a qualified list.
-TICKED_RE = re.compile(r"(?<![A-Za-z])(Tasks|tasks) (%s) are ticked(?![A-Za-z ,(])|"
+# "are ticked" must end the sentence: a list qualified ("... are ticked on recorded
+# readings", on the same line or the next) speaks of a part of the ticked tasks.
+TICKED_RE = re.compile(r"(?<![A-Za-z])(Tasks|tasks) (%s) are ticked(?=[.;:!?)]|\s*\Z)|"
                        r"(?<![A-Za-z])No task is ticked yet" % LIST)
 ITEM = r"(?:%s to %s|%s)" % (NUM, NUM, NUM)
 ITEMS = r"%s(?:, %s)*(?: and %s)?" % (ITEM, ITEM, ITEM)
@@ -108,9 +109,10 @@ def begun_faults(text, tasks):
     return out
 
 
-def unquoted(line):
-    """line with the text inside double quotes blanked, columns kept."""
-    return re.sub(r'"[^"]*"', lambda m: " " * len(m.group(0)), line)
+def unquoted(text):
+    """text with every span inside double quotes, line ends included, blanked;
+    the line ends and the columns are kept."""
+    return re.sub(r'"[^"]*"', lambda m: re.sub(r"[^\r\n]", " ", m.group(0)), text)
 
 
 def entries(text):
@@ -136,12 +138,12 @@ def lint(roadmap, others):
     """Findings as sorted (file, line, what), from the roadmap's text and the
     other documents' {file: text}."""
     out = set()
+    roadmap = unquoted(roadmap)
     found = entries(roadmap)
-    decided = {n for n, lines in found.items()
-               if any(MARK_RE.search(unquoted(l)) for _, l in lines)}
+    decided = {n for n, lines in found.items() if any(MARK_RE.search(l) for _, l in lines)}
     inentry = {i: n for n, lines in found.items() for i, _ in lines}
     for i, line in enumerate(roadmap.split("\n"), 1):
-        line = unquoted(line.rstrip("\r"))
+        line = line.rstrip("\r")
         n = inentry.get(i)
         for p in PHRASES:
             if p in line and n in decided:
@@ -149,11 +151,11 @@ def lint(roadmap, others):
                          % (p, n)))
             elif p in line and MARK_RE.search(line):
                 out.add((ROADMAP, i, "%s, in a line marked decided" % p))
-    docs = dict(others)
+    docs = {rel: unquoted(text) for rel, text in others.items()}
     docs[ROADMAP] = roadmap
     for rel in docs:
         for i, line in enumerate(docs[rel].split("\n"), 1):
-            for m in REFERENCE_RE.finditer(unquoted(line.rstrip("\r"))):
+            for m in REFERENCE_RE.finditer(line.rstrip("\r")):
                 if int(m.group(1)) in decided:
                     out.add((rel, i, "%s, but question %s is marked decided"
                              % (m.group(0), m.group(1))))
@@ -199,7 +201,9 @@ def self_test():
     checks.append(("the line reported", faults[0][0] == 2))
     for what, text in (("a qualified list", "Tasks 0.1 and 2.1 are ticked on readings."),
                        ("a task ticked in prose", "task 0.1 is ticked."),
-                       ("a list with a bracket", "Tasks 0.1 and 2.1 are ticked (x).")):
+                       ("a list with a bracket", "Tasks 0.1 and 2.1 are ticked (x)."),
+                       ("a qualifier on the next line", "Tasks 0.1 and 2.1 are ticked\r\non readings."),
+                       ("a qualifier after a tab", "Tasks 0.1 and 2.1 are ticked\ton readings.")):
         checks.append((what + " is left", rewrite(text, tasks) == (text, [])))
     checks.append(("a begun list naming a ticked task",
                    begun_faults("x Tasks 0.5 to 0.9 and 3.1 are begun.", tasks) == [(1, ["0.9"])]))
@@ -233,6 +237,14 @@ def self_test():
           "   - proposed, not decided; (proposed; roadmap question 1)\r\n")
     checks.append(("a quoted Decided does not decide an entry",
                    lint(qq, {"d.md": "(proposed; roadmap question 1)"}) == []))
+    qm = ("## Open questions\r\n\r\n1. **One.** Open; he said \"first\r\nDecided: yes\r\nlast\" and stopped.\r\n"
+          "   - proposed, not decided; (proposed; roadmap question 1)\r\n")
+    checks.append(("a quoted Decided over several lines does not decide an entry",
+                   lint(qm, {"d.md": "(proposed; roadmap question 1)"}) == []))
+    qp = ("## Open questions\r\n\r\n1. **One.** Answered; \"Stays the maintainers' call, see\r\n"
+          "(proposed; roadmap question 1)\" quoted.\r\n")
+    checks.append(("a phrase and a reference quoted over several lines are skipped",
+                   lint(qp, {"d.md": "\"x\r\n(proposed; roadmap question 1)\""}) == []))
     checks.append(("a reference to an open question is left",
                    all(f == ROADMAP for f, _, _ in lint(q, {"d.md": "(proposed; roadmap question 2)"}))))
     for what, ok in checks:
