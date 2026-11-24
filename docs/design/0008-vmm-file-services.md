@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; design only, no code. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its choices are taken by the recommended option and recorded as delegated (section 7), not as the maintainers' picks.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `d410e94` left it. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its choices are taken by the recommended option and recorded as delegated (section 7), not as the maintainers' picks.
 
 ## 1. What this record is
 
@@ -137,7 +137,7 @@ Facts only are taken from the kit's headers and documentation and from `wdm.h`: 
 
 ## 7. Questions
 
-Each is taken by the recommended option under the maintainers' standing instruction and recorded as delegated, to be checked by an independent review; until that review agrees, each stays proposed.
+Each is taken by the recommended option under the maintainers' standing instruction and recorded as delegated, an independent review agreeing; each is decided so, not by the maintainers' pick.
 
 - **59. Where IFSMgr is called from** (section 3.2). (a) A ring-0 thread of VWIN32's, detected by its DDB, the names refused where it is absent; (b) a System VM event (`Call_Priority_VM_Event`, waiting for interrupts on and no critical section), whose callback makes the call; (c) the WINWDM thread itself, inside the pass. **Recommended: (a).** (c) blocks the pass, and with it every hosted driver, for as long as the file system waits, and waits for ever when the file system waits for a hosted driver; (b) would block the System VM's thread for the same time, which runs the system's Win16 programs (inferred; not read). (a) blocks only a thread made for it.
 - **60. How NT's names map to the system's paths** (section 3.3). (a) `\??\`, `\DosDevices\` and `\SystemRoot\` only, word for word, ASCII only, at most 259 bytes; (b) also `System32` turned into `SYSTEM` under `\SystemRoot\`; (c) the code page of the system for the bytes above 7Fh. **Recommended: (a).** (b) guesses at what a driver meant; (c) rests on the code page IFSMgr reads, which is not read.
