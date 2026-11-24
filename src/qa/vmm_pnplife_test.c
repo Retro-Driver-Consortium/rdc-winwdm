@@ -169,6 +169,12 @@ unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buf
 }
 void WkFileClose(unsigned long handle) { (void)handle; }
 const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
+/* Stage 2's image reads (vxd_file.c, record 0008, section 3.9), here the
+ * direct path of the stand-ins above. */
+ULONG WkImageFileOpen(PCSTR path) { return WkFileOpen(path); }
+ULONG WkImageFileSize(ULONG handle) { return WkFileSize(handle); }
+ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes) { return WkFileRead(handle, position, buffer, bytes); }
+VOID WkImageFileClose(ULONG handle) { WkFileClose(handle); }
 int WkVxdLoaded(const char *name) { (void)name; return 0; }
 
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);

@@ -351,21 +351,21 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         append(path, sizeof(path), WkWindowsDirectory());
         append(path, sizeof(path), folders[f]);
         append(path, sizeof(path), node->Driver);
-        file = WkFileOpen(path);
+        file = WkImageFileOpen(path);
     }
     if (!file) {
         plog("%s not found under SYSTEM32\\DRIVERS or SYSTEM", node->Driver);
         return NULL;
     }
     plog("loading %s", path);
-    size = WkFileSize(file);
+    size = WkImageFileSize(file);
     bytes = size && size < 8 * 1024 * 1024 ? WkPoolAllocate(size) : NULL;
     for (done = 0; bytes && done < size; ) {
-        ULONG n = WkFileRead(file, done, bytes + done, size - done > 32768 ? 32768 : size - done);
+        ULONG n = WkImageFileRead(file, done, bytes + done, size - done > 32768 ? 32768 : size - done);
         if (!n) break;
         done += n;
     }
-    WkFileClose(file);
+    WkImageFileClose(file);
     if (!bytes || done != size) {
         plog("%s: read %lu of %lu bytes", node->Driver, done, size);
         WkPoolFree(bytes);

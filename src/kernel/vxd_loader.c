@@ -205,7 +205,7 @@ static const EXPORT kernelExports[] = {
  * a hosted image takes the second stage's (its IRQL, its I/O manager). */
 static const WK_EXPORT *const stage2Exports[] = {
     WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
-    WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports,
+    WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports,
     (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
 };
 
