@@ -16,10 +16,12 @@ static int failures, checks;
 
 static long outstanding;
 static int refuse;                     /* the next allocations to refuse */
+static long allocations, failAt;       /* failAt: the allocation number to refuse, 0 none */
 PVOID WkPoolAllocate(SIZE_T bytes)
 {
     PVOID p;
     if (refuse) { --refuse; return NULL; }
+    if (failAt && ++allocations == failAt) return NULL;
     p = calloc(1, bytes ? bytes : 1);
     if (p) ++outstanding;
     return p;
@@ -155,6 +157,80 @@ int main(void)
     r = WkIni31RegCreateKey(HKLM, "Enum\\Mem2", &k);
     CHECK(r != WK_ERROR_SUCCESS && r != WK_ERROR_FILE_NOT_FOUND);
     refuse = 0;
+
+    /* Every allocation of a line refused in turn: a new path with a binary
+     * value, and the replacement of a value; nothing is left of a refused line
+     * and an existing value keeps its data. */
+    {
+        static const char *lines[] = {
+            "Enum\\Fail\\A\\B\\Data=binary:0102030405",
+            "System\\CurrentControlSet\\Services\\Class\\WDMQA\\0000\\NTMPDriver=sz:OTHER.SYS",
+        };
+        int which;
+        for (which = 0; which < 2; ++which) {
+            long n, before;
+            for (n = 1; n < 20; ++n) {
+                before = outstanding;
+                allocations = 0; failAt = n;
+                if (WkIni31AddLine(lines[which])) { failAt = 0; break; }
+                failAt = 0;
+                CHECK(outstanding == before);
+                if (which == 0) CHECK(WkIni31RegOpenKey(HKLM, "Enum\\Fail", &k) == WK_ERROR_FILE_NOT_FOUND);
+                bytes = sizeof(text);
+                CHECK(WkIni31RegQueryValue(soft, "NTMPDriver", &type, text, &bytes) == WK_ERROR_SUCCESS && !strcmp(text, "WKEDU.SYS"));
+            }
+            CHECK(n > 1 && n < 20);    /* some allocation was refused, and then all were made */
+        }
+        CHECK(WkIni31RegOpenKey(HKLM, "Enum\\Fail\\A\\B", &k) == WK_ERROR_SUCCESS);
+        bytes = sizeof(bin);
+        CHECK(WkIni31RegQueryValue(k, "Data", &type, bin, &bytes) == WK_ERROR_SUCCESS && bytes == 5 && bin[4] == 5);
+        CHECK(WkIni31RegCloseKey(k) == WK_ERROR_SUCCESS);
+        CHECK(WkIni31AddLine("System\\CurrentControlSet\\Services\\Class\\WDMQA\\0000\\NTMPDriver=sz:WKEDU.SYS"));
+    }
+
+    /* Binary values longer than 64 bytes, and names at the length limit. */
+    {
+        char line[700], name[300];
+        UCHAR big[80];
+        strcpy(line, "Enum\\Big\\Value=binary:");
+        for (i = 0; i < 65; ++i) sprintf(line + strlen(line), "%02x", (unsigned)(i + 1));
+        CHECK(WkIni31AddLine(line));
+        CHECK(WkIni31RegOpenKey(HKLM, "Enum\\Big", &k) == WK_ERROR_SUCCESS);
+        bytes = sizeof(big);
+        CHECK(WkIni31RegQueryValue(k, "Value", &type, big, &bytes) == WK_ERROR_SUCCESS && bytes == 65 && big[64] == 65);
+        CHECK(WkIni31RegCloseKey(k) == WK_ERROR_SUCCESS);
+        memset(name, 'n', 255); name[255] = 0;
+        sprintf(line, "Enum\\%s\\%s=sz:x", name, name);
+        CHECK(WkIni31AddLine(line));          /* 255 characters: taken */
+        memset(name, 'm', 256); name[256] = 0;
+        sprintf(line, "Enum\\%s\\v=sz:x", name);
+        CHECK(!WkIni31AddLine(line));         /* 256: refused, nothing made */
+        sprintf(line, "Enum\\Short\\%s=sz:x", name);
+        CHECK(!WkIni31AddLine(line));
+        CHECK(WkIni31RegOpenKey(HKLM, "Enum\\Short", &k) == WK_ERROR_FILE_NOT_FOUND);
+    }
+
+    /* Exact-fit and short buffers: the bytes past the size are not written. */
+    memset(text, '#', sizeof(text));
+    bytes = 10;
+    CHECK(WkIni31RegQueryValue(soft, "NTMPDriver", &type, text, &bytes) == WK_ERROR_SUCCESS && bytes == 10 && text[10] == '#');
+    memset(text, '#', sizeof(text));
+    bytes = 9;
+    CHECK(WkIni31RegQueryValue(soft, "NTMPDriver", &type, text, &bytes) == WK_ERROR_MORE_DATA && bytes == 10 && text[0] == '#');
+
+    /* A handle into a deleted key keeps its number until it is closed: a new
+     * key opened meanwhile gets another number, and the old one stays invalid. */
+    {
+        WK_HKEY old = 0, fresh = 0;
+        CHECK(WkIni31RegCreateKey(HKLM, "Enum\\Gone", &old) == WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegDeleteKey(HKLM, "Enum\\Gone") == WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegCreateKey(HKLM, "Enum\\Fresh", &fresh) == WK_ERROR_SUCCESS && fresh != old);
+        CHECK(WkIni31RegSetValue(old, "x", WK_INI31_TYPE_DWORD, &bytes, 4) != WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegCloseKey(old) == WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegCloseKey(old) != WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegSetValue(fresh, "x", WK_INI31_TYPE_DWORD, &bytes, 4) == WK_ERROR_SUCCESS);
+        CHECK(WkIni31RegCloseKey(fresh) == WK_ERROR_SUCCESS);
+    }
 
     /* A handle that was never given, and the predefined keys. */
     CHECK(WkIni31RegQueryValue(0x1234, "x", &type, text, &bytes) != WK_ERROR_SUCCESS);

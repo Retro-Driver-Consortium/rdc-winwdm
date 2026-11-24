@@ -32,7 +32,10 @@ typedef struct WK_INI_KEY {
 } WK_INI_KEY;
 
 static WK_INI_KEY roots[6];            /* by the predefined key's low digit */
-static WK_INI_KEY *handles[HANDLES];
+/* A slot stays taken until its handle is closed; a key deleted under an
+ * open handle leaves the slot taken with no key (a tombstone), so that its
+ * number is not given again while the owner still holds it. */
+static struct { BOOLEAN Used; WK_INI_KEY *Key; } handles[HANDLES];
 
 /* ------------------------------------------------------------- helpers */
 
@@ -60,7 +63,7 @@ static WK_INI_KEY *keyOf(WK_HKEY key)
 {
     if (key >= WK_HKEY_CLASSES_ROOT && key <= WK_HKEY_CURRENT_CONFIG && key != 0x80000004UL)
         return &roots[key - WK_HKEY_CLASSES_ROOT];
-    if (key >= HANDLE_BASE && key < HANDLE_BASE + HANDLES) return handles[key - HANDLE_BASE];
+    if (key >= HANDLE_BASE && key < HANDLE_BASE + HANDLES) return handles[key - HANDLE_BASE].Key;
     return NULL;
 }
 
@@ -68,8 +71,9 @@ static LONG newHandle(WK_INI_KEY *key, WK_HKEY *result)
 {
     ULONG i;
     for (i = 0; i < HANDLES; ++i)
-        if (!handles[i]) {
-            handles[i] = key;
+        if (!handles[i].Used) {
+            handles[i].Used = TRUE;
+            handles[i].Key = key;
             *result = HANDLE_BASE + i;
             return WK_ERROR_SUCCESS;
         }
@@ -84,14 +88,38 @@ static WK_INI_KEY *childNamed(WK_INI_KEY *key, PCSTR name, ULONG n)
     return NULL;
 }
 
+static VOID freeTree(WK_INI_KEY *key);
+
+/* A key made by walk taken out again with what is under it. */
+static VOID undo(WK_INI_KEY *made)
+{
+    WK_INI_KEY **at;
+    if (!made) return;
+    for (at = &made->Parent->Child; *at != made; at = &(*at)->Next) ;
+    *at = made->Next;
+    made->Next = NULL;
+    freeTree(made);
+}
+
 /* Walks a path of names separated by backslashes; with create, makes the
  * keys that are missing, appended after their siblings so that enumeration
- * keeps the order of the lines. NULL when a key is missing or memory runs
- * out (*memory set then). */
-static WK_INI_KEY *walk(WK_INI_KEY *key, PCSTR path, ULONG pathChars, BOOLEAN create, BOOLEAN *memory)
+ * keeps the order of the lines, and gives the first key it made in *made
+ * (NULL when none), so that a caller that fails later can undo it. Every
+ * name is checked before anything is made. NULL when a key is missing, a
+ * name is too long, or memory runs out (*memory set then; nothing is left
+ * made). */
+static WK_INI_KEY *walk(WK_INI_KEY *key, PCSTR path, ULONG pathChars, BOOLEAN create, BOOLEAN *memory,
+    WK_INI_KEY **made)
 {
-    ULONG at = 0;
+    ULONG at = 0, run = 0;
+    WK_INI_KEY *first = NULL;
     *memory = FALSE;
+    if (made) *made = NULL;
+    for (at = 0; at < pathChars; ++at) {
+        run = path[at] == '\\' ? 0 : run + 1;
+        if (run >= NAME_CHARS) return NULL;
+    }
+    at = 0;
     while (key && at < pathChars) {
         ULONG start = at, n;
         WK_INI_KEY *next;
@@ -99,19 +127,20 @@ static WK_INI_KEY *walk(WK_INI_KEY *key, PCSTR path, ULONG pathChars, BOOLEAN cr
         n = at - start;
         if (at < pathChars) ++at;
         if (!n) continue;
-        if (n >= NAME_CHARS) return NULL;
         next = childNamed(key, path + start, n);
         if (!next && create) {
             WK_INI_KEY **tail = &key->Child;
             next = WkPoolAllocate(sizeof(*next));
-            if (!next) { *memory = TRUE; return NULL; }
+            if (!next) { *memory = TRUE; undo(first); return NULL; }
             copyName(next->Name, path + start, n);
             next->Parent = key;
             while (*tail) tail = &(*tail)->Next;
             *tail = next;
+            if (!first) first = next;
         }
         key = next;
     }
+    if (made) *made = first;
     return key;
 }
 
@@ -174,7 +203,7 @@ static VOID freeTree(WK_INI_KEY *key)
 {
     ULONG i;
     for (i = 0; i < HANDLES; ++i)
-        if (handles[i] && within(handles[i], key)) handles[i] = NULL;
+        if (handles[i].Key && within(handles[i].Key, key)) handles[i].Key = NULL;
     while (key->Child) {
         WK_INI_KEY *c = key->Child;
         key->Child = c->Next;
@@ -199,8 +228,8 @@ BOOLEAN WkIni31AddLine(PCSTR line)
 {
     ULONG n = len(line), eq = 0, slash, colon, i, type, bytes = 0, dword = 0;
     PCSTR data;
-    UCHAR stack[64], *buffer = stack;
-    WK_INI_KEY *key;
+    UCHAR stack[4], *buffer = stack, *pooled = NULL;
+    WK_INI_KEY *key, *made;
     BOOLEAN memory, ok;
     while (eq < n && line[eq] != '=') ++eq;
     if (eq == n) return FALSE;
@@ -228,29 +257,43 @@ BOOLEAN WkIni31AddLine(PCSTR line)
         for (i = 0; i < 4; ++i) stack[i] = (UCHAR)(dword >> (8 * i));
     } else if (sameName(line + eq + 1, "binary", colon - eq - 1)) {
         type = WK_INI31_TYPE_BINARY;
+        /* Counted first, then decoded into the pool: no length limit but the line's. */
         for (i = 0; data[i]; ) {
-            int hi, lo;
             if (data[i] == ',' || data[i] == ' ') { ++i; continue; }
-            hi = hexDigit(data[i]);
-            lo = data[i + 1] ? hexDigit(data[i + 1]) : -1;
-            if (hi < 0 || lo < 0 || bytes >= sizeof(stack)) return FALSE;
-            stack[bytes++] = (UCHAR)(hi << 4 | lo);
+            if (hexDigit(data[i]) < 0 || !data[i + 1] || hexDigit(data[i + 1]) < 0) return FALSE;
+            ++bytes;
+            i += 2;
+        }
+        if (bytes) {
+            pooled = WkPoolAllocate(bytes);
+            if (!pooled) return FALSE;
+            buffer = pooled;
+        }
+        for (i = 0, bytes = 0; data[i]; ) {
+            if (data[i] == ',' || data[i] == ' ') { ++i; continue; }
+            buffer[bytes++] = (UCHAR)(hexDigit(data[i]) << 4 | hexDigit(data[i + 1]));
             i += 2;
         }
     } else {
         return FALSE;
     }
-    if (eq - slash >= NAME_CHARS) return FALSE;
-    key = walk(&roots[WK_HKEY_LOCAL_MACHINE - WK_HKEY_CLASSES_ROOT], line, slash ? slash - 1 : 0, TRUE, &memory);
-    if (!key) return FALSE;
-    ok = setValue(key, line + slash, eq - slash, type, buffer, bytes) == WK_ERROR_SUCCESS;
+    ok = FALSE;
+    if (eq - slash < NAME_CHARS) {
+        key = walk(&roots[WK_HKEY_LOCAL_MACHINE - WK_HKEY_CLASSES_ROOT], line, slash ? slash - 1 : 0, TRUE,
+            &memory, &made);
+        if (key) {
+            ok = setValue(key, line + slash, eq - slash, type, buffer, bytes) == WK_ERROR_SUCCESS;
+            if (!ok) undo(made);       /* nothing changed when a line is refused */
+        }
+    }
+    if (pooled) WkPoolFree(pooled);
     return ok;
 }
 
 VOID WkIni31Reset(VOID)
 {
     ULONG r, i;
-    for (i = 0; i < HANDLES; ++i) handles[i] = NULL;
+    for (i = 0; i < HANDLES; ++i) { handles[i].Used = FALSE; handles[i].Key = NULL; }
     for (r = 0; r < sizeof(roots) / sizeof(roots[0]); ++r) {
         while (roots[r].Child) {
             WK_INI_KEY *c = roots[r].Child;
@@ -266,15 +309,17 @@ VOID WkIni31Reset(VOID)
 
 static LONG openOrCreate(WK_HKEY parent, PCSTR subkey, WK_HKEY *result, BOOLEAN create)
 {
-    WK_INI_KEY *key = keyOf(parent);
-    BOOLEAN memory;
+    WK_INI_KEY *key = keyOf(parent), *made = NULL;
+    BOOLEAN memory = FALSE;
+    LONG r;
     if (!result) return ERROR_INVALID_PARAMETER_;
     *result = 0;
     if (!key) return ERROR_INVALID_HANDLE_;
-    if (subkey) key = walk(key, subkey, len(subkey), create, &memory);
-    else memory = FALSE;
+    if (subkey) key = walk(key, subkey, len(subkey), create, &memory, &made);
     if (!key) return memory ? ERROR_NOT_ENOUGH_MEMORY_ : WK_ERROR_FILE_NOT_FOUND;
-    return newHandle(key, result);
+    r = newHandle(key, result);
+    if (r != WK_ERROR_SUCCESS) undo(made);
+    return r;
 }
 
 LONG WkIni31RegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return openOrCreate(parent, subkey, result, FALSE); }
@@ -282,8 +327,9 @@ LONG WkIni31RegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return
 
 LONG WkIni31RegCloseKey(WK_HKEY key)
 {
-    if (key >= HANDLE_BASE && key < HANDLE_BASE + HANDLES && handles[key - HANDLE_BASE]) {
-        handles[key - HANDLE_BASE] = NULL;
+    if (key >= HANDLE_BASE && key < HANDLE_BASE + HANDLES && handles[key - HANDLE_BASE].Used) {
+        handles[key - HANDLE_BASE].Used = FALSE;   /* a tombstone's slot is free again only now */
+        handles[key - HANDLE_BASE].Key = NULL;
         return WK_ERROR_SUCCESS;
     }
     return keyOf(key) ? WK_ERROR_SUCCESS : ERROR_INVALID_HANDLE_;
@@ -340,7 +386,7 @@ LONG WkIni31RegDeleteKey(WK_HKEY parent, PCSTR subkey)
     BOOLEAN memory;
     if (!p) return ERROR_INVALID_HANDLE_;
     if (!subkey || !subkey[0]) return ERROR_INVALID_PARAMETER_;
-    key = walk(p, subkey, len(subkey), FALSE, &memory);
+    key = walk(p, subkey, len(subkey), FALSE, &memory, NULL);
     if (!key || !key->Parent) return WK_ERROR_FILE_NOT_FOUND;
     for (at = &key->Parent->Child; *at != key; at = &(*at)->Next) ;
     *at = key->Next;
