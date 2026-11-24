@@ -20,6 +20,11 @@
  *                            add or take away test child N of WKBUS.SYS
  *                            (src/qa/bus_test.c), show its children, or make
  *                            its bus FDO's next start fail
+ *   HOSTCTL busctl watch N | veto N | custom N | async N | refuse N
+ *                            WKBUS.SYS's target device notification on child
+ *                            N: watch it, watch it refusing every query,
+ *                            report a custom event on it synchronously or
+ *                            not, or have its PDO refuse its next query
  *   HOSTCTL hold PATH SECONDS
  *                            open PATH (\\.\WDMIF3, say) and keep it open
  *                            that long, for a surprise removal with a handle
@@ -60,6 +65,7 @@
 #define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_ALL_NODES 0xFFFFFFFFUL
 typedef struct {
     ULONG Id;
@@ -616,20 +622,99 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
     return (LONG)status < 0 ? 1 : 0;
 }
 
+/* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
+ * entry (design record 0006; the names and the wording are section 9's
+ * drafts). It takes effect at the driver's next load. The host reports
+ * 1.10; a higher value would not be honoured, so it is not written. A
+ * library a hosted image imports has an entry of its own by its file name
+ * without the extension (section 12); it is made here when the library is
+ * in System32\Drivers and has none yet. */
+static int setLevel(const char *name, const char *value)
+{
+    char key[300], file[MAX_PATH];
+    HKEY h;
+    LONG result;
+    DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
+    if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
+    if (level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", value); return 1; }
+    if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
+    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) {
+        UINT n = GetSystemDirectory(file, MAX_PATH - 220);
+        if (!n || n >= MAX_PATH - 220) return fail("GetSystemDirectory");
+        sprintf(file + n, "\\drivers\\%s.sys", name);
+        if (GetFileAttributes(file) == 0xFFFFFFFF) { printf("no driver or library %s is installed\n", name); return 1; }
+        if ((result = RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) != ERROR_SUCCESS) {
+            printf("level: the entry of %s could not be made, error %ld\n", name, result);
+            return 1;
+        }
+        printf("%s: an entry made for the library %s\n", name, file);
+    }
+    if (level) result = RegSetValueEx(h, "WdmLevel", 0, REG_DWORD, (BYTE *)&level, 4);
+    else {
+        result = RegDeleteValue(h, "WdmLevel");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) {
+        printf("level: WdmLevel of %s could not be changed, error %ld; nothing was changed.\n", name, result);
+        return 1;
+    }
+    if (level) printf("%s will be told WDM %s from its next start.\n", name, value);
+    else printf("%s will be told what the host reports from its next start.\n", name);
+    return 0;
+}
+
+/* A node named by its number, or by its device ID as the tree prints it, so
+ * that a test script need not know the numbers a system's PCI walk gives:
+ * the first line whose ID is the text. ~0 when there is none. */
+static ULONG nodeArg(const char *arg)
+{
+    static char text[65536];
+    DWORD got = 0;
+    size_t length = strlen(arg);
+    char *line, *end;
+    HANDLE h;
+    if (*arg >= '0' && *arg <= '9') return strtoul(arg, NULL, 10);
+    h = openHost();
+    if (h == INVALID_HANDLE_VALUE) return ~0UL;
+    if (!DeviceIoControl(h, WH_IOCTL_TREE, NULL, 0, text, sizeof(text) - 1, &got, NULL)) got = 0;
+    CloseHandle(h);
+    text[got] = 0;
+    for (line = text; *line; line = *end ? end + 1 : end) {
+        char *p;
+        for (end = line; *end && *end != '\n'; ++end) ;
+        for (p = line; p + length < end; ++p)
+            if (p[0] == ' ' && !strnicmp(p + 1, arg, length) && (p[length + 1] == ' ' || p[length + 1] == '\r')) {
+                while (*line == ' ') ++line;
+                return strtoul(line, NULL, 10);
+            }
+    }
+    printf("no node %s in the tree\n", arg);
+    return ~0UL;
+}
+
 /* WKBUS.SYS's control device (src/qa/bus_test.c): a test child added or
  * taken away, so that the host sees a bus driver's relations change. */
 static int busControl(const char *verb, ULONG child)
 {
     static char text[256];
+    static const char *watches[] = { "watch", "veto", "custom", "async", "refuse" };
+    ULONG input[2];
     DWORD code = !stricmp(verb, "add") ? 0x222004 : !stricmp(verb, "del") ? 0x222008 :
                  !stricmp(verb, "fail") ? 0x222010 : 0x22200C, got = 0;
-    HANDLE h = CreateFile("\\\\.\\WKBUSCTL", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h;
+    input[0] = child;
+    for (input[1] = 0; input[1] < 5; ++input[1])
+        if (!stricmp(verb, watches[input[1]])) { code = 0x222014; break; }
+    h = CreateFile("\\\\.\\WKBUSCTL", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return fail("open WKBUSCTL");
     if (code == 0x22200C) {
         if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text) - 1, &got, NULL)) return hostFail(h, "busctl stat");
         text[got] = 0;
         fputs(text, stdout);
-    } else if (!DeviceIoControl(h, code, &child, sizeof(child), NULL, 0, &got, NULL)) return hostFail(h, verb);
+    } else if (!DeviceIoControl(h, code, input, code == 0x222014 ? sizeof(input) : sizeof(child), NULL, 0, &got, NULL))
+        return hostFail(h, verb);
     else printf("busctl %s %lu: done\n", verb, child);
     CloseHandle(h);
     return 0;
@@ -1449,10 +1534,13 @@ static int usage(void)
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
            "  eject N     remove node N; restart N: stop and start it again\n"
+           "              (N may be a device ID as the tree prints it)\n"
            "  rescan [N]  enumerate node N's children again, or every node's\n"
            "  log /saved  the log the host saved at its last shutdown\n"
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
-           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n");
+           "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
+           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
+           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n");
     return 2;
 }
 
@@ -1466,8 +1554,16 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
-    if (!stricmp(argv[1], "eject") && argc > 2) return hostNode(WH_IOCTL_REMOVE, "eject", strtoul(argv[2], NULL, 10));
-    if (!stricmp(argv[1], "restart") && argc > 2) return hostNode(WH_IOCTL_RESTART, "restart", strtoul(argv[2], NULL, 10));
+    if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
+    if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
+    /* Reject a failed device-ID lookup before submitting a node request; the
+     * node is resolved once and that value is the one submitted. */
+    if ((!stricmp(argv[1], "eject") || !stricmp(argv[1], "restart")) && argc > 2) {
+        ULONG node = nodeArg(argv[2]);
+        if (node == ~0UL) return 1;
+        return !stricmp(argv[1], "eject") ? hostNode(WH_IOCTL_REMOVE, "eject", node)
+                                          : hostNode(WH_IOCTL_RESTART, "restart", node);
+    }
     if (!stricmp(argv[1], "rescan"))
         return hostNode(WH_IOCTL_RESCAN, "rescan", argc > 2 ? strtoul(argv[2], NULL, 10) : WH_ALL_NODES);
     if (!stricmp(argv[1], "hold") && argc > 3) return holdOpen(argv[2], strtoul(argv[3], NULL, 10));

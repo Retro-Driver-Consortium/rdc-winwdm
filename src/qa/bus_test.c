@@ -15,6 +15,10 @@
  *   (made by the bus FDO)     the child PDOs, WKBUS\CHILD<n>
  *   wkbus, WKBUS\...          the child's function driver: device properties, registry
  *                             keys, a device interface and the PDO's QUERY_INTERFACE
+ * The control device also watches a child as a driver that opened it would, through target
+ * device notification (IOCTL 0x222014, design record 0005, section 3.8): it opens the
+ * child's PDO by name and registers on the file object, and it reports custom events on
+ * the child.
  * Every line it writes goes through DbgPrint, which the host copies to its log and to
  * QEMU's debug console, so each line starts "wkbus: " for the test scripts to pick out.
  * The host's DbgPrint knows %d %u %x %p %c %s %S %Z %G with width and zero padding and no
@@ -33,6 +37,14 @@
 #define IOCTL_WKBUS_REMOVE 0x222008
 #define IOCTL_WKBUS_STATUS 0x22200C
 #define IOCTL_WKBUS_FAILSTART 0x222010
+/* Input: the child's number and one of the following. */
+#define IOCTL_WKBUS_WATCH  0x222014
+#define WATCH_ON     0   /* open and register: close at a query, open and register again at
+                            a cancellation, close and unregister at the completion */
+#define WATCH_VETO   1   /* the same, refusing every query */
+#define WATCH_CUSTOM 2   /* IoReportTargetDeviceChange: a custom event, then what it refuses */
+#define WATCH_ASYNC  3   /* IoReportTargetDeviceChangeAsynchronous, its structure freed at once */
+#define WATCH_REFUSE 4   /* the child's PDO refuses its next IRP_MN_QUERY_REMOVE_DEVICE */
 /* Set by IOCTL_WKBUS_FAILSTART: the next bus START fails after the PDO has
  * started, as a driver whose hardware stopped answering would, so that the
  * host's handling of a failed restart with children present can be read. */
@@ -87,6 +99,7 @@ typedef struct {
     BOOLEAN Missing;                       /* removed through the control device */
     BOOLEAN Reported;                      /* has been in a BusRelations answer */
     BOOLEAN Started;
+    BOOLEAN RefuseQuery;                   /* WATCH_REFUSE */
     LONG InterfaceRefs;
 } CHILD_EXT;
 
@@ -640,9 +653,15 @@ static NTSTATUS childPnp(PDEVICE_OBJECT device, CHILD_EXT *x, PIRP irp)
     case IRP_MN_SURPRISE_REMOVAL:
         x->Started = FALSE;
         return complete(irp, STATUS_SUCCESS);
+    case IRP_MN_QUERY_REMOVE_DEVICE:
+        if (x->RefuseQuery) {
+            x->RefuseQuery = FALSE;
+            DbgPrint("wkbus: child %u refuses query remove\n", x->Number);
+            return complete(irp, STATUS_UNSUCCESSFUL);
+        }
+        return complete(irp, STATUS_SUCCESS);
     case IRP_MN_QUERY_STOP_DEVICE:
     case IRP_MN_CANCEL_STOP_DEVICE:
-    case IRP_MN_QUERY_REMOVE_DEVICE:
     case IRP_MN_CANCEL_REMOVE_DEVICE:
         return complete(irp, STATUS_SUCCESS);
     case IRP_MN_REMOVE_DEVICE: {
@@ -827,6 +846,196 @@ static NTSTATUS funcPnp(FUNC_EXT *f, PIRP irp)
     }
 }
 
+/* ------------------------------------------------------ target device notification */
+
+/* The events of TARGET_DEVICE_REMOVAL_NOTIFICATION (wdmguid.h), and one of this driver's
+   own: {5D6C8A10-7B2E-4C11-9A3F-216E480BC752}. */
+static const GUID QueryRemoveGuid = { 0xcb3a4006, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+static const GUID CancelledGuid   = { 0xcb3a4007, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+static const GUID CompleteGuid    = { 0xcb3a4008, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+static const GUID WkBusCustomGuid = { 0x5d6c8a10, 0x7b2e, 0x4c11, { 0x9a, 0x3f, 0x21, 0x6e, 0x48, 0x0b, 0xc7, 0x52 } };
+
+typedef struct {
+    ULONG Number;
+    BOOLEAN Veto;
+    PFILE_OBJECT File;                     /* open: IoGetDeviceObjectPointer's reference */
+    PVOID Entry;                           /* the registration */
+    WCHAR Name[64];                        /* the PDO's name, to open it again */
+    ULONG Queries, Cancels, Completes, Customs;
+} WATCH;
+
+/* One watch per child; the tests drive one step at a time, and a routine touches only
+   its own watch. */
+static WATCH gWatch[MAX_CHILD + 1];
+
+typedef struct {
+    TARGET_DEVICE_CUSTOM_NOTIFICATION Header;
+    UCHAR More[3];                         /* CustomDataBuffer is 4 bytes with these */
+} WKBUS_CUSTOM;
+
+static NTSTATUS NTAPI watchCall(PVOID structure, PVOID context);
+
+/* IoGetDeviceObjectPointer opens the PDO by its name; the create goes to the top of its
+   stack, and the I/O manager counts the open in the PDO. */
+static NTSTATUS watchOpen(WATCH *w)
+{
+    UNICODE_STRING name;
+    PDEVICE_OBJECT device;
+    PFILE_OBJECT file;
+    NTSTATUS status, registered = STATUS_UNSUCCESSFUL;
+    RtlInitUnicodeString(&name, w->Name);
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device);
+    if (NT_SUCCESS(status)) {
+        w->File = file;
+        registered = IoRegisterPlugPlayNotification(EventCategoryTargetDeviceChange, 0, file, gCtl->DriverObject,
+                                                    watchCall, w, &w->Entry);
+        if (!NT_SUCCESS(registered)) {
+            w->Entry = NULL;
+            ObDereferenceObject(file);
+            w->File = NULL;
+        }
+    }
+    DbgPrint("wkbus: watch %u open %S %08x, register %08x\n", w->Number, w->Name, (ULONG)status, (ULONG)registered);
+    return NT_SUCCESS(status) ? registered : status;
+}
+
+static void watchClose(WATCH *w)
+{
+    if (!w->File) return;
+    ObDereferenceObject(w->File);
+    w->File = NULL;
+    DbgPrint("wkbus: watch %u closed its file\n", w->Number);
+}
+
+static void watchUnregister(WATCH *w)
+{
+    NTSTATUS status;
+    if (!w->Entry) return;
+    status = IoUnregisterPlugPlayNotification(w->Entry);
+    w->Entry = NULL;
+    DbgPrint("wkbus: watch %u unregistered %08x\n", w->Number, (ULONG)status);
+}
+
+/* As the DDK's "Using PnP Target Device Change Notification" (4.4.2 to 4.4.4) has a
+   driver that opened a device do. */
+static NTSTATUS NTAPI watchCall(PVOID structure, PVOID context)
+{
+    TARGET_DEVICE_CUSTOM_NOTIFICATION *t = structure;
+    WATCH *w = context;
+    const char *file = !t->FileObject ? "none" : t->FileObject == w->File ? "this watch's" : "another";
+    if (sameGuid(&t->Event, &QueryRemoveGuid)) {
+        ++w->Queries;
+        DbgPrint("wkbus: watch %u query remove (%u), file %s, %s\n", w->Number, w->Queries, file,
+                 w->Veto ? "refused" : "agreed");
+        if (w->Veto) return STATUS_UNSUCCESSFUL;
+        watchClose(w);
+        return STATUS_SUCCESS;
+    }
+    if (sameGuid(&t->Event, &CancelledGuid)) {
+        ++w->Cancels;
+        DbgPrint("wkbus: watch %u remove cancelled (%u), file %s\n", w->Number, w->Cancels, file);
+        if (!w->File) {                    /* closed at the query: open and register again */
+            watchUnregister(w);
+            watchOpen(w);
+        }
+        return STATUS_SUCCESS;
+    }
+    if (sameGuid(&t->Event, &CompleteGuid)) {
+        ++w->Completes;
+        DbgPrint("wkbus: watch %u remove complete (%u), file %s, after %u query(ies) and %u cancellation(s)\n",
+                 w->Number, w->Completes, file, w->Queries, w->Cancels);
+        watchClose(w);
+        watchUnregister(w);
+        return STATUS_SUCCESS;
+    }
+    ++w->Customs;
+    DbgPrint("wkbus: watch %u custom event %08x (%u), file %s, size %u, data %u\n", w->Number, t->Event.Data1,
+             w->Customs, file, (ULONG)t->Size, (ULONG)t->CustomDataBuffer[0]);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI asyncDone(PVOID context)
+{
+    WATCH *w = context;
+    DbgPrint("wkbus: watch %u asynchronous report done, %u custom event(s) told\n", w->Number, w->Customs);
+}
+
+static void customFill(WKBUS_CUSTOM *c, ULONG n)
+{
+    RtlZeroMemory(c, sizeof(*c));
+    c->Header.Version = 1;
+    c->Header.Size = sizeof(*c);
+    c->Header.Event = WkBusCustomGuid;
+    c->Header.NameBufferOffset = -1;
+    c->Header.CustomDataBuffer[0] = (UCHAR)n;
+}
+
+static NTSTATUS watchControl(PDEVICE_OBJECT bus, ULONG n, ULONG what)
+{
+    BUS_EXT *b = bus->DeviceExtension;
+    PDEVICE_OBJECT pdo;
+    WATCH *w = &gWatch[n];
+    NTSTATUS status = STATUS_SUCCESS;
+    ULONG got = 0;
+    lock();
+    pdo = b->Child[n];
+    if (pdo) ObReferenceObject(pdo);
+    unlock();
+    if (!pdo) return STATUS_NO_SUCH_DEVICE;
+    switch (what) {
+    case WATCH_ON:
+    case WATCH_VETO:
+        if (w->Entry || w->File) { status = STATUS_DEVICE_BUSY; break; }
+        RtlZeroMemory(w, sizeof(*w));
+        w->Number = n;
+        w->Veto = what == WATCH_VETO;
+        status = IoGetDeviceProperty(pdo, DevicePropertyPhysicalDeviceObjectName, sizeof(w->Name) - sizeof(WCHAR),
+                                     w->Name, &got);
+        if (!NT_SUCCESS(status)) DbgPrint("wkbus: watch %u: no PDO name %08x\n", n, (ULONG)status);
+        else status = watchOpen(w);
+        break;
+    case WATCH_CUSTOM: {
+        WKBUS_CUSTOM c;
+        NTSTATUS own, system, other, filled, shortened;
+        customFill(&c, n);
+        own = IoReportTargetDeviceChange(pdo, &c);
+        DbgPrint("wkbus: watch %u report custom %08x, its file afterwards %s\n", n, (ULONG)own,
+                 c.Header.FileObject ? "set" : "none");
+        c.Header.Event = QueryRemoveGuid;
+        system = IoReportTargetDeviceChange(pdo, &c);
+        customFill(&c, n);
+        other = IoReportTargetDeviceChange(gCtl, &c);
+        c.Header.FileObject = (PFILE_OBJECT)gCtl;      /* any pointer: only its presence is looked at */
+        filled = IoReportTargetDeviceChange(pdo, &c);
+        customFill(&c, n);
+        c.Header.Size = 8;
+        shortened = IoReportTargetDeviceChange(pdo, &c);
+        DbgPrint("wkbus: watch %u report refusals: system event %08x, control device %08x, file set %08x, "
+                 "size 8 %08x\n", n, (ULONG)system, (ULONG)other, (ULONG)filled, (ULONG)shortened);
+        status = own;
+        break;
+    }
+    case WATCH_ASYNC: {
+        WKBUS_CUSTOM *c = ExAllocatePool(NonPagedPool, sizeof(*c));
+        if (!c) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
+        customFill(c, n);
+        status = IoReportTargetDeviceChangeAsynchronous(pdo, c, asyncDone, w);
+        ExFreePool(c);                     /* the host keeps a copy */
+        DbgPrint("wkbus: watch %u report asynchronous %08x, %u custom event(s) told on return\n", n, (ULONG)status,
+                 w->Customs);
+        break;
+    }
+    case WATCH_REFUSE:
+        ((CHILD_EXT *)pdo->DeviceExtension)->RefuseQuery = TRUE;
+        DbgPrint("wkbus: watch %u: the PDO refuses its next query remove\n", n);
+        break;
+    default:
+        status = STATUS_INVALID_PARAMETER;
+    }
+    ObDereferenceObject(pdo);
+    return status;
+}
+
 /* ----------------------------------------------------------- control device */
 
 static NTSTATUS ctlStatus(char *out, ULONG capacity, PULONG used)
@@ -880,16 +1089,20 @@ static NTSTATUS ctlDispatch(PIRP irp)
         DbgPrint("wkbus: control: the next bus start fails\n");
         return complete(irp, STATUS_SUCCESS);
     }
-    if (code != IOCTL_WKBUS_ADD && code != IOCTL_WKBUS_REMOVE) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
-    if (s->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG)) return complete(irp, STATUS_BUFFER_TOO_SMALL);
+    if (code != IOCTL_WKBUS_ADD && code != IOCTL_WKBUS_REMOVE && code != IOCTL_WKBUS_WATCH)
+        return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    if (s->Parameters.DeviceIoControl.InputBufferLength < (code == IOCTL_WKBUS_WATCH ? 2 : 1) * sizeof(ULONG))
+        return complete(irp, STATUS_BUFFER_TOO_SMALL);
     n = *(PULONG)irp->AssociatedIrp.SystemBuffer;
+    if (code == IOCTL_WKBUS_WATCH && (n < 1 || n > MAX_CHILD)) return complete(irp, STATUS_INVALID_PARAMETER);
     lock();
     for (i = 0; i < sizeof(gBus) / sizeof(gBus[0]) && !bus; ++i) bus = gBus[i];
     if (bus) ObReferenceObject(bus);          /* a bus REMOVE may run meanwhile */
     unlock();
-    DbgPrint("wkbus: control %s child %u\n", code == IOCTL_WKBUS_ADD ? "add" : "remove", n);
+    DbgPrint("wkbus: control %s child %u\n", code == IOCTL_WKBUS_ADD ? "add" : code == IOCTL_WKBUS_REMOVE ? "remove" : "watch", n);
     if (!bus) return complete(irp, STATUS_NO_SUCH_DEVICE);
-    status = code == IOCTL_WKBUS_ADD ? addChild(bus, n, TRUE) : removeChild(bus, n);
+    status = code == IOCTL_WKBUS_ADD ? addChild(bus, n, TRUE) : code == IOCTL_WKBUS_REMOVE ? removeChild(bus, n)
+           : watchControl(bus, n, ((PULONG)irp->AssociatedIrp.SystemBuffer)[1]);
     ObDereferenceObject(bus);
     return complete(irp, status);
 }

@@ -328,9 +328,26 @@ static NTSTATUS NTAPI ioValidateDeviceIoControlAccess(PIRP irp, ULONG required)
 /* The host's PnP manager enumerates once; there is nothing to re-query. */
 static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT device) { (void)device; }
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT device) { (void)device; }
-static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure) { (void)device; (void)structure; return STATUS_SUCCESS; }
+
+/* A driver's own event on a device of a node's stack (design record 0005,
+ * section 3.8), told in the caller's thread; no lock is taken. */
+static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure)
+{
+    PVOID target = WhNodeTarget(device);
+    if (!target) return STATUS_INVALID_DEVICE_REQUEST;
+    return WkNotifyCustom(target, structure);
+}
+
+/* Up to DISPATCH_LEVEL; told later by the host's PnP work, then the routine
+ * called. */
 static NTSTATUS NTAPI ioReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT device, PVOID structure, PVOID callback, PVOID context)
-{ (void)device; (void)structure; (void)callback; (void)context; return STATUS_SUCCESS; }
+{
+    PVOID target = WhNodeTarget(device);
+    NTSTATUS status;
+    if (!target) return STATUS_INVALID_DEVICE_REQUEST;
+    status = WkNotifyCustomCheck(structure);
+    return NT_SUCCESS(status) ? WhQueueCustom(target, structure, callback, context) : status;
+}
 
 typedef NTSTATUS (NTAPI *ZWCREATEEVENT)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, EVENT_TYPE, BOOLEAN);
 static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
@@ -603,10 +620,18 @@ static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags
     PVOID made;
     GUID class;
     NTSTATUS status, listed;
-    if (category == WK_NOTIFY_TARGET || category == WK_NOTIFY_PROFILE)
-        /* Accepted; the host tells of neither (record 0005, section 3.6). */
-        return category == WK_NOTIFY_TARGET && !data ? STATUS_INVALID_PARAMETER
-            : WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, FALSE, entry);
+    if (category == WK_NOTIFY_TARGET) {
+        /* On the node whose stack holds the file's device (record 0005,
+         * section 3.8). A device outside the host's tree, one of the
+         * system's own drivers, gives no target: accepted and never told,
+         * as before. */
+        PFILE_OBJECT file = data;
+        if (!file) return STATUS_INVALID_PARAMETER;
+        return WkNotifyAdd(category, NULL, WhNodeTarget(file->DeviceObject), file, driver, callback, context, FALSE, entry);
+    }
+    if (category == WK_NOTIFY_PROFILE)
+        /* Accepted; the host does not tell of it (record 0005, section 3.6). */
+        return WkNotifyAdd(category, NULL, NULL, data, driver, callback, context, FALSE, entry);
     if (category != WK_NOTIFY_INTERFACE || !data) return STATUS_INVALID_PARAMETER;
     if (!(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */))
         return WkNotifyAdd(category, data, NULL, NULL, driver, callback, context, FALSE, entry);

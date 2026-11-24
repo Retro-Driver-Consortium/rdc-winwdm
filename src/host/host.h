@@ -37,6 +37,10 @@ typedef struct WH_MODULE {
     ULONG Size;
     PVOID Allocation;                  /* host-mapped images only */
     BOOLEAN Hosted;
+    /* The level its IoIsWdmVersionAvailable import is bound to, and why
+     * (design record 0006, section 3; htree.h's WH_WHY_ and WH_NOTE_). */
+    USHORT Level;
+    UCHAR Why, Notes;
 } WH_MODULE;
 
 typedef struct WH_DRIVER {
@@ -137,6 +141,7 @@ typedef struct WH_NODE {
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     ULONG Interfaces;
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
+    BOOLEAN TargetLive;                /* started since its target registrations were last told of a removal */
 } WH_NODE;
 
 extern PDRIVER_OBJECT WhHostDriver;
@@ -161,6 +166,17 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
 NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
+/* The override of the level an image is told (design record 0006): read the
+ * host key's values once at the start, choose for each image before it is
+ * linked, take the mark away once the drivers are loaded and their devices
+ * started; the text HOSTCTL level shows. */
+void WhLevelBegin(HANDLE hostKey);
+void WhLevelForImage(HANDLE entry, PCWSTR name);
+void WhLevelEnd(void);
+ULONG WhLevelText(PCHAR buffer, ULONG capacity);
+/* hkernel.c: IoIsWdmVersionAvailable at a level; the system-wide answer. */
+PVOID WhLevelRoutine(unsigned level);
+extern unsigned WhSystemLevel;
 
 /* hport.c */
 extern ULONG WhPortQuirks;
@@ -231,6 +247,11 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);
 NTSTATUS WhNodeRescan(ULONG number);
+/* Target device notification (design record 0005, section 3.8): the target a
+ * registration on a device of a node's stack keeps, NULL for a device outside
+ * the tree; and a custom event told later by the PnP work. */
+PVOID WhNodeTarget(PDEVICE_OBJECT device);
+NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
 void WhShutdown(void);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);

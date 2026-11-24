@@ -42,6 +42,15 @@ static BOOLEAN surpriseRetry;
 static KTIMER surpriseTimer;
 static KDPC surpriseDpc;
 static void finishWaits(void);
+/* IoReportTargetDeviceChangeAsynchronous's events, told in order by the PnP
+ * work, the lock held (design record 0005, section 3.8). */
+typedef struct WH_CUSTOM {
+    struct WH_CUSTOM *Next;
+    PVOID Target;
+    PVOID Callback, Context;
+    ULONGLONG Structure[1];            /* the caller's structure, copied */
+} WH_CUSTOM;
+static WH_CUSTOM *customFirst, *customLast;
 
 typedef struct WH_NAME {
     struct WH_NAME *Next;
@@ -74,6 +83,7 @@ void WhPnpLock(void)
 static BOOLEAN anyPending(void)
 {
     WH_NODE *n;
+    if (customFirst) return TRUE;
     for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
     return FALSE;
 }
@@ -293,6 +303,37 @@ WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device)
     if (found) ++found->Refs;
     KeReleaseSpinLock(&treeLock, old);
     return found;
+}
+
+/* A registration on a node keeps its number, which is never given twice, and
+ * no pointer: a node freed while a driver is still registered leaves nothing
+ * to reach. 0 is no target. */
+static PVOID targetOf(WH_NODE *n) { return (PVOID)(ULONG_PTR)(n->Number + 1); }
+
+/* Up to DISPATCH_LEVEL: nothing found outlives the lock. */
+PVOID WhNodeTarget(PDEVICE_OBJECT device)
+{
+    WH_NODE *n;
+    PVOID target = NULL;
+    KIRQL old;
+    if (!device) return NULL;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (n = allNodes; n && !target; n = n->NextAll) {
+        PDEVICE_OBJECT d;
+        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { target = targetOf(n); break; }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return target;
+}
+
+/* Those registered on the node are told it is gone, once between a start and
+ * the next removal: before its IRP_MN_REMOVE_DEVICE, or after its
+ * IRP_MN_SURPRISE_REMOVAL. The PnP lock is held. */
+static void tellGone(WH_NODE *n)
+{
+    if (!n->TargetLive) return;
+    n->TargetLive = FALSE;
+    WkNotifyTarget(targetOf(n), WK_TARGET_COMPLETE);
 }
 
 void WhNodeRelease(WH_NODE *n)
@@ -677,10 +718,12 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
             return status;
         }
         n->State = WH_NODE_FAILED;
+        tellGone(n);                   /* a failed restart */
         WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
         return status;
     }
     n->State = WH_NODE_STARTED;
+    n->TargetLive = TRUE;
     if (n->HostPdo) {
         POWER_STATE power;
         power.SystemState = PowerSystemWorking;
@@ -715,7 +758,9 @@ static void setupChild(WH_NODE *n)
 
 static NTSTATUS removeOne(WH_NODE *n)
 {
-    NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+    NTSTATUS status;
+    tellGone(n);
+    status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
     WhLog("host: node %u remove -> %x\n", n->Number, status);
     if (n->State == WH_NODE_STARTED) countStack(n, -1);
     return status;
@@ -765,6 +810,9 @@ static void surpriseAll(WH_NODE *root, BOOLEAN withRoot)
             WhLog("host: node %u surprise removal -> %x\n", n->Number, status);
             if (n->State == WH_NODE_STARTED) countStack(n, -1);
             n->State = WH_NODE_SURPRISE;
+            /* No query before (record 0005, section 3.8): a driver that
+             * closes its handle now no longer holds the removal below. */
+            tellGone(n);
         }
 }
 
@@ -778,7 +826,9 @@ static void removeAll(WH_NODE *root, BOOLEAN withRoot)
         if (!withRoot && n == root) break;
         if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
         if (n->State != WH_NODE_REMOVED) {
-            NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
+            NTSTATUS status;
+            tellGone(n);
+            status = WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL);
             WhLog("host: node %u remove -> %x\n", n->Number, status);
         }
         forget(n);
@@ -794,7 +844,10 @@ static void finishBelow(WH_NODE *n)
     removeAll(n, FALSE);
     if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
     if (n->State == WH_NODE_STARTED) removeOne(n);
-    else WhLog("host: node %u remove -> %x\n", n->Number, WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL));
+    else {
+        tellGone(n);
+        WhLog("host: node %u remove -> %x\n", n->Number, WhSendPnp(n->Pdo, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL));
+    }
     n->State = n->AfterState;
 }
 
@@ -938,6 +991,40 @@ void WhPnpRun(void)
         if (!n) break;
         enumerate(n);
     }
+    for (;;) {
+        WH_CUSTOM *c;
+        KeAcquireSpinLock(&treeLock, &old);
+        c = customFirst;
+        if (c && !(customFirst = c->Next)) customLast = NULL;
+        KeReleaseSpinLock(&treeLock, old);
+        if (!c) break;
+        WkNotifyCustom(c->Target, c->Structure);
+        /* The DDK declares the routine with no convention and builds with
+         * /Gz, so it is __stdcall, as mingw-w64's wdm.h declares it. */
+        if (c->Callback) ((VOID (NTAPI *)(PVOID))c->Callback)(c->Context);
+        WhFree(c);
+    }
+}
+
+/* IoReportTargetDeviceChangeAsynchronous's queue, up to DISPATCH_LEVEL: the
+ * structure, already checked, is copied, so that the caller's may go. */
+NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context)
+{
+    USHORT size = ((PUSHORT)structure)[1];
+    WH_CUSTOM *c = WhAlloc(NonPagedPool, FIELD_OFFSET(WH_CUSTOM, Structure) + size);
+    KIRQL old;
+    if (!c) return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(c->Structure, structure, size);
+    c->Next = NULL;
+    c->Target = target;
+    c->Callback = callback;
+    c->Context = context;
+    KeAcquireSpinLock(&treeLock, &old);
+    if (customLast) customLast->Next = c; else customFirst = c;
+    customLast = c;
+    KeReleaseSpinLock(&treeLock, old);
+    queueWorker();
+    return STATUS_SUCCESS;
 }
 
 void WhQueueEnumeration(WH_NODE *n)
@@ -984,16 +1071,31 @@ NTSTATUS WhNodeRemove(ULONG number)
         WhPnpUnlock();
         return STATUS_SUCCESS;
     }
-    /* Every started node of the subtree is asked first; one refusal cancels. */
+    /* Every started node of the subtree is asked first, those registered on
+     * it before its stack (record 0005, section 3.8); one refusal cancels,
+     * each cancellation told after its IRP. A refusal by a registration
+     * leaves its stack unasked, and the shared code has told those asked. */
     for (n = WhPostOrderFirst(&treeOps, root); n && NT_SUCCESS(status); n = WhPostOrderNext(&treeOps, root, n))
         if (n->State == WH_NODE_STARTED) {
-            status = WhSendPnp(n->Pdo, IRP_MN_QUERY_REMOVE_DEVICE, NULL, NULL, NULL);
-            WhLog("host: node %u query remove -> %x\n", n->Number, status);
+            BOOLEAN asked;
+            status = WkNotifyTarget(targetOf(n), WK_TARGET_QUERY_REMOVE);
+            asked = NT_SUCCESS(status);
+            if (!asked) WhLog("host: node %u query remove refused by a notification -> %x\n", n->Number, status);
+            else {
+                status = WhSendPnp(n->Pdo, IRP_MN_QUERY_REMOVE_DEVICE, NULL, NULL, NULL);
+                WhLog("host: node %u query remove -> %x\n", n->Number, status);
+            }
             if (!NT_SUCCESS(status)) {
                 WH_NODE *m;
                 for (m = WhPostOrderFirst(&treeOps, root); m != n; m = WhPostOrderNext(&treeOps, root, m))
-                    if (m->State == WH_NODE_STARTED) WhSendPnp(m->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
-                WhSendPnp(n->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
+                    if (m->State == WH_NODE_STARTED) {
+                        WhSendPnp(m->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
+                        WkNotifyTarget(targetOf(m), WK_TARGET_CANCELLED);
+                    }
+                if (asked) {
+                    WhSendPnp(n->Pdo, IRP_MN_CANCEL_REMOVE_DEVICE, NULL, NULL, NULL);
+                    WkNotifyTarget(targetOf(n), WK_TARGET_CANCELLED);
+                }
             }
         }
     if (NT_SUCCESS(status)) {

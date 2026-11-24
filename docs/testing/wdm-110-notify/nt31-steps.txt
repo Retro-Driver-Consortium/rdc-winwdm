@@ -1,0 +1,11 @@
+busctl watch 2: done
+busctl veto 1: done
+busctl custom 2: done
+busctl async 2: done
+eject 1: status C0000001
+busctl refuse 2: done
+eject 2: status C0000001
+eject 2: status 00000000
+busctl del 1: done
+bus 2=PR
+

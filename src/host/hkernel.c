@@ -387,7 +387,23 @@ static NTSTATUS NTAPI ioWmiRegistrationControl(PDEVICE_OBJECT device, ULONG acti
  * USBD stand-in reports Windows 2000's USBDI version to match. */
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    return (BOOLEAN)WhWdmVersionAvailable(major, minor);
+    return (BOOLEAN)WhLevelAvailable(WhSystemLevel, major, minor);
+}
+
+/* The system-wide answer, which MmGetSystemRoutineAddress and an image bound
+ * by no choice of its own get: the host's level unless the system-wide value
+ * lowers it (design record 0006, section 3, point 5). */
+unsigned WhSystemLevel = WH_LEVEL_HOST;
+
+/* One fixed routine per level, to which the loader binds each image's import:
+ * no caller's address is looked at (question 50). */
+static BOOLEAN NTAPI wdmLevel10(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_10, major, minor); }
+static BOOLEAN NTAPI wdmLevel110(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_110, major, minor); }
+static BOOLEAN NTAPI wdmLevel120(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_120, major, minor); }
+
+PVOID WhLevelRoutine(unsigned level)
+{
+    return level == WH_LEVEL_10 ? (PVOID)wdmLevel10 : level == WH_LEVEL_120 ? (PVOID)wdmLevel120 : (PVOID)wdmLevel110;
 }
 
 static PDEVICE_OBJECT topOf(PDEVICE_OBJECT device)

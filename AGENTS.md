@@ -39,7 +39,8 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/installer` | The build's scripts, the NSIS installer, the floppy image and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
-| `src/Makefile` | The build |
+| `src/Makefile` | The build: what its parts share, and the fragments it includes |
+| `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
 | `bin` | The built kernel images, installers, SDK archives and floppy image, as placed (question 1) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
@@ -51,7 +52,7 @@ A move of `src/qa`'s evidence or tests into `docs/testing` or `tests`, as the ot
 ## The rules that define this repository
 
 - **One source, two backends.** A WDM service is written once against the WDM declarations and supplied by each backend with that host's own primitives: the NT backend over the NT kernel and HAL, the VMM backend over the VMM and its VxDs. A function driver's source builds for both unchanged (`README.md`, "Source interface"). A service that only one backend can give says so where it is declared.
-- **Each binary imports only what its target system exports.** NT 3.1 to 4.0 export different kernel and HAL names; a name a target lacks is supplied by WINWDM or the binary does not load there. The imported tree checks this with `src/qa/check_nt_imports.py` (evidence `src/qa/evidence/nt-imports.txt`). Proposed: an explicit list of the imports each binary may use, checked by the build, as the other RDC repositories keep (task 0.4).
+- **Each binary imports only what its target system exports.** NT 3.1 to 4.0 export different kernel and HAL names; a name a target lacks is supplied by WINWDM or the binary does not load there. The imported tree checks this with `src/qa/check_nt_imports.py` (evidence `src/qa/evidence/nt-imports.txt`). Each x86 PE image of the release is held to an explicit list of the imports it may use, as the other RDC repositories keep: `scripts/imports`, checked by `scripts/check-imports.py` through the Makefile's `imports` and `imports-package`; the NE programs and the LE VxD images have no list yet (task 0.4).
 - **Detect, do not assume.** What a system carries (its WDM loader on Windows 98, its NDIS version, its HAL's PCI support) is found out at run time, not inferred from its version number.
 - **One stack per controller.** The WINUSB bridge stays beside hosted host controller drivers, and a controller is driven by one of them, never both (maintainers: "Either, never both on one controller (Recommended)"; roadmap task 4.4).
 - **Beside, not instead.** No system file is replaced or removed. The optional class modules are for a system with no provider of the same name (`README.md`, "Kernel Streaming on native NT"); the NDIS work sits beside each system's NDIS (maintainers: "option B").

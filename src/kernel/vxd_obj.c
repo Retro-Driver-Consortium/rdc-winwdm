@@ -89,6 +89,13 @@ VOID WkObjectDereference(PVOID body)
     WkPlatRestore(token);
     if (left) return;
     if (header->Remove) header->Remove(body);
+    /* A removal routine that took a reference keeps the object, for work it
+     * cannot do where the last reference went (vxd_file.c's teardown of a
+     * hosted device's file); the next last dereference calls it again. */
+    token = WkPlatDisable();
+    left = header->References;
+    WkPlatRestore(token);
+    if (left) return;
     header->Signature = 0;
     WkPoolFree(header);
 }

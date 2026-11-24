@@ -92,7 +92,7 @@ VXDJMP _WkCmWriteRegistryValue,  0033003Fh  ; _CONFIGMG_Write_Registry_Value
 
 ; ---------------------------------------------- VMM, register interfaces
 global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
-global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb
+global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb, _WkVmmGetVersion
 
 ; WkVmmPageAllocate(pages, type, vm, alignMask, minPhys, maxPhys, physical,
 ; flags, handle): _PageAllocate returns its handle in EAX and the linear
@@ -177,7 +177,17 @@ _WkVmmConfigDirectory:
     mov eax, edx
     ret
 
+; WkVmmGetVersion(void): AH.AL, the VMM's version (service 0, in every VMM's
+; table: VMM.H "MUST REMAIN SERVICE 0"; it uses EAX, ECX and EDX, as VXDWRAPS.H
+; touches them).
+_WkVmmGetVersion:
+    int 20h
+    dd 00010000h                    ; Get_VMM_Version
+    movzx eax, ax
+    ret
+
 ; WkVmmGetDdb(name): the DDB of the VxD of that 8-character name, or 0.
+; A VMM 4.0 service: the caller checks the version first.
 _WkVmmGetDdb:
     push edi
     xor eax, eax                    ; device id 0: look up by name
@@ -258,7 +268,8 @@ _WkFileRead:
     mov esi, [esp+20]
     mov ecx, [esp+24]
     int 20h
-    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO: ECX = the bytes read
+    mov eax, ecx
     jnc .done
     xor eax, eax
 .done:
@@ -273,6 +284,103 @@ _WkFileClose:
     int 20h
     dd 00400032h                    ; IFSMgr_Ring0_FileIO
     pop ebx
+    ret
+
+; ------------------------------------------------ the file worker (0008)
+global _WkPlatFileCall, _WkVmmCreateSemaphore, _WkVmmDestroySemaphore, _WkVmmWaitSemaphore, _WkVmmSignalSemaphoreNoSwitch
+global _WkVwin32CreateRing0Thread, _WkPlatFileWorkerThunk, _WkPlatFileFailedThunk
+extern _WkPlatFileWorkerLoop, _WkPlatFileFailed
+
+; WkPlatFileCall(call): one IFSMgr_Ring0_FileIO call with the registers of
+; WK_FILE_CALL (EAX, EBX, ECX, EDX, ESI at offsets 0 to 16); EAX and ECX
+; written back; returns the carry flag. The structure's address is read
+; again from the stack after the call, which may change EDI.
+_WkPlatFileCall:
+    push ebx
+    push esi
+    push edi
+    mov edi, [esp+16]
+    mov eax, [edi]
+    mov ebx, [edi+4]
+    mov ecx, [edi+8]
+    mov edx, [edi+12]
+    mov esi, [edi+16]
+    int 20h
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    pushfd
+    push eax
+    mov edi, [esp+24]
+    pop eax
+    mov [edi], eax
+    mov [edi+8], ecx
+    popfd
+    sbb eax, eax
+    neg eax
+    pop edi
+    pop esi
+    pop ebx
+    ret
+
+; WkVmmCreateSemaphore(tokens): the handle, or 0.
+_WkVmmCreateSemaphore:
+    mov ecx, [esp+4]
+    int 20h
+    dd 00010025h                    ; Create_Semaphore: EAX = handle, carry on error
+    jnc .done
+    xor eax, eax
+.done:
+    ret
+
+; WkVmmDestroySemaphore(handle)
+_WkVmmDestroySemaphore:
+    mov eax, [esp+4]
+    int 20h
+    dd 00010026h                    ; Destroy_Semaphore
+    ret
+
+; WkVmmWaitSemaphore(handle, flags)
+_WkVmmWaitSemaphore:
+    mov eax, [esp+4]
+    mov ecx, [esp+8]
+    int 20h
+    dd 00010027h                    ; Wait_Semaphore
+    ret
+
+; WkVmmSignalSemaphoreNoSwitch(handle): no switch, the interrupt mask kept.
+_WkVmmSignalSemaphoreNoSwitch:
+    mov eax, [esp+4]
+    int 20h
+    dd 00010131h                    ; Signal_Semaphore_No_Switch
+    ret
+
+; WkVwin32CreateRing0Thread(stack, start, argument, failed): EAX as the
+; service gives it, 0 when the create is refused.
+_WkVwin32CreateRing0Thread:
+    push ebx
+    push esi
+    mov ecx, [esp+12]
+    mov ebx, [esp+16]
+    mov edx, [esp+20]
+    mov esi, [esp+24]
+    int 20h
+    dd 002A0013h                    ; _VWIN32_CreateRing0Thread, VWIN32's twentieth
+    pop esi
+    pop ebx
+    ret
+
+; Where the worker's thread starts: it never returns.
+_WkPlatFileWorkerThunk:
+    cld
+    call _WkPlatFileWorkerLoop
+.again:
+    jmp .again
+
+; Called by VWIN32 if the asynchronous create fails.
+_WkPlatFileFailedThunk:
+    pushad
+    cld
+    call _WkPlatFileFailed
+    popad
     ret
 
 ; --------------------------------------------------------------- VPICD
