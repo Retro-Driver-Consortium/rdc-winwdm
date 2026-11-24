@@ -1,0 +1,410 @@
+/* Stage 2 of the VMM backend (design record 0004): the Windows 95
+ * platform. The platform interface of vxd_host.h and the services of
+ * vxd_vmm.h over the thunks of vxd_plat.asm, and stage 2's entry points
+ * from the control procedure (vxd.asm).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_host.h"
+#include "vxd_vmm.h"
+
+/* Values from the Windows 98 SE DDK's VMM.H. */
+#define PG_SYS 1
+#define PAGEZEROINIT 0x00000001UL
+#define PAGEUSEALIGN 0x00000002UL
+#define PAGECONTIG 0x00000004UL
+#define PAGEFIXED 0x00000008UL
+#define HEAPZEROINIT 0x00000001UL
+#define PR_SYSTEM 0x80080000UL
+#define PR_FIXED 0x00000008UL
+#define PC_FIXED 0x00000008UL
+#define PC_WRITEABLE 0x00020000UL
+
+PVOID WkVmmHeapAllocate(ULONG bytes, ULONG flags);
+ULONG WkVmmHeapFree(PVOID address, ULONG flags);
+PVOID WkVmmPageAllocate(ULONG pages, ULONG type, ULONG vm, ULONG alignMask, ULONG minPhys,
+    ULONG maxPhys, PULONG physical, ULONG flags, PULONG handle);
+ULONG WkVmmPageFree(ULONG handle, ULONG flags);
+ULONG WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
+ULONG WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
+ULONG WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
+ULONG WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
+ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags);
+ULONG WkVmmPageDecommit(ULONG page, ULONG count, ULONG flags);
+ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags);
+LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
+LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
+LONG WkVmmRegCloseKey(WK_HKEY key);
+LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
+LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
+LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
+    PULONG type, PVOID data, PULONG bytes);
+LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
+LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes);
+ULONG WkVmmSystemTime(VOID);
+ULONG WkVmmScheduleEvent(VOID);
+VOID WkVmmCancelEvent(ULONG handle);
+ULONG WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
+VOID WkVmmCancelTimeOut(ULONG handle);
+PCSTR WkVmmConfigDirectory(VOID);
+ULONG WkVmmGetDdb(PCSTR name);
+VOID WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
+
+static volatile ULONG passEvent, passTimeOut, tickTimeOut;
+static BOOLEAN started, stopping;
+static ULONGLONG bootTime;
+static char windowsDirectory[128];
+
+/* ------------------------------------------------------------ time */
+
+ULONG WkPlatMilliseconds(VOID) { return WkVmmSystemTime(); }
+ULONGLONG WkPlatBootSystemTime(VOID) { return bootTime; }
+
+static ULONG cmos(ULONG index)
+{
+    WkPlatPortWrite(0x70, 1, index);
+    return WkPlatPortRead(0x71, 1);
+}
+
+static ULONG fromBcd(ULONG value, BOOLEAN binary) { return binary ? value : (value >> 4) * 10 + (value & 15); }
+
+/* The CMOS clock, read once with interrupts masked, as 100 ns units since
+ * 1 January 1601. Days are counted in 32 bits; only the last step is a
+ * 64-bit multiplication. */
+static VOID readBootTime(VOID)
+{
+    static const USHORT before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    ULONG token = WkPlatDisable(), spins = 0, status, second, minute, hour, day, month, year, century, days, y;
+    BOOLEAN binary, pm;
+    while ((cmos(0x0A) & 0x80) && spins++ < 100000) ;
+    status = cmos(0x0B);
+    second = cmos(0x00); minute = cmos(0x02); hour = cmos(0x04);
+    day = cmos(0x07); month = cmos(0x08); year = cmos(0x09); century = cmos(0x32);
+    WkPlatRestore(token);
+    binary = (status & 4) != 0;
+    pm = !(status & 2) && (hour & 0x80);
+    second = fromBcd(second, binary);
+    minute = fromBcd(minute, binary);
+    hour = fromBcd(hour & 0x7f, binary);
+    if (!(status & 2)) hour = (hour % 12) + (pm ? 12 : 0);
+    day = fromBcd(day, binary);
+    month = fromBcd(month, binary);
+    year = fromBcd(year, binary);
+    century = fromBcd(century, binary);
+    year += (century >= 19 && century <= 21) ? century * 100 : (year < 80 ? 2000 : 1900);
+    if (month < 1 || month > 12 || day < 1 || day > 31) { bootTime = 0; return; }
+    /* Days from 1601-01-01 to the first of this year, then into the year. */
+    y = year - 1601;
+    days = y * 365 + y / 4 - y / 100 + y / 400 + before[month - 1] + day - 1;
+    if (month > 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) ++days;
+    bootTime = ((ULONGLONG)days * 86400 + hour * 3600 + minute * 60 + second) * 10000000ULL;
+    /* Get_System_Time counts from the VMM's start; take it off. */
+    {
+        ULONGLONG since = (ULONGLONG)WkVmmSystemTime() * 10000;
+        bootTime = bootTime > since ? bootTime - since : 0;
+    }
+}
+
+/* ------------------------------------------------- the pass and timers */
+
+VOID WkPlatRequestPass(VOID)
+{
+    ULONG token = WkPlatDisable();
+    if (!passEvent && started) passEvent = WkVmmScheduleEvent();
+    WkPlatRestore(token);
+}
+
+VOID WkPlatOnEvent(VOID)
+{
+    passEvent = 0;
+    WkSchedPass();
+}
+
+VOID WkPlatArmTimer(ULONG milliseconds)
+{
+    ULONG token = WkPlatDisable();
+    if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);
+    passTimeOut = milliseconds && !stopping ? WkVmmSetTimeOut(milliseconds, 0) : 0;
+    WkPlatRestore(token);
+}
+
+VOID WkPlatOnTimeOut(VOID)
+{
+    passTimeOut = 0;
+    WkPlatRequestPass();
+}
+
+/* The 10 ms tick, re-armed from its own callback while stage 2 runs. */
+VOID WkPlatOnTick(VOID)
+{
+    tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
+    WkSchedTick();
+}
+
+/* ------------------------------------------------ masking, debug, ports */
+
+ULONG WkPlatDisable(VOID)
+{
+    ULONG flags;
+    __asm__ volatile ("pushfl; cli; popl %0" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+VOID WkPlatRestore(ULONG token)
+{
+    if (token & 0x200) __asm__ volatile ("sti" : : : "memory");
+}
+
+VOID WkPlatDebug(PCSTR text)
+{
+    while (*text) WkPlatPortWrite(0xe9, 1, (UCHAR)*text++);
+}
+
+ULONG WkPlatPortRead(USHORT port, ULONG width)
+{
+    ULONG value = 0;
+    if (width == 1) { UCHAR v; __asm__ volatile ("inb %w1,%0" : "=a"(v) : "Nd"(port)); value = v; }
+    else if (width == 2) { USHORT v; __asm__ volatile ("inw %w1,%0" : "=a"(v) : "Nd"(port)); value = v; }
+    else __asm__ volatile ("inl %w1,%0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
+{
+    if (width == 1) __asm__ volatile ("outb %b0,%w1" : : "a"(value), "Nd"(port));
+    else if (width == 2) __asm__ volatile ("outw %w0,%w1" : : "a"(value), "Nd"(port));
+    else __asm__ volatile ("outl %0,%w1" : : "a"(value), "Nd"(port));
+}
+
+/* ------------------------------------------------------------- memory */
+
+/* The VMM heap without HEAPSWAP is locked. */
+PVOID WkPlatAllocate(ULONG bytes) { return bytes ? WkVmmHeapAllocate(bytes, HEAPZEROINIT) : NULL; }
+VOID WkPlatFree(PVOID address) { if (address) WkVmmHeapFree(address, 0); }
+
+PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle)
+{
+    ULONG physical = 0;
+    PVOID linear;
+    *handle = 0;
+    if (!pages) return NULL;
+    linear = WkVmmPageAllocate(pages, PG_SYS, 0, alignPages ? alignPages - 1 : 0, 0, highestPage,
+        &physical, PAGEZEROINIT | PAGEUSEALIGN | PAGECONTIG | PAGEFIXED, handle);
+    if (!linear) *handle = 0;
+    return linear;
+}
+
+VOID WkPlatFreePages(ULONG handle) { if (handle) WkVmmPageFree(handle, 0); }
+
+BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
+{
+    ULONG entry = 0;
+    if (!WkVmmCopyPageTable((ULONG)address >> 12, 1, &entry, 0) || !(entry & 1)) return FALSE;
+    *frame = entry >> 12;
+    return TRUE;
+}
+
+/* _LinPageLock pages a range in and locks it; its result is nonzero on
+ * success. A range that fails to lock is unlocked page by page as far as it
+ * was locked, so that nothing stays held. */
+static ULONG spanOf(PVOID address, ULONG bytes, PULONG first)
+{
+    ULONG start = (ULONG)address >> 12;
+    *first = start;
+    return bytes ? (((ULONG)address + bytes - 1) >> 12) - start + 1 : 0;
+}
+
+/* PAGEMARKDIRTY (VMM.H) for pages a device writes into, so that the
+ * memory manager keeps what the DMA wrote. */
+#define WK_PAGEMARKDIRTY 0x80000000UL
+
+BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
+{
+    ULONG first, count = spanOf(address, bytes, &first), i;
+    for (i = 0; i < count; ++i)
+        if (!WkVmmLinPageLock(first + i, 1, dirty ? WK_PAGEMARKDIRTY : 0)) {
+            while (i--) WkVmmLinPageUnLock(first + i, 1, 0);
+            return FALSE;
+        }
+    return TRUE;
+}
+
+VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
+{
+    ULONG first, count = spanOf(address, bytes, &first);
+    if (count) WkVmmLinPageUnLock(first, count, 0);
+}
+
+PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
+{
+    ULONG linear = WkVmmMapPhysToLinear(physical, bytes, 0);
+    return linear == 0xffffffffUL ? NULL : (PVOID)linear;
+}
+
+/* Scattered frames: one commit per frame, since PC_INCR only serves a
+ * physically consecutive run. */
+PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
+{
+    ULONG linear, page, i;
+    if (!count) return NULL;
+    linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
+    if (linear == 0xffffffffUL || !linear) return NULL;
+    page = linear >> 12;
+    for (i = 0; i < count; ++i)
+        if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_FIXED | PC_WRITEABLE)) {
+            if (i) WkVmmPageDecommit(page, i, 0);
+            WkVmmPageFree(linear, 0);
+            return NULL;
+        }
+    return (PVOID)linear;
+}
+
+VOID WkPlatUnmapFrames(PVOID address, ULONG count)
+{
+    if (!address) return;
+    WkVmmPageDecommit((ULONG)address >> 12, count, 0);
+    WkVmmPageFree((ULONG)address, 0);
+}
+
+/* ----------------------------------------------------------- registry */
+
+LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegOpenKey(parent, subkey, result); }
+LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegCreateKey(parent, subkey, result); }
+LONG WkPlatRegCloseKey(WK_HKEY key) { return WkVmmRegCloseKey(key); }
+LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
+{
+    return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
+}
+LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
+{
+    return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
+}
+LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return WkVmmRegDeleteValue(key, name); }
+LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { return WkVmmRegEnumKey(key, index, name, chars); }
+LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
+{
+    return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
+}
+
+/* ----------------------------------------------------------- contexts */
+
+typedef struct {
+    ULONG Esp;
+    PVOID Stack;
+    ULONG Bytes;
+} WK_CONTEXT;
+
+/* An entry routine that returns would run off its stack: stop instead. */
+static VOID contextGuard(VOID)
+{
+    WkPlatDebug("WINWDM: a thread's entry returned\r\n");
+    for (;;) ;
+}
+
+PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
+{
+    WK_CONTEXT *context = WkPlatAllocate(sizeof(*context));
+    PULONG top;
+    if (!context || !stackBytes) return context;
+    context->Bytes = (stackBytes + 15) & ~15UL;
+    context->Stack = WkPlatAllocate(context->Bytes);
+    if (!context->Stack) {
+        WkPlatFree(context);
+        return NULL;
+    }
+    /* What WkPlatSwitchStacks pops: EFLAGS (interrupts enabled), EDI,
+     * ESI, EBX, EBP, then the return into entry, then the guard. */
+    top = (PULONG)((PUCHAR)context->Stack + context->Bytes);
+    *--top = 0;
+    *--top = (ULONG)contextGuard;
+    *--top = (ULONG)entry;
+    *--top = 0;                        /* EBP */
+    *--top = 0;                        /* EBX */
+    *--top = 0;                        /* ESI */
+    *--top = 0;                        /* EDI */
+    *--top = 0x202;                    /* EFLAGS */
+    context->Esp = (ULONG)top;
+    return context;
+}
+
+VOID WkPlatFreeContext(PVOID context)
+{
+    WK_CONTEXT *c = context;
+    if (!c) return;
+    WkPlatFree(c->Stack);
+    WkPlatFree(c);
+}
+
+VOID WkPlatSwitch(PVOID from, PVOID to)
+{
+    WkPlatSwitchStacks(&((WK_CONTEXT *)from)->Esp, ((WK_CONTEXT *)to)->Esp);
+}
+
+/* ------------------------------------------------- files and the system */
+
+const char *WkWindowsDirectory(void) { return windowsDirectory; }
+
+int WkVxdLoaded(const char *name)
+{
+    char padded[8];
+    ULONG i;
+    for (i = 0; i < 8; ++i) padded[i] = ' ';
+    for (i = 0; i < 8 && name[i]; ++i) padded[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 32) : name[i];
+    return WkVmmGetDdb(padded) != 0;
+}
+
+/* Get_Config_Directory is an initialisation service: kept while it can be
+ * called. */
+static VOID keepWindowsDirectory(VOID)
+{
+    PCSTR path = WkVmmConfigDirectory();
+    ULONG i = 0;
+    if (path)
+        for (; path[i] && i < sizeof(windowsDirectory) - 2; ++i) windowsDirectory[i] = path[i];
+    if (i && windowsDirectory[i - 1] != '\\') windowsDirectory[i++] = '\\';
+    windowsDirectory[i] = 0;
+}
+
+/* --------------------------------------------- stage 2's entry points */
+
+int WkStage2Init(void)
+{
+    if (started) return 1;
+    keepWindowsDirectory();
+    readBootTime();
+    started = TRUE;
+    WkSchedInitialize();
+    WkObjectCallbacks();
+    tickTimeOut = WkVmmSetTimeOut(10, 1);
+    WkPnpInitialize();
+    WkPlatDebug("WINWDM: stage 2 started\r\n");
+    return 1;
+}
+
+WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
+{
+    WkStage2Init();
+    return WkPnpNewDevnode(devnode, loadType);
+}
+
+void WkStage2InitComplete(void)
+{
+    WkStage2Init();
+    WkPnpInitComplete();
+}
+
+void WkStage2Exit(void)
+{
+    ULONG token;
+    if (!started) return;
+    WkPnpShutdown();
+    stopping = TRUE;
+    token = WkPlatDisable();
+    if (tickTimeOut) WkVmmCancelTimeOut(tickTimeOut);
+    if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);
+    if (passEvent) WkVmmCancelEvent(passEvent);
+    tickTimeOut = passTimeOut = passEvent = 0;
+    started = FALSE;
+    WkPlatRestore(token);
+}

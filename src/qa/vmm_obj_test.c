@@ -1,0 +1,201 @@
+/* Host test of the stage-2 objects, handles, names, callback objects and
+ * debug formatting (src/kernel/vxd_obj.c; design record 0004, section 3.4).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "vxd_host.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static long blocksOut;
+static char debugText[1024];
+static int keysClosed;
+
+ULONG WkPlatDisable(VOID) { return 0; }
+VOID WkPlatRestore(ULONG t) { (void)t; }
+VOID WkPlatDebug(PCSTR text) { strncat(debugText, text, sizeof(debugText) - strlen(debugText) - 1); }
+LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; ++keysClosed; return 0; }
+PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+
+static PVOID find(const char *name)
+{
+    const WK_EXPORT *e;
+    for (e = WkObjectExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    printf("FAIL: export %s missing\n", name);
+    exit(1);
+}
+
+static void init(UNICODE_STRING *s, const char *text, WCHAR *buffer)
+{
+    size_t i;
+    for (i = 0; text[i]; ++i) buffer[i] = (WCHAR)text[i];
+    buffer[i] = 0;
+    s->Buffer = buffer;
+    s->Length = (USHORT)(i * 2);
+    s->MaximumLength = (USHORT)(i * 2 + 2);
+}
+
+static int removed;
+static VOID onRemove(PVOID body) { (void)body; ++removed; }
+
+static int notified;
+static PVOID lastContext, lastA1;
+static VOID onNotify(PVOID context, PVOID a1, PVOID a2) { (void)a2; ++notified; lastContext = context; lastA1 = a1; }
+
+static void format(char *out, size_t size, const char *fmt, ...)
+{
+    va_list a;
+    va_start(a, fmt);
+    WkFormat(out, (ULONG)size, fmt, a);
+    va_end(a);
+}
+
+int main(void)
+{
+    typedef LONG_PTR (*OBF)(PVOID);
+    typedef NTSTATUS (*BYHANDLE)(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID *, PVOID);
+    typedef NTSTATUS (*CLOSE)(HANDLE);
+    typedef NTSTATUS (*CREATECB)(PCALLBACK_OBJECT *, POBJECT_ATTRIBUTES, BOOLEAN, BOOLEAN);
+    typedef PVOID (*REGCB)(PCALLBACK_OBJECT, PCALLBACK_FUNCTION, PVOID);
+    typedef VOID (*UNREGCB)(PVOID);
+    typedef VOID (*NOTIFYCB)(PCALLBACK_OBJECT, PVOID, PVOID);
+    PVOID obj, got = NULL;
+    HANDLE h, k;
+    UCHAR kind;
+    ULONG_PTR value;
+    char out[256];
+    int local = 0;
+
+    /* Objects: references, removal, and addresses without a header. */
+    obj = WkObjectCreate(40, WK_OBJECT_DEVICE, onRemove);
+    CHECK(obj && WkObjectIs(obj, WK_OBJECT_DEVICE) && WkObjectIs(obj, 0) && !WkObjectIs(obj, WK_OBJECT_FILE));
+    CHECK(((OBF)find("ObfReferenceObject"))(obj) == 2);
+    CHECK(((OBF)find("ObfDereferenceObject"))(obj) == 1);
+    CHECK(!removed);
+    CHECK(!WkObjectIs(&local, 0));
+    ((OBF)find("ObfReferenceObject"))(&local);      /* ignored */
+    ((OBF)find("ObfDereferenceObject"))(&local);
+
+    /* Handles: objects and keys, lookup by kind, ZwClose releases each. */
+    h = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)obj);
+    WkObjectReference(obj);
+    k = WkHandleCreate(WK_HANDLE_KEY, 0x1234);
+    CHECK(h && k && h != k);
+    CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, &value) && value == (ULONG_PTR)obj);
+    CHECK(!WkHandleLookup(h, WK_HANDLE_KEY, &value));
+    CHECK(!WkHandleLookup((HANDLE)(ULONG_PTR)3, 0, &value));
+    CHECK(!WkHandleLookup((HANDLE)(ULONG_PTR)(4 * 600), 0, &value));
+    CHECK(((BYHANDLE)find("ObReferenceObjectByHandle"))(h, 0, NULL, KernelMode, &got, NULL) == STATUS_SUCCESS && got == obj);
+    WkObjectDereference(got);
+    CHECK(((BYHANDLE)find("ObReferenceObjectByHandle"))(k, 0, NULL, KernelMode, &got, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CLOSE)find("ZwClose"))(k) == STATUS_SUCCESS && keysClosed == 1);
+    CHECK(((CLOSE)find("ZwClose"))(k) == STATUS_INVALID_HANDLE);
+    CHECK(((CLOSE)find("ZwClose"))(h) == STATUS_SUCCESS && !removed);
+    CHECK(!WkHandleRemove(h, &kind, &value));
+    WkObjectDereference(obj);
+    CHECK(removed == 1);
+    {
+        int i, made = 0;
+        HANDLE all[520];
+        for (i = 0; i < 520; ++i) { all[i] = WkHandleCreate(WK_HANDLE_KEY, (ULONG_PTR)i + 1); if (all[i]) ++made; }
+        CHECK(made == 512);
+        for (i = 0; i < 520; ++i) if (all[i]) WkHandleRemove(all[i], &kind, &value);
+    }
+
+    /* Names: devices, links through \DosDevices and \??, case, collisions. */
+    {
+        WCHAR b1[64], b2[64], b3[64], b4[64], b5[64];
+        UNICODE_STRING dev, link, query, mixed, chain;
+        DEVICE_OBJECT device;
+        init(&dev, "\\Device\\Rdcu0", b1);
+        init(&link, "\\DosDevices\\RDCU0", b2);
+        init(&query, "\\??\\rdcu0", b3);
+        init(&mixed, "\\device\\RDCU0", b4);
+        init(&chain, "\\??\\Second", b5);
+        CHECK(WkNameInsert(&dev, WK_NAME_DEVICE, &device) == STATUS_SUCCESS);
+        CHECK(WkNameInsert(&mixed, WK_NAME_DEVICE, &device) == STATUS_OBJECT_NAME_COLLISION);
+        CHECK(WkNameResolve(&mixed) == &device);
+        CHECK(WkNameInsert(&link, WK_NAME_LINK, &dev) == STATUS_SUCCESS);
+        CHECK(WkNameResolve(&query) == &device);
+        CHECK(WkNameInsert(&chain, WK_NAME_LINK, &link) == STATUS_SUCCESS);
+        CHECK(WkNameResolve(&chain) == &device);
+        CHECK(WkNameInsert(&query, WK_NAME_LINK, &dev) == STATUS_OBJECT_NAME_COLLISION);
+        CHECK(WkNameRemove(&query, WK_NAME_LINK));
+        CHECK(WkNameResolve(&chain) == NULL);
+        CHECK(!WkNameRemove(&query, WK_NAME_LINK));
+        CHECK(WkNameRemove(&chain, WK_NAME_LINK));
+        CHECK(WkNameRemove(&dev, WK_NAME_DEVICE));
+        CHECK(WkNameResolve(&dev) == NULL);
+    }
+
+    /* Callback objects: the two NT makes at boot, open, register, notify. */
+    {
+        WCHAR b[64];
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES oa;
+        PCALLBACK_OBJECT power = WkObjectCallbacks(), opened = NULL, single = NULL;
+        PVOID r1, r2;
+        memset(&oa, 0, sizeof(oa));
+        oa.ObjectName = &name;
+        init(&name, "\\Callback\\PowerState", b);
+        CHECK(power != NULL);
+        CHECK(((CREATECB)find("ExCreateCallback"))(&opened, &oa, FALSE, TRUE) == STATUS_SUCCESS && opened == power);
+        r1 = ((REGCB)find("ExRegisterCallback"))(opened, onNotify, (PVOID)1);
+        r2 = ((REGCB)find("ExRegisterCallback"))(opened, onNotify, (PVOID)2);
+        CHECK(r1 && r2);
+        WkObjectNotifyPowerState((PVOID)7, NULL);
+        CHECK(notified == 2 && lastContext == (PVOID)2 && lastA1 == (PVOID)7);
+        ((UNREGCB)find("ExUnregisterCallback"))(r2);
+        ((NOTIFYCB)find("ExNotifyCallback"))(opened, (PVOID)8, NULL);
+        CHECK(notified == 3 && lastContext == (PVOID)1);
+        ((UNREGCB)find("ExUnregisterCallback"))(r1);
+        WkObjectDereference(opened);
+        init(&name, "\\Callback\\Missing", b);
+        CHECK(((CREATECB)find("ExCreateCallback"))(&single, &oa, FALSE, FALSE) == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(((CREATECB)find("ExCreateCallback"))(&single, &oa, TRUE, FALSE) == STATUS_SUCCESS);
+        r1 = ((REGCB)find("ExRegisterCallback"))(single, onNotify, NULL);
+        CHECK(r1 && !((REGCB)find("ExRegisterCallback"))(single, onNotify, NULL));
+        ((UNREGCB)find("ExUnregisterCallback"))(r1);
+        WkObjectDereference(single);
+        CHECK(((CREATECB)find("ExCreateCallback"))(&single, &oa, FALSE, FALSE) == STATUS_OBJECT_NAME_NOT_FOUND);
+    }
+
+    /* Formatting. */
+    {
+        WCHAR wb[16];
+        UNICODE_STRING us;
+        ANSI_STRING as;
+        init(&us, "Hub", wb);
+        as.Buffer = (PCHAR)"ansiX"; as.Length = 4; as.MaximumLength = 5;
+        format(out, sizeof(out), "%d|%5d|%-4d|%05d|%u|%x|%08X|%c|%s|%.2s|%S|%wZ|%Z|%%|%I64x|%I64d|%lld|%o",
+            -12, 34, 7, -42, 4000000000u, 0xbeef, 0xabcu, 'q', "str", "abc", wb, &us, &as,
+            0x123456789aULL, -9000000000LL, 1234567890123LL, 8);
+        CHECK(!strcmp(out, "-12|   34|7   |-0042|4000000000|beef|00000ABC|q|str|ab|Hub|Hub|ansi|%|123456789a|-9000000000|1234567890123|10"));
+        format(out, 8, "%s", "truncated text");
+        CHECK(!strcmp(out, "truncat"));
+        format(out, sizeof(out), "%s|%wZ", (char *)NULL, (PUNICODE_STRING)NULL);
+        CHECK(!strcmp(out, "(null)|(null)"));
+        debugText[0] = 0;
+        ((ULONG (*)(PCSTR, ...))find("DbgPrint"))("rdcu: %s %d\n", "start", 3);
+        CHECK(!strcmp(debugText, "rdcu: start 3\n"));
+        debugText[0] = 0;
+        ((VOID (*)(PVOID, PVOID, ULONG, PCHAR))find("RtlAssert"))("x != 0", "a.c", 42, NULL);
+        CHECK(!strcmp(debugText, "WINWDM: assertion failed: x != 0 at a.c:42\r\n"));
+        CHECK(*(CCHAR *)find("KeNumberProcessors") == 1);
+    }
+
+    CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */
+    if (failures) {
+        printf("FAIL: %d of %d object checks\n", failures, checks);
+        return 1;
+    }
+    printf("PASS: %d object checks: references and removal, handles of both kinds and their table's limit, "
+           "names and links with both DOS prefixes, callback objects, DbgPrint formats.\n", checks);
+    return 0;
+}

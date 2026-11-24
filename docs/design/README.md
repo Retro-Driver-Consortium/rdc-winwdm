@@ -23,3 +23,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0001](0001-winwdm-as-found.md) | WINWDM as found | agreed | 0.2 |
 | [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | agreed (its decisions the maintainers') | 6.1, 6.8 |
 | [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | proposed | 4.4, 4.5, 4.6 |
+| [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | proposed | 3.2 |

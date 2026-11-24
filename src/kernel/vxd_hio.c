@@ -1,0 +1,932 @@
+/* Stage 2 of the VMM backend: the hosted I/O manager (design record 0004,
+ * sections 3.3, 3.4 and 3.10). Device and driver objects, device stacks,
+ * links, IRPs and their completion, cancellation, the power calls and the
+ * WDM version answer, for drivers loaded by stage 2.
+ *
+ * The kit's own control device keeps the stage-1 functions of vxd_io.c;
+ * these have names of their own and are reached through WkIoExports, so a
+ * hosted driver's devices never share the kit's device list.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_host.h"
+
+/* AllocationFlags bits this module keeps on IRPs it allocates. */
+#define WK_IRP_POOL  0x80              /* IoAllocateIrp's: IoFreeIrp frees the memory */
+#define WK_IRP_BUILT 0x40              /* IoBuild*Request's: buffers and MDLs are ours */
+#define WK_IRP_AUTO  0x20              /* freed at the end of completion */
+
+typedef struct {
+    WK_DEVICE_EXTRA Extra;             /* first: DeviceObjectExtension points here */
+    UNICODE_STRING Name;               /* the device's name in the name space, or empty */
+} WK_DEVICE_PRIVATE;
+
+typedef struct {
+    FILE_OBJECT File;
+    BOOLEAN Opened;                    /* CREATE succeeded: CLEANUP and CLOSE are owed */
+} WK_FILE_PRIVATE;
+
+typedef struct _WK_DRIVER_EXTENSION_BLOCK {
+    struct _WK_DRIVER_EXTENSION_BLOCK *Next;
+    PDRIVER_OBJECT Driver;
+    PVOID Identification;
+    /* the driver's extension follows, 8-byte aligned */
+} WK_DRIVER_EXTENSION_BLOCK;
+
+typedef struct _WK_SHUTDOWN_ENTRY {
+    struct _WK_SHUTDOWN_ENTRY *Next;
+    PDEVICE_OBJECT Device;
+} WK_SHUTDOWN_ENTRY;
+
+typedef struct {
+    DRIVER_OBJECT Driver;
+    DRIVER_EXTENSION Extension;
+} WK_DRIVER_PRIVATE;
+
+static WK_DRIVER_EXTENSION_BLOCK *driverExtensions;
+static WK_SHUTDOWN_ENTRY *shutdownList;
+static ULONG currentProcess[16];       /* stands for the one process VxD code runs in */
+
+#define ROUND8(n) (((n) + 7UL) & ~7UL)
+
+static VOID zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
+static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
+
+/* ------------------------------------------------------------------ */
+/* Device objects                                                      */
+/* ------------------------------------------------------------------ */
+
+WK_DEVICE_EXTRA *WkIoExtra(PDEVICE_OBJECT device)
+{
+    if (!device || !WkObjectIs(device, WK_OBJECT_DEVICE)) return NULL;
+    return (WK_DEVICE_EXTRA *)device->DeviceObjectExtension;
+}
+
+PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device)
+{
+    WK_DEVICE_EXTRA *extra;
+    while (device && (extra = WkIoExtra(device)) && extra->Lower) device = extra->Lower;
+    return device;
+}
+
+static VOID removeDevice(PVOID body)
+{
+    PDEVICE_OBJECT device = body;
+    WK_DEVICE_PRIVATE *private = (WK_DEVICE_PRIVATE *)device->DeviceObjectExtension;
+    if (private->Name.Buffer) {
+        WkNameRemove(&private->Name, WK_NAME_DEVICE);
+        WkPoolFree(private->Name.Buffer);
+        private->Name.Buffer = NULL;
+    }
+}
+
+NTSTATUS NTAPI WvIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension,
+    PUNICODE_STRING name, DEVICE_TYPE type, ULONG characteristics,
+    BOOLEAN exclusive, PDEVICE_OBJECT *result)
+{
+    ULONG objectBytes = ROUND8(sizeof(DEVICE_OBJECT)), extensionBytes = ROUND8(extension);
+    PDEVICE_OBJECT device;
+    WK_DEVICE_PRIVATE *private;
+    (void)exclusive;
+    if (!driver || !result) return STATUS_INVALID_PARAMETER;
+    if (extension > 0xffffUL - sizeof(DEVICE_OBJECT)) return STATUS_INVALID_PARAMETER;
+    device = WkObjectCreate(objectBytes + extensionBytes + sizeof(WK_DEVICE_PRIVATE), WK_OBJECT_DEVICE, removeDevice);
+    if (!device) return STATUS_INSUFFICIENT_RESOURCES;
+    private = (WK_DEVICE_PRIVATE *)((PUCHAR)device + objectBytes + extensionBytes);
+    device->Type = IO_TYPE_DEVICE;
+    device->Size = (USHORT)(sizeof(DEVICE_OBJECT) + extension);
+    device->DriverObject = driver;
+    device->DeviceType = type;
+    device->Characteristics = characteristics;
+    device->Flags = DO_DEVICE_INITIALIZING;
+    device->StackSize = 1;
+    device->AlignmentRequirement = 0;
+    device->DeviceExtension = extension ? (PUCHAR)device + objectBytes : NULL;
+    device->DeviceObjectExtension = (struct _DEVOBJ_EXTENSION *)private;
+    private->Extra.Type = IO_TYPE_DEVICE_OBJECT_EXTENSION;
+    private->Extra.Size = sizeof(WK_DEVICE_EXTRA);
+    private->Extra.DeviceObject = device;
+    private->Extra.DevicePowerState = PowerDeviceD0;
+    private->Extra.SystemPowerState = PowerSystemWorking;
+    WvKeInitializeEvent(&device->DeviceLock, SynchronizationEvent, TRUE);
+    if (name && name->Length) {
+        NTSTATUS status = WkNameInsert(name, WK_NAME_DEVICE, device);
+        USHORT i;
+        if (NT_SUCCESS(status)) {
+            private->Name.Buffer = WkPoolAllocate(name->Length + sizeof(WCHAR));
+            if (!private->Name.Buffer) {
+                WkNameRemove(name, WK_NAME_DEVICE);
+                status = STATUS_INSUFFICIENT_RESOURCES;
+            } else {
+                for (i = 0; i < name->Length / sizeof(WCHAR); ++i) private->Name.Buffer[i] = name->Buffer[i];
+                private->Name.Buffer[i] = 0;
+                private->Name.Length = name->Length;
+                private->Name.MaximumLength = (USHORT)(name->Length + sizeof(WCHAR));
+            }
+        }
+        if (!NT_SUCCESS(status)) {
+            WkObjectDereference(device);
+            return status;
+        }
+    }
+    device->NextDevice = driver->DeviceObject;
+    driver->DeviceObject = device;
+    *result = device;
+    return STATUS_SUCCESS;
+}
+
+/* The memory goes with the last reference; the name and the driver's list
+ * let go of the device now, as on NT. */
+VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device)
+{
+    WK_DEVICE_PRIVATE *private;
+    PDEVICE_OBJECT *link;
+    if (!WkIoExtra(device)) return;
+    private = (WK_DEVICE_PRIVATE *)device->DeviceObjectExtension;
+    if (private->Extra.Deleted) return;
+    private->Extra.Deleted = TRUE;
+    for (link = &device->DriverObject->DeviceObject; *link; link = &(*link)->NextDevice)
+        if (*link == device) {
+            *link = device->NextDevice;
+            break;
+        }
+    device->NextDevice = NULL;
+    if (private->Name.Buffer) {
+        WkNameRemove(&private->Name, WK_NAME_DEVICE);
+        WkPoolFree(private->Name.Buffer);
+        private->Name.Buffer = NULL;
+    }
+    WkObjectDereference(device);
+}
+
+PDEVICE_OBJECT NTAPI WvIoGetAttachedDevice(PDEVICE_OBJECT device)
+{
+    while (device->AttachedDevice) device = device->AttachedDevice;
+    return device;
+}
+
+static PDEVICE_OBJECT NTAPI ioGetAttachedDeviceReference(PDEVICE_OBJECT device)
+{
+    device = WvIoGetAttachedDevice(device);
+    WkObjectReference(device);
+    return device;
+}
+
+/* The lower device stays referenced while something is attached to it. */
+PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(source);
+    PDEVICE_OBJECT top;
+    if (!extra || extra->Lower || !target) return NULL;
+    top = WvIoGetAttachedDevice(target);
+    if (top == source) return NULL;
+    if (WkIoExtra(top) && WkIoExtra(top)->Deleted) return NULL;
+    WkObjectReference(top);
+    source->StackSize = (CCHAR)(top->StackSize + 1);
+    if (top->AlignmentRequirement > source->AlignmentRequirement)
+        source->AlignmentRequirement = top->AlignmentRequirement;
+    source->SectorSize = top->SectorSize;
+    extra->Lower = top;
+    top->AttachedDevice = source;
+    return top;
+}
+
+static NTSTATUS NTAPI ioAttachDeviceByPointer(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    return WvIoAttachDeviceToDeviceStack(source, target) ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
+}
+
+static VOID NTAPI ioDetachDevice(PDEVICE_OBJECT target)
+{
+    PDEVICE_OBJECT upper = target->AttachedDevice;
+    WK_DEVICE_EXTRA *extra;
+    if (!upper) return;
+    target->AttachedDevice = NULL;
+    extra = WkIoExtra(upper);
+    if (extra && extra->Lower == target) {
+        extra->Lower = NULL;
+        WkObjectDereference(target);
+    }
+}
+
+static PDEVICE_OBJECT NTAPI ioGetRelatedDeviceObject(PFILE_OBJECT file)
+{
+    return WvIoGetAttachedDevice(file->DeviceObject);
+}
+
+/* ------------------------------------------------------------------ */
+/* Links                                                               */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI ioCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING target)
+{
+    if (!link || !target || !target->Buffer) return STATUS_INVALID_PARAMETER;
+    return WkNameInsert(link, WK_NAME_LINK, target);
+}
+
+static NTSTATUS NTAPI ioDeleteSymbolicLink(PUNICODE_STRING link)
+{
+    return link && WkNameRemove(link, WK_NAME_LINK) ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+/* ------------------------------------------------------------------ */
+/* IRPs                                                                */
+/* ------------------------------------------------------------------ */
+
+static VOID NTAPI ioInitializeIrp(PIRP irp, USHORT size, CCHAR count)
+{
+    zero(irp, size);
+    irp->Type = IO_TYPE_IRP;
+    irp->Size = size;
+    irp->StackCount = count;
+    irp->CurrentLocation = (CHAR)(count + 1);
+    irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(irp + 1) + count;
+    irp->ThreadListEntry.Flink = irp->ThreadListEntry.Blink = &irp->ThreadListEntry;
+}
+
+PIRP NTAPI WvIoAllocateIrp(CCHAR count, BOOLEAN charge)
+{
+    USHORT bytes;
+    PIRP irp;
+    (void)charge;
+    if (count < 1) return NULL;
+    bytes = (USHORT)(sizeof(IRP) + (ULONG)count * sizeof(IO_STACK_LOCATION));
+    irp = WkPoolAllocate(bytes);
+    if (!irp) return NULL;
+    ioInitializeIrp(irp, bytes, count);
+    irp->AllocationFlags = WK_IRP_POOL;
+    return irp;
+}
+
+static VOID freeMdls(PIRP irp)
+{
+    PMDL mdl = irp->MdlAddress;
+    irp->MdlAddress = NULL;
+    while (mdl) {
+        PMDL next = mdl->Next;
+        WvIoFreeMdl(mdl);
+        mdl = next;
+    }
+}
+
+/* What IoBuild*Request attached goes with the IRP. */
+VOID NTAPI WvIoFreeIrp(PIRP irp)
+{
+    if (!irp) return;
+    if (irp->AllocationFlags & WK_IRP_BUILT) {
+        if ((irp->Flags & IRP_DEALLOCATE_BUFFER) && irp->AssociatedIrp.SystemBuffer) {
+            WkPoolFree(irp->AssociatedIrp.SystemBuffer);
+            irp->AssociatedIrp.SystemBuffer = NULL;
+        }
+        freeMdls(irp);
+    }
+    if (irp->AllocationFlags & WK_IRP_POOL) WkPoolFree(irp);
+}
+
+static VOID NTAPI ioReuseIrp(PIRP irp, NTSTATUS status)
+{
+    UCHAR flags = irp->AllocationFlags;
+    ioInitializeIrp(irp, irp->Size, irp->StackCount);
+    irp->AllocationFlags = flags;
+    irp->IoStatus.Status = status;
+}
+
+NTSTATUS FASTCALL WvIofCallDriver(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack;
+    PDRIVER_DISPATCH dispatch;
+    if (!device || !device->DriverObject || irp->CurrentLocation <= 1) {
+        WkPlatDebug("WINWDM: IofCallDriver without a stack location left\r\n");
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    --irp->CurrentLocation;
+    --irp->Tail.Overlay.CurrentStackLocation;
+    stack = irp->Tail.Overlay.CurrentStackLocation;
+    stack->DeviceObject = device;
+    dispatch = stack->MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION ?
+        device->DriverObject->MajorFunction[stack->MajorFunction] : NULL;
+    if (dispatch) return dispatch(device, irp);
+    irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    irp->IoStatus.Information = 0;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static NTSTATUS NTAPI ioCallDriver(PDEVICE_OBJECT device, PIRP irp) { return WvIofCallDriver(device, irp); }
+
+VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost)
+{
+    (void)boost;
+    while (irp->CurrentLocation <= irp->StackCount) {
+        PIO_STACK_LOCATION stack = irp->Tail.Overlay.CurrentStackLocation;
+        UCHAR control = stack->Control;
+        PIO_COMPLETION_ROUTINE routine = stack->CompletionRoutine;
+        PVOID context = stack->Context;
+        BOOLEAN invoke = (irp->Cancel && (control & SL_INVOKE_ON_CANCEL)) ||
+            (control & (NT_SUCCESS(irp->IoStatus.Status) ? SL_INVOKE_ON_SUCCESS : SL_INVOKE_ON_ERROR));
+        PDEVICE_OBJECT upper;
+        irp->PendingReturned = (control & SL_PENDING_RETURNED) ? TRUE : FALSE;
+        stack->Control = 0;
+        stack->CompletionRoutine = NULL;
+        stack->Context = NULL;
+        ++irp->CurrentLocation;
+        ++irp->Tail.Overlay.CurrentStackLocation;
+        upper = irp->CurrentLocation <= irp->StackCount ?
+            irp->Tail.Overlay.CurrentStackLocation->DeviceObject : NULL;
+        if (invoke && routine) {
+            if (routine(upper, irp, context) == STATUS_MORE_PROCESSING_REQUIRED) return;
+        } else if (irp->PendingReturned && irp->CurrentLocation <= irp->StackCount) {
+            irp->Tail.Overlay.CurrentStackLocation->Control |= SL_PENDING_RETURNED;
+        }
+    }
+    if ((irp->Flags & IRP_BUFFERED_IO) && (irp->Flags & IRP_INPUT_OPERATION) &&
+        !NT_ERROR(irp->IoStatus.Status) && irp->UserBuffer && irp->AssociatedIrp.SystemBuffer)
+        copy(irp->UserBuffer, irp->AssociatedIrp.SystemBuffer, (ULONG)irp->IoStatus.Information);
+    if (irp->UserIosb) *irp->UserIosb = irp->IoStatus;
+    if (irp->UserEvent) WvKeSetEvent(irp->UserEvent, 0, FALSE);
+    if (irp->AllocationFlags & WK_IRP_AUTO) WvIoFreeIrp(irp);
+}
+
+static VOID NTAPI ioCompleteRequest(PIRP irp, CCHAR boost) { WvIofCompleteRequest(irp, boost); }
+
+static NTSTATUS NTAPI sendDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device; (void)irp;
+    WvKeSetEvent(context, 0, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* The IRP stays the caller's, so it must never be handed back while the
+ * stack still holds it: a caller that cannot wait (above APC_LEVEL, or a
+ * DPC inside the pass) gets STATUS_INVALID_DEVICE_STATE before anything is
+ * sent, and a caller that can waits until the completion routine has run. */
+static NTSTATUS sendTo(PDEVICE_OBJECT target, PIRP irp)
+{
+    KEVENT done;
+    NTSTATUS status;
+    PIO_STACK_LOCATION next = irp->Tail.Overlay.CurrentStackLocation - 1;
+    if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
+        WkPlatDebug("WINWDM: an IRP that must be waited for, refused where no wait is possible\r\n");
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+    WvKeInitializeEvent(&done, NotificationEvent, FALSE);
+    next->CompletionRoutine = sendDone;
+    next->Context = &done;
+    next->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
+    status = WvIofCallDriver(target, irp);
+    if (status == STATUS_PENDING)
+        while (!done.Header.SignalState)
+            WvKeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+    else if (!done.Header.SignalState)
+        return status;                     /* refused without completing: nothing will come */
+    return irp->IoStatus.Status;
+}
+
+NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp)
+{
+    return sendTo(WvIoGetAttachedDevice(device), irp);
+}
+
+/* An IRP with one major for the top of device's stack; NULL when none. */
+static PIRP majorIrp(PDEVICE_OBJECT device, UCHAR major, PFILE_OBJECT file)
+{
+    PIRP irp = WvIoAllocateIrp(device->StackSize, FALSE);
+    PIO_STACK_LOCATION next;
+    if (!irp) return NULL;
+    next = irp->Tail.Overlay.CurrentStackLocation - 1;
+    next->MajorFunction = major;
+    next->FileObject = file;
+    irp->Tail.Overlay.OriginalFileObject = file;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    return irp;
+}
+
+static NTSTATUS sendMajor(PDEVICE_OBJECT device, UCHAR major, PFILE_OBJECT file)
+{
+    PIRP irp = majorIrp(device, major, file);
+    NTSTATUS status;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    status = sendTo(device, irp);
+    WvIoFreeIrp(irp);
+    return status;
+}
+
+/* Requests built for a caller. */
+static PIRP builtIrp(PDEVICE_OBJECT device, UCHAR major, PKEVENT event, PIO_STATUS_BLOCK iosb, BOOLEAN autoFree)
+{
+    PIRP irp = WvIoAllocateIrp(device->StackSize, FALSE);
+    if (!irp) return NULL;
+    irp->AllocationFlags |= WK_IRP_BUILT | (autoFree ? WK_IRP_AUTO : 0);
+    irp->UserEvent = event;
+    irp->UserIosb = iosb;
+    irp->RequestorMode = KernelMode;
+    (irp->Tail.Overlay.CurrentStackLocation - 1)->MajorFunction = major;
+    return irp;
+}
+
+static BOOLEAN describeOutput(PIRP irp, PVOID buffer, ULONG length)
+{
+    PMDL mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
+    if (!mdl) return FALSE;
+    if (irp->MdlAddress != mdl) irp->MdlAddress = mdl;
+    WvMmBuildMdlForNonPagedPool(mdl);
+    return TRUE;
+}
+
+static PIRP NTAPI ioBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT device, PVOID input, ULONG inputLength,
+    PVOID output, ULONG outputLength, BOOLEAN internal, PKEVENT event, PIO_STATUS_BLOCK iosb)
+{
+    PIRP irp = builtIrp(device, internal ? IRP_MJ_INTERNAL_DEVICE_CONTROL : IRP_MJ_DEVICE_CONTROL, event, iosb, TRUE);
+    PIO_STACK_LOCATION next;
+    if (!irp) return NULL;
+    next = irp->Tail.Overlay.CurrentStackLocation - 1;
+    next->Parameters.DeviceIoControl.IoControlCode = code;
+    next->Parameters.DeviceIoControl.InputBufferLength = inputLength;
+    next->Parameters.DeviceIoControl.OutputBufferLength = outputLength;
+    switch (code & 3) {
+    case METHOD_BUFFERED: {
+        ULONG bytes = inputLength > outputLength ? inputLength : outputLength;
+        if (bytes) {
+            irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(bytes);
+            if (!irp->AssociatedIrp.SystemBuffer) goto fail;
+            if (input && inputLength) copy(irp->AssociatedIrp.SystemBuffer, input, inputLength);
+            irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+            if (output && outputLength) irp->Flags |= IRP_INPUT_OPERATION;
+        }
+        irp->UserBuffer = output;
+        break;
+    }
+    case METHOD_IN_DIRECT:
+    case METHOD_OUT_DIRECT:
+        if (input && inputLength) {
+            irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(inputLength);
+            if (!irp->AssociatedIrp.SystemBuffer) goto fail;
+            copy(irp->AssociatedIrp.SystemBuffer, input, inputLength);
+            irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+        }
+        if (output && outputLength && !describeOutput(irp, output, outputLength)) goto fail;
+        break;
+    default:
+        next->Parameters.DeviceIoControl.Type3InputBuffer = input;
+        irp->UserBuffer = output;
+        break;
+    }
+    return irp;
+fail:
+    WvIoFreeIrp(irp);
+    return NULL;
+}
+
+static PIRP buildFsd(UCHAR major, PDEVICE_OBJECT device, PVOID buffer, ULONG length, PLARGE_INTEGER offset,
+    PKEVENT event, PIO_STATUS_BLOCK iosb)
+{
+    PIRP irp = builtIrp(device, major, event, iosb, event != NULL);
+    PIO_STACK_LOCATION next;
+    if (!irp) return NULL;
+    next = irp->Tail.Overlay.CurrentStackLocation - 1;
+    if (major == IRP_MJ_READ || major == IRP_MJ_WRITE) {
+        next->Parameters.Read.Length = length;
+        if (offset) next->Parameters.Read.ByteOffset = *offset;
+        if (device->Flags & DO_BUFFERED_IO) {
+            if (length) {
+                irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(length);
+                if (!irp->AssociatedIrp.SystemBuffer) goto fail;
+                irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+                if (major == IRP_MJ_WRITE) copy(irp->AssociatedIrp.SystemBuffer, buffer, length);
+                else irp->Flags |= IRP_INPUT_OPERATION;
+            }
+            irp->UserBuffer = buffer;
+        } else if (device->Flags & DO_DIRECT_IO) {
+            if (length && !describeOutput(irp, buffer, length)) goto fail;
+        } else
+            irp->UserBuffer = buffer;
+    } else if (major != IRP_MJ_FLUSH_BUFFERS && major != IRP_MJ_SHUTDOWN &&
+               major != IRP_MJ_PNP && major != IRP_MJ_POWER)
+        goto fail;
+    return irp;
+fail:
+    WvIoFreeIrp(irp);
+    return NULL;
+}
+
+static PIRP NTAPI ioBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG length,
+    PLARGE_INTEGER offset, PKEVENT event, PIO_STATUS_BLOCK iosb)
+{
+    return buildFsd((UCHAR)major, device, buffer, length, offset, event, iosb);
+}
+
+/* NT leaves an asynchronous request to its caller's completion routine,
+ * which frees it with IoFreeIrp; one that runs to the end is freed here. */
+static PIRP NTAPI ioBuildAsynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device, PVOID buffer, ULONG length,
+    PLARGE_INTEGER offset, PIO_STATUS_BLOCK iosb)
+{
+    PIRP irp = buildFsd((UCHAR)major, device, buffer, length, offset, NULL, iosb);
+    if (irp) irp->AllocationFlags |= WK_IRP_AUTO;
+    return irp;
+}
+
+/* ------------------------------------------------------------------ */
+/* Cancellation                                                        */
+/* ------------------------------------------------------------------ */
+
+static VOID NTAPI ioAcquireCancelSpinLock(PKIRQL old) { *old = WvKfRaiseIrql(DISPATCH_LEVEL); }
+static VOID NTAPI ioReleaseCancelSpinLock(KIRQL old) { WvKfLowerIrql(old); }
+
+static BOOLEAN NTAPI ioCancelIrp(PIRP irp)
+{
+    KIRQL old;
+    PDRIVER_CANCEL routine;
+    ULONG token;
+    ioAcquireCancelSpinLock(&old);
+    irp->Cancel = TRUE;
+    token = WkPlatDisable();
+    routine = irp->CancelRoutine;
+    irp->CancelRoutine = NULL;
+    WkPlatRestore(token);
+    if (routine) {
+        PDEVICE_OBJECT device = irp->CurrentLocation <= irp->StackCount ?
+            irp->Tail.Overlay.CurrentStackLocation->DeviceObject : NULL;
+        irp->CancelIrql = old;
+        routine(device, irp);              /* releases the cancel lock */
+        return TRUE;
+    }
+    ioReleaseCancelSpinLock(old);
+    return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* File objects and IoGetDeviceObjectPointer                           */
+/* ------------------------------------------------------------------ */
+
+static VOID removeFile(PVOID body)
+{
+    WK_FILE_PRIVATE *private = body;
+    PDEVICE_OBJECT device = private->File.DeviceObject;
+    if (private->Opened) {
+        sendMajor(device, IRP_MJ_CLEANUP, &private->File);
+        sendMajor(device, IRP_MJ_CLOSE, &private->File);
+    }
+    WkObjectDereference(device);
+}
+
+static NTSTATUS NTAPI ioGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access,
+    PFILE_OBJECT *fileResult, PDEVICE_OBJECT *deviceResult)
+{
+    PDEVICE_OBJECT device = WkNameResolve(name), top;
+    WK_FILE_PRIVATE *private;
+    NTSTATUS status;
+    (void)access;
+    if (!device) return STATUS_OBJECT_NAME_NOT_FOUND;
+    top = WvIoGetAttachedDevice(device);
+    private = WkObjectCreate(sizeof(WK_FILE_PRIVATE), WK_OBJECT_FILE, removeFile);
+    if (!private) return STATUS_INSUFFICIENT_RESOURCES;
+    WkObjectReference(top);
+    private->File.Type = IO_TYPE_FILE;
+    private->File.Size = sizeof(FILE_OBJECT);
+    private->File.DeviceObject = top;
+    status = sendMajor(top, IRP_MJ_CREATE, &private->File);
+    if (!NT_SUCCESS(status)) {
+        WkObjectDereference(private);
+        return status;
+    }
+    private->Opened = TRUE;
+    *fileResult = &private->File;
+    *deviceResult = top;
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* Driver objects                                                      */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI invalidRequest(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;
+    irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    irp->IoStatus.Information = 0;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static VOID removeDriver(PVOID body)
+{
+    WK_DRIVER_PRIVATE *private = body;
+    WK_DRIVER_EXTENSION_BLOCK **link = &driverExtensions;
+    while (*link) {
+        if ((*link)->Driver == &private->Driver) {
+            WK_DRIVER_EXTENSION_BLOCK *block = *link;
+            *link = block->Next;
+            WkPoolFree(block);
+        } else
+            link = &(*link)->Next;
+    }
+    WkPoolFree(private->Driver.DriverName.Buffer);
+}
+
+PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name)
+{
+    WK_DRIVER_PRIVATE *private = WkObjectCreate(sizeof(WK_DRIVER_PRIVATE), WK_OBJECT_DRIVER, removeDriver);
+    ULONG i, chars = 0;
+    if (!private) return NULL;
+    private->Driver.Type = IO_TYPE_DRIVER;
+    private->Driver.Size = sizeof(DRIVER_OBJECT);
+    private->Driver.DriverExtension = &private->Extension;
+    private->Extension.DriverObject = &private->Driver;
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) private->Driver.MajorFunction[i] = invalidRequest;
+    if (name) {
+        while (name[chars] && chars < 0x7ffe) ++chars;
+        private->Driver.DriverName.Buffer = WkPoolAllocate((chars + 1) * sizeof(WCHAR));
+        if (!private->Driver.DriverName.Buffer) {
+            WkObjectDereference(private);
+            return NULL;
+        }
+        for (i = 0; i < chars; ++i) private->Driver.DriverName.Buffer[i] = name[i];
+        private->Driver.DriverName.Length = (USHORT)(chars * sizeof(WCHAR));
+        private->Driver.DriverName.MaximumLength = (USHORT)((chars + 1) * sizeof(WCHAR));
+    }
+    return &private->Driver;
+}
+
+static NTSTATUS NTAPI ioAllocateDriverObjectExtension(PDRIVER_OBJECT driver, PVOID identification,
+    ULONG size, PVOID *extension)
+{
+    WK_DRIVER_EXTENSION_BLOCK *block;
+    *extension = NULL;
+    for (block = driverExtensions; block; block = block->Next)
+        if (block->Driver == driver && block->Identification == identification)
+            return STATUS_OBJECT_NAME_COLLISION;
+    block = WkPoolAllocate(ROUND8(sizeof(*block)) + size);
+    if (!block) return STATUS_INSUFFICIENT_RESOURCES;
+    block->Driver = driver;
+    block->Identification = identification;
+    block->Next = driverExtensions;
+    driverExtensions = block;
+    *extension = (PUCHAR)block + ROUND8(sizeof(*block));
+    return STATUS_SUCCESS;
+}
+
+static PVOID NTAPI ioGetDriverObjectExtension(PDRIVER_OBJECT driver, PVOID identification)
+{
+    WK_DRIVER_EXTENSION_BLOCK *block;
+    for (block = driverExtensions; block; block = block->Next)
+        if (block->Driver == driver && block->Identification == identification)
+            return (PUCHAR)block + ROUND8(sizeof(*block));
+    return NULL;
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, PVOID routine, PVOID context)
+{
+    (void)driver; (void)routine; (void)context;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shutdown                                                            */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI ioRegisterShutdownNotification(PDEVICE_OBJECT device)
+{
+    WK_SHUTDOWN_ENTRY *entry = WkPoolAllocate(sizeof(*entry));
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
+    WkObjectReference(device);
+    entry->Device = device;
+    entry->Next = shutdownList;
+    shutdownList = entry;
+    if (extra) extra->ShutdownNotify = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
+{
+    WK_SHUTDOWN_ENTRY **link = &shutdownList;
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    while (*link) {
+        if ((*link)->Device == device) {
+            WK_SHUTDOWN_ENTRY *entry = *link;
+            *link = entry->Next;
+            WkPoolFree(entry);
+            WkObjectDereference(device);
+        } else
+            link = &(*link)->Next;
+    }
+    if (extra) extra->ShutdownNotify = FALSE;
+}
+
+/* NT sends IRP_MJ_SHUTDOWN to the registered device itself, not the top
+ * of its stack. Each entry is taken off before its IRP goes, so a driver
+ * that unregisters from its dispatch routine finds nothing left to undo. */
+VOID WkIoShutdown(VOID)
+{
+    while (shutdownList) {
+        WK_SHUTDOWN_ENTRY *entry = shutdownList;
+        PDEVICE_OBJECT device = entry->Device;
+        WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+        shutdownList = entry->Next;
+        WkPoolFree(entry);
+        if (extra) extra->ShutdownNotify = FALSE;
+        sendMajor(device, IRP_MJ_SHUTDOWN, NULL);
+        WkObjectDereference(device);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Power                                                               */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI poCallDriver(PDEVICE_OBJECT device, PIRP irp) { return WvIofCallDriver(device, irp); }
+static VOID NTAPI poStartNextPowerIrp(PIRP irp) { (void)irp; }
+
+static POWER_STATE NTAPI poSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    POWER_STATE old = state;
+    if (!extra) return old;
+    if (type == SystemPowerState) {
+        old.SystemState = (SYSTEM_POWER_STATE)extra->SystemPowerState;
+        extra->SystemPowerState = state.SystemState;
+    } else {
+        old.DeviceState = (DEVICE_POWER_STATE)extra->DevicePowerState;
+        extra->DevicePowerState = state.DeviceState;
+    }
+    return old;
+}
+
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    PDEVICE_OBJECT Device;
+    PDEVICE_OBJECT Top;
+    PIRP Irp;
+    UCHAR Minor;
+    POWER_STATE State;
+    PREQUEST_POWER_COMPLETE Completion;
+    PVOID Context;
+} WK_POWER_REQUEST;
+
+static NTSTATUS NTAPI powerDone(PDEVICE_OBJECT unused, PIRP irp, PVOID context)
+{
+    WK_POWER_REQUEST *request = context;
+    IO_STATUS_BLOCK status = irp->IoStatus;
+    (void)unused;
+    if (request->Completion)
+        request->Completion(request->Device, request->Minor, request->State, request->Context, &status);
+    WvIoFreeIrp(irp);
+    WkObjectDereference(request->Top);
+    WkPoolFree(request);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static VOID NTAPI powerSend(PVOID parameter)
+{
+    WK_POWER_REQUEST *request = parameter;
+    WvIofCallDriver(request->Top, request->Irp);
+}
+
+/* Sent from the system work queue, never inline: the requester may hold
+ * its own state across the call, as on Windows 98. */
+static NTSTATUS NTAPI poRequestPowerIrp(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE state,
+    PREQUEST_POWER_COMPLETE completion, PVOID context, PIRP *result)
+{
+    WK_POWER_REQUEST *request;
+    PIO_STACK_LOCATION next;
+    PDEVICE_OBJECT top;
+    PIRP irp;
+    if (minor != IRP_MN_SET_POWER && minor != IRP_MN_QUERY_POWER && minor != IRP_MN_WAIT_WAKE)
+        return STATUS_INVALID_PARAMETER_2;
+    top = WvIoGetAttachedDevice(device);
+    request = WkPoolAllocate(sizeof(*request));
+    if (!request) return STATUS_INSUFFICIENT_RESOURCES;
+    irp = WvIoAllocateIrp(top->StackSize, FALSE);
+    if (!irp) {
+        WkPoolFree(request);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    WkObjectReference(top);
+    request->Device = device;
+    request->Top = top;
+    request->Irp = irp;
+    request->Minor = minor;
+    request->State = state;
+    request->Completion = completion;
+    request->Context = context;
+    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    next = irp->Tail.Overlay.CurrentStackLocation - 1;
+    next->MajorFunction = IRP_MJ_POWER;
+    next->MinorFunction = minor;
+    if (minor == IRP_MN_WAIT_WAKE)
+        next->Parameters.WaitWake.PowerState = state.SystemState;
+    else {
+        next->Parameters.Power.Type = DevicePowerState;
+        next->Parameters.Power.State = state;
+    }
+    next->CompletionRoutine = powerDone;
+    next->Context = request;
+    next->Control = SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL;
+    if (result) *result = irp;
+    request->Item.WorkerRoutine = powerSend;
+    request->Item.Parameter = request;
+    WvExQueueWorkItem(&request->Item, DelayedWorkQueue);
+    return STATUS_PENDING;
+}
+
+static PULONG NTAPI poRegisterDeviceForIdleDetection(PDEVICE_OBJECT device, ULONG conservation,
+    ULONG performance, DEVICE_POWER_STATE state)
+{
+    (void)device; (void)conservation; (void)performance; (void)state;
+    return NULL;
+}
+
+static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
+
+/* ------------------------------------------------------------------ */
+/* The rest                                                            */
+/* ------------------------------------------------------------------ */
+
+/* Windows 98's answer, so that the drivers take their Windows 98 paths
+ * (record 0004, section 3.3; maintainers: "keep IoIsWdmVersionAvailable
+ * answering 1.0"). */
+static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
+{
+    return major < 1 || (major == 1 && minor == 0);
+}
+
+static NTSTATUS NTAPI ioWMIRegistrationControl(PDEVICE_OBJECT device, ULONG action)
+{
+    (void)device; (void)action;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type)
+{
+    WkPnpInvalidateRelations(pdo, type);
+}
+
+static NTSTATUS NTAPI ioReportResourceUsage(PUNICODE_STRING className, PDRIVER_OBJECT driver, PVOID driverList,
+    ULONG driverListSize, PDEVICE_OBJECT device, PVOID deviceList, ULONG deviceListSize,
+    BOOLEAN overrideConflict, PBOOLEAN conflict)
+{
+    (void)className; (void)driver; (void)driverList; (void)driverListSize; (void)device;
+    (void)deviceList; (void)deviceListSize; (void)overrideConflict;
+    if (conflict) *conflict = FALSE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioReportResourceForDetection(PDRIVER_OBJECT driver, PVOID driverList, ULONG driverListSize,
+    PDEVICE_OBJECT device, PVOID deviceList, ULONG deviceListSize, PBOOLEAN conflict)
+{
+    (void)driver; (void)driverList; (void)driverListSize; (void)device; (void)deviceList; (void)deviceListSize;
+    if (conflict) *conflict = FALSE;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
+static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
+
+const WK_EXPORT WkIoExports[] = {
+    { "IoCreateDevice", (PVOID)WvIoCreateDevice },
+    { "IoDeleteDevice", (PVOID)WvIoDeleteDevice },
+    { "IoAttachDeviceToDeviceStack", (PVOID)WvIoAttachDeviceToDeviceStack },
+    { "IoAttachDeviceByPointer", (PVOID)ioAttachDeviceByPointer },
+    { "IoDetachDevice", (PVOID)ioDetachDevice },
+    { "IoGetAttachedDevice", (PVOID)WvIoGetAttachedDevice },
+    { "IoGetAttachedDeviceReference", (PVOID)ioGetAttachedDeviceReference },
+    { "IoGetRelatedDeviceObject", (PVOID)ioGetRelatedDeviceObject },
+    { "IoCreateSymbolicLink", (PVOID)ioCreateSymbolicLink },
+    { "IoCreateUnprotectedSymbolicLink", (PVOID)ioCreateSymbolicLink },
+    { "IoDeleteSymbolicLink", (PVOID)ioDeleteSymbolicLink },
+    { "IoGetDeviceObjectPointer", (PVOID)ioGetDeviceObjectPointer },
+    { "IoAllocateIrp", (PVOID)WvIoAllocateIrp },
+    { "IoFreeIrp", (PVOID)WvIoFreeIrp },
+    { "IoInitializeIrp", (PVOID)ioInitializeIrp },
+    { "IoReuseIrp", (PVOID)ioReuseIrp },
+    { "IoBuildDeviceIoControlRequest", (PVOID)ioBuildDeviceIoControlRequest },
+    { "IoBuildSynchronousFsdRequest", (PVOID)ioBuildSynchronousFsdRequest },
+    { "IoBuildAsynchronousFsdRequest", (PVOID)ioBuildAsynchronousFsdRequest },
+    { "IofCallDriver", (PVOID)WvIofCallDriver },
+    { "IoCallDriver", (PVOID)ioCallDriver },
+    { "IofCompleteRequest", (PVOID)WvIofCompleteRequest },
+    { "IoCompleteRequest", (PVOID)ioCompleteRequest },
+    { "IoCancelIrp", (PVOID)ioCancelIrp },
+    { "IoAcquireCancelSpinLock", (PVOID)ioAcquireCancelSpinLock },
+    { "IoReleaseCancelSpinLock", (PVOID)ioReleaseCancelSpinLock },
+    { "IoAllocateDriverObjectExtension", (PVOID)ioAllocateDriverObjectExtension },
+    { "IoGetDriverObjectExtension", (PVOID)ioGetDriverObjectExtension },
+    { "IoRegisterDriverReinitialization", (PVOID)ioRegisterDriverReinitialization },
+    { "IoRegisterShutdownNotification", (PVOID)ioRegisterShutdownNotification },
+    { "IoUnregisterShutdownNotification", (PVOID)ioUnregisterShutdownNotification },
+    { "IoIsWdmVersionAvailable", (PVOID)ioIsWdmVersionAvailable },
+    { "IoWMIRegistrationControl", (PVOID)ioWMIRegistrationControl },
+    { "IoInvalidateDeviceRelations", (PVOID)ioInvalidateDeviceRelations },
+    { "IoReportResourceUsage", (PVOID)ioReportResourceUsage },
+    { "IoReportResourceForDetection", (PVOID)ioReportResourceForDetection },
+    { "IoSetHardErrorOrVerifyDevice", (PVOID)ioSetHardErrorOrVerifyDevice },
+    { "IoGetCurrentProcess", (PVOID)ioGetCurrentProcess },
+    { "PsGetCurrentProcess", (PVOID)ioGetCurrentProcess },
+    { "PoCallDriver", (PVOID)poCallDriver },
+    { "PoStartNextPowerIrp", (PVOID)poStartNextPowerIrp },
+    { "PoSetPowerState", (PVOID)poSetPowerState },
+    { "PoRequestPowerIrp", (PVOID)poRequestPowerIrp },
+    { "PoRegisterDeviceForIdleDetection", (PVOID)poRegisterDeviceForIdleDetection },
+    { "PoSetDeviceBusy", (PVOID)poSetDeviceBusy },
+    { NULL, NULL }
+};

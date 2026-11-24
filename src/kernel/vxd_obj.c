@@ -1,0 +1,680 @@
+/* Stage 2 of the VMM backend: objects, handles, the name space, callback
+ * objects and the debug output (design record 0004, section 3.4).
+ *
+ * Every object stage 2 makes carries a header before its body, so that
+ * ObfReferenceObject and ObfDereferenceObject can tell it from memory a
+ * driver owns (those calls ignore an address without the header).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdarg.h>
+#include "vxd_host.h"
+
+#define WK_OBJECT_SIGNATURE 0x6a624f57UL   /* "WObj" */
+#define WK_HANDLES 512
+
+typedef struct {
+    ULONG Signature;
+    volatile LONG References;
+    UCHAR Kind;
+    VOID (*Remove)(PVOID body);
+#ifdef WK_HOST_TEST
+    ULONG_PTR Pad;                     /* keeps the body 16-byte aligned on the host */
+#endif
+} WK_OBJECT_HEADER;
+
+typedef struct _WK_NAME {
+    struct _WK_NAME *Next;
+    UCHAR Kind;
+    PVOID Value;
+    UNICODE_STRING Name;
+} WK_NAME;
+
+typedef struct {
+    UCHAR Kind;
+    ULONG_PTR Value;
+} WK_HANDLE_ENTRY;
+
+static WK_HANDLE_ENTRY handles[WK_HANDLES];
+static WK_NAME *names;
+
+/* ------------------------------------------------------------------ */
+/* Objects                                                             */
+/* ------------------------------------------------------------------ */
+
+static WK_OBJECT_HEADER *headerOf(PVOID body)
+{
+    WK_OBJECT_HEADER *header;
+    if (!body || (ULONG_PTR)body < sizeof(WK_OBJECT_HEADER)) return NULL;
+    header = (WK_OBJECT_HEADER *)body - 1;
+    return header->Signature == WK_OBJECT_SIGNATURE ? header : NULL;
+}
+
+PVOID WkObjectCreate(ULONG bytes, UCHAR kind, VOID (*remove)(PVOID body))
+{
+    WK_OBJECT_HEADER *header = WkPoolAllocate(sizeof(WK_OBJECT_HEADER) + bytes);
+    if (!header) return NULL;
+    header->Signature = WK_OBJECT_SIGNATURE;
+    header->References = 1;
+    header->Kind = kind;
+    header->Remove = remove;
+    return header + 1;
+}
+
+BOOLEAN WkObjectIs(PVOID body, UCHAR kind)
+{
+    WK_OBJECT_HEADER *header = headerOf(body);
+    return header && (!kind || header->Kind == kind);
+}
+
+VOID WkObjectReference(PVOID body)
+{
+    WK_OBJECT_HEADER *header = headerOf(body);
+    ULONG token;
+    if (!header) return;
+    token = WkPlatDisable();
+    ++header->References;
+    WkPlatRestore(token);
+}
+
+VOID WkObjectDereference(PVOID body)
+{
+    WK_OBJECT_HEADER *header = headerOf(body);
+    ULONG token;
+    LONG left;
+    if (!header) return;
+    token = WkPlatDisable();
+    left = --header->References;
+    WkPlatRestore(token);
+    if (left) return;
+    if (header->Remove) header->Remove(body);
+    header->Signature = 0;
+    WkPoolFree(header);
+}
+
+static LONG_PTR FASTCALL obfReferenceObject(PVOID object)
+{
+    WK_OBJECT_HEADER *header = headerOf(object);
+    WkObjectReference(object);
+    return header ? header->References : 1;
+}
+
+static LONG_PTR FASTCALL obfDereferenceObject(PVOID object)
+{
+    WK_OBJECT_HEADER *header = headerOf(object);
+    LONG left = header ? header->References - 1 : 1;
+    WkObjectDereference(object);
+    return left;
+}
+
+static VOID NTAPI obDereferenceObject(PVOID object) { WkObjectDereference(object); }
+
+static NTSTATUS NTAPI obReferenceObjectByPointer(PVOID object, ACCESS_MASK access, POBJECT_TYPE type, KPROCESSOR_MODE mode)
+{
+    (void)access; (void)type; (void)mode;
+    if (!headerOf(object)) return STATUS_OBJECT_TYPE_MISMATCH;
+    WkObjectReference(object);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI obReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
+    KPROCESSOR_MODE mode, PVOID *object, PVOID information)
+{
+    ULONG_PTR value;
+    (void)access; (void)type; (void)mode; (void)information;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
+    WkObjectReference((PVOID)value);
+    *object = (PVOID)value;
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* Handles                                                             */
+/* ------------------------------------------------------------------ */
+
+HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value)
+{
+    ULONG i, token = WkPlatDisable();
+    for (i = 0; i < WK_HANDLES; ++i)
+        if (!handles[i].Kind) {
+            handles[i].Kind = kind;
+            handles[i].Value = value;
+            WkPlatRestore(token);
+            return (HANDLE)(ULONG_PTR)((i + 1) * 4);
+        }
+    WkPlatRestore(token);
+    WkPlatDebug("WINWDM: handle table full\r\n");
+    return NULL;
+}
+
+static WK_HANDLE_ENTRY *entryOf(HANDLE handle)
+{
+    ULONG_PTR value = (ULONG_PTR)handle;
+    if (!value || value & 3 || value / 4 > WK_HANDLES) return NULL;
+    return &handles[value / 4 - 1];
+}
+
+BOOLEAN WkHandleLookup(HANDLE handle, UCHAR kind, ULONG_PTR *value)
+{
+    WK_HANDLE_ENTRY *entry = entryOf(handle);
+    if (!entry || !entry->Kind || (kind && entry->Kind != kind)) return FALSE;
+    *value = entry->Value;
+    return TRUE;
+}
+
+BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
+{
+    WK_HANDLE_ENTRY *entry = entryOf(handle);
+    ULONG token;
+    if (!entry) return FALSE;
+    token = WkPlatDisable();
+    if (!entry->Kind) {
+        WkPlatRestore(token);
+        return FALSE;
+    }
+    *kind = entry->Kind;
+    *value = entry->Value;
+    entry->Kind = 0;
+    entry->Value = 0;
+    WkPlatRestore(token);
+    return TRUE;
+}
+
+static NTSTATUS NTAPI zwClose(HANDLE handle)
+{
+    UCHAR kind;
+    ULONG_PTR value;
+    if (!WkHandleRemove(handle, &kind, &value)) return STATUS_INVALID_HANDLE;
+    if (kind == WK_HANDLE_KEY) WkPlatRegCloseKey((WK_HKEY)value);
+    else if (kind == WK_HANDLE_OBJECT) WkObjectDereference((PVOID)value);
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* The name space                                                      */
+/* ------------------------------------------------------------------ */
+
+static WCHAR upper(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 32) : c; }
+
+/* \DosDevices\X and \??\X are one name, as on NT. */
+static VOID skipPrefix(PCUNICODE_STRING name, USHORT *start, BOOLEAN *dos)
+{
+    static const char dosDevices[] = "\\DOSDEVICES\\", query[] = "\\??\\";
+    USHORT chars = name->Length / sizeof(WCHAR), i;
+    *start = 0;
+    *dos = FALSE;
+    for (i = 0; dosDevices[i] && i < chars && upper(name->Buffer[i]) == (WCHAR)dosDevices[i]; ++i) ;
+    if (!dosDevices[i]) { *start = i; *dos = TRUE; return; }
+    for (i = 0; query[i] && i < chars && name->Buffer[i] == (WCHAR)query[i]; ++i) ;
+    if (!query[i]) { *start = i; *dos = TRUE; }
+}
+
+static BOOLEAN sameName(PCUNICODE_STRING a, PCUNICODE_STRING b)
+{
+    USHORT sa, sb, i, n;
+    BOOLEAN da, db;
+    if (!a->Buffer || !b->Buffer) return FALSE;
+    skipPrefix(a, &sa, &da);
+    skipPrefix(b, &sb, &db);
+    if (da != db) return FALSE;
+    n = (USHORT)(a->Length / sizeof(WCHAR) - sa);
+    if (n != b->Length / sizeof(WCHAR) - sb) return FALSE;
+    for (i = 0; i < n; ++i)
+        if (upper(a->Buffer[sa + i]) != upper(b->Buffer[sb + i])) return FALSE;
+    return TRUE;
+}
+
+static WK_NAME *findName(PCUNICODE_STRING name)
+{
+    WK_NAME *entry;
+    for (entry = names; entry; entry = entry->Next)
+        if (sameName(&entry->Name, name)) return entry;
+    return NULL;
+}
+
+static BOOLEAN copyName(PCUNICODE_STRING source, UNICODE_STRING *target)
+{
+    USHORT i;
+    target->Buffer = WkPoolAllocate(source->Length + sizeof(WCHAR));
+    if (!target->Buffer) return FALSE;
+    for (i = 0; i < source->Length / sizeof(WCHAR); ++i) target->Buffer[i] = source->Buffer[i];
+    target->Buffer[i] = 0;
+    target->Length = source->Length;
+    target->MaximumLength = (USHORT)(source->Length + sizeof(WCHAR));
+    return TRUE;
+}
+
+NTSTATUS WkNameInsert(PCUNICODE_STRING name, UCHAR kind, PVOID value)
+{
+    WK_NAME *entry;
+    if (!name || !name->Buffer || !name->Length || name->Length % 2) return STATUS_OBJECT_NAME_INVALID;
+    if (findName(name)) return STATUS_OBJECT_NAME_COLLISION;
+    entry = WkPoolAllocate(sizeof(*entry));
+    if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!copyName(name, &entry->Name)) {
+        WkPoolFree(entry);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    entry->Kind = kind;
+    entry->Value = value;
+    if (kind == WK_NAME_LINK) {
+        UNICODE_STRING *target = WkPoolAllocate(sizeof(UNICODE_STRING));
+        if (!target || !copyName((PCUNICODE_STRING)value, target)) {
+            WkPoolFree(target);
+            WkPoolFree(entry->Name.Buffer);
+            WkPoolFree(entry);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        entry->Value = target;
+    }
+    entry->Next = names;
+    names = entry;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN WkNameRemove(PCUNICODE_STRING name, UCHAR kind)
+{
+    WK_NAME **link;
+    for (link = &names; *link; link = &(*link)->Next)
+        if ((*link)->Kind == kind && sameName(&(*link)->Name, name)) {
+            WK_NAME *entry = *link;
+            *link = entry->Next;
+            if (entry->Kind == WK_NAME_LINK) {
+                WkPoolFree(((UNICODE_STRING *)entry->Value)->Buffer);
+                WkPoolFree(entry->Value);
+            }
+            WkPoolFree(entry->Name.Buffer);
+            WkPoolFree(entry);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name)
+{
+    int depth;
+    for (depth = 0; name && depth < 8; ++depth) {
+        WK_NAME *entry = findName(name);
+        if (!entry) return NULL;
+        if (entry->Kind == WK_NAME_DEVICE) return entry->Value;
+        name = entry->Value;
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* Callback objects                                                    */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    LIST_ENTRY Registrations;
+    BOOLEAN AllowMultiple;
+    UNICODE_STRING Name;
+} WK_CALLBACK;
+
+typedef struct {
+    LIST_ENTRY Entry;
+    WK_CALLBACK *Callback;
+    PCALLBACK_FUNCTION Function;
+    PVOID Context;
+} WK_REGISTRATION;
+
+#define WK_NAME_CALLBACK 3
+static int callbacksMade;
+
+static VOID removeCallback(PVOID body)
+{
+    WK_CALLBACK *callback = body;
+    if (callback->Name.Buffer) {
+        WkNameRemove(&callback->Name, WK_NAME_CALLBACK);
+        WkPoolFree(callback->Name.Buffer);
+    }
+}
+
+static NTSTATUS NTAPI exCreateCallback(PCALLBACK_OBJECT *result, POBJECT_ATTRIBUTES attributes,
+    BOOLEAN create, BOOLEAN allowMultiple)
+{
+    PUNICODE_STRING name = attributes ? attributes->ObjectName : NULL;
+    WK_CALLBACK *callback;
+    if (name && name->Length) {
+        WK_NAME *entry = findName(name);
+        if (entry && entry->Kind == WK_NAME_CALLBACK) {
+            WkObjectReference(entry->Value);
+            *result = entry->Value;
+            return STATUS_SUCCESS;
+        }
+        if (entry) return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    if (!create) return STATUS_OBJECT_NAME_NOT_FOUND;
+    callback = WkObjectCreate(sizeof(*callback), WK_OBJECT_CALLBACK, removeCallback);
+    if (!callback) return STATUS_INSUFFICIENT_RESOURCES;
+    callback->Registrations.Flink = callback->Registrations.Blink = &callback->Registrations;
+    callback->AllowMultiple = allowMultiple;
+    if (name && name->Length) {
+        NTSTATUS status;
+        if (!copyName(name, &callback->Name)) {
+            WkObjectDereference(callback);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        status = WkNameInsert(name, WK_NAME_CALLBACK, callback);
+        if (!NT_SUCCESS(status)) {
+            WkPoolFree(callback->Name.Buffer);
+            callback->Name.Buffer = NULL;
+            WkObjectDereference(callback);
+            return status;
+        }
+    }
+    *result = (PCALLBACK_OBJECT)callback;
+    return STATUS_SUCCESS;
+}
+
+static PVOID NTAPI exRegisterCallback(PCALLBACK_OBJECT object, PCALLBACK_FUNCTION function, PVOID context)
+{
+    WK_CALLBACK *callback = (WK_CALLBACK *)object;
+    WK_REGISTRATION *registration;
+    if (!WkObjectIs(callback, WK_OBJECT_CALLBACK)) return NULL;
+    if (!callback->AllowMultiple && callback->Registrations.Flink != &callback->Registrations) return NULL;
+    registration = WkPoolAllocate(sizeof(*registration));
+    if (!registration) return NULL;
+    registration->Callback = callback;
+    registration->Function = function;
+    registration->Context = context;
+    registration->Entry.Flink = &callback->Registrations;
+    registration->Entry.Blink = callback->Registrations.Blink;
+    callback->Registrations.Blink->Flink = &registration->Entry;
+    callback->Registrations.Blink = &registration->Entry;
+    WkObjectReference(callback);
+    return registration;
+}
+
+static VOID NTAPI exUnregisterCallback(PVOID handle)
+{
+    WK_REGISTRATION *registration = handle;
+    WK_CALLBACK *callback;
+    if (!registration) return;
+    callback = registration->Callback;
+    registration->Entry.Blink->Flink = registration->Entry.Flink;
+    registration->Entry.Flink->Blink = registration->Entry.Blink;
+    WkPoolFree(registration);
+    WkObjectDereference(callback);
+}
+
+static VOID NTAPI exNotifyCallback(PCALLBACK_OBJECT object, PVOID argument1, PVOID argument2)
+{
+    WK_CALLBACK *callback = (WK_CALLBACK *)object;
+    PLIST_ENTRY entry, next;
+    if (!WkObjectIs(callback, WK_OBJECT_CALLBACK)) return;
+    for (entry = callback->Registrations.Flink; entry != &callback->Registrations; entry = next) {
+        WK_REGISTRATION *registration = (WK_REGISTRATION *)entry;
+        next = entry->Flink;
+        registration->Function(registration->Context, argument1, argument2);
+    }
+}
+
+/* \Callback\PowerState and \Callback\SetSystemTime exist on NT from boot;
+ * drivers open them without creating. Returns the power state object for
+ * the Plug and Play manager's notifications. */
+PCALLBACK_OBJECT WkObjectCallbacks(VOID)
+{
+    static PCALLBACK_OBJECT power;
+    static WCHAR powerName[] = { '\\','C','a','l','l','b','a','c','k','\\','P','o','w','e','r','S','t','a','t','e',0 };
+    static WCHAR timeName[] = { '\\','C','a','l','l','b','a','c','k','\\','S','e','t','S','y','s','t','e','m','T','i','m','e',0 };
+    if (!callbacksMade) {
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attributes;
+        PCALLBACK_OBJECT time;
+        attributes.Length = sizeof(attributes);
+        attributes.RootDirectory = NULL;
+        attributes.ObjectName = &name;
+        attributes.Attributes = 0;
+        attributes.SecurityDescriptor = attributes.SecurityQualityOfService = NULL;
+        name.Buffer = powerName;
+        name.Length = sizeof(powerName) - sizeof(WCHAR);
+        name.MaximumLength = sizeof(powerName);
+        exCreateCallback(&power, &attributes, TRUE, TRUE);
+        name.Buffer = timeName;
+        name.Length = sizeof(timeName) - sizeof(WCHAR);
+        name.MaximumLength = sizeof(timeName);
+        exCreateCallback(&time, &attributes, TRUE, TRUE);
+        callbacksMade = 1;
+    }
+    return power;
+}
+
+VOID WkObjectNotifyPowerState(PVOID argument1, PVOID argument2)
+{
+    exNotifyCallback(WkObjectCallbacks(), argument1, argument2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Debug output                                                        */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    char *Buffer;
+    ULONG Used, Size;
+} WK_OUT;
+
+static VOID put(WK_OUT *out, char c)
+{
+    if (out->Used + 1 < out->Size) out->Buffer[out->Used++] = c;
+}
+
+/* 64-bit by 10 in 16-bit steps: no 64-bit division in the image. */
+static ULONG divide10(ULONGLONG *value)
+{
+    ULONG parts[4], i, remainder = 0;
+    ULONGLONG v = *value, q = 0;
+    for (i = 0; i < 4; ++i) parts[i] = (ULONG)(v >> (48 - 16 * i)) & 0xffff;
+    for (i = 0; i < 4; ++i) {
+        ULONG d = (remainder << 16) | parts[i];
+        q = (q << 16) | (d / 10);
+        remainder = d % 10;
+    }
+    *value = q;
+    return remainder;
+}
+
+static VOID putNumber(WK_OUT *out, ULONGLONG value, ULONG base, BOOLEAN negative, BOOLEAN upperCase,
+    BOOLEAN leftAlign, char pad, ULONG width)
+{
+    char digits[24];
+    ULONG n = 0, length;
+    const char *table = upperCase ? "0123456789ABCDEF" : "0123456789abcdef";
+    do {
+        ULONG digit;
+        if (base == 10) digit = divide10(&value);
+        else { digit = (ULONG)(value & (base - 1)); value >>= base == 16 ? 4 : 3; }
+        digits[n++] = table[digit];
+    } while (value && n < sizeof(digits));
+    length = n + (negative ? 1 : 0);
+    if (negative && pad == '0') put(out, '-');
+    if (!leftAlign) while (width > length) { put(out, pad); --width; }
+    if (negative && pad != '0') put(out, '-');
+    while (n) put(out, digits[--n]);
+    if (leftAlign) while (width > length) { put(out, ' '); --width; }
+}
+
+static VOID putString(WK_OUT *out, const char *text, const WCHAR *wide, ULONG length, BOOLEAN counted,
+    LONG precision, BOOLEAN leftAlign, ULONG width)
+{
+    ULONG i, n = 0;
+    if (!text && !wide) { text = "(null)"; counted = FALSE; wide = NULL; }
+    if (!counted) for (n = 0; text ? text[n] : wide[n]; ++n) ;
+    else n = length;
+    if (precision >= 0 && (ULONG)precision < n) n = (ULONG)precision;
+    if (!leftAlign) while (width > n) { put(out, ' '); --width; }
+    for (i = 0; i < n; ++i) put(out, text ? text[i] : (wide[i] < 128 ? (char)wide[i] : '?'));
+    if (leftAlign) while (width > n) { put(out, ' '); --width; }
+}
+
+/* The formats drivers use with DbgPrint: flags - and 0, width, precision,
+ * the size prefixes h, l, ll, I64 and w, and c, C, s, S, Z, wZ, d, i, u,
+ * x, X, o, p. */
+ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments)
+{
+    WK_OUT out;
+    out.Buffer = buffer;
+    out.Used = 0;
+    out.Size = size;
+    while (*format) {
+        BOOLEAN leftAlign = FALSE, wide = FALSE, large = FALSE;
+        char pad = ' ';
+        ULONG width = 0;
+        LONG precision = -1;
+        if (*format != '%') { put(&out, *format++); continue; }
+        ++format;
+        for (;; ++format) {
+            if (*format == '-') leftAlign = TRUE;
+            else if (*format == '0') pad = '0';
+            else if (*format == '+' || *format == ' ' || *format == '#') ;
+            else break;
+        }
+        if (*format == '*') { width = (ULONG)va_arg(arguments, int); ++format; }
+        else while (*format >= '0' && *format <= '9') width = width * 10 + (ULONG)(*format++ - '0');
+        if (*format == '.') {
+            ++format;
+            precision = 0;
+            if (*format == '*') { precision = va_arg(arguments, int); ++format; }
+            else while (*format >= '0' && *format <= '9') precision = precision * 10 + (*format++ - '0');
+        }
+        for (;; ++format) {
+            if (*format == 'h') ;
+            else if (*format == 'l') { if (format[1] == 'l') { large = TRUE; ++format; } }
+            else if (*format == 'w') wide = TRUE;
+            else if (format[0] == 'I' && format[1] == '6' && format[2] == '4') { large = TRUE; format += 2; }
+            else break;
+        }
+        switch (*format) {
+        case 'c': put(&out, (char)va_arg(arguments, int)); break;
+        case 'C': put(&out, (char)va_arg(arguments, int)); break;
+        case 's':
+            if (wide) putString(&out, NULL, va_arg(arguments, const WCHAR *), 0, FALSE, precision, leftAlign, width);
+            else putString(&out, va_arg(arguments, const char *), NULL, 0, FALSE, precision, leftAlign, width);
+            break;
+        case 'S': putString(&out, NULL, va_arg(arguments, const WCHAR *), 0, FALSE, precision, leftAlign, width); break;
+        case 'Z':
+            if (wide) {
+                PCUNICODE_STRING s = va_arg(arguments, PCUNICODE_STRING);
+                if (s && s->Buffer) putString(&out, NULL, s->Buffer, s->Length / 2, TRUE, precision, leftAlign, width);
+                else putString(&out, NULL, NULL, 0, FALSE, precision, leftAlign, width);
+            } else {
+                const ANSI_STRING *s = va_arg(arguments, const ANSI_STRING *);
+                if (s && s->Buffer) putString(&out, s->Buffer, NULL, s->Length, TRUE, precision, leftAlign, width);
+                else putString(&out, NULL, NULL, 0, FALSE, precision, leftAlign, width);
+            }
+            break;
+        case 'd': case 'i': {
+            LONGLONG v = large ? va_arg(arguments, long long) : va_arg(arguments, int);
+            putNumber(&out, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, v < 0, FALSE, leftAlign, pad, width);
+            break;
+        }
+        case 'u': case 'x': case 'X': case 'o': {
+            ULONGLONG v = large ? va_arg(arguments, unsigned long long) : va_arg(arguments, unsigned int);
+            putNumber(&out, v, *format == 'u' ? 10 : *format == 'o' ? 8 : 16, FALSE, *format == 'X', leftAlign, pad, width);
+            break;
+        }
+        case 'p':
+            putNumber(&out, (ULONG_PTR)va_arg(arguments, PVOID), 16, FALSE, TRUE, FALSE, '0', sizeof(PVOID) * 2);
+            break;
+        case '%': put(&out, '%'); break;
+        case 0: --format; break;
+        default: put(&out, '%'); put(&out, *format); break;
+        }
+        ++format;
+    }
+    if (size) buffer[out.Used] = 0;
+    return out.Used;
+}
+
+static VOID emit(PCSTR format, va_list arguments)
+{
+    char line[256];
+    WkFormat(line, sizeof(line), format, arguments);
+    WkPlatDebug(line);
+}
+
+static ULONG __cdecl dbgPrint(PCSTR format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    emit(format, arguments);
+    va_end(arguments);
+    return 0;
+}
+
+static ULONG __cdecl dbgPrintEx(ULONG component, ULONG level, PCSTR format, ...)
+{
+    va_list arguments;
+    (void)component; (void)level;
+    va_start(arguments, format);
+    emit(format, arguments);
+    va_end(arguments);
+    return 0;
+}
+
+static VOID NTAPI dbgBreakPoint(VOID) { WkPlatDebug("WINWDM: DbgBreakPoint\r\n"); }
+
+static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR message)
+{
+    char text[256];
+    WK_OUT out;
+    out.Buffer = text; out.Used = 0; out.Size = sizeof(text);
+    putString(&out, "WINWDM: assertion failed: ", NULL, 0, FALSE, -1, FALSE, 0);
+    putString(&out, assertion, NULL, 0, FALSE, -1, FALSE, 0);
+    putString(&out, " at ", NULL, 0, FALSE, -1, FALSE, 0);
+    putString(&out, file, NULL, 0, FALSE, -1, FALSE, 0);
+    put(&out, ':');
+    putNumber(&out, line, 10, FALSE, FALSE, FALSE, ' ', 0);
+    if (message) { put(&out, ' '); putString(&out, message, NULL, 0, FALSE, -1, FALSE, 0); }
+    put(&out, '\r'); put(&out, '\n');
+    text[out.Used] = 0;
+    WkPlatDebug(text);
+}
+
+/* NT stops here; so does the VxD, with the code on the debug port. */
+static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4)
+{
+    char line[96];
+    WK_OUT out;
+    out.Buffer = line; out.Used = 0; out.Size = sizeof(line);
+    putString(&out, "WINWDM: KeBugCheckEx ", NULL, 0, FALSE, -1, FALSE, 0);
+    putNumber(&out, code, 16, FALSE, TRUE, FALSE, '0', 8);
+    put(&out, ' '); putNumber(&out, p1, 16, FALSE, TRUE, FALSE, '0', 8);
+    put(&out, ' '); putNumber(&out, p2, 16, FALSE, TRUE, FALSE, '0', 8);
+    put(&out, ' '); putNumber(&out, p3, 16, FALSE, TRUE, FALSE, '0', 8);
+    put(&out, ' '); putNumber(&out, p4, 16, FALSE, TRUE, FALSE, '0', 8);
+    put(&out, '\r'); put(&out, '\n');
+    line[out.Used] = 0;
+    WkPlatDebug(line);
+#ifndef WK_HOST_TEST
+    for (;;) ;
+#endif
+}
+
+static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
+
+static const CCHAR numberProcessors = 1;
+
+const WK_EXPORT WkObjectExports[] = {
+    { "ObfReferenceObject", (PVOID)obfReferenceObject },
+    { "ObfDereferenceObject", (PVOID)obfDereferenceObject },
+    { "ObDereferenceObject", (PVOID)obDereferenceObject },
+    { "ObReferenceObjectByPointer", (PVOID)obReferenceObjectByPointer },
+    { "ObReferenceObjectByHandle", (PVOID)obReferenceObjectByHandle },
+    { "ZwClose", (PVOID)zwClose },
+    { "NtClose", (PVOID)zwClose },
+    { "ExCreateCallback", (PVOID)exCreateCallback },
+    { "ExRegisterCallback", (PVOID)exRegisterCallback },
+    { "ExUnregisterCallback", (PVOID)exUnregisterCallback },
+    { "ExNotifyCallback", (PVOID)exNotifyCallback },
+    { "DbgPrint", (PVOID)dbgPrint },
+    { "DbgPrintEx", (PVOID)dbgPrintEx },
+    { "DbgBreakPoint", (PVOID)dbgBreakPoint },
+    { "RtlAssert", (PVOID)rtlAssert },
+    { "KeBugCheckEx", (PVOID)keBugCheckEx },
+    { "KeBugCheck", (PVOID)keBugCheck },
+    { "KeNumberProcessors", (PVOID)&numberProcessors },
+    { NULL, NULL }
+};

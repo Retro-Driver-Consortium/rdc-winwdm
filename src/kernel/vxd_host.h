@@ -1,0 +1,319 @@
+/* Stage 2 of the VMM backend (design record 0004): the platform interface
+ * and the declarations the stage-2 services share.
+ *
+ * The services (vxd_sched.c, vxd_obj.c, vxd_hio.c, vxd_mem.c, vxd_pci.c,
+ * vxd_dma.c, vxd_reg.c, vxd_irq.c, vxd_pnp.c) are written against the WDM
+ * declarations and the WkPlat functions below only. The Windows 95 platform
+ * (vxd_plat.asm, vxd_plat.c) supplies those from the VMM and its VxDs; each
+ * host test in src/qa supplies the ones its module calls from plain C.
+ *
+ * A hosted driver's import "Foo" is the service WvFoo (or a static function
+ * of the module), reached through the module's export table; the kit's own
+ * control device keeps its stage-1 functions, so the two never share a
+ * device list or a lock (record 0004, section 3.1).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_VXD_HOST_H
+#define WINWDM_VXD_HOST_H
+#include <stdarg.h>
+#include <ntddk.h>
+
+/* One import a hosted image may take: its name and the service's address.
+ * Each module ends its table with { NULL, NULL }. */
+typedef struct {
+    const char *Name;
+    PVOID Address;
+} WK_EXPORT;
+
+/* ------------------------------------------------------------------ */
+/* The platform                                                        */
+/* ------------------------------------------------------------------ */
+
+/* Time: milliseconds since the platform started, monotonic, wrapping at
+ * 2^32 (about 49 days); the scheduler widens it. */
+ULONG WkPlatMilliseconds(VOID);
+
+/* The wall clock at start, in 100 ns units since 1 January 1601 (UTC as
+ * the CMOS clock holds local time; record 0004, section 3.3). */
+ULONGLONG WkPlatBootSystemTime(VOID);
+
+/* Ask for WkSchedPass to run soon. Callable from any context, the
+ * hardware interrupt handler included; repeated requests before the pass
+ * runs make one pass. */
+VOID WkPlatRequestPass(VOID);
+
+/* Ask for WkSchedPass after the given number of milliseconds, replacing an
+ * earlier such request; 0 cancels it. */
+VOID WkPlatArmTimer(ULONG milliseconds);
+
+/* Mask interrupts on this processor; the token restores the state found. */
+ULONG WkPlatDisable(VOID);
+VOID WkPlatRestore(ULONG token);
+
+/* The debug port (QEMU's isa-debugcon on port E9h on the VMM platform). */
+VOID WkPlatDebug(PCSTR text);
+
+/* Locked memory, zeroed. NULL when none is left. */
+PVOID WkPlatAllocate(ULONG bytes);
+VOID WkPlatFree(PVOID address);
+
+/* Physically contiguous locked pages, zeroed, every page frame at or below
+ * highestPage, the first aligned to alignPages (a power of two, 1 for any).
+ * *handle frees them. */
+PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle);
+VOID WkPlatFreePages(ULONG handle);
+
+/* Make the pages a range touches present and lock them (page granular);
+ * FALSE, with nothing left locked, when any page cannot be. Unlock gives
+ * back one such lock of the same range. */
+BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty);
+VOID WkPlatUnlockPages(PVOID address, ULONG bytes);
+
+/* The page frame of a present, locked linear address. */
+BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame);
+
+/* A linear address for a physical range below 4 GB, NULL when it cannot be
+ * mapped. A mapping is never removed (Windows 95 has no service for it). */
+PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes);
+
+/* System linear addresses for a list of page frames, in order, NULL when
+ * none are left; WkPlatUnmapFrames gives the range back. */
+PVOID WkPlatMapFrames(const ULONG *frames, ULONG count);
+VOID WkPlatUnmapFrames(PVOID address, ULONG count);
+
+/* Port I/O of the given width in bytes (1, 2 or 4). */
+ULONG WkPlatPortRead(USHORT port, ULONG width);
+VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value);
+
+/* Execution contexts for WINWDM threads (record 0004, section 3.2). A
+ * context is the platform's: a stack and what a switch saves.
+ * WkPlatNewContext(0, NULL) makes a context that stands for the caller's
+ * own stack, to be switched away from and back to. A context with a stack
+ * starts in entry, which never returns. WkPlatSwitch saves the running
+ * context into from and resumes to. */
+PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID));
+VOID WkPlatFreeContext(PVOID context);
+VOID WkPlatSwitch(PVOID from, PVOID to);
+
+/* The registry, in the shape of the VMM registry services: ANSI names,
+ * Win32 error codes (0 is success), key handles of the platform's. */
+typedef ULONG WK_HKEY;
+#define WK_HKEY_CLASSES_ROOT   0x80000000UL
+#define WK_HKEY_CURRENT_USER   0x80000001UL
+#define WK_HKEY_LOCAL_MACHINE  0x80000002UL
+#define WK_HKEY_USERS          0x80000003UL
+#define WK_HKEY_CURRENT_CONFIG 0x80000005UL
+#define WK_ERROR_SUCCESS        0L
+#define WK_ERROR_FILE_NOT_FOUND 2L
+#define WK_ERROR_MORE_DATA      234L
+#define WK_ERROR_NO_MORE_ITEMS  259L
+LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
+LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
+LONG WkPlatRegCloseKey(WK_HKEY key);
+/* data may be NULL to ask for the size; *bytes is in and out. */
+LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes);
+LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes);
+LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name);
+LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
+LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars,
+    PULONG type, PVOID data, PULONG bytes);
+
+/* ------------------------------------------------------------------ */
+/* The scheduler (vxd_sched.c)                                         */
+/* ------------------------------------------------------------------ */
+
+/* The emulated IRQL (record 0004, section 3.2). */
+extern volatile KIRQL WkIrql;
+
+VOID WkSchedInitialize(VOID);
+/* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
+VOID WkSchedPass(VOID);
+/* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */
+VOID WkSchedTick(VOID);
+/* TRUE inside a WINWDM thread. */
+BOOLEAN WkSchedInThread(VOID);
+/* TRUE while a dispatch pass runs (a thread, a DPC): passes cannot be driven. */
+BOOLEAN WkSchedInPass(VOID);
+/* The running WINWDM thread (as WkSchedCreateThread returned it), or NULL. */
+PVOID WkSchedCurrentThread(VOID);
+/* A WINWDM thread for stage 2's own work; *thread is referenced. */
+NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *thread);
+/* Drive passes from a context that may not return to the VMM until *done
+ * is nonzero or the milliseconds pass; TRUE if *done was seen. */
+BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds);
+/* The interrupt time in 100 ns units. */
+ULONGLONG WkSchedInterruptTime(VOID);
+
+VOID NTAPI WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state);
+LONG NTAPI WvKeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait);
+VOID NTAPI WvKeClearEvent(PRKEVENT event);
+NTSTATUS NTAPI WvKeWaitForSingleObject(PVOID object, KWAIT_REASON reason,
+    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout);
+VOID NTAPI WvKeInitializeDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context);
+BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2);
+VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
+KIRQL FASTCALL WvKfRaiseIrql(KIRQL irql);
+VOID FASTCALL WvKfLowerIrql(KIRQL irql);
+
+/* ------------------------------------------------------------------ */
+/* Objects, handles, names (vxd_obj.c)                                 */
+/* ------------------------------------------------------------------ */
+
+#define WK_OBJECT_DEVICE   1
+#define WK_OBJECT_FILE     2
+#define WK_OBJECT_THREAD   3
+#define WK_OBJECT_CALLBACK 4
+#define WK_OBJECT_ADAPTER  5
+#define WK_OBJECT_DRIVER   6
+#define WK_OBJECT_OTHER    7
+
+/* An object stage 2 makes: body zeroed, one reference held by the caller.
+ * remove runs when the last reference goes, before the memory is freed. */
+PVOID WkObjectCreate(ULONG bytes, UCHAR kind, VOID (*remove)(PVOID body));
+BOOLEAN WkObjectIs(PVOID body, UCHAR kind);   /* kind 0: any */
+VOID WkObjectReference(PVOID body);
+VOID WkObjectDereference(PVOID body);
+
+#define WK_HANDLE_OBJECT 1                    /* value: a referenced object */
+#define WK_HANDLE_KEY    2                    /* value: a WK_HKEY */
+HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value);
+BOOLEAN WkHandleLookup(HANDLE handle, UCHAR kind, ULONG_PTR *value);
+/* Removes the entry; the caller releases what it held. */
+BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value);
+
+/* The name space: \Device\... names (WK_NAME_DEVICE, value a device object)
+ * and links (WK_NAME_LINK, value the target's counted name, copied). Names
+ * compare without case. */
+#define WK_NAME_DEVICE 1
+#define WK_NAME_LINK   2
+NTSTATUS WkNameInsert(PCUNICODE_STRING name, UCHAR kind, PVOID value);
+BOOLEAN WkNameRemove(PCUNICODE_STRING name, UCHAR kind);
+/* Resolves links (up to eight deep) to a device object, or NULL. */
+PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name);
+
+/* \Callback\PowerState (made, with \Callback\SetSystemTime, at the first
+ * call) and a notification of its registrations. */
+PCALLBACK_OBJECT WkObjectCallbacks(VOID);
+VOID WkObjectNotifyPowerState(PVOID argument1, PVOID argument2);
+
+/* DbgPrint's formatting into a buffer of size bytes, terminated; returns
+ * the characters written. */
+ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments);
+
+
+/* ------------------------------------------------------------------ */
+/* The registry and strings (vxd_reg.c)                                */
+/* ------------------------------------------------------------------ */
+
+/* Counted Unicode to a NUL-terminated ANSI string and back. Windows 95
+ * keeps registry strings in the ANSI code page: characters U+0000 to
+ * U+00FF pass as the byte of the same value, others become '?'. FALSE when
+ * the result does not fit; lengthBytes, when given, receives the Unicode
+ * length in bytes without the terminator. */
+BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes);
+BOOLEAN WkAnsiToUnicode(PCSTR source, PWSTR target, ULONG bytes, PUSHORT lengthBytes);
+
+/* A registry handle for root\subkey (subkey ANSI, under a platform root
+ * such as WK_HKEY_LOCAL_MACHINE), created when create is TRUE. */
+NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handle);
+
+/* ------------------------------------------------------------------ */
+/* Memory (vxd_mem.c)                                                  */
+/* ------------------------------------------------------------------ */
+
+PVOID WkPoolAllocate(SIZE_T bytes);           /* zeroed, NULL when none */
+VOID WkPoolFree(PVOID address);
+/* Contiguous memory below highest (inclusive), page aligned; *physical
+ * receives the first byte's physical address. */
+PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical);
+VOID WkContiguousFree(PVOID address);
+
+/* An MDL whose pages MmProbeAndLockPages could not lock: its frames are
+ * not to be used. Callers that map an MDL or give its frames to a device
+ * refuse it (MmMapLockedPages, MapTransfer, GetScatterGatherList). The bit
+ * is one the DDK reserves for the memory manager's own use (MDL_INTERNAL). */
+#define WK_MDL_LOCK_FAILED 0x8000
+
+PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary,
+    BOOLEAN charge, PIRP irp);
+VOID NTAPI WvIoFreeMdl(PMDL mdl);
+VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl);
+PHYSICAL_ADDRESS NTAPI WvMmGetPhysicalAddress(PVOID address);
+
+/* ------------------------------------------------------------------ */
+/* PCI configuration (vxd_pci.c)                                       */
+/* ------------------------------------------------------------------ */
+
+/* Configuration space of bus/device/function through mechanism 1; the
+ * bytes moved (0 when there is no function there, offset and length kept
+ * within 256). */
+ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buffer, ULONG length);
+ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VOID *buffer, ULONG length);
+
+/* ------------------------------------------------------------------ */
+/* The hosted I/O manager (vxd_hio.c)                                  */
+/* ------------------------------------------------------------------ */
+
+NTSTATUS FASTCALL WvIofCallDriver(PDEVICE_OBJECT device, PIRP irp);
+VOID FASTCALL WvIofCompleteRequest(PIRP irp, CCHAR boost);
+PIRP NTAPI WvIoAllocateIrp(CCHAR stackSize, BOOLEAN charge);
+VOID NTAPI WvIoFreeIrp(PIRP irp);
+PDEVICE_OBJECT NTAPI WvIoGetAttachedDevice(PDEVICE_OBJECT device);
+NTSTATUS NTAPI WvIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension,
+    PUNICODE_STRING name, DEVICE_TYPE type, ULONG characteristics,
+    BOOLEAN exclusive, PDEVICE_OBJECT *device);
+VOID NTAPI WvIoDeleteDevice(PDEVICE_OBJECT device);
+PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
+
+/* Send an IRP to the top of device's stack and wait for it (in a WINWDM
+ * thread, or by driving passes outside one); the IRP stays the caller's:
+ * a completion routine stops it before IofCompleteRequest would free or
+ * copy anything, and the caller frees it. Returns IoStatus.Status. */
+NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp);
+
+/* What stage 2 keeps beside each device object it makes: the
+ * DEVICE_OBJECT's DeviceObjectExtension points here. Its first fields are
+ * the DDK's DEVOBJ_EXTENSION's (Type, Size, DeviceObject). */
+typedef struct {
+    CSHORT Type;
+    USHORT Size;
+    PDEVICE_OBJECT DeviceObject;
+    PDEVICE_OBJECT Lower;              /* what it is attached to, or NULL */
+    PVOID PnpNode;                     /* the Plug and Play manager's node, on a PDO */
+    ULONG DevicePowerState;            /* PoSetPowerState's record */
+    ULONG SystemPowerState;
+    BOOLEAN Deleted;
+    BOOLEAN ShutdownNotify;
+} WK_DEVICE_EXTRA;
+WK_DEVICE_EXTRA *WkIoExtra(PDEVICE_OBJECT device);   /* NULL when stage 2 did not make it */
+PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's stack */
+
+/* A driver object for an image or for stage 2's own devices: named
+ * name (\Driver\...), with its DRIVER_EXTENSION, referenced. */
+PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
+/* IRP_MJ_SHUTDOWN to every device registered for it, last registered first. */
+VOID WkIoShutdown(VOID);
+
+/* ------------------------------------------------------------------ */
+/* The Plug and Play manager (vxd_pnp.c)                               */
+/* ------------------------------------------------------------------ */
+
+VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type);
+
+/* ------------------------------------------------------------------ */
+/* The export tables                                                   */
+/* ------------------------------------------------------------------ */
+
+extern const WK_EXPORT WkSchedExports[];
+extern const WK_EXPORT WkObjectExports[];
+extern const WK_EXPORT WkIoExports[];
+extern const WK_EXPORT WkMemoryExports[];
+extern const WK_EXPORT WkPciExports[];
+extern const WK_EXPORT WkDmaExports[];
+extern const WK_EXPORT WkRegistryExports[];
+extern const WK_EXPORT WkInterruptExports[];
+extern const WK_EXPORT WkPnpExports[];
+
+#endif

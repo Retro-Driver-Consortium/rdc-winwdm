@@ -1,0 +1,493 @@
+/* Host test of the stage-2 scheduler (src/kernel/vxd_sched.c; design record
+ * 0004, section 3.2): WINWDM threads on host stacks (ucontext), a manual
+ * clock, and a stand-in for every platform and object function it calls.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ucontext.h>
+#include "vxd_host.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* ---------------------------------------------------------- the platform */
+
+static ULONG clockMs = 1000;
+static int passRequests, masked, maskDepth;
+static ULONG armedMs;
+static long blocksOut;
+
+ULONG WkPlatMilliseconds(VOID) { return clockMs; }
+ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
+VOID WkPlatRequestPass(VOID) { ++passRequests; }
+VOID WkPlatArmTimer(ULONG ms) { armedMs = ms; }
+ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskDepth; return t; }
+VOID WkPlatRestore(ULONG t) { masked = (int)t; }
+VOID WkPlatDebug(PCSTR text) { (void)text; }
+
+typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
+PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
+{
+    CONTEXT_ *c = calloc(1, sizeof(*c));
+    if (!c) return NULL;
+    if (bytes) {
+        /* The host's own calls need more than the 16 KB a VxD thread gets. */
+        c->stack = malloc(bytes + 65536);
+        getcontext(&c->uc);
+        c->uc.uc_stack.ss_sp = c->stack;
+        c->uc.uc_stack.ss_size = bytes + 65536;
+        c->uc.uc_link = NULL;
+        makecontext(&c->uc, entry, 0);
+    }
+    return c;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
+
+PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+
+/* --------------------------------------------------- objects and handles */
+
+typedef struct { LONG refs; void (*remove)(PVOID); long long pad; } HEAD;
+static long objectsOut;
+PVOID WkObjectCreate(ULONG bytes, UCHAR kind, VOID (*remove)(PVOID))
+{
+    HEAD *h = calloc(1, sizeof(HEAD) + bytes);
+    (void)kind;
+    h->refs = 1;
+    h->remove = remove;
+    ++objectsOut;
+    return h + 1;
+}
+VOID WkObjectReference(PVOID body) { ((HEAD *)body - 1)->refs++; }
+VOID WkObjectDereference(PVOID body)
+{
+    HEAD *h = (HEAD *)body - 1;
+    if (--h->refs == 0) { if (h->remove) h->remove(body); free(h); --objectsOut; }
+}
+static ULONG_PTR handles[64];
+HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value)
+{
+    int i;
+    (void)kind;
+    for (i = 0; i < 64; ++i) if (!handles[i]) { handles[i] = value; return (HANDLE)(ULONG_PTR)((i + 1) * 4); }
+    return NULL;
+}
+BOOLEAN WkHandleLookup(HANDLE h, UCHAR kind, ULONG_PTR *value)
+{
+    ULONG_PTR i = (ULONG_PTR)h / 4 - 1;
+    (void)kind;
+    if (i >= 64 || !handles[i]) return FALSE;
+    *value = handles[i];
+    return TRUE;
+}
+static void closeHandle(HANDLE h)
+{
+    ULONG_PTR i = (ULONG_PTR)h / 4 - 1;
+    WkObjectDereference((PVOID)handles[i]);
+    handles[i] = 0;
+}
+
+/* ------------------------------------------------- reaching the exports */
+
+static PVOID find(const char *name)
+{
+    const WK_EXPORT *e;
+    for (e = WkSchedExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    printf("FAIL: export %s missing\n", name);
+    exit(1);
+}
+#define CALL(type, name) ((type)find(name))
+
+typedef BOOLEAN (*SET_TIMER)(PKTIMER, LARGE_INTEGER, PKDPC);
+typedef VOID (*INIT_TIMER)(PKTIMER);
+typedef NTSTATUS (*DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+typedef NTSTATUS (*CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
+typedef NTSTATUS (*TERMINATE)(NTSTATUS);
+typedef NTSTATUS (*WAIT_MULTIPLE)(ULONG, PVOID *, WAIT_TYPE, KWAIT_REASON, KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER, PKWAIT_BLOCK);
+typedef VOID (*INIT_SEM)(PRKSEMAPHORE, LONG, LONG);
+typedef LONG (*RELEASE_SEM)(PRKSEMAPHORE, KPRIORITY, LONG, BOOLEAN);
+typedef VOID (*INIT_MUTEX)(PRKMUTEX, ULONG);
+typedef LONG (*RELEASE_MUTEX)(PRKMUTEX, BOOLEAN);
+typedef VOID (*FAST)(PFAST_MUTEX);
+typedef BOOLEAN (*CANCEL_TIMER)(PKTIMER);
+typedef VOID (*QUERY_TIME)(PLARGE_INTEGER);
+typedef ULONGLONG (*INTERRUPT_TIME)(VOID);
+typedef PVOID (*IO_ALLOC_WORK)(PDEVICE_OBJECT);
+typedef VOID (*IO_QUEUE_WORK)(PVOID, PIO_WORKITEM_ROUTINE, WORK_QUEUE_TYPE, PVOID);
+typedef VOID (*IO_FREE_WORK)(PVOID);
+typedef KIRQL (*ACQUIRE)(PKSPIN_LOCK);
+typedef VOID (*RELEASE)(PKSPIN_LOCK, KIRQL);
+typedef BOOLEAN (*REMOVE_DPC)(PRKDPC);
+typedef NTSTATUS (*ZWAIT)(HANDLE, BOOLEAN, PLARGE_INTEGER);
+
+static void runFor(ULONG ms)
+{
+    ULONG end = clockMs + ms;
+    while (clockMs < end) { WkSchedPass(); ++clockMs; }
+    WkSchedPass();
+}
+
+/* -------------------------------------------------------------- the cases */
+
+static int order[32], orderCount;
+static void note(int v) { if (orderCount < 32) order[orderCount++] = v; }
+
+static VOID dpcRoutine(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)a2;
+    CHECK(WkIrql == DISPATCH_LEVEL);
+    note((int)(ULONG_PTR)ctx);
+    (void)a1;
+}
+
+static KEVENT ev, sync, done;
+static KTIMER timer;
+static NTSTATUS waitResult;
+static ULONG wokeAt;
+
+static VOID waiter(PVOID ctx)
+{
+    LARGE_INTEGER t;
+    (void)ctx;
+    CHECK(WkSchedInThread());
+    CHECK(WkIrql == PASSIVE_LEVEL);
+    waitResult = WvKeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL);
+    wokeAt = clockMs;
+    t.QuadPart = -50 * 10000;          /* 50 ms */
+    waitResult |= WvKeWaitForSingleObject(&sync, Executive, KernelMode, FALSE, &t) == STATUS_TIMEOUT ? 0 : 0x10;
+    note(100);
+    WvKeSetEvent(&done, 0, FALSE);
+}
+
+static int syncWakes;
+static VOID syncWaiter(PVOID ctx)
+{
+    (void)ctx;
+    WvKeWaitForSingleObject(&sync, Executive, KernelMode, FALSE, NULL);
+    ++syncWakes;
+}
+
+static VOID sleeper(PVOID ctx)
+{
+    LARGE_INTEGER t;
+    t.QuadPart = -(LONGLONG)(ULONG_PTR)ctx * 10000;
+    CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    note((int)(ULONG_PTR)ctx);
+}
+
+static KSEMAPHORE sem;
+static int semTaken;
+static VOID semWaiter(PVOID ctx)
+{
+    (void)ctx;
+    WvKeWaitForSingleObject(&sem, Executive, KernelMode, FALSE, NULL);
+    ++semTaken;
+}
+
+static KMUTEX mutex;
+static int inside, maxInside, mutexRounds;
+static VOID mutexUser(PVOID ctx)
+{
+    int i;
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    (void)ctx;
+    for (i = 0; i < 3; ++i) {
+        WvKeWaitForSingleObject(&mutex, Executive, KernelMode, FALSE, NULL);
+        WvKeWaitForSingleObject(&mutex, Executive, KernelMode, FALSE, NULL);   /* recursive */
+        ++inside; if (inside > maxInside) maxInside = inside;
+        CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &zero);
+        --inside;
+        CALL(RELEASE_MUTEX, "KeReleaseMutex")(&mutex, FALSE);
+        CALL(RELEASE_MUTEX, "KeReleaseMutex")(&mutex, FALSE);
+        ++mutexRounds;
+    }
+}
+
+static FAST_MUTEX fast;
+static int fastInside, fastMax, fastRounds;
+static VOID fastUser(PVOID ctx)
+{
+    int i;
+    LARGE_INTEGER t;
+    t.QuadPart = -10000;
+    (void)ctx;
+    for (i = 0; i < 4; ++i) {
+        CALL(FAST, "ExAcquireFastMutex")(&fast);
+        CHECK(WkIrql == APC_LEVEL);
+        ++fastInside; if (fastInside > fastMax) fastMax = fastInside;
+        /* A wait while holding it (allowed at APC_LEVEL for the unsafe form
+         * only); here: give the others a chance through the clock. */
+        WkIrql = PASSIVE_LEVEL;
+        CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+        WkIrql = APC_LEVEL;
+        --fastInside;
+        CALL(FAST, "ExReleaseFastMutex")(&fast);
+        ++fastRounds;
+    }
+}
+
+static KEVENT a, b;
+static NTSTATUS multiAny, multiAll;
+static VOID multiWaiter(PVOID ctx)
+{
+    PVOID objs[2];
+    (void)ctx;
+    objs[0] = &a; objs[1] = &b;
+    multiAny = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects")(2, objs, WaitAny, Executive, KernelMode, FALSE, NULL, NULL);
+    multiAll = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects")(2, objs, WaitAll, Executive, KernelMode, FALSE, NULL, NULL);
+}
+
+static int terminated;
+static VOID ender(PVOID ctx)
+{
+    (void)ctx;
+    terminated = 1;
+    CALL(TERMINATE, "PsTerminateSystemThread")(STATUS_SUCCESS);
+    terminated = 2;                    /* never reached */
+}
+
+static int workRan, ioWorkRan;
+static VOID workRoutine(PVOID p) { CHECK(WkSchedInThread()); workRan += (int)(ULONG_PTR)p; }
+static VOID ioWorkRoutine(PDEVICE_OBJECT d, PVOID p) { (void)d; ioWorkRan += (int)(ULONG_PTR)p; }
+
+int main(void)
+{
+    KDPC d1, d2, d3, td;
+    LARGE_INTEGER due;
+    PVOID thread = NULL;
+    HANDLE h;
+    LONG prev;
+
+    WkSchedInitialize();
+    WkSchedPass();                     /* the work thread parks */
+
+    /* DPCs: order, once-only queueing, importance, removal. */
+    WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)1);
+    WvKeInitializeDpc(&d2, dpcRoutine, (PVOID)2);
+    WvKeInitializeDpc(&d3, dpcRoutine, (PVOID)3);
+    ((void (*)(PRKDPC, KDPC_IMPORTANCE))find("KeSetImportanceDpc"))(&d3, HighImportance);
+    CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
+    CHECK(!WvKeInsertQueueDpc(&d1, NULL, NULL));
+    CHECK(WvKeInsertQueueDpc(&d2, NULL, NULL));
+    CHECK(WvKeInsertQueueDpc(&d3, NULL, NULL));
+    CHECK(CALL(REMOVE_DPC, "KeRemoveQueueDpc")(&d2));
+    CHECK(!CALL(REMOVE_DPC, "KeRemoveQueueDpc")(&d2));
+    WkSchedPass();
+    CHECK(orderCount == 2 && order[0] == 3 && order[1] == 1);
+    CHECK(WkIrql == PASSIVE_LEVEL);
+    orderCount = 0;
+
+    /* Timers: relative, ordering, cancel, periodic, absolute, signal state. */
+    CALL(INIT_TIMER, "KeInitializeTimer")(&timer);
+    WvKeInitializeDpc(&td, dpcRoutine, (PVOID)7);
+    due.QuadPart = -30 * 10000;
+    CHECK(!CALL(SET_TIMER, "KeSetTimer")(&timer, due, &td));
+    WkSchedPass();
+    CHECK(armedMs >= 1 && armedMs <= 31);
+    runFor(29);
+    CHECK(orderCount == 0);
+    runFor(2);
+    CHECK(orderCount == 1 && order[0] == 7);
+    CHECK(((BOOLEAN (*)(PKTIMER))find("KeReadStateTimer"))(&timer));
+    due.QuadPart = -10 * 10000;
+    CALL(SET_TIMER, "KeSetTimer")(&timer, due, &td);
+    CHECK(CALL(CANCEL_TIMER, "KeCancelTimer")(&timer));
+    CHECK(!CALL(CANCEL_TIMER, "KeCancelTimer")(&timer));
+    runFor(20);
+    CHECK(orderCount == 1);
+    {
+        typedef BOOLEAN (*SET_EX)(PKTIMER, LARGE_INTEGER, LONG, PKDPC);
+        due.QuadPart = -5 * 10000;
+        CALL(SET_EX, "KeSetTimerEx")(&timer, due, 10, &td);
+        runFor(36);                    /* 5, 15, 25, 35 */
+        CHECK(orderCount == 5);
+        CALL(CANCEL_TIMER, "KeCancelTimer")(&timer);
+    }
+    {
+        LARGE_INTEGER now;
+        CALL(QUERY_TIME, "KeQuerySystemTime")(&now);
+        due.QuadPart = now.QuadPart + 20 * 10000;   /* absolute */
+        orderCount = 0;
+        CALL(SET_TIMER, "KeSetTimer")(&timer, due, &td);
+        runFor(19);
+        CHECK(orderCount == 0);
+        runFor(2);
+        CHECK(orderCount == 1);
+        CHECK(CALL(INTERRUPT_TIME, "KeQueryInterruptTime")() == (ULONGLONG)clockMs * 10000);
+    }
+    orderCount = 0;
+
+    /* Events and timeouts in a WINWDM thread. */
+    WvKeInitializeEvent(&ev, NotificationEvent, FALSE);
+    WvKeInitializeEvent(&sync, SynchronizationEvent, FALSE);
+    WvKeInitializeEvent(&done, NotificationEvent, FALSE);
+    CHECK(NT_SUCCESS(WkSchedCreateThread(waiter, NULL, NULL)));
+    runFor(5);
+    CHECK(wokeAt == 0);
+    prev = WvKeSetEvent(&ev, 0, FALSE);
+    CHECK(prev == 0);
+    WkSchedPass();
+    CHECK(wokeAt == clockMs);
+    CHECK(waitResult == STATUS_SUCCESS);
+    runFor(49);
+    CHECK(done.Header.SignalState == 0);
+    runFor(2);
+    CHECK(done.Header.SignalState == 1);
+    CHECK(orderCount == 1 && order[0] == 100);
+    orderCount = 0;
+
+    /* A synchronization event wakes one waiter per set. */
+    CHECK(NT_SUCCESS(WkSchedCreateThread(syncWaiter, NULL, NULL)));
+    CHECK(NT_SUCCESS(WkSchedCreateThread(syncWaiter, NULL, NULL)));
+    WkSchedPass();
+    WvKeSetEvent(&sync, 0, FALSE);
+    WkSchedPass();
+    CHECK(syncWakes == 1 && sync.Header.SignalState == 0);
+    WvKeSetEvent(&sync, 0, FALSE);
+    WkSchedPass();
+    CHECK(syncWakes == 2 && sync.Header.SignalState == 0);
+    WvKeSetEvent(&sync, 0, FALSE);
+    CHECK(sync.Header.SignalState == 1);
+    /* Outside a thread, a signalled synchronization event is taken. */
+    CHECK(WvKeWaitForSingleObject(&sync, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    CHECK(sync.Header.SignalState == 0);
+    due.QuadPart = 0;
+    CHECK(WvKeWaitForSingleObject(&sync, Executive, KernelMode, FALSE, &due) == STATUS_TIMEOUT);
+
+    /* Sleepers wake in deadline order. */
+    WkSchedCreateThread(sleeper, (PVOID)30, NULL);
+    WkSchedCreateThread(sleeper, (PVOID)10, NULL);
+    WkSchedCreateThread(sleeper, (PVOID)20, NULL);
+    runFor(40);
+    CHECK(orderCount == 3 && order[0] == 10 && order[1] == 20 && order[2] == 30);
+    orderCount = 0;
+
+    /* Semaphores. */
+    CALL(INIT_SEM, "KeInitializeSemaphore")(&sem, 1, 3);
+    WkSchedCreateThread(semWaiter, NULL, NULL);
+    WkSchedCreateThread(semWaiter, NULL, NULL);
+    WkSchedCreateThread(semWaiter, NULL, NULL);
+    WkSchedPass();
+    CHECK(semTaken == 1);
+    CHECK(CALL(RELEASE_SEM, "KeReleaseSemaphore")(&sem, 0, 2, FALSE) == 0);
+    WkSchedPass();
+    CHECK(semTaken == 3 && sem.Header.SignalState == 0);
+    CHECK(CALL(RELEASE_SEM, "KeReleaseSemaphore")(&sem, 0, 4, FALSE) == 0);   /* over the limit: refused */
+    CHECK(sem.Header.SignalState == 0);
+
+    /* Mutexes: exclusion and recursion. */
+    CALL(INIT_MUTEX, "KeInitializeMutex")(&mutex, 0);
+    WkSchedCreateThread(mutexUser, NULL, NULL);
+    WkSchedCreateThread(mutexUser, NULL, NULL);
+    runFor(10);
+    CHECK(mutexRounds == 6 && maxInside == 1 && mutex.Header.SignalState == 1 && !mutex.OwnerThread);
+
+    /* Fast mutexes. */
+    fast.Count = 1; fast.Owner = NULL; fast.Contention = 0;
+    WvKeInitializeEvent(&fast.Event, SynchronizationEvent, FALSE);
+    WkSchedCreateThread(fastUser, NULL, NULL);
+    WkSchedCreateThread(fastUser, NULL, NULL);
+    WkSchedCreateThread(fastUser, NULL, NULL);
+    runFor(30);
+    CHECK(fastRounds == 12 && fastMax == 1 && fast.Count == 1 && fast.Contention == 0);
+    CHECK(WkIrql == PASSIVE_LEVEL);
+
+    /* Waits on several objects. */
+    WvKeInitializeEvent(&a, NotificationEvent, FALSE);
+    WvKeInitializeEvent(&b, SynchronizationEvent, FALSE);
+    WkSchedCreateThread(multiWaiter, NULL, NULL);
+    WkSchedPass();
+    WvKeSetEvent(&b, 0, FALSE);
+    WkSchedPass();
+    CHECK(multiAny == STATUS_WAIT_0 + 1 && b.Header.SignalState == 0);
+    WvKeSetEvent(&a, 0, FALSE);
+    WkSchedPass();
+    CHECK(multiAll == STATUS_PENDING || multiAll == 0);   /* still waiting for b */
+    multiAll = STATUS_PENDING;
+    WvKeSetEvent(&b, 0, FALSE);
+    WkSchedPass();
+    CHECK(multiAll == STATUS_SUCCESS && b.Header.SignalState == 0 && a.Header.SignalState == 1);
+
+    /* System threads: handle, termination, waiting on the thread object. */
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, NULL, ender, NULL)));
+    CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, (ULONG_PTR *)&thread));
+    WkSchedPass();
+    CHECK(terminated == 1);
+    CHECK(WvKeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    due.QuadPart = 0;
+    CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h, FALSE, &due) == STATUS_SUCCESS);
+    closeHandle(h);
+    CHECK(CALL(TERMINATE, "PsTerminateSystemThread")(0) == STATUS_INVALID_PARAMETER);
+
+    /* The work queue and I/O work items, the device kept referenced. */
+    {
+        WORK_QUEUE_ITEM w1, w2;
+        PDEVICE_OBJECT dev = WkObjectCreate(sizeof(DEVICE_OBJECT), WK_OBJECT_DEVICE, NULL);
+        PVOID wi;
+        w1.WorkerRoutine = workRoutine; w1.Parameter = (PVOID)1;
+        w2.WorkerRoutine = workRoutine; w2.Parameter = (PVOID)10;
+        WvExQueueWorkItem(&w1, DelayedWorkQueue);
+        WvExQueueWorkItem(&w2, CriticalWorkQueue);
+        wi = CALL(IO_ALLOC_WORK, "IoAllocateWorkItem")(dev);
+        CALL(IO_QUEUE_WORK, "IoQueueWorkItem")(wi, ioWorkRoutine, DelayedWorkQueue, (PVOID)5);
+        CHECK(((HEAD *)dev - 1)->refs == 2);
+        WkSchedPass();
+        CHECK(workRan == 11 && ioWorkRan == 5);
+        CHECK(((HEAD *)dev - 1)->refs == 1);
+        CALL(IO_FREE_WORK, "IoFreeWorkItem")(wi);
+        WkObjectDereference(dev);
+    }
+
+    /* Spin locks raise and restore the IRQL; nothing is masked. */
+    {
+        KSPIN_LOCK l = 0;
+        KIRQL old;
+        int before = maskDepth;
+        old = CALL(ACQUIRE, "KfAcquireSpinLock")(&l);
+        CHECK(old == PASSIVE_LEVEL && WkIrql == DISPATCH_LEVEL);
+        CALL(RELEASE, "KfReleaseSpinLock")(&l, old);
+        CHECK(WkIrql == PASSIVE_LEVEL && maskDepth == before);
+        /* Above DISPATCH_LEVEL interrupts are masked until it comes back. */
+        CHECK(!masked);
+        old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        CHECK(!masked);
+        WvKfRaiseIrql(16);
+        CHECK(masked);
+        WvKfRaiseIrql(20);
+        WvKfLowerIrql(16);
+        CHECK(masked);
+        WvKfLowerIrql(DISPATCH_LEVEL);
+        CHECK(!masked);
+        WvKfLowerIrql(old);
+        CHECK(WkIrql == PASSIVE_LEVEL && !masked);
+    }
+
+    /* The tick count and the time increment agree. */
+    {
+        typedef ULONG (*INC)(VOID);
+        LARGE_INTEGER ticks;
+        ((VOID (*)(PLARGE_INTEGER))find("KeQueryTickCount"))(&ticks);
+        CHECK((ULONGLONG)ticks.QuadPart * CALL(INC, "KeQueryTimeIncrement")() / 10000 == (ULONGLONG)clockMs / 10 * 10);
+        CHECK(*(ULONG *)find("KeTickCount") == clockMs / 10);
+    }
+
+    CHECK(blocksOut == 0);
+    /* Every thread made here has ended or waits forever: the work thread,
+     * one mutex-free waiter set; count only what must be gone. */
+    if (failures) {
+        printf("FAIL: %d of %d scheduler checks\n", failures, checks);
+        return 1;
+    }
+    printf("PASS: %d scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, "
+           "events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, "
+           "work items, spin locks and the tick count.\n", checks);
+    return 0;
+}

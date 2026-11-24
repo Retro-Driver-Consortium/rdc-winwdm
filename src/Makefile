@@ -129,7 +129,7 @@ build/vxd_queue.o build/vxd_csq.o: build/vxd_%.o: kernel/%.c include/wdm_csq.h k
 build/vxd_worker.o: kernel/vxd_worker.c kernel/queue.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
-build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h | build
+build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
 build/vxd_hmathc.o: host/hmathc.c | build
@@ -152,7 +152,7 @@ build/%.res.o: build/%.o
 	    --rename-section '.data=.text$$data,alloc,load,code,contents' $< $@
 
 .SECONDEXPANSION:
-$(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control.res.o build/vxd_queue.res.o build/vxd_csq.res.o build/vxd_remove_lock.res.o build/vxd_irp.res.o build/vxd_resident.res.o build/vxd_worker.res.o build/vxd_loader.res.o build/host/hmath.res.o build/vxd_hmathc.res.o build/vxd_pci_device.res.o build/vxd_pci_bus.res.o build/check.o build/bitmap.o build/memory.o kernel/vxd.lnk
+$(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control.res.o build/vxd_queue.res.o build/vxd_csq.res.o build/vxd_remove_lock.res.o build/vxd_irp.res.o build/vxd_resident.res.o build/vxd_worker.res.o build/vxd_loader.res.o build/host/hmath.res.o build/vxd_hmathc.res.o build/vxd_pci_device.res.o build/vxd_pci_bus.res.o build/check.o build/bitmap.o build/memory.o $$(VMM2_OBJECTS) kernel/vxd.lnk
 	$(JWLINK) @kernel/vxd.lnk name $@ option map=$(basename $@).map file $(TARGET_OBJ)
 
 $(NT_IMAGES): $$(TARGET_OBJ) build/ntdriver.o build/nt_queue.o build/nt_csq.o build/nt_remove_lock.o build/nt_irp.o build/nt_worker.o build/nt_pci_device.o build/nt_pci_bus.o build/check.o build/bitmap.o build/memory.o
@@ -193,8 +193,10 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	mkdir -p build/DESKTOP
 	makensis -V2 installer/desktop.nsi
 
+# The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test
 check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/portcls_dispatch_test \
-    build/htree_test build/hrundown_test
+    build/htree_test build/hrundown_test $(VMM2_TESTS)
 	./build/bitmap_test
 	./build/csq_test
 	./build/remove_test
@@ -204,6 +206,38 @@ check: build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test 
 	./build/portcls_dispatch_test
 	./build/htree_test
 	./build/hrundown_test
+	for t in $(VMM2_TESTS); do ./$$t || exit 1; done
+
+# Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
+# hosted WDM drivers import, each module built for the VxD and tested on the
+# build host against a stand-in platform of its own test's.
+VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid plat
+VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd2_platasm.obj
+build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h | build
+	$(CC32) $(VMM_CFLAGS) -c $< -o $@
+build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
+	$(NASM) -f win32 $< -o $@
+VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
+build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
+build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
+build/vmm_reg_test: qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
+build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
+build/vmm_pci_test: qa/vmm_pci_test.c kernel/vxd_pci.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
+build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
+build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
+build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
+build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
+build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 
 build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

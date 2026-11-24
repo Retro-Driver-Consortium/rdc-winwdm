@@ -1,0 +1,1586 @@
+/* Stage 2 of the VMM backend: the Plug and Play manager on CONFIGMG
+ * (design record 0004, sections 3.9 to 3.12).
+ *
+ * CONFIGMG gives WINWDM.386 the devnodes whose DevLoader is *WDMKIT
+ * (PNP_NEW_DEVNODE); WINWDM.386 registers itself as their driver, so that
+ * Windows 95 hands the device to nothing else, and starts the WDM driver
+ * named by NTMPDriver on a PDO of its own. Everything that sends IRPs runs
+ * in one WINWDM thread, the PnP thread; CONFIGMG's callbacks only queue
+ * work for it, since they may not wait.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_pnp.h"
+
+#define WK_REG_SZ 1
+#define WK_NAME_CHARS 64
+
+extern PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG registers);
+NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle, PULONG imageSize,
+    PVOID *entry, PULONG imports, PULONG missing,
+    VOID (*note)(PVOID context, const char *module, const char *name), PVOID context);
+
+enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
+enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_SHUTDOWN,
+    REQUEST_QUERY, REQUEST_CANCEL };
+/* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
+enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
+enum { REQUEST_PREREMOVE = 20 };
+
+typedef struct _WK_IMAGE {
+    struct _WK_IMAGE *Next;
+    char File[WK_NAME_CHARS];
+    PUCHAR Base;
+    ULONG Pages;
+    ULONG Size;
+    PDRIVER_OBJECT Driver;
+    UNICODE_STRING RegistryPath;
+    NTSTATUS EntryStatus;
+    ULONG Devices;
+} WK_IMAGE;
+
+typedef struct _WK_NODE {
+    struct _WK_NODE *Next;
+    struct _WK_NODE *Parent;
+    WK_DEVNODE Devnode;
+    PDEVICE_OBJECT Pdo;
+    BOOLEAN OwnPdo;
+    BOOLEAN Present;
+    BOOLEAN StartPending;
+    BOOLEAN Enumerator;
+    BOOLEAN Added;                     /* AddDevice done: the stack exists */
+    BOOLEAN QueryStop, QueryRemove;    /* a query the stack agreed to is outstanding */
+    UCHAR State;
+    WK_IMAGE *Image;
+    char Driver[WK_NAME_CHARS];
+    char DeviceId[200];
+    WK_CMCONFIG Config;
+    ULONG Bus, Device, Function;
+    BOOLEAN PciKnown;
+    PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
+    DEVICE_CAPABILITIES Capabilities;
+    ULONG Number;
+} WK_NODE;
+
+/* A request CONFIGMG's call waits for. Two owners, the waiting caller and
+ * the request; the last to let go frees it. A caller that stops waiting
+ * marks it withdrawn: the PnP thread then skips it if it has not begun,
+ * or finishes it and reports late in the log. */
+typedef struct {
+    NTSTATUS Status;
+    volatile LONG Done;
+    volatile LONG Withdrawn;
+    volatile LONG Committed;           /* past the point of no return: no longer withdrawable */
+    LONG Owners;
+} WK_SYNC;
+
+typedef struct {
+    LIST_ENTRY Entry;
+    UCHAR Kind;
+    WK_NODE *Node;
+    ULONG Argument;
+    WK_SYNC *Sync;                     /* NULL for work nobody waits for */
+} WK_REQUEST;
+
+typedef struct _WK_INTERFACE {
+    struct _WK_INTERFACE *Next;
+    UNICODE_STRING Link;               /* \??\WDMIF#... */
+    UNICODE_STRING Device;             /* \Device\WinWdmIf<n>, the PDO's name for it */
+    PDEVICE_OBJECT Pdo;
+    BOOLEAN Enabled;
+} WK_INTERFACE;
+
+static WK_NODE *nodes;
+static WK_IMAGE *images;
+static WK_INTERFACE *interfaces;
+static LIST_ENTRY requests;
+static KEVENT requestEvent;
+static PDRIVER_OBJECT pnpDriver;
+static BOOLEAN initialized, filesReady;
+static volatile LONG shutdownDone;
+static ULONG nodeCount, interfaceCount;
+
+static const GUID busInterfaceStandard = { 0x496b8280, 0x6f25, 0x11d0, { 0xbe, 0xaf, 0x08, 0x00, 0x2b, 0xe2, 0x09, 0x2f } };
+static const GUID busTypePci = { 0xc8ebdfb0, 0xb510, 0x11d0, { 0x80, 0xe5, 0x00, 0xa0, 0xc9, 0x25, 0x42, 0xe3 } };
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+static VOID plog(PCSTR format, ...)
+{
+    char line[256];
+    va_list arguments;
+    va_start(arguments, format);
+    WkFormat(line, sizeof(line), format, arguments);
+    va_end(arguments);
+    WkPlatDebug("WINWDM PnP: ");
+    WkPlatDebug(line);
+    WkPlatDebug("\r\n");
+}
+
+static VOID zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
+static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
+static ULONG length(const char *s) { ULONG n = 0; while (s[n]) ++n; return n; }
+static ULONG wideLength(PCWSTR s) { ULONG n = 0; while (s[n]) ++n; return n; }
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static BOOLEAN sameGuid(const GUID *a, const GUID *b)
+{
+    const UCHAR *x = (const UCHAR *)a, *y = (const UCHAR *)b;
+    ULONG i;
+    for (i = 0; i < sizeof(GUID); ++i) if (x[i] != y[i]) return FALSE;
+    return TRUE;
+}
+static BOOLEAN same(const char *a, const char *b)
+{
+    while (*a && lower(*a) == lower(*b)) ++a, ++b;
+    return lower(*a) == lower(*b);
+}
+
+static VOID append(char *target, ULONG bytes, const char *text)
+{
+    ULONG n = length(target);
+    while (*text && n + 1 < bytes) target[n++] = *text++;
+    target[n] = 0;
+}
+
+/* A NUL-terminated ANSI string as a pool-allocated wide one. */
+/* NULL for a character above 7Fh: registry text is converted as ASCII only
+ * (record 0004, section 3.8, D11). */
+static PWSTR widen(const char *text)
+{
+    ULONG n = length(text), i;
+    for (i = 0; i < n; ++i) if ((UCHAR)text[i] > 0x7f) return NULL;
+    PWSTR w = WkPoolAllocate((n + 1) * sizeof(WCHAR));
+    if (!w) return NULL;
+    for (i = 0; i < n; ++i) w[i] = (UCHAR)text[i];
+    return w;
+}
+
+static BOOLEAN wideEqual(PCUNICODE_STRING a, PCUNICODE_STRING b)
+{
+    USHORT i;
+    if (a->Length != b->Length) return FALSE;
+    for (i = 0; i < a->Length / 2; ++i) {
+        WCHAR x = a->Buffer[i], y = b->Buffer[i];
+        if (x >= 'a' && x <= 'z') x = (WCHAR)(x - 32);
+        if (y >= 'a' && y <= 'z') y = (WCHAR)(y - 32);
+        if (x != y) return FALSE;
+    }
+    return TRUE;
+}
+
+static WK_NODE *nodeOfPdo(PDEVICE_OBJECT pdo)
+{
+    WK_NODE *node;
+    PDEVICE_OBJECT bottom = pdo ? WkIoBottom(pdo) : NULL;
+    for (node = nodes; node; node = node->Next)
+        if (node->State != NODE_REMOVED && (node->Pdo == pdo || node->Pdo == bottom)) return node;
+    return NULL;
+}
+
+static WK_NODE *nodeOfDevnode(WK_DEVNODE devnode)
+{
+    WK_NODE *node;
+    for (node = nodes; node; node = node->Next)
+        if (node->State != NODE_REMOVED && node->Devnode == devnode) return node;
+    return NULL;
+}
+
+static BOOLEAN queueWithResult(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYNC *sync)
+{
+    WK_REQUEST *request = WkPoolAllocate(sizeof(*request));
+    ULONG token;
+    if (!request) {
+        plog("no memory to queue request %u", kind);
+        return FALSE;
+    }
+    request->Kind = kind;
+    request->Node = node;
+    request->Argument = argument;
+    request->Sync = sync;
+    token = WkPlatDisable();
+    request->Entry.Flink = &requests;
+    request->Entry.Blink = requests.Blink;
+    requests.Blink->Flink = &request->Entry;
+    requests.Blink = &request->Entry;
+    WkPlatRestore(token);
+    WvKeSetEvent(&requestEvent, 0, FALSE);
+    return TRUE;
+}
+
+static VOID queue(UCHAR kind, WK_NODE *node) { queueWithResult(kind, node, 0, NULL); }
+
+static VOID releaseSync(WK_SYNC *sync)
+{
+    ULONG token = WkPlatDisable();
+    LONG left = --sync->Owners;
+    WkPlatRestore(token);
+    if (!left) WkPoolFree(sync);
+}
+
+/* ------------------------------------------------------------------ */
+/* IRPs to a stack                                                     */
+/* ------------------------------------------------------------------ */
+
+/* A Plug and Play or power IRP for the top of node's stack; the caller
+ * fills the stack location, sends it with send() and frees it. NULL when
+ * the node has no stack any more (a request queued before its removal). */
+static PIRP pnpIrp(WK_NODE *node, UCHAR major, UCHAR minor)
+{
+    PDEVICE_OBJECT top;
+    PIRP irp;
+    PIO_STACK_LOCATION stack;
+    if (!node || !node->Pdo || node->State == NODE_REMOVED) return NULL;
+    top = WvIoGetAttachedDevice(node->Pdo);
+    irp = WvIoAllocateIrp(top->StackSize, FALSE);
+    if (!irp) return NULL;
+    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;   /* NT's rule for PnP IRPs */
+    irp->IoStatus.Information = 0;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = major;
+    stack->MinorFunction = minor;
+    return irp;
+}
+
+static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
+{
+    NTSTATUS status = WkIoSendAndWait(node->Pdo, irp);
+    if (information) *information = irp->IoStatus.Information;
+    WvIoFreeIrp(irp);
+    return status;
+}
+
+static NTSTATUS simplePnp(WK_NODE *node, UCHAR minor)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_PNP, minor);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    return send(node, irp, NULL);
+}
+
+static NTSTATUS systemPower(WK_NODE *node, SYSTEM_POWER_STATE state, POWER_ACTION action)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    PIO_STACK_LOCATION stack;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->Parameters.Power.Type = SystemPowerState;
+    stack->Parameters.Power.State.SystemState = state;
+    stack->Parameters.Power.ShutdownType = action;
+    return send(node, irp, NULL);
+}
+
+static PWSTR queryId(WK_NODE *node, BUS_QUERY_ID_TYPE type)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_ID);
+    ULONG_PTR information = 0;
+    if (!irp) return NULL;
+    IoGetNextIrpStackLocation(irp)->Parameters.QueryId.IdType = type;
+    if (!NT_SUCCESS(send(node, irp, &information))) return NULL;
+    return (PWSTR)information;
+}
+
+static PWSTR queryText(WK_NODE *node)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_DEVICE_TEXT);
+    ULONG_PTR information = 0;
+    if (!irp) return NULL;
+    IoGetNextIrpStackLocation(irp)->Parameters.QueryDeviceText.DeviceTextType = DeviceTextDescription;
+    IoGetNextIrpStackLocation(irp)->Parameters.QueryDeviceText.LocaleId = 0x409;
+    if (!NT_SUCCESS(send(node, irp, &information))) return NULL;
+    return (PWSTR)information;
+}
+
+static NTSTATUS queryCapabilities(WK_NODE *node)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_CAPABILITIES);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    zero(&node->Capabilities, sizeof(node->Capabilities));
+    node->Capabilities.Size = sizeof(DEVICE_CAPABILITIES);
+    node->Capabilities.Version = 1;
+    node->Capabilities.Address = 0xffffffffUL;
+    node->Capabilities.UINumber = 0xffffffffUL;
+    IoGetNextIrpStackLocation(irp)->Parameters.DeviceCapabilities.Capabilities = &node->Capabilities;
+    return send(node, irp, NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* Images                                                              */
+/* ------------------------------------------------------------------ */
+
+static VOID noteMissing(PVOID context, const char *module, const char *name)
+{
+    (void)context;
+    plog("missing import %s!%s", module, name);
+}
+
+static WK_IMAGE *loadImage(WK_NODE *node)
+{
+    static const char *folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
+    WK_IMAGE *image;
+    char path[260];
+    ULONG file = 0, size = 0, imports = 0, missing = 0, f, done;
+    PUCHAR bytes;
+    PVOID entry = NULL;
+    NTSTATUS status;
+    for (image = images; image; image = image->Next)
+        if (same(image->File, node->Driver)) return image;
+    for (f = 0; f < 2 && !file; ++f) {
+        path[0] = 0;
+        append(path, sizeof(path), WkWindowsDirectory());
+        append(path, sizeof(path), folders[f]);
+        append(path, sizeof(path), node->Driver);
+        file = WkFileOpen(path);
+    }
+    if (!file) {
+        plog("%s not found under SYSTEM32\\DRIVERS or SYSTEM", node->Driver);
+        return NULL;
+    }
+    plog("loading %s", path);
+    size = WkFileSize(file);
+    bytes = size && size < 8 * 1024 * 1024 ? WkPoolAllocate(size) : NULL;
+    for (done = 0; bytes && done < size; ) {
+        ULONG n = WkFileRead(file, done, bytes + done, size - done > 32768 ? 32768 : size - done);
+        if (!n) break;
+        done += n;
+    }
+    WkFileClose(file);
+    if (!bytes || done != size) {
+        plog("%s: read %lu of %lu bytes", node->Driver, done, size);
+        WkPoolFree(bytes);
+        return NULL;
+    }
+    image = WkPoolAllocate(sizeof(*image));
+    if (!image) {
+        WkPoolFree(bytes);
+        return NULL;
+    }
+    copy(image->File, node->Driver, length(node->Driver) + 1);
+    status = WkLoaderMap(bytes, size, &image->Base, &image->Pages, &image->Size, &entry,
+        &imports, &missing, noteMissing, NULL);
+    WkPoolFree(bytes);
+    plog("%s: map status %08lx, %lu bytes at %p, %lu imports, %lu missing",
+        node->Driver, status, image->Size, image->Base, imports, missing);
+    image->Next = images;
+    images = image;
+    if (!NT_SUCCESS(status) || missing) {
+        image->EntryStatus = NT_SUCCESS(status) ? STATUS_PROCEDURE_NOT_FOUND : status;
+        return image;
+    }
+    {
+        WCHAR name[WK_NAME_CHARS + 8];
+        static const char prefix[] = "\\Driver\\";
+        ULONG i, n = 0;
+        for (i = 0; prefix[i]; ++i) name[n++] = (WCHAR)prefix[i];
+        for (i = 0; node->Driver[i] && node->Driver[i] != '.' && n < WK_NAME_CHARS + 6; ++i)
+            name[n++] = (WCHAR)node->Driver[i];
+        name[n] = 0;
+        image->Driver = WkIoCreateDriver(name);
+    }
+    if (!image->Driver) {
+        image->EntryStatus = STATUS_INSUFFICIENT_RESOURCES;
+        return image;
+    }
+    image->Driver->DriverStart = image->Base;
+    image->Driver->DriverSize = image->Size;
+    image->Driver->DriverInit = (PDRIVER_INITIALIZE)entry;
+    /* The devnode's software key in the form Windows 98's NTKERN gives it,
+     * relative to HKEY_LOCAL_MACHINE with no \Registry prefix: drivers that
+     * tell Windows 9x from NT read it so (record 0004, sections 3.8, 3.15). */
+    {
+        char key[200];
+        char full[240];
+        full[0] = 0;
+        key[0] = 0;
+        if (WkCmGetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS)
+            append(full, sizeof(full), key);
+        else
+            append(full, sizeof(full), "System\\CurrentControlSet\\Services\\WinWdm");
+        image->RegistryPath.Buffer = widen(full);
+        image->RegistryPath.Length = (USHORT)(length(full) * sizeof(WCHAR));
+        image->RegistryPath.MaximumLength = (USHORT)(image->RegistryPath.Length + sizeof(WCHAR));
+        plog("%s: DriverEntry with %s", node->Driver, full);
+    }
+    image->EntryStatus = ((PDRIVER_INITIALIZE)entry)(image->Driver, &image->RegistryPath);
+    plog("%s: DriverEntry returned %08lx", node->Driver, image->EntryStatus);
+    return image;
+}
+
+/* ------------------------------------------------------------------ */
+/* The PDO stage 2 gives a devnode CONFIGMG owns                        */
+/* ------------------------------------------------------------------ */
+
+static ULONG NTAPI busGetData(PVOID context, ULONG type, PVOID buffer, ULONG offset, ULONG bytes)
+{
+    WK_NODE *node = context;
+    if (type != PCI_WHICHSPACE_CONFIG || !node->PciKnown) return 0;
+    return WkPciRead(node->Bus, node->Device, node->Function, offset, buffer, bytes);
+}
+
+static ULONG NTAPI busSetData(PVOID context, ULONG type, PVOID buffer, ULONG offset, ULONG bytes)
+{
+    WK_NODE *node = context;
+    if (type != PCI_WHICHSPACE_CONFIG || !node->PciKnown) return 0;
+    return WkPciWrite(node->Bus, node->Device, node->Function, offset, buffer, bytes);
+}
+
+static BOOLEAN NTAPI busTranslate(PVOID context, PHYSICAL_ADDRESS address, ULONG bytes, PULONG space, PPHYSICAL_ADDRESS translated)
+{
+    (void)context; (void)bytes; (void)space;
+    *translated = address;             /* the PC's buses map one to one */
+    return TRUE;
+}
+
+static PDMA_ADAPTER NTAPI busDmaAdapter(PVOID context, PDEVICE_DESCRIPTION description, PULONG registers)
+{
+    WK_NODE *node = context;
+    return WvIoGetDmaAdapter(node->Pdo, description, registers);
+}
+
+static VOID NTAPI busReference(PVOID context) { (void)context; }
+
+static PWSTR pciIds(WK_NODE *node, BOOLEAN hardware)
+{
+    UCHAR config[64];
+    ULONG chars;
+    PWSTR ids;
+    if (!node->PciKnown || WkPciRead(node->Bus, node->Device, node->Function, 0, config, sizeof(config)) != sizeof(config))
+        return NULL;
+    chars = WkPnpPciIds(config, hardware, NULL, 0);
+    ids = WkPoolAllocate(chars * sizeof(WCHAR));
+    if (ids) WkPnpPciIds(config, hardware, ids, chars);
+    return ids;
+}
+
+static PWSTR copyWide(PCWSTR source, ULONG chars)
+{
+    PWSTR w = WkPoolAllocate(chars * sizeof(WCHAR));
+    if (w) copy(w, source, chars * sizeof(WCHAR));
+    return w;
+}
+
+static NTSTATUS completePdo(PIRP irp, NTSTATUS status, ULONG_PTR information)
+{
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = information;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static NTSTATUS NTAPI pdoPnp(PDEVICE_OBJECT pdo, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    WK_NODE *node = WkIoExtra(pdo)->PnpNode;
+    NTSTATUS status = irp->IoStatus.Status;
+    ULONG_PTR information = irp->IoStatus.Information;
+    switch (stack->MinorFunction) {
+    case IRP_MN_START_DEVICE:
+        /* Memory, I/O and bus mastering on, as NT's PCI driver leaves a
+         * started function. */
+        if (node->PciKnown) {
+            USHORT command = 0;
+            WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2);
+            command |= 7;
+            WkPciWrite(node->Bus, node->Device, node->Function, 4, &command, 2);
+        }
+        status = STATUS_SUCCESS;
+        break;
+    case IRP_MN_QUERY_STOP_DEVICE: case IRP_MN_STOP_DEVICE: case IRP_MN_CANCEL_STOP_DEVICE:
+    case IRP_MN_QUERY_REMOVE_DEVICE: case IRP_MN_CANCEL_REMOVE_DEVICE: case IRP_MN_REMOVE_DEVICE:
+    case IRP_MN_SURPRISE_REMOVAL:
+        status = STATUS_SUCCESS;
+        break;
+    case IRP_MN_QUERY_CAPABILITIES: {
+        PDEVICE_CAPABILITIES c = stack->Parameters.DeviceCapabilities.Capabilities;
+        ULONG i;
+        c->DeviceD1 = c->DeviceD2 = FALSE;
+        c->LockSupported = c->EjectSupported = c->Removable = c->DockDevice = FALSE;
+        c->UniqueID = FALSE;
+        c->SilentInstall = TRUE;
+        c->SurpriseRemovalOK = FALSE;
+        c->Address = node->PciKnown ? (node->Device << 16) | node->Function : 0xffffffffUL;
+        c->UINumber = 0xffffffffUL;
+        for (i = 0; i < PowerSystemMaximum; ++i) c->DeviceState[i] = PowerDeviceD3;
+        c->DeviceState[PowerSystemWorking] = PowerDeviceD0;
+        c->SystemWake = PowerSystemUnspecified;
+        c->DeviceWake = PowerDeviceUnspecified;
+        status = STATUS_SUCCESS;
+        break;
+    }
+    case IRP_MN_QUERY_ID: {
+        PWSTR id = NULL;
+        switch (stack->Parameters.QueryId.IdType) {
+        case BusQueryDeviceID: {
+            PWSTR hardware = pciIds(node, TRUE);
+            if (hardware) { id = copyWide(hardware, wideLength(hardware) + 1); WkPoolFree(hardware); }
+            break;
+        }
+        case BusQueryInstanceID: {
+            char text[8];
+            text[0] = '0';
+            text[1] = 0;
+            if (node->PciKnown) {
+                text[0] = "0123456789ABCDEF"[(node->Bus >> 4) & 15];
+                text[1] = "0123456789ABCDEF"[node->Bus & 15];
+                text[2] = "0123456789ABCDEF"[(node->Device >> 4) & 15];
+                text[3] = "0123456789ABCDEF"[node->Device & 15];
+                text[4] = "0123456789ABCDEF"[node->Function & 15];
+                text[5] = 0;
+            }
+            id = widen(text);
+            break;
+        }
+        case BusQueryHardwareIDs: id = pciIds(node, TRUE); break;
+        case BusQueryCompatibleIDs: id = pciIds(node, FALSE); break;
+        default: break;
+        }
+        if (id) { status = STATUS_SUCCESS; information = (ULONG_PTR)id; }
+        break;
+    }
+    case IRP_MN_QUERY_DEVICE_TEXT:
+        if (stack->Parameters.QueryDeviceText.DeviceTextType == DeviceTextDescription && node->Description) {
+            information = (ULONG_PTR)copyWide(node->Description, wideLength(node->Description) + 1);
+            status = information ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+        }
+        break;
+    case IRP_MN_QUERY_RESOURCES: {
+        ULONG bytes = WkPnpBuildResources(&node->Config, node->Bus, FALSE, NULL, 0);
+        PCM_RESOURCE_LIST list = bytes ? WkPoolAllocate(bytes) : NULL;
+        if (list) {
+            WkPnpBuildResources(&node->Config, node->Bus, FALSE, list, bytes);
+            status = STATUS_SUCCESS;
+            information = (ULONG_PTR)list;
+        } else if (!bytes) status = STATUS_SUCCESS, information = 0;
+        break;
+    }
+    case IRP_MN_QUERY_RESOURCE_REQUIREMENTS: {
+        ULONG slot = (node->Device & 31) | ((node->Function & 7) << 5);
+        ULONG bytes = WkPnpBuildRequirements(&node->Config, node->Bus, slot, NULL, 0);
+        PIO_RESOURCE_REQUIREMENTS_LIST list = WkPoolAllocate(bytes);
+        if (list) {
+            WkPnpBuildRequirements(&node->Config, node->Bus, slot, list, bytes);
+            status = STATUS_SUCCESS;
+            information = (ULONG_PTR)list;
+        }
+        break;
+    }
+    case IRP_MN_FILTER_RESOURCE_REQUIREMENTS:
+        break;                         /* the bus driver passes the list as it is */
+    case IRP_MN_QUERY_BUS_INFORMATION: {
+        PPNP_BUS_INFORMATION info = WkPoolAllocate(sizeof(*info));
+        if (info) {
+            info->BusTypeGuid = busTypePci;
+            info->LegacyBusType = PCIBus;
+            info->BusNumber = node->Bus;
+            status = STATUS_SUCCESS;
+            information = (ULONG_PTR)info;
+        }
+        break;
+    }
+    case IRP_MN_READ_CONFIG: case IRP_MN_WRITE_CONFIG:
+        if (stack->Parameters.ReadWriteConfig.WhichSpace == PCI_WHICHSPACE_CONFIG && node->PciKnown) {
+            information = stack->MinorFunction == IRP_MN_READ_CONFIG
+                ? WkPciRead(node->Bus, node->Device, node->Function, stack->Parameters.ReadWriteConfig.Offset,
+                    stack->Parameters.ReadWriteConfig.Buffer, stack->Parameters.ReadWriteConfig.Length)
+                : WkPciWrite(node->Bus, node->Device, node->Function, stack->Parameters.ReadWriteConfig.Offset,
+                    stack->Parameters.ReadWriteConfig.Buffer, stack->Parameters.ReadWriteConfig.Length);
+            status = information == stack->Parameters.ReadWriteConfig.Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        } else status = STATUS_INVALID_PARAMETER;
+        break;
+    case IRP_MN_QUERY_INTERFACE: {
+        const GUID *type = stack->Parameters.QueryInterface.InterfaceType;
+        if (type && sameGuid(type, &busInterfaceStandard) &&
+            stack->Parameters.QueryInterface.Size >= sizeof(BUS_INTERFACE_STANDARD)) {
+            PBUS_INTERFACE_STANDARD bus = (PBUS_INTERFACE_STANDARD)stack->Parameters.QueryInterface.Interface;
+            bus->Size = sizeof(*bus);
+            bus->Version = 1;
+            bus->Context = node;
+            bus->InterfaceReference = busReference;
+            bus->InterfaceDereference = busReference;
+            bus->TranslateBusAddress = busTranslate;
+            bus->GetDmaAdapter = busDmaAdapter;
+            bus->SetBusData = busSetData;
+            bus->GetBusData = busGetData;
+            status = STATUS_SUCCESS;
+        }
+        break;
+    }
+    case IRP_MN_QUERY_DEVICE_RELATIONS:
+        if (stack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation) {
+            PDEVICE_RELATIONS relations = WkPoolAllocate(sizeof(DEVICE_RELATIONS));
+            if (relations) {
+                relations->Count = 1;
+                relations->Objects[0] = pdo;
+                WkObjectReference(pdo);
+                status = STATUS_SUCCESS;
+                information = (ULONG_PTR)relations;
+            }
+        }
+        break;
+    case IRP_MN_QUERY_PNP_DEVICE_STATE:
+        status = STATUS_SUCCESS;
+        break;
+    default:
+        break;
+    }
+    return completePdo(irp, status, information);
+}
+
+static NTSTATUS NTAPI pdoPower(PDEVICE_OBJECT pdo, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    NTSTATUS status = irp->IoStatus.Status;
+    (void)pdo;
+    if (stack->MinorFunction == IRP_MN_SET_POWER || stack->MinorFunction == IRP_MN_QUERY_POWER)
+        status = STATUS_SUCCESS;
+    else if (stack->MinorFunction == IRP_MN_WAIT_WAKE)
+        status = STATUS_NOT_SUPPORTED;
+    return completePdo(irp, status, irp->IoStatus.Information);
+}
+
+static NTSTATUS NTAPI pdoOther(PDEVICE_OBJECT pdo, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    (void)pdo;
+    if (stack->MajorFunction == IRP_MJ_SYSTEM_CONTROL)
+        return completePdo(irp, irp->IoStatus.Status, irp->IoStatus.Information);
+    return completePdo(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+}
+
+static BOOLEAN createOwnPdo(WK_NODE *node)
+{
+    PDEVICE_OBJECT pdo;
+    WCHAR name[32];
+    UNICODE_STRING string;
+    static const char prefix[] = "\\Device\\WinWdmPdo";
+    ULONG i, n = 0, number = node->Number;
+    for (i = 0; prefix[i]; ++i) name[n++] = (WCHAR)prefix[i];
+    name[n++] = (WCHAR)('0' + number / 100 % 10);
+    name[n++] = (WCHAR)('0' + number / 10 % 10);
+    name[n++] = (WCHAR)('0' + number % 10);
+    name[n] = 0;
+    string.Buffer = name;
+    string.Length = (USHORT)(n * sizeof(WCHAR));
+    string.MaximumLength = (USHORT)(string.Length + sizeof(WCHAR));
+    /* Named through IoCreateDevice, so that IoDeleteDevice takes the name
+     * out of the name space with the device. */
+    if (!NT_SUCCESS(WvIoCreateDevice(pnpDriver, 0, &string, FILE_DEVICE_UNKNOWN, 0, FALSE, &pdo)))
+        return FALSE;
+    pdo->Flags |= DO_BUS_ENUMERATED_DEVICE;
+    pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    WkIoExtra(pdo)->PnpNode = node;
+    node->Pdo = pdo;
+    node->OwnPdo = TRUE;
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Starting, relations, removal                                        */
+/* ------------------------------------------------------------------ */
+
+static VOID readDescription(WK_NODE *node)
+{
+    char text[128];
+    unsigned long bytes = sizeof(text);
+    if (node->Description) return;
+    if (WkCmReadRegistryValue(node->Devnode, NULL, "DeviceDesc", WK_REG_SZ, text, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS) {
+        text[sizeof(text) - 1] = 0;
+        node->Description = widen(text);
+    }
+}
+
+static VOID startNode(WK_NODE *node)
+{
+    NTSTATUS status;
+    ULONG raw, translated;
+    PCM_RESOURCE_LIST rawList = NULL, translatedList = NULL;
+    PDRIVER_ADD_DEVICE addDevice;
+    if (node->State == NODE_STARTED) return;
+    if (!filesReady) {
+        node->StartPending = TRUE;
+        return;
+    }
+    node->StartPending = FALSE;
+    if (!node->Image) node->Image = loadImage(node);
+    if (!node->Image || !node->Image->Driver || !NT_SUCCESS(node->Image->EntryStatus)) {
+        plog("%s: not started (%s)", node->DeviceId, node->Image ? "DriverEntry or imports failed" : "no image");
+        node->State = NODE_FAILED;
+        return;
+    }
+    if (!node->Pdo && !createOwnPdo(node)) {
+        node->State = NODE_FAILED;
+        return;
+    }
+    readDescription(node);
+    /* A stopped stack keeps its FDO: a restart is START_DEVICE alone, with
+     * the configuration CONFIGMG gave again. */
+    if (!node->Added) {
+        addDevice = node->Image->Driver->DriverExtension->AddDevice;
+        if (!addDevice) {
+            plog("%s: the driver has no AddDevice", node->DeviceId);
+            node->State = NODE_FAILED;
+            return;
+        }
+        status = addDevice(node->Image->Driver, node->Pdo);
+        plog("%s: AddDevice %08lx", node->DeviceId, status);
+        if (!NT_SUCCESS(status)) {
+            node->State = NODE_FAILED;
+            return;
+        }
+        node->Added = TRUE;
+        ++node->Image->Devices;
+    } else
+        plog("%s: restart on the existing stack", node->DeviceId);
+    raw = WkPnpBuildResources(&node->Config, node->Bus, FALSE, NULL, 0);
+    translated = WkPnpBuildResources(&node->Config, node->Bus, TRUE, NULL, 0);
+    if (raw) {
+        ULONG slot = (node->Device & 31) | ((node->Function & 7) << 5);
+        ULONG need = WkPnpBuildRequirements(&node->Config, node->Bus, slot, NULL, 0);
+        PIO_RESOURCE_REQUIREMENTS_LIST requirements = WkPoolAllocate(need);
+        PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_FILTER_RESOURCE_REQUIREMENTS);
+        ULONG_PTR information = 0;
+        if (requirements && irp) {
+            WkPnpBuildRequirements(&node->Config, node->Bus, slot, requirements, need);
+            irp->IoStatus.Information = (ULONG_PTR)requirements;
+            IoGetNextIrpStackLocation(irp)->Parameters.FilterResourceRequirements.IoResourceRequirementList = requirements;
+            status = send(node, irp, &information);
+            plog("%s: FILTER_RESOURCE_REQUIREMENTS %08lx", node->DeviceId, status);
+            /* A driver that replaced the list freed ours; free what is left. */
+            if (information && information != (ULONG_PTR)requirements) WkPoolFree((PVOID)information);
+            else WkPoolFree(requirements);
+        } else {
+            WkPoolFree(requirements);
+            if (irp) WvIoFreeIrp(irp);
+        }
+        rawList = WkPoolAllocate(raw);
+        translatedList = WkPoolAllocate(translated);
+        if (!rawList || !translatedList) {
+            WkPoolFree(rawList);
+            WkPoolFree(translatedList);
+            node->State = NODE_FAILED;
+            return;
+        }
+        WkPnpBuildResources(&node->Config, node->Bus, FALSE, rawList, raw);
+        WkPnpBuildResources(&node->Config, node->Bus, TRUE, translatedList, translated);
+        {
+            ULONG i;
+            for (i = 0; i < node->Config.wNumMemWindows && i < WK_MAX_MEM_REGISTERS; ++i)
+                plog("%s: memory %08lx length %08lx", node->DeviceId, node->Config.dMemBase[i], node->Config.dMemLength[i]);
+            for (i = 0; i < node->Config.wNumIOPorts && i < WK_MAX_IO_PORTS; ++i)
+                plog("%s: ports %04x length %04x", node->DeviceId, node->Config.wIOPortBase[i], node->Config.wIOPortLength[i]);
+            for (i = 0; i < node->Config.wNumIRQs && i < WK_MAX_IRQS; ++i)
+                plog("%s: IRQ %u attributes %02x", node->DeviceId, node->Config.bIRQRegisters[i], node->Config.bIRQAttrib[i]);
+        }
+    }
+    {
+        PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_START_DEVICE);
+        if (!irp) status = STATUS_INSUFFICIENT_RESOURCES;
+        else {
+            IoGetNextIrpStackLocation(irp)->Parameters.StartDevice.AllocatedResources = rawList;
+            IoGetNextIrpStackLocation(irp)->Parameters.StartDevice.AllocatedResourcesTranslated = translatedList;
+            status = send(node, irp, NULL);
+        }
+    }
+    WkPoolFree(rawList);
+    WkPoolFree(translatedList);
+    plog("%s: START_DEVICE %08lx", node->DeviceId, status);
+    if (!NT_SUCCESS(status)) {
+        node->State = NODE_FAILED;
+        return;
+    }
+    node->State = NODE_STARTED;
+    plog("%s: QUERY_CAPABILITIES %08lx", node->DeviceId, queryCapabilities(node));
+    plog("%s: QUERY_PNP_DEVICE_STATE %08lx", node->DeviceId, simplePnp(node, IRP_MN_QUERY_PNP_DEVICE_STATE));
+    plog("%s: system power S0 %08lx", node->DeviceId, systemPower(node, PowerSystemWorking, PowerActionNone));
+    queue(REQUEST_RELATIONS, node);
+}
+
+static VOID freeNodeIds(WK_NODE *node)
+{
+    WkPoolFree(node->IdDevice);
+    WkPoolFree(node->IdInstance);
+    WkPoolFree(node->IdHardware);
+    WkPoolFree(node->IdCompatible);
+    WkPoolFree(node->Description);
+    node->IdDevice = node->IdInstance = node->IdHardware = node->IdCompatible = node->Description = NULL;
+}
+
+static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
+{
+    WK_NODE *child;
+    for (child = nodes; child; child = child->Next)
+        if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
+    if (node->State == NODE_STARTED || node->State == NODE_STOPPED) {
+        if (surprise) plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
+        plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+        if (node->Image && node->Image->Devices) --node->Image->Devices;
+    } else if (node->Pdo && !node->OwnPdo)
+        plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    node->State = NODE_REMOVED;
+    if (node->Devnode && node->Parent) WkCmRemoveSubTree(node->Devnode, 0);
+    if (node->Pdo) {
+        if (node->OwnPdo) WvIoDeleteDevice(node->Pdo);
+        else WkObjectDereference(node->Pdo);   /* the relations' reference */
+        node->Pdo = NULL;
+    }
+    freeNodeIds(node);
+}
+
+static VOID newChild(WK_NODE *parent, PDEVICE_OBJECT pdo)
+{
+    WK_NODE *node = WkPoolAllocate(sizeof(*node));
+    if (!node) {
+        WkObjectDereference(pdo);
+        return;
+    }
+    node->Parent = parent;
+    node->Pdo = pdo;
+    node->Present = TRUE;
+    node->State = NODE_NEW;
+    node->Number = ++nodeCount;
+    node->Next = nodes;
+    nodes = node;
+    node->IdDevice = queryId(node, BusQueryDeviceID);
+    node->IdInstance = queryId(node, BusQueryInstanceID);
+    node->IdHardware = queryId(node, BusQueryHardwareIDs);
+    node->IdCompatible = queryId(node, BusQueryCompatibleIDs);
+    node->Description = queryText(node);
+    queryCapabilities(node);
+    if (!node->IdInstance) node->IdInstance = widen("0");
+    if (!node->IdDevice || !WkPnpDevnodeId(node->IdDevice, node->IdInstance, node->DeviceId, sizeof(node->DeviceId))) {
+        plog("child of %s gave no device id", parent->DeviceId);
+        node->DeviceId[0] = 0;
+        return;
+    }
+    {
+        char ids[200];
+        if (node->IdHardware && WkPnpMultiToComma(node->IdHardware, ids, sizeof(ids)))
+            plog("child %s of %s: hardware ids %s", node->DeviceId, parent->DeviceId, ids);
+        else
+            plog("child %s of %s", node->DeviceId, parent->DeviceId);
+    }
+}
+
+static WK_CONFIGRET __cdecl enumHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags);
+
+static VOID relations(WK_NODE *node)
+{
+    PIRP irp;
+    ULONG_PTR information = 0;
+    PDEVICE_RELATIONS list;
+    NTSTATUS status;
+    WK_NODE *child;
+    BOOLEAN changed = FALSE;
+    ULONG i;
+    /* A request queued before the node stopped or went is stale now. */
+    if (node->State != NODE_STARTED || !node->Pdo) return;
+    irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_DEVICE_RELATIONS);
+    if (!irp) return;
+    IoGetNextIrpStackLocation(irp)->Parameters.QueryDeviceRelations.Type = BusRelations;
+    status = send(node, irp, &information);
+    list = (PDEVICE_RELATIONS)information;
+    plog("%s: BusRelations %08lx, %lu device(s)", node->DeviceId, status, NT_SUCCESS(status) && list ? list->Count : 0);
+    /* Only an answer changes the set of children: a failed query (or no
+     * bus driver at all) leaves them as they are. */
+    if (!NT_SUCCESS(status)) return;
+    for (child = nodes; child; child = child->Next)
+        if (child->Parent == node) child->Present = FALSE;
+    if (list) {
+        for (i = 0; i < list->Count; ++i) {
+            for (child = nodes; child; child = child->Next)
+                if (child->Parent == node && child->Pdo == list->Objects[i] && child->State != NODE_REMOVED) break;
+            if (child) {
+                child->Present = TRUE;
+                WkObjectDereference(list->Objects[i]);
+            } else {
+                newChild(node, list->Objects[i]);
+                changed = TRUE;
+            }
+        }
+        WkPoolFree(list);
+    }
+    for (child = nodes; child; child = child->Next)
+        if (child->Parent == node && !child->Present && child->State != NODE_REMOVED) {
+            plog("%s: gone", child->DeviceId);
+            removeNode(child, TRUE);
+            changed = TRUE;
+        }
+    if (changed && node->Devnode) {
+        if (!node->Enumerator) {
+            WK_CONFIGRET r = WkCmRegisterEnumerator(node->Devnode, enumHandler, WK_CM_REGISTER_ENUMERATOR_SOFTWARE);
+            node->Enumerator = r == WK_CR_SUCCESS;
+            plog("%s: Register_Enumerator %lx", node->DeviceId, r);
+        }
+        plog("%s: Reenumerate_DevNode %lx", node->DeviceId, WkCmReenumerateDevNode(node->Devnode, WK_CM_REENUMERATE_NORMAL));
+    }
+}
+
+static VOID cancelNode(WK_NODE *node);
+
+/* QUERY_STOP_DEVICE or QUERY_REMOVE_DEVICE, children first for a removal;
+ * a refusal anywhere is cancelled where it was agreed and returned, so that
+ * CONFIGMG's answer is the stack's (record 0004, section 3.9). */
+static NTSTATUS queryNode(WK_NODE *node, ULONG what)
+{
+    NTSTATUS status;
+    WK_NODE *child;
+    if (node->State != NODE_STARTED) return STATUS_SUCCESS;
+    if (what == QUERY_REMOVE)
+        for (child = nodes; child; child = child->Next)
+            if (child->Parent == node && child->State == NODE_STARTED) {
+                status = queryNode(child, QUERY_REMOVE);
+                if (!NT_SUCCESS(status)) {
+                    WK_NODE *other;
+                    for (other = nodes; other; other = other->Next)
+                        if (other->Parent == node && other->QueryRemove) cancelNode(other);
+                    return status;
+                }
+            }
+    status = simplePnp(node, what == QUERY_STOP ? IRP_MN_QUERY_STOP_DEVICE : IRP_MN_QUERY_REMOVE_DEVICE);
+    plog("%s: %s %08lx", node->DeviceId, what == QUERY_STOP ? "QUERY_STOP_DEVICE" : "QUERY_REMOVE_DEVICE", status);
+    if (!NT_SUCCESS(status)) {
+        simplePnp(node, what == QUERY_STOP ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE);
+        /* The children already agreed to the removal: they are told too. */
+        if (what == QUERY_REMOVE)
+            for (child = nodes; child; child = child->Next)
+                if (child->Parent == node && child->QueryRemove) cancelNode(child);
+        return status;
+    }
+    if (what == QUERY_STOP) node->QueryStop = TRUE;
+    else node->QueryRemove = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static VOID cancelNode(WK_NODE *node)
+{
+    WK_NODE *child;
+    if (node->QueryStop) {
+        plog("%s: CANCEL_STOP_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_CANCEL_STOP_DEVICE));
+        node->QueryStop = FALSE;
+    }
+    if (node->QueryRemove) {
+        plog("%s: CANCEL_REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_CANCEL_REMOVE_DEVICE));
+        node->QueryRemove = FALSE;
+        for (child = nodes; child; child = child->Next)
+            if (child->Parent == node) cancelNode(child);
+    }
+}
+
+static NTSTATUS stopNode(WK_NODE *node)
+{
+    NTSTATUS status;
+    if (node->State != NODE_STARTED) return STATUS_SUCCESS;
+    if (!node->QueryStop) {
+        status = queryNode(node, QUERY_STOP);
+        if (!NT_SUCCESS(status)) return status;   /* the stack keeps running */
+    }
+    status = simplePnp(node, IRP_MN_STOP_DEVICE);
+    plog("%s: STOP_DEVICE %08lx", node->DeviceId, status);
+    node->QueryStop = FALSE;
+    node->State = NODE_STOPPED;                /* the FDO stays attached */
+    return STATUS_SUCCESS;
+}
+
+/* CONFIG_PREREMOVE and CONFIG_PREREMOVE2: the devnode must stop using its
+ * configuration now (98 SE DDK). The removal is queried, children first,
+ * and on agreement every started stack of the subtree is stopped, children
+ * first; CONFIG_REMOVE then removes them. */
+static VOID stopSubtree(WK_NODE *node)
+{
+    WK_NODE *child;
+    for (child = nodes; child; child = child->Next)
+        if (child->Parent == node) stopSubtree(child);
+    if (node->State == NODE_STARTED) {
+        plog("%s: STOP_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_STOP_DEVICE));
+        node->QueryStop = FALSE;
+        node->State = NODE_STOPPED;
+    }
+}
+
+static WK_SYNC *serving;                /* the waiting record of the request being served */
+
+static NTSTATUS preremove(WK_NODE *node)
+{
+    NTSTATUS status;
+    if (node->State == NODE_STARTED && !node->QueryRemove) {
+        status = queryNode(node, QUERY_REMOVE);
+        if (!NT_SUCCESS(status)) return status;
+    }
+    /* CONFIGMG stopped waiting while the query was out and was told of a
+     * veto: nothing is stopped, and the agreement is cancelled instead. */
+    /* CONFIGMG stopped waiting while the query was out and was told of a
+     * veto: nothing is stopped, and the agreement is cancelled instead.
+     * Otherwise the request is committed before the first STOP_DEVICE:
+     * from here its caller waits for the stops however long they take, so
+     * CONFIGMG is never told of a veto for a subtree that ends up stopped. */
+    if (serving) {
+        ULONG token = WkPlatDisable();
+        BOOLEAN withdrawn = serving->Withdrawn != 0;
+        if (!withdrawn) serving->Committed = 1;
+        WkPlatRestore(token);
+        if (withdrawn) {
+            cancelNode(node);
+            return STATUS_CANCELLED;
+        }
+    }
+    stopSubtree(node);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS removeRequested(WK_NODE *node)
+{
+    if (node->State == NODE_REMOVED) return STATUS_SUCCESS;   /* removed with its parent already */
+    if (node->State == NODE_STARTED && !node->QueryRemove) {
+        NTSTATUS status = queryNode(node, QUERY_REMOVE);
+        if (!NT_SUCCESS(status)) return status;
+    }
+    removeNode(node, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN shutDown;
+
+static VOID shutdownAll(VOID)
+{
+    WK_NODE *node;
+    if (shutDown) return;              /* CONFIG_SHUTDOWN and System_Exit both ask */
+    shutDown = TRUE;
+    WkIoShutdown();
+    /* Newest first: a child is always made after its parent. */
+    for (node = nodes; node; node = node->Next)
+        if (node->State == NODE_STARTED)
+            plog("%s: system power shutdown %08lx", node->DeviceId,
+                systemPower(node, PowerSystemShutdown, PowerActionShutdownOff));
+}
+
+static PVOID pnpThreadObject;          /* the PnP thread, for runSync's identity check */
+
+static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
+{
+    switch (kind) {
+    case REQUEST_START: startNode(node); return STATUS_SUCCESS;
+    case REQUEST_RELATIONS: relations(node); return STATUS_SUCCESS;
+    case REQUEST_STOP: return stopNode(node);
+    case REQUEST_REMOVE: return removeRequested(node);
+    case REQUEST_QUERY: return queryNode(node, argument);
+    case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
+    case REQUEST_PREREMOVE: return preremove(node);
+    case REQUEST_SHUTDOWN: shutdownAll(); shutdownDone = 1; return STATUS_SUCCESS;
+    default: return STATUS_INVALID_PARAMETER;
+    }
+}
+
+static VOID NTAPI pnpThread(PVOID context)
+{
+    (void)context;
+    for (;;) {
+        ULONG token = WkPlatDisable();
+        PLIST_ENTRY entry = requests.Flink;
+        WK_REQUEST *request;
+        NTSTATUS status;
+        if (entry == &requests) {
+            WkPlatRestore(token);
+            WvKeWaitForSingleObject(&requestEvent, Executive, KernelMode, FALSE, NULL);
+            continue;
+        }
+        entry->Blink->Flink = entry->Flink;
+        entry->Flink->Blink = entry->Blink;
+        WkPlatRestore(token);
+        request = (WK_REQUEST *)entry;
+        if (request->Sync && request->Sync->Withdrawn) {
+            plog("%s: request %u withdrawn before it was served", request->Node ? request->Node->DeviceId : "-", request->Kind);
+            releaseSync(request->Sync);
+            WkPoolFree(request);
+            continue;
+        }
+        serving = request->Sync;
+        status = serve(request->Kind, request->Node, request->Argument);
+        serving = NULL;
+        if (request->Sync) {
+            if (request->Sync->Withdrawn) {
+                plog("%s: request %u served late, %08lx, after its caller gave up",
+                    request->Node ? request->Node->DeviceId : "-", request->Kind, status);
+                /* CONFIGMG was told the query failed: an agreement that came
+                 * after it stopped waiting is cancelled down the stack, so no
+                 * stack is left waiting for a stop or removal that will not come. */
+                if (request->Kind == REQUEST_QUERY && NT_SUCCESS(status) && request->Node)
+                    cancelNode(request->Node);
+            }
+            request->Sync->Status = status;
+            request->Sync->Done = 1;
+            releaseSync(request->Sync);
+        }
+        WkPoolFree(request);
+    }
+}
+
+/* A request CONFIGMG must have the answer to before it returns. Called
+ * back by CONFIGMG on the PnP thread itself (from one of its own CONFIGMG
+ * calls, the thread's identity checked, not a flag that a wait would
+ * outlive), it is served at once; outside a dispatch pass the caller
+ * drives passes until the PnP thread has served it; inside a pass nothing
+ * can wait, and the request is refused (STATUS_DEVICE_BUSY), so that
+ * CONFIGMG tries again later. After 10 s the caller withdraws it. */
+static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
+{
+    WK_SYNC *sync;
+    NTSTATUS status;
+    ULONG token;
+    if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument);
+    if (WkSchedInPass()) {
+        plog("%s: request %u refused inside a pass", node ? node->DeviceId : "-", kind);
+        return STATUS_DEVICE_BUSY;
+    }
+    sync = WkPoolAllocate(sizeof(*sync));
+    if (!sync) return STATUS_INSUFFICIENT_RESOURCES;
+    sync->Status = STATUS_UNSUCCESSFUL;
+    sync->Owners = 2;
+    if (!queueWithResult(kind, node, argument, sync)) {
+        WkPoolFree(sync);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!WkSchedRunUntil(&sync->Done, 10000)) {
+        BOOLEAN committed;
+        token = WkPlatDisable();
+        committed = sync->Committed != 0;
+        if (!committed) sync->Withdrawn = 1;
+        WkPlatRestore(token);
+        if (!committed) {
+            plog("%s: request %u not served within 10 s, withdrawn", node ? node->DeviceId : "-", kind);
+            releaseSync(sync);
+            return STATUS_IO_TIMEOUT;
+        }
+        /* Committed (a PREREMOVE that has begun stopping): its answer is
+         * waited for, late or not. */
+        plog("%s: request %u committed, waiting past 10 s for it to finish", node ? node->DeviceId : "-", kind);
+        while (!WkSchedRunUntil(&sync->Done, 10000)) ;
+    }
+    status = sync->Status;
+    releaseSync(sync);
+    return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* CONFIGMG's side                                                     */
+/* ------------------------------------------------------------------ */
+
+static WK_CONFIGRET __cdecl configHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+{
+    WK_NODE *node = (WK_NODE *)refData;
+    NTSTATUS status;
+    (void)flags;
+    switch (function) {
+    case WK_CONFIG_START:
+        zero(&node->Config, sizeof(node->Config));
+        if (!node->Parent) WkCmGetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+        queue(REQUEST_START, node);
+        return WK_CR_SUCCESS;
+    case WK_CONFIG_TEST:
+        /* The stack decides: a refused query vetoes CONFIGMG's stop or removal. */
+        status = runSync(REQUEST_QUERY, node, subFunction == WK_CONFIG_TEST_CAN_REMOVE ? QUERY_REMOVE : QUERY_STOP);
+        return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
+    case WK_CONFIG_PREREMOVE: case WK_CONFIG_PREREMOVE2:
+        status = runSync(REQUEST_PREREMOVE, node, 0);
+        return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
+    case WK_CONFIG_TEST_FAILED:
+        runSync(REQUEST_CANCEL, node, 0);
+        return WK_CR_SUCCESS;
+    case WK_CONFIG_STOP:
+        status = runSync(REQUEST_STOP, node, 0);
+        return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_FAILURE;
+    case WK_CONFIG_REMOVE:
+        /* At shutdown or reboot the power IRPs of CONFIG_SHUTDOWN and
+         * System_Exit stop the stacks; nothing is removed then. */
+        if (subFunction != 0) return WK_CR_SUCCESS;
+        status = runSync(REQUEST_REMOVE, node, 0);
+        return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
+    case WK_CONFIG_SHUTDOWN:
+        runSync(REQUEST_SHUTDOWN, NULL, 0);
+        return WK_CR_SUCCESS;
+    case WK_CONFIG_FILTER: case WK_CONFIG_READY: case WK_CONFIG_TEST_SUCCEEDED:
+        return WK_CR_SUCCESS;
+    default:
+        return WK_CR_DEFAULT;
+    }
+}
+
+/* CONFIG_ENUMERATE on a hosted parent: a devnode for each child PDO the
+ * driver reported, with the ids it gave written where the device installer
+ * reads them; CONFIGMG then installs and starts each the usual way. */
+static WK_CONFIGRET __cdecl enumHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags)
+{
+    WK_NODE *owner, *node;
+    (void)subFunction; (void)child; (void)flags;
+    if (function != WK_CONFIG_ENUMERATE) return WK_CR_DEFAULT;
+    owner = nodeOfDevnode(parent);
+    if (!owner) return WK_CR_SUCCESS;
+    for (node = nodes; node; node = node->Next) {
+        WK_DEVNODE devnode = 0;
+        WK_CONFIGRET r;
+        char ids[400];
+        if (node->Parent != owner || node->State == NODE_REMOVED || node->Devnode || !node->DeviceId[0]) continue;
+        r = WkCmCreateDevNode(&devnode, node->DeviceId, parent, WK_CM_CREATE_DEVNODE_NORMAL);
+        if (r == 0x10 /* CR_ALREADY_SUCH_DEVNODE */ && !devnode) WkCmLocateDevNode(&devnode, node->DeviceId, 0);
+        plog("%s: Create_DevNode %lx, devnode %lx", node->DeviceId, r, devnode);
+        if (!devnode) continue;
+        node->Devnode = devnode;
+        if (node->IdHardware && WkPnpMultiToComma(node->IdHardware, ids, sizeof(ids)))
+            WkCmWriteRegistryValue(devnode, NULL, "HardwareID", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
+        if (node->IdCompatible && WkPnpMultiToComma(node->IdCompatible, ids, sizeof(ids)))
+            WkCmWriteRegistryValue(devnode, NULL, "CompatibleIDs", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
+        if (node->Description) {
+            UNICODE_STRING d;
+            d.Buffer = node->Description;
+            d.Length = (USHORT)(wideLength(node->Description) * sizeof(WCHAR));
+            d.MaximumLength = (USHORT)(d.Length + sizeof(WCHAR));
+            if (WkUnicodeToAnsi(&d, ids, sizeof(ids)))
+                WkCmWriteRegistryValue(devnode, NULL, "DeviceDesc", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
+        }
+    }
+    return WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
+{
+    WK_NODE *node;
+    char driver[WK_NAME_CHARS], id[200];
+    unsigned long bytes = sizeof(driver), status = 0, problem = 0;
+    WK_CONFIGRET r;
+    if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
+    id[0] = 0;
+    WkCmGetDeviceID(devnode, id, sizeof(id), 0);
+    id[sizeof(id) - 1] = 0;
+    if (WkCmReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes, WK_CM_REGISTRY_SOFTWARE) != WK_CR_SUCCESS) {
+        plog("%s: no NTMPDriver", id);
+        return WK_CR_FAILURE;
+    }
+    driver[sizeof(driver) - 1] = 0;
+    /* Never two drivers on one devnode (record 0004, section 3.11). */
+    if (WkCmGetDevNodeStatus(&status, &problem, devnode, 0) == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+        plog("%s: already has a driver, left alone", id);
+        return WK_CR_FAILURE;
+    }
+    node = nodeOfDevnode(devnode);
+    if (!node)
+        for (node = nodes; node; node = node->Next)
+            if (node->State != NODE_REMOVED && node->Parent && !node->Devnode && same(node->DeviceId, id)) break;
+    if (!node) {
+        node = WkPoolAllocate(sizeof(*node));
+        if (!node) return WK_CR_OUT_OF_MEMORY;
+        node->Number = ++nodeCount;
+        node->Next = nodes;
+        nodes = node;
+        copy(node->DeviceId, id, length(id) + 1);
+        node->PciKnown = WkPnpParsePciInstance(id, &node->Bus, &node->Device, &node->Function);
+    }
+    node->Devnode = devnode;
+    copy(node->Driver, driver, length(driver) + 1);
+    node->State = NODE_OWNED;
+    r = WkCmRegisterDeviceDriver(devnode, configHandler, (unsigned long)(ULONG_PTR)node,
+        WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE | WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE);
+    plog("%s: %s, %s%s, Register_Device_Driver %lx", id, driver,
+        node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
+        WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
+    return r;
+}
+
+VOID WkPnpInitialize(VOID)
+{
+    if (initialized) return;
+    initialized = TRUE;
+    requests.Flink = requests.Blink = &requests;
+    WvKeInitializeEvent(&requestEvent, SynchronizationEvent, FALSE);
+    {
+        static const WCHAR name[] = { '\\','D','r','i','v','e','r','\\','W','i','n','W','d','m','P','n','p',0 };
+        ULONG i;
+        pnpDriver = WkIoCreateDriver(name);
+        if (pnpDriver)
+            for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) pnpDriver->MajorFunction[i] = pdoOther;
+    }
+    if (pnpDriver) {
+        pnpDriver->MajorFunction[IRP_MJ_PNP] = pdoPnp;
+        pnpDriver->MajorFunction[IRP_MJ_POWER] = pdoPower;
+    }
+    WkSchedCreateThread(pnpThread, NULL, &pnpThreadObject);
+}
+
+/* The file system is up: images can be read. */
+VOID WkPnpInitComplete(VOID)
+{
+    WK_NODE *node;
+    filesReady = TRUE;
+    plog("Init_Complete: %lu devnode(s) owned", nodeCount);
+    for (node = nodes; node; node = node->Next)
+        if (node->StartPending) queue(REQUEST_START, node);
+}
+
+VOID WkPnpShutdown(VOID)
+{
+    if (!initialized) return;
+    shutdownDone = 0;
+    queue(REQUEST_SHUTDOWN, NULL);
+    if (!WkSchedRunUntil(&shutdownDone, 5000)) plog("shutdown not finished within 5 s");
+}
+
+VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type)
+{
+    WK_NODE *node = nodeOfPdo(pdo);
+    if (!node || type != BusRelations) return;
+    queue(REQUEST_RELATIONS, node);
+}
+
+/* ------------------------------------------------------------------ */
+/* The services drivers import                                         */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS putWide(PCWSTR text, ULONG chars, PVOID buffer, ULONG bytes, PULONG result)
+{
+    *result = chars * sizeof(WCHAR);
+    if (bytes < *result) return STATUS_BUFFER_TOO_SMALL;
+    copy(buffer, text, *result);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS putAnsi(const char *text, PVOID buffer, ULONG bytes, PULONG result)
+{
+    ULONG n = length(text), i;
+    *result = (n + 1) * sizeof(WCHAR);
+    if (bytes < *result) return STATUS_BUFFER_TOO_SMALL;
+    for (i = 0; i <= n; ++i) ((PWSTR)buffer)[i] = (UCHAR)text[i];
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS putUlong(ULONG value, PVOID buffer, ULONG bytes, PULONG result)
+{
+    *result = sizeof(ULONG);
+    if (bytes < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+    *(PULONG)buffer = value;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS putRegistry(WK_NODE *node, const char *name, BOOLEAN multi, PVOID buffer, ULONG bytes, PULONG result)
+{
+    char text[256];
+    unsigned long n = sizeof(text);
+    ULONG i, chars;
+    if (!node->Devnode || WkCmReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n, WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    text[sizeof(text) - 1] = 0;
+    for (i = 0; text[i]; ++i)
+        if ((UCHAR)text[i] > 0x7f) return STATUS_INVALID_DEVICE_REQUEST;   /* ASCII only (D11) */
+    chars = length(text) + 1 + (multi ? 1 : 0);
+    *result = chars * sizeof(WCHAR);
+    if (bytes < *result) return STATUS_BUFFER_TOO_SMALL;
+    /* Windows 95 keeps id lists comma-separated; NT gives a REG_MULTI_SZ. */
+    for (i = 0; text[i]; ++i) ((PWSTR)buffer)[i] = multi && text[i] == ',' ? 0 : (UCHAR)text[i];
+    ((PWSTR)buffer)[i] = 0;
+    if (multi) ((PWSTR)buffer)[i + 1] = 0;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PROPERTY property,
+    ULONG bytes, PVOID buffer, PULONG result)
+{
+    WK_NODE *node = nodeOfPdo(pdo);
+    *result = 0;
+    if (!node) return STATUS_INVALID_DEVICE_REQUEST;
+    switch (property) {
+    case DevicePropertyDeviceDescription:
+        if (node->Description) return putWide(node->Description, wideLength(node->Description) + 1, buffer, bytes, result);
+        return putRegistry(node, "DeviceDesc", FALSE, buffer, bytes, result);
+    case DevicePropertyHardwareID:
+        if (node->IdHardware) return putWide(node->IdHardware, WkPnpMultiLength(node->IdHardware), buffer, bytes, result);
+        if (node->OwnPdo) {
+            PWSTR ids = pciIds(node, TRUE);
+            NTSTATUS s = ids ? putWide(ids, WkPnpMultiLength(ids), buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+            WkPoolFree(ids);
+            return s;
+        }
+        return putRegistry(node, "HardwareID", TRUE, buffer, bytes, result);
+    case DevicePropertyCompatibleIDs:
+        if (node->IdCompatible) return putWide(node->IdCompatible, WkPnpMultiLength(node->IdCompatible), buffer, bytes, result);
+        if (node->OwnPdo) {
+            PWSTR ids = pciIds(node, FALSE);
+            NTSTATUS s = ids ? putWide(ids, WkPnpMultiLength(ids), buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+            WkPoolFree(ids);
+            return s;
+        }
+        return putRegistry(node, "CompatibleIDs", TRUE, buffer, bytes, result);
+    case DevicePropertyClassName: return putRegistry(node, "Class", FALSE, buffer, bytes, result);
+    case DevicePropertyDriverKeyName: return putRegistry(node, "Driver", FALSE, buffer, bytes, result);
+    case DevicePropertyManufacturer: return putRegistry(node, "Mfg", FALSE, buffer, bytes, result);
+    case DevicePropertyFriendlyName: return putRegistry(node, "FriendlyName", FALSE, buffer, bytes, result);
+    case DevicePropertyLocationInformation: return putRegistry(node, "LocationInformation", FALSE, buffer, bytes, result);
+    case DevicePropertyPhysicalDeviceObjectName: {
+        char name[24];
+        name[0] = 0;
+        append(name, sizeof(name), "\\Device\\WinWdmPdo000");
+        name[17] = (char)('0' + node->Number / 100 % 10);
+        name[18] = (char)('0' + node->Number / 10 % 10);
+        name[19] = (char)('0' + node->Number % 10);
+        return putAnsi(name, buffer, bytes, result);
+    }
+    case DevicePropertyBusTypeGuid:
+        *result = sizeof(GUID);
+        if (bytes < sizeof(GUID)) return STATUS_BUFFER_TOO_SMALL;
+        copy(buffer, &busTypePci, sizeof(GUID));
+        return node->PciKnown ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
+    case DevicePropertyLegacyBusType:
+        return node->PciKnown ? putUlong(PCIBus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+    case DevicePropertyBusNumber:
+        return node->PciKnown ? putUlong(node->Bus, buffer, bytes, result) : STATUS_INVALID_DEVICE_REQUEST;
+    case DevicePropertyEnumeratorName: {
+        char name[16];
+        ULONG i;
+        for (i = 0; i < sizeof(name) - 1 && node->DeviceId[i] && node->DeviceId[i] != '\\'; ++i) name[i] = node->DeviceId[i];
+        name[i] = 0;
+        return putAnsi(name, buffer, bytes, result);
+    }
+    case DevicePropertyAddress:
+        if (node->PciKnown) return putUlong((node->Device << 16) | node->Function, buffer, bytes, result);
+        if (node->Capabilities.Size && node->Capabilities.Address != 0xffffffffUL)
+            return putUlong(node->Capabilities.Address, buffer, bytes, result);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    case DevicePropertyUINumber:
+        if (node->Capabilities.Size && node->Capabilities.UINumber != 0xffffffffUL)
+            return putUlong(node->Capabilities.UINumber, buffer, bytes, result);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    default:
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+}
+
+/* Windows 98's form: the device key is the devnode's own Enum key, the
+ * driver key its software key (record 0004, section 3.8). */
+static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, ACCESS_MASK access, PHANDLE handle)
+{
+    WK_NODE *node = nodeOfPdo(pdo);
+    char key[200];
+    (void)access;
+    *handle = NULL;
+    if (!node || !node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
+    if (WkCmGetDevNodeKey(node->Devnode, NULL, key, sizeof(key),
+            (type & PLUGPLAY_REGKEY_DRIVER) ? WK_CM_REGISTRY_SOFTWARE : WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    key[sizeof(key) - 1] = 0;
+    return WkRegOpenAnsi((type & PLUGPLAY_REGKEY_CURRENT_HWPROFILE) ? WK_HKEY_CURRENT_CONFIG : WK_HKEY_LOCAL_MACHINE,
+        key, TRUE, handle);
+}
+
+static VOID hexGuid(char *out, const GUID *guid)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    const UCHAR *b = (const UCHAR *)guid;
+    /* Data1, Data2 and Data3 are little-endian in memory. */
+    static const int order[16] = { 3, 2, 1, 0, -1, 5, 4, -1, 7, 6, -1, 8, 9, -1, 10, 11 };
+    int i, n = 0;
+    out[n++] = '{';
+    for (i = 0; i < 16; ++i) {
+        if (order[i] < 0) { out[n++] = '-'; continue; }
+        out[n++] = digits[b[order[i]] >> 4];
+        out[n++] = digits[b[order[i]] & 15];
+    }
+    for (i = 12; i < 16; ++i) {
+        out[n++] = digits[b[i] >> 4];
+        out[n++] = digits[b[i] & 15];
+    }
+    out[n++] = '}';
+    out[n] = 0;
+}
+
+static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *guid, PUNICODE_STRING reference,
+    PUNICODE_STRING link)
+{
+    WK_INTERFACE *entry;
+    char text[96], number[8], guidText[40];
+    ULONG n;
+    (void)reference;
+    if (!pdo || !guid || !link) return STATUS_INVALID_PARAMETER;
+    entry = WkPoolAllocate(sizeof(*entry));
+    if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
+    n = ++interfaceCount;
+    number[0] = (char)('0' + n / 100 % 10);
+    number[1] = (char)('0' + n / 10 % 10);
+    number[2] = (char)('0' + n % 10);
+    number[3] = 0;
+    hexGuid(guidText, guid);
+    text[0] = 0;
+    append(text, sizeof(text), "\\??\\WDMIF#");
+    append(text, sizeof(text), guidText);
+    append(text, sizeof(text), "#");
+    append(text, sizeof(text), number);
+    entry->Link.Buffer = widen(text);
+    entry->Link.Length = (USHORT)(length(text) * sizeof(WCHAR));
+    entry->Link.MaximumLength = (USHORT)(entry->Link.Length + sizeof(WCHAR));
+    text[0] = 0;
+    append(text, sizeof(text), "\\Device\\WinWdmIf");
+    append(text, sizeof(text), number);
+    entry->Device.Buffer = widen(text);
+    entry->Device.Length = (USHORT)(length(text) * sizeof(WCHAR));
+    entry->Device.MaximumLength = (USHORT)(entry->Device.Length + sizeof(WCHAR));
+    link->Buffer = entry->Link.Buffer ? copyWide(entry->Link.Buffer, entry->Link.Length / 2 + 1) : NULL;
+    if (!entry->Link.Buffer || !entry->Device.Buffer || !link->Buffer) {
+        WkPoolFree(entry->Link.Buffer);
+        WkPoolFree(entry->Device.Buffer);
+        WkPoolFree(link->Buffer);
+        WkPoolFree(entry);
+        link->Buffer = NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    link->Length = entry->Link.Length;
+    link->MaximumLength = entry->Link.MaximumLength;
+    entry->Pdo = pdo;
+    entry->Next = interfaces;
+    interfaces = entry;
+    {
+        char a[96];
+        WkUnicodeToAnsi(&entry->Link, a, sizeof(a));
+        plog("interface %s registered", a);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
+{
+    WK_INTERFACE *entry;
+    for (entry = interfaces; entry; entry = entry->Next)
+        if (wideEqual(&entry->Link, link)) break;
+    if (!entry) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (enable && !entry->Enabled) {
+        NTSTATUS status = WkNameInsert(&entry->Device, WK_NAME_DEVICE, entry->Pdo);
+        if (NT_SUCCESS(status)) status = WkNameInsert(&entry->Link, WK_NAME_LINK, &entry->Device);
+        if (!NT_SUCCESS(status)) return status;
+        entry->Enabled = TRUE;
+    } else if (!enable && entry->Enabled) {
+        WkNameRemove(&entry->Link, WK_NAME_LINK);
+        WkNameRemove(&entry->Device, WK_NAME_DEVICE);
+        entry->Enabled = FALSE;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ioInvalidateDeviceState(PDEVICE_OBJECT pdo) { (void)pdo; }
+
+static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT pdo, PVOID notification)
+{
+    (void)pdo; (void)notification;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT pdo) { (void)pdo; }
+
+const WK_EXPORT WkPnpExports[] = {
+    { "IoGetDeviceProperty", (PVOID)ioGetDeviceProperty },
+    { "IoOpenDeviceRegistryKey", (PVOID)ioOpenDeviceRegistryKey },
+    { "IoRegisterDeviceInterface", (PVOID)ioRegisterDeviceInterface },
+    { "IoSetDeviceInterfaceState", (PVOID)ioSetDeviceInterfaceState },
+    { "IoInvalidateDeviceState", (PVOID)ioInvalidateDeviceState },
+    { "IoReportTargetDeviceChange", (PVOID)ioReportTargetDeviceChange },
+    { "IoRequestDeviceEject", (PVOID)ioRequestDeviceEject },
+    { NULL, NULL }
+};

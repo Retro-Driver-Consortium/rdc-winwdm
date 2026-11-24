@@ -11,14 +11,16 @@
  * IRP_MJ_CREATE, one buffered IRP_MJ_DEVICE_CONTROL and IRP_MJ_CLOSE to the
  * driver's first device, calls DriverUnload and frees the image.
  *
- * Still missing for hosted PortCls drivers on Windows 95 and 3.1: see the
- * driver host section of the README (PnP manager, PCI resources, VPICD
- * interrupts, DPCs and timers on VMM events, DMA adapters, PortCls/KS and a
- * WinMM bridge). */
+ * The second stage (design record 0004) links the same images against its
+ * services first (vxd_host.h's export tables), then against the names
+ * above; its Plug and Play manager (vxd_pnp.c) maps images through
+ * WkLoaderMap and hosts them resident. PortCls, KS and a WinMM bridge are
+ * still missing. */
 #include <ntddk.h>
 #include <ntimage.h>
 #include "protocol.h"
 #include "resident.h"
+#include "vxd_host.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -196,18 +198,31 @@ static const EXPORT kernelExports[] = {
     { NULL, NULL }
 };
 
-static PVOID lookup(const char *module, const char *name)
+/* The second stage's services come first: where both stages give a name,
+ * a hosted image takes the second stage's (its IRQL, its I/O manager). */
+static const WK_EXPORT *const stage2Exports[] = {
+    WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
+    WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, NULL
+};
+
+PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
+    ULONG t;
     if (!same(module, "ntoskrnl.exe") && !same(module, "hal.dll")) return NULL;
+    for (t = 0; stage2Exports[t]; ++t) {
+        const WK_EXPORT *x;
+        for (x = stage2Exports[t]; x->Name; ++x) if (same(x->Name, name)) return x->Address;
+    }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;
 }
 
 /* ------------------------------------------------------------- loader */
 
-static void noteMissing(WK_LOAD_REPLY *r, const char *module, const char *name)
+static void noteMissing(PVOID context, const char *module, const char *name)
 {
+    WK_LOAD_REPLY *r = context;
     ULONG used = 0, i;
     char line[96];
     ULONG n = 0;
@@ -217,10 +232,13 @@ static void noteMissing(WK_LOAD_REPLY *r, const char *module, const char *name)
     line[n++] = '\n';
     while (used < sizeof(r->MissingNames) && r->MissingNames[used]) ++used;
     if (used + n + 1 < sizeof(r->MissingNames)) { copy(r->MissingNames + used, line, n); r->MissingNames[used + n] = 0; }
-    ++r->Missing;
 }
 
-static NTSTATUS mapImage(const UCHAR *file, ULONG size, PUCHAR *base, ULONG *pageHandle, WK_LOAD_REPLY *r)
+/* Map, relocate and link an image; each name not supplied is linked to a
+ * stub and reported through note. *entry is the entry point. */
+NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG pageHandle, PULONG mappedSize,
+    PVOID *entry, PULONG imports, PULONG missing,
+    VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
 {
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)file;
     const IMAGE_NT_HEADERS *nt;
@@ -228,6 +246,7 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, PUCHAR *base, ULONG *pag
     PUCHAR image;
     ULONG imageSize, i;
     LONG delta;
+    *imports = *missing = 0;
     if (size < sizeof(*dos) || dos->e_magic != IMAGE_DOS_SIGNATURE || (ULONG)dos->e_lfanew > size - sizeof(*nt))
         return STATUS_INVALID_IMAGE_FORMAT;
     nt = (const IMAGE_NT_HEADERS *)(file + dos->e_lfanew);
@@ -279,19 +298,25 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, PUCHAR *base, ULONG *pag
                 PULONG slots = (PULONG)(image + d->FirstThunk);
                 for (i = 0; names[i]; ++i) {
                     PVOID address;
-                    ++r->Imports;
+                    ++*imports;
                     if (names[i] & 0x80000000UL) {
-                        noteMissing(r, module, "#ordinal");
+                        ++*missing;
+                        note(context, module, "#ordinal");
                         slots[i] = (ULONG)(ULONG_PTR)notImplemented;
                         continue;
                     }
-                    address = lookup(module, (const char *)image + names[i] + 2);
-                    if (!address) { noteMissing(r, module, (const char *)image + names[i] + 2); address = (PVOID)notImplemented; }
+                    address = WkLoaderLookup(module, (const char *)image + names[i] + 2);
+                    if (!address) {
+                        ++*missing;
+                        note(context, module, (const char *)image + names[i] + 2);
+                        address = (PVOID)notImplemented;
+                    }
                     slots[i] = (ULONG)(ULONG_PTR)address;
                 }
             }
     }
-    r->ImageSize = imageSize;
+    *mappedSize = imageSize;
+    *entry = image + nt->OptionalHeader.AddressOfEntryPoint;
     *base = image;
     return STATUS_SUCCESS;
 bad:
@@ -355,7 +380,11 @@ int WkVxdLoad(DIOC_PARAMS *p)
     if (!r) return 0;
     zero(r, sizeof(*r));
     r->EntryStatus = r->CreateStatus = r->ControlStatus = r->CloseStatus = STATUS_PENDING;
-    r->Status = mapImage((const UCHAR *)(q + 1), q->ImageBytes, &image, &handle, r);
+    {
+        PVOID entry;
+        r->Status = WkLoaderMap((const UCHAR *)(q + 1), q->ImageBytes, &image, &handle, &r->ImageSize,
+            &entry, &r->Imports, &r->Missing, noteMissing, r);
+    }
     debugText(NT_SUCCESS(r->Status) ? "WINWDM loader: image mapped\r\n" : "WINWDM loader: image rejected\r\n");
     if (NT_SUCCESS(r->Status) && (!r->Missing || (q->Flags & WK_LOAD_RUN))) {
         const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(image + ((PIMAGE_DOS_HEADER)image)->e_lfanew);

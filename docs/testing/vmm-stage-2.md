@@ -1,0 +1,96 @@
+# The VMM backend's second stage
+
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+What was read for design record 0004 (roadmap task 3.2) and for the part of task 0.7 it needs: the VMM images built again from source, the stage-2 services' host tests, and the guest readings. Every reading here was taken once, a single reading, unless it says otherwise. Each section names the commit it read.
+
+## 1. The toolchain, and the first stage's image built again
+
+**Toolchain,** in a folder outside the repository, on Ubuntu 26.04 under WSL 2, nothing installed into the system:
+
+| Tool | Version | From |
+|---|---|---|
+| i686 MinGW-w64 GCC | 13.2.0 (`i686-w64-mingw32-gcc-posix`) | Ubuntu 26.04 packages `gcc-mingw-w64-i686-posix` and `gcc-mingw-w64-i686-posix-runtime` 13.2.0-6ubuntu1+26.1 (SHA-256 `8c63daeb59c96044c2a5c26b5a3a2b793237f3e10d3428bb659401122b8e501c` and `650bcd76e0c56c713428950aec8823fd517f911eaad80406907379a69d36ad0a`), `gcc-mingw-w64-base` (`a30c07e807e9874ea93909448c5d6d37f9569ebe60ad32de8e490aad198538a3`) |
+| i686 MinGW-w64 binutils | 2.45.90.20260125 | `binutils-mingw-w64-i686` 2.45.90.20260125-1ubuntu1+13.3 (`f80c4b88b182bcbe94ea1e0d5f2e172f85f9fc280d47d04077349c67bf901a58`) |
+| MinGW-w64 headers, the DDK headers among them | 13.0.0 | `mingw-w64-i686-dev` and `mingw-w64-common` 13.0.0-2ubuntu1 (`abd55207c0b9f35dcca53666bc932327e7eb73e6839218801dd5c70296d0661d`, `da9b2cb14134ca0ef3a31302df50295a2dd6fee7aa4fd888b11c6f72f8ab939e`) |
+| NASM | 3.01 | `nasm` 3.01-1 (`a611d0d8f35d49e8c9f4b76ff6ef77fba2183ef1b46d0699431a848ba8d2cb46`) |
+| JWlink | 1.9beta 13 | https://github.com/JWasm/JWlink, commit `0613199039ec83adab3a9422523eabb991b7131b` (the archive of `master`, SHA-256 `a14d123f9cc0179ad035eb1649aa2b5ab01ede17a851616389e8958acc401ff0`), built with its `GccUnix.mak` files by the host's gcc 15.2.0 with `CC="gcc -std=gnu99 -fcommon -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"` (its sources predate C23's `bool`); the binary's SHA-256 `8d5e8bd35c573301fab3bb3ee6f2acf4f740985a63e8fac0f3f26ce34a4f5381` |
+| GNU Make | 4.4.1 | the host's |
+
+The packages were fetched with `apt-get download` and unpacked with `dpkg -x`; the compiler runs from where it was unpacked (`PATH` set to it, `DDK_INCLUDE` to its `i686-w64-mingw32/include/ddk`). None of it is tracked.
+
+**Run:** `make build/WINWDM.386 build/W100.386 build/W105.386 build/W110.386 build/W120.386 build/W130.386` in a copy of `src` at this branch's base, commit `4e8187a`.
+
+**Observed:** all six images built, 26,305 bytes each. `build/WINWDM.386` has SHA-256 `3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea`, the hash `src/qa/evidence/vmm-pe-loader.txt` gives for the image of the first stage's guest readings: the same bytes. The other five carry the other targets; their hashes are in the table. The images under `bin/WIN3` are different files, 19,457 bytes, and carry none of the loader's strings: they were built before the loader was added (roadmap question 13 lists `vxd_loader.c` among the files outside `SHA256SUMS`), so they are not what this build is compared with.
+
+| Image | SHA-256 |
+|---|---|
+| `WINWDM.386` | `3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea` |
+| `W100.386` | `f0722bb0ce6d514882eb0a1fee4457f374d0ce83deb7c34d5c021ad9217b4a8f` |
+| `W105.386` | `a84c41cb252e30ad4f95acfa27ac6852020609f9db7e8a41807938aa0dd5a8de` |
+| `W110.386` | `ba6a84a28bd22126c48a414e0003c7da858d177ef66e5eb4f5ebdd3b7de167e0` |
+| `W120.386` | `499ef7fc284f8ef5dff2be1f6410c15b26845502399439cfdf167542d6cf206e` |
+| `W130.386` | `4a2f6a0b87b15643f9ed70835f070811bf5876260234be1726688d871f5cdc7e` |
+
+So this toolchain gives the first stage's image byte for byte, though its GCC (13.2.0), headers (13.0.0) and NASM (3.01) are not the versions `README.md`, "Build on Linux", names: neither difference reaches the VMM image. The NT images, the host, the programs and the media were not built (task 0.7 stays open for them).
+
+## 2. The stage-2 services on the build host
+
+**Run:** `make check` in `src` with the host's gcc 15.2.0; each stage-2 module compiled for the VxD as well (`build/vxd2_<module>.o`, the VMM flags, `-Werror`).
+
+**Observed,** each module's object built with no warning, and the tests printed:
+
+| Program | Its line |
+|---|---|
+| `vmm_sched_test` | PASS: 92 scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, work items, spin locks, interrupts masked above DISPATCH_LEVEL and the tick count. |
+| `vmm_obj_test` | PASS: 48 object checks: references and removal, handles of both kinds and their table's limit, names and links with both DOS prefixes, callback objects, DbgPrint formats. |
+| `vmm_hio_test` | PASS: 81 I/O manager checks: sends refused where no wait is possible (DISPATCH_LEVEL, a DPC), devices, names and collisions, stacks attached and detached, links, IoGetDeviceObjectPointer with CREATE, CLEANUP, CLOSE and a failing CREATE, each IoBuild request and its copy-back, pending from a DPC and the work queue, completion routines and PendingReturned, cancellation, waits in and outside threads, power requests and states, the WDM version, shutdown order, driver extensions, deletion with references held; nothing leaked. |
+| `vmm_irq_test` | PASS: 34 interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock masked at the synchronize level, the IRQ released with its last interrupt, nothing leaked. |
+| `vmm_pnp_test` | PASS: 38 Plug and Play checks: raw and translated resource lists and requirements from CONFIGMG configurations, Windows 95 PCI device ids, NT's PCI hardware and compatible ids, devnode ids and comma lists. |
+| `vmm_pnplife_test` | PASS: 139 Plug and Play lifecycle checks: start deferred to Init_Complete and one DriverEntry, a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled children first, a stale relations request dropped, removal children first with the PDO's name gone, shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks. |
+| `vmm_reg_test` | PASS: 154 registry and string checks: every RelativeTo mapped, Zw keys and values with short buffers, RtlQueryRegistryValues direct, routines, defaults, subkeys, deletion and optional keys, string conversions (ASCII only at the registry boundary), no pool block or key left open. |
+| `vmm_mem_test` | PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines; nothing leaked. |
+| `vmm_pci_test` | PASS: stage-2 PCI: byte-exact reads and narrow writes at odd offsets and lengths, a multi-function device, clipping at 256, empty slots and functions, bus out of range and other bus types; every access masked and within one dword. |
+| `vmm_dma_test` | PASS: stage-2 DMA: 32-bit, 64-bit and 24-bit limits, map registers (17, 256, 1), common buffers, identity transfers clipped to physical runs, 24-bit pages bounced both ways and refused when no register is left, slave DMA refused, the channel at DISPATCH_LEVEL and its limit, a held channel queuing later allocations in order, map registers reserved at acceptance and given back when the waiter cannot be made, nested requests drained in order, MDLs without locked pages refused, merged scatter/gather lists; nothing leaked. |
+
+The rows are those of commit `ce27b2b` and after. The memory, PCI and DMA tests were also run once each with a fault planted in their module (in a scratch copy): each then failed with exit 1.
+
+## 3. The image with the second stage, and the drivers' imports
+
+**Run:** `make build/WINWDM.386 build/W100.386` with the toolchain of section 1, the second stage linked in; then every import of rdc-usb-windows' `rdcuxhci.sys` read from its PE import table and looked up in the export tables of the loader's two stages (`src/kernel/vxd_*.c`).
+
+**Observed:** the images link with no unresolved symbol, 114,913 bytes each (`WINWDM.386` SHA-256 `708fc176f1020ac20cf9aee84f743524a87462c976e5c1121b4d0ddcef5e75cd` at the commit that joined the Plug and Play manager). Of `rdcuxhci.sys` as rdc-usb-windows' build left it (`out/wdm/x86/release`, SHA-256 `3618fd849546f545a343b7dcf63ee543abe2d35f284bd2d194feb491a542c554`, 74 imports; `out/wdm/x86/qemu`, `c46e241277aa5bc178a17daac76dd578306f49805270672bf1cf3be6e18422e6`, 75 imports) every import is supplied; of the 91 distinct names of the three import lists of section 2 of design record 0004 (`rdcuxhci.sys`, `rdcuehci.sys`, `rdcucm.sys`), every one is supplied. This is a reading of names, not of behaviour: the guest readings are section 4.
+
+## 4. The guest readings
+
+All on QEMU 11.1.0 (`qemu-system-i386 -machine pc,usb=off -cpu pentium -m 64 -vga std -icount shift=2`, as the Windows 95 bases are run), each boot a single reading. Each guest is a qcow2 overlay over a read-only Windows 95 base image; the base images were not written. Before the first boot of each overlay a DOS 7.1 floppy copied `WINWDM.386` to `C:\WINDOWS\SYSTEM` (with `device=WINWDM.386` in `[386Enh]`), `rdcuxhci.sys` (rdc-usb-windows' qemu flavour, SHA-256 `c46e241277aa5bc178a17daac76dd578306f49805270672bf1cf3be6e18422e6`, which also writes its trace to port E9h) to `C:\WINDOWS\SYSTEM32\DRIVERS`, and imported, with the real-mode `REGEDIT`, a registry file giving the controller's devnode (`PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00`) a driver key `USB\0000` with `DevLoader` `*WDMKIT` and `NTMPDriver` `rdcuxhci.sys`, and from the second boot on the root hub's devnode (`USB\RDCUXHCI_ROOT_HUB\0`) a key `USB\0001` with the same two values: the readings set those values directly until question 40 is answered. The machine: `-device qemu-xhci,addr=0x5 -device usb-tablet` on that controller.
+
+### 4.1 Windows 95 OSR2 (4.00.1111): the controller started, the root hub hosted, the tablet enumerated
+
+**Boot 1** (`WINWDM.386` SHA-256 `708fc176f1020ac20cf9aee84f743524a87462c976e5c1121b4d0ddcef5e75cd`, the commit that joined the Plug and Play manager): CONFIGMG gave the controller's devnode to `WINWDM.386` (`PNP_NEW_DEVNODE`, `Register_Device_Driver` 0); at `Init_Complete` the image was read from `SYSTEM32\DRIVERS`, mapped with its 75 imports all linked, and `DriverEntry`, `AddDevice`, `START_DEVICE` (one 16 KB memory window at FEBF0000h, IRQ 10 shared and level-triggered, from CONFIGMG's allocation), `QUERY_CAPABILITIES`, `QUERY_PNP_DEVICE_STATE` and system power S0 each returned success. The driver read the controller's capabilities, ran its command ring (its No Op self-test completed with code 1) and reported its root hub in `BusRelations`; stage 2 made the child devnode `USB\RDCUXHCI_ROOT_HUB\0` (`Create_DevNode` 0), and Windows 95 showed its Update Device Driver Wizard for "USB 3 Root Hub (RDC)", the name the driver gave in `QUERY_DEVICE_TEXT`. `FILTER_RESOURCE_REQUIREMENTS` returned `C00000BB` (not supported by the driver), which NT also accepts.
+
+**Boot 2** stopped at "Windows was not properly shut down ... Press any key to run ScanDisk", boot 1 having been ended by QEMU's `quit`; `AutoScan=0` was put in `MSDOS.SYS` for the boots after it. Nothing of stage 2 is read from it.
+
+**Boot 3** (`WINWDM.386` SHA-256 `3096bd496811844a299a8276e4f2732bf7a61da8d4df9fa9ff1bf64b5a2aae51`, `DriverEntry` given the registry path in NTKERN's 9x form): as boot 1 for the controller, with `DriverEntry` given `System\CurrentControlSet\Services\Class\USB\0000`; then CONFIGMG gave the root hub's devnode to `WINWDM.386`, the same image (no second `DriverEntry`) took `AddDevice` and `START_DEVICE` on the driver's own root hub PDO with no resources, the hub reported one device, and stage 2 made its devnode, `USB\VID_0627&PID_0001\28754-0000:00:05.0-1`, hardware ids `USB\VID_0627&PID_0001&REV_0000,USB\VID_0627&PID_0001`: QEMU's USB tablet, enumerated through the hosted xHCI driver and its hub. Windows 95 then showed its Update Device Driver Wizard for "QEMU USB Tablet", the product string the driver read from the device. Evidence: `docs/testing/evidence/vmm-stage-2-osr2-xhci.txt` (boot 3's debug console).
+
+**Not read here:** whether the controller's interrupt reached the driver through VPICD or the driver polled (boot 3's image had no line for it; section 4.4 reads it); a class driver on the tablet's devnode; removal and shutdown (each boot ended by QEMU's `quit`).
+
+### 4.2 Windows 95 first release (4.00.950): stage 2 started, no devnode given
+
+`WINWDM.386` (SHA-256 `409e8ff057c6b77dd021ac293e5d933173254d67415a1258a2f5e07e417caa63`) loaded at boot: the kit's own start-up checks passed as on OSR2 and stage 2 started. No devnode was given to it: the controller came up as "New Hardware Found: PCI Card". The cause is the reading's set-up, not stage 2: the overlay's `SYSTEM.DAT` held no `*WDMKIT` afterwards, so the real-mode `REGEDIT` of this release had not imported the registry file (a second attempt through the StartUp folder failed to copy its batch file). Evidence: `docs/testing/evidence/vmm-stage-2-retail-xhci.txt`. The reading is to be taken again with the values imported inside Windows.
+
+### 4.3 The first stage's readings
+
+Not run again with `LOADTEST.EXE` (it needs Open Watcom, not set up for this record). At every boot above the kit's own start-up checks printed their PASS lines unchanged ("DriverEntry and control device ready, seven-device stack and 5000-byte extension verified", "filter stack, deferred completion and cancellation PASS").
+
+### 4.4 Windows 95 OSR2 again, at commit `5bbaeb6`
+
+`WINWDM.386` SHA-256 `db72ccb3f3146299305967407cb2717fa80069b0baf801c2b0a14a6f640fa107` (commit `5bbaeb6`), a fresh overlay over the OSR2 base, both registry entries (controller and root hub) imported before the first boot; one boot. Read: the same sequence as section 4.1's boot 3 in this one boot, from `PNP_NEW_DEVNODE` to the tablet's devnode `USB\VID_0627&PID_0001\28754-0000:00:05.0-1` and the Update Device Driver Wizard for "QEMU USB Tablet"; and "WINWDM: hosted interrupt claimed": the controller's interrupt on IRQ 10 reached the driver's ISR through VPICD and was claimed. Evidence: `docs/testing/evidence/vmm-stage-2-osr2-xhci-reviewed.txt`. Removal, a stop or a restart from CONFIGMG and shutdown were not exercised in the guest; they are read by `vmm_pnplife_test` only.
+
+### 4.5 Windows 95 first release again: the set-up still does not reach the devnode
+
+The same image, a fresh overlay over the first release's base. The floppy put a batch file in the StartUp group (`C:\WINDOWS\STARTM~1\PROGRAMS\STARTUP`, listed on COM1) to import the registry file with `REGEDIT /S` inside Windows. Two boots: in each, stage 2 started (the kit's checks passed, "stage 2 started", `Init_Complete` with no devnode owned) and the screen showed "New Hardware Found: PCI Card" for the controller; the batch file reported nothing on COM1, so it had not run: this release shows its New Hardware Found box before the StartUp group runs, and the box waits for an answer. Stage 2 on this release is therefore read as far as its start only. To be taken again with the box answered ("Do not install a driver") before the import, or with the import done from a release whose registry tools work in real mode.
+
+### 4.6 Windows 95 OSR2 again, at commit `ce27b2b`
+
+`WINWDM.386` SHA-256 `a3bcba56fec30e2c4cbc8a3226c02e474a7865c88898978a03aeb7356ef9cf92` (commit `ce27b2b`), a fresh overlay over the OSR2 base set up as in section 4.4, one boot. Read: the same sequence as section 4.4, from `PNP_NEW_DEVNODE` to the tablet's devnode `USB\VID_0627&PID_0001\28754-0000:00:05.0-1`, and "WINWDM: hosted interrupt claimed" once. Evidence: `docs/testing/evidence/vmm-stage-2-osr2-xhci-interrupt-claimed.txt`. As before, stop, removal, PREREMOVE, restart and shutdown are read by `vmm_pnplife_test` only; the first release was not run again.

@@ -6,6 +6,7 @@ extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
 extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci, _WkVxdLoad
+extern _WkStage2Init, _WkStage2InitComplete, _WkStage2NewDevnode, _WkStage2Exit
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
 global _WkGetSystemPages, _WkReturnSystemPages
@@ -26,6 +27,10 @@ control:
     je .ioctl
     cmp eax, 5                     ; System_Exit
     je .shutdown
+    cmp eax, 22h                   ; PNP_NEW_DEVNODE (stage 2's devloader)
+    je .devnode
+    cmp eax, 2                     ; Init_Complete
+    je .complete
     cmp eax, 1                     ; Device_Init
     jne .ok
     pushad
@@ -40,9 +45,37 @@ control:
     mov esi, ready
 .ready_message:
     call debug_out
+    call stage2_start
     popad
 .ok:
     clc
+    ret
+.complete:
+    pushad
+    cld
+    call _WkStage2InitComplete
+    popad
+    clc
+    ret
+.devnode:
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+    push ebp
+    cld
+    push edx                        ; load type
+    push ebx                        ; devnode
+    call _WkStage2NewDevnode
+    add esp, 8
+    pop ebp
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    clc                             ; EAX = CONFIGRET
     ret
 .failed:
     mov esi, failed
@@ -53,6 +86,7 @@ control:
 .shutdown:
     pushad
     cld
+    call _WkStage2Exit
     call _WkVxdStop
     popad
     clc
@@ -159,6 +193,17 @@ pm_api:
 .reply:
     mov [ebp+28], ax                ; Client_AX
     popad
+    ret
+
+; Stage 2 starts after the kit's own start; its failure is logged and does
+; not fail the kit.
+stage2_start:
+    call _WkStage2Init
+    test eax, eax
+    jnz .started
+    mov esi, stage2_failed
+    call debug_out
+.started:
     ret
 
 debug_out:
@@ -300,4 +345,5 @@ ready db 'WINWDM: DriverEntry and control device ready, seven-device stack and 5
 passed db 'WINWDM: filter stack, deferred completion and cancellation PASS',13,10,0
 failed db 'WINWDM: kernel check FAIL',13,10,0
 pci_passed db 'WINWDM: QEMU PCI port counter 2, PnP and D3/D0 PASS, pending I/O drained on removal',13,10,0
+stage2_failed db 'WINWDM: stage 2 failed to start',13,10,0
 pci_failed db 'WINWDM: QEMU PCI test device absent or test failed',13,10,0

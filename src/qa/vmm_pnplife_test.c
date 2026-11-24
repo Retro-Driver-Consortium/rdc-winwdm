@@ -1,0 +1,956 @@
+/* Host test of the stage-2 Plug and Play manager's lifecycle
+ * (src/kernel/vxd_pnp.c; design record 0004, sections 3.9 to 3.11), linked
+ * with the real I/O manager, scheduler and objects: CONFIGMG is a stand-in
+ * that keeps a devnode table and calls the handlers vxd_pnp.c registers, and
+ * a model WDM bus driver answers the IRPs. CONFIGMG's calls are made from
+ * outside any dispatch pass, as CONFIGMG makes them, so that the manager's
+ * synchronous answers drive the passes themselves.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#include <unistd.h>
+#include <ucontext.h>
+#include "vxd_pnp.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* ---------------------------------------------------------- the platform */
+
+static ULONG clockMs = 1000;
+static long blocksOut;
+static char debugText[16384];
+
+static int autoTick;                    /* each reading advances 1 ms: runSync's timeout can pass */
+ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
+ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
+VOID WkPlatRequestPass(VOID) { }
+VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
+ULONG WkPlatDisable(VOID) { return 0; }
+VOID WkPlatRestore(ULONG t) { (void)t; }
+VOID WkPlatDebug(PCSTR text)
+{
+    size_t used = strlen(debugText);
+    if (used + strlen(text) + 1 < sizeof(debugText)) strcat(debugText, text);
+}
+LONG WkPlatRegCloseKey(WK_HKEY key) { (void)key; return 0; }
+
+typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
+PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
+{
+    CONTEXT_ *c = calloc(1, sizeof(*c));
+    if (!c) return NULL;
+    if (bytes) {
+        /* The host's own calls need more than the 16 KB a VxD thread gets. */
+        c->stack = malloc(bytes + 65536);
+        getcontext(&c->uc);
+        c->uc.uc_stack.ss_sp = c->stack;
+        c->uc.uc_stack.ss_size = bytes + 65536;
+        c->uc.uc_link = NULL;
+        makecontext(&c->uc, entry, 0);
+    }
+    return c;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
+
+PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
+
+PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
+{
+    (void)address; (void)length; (void)secondary; (void)charge; (void)irp;
+    return NULL;
+}
+VOID NTAPI WvIoFreeMdl(PMDL mdl) { (void)mdl; }
+VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { (void)mdl; }
+PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG registers)
+{
+    (void)pdo; (void)description; (void)registers;
+    return NULL;
+}
+
+/* PCI configuration of the two model controllers: vendor 1234, device 0001. */
+static UCHAR config[256];
+ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buffer, ULONG length)
+{
+    (void)bus; (void)device; (void)function;
+    if (offset >= 256) return 0;
+    if (length > 256 - offset) length = 256 - offset;
+    memcpy(buffer, config + offset, length);
+    return length;
+}
+ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VOID *buffer, ULONG length)
+{
+    (void)bus; (void)device; (void)function;
+    if (offset >= 256) return 0;
+    if (length > 256 - offset) length = 256 - offset;
+    memcpy(config + offset, buffer, length);
+    return length;
+}
+
+NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handle)
+{
+    (void)root; (void)subkey; (void)create;
+    *handle = NULL;
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes)
+{
+    ULONG i, n = source ? source->Length / 2 : 0;
+    if (n + 1 > bytes) return FALSE;
+    for (i = 0; i < n; ++i) target[i] = (char)source->Buffer[i];
+    target[n] = 0;
+    return TRUE;
+}
+
+/* ----------------------------------------------- files and the loader */
+
+static int filesOpened;
+unsigned long WkFileOpen(const char *path)
+{
+    const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
+    if (strcmp(path, tail)) return 0;
+    ++filesOpened;
+    return 7;
+}
+unsigned long WkFileSize(unsigned long handle) { return handle == 7 ? 100 : 0; }
+unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes)
+{
+    (void)handle; (void)position;
+    memset(buffer, 0x90, bytes);
+    return bytes;
+}
+void WkFileClose(unsigned long handle) { (void)handle; }
+const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
+int WkVxdLoaded(const char *name) { (void)name; return 0; }
+
+static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
+static UCHAR imageBytes[4096];
+static int maps;
+NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle, PULONG imageSize,
+    PVOID *entry, PULONG imports, PULONG missing,
+    VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
+{
+    (void)file; (void)size; (void)note; (void)context;
+    ++maps;
+    *base = imageBytes;
+    *handle = 0;
+    *imageSize = sizeof(imageBytes);
+    *entry = (PVOID)modelEntry;
+    *imports = 12;
+    *missing = 0;
+    return STATUS_SUCCESS;
+}
+
+/* ----------------------------------------------------- CONFIGMG's stand-in */
+
+#define DEVNODES 16
+typedef struct {
+    char Id[200];
+    WK_CMCONFIGHANDLER Handler;
+    unsigned long Ref;
+    WK_CMENUMHANDLER Enumerator;
+    WK_DEVNODE Parent;
+    int Removed;
+    char HardwareId[200];
+} DEVNODE_;
+static DEVNODE_ devnodes[DEVNODES];
+static int devnodeCount;
+
+static WK_DEVNODE newDevnode(const char *id, WK_DEVNODE parent)
+{
+    DEVNODE_ *d = &devnodes[devnodeCount++];
+    strncpy(d->Id, id, sizeof(d->Id) - 1);
+    d->Parent = parent;
+    return (WK_DEVNODE)devnodeCount;
+}
+static DEVNODE_ *dn(WK_DEVNODE handle) { return handle && handle <= (WK_DEVNODE)devnodeCount ? &devnodes[handle - 1] : NULL; }
+
+WK_CONFIGRET WkCmLocateDevNode(WK_DEVNODE *devnode, const char *id, unsigned long flags)
+{
+    int i;
+    (void)flags;
+    for (i = 0; i < devnodeCount; ++i)
+        if (!strcmp(devnodes[i].Id, id)) { *devnode = (WK_DEVNODE)(i + 1); return WK_CR_SUCCESS; }
+    return 0x0D;
+}
+WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags)
+{
+    (void)flags;
+    if (!dn(devnode)) return WK_CR_INVALID_DEVNODE;
+    strncpy(buffer, dn(devnode)->Id, length);
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags)
+{
+    (void)flags;
+    *devnode = newDevnode(id, parent);
+    return WK_CR_SUCCESS;
+}
+static int subtreesRemoved, terminations;
+static void terminate(WK_DEVNODE handle)
+{
+    int i;
+    DEVNODE_ *d = dn(handle);
+    if (!d || d->Removed) return;
+    for (i = 0; i < devnodeCount; ++i)
+        if (devnodes[i].Parent == handle) terminate((WK_DEVNODE)(i + 1));
+    d->Removed = 1;
+    if (d->Handler) {
+        ++terminations;
+        d->Handler(WK_CONFIG_REMOVE, 0, handle, d->Ref, 0);
+    }
+}
+WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
+{
+    (void)flags;
+    ++subtreesRemoved;
+    terminate(devnode);
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
+    unsigned long refData, unsigned long flags)
+{
+    (void)flags;
+    dn(devnode)->Handler = handler;
+    dn(devnode)->Ref = refData;
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
+{
+    (void)flags;
+    dn(devnode)->Enumerator = handler;
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
+{
+    (void)flags;
+    if (dn(devnode)->Enumerator) dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned long flags)
+{
+    (void)flags; (void)devnode;
+    memset(c, 0, sizeof(*c));
+    c->wNumMemWindows = 1;
+    c->dMemBase[0] = 0xfebf0000;
+    c->dMemLength[0] = 0x4000;
+    c->wNumIRQs = 1;
+    c->bIRQRegisters[0] = 10;
+    c->bIRQAttrib[0] = WK_FIRQD_SHARE | WK_FIRQD_LEVEL;
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+    unsigned long type, void *buffer, unsigned long *length, unsigned long flags)
+{
+    (void)devnode; (void)subkey; (void)type; (void)flags;
+    if (!strcmp(name, "NTMPDriver")) {
+        strncpy(buffer, "model.sys", *length);
+        *length = 10;
+        return WK_CR_SUCCESS;
+    }
+    return WK_CR_NO_SUCH_VALUE;
+}
+WK_CONFIGRET WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+    unsigned long type, const void *buffer, unsigned long length, unsigned long flags)
+{
+    (void)subkey; (void)type; (void)flags; (void)length;
+    if (!strcmp(name, "HardwareID") && dn(devnode))
+        strncpy(dn(devnode)->HardwareId, buffer, sizeof(dn(devnode)->HardwareId) - 1);
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
+    unsigned long length, unsigned long flags)
+{
+    (void)devnode; (void)subkey; (void)flags;
+    strncpy(buffer, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000", length);
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
+    WK_DEVNODE devnode, unsigned long flags)
+{
+    (void)devnode; (void)flags;
+    *status = 0;
+    *problem = 0;
+    return WK_CR_SUCCESS;
+}
+
+/* CONFIGMG calling a devnode's driver, from outside any pass. */
+static WK_CONFIGRET config_(WK_DEVNODE devnode, unsigned long function, unsigned long sub)
+{
+    DEVNODE_ *d = dn(devnode);
+    return d->Handler(function, sub, devnode, d->Ref, 0);
+}
+
+/* ------------------------------------------------------- the model driver */
+
+enum { ROOT_FDO = 1, CHILD_PDO, CHILD_FDO };
+typedef struct {
+    int Kind;
+    PDEVICE_OBJECT Lower;
+    int Counts[32];
+    int Shutdowns;
+    int VetoStop, VetoRemove, FailRelations, InvalidateChild;
+    PDEVICE_OBJECT Child;              /* a root's one child PDO */
+    int ChildPresent;
+    int Instance;
+    PCM_RESOURCE_LIST Raw;             /* what START carried: its memory window */
+    ULONG RawMemory;
+    int PendStop, PendVeto, HoldRemove, Grow;
+    int HoldStop;                      /* STOP_DEVICE held 12 s by a timer: past CONFIGMG's 10 s */
+    KTIMER StopTimer;
+    KDPC StopDpc;
+    PIRP HeldStop;
+    KDPC Dpc;
+    PIRP Pended;
+    PDEVICE_OBJECT PendedDevice;
+} EXT;
+
+PVOID WkLoaderLookupTest(const char *name);
+static PDRIVER_OBJECT modelDriver;
+static char removals[32];               /* c: a child FDO removed, r: a root FDO */
+static int entries, addDevices, children;
+static char entryPath[128];
+static PDEVICE_OBJECT fdos[16];
+static int fdoCount;
+
+static EXT *ext(PDEVICE_OBJECT d) { return d->DeviceExtension; }
+static char stops[32];                  /* STOP_DEVICE on FDOs, in order: c child, r root */
+static int growNextChild;               /* the next child FDO grows a grandchild */
+
+static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information)
+{
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = information;
+    WvIofCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static NTSTATUS down(PDEVICE_OBJECT fdo, PIRP irp)
+{
+    IoSkipCurrentIrpStackLocation(irp);
+    return WvIofCallDriver(ext(fdo)->Lower, irp);
+}
+
+/* A pended QUERY_STOP answered later from a DPC: agreed (passed down) or refused. */
+static VOID NTAPI pendDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    EXT *e = ext(device);
+    PIRP irp = e->Pended;
+    (void)dpc; (void)a1; (void)a2;
+    e->Pended = NULL;
+    if (!irp) return;
+    if (e->PendVeto) complete(irp, STATUS_UNSUCCESSFUL, 0);
+    else down(device, irp);
+}
+
+/* A held STOP_DEVICE let go by its timer, from inside a pass: the only way
+ * it can come back while runSync is still driving passes for CONFIGMG. */
+static VOID NTAPI stopDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    EXT *e = ext(device);
+    PIRP irp = e->HeldStop;
+    (void)dpc; (void)a1; (void)a2;
+    e->HeldStop = NULL;
+    if (irp) down(device, irp);
+}
+
+static PWSTR wideCopy(const char *text, int multi)
+{
+    size_t n = strlen(text), i;
+    PWSTR w = WkPoolAllocate((n + 2) * sizeof(WCHAR));
+    for (i = 0; i < n; ++i) w[i] = (WCHAR)text[i];
+    (void)multi;
+    return w;                          /* zeroed: one or two terminators */
+}
+
+static PDEVICE_OBJECT makeChild(PDEVICE_OBJECT fdo)
+{
+    PDEVICE_OBJECT pdo;
+    if (!NT_SUCCESS(WvIoCreateDevice(modelDriver, sizeof(EXT), NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &pdo))) return NULL;
+    ext(pdo)->Kind = CHILD_PDO;
+    ext(pdo)->Instance = ++children;
+    pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    ext(fdo)->Child = pdo;
+    ext(fdo)->ChildPresent = 1;
+    return pdo;
+}
+
+static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    EXT *e = ext(device);
+    UCHAR minor = stack->MinorFunction;
+    if (minor < 32) ++e->Counts[minor];
+    if (e->Kind == CHILD_PDO) {
+        switch (minor) {
+        case IRP_MN_QUERY_ID: {
+            char text[32];
+            switch (stack->Parameters.QueryId.IdType) {
+            case BusQueryDeviceID: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("MODEL\\CHILD", 0));
+            case BusQueryHardwareIDs: return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("MODEL\\CHILD", 1));
+            case BusQueryInstanceID:
+                snprintf(text, sizeof(text), "%d", e->Instance);
+                return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy(text, 0));
+            default: return complete(irp, irp->IoStatus.Status, irp->IoStatus.Information);
+            }
+        }
+        case IRP_MN_QUERY_DEVICE_TEXT:
+            return complete(irp, STATUS_SUCCESS, (ULONG_PTR)wideCopy("Model child", 0));
+        case IRP_MN_REMOVE_DEVICE:
+            complete(irp, STATUS_SUCCESS, 0);
+            WvIoDeleteDevice(device);
+            return STATUS_SUCCESS;
+        case IRP_MN_START_DEVICE: case IRP_MN_QUERY_CAPABILITIES: case IRP_MN_QUERY_STOP_DEVICE:
+        case IRP_MN_STOP_DEVICE: case IRP_MN_CANCEL_STOP_DEVICE: case IRP_MN_QUERY_REMOVE_DEVICE:
+        case IRP_MN_CANCEL_REMOVE_DEVICE: case IRP_MN_SURPRISE_REMOVAL: case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            return complete(irp, STATUS_SUCCESS, irp->IoStatus.Information);
+        default:
+            return complete(irp, irp->IoStatus.Status, irp->IoStatus.Information);
+        }
+    }
+    switch (minor) {
+    case IRP_MN_START_DEVICE: {
+        PCM_RESOURCE_LIST raw = stack->Parameters.StartDevice.AllocatedResources;
+        e->RawMemory = raw ? raw->List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart : 0;
+        return down(device, irp);
+    }
+    case IRP_MN_QUERY_STOP_DEVICE:
+        if (e->VetoStop) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+        if (e->PendStop) {
+            IoMarkIrpPending(irp);
+            e->Pended = irp;
+            WvKeInitializeDpc(&e->Dpc, pendDpc, device);
+            WvKeInsertQueueDpc(&e->Dpc, NULL, NULL);
+            return STATUS_PENDING;
+        }
+        return down(device, irp);
+    case IRP_MN_QUERY_REMOVE_DEVICE:
+        if (e->VetoRemove) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+        if (e->HoldRemove) {
+            /* Held until the test lets it go: longer than CONFIGMG waits. */
+            IoMarkIrpPending(irp);
+            e->Pended = irp;
+            e->PendedDevice = device;
+            return STATUS_PENDING;
+        }
+        return down(device, irp);
+    case IRP_MN_STOP_DEVICE:
+        strncat(stops, e->Kind == ROOT_FDO ? "r" : "c", sizeof(stops) - strlen(stops) - 1);
+        if (e->HoldStop) {
+            LARGE_INTEGER due;
+            due.QuadPart = -12LL * 1000 * 10000;
+            IoMarkIrpPending(irp);
+            e->HeldStop = irp;
+            ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->StopTimer);
+            WvKeInitializeDpc(&e->StopDpc, stopDpc, device);
+            ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->StopTimer, due, &e->StopDpc);
+            return STATUS_PENDING;
+        }
+        return down(device, irp);
+    case IRP_MN_QUERY_DEVICE_RELATIONS:
+        if (stack->Parameters.QueryDeviceRelations.Type != BusRelations) return down(device, irp);
+        if (e->FailRelations) return complete(irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+        {
+            PDEVICE_RELATIONS list = WkPoolAllocate(sizeof(DEVICE_RELATIONS));
+            if ((e->Kind == ROOT_FDO || e->Grow) && !e->Child) makeChild(device);
+            if (e->InvalidateChild && e->Child) {
+                /* A request for the child queued now finds it gone when served. */
+                ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))
+                    WkLoaderLookupTest("IoInvalidateDeviceRelations"))(e->Child, BusRelations);
+                e->ChildPresent = 0;
+            }
+            if ((e->Kind == ROOT_FDO || e->Grow) && e->ChildPresent) {
+                list->Count = 1;
+                list->Objects[0] = e->Child;
+                WkObjectReference(e->Child);
+            }
+            irp->IoStatus.Status = STATUS_SUCCESS;
+            irp->IoStatus.Information = (ULONG_PTR)list;
+        }
+        return down(device, irp);
+    case IRP_MN_REMOVE_DEVICE: {
+        PDEVICE_OBJECT lower = e->Lower;
+        strncat(removals, e->Kind == ROOT_FDO ? "r" : "c", sizeof(removals) - strlen(removals) - 1);
+        NTSTATUS status = down(device, irp);
+        ((VOID (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoDetachDevice"))(lower);
+        WvIoDeleteDevice(device);
+        return status;
+    }
+    default:
+        return down(device, irp);
+    }
+}
+
+static NTSTATUS NTAPI modelPower(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    EXT *e = ext(device);
+    if (e->Kind == CHILD_PDO) return complete(irp, STATUS_SUCCESS, 0);
+    if (stack->MinorFunction == IRP_MN_SET_POWER && stack->Parameters.Power.Type == SystemPowerState &&
+        stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
+        ++e->Shutdowns;
+    return down(device, irp);
+}
+
+static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    PDEVICE_OBJECT fdo;
+    NTSTATUS status = WvIoCreateDevice(driver, sizeof(EXT), NULL, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &fdo);
+    if (!NT_SUCCESS(status)) return status;
+    ++addDevices;
+    ext(fdo)->Kind = pdo->DriverObject == driver && ext(pdo)->Kind == CHILD_PDO ? CHILD_FDO : ROOT_FDO;
+    ext(fdo)->Lower = WvIoAttachDeviceToDeviceStack(fdo, pdo);
+    if (ext(fdo)->Kind == CHILD_FDO && growNextChild) {
+        ext(fdo)->Grow = 1;
+        growNextChild = 0;
+    }
+    fdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    if (fdoCount < 16) fdos[fdoCount++] = fdo;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    USHORT i;
+    ++entries;
+    modelDriver = driver;
+    for (i = 0; i < path->Length / 2 && i < sizeof(entryPath) - 1; ++i) entryPath[i] = (char)path->Buffer[i];
+    entryPath[i] = 0;
+    driver->DriverExtension->AddDevice = modelAddDevice;
+    driver->MajorFunction[IRP_MJ_PNP] = modelPnp;
+    driver->MajorFunction[IRP_MJ_POWER] = modelPower;
+    return STATUS_SUCCESS;
+}
+
+/* The I/O manager's exports, as the loader links them. */
+PVOID WkLoaderLookupTest(const char *name)
+{
+    const WK_EXPORT *e;
+    for (e = WkIoExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    for (e = WkSchedExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    printf("FAIL: export %s missing\n", name);
+    exit(1);
+}
+
+/* ------------------------------------------------------------------ cases */
+
+static void drain(void)
+{
+    int i;
+    for (i = 0; i < 40; ++i) WkSchedPass();
+}
+
+static PDEVICE_OBJECT pdoName(const char *text, PDEVICE_OBJECT *resolved)
+{
+    WCHAR buffer[64];
+    UNICODE_STRING s;
+    size_t i;
+    for (i = 0; text[i]; ++i) buffer[i] = (WCHAR)text[i];
+    buffer[i] = 0;
+    s.Buffer = buffer;
+    s.Length = (USHORT)(i * 2);
+    s.MaximumLength = (USHORT)(i * 2 + 2);
+    *resolved = WkNameResolve(&s);
+    return *resolved;
+}
+
+static WK_DEVNODE childOf(WK_DEVNODE parent)
+{
+    int i;
+    for (i = devnodeCount - 1; i >= 0; --i)
+        if (devnodes[i].Parent == parent && !devnodes[i].Removed) return (WK_DEVNODE)(i + 1);
+    return 0;
+}
+
+static WK_CONFIGRET dpcResult;
+static WK_DEVNODE dpcDevnode;
+static VOID dpcCallsConfigmg(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    dpcResult = config_(dpcDevnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP);
+}
+
+/* A controller started with its child (and, with grow, a grandchild);
+ * the FDOs in order root, child, grandchild. */
+static int controllers = 6;
+static void startController(WK_DEVNODE *root, PDEVICE_OBJECT fdo[3], int grow)
+{
+    char id[80];
+    WK_DEVNODE child, grandchild;
+    int first = fdoCount;
+    snprintf(id, sizeof(id), "PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_%02X&FUNC_00", ++controllers);
+    *root = newDevnode(id, 0);
+    CHECK(WkPnpNewDevnode(*root, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(*root, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    child = childOf(*root);
+    growNextChild = grow;
+    CHECK(child && WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(child, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    if (grow) {
+        grandchild = childOf(child);
+        CHECK(grandchild && WkPnpNewDevnode(grandchild, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        CHECK(config_(grandchild, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        drain();
+    }
+    CHECK(fdoCount == first + 2 + (grow ? 1 : 0));
+    fdo[0] = fdos[first];
+    fdo[1] = fdos[first + 1];
+    fdo[2] = grow ? fdos[first + 2] : NULL;
+}
+
+static void watchdog(int signal_) { (void)signal_; printf("FAIL: the test hung\n"); _exit(1); }
+
+int main(void)
+{
+    WK_DEVNODE a, b, childA, childB;
+    PDEVICE_OBJECT rootA, rootB, childFdoA, childFdoB, resolved;
+    EXT *ra, *rb;
+    int before, stopsBefore, queriesBefore;
+    long blocksBefore;
+
+    signal(SIGALRM, watchdog);
+    alarm(30);
+    config[0] = 0x34; config[1] = 0x12; config[2] = 0x01; config[3] = 0x00;
+    config[0x0b] = 0x0c; config[0x0a] = 0x03; config[0x09] = 0x30;
+
+    WkSchedInitialize();
+    WkPnpInitialize();
+    drain();
+
+    /* PNP_NEW_DEVNODE, CONFIG_START before Init_Complete: the start waits
+     * for the file system; at Init_Complete the image is loaded once. */
+    a = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_05&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(a, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(dn(a)->Handler != NULL);
+    CHECK(config_(a, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(entries == 0 && addDevices == 0);
+    WkPnpInitComplete();
+    drain();
+    CHECK(maps == 1 && entries == 1 && addDevices == 1 && fdoCount >= 1);
+    CHECK(!strcmp(entryPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
+    rootA = fdos[0];
+    ra = ext(rootA);
+    CHECK(ra->Kind == ROOT_FDO && ra->Counts[IRP_MN_START_DEVICE] == 1 && ra->RawMemory == 0xfebf0000);
+    CHECK(ra->Counts[IRP_MN_FILTER_RESOURCE_REQUIREMENTS] == 1 && ra->Counts[IRP_MN_QUERY_CAPABILITIES] == 1);
+    CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
+
+    /* Relations: the root's child gets a devnode through the enumerator,
+     * and CONFIGMG gives it back to the same image (no second DriverEntry). */
+    childA = childOf(a);
+    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(entries == 1 && addDevices == 2 && maps == 1);
+    childFdoA = fdos[1];
+    CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
+    CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
+
+    /* A vetoed stop: CONFIGMG hears the veto, the stack is told to cancel
+     * and keeps running. */
+    ra->VetoStop = 1;
+    CHECK(config_(a, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_REMOVE_VETOED);
+    CHECK(ra->Counts[IRP_MN_QUERY_STOP_DEVICE] == 1 && ra->Counts[IRP_MN_CANCEL_STOP_DEVICE] == 1);
+    CHECK(ra->Counts[IRP_MN_STOP_DEVICE] == 0);
+    ra->VetoStop = 0;
+
+    /* An agreed stop: CONFIG_STOP after CONFIG_TEST queries no second time. */
+    CHECK(config_(a, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    queriesBefore = ra->Counts[IRP_MN_QUERY_STOP_DEVICE];
+    CHECK(config_(a, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    CHECK(ra->Counts[IRP_MN_QUERY_STOP_DEVICE] == queriesBefore && ra->Counts[IRP_MN_STOP_DEVICE] == 1);
+
+    /* A restart is START alone on the stack that stayed attached. */
+    stopsBefore = addDevices;
+    CHECK(config_(a, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(addDevices == stopsBefore && ra->Counts[IRP_MN_START_DEVICE] == 2);
+    CHECK(ext(childFdoA)->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+
+    /* A failed relations answer leaves the children as they were. */
+    ra->FailRelations = 1;
+    before = ra->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
+    ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))WkLoaderLookupTest("IoInvalidateDeviceRelations"))(ra->Lower, BusRelations);
+    drain();
+    CHECK(ra->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == before + 1);
+    CHECK(ext(childFdoA)->Counts[IRP_MN_SURPRISE_REMOVAL] == 0 && ext(childFdoA)->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+    CHECK(!dn(childA)->Removed);
+    ra->FailRelations = 0;
+
+    /* A runSync call from inside a pass (here a DPC) cannot wait: refused. */
+    {
+        KDPC dpc;
+        queriesBefore = ra->Counts[IRP_MN_QUERY_STOP_DEVICE];
+        dpcDevnode = a;
+        dpcResult = 0xffff;
+        WvKeInitializeDpc(&dpc, dpcCallsConfigmg, NULL);
+        WvKeInsertQueueDpc(&dpc, NULL, NULL);
+        WkSchedPass();
+        CHECK(dpcResult == WK_CR_REMOVE_VETOED);
+        CHECK(ra->Counts[IRP_MN_QUERY_STOP_DEVICE] == queriesBefore);
+        CHECK(strstr(debugText, "refused inside a pass") != NULL);
+    }
+
+    /* A second controller, for removal. */
+    blocksBefore = blocksOut;
+    b = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_06&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(b, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(b, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(entries == 1 && maps == 1 && fdoCount == 3);
+    rootB = fdos[2];
+    rb = ext(rootB);
+    childB = childOf(b);
+    CHECK(childB && WkPnpNewDevnode(childB, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(childB, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(fdoCount == 4);
+    childFdoB = fdos[3];
+    CHECK(pdoName("\\Device\\WinWdmPdo003", &resolved) && resolved == rb->Lower);
+
+    /* A vetoed removal: the child that agreed is cancelled with the root. */
+    rb->VetoRemove = 1;
+    CHECK(config_(b, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+    CHECK(ext(childFdoB)->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);
+    CHECK(ext(childFdoB)->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+    CHECK(rb->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 && rb->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+    CHECK(config_(b, WK_CONFIG_REMOVE, 0) == WK_CR_REMOVE_VETOED);
+    CHECK(rb->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+    rb->VetoRemove = 0;
+
+    /* A relations request queued while the root answers, for a child the
+     * answer drops: served after the child is gone, it is dropped. */
+    rb->InvalidateChild = 1;
+    ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))WkLoaderLookupTest("IoInvalidateDeviceRelations"))(rb->Lower, BusRelations);
+    drain();
+    CHECK(dn(childB)->Removed);
+    CHECK(strstr(debugText, "MODEL\\CHILD\\2: gone") != NULL);
+    rb->InvalidateChild = 0;
+
+    /* The removal: children first, then the root; the own PDO's name goes.
+     * (Root B's child went with the stale-request case: "c" so far.) */
+    {
+        CHECK(!strcmp(removals, "c"));
+        CHECK(config_(b, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+        CHECK(config_(b, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        CHECK(!pdoName("\\Device\\WinWdmPdo003", &resolved));
+        CHECK(!strcmp(removals, "cr"));
+    }
+    drain();
+    /* What stays: the two node records (a queued request may still name
+     * them), nothing of the devices. */
+    CHECK(blocksOut - blocksBefore == 2);
+
+    /* Pending answers: a QUERY_STOP the driver pends and answers from a DPC;
+     * CONFIGMG hears the answer it finally gave. */
+    {
+        WK_DEVNODE c;
+        PDEVICE_OBJECT f[3];
+        EXT *rc;
+        startController(&c, f, 0);
+        rc = ext(f[0]);
+        rc->PendStop = 1;
+        CHECK(config_(c, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+        CHECK(rc->Counts[IRP_MN_QUERY_STOP_DEVICE] == 1 && rc->Pended == NULL);
+        /* CONFIG_TEST_FAILED after an agreed test: the stack is told to cancel. */
+        CHECK(config_(c, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
+        CHECK(rc->Counts[IRP_MN_CANCEL_STOP_DEVICE] == 1 && rc->Counts[IRP_MN_STOP_DEVICE] == 0);
+        rc->PendVeto = 1;
+        CHECK(config_(c, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_REMOVE_VETOED);
+        CHECK(rc->Counts[IRP_MN_QUERY_STOP_DEVICE] == 2 && rc->Counts[IRP_MN_CANCEL_STOP_DEVICE] == 2);
+        rc->PendStop = rc->PendVeto = 0;
+
+        /* Timeout recovery: the root holds QUERY_REMOVE beyond CONFIGMG's
+         * 10 s; the answer is a veto and the request withdrawn. A second
+         * request queued behind it times out unbegun and is skipped. When the
+         * held query is let go it is served late, and the agreement nobody
+         * waited for is cancelled down the stack. Nothing is lost or freed
+         * twice, and the next request works. */
+        blocksBefore = blocksOut;
+        rc->HoldRemove = 1;
+        autoTick = 1;
+        CHECK(config_(c, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+        CHECK(strstr(debugText, "not served within 10 s, withdrawn") != NULL && rc->Pended != NULL);
+        CHECK(ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);  /* the child agreed first */
+        CHECK(config_(childOf(c), WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_REMOVE_VETOED);
+        autoTick = 0;
+        rc->HoldRemove = 0;
+        {
+            PIRP held = rc->Pended;
+            rc->Pended = NULL;
+            down(rc->PendedDevice, held);
+        }
+        drain();
+        CHECK(strstr(debugText, "served late") != NULL);
+        CHECK(strstr(debugText, "withdrawn before it was served") != NULL);
+        CHECK(ext(f[1])->Counts[IRP_MN_QUERY_STOP_DEVICE] == 0);        /* the skipped request */
+        CHECK(rc->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+        CHECK(blocksOut == blocksBefore);
+        CHECK(config_(c, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+        CHECK(config_(c, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
+
+        /* CONFIG_PREREMOVE: the removal queried, then every stack of the
+         * subtree stopped, children first; CONFIG_REMOVE then removes them,
+         * Remove_SubTree's own callbacks finding the child already gone. */
+        stops[0] = 0;
+        removals[0] = 0;
+        before = terminations;
+        CHECK(config_(c, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
+        CHECK(!strcmp(stops, "cr") && rc->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 2 &&
+              ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 2);
+        CHECK(config_(c, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        CHECK(!strcmp(removals, "cr") && terminations == before + 1);
+        CHECK(ext(ra->Child)->Counts[IRP_MN_REMOVE_DEVICE] == 0);      /* another controller's child untouched */
+    }
+    /* A vetoed PREREMOVE leaves everything started, the agreed told to cancel. */
+    {
+        WK_DEVNODE d;
+        PDEVICE_OBJECT f[3];
+        startController(&d, f, 0);
+        ext(f[0])->VetoRemove = 1;
+        stops[0] = 0;
+        CHECK(config_(d, WK_CONFIG_PREREMOVE, 0) == WK_CR_REMOVE_VETOED);
+        CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+        CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        ext(f[0])->VetoRemove = 0;
+    }
+    /* A PREREMOVE whose removal query outlives CONFIGMG's 10 s: CONFIGMG is
+     * told of a veto, so when the root agrees late nothing may be stopped;
+     * the agreements are cancelled instead and the stacks stay started. */
+    {
+        WK_DEVNODE g;
+        PDEVICE_OBJECT f[3];
+        long blocksBefore;
+        startController(&g, f, 0);
+        blocksBefore = blocksOut;
+        stops[0] = 0;
+        ext(f[0])->HoldRemove = 1;
+        autoTick = 1;
+        CHECK(config_(g, WK_CONFIG_PREREMOVE, 0) == WK_CR_REMOVE_VETOED);
+        autoTick = 0;
+        ext(f[0])->HoldRemove = 0;
+        CHECK(ext(f[0])->Pended != NULL && ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);
+        {
+            PIRP held = ext(f[0])->Pended;
+            ext(f[0])->Pended = NULL;
+            down(ext(f[0])->PendedDevice, held);
+        }
+        drain();
+        CHECK(stops[0] == 0);
+        CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 &&
+              ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+        CHECK(blocksOut == blocksBefore);
+        /* Still started: an ordinary stop test is answered by the stack. */
+        CHECK(config_(g, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+        CHECK(config_(g, WK_CONFIG_TEST_FAILED, 0) == WK_CR_SUCCESS);
+    }
+    /* A PREREMOVE whose removal query is agreed at once but whose child's
+     * STOP_DEVICE is held past CONFIGMG's 10 s: the request was committed
+     * before the first STOP, so the caller keeps waiting, CONFIGMG is told
+     * success once the stops are done, the subtree ends up stopped children
+     * first, and nothing is cancelled. */
+    {
+        WK_DEVNODE h;
+        PDEVICE_OBJECT f[3];
+        long blocksBefore;
+        ULONG startMs;
+        startController(&h, f, 0);
+        blocksBefore = blocksOut;
+        stops[0] = 0;
+        debugText[0] = 0;
+        ext(f[1])->HoldStop = 1;
+        startMs = clockMs;
+        autoTick = 1;
+        CHECK(config_(h, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
+        autoTick = 0;
+        ext(f[1])->HoldStop = 0;
+        CHECK(clockMs - startMs >= 12000);                         /* it really waited past 10 s */
+        CHECK(strstr(debugText, "committed, waiting past 10 s") != NULL);
+        CHECK(strstr(debugText, "withdrawn") == NULL);
+        CHECK(!strcmp(stops, "cr") && ext(f[1])->HeldStop == NULL);
+        CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 1 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 1);
+        CHECK(ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 0 &&
+              ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 0);
+        drain();
+        CHECK(blocksOut == blocksBefore);
+        /* Stopped, not removed: CONFIG_REMOVE then removes children first. */
+        removals[0] = 0;
+        CHECK(config_(h, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        CHECK(!strcmp(removals, "cr"));
+    }
+    /* A deep cancel: three levels agree to a removal below a root that then
+     * refuses; every level that agreed hears CANCEL_REMOVE. Then the removal
+     * goes through, driven to the grandchild by Remove_SubTree's callbacks
+     * with each REMOVE_DEVICE sent once. */
+    {
+        WK_DEVNODE e;
+        PDEVICE_OBJECT f[3];
+        startController(&e, f, 1);
+        CHECK(f[2] != NULL);
+        if (f[2]) {
+            ext(f[0])->VetoRemove = 1;
+            CHECK(config_(e, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+            CHECK(ext(f[2])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1 && ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);
+            CHECK(ext(f[2])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 &&
+                  ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+            ext(f[0])->VetoRemove = 0;
+            /* The grandchild vetoing: nobody agreed, nobody is cancelled twice. */
+            ext(f[2])->VetoRemove = 1;
+            CHECK(config_(e, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_REMOVE_VETOED);
+            CHECK(ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1 && ext(f[0])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 1);
+            CHECK(ext(f[2])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2);
+            ext(f[2])->VetoRemove = 0;
+            removals[0] = 0;
+            CHECK(config_(e, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+            CHECK(config_(e, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+            CHECK(!strcmp(removals, "ccr"));
+            CHECK(ext(f[2])->Counts[IRP_MN_REMOVE_DEVICE] == 1 && ext(f[1])->Counts[IRP_MN_REMOVE_DEVICE] == 1 &&
+                  ext(f[0])->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+        }
+    }
+    drain();
+    removals[0] = 0;
+    strcpy(removals, "cr");                 /* the earlier controllers' record, for the cases below */
+
+    /* CONFIG_SHUTDOWN sends shutdown power to every started stack, once,
+     * though System_Exit's WkPnpShutdown follows. */
+    CHECK(config_(a, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    CHECK(ra->Shutdowns == 1 && ext(childFdoA)->Shutdowns == 1);
+    WkPnpShutdown();
+    CHECK(ra->Shutdowns == 1 && ext(childFdoA)->Shutdowns == 1);
+    /* At shutdown a CONFIG_REMOVE is not a removal. */
+    CHECK(config_(a, WK_CONFIG_REMOVE, 1) == WK_CR_SUCCESS);
+    CHECK(ra->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+
+    /* And a dynamic removal of root A takes its child down first. */
+    CHECK(config_(a, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(!strcmp(removals, "crcr") && dn(childA)->Removed && !pdoName("\\Device\\WinWdmPdo001", &resolved));
+
+    if (failures) {
+        printf("FAIL: %d of %d Plug and Play lifecycle checks\n", failures, checks);
+        return 1;
+    }
+    printf("PASS: %d Plug and Play lifecycle checks: start deferred to Init_Complete and one DriverEntry, "
+           "a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, "
+           "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
+           "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
+           "shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "
+           "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks.\n", checks);
+    return 0;
+}

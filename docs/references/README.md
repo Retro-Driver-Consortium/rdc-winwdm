@@ -16,4 +16,25 @@ Named by the imported tree and not yet recorded with a SHA-256:
 
 The WDM 1.0 surface of roadmap task 1.1 and the NDIS documents of design record 0002 are recorded here, each with its SHA-256, when a record first cites a section of them. The toolchain's sources (NSIS 3.11, Open Watcom, JWlink) are named in `README.md`, "Build on Linux", and are recorded with their versions and hashes by roadmap task 0.7.
 
+## The Windows 98 Second Edition DDK, for the VMM backend's second stage
+
+Design record 0004 takes the Windows 95 interfaces of the VMM, VPICD, CONFIGMG, IFSMgr and the VMM registry from this kit's headers: service numbers (with only `WIN40SERVICES` defined; CONFIGMG's up to `_CONFIGMG_Remove_Reinsert_All`, the last of version 4.0), structure layouts and constants. Facts are taken; no header is tracked or copied.
+
+The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70b901ceb336947e76e4af8c869efdc6327a6a5dc`, https://archive.org/download/win98se_ddk.exe/win98se_ddk.exe (the copy rdc-usb-windows records in its `docs/build-and-test.md`), its cabinet members extracted with their flattened names:
+
+| Member | SHA-256 | Taken from it |
+|---|---|---|
+| `INC_WIN98_VMM.INC` | `713fa2d33e417ca553ce2aef64681dae26ca756ad90dc9bbd7401a044c5be072` | the device ids and the VMM's service table |
+| `INC_WIN98_VMM.H` | `1c8a6f7637ffa7ba97b095cc543c6bb89092bbc41fa32b5a980870e219fc6727` | the control messages (`PNP_NEW_DEVNODE` 22h), the page allocation flags |
+| `INC_WIN98_VPICD.INC` | `5ba7515008b9c43f9d72e021fc54711b1340a3559038fba751da75c98af40a82` | VPICD's service table, `VPICD_IRQ_Descriptor` |
+| `INC_WIN98_VPICD.H` | `a17484ca17b0cdad4db6ee4f793a25a70c4bae066eeccb1cc5537048ecc8e645` | the `VPICD_OPT_` options |
+| `INC_WIN98_CONFIGMG.INC` | `c024d6665cbd7c12819f3d523d04b8a305a432b10b1f3c23d340d2560e5ad9f7` | CONFIGMG's service table |
+| `INC_WIN98_CONFIGMG.H` | `e540ecb80a28f16f733be2280a3d99287aea1e9d3e89b473352d8ab40751d999` | `CMCONFIG`, the configuration handler's form, `CONFIG_`, `DLVXD_LOAD_`, `CM_REGISTRY_`, `CR_` and `CM_PROB_` values |
+| `INC_WIN98_IFSMGR.INC` | `1c3ab49e88b8a52a3a1c61786acbe98cbeabe6d7ac36fd79e032b59deed773a0` | `IFSMgr_Ring0_FileIO`'s number |
+| `INC_WIN98_IFS.H` | `52f04543122759b2dd035652735802850ecbebdad7cefc4e3b188ec7021ecbb8` | the `R0_` file functions |
+| `INC_WIN98_VMMREG.H` | `ab6eacce279df187d458d0cb7b639c8beb23f96d3fb03c4ff21795031017b83d` | the registry services' forms and the predefined keys |
+| `INC_WIN98_VWIN32.H` | `6cb11cc1c498bd920d13a443179b2f07d8146792e5b1b521125f36b82239d651` | `DIOCParams` |
+| `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
+| `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
+
 To check a copy: `sha256sum <file>`, or `certutil -hashfile <file> SHA256`.

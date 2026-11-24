@@ -1,0 +1,1110 @@
+/* Stage 2 of the VMM backend: the scheduler (design record 0004, section
+ * 3.2). IRQL as a variable, DPCs, timers, dispatcher objects and waits,
+ * WINWDM threads, the system work queue and time.
+ *
+ * Ring-0 code on the VMM is not preempted but by hardware interrupts, so
+ * everything here runs to its next wait: a WINWDM thread runs inside the
+ * dispatch pass on a stack of its own until it waits, yields or ends. Only
+ * what an ISR touches (the DPC queue) is changed with interrupts masked.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_host.h"
+
+/* Header.Type values (the DDK's KOBJECTS). */
+#define WK_TYPE_EVENT_NOTIFICATION 0
+#define WK_TYPE_EVENT_SYNCHRONIZATION 1
+#define WK_TYPE_MUTANT 2
+#define WK_TYPE_SEMAPHORE 5
+#define WK_TYPE_THREAD 6
+#define WK_TYPE_TIMER_NOTIFICATION 8
+#define WK_TYPE_TIMER_SYNCHRONIZATION 9
+/* A thread's own timeout timer; never seen by drivers. */
+#define WK_TYPE_THREAD_TIMEOUT 0x7f
+
+#define WK_THREAD_STACK (16 * 1024)
+#define WK_WAIT_INLINE 4
+#define WK_MAX_WAIT 64
+#define WK_PASS_SLICES 64
+
+enum { THREAD_READY, THREAD_RUNNING, THREAD_WAITING, THREAD_ENDED };
+
+struct _WK_THREAD;
+
+typedef struct {
+    LIST_ENTRY Entry;                  /* in the object's Header.WaitListHead */
+    struct _WK_THREAD *Thread;
+    DISPATCHER_HEADER *Object;
+    ULONG Index;
+} WK_WAIT_BLOCK;
+
+typedef struct _WK_THREAD {
+    DISPATCHER_HEADER Header;          /* first, as in NT's KTHREAD: waits on the thread see it */
+    LIST_ENTRY ReadyEntry;
+    PVOID Context;
+    PKSTART_ROUTINE Routine;
+    PVOID StartContext;
+    UCHAR State;
+    BOOLEAN WaitAll;
+    NTSTATUS WaitStatus;
+    ULONG WaitCount;
+    WK_WAIT_BLOCK *Blocks;
+    WK_WAIT_BLOCK Inline[WK_WAIT_INLINE];
+    KTIMER Timeout;
+    LONG Priority;
+} WK_THREAD;
+
+volatile KIRQL WkIrql;
+
+static LIST_ENTRY dpcQueue;
+static LIST_ENTRY timerList;
+static LIST_ENTRY readyQueue;
+static WK_THREAD *current;
+static PVOID passContext;
+static BOOLEAN inPass;
+static BOOLEAN initialized;
+static WK_THREAD systemThread;         /* KeGetCurrentThread outside WINWDM threads */
+
+static LIST_ENTRY workQueue;
+static KEVENT workEvent;
+
+static ULONG lastMilliseconds, wraps;
+
+/* KeTickCount as the DDK's KSYSTEM_TIME, written high-low-high so that a
+ * reader's loop sees a consistent value. */
+static volatile struct { ULONG LowPart; LONG High1Time; LONG High2Time; } tickCount;
+
+extern unsigned long long WhUnsignedDiv(unsigned long long, unsigned long long);
+
+static VOID wake(WK_THREAD *thread, NTSTATUS status);
+static VOID cancelTimer(PKTIMER timer);
+
+/* ------------------------------------------------------------------ */
+/* Lists (the DDK's inline list routines expect the DDK's own header)   */
+/* ------------------------------------------------------------------ */
+
+static VOID listInit(PLIST_ENTRY head) { head->Flink = head->Blink = head; }
+static BOOLEAN listEmpty(PLIST_ENTRY head) { return head->Flink == head; }
+static VOID listRemove(PLIST_ENTRY entry)
+{
+    entry->Blink->Flink = entry->Flink;
+    entry->Flink->Blink = entry->Blink;
+    entry->Flink = entry->Blink = NULL;
+}
+static VOID listInsertTail(PLIST_ENTRY head, PLIST_ENTRY entry)
+{
+    entry->Flink = head;
+    entry->Blink = head->Blink;
+    head->Blink->Flink = entry;
+    head->Blink = entry;
+}
+static VOID listInsertBefore(PLIST_ENTRY next, PLIST_ENTRY entry) { listInsertTail(next, entry); }
+static PLIST_ENTRY listRemoveHead(PLIST_ENTRY head)
+{
+    PLIST_ENTRY entry = head->Flink;
+    if (entry == head) return NULL;
+    listRemove(entry);
+    return entry;
+}
+
+#define CONTAINER(address, type, field) ((type *)((PUCHAR)(address) - (ULONG_PTR)&((type *)0)->field))
+
+/* ------------------------------------------------------------------ */
+/* Time                                                                */
+/* ------------------------------------------------------------------ */
+
+static ULONGLONG milliseconds64(VOID)
+{
+    ULONG token = WkPlatDisable(), now = WkPlatMilliseconds();
+    ULONGLONG value;
+    if (now < lastMilliseconds) ++wraps;
+    lastMilliseconds = now;
+    value = ((ULONGLONG)wraps << 32) | now;
+    WkPlatRestore(token);
+    return value;
+}
+
+ULONGLONG WkSchedInterruptTime(VOID) { return milliseconds64() * 10000; }
+
+static VOID updateTickCount(VOID)
+{
+    ULONGLONG ticks = WhUnsignedDiv(milliseconds64(), 10);
+    tickCount.High2Time = (LONG)(ticks >> 32);
+    tickCount.LowPart = (ULONG)ticks;
+    tickCount.High1Time = (LONG)(ticks >> 32);
+}
+
+static VOID NTAPI keQuerySystemTime(PLARGE_INTEGER time)
+{
+    time->QuadPart = (LONGLONG)(WkPlatBootSystemTime() + WkSchedInterruptTime());
+}
+
+static ULONGLONG NTAPI keQueryInterruptTime(VOID) { return WkSchedInterruptTime(); }
+
+/* The tick is 10 ms: KeTickCount counts it and drivers multiply by this. */
+static ULONG NTAPI keQueryTimeIncrement(VOID) { return 100000; }
+
+static VOID NTAPI keQueryTickCount(PLARGE_INTEGER count)
+{
+    updateTickCount();
+    count->HighPart = tickCount.High1Time;
+    count->LowPart = tickCount.LowPart;
+}
+
+/* An NT due time to absolute interrupt time: negative is relative, in
+ * 100 ns; positive is absolute system time. */
+static ULONGLONG dueToInterruptTime(LONGLONG due)
+{
+    ULONGLONG now = WkSchedInterruptTime();
+    if (due < 0) return now + (ULONGLONG)(-due);
+    {
+        ULONGLONG nowSystem = WkPlatBootSystemTime() + now;
+        if ((ULONGLONG)due <= nowSystem) return now;
+        return now + ((ULONGLONG)due - nowSystem);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* IRQL                                                                */
+/* ------------------------------------------------------------------ */
+
+static KIRQL NTAPI keGetCurrentIrql(VOID) { return WkIrql; }
+
+/* Above DISPATCH_LEVEL a device's ISR must not run. Nothing tells the
+ * software IRQL which IRQ a level stands for, so a raise above
+ * DISPATCH_LEVEL masks every interrupt on the processor until the IRQL
+ * comes back to DISPATCH_LEVEL or below: the conservative choice (record
+ * 0004, section 3.2). An ISR runs with interrupts masked by VPICD already. */
+static ULONG raisedToken;
+static BOOLEAN raisedMasked;
+
+KIRQL FASTCALL WvKfRaiseIrql(KIRQL irql)
+{
+    KIRQL old = WkIrql;
+    if (irql > DISPATCH_LEVEL && old <= DISPATCH_LEVEL && !raisedMasked) {
+        raisedToken = WkPlatDisable();
+        raisedMasked = TRUE;
+    }
+    WkIrql = irql;
+    return old;
+}
+
+VOID FASTCALL WvKfLowerIrql(KIRQL irql)
+{
+    WkIrql = irql;
+    if (irql <= DISPATCH_LEVEL && raisedMasked) {
+        raisedMasked = FALSE;
+        WkPlatRestore(raisedToken);
+    }
+}
+
+static KIRQL NTAPI keRaiseIrqlToDpcLevel(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
+static KIRQL NTAPI keRaiseIrqlToSynchLevel(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
+
+/* Spin locks: nothing preempts ring-0 code but interrupts, and no ISR
+ * takes an ordinary spin lock, so the IRQL raise is the whole lock. */
+static VOID NTAPI keInitializeSpinLock(PKSPIN_LOCK lock) { *lock = 0; }
+static KIRQL FASTCALL kfAcquireSpinLock(PKSPIN_LOCK lock) { (void)lock; return WvKfRaiseIrql(DISPATCH_LEVEL); }
+static VOID FASTCALL kfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old) { (void)lock; WvKfLowerIrql(old); }
+static VOID FASTCALL kefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
+static VOID FASTCALL kefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
+static VOID NTAPI keAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
+static VOID NTAPI keReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
+static KIRQL FASTCALL keAcquireSpinLockRaiseToSynch(PKSPIN_LOCK lock) { (void)lock; return WvKfRaiseIrql(DISPATCH_LEVEL); }
+
+/* ------------------------------------------------------------------ */
+/* DPCs                                                                */
+/* ------------------------------------------------------------------ */
+
+VOID NTAPI WvKeInitializeDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context)
+{
+    dpc->Type = 19;                    /* DpcObject */
+    dpc->Importance = 1;               /* MediumImportance */
+    dpc->Number = 0;
+    dpc->DpcListEntry.Flink = dpc->DpcListEntry.Blink = NULL;
+    dpc->DeferredRoutine = routine;
+    dpc->DeferredContext = context;
+    dpc->SystemArgument1 = dpc->SystemArgument2 = NULL;
+    dpc->DpcData = NULL;
+}
+
+/* Callable from an ISR: the queue is changed with interrupts masked. */
+BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2)
+{
+    ULONG token = WkPlatDisable();
+    if (dpc->DpcData) {
+        WkPlatRestore(token);
+        return FALSE;
+    }
+    dpc->DpcData = (PVOID)&dpcQueue;
+    dpc->SystemArgument1 = argument1;
+    dpc->SystemArgument2 = argument2;
+    if (dpc->Importance == 2)          /* HighImportance runs first */
+        listInsertBefore(dpcQueue.Flink, &dpc->DpcListEntry);
+    else
+        listInsertTail(&dpcQueue, &dpc->DpcListEntry);
+    WkPlatRestore(token);
+    WkPlatRequestPass();
+    return TRUE;
+}
+
+static BOOLEAN NTAPI keRemoveQueueDpc(PRKDPC dpc)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN queued = dpc->DpcData != NULL;
+    if (queued) {
+        listRemove(&dpc->DpcListEntry);
+        dpc->DpcData = NULL;
+    }
+    WkPlatRestore(token);
+    return queued;
+}
+
+static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
+static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number) { (void)dpc; (void)number; }
+
+static BOOLEAN runDpcs(VOID)
+{
+    BOOLEAN ran = FALSE;
+    for (;;) {
+        ULONG token = WkPlatDisable();
+        PLIST_ENTRY entry = listRemoveHead(&dpcQueue);
+        PKDPC dpc;
+        PVOID a1, a2;
+        if (!entry) {
+            WkPlatRestore(token);
+            return ran;
+        }
+        dpc = CONTAINER(entry, KDPC, DpcListEntry);
+        dpc->DpcData = NULL;
+        a1 = dpc->SystemArgument1;
+        a2 = dpc->SystemArgument2;
+        WkPlatRestore(token);
+        WkIrql = DISPATCH_LEVEL;
+        dpc->DeferredRoutine(dpc, dpc->DeferredContext, a1, a2);
+        WkIrql = PASSIVE_LEVEL;
+        ran = TRUE;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Dispatcher objects and waits                                        */
+/* ------------------------------------------------------------------ */
+
+static VOID initHeader(DISPATCHER_HEADER *header, UCHAR type, UCHAR size, LONG state)
+{
+    header->Type = type;
+    header->Size = size;
+    header->SignalState = state;
+    listInit(&header->WaitListHead);
+}
+
+static BOOLEAN signalled(DISPATCHER_HEADER *object, WK_THREAD *thread)
+{
+    if (object->Type == WK_TYPE_MUTANT)
+        return object->SignalState > 0 || ((PKMUTANT)object)->OwnerThread == (struct _KTHREAD *)thread;
+    return object->SignalState > 0;
+}
+
+/* Take what a satisfied wait consumes. */
+static VOID consume(DISPATCHER_HEADER *object, WK_THREAD *thread)
+{
+    switch (object->Type) {
+    case WK_TYPE_EVENT_SYNCHRONIZATION:
+    case WK_TYPE_TIMER_SYNCHRONIZATION:
+        object->SignalState = 0;
+        break;
+    case WK_TYPE_SEMAPHORE:
+        --object->SignalState;
+        break;
+    case WK_TYPE_MUTANT:
+        --object->SignalState;
+        ((PKMUTANT)object)->OwnerThread = (struct _KTHREAD *)thread;
+        break;
+    default:
+        break;
+    }
+}
+
+static VOID unlinkWaits(WK_THREAD *thread)
+{
+    ULONG i;
+    for (i = 0; i < thread->WaitCount; ++i)
+        if (thread->Blocks[i].Entry.Flink)
+            listRemove(&thread->Blocks[i].Entry);
+}
+
+/* Try to satisfy a waiting thread now; TRUE when it was woken. */
+static BOOLEAN trySatisfy(WK_THREAD *thread)
+{
+    ULONG i;
+    if (thread->State != THREAD_WAITING) return FALSE;
+    if (thread->WaitAll) {
+        for (i = 0; i < thread->WaitCount; ++i)
+            if (!signalled(thread->Blocks[i].Object, thread)) return FALSE;
+        for (i = 0; i < thread->WaitCount; ++i)
+            consume(thread->Blocks[i].Object, thread);
+        wake(thread, STATUS_SUCCESS);
+        return TRUE;
+    }
+    for (i = 0; i < thread->WaitCount; ++i)
+        if (signalled(thread->Blocks[i].Object, thread)) {
+            consume(thread->Blocks[i].Object, thread);
+            wake(thread, STATUS_WAIT_0 + (NTSTATUS)i);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/* After an object became signalled: wake whom it satisfies, in order. */
+static VOID signalObject(DISPATCHER_HEADER *object)
+{
+    PLIST_ENTRY entry = object->WaitListHead.Flink;
+    while (entry != &object->WaitListHead && object->SignalState > 0) {
+        WK_WAIT_BLOCK *block = CONTAINER(entry, WK_WAIT_BLOCK, Entry);
+        entry = entry->Flink;
+        if (trySatisfy(block->Thread))
+            entry = object->WaitListHead.Flink;   /* the list changed */
+    }
+}
+
+static VOID wake(WK_THREAD *thread, NTSTATUS status)
+{
+    unlinkWaits(thread);
+    cancelTimer(&thread->Timeout);
+    if (thread->Blocks != thread->Inline) {
+        WkPoolFree(thread->Blocks);
+        thread->Blocks = thread->Inline;
+    }
+    thread->WaitCount = 0;
+    thread->WaitStatus = status;
+    thread->State = THREAD_READY;
+    listInsertTail(&readyQueue, &thread->ReadyEntry);
+    WkPlatRequestPass();
+}
+
+/* Park the running thread until wake(); returns its wait status. The IRQL
+ * is the thread's own and comes back with it (a fast mutex's waiter
+ * resumes at APC_LEVEL). */
+static NTSTATUS block(WK_THREAD *thread)
+{
+    KIRQL irql = WkIrql;
+    thread->State = THREAD_WAITING;
+    WkPlatSwitch(thread->Context, passContext);
+    WkIrql = irql;
+    return thread->WaitStatus;
+}
+
+static VOID armTimer(PKTIMER timer, ULONGLONG due);
+
+/* A wait from outside a WINWDM thread: the caller's own stack keeps the
+ * wait while passes run here, which only a context outside the pass can
+ * do (System_Exit, a Win32 caller of DeviceIoControl, a host test). */
+static NTSTATUS waitOutsideThread(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN all, PLARGE_INTEGER timeout)
+{
+    ULONGLONG deadline = timeout ? dueToInterruptTime(timeout->QuadPart) : 0;
+    for (;;) {
+        ULONG i, ready = 0;
+        for (i = 0; i < count; ++i)
+            if (signalled(objects[i], &systemThread)) {
+                if (!all) {
+                    consume(objects[i], &systemThread);
+                    return STATUS_WAIT_0 + (NTSTATUS)i;
+                }
+                ++ready;
+            }
+        if (all && ready == count) {
+            for (i = 0; i < count; ++i) consume(objects[i], &systemThread);
+            return STATUS_SUCCESS;
+        }
+        if (timeout && (timeout->QuadPart == 0 || WkSchedInterruptTime() >= deadline))
+            return STATUS_TIMEOUT;
+        if (inPass) {
+            WkPlatDebug("WINWDM: wait refused at DISPATCH_LEVEL\r\n");
+            return STATUS_INVALID_PARAMETER;
+        }
+        WkSchedPass();
+    }
+}
+
+static NTSTATUS waitObjects(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN all, PLARGE_INTEGER timeout)
+{
+    WK_THREAD *thread = current;
+    ULONG i;
+    if (!count || count > WK_MAX_WAIT) return STATUS_INVALID_PARAMETER;
+    if (!thread || WkIrql > APC_LEVEL)
+        return waitOutsideThread(count, objects, all, timeout);
+    thread->WaitAll = all;
+    thread->WaitCount = count;
+    thread->Blocks = thread->Inline;
+    if (count > WK_WAIT_INLINE) {
+        thread->Blocks = WkPoolAllocate(count * sizeof(WK_WAIT_BLOCK));
+        if (!thread->Blocks) {
+            thread->Blocks = thread->Inline;
+            thread->WaitCount = 0;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        WK_WAIT_BLOCK *b = &thread->Blocks[i];
+        b->Thread = thread;
+        b->Object = objects[i];
+        b->Index = i;
+        b->Entry.Flink = NULL;
+    }
+    thread->State = THREAD_WAITING;
+    if (trySatisfy(thread)) {
+        /* Satisfied at once: wake() queued it as ready; take it back. */
+        listRemove(&thread->ReadyEntry);
+        thread->State = THREAD_RUNNING;
+        return thread->WaitStatus;
+    }
+    if (timeout && timeout->QuadPart == 0) {
+        thread->State = THREAD_RUNNING;
+        thread->WaitCount = 0;
+        if (thread->Blocks != thread->Inline) {
+            WkPoolFree(thread->Blocks);
+            thread->Blocks = thread->Inline;
+        }
+        return STATUS_TIMEOUT;
+    }
+    for (i = 0; i < count; ++i)
+        listInsertTail(&objects[i]->WaitListHead, &thread->Blocks[i].Entry);
+    if (timeout)
+        armTimer(&thread->Timeout, dueToInterruptTime(timeout->QuadPart));
+    return block(thread);
+}
+
+NTSTATUS NTAPI WvKeWaitForSingleObject(PVOID object, KWAIT_REASON reason,
+    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    DISPATCHER_HEADER *header = object;
+    (void)reason; (void)mode; (void)alertable;
+    return waitObjects(1, &header, FALSE, timeout);
+}
+
+static NTSTATUS NTAPI keWaitForMultipleObjects(ULONG count, PVOID objects[], WAIT_TYPE type,
+    KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout,
+    PKWAIT_BLOCK blocks)
+{
+    (void)reason; (void)mode; (void)alertable; (void)blocks;
+    return waitObjects(count, (DISPATCHER_HEADER **)objects, type == WaitAll, timeout);
+}
+
+static NTSTATUS NTAPI keWaitForMutexObject(PVOID object, KWAIT_REASON reason,
+    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    return WvKeWaitForSingleObject(object, reason, mode, alertable, timeout);
+}
+
+/* Events. */
+VOID NTAPI WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
+{
+    initHeader(&event->Header, type == SynchronizationEvent ? WK_TYPE_EVENT_SYNCHRONIZATION
+        : WK_TYPE_EVENT_NOTIFICATION, sizeof(KEVENT) / sizeof(LONG), state ? 1 : 0);
+}
+
+LONG NTAPI WvKeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
+{
+    LONG previous = event->Header.SignalState;
+    (void)increment; (void)wait;
+    event->Header.SignalState = 1;
+    signalObject(&event->Header);
+    return previous;
+}
+
+static LONG NTAPI keResetEvent(PRKEVENT event)
+{
+    LONG previous = event->Header.SignalState;
+    event->Header.SignalState = 0;
+    return previous;
+}
+
+VOID NTAPI WvKeClearEvent(PRKEVENT event) { event->Header.SignalState = 0; }
+static LONG NTAPI keReadStateEvent(PRKEVENT event) { return event->Header.SignalState; }
+
+static LONG NTAPI kePulseEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
+{
+    LONG previous = WvKeSetEvent(event, increment, wait);
+    event->Header.SignalState = 0;
+    return previous;
+}
+
+/* Semaphores. */
+static VOID NTAPI keInitializeSemaphore(PRKSEMAPHORE semaphore, LONG count, LONG limit)
+{
+    initHeader(&semaphore->Header, WK_TYPE_SEMAPHORE, sizeof(KSEMAPHORE) / sizeof(LONG), count);
+    semaphore->Limit = limit;
+}
+
+static LONG NTAPI keReleaseSemaphore(PRKSEMAPHORE semaphore, KPRIORITY increment, LONG adjustment, BOOLEAN wait)
+{
+    LONG previous = semaphore->Header.SignalState;
+    (void)increment; (void)wait;
+    if (adjustment <= 0 || previous > semaphore->Limit - adjustment) {
+        WkPlatDebug("WINWDM: semaphore limit exceeded\r\n");
+        return previous;
+    }
+    semaphore->Header.SignalState = previous + adjustment;
+    signalObject(&semaphore->Header);
+    return previous;
+}
+
+static LONG NTAPI keReadStateSemaphore(PRKSEMAPHORE semaphore) { return semaphore->Header.SignalState; }
+
+/* Mutexes: SignalState 1 is free; each acquisition by the owner takes one. */
+static VOID NTAPI keInitializeMutex(PRKMUTEX mutex, ULONG level)
+{
+    (void)level;
+    initHeader(&mutex->Header, WK_TYPE_MUTANT, sizeof(KMUTEX) / sizeof(LONG), 1);
+    mutex->OwnerThread = NULL;
+    mutex->Abandoned = FALSE;
+    mutex->ApcDisable = 1;
+}
+
+static WK_THREAD *self(VOID) { return current ? current : &systemThread; }
+
+static LONG NTAPI keReleaseMutex(PRKMUTEX mutex, BOOLEAN wait)
+{
+    LONG previous = mutex->Header.SignalState;
+    (void)wait;
+    if (mutex->OwnerThread != (struct _KTHREAD *)self()) {
+        WkPlatDebug("WINWDM: mutex released by a thread that does not own it\r\n");
+        return previous;
+    }
+    if (++mutex->Header.SignalState == 1) {
+        mutex->OwnerThread = NULL;
+        signalObject(&mutex->Header);
+    }
+    return previous;
+}
+
+static LONG NTAPI keReadStateMutex(PRKMUTEX mutex) { return mutex->Header.SignalState; }
+
+/* Fast mutexes: Count 1 (FM_LOCK_BIT) is free. */
+static VOID FASTCALL exAcquireFastMutex(PFAST_MUTEX mutex)
+{
+    KIRQL old = WvKfRaiseIrql(APC_LEVEL);
+    if (mutex->Count == 1) mutex->Count = 0;
+    else {
+        ++mutex->Contention;
+        WvKeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
+    }
+    mutex->Owner = (PKTHREAD)self();
+    mutex->OldIrql = old;
+}
+
+static VOID FASTCALL exReleaseFastMutex(PFAST_MUTEX mutex)
+{
+    KIRQL old = (KIRQL)mutex->OldIrql;
+    mutex->Owner = NULL;
+    if (mutex->Contention) {
+        --mutex->Contention;
+        WvKeSetEvent(&mutex->Event, 0, FALSE);
+    } else
+        mutex->Count = 1;
+    WvKfLowerIrql(old);
+}
+
+static BOOLEAN FASTCALL exTryToAcquireFastMutex(PFAST_MUTEX mutex)
+{
+    KIRQL old;
+    if (mutex->Count != 1) return FALSE;
+    old = WvKfRaiseIrql(APC_LEVEL);
+    mutex->Count = 0;
+    mutex->Owner = (PKTHREAD)self();
+    mutex->OldIrql = old;
+    return TRUE;
+}
+
+static VOID FASTCALL exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
+{
+    if (mutex->Count == 1) mutex->Count = 0;
+    else {
+        ++mutex->Contention;
+        WvKeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
+    }
+    mutex->Owner = (PKTHREAD)self();
+}
+
+static VOID FASTCALL exReleaseFastMutexUnsafe(PFAST_MUTEX mutex)
+{
+    mutex->Owner = NULL;
+    if (mutex->Contention) {
+        --mutex->Contention;
+        WvKeSetEvent(&mutex->Event, 0, FALSE);
+    } else
+        mutex->Count = 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Timers                                                              */
+/* ------------------------------------------------------------------ */
+
+static BOOLEAN timerInserted(PKTIMER timer) { return timer->TimerListEntry.Flink != NULL; }
+
+static VOID cancelTimer(PKTIMER timer)
+{
+    if (timerInserted(timer)) listRemove(&timer->TimerListEntry);
+}
+
+static VOID armTimer(PKTIMER timer, ULONGLONG due)
+{
+    PLIST_ENTRY entry;
+    cancelTimer(timer);
+    timer->DueTime.QuadPart = due;
+    for (entry = timerList.Flink; entry != &timerList; entry = entry->Flink)
+        if (CONTAINER(entry, KTIMER, TimerListEntry)->DueTime.QuadPart > due) break;
+    listInsertBefore(entry, &timer->TimerListEntry);
+}
+
+static VOID NTAPI keInitializeTimerEx(PKTIMER timer, TIMER_TYPE type)
+{
+    initHeader(&timer->Header, type == SynchronizationTimer ? WK_TYPE_TIMER_SYNCHRONIZATION
+        : WK_TYPE_TIMER_NOTIFICATION, sizeof(KTIMER) / sizeof(LONG), 0);
+    timer->DueTime.QuadPart = 0;
+    timer->TimerListEntry.Flink = timer->TimerListEntry.Blink = NULL;
+    timer->Dpc = NULL;
+    timer->Period = 0;
+}
+
+static VOID NTAPI keInitializeTimer(PKTIMER timer) { keInitializeTimerEx(timer, NotificationTimer); }
+
+static BOOLEAN NTAPI keSetTimerEx(PKTIMER timer, LARGE_INTEGER due, LONG period, PKDPC dpc)
+{
+    BOOLEAN was = timerInserted(timer);
+    timer->Header.SignalState = 0;
+    timer->Dpc = dpc;
+    timer->Period = period > 0 ? (ULONG)period : 0;
+    armTimer(timer, dueToInterruptTime(due.QuadPart));
+    WkPlatRequestPass();
+    return was;
+}
+
+static BOOLEAN NTAPI keSetTimer(PKTIMER timer, LARGE_INTEGER due, PKDPC dpc) { return keSetTimerEx(timer, due, 0, dpc); }
+
+static BOOLEAN NTAPI keCancelTimer(PKTIMER timer)
+{
+    BOOLEAN was = timerInserted(timer);
+    cancelTimer(timer);
+    return was;
+}
+
+static BOOLEAN NTAPI keReadStateTimer(PKTIMER timer) { return timer->Header.SignalState > 0; }
+
+/* Expire due timers; ask the platform for the next deadline. */
+static BOOLEAN expireTimers(VOID)
+{
+    BOOLEAN expired = FALSE;
+    ULONGLONG now = WkSchedInterruptTime();
+    while (!listEmpty(&timerList)) {
+        PKTIMER timer = CONTAINER(timerList.Flink, KTIMER, TimerListEntry);
+        if (timer->DueTime.QuadPart > now) break;
+        listRemove(&timer->TimerListEntry);
+        expired = TRUE;
+        if (timer->Header.Type == WK_TYPE_THREAD_TIMEOUT) {
+            WK_THREAD *thread = CONTAINER(timer, WK_THREAD, Timeout);
+            if (thread->State == THREAD_WAITING) wake(thread, STATUS_TIMEOUT);
+            continue;
+        }
+        if (timer->Period) armTimer(timer, timer->DueTime.QuadPart + (ULONGLONG)timer->Period * 10000);
+        timer->Header.SignalState = 1;
+        signalObject(&timer->Header);
+        if (timer->Dpc)
+            WvKeInsertQueueDpc(timer->Dpc, (PVOID)(ULONG_PTR)(ULONG)now, (PVOID)(ULONG_PTR)(ULONG)(now >> 32));
+    }
+    if (listEmpty(&timerList)) WkPlatArmTimer(0);
+    else {
+        ULONGLONG next = CONTAINER(timerList.Flink, KTIMER, TimerListEntry)->DueTime.QuadPart;
+        ULONGLONG wait = next > now ? (next - now + 9999) : 0;
+        ULONG ms = (ULONG)WhUnsignedDiv(wait, 10000);
+        WkPlatArmTimer(ms ? ms : 1);
+    }
+    return expired;
+}
+
+/* ------------------------------------------------------------------ */
+/* Threads                                                             */
+/* ------------------------------------------------------------------ */
+
+static VOID endThread(WK_THREAD *thread, NTSTATUS status)
+{
+    (void)status;
+    thread->State = THREAD_ENDED;
+    thread->Header.SignalState = 1;
+    signalObject(&thread->Header);
+    WkPlatSwitch(thread->Context, passContext);
+    /* never resumed */
+}
+
+static VOID threadEntry(VOID)
+{
+    WK_THREAD *thread = current;
+    thread->Routine(thread->StartContext);
+    endThread(thread, STATUS_SUCCESS);
+}
+
+static VOID removeThread(PVOID body)
+{
+    WK_THREAD *thread = body;
+    if (thread->Context) WkPlatFreeContext(thread->Context);
+    thread->Context = NULL;
+}
+
+NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *result)
+{
+    WK_THREAD *thread = WkObjectCreate(sizeof(WK_THREAD), WK_OBJECT_THREAD, removeThread);
+    if (!thread) return STATUS_INSUFFICIENT_RESOURCES;
+    initHeader(&thread->Header, WK_TYPE_THREAD, sizeof(WK_THREAD) / sizeof(LONG), 0);
+    keInitializeTimerEx(&thread->Timeout, NotificationTimer);
+    thread->Timeout.Header.Type = WK_TYPE_THREAD_TIMEOUT;
+    thread->Routine = routine;
+    thread->StartContext = context;
+    thread->Blocks = thread->Inline;
+    thread->Priority = 8;
+    thread->Context = WkPlatNewContext(WK_THREAD_STACK, threadEntry);
+    if (!thread->Context) {
+        WkObjectDereference(thread);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    /* One reference for running, released when the thread has ended. */
+    WkObjectReference(thread);
+    thread->State = THREAD_READY;
+    listInsertTail(&readyQueue, &thread->ReadyEntry);
+    WkPlatRequestPass();
+    if (result) *result = thread;
+    else WkObjectDereference(thread);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN WkSchedInThread(VOID) { return current != NULL; }
+BOOLEAN WkSchedInPass(VOID) { return inPass; }
+PVOID WkSchedCurrentThread(VOID) { return current; }
+
+static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES attributes,
+    HANDLE process, PCLIENT_ID client, PKSTART_ROUTINE routine, PVOID context)
+{
+    PVOID thread;
+    NTSTATUS status;
+    (void)access; (void)attributes; (void)process;
+    status = WkSchedCreateThread(routine, context, &thread);
+    if (!NT_SUCCESS(status)) return status;
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)thread);
+    if (!*handle) {
+        /* Running, it holds its own reference; only the handle's goes. */
+        WkObjectDereference(thread);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (client) {
+        client->UniqueProcess = NULL;
+        client->UniqueThread = (HANDLE)thread;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI psTerminateSystemThread(NTSTATUS status)
+{
+    if (!current) return STATUS_INVALID_PARAMETER;
+    endThread(current, status);
+    return STATUS_SUCCESS;
+}
+
+static PKTHREAD NTAPI keGetCurrentThread(VOID) { return (PKTHREAD)self(); }
+static HANDLE NTAPI psGetCurrentThreadId(VOID) { return (HANDLE)self(); }
+static HANDLE NTAPI psGetCurrentProcessId(VOID) { return (HANDLE)4; }
+
+static KPRIORITY NTAPI keSetPriorityThread(PKTHREAD thread, KPRIORITY priority)
+{
+    WK_THREAD *t = (WK_THREAD *)thread;
+    KPRIORITY old = t->Priority;
+    t->Priority = priority;
+    return old;
+}
+
+static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread) { return ((WK_THREAD *)thread)->Priority; }
+
+static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
+{
+    WK_THREAD *thread = current;
+    (void)mode; (void)alertable;
+    if (!thread || WkIrql > APC_LEVEL) {
+        ULONGLONG deadline = dueToInterruptTime(interval->QuadPart);
+        while (WkSchedInterruptTime() < deadline)
+            if (!inPass) WkSchedPass();
+        return STATUS_SUCCESS;
+    }
+    if (interval->QuadPart == 0) {
+        /* A yield: behind the other ready threads. */
+        KIRQL irql = WkIrql;
+        thread->State = THREAD_READY;
+        listInsertTail(&readyQueue, &thread->ReadyEntry);
+        WkPlatSwitch(thread->Context, passContext);
+        WkIrql = irql;
+        return STATUS_SUCCESS;
+    }
+    thread->WaitCount = 0;
+    armTimer(&thread->Timeout, dueToInterruptTime(interval->QuadPart));
+    block(thread);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI zwYieldExecution(VOID)
+{
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    return keDelayExecutionThread(KernelMode, FALSE, &zero);
+}
+
+static NTSTATUS NTAPI zwWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    ULONG_PTR object;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &object)) return STATUS_INVALID_HANDLE;
+    return WvKeWaitForSingleObject((PVOID)object, Executive, KernelMode, alertable, timeout);
+}
+
+/* ------------------------------------------------------------------ */
+/* The system work queue                                               */
+/* ------------------------------------------------------------------ */
+
+static VOID NTAPI workThread(PVOID context)
+{
+    (void)context;
+    for (;;) {
+        ULONG token = WkPlatDisable();
+        PLIST_ENTRY entry = listRemoveHead(&workQueue);
+        WkPlatRestore(token);
+        if (!entry) {
+            WvKeWaitForSingleObject(&workEvent, Executive, KernelMode, FALSE, NULL);
+            continue;
+        }
+        {
+            PWORK_QUEUE_ITEM item = CONTAINER(entry, WORK_QUEUE_ITEM, List);
+            item->List.Flink = NULL;
+            item->WorkerRoutine(item->Parameter);
+        }
+    }
+}
+
+VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
+{
+    ULONG token = WkPlatDisable();
+    (void)type;
+    listInsertTail(&workQueue, &item->List);
+    WkPlatRestore(token);
+    WvKeSetEvent(&workEvent, 0, FALSE);
+}
+
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    PDEVICE_OBJECT Device;
+    PIO_WORKITEM_ROUTINE Routine;
+    PVOID Context;
+} WK_IO_WORKITEM;
+
+static VOID NTAPI ioWorkItemRun(PVOID parameter)
+{
+    WK_IO_WORKITEM *item = parameter;
+    PDEVICE_OBJECT device = item->Device;
+    item->Routine(device, item->Context);
+    WkObjectDereference(device);
+}
+
+static PIO_WORKITEM NTAPI ioAllocateWorkItem(PDEVICE_OBJECT device)
+{
+    WK_IO_WORKITEM *item = WkPoolAllocate(sizeof(*item));
+    if (item) item->Device = device;
+    return (PIO_WORKITEM)item;
+}
+
+static VOID NTAPI ioFreeWorkItem(PIO_WORKITEM work) { WkPoolFree(work); }
+
+/* The device stays referenced until the routine has run (NT does so). */
+static VOID NTAPI ioQueueWorkItem(PIO_WORKITEM work, PIO_WORKITEM_ROUTINE routine, WORK_QUEUE_TYPE type, PVOID context)
+{
+    WK_IO_WORKITEM *item = (WK_IO_WORKITEM *)work;
+    WkObjectReference(item->Device);
+    item->Routine = routine;
+    item->Context = context;
+    item->Item.WorkerRoutine = ioWorkItemRun;
+    item->Item.Parameter = item;
+    WvExQueueWorkItem(&item->Item, type);
+}
+
+/* ------------------------------------------------------------------ */
+/* Interlocked lists (callable from a DPC; the masking also covers an ISR) */
+/* ------------------------------------------------------------------ */
+
+static PLIST_ENTRY interlockedInsert(PLIST_ENTRY head, PLIST_ENTRY entry, BOOLEAN tail)
+{
+    ULONG token = WkPlatDisable();
+    PLIST_ENTRY first = listEmpty(head) ? NULL : (tail ? head->Blink : head->Flink);
+    if (tail) listInsertTail(head, entry);
+    else listInsertBefore(head->Flink, entry);
+    WkPlatRestore(token);
+    return first;
+}
+
+static PLIST_ENTRY interlockedRemoveHead(PLIST_ENTRY head)
+{
+    ULONG token = WkPlatDisable();
+    PLIST_ENTRY entry = listRemoveHead(head);
+    WkPlatRestore(token);
+    return entry;
+}
+
+static PLIST_ENTRY NTAPI exInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock) { (void)lock; return interlockedInsert(head, entry, FALSE); }
+static PLIST_ENTRY NTAPI exInterlockedInsertTailList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock) { (void)lock; return interlockedInsert(head, entry, TRUE); }
+static PLIST_ENTRY NTAPI exInterlockedRemoveHeadList(PLIST_ENTRY head, PKSPIN_LOCK lock) { (void)lock; return interlockedRemoveHead(head); }
+static PLIST_ENTRY FASTCALL exfInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock) { (void)lock; return interlockedInsert(head, entry, FALSE); }
+static PLIST_ENTRY FASTCALL exfInterlockedInsertTailList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock) { (void)lock; return interlockedInsert(head, entry, TRUE); }
+static PLIST_ENTRY FASTCALL exfInterlockedRemoveHeadList(PLIST_ENTRY head, PKSPIN_LOCK lock) { (void)lock; return interlockedRemoveHead(head); }
+
+/* ------------------------------------------------------------------ */
+/* The pass                                                            */
+/* ------------------------------------------------------------------ */
+
+VOID WkSchedInitialize(VOID)
+{
+    if (initialized) return;
+    listInit(&dpcQueue);
+    listInit(&timerList);
+    listInit(&readyQueue);
+    listInit(&workQueue);
+    initHeader(&systemThread.Header, WK_TYPE_THREAD, sizeof(WK_THREAD) / sizeof(LONG), 0);
+    systemThread.Blocks = systemThread.Inline;
+    systemThread.Priority = 8;
+    WkIrql = PASSIVE_LEVEL;
+    passContext = WkPlatNewContext(0, NULL);
+    initialized = TRUE;
+    WvKeInitializeEvent(&workEvent, SynchronizationEvent, FALSE);
+    WkSchedCreateThread(workThread, NULL, NULL);
+    updateTickCount();
+}
+
+VOID WkSchedPass(VOID)
+{
+    ULONG slices = 0;
+    BOOLEAN work = TRUE;
+    if (!initialized || inPass) return;
+    inPass = TRUE;
+    updateTickCount();
+    while (work && slices < WK_PASS_SLICES) {
+        PLIST_ENTRY entry;
+        work = expireTimers();
+        work |= runDpcs();
+        entry = listRemoveHead(&readyQueue);
+        if (entry) {
+            WK_THREAD *thread = CONTAINER(entry, WK_THREAD, ReadyEntry);
+            work = TRUE;
+            ++slices;
+            current = thread;
+            thread->State = THREAD_RUNNING;
+            WkIrql = PASSIVE_LEVEL;
+            WkPlatSwitch(passContext, thread->Context);
+            current = NULL;
+            WkIrql = PASSIVE_LEVEL;
+            if (thread->State == THREAD_ENDED)
+                WkObjectDereference(thread);   /* the running reference */
+        }
+    }
+    inPass = FALSE;
+    if (!listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
+        WkPlatRequestPass();
+}
+
+VOID WkSchedTick(VOID)
+{
+    updateTickCount();
+    if (!listEmpty(&timerList) &&
+        CONTAINER(timerList.Flink, KTIMER, TimerListEntry)->DueTime.QuadPart <= WkSchedInterruptTime())
+        WkPlatRequestPass();
+}
+
+BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)
+{
+    ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;
+    while (!*done) {
+        if (WkSchedInterruptTime() >= deadline) return FALSE;
+        WkSchedPass();
+    }
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* The exports                                                         */
+/* ------------------------------------------------------------------ */
+
+const WK_EXPORT WkSchedExports[] = {
+    { "KeGetCurrentIrql", (PVOID)keGetCurrentIrql },
+    { "KfRaiseIrql", (PVOID)WvKfRaiseIrql },
+    { "KfLowerIrql", (PVOID)WvKfLowerIrql },
+    { "KeRaiseIrqlToDpcLevel", (PVOID)keRaiseIrqlToDpcLevel },
+    { "KeRaiseIrqlToSynchLevel", (PVOID)keRaiseIrqlToSynchLevel },
+    { "KeInitializeSpinLock", (PVOID)keInitializeSpinLock },
+    { "KfAcquireSpinLock", (PVOID)kfAcquireSpinLock },
+    { "KfReleaseSpinLock", (PVOID)kfReleaseSpinLock },
+    { "KefAcquireSpinLockAtDpcLevel", (PVOID)kefAcquireSpinLockAtDpcLevel },
+    { "KefReleaseSpinLockFromDpcLevel", (PVOID)kefReleaseSpinLockFromDpcLevel },
+    { "KeAcquireSpinLockAtDpcLevel", (PVOID)keAcquireSpinLockAtDpcLevel },
+    { "KeReleaseSpinLockFromDpcLevel", (PVOID)keReleaseSpinLockFromDpcLevel },
+    { "KeAcquireSpinLockRaiseToSynch", (PVOID)keAcquireSpinLockRaiseToSynch },
+    { "KeInitializeDpc", (PVOID)WvKeInitializeDpc },
+    { "KeInsertQueueDpc", (PVOID)WvKeInsertQueueDpc },
+    { "KeRemoveQueueDpc", (PVOID)keRemoveQueueDpc },
+    { "KeSetImportanceDpc", (PVOID)keSetImportanceDpc },
+    { "KeSetTargetProcessorDpc", (PVOID)keSetTargetProcessorDpc },
+    { "KeInitializeEvent", (PVOID)WvKeInitializeEvent },
+    { "KeSetEvent", (PVOID)WvKeSetEvent },
+    { "KeResetEvent", (PVOID)keResetEvent },
+    { "KeClearEvent", (PVOID)WvKeClearEvent },
+    { "KeReadStateEvent", (PVOID)keReadStateEvent },
+    { "KePulseEvent", (PVOID)kePulseEvent },
+    { "KeInitializeSemaphore", (PVOID)keInitializeSemaphore },
+    { "KeReleaseSemaphore", (PVOID)keReleaseSemaphore },
+    { "KeReadStateSemaphore", (PVOID)keReadStateSemaphore },
+    { "KeInitializeMutex", (PVOID)keInitializeMutex },
+    { "KeReleaseMutex", (PVOID)keReleaseMutex },
+    { "KeReadStateMutex", (PVOID)keReadStateMutex },
+    { "ExAcquireFastMutex", (PVOID)exAcquireFastMutex },
+    { "ExReleaseFastMutex", (PVOID)exReleaseFastMutex },
+    { "ExTryToAcquireFastMutex", (PVOID)exTryToAcquireFastMutex },
+    { "ExAcquireFastMutexUnsafe", (PVOID)exAcquireFastMutexUnsafe },
+    { "ExReleaseFastMutexUnsafe", (PVOID)exReleaseFastMutexUnsafe },
+    { "KeWaitForSingleObject", (PVOID)WvKeWaitForSingleObject },
+    { "KeWaitForMultipleObjects", (PVOID)keWaitForMultipleObjects },
+    { "KeWaitForMutexObject", (PVOID)keWaitForMutexObject },
+    { "ZwWaitForSingleObject", (PVOID)zwWaitForSingleObject },
+    { "KeDelayExecutionThread", (PVOID)keDelayExecutionThread },
+    { "ZwYieldExecution", (PVOID)zwYieldExecution },
+    { "KeInitializeTimer", (PVOID)keInitializeTimer },
+    { "KeInitializeTimerEx", (PVOID)keInitializeTimerEx },
+    { "KeSetTimer", (PVOID)keSetTimer },
+    { "KeSetTimerEx", (PVOID)keSetTimerEx },
+    { "KeCancelTimer", (PVOID)keCancelTimer },
+    { "KeReadStateTimer", (PVOID)keReadStateTimer },
+    { "KeQuerySystemTime", (PVOID)keQuerySystemTime },
+    { "KeQueryInterruptTime", (PVOID)keQueryInterruptTime },
+    { "KeQueryTimeIncrement", (PVOID)keQueryTimeIncrement },
+    { "KeQueryTickCount", (PVOID)keQueryTickCount },
+    { "KeTickCount", (PVOID)&tickCount },
+    { "PsCreateSystemThread", (PVOID)psCreateSystemThread },
+    { "PsTerminateSystemThread", (PVOID)psTerminateSystemThread },
+    { "KeGetCurrentThread", (PVOID)keGetCurrentThread },
+    { "PsGetCurrentThread", (PVOID)keGetCurrentThread },
+    { "PsGetCurrentThreadId", (PVOID)psGetCurrentThreadId },
+    { "PsGetCurrentProcessId", (PVOID)psGetCurrentProcessId },
+    { "KeSetPriorityThread", (PVOID)keSetPriorityThread },
+    { "KeQueryPriorityThread", (PVOID)keQueryPriorityThread },
+    { "ExQueueWorkItem", (PVOID)WvExQueueWorkItem },
+    { "IoAllocateWorkItem", (PVOID)ioAllocateWorkItem },
+    { "IoQueueWorkItem", (PVOID)ioQueueWorkItem },
+    { "IoFreeWorkItem", (PVOID)ioFreeWorkItem },
+    { "ExInterlockedInsertHeadList", (PVOID)exInterlockedInsertHeadList },
+    { "ExInterlockedInsertTailList", (PVOID)exInterlockedInsertTailList },
+    { "ExInterlockedRemoveHeadList", (PVOID)exInterlockedRemoveHeadList },
+    { "ExfInterlockedInsertHeadList", (PVOID)exfInterlockedInsertHeadList },
+    { "ExfInterlockedInsertTailList", (PVOID)exfInterlockedInsertTailList },
+    { "ExfInterlockedRemoveHeadList", (PVOID)exfInterlockedRemoveHeadList },
+    { NULL, NULL }
+};

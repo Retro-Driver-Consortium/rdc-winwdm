@@ -1,0 +1,10 @@
+Design record 0004, guest reading on QEMU (an emulator reading, single): Windows 95 first
+release (4.00.950), set up as the OSR2 reading (docs/testing/vmm-stage-2.md, section 4),
+QEMU qemu-xhci at 00:05.0 with a usb-tablet. QEMU's debug console (port E9h): the kit's
+start-up checks and stage 2's start, and no devnode given to WINWDM.386; the screen showed
+"New Hardware Found: PCI Card" for the controller.
+
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 0 devnode(s) owned

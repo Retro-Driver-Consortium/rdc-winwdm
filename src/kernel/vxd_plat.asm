@@ -1,0 +1,327 @@
+; Stage 2 of the VMM backend (design record 0004): the Windows 95
+; platform's thunks to the VMM and its VxDs. Service numbers are those of
+; the Windows 98 SE DDK's tables with only WIN40SERVICES defined (CONFIGMG's
+; within version 4.0), each named beside its call.
+;
+; The cdecl services are reached by a VxDJmp (int 20h with the jump bit,
+; 8000h, in the service dword): the dynamic link turns it into a jump, so
+; the C caller's own return address and arguments are the service's and the
+; C prototypes of vxd_host.h and vxd_vmm.h map onto them one to one.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+bits 32
+section .text align=4
+
+%macro VXDJMP 2
+global %1
+%1:
+    int 20h
+    dd %2 | 8000h
+%endmacro
+
+extern _WkPlatOnEvent, _WkPlatOnTimeOut, _WkPlatOnTick, _WkIrqDispatch
+
+; ------------------------------------------------------------ VMM, cdecl
+VXDJMP _WkVmmHeapAllocate,     0001004Fh    ; _HeapAllocate(bytes, flags)
+VXDJMP _WkVmmHeapFree,         00010051h    ; _HeapFree(address, flags)
+VXDJMP _WkVmmPageFree,         00010055h    ; _PageFree(handle, flags)
+VXDJMP _WkVmmCopyPageTable,    00010061h    ; _CopyPageTable(page, count, buffer, flags)
+VXDJMP _WkVmmMapPhysToLinear,  0001006Ch    ; _MapPhysToLinear(physical, bytes, flags)
+VXDJMP _WkVmmLinPageLock,      00010063h    ; _LinPageLock(page, count, flags)
+VXDJMP _WkVmmLinPageUnLock,    00010064h    ; _LinPageUnLock(page, count, flags)
+VXDJMP _WkVmmPageReserve,      0001011Dh    ; _PageReserve(page, count, flags)
+VXDJMP _WkVmmPageDecommit,     0001011Fh    ; _PageDecommit(page, count, flags)
+VXDJMP _WkVmmPageCommitPhys,   00010128h    ; _PageCommitPhys(page, count, physical page, flags)
+VXDJMP _WkVmmRegOpenKey,       00010148h    ; _RegOpenKey
+VXDJMP _WkVmmRegCloseKey,      00010149h    ; _RegCloseKey
+VXDJMP _WkVmmRegCreateKey,     0001014Ah    ; _RegCreateKey
+VXDJMP _WkVmmRegEnumKey,       0001014Ch    ; _RegEnumKey
+VXDJMP _WkVmmRegDeleteValue,   0001014Fh    ; _RegDeleteValue
+VXDJMP _WkVmmRegEnumValue,     00010150h    ; _RegEnumValue
+VXDJMP _WkVmmRegQueryValueEx,  00010151h    ; _RegQueryValueEx
+VXDJMP _WkVmmRegSetValueEx,    00010152h    ; _RegSetValueEx
+
+; ------------------------------------------------------- CONFIGMG, cdecl
+VXDJMP _WkCmLocateDevNode,       00330002h  ; _CONFIGMG_Locate_DevNode
+VXDJMP _WkCmGetParent,           00330003h  ; _CONFIGMG_Get_Parent
+VXDJMP _WkCmGetChild,            00330004h  ; _CONFIGMG_Get_Child
+VXDJMP _WkCmGetSibling,          00330005h  ; _CONFIGMG_Get_Sibling
+VXDJMP _WkCmGetDeviceID,         00330007h  ; _CONFIGMG_Get_Device_ID
+VXDJMP _WkCmCreateDevNode,       0033000Bh  ; _CONFIGMG_Create_DevNode
+VXDJMP _WkCmRemoveSubTree,       0033000Dh  ; _CONFIGMG_Remove_SubTree
+VXDJMP _WkCmRegisterDeviceDriver, 0033000Eh ; _CONFIGMG_Register_Device_Driver
+VXDJMP _WkCmRegisterEnumerator,  0033000Fh  ; _CONFIGMG_Register_Enumerator
+VXDJMP _WkCmReenumerateDevNode,  00330033h  ; _CONFIGMG_Reenumerate_DevNode
+VXDJMP _WkCmSetupDevNode,        00330034h  ; _CONFIGMG_Setup_DevNode
+VXDJMP _WkCmGetDevNodeStatus,    00330036h  ; _CONFIGMG_Get_DevNode_Status
+VXDJMP _WkCmGetAllocLogConf,     0033003Bh  ; _CONFIGMG_Get_Alloc_Log_Conf
+VXDJMP _WkCmGetDevNodeKey,       0033003Dh  ; _CONFIGMG_Get_DevNode_Key
+VXDJMP _WkCmReadRegistryValue,   0033003Eh  ; _CONFIGMG_Read_Registry_Value
+VXDJMP _WkCmWriteRegistryValue,  0033003Fh  ; _CONFIGMG_Write_Registry_Value
+
+; ---------------------------------------------- VMM, register interfaces
+global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
+global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb
+
+; WkVmmPageAllocate(pages, type, vm, alignMask, minPhys, maxPhys, physical,
+; flags, handle): _PageAllocate returns its handle in EAX and the linear
+; address in EDX, which a C prototype cannot take; this thunk returns the
+; linear address and stores the handle.
+_WkVmmPageAllocate:
+    push ebp
+    mov ebp, esp
+    push dword [ebp+36]             ; flags
+    push dword [ebp+32]             ; physical address output
+    push dword [ebp+28]             ; maximum physical page
+    push dword [ebp+24]             ; minimum physical page
+    push dword [ebp+20]             ; alignment mask
+    push dword [ebp+16]             ; VM handle
+    push dword [ebp+12]             ; type
+    push dword [ebp+8]              ; pages
+    int 20h
+    dd 00010053h                    ; _PageAllocate
+    add esp, 32
+    mov ecx, [ebp+40]
+    mov [ecx], eax                  ; handle for _PageFree
+    test eax, eax
+    jz .done
+    mov eax, edx                    ; linear address
+.done:
+    pop ebp
+    ret
+
+_WkVmmSystemTime:
+    int 20h
+    dd 0001003Fh                    ; Get_System_Time: EAX = milliseconds
+    ret
+
+; WkVmmScheduleEvent(void): the stage-2 pass's global event; handle or 0.
+_WkVmmScheduleEvent:
+    push esi
+    mov esi, event_thunk
+    xor edx, edx
+    int 20h
+    dd 0001000Eh                    ; Schedule_Global_Event: ESI = handle
+    mov eax, esi
+    pop esi
+    ret
+
+_WkVmmCancelEvent:
+    push esi
+    mov esi, [esp+8]
+    int 20h
+    dd 00010012h                    ; Cancel_Global_Event
+    pop esi
+    ret
+
+; WkVmmSetTimeOut(milliseconds, which): which 0 is the one-shot pass
+; time-out, 1 the 10 ms tick; returns the time-out handle or 0.
+_WkVmmSetTimeOut:
+    push esi
+    mov eax, [esp+8]
+    mov esi, timeout_thunk
+    cmp dword [esp+12], 0
+    je .set
+    mov esi, tick_thunk
+.set:
+    xor edx, edx
+    int 20h
+    dd 0001003Ch                    ; Set_Global_Time_Out: ESI = handle
+    mov eax, esi
+    pop esi
+    ret
+
+_WkVmmCancelTimeOut:
+    push esi
+    mov esi, [esp+8]
+    int 20h
+    dd 0001003Eh                    ; Cancel_Time_Out
+    pop esi
+    ret
+
+; Init-time only: EDX = the Windows folder.
+_WkVmmConfigDirectory:
+    int 20h
+    dd 000100B7h                    ; Get_Config_Directory
+    mov eax, edx
+    ret
+
+; WkVmmGetDdb(name): the DDB of the VxD of that 8-character name, or 0.
+_WkVmmGetDdb:
+    push edi
+    xor eax, eax                    ; device id 0: look up by name
+    mov edi, [esp+8]
+    xor ecx, ecx
+    int 20h
+    dd 00010146h                    ; Get_DDB: ECX = DDB or 0
+    mov eax, ecx
+    jnc .done
+    xor eax, eax
+.done:
+    pop edi
+    ret
+
+event_thunk:
+    pushad
+    cld
+    call _WkPlatOnEvent
+    popad
+    ret
+
+timeout_thunk:
+    pushad
+    cld
+    call _WkPlatOnTimeOut
+    popad
+    ret
+
+tick_thunk:
+    pushad
+    cld
+    call _WkPlatOnTick
+    popad
+    ret
+
+; --------------------------------------------- IFSMgr's ring-0 file I/O
+global _WkFileOpen, _WkFileSize, _WkFileRead, _WkFileClose
+
+_WkFileOpen:
+    push ebx
+    push esi
+    mov eax, 0D500h                 ; R0_OPENCREATFILE
+    mov ebx, 0020h                  ; read only, deny write
+    xor ecx, ecx                    ; attributes
+    mov edx, 1                      ; open an existing file
+    mov esi, [esp+12]
+    int 20h
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    jnc .done
+    xor eax, eax
+.done:
+    pop esi
+    pop ebx
+    ret
+
+_WkFileSize:
+    push ebx
+    mov eax, 0D800h                 ; R0_GETFILESIZE
+    mov ebx, [esp+8]
+    int 20h
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    jnc .done
+    xor eax, eax
+.done:
+    pop ebx
+    ret
+
+; WkFileRead(handle, position, buffer, bytes)
+_WkFileRead:
+    push ebx
+    push esi
+    mov eax, 0D600h                 ; R0_READFILE
+    mov ebx, [esp+12]
+    mov edx, [esp+16]
+    mov esi, [esp+20]
+    mov ecx, [esp+24]
+    int 20h
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    jnc .done
+    xor eax, eax
+.done:
+    pop esi
+    pop ebx
+    ret
+
+_WkFileClose:
+    push ebx
+    mov eax, 0D700h                 ; R0_CLOSEFILE
+    mov ebx, [esp+8]
+    int 20h
+    dd 00400032h                    ; IFSMgr_Ring0_FileIO
+    pop ebx
+    ret
+
+; --------------------------------------------------------------- VPICD
+global _WkVpicdVirtualize, _WkVpicdPhysEoi, _WkVpicdPhysicallyMask
+global _WkVpicdPhysicallyUnmask, _WkVpicdForceDefaultBehavior, _WkVpicdHardwareThunk
+
+_WkVpicdVirtualize:
+    push edi
+    mov edi, [esp+8]
+    int 20h
+    dd 00030001h                    ; VPICD_Virtualize_IRQ: EAX = IRQ handle
+    jnc .done
+    xor eax, eax
+.done:
+    pop edi
+    ret
+
+_WkVpicdPhysEoi:
+    mov eax, [esp+4]
+    int 20h
+    dd 00030004h                    ; VPICD_Phys_EOI
+    ret
+
+_WkVpicdPhysicallyMask:
+    mov eax, [esp+4]
+    int 20h
+    dd 00030008h                    ; VPICD_Physically_Mask
+    ret
+
+_WkVpicdPhysicallyUnmask:
+    mov eax, [esp+4]
+    int 20h
+    dd 00030009h                    ; VPICD_Physically_Unmask
+    ret
+
+_WkVpicdForceDefaultBehavior:
+    mov eax, [esp+4]
+    int 20h
+    dd 00030011h                    ; VPICD_Force_Default_Behavior
+    ret
+
+; Entered by VPICD with interrupts masked, EAX the IRQ handle, EBX the VM,
+; EDX the reference data. Carry clear: claimed; carry set: VPICD offers the
+; interrupt to the line's next owner.
+; Every register comes back as VPICD gave it; the answer is kept in a slot
+; above the saved registers and read after they are restored.
+_WkVpicdHardwareThunk:
+    sub esp, 4
+    pushad
+    cld
+    push edx
+    call _WkIrqDispatch
+    add esp, 4
+    mov [esp+32], eax
+    popad
+    cmp dword [esp], 0
+    lea esp, [esp+4]                ; keeps the flags of the compare
+    je .not_ours
+    clc
+    ret
+.not_ours:
+    stc
+    ret
+
+; ------------------------------------------------------ the stack switch
+global _WkPlatSwitchStacks
+
+; WkPlatSwitchStacks(&fromEsp, toEsp): save the callee-saved registers and
+; the flags on the running stack, keep its ESP, resume the other one.
+_WkPlatSwitchStacks:
+    mov eax, [esp+4]
+    mov edx, [esp+8]
+    push ebp
+    push ebx
+    push esi
+    push edi
+    pushfd
+    mov [eax], esp
+    mov esp, edx
+    popfd
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret

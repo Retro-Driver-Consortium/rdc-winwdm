@@ -1,0 +1,51 @@
+/* Stage 2 of the VMM backend (design record 0004, section 3.9): the pure
+ * parts of the Plug and Play manager, kept apart from its CONFIGMG glue
+ * (vxd_pnp.c) so that the build host can test them: resource lists from a
+ * devnode's allocated configuration, a PCI function's ids, the parsing of
+ * Windows 95's PCI device ids, and the conversions between NT's id lists
+ * and Windows 95's registry forms.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_VXD_PNP_H
+#define WINWDM_VXD_PNP_H
+#include "vxd_host.h"
+#include "vxd_vmm.h"
+
+/* NT's PC HAL gives an ISA or PCI IRQ the device IRQL 27 - IRQ
+ * (PROFILE_LEVEL less the IRQ); drivers pass it back to IoConnectInterrupt
+ * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
+#define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
+
+/* A CM_RESOURCE_LIST for config on bus, raw or translated; the bytes it
+ * needs (0 when config holds no resource, NT's "no resources"). Written
+ * only when bytes is large enough. */
+ULONG WkPnpBuildResources(const WK_CMCONFIG *config, ULONG bus, BOOLEAN translated,
+    PCM_RESOURCE_LIST list, ULONG bytes);
+
+/* The fixed IO_RESOURCE_REQUIREMENTS_LIST of config; bytes needed. */
+ULONG WkPnpBuildRequirements(const WK_CMCONFIG *config, ULONG bus, ULONG slot,
+    PIO_RESOURCE_REQUIREMENTS_LIST list, ULONG bytes);
+
+/* Bus, device and function from a Windows 95 PCI device id, as
+ * PCI\VEN_8086&DEV_7020\BUS_00&DEV_01&FUNC_02 (hexadecimal fields). */
+BOOLEAN WkPnpParsePciInstance(const char *id, PULONG bus, PULONG device, PULONG function);
+
+/* The hardware (hardware TRUE) or compatible ids of a PCI function from its
+ * first 64 bytes of configuration space, as NT's PCI driver forms them, as
+ * a REG_MULTI_SZ; the characters it needs, the final NUL included. */
+ULONG WkPnpPciIds(const UCHAR *config, BOOLEAN hardware, PWSTR buffer, ULONG chars);
+
+/* NT's device id with its instance id as a Windows 95 devnode id,
+ * DEVICE\INSTANCE, upper case, characters CONFIGMG does not take as '_';
+ * FALSE when it does not fit. */
+BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes);
+
+/* A REG_MULTI_SZ as Windows 95's comma-separated HardwareID value. */
+BOOLEAN WkPnpMultiToComma(PCWSTR multi, PSTR out, ULONG bytes);
+
+/* Characters of a REG_MULTI_SZ, its final NUL included. */
+ULONG WkPnpMultiLength(PCWSTR multi);
+
+#endif

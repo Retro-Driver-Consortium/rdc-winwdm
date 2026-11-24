@@ -58,6 +58,10 @@ How each part sits beside GPL-2.0-or-later is the maintainers' to judge; on the 
 
 USBNT 1.3 and WINUSB's `src/nt` are under GPL-2.0-or-later, so their code may come in, each file with its provenance recorded here in the commit that brings it (maintainers: "Yes, USBNT too (Recommended)"), and WINUSB's code as the maintainers said of WINUSB 1.4-pre in the rdc-usb repositories (maintainers: "Just get the code from there, no need to cite or commit."): WINUSB's repository is not committed here, and each file that comes in is still recorded here (`AGENTS.md`, "Third-party material and provenance"). Nothing of them has come in yet.
 
+## The VMM backend's second stage
+
+Design record 0004's services (`src/kernel/vxd_host.h`, `src/kernel/vxd_*.c` of stage 2, `src/kernel/vxd_plat.asm` and their host tests `src/qa/vmm_*_test.c` with the stand-in headers under `src/qa/vmm_*_host`) are written new for this repository. rdc-usb-windows' `src/ntwdm/wdmpnp.c` (Windows 98 SE's start order) and `src/vxd/rdcuvxd.c` (a CONFIGMG walk), both GPL-2.0-or-later, were read for their order and calls; nothing was taken from them, from USBNT, from WINUSB, from xHCI98 or from any Linux-derived file. The Windows 95 interfaces (service numbers, structure layouts, constants) are facts taken from the Windows 98 SE DDK's headers, each named with its SHA-256 in `docs/references/README.md`; the WDM declarations are MinGW-w64's DDK headers, as for the rest of the tree.
+
 ## Third-party captures in the evidence
 
 `src/qa/evidence` tracks 47 PNG screenshots of Microsoft Windows and ReactOS guests and `hid-keyboard.bin`, 89 bytes of QEMU USB keyboard reports captured in a guest; `README.md`: "Windows guest screenshots document interoperability." The text evidence names Microsoft's drivers (`ICHAUD.SYS`, `ES1370MP.SYS`, `HIDPARSE.SYS`, `USBAUDIO.SYS` and others) by file name, version and hash; none of those drivers is tracked. They stay, recorded here (maintainers: "Accept all (Recommended)"; roadmap question 9).

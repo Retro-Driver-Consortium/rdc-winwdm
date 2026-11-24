@@ -1,0 +1,189 @@
+# 0004 - The VMM backend's second stage: WDM driver binaries on Windows 95
+
+Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
+
+## 1. What this record is
+
+Roadmap task 3.2: the second stage of `WINWDM.386`'s PE loader, so that unchanged WDM 1.0 driver binaries run on Windows 95 retail and OSR2 (maintainers: "We build stage 2 in rdc-winwdm"). The first drivers it is measured against are rdc-usb-windows' USB host controller drivers: `rdcuxhci.sys` (which also serves its own root hub and hubs), `rdcuehci.sys` and the connection manager `rdcucm.sys`.
+
+It says what stage 2 is made of, how it runs inside the VMM, which VMM and CONFIGMG services each part stands on, how it is tested, and in which slices it is built. It keeps the design open to Windows 3.0, 3.1 and Windows for Workgroups 3.11 in 386 enhanced mode (roadmap Phase 2) and to the NDIS 3.1 translator of record 0002, which starts on Windows 95 (section 2).
+
+## 2. What it rests on
+
+- **The maintainers' decisions,** as given for this work:
+  - stage 2 is built here (maintainers: "We build stage 2 in rdc-winwdm");
+  - Windows 95 with Microsoft's USB supplement, whose `NTKERN.VXD` loads WDM drivers of its own (maintainers: "Bypass: own loader (Recommended)"): `WINWDM.386` loads drivers on every Windows 95, with or without that `NTKERN`, and the two never both load one driver (section 3.11);
+  - the WDM version answered on Windows 95 is 1.0 ("keep IoIsWdmVersionAvailable answering 1.0"); on NT the driver host answers 1.10, which is not this record's;
+  - rdc-winwdm's NDIS layer starts on Windows 95 through the NDIS 3.1 VxD translator (record 0002), and Windows 3.0 and 3.1 get a full protected-mode NDIS layer later: neither is this record's work, and both are to be able to stand on its service model (section 3.14);
+  - USBNT 1.3 and WINUSB's NT code are GPL-2.0-or-later (maintainers: "Yes, USBNT too (Recommended)"), so their code may be taken with provenance; none is taken by this record (section 7).
+- **Record 0001** (WINWDM as found): the VMM backend, its resident pool, its deferred-work event and the loader's first stage (`src/kernel/vxd_loader.c`), read on Windows 95 and 98 (`src/qa/evidence/vmm-pe-loader.txt`).
+- **The first stage reproduced:** the image built here from `src` at this branch's base is byte for byte the image that evidence names (`docs/testing/vmm-stage-2.md`, section 1).
+- **The drivers' needs,** from rdc-usb-windows at commit `7a2d225`: the import lists `scripts/imports/rdcuxhci.sys-x86.allow`, `rdcuehci.sys-x86.allow` and `rdcucm.sys-x86.allow` (96 rows, 90 distinct names once the two spellings of `hal.dll` are joined), and the INF `src/wdm/rdcuxhci.inf` (its Windows 98 sections: `DevLoader` `*NTKERN`, `NTMPDriver` `rdcuxhci.sys`, the files under `System32\Drivers`, the root hub under the hardware id `USB\RDCUXHCI_ROOT_HUB`).
+- **The Windows 98 Second Edition DDK's headers,** for the VMM, VPICD, CONFIGMG, IFSMgr and VMM registry interfaces of Windows 95: service numbers taken with only `WIN40SERVICES` defined (CONFIGMG's to `_CONFIGMG_Remove_Reinsert_All`, the last of version 4.0), structure layouts and constants. Each file used is named with its SHA-256 in `docs/references/README.md`. Facts are taken; no header is copied or tracked.
+- **Not read:** Windows 95's own `NTKERN.VXD` or any Microsoft binary's code; the Windows 95 DDK itself (the 98 SE kit's 4.0 tables stand in for it, and each service is read again in the guests).
+
+## 3. The design
+
+### 3.1 The shape
+
+```
+  WDM driver images (.SYS, unchanged)
+        | imports resolved by name
+  stage 2 services: scheduler, objects, I/O manager, memory, PCI, DMA,
+  registry, interrupts, PnP and power            (portable C, host-tested)
+        | the platform interface (kernel/vxd_host.h)
+  Windows 95 platform: VMM, VPICD, CONFIGMG,      later: Windows 3.x platform:
+  IFSMgr, VMM registry (NASM thunks + C)          VMM 3.x, PCI BIOS or mechanism 1,
+                                                  WINWDM's own device tree
+```
+
+Every service a driver imports is written once in C against the WDM declarations and a narrow platform interface (`kernel/vxd_host.h`): time, a deferred pass, interrupt masking, a stack switch, locked memory, pages below a physical limit, physical addresses, MMIO mapping, a registry, configuration access and the debug port. The Windows 95 platform supplies it from the VMM and its VxDs; the host tests supply it from plain C, so each service's logic runs on the build host (`make check`). A Windows 3.x platform supplies the same interface without CONFIGMG and without a registry (section 3.13).
+
+The kit's own control device and its stage-1 code (`vxd_io.c`, `vxd_worker.c`, `control.c`) stay as they are and keep their readings; hosted drivers are linked against stage 2's services, which have names of their own inside the image, so the two never share a device list or a lock.
+
+### 3.2 How driver code runs: WINWDM threads and the dispatch pass
+
+Windows 95 runs ring-0 code without preemption, but for hardware interrupts. Stage 2 builds on that:
+
+- **The dispatch pass** is a VMM global event (`Schedule_Global_Event`), scheduled whenever there is work and by a 10 ms global time-out (`Set_Global_Time_Out`) while timers are armed. One pass: expired timers are moved to the DPC queue; DPCs run, at DISPATCH_LEVEL; each ready WINWDM thread runs, at PASSIVE_LEVEL, until it waits, yields or ends; repeat while work is left, up to a bound, so the system's VMs keep running.
+- **WINWDM threads** are WINWDM's own: each has a locked 16 KB stack (NT gives 12 KB) and is switched to and from the pass by a small stack switch. `PsCreateSystemThread` makes one; `KeWaitForSingleObject` on an object not signalled parks the thread and switches back to the pass; a timeout arms a timer. The system work queue (`ExQueueWorkItem`, `IoQueueWorkItem`) is one WINWDM thread, and Plug and Play work is another.
+- **All driver code runs in that model:** `DriverEntry`, `AddDevice`, Plug and Play and power IRPs, work items and the drivers' threads in WINWDM threads; DPC and timer routines in the pass; the ISR in VPICD's hardware interrupt handler. Stage 2's own requests (`WkIoSendAndWait`) are never sent where the caller cannot wait for them: above APC_LEVEL, or in a DPC, the request is refused before it reaches a driver. Drivers' own calls (`IoCallDriver`, `PoCallDriver`) are not guarded so: they pass IRPs as WDM's IRQL rules allow, and a driver that sends an IRP at DISPATCH_LEVEL completes it through its own completion routine, never by waiting, as on NT. Callers from outside (CONFIGMG's configuration handler, a Win32 program's `DeviceIoControl`, `System_Exit`) post a request to a WINWDM thread. A caller that may block (a Win32 thread in `DeviceIoControl`) waits on a VMM semaphore; one that may not (CONFIGMG at boot) returns at once and the work follows; `System_Exit` drives passes itself until the shutdown work is done or a bound runs out.
+- **IRQL** is a variable, not a mask: PASSIVE_LEVEL in threads, DISPATCH_LEVEL in the pass's DPCs and timers and while a spin lock is held, the device's IRQL in the ISR. Since nothing preempts ring-0 code but interrupts, raising to DISPATCH_LEVEL needs no masking; a spin lock is the IRQL raise. Raising above DISPATCH_LEVEL masks every interrupt on the processor until the IRQL comes back to DISPATCH_LEVEL or below: the software IRQL does not say which IRQ a level stands for, so all are kept out, the conservative choice (delegated, D10). What an ISR shares (`KeSynchronizeExecution`, the interrupt's own lock) masks interrupts for its length. A wait with a nonzero timeout above PASSIVE_LEVEL, or outside a WINWDM thread, is refused (`STATUS_INVALID_PARAMETER`) and logged, where NT would stop the system.
+- **The alternative not taken:** VWIN32's ring-0 threads (`_VWIN32_CreateRing0Thread`) with VMM semaphores for waits. They are not on Windows 3.x, they couple each wait to VMM scheduling, and they cannot be run on the build host; WINWDM's own threads are the same code on every platform and are tested on the host.
+
+### 3.3 The kernel services
+
+The 66 names the first stage lacks for the three drivers (and the names around them that drivers use with them), by group, with what each stands on:
+
+| Group | Names | On the Windows 95 platform |
+|---|---|---|
+| Events and waits | `KeInitializeEvent`, `KeSetEvent`, `KeClearEvent`, `KeResetEvent`, `KeReadStateEvent`, `KeWaitForSingleObject`, `KeWaitForMultipleObjects`, `ZwWaitForSingleObject`, `KeDelayExecutionThread`, semaphores, mutexes, fast mutexes | the scheduler (3.2) |
+| Timers, DPCs, time | `KeInitializeTimer(Ex)`, `KeSetTimer(Ex)`, `KeCancelTimer`, `KeReadStateTimer`, `KeInitializeDpc`, `KeInsertQueueDpc`, `KeRemoveQueueDpc`, `KeQuerySystemTime`, `KeQueryInterruptTime`, `KeQueryTimeIncrement`, `KeTickCount` (data) | the pass and `Get_System_Time`; the wall clock read once from the CMOS clock and advanced by `Get_System_Time`; `KeTickCount` advanced by the 10 ms time-out |
+| Threads and work | `PsCreateSystemThread`, `PsTerminateSystemThread`, `KeGetCurrentThread`, `ExQueueWorkItem`, `IoAllocateWorkItem`, `IoQueueWorkItem`, `IoFreeWorkItem` | WINWDM threads |
+| Objects | `ObfReferenceObject`, `ObfDereferenceObject`, `ObReferenceObjectByHandle`, `ObReferenceObjectByPointer`, `ZwClose`, `ExCreateCallback`, `ExRegisterCallback`, `ExUnregisterCallback`, `ExNotifyCallback` | a handle table and an object header before each object stage 2 makes |
+| I/O manager | `IoCreateDevice` (named and unnamed), `IoDeleteDevice`, `IoAttachDeviceToDeviceStack`, `IoDetachDevice`, `IoGetAttachedDevice(Reference)`, `IoCreateSymbolicLink`, `IoDeleteSymbolicLink`, `IoGetDeviceObjectPointer`, IRPs, `IofCallDriver`, `IofCompleteRequest`, `IoCancelIrp`, the cancel lock, `IoBuildDeviceIoControlRequest`, `IoBuildSynchronousFsdRequest` | a name space of `\Device` names and links, owned by stage 2 |
+| Memory | `ExAllocatePool(WithTag)`, `ExFreePool(WithTag)`, MDLs (`IoAllocateMdl`, `IoFreeMdl`, `IoBuildPartialMdl`, `MmBuildMdlForNonPagedPool`, `MmMapLockedPages`, `MmUnmapLockedPages`, `MmProbeAndLockPages`, `MmUnlockPages`), `MmGetPhysicalAddress`, `MmAllocateContiguousMemory(SpecifyCache)`, `MmFreeContiguousMemory`, `MmMapIoSpace`, `MmUnmapIoSpace`, register access, `RtlCompareMemory`, `memmove`, `memcmp` | `_HeapAllocate` (locked), `_PageAllocate` with `PageContig` and a physical limit, `_CopyPageTable` for page frames, `_MapPhysToLinear` |
+| PCI | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusData`, `HalSetBusDataByOffset` | configuration mechanism 1, and NT's answers for an absent bus or slot |
+| Interrupts | `IoConnectInterrupt`, `IoDisconnectInterrupt`, `KeSynchronizeExecution` | VPICD (3.6) |
+| DMA | `IoGetDmaAdapter` and its operations | stage 2's adapter (3.7) |
+| Registry | `RtlQueryRegistryValues`, `ZwOpenKey`, `ZwCreateKey`, `ZwQueryValueKey`, `ZwSetValueKey`, `ZwDeleteValueKey`, `ZwClose`, `IoOpenDeviceRegistryKey` | the VMM registry services (3.8) |
+| Plug and Play and power | `IoInvalidateDeviceRelations`, `IoGetDeviceProperty`, `IoRegisterDeviceInterface`, `IoSetDeviceInterfaceState`, `IoIsWdmVersionAvailable`, `PoCallDriver`, `PoStartNextPowerIrp`, `PoSetPowerState`, `PoRequestPowerIrp`, `IoWMIRegistrationControl` | the Plug and Play manager (3.9, 3.10) |
+| Runtime | `RtlAssert`, `DbgPrint` with its format | the debug port |
+
+`IoIsWdmVersionAvailable` answers TRUE for 1.0 and below and FALSE above, so the drivers take their Windows 98 paths (section 2). `IoWMIRegistrationControl` succeeds and does nothing; the drivers call it on WDM 6.0 only.
+
+A name not supplied is linked, as in the first stage, to a stub returning `STATUS_NOT_IMPLEMENTED` and reported; a hosted driver with a missing import is not started (3.9).
+
+### 3.4 Objects, names and handles
+
+Every object stage 2 makes (device objects, file objects, threads, callback objects, adapters) carries a small header before it: a signature, a reference count and how to delete it. `ObfReferenceObject` and `ObfDereferenceObject` work on those and ignore an object without one. Handles are entries of one table, tagged by kind: a thread, a registry key (holding the VMM's `HKEY`), an object reference; `ZwClose` releases by kind. The name space holds `\Device\...` names and the links to them (`\DosDevices\...`, `\??\...`); `IoGetDeviceObjectPointer` resolves a name through it, sends `IRP_MJ_CREATE` to the top of the stack and returns a file object whose last release sends `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE`.
+
+### 3.5 Memory
+
+Pool is the VMM's locked heap (`_HeapAllocate` without `HEAPSWAP`), paged and nonpaged alike; it grows as the drivers need, where the first stage's resident pool is a fixed few pages for the kit's own objects. Contiguous memory and common buffers are `_PageAllocate` with `PageContig`, `PageFixed` and `PageUseAlign`, below the physical limit the caller gives (4 GB for a 32-bit master, 16 MB for an ISA one); an address above 4 GB is never handed out (`AGENTS.md`, "Coding style"). Page frames for MDLs come from `_CopyPageTable`. `MmMapIoSpace` is `_MapPhysToLinear`, which Windows 95 never unmaps, so `MmUnmapIoSpace` keeps the mapping and a second map of the same range returns it again; a physical address with a nonzero high part is refused. `MmMapLockedPages` returns the system address of an MDL that has one (nonpaged pool, a partial MDL of one); other MDLs are mapped with `_PageReserve` and `_PageCommitPhys`, one call per page frame. `MmProbeAndLockPages` locks the range with `_LinPageLock` (with `PAGEMARKDIRTY` for `IoWriteAccess` and `IoModifyAccess`, the pages a device writes into) before reading its frames, and `MmUnlockPages` unlocks it with `_LinPageUnLock`; a page that cannot be locked or is not present leaves the MDL unlocked and marked as failed (`WK_MDL_LOCK_FAILED`, a bit the DDK keeps for the memory manager), with the failure logged (NT raises an exception there, which a VxD cannot); `MmMapLockedPages`, `MapTransfer` and `GetScatterGatherList` refuse such an MDL, and any MDL without locked pages or nonpaged pool.
+
+### 3.6 Interrupts
+
+`IoConnectInterrupt` takes the translated vector stage 2 itself put in the start IRP's resources (3.9): the IRQ number as the vector, and as the level (the device IRQL) 27 less the IRQ, as NT's PC HAL gives it, so that every device IRQL is above DISPATCH_LEVEL. It virtualizes the IRQ with `VPICD_Virtualize_IRQ`, shared (`VPICD_OPT_CAN_SHARE`), with reference data (`VPICD_OPT_REF_DATA`), and unmasks it. The hardware interrupt handler, entered by VPICD with interrupts masked, sets IRQL to the interrupt's level, calls the ISR and restores IRQL; a claimed interrupt is ended with `VPICD_Phys_EOI` and returns carry clear, an unclaimed one returns carry set so that VPICD offers it to the line's next owner. A DPC queued by the ISR schedules the pass. `KeSynchronizeExecution` masks interrupts, raises IRQL to the interrupt's synchronize level, calls the routine and restores both. `IoDisconnectInterrupt` masks and releases the IRQ (`VPICD_Physically_Mask`, `VPICD_Force_Default_Behavior`).
+
+### 3.7 DMA
+
+`IoGetDmaAdapter` returns, for a bus master, an adapter whose map registers are the identity where they can be: a page below the adapter's limit is given by its own physical address, with the length that stays physically contiguous; a page above it is bounced through a page below the limit that the map register holds (copied in for a write by `MapTransfer`, copied back for a read by `FlushAdapterBuffers`), and a transfer that cannot be bounced (no system address, no map register or page left) is refused with a length of 0. `AllocateAdapterChannel` calls the execution routine at once with a map register record that the `IO_ALLOCATION_ACTION` it returns, `FreeMapRegisters` and `FreeAdapterChannel` release; a channel kept by `KeepObject` stays the holder's until `FreeAdapterChannel`, and allocations made meanwhile are queued and granted in order then. Slave DMA (`Master` FALSE) is refused: no adapter is returned and the 8237 is not programmed. Common buffers come from 3.5 with the adapter's limit (`Dma32BitAddresses`: 4 GB, otherwise 16 MB). `GetScatterGatherList` builds its list from the MDL's frames, merging adjacent ones, bouncing pages above the limit as `MapTransfer` does. A 64-bit master is given 32-bit addresses only. `NumberOfMapRegisters` is the description's maximum length in pages, plus one, bounded by 256.
+
+### 3.8 The registry
+
+`\Registry\Machine\...` maps to `HKEY_LOCAL_MACHINE`, `\Registry\User\...` to `HKEY_USERS`; `RTL_REGISTRY_SERVICES`, `_CONTROL`, `_WINDOWS_NT`, `_DEVICEMAP` and `_USER` to their NT paths under those keys, `RTL_REGISTRY_ABSOLUTE` and `RTL_REGISTRY_HANDLE` as given. Windows 95 stores strings in the system's ANSI code page, and the VMM gives a VxD no conversion of its own: values and names (`REG_SZ`, `REG_EXPAND_SZ`, `REG_MULTI_SZ`) are converted to and from Unicode as ASCII only, and one with a character above 7Fh is refused (`STATUS_UNMAPPABLE_CHARACTER`); the other types pass as bytes. The RTL string routines give NT's default character `?` for such a character (delegated, D11). `RtlQueryRegistryValues` gives the table's semantics drivers use: query routines and `RTL_QUERY_REGISTRY_DIRECT` (a `UNICODE_STRING` filled, a `ULONG` filled, a larger buffer with its leading length), `_REQUIRED`, `_SUBKEY`, `_TOPKEY`, `_NOEXPAND`, `_NOVALUE`, defaults, and `RTL_REGISTRY_OPTIONAL`. A driver's `RegistryPath` is its devnode's software key in the form Windows 98's NTKERN gives it, `System\CurrentControlSet\Services\Class\<class>\<nnnn>`, relative to `HKEY_LOCAL_MACHINE` and without the `\Registry\Machine` prefix (section 3.15); a path in that form is taken as under `HKEY_LOCAL_MACHINE` wherever an absolute path is; `IoOpenDeviceRegistryKey` opens the software key for `PLUGPLAY_REGKEY_DRIVER` and the hardware key (`HKLM\Enum\<device id>`) for `PLUGPLAY_REGKEY_DEVICE`, with `PLUGPLAY_REGKEY_CURRENT_HWPROFILE` under `HKEY_CURRENT_CONFIG`'s copy.
+
+### 3.9 The Plug and Play manager on CONFIGMG
+
+- **Owning a devnode.** A devnode whose software key names `DevLoader` `*WDMKIT` (the static VxD's own name) and `NTMPDriver` `<file>.sys` is given to `WINWDM.386`: CONFIGMG sends it `PNP_NEW_DEVNODE` with `DLVXD_LOAD_DEVLOADER`, and it registers itself as the devnode's driver (`CM_Register_Device_Driver`, removable and disableable), so Windows 95 gives the device to nothing else. How a Windows 98 INF, which writes `*NTKERN`, comes to name `*WDMKIT` on Windows 95 is question 40.
+- **Loading.** The image is read from `<windows>\SYSTEM32\DRIVERS`, then `<windows>\SYSTEM`, with IFSMgr's ring-0 file services, once CONFIGMG has started the devnode and the file system is up; one image serves every devnode that names it, with one driver object, and `DriverEntry` is called once, with the first devnode's software key as `RegistryPath` (3.8).
+- **The PDO** of an owned devnode is stage 2's own device object, answering what the drivers ask of a PCI bus driver: `IRP_MN_QUERY_CAPABILITIES`, `QUERY_ID`, `QUERY_RESOURCES` and `QUERY_RESOURCE_REQUIREMENTS`, `QUERY_DEVICE_TEXT`, `QUERY_BUS_INFORMATION`, `READ_CONFIG` and `WRITE_CONFIG` (mechanism 1 at the bus, device and function read from the instance part of Windows 95's PCI device id, `BUS_00&DEV_05&FUNC_00`; the 98 SE DDK's headers give no layout for `CM_Get_Bus_Info`'s PCI data), `QUERY_INTERFACE` for `BUS_INTERFACE_STANDARD`, and the power IRPs.
+- **Starting,** in Windows 98 SE's order (rdc-usb-windows `src/ntwdm/wdmpnp.c`, read for its order, nothing taken): `AddDevice`; `IRP_MN_FILTER_RESOURCE_REQUIREMENTS`; `IRP_MN_START_DEVICE` with raw and translated lists built from CONFIGMG's allocated configuration (`CM_Get_Alloc_Log_Conf`): memory windows as `CmResourceTypeMemory`, ports as `CmResourceTypePort`, the IRQ as `CmResourceTypeInterrupt`, level-sensitive and shared for PCI; `IRP_MN_QUERY_CAPABILITIES`; `IRP_MN_QUERY_PNP_DEVICE_STATE`; `IRP_MN_QUERY_DEVICE_RELATIONS` for `BusRelations`.
+- **Children.** `IoInvalidateDeviceRelations` queues a `BusRelations` query to the PnP thread. For a new child PDO it sends `QUERY_ID` (device, instance, hardware and compatible ids), `QUERY_CAPABILITIES` and `QUERY_DEVICE_TEXT`, and creates a child devnode under the parent's (`CM_Create_DevNode`, the id `<bus>\<device id>\<instance id>`), writing `HardwareID` and `CompatibleIDs` to its hardware key. CONFIGMG then installs the device the usual way: an INF that names `*WDMKIT` gives the child back to WINWDM through `PNP_NEW_DEVNODE`, and stage 2 matches the devnode to its PDO and loads the function driver there, as above, with no resources. A child no longer reported is sent `IRP_MN_REMOVE_DEVICE` (or `SURPRISE_REMOVAL` first, when it vanished) and its devnode removed (`CM_Remove_SubTree`).
+- **Stopping and removal:** CONFIGMG's answer is the stack's. `CONFIG_TEST` sends `IRP_MN_QUERY_STOP_DEVICE` or `IRP_MN_QUERY_REMOVE_DEVICE` (a removal's to the children first) and a refusal vetoes CONFIGMG's stop or removal (`CR_REMOVE_VETOED`), with the cancels sent where the query was agreed; `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2` query removal the same way and, agreed, stop every started stack of the subtree, children first, since the devnode must stop using its configuration there (98 SE DDK), `CONFIG_TEST_FAILED` sends the cancels, `CONFIG_STOP` sends `IRP_MN_STOP_DEVICE` (querying first if no query was agreed) and `CONFIG_REMOVE` `IRP_MN_REMOVE_DEVICE`, children first. These run in the PnP thread while CONFIGMG's call waits: the caller drives passes until the PnP thread has answered, or, called back from the PnP thread's own CONFIGMG call (the running thread's identity checked), the request is served at once; inside a dispatch pass nothing can wait, and the request is refused for CONFIGMG to try again. After 10 s the caller withdraws the request and answers a veto, unless it is a PREREMOVE that has begun stopping: that one is committed before its first `IRP_MN_STOP_DEVICE`, and its caller waits for the stops however long they take and answers success, so CONFIGMG is never told of a veto for a subtree that ends up stopped. The PnP thread skips a withdrawn request it has not begun, and one it finishes late is logged, with an agreed query cancelled again; the waiting record has two owners and the last frees it. A stopped stack keeps its FDO: the next `CONFIG_START` sends `IRP_MN_START_DEVICE` alone. A relations request queued before its node stopped or went is dropped, and a failed `BusRelations` answer leaves the children as they are. An image stays loaded for the session once mapped, `DriverUnload` is not called, and a later devnode naming it gets `AddDevice` on it (section 3.15, R3).
+
+### 3.10 Power and shutdown
+
+At start each stack is told system S0 and device D0 (`IRP_MN_SET_POWER`). At CONFIGMG's `CONFIG_SHUTDOWN` or `System_Exit`, whichever comes first, once, each started stack, children first, is sent `IRP_MN_SET_POWER` for `PowerSystemShutdown`, so a host controller driver halts its controller and hands it back, as Windows 98 SE does; the VxD drives passes until the IRPs complete or 5 seconds pass. `PoRequestPowerIrp` builds the device power IRP and sends it from the work thread, never inline, and calls the requester's completion; `PoStartNextPowerIrp` has nothing to release on one processor; `PoSetPowerState` records the state and returns the previous one.
+
+### 3.11 Beside Microsoft's NTKERN
+
+On Windows 95 with the USB supplement, Microsoft's `NTKERN.VXD` hosts the devnodes whose `DevLoader` names `*NTKERN`; stage 2 hosts the devnodes that name `*WDMKIT` (maintainers: "Bypass: own loader (Recommended)"). So that the two never load one driver: stage 2 takes a devnode only when CONFIGMG gives it through `PNP_NEW_DEVNODE`, never by walking the tree; and it refuses a devnode that already has a driver registered (`CM_Get_DevNode_Status`, `DN_DRIVER_LOADED`). `NTKERN`'s presence (`Get_DDB`) is logged with each devnode taken. A driver file that both loaders host on different devnodes is two separate images, one in each loader's memory; each loader's copy keeps its own state. What stage 2 does not do: it registers nothing with `VXDLDR` and adds nothing to `NTKERN`'s exports; the alternative of extending `NTKERN` (filling its missing names) is not taken.
+
+### 3.12 Interfaces for Win32 programs
+
+`IoRegisterDeviceInterface` gives a link name `\??\WDMIF#<class guid>#<n>`, kept with its state in stage 2's name space and listed under `HKLM\System\CurrentControlSet\Control\WinWdm\Interfaces`. A Win32 program opens `\\.\WDMKIT` and asks the VxD, through `DeviceIoControl`, to open a link or an interface by name; the VxD sends `IRP_MJ_CREATE` to the device and returns a handle of its own, through which the program's later controls become `IRP_MJ_DEVICE_CONTROL` IRPs (buffered and direct, the caller's buffers locked with `_LinPageLock` for direct I/O) and its close becomes `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE`. The caller's thread waits on a VMM semaphore while a WINWDM thread runs the IRP. A program that opens a device's link with `CreateFile` directly, as on Windows 98, needs that call changed: question 41.
+
+### 3.13 Windows 3.0, 3.1 and Windows for Workgroups 3.11
+
+The services and the scheduler are the same code. A Windows 3.x platform supplies the platform interface from VMM 3.x (global events and time-outs are in the 3.0 VMM; `_PageAllocate` and `_MapPhysToLinear` too), finds PCI functions through the PCI BIOS or configuration mechanism 1 and keeps a device tree of its own in place of CONFIGMG's, takes its settings from a file in place of the registry, and is driven by a loader client (roadmap task 2.2). Nothing in the services names CONFIGMG, VWIN32 or the registry services; those are behind the platform interface.
+
+### 3.14 For the NDIS translator
+
+Record 0002's NDIS 3.1 translator on Windows 95 hosts NDIS 5 miniports, which are WDM drivers with an NDIS upper edge. What they need of a host below NDIS is what this record builds: the scheduler (DPCs, timers, work items, waits), interrupts through VPICD, DMA and shared memory, the registry, and Plug and Play over CONFIGMG. That record's parts stand on these services through the same platform interface, and nothing here assumes the hosted driver is a WDM function driver rather than a miniport.
+
+### 3.15 What drivers built for Windows 9x rely on
+
+rdc-usb-class-drivers' serial probe (its record 0013, question 189) registers serial ports with VCOMM from inside a WDM driver; for it, and for any WDM driver that tells Windows 9x from NT by what NTKERN gives it, stage 2 holds to three requirements, each to be read in a Windows 95 guest with that probe (rdc-usb-class-drivers `tests/vcomm-probe`) as the test driver:
+
+- **R1, the registry path.** `DriverEntry` receives the devnode's software key in NTKERN's 9x form, `System\CurrentControlSet\Services\Class\<class>\<nnnn>`, with no `\Registry` prefix (section 3.8). The driver's platform check reads that form together with its code selector, which on the VMM is the flat ring-0 selector 28h that stage 2's images run under.
+- **R2, VxD calls in the image.** An image may carry `int 20h` VxD-call sites; the VMM rewrites each into an indirect call (`cd 20` into `ff 15`) on its first use. The loader maps images into locked, writable system pages, applies only the image's own base relocations (none fall on a call site's service dword) and never write-protects the image, so those rewrites take place as for a VxD.
+- **R3, staying loaded.** A driver that keeps a device object of its own stays loaded across the removal and re-enumeration of its devices: stage 2 keeps every image it has mapped, with its driver object, for the rest of the session, and calls `DriverEntry` once per image; a devnode that names an image already loaded gets `AddDevice` on it. (On Windows 98 SE, NTKERN reloaded an image nothing held, and VCOMM then faulted on stale pointers.)
+
+## 4. What changes, what stays
+
+- **New:** `src/kernel/vxd_host.h` (the platform interface and the declarations the services share), the services in `src/kernel/vxd_*.c` named in section 6, the platform's thunks in `src/kernel/vxd_plat.asm`, and their host tests in `src/qa`.
+- **Changed:** `src/kernel/vxd_loader.c` (its export table joined by the stage-2 tables; resident loading beside the `WK_IOCTL_LOAD` test path, which stays), `src/kernel/vxd.asm` (the control procedure passes `PNP_NEW_DEVNODE`, `Init_Complete` and `System_Exit` to stage 2), `src/kernel/vxd.lnk` and `src/Makefile`.
+- **Unchanged:** the kit's control device and its readings, the NT backend, the driver host, the class modules, the user-mode programs.
+
+## 5. How it is tested
+
+- **On the build host** (`make check`): each service's logic against a stand-in platform: the scheduler's waits, timeouts, DPC order, timer expiry and thread ends with threads on host stacks (the test switches them with the host's `ucontext`, each stack 80 KB, 16 KB and 64 KB more for the host's own calls: the VxD's stack switch and its 16 KB stacks are read only in the guests); the registry's path mapping, conversion and `RtlQueryRegistryValues` against an in-memory registry; MDL frames and partial MDLs; PCI configuration against a modelled configuration space, absent bus and slot included; the DMA adapter's transfers and scatter/gather lists; resource lists from CONFIGMG configurations; the Plug and Play manager's start order, relations, vetoed and agreed stops and removals, restart, stale requests and shutdown against a model bus driver and a modelled CONFIGMG (`vmm_pnplife_test`).
+- **The build:** `WINWDM.386` built with the toolchain of `docs/testing/vmm-stage-2.md`; every image's imports read against the stage-2 tables (no driver of the three left with a missing name).
+- **In guests,** on QEMU (emulator readings, named so): Windows 95 retail (4.00.950) and OSR2 (4.00.1111), `WINWDM.386` resident, `rdcuxhci.sys` on QEMU's `qemu-xhci` and `rdcuehci.sys` on its EHCI, each with a USB device attached; read: the driver started, its root hub started, the device enumerated (its child PDO's hardware id). Then the first stage's readings again, so the kit's own control device is seen unchanged.
+
+## 6. The slices
+
+Each slice is committed with its host tests; the guest readings follow the slices they need.
+
+1. The toolchain and the first stage's image reproduced (`docs/testing/vmm-stage-2.md`).
+2. This record and the platform interface.
+3. The scheduler: IRQL, DPCs, timers, dispatcher objects and waits, WINWDM threads, work items, time (`vxd_sched.c`).
+4. Objects, names, handles and callbacks (`vxd_obj.c`); the hosted I/O manager and power calls (`vxd_hio.c`).
+5. Memory, MDLs and register access (`vxd_mem.c`); PCI configuration (`vxd_pci.c`); the DMA adapter (`vxd_dma.c`).
+6. The registry (`vxd_reg.c`).
+7. The Windows 95 platform: thunks (`vxd_plat.asm`) and glue (`vxd_plat.c`); interrupts through VPICD (`vxd_irq.c`); the loader joined to the new tables.
+8. The Plug and Play manager on CONFIGMG and resident loading (`vxd_pnp.c`).
+9. Shutdown and power at `System_Exit`.
+10. Interfaces for Win32 programs (3.12).
+11. The guest readings (section 5).
+
+## 7. Provenance
+
+Everything stage 2 adds is written new for this repository. rdc-usb-windows' `src/ntwdm` (`wdmpnp.c`, Windows 98 SE's start order) and `src/vxd` (its CONFIGMG walk) were read for their order and calls; no code was taken from them, from USBNT, from WINUSB, from xHCI98 or from any Linux-derived file. The Windows 98 SE DDK's headers are the source of the VMM, VPICD, CONFIGMG, IFSMgr and registry facts (service numbers, structure layouts, constants), recorded in `docs/references/README.md`; MinGW-w64's DDK headers give the WDM declarations, as for the rest of the tree. `docs/legal-provenance.md` says so.
+
+## 8. Open points and questions for the maintainers
+
+Each is also in `docs/roadmap.md`, "Open questions", with its options and a recommendation.
+
+- **Question 40:** how a Windows 98 INF, which writes `DevLoader` `*NTKERN`, reaches stage 2 on Windows 95. Decided under the maintainers' standing instruction, an independent review agreeing: (a), the drivers' Windows 95 packages write `*WDMKIT`.
+- **Question 41:** Win32 programs that open a hosted device's link with `CreateFile`. Decided under the maintainers' standing instruction, an independent review agreeing: (a), they use WINWDM's controls; section 3.12, which builds that gateway, stays proposed until the gateway is built.
+
+## 9. Technical choices taken as delegated
+
+Taken by the recommended option, recorded as delegated, not as the maintainers' picks:
+
+- D1. WINWDM's own cooperative threads, not VWIN32's ring-0 threads (3.2).
+- D2. IRQL as a variable; spin locks raise it without masking; only what the ISR shares masks interrupts (3.2).
+- D3. Pool from the VMM's locked heap; contiguous memory below the caller's limit and never above 4 GB (3.5).
+- D4. Identity map registers (3.7).
+- D5. The driver's `RegistryPath` is its devnode's software key, as on Windows 98 (3.8).
+- D6. Driver files under `SYSTEM32\DRIVERS`, then `SYSTEM` (3.9).
+- D7. The translated interrupt vector is the IRQ number and the translated level 27 less the IRQ, NT's PC HAL's device IRQL, as stage 2's own convention between its start IRP and `IoConnectInterrupt` (3.6).
+- D8. Shutdown sends `PowerSystemShutdown` to each started stack, children first, with a 5-second bound (3.10).
+- D9. Win32 access through the VxD's own `DeviceIoControl` gateway (3.12), with question 41 for programs that cannot change.
+- D10. Above DISPATCH_LEVEL every interrupt is masked, not only the hosted IRQs (3.2).
+- D11. ASCII only at the registry boundary, the RTL string routines giving `?` (3.8).
