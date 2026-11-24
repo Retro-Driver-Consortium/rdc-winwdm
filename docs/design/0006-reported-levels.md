@@ -146,7 +146,7 @@ Supplying all 354 names ends one failure only, an image refused for a missing im
 
 ## 9. Names and wording, drafts for the maintainers
 
-None is in any file yet.
+The driver host implements the WDM names and wording below as drafts (section 12); the NDIS names remain proposals.
 
 | What | Draft |
 |---|---|
