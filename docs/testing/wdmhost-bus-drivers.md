@@ -34,7 +34,7 @@ What was read for design record 0003 (roadmap tasks 4.4 to 4.6). Every guest rea
 
 ### 4.1 The DMA adapter for an xHCI controller, with the host unchanged
 
-`WDMHOST.SYS` as placed (`0426c20b...`), `HOSTCTL install rdcuxhci rdcuxhci.sys PCI\CC_0C0330`, `HOSTCTL start`, one `qemu-xhci` on bus 0.
+`WDMHOST.SYS` as placed (`0426c20b...`; replaced since, section 4.9), `HOSTCTL install rdcuxhci rdcuxhci.sys PCI\CC_0C0330`, `HOSTCTL start`, one `qemu-xhci` on bus 0.
 
 - **NT 4.0:** `host: DMA adapter master=1 sg=1 max=ffffffff map registers=524289`, two common buffers allocated (409600 and 4608 bytes); then `rdcuxhci: CAPLENGTH/HCIVERSION dword=00000000`, `rdcuxhci: init REFUSED at step=00000004`, `host: rdcuxhci start device -> c0000182`. No stop; the shutdown ended normally.
 - **NT 3.51:** the same adapter (524289 map registers), the same zero register and refusal.
@@ -108,6 +108,15 @@ At `976ec3a` (`WDMHOST.SYS` SHA-256 `66e45fec8f9459e9d892beea0e0ca7fd9d6a49e6687
 
 At `a0e963d` (`WDMHOST.SYS` SHA-256 `77cafbee0813c75744a9822599585818123f819760ec2707e32a2c2f04121cf1`, `WKBUS.SYS` as in section 4.6; both the same bytes when built again from that commit), on NT 4.0, the eject scenario of section 4.7 with a second `eject 2` straight after the first (`detach-nt40-*.txt`): child 2 held open, `busctl del 2` (`node 7: 1 open handle(s), removal waits for them`), the first `eject 2` returning 0 with child 1 removed at once (its deferred deletion done through the changed `IoDetachDevice`) and `node 2: 1 open handle(s) below, its removal waits for them`, the second returning 0 with `host: node 2: removal already held` (one hold, counted once); the tree showed `2 started wkbus (removal held)`. When the handle closed: `node 2: the handles are closed`, the two deferred deletions, `node 7 remove -> 0`, `node 2 remove -> 0`, and the tree showed `2 removed wkbus`. `shutdown: 6 stack(s) told`; no stop. Single reading, on QEMU.
 
+### 4.9 The rebuilt files of `bin/HOST`, NT 4.0
+
+The reading of sections 4.3 and 4.6 repeated with the files that `bin/HOST` now holds (`docs/testing/build-reproduction.md`, section 4): `WDMHOST.SYS` (249856 bytes, SHA-256 `00fab3bb8e6fd790f326d1e933990271ed8843393647320bc26fcc34ccca9c64`) and `HOSTCTL.EXE` (70656 bytes, `f39e67cc6d067bb7f3e7931e35906b2ebb087c9be4dfd46bb12c578836e8b7ac`), built from the sources of `dev` at `9d06ab2`. `WKBUS.SYS` was built from the same sources (28672 bytes, `ae968670833de8d8fee11d9a42e3e573e220520ddaec2cf8f65b3d023145e0f1`; it is not the file of sections 4.3 to 4.8, whose hashes are given there), `wkbus.inf` and `wkfilt.inf` from `src/qa`, and `rdcuxhci.sys` with its INF as in section 1 (same SHA-256). `WDMHOST.SYS` as placed before (`0426c20b...`, cited in section 4.1) is replaced; sections 4.1 to 4.8 stay as the history of the readings they describe. Guest, QEMU options and the way of driving it as in section 1, an overlay on the installed NT 4.0 disk, each reading one boot, taken once: single readings. The devices were those of section 4.3 (`qemu-xhci` at 0:5.0 with a mouse and a 4 MB `usb-storage` stick, `pci-bridge` at 0:6.0, `pci-testdev` at 0:7.0, a second `pci-bridge` behind it, a second `qemu-xhci` on bus 2 with a mouse) for the first reading and, for the second, the same without the stick.
+
+- **Every step** (`rb-nt40-*.txt`): `HOSTCTL tree` against the loaded host printed twelve nodes (`rb-nt40-tree1.txt`; the `HOSTCTL.EXE` that `bin/HOST` held before answered `unknown command tree` when run on the build host, and no guest read it). `PCI walk: 3 bus(es), 10 function(s), 5 stack(s) started`; `64-bit BAR 0: ffffffff ffafc004 as the HAL left it`, `memory ffafc000 length 4000`; `PCI 1:1.0` and `PCI 2:1.0 is behind a bridge: firmware BARs` with `interrupt line 11 -> vector 0 irql 0` and `no vector for line 11: interrupt left out`; `DMA adapter master=1 sg=1 max=ffffffff map registers=524289`; `INF settings: 8877 value(s) for 157 hardware ID(s)`. The ten requests (`busctl del 2`, `busctl add 3`, `eject 6`, `restart 6`, `restart 2`, `rescan`, `eject 8`, `restart 8`, `eject 0`, `restart 0`) returned status 0 (`rb-nt40-steps.txt`); the tree after `busctl del 2` had no node 7 (`rb-nt40-tree2.txt`), after `restart 2` showed the bus FDO's children 6, 12 and 13 (`rb-nt40-tree6.txt`), and at the end the first controller's root hub as node 15 with its two devices as nodes 16 and 17 (`rb-nt40-tree9.txt`). `deletion of ... waits for ... above it to detach` and `deferred deletion ... done` were logged for three deletions. The shutdown logged `shutdown power -> 0` for each of the ten started nodes and `host: shutdown: 10 stack(s) told`. No stop was seen: the harness reported none and the guest was shut down from the logon box's shutdown dialog. Compared with `nt40-debugcon.txt` (section 4.3) after the hexadecimal values are masked, the `host:` lines differ in one added line, `host: kernel image ... a thread's priority is its byte 33`, which the source adds in a later commit (task 1.4), and in the addresses of the common buffers.
+- **A failed restart with a handle open** (`rb-nt40-v-*.txt`): `HOSTCTL hold` kept child 2's interface `\\.\WDMIF4` open for 60 seconds (`rb-nt40-v-hold.txt`), `busctl del 2`: `host: node 7 surprise removal -> 0`, `host: node 7: 1 open handle(s), removal waits for them`, the tree showing `7 surprise wkbus upper:wkfilt (removal held)`; when it closed, `host: node 7: the handles are closed`, `node 7 remove -> 0`, and the next tree had no child 2. `busctl fail`, then `restart 2` returned `C0000001`: `node 2 query stop -> 0`, `stop -> 0`, `wkbus start device -> c0000001`, `host: node 2 failed with children: they go first`, `node 6 surprise removal -> 0`, `node 6 remove -> 0`, `node 2 remove -> 0`; the tree showed `2 failed wkbus` with no children. `host: shutdown: 6 stack(s) told`. No stop. The same as section 4.6's NT 4.0 reading; the `(removal held)` label in the tree is section 4.7's.
+
+Not read with the rebuilt files: NT 3.1, 3.5 and 3.51 (a reading of NT 3.51 was started and given up while the host's load stayed above the limit for guests), and the held eject and second eject of sections 4.7 and 4.8.
+
 ## 5. Not read
 
 - `rdcuehci.sys` and `rdcucm.sys`: no build of either was at hand, so the host's `KeTickCount` was read only as started (NT 3.1), and its callback objects, `ZwWaitForSingleObject` and its HAL configuration calls on behalf of a driver were not exercised by a driver that calls them.
@@ -176,3 +185,18 @@ In `docs/testing/wdmhost-bus-drivers/`, the host's log of each reading as QEMU's
 | `detach-nt40-hold.txt` | HOSTCTL hold | 57 |
 | `detach-nt40-tree2.txt` | the tree while the handle was open | 852 |
 | `detach-nt40-tree3.txt` | the tree after it closed | 753 |
+| `rb-nt40-debugcon.txt` | NT 4.0, the rebuilt `bin/HOST` files, every step (section 4.9) | 104857 |
+| `rb-nt40-steps.txt` | what each request returned | 259 |
+| `rb-nt40-inst.txt` | HOSTCTL install of wkbus and wkfilt | 481 |
+| `rb-nt40-instx.txt` | HOSTCTL install of rdcuxhci | 5963 |
+| `rb-nt40-list.txt` | HOSTCTL list | 428 |
+| `rb-nt40-tree1.txt` | HOSTCTL tree after the start | 945 |
+| `rb-nt40-tree2.txt` | the tree after child 2 was taken away | 879 |
+| `rb-nt40-tree6.txt` | the tree after the bus FDO restarted | 1013 |
+| `rb-nt40-tree9.txt` | the tree at the end | 1015 |
+| `rb-nt40-v-debugcon.txt` | NT 4.0, the rebuilt files, a failed restart with child 2 held open (section 4.9) | 48175 |
+| `rb-nt40-v-steps.txt` | what each request returned | 69 |
+| `rb-nt40-v-hold.txt` | HOSTCTL hold | 57 |
+| `rb-nt40-v-tree2.txt` | the tree while the handle was open | 883 |
+| `rb-nt40-v-tree3.txt` | the tree after it closed | 801 |
+| `rb-nt40-v-tree4.txt` | the tree after the failed restart | 734 |
