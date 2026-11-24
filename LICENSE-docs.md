@@ -7,7 +7,7 @@ https://creativecommons.org/licenses/by/4.0/legalcode.
 
 SPDX-License-Identifier: CC-BY-4.0
 
-Copyright (c) 2026 Retro Driver Consortium.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
 
 ## What this covers
 
@@ -19,7 +19,7 @@ records and the provenance record.
 Each of those files carries, as the line under its title, this notice line,
 in the same wording everywhere (`docs/roadmap.md`, question 26):
 
-    Copyright (c) 2026 Retro Driver Consortium. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+    Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 The exceptions carry no notice line and are covered by this file: this file
 and `LICENSE` themselves, and `src/qa/RESULTS.md`, an imported record kept as
@@ -42,8 +42,11 @@ Everything else is unchanged:
 When you reuse or adapt this documentation, or the findings it records, credit
 it like this:
 
-> rdc-winwdm, licensed under CC BY 4.0
+> rdc-winwdm by the Retro Driver Consortium (contributors ages2001 and yeokm1),
+> licensed under CC BY 4.0
 
-The copyright-holder line is stated above (`docs/roadmap.md`, question 7);
-whether the credit names the holder as well is not stated.
-Link to the specific file where you can, and say if you changed anything.
+The copyright-holder line and the contributors are stated above
+(`docs/roadmap.md`, questions 7 and 10), in the form xHCI98's own
+`LICENSE-docs.md` has for its credit; the wording is a draft for the maintainers
+to approve. Link to the specific file where you can, and say if you changed
+anything.
