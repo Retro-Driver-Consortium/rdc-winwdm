@@ -849,6 +849,19 @@ static void interfacesAndNotification(void)
      * before it up to it is refused, the fixed part alone taken. */
     for (custom.Size = offsetof(TARGET_CHANGE, NameOffset); custom.Size < offsetof(TARGET_CHANGE, Data); ++custom.Size)
         CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    /* An allocation as short as its Size: refused on the size, nothing past
+     * it read for the answer. */
+    {
+        USHORT head[2] = { 1, (USHORT)offsetof(TARGET_CHANGE, NameOffset) };
+        unsigned char *shortOne = calloc(1, offsetof(TARGET_CHANGE, NameOffset));
+        CHECK(shortOne != NULL);
+        if (shortOne) {
+            memcpy(shortOne, head, sizeof(head));
+            memcpy(shortOne + offsetof(TARGET_CHANGE, Event), &one, sizeof(one));
+            CHECK(report(pdo, (PVOID)shortOne) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+            free(shortOne);
+        }
+    }
     CHECK(report(pdo, &custom) == STATUS_SUCCESS && t1.Customs == 2 && t2.Customs == 2);
     custom.Size = sizeof(custom);
     /* The removal: names gone before the PDO, its interfaces' removal and

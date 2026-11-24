@@ -226,6 +226,14 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
     return host;
 }
 
+unsigned WhLibraryEntryLength(const char *file)
+{
+    unsigned i, dot = 0;
+    for (i = 0; file[i]; ++i)
+        if (file[i] == '.') dot = i;
+    return dot ? dot : i;
+}
+
 unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flushed,
                           unsigned *why, unsigned *notes)
 {

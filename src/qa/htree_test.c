@@ -216,6 +216,10 @@ static void testLevels(void)
           notes == (WH_NOTE_NOT_RAISED | WH_NOTE_NO_MARK));
     why = WH_WHY_OWN; notes = 0;
     CHECK(WhLevelAfterMark(0x110, 0x110, 0, 0, &why, &notes) == 0x110 && why == WH_WHY_OWN && !notes);
+    /* A library's entry: its file name without the last extension. */
+    CHECK(WhLibraryEntryLength("wklvlib.sys") == 7 && WhLibraryEntryLength("foo.bar.sys") == 7 &&
+          !strncmp("foo.bar.sys", "foo.bar", WhLibraryEntryLength("foo.bar.sys")));
+    CHECK(WhLibraryEntryLength("noext") == 5 && WhLibraryEntryLength(".sys") == 4 && WhLibraryEntryLength("") == 0);
     /* The answers at each level. */
     CHECK(WhLevelAvailable(0x100, 1, 0) && !WhLevelAvailable(0x100, 1, 5) && !WhLevelAvailable(0x100, 1, 0x10));
     CHECK(WhLevelAvailable(0x110, 1, 0x10) && !WhLevelAvailable(0x110, 1, 0x20) && WhLevelAvailable(0x120, 1, 0x20));

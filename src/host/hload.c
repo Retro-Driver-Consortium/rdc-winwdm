@@ -460,7 +460,8 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
     /* A library answers for itself, from its own entry (its name without
      * the extension), the system-wide value or automatic: it inherits from
      * none of its users (design record 0006, section 3, point 5). */
-    for (i = 0; dll[i] && dll[i] != '.' && i < WH_MAX_NAME - 1; ++i) entry[i] = (WCHAR)dll[i];
+    n = WhLibraryEntryLength(dll);
+    for (i = 0; i < n && i < WH_MAX_NAME - 1; ++i) entry[i] = (WCHAR)dll[i];
     entry[i] = 0;
     WhLevelForImage(NULL, entry);
     for (i = 0; dll[i] && cut + i < 250; ++i) path[cut + i] = (WCHAR)dll[i];

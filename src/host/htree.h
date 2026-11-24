@@ -143,6 +143,10 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
  * host's, automatic, noted. */
 unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flushed,
                           unsigned *why, unsigned *notes);
+/* The length of a library's entry name under Drivers: its file name without
+ * the last extension, so that foo.bar.sys is foo.bar (record 0006, section
+ * 12), as HOSTCTL level names it. */
+unsigned WhLibraryEntryLength(const char *file);
 /* IoIsWdmVersionAvailable's answer at a level. */
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor);
 
