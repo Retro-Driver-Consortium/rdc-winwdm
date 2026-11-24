@@ -7,7 +7,7 @@ WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\wkw110.sys
 WINWDM PnP: wkw110.sys: map status 00000000, 20480 bytes at C541F000, 3 imports, 0 missing
 WINWDM PnP: wkw110.sys: uses structured exceptions, a store at FS:[0] at 0000102e; allowed by AllowExceptions
 WINWDM PnP: wkw110.sys: DriverEntry with System\CurrentControlSet\Services\Class\USB\0000
-WKSEHT: FS:[0] c90f9e, with a frame c100f6e0, after c90f9e
+WKSEHT: FS:[0] c90f9e, with a frame c100f6c0, after c90f9e
 WKSEHT: FS 30; 28 put in it: lost 0 times in two seconds with interrupts, 50 of 50 waits, then 30
 WINWDM PnP: wkw110.sys: DriverEntry returned 00000000
 WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
