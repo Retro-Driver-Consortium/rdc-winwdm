@@ -71,7 +71,7 @@ Roadmap task 1.5. Nothing written yet; what its code and its name lists take fro
 
 ## The Windows 3.x platform
 
-Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11, its device tree, settings file and loader client. Nothing written yet; recorded here in the commit that brings it.
+Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11, its device tree, settings file and loader client. Design record 0009's files (`src/kernel/vxd_plat31.c`, `vxd_plat31.h`, `vxd_plat31.asm`, `vxd_ini31.c`, `vxd_ini31.h`, `vxd_tree.h`, `vxd_cm95.c`, `vxd_tree31.c`, `vxd_tree31.h`, `src/mk/w3x.mk` and the host tests `src/qa/vmm_plat31_test.c`, `vmm_ini31_test.c` and `vmm_tree31_test.c`) are written new for this repository. The VMM's and VPICD's service numbers, the client register structure, the page allocation flags and `VPICD_IRQ_Descriptor`'s fields are facts taken from the Windows 3.0 and 3.1 DDKs' headers, each named with its SHA-256 in `docs/references/README.md`, "Windows 3.x"; a few values are those of the Windows 98 SE DDK's `VMM.H`, named there too. Three sources of facts are not yet named there with their SHA-256: the Windows 98 SE DDK's `CFGMGR32.H` (two `CONFIGRET` values of `vxd_tree31.c`), and of the Windows 3.0 DDK `PDB.INC` (the PSP's saved user stack offset, `vxd_plat31.asm`) and the `PAGESWAP` sample, whose order of calls `vxd_plat31.asm` follows to call MS-DOS by nested V86 execution (the current PSP read, its saved user stack put back after the call); no code was taken from it. Adding their lines there is open.
 
 ## NDIS
 

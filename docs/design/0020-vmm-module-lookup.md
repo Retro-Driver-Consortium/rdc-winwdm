@@ -82,7 +82,7 @@ A library is mapped by the same code as stage 2's images, so R2 of record 0004, 
 
 **NT 3.1 to 4.0: no change.** Read at this base: `WhLoadImage` puts each image it maps, a library loaded by `loadDependency` included, on `WhModules` (`hload.c` 571) and takes one off only when that image's own link fails (`hload.c` 578-582), before anything of it has run; `link` takes an importer's module from that list (`hload.c` 505-506); no part of `src/host` gives an image's allocation back once it is linked (`Allocation` is written at `hload.c` 573 and read nowhere else) or calls a hosted driver's `DriverUnload` (`newObject` sets it to `NULL`, `hdriver.c` 80, and no other line of `src/host` names it). So a library loaded by `loadDependency` stays loaded for the session, as W3 asks: there is no unload path to read. A later record that adds one keeps a library while any image that imports it stays (`importsFrom`, `hload.c` 407-416, already finds those images).
 
-**Windows 3.x.** The same `WINWDM.386` runs there (record 0004, section 3.13), so the same lookup does; there is no `WDMKIT` key there, so the folder is `<windir>\WINWDM\`. How images are read on Windows 3.x is record 0009's, on `wt/wbulk-w3x`; when that branch meets this one, a library is read as that record has stage 2's images read. Nothing of Windows 3.x is read here.
+**Windows 3.x.** The same `WINWDM.386` runs there (record 0004, section 3.13), so the same lookup does; there is no `WDMKIT` key there, so the folder is `<windir>\WINWDM\`. How images are read on Windows 3.x is record 0009's. Its code and this record's now meet, but a library is not loaded on Windows 3.x yet: there no file is read after `Init_Complete`'s reads (record 0009, section 3.5), those reads take only the images the settings name, from `<windir>\SYSTEM\` (`vxd_tree31.c`, `imagePath`), while the lookup asks for `<windir>\WINWDM\<library>` (`vxd_modlib.h`), which those reads never hold; nothing reads an image's libraries for it. Library loading on Windows 3.x needs that integration and its tests; it is open (section 8). Nothing of Windows 3.x is read here.
 
 ## 4. What changes, what stays
 
@@ -113,5 +113,5 @@ Each is also a question of `docs/roadmap.md`, under the same number.
 
 ## 8. Open points
 
-- Record 0009's image reads on Windows 3.x and this lookup meet when `wt/wbulk-w3x` meets this branch (section 3.10).
+- Libraries on Windows 3.x: not supported by record 0009's reads as they stand (section 3.10); their integration with those reads, and its tests, are to be done.
 - The guest reading of section 5 with this branch's own image: `wt/wbulk`'s image, at this branch's base, stops before `Init_Complete` on Windows 95 OSR2 (`docs/testing/vmm-libraries.md`, section 2.1), which is that branch's to find.
