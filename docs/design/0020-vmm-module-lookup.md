@@ -54,7 +54,7 @@ The libraries this loader loaded. A driver image stage 2 starts from a devnode (
 
 ### 3.6 How long a library stays (W2)
 
-For the session: once loaded, a library is never unloaded and its `DllUnload` is never called, whatever loads or unloads the images that import it. Stage 2 keeps every image it maps for the session (record 0004, section 3.15, R3), so an importer started from a devnode is never unloaded while a library it imports stays; the first stage (`WK_IOCTL_LOAD`) frees its image at the end of its request, and the libraries that image loaded stay. Question 104.
+For the session: once loaded, a library is never unloaded and its `DllUnload` is never called, whatever loads or unloads the images that import it. Stage 2 keeps every image it maps for the session (record 0004, section 3.15, R3), so an importer started from a devnode is never unloaded while a library it imports stays; the first stage (`WK_IOCTL_LOAD`) frees its image at the end of its request unless the driver kept a device (`vxd_loader.c` 448-452 at this base), and the libraries that image loaded stay. Question 104.
 
 ### 3.7 The first stage
 
@@ -64,9 +64,9 @@ For the session: once loaded, a library is never unloaded and its `DllUnload` is
 
 A library is refused, its names missing for the importer, and the refusal is logged once, when:
 
-- its file is not found or not read whole, or is larger than 8 MB;
+- its file is not found or not read whole (no pool for its bytes included), or is larger than 8 MB;
 - record 0007's check finds structured exceptions in it: a library has no devnode, so no `AllowExceptions` value of its own (record 0007, section 3) can allow it;
-- it is not an image the loader maps (`STATUS_INVALID_IMAGE_FORMAT` or no pages);
+- it is not an image the loader maps, or no system pages are left for it (`STATUS_INVALID_IMAGE_FORMAT`, `STATUS_INSUFFICIENT_RESOURCES`);
 - a name it imports itself cannot be linked: its mapping is given back, and its `DllInitialize` is never called;
 - its `DllInitialize` returns a failure: its code has run, so its mapping is kept, but it is not used;
 - its path is longer than 259 characters.
