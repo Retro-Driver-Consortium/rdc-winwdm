@@ -862,13 +862,17 @@ static NTSTATUS NTAPI zwWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PL
 {
     ULONG_PTR object;
     PVOID target;
-    NTSTATUS refusal = STATUS_SUCCESS;
+    NTSTATUS refusal = STATUS_SUCCESS, status;
     if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &object)) return STATUS_INVALID_HANDLE;
     /* A file object is no dispatcher object: its Event stands for it
-     * (design record 0008, section 3.4). */
+     * (design record 0008, section 3.4), held while the wait lasts, so that
+     * a close of the handle meanwhile does not free what is waited on. */
     target = WkSchedWaitObject ? WkSchedWaitObject((PVOID)object, &refusal) : NULL;
     if (!NT_SUCCESS(refusal)) return refusal;
-    return WvKeWaitForSingleObject(target ? target : (PVOID)object, Executive, KernelMode, alertable, timeout);
+    if (!target) return WvKeWaitForSingleObject((PVOID)object, Executive, KernelMode, alertable, timeout);
+    status = WvKeWaitForSingleObject(target, Executive, KernelMode, alertable, timeout);
+    WkObjectDereference((PVOID)object);
+    return status;
 }
 
 /* ------------------------------------------------------------------ */

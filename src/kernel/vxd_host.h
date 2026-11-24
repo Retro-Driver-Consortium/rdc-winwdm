@@ -166,7 +166,8 @@ BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds);
 /* What ZwWaitForSingleObject waits on for an object that is no dispatcher
  * object of its own: set by vxd_file.c for a file object (its Event, record
  * 0008, section 3.4). NULL, or a NULL answer, waits on the object itself;
- * *refusal set to an error refuses the wait. */
+ * *refusal set to an error refuses the wait. The handle's object is
+ * referenced for the wait's length. */
 extern PVOID (*WkSchedWaitObject)(PVOID object, NTSTATUS *refusal);
 /* The interrupt time in 100 ns units. */
 ULONGLONG WkSchedInterruptTime(VOID);

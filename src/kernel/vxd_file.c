@@ -72,6 +72,8 @@ typedef struct {
     PWCH Name;                         /* FileName's buffer */
     ULONG Handle;                      /* IFSMgr's */
     WK_FILE_REQUEST *Close;            /* reserved at the open (section 3.8) */
+    PIRP Teardown[2];                  /* a hosted device's CLEANUP and CLOSE, reserved at the open */
+    WORK_QUEUE_ITEM Later;             /* their sending, where the last reference cannot wait */
     char Path[WK_PATH_BYTES];
 } WK_FILE;
 
@@ -398,6 +400,36 @@ static BOOLEAN mayWait(VOID)
 /* File objects                                                        */
 /* ------------------------------------------------------------------ */
 
+/* A hosted device's IRP_MJ_CLEANUP and IRP_MJ_CLOSE, the IRPs reserved at
+ * the open, sent and waited for; Opened cleared. */
+static VOID teardown(WK_FILE *file)
+{
+    static const UCHAR majors[2] = { IRP_MJ_CLEANUP, IRP_MJ_CLOSE };
+    ULONG i;
+    for (i = 0; i < 2; ++i) {
+        PIRP irp = file->Teardown[i];
+        PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(irp);
+        file->Teardown[i] = NULL;
+        next->MajorFunction = majors[i];
+        next->FileObject = &file->File;
+        irp->Tail.Overlay.OriginalFileObject = &file->File;
+        irp->IoStatus.Status = STATUS_SUCCESS;
+        WkIoSendAndWait(file->File.DeviceObject, irp);
+        WvIoFreeIrp(irp);
+    }
+    file->Opened = FALSE;
+}
+
+/* The teardown of a file whose last reference went where no wait is
+ * possible, in the system work queue's thread; the object is kept until
+ * it is done. */
+static VOID NTAPI teardownLater(PVOID context)
+{
+    WK_FILE *file = context;
+    teardown(file);
+    WkObjectDereference(file);
+}
+
 static VOID removeFile(PVOID body)
 {
     WK_FILE *file = body;
@@ -421,22 +453,22 @@ static VOID removeFile(PVOID body)
             WkPoolFree(close);
     } else {
         PDEVICE_OBJECT device = file->File.DeviceObject;
+        ULONG i;
         if (file->Opened) {
-            static const UCHAR majors[2] = { IRP_MJ_CLEANUP, IRP_MJ_CLOSE };
-            ULONG i;
-            for (i = 0; i < 2; ++i) {
-                PIRP irp = WvIoAllocateIrp(device->StackSize, FALSE);
-                PIO_STACK_LOCATION next;
-                if (!irp) continue;
-                next = IoGetNextIrpStackLocation(irp);
-                next->MajorFunction = majors[i];
-                next->FileObject = &file->File;
-                irp->Tail.Overlay.OriginalFileObject = &file->File;
-                irp->IoStatus.Status = STATUS_SUCCESS;
-                WkIoSendAndWait(device, irp);
-                WvIoFreeIrp(irp);
+            if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
+                /* Kept: the object, its name, related file and device stay
+                 * until the driver has had both requests (section 3.6). */
+                WkObjectReference(file);
+                file->Later.WorkerRoutine = teardownLater;
+                file->Later.Parameter = file;
+                file->Later.List.Flink = NULL;
+                WvExQueueWorkItem(&file->Later, DelayedWorkQueue);
+                return;
             }
+            teardown(file);
         }
+        for (i = 0; i < 2; ++i)
+            if (file->Teardown[i]) WvIoFreeIrp(file->Teardown[i]);
         if (device) WkObjectDereference(device);
         if (file->File.RelatedFileObject) WkObjectDereference(file->File.RelatedFileObject);
     }
@@ -478,6 +510,7 @@ static PVOID waitObject(PVOID object, NTSTATUS *refusal)
     WK_FILE *file = object;
     if (!WkObjectIs(object, WK_OBJECT_FILE)) return NULL;
     if (!(file->Granted & SYNCHRONIZE)) { *refusal = STATUS_ACCESS_DENIED; return NULL; }
+    WkObjectReference(file);           /* the scheduler drops it after the wait */
     return &file->File.Event;
 }
 
@@ -661,8 +694,16 @@ static NTSTATUS openHostedFile(PDEVICE_OBJECT device, WK_FILE *related, PCUNICOD
         file->File.FileName.Length = rest->Length;
         file->File.FileName.MaximumLength = (USHORT)(rest->Length + sizeof(WCHAR));
     }
+    /* The teardown's IRPs are taken now, so that a file the driver opened is
+     * always given its cleanup and close. */
+    file->Teardown[0] = WvIoAllocateIrp(top->StackSize, FALSE);
+    file->Teardown[1] = WvIoAllocateIrp(top->StackSize, FALSE);
     irp = WvIoAllocateIrp(top->StackSize, FALSE);
-    if (!irp) { WkObjectDereference(file); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (!irp || !file->Teardown[0] || !file->Teardown[1]) {
+        if (irp) WvIoFreeIrp(irp);
+        WkObjectDereference(file);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     /* IO_SECURITY_CONTEXT as wdm.h lays it out; no access state: Windows 95
      * has no security model of NT's. */
     zero(&security, sizeof(security));

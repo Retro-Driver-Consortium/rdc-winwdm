@@ -277,7 +277,7 @@ _WkFileClose:
     ret
 
 ; ------------------------------------------------ the file worker (0008)
-global _WkPlatFileCall, _WkVmmCreateSemaphore, _WkVmmWaitSemaphore, _WkVmmSignalSemaphoreNoSwitch
+global _WkPlatFileCall, _WkVmmCreateSemaphore, _WkVmmDestroySemaphore, _WkVmmWaitSemaphore, _WkVmmSignalSemaphoreNoSwitch
 global _WkVwin32CreateRing0Thread, _WkPlatFileWorkerThunk, _WkPlatFileFailedThunk
 extern _WkPlatFileWorkerLoop, _WkPlatFileFailed
 
@@ -319,6 +319,13 @@ _WkVmmCreateSemaphore:
     jnc .done
     xor eax, eax
 .done:
+    ret
+
+; WkVmmDestroySemaphore(handle)
+_WkVmmDestroySemaphore:
+    mov eax, [esp+4]
+    int 20h
+    dd 00010026h                    ; Destroy_Semaphore
     ret
 
 ; WkVmmWaitSemaphore(handle, flags)

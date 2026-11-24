@@ -51,7 +51,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+/* poolCountdown n > 0: the n-th allocation from now fails. */
+static int poolCountdown;
+PVOID WkPoolAllocate(SIZE_T n)
+{
+    if (poolCountdown > 0 && !--poolCountdown) return NULL;
+    ++blocksOut;
+    return calloc(1, n);
+}
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 static int locked, lockFail;
@@ -308,6 +315,12 @@ static void jobDispositions(void)
     CHECK(lastAction == 0x10 && (lastMode & 0x70) == 0x10 && (lastMode & 3) == 2 && (lastMode & 0x2000));
     CHECK(zwClose(h) == STATUS_SUCCESS);
     CHECK(open_(&h, "\\??\\C:\\NEW.TXT", rw, 0, FILE_CREATE, 0, &iosb) == STATUS_OBJECT_NAME_COLLISION);
+    /* An overwrite of a file that is not there fails; open-if creates it. */
+    CHECK(open_(&h, "\\??\\C:\\GONE.TXT", rw, 0, FILE_OVERWRITE, 0, &iosb) == STATUS_OBJECT_NAME_NOT_FOUND &&
+          findFile("C:\\GONE.TXT") < 0 && iosb.Information == 0);
+    CHECK(open_(&h, "\\??\\C:\\GONE.TXT", rw, 0, FILE_OPEN_IF, 0, &iosb) == STATUS_SUCCESS &&
+          iosb.Information == FILE_CREATED && findFile("C:\\GONE.TXT") >= 0 && lastAction == 0x11);
+    zwClose(h);
     CHECK(open_(&h, "\\DosDevices\\C:\\NEW.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS &&
           iosb.Information == FILE_OPENED && (lastMode & 0x70) == 0x20 && (lastMode & 3) == 0);
     CHECK(zwClose(h) == STATUS_SUCCESS);
@@ -446,6 +459,15 @@ static void jobTransfers(void)
     /* A write without write access. */
     CHECK(open_(&ro, "\\??\\C:\\DATA.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
     CHECK(zwWrite(ro, NULL, NULL, NULL, &iosb, "x", 1, &at, NULL) == STATUS_ACCESS_DENIED);
+    /* An event given is set when the call is done. */
+    {
+        PRKEVENT done = WkObjectCreate(sizeof(KEVENT), WK_OBJECT_OTHER, NULL);
+        HANDLE e;
+        WvKeInitializeEvent(done, NotificationEvent, FALSE);
+        e = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)done);
+        CHECK(zwRead(ro, e, NULL, NULL, &iosb, buffer, 2, &at, NULL) == STATUS_SUCCESS && done->Header.SignalState);
+        zwClose(e);
+    }
     /* An APC routine is refused. */
     CHECK(zwRead(ro, NULL, (PIO_APC_ROUTINE)jobTransfers, NULL, &iosb, buffer, 1, &at, NULL) == STATUS_NOT_SUPPORTED);
     zwClose(ro); zwClose(append); zwClose(plain); zwClose(h);
@@ -521,6 +543,64 @@ static void jobOpenForDrop(void)
     lastObject = (PVOID)value;
     WkObjectReference(lastObject);
     zwClose(h);
+}
+
+static int creates, cleanups, closesIrp;    /* the model driver's counts, below */
+
+/* A wait on a file handle that is closed while the wait lasts. */
+static HANDLE waited;
+static volatile NTSTATUS waitStatus = 1;
+static void jobOpenWaited(void)
+{
+    IO_STATUS_BLOCK iosb;
+    CHECK(open_(&waited, "\\??\\C:\\DATA.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
+          STATUS_SUCCESS);
+}
+static VOID waiter(PVOID context)
+{
+    LARGE_INTEGER timeout;
+    (void)context;
+    timeout.QuadPart = -100000;            /* 10 ms */
+    waitStatus = zwWait(waited, FALSE, &timeout);
+}
+static void jobCloseWaited(void) { CHECK(zwClose(waited) == STATUS_SUCCESS); }
+
+/* A hosted device's file whose last reference goes in a DPC: its cleanup
+ * and close are sent later, from the work queue. */
+static PVOID hostedObject;
+static void jobOpenHostedForDrop(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    ULONG_PTR value;
+    CHECK(open_(&h, "\\Device\\WkFileDev\\drop", GENERIC_READ, 0, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
+    CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, &value));
+    hostedObject = (PVOID)value;
+    WkObjectReference(hostedObject);
+    zwClose(h);
+}
+static VOID NTAPI dropHosted(PKDPC d, PVOID c, PVOID a, PVOID b) { (void)d; (void)c; (void)a; (void)b; WkObjectDereference(hostedObject); }
+
+/* No memory for a hosted open's teardown: refused before the driver is asked. */
+static int createsBefore;
+static void jobHostedNoMemory(void)
+{
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    long before = blocksOut;
+    createsBefore = creates;
+    poolCountdown = 4;                     /* the object, its name, the first IRP, then the second */
+    CHECK(open_(&h, "\\Device\\WkFileDev\\pin", GENERIC_READ, 0, FILE_OPEN, 0, &iosb) == STATUS_INSUFFICIENT_RESOURCES);
+    poolCountdown = 0;
+    CHECK(creates == createsBefore && blocksOut == before);
+}
+
+/* An image read refused by the worker's failure is made directly. */
+static volatile ULONG imageHandle = 1;
+static VOID imageOpen(PVOID context)
+{
+    (void)context;
+    imageHandle = WkImageFileOpen("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\A.SYS");
 }
 
 /* Refused above PASSIVE_LEVEL. */
@@ -673,6 +753,7 @@ int main(void)
     PDRIVER_OBJECT driver;
     PDEVICE_OBJECT device;
     long blocksBefore;
+    ULONG closesBefore;
     int i;
 
     zwCreate = (ZW_CREATE)find("ZwCreateFile");
@@ -788,14 +869,60 @@ int main(void)
     runWorker();
     CHECK(closes == 1 && blocksOut < blocksBefore);
 
+    /* A wait on a file handle closed meanwhile: the object kept for the
+     * wait, which times out, and freed after it. */
+    inThread(jobOpenWaited);
+    blocksBefore = blocksOut;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(waiter, NULL, NULL)));
+    for (i = 0; i < 5; ++i) WkSchedPass();
+    CHECK(waitStatus == 1);
+    closesBefore = closes;
+    inThread(jobCloseWaited);
+    CHECK(waitStatus == 1 && closes == closesBefore);
+    clockMs += 50;
+    for (i = 0; i < 20 && waitStatus == 1; ++i) { WkSchedTick(); WkSchedPass(); runWorker(); }
+    CHECK(waitStatus == STATUS_TIMEOUT);
+    for (i = 0; i < 5; ++i) { WkSchedPass(); runWorker(); }
+    CHECK(closes == closesBefore + 1 && blocksOut < blocksBefore);
+
+    /* A hosted device's file dropped in a DPC: cleanup and close come from
+     * the work queue, with the object kept until they are done. */
+    inThread(jobOpenHostedForDrop);
+    cleanups = closesIrp = 0;
+    blocksBefore = blocksOut;
+    WvKeInitializeDpc(&dropDpc, dropHosted, NULL);
+    WvKeInsertQueueDpc(&dropDpc, NULL, NULL);
+    for (i = 0; i < 20 && closesIrp == 0; ++i) WkSchedPass();
+    CHECK(cleanups == 1 && closesIrp == 1 && blocksOut < blocksBefore);
+    inThread(jobHostedNoMemory);
+
+    /* An image read queued while the create is pending, refused by its
+     * failure, then made directly. */
+    workerHeld = 1;
+    WkFileWorkerFailed();
+    WkFileStart();
+    direct = 0;
+    imageHandle = 1;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(imageOpen, NULL, NULL)));
+    for (i = 0; i < 10; ++i) WkSchedPass();
+    CHECK(imageHandle == 1 && direct == 0);
+    WkFileWorkerFailed();
+    for (i = 0; i < 10 && imageHandle == 1; ++i) WkSchedPass();
+    CHECK(imageHandle >= 5 && direct == 1);
+    WkFileClose(imageHandle);
+    workerHeld = 0;
+    WkFileStart();
+
     inThread(jobRaised);
     inThread(jobHosted);
 
     if (failures) { printf("vmm_file: %d failure(s) of %d checks\n", failures, checks); return 1; }
     printf("PASS: %d file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,\n"
            "the checks before IFSMgr, names, positions, writes at the end as one request, append only, queries, waits on\n"
-           "the handle, two threads on one handle, closes from a DPC, no worker, a pending and a failed worker, image reads)\n"
+           "the handle and one closed while it lasts, two threads on one handle, closes from a DPC, no worker, a pending\n"
+           "and a failed worker, image reads served, direct and refused then direct)\n"
            "and a hosted device's (names with a suffix, links, relative opens, the driver's create result, its allocation\n"
-           "size, buffered transfers, queries, cleanup and close); no pool block left by them.\n", checks);
+           "size, buffered transfers, queries, cleanup and close, from the work queue after a DPC, no memory for them);\n"
+           "no pool block left by them.\n", checks);
     return 0;
 }

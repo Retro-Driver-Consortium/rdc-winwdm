@@ -51,6 +51,7 @@ VOID WkVmmCancelTimeOut(ULONG handle);
 PCSTR WkVmmConfigDirectory(VOID);
 ULONG WkVmmGetDdb(PCSTR name);
 ULONG WkVmmCreateSemaphore(ULONG tokens);
+VOID WkVmmDestroySemaphore(ULONG handle);
 VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
 VOID WkVmmSignalSemaphoreNoSwitch(ULONG handle);
 ULONG WkVwin32CreateRing0Thread(ULONG stack, VOID (*start)(VOID), ULONG argument, VOID (*failed)(VOID));
@@ -433,7 +434,15 @@ VOID WkPlatFileWorkerLoop(VOID)
     }
 }
 
-VOID WkPlatFileFailed(VOID) { WkFileWorkerFailed(); }
+/* VWIN32's, if the asynchronous create fails: the semaphore given back,
+ * then what waits answered as refused. */
+VOID WkPlatFileFailed(VOID)
+{
+    ULONG semaphore = fileSemaphore;
+    fileSemaphore = 0;
+    if (semaphore) WkVmmDestroySemaphore(semaphore);
+    WkFileWorkerFailed();
+}
 
 /* VWIN32's service only where its DDB counts it: that Windows 95's VWIN32
  * serves it is not read (record 0008, section 2). */
@@ -453,6 +462,7 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
     if (!WkVwin32CreateRing0Thread(4096, WkPlatFileWorkerThunk, 0, WkPlatFileFailedThunk)) {
         WkPlatDebug("WINWDM: _VWIN32_CreateRing0Thread refused\r\n");
         fileSemaphore = 0;
+        WkVmmDestroySemaphore(semaphore);
         return FALSE;
     }
     WkPlatDebug("WINWDM: the file worker asked for\r\n");
