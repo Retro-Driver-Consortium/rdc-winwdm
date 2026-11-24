@@ -137,6 +137,7 @@ typedef struct WH_NODE {
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     ULONG Interfaces;
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
+    BOOLEAN TargetLive;                /* started since its target registrations were last told of a removal */
 } WH_NODE;
 
 extern PDRIVER_OBJECT WhHostDriver;
@@ -231,6 +232,11 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);
 NTSTATUS WhNodeRescan(ULONG number);
+/* Target device notification (design record 0005, section 3.8): the target a
+ * registration on a device of a node's stack keeps, NULL for a device outside
+ * the tree; and a custom event told later by the PnP work. */
+PVOID WhNodeTarget(PDEVICE_OBJECT device);
+NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
 void WhShutdown(void);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);

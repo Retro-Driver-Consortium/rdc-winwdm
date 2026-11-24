@@ -43,7 +43,8 @@ Design record 0005 reads which names a WDM driver can import from two kits' impo
 |---|---|---|---|
 | `libfre/i386/wdm.lib` | the Windows 2000 DDK, 5.00.2195 | `deaa3f2a63bfa4cb7f4ba641fc8529dd7758263709611abc67db904fb59f2fb0` | the 354 names of WDM 1.10 |
 | `inc/wdm.h` | the same | `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85` | `WDM_MAJORVERSION` and `WDM_MINORVERSION`, calling forms |
-| `HELP_WIN98DDK.CHM` | the Windows 98 Second Edition DDK above | `3992be16cbefb6e40c1ebc34b3904dca6d7c5db542cf6d177d91f663e081926b` | the documented behaviour of the services of record 0005's section 3.6 and 3.7 |
+| `bin/i386mk.inc` | the same | `5be727e7e8185146547ece852b2f4967d5463ee253d3acae2227469bafb73702` | `MSC_CALL_TYPE=/Gz`, the calling convention of a routine the header declares with none (record 0005, section 3.8) |
+| `HELP_WIN98DDK.CHM` | the Windows 98 Second Edition DDK above | `3992be16cbefb6e40c1ebc34b3904dca6d7c5db542cf6d177d91f663e081926b` | the documented behaviour of the services of record 0005's sections 3.6 to 3.8 |
 | `HELP_OTHER.CHM` | the same | `e9c3e8ec6e5042661dbd6c04dd762238a33ece80b295013c1f9a37cd5e283d6f` | `Install_Exception_Handler` |
 | `LIB_I386_FREE_WDM.LIB` | the Windows 98 Second Edition DDK above | `e5be9c5bb3b7b7b26109b49f4c9146212dbff63d9c9daffd5841430a076ae21a` | the 336 names of the floor's nearest kit |
 

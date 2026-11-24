@@ -507,15 +507,23 @@ NTSTATUS WkNotifyTarget(PVOID target, ULONG event)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS WkNotifyCustomCheck(PVOID structure)
+{
+    WK_REMOVAL_NOTIFICATION *custom = structure;
+    ULONG i;
+    if (!custom || custom->File || custom->Header.Size < sizeof(*custom)) return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < 3; ++i)
+        if (sameGuid(&custom->Header.Event, &targetGuids[i])) return STATUS_INVALID_DEVICE_REQUEST;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WkNotifyCustom(PVOID target, PVOID structure)
 {
     WK_REMOVAL_NOTIFICATION *custom = structure;
     WK_REGISTRATION *entry;
     WK_WALK walk;
-    ULONG i;
-    if (!custom || custom->File || custom->Header.Size < sizeof(*custom)) return STATUS_INVALID_PARAMETER;
-    for (i = 0; i < 3; ++i)
-        if (sameGuid(&custom->Header.Event, &targetGuids[i])) return STATUS_INVALID_DEVICE_REQUEST;
+    NTSTATUS status = WkNotifyCustomCheck(structure);
+    if (!NT_SUCCESS(status)) return status;
     startWalk(&walk, WK_NOTIFY_TARGET, WkNotifySequence());
     walk.Target = target;
     while ((entry = nextOf(&walk)) != NULL) {

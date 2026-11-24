@@ -834,6 +834,16 @@ static void interfacesAndNotification(void)
     memcpy(custom.Event.Data4, "\xb0\x8f\x00\x60\x97\x13\x05\x3f", 8);
     CHECK(report(pdo, &custom) == STATUS_INVALID_DEVICE_REQUEST && t1.Customs == 1);
     CHECK(report((PDEVICE_OBJECT)imageBytes, &custom) == STATUS_INVALID_DEVICE_REQUEST);
+    /* A file filled in, or a structure shorter than its fixed part, is refused
+     * before anyone is told (WkNotifyCustomCheck, which the NT host's
+     * asynchronous form calls too). */
+    custom.Event = one;
+    custom.File = &file;
+    CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    custom.File = NULL;
+    custom.Size = 8;
+    CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    custom.Size = sizeof(custom);
     /* The removal: names gone before the PDO, its interfaces' removal and
      * its completion told, and nothing enabled on it again. */
     CHECK(drop(et2) == STATUS_SUCCESS);
