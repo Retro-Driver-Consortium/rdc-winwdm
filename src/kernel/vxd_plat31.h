@@ -46,6 +46,34 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key);
 #define WK_PLAT31_LINES   4096UL
 ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG refused);
 
+/* Nested execution of MS-DOS in the System VM (record 0009, section 3.5):
+ * one int 21h with the client's AX, BX, CX, DX and DS as given, inside
+ * Push_Client_State, Begin_Nest_V86_Exec, Exec_Int, End_Nest_Exec and
+ * Pop_Client_State; the PSP's saved user stack kept as the Windows 3.0
+ * DDK's PAGESWAP keeps it. AX, BX, CX and DX come back; the result is the
+ * client's carry. vxd_plat31.asm. */
+typedef struct {
+    ULONG Eax, Ebx, Ecx, Edx;
+    ULONG Ds;
+} WK_DOS31;
+ULONG WkDos31Int21(WK_DOS31 *registers);
+
+/* _Allocate_Global_V86_Data_Area (100A8h, Device_Init only): the linear
+ * address of the area, 0 when none. vxd_plat31.asm. */
+ULONG_PTR WkVmm31GlobalV86(ULONG bytes, ULONG flags);
+#define WK_GVDA_PARA_ALIGN 0x00000004UL   /* GVDAParaAlign, VMM.INC */
+#define WK_GVDA_ZERO_INIT  0x00000200UL   /* GVDAZeroInit, VMM.INC */
+
+/* The V86 area of the reads: a block of data, then the path. */
+#define WK_DOS31_BLOCK 2048UL
+#define WK_DOS31_PATH  256UL
+#define WK_DOS31_AREA  (WK_DOS31_BLOCK + WK_DOS31_PATH)
+
+/* A whole file through MS-DOS (int 21h 3Dh, 42h, 3Fh, 3Eh) into the pool:
+ * *bytes and *size, or FALSE with nothing allocated and the file closed.
+ * At Init_Complete only, on VMM 3.x, with the area of Device_Init. */
+BOOLEAN WkPlat31ReadFile(PCSTR path, PUCHAR *bytes, PULONG size);
+
 /* VPICD 3.x calls its handler with the IRQ handle in EAX and no reference
  * data; this thunk passes the handle to WkIrqDispatchByHandle. */
 extern char WkVpicdHardwareThunk31[];

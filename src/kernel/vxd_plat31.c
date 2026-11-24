@@ -40,6 +40,9 @@ static BOOLEAN platformAsked;
 ULONG WkPlatKind(VOID) { return platformKind; }
 static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 
+/* The V86 area of the image reads, reserved at Device_Init on VMM 3.x. */
+static ULONG_PTR dosArea;
+
 /* Get_VMM_Version gives AH.AL: 3.00 to 3.FF is VMM 3.x (Windows 3.0, 3.1 and
  * Windows for Workgroups 3.11), 4.00 and above Windows 95's. Anything else
  * is none, and stage 2 is not started. */
@@ -88,6 +91,9 @@ ULONG WkPlat31Start(VOID)
     if (win3x()) {
         WkPlat31ReadSettings(WkVmm31ProfileFirst, WkVmm31ProfileNext, &refused);
         WkPlatDebug("WINWDM: the Windows 3.x platform, settings from [WINWDM]\r\n");
+        /* An initialisation service: the only time the area can be had. */
+        dosArea = WkVmm31GlobalV86(WK_DOS31_AREA, WK_GVDA_PARA_ALIGN | WK_GVDA_ZERO_INIT);
+        if (!dosArea) WkPlatDebug("WINWDM: no V86 area for the image reads\r\n");
     }
     return platformKind;
 }
@@ -99,7 +105,7 @@ VOID WkPlat31Exit(VOID)
 
 #ifdef WK_HOST_TEST
 /* The host test starts the platform more than once. */
-VOID WkPlat31TestReset(VOID) { platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; }
+VOID WkPlat31TestReset(VOID) { platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0; }
 #endif
 
 /* ------------------------------------------------------------- frames */
@@ -166,4 +172,54 @@ LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, P
 {
     if (win3x()) return WkIni31RegEnumValue(key, index, name, nameChars, type, data, bytes);
     return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
+}
+
+/* ------------------------------------------------- the image reads */
+
+static ULONG dosCall(ULONG ax, ULONG bx, ULONG cx, ULONG dx, WK_DOS31 *r)
+{
+    r->Eax = ax;
+    r->Ebx = bx;
+    r->Ecx = cx;
+    r->Edx = dx;
+    r->Ds = (ULONG)(dosArea >> 4) & 0xFFFF;   /* paragraph aligned: offset 0 */
+    return WkDos31Int21(r);
+}
+
+BOOLEAN WkPlat31ReadFile(PCSTR path, PUCHAR *bytes, PULONG size)
+{
+    PUCHAR area = (PUCHAR)dosArea, out = NULL;
+    WK_DOS31 r;
+    ULONG handle, total, done = 0, n;
+    *bytes = NULL;
+    *size = 0;
+    if (!win3x() || !dosArea) return FALSE;
+    for (n = 0; path[n]; ++n) if (n + 1 >= WK_DOS31_PATH) return FALSE;
+    for (n = 0; n <= WK_DOS31_PATH - 1; ++n) { area[WK_DOS31_BLOCK + n] = (UCHAR)path[n]; if (!path[n]) break; }
+    if (dosCall(0x3D00, 0, 0, WK_DOS31_BLOCK, &r)) return FALSE;   /* open, read only */
+    handle = r.Eax & 0xFFFF;
+    /* The size: the end by 4202h, then back to the start. */
+    if (dosCall(0x4202, handle, 0, 0, &r)) goto close;
+    total = ((r.Edx & 0xFFFF) << 16) | (r.Eax & 0xFFFF);
+    if (dosCall(0x4200, handle, 0, 0, &r)) goto close;
+    if (!total || total > 8UL * 1024 * 1024) goto close;
+    out = WkPoolAllocate(total);
+    if (!out) goto close;
+    while (done < total) {
+        ULONG want = total - done > WK_DOS31_BLOCK ? WK_DOS31_BLOCK : total - done;
+        if (dosCall(0x3F00, handle, want, 0, &r)) break;
+        n = r.Eax & 0xFFFF;
+        if (!n || n > want) break;
+        for (want = 0; want < n; ++want) out[done + want] = area[want];
+        done += n;
+    }
+close:
+    dosCall(0x3E00, handle, 0, 0, &r);
+    if (!out || done != total) {
+        WkPoolFree(out);
+        return FALSE;
+    }
+    *bytes = out;
+    *size = total;
+    return TRUE;
 }

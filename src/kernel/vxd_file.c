@@ -19,6 +19,8 @@
  */
 #include "vxd_host.h"
 #include "vxd_vmm.h"
+#include "vxd_plat31.h"
+#include "vxd_tree31.h"
 
 /* IFSMgr's ring-0 functions and the values of their registers (the
  * Windows 98 Second Edition DDK's IFS.H and IFSMGR.INC; record 0008,
@@ -221,10 +223,15 @@ static BOOLEAN imageCall(WK_FILE_CALL *registers, ULONG *carry)
     return WkSchedInThread() && call(registers, carry);
 }
 
+/* On VMM 3.x the images read at Init_Complete, never IFSMgr (record 0009,
+ * section 3.5). */
+static BOOLEAN win3x(VOID) { return WkPlatKind() == WK_PLATFORM_3X; }
+
 ULONG WkImageFileOpen(PCSTR path)
 {
     WK_FILE_CALL r;
     ULONG carry;
+    if (win3x()) return WkTree31ImageOpen(path);
     zero(&r, sizeof(r));
     r.Eax = R0_OPENCREATFILE;
     r.Ebx = ACCESS_READONLY | SHARE_DENYWRITE;
@@ -238,6 +245,7 @@ ULONG WkImageFileSize(ULONG handle)
 {
     WK_FILE_CALL r;
     ULONG carry;
+    if (win3x()) return WkTree31ImageSize(handle);
     zero(&r, sizeof(r));
     r.Eax = R0_GETFILESIZE;
     r.Ebx = handle;
@@ -249,6 +257,7 @@ ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes)
 {
     WK_FILE_CALL r;
     ULONG carry;
+    if (win3x()) return WkTree31ImageRead(handle, position, buffer, bytes);
     zero(&r, sizeof(r));
     r.Eax = R0_READFILE;
     r.Ebx = handle;
@@ -263,6 +272,7 @@ VOID WkImageFileClose(ULONG handle)
 {
     WK_FILE_CALL r;
     ULONG carry;
+    if (win3x()) { WkTree31ImageClose(handle); return; }
     zero(&r, sizeof(r));
     r.Eax = R0_CLOSEFILE;
     r.Ebx = handle;

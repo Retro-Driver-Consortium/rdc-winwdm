@@ -70,6 +70,7 @@ static int callsOf(const char *prefix)
 static void forget(void) { callCount = 0; }
 
 static ULONG version;
+static ULONG areaAsked, areaFlags;     /* _Allocate_Global_V86_Data_Area's arguments */
 ULONG WkVmmGetVersion(VOID) { called("GetVersion"); return version; }
 
 /* The section SYSTEM.INI would give, as WkVmm31ProfileFirst and Next. */
@@ -218,8 +219,9 @@ static void routing(void)
     section[1] = "not a line";
     sectionCount = 2;
     CHECK(WkPlat31Start() == WK_PLATFORM_3X && WkPlatKind() == WK_PLATFORM_3X);
-    CHECK(callCount == 4 && !strcmp(calls[0], "GetVersion") && !strcmp(calls[1], "ProfileFirst")
-        && !strcmp(calls[2], "ProfileNext") && !strcmp(calls[3], "ProfileNext"));
+    CHECK(callCount == 5 && !strcmp(calls[0], "GetVersion") && !strcmp(calls[1], "ProfileFirst")
+        && !strcmp(calls[2], "ProfileNext") && !strcmp(calls[3], "ProfileNext") && !strcmp(calls[4], "GlobalV86"));
+    CHECK(areaAsked == WK_DOS31_AREA && areaFlags == (WK_GVDA_PARA_ALIGN | WK_GVDA_ZERO_INIT));
     CHECK(logged >= 2);   /* the refused line, the platform */
     forget();
     CHECK(WkPlat31Start() == WK_PLATFORM_3X && callCount == 0);
@@ -250,6 +252,119 @@ static void routing(void)
     WkPlat31Exit();
     CHECK(outstanding == 0 && callCount == 0 && WkPlatKind() == WK_PLATFORM_3X);
     CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\Kept", &k) == WK_ERROR_FILE_NOT_FOUND && callCount == 0);
+}
+
+/* ------------------------------------------- the image reads (3.5) */
+
+/* MS-DOS as int 21h answers in the System VM: one file, the V86 area the
+ * stand-in of _Allocate_Global_V86_Data_Area gave. */
+static _Alignas(16) UCHAR area[WK_DOS31_AREA];
+static ULONG giveArea = 1;
+ULONG_PTR WkVmm31GlobalV86(ULONG bytes, ULONG flags)
+{
+    called("GlobalV86");
+    areaAsked = bytes; areaFlags = flags;
+    return giveArea ? (ULONG_PTR)area : 0;
+}
+static UCHAR fileData[5000];
+static ULONG fileSize = 5000, filePos, shortReadAt = 0xFFFFFFFFUL, maxRead, dosCalls, closes, opens;
+static int fileOpen, failOpen, failSeek;
+static char opened[WK_DOS31_PATH];
+ULONG WkDos31Int21(WK_DOS31 *r)
+{
+    ULONG fn = (r->Eax >> 8) & 0xFF, handle = 7;
+    ++dosCalls;
+    /* DS is the area's paragraph (only the low 20 bits of a linear address
+     * reach it); the offsets are DX. */
+    CHECK(r->Ds == (((ULONG)(ULONG_PTR)area >> 4) & 0xFFFF));
+    switch (fn) {
+    case 0x3D:
+        CHECK((r->Eax & 0xFF) == 0 && r->Edx == WK_DOS31_BLOCK);   /* read only, the path after the block */
+        strncpy(opened, (const char *)area + r->Edx, sizeof(opened) - 1);
+        ++opens;
+        if (failOpen) { r->Eax = 2; return 1; }
+        fileOpen = 1; filePos = 0;
+        r->Eax = handle;
+        return 0;
+    case 0x42:
+        CHECK(fileOpen && r->Ebx == handle && r->Ecx == 0 && r->Edx == 0);
+        if (failSeek) { r->Eax = 6; return 1; }
+        filePos = (r->Eax & 0xFF) == 2 ? fileSize : 0;
+        r->Eax = filePos & 0xFFFF; r->Edx = filePos >> 16;
+        return 0;
+    case 0x3F: {
+        ULONG n = r->Ecx;
+        CHECK(fileOpen && r->Ebx == handle && r->Edx == 0 && n <= WK_DOS31_BLOCK);
+        if (n > maxRead) maxRead = n;
+        if (filePos >= shortReadAt) n = 0;
+        if (n > fileSize - filePos) n = fileSize - filePos;
+        memcpy(area, fileData + filePos, n);
+        filePos += n;
+        r->Eax = n;
+        return 0;
+    }
+    case 0x3E:
+        CHECK(fileOpen && r->Ebx == handle);
+        fileOpen = 0; ++closes;
+        return 0;
+    }
+    CHECK(!"an int 21h function the reads do not use");
+    return 1;
+}
+
+static void reads(void)
+{
+    PUCHAR bytes = (PUCHAR)1;
+    ULONG size = 1, i;
+    char longPath[300];
+    for (i = 0; i < sizeof(fileData); ++i) fileData[i] = (UCHAR)(i * 7);
+
+    /* Not on VMM 3.x: nothing called, nothing read. */
+    WkPlat31TestReset();
+    version = 0x0400; forget();
+    WkPlat31Start();
+    CHECK(callsOf("GlobalV86") == 0);
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\WKEDU.SYS", &bytes, &size) && !bytes && !size && dosCalls == 0);
+
+    /* VMM 3.x: the whole file through blocks of the area, closed. */
+    WkPlat31TestReset();
+    version = 0x030A; sectionCount = 0; forget();
+    WkPlat31Start();
+    CHECK(callsOf("GlobalV86") == 1);
+    CHECK(WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\WKEDU.SYS", &bytes, &size));
+    CHECK(size == 5000 && bytes && !memcmp(bytes, fileData, 5000));
+    CHECK(!strcmp(opened, "C:\\WINDOWS\\SYSTEM\\WKEDU.SYS") && closes == 1 && !fileOpen && maxRead == WK_DOS31_BLOCK);
+    CHECK(dosCalls == 1 + 2 + 3 + 1);   /* open, two seeks, three reads, close */
+    WkPoolFree(bytes);
+
+    /* An open refused: FALSE, nothing to close. */
+    failOpen = 1; closes = 0;
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\GONE.SYS", &bytes, &size) && !bytes && closes == 0);
+    failOpen = 0;
+    /* A seek refused, a read that stops short, an empty file: closed, nothing kept. */
+    failSeek = 1;
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\WKEDU.SYS", &bytes, &size) && !bytes && closes == 1 && !fileOpen);
+    failSeek = 0;
+    shortReadAt = 4096;
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\WKEDU.SYS", &bytes, &size) && !bytes && closes == 2 && !fileOpen);
+    shortReadAt = 0xFFFFFFFFUL;
+    fileSize = 0;
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\EMPTY.SYS", &bytes, &size) && !bytes && closes == 3);
+    fileSize = 5000;
+    /* A path longer than the area holds: refused before MS-DOS is called. */
+    memset(longPath, 'A', sizeof(longPath) - 1); longPath[sizeof(longPath) - 1] = 0;
+    i = dosCalls;
+    CHECK(!WkPlat31ReadFile(longPath, &bytes, &size) && dosCalls == i);
+    /* No area at Device_Init: nothing read. */
+    WkPlat31TestReset();
+    giveArea = 0; forget(); logged = 0;
+    WkPlat31Start();
+    CHECK(callsOf("GlobalV86") == 1 && logged >= 2);
+    i = dosCalls;
+    CHECK(!WkPlat31ReadFile("C:\\WINDOWS\\SYSTEM\\WKEDU.SYS", &bytes, &size) && dosCalls == i);
+    giveArea = 1;
+    WkPlat31Exit();
+    CHECK(outstanding == 0);
 }
 
 int main(void)
@@ -300,11 +415,12 @@ int main(void)
     CHECK(outstanding == 0);
 
     routing();
+    reads();
 
     if (failures) { printf("%d of %d platform checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x platform: the platform chosen by the VMM's version, "
            "[WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, "
            "the number of lines read bounded, Get_VMM_Version first and once, every registry function "
-           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit.\n", checks);
+           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
     return 0;
 }

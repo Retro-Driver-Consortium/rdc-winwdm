@@ -28,6 +28,14 @@ ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { return 0; }
+/* The Windows 95 platform: vxd_file.c's image reads never reach the Windows
+ * 3.x tree's (record 0009, section 3.5), whose stand-ins count any call. */
+static int tree31Calls;
+ULONG WkPlatKind(VOID) { return 1; /* WK_PLATFORM_95 */ }
+ULONG WkTree31ImageOpen(PCSTR path) { (void)path; ++tree31Calls; return 0; }
+ULONG WkTree31ImageSize(ULONG handle) { (void)handle; ++tree31Calls; return 0; }
+ULONG WkTree31ImageRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes) { (void)handle; (void)position; (void)buffer; (void)bytes; ++tree31Calls; return 0; }
+VOID WkTree31ImageClose(ULONG handle) { (void)handle; ++tree31Calls; }
 VOID WkPlatRestore(ULONG t) { (void)t; }
 static char lastLog[160];
 VOID WkPlatDebug(PCSTR text) { strncpy(lastLog, text, sizeof(lastLog) - 1); }
@@ -981,6 +989,7 @@ int main(void)
 
     inThread(jobRaised);
     inThread(jobHosted);
+    CHECK(tree31Calls == 0);
 
     if (failures) { printf("vmm_file: %d failure(s) of %d checks\n", failures, checks); return 1; }
     printf("PASS: %d file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,\n"

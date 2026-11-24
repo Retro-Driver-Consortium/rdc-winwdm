@@ -9,6 +9,7 @@
 #include "vxd_host.h"
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
+#include "vxd_tree31.h"
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -456,6 +457,8 @@ void WkStage2InitComplete(void)
 {
     if (!WkStage2Init()) return;
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
+    /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
+    if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);
     WkPnpInitComplete();
 }
 
@@ -471,6 +474,7 @@ void WkStage2Exit(void)
     if (passEvent) WkVmmCancelEvent(passEvent);
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
+    if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Reset();
     WkPlat31Exit();
     WkPlatRestore(token);
 }
