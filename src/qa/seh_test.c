@@ -146,7 +146,11 @@ static void interrupts(ULONG was, ULONG other)
     DbgPrint("WKSEHT: edu: BAR0 %x, IRQ %u, pin %u, command %x\n", pci.u.type0.BaseAddresses[0], line,
         pci.u.type0.InterruptPin, pci.Command);
     if (line < 3 || line > 15 || !pci.u.type0.InterruptPin) return;
-    if (command != pci.Command) HalSetBusDataByOffset(PCIConfiguration, 0, EDU_SLOT, &command, 4, 2);
+    if (command != pci.Command &&
+        HalSetBusDataByOffset(PCIConfiguration, 0, EDU_SLOT, &command, 4, sizeof(command)) != sizeof(command)) {
+        DbgPrint("WKSEHT: edu: memory decoding not enabled; interrupts not read\n");
+        return;
+    }
     bar.QuadPart = pci.u.type0.BaseAddresses[0] & ~0xful;
     edu.Registers = MmMapIoSpace(bar, 4096, MmNonCached);
     if (!edu.Registers || (READ_REGISTER_ULONG(edu.Registers) & 0xffff) != 0xed) {
@@ -173,8 +177,9 @@ static void interrupts(ULONG was, ULONG other)
         if (getFs() != other) ++lost;
         setFs(was);
     }
+    /* The line lowered before its handler goes. */
+    WRITE_REGISTER_ULONG(edu.Registers + 0x64 / 4, READ_REGISTER_ULONG(edu.Registers + 0x24 / 4));
     IoDisconnectInterrupt(object);
-    WRITE_REGISTER_ULONG(edu.Registers + 0x64 / 4, 3);
     DbgPrint("WKSEHT: edu: %u raised with %x in FS, %u handled, %u timed out; the hosted handler saw another FS %u times, "
         "last %x; FS after the handler other than %x %u times\n",
         raised, other, edu.Handled, timedOut, edu.Other, edu.Last, other, lost);
