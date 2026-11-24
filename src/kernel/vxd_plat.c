@@ -8,6 +8,13 @@
  */
 #include "vxd_host.h"
 #include "vxd_vmm.h"
+#include "vxd_plat31.h"
+#include "vxd_ini31.h"
+
+/* The platform, chosen once at stage 2's start (record 0009, section 3.1). */
+static ULONG platformKind = WK_PLATFORM_NONE;
+ULONG WkPlatKind(VOID) { return platformKind; }
+static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -294,7 +301,8 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 {
     ULONG linear, page, i;
-    if (!count) return NULL;
+    /* Refused on VMM 3.x, which has no _PageReserve (record 0009, question 71). */
+    if (!count || win3x()) return NULL;
     linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
     if (linear == 0xffffffffUL || !linear) return NULL;
     page = linear >> 12;
@@ -316,22 +324,37 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 
 /* ----------------------------------------------------------- registry */
 
-LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegOpenKey(parent, subkey, result); }
-LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegCreateKey(parent, subkey, result); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { return WkVmmRegCloseKey(key); }
+LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
+{
+    if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
+    return WkVmmRegOpenKey(parent, subkey, result);
+}
+LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
+{
+    if (win3x()) return WkIni31RegCreateKey(parent, subkey, result);
+    return WkVmmRegCreateKey(parent, subkey, result);
+}
+LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : WkVmmRegCloseKey(key); }
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {
+    if (win3x()) return WkIni31RegQueryValue(key, name, type, data, bytes);
     return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
 }
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
 {
+    if (win3x()) return WkIni31RegSetValue(key, name, type, data, bytes);
     return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
 }
-LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return WkVmmRegDeleteValue(key, name); }
-LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return WkVmmRegDeleteKey(parent, subkey); }
-LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { return WkVmmRegEnumKey(key, index, name, chars); }
+LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return win3x() ? WkIni31RegDeleteValue(key, name) : WkVmmRegDeleteValue(key, name); }
+LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return win3x() ? WkIni31RegDeleteKey(parent, subkey) : WkVmmRegDeleteKey(parent, subkey); }
+LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
+{
+    if (win3x()) return WkIni31RegEnumKey(key, index, name, chars);
+    return WkVmmRegEnumKey(key, index, name, chars);
+}
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
 {
+    if (win3x()) return WkIni31RegEnumValue(key, index, name, nameChars, type, data, bytes);
     return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
 }
 
@@ -489,7 +512,21 @@ VOID WkPlatFileWorkerWake(VOID)
 
 int WkStage2Init(void)
 {
+    ULONG refused;
     if (started) return 1;
+    /* Get_VMM_Version first: nothing outside VMM 3.0's table is called
+     * before the platform is chosen (record 0009, section 3.1). */
+    if (platformKind == WK_PLATFORM_NONE) {
+        platformKind = WkPlat31Choose(WkVmmGetVersion());
+        if (platformKind == WK_PLATFORM_NONE) {
+            WkPlatDebug("WINWDM: stage 2 not started: the VMM is not 3.x or 4.x\r\n");
+            return 0;
+        }
+        if (win3x()) {
+            WkPlat31ReadSettings(WkVmm31ProfileFirst, WkVmm31ProfileNext, &refused);
+            WkPlatDebug("WINWDM: the Windows 3.x platform, settings from [WINWDM]\r\n");
+        }
+    }
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
@@ -526,5 +563,6 @@ void WkStage2Exit(void)
     if (passEvent) WkVmmCancelEvent(passEvent);
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
+    if (win3x()) WkIni31Reset();
     WkPlatRestore(token);
 }
