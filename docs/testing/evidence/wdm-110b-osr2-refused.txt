@@ -1,0 +1,18 @@
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: wkw110.sys, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\wkw110.sys
+WINWDM PnP: missing import ntoskrnl.exe!ExRaiseStatus
+WINWDM PnP: missing import ntoskrnl.exe!IoCreateFile
+WINWDM PnP: missing import ntoskrnl.exe!ProbeForRead
+WINWDM PnP: missing import ntoskrnl.exe!ProbeForWrite
+WINWDM PnP: missing import ntoskrnl.exe!RtlRaiseException
+WINWDM PnP: missing import ntoskrnl.exe!RtlUnwind
+WINWDM PnP: missing import ntoskrnl.exe!ZwCreateFile
+WINWDM PnP: missing import ntoskrnl.exe!ZwQueryInformationFile
+WINWDM PnP: missing import ntoskrnl.exe!ZwReadFile
+WINWDM PnP: missing import ntoskrnl.exe!ZwWriteFile
+WINWDM PnP: wkw110.sys: map status 00000000, 53248 bytes at C5420000, 354 imports, 10 missing
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: not started (DriverEntry or imports failed)

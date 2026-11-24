@@ -1,0 +1,121 @@
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe40d000
+host: kernel 4.00 at 80100000, HAL at 80001000
+host: a thread's priority is its byte 33
+host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
+host: mapped wkw110.sys at 8052d000 (53248 bytes, alignment 1000/1000)
+WKW110: DriverEntry, device made
+host: wkw110 DriverEntry -> 0
+host: wkw110 matches PCI 0:3.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
+host:   memory febf1000 length 1000
+host:   port c000 length 100
+host: node 0 function wkw110 AddDevice -> 0
+host: node 0 wkw110 start device -> 0
+host: PCI walk: 1 bus(es), 6 function(s), 1 stack(s) started
+host: wkw110 in 1 stack(s) (0)
+host: WINUSB not present (c0000034)
+WKW110: _snprintf gave 29 characters: -0042|ab  |0xff|1099511627776
+WKW110: _snprintf and strcmp ok
+WKW110: swprintf and _wcsicmp ok
+WKW110: string routines ok
+WKW110: conversions ok
+WKW110: qsort ok
+WKW110: byte swaps ok
+WKW110: 64-bit arithmetic ok
+WKW110: RtlTimeToTimeFields ok
+WKW110: ExfInterlockedAddUlong ok
+WKW110: ExInterlockedCompareExchange64 ok
+WKW110: GUID and string ok
+WKW110: remove lock acquired ok
+selftest: resource exclusive (recursive) ok
+selftest: resource convert to shared, shared reentry, exclusive refused ok
+selftest: resource free again ok
+selftest: singly linked list LIFO ok
+selftest: non-paged lookaside reuse ok
+selftest: paged lookaside ok
+selftest: executive spin lock shared -> exclusive ok
+selftest: GUID string round trip ok
+selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
+selftest: RtlInt64ToUnicodeString ok
+selftest: RtlHashUnicodeString ok
+selftest: stack limits ok
+selftest: stack f8d9c000 - f8da0000
+selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
+selftest: PsGetVersion 4.0 build 1381, processors 1, RDTSC 1 CX8 1 MMX 1
+selftest: PsGetVersion ok
+selftest: 1 failure(s)
+selftest: _snprintf ok
+selftest: RtlUlongByteSwap ok
+selftest: RtlUlonglongByteSwap ok
+selftest: ExfInterlockedAddUlong ok
+selftest: RtlTimeToTimeFields ok
+selftest: critical region ok
+selftest: KeQueryPriorityThread twice the same ok
+selftest: IoWMIAllocateInstanceIds ok
+selftest: remove lock ok
+selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
+WKW110: the remover waits ok
+WKW110: an acquire while removing is refused ok
+WKW110: the last release ends its wait ok
+WKW110: device queue, by key ok
+WKW110: IoStartPacket and IoStartNextPacket ok
+WKW110: 4 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: I/O timer ok
+WKW110: counter at 776460000 Hz, -1298923908 counts over a 1 s wait
+WKW110: performance counter over 1 s, up to 4 on a loaded host ok
+WKW110: critical region ok
+WKW110: IoCreateNotificationEvent twice, one event ok
+WKW110: paged lookaside list ok
+WKW110: share access ok
+WKW110: IoWMIAllocateInstanceIds ok
+WKW110: KeSaveFloatingPointState 0
+WKW110: clock period 156250, ExSetTimerResolution 156250
+WKW110: KeQueryPriorityThread ok
+WKW110: ExGetPreviousMode in a system thread ok
+WKW110: MmGetSystemRoutineAddress ok
+WKW110: data imports ok
+WKW110: the setter's thread object ok
+WKW110: 398000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
+WKW110: KeQueryPriorityThread changes nothing ok
+WKW110: ZwCreateKey ok
+WKW110: ZwQueryKey, the name ok
+WKW110: 1 subkeys (10), 1 values (12, 4)
+WKW110: ZwQueryKey, the counts ok
+WKW110: ZwDeleteKey refuses a key with a subkey ok
+WKW110: ZwDeleteKey ok
+WKW110: a directory object, and its name taken ok
+WKW110: its name free again ok
+WKW110: ZwOpenSection ok
+WKW110: ZwMapViewOfSection 0, base 8e000, offset fe000, size 2000
+WKW110: a view of physical memory ok
+WKW110: ZwUnmapViewOfSection ok
+WKW110: MmProbeAndLockProcessPages ok
+host: interface 57444d31-3130-0001-0102-030405060708 \DosDevices\WDMIF0 -> \Device\WdmPdo0
+host: interface 57444d31-3130-0002-0102-030405060708 \DosDevices\WDMIF1 -> \Device\WdmPdo0
+WKW110: IoRegisterDeviceInterface ok
+WKW110: IoGetDeviceInterfaceAlias ok
+WKW110: IoGetDeviceInterfaces, none enabled ok
+host: interface \DosDevices\WDMIF0 enabled (0)
+WKW110: enabled, with a registration ok
+WKW110: told of it, and listed ok
+host: interface \DosDevices\WDMIF0 disabled (0)
+WKW110: told of its end; unregistered ok
+host: interface \DosDevices\WDMIF0 enabled (0)
+host: interface \DosDevices\WDMIF0 disabled (0)
+WKW110: and told no more ok
+WKW110: IoOpenDeviceInterfaceRegistryKey ok
+WKW110: its value read back ok
+WKW110: no key for another name ok
+WKW110: no exception ok
+WKW110: ExRaiseStatus, taken ok
+WKW110: RtlRaiseException gave e0001101
+WKW110: RtlRaiseException, taken ok
+WKW110: an exception inside another's frame ok
+WKW110: ProbeForRead, a misaligned address ok
+WKW110: ProbeForRead of a system address c0000005
+WKW110: ProbeForRead, a system address ok
+WKW110: ProbeForWrite, a system address ok
+WKW110: MmProbeAndLockPages, an address not there ok
+WKW110: MmProbeAndLockProcessPages, another process refused ok
+WKW110: 354 names imported, 0 null; 60 checks, 0 failed
+host: node 0 shutdown power -> 0
+host: shutdown: 1 stack(s) told

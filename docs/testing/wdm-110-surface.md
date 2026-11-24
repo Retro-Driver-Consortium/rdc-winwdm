@@ -22,7 +22,7 @@ What was read for design record 0005 (roadmap task 1.4, in part). Every guest re
 
 ## 2. The names
 
-`python3 qa/wdm_level_surface.py cover` with the Windows 2000 DDK's and the Windows 98 Second Edition DDK's libraries (`docs/references/README.md`): 354 names, 333 of them in the floor's library. The VMM backend: 331 at `abca17d`, 182 at `4d4248d`. The list, name by name, is `evidence/wdm-110-cover.csv`; the 23 left are those of record 0005, section 3.6.
+`python3 qa/wdm_level_surface.py cover` with the Windows 2000 DDK's and the Windows 98 Second Edition DDK's libraries (`docs/references/README.md`): 354 names, 333 of them in the floor's library. The VMM backend: 344 at `fd247ef`, 331 at `abca17d`, 182 at `4d4248d`. The list, name by name, is `evidence/wdm-110-cover.csv` at `fd247ef`; the 10 left are those of record 0005, section 3.6.
 
 `python3 -I qa/host_resolve.py` with the same 354 names and the systems' `NTOSKRNL.EXE` and `HAL.DLL` (`docs/testing/wdmhost-bus-drivers.md`, section 3):
 
@@ -44,7 +44,19 @@ What was read for design record 0005 (roadmap task 1.4, in part). Every guest re
 | `vmm_reg_test` | PASS: 160 registry and string checks (154 before, with `RtlDeleteRegistryValue` now) |
 | `wdm_level_surface.py selftest` | wdm_level_surface selftest passed |
 
-The host tests run the interlocked routines without their locks (the test is not an i386 program); the locks are read in the guests only, on one processor. `MmProbeAndLockProcessPages` and, on the host, `IoOpenDeviceInterfaceRegistryKey` and the structured exceptions are in no test and no reading.
+At `8be11d8` `make check` passed the same way, with these programs new or longer:
+
+| Program | Its line, in part |
+|---|---|
+| `wdmsvc_test` | PASS: 23 checks of the shared services over a spin lock that paged memory cannot be touched under. With the records of instance numbers put back in paged memory, or the caller's GUID read under the lock, the same test ends with a segmentation fault (each tried) |
+| `hpure_test` | PASS: 10 checks of the driver host's pure pieces: interface links, the byte that follows |
+| `vmm_reg_test` | PASS: 184 registry and string checks |
+| `vmm_obj_test` | PASS: 66 object checks, directories among them |
+| `vmm_wdm_test` | PASS: 171 WDM 1.10 service checks, views of physical memory among them |
+| `vmm_pnplife_test` | PASS: 221 Plug and Play lifecycle checks, interfaces and notification among them |
+| `vmm_dma_test`, `vmm_mem_test` | PASS, with `IoAllocateAdapterChannel` and `MmProbeAndLockProcessPages` |
+
+The host tests run the interlocked routines without their locks (the test is not an i386 program); the locks are read in the guests only, on one processor and, on NT 4.0, on two. What no test and no reading had at `abca17d` (`MmProbeAndLockProcessPages`, `IoOpenDeviceInterfaceRegistryKey`, the structured exceptions on NT) is in section 4.5.
 
 ## 4. Guest readings
 
@@ -81,6 +93,44 @@ As `docs/testing/vmm-stage-2.md`, section 4, sets a guest up, with a devnode key
 - **All 354 names** (`WKW110.SYS`, with the VMM image as it was before `a87384a`): stage 2 mapped the image, named the 23 missing imports and did not call `DriverEntry`. Evidence: `evidence/wdm-110-osr2-refused.txt`.
 - **The 331 names** (`WKW110V.SYS` and `WINWDM.386` of `a87384a`): `331 imports, 0 missing`, `DriverEntry` and `AddDevice` success, `START_DEVICE` with the device's window and ports, and 28 checks, 0 failed: the remover's thread waited and was woken while the others ran, the I/O timer called 3 times in 3.5 s and 0 times after its stop, the counter kept to one second, `KeSaveFloatingPointState` refused. Evidence: `evidence/wdm-110-osr2.txt`.
 
+### 4.5 NT 3.1 to 4.0 at `8be11d8`, NT 4.0 with two processors as well
+
+The second part of record 0005 (sections 3.5 to 3.7), in the arrangement of section 4.3, each reading single but the two-processor one. The two-processor NT 4.0 is the same installation with the multiprocessor kernel and HAL of its own CD chosen in `boot.ini` (`NTKRNLMP.EXE`, `HALMPS.DLL`; rdc-usb-windows' `tests/guests/nt/lifecycle`), on QEMU with `-smp 2,sockets=2,cores=1,threads=1`; the guest's count of processors was 2. `WKW110.SYS` now makes 60 checks on NT: to the 28 it adds a thread's priority asked while the thread changes it, keys, directories, a view of physical memory, `MmProbeAndLockProcessPages`, interfaces with their list, alias and registry key, notification, and ten of structured exceptions, taken by a frame of the thread's own chain at FS:[0] and unwound with `RtlUnwind`, as a compiler's `__try` does.
+
+| File | SHA-256 | Read on |
+|---|---|---|
+| `WDMHOST.SYS` at `8be11d8` | `034cdf8800182ada347ff2b48136040f2a08d9880357c87d787713c0128d4f4f` | NT |
+| `WKW110.SYS` at `8be11d8` | `a70a4942ff6d5a4f3811fb39a6147ce6c7744cfcdd79f83d2359e6ba66b8100a` | NT, and Windows 95's refusal |
+| `WINWDM.386` at `8be11d8` | `b97a0d2cd4e68f9d46906adee3e1ea23c84137329c7caddcee789e2554c93a2a` | Windows 95 |
+| `WKW110V.SYS` at `8be11d8` | `30359f2a8193e738b7bbd8d5016539d7cf01eec925050b445ea4f39a7deef80b` | Windows 95 |
+| `WDMHOST.SYS` at `abca17d` | `a36631308ef93561a502af14ae24c1c64ed4438143c82c56b0c7a5a95cf6959a` | NT 4.0 with two processors, before |
+
+| | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | NT 4.0, two processors |
+|---|---|---|---|---|---|
+| Names imported | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null |
+| Checks | 60, 0 failed | 60, 0 failed | 60, 0 failed | 60, 0 failed | 60, 1 failed |
+| The priority's byte (hexadecimal) | 1cd | 1a1 | 2f | 33 | 33 |
+| Priority queries while the thread set its own 200 times; answers other than its two; changes not its own | 398000; 0; 0 | 398000; 0; 0 | 75788; 0; 0 | 398000; 0; 0 | 398000; 0; 0 |
+| `ZwMapViewOfSection` asked FE000, 2000h bytes | base 7e000 offset fe000 size 10000 | base 7e000 offset fe000 size 10000 | base 7e000 offset fe000 size 2000 | base 8e000 offset fe000 size 2000 | base 8e000 offset fe000 size 2000 |
+| `RtlRaiseException` of E0001101 | e0001101 | e0001101 | e0001101 | e0001101 | e0001101 |
+| The host's self-test | 1 failure | 1 failure | 1 failure | 1 failure | 1 failure |
+
+The self-test's failure is the audio interface, as before. Where the two-processor reading failed a check, it is the performance counter over a second, whose rate NT 4.0 measures at boot on a host that was loaded (section 4.2 has the same); the reading was taken twice at `8be11d8`, the table's the second, and once before with the image of `abb8ced`, 60 checks with none failed; every other check passed in all three. NT gives the view's offset back as it was and a base that fits it, where the documentation has it rounded down to 64 KB; a driver's arithmetic is the same for both (record 0005, section 3.7).
+
+**Two processors, before:** the same driver under `WDMHOST.SYS` of `abca17d`, whose `KeQueryPriorityThread` set the thread's priority and set it back: 198003 queries, and the thread saw 57 changes of its priority that were not its own; two of 60 checks failed, that one and "no key for another name" (`\\DosDevices\\NOTALINK0` was read as interface 0's link). Evidence: `evidence/wdm-110b-nt40mp-before-debugcon.txt`. An earlier run on NT 3.1 and 3.5 with the host looking at 256 bytes of the thread object did not find the byte, answered 0 and failed the two priority checks; NT 3.1 has it at 1CDh and NT 3.5 at 1A1h, and the host looks at 512 since `8be11d8`.
+
+Evidence: `evidence/wdm-110b-nt31-debugcon.txt`, `wdm-110b-nt35-debugcon.txt`, `wdm-110b-nt351-debugcon.txt`, `wdm-110b-nt40-debugcon.txt`, `wdm-110b-nt40mp-debugcon.txt`.
+
+### 4.6 Windows 95 OSR2 at `8be11d8`
+
+As section 4.4, on a fresh overlay for each reading.
+
+- **The 344 names** (`WKW110V.SYS`): `344 imports, 0 missing`, and 51 checks, 0 failed: the 28, the priority asked 404000 times with no other answer, keys made, asked and deleted in the VMM's registry, directories, the BIOS's last 8 KB through a view (offset F0000, 10000h bytes) the same as through `MmMapIoSpace`, interfaces, their list, alias and registry key, and notification told in the Plug and Play thread. The same 51 passed once before with the image of `fd247ef`, whose log named an interface by its device.
+- **What FS is:** in the driver's system thread, FS is 30h, base 0, limit FFFFFFFFh, access 93h, and the first doubleword there C90F9Eh: linear address 0, the first interrupt vector of the virtual machine it ran in. It is what record 0005, section 3.6, says of structured exceptions.
+- **All 354 names** (`WKW110.SYS`): stage 2 mapped the image and named the 10 missing imports, the two groups of record 0005, section 3.6, and did not call `DriverEntry`.
+
+Evidence: `evidence/wdm-110b-osr2.txt`, `evidence/wdm-110b-osr2-refused.txt`.
+
 ## 5. Not read
 
-Windows 95's first release; Windows 3.0, 3.1 and Windows for Workgroups 3.11 (no client for the loader); more than one processor; any machine; rdc-usb-windows' drivers with these images (their imports resolved before and resolve to the same routines, but for those record 0005, section 4, names); behaviour of the names already supplied against WDM 1.10's documentation.
+Windows 95's first release; Windows 3.0, 3.1 and Windows for Workgroups 3.11 (no client for the loader); more than one processor but on NT 4.0; any machine; a target device's removal told on Windows 95 (a host test alone); a hardware fault inside a handler's frame; rdc-usb-windows' drivers with these images (their imports resolved before and resolve to the same routines, but for those record 0005, section 4, names); behaviour of the names already supplied against documentation, but for the rows of record 0005, section 3.6.
