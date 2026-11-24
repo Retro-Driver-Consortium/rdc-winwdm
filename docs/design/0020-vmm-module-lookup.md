@@ -93,7 +93,7 @@ A library is mapped by the same code as stage 2's images, so R2 of record 0004, 
 ## 5. How it is tested
 
 - **On the build host:** `src/qa/vmm_modlib_test.c` over `vxd_modlib.h`: the names taken as file names; the folder from `StaticVxD` and its fallbacks; the export table by name and by ordinal, a forwarder, and tables that do not fit the image; a library loaded once and found again by another case of its name with no second read; the refusals of section 3.8 that the loader's calls report (not found, structured exceptions, not an image, a name unlinked, `DllInitialize` forwarded and failed, a path too long) and that each is kept; the three cases that are not kept; a cycle of one library and of two; every file's bytes freed. The loader's own file read (`libRead` in `vxd_loader.c`: its size limit, a short read, no pool) is not run on the build host; it is read in a guest only. `make -k check` runs it with the other host tests; the VMM image is built with the change.
-- **In a guest** (QEMU, an emulator reading, named so): on Windows 95 OSR2, a test driver that imports a test library from `<windir>\WINWDM\`, through the first stage's `LOADTEST.EXE` or stage 2: read, the library's `DllInitialize` called once, the importer's names linked to it, a second importer linked to the same library, and a library that is absent refused with its names missing. A reading is taken only where a Windows 95 base image is at hand and the load allows it; until then the guest half is not read.
+- **In a guest** (QEMU, an emulator reading, named so): on Windows 95 OSR2, stage 2 starting two test drivers (`src/qa/vmm_lib_drv.c`) that import a test library from `<windir>\WINWDM\`, one of them also a library that is absent: read, the library's `DllInitialize` called once, with the 9x form of path, both importers' names linked to the one library, and the absent library refused with its names missing. Taken: `docs/testing/vmm-libraries.md`. The branch base's own image stops before `Init_Complete` on that release, before any library code runs, so the reading was taken with this branch's library code built into `dev`'s image, and is to be taken again with the branch's image once its base reaches `Init_Complete`.
 - **On NT:** nothing changes, so nothing is read again; section 3.10's account of W3 is a reading of the code.
 
 ## 6. Provenance
@@ -114,4 +114,4 @@ Each is also a question of `docs/roadmap.md`, under the same number.
 ## 8. Open points
 
 - Record 0009's image reads on Windows 3.x and this lookup meet when `wt/wbulk-w3x` meets this branch (section 3.10).
-- The guest reading of section 5.
+- The guest reading of section 5 with this branch's own image: `wt/wbulk`'s image, at this branch's base, stops before `Init_Complete` on Windows 95 OSR2 (`docs/testing/vmm-libraries.md`, section 2.1), which is that branch's to find.
