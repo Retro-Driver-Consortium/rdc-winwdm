@@ -39,7 +39,8 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/installer` | The build's scripts, the NSIS installer, the floppy image and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
-| `src/Makefile` | The build |
+| `src/Makefile` | The build: what its parts share, and the fragments it includes |
+| `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
 | `bin` | The built kernel images, installers, SDK archives and floppy image, as placed (question 1) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
