@@ -197,6 +197,8 @@ def imports(data):
         module = image.string(name - delta).lower()
         names = set()
         image.thunks(table - delta, names, delta)
+        if not names:
+            result.add((module, None))
         result.update((module, n) for n in names)
     return result
 
@@ -341,6 +343,10 @@ def self_test():
          lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, import_size=1))), "fault"),
         ("an import directory that ends before its terminator fails",
          lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, import_size=20))), "fault"),
+        ("an empty delay import table is a fault of the comparison",
+         lambda: len(compare(imports(make_pe({"A.dll": ["F"]}, delay={"B.dll": []})), {("a.dll", "F")})), 1),
+        ("an empty delay import table of the old form, the same",
+         lambda: len(compare(imports(make_pe({"A.dll": ["F"]}, delay={"B.dll": []}, va=True)), {("a.dll", "F")})), 1),
         ("a delay import directory that ends before its terminator fails",
          lambda: outcome(lambda: imports(make_pe(delay={"b.dll": ["G"]}, delay_size=32))), "fault"),
         ("an NE image fails", lambda: outcome(lambda: imports(bytes(ne))), "fault"),
