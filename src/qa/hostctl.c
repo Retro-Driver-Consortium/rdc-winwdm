@@ -1556,11 +1556,14 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
     if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
     if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
-    /* A device ID not in the tree is not a node: ~0 would ask for every node. */
-    if (!stricmp(argv[1], "eject") && argc > 2)
-        return nodeArg(argv[2]) == ~0UL ? 1 : hostNode(WH_IOCTL_REMOVE, "eject", nodeArg(argv[2]));
-    if (!stricmp(argv[1], "restart") && argc > 2)
-        return nodeArg(argv[2]) == ~0UL ? 1 : hostNode(WH_IOCTL_RESTART, "restart", nodeArg(argv[2]));
+    /* Reject a failed device-ID lookup before submitting a node request; the
+     * node is resolved once and that value is the one submitted. */
+    if ((!stricmp(argv[1], "eject") || !stricmp(argv[1], "restart")) && argc > 2) {
+        ULONG node = nodeArg(argv[2]);
+        if (node == ~0UL) return 1;
+        return !stricmp(argv[1], "eject") ? hostNode(WH_IOCTL_REMOVE, "eject", node)
+                                          : hostNode(WH_IOCTL_RESTART, "restart", node);
+    }
     if (!stricmp(argv[1], "rescan"))
         return hostNode(WH_IOCTL_RESCAN, "rescan", argc > 2 ? strtoul(argv[2], NULL, 10) : WH_ALL_NODES);
     if (!stricmp(argv[1], "hold") && argc > 3) return holdOpen(argv[2], strtoul(argv[3], NULL, 10));
