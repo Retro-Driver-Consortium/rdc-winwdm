@@ -124,3 +124,13 @@ build/WKLOADT.SYS: qa/vmm_load_test.c | build
 # A driver with a frame of its own at FS:[0] (design record 0007).
 build/WKSEHT.SYS: qa/seh_test.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl -lhal
+# A library and two drivers that import it (design record 0020, section 5);
+# WKLIBX.SYS, the second one's other library, is never built.
+build/WKLIBT.SYS build/libwklibt.a &: qa/vmm_lib_drv.c | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_LIB_LIBRARY $(NT_DRIVER_LDFLAGS) -Wl,--kill-at -shared -Wl,--out-implib,build/libwklibt.a -s -o build/WKLIBT.SYS $< -lntoskrnl
+build/libwklibx.a: qa/vmm_lib_absent.def | build
+	$(CROSS)dlltool -k -d $< -l $@
+build/WKLIBU.SYS: qa/vmm_lib_drv.c build/libwklibt.a | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_LIB_USER=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwklibt.a -lntoskrnl
+build/WKLIBV.SYS: qa/vmm_lib_drv.c build/libwklibt.a build/libwklibx.a | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_LIB_USER=2 $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwklibt.a build/libwklibx.a -lntoskrnl
