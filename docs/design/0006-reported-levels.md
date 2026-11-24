@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; design only, no code. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 8's order is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
+**Status:** proposed; design only, no code. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 8 is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
 
 ## 1. What was asked and answered
 
@@ -13,7 +13,9 @@ They asked further: "Why NT 3.1-4 reports WDM 1.1 but Windows 95 reports 1.0? Ca
 - "1. Make winwdm behave like NT all the way up, so those assumptions hold. Then even unchanged Windows 2000 drivers could work, within what you host above them."
 - "2. Supply the functions, and have drivers ask the platform separately. Works for our drivers soon. For others, the per-driver override decides."
 
-The recommendation was "2 first, and 1 grown kind by kind". They answered (maintainers: "ok 2 first have this documented and revisited later."). So way 2 is the order of work now; Windows 95 keeps answering 1.0 meanwhile; way 1, with the system-wide answer, is documented in section 8 and is to be revisited later (roadmap question 53).
+The recommendation was "2 first, and 1 grown kind by kind". They answered first (maintainers: "ok 2 first have this documented and revisited later."), and then, in place of the revisit (maintainers: "I think Windows 95 should still report WDM 1.0 because there are other drivers that we do not control. For our own class drivers, we can control those."). So Windows 95 answers 1.0; 1.10's services stay supplied by name; no driver is raised to 1.10 there (section 8; roadmap question 53).
+
+They asked as well: "Can we fix the arrived drivers to not tell 9x and NT apart by the 1.10 vs 1.0 method?" (section 7.3).
 
 Decided before this record, and not changed by it:
 
@@ -36,10 +38,12 @@ Decided before this record, and not changed by it:
 2. **It can only lower.** The answer is the lower of the value and the host's level. A value above it is the host's level, logged as not raised: a level is reported only once implemented.
 3. **Per driver, with a system-wide value behind it:** the driver's own value first, the system-wide one where it has none, then automatic.
 4. **Read once, when the driver is loaded,** and kept for that load. A driver asks many times and keeps decisions between the calls (section 2), so an answer that changed under it would leave it on both paths; a change therefore needs the driver loaded again, in practice a restart.
-5. **Told per image by its import.** The service has no driver argument, and the caller's return address is not the driver's where a driver calls through a library of its own. The loader links each image's `IoIsWdmVersionAvailable` import to one of a few fixed routines, one for each level there is (1.0, 1.10, later 1.20), chosen at its load. No address is compared at run time. `MmGetSystemRoutineAddress("IoIsWdmVersionAvailable")` has no driver argument either and gives the system-wide answer; a driver that imports the name is the case this serves.
+5. **Told per image by its import.** The service has no driver argument. The loader links each image's `IoIsWdmVersionAvailable` import to one of a few fixed routines, one for each level there is (1.0, 1.10, later 1.20), chosen at its load. No address is compared at run time. `MmGetSystemRoutineAddress("IoIsWdmVersionAvailable")` gives the system-wide answer.
+
+   **A library** (a hosted image that other hosted images import from) is one image, loaded and bound once, and what it makes of the answer it keeps for everyone that uses it. So it inherits from none of its users, whichever was loaded first: its answer is its own entry's, else the system-wide one, else automatic, and two users with different values are no conflict, since neither reaches it. The limit is stated: a driver that asks through a library gets the library's answer, and an entry for the library is for all its users. The log says so when a driver with an entry imports from a hosted library, and names the library; `HOSTCTL` shows a library's users. The host's own stand-ins (`PORTCLS.SYS`, `KS.SYS`, `USBD.SYS` in the host) ask no level and have no entry. Inheriting from a sole user, or from the first, was looked at and left: the second user, or the order of loading, would change the first one's answer.
 6. **Logged:** one line for a driver whose answer is not automatic, with the value, where it came from and what was answered.
-7. **Shown:** `HOSTCTL` lists each loaded driver with its answer and why (automatic, its own value, the system-wide one). On the VMM backend the debug port's log and WINWDM's `\\.\WDMKIT` query, where `HOSTCTL` does not run.
-8. **A boot-safe way to ignore it.** On NT 4.0 the system has no safe mode, and a hosted boot driver that fails on a lowered level could stop the system: the value is ignored in the start that follows one that did not finish. The host writes a mark before it loads the first driver that has an override, and takes it away once its drivers have been loaded and its devices started; a mark found at load means the last start did not get there, and the overrides are ignored for that start, which the log says. NT's Last Known Good is not enough alone: the value is in the host's own key, which a control set also keeps, but a change made by hand is in the set that was made good by the logon before it. On Windows 95 the VxD ignores the overrides in safe mode, where it is not loaded at all, and by the same mark.
+7. **Shown:** `HOSTCTL` lists each loaded driver with its answer and why (automatic, its own value, the system-wide one).
+8. **A boot-safe way to ignore it.** On NT 4.0 the system has no safe mode, and a hosted boot driver that fails on a lowered level could stop the system: the value is ignored in the start that follows one that did not finish. The host writes a mark before it loads the first driver that has an override, and takes it away once its drivers have been loaded and its devices started; a mark found at load means the last start did not get there, and the overrides are ignored for that start, which the log says. NT's Last Known Good is not enough alone: the value is in the host's own key, which a control set also keeps, but a change made by hand is in the set that was made good by the logon before it. On Windows 95 there is nothing to ignore (section 4.2).
 
 ## 4. What each system can be given
 
@@ -63,7 +67,7 @@ Once 1.20 is reported on these systems (roadmap task 1.5), 1.10 for a driver or 
 
 ### 4.2 Windows 95, and Windows 3.x through the VMM backend
 
-The level answered is 1.0 and nothing is below it: the override has no effect until 1.10 is reported (section 8). From then on 1.0 is the fallback for a driver that takes 1.10 for NT, per driver and system-wide alike: 1.0 is what the system's own drivers of the Windows 98 kind expect.
+The level answered is 1.0 and nothing is below it: the override has nothing to do there, and it does not raise (section 8).
 
 ## 5. The other places a driver learns the level or the system
 
@@ -74,19 +78,19 @@ The level answered is 1.0 and nothing is below it: the override has no effect un
 | `RtlGetVersion` | exported by no system of the scope, and above 1.10 in the kits | no; not supplied while the level is 1.10 |
 | `SharedUserData->NtMajorVersion` | the kernel's own page on NT; not there on the VMM backend (a read faults) | cannot: the page is the kernel's (record 0003, section 3.7) |
 | A name's presence, by import or `MmGetSystemRoutineAddress` | what the host supplies | no: taking a name away would refuse the image. `KeEnterCriticalRegion` and the rest of 1.10's names stay for a driver told 1.0, as Windows 98 Second Edition's floor kit has names its level number does not say (record 0005, section 2) |
-| `USBD_GetUSBDIVersion` | 0x300, USB 1.10, of Windows 2000, by the host's stand-in, matched to 1.10 (record 0003, section 3.7); Windows 98's 0x101 and 0x100 with 1.0 | **yes, with it**: the two say the same thing to a USB driver. The stand-in answers an image by its import as point 5 of section 3 does |
+| `USBD_GetUSBDIVersion` | the version of the USB driver interface that is supplied: 0x300 by the host's stand-in, which is Windows 2000's interface (record 0003, section 3.7) | no: it is another interface's version. A system's is not one number for a level: the kits' headers have `USBDI_VERSION` 0x300 (Windows 2000 DDK, `usbdi.h`, SHA-256 `9bae54984cb0a16e61f5310fb943cb899729f948ca0ed680ee12aff655e4736f`) and 0x101 (Windows 98 Second Edition DDK, `INC_WIN98_USBDI.H`, `fb1236c07a15676123b0969378f55f85c1bc4b254b950de6c77a33ded1cb9f33`), the constant a driver is built with; what the systems answer, by Microsoft's published list, is 0x102 on Windows 98, 0x200 on its Second Edition and 0x300 on Windows 2000. That list is not held here; a setting that rested on it would record its source first. Windows 98 and its Second Edition answer two interface versions at WDM 1.0, so no level gives one |
 | `KeNumberProcessors`, the registry paths, device properties | the system | no |
 | The DDK macro a driver was built with | fixed in the image | no |
 
-Agreement is therefore asked of one other place, the USB driver interface's version. A driver that puts together the level and `PsGetVersion` sees 1.0 on version 4.0, a pair no real system gives; the support text says that a driver which reads both may not understand it.
+So the override reaches the one service, and no other place is made to agree with it. The USB interface's version follows what USB interface is supplied and changes when that does; the imported stand-in's 0x101 outside the host (`src/kernel/usbd_legacy.c`) is that image's own and not looked at here. A driver that puts together the level and `PsGetVersion` sees 1.0 on version 4.0, a pair no real system gives; the support text says that a driver which reads both may not understand it.
 
 ## 6. NDIS
 
 The NDIS host of record 0002 is not built, and nothing of this section is until it exists.
 
 - **The host follows what a miniport registers.** A miniport says its NDIS version when it registers (`MajorNdisVersion` and `MinorNdisVersion` of its characteristics); the host gives it that interface, 5.0 or, once built, 5.1. There is no system-wide NDIS version to report to it, and none is invented: `NdisGetVersion` answers the highest the host implements, capped by the override.
-- **5.0 for 5.1, once both exist:** the cap, per adapter and system-wide as section 3 has it. A miniport that registers 5.1 and is capped at 5.0 is refused its 5.1 registration with the documented status (`NDIS_STATUS_BAD_VERSION`); a miniport of that kind registers 5.0 in its turn, or does not load.
-- **Off-switches of features, per adapter:** checksum offload, power management (wake included), large send offload. Each only takes away: the translator does not report the capability up, and refuses the OID that turns it on. These are what is at fault in practice, more often than the version. They are the documented offload keywords' business (`*IPChecksumOffload` and others are of later systems): here a switch is the host's own value, beside the adapter's parameters, never among them, where the miniport's installer owns the names.
+- **5.0 for 5.1, once both exist:** the cap is per driver, with a system-wide one behind it, as section 3 has it. A miniport registers its version once, for the driver (`NdisMRegisterMiniport` in `DriverEntry`, before any adapter is known), so no adapter's setting can choose it: two adapters of one driver have one version. A miniport that registers 5.1 and is capped at 5.0 is refused that registration with the documented status (`NDIS_STATUS_BAD_VERSION`); it registers 5.0 in its turn, or does not load, on every adapter of its own.
+- **Off-switches of features, which are per adapter:** checksum offload, power management (wake included), large send offload. Each only takes away: the translator does not report the capability up, and refuses the OID that turns it on. These are what is at fault in practice, more often than the version. They are the documented offload keywords' business (`*IPChecksumOffload` and others are of later systems): here a switch is the host's own value, beside the adapter's parameters, never among them, where the miniport's installer owns the names.
 - **With record 0002's host in mind:** one translator for each host NDIS version presents the adapter to the system's own NDIS; what NDIS 3.0 and 4.0 cannot express is hidden there already, so a switch for such a feature is not shown on that system.
 
 ## 7. Why NT says 1.10 and Windows 95 says 1.0
@@ -115,46 +119,30 @@ So the same number is right on NT for the reason it is wrong on Windows 95: on N
 
 Not one use of `(1, 0x10)` asks whether a service of 1.10 is there. (Each group's lines were found by a search of the calls and each group read at some of them, not every line of all; the list is what its work starts from.)
 
-### 7.3 The work now: way 2
+### 7.3 The work now
 
 1. **The names and the behaviour of 1.10** on the VMM backend (roadmap task 1.4; record 0005). What stays away is listed there by name.
-2. **rdc-usb-windows' drivers tell the platform by something else:** a task for that repository, described here and not made here. One routine, asked once at `DriverEntry` and kept, answers which kernel the driver is on (Windows 98 or ME; NT; WINWDM's VMM backend); the calls of section 7.2's first seven rows ask it in place of `(1, 0x10)`, each looked at for what it wants on the third; the calls of the last row stay. What the routine can rest on:
-   - the registry path `DriverEntry` is given: with no `\Registry` prefix on Windows 98 and on stage 2 (record 0004, section 3.8), with it on NT. A fact a driver has before its first allocation, and no import;
-   - a name that only the VMM backend exports, asked for through `MmGetSystemRoutineAddress`, to tell stage 2 from Windows 98; the routine is itself a 1.10 name, which Windows 98 does not export, so that a driver for both cannot import it: a value stage 2 writes into the registry key it passes is the other way. Which, is that repository's design with this one's agreement;
+2. **The arrived drivers tell 9x from NT by something other than the level:** the maintainers' request of section 1, work of the class and Windows repositories (their `wt/platfact` branches), not made here. It changes the analysis of section 7.2: once it is in, the calls of that section's first seven rows ask a platform fact and not `(1, 0x10)`, so the level those drivers are told no longer chooses their paths on either kind of system. What a platform fact can rest on, as seen from here:
+   - the registry path `DriverEntry` is given: with no `\Registry` prefix on Windows 98 and on stage 2 (record 0004, section 3.8), with it on NT. A driver has it before its first allocation, without an import;
+   - to tell stage 2 from Windows 98, a value stage 2 writes into the registry key it passes. A name that only the VMM backend exports would need `MmGetSystemRoutineAddress`, a 1.10 name, which Windows 98 does not export, so that a driver for both cannot import it;
    - not `PsGetVersion` (no import on Windows 98) and not `SharedUserData` (a fault on the VMM backend).
-   Until it is released WINWDM answers those drivers 1.0.
-3. **The override** (section 3), by which a third-party driver is given the answer it needs. It lowers today; the per-driver answer of 1.10 of section 8 is its one use upward, and belongs to the revisit.
+   Until a driver is so changed, 1.0 on Windows 95 and 1.10 on NT is what gives it the right paths; afterwards the same answers do it no harm.
+3. **The override** (section 3), lower-only.
 
-On Windows 3.x no driver was ever told a level (none loads there yet, roadmap task 2.2); the binaries are the same, so the same order holds and the answer is 1.0 with Windows 95's.
+On Windows 3.x no driver was ever told a level (none loads there yet, roadmap task 2.2); the binaries are the same, so the answer is 1.0 with Windows 95's.
 
-## 8. Way 1, documented for the revisit
+## 8. Windows 95 answers 1.0
 
-What follows is material for when the maintainers take it up again; it is not work now, and nothing of it is decided.
+**Decided** (maintainers: "I think Windows 95 should still report WDM 1.0 because there are other drivers that we do not control. For our own class drivers, we can control those."). Windows 95 answers 1.0 by default and to every driver: the override only lowers, so nothing raises one to 1.10 there. 1.10's services stay supplied by name, for a driver that imports them. Way 1 of section 1 is not taken up; what was found on it is the reason of the answer:
 
-Supplying all 354 names ends one failure only: an image refused for a missing import. A driver that answers itself "NT" from the number goes on to assume what no import shows:
+Supplying all 354 names ends one failure only, an image refused for a missing import. A driver that answers itself "NT" from the number, and nobody here can change, goes on to assume what no import shows:
 
 - **NT's class stack above it:** what Windows 2000's hub, storage, HID, audio and network class drivers send, expect completed, and with which statuses; on Windows 95 there is Windows 98's, or WINWDM's, or none.
 - **NT's Configuration Manager and registry:** the `Enum` tree's shape, `Device Parameters`, device properties, hardware profiles, setup classes.
 - **Completion and IRQL rules:** preemption of a thread at PASSIVE_LEVEL, APCs and critical regions, worker threads that run at once, paged code and data, several processors.
 - **Structured exceptions:** a `__try` round a user buffer is how an NT driver refuses a bad one (record 0005, section 3.6).
 
-Grown kind by kind, an answer of 1.10 could be given to one driver, where its kind is hosted end to end, so that every layer it meets is WINWDM's or written for it:
-
-| Kind | What "end to end" needs on Windows 95 |
-|---|---|
-| Audio (PortCls, KS) | `PORTCLS.SYS` and `KS.SYS` hosted over the VMM backend, and a WinMM bridge (both missing, `src/kernel/vxd_loader.c`) |
-| Network | the NDIS host of record 0002 beside Windows 95's NDIS, and the 1.10 services an NDIS 5 miniport's WDM edge uses |
-| USB storage | a class driver above the stack and a way to Windows 95's file systems (IOS), which no WDM driver on NT has to bring |
-| HID | the HID class and its clients' way to Windows 95's input (VMOUSE, VKD) |
-
-The system-wide answer would come last.
-
-**What "a level is reported only once implemented" means** has two readings, and the revisit needs to say which:
-
-- **Names:** every name a driver of that level can import is supplied. A tool tests it (record 0005, section 2), and a driver that asks in order to import is answered truly.
-- **Behaviour:** the names do what that level's documentation says of them on this system, the documented refusals included, and what does not is listed. Under it a driver that takes the number for a kernel is not misled more than it must be.
-
-The decisions so far fit both: NT reports 1.10 with all the names and a Plug and Play manager behind them, with record 0005's list of what is left.
+**The same reasoning on NT 3.1 to 4.0,** where 1.10 is answered: a driver nobody here controls reads (1, 0x10) as "an NT kernel", and is on one. Its assumptions of the second and third kind hold but for the parts Windows 2000 added, which record 0003's host gives or lists as not given. Nothing was found there that conflicts with the answer, so no question is raised and nothing changes.
 
 ## 9. Names and wording, drafts for the maintainers
 
@@ -164,24 +152,22 @@ None is in any file yet.
 |---|---|
 | NT, one driver | `WdmLevel` (REG_DWORD, the version as `wdm.h` writes it: 0x100, 0x110, 0x120) in `...\Services\WDMHOST\Drivers\<name>`, beside `PortQuirks` |
 | NT, system-wide | `WdmLevel` in `...\Services\WDMHOST` |
-| Windows 95, one driver | `WdmLevel` in the devnode's software key, beside `NTMPDriver` |
-| Windows 95, system-wide | `WdmLevel` in `HKLM\System\CurrentControlSet\Services\WinWdm` |
-| Windows 3.x | `SYSTEM.INI`, section `[WinWdm]`: `WdmLevel=100`, and `WdmLevel.<driver>=100` for one driver |
-| Ignore them | `IgnoreLevels` (REG_DWORD 1; `IgnoreLevels=1`) in the system-wide place; the mark of section 3, point 8, `LevelsPending` |
-| NDIS, later | `NdisLevel`, `NoChecksumOffload`, `NoPowerManagement`, `NoLargeSend`, in the host's entry of the adapter |
+| Windows 95, Windows 3.x | none: nothing is below the 1.0 they answer |
+| Ignore them | `IgnoreLevels` (REG_DWORD 1) in the system-wide place; the mark of section 3, point 8, `LevelsPending` |
+| NDIS, later | `NdisLevel` in the driver's entry and the system-wide place; `NoChecksumOffload`, `NoPowerManagement`, `NoLargeSend` in the host's entry of the adapter |
 | `HOSTCTL level` | `rdcuxhci   1.10 (automatic)` / `xyz   1.0 (its own setting; the host reports 1.10)` / `Level settings were ignored: the last start did not finish.` |
 | `HOSTCTL level NAME 1.0`, `HOSTCTL level NAME auto` | `xyz will be told WDM 1.0 from its next start.` / `1.20 is above what this host reports (1.10); nothing was changed.` |
 
 ## 10. How it will be tested
 
-- **Host tests:** the choice (a driver's value, the system's, none, not understood, above the level, a system-wide 1.0 on NT) as a pure routine; the mark's states.
-- **Guests, on QEMU:** a test driver that prints `IoIsWdmVersionAvailable` for (1,0), (1,0x10), (1,0x20) from `DriverEntry`, from a later request and through `MmGetSystemRoutineAddress`, and `USBD_GetUSBDIVersion`; two such images with different values in one system; a change while loaded (no effect) and after a restart; a driver that stops the system on 1.0, for the mark. NT 3.1, 3.5, 3.51 and 4.0; Windows 95 once 1.10 is reported there.
+- **Host tests:** the choice (a driver's value, the system's, none, not understood, above the level, a system-wide 1.0 on NT) as a pure routine; the mark's states; a library's answer with users of different values, in both orders of loading, with and without an entry of its own.
+- **Guests, on QEMU:** a test driver that prints `IoIsWdmVersionAvailable` for (1,0), (1,0x10), (1,0x20) from `DriverEntry`, from a later request and through `MmGetSystemRoutineAddress`, and `USBD_GetUSBDIVersion`; two such images with different values in one system; the same two importing from one hosted library that asks for them (each is told its own value directly and the library's through it, in both orders of loading; with an entry for the library, both are told that through it); `USBD_GetUSBDIVersion` the same with and without a value; a change while loaded (no effect) and after a restart; a driver that stops the system on 1.0, for the mark. NT 3.1, 3.5, 3.51 and 4.0; on Windows 95 that a value changes nothing.
 
 ## 11. Questions
 
-Each is also a numbered question of `docs/roadmap.md`. 50 to 52 taken as recommended, delegated; 53 the maintainers'.
+Each is also a numbered question of `docs/roadmap.md`. 50 to 52 delegated; 53 the maintainers'.
 
-- **50:** per driver by its import (recommended), or by the caller's return address.
+- **50:** per image by its import (taken), or by the caller's return address; a library has its own answer and inherits none.
 - **51:** a system-wide 1.0 on NT 3.1 to 4.0: not honoured (recommended), or honoured.
-- **52:** the override and `USBD_GetUSBDIVersion`: together (recommended), or apart.
-- **53:** 1.10 on Windows 95: way 2 first, way 1 documented and revisited later (maintainers).
+- **52:** the override and `USBD_GetUSBDIVersion`: apart (taken, after an independent review), or together.
+- **53:** Windows 95 answers 1.0 (maintainers).
