@@ -15,7 +15,9 @@
  * services first (vxd_host.h's export tables), then against the names
  * above; its Plug and Play manager (vxd_pnp.c) maps images through
  * WkLoaderMap and hosts them resident. PortCls, KS and a WinMM bridge are
- * still missing. */
+ * still missing. A module an image imports that the backend does not answer
+ * itself is a library, loaded from WINWDM's own folder (design record 0020,
+ * vxd_modlib.h). */
 #include <ntddk.h>
 #include <ntimage.h>
 #include "protocol.h"
@@ -24,6 +26,7 @@
 #include "wdmsvc.h"
 #include "vxd_seh.h"
 #include "wdmmodhook.h"
+#include "vxd_modlib.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -211,7 +214,8 @@ static const WK_EXPORT *const stage2Exports[] = {
 
 /* Modules other than the kernel and the HAL that this backend supplies, each
  * resolved by its own lookup (wdmmodhook.h); none yet. The kernel and the HAL
- * are never in it: they are looked up below. */
+ * are never in it: they are looked up below. Any other module is a library
+ * (vxd_modlib.h). */
 static const WK_MODULE_HOOK loaderModules[] = {
     { NULL, NULL }
 };
@@ -230,6 +234,125 @@ PVOID WkLoaderLookup(const char *module, const char *name)
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;
+}
+
+/* Whether this backend answers module itself: the kernel, the HAL or a
+ * module of loaderModules. */
+static int supplied(const char *module)
+{
+    return same(module, "ntoskrnl.exe") || same(module, "hal.dll") ||
+        (WK_MODULE_HOOKS(loaderModules) && WkModuleHookFind(loaderModules, module, same));
+}
+
+/* ------------------------------------------------------------ libraries */
+
+/* Design record 0020: the libraries loaded for the images' imports, newest
+ * first, kept for the session; and WINWDM's own folder, found once. */
+static WK_LIBRARY *libraries;
+static char libraryFolder[WK_LIB_PATH_CHARS];
+static UNICODE_STRING libraryRegistryPath;
+
+typedef struct {
+    VOID (*Note)(PVOID context, const char *module, const char *name);
+    PVOID Context;
+} LIBRARY_CONTEXT;
+
+static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *base, PULONG pageHandle,
+    PULONG mappedSize, PVOID *entry, PULONG imports, PULONG missing,
+    VOID (*note)(PVOID context, const char *module, const char *name), PVOID context);
+
+static void *libAllocate(void *context, unsigned long bytes) { (void)context; return WkPoolAllocate(bytes); }
+static void libFree(void *context, unsigned char *bytes) { (void)context; WkPoolFree(bytes); }
+
+static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size)
+{
+    ULONG file = WkImageFileOpen(path), done = 0;
+    PUCHAR bytes = NULL;
+    (void)context;
+    if (!file) return NULL;
+    *size = WkImageFileSize(file);
+    if (*size && *size <= limit) bytes = WkPoolAllocate(*size);
+    while (bytes && done < *size) {
+        ULONG n = WkImageFileRead(file, done, bytes + done, *size - done > 32768 ? 32768 : *size - done);
+        if (!n) break;
+        done += n;
+    }
+    WkImageFileClose(file);
+    if (bytes && done != *size) { WkPoolFree(bytes); bytes = NULL; }
+    return bytes;
+}
+
+static int libExceptions(void *context, const unsigned char *bytes, unsigned long size)
+{
+    unsigned long where;
+    (void)context;
+    return WkSehScan(bytes, size, &where) != WK_SEH_NONE;
+}
+
+static long libMap(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
+    unsigned char **base, unsigned long *mappedSize, unsigned long *pages, unsigned long *missing)
+{
+    LIBRARY_CONTEXT *c = context;
+    PVOID entry;
+    ULONG imports, handle = 0, mapped = 0, absent = 0;
+    PUCHAR image = NULL;
+    NTSTATUS status = mapImage(bytes, size, depth, &image, &handle, &mapped, &entry, &imports, &absent,
+        c->Note, c->Context);
+    *base = image;
+    *mappedSize = mapped;
+    *pages = handle;
+    *missing = absent;
+    return status;
+}
+
+static void libUnmap(void *context, unsigned long pages) { (void)context; WkReturnSystemPages(pages); }
+
+typedef NTSTATUS (NTAPI *DLL_INITIALIZE)(PUNICODE_STRING);
+
+/* The host's own key in the form stage 2 gives a driver whose devnode has no
+ * software key: relative to HKEY_LOCAL_MACHINE, no \Registry prefix (record
+ * 0004, section 3.15, R1; record 0020, section 3.5). */
+static long libInitialize(void *context, void *routine)
+{
+    (void)context;
+    if (!libraryRegistryPath.Buffer)
+        RtlInitUnicodeString(&libraryRegistryPath, L"System\\CurrentControlSet\\Services\\WinWdm");
+    return ((DLL_INITIALIZE)routine)(&libraryRegistryPath);
+}
+
+static void libLog(void *context, const char *library, const char *what)
+{
+    (void)context;
+    WkPlatDebug("WINWDM loader: library ");
+    WkPlatDebug(library);
+    WkPlatDebug(" ");
+    WkPlatDebug(what);
+    WkPlatDebug("\r\n");
+}
+
+static const WK_LIB_CALLS libraryCalls = {
+    libAllocate, libRead, libFree, libExceptions, libMap, libUnmap, libInitialize, libLog
+};
+
+/* WINWDM's own folder (record 0020, section 3.3): that of the StaticVxD value
+ * of its VxD key, which the installer writes, else the Windows folder's
+ * WINWDM. */
+static const char *folder(void)
+{
+    if (!libraryFolder[0]) {
+        char value[WK_LIB_PATH_CHARS];
+        ULONG type = 0, bytes = sizeof(value) - 1;
+        WK_HKEY key;
+        int have = 0;
+        if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\VxD\\WDMKIT", &key) == WK_ERROR_SUCCESS) {
+            have = WkPlatRegQueryValue(key, "StaticVxD", &type, value, &bytes) == WK_ERROR_SUCCESS && type == 1 && bytes < sizeof(value);
+            WkPlatRegCloseKey(key);
+        }
+        if (have) value[bytes] = 0;
+        if (!WkLibFolder(libraryFolder, sizeof(libraryFolder), have ? value : NULL, WkPlatWindowsDirectory()))
+            libraryFolder[0] = 0;
+    }
+    return libraryFolder;
 }
 
 /* ------------------------------------------------------------- loader */
@@ -252,6 +375,14 @@ static void noteMissing(PVOID context, const char *module, const char *name)
  * stub and reported through note. *entry is the entry point. */
 NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG pageHandle, PULONG mappedSize,
     PVOID *entry, PULONG imports, PULONG missing,
+    VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
+{
+    return mapImage(file, size, 0, base, pageHandle, mappedSize, entry, imports, missing, note, context);
+}
+
+/* depth: how many libraries' links this one is inside. */
+static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *base, PULONG pageHandle,
+    PULONG mappedSize, PVOID *entry, PULONG imports, PULONG missing,
     VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
 {
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)file;
@@ -310,16 +441,31 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG pageHan
                 const char *module = (const char *)image + d->Name;
                 PULONG names = (PULONG)(image + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
                 PULONG slots = (PULONG)(image + d->FirstThunk);
+                WK_LIBRARY *library = NULL;
+                if (!supplied(module)) {
+                    LIBRARY_CONTEXT c;
+                    c.Note = note;
+                    c.Context = context;
+                    library = WkLibLoad(&libraries, module, folder(), depth, &libraryCalls, &c);
+                }
                 for (i = 0; names[i]; ++i) {
                     PVOID address;
+                    int forwarded = 0;
                     ++*imports;
                     if (names[i] & 0x80000000UL) {
-                        ++*missing;
-                        note(context, module, "#ordinal");
-                        slots[i] = (ULONG)(ULONG_PTR)notImplemented;
+                        /* By ordinal: a library's alone, from its export table. */
+                        address = library ? WkLibExport(library->Base, library->Size, NULL,
+                            (unsigned)(names[i] & 0xffff), 1, &forwarded) : NULL;
+                        if (!address) {
+                            ++*missing;
+                            note(context, module, forwarded ? "#ordinal (forwarded)" : "#ordinal");
+                            address = (PVOID)notImplemented;
+                        }
+                        slots[i] = (ULONG)(ULONG_PTR)address;
                         continue;
                     }
-                    address = WkLoaderLookup(module, (const char *)image + names[i] + 2);
+                    address = library ? WkLibExport(library->Base, library->Size, (const char *)image + names[i] + 2,
+                        0, 0, &forwarded) : WkLoaderLookup(module, (const char *)image + names[i] + 2);
                     if (!address) {
                         ++*missing;
                         note(context, module, (const char *)image + names[i] + 2);
