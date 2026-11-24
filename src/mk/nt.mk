@@ -106,3 +106,10 @@ build/WKUSBT.SYS: qa/usb_test_drv.c | build
 # with child PDOs, their function driver and a filter (HOSTCTL install wkbus / wkfilt).
 build/WKBUS.SYS: qa/bus_test.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
+# The override of the WDM level (design record 0006, sections 10 and 12): a library and two
+# drivers that import it, from one source. The library keeps its exports.
+comma := ,
+build/WKLVLIB.SYS build/libwklvlib.a: qa/level_drv.c | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_LEVEL_LIB $(subst $(comma)--exclude-all-symbols,,$(NT_DRIVER_LDFLAGS)) -shared -Wl,--out-implib,build/libwklvlib.a -s -o build/WKLVLIB.SYS $< -lntoskrnl
+build/WKLVLA.SYS build/WKLVLB.SYS: build/WKLVL%.SYS: qa/level_drv.c build/libwklvlib.a | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -DWK_LEVEL_NAME='"$*"' $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwklvlib.a -lntoskrnl -lusbd
