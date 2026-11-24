@@ -84,7 +84,8 @@ static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID)
  * at PASSIVE_LEVEL on a thread of the host's own. Another kernel, or a place
  * that does not verify, has the service answer 0, no thread's priority. */
 static const struct { ULONG Stamp, Checksum, At; } priorities[] = {
-    { 0x2c51c0e8, 0x000c967a, 0x1cd },     /* NT 3.1, build 528 */
+    { 0x2c51c0e8, 0x000c967a, 0x1cd },     /* NT 3.1 */
+    { 0x2c921d20, 0x000c519c, 0x1cd },     /* NT 3.1, as its diskettes install it */
     { 0x2e6a07f7, 0x000bcfce, 0x1a1 },     /* NT 3.5, build 807 */
     { 0x2fc653bc, 0x000cec3e, 0x02f },     /* NT 3.51, build 1057 */
     { 0x3255a915, 0x000d90d0, 0x033 },     /* NT 4.0, build 1381 */
