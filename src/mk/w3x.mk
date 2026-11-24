@@ -24,3 +24,14 @@ build/vxd2_plat31asm.obj: kernel/vxd_plat31.asm | build
 build/vmm_irq_test: kernel/vxd_plat31.h
 build/vmm_plat31_test: qa/vmm_plat31_test.c kernel/vxd_plat31.c kernel/vxd_ini31.c kernel/vxd_plat31.h kernel/vxd_ini31.h kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
+
+# The device tree and the image reads at Init_Complete (docs/design/0009-vmm-windows-3x.md,
+# sections 3.3 and 3.5).
+VMM2_MODULES += tree31
+CHECK_TESTS += build/vmm_tree31_test
+build/vxd2_tree31.o: kernel/vxd_tree31.h kernel/vxd_tree.h
+build/vxd2_plat.o build/fsdiag/vxd2_plat.o build/vxd2_file.o: kernel/vxd_tree31.h kernel/vxd_tree.h
+build/vxd2_file.o: kernel/vxd_plat31.h
+build/vmm_file_test: kernel/vxd_plat31.h kernel/vxd_tree31.h kernel/vxd_tree.h
+build/vmm_tree31_test: qa/vmm_tree31_test.c kernel/vxd_tree31.c kernel/vxd_ini31.c kernel/vxd_tree31.h kernel/vxd_tree.h kernel/vxd_ini31.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
