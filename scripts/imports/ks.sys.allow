@@ -1,0 +1,12 @@
+# ks.sys.allow: the imports of src/build/KS.SYS, the KS stand-in (scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source at commit 9d06ab2.
+# Whether the systems it runs on export each name is not read by this check (README.md here).
+
+ntoskrnl.exe!ExAllocatePool
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoFileObjectType
+ntoskrnl.exe!ObDereferenceObject
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwCreateFile
