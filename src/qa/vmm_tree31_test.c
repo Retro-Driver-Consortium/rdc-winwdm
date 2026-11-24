@@ -8,7 +8,8 @@
  * and none after, each read once; the images served to the reads of
  * loadImage and freed at the close; a child reported, started from a
  * preloaded image, and removed with its parent; the hardware and software
- * keys as Windows 95 relates them.
+ * keys as Windows 95 relates them; twenty images and each allocation of the
+ * start refused in turn.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -26,7 +27,15 @@ static int failures, checks;
 /* ------------------------------------------------------- stand-ins */
 
 static long outstanding;
-PVOID WkPoolAllocate(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
+static long allocations, failAllocation = -1;   /* the allocation refused, counted from 0 */
+PVOID WkPoolAllocate(SIZE_T bytes)
+{
+    PVOID p;
+    if (allocations++ == failAllocation) return NULL;
+    p = calloc(1, bytes ? bytes : 1);
+    if (p) ++outstanding;
+    return p;
+}
 VOID WkPoolFree(PVOID address) { if (address) { --outstanding; free(address); } }
 static char logText[8192];
 VOID WkPlatDebug(PCSTR text) { if (strlen(logText) + strlen(text) < sizeof(logText)) strcat(logText, text); }
@@ -126,10 +135,20 @@ static BOOLEAN readFile(PCSTR path, PUCHAR *bytes, PULONG size)
     for (i = 0; i < sizeof(disk) / sizeof(disk[0]); ++i)
         if (sameName(disk[i].Path, path)) {
             *bytes = WkPoolAllocate(disk[i].Size);
+            if (!*bytes) return FALSE;
             for (j = 0; j < disk[i].Size; ++j) (*bytes)[j] = (UCHAR)(i * 31 + j);
             *size = disk[i].Size;
             return TRUE;
         }
+    /* IMGnn.SYS: 100 bytes of nn each. */
+    i = (unsigned)strlen(path);
+    if (i > 9 && !strncmp(path + i - 9, "IMG", 3)) {
+        *bytes = WkPoolAllocate(100);
+        if (!*bytes) return FALSE;
+        memset(*bytes, (path[i - 6] - '0') * 10 + (path[i - 5] - '0'), 100);
+        *size = 100;
+        return TRUE;
+    }
     return FALSE;
 }
 static int readOf(const char *file)
@@ -386,12 +405,60 @@ int main(void)
     WkIni31Reset();
     CHECK(outstanding == 0);
 
+    /* Twenty images named by Preload, two of them twice: each read once,
+     * all before the first start, each served under its own handle. */
+    {
+        char line[96], path[64];
+        unsigned char b;
+        ULONG handles[20];
+        int k;
+        long baseline, f;
+        int short1 = 0, complete = 0;
+        CHECK(WkIni31AddLine(lines[0]) && WkIni31AddLine(lines[1]));   /* bus 2, device 5, WKEDU.SYS */
+        for (k = 0; k < 22; ++k) {
+            snprintf(line, sizeof(line), "Preload\\%d\\NTMPDriver=sz:IMG%02d.SYS", k, k % 20);
+            CHECK(WkIni31AddLine(line));
+        }
+        baseline = outstanding;
+        readCount = 0; mcount = 0; readsAtFirstNew = -1;
+        WkTree31Start(readFile);
+        CHECK(readCount == 21 && readsAtFirstNew == 21 && mcount == 1);
+        for (k = 0; k < 20; ++k) {
+            snprintf(path, sizeof(path), "C:\\WINDOWS\\SYSTEM\\IMG%02d.SYS", k);
+            handles[k] = WkTree31ImageOpen(path);
+            CHECK(handles[k] && WkTree31ImageSize(handles[k]) == 100);
+            CHECK(WkTree31ImageRead(handles[k], 99, &b, 1) == 1 && b == k);
+        }
+        for (k = 0; k < 20; ++k) WkTree31ImageClose(handles[k]);
+        WkTree31Reset();
+        CHECK(outstanding == baseline);
+
+        /* Each allocation of the start refused in turn: the start goes on,
+         * every read still before the first start, nothing left after the
+         * reset; a refused image entry leaves only that image unread. */
+        for (f = 0; ; ++f) {
+            readCount = 0; mcount = 0; readsAtFirstNew = -1;
+            allocations = 0; failAllocation = f;
+            WkTree31Start(readFile);
+            failAllocation = -1;
+            CHECK(readsAtFirstNew < 0 || readsAtFirstNew == readCount);
+            if (readCount == 20) ++short1;
+            WkTree31Reset();
+            CHECK(outstanding == baseline);
+            if (allocations <= f) { complete = readCount == 21; break; }
+        }
+        CHECK(short1 > 0 && complete);
+    }
+    WkIni31Reset();
+    CHECK(outstanding == 0);
+
     if (failures) { printf("%d of %d tree checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x device tree: a model configuration space of two buses behind "
            "bridges walked, nodes only for the named hardware IDs, BARs and the command register as they were "
            "after every probe, a 64-bit BAR above 4 GB and I/O above FFFFh refusing the start, every image read "
            "once before the first start and none after, the images served to loadImage's reads and freed, a child "
            "started from a preloaded image and removed with its subtree, the hardware and software keys as "
-           "Windows 95 relates them.\n", checks);
+           "Windows 95 relates them, twenty images of Preload each read once and served, each allocation of the start "
+           "refused in turn with nothing left after the reset.\n", checks);
     return 0;
 }

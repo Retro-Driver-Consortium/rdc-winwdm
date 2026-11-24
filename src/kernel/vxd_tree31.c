@@ -18,7 +18,6 @@
 #define ID_CHARS  200
 #define KEY_CHARS 240
 #define HANDLE_BASE 0x31000000UL       /* devnode numbers, never 0 */
-#define MAX_IMAGES  16
 #define MAX_IMAGE_BYTES (8UL * 1024 * 1024)   /* as loadImage reads */
 
 typedef struct T31NODE {
@@ -35,7 +34,9 @@ typedef struct T31NODE {
     WK_CMENUMHANDLER Enumerator;
 } T31NODE;
 
-typedef struct {
+typedef struct T31IMAGE {
+    struct T31IMAGE *Next;
+    ULONG Number;                      /* its handle, from 1 */
     char File[64];                     /* the NTMPDriver value, as named */
     PUCHAR Bytes;
     ULONG Size;
@@ -44,7 +45,7 @@ typedef struct {
 
 static T31NODE *nodes;
 static ULONG nodeNumbers;
-static T31IMAGE images[MAX_IMAGES];
+static T31IMAGE *images;               /* in the order wanted */
 static ULONG imageCount;
 static const WK_TREE *before;          /* the tree in use before the start */
 
@@ -480,12 +481,13 @@ static BOOLEAN imagePath(const char *file, char *out, ULONG size)
 static VOID want(const char *file, WK_TREE31_READ read)
 {
     char path[260];
-    ULONG i;
-    T31IMAGE *image;
-    if (!file[0] || len(file) + 1 > sizeof(images[0].File)) return;
-    for (i = 0; i < imageCount; ++i) if (same(images[i].File, file)) return;
-    if (imageCount == MAX_IMAGES) { logLine(file, ": more images than are read", NULL); return; }
-    image = &images[imageCount++];
+    T31IMAGE *image, **link;
+    if (!file[0] || len(file) + 1 > sizeof(image->File)) return;
+    for (link = &images; *link; link = &(*link)->Next) if (same((*link)->File, file)) return;
+    image = WkPoolAllocate(sizeof(*image));
+    if (!image) { logLine(file, ": no memory to read it", NULL); return; }
+    image->Number = ++imageCount;
+    *link = image;
     copyBytes(image->File, file, len(file) + 1);
     if (!imagePath(file, path, sizeof(path)) || !read(path, &image->Bytes, &image->Size)) {
         image->Bytes = NULL;
@@ -541,18 +543,21 @@ VOID WkTree31Start(WK_TREE31_READ read)
 ULONG WkTree31ImageOpen(PCSTR path)
 {
     char want[260];
-    ULONG i;
-    for (i = 0; i < imageCount; ++i)
-        if (images[i].Bytes && !images[i].Open && imagePath(images[i].File, want, sizeof(want)) && same(want, path)) {
-            images[i].Open = TRUE;
-            return i + 1;
+    T31IMAGE *image;
+    for (image = images; image; image = image->Next)
+        if (image->Bytes && !image->Open && imagePath(image->File, want, sizeof(want)) && same(want, path)) {
+            image->Open = TRUE;
+            return image->Number;
         }
     return 0;
 }
 
 static T31IMAGE *imageOf(ULONG handle)
 {
-    return handle && handle <= imageCount && images[handle - 1].Open ? &images[handle - 1] : NULL;
+    T31IMAGE *image;
+    for (image = images; image; image = image->Next)
+        if (image->Number == handle) return image->Open ? image : NULL;
+    return NULL;
 }
 
 ULONG WkTree31ImageSize(ULONG handle)
@@ -583,14 +588,17 @@ VOID WkTree31ImageClose(ULONG handle)
 
 VOID WkTree31Reset(VOID)
 {
-    ULONG i;
     while (nodes) {
         T31NODE *n = nodes;
         nodes = n->Next;
         WkPoolFree(n);
     }
-    for (i = 0; i < imageCount; ++i) WkPoolFree(images[i].Bytes);
-    zero(images, sizeof(images));
+    while (images) {
+        T31IMAGE *image = images;
+        images = image->Next;
+        WkPoolFree(image->Bytes);
+        WkPoolFree(image);
+    }
     imageCount = 0;
     nodeNumbers = 0;
     if (WkTree == &WkTree31) WkTree = before;
