@@ -1,0 +1,6 @@
+wklvla will be told WDM 1.0 from its next start.
+1.20 is above what this host reports (1.10); nothing was changed.
+wklvlb will be told WDM 1.0 from its next start.
+wklvlib: an entry made for the library C:\WINNT\System32\drivers\wklvlib.sys
+wklvlib will be told WDM 1.0 from its next start.
+wklvla will be told what the host reports from its next start.
