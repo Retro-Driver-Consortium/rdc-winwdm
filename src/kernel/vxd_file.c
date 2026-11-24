@@ -850,27 +850,49 @@ static NTSTATUS NTAPI ioCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_A
     return create(handle, access, attributes, iosb, allocation, fileAttributes, share, disposition, options, ea);
 }
 
-static NTSTATUS finish(HANDLE event, PIO_STATUS_BLOCK iosb, NTSTATUS status, ULONG_PTR moved)
+/* The event a handle names, referenced, resolved before the call can wait,
+ * so that a close of the handle meanwhile, or its slot given to another
+ * object, changes nothing: an object of stage 2's whose header is an
+ * event's (vxd_sched.c's types 0 and 1). NULL when there is none. */
+static PRKEVENT eventOf(HANDLE handle)
 {
     ULONG_PTR value;
+    PRKEVENT event;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value) || !WkObjectIs((PVOID)value, WK_OBJECT_OTHER)) return NULL;
+    event = (PRKEVENT)value;
+    if (event->Header.Type > 1 || event->Header.Size != sizeof(KEVENT) / sizeof(LONG)) return NULL;
+    WkObjectReference(event);
+    return event;
+}
+
+static NTSTATUS finish(PRKEVENT event, PIO_STATUS_BLOCK iosb, NTSTATUS status, ULONG_PTR moved)
+{
     iosb->Status = status;
     iosb->Information = moved;
-    if (event && WkHandleLookup(event, WK_HANDLE_OBJECT, &value)) WvKeSetEvent((PRKEVENT)value, 0, FALSE);
+    if (event) {
+        WvKeSetEvent(event, 0, FALSE);
+        WkObjectDereference(event);
+    }
     return status;
 }
 
-static NTSTATUS transfer(BOOLEAN write, HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
+static NTSTATUS transfer(BOOLEAN write, HANDLE handle, HANDLE eventHandle, PIO_APC_ROUTINE apc,
     PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, PLARGE_INTEGER offset)
 {
     WK_FILE *file;
+    PRKEVENT event = NULL;
     NTSTATUS status;
     ULONG_PTR moved = 0;
     BOOLEAN sync, current, atEnd;
     if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
     if (!iosb) return STATUS_INVALID_PARAMETER;
     if (apc) return STATUS_NOT_SUPPORTED;     /* no APC reaches a hosted thread */
+    if (eventHandle && !(event = eventOf(eventHandle))) return STATUS_OBJECT_TYPE_MISMATCH;
     file = fileOf(handle);
-    if (!file) return STATUS_INVALID_HANDLE;
+    if (!file) {
+        if (event) WkObjectDereference(event);
+        return STATUS_INVALID_HANDLE;
+    }
     if (write ? !(file->Granted & (FILE_WRITE_DATA | FILE_APPEND_DATA)) : !(file->Granted & FILE_READ_DATA)) {
         WkObjectDereference(file);
         return finish(event, iosb, STATUS_ACCESS_DENIED, 0);

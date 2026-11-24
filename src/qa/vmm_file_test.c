@@ -514,6 +514,44 @@ static void jobOpenEnds(void)
 }
 static void jobCloseEnds(void) { zwClose(endA); zwClose(endB); }
 
+/* An event given whose handle is closed, and its slot taken, while the call
+ * waits: the event resolved at the call is the one set. */
+static HANDLE evFile;
+static volatile NTSTATUS evStatus = 1;
+static HANDLE evHandle;
+static int evRemoved;
+static VOID evRemove(PVOID body) { (void)body; ++evRemoved; }
+static void jobOpenEvFile(void)
+{
+    IO_STATUS_BLOCK iosb;
+    CHECK(open_(&evFile, "\\??\\C:\\DATA.TXT", FILE_READ_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
+          STATUS_SUCCESS);
+}
+static VOID evReader(PVOID context)
+{
+    IO_STATUS_BLOCK iosb;
+    char buffer[4];
+    LARGE_INTEGER at;
+    (void)context;
+    at.QuadPart = 0;
+    evStatus = zwRead(evFile, evHandle, NULL, NULL, &iosb, buffer, 2, &at, NULL);
+}
+static void jobCloseEvFile(void)
+{
+    IO_STATUS_BLOCK iosb;
+    char buffer[4];
+    LARGE_INTEGER at;
+    HANDLE notEvent;
+    at.QuadPart = 0;
+    /* A handle that is no event's is refused before anything is sent. */
+    CHECK(open_(&notEvent, "\\??\\C:\\DATA.TXT", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, &iosb) ==
+          STATUS_SUCCESS);
+    calls = 0;
+    CHECK(zwRead(evFile, notEvent, NULL, NULL, &iosb, buffer, 2, &at, NULL) == STATUS_OBJECT_TYPE_MISMATCH && calls == 0);
+    zwClose(notEvent);
+    zwClose(evFile);
+}
+
 /* A request whose thread waits while a DPC runs. */
 static int dpcRan;
 static KDPC sideDpc;
@@ -851,6 +889,34 @@ int main(void)
           (!memcmp(files[findFile("C:\\LOG.TXT")].Data, "startxxyy", 9) ||
            !memcmp(files[findFile("C:\\LOG.TXT")].Data, "startyyxx", 9)));
     inThread(jobCloseEnds);
+
+    /* An event given whose handle is closed and its slot taken while the
+     * call waits in the worker. */
+    inThread(jobOpenEvFile);
+    {
+        PRKEVENT ev = WkObjectCreate(sizeof(KEVENT), WK_OBJECT_OTHER, evRemove);
+        unsigned char *filler = WkObjectCreate(64, WK_OBJECT_OTHER, NULL), copyOf[64];
+        HANDLE fillerHandle;
+        WvKeInitializeEvent(ev, NotificationEvent, FALSE);
+        WkObjectReference(ev);                 /* the test's own, to look at it after */
+        evHandle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)ev);
+        memset(filler, 0xAB, 64);
+        memcpy(copyOf, filler, 64);
+        workerHeld = 1;
+        CHECK(NT_SUCCESS(WkSchedCreateThread(evReader, NULL, NULL)));
+        for (i = 0; i < 10; ++i) WkSchedPass();
+        CHECK(evStatus == 1);
+        CHECK(zwClose(evHandle) == STATUS_SUCCESS && !evRemoved);
+        fillerHandle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)filler);
+        CHECK(fillerHandle == evHandle);       /* the slot given again */
+        workerHeld = 0;
+        for (i = 0; i < 50 && evStatus == 1; ++i) { WkSchedPass(); runWorker(); }
+        CHECK(evStatus == STATUS_SUCCESS && ev->Header.SignalState && !evRemoved && !memcmp(filler, copyOf, 64));
+        WkObjectDereference(ev);
+        CHECK(evRemoved == 1);
+        zwClose(fillerHandle);
+    }
+    inThread(jobCloseEvFile);
 
     /* Other DPCs run while a thread waits for the worker. */
     inThread(jobWaitWithDpc);
