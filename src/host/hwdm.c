@@ -87,7 +87,7 @@ static KPROCESSOR_MODE NTAPI exGetPreviousMode(VOID)
  * service answers 0, no thread's priority. */
 typedef KPRIORITY (NTAPI *SET_PRIORITY)(PKTHREAD thread, KPRIORITY priority);
 typedef NTSTATUS (NTAPI *CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
-#define THREAD_BYTES 0x100UL           /* within every release's thread object */
+#define THREAD_BYTES 0x200UL           /* NT 3.5 has the byte at 1A1h; pool behind a shorter object follows nothing */
 static const UCHAR tried[] = { 17, 30, 19, 27, 22, 25 };       /* real-time: no boost, no decay */
 static ULONG priorityAt;
 
@@ -95,13 +95,14 @@ static VOID NTAPI findPriority(PVOID copies)
 {
     SET_PRIORITY set = (SET_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
     PKTHREAD thread = KeGetCurrentThread();
+    BOOLEAN there = MmIsAddressValid((PUCHAR)thread + THREAD_BYTES - 1);     /* no page boundary between */
     ULONG i, k;
     KIRQL old;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     for (i = 0; i < sizeof(tried); ++i) {
         set(thread, tried[i]);
         for (k = 0; k < THREAD_BYTES; ++k)
-            ((PUCHAR)copies)[i * THREAD_BYTES + k] = ((volatile UCHAR *)thread)[k];
+            ((PUCHAR)copies)[i * THREAD_BYTES + k] = there ? ((volatile UCHAR *)thread)[k] : 0;
     }
     KeLowerIrql(old);
     PsTerminateSystemThread(STATUS_SUCCESS);
