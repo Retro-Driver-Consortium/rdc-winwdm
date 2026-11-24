@@ -1,0 +1,127 @@
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: wkw110.sys, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\wkw110.sys
+WINWDM PnP: wkw110.sys: map status 00000000, 20480 bytes at C541F000, 21 imports, 0 missing
+WINWDM PnP: wkw110.sys: uses structured exceptions, a store at FS:[0] at 000013cc; allowed by AllowExceptions
+WINWDM PnP: wkw110.sys: DriverEntry with System\CurrentControlSet\Services\Class\USB\0000
+WKSEHT: FS:[0] c90f9e, with a frame c100f680, after c90f9e
+WINWDM: FS at the VMM's tick: 2 of 15 entries another selector, last 0
+WINWDM: FS at the VMM's event: 1 of 5 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 3 of 16 entries another selector, last 0
+WINWDM: FS at the VMM's event: 2 of 7 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 4 of 18 entries another selector, last 28
+WINWDM: FS at the VMM's event: 3 of 9 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 5 of 20 entries another selector, last 28
+WINWDM: FS at the VMM's event: 4 of 11 entries another selector, last 28
+WINWDM: FS at the VMM's event: 5 of 13 entries another selector, last 28
+WINWDM: FS at the VMM's event: 6 of 15 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 6 of 25 entries another selector, last 28
+WINWDM: FS at the VMM's event: 7 of 17 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 7 of 27 entries another selector, last 28
+WINWDM: FS at the VMM's event: 8 of 19 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 8 of 29 entries another selector, last 28
+WINWDM: FS at the VMM's event: 9 of 21 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 9 of 31 entries another selector, last 28
+WINWDM: FS at the VMM's event: 10 of 23 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 10 of 33 entries another selector, last 28
+WINWDM: FS at the VMM's event: 11 of 25 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 11 of 35 entries another selector, last 28
+WINWDM: FS at the VMM's event: 12 of 27 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 12 of 37 entries another selector, last 28
+WINWDM: FS at the VMM's event: 13 of 29 entries another selector, last 28
+WINWDM: FS at the VMM's event: 14 of 31 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 13 of 41 entries another selector, last 28
+WINWDM: FS at the VMM's event: 15 of 33 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 14 of 43 entries another selector, last 28
+WINWDM: FS at the VMM's event: 16 of 35 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 15 of 45 entries another selector, last 28
+WINWDM: FS at the VMM's event: 17 of 37 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 16 of 47 entries another selector, last 28
+WINWDM: FS at the VMM's event: 18 of 39 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 17 of 49 entries another selector, last 28
+WINWDM: FS at the VMM's event: 19 of 41 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 18 of 51 entries another selector, last 28
+WINWDM: FS at the VMM's event: 20 of 43 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 19 of 53 entries another selector, last 28
+WINWDM: FS at the VMM's event: 21 of 45 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 20 of 55 entries another selector, last 28
+WINWDM: FS at the VMM's event: 22 of 47 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 21 of 57 entries another selector, last 28
+WINWDM: FS at the VMM's event: 23 of 49 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 22 of 59 entries another selector, last 28
+WINWDM: FS at the VMM's event: 24 of 51 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 23 of 61 entries another selector, last 28
+WINWDM: FS at the VMM's event: 25 of 53 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 24 of 63 entries another selector, last 28
+WINWDM: FS at the VMM's event: 26 of 55 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 25 of 65 entries another selector, last 28
+WINWDM: FS at the VMM's event: 27 of 57 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 26 of 67 entries another selector, last 28
+WINWDM: FS at the VMM's event: 28 of 59 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 27 of 69 entries another selector, last 28
+WINWDM: FS at the VMM's event: 29 of 61 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 28 of 71 entries another selector, last 28
+WINWDM: FS at the VMM's event: 30 of 63 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 29 of 73 entries another selector, last 28
+WINWDM: FS at the VMM's event: 31 of 65 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 30 of 75 entries another selector, last 28
+WINWDM: FS at the VMM's event: 32 of 67 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 31 of 77 entries another selector, last 28
+WINWDM: FS at the VMM's event: 33 of 69 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 32 of 79 entries another selector, last 28
+WINWDM: FS at the VMM's event: 34 of 71 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 33 of 81 entries another selector, last 28
+WINWDM: FS at the VMM's event: 35 of 73 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 34 of 83 entries another selector, last 28
+WINWDM: FS at the VMM's event: 36 of 75 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 35 of 85 entries another selector, last 28
+WINWDM: FS at the VMM's event: 37 of 77 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 36 of 87 entries another selector, last 28
+WINWDM: FS at the VMM's event: 38 of 79 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 37 of 89 entries another selector, last 28
+WINWDM: FS at the VMM's event: 39 of 81 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 38 of 91 entries another selector, last 28
+WINWDM: FS at the VMM's event: 40 of 83 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 39 of 93 entries another selector, last 28
+WINWDM: FS at the VMM's event: 41 of 85 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 40 of 95 entries another selector, last 28
+WINWDM: FS at the VMM's event: 42 of 87 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 41 of 97 entries another selector, last 28
+WINWDM: FS at the VMM's event: 43 of 89 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 42 of 99 entries another selector, last 28
+WINWDM: FS at the VMM's event: 44 of 91 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 43 of 101 entries another selector, last 28
+WINWDM: FS at the VMM's event: 45 of 93 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 44 of 103 entries another selector, last 28
+WINWDM: FS at the VMM's event: 46 of 95 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 45 of 105 entries another selector, last 28
+WINWDM: FS at the VMM's event: 47 of 97 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 46 of 107 entries another selector, last 28
+WINWDM: FS at the VMM's event: 48 of 99 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 47 of 109 entries another selector, last 28
+WINWDM: FS at the VMM's event: 49 of 101 entries another selector, last 28
+WINWDM: FS at the VMM's tick: 48 of 111 entries another selector, last 28
+WKSEHT: FS 30; 28 put in it: lost 0 times in two seconds with interrupts, 50 of 50 waits, then 30
+WKSEHT: ExAllocatePool and ExFreePool with 28 in FS: first ran, FS 28 (kept); second ran, FS 28 (kept)
+WKSEHT: MmMapIoSpace and MmUnmapIoSpace with 28 in FS: first ran, FS 28 (kept); second ran, FS 28 (kept)
+WKSEHT: ZwOpenKey and ZwClose with 28 in FS: first ran, FS 28 (kept); second ran, FS 28 (kept)
+WKSEHT: KeSetEvent with 28 in FS: first ran, FS 28 (kept); second none, FS 28 (kept)
+WKSEHT: KeSetTimer and KeCancelTimer with 28 in FS: first ran, FS 28 (kept); second ran, FS 28 (kept)
+WKSEHT: KeQuerySystemTime with 28 in FS: first ran, FS 28 (kept); second none, FS 28 (kept)
+WKSEHT: edu: BAR0 fea00000, IRQ 10, pin 1, command 103
+WINWDM: hosted interrupt claimed
+WKSEHT: edu: 20 raised with 28 in FS, 20 handled, 0 timed out; the hosted handler saw another FS 0 times, last 28; FS after the handler other than 28 0 times
+WINWDM PnP: wkw110.sys: DriverEntry returned 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: FILTER_RESOURCE_REQUIREMENTS c00000bb
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: memory feb11000 length 00001000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: ports c000 length 0100
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: START_DEVICE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_CAPABILITIES 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_PNP_DEVICE_STATE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: system power S0 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: BusRelations c00000bb, 0 device(s)
+WINWDM: FS at the VMM's interrupt: 20 of 20 entries another selector, last 28
