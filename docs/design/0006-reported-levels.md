@@ -78,7 +78,7 @@ The level answered is 1.0 and nothing is below it: the override has nothing to d
 | `RtlGetVersion` | exported by no system of the scope, and above 1.10 in the kits | no; not supplied while the level is 1.10 |
 | `SharedUserData->NtMajorVersion` | the kernel's own page on NT; not there on the VMM backend (a read faults) | cannot: the page is the kernel's (record 0003, section 3.7) |
 | A name's presence, by import or `MmGetSystemRoutineAddress` | what the host supplies | no: taking a name away would refuse the image. `KeEnterCriticalRegion` and the rest of 1.10's names stay for a driver told 1.0, as Windows 98 Second Edition's floor kit has names its level number does not say (record 0005, section 2) |
-| `USBD_GetUSBDIVersion` | the version of the USB driver interface that is supplied: 0x300 by the host's stand-in, which is Windows 2000's interface (record 0003, section 3.7) | no: it is another interface's version. A system's is not one number for a level: the kits' headers have `USBDI_VERSION` 0x300 (Windows 2000 DDK, `usbdi.h`, SHA-256 `9bae54984cb0a16e61f5310fb943cb899729f948ca0ed680ee12aff655e4736f`) and 0x101 (Windows 98 Second Edition DDK, `INC_WIN98_USBDI.H`, `fb1236c07a15676123b0969378f55f85c1bc4b254b950de6c77a33ded1cb9f33`), the constant a driver is built with; what the systems answer, by Microsoft's published list, is 0x102 on Windows 98, 0x200 on its Second Edition and 0x300 on Windows 2000. That list is not held here; a setting that rested on it would record its source first. Windows 98 and its Second Edition answer two interface versions at WDM 1.0, so no level gives one |
+| `USBD_GetUSBDIVersion` | the version of the USB driver interface that is supplied: 0x300 by the host's stand-in, which is Windows 2000's interface (record 0003, section 3.7) | no: it is another interface's version. It follows no level: the kits' headers have `USBDI_VERSION` 0x300 (Windows 2000 DDK, `usbdi.h`, SHA-256 `9bae54984cb0a16e61f5310fb943cb899729f948ca0ed680ee12aff655e4736f`) and 0x101 (Windows 98 Second Edition DDK, `INC_WIN98_USBDI.H`, `fb1236c07a15676123b0969378f55f85c1bc4b254b950de6c77a33ded1cb9f33`), the constant a driver is built with. What the systems' own `USBD.SYS` answer at run time is not read: no list of it is held here and no system was asked, so nothing here rests on it, and a setting that would reads it first. The headers alone do not tie an interface version to a WDM level |
 | `KeNumberProcessors`, the registry paths, device properties | the system | no |
 | The DDK macro a driver was built with | fixed in the image | no |
 
@@ -167,7 +167,7 @@ None is in any file yet.
 
 Each is also a numbered question of `docs/roadmap.md`. 50 to 52 delegated; 53 the maintainers'.
 
-- **50:** per image by its import (taken), or by the caller's return address; a library has its own answer and inherits none.
+- **50:** per image by its import (taken), or by the caller's return address; a library has its own answer and inherits none; an independent review agreed.
 - **51:** a system-wide 1.0 on NT 3.1 to 4.0: not honoured (recommended), or honoured.
-- **52:** the override and `USBD_GetUSBDIVersion`: apart (taken, after an independent review), or together.
+- **52:** the override and `USBD_GetUSBDIVersion`: apart (taken, after an independent review, which agreed it), or together.
 - **53:** Windows 95 answers 1.0 (maintainers).
