@@ -111,8 +111,11 @@ def begun_faults(text, tasks):
 
 def unquoted(text):
     """text with every span inside double quotes, line ends included, blanked;
-    the line ends and the columns are kept."""
-    return re.sub(r'"[^"]*"', lambda m: re.sub(r"[^\r\n]", " ", m.group(0)), text)
+    the line ends and the columns are kept. A quote after a backslash is no
+    delimiter, inside a span or outside one."""
+    return re.sub(r'\\.|"(?:[^"\\]|\\.)*"',
+                  lambda m: re.sub(r"[^\r\n]", " ", m.group(0)) if m.group(0)[0] == '"'
+                  else m.group(0), text)
 
 
 def entries(text):
@@ -245,6 +248,14 @@ def self_test():
           "(proposed; roadmap question 1)\" quoted.\r\n")
     checks.append(("a phrase and a reference quoted over several lines are skipped",
                    lint(qp, {"d.md": "\"x\r\n(proposed; roadmap question 1)\""}) == []))
+    qe = ("## Open questions\r\n\r\n1. **One.** Open; \"first \\\"Decided\\\" last\" said.\r\n"
+          "   - proposed, not decided; (proposed; roadmap question 1)\r\n")
+    checks.append(("a quote escaped inside a quotation does not end it",
+                   lint(qe, {"d.md": "(proposed; roadmap question 1)"}) == []))
+    qs = ("## Open questions\r\n\r\n1. **One.** Open; \\\"Decided\\\" is no quotation, but \"Answered\" is.\r\n"
+          "   - proposed, not decided.\r\n")
+    checks.append(("an escaped quote outside a quotation opens none",
+                   [(f, i) for f, i, _ in lint(qs, {})] == [(ROADMAP, 4)]))
     checks.append(("a reference to an open question is left",
                    all(f == ROADMAP for f, _, _ in lint(q, {"d.md": "(proposed; roadmap question 2)"}))))
     for what, ok in checks:
