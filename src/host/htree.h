@@ -131,12 +131,18 @@ enum { WH_WHY_AUTOMATIC, WH_WHY_OWN, WH_WHY_SYSTEM };
 #define WH_NOTE_NOT_RAISED            4u     /* the value was above the host's level */
 #define WH_NOTE_SYSTEM_10             8u     /* a system-wide 1.0, not honoured */
 #define WH_NOTE_IGNORED               16u    /* a value there was ignored */
+#define WH_NOTE_NO_MARK               32u    /* the mark could not be written and flushed */
 typedef struct {
     int Have;                          /* the value is there */
     unsigned Value;
 } WH_LEVEL_VALUE;
 unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
                        unsigned *why, unsigned *notes);
+/* The level after the mark LevelsPending was asked for (record 0006, section
+ * 12): the chosen one only when the mark was written and flushed; else the
+ * host's, automatic, noted. */
+unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flushed,
+                          unsigned *why, unsigned *notes);
 /* IoIsWdmVersionAvailable's answer at a level. */
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor);
 

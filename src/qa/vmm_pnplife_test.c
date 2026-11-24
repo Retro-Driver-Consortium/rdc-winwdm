@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define _GNU_SOURCE
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -843,6 +844,12 @@ static void interfacesAndNotification(void)
     custom.File = NULL;
     custom.Size = 8;
     CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    /* The fixed part ends after NameBufferOffset (24 to 27 bytes are short
+     * on x86, 28 the fixed part with no data): every size from the member
+     * before it up to it is refused, the fixed part alone taken. */
+    for (custom.Size = offsetof(TARGET_CHANGE, NameOffset); custom.Size < offsetof(TARGET_CHANGE, Data); ++custom.Size)
+        CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    CHECK(report(pdo, &custom) == STATUS_SUCCESS && t1.Customs == 2 && t2.Customs == 2);
     custom.Size = sizeof(custom);
     /* The removal: names gone before the PDO, its interfaces' removal and
      * its completion told, and nothing enabled on it again. */

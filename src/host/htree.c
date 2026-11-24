@@ -225,3 +225,12 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
     }
     return host;
 }
+
+unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flushed,
+                          unsigned *why, unsigned *notes)
+{
+    if (chosen == host || (written && flushed)) return chosen;
+    *why = WH_WHY_AUTOMATIC;
+    *notes |= WH_NOTE_NO_MARK;
+    return host;
+}

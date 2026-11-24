@@ -307,7 +307,7 @@ static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
  * WhLevelForImage, read when the image is linked, as WhPortQuirks is. */
 static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
 static WH_LEVEL_VALUE systemValue;
-static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked;
+static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked, levelsMarkTried;
 static HANDLE levelsKey;               /* the host's key, between Begin and End */
 
 static WH_LEVEL_VALUE readLevel(HANDLE key)
@@ -354,26 +354,39 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
     value = readLevel(own);
     if (own && own != entry) ZwClose(own);
     linkLevel = WhLevelChoose(value, systemValue, WH_LEVEL_HOST, levelsIgnored, &linkWhy, &linkNotes);
+    /* Before the first image that is told a level of its own is loaded, the
+     * mark, written and flushed: found at the next start, it says this one
+     * did not finish. Without it on the disk no image is told a level of its
+     * own in this start, so that a start that stops is not repeated. */
+    if (linkLevel != WH_LEVEL_HOST && !levelsMarked && levelsKey) {
+        ULONG one = 1;
+        int written, flushed;
+        levelsMarkTried = TRUE;
+        written = NT_SUCCESS(WhSetValue(levelsKey, L"LevelsPending", REG_DWORD, &one, 4));
+        flushed = written && NT_SUCCESS(ZwFlushKey(levelsKey));
+        levelsMarked = written && flushed;
+        linkLevel = WhLevelAfterMark(linkLevel, WH_LEVEL_HOST, written, flushed, &linkWhy, &linkNotes);
+        if (!levelsMarked) {
+            WhLog("host: the mark LevelsPending could not be %s: level settings ignored for this start\n",
+                  written ? "flushed" : "written");
+            levelsIgnored = TRUE;
+        }
+    }
     if (linkWhy == WH_WHY_AUTOMATIC && !linkNotes) return;
-    WhLog("host: %S told WDM level %x (%s)%s%s%s%s\n", name, linkLevel,
+    WhLog("host: %S told WDM level %x (%s)%s%s%s%s%s\n", name, linkLevel,
           linkWhy == WH_WHY_OWN ? "its own setting" : linkWhy == WH_WHY_SYSTEM ? "the system-wide setting" : "automatic",
           linkNotes & WH_NOTE_OWN_NOT_UNDERSTOOD ? "; its value not understood" : "",
           linkNotes & WH_NOTE_NOT_RAISED ? "; above the host's level, not raised" : "",
           linkNotes & WH_NOTE_SYSTEM_10 ? "; a system-wide 1.0 is not honoured on NT" : "",
-          linkNotes & WH_NOTE_IGNORED ? "; ignored for this start" : "");
-    /* Before the first image that is told a level of its own is loaded, the
-     * mark: found at the next start, it says this one did not finish. */
-    if (linkLevel != WH_LEVEL_HOST && !levelsMarked && levelsKey) {
-        ULONG one = 1;
-        levelsMarked = NT_SUCCESS(WhSetValue(levelsKey, L"LevelsPending", REG_DWORD, &one, 4));
-        ZwFlushKey(levelsKey);
-    }
+          linkNotes & WH_NOTE_IGNORED ? "; ignored for this start" : "",
+          linkNotes & WH_NOTE_NO_MARK ? "; the mark could not be kept" : "");
 }
 
 void WhLevelEnd(void)
 {
     UNICODE_STRING name;
-    if ((levelsMarked || levelsMarkFound) && levelsKey) {
+    /* Also a mark written whose flush failed, so that none is left. */
+    if ((levelsMarked || levelsMarkTried || levelsMarkFound) && levelsKey) {
         RtlInitUnicodeString(&name, L"LevelsPending");
         ZwDeleteValueKey(levelsKey, &name);
         ZwFlushKey(levelsKey);
@@ -388,6 +401,20 @@ static void put(PCHAR out, ULONG capacity, ULONG *used, const char *text)
     while (*text && *used < capacity) out[(*used)++] = *text++;
 }
 
+/* Whether hosted image u imports from module m: read from u's import
+ * descriptors, which stay mapped with the image, so that every user is
+ * found however many libraries it imports. */
+static BOOLEAN importsFrom(WH_MODULE *u, WH_MODULE *m)
+{
+    PIMAGE_NT_HEADERS nt = headers(u->Base);
+    PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    PIMAGE_IMPORT_DESCRIPTOR d;
+    if (u == m || !dir->VirtualAddress || !dir->Size) return FALSE;
+    for (d = (PIMAGE_IMPORT_DESCRIPTOR)(u->Base + dir->VirtualAddress); d->Name; ++d)
+        if (!WhStrICmp((const char *)(u->Base + d->Name), m->Name)) return TRUE;
+    return FALSE;
+}
+
 static const char *levelName(unsigned level)
 {
     return level == WH_LEVEL_10 ? "1.0" : level == WH_LEVEL_120 ? "1.20" : "1.10";
@@ -398,7 +425,7 @@ static const char *levelName(unsigned level)
 ULONG WhLevelText(PCHAR out, ULONG capacity)
 {
     WH_MODULE *m, *u;
-    ULONG used = 0, i;
+    ULONG used = 0;
     if (levelsMarkFound) put(out, capacity, &used, "Level settings were ignored: the last start did not finish.\r\n");
     for (m = WhModules; m; m = m->Next) {
         if (!m->Hosted) continue;
@@ -409,12 +436,11 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
         if (m->Level != WH_LEVEL_HOST) put(out, capacity, &used, "; the host reports 1.10");
         put(out, capacity, &used, ")\r\n");
         for (u = WhModules; u; u = u->Next)
-            for (i = 0; i < 4; ++i)
-                if (u->Uses[i] == m) {
-                    put(out, capacity, &used, "    a library, used by ");
-                    put(out, capacity, &used, u->Name);
-                    put(out, capacity, &used, "\r\n");
-                }
+            if (u->Hosted && importsFrom(u, m)) {
+                put(out, capacity, &used, "    a library, used by ");
+                put(out, capacity, &used, u->Name);
+                put(out, capacity, &used, "\r\n");
+            }
     }
     return used;
 }
@@ -480,9 +506,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
             if (!target && NT_SUCCESS(loadDependency(dll, path))) target = WhFindModule(dll);
             if (!target) { WhLog("host: %s: dependency %s not found\n", module->Name, dll); ++missing; continue; }
             if (target->Hosted) {
-                ULONG i;
-                for (i = 0; i < 4 && module->Uses[i] && module->Uses[i] != target; ++i) ;
-                if (i < 4) module->Uses[i] = target;
                 if (module->Why != WH_WHY_AUTOMATIC)
                     WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
             }

@@ -625,19 +625,41 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
 /* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
  * entry (design record 0006; the names and the wording are section 9's
  * drafts). It takes effect at the driver's next load. The host reports
- * 1.10; a higher value would not be honoured, so it is not written. */
+ * 1.10; a higher value would not be honoured, so it is not written. A
+ * library a hosted image imports has an entry of its own by its file name
+ * without the extension (section 12); it is made here when the library is
+ * in System32\Drivers and has none yet. */
 static int setLevel(const char *name, const char *value)
 {
-    char key[300];
+    char key[300], file[MAX_PATH];
     HKEY h;
+    LONG result;
     DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
     if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
     if (level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", value); return 1; }
+    if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
     sprintf(key, HOST_KEY "\\Drivers\\%s", name);
-    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) { printf("no driver %s is installed\n", name); return 1; }
-    if (level) RegSetValueEx(h, "WdmLevel", 0, REG_DWORD, (BYTE *)&level, 4);
-    else RegDeleteValue(h, "WdmLevel");
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) {
+        UINT n = GetSystemDirectory(file, MAX_PATH - 220);
+        if (!n || n >= MAX_PATH - 220) return fail("GetSystemDirectory");
+        sprintf(file + n, "\\drivers\\%s.sys", name);
+        if (GetFileAttributes(file) == 0xFFFFFFFF) { printf("no driver or library %s is installed\n", name); return 1; }
+        if ((result = RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) != ERROR_SUCCESS) {
+            printf("level: the entry of %s could not be made, error %ld\n", name, result);
+            return 1;
+        }
+        printf("%s: an entry made for the library %s\n", name, file);
+    }
+    if (level) result = RegSetValueEx(h, "WdmLevel", 0, REG_DWORD, (BYTE *)&level, 4);
+    else {
+        result = RegDeleteValue(h, "WdmLevel");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
     RegCloseKey(h);
+    if (result != ERROR_SUCCESS) {
+        printf("level: WdmLevel of %s could not be changed, error %ld; nothing was changed.\n", name, result);
+        return 1;
+    }
     if (level) printf("%s will be told WDM %s from its next start.\n", name, value);
     else printf("%s will be told what the host reports from its next start.\n", name);
     return 0;

@@ -41,7 +41,6 @@ typedef struct WH_MODULE {
      * (design record 0006, section 3; htree.h's WH_WHY_ and WH_NOTE_). */
     USHORT Level;
     UCHAR Why, Notes;
-    struct WH_MODULE *Uses[4];         /* the hosted libraries it imports from */
 } WH_MODULE;
 
 typedef struct WH_DRIVER {

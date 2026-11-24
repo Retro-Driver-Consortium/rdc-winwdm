@@ -511,7 +511,11 @@ NTSTATUS WkNotifyCustomCheck(PVOID structure)
 {
     WK_REMOVAL_NOTIFICATION *custom = structure;
     ULONG i;
-    if (!custom || custom->File || custom->Header.Size < sizeof(*custom)) return STATUS_INVALID_PARAMETER;
+    /* The fixed part of TARGET_DEVICE_CUSTOM_NOTIFICATION reaches through
+     * NameBufferOffset, a LONG after FileObject (wdm.h); its size is
+     * checked before any member past Size is read. */
+    if (!custom || custom->Header.Size < sizeof(*custom) + sizeof(LONG)) return STATUS_INVALID_PARAMETER;
+    if (custom->File) return STATUS_INVALID_PARAMETER;
     for (i = 0; i < 3; ++i)
         if (sameGuid(&custom->Header.Event, &targetGuids[i])) return STATUS_INVALID_DEVICE_REQUEST;
     return STATUS_SUCCESS;

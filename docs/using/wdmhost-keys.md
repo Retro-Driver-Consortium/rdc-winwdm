@@ -16,12 +16,14 @@ One key for each driver the host loads. `<NAME>` is the driver's name, which the
 | `HardwareIds` | REG_MULTI_SZ | the same | the hardware IDs the driver is the function driver for, as its INF lists them |
 | `Start` | REG_DWORD | the same | 4: the host does not load the driver; any other value or none: it does |
 | `PortQuirks` | REG_DWORD | by hand, for troubleshooting | bit 0: the driver's port writes are written to the host's log; bit 2: its port reads as well; bit 1: each byte or word write goes as a read and write of the whole DWORD, for an emulated device that only decodes DWORDs. 0 or none in ordinary use |
-| `WdmLevel` | REG_DWORD | by hand or `HOSTCTL level`, for troubleshooting | the WDM level the driver is told: 0x100 for 1.0, 0x110 for 1.10. None in ordinary use: the driver is told what the host reports, 1.10. It can only lower; a value above 1.10, or another number, is not honoured and the host's log says so. It takes effect when the driver is next loaded, in practice at the next start of the system |
+| `WdmLevel` | REG_DWORD | by hand or `HOSTCTL level`, for troubleshooting | the WDM level the driver is told: 0x100 for 1.0, 0x110 for 1.10. None in ordinary use: the driver is told what the host reports, 1.10. It can only lower; a value above 1.10, or another number, is not honoured and the host's log says so. It takes effect when the driver is next loaded, in practice at the next start of the system. See "What 1.0 does" below |
 | `HostStatus`, `HostDevices` | REG_DWORD | the host, at each start | what the driver's start ended with, and in how many device stacks it is |
 
 The key's path is what the host gives the driver's `DriverEntry` as its registry path, so a driver's own settings that it reads from its registry path go here too.
 
 `Drivers\<NAME>\AddReg\<ID>` holds the settings an INF's install section gives a device the driver is installed for, `<ID>` the hardware ID with `\` written as `#`: a value `Function` (REG_DWORD), and subkeys `Driver`, `Hardware` and `Interfaces\<reference>` with the INF's `HKR` values. `HOSTCTL install /inf` writes them; the host copies them into the keys of each device it starts.
+
+A library (an export driver) that a hosted driver imports and the host loads for it is told its own level, never its user's: from its own key `Drivers\<NAME>`, `<NAME>` the library's file name without its extension (`WKLVLIB` for `WKLVLIB.SYS`), with a `WdmLevel` value as above, else the system-wide value, else what the host reports. `HOSTCTL level <NAME> ...` makes that key when the library is in `System32\Drivers` and has none.
 
 A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_SERVICES`) reads a key the host neither makes nor reads. The installer writes there only the driver's own settings, with no `ImagePath`, `Type` or `Start` that would let NT's own loader start the driver beside the host, or with `Start` 4.
 
@@ -43,4 +45,8 @@ For troubleshooting only (design record 0006); none is there in ordinary use.
 | `IgnoreLevels` | REG_DWORD | 1: every `WdmLevel` is ignored and every driver is told what the host reports |
 | `LevelsPending` | REG_DWORD | written by the host while it starts drivers that are told a level of their own, and taken away once they have started. Found at a start, it means the last start did not get that far: the level settings are ignored for that start, and the log and `HOSTCTL level` say "Level settings were ignored: the last start did not finish." |
 
-`HOSTCTL level` lists every driver the host has loaded with the level it is told and why.
+`HOSTCTL level` lists every driver the host has loaded with the level it is told and why, and for a library the drivers that use it. If the host cannot write and flush `LevelsPending` before the first driver told a level of its own, no driver is told a level of its own in that start, and the log says so.
+
+## What 1.0 does
+
+A driver told 1.0 takes the system for Windows 98 and goes the ways it has for Windows 98, which may use what only Windows 98 has and fail on NT: rdc-usb-windows' drivers, told 1.0, end their threads through Windows 98's kernel and fail at the first stop of a device (design record 0006, section 4.1). The value is for a driver whose fault is on its NT way and whose Windows 98 way uses only what NT also has. The level is the one thing that changes: the system's version (`PsGetVersion`) still says 3.10 to 4.0, so a driver that reads both sees 1.0 on an NT version, which no real system gives, and may not understand it (record 0006, section 5).
