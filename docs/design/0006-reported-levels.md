@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; design only, no code. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 8 is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
+**Status:** proposed; its code on the driver host is section 12, not yet read in a guest. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 8 is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
 
 ## 1. What was asked and answered
 
