@@ -3,7 +3,7 @@ WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fa4f0000
 host: kernel 3.51 at 80100000, HAL at 80400000
 host: kernel image 2fc653bc 000cec3e, a thread's priority is its byte 2f
 host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
-host: mapped wkw110.sys at fcd02000 (53248 bytes, alignment 1000/1000)
+host: mapped wkw110.sys at fcd01000 (53248 bytes, alignment 1000/1000)
 WKW110: DriverEntry, device made
 host: wkw110 DriverEntry -> 0
 host: wkw110 matches PCI 0:3.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
@@ -46,7 +46,7 @@ selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
 selftest: RtlInt64ToUnicodeString ok
 selftest: RtlHashUnicodeString ok
 selftest: stack limits ok
-selftest: stack fcadb000 - fcadd000
+selftest: stack fcace000 - fcad0000
 selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
 selftest: PsGetVersion 3.51 build 1057, processors 1, RDTSC 1 CX8 1 MMX 1
 selftest: PsGetVersion ok
@@ -63,7 +63,7 @@ selftest: remove lock ok
 selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
 WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
 WKW110: I/O timer ok
-WKW110: counter at 1193182 Hz, 1192435 counts over a 1 s wait
+WKW110: counter at 1193182 Hz, 1193335 counts over a 1 s wait
 WKW110: performance counter over 1 s, up to 4 on a loaded host ok
 WKW110: critical region ok
 WKW110: IoCreateNotificationEvent twice, one event ok
@@ -77,7 +77,7 @@ WKW110: ExGetPreviousMode in a system thread ok
 WKW110: MmGetSystemRoutineAddress ok
 WKW110: data imports ok
 WKW110: the setter's thread object ok
-WKW110: 77828 priority queries, 0 other than the two set; the thread saw 0 changes not its own
+WKW110: 76378 priority queries, 0 other than the two set; the thread saw 0 changes not its own
 WKW110: KeQueryPriorityThread changes nothing ok
 WKW110: ZwCreateKey ok
 WKW110: ZwQueryKey, the name ok

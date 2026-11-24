@@ -150,12 +150,30 @@ Record 0005, sections 3.5 and 3.7, as changed after independent review: a notice
 | Kernel image: stamp, checksum | 2c921d20 000c519c | 2c921d20 000c519c | 2e6a07f7 000bcfce | 2fc653bc 000cec3e | 3255a915 000d90d0 | 3255a937 000e76ab | - |
 | The priority's byte | not known | 1cd | 1a1 | 2f | 33 | 33 | - |
 | Names imported | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 344, 0 missing |
-| Checks | 61, 2 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 52, 0 failed |
+| Checks | 61, 2 failed | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 0 failed | 52 checks, 0 failed |
 | Told before the device's start; after | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 |
 
 The installed NT 3.1's kernel, from its diskettes, is not the file NT 3.1's entry was read from, so the first host did not know it: the service answered 0, and the two checks of a priority failed as the limit says (the self-test's priority check with them). The installed file, whole in the disk image and its checksum good, has the same code at `KeSetPriorityThread` and the byte at the same place, and `941abbc` adds it. The one failure left of the host's self-test is the audio interface, as before. All 354 names on Windows 95 were refused as in section 4.6.
 
-Evidence: `evidence/wdm-110b-nt31-debugcon.txt` (the second), `wdm-110b-nt31-unknown-debugcon.txt` (the first), and the other files of sections 4.5 and 4.6, which are now of these images; those of `8be11d8` are in the history.
+Evidence: `evidence/wdm-110b-nt31-unknown-debugcon.txt` (NT 3.1, the first) and `wdm-110b-osr2-refused.txt`; the others' files are of section 4.8 now, and these readings' in the history.
+
+### 4.8 Notices whose memory is taken first: `e448edc`
+
+The same drivers, after a second independent review: the memory of an interface's arrival and of its removal is taken before it is enabled, a notice that cannot be kept for a registration being primed is told again later, and the NT host does not load without its notices' thread. The guests and arrangement of sections 4.5 and 4.6, each taken once, one after another. That the host's load fails cleanly, and allocations that fail, are in host tests and by reading alone: `wdmsvc_test` 103 checks, `vmm_pnplife_test` 260, the rest of `make check` as before, all passed.
+
+| File | SHA-256 |
+|---|---|
+| `WDMHOST.SYS` at `e448edc` | `0cb3d6cde54d5edc1abe7796b588c8c5fd13edfb62e8d0d0e5c9e4e3be794b87` |
+| `WINWDM.386` at `e448edc` | `24fb473125e9d0f5e1e35bf44dfb42ada10b03ae519f16ee60277ef41cd4c59b` |
+| `WKW110.SYS`, `WKW110V.SYS` | as in section 4.7 |
+
+| | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | NT 4.0, two processors | Windows 95 OSR2 |
+|---|---|---|---|---|---|---|
+| Names imported | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 344, 0 missing |
+| Checks | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 0 failed | 61 checks, 1 failed | 52 checks, 0 failed |
+| Told before the device's start; after | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 |
+
+NT's self-test has its one failure, the audio interface, as before. The two-processor reading's failed check is the performance counter over a second, which NT 4.0 measures at boot, as in sections 4.2 and 4.5; every other check passed. A first run of these NT readings installed no driver (the floppy's command named the driver without its drive) and read the host's start alone; it is not counted. Evidence: `evidence/wdm-110b-nt31-debugcon.txt`, `wdm-110b-nt35-debugcon.txt`, `wdm-110b-nt351-debugcon.txt`, `wdm-110b-nt40-debugcon.txt`, `wdm-110b-nt40mp-debugcon.txt`, `wdm-110b-osr2.txt`.
 
 ## 5. Not read
 

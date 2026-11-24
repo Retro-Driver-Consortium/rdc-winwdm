@@ -3,13 +3,13 @@ WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe40c000
 host: kernel 4.00 at 80100000, HAL at 80001000
 host: kernel image 3255a937 000e76ab, a thread's priority is its byte 33
 host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
-host: mapped wkw110.sys at 80530000 (53248 bytes, alignment 1000/1000)
+host: mapped wkw110.sys at 8052e000 (53248 bytes, alignment 1000/1000)
 WKW110: DriverEntry, device made
 host: wkw110 DriverEntry -> 0
 WKW110: _snprintf gave 29 characters: -0042|ab  |0xff|1099511627776
 WKW110: _snprintf and strcmp ok
-WKW110: swprintf and _wcsicmp ok
 host: 2 processors: configuration mechanism 1 not used
+WKW110: swprintf and _wcsicmp ok
 WKW110: string routines ok
 WKW110: conversions ok
 WKW110: qsort ok
@@ -47,7 +47,7 @@ selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
 selftest: RtlInt64ToUnicodeString ok
 selftest: RtlHashUnicodeString ok
 selftest: stack limits ok
-selftest: stack f8d7c000 - f8d80000
+selftest: stack f8d4c000 - f8d50000
 selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
 selftest: PsGetVersion 4.0 build 1381, processors 3, RDTSC 1 CX8 1 MMX 1
 selftest: PsGetVersion ok
@@ -64,8 +64,8 @@ selftest: remove lock ok
 selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
 WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
 WKW110: I/O timer ok
-WKW110: counter at 1021230000 Hz, -1303629436 counts over a 1 s wait
-WKW110: performance counter over 1 s, up to 4 on a loaded host ok
+WKW110: counter at -671827296 Hz, -1300921335 counts over a 1 s wait
+WKW110: performance counter over 1 s, up to 4 on a loaded host FAILED
 WKW110: critical region ok
 WKW110: IoCreateNotificationEvent twice, one event ok
 WKW110: paged lookaside list ok
@@ -78,7 +78,7 @@ WKW110: ExGetPreviousMode in a system thread ok
 WKW110: MmGetSystemRoutineAddress ok
 WKW110: data imports ok
 WKW110: the setter's thread object ok
-WKW110: 400000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
+WKW110: 398000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
 WKW110: KeQueryPriorityThread changes nothing ok
 WKW110: ZwCreateKey ok
 WKW110: ZwQueryKey, the name ok
@@ -122,6 +122,6 @@ WKW110: ProbeForRead, a system address ok
 WKW110: ProbeForWrite, a system address ok
 WKW110: MmProbeAndLockPages, an address not there ok
 WKW110: MmProbeAndLockProcessPages, another process refused ok
-WKW110: 354 names imported, 0 null; 61 checks, 0 failed
+WKW110: 354 names imported, 0 null; 61 checks, 1 failed
 host: node 0 shutdown power -> 0
 host: shutdown: 1 stack(s) told
