@@ -92,7 +92,7 @@ VXDJMP _WkCmWriteRegistryValue,  0033003Fh  ; _CONFIGMG_Write_Registry_Value
 
 ; ---------------------------------------------- VMM, register interfaces
 global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
-global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb
+global _WkVmmSetTimeOut, _WkVmmCancelTimeOut, _WkVmmConfigDirectory, _WkVmmGetDdb, _WkVmmGetVersion
 
 ; WkVmmPageAllocate(pages, type, vm, alignMask, minPhys, maxPhys, physical,
 ; flags, handle): _PageAllocate returns its handle in EAX and the linear
@@ -177,7 +177,17 @@ _WkVmmConfigDirectory:
     mov eax, edx
     ret
 
+; WkVmmGetVersion(void): AH.AL, the VMM's version (service 0, in every VMM's
+; table: VMM.H "MUST REMAIN SERVICE 0"; it uses EAX, ECX and EDX, as VXDWRAPS.H
+; touches them).
+_WkVmmGetVersion:
+    int 20h
+    dd 00010000h                    ; Get_VMM_Version
+    movzx eax, ax
+    ret
+
 ; WkVmmGetDdb(name): the DDB of the VxD of that 8-character name, or 0.
+; A VMM 4.0 service: the caller checks the version first.
 _WkVmmGetDdb:
     push edi
     xor eax, eax                    ; device id 0: look up by name
