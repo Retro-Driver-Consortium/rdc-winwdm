@@ -352,7 +352,9 @@ _WkPlatSwitchStacks:
     pop ebp
     ret
 
-section .data align=4
+; In the code section, as the C objects' data is (their .res.o), so that they
+; are in the image's first object with the rest, not in an object of their own.
+align 4
 _WkFsEntries dd 0, 0, 0, 0
 _WkFsOther dd 0, 0, 0, 0
 _WkFsLast dd 0, 0, 0, 0
