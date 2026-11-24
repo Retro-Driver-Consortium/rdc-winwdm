@@ -1,0 +1,51 @@
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: wkw110.sys, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\wkw110.sys
+WINWDM PnP: wkw110.sys: map status 00000000, 40960 bytes at C5423000, 331 imports, 0 missing
+WINWDM PnP: wkw110.sys: DriverEntry with System\CurrentControlSet\Services\Class\WKQA\0000
+WKW110: DriverEntry, device made
+WINWDM PnP: wkw110.sys: DriverEntry returned 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: FILTER_RESOURCE_REQUIREMENTS c00000bb
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: memory febf1000 length 00001000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: ports c000 length 0100
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: START_DEVICE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_CAPABILITIES 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_PNP_DEVICE_STATE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: system power S0 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: BusRelations c00000bb, 0 device(s)
+WKW110: _snprintf and strcmp ok
+WKW110: swprintf and _wcsicmp ok
+WKW110: string routines ok
+WKW110: conversions ok
+WKW110: qsort ok
+WKW110: byte swaps ok
+WKW110: 64-bit arithmetic ok
+WKW110: RtlTimeToTimeFields ok
+WKW110: ExfInterlockedAddUlong ok
+WKW110: ExInterlockedCompareExchange64 ok
+WKW110: GUID and string ok
+WKW110: remove lock acquired ok
+WKW110: the remover waits ok
+WKW110: an acquire while removing is refused ok
+WKW110: the last release ends its wait ok
+WKW110: device queue, by key ok
+WKW110: IoStartPacket and IoStartNextPacket ok
+WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: I/O timer ok
+WKW110: performance counter over 1 s ok
+WKW110: critical region ok
+WKW110: IoCreateNotificationEvent twice, one event ok
+WKW110: paged lookaside list ok
+WKW110: share access ok
+WKW110: IoWMIAllocateInstanceIds ok
+WKW110: KeSaveFloatingPointState c000014a
+WKW110: clock period 100000, ExSetTimerResolution 100000
+WKW110: KeQueryPriorityThread ok
+WKW110: ExGetPreviousMode in a system thread ok
+WKW110: MmGetSystemRoutineAddress ok
+WKW110: data imports ok
+WKW110: 331 names imported, 0 null; 28 checks, 0 failed

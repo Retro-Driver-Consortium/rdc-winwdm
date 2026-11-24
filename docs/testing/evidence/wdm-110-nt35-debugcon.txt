@@ -1,0 +1,77 @@
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fa4e0000
+host: kernel 3.50 at 80100000, HAL at 80400000
+host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
+host: mapped wkw110.sys at fccff000 (40960 bytes, alignment 1000/1000)
+WKW110: DriverEntry, device made
+host: wkw110 DriverEntry -> 0
+host: wkw110 matches PCI 0:3.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
+host:   memory efffe000 length 1000
+host:   port eb00 length 100
+host: node 0 function wkw110 AddDevice -> 0
+host: node 0 wkw110 start device -> 0
+host: PCI walk: 1 bus(es), 6 function(s), 1 stack(s) started
+host: wkw110 in 1 stack(s) (0)
+host: WINUSB not present (c0000034)
+selftest: resource exclusive (recursive) ok
+selftest: resource convert to shared, shared reentry, exclusive refused ok
+selftest: resource free again ok
+selftest: singly linked list LIFO ok
+selftest: non-paged lookaside reuse ok
+selftest: paged lookaside ok
+selftest: executive spin lock shared -> exclusive ok
+selftest: GUID string round trip ok
+selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
+selftest: RtlInt64ToUnicodeString ok
+selftest: RtlHashUnicodeString ok
+selftest: stack limits ok
+selftest: stack fcaea000 - fcaed000
+selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
+selftest: PsGetVersion 3.50 build 528, processors 1, RDTSC 1 CX8 1 MMX 1
+selftest: PsGetVersion ok
+selftest: 1 failure(s)
+selftest: _snprintf ok
+selftest: RtlUlongByteSwap ok
+selftest: RtlUlonglongByteSwap ok
+selftest: ExfInterlockedAddUlong ok
+selftest: RtlTimeToTimeFields ok
+selftest: critical region ok
+selftest: KeQueryPriorityThread twice the same ok
+selftest: IoWMIAllocateInstanceIds ok
+selftest: remove lock ok
+selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
+WKW110: _snprintf gave 29 characters: -0042|ab  |0xff|1099511627776
+WKW110: _snprintf and strcmp ok
+WKW110: swprintf and _wcsicmp ok
+WKW110: string routines ok
+WKW110: conversions ok
+WKW110: qsort ok
+WKW110: byte swaps ok
+WKW110: 64-bit arithmetic ok
+WKW110: RtlTimeToTimeFields ok
+WKW110: ExfInterlockedAddUlong ok
+WKW110: ExInterlockedCompareExchange64 ok
+WKW110: GUID and string ok
+WKW110: remove lock acquired ok
+WKW110: the remover waits ok
+WKW110: an acquire while removing is refused ok
+WKW110: the last release ends its wait ok
+WKW110: device queue, by key ok
+WKW110: IoStartPacket and IoStartNextPacket ok
+WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: I/O timer ok
+WKW110: counter at 1193182 Hz, 1195276 counts over a 1 s wait
+WKW110: performance counter over 1 s, up to 4 on a loaded host ok
+WKW110: critical region ok
+WKW110: IoCreateNotificationEvent twice, one event ok
+WKW110: paged lookaside list ok
+WKW110: share access ok
+WKW110: IoWMIAllocateInstanceIds ok
+WKW110: KeSaveFloatingPointState c000014a
+WKW110: clock period 100144, ExSetTimerResolution 100144
+WKW110: KeQueryPriorityThread ok
+WKW110: ExGetPreviousMode in a system thread ok
+WKW110: MmGetSystemRoutineAddress ok
+WKW110: data imports ok
+WKW110: 354 names imported, 0 null; 28 checks, 0 failed
+host: node 0 shutdown power -> 0
+host: shutdown: 1 stack(s) told

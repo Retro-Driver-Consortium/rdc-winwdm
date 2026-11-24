@@ -36,7 +36,7 @@ A name supplied is not a level implemented. Section 3.6 says what is left on eac
   kernel/vxd_wdm.c (VMM backend)      host/hwdm.c (driver host, NT)
 ```
 
-The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), which the VMM loader searches after stage 2's tables and before stage 1's, and the host searches after the kernel's and HAL's exports and its own fallback tables. A system's own routine is therefore always taken first on NT. `wdmrtl.c` has types of its own and no header but its own, so that one text builds for the VxD, for the NT image and for the host test.
+The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), which the VMM loader searches after stage 2's tables and before stage 1's, and the host searches after the kernel's and HAL's exports and its own fallback tables. A system's own routine is therefore taken first on NT, but for the formats (section 3.2) and the critical region (section 3.5). `wdmrtl.c` has types of its own and no header but its own, so that one text builds for the VxD, for the NT image and for the host test.
 
 ### 3.2 The portable run time
 
@@ -44,7 +44,7 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 
 - **Interlocked:** interrupts masked and, on NT, bit 0 of the caller's spin lock, which is what NT's multiprocessor kernels use it for, so that these share a lock with the kernel's own routines. The VMM has one processor and its spin locks are the IRQL: there masking is the whole lock.
 - **Characters:** conversions between narrow and wide know ASCII only, the registry boundary's rule (`src/kernel/vxd_reg.c`): -1 for another character, or `?` inside a formatted text. Case folding in the C run time's names is ASCII; `towupper` and `towlower` fold Latin-1 too.
-- **Formats:** one formatter for narrow and wide, with the flags, widths, precisions and sizes (`h`, `l`, `w`, `L`, `I32`, `I64`) a kernel driver prints with, `%Z` and `%wZ`, and no floating point. `_snprintf` and its kin end a text by Microsoft's rule: no terminator when it fills the buffer exactly, -1 when it does not fit. The host's formatter before this record ignored the `-`, `#`, `+` and space flags, the precision and the width of a text, and ended texts by another rule (read on NT 3.1, `docs/testing/wdm-110-surface.md`, section 4.1); it is removed and NT 3.1 takes this one.
+- **Formats:** one formatter for narrow and wide, with the flags, widths, precisions and sizes (`h`, `l`, `w`, `L`, `I32`, `I64`) a kernel driver prints with, `%Z` and `%wZ`, and no floating point. `_snprintf` and its kin end a text by Microsoft's rule: no terminator when it fills the buffer exactly, -1 when it does not fit. The host's formatter before this record ignored the `-`, `#`, `+` and space flags, the precision and the width of a text, and ended texts by another rule (read on NT 3.1, `docs/testing/wdm-110-surface.md`, section 4.1); it is removed. The kernels of NT 3.1 to 3.51 format without `I64` (read on 3.51, section 4.2 there), so on those the host takes this formatter before the kernel's, for the seven names.
 - **`rand`** is the generator of Microsoft's run time, so that a seed gives the sequence a driver's author saw; `qsort` is a heap sort, without recursion, for a kernel stack.
 
 ### 3.3 The shared services
@@ -100,7 +100,7 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 
 ## 4. What changes, what stays
 
-New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT releases that lack them, the VMM backend's remove locks, and the critical region on NT 3.1. The images' versions, names and reported levels stay.
+New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, and the critical region on NT 3.1. The images' versions, names and reported levels stay.
 
 ## 5. How it is tested
 
