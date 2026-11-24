@@ -1,8 +1,9 @@
 /* Modules beside the system's kernel and HAL that WINWDM supplies to the
  * images it loads, each with a lookup of its own: one table in the VMM
  * backend's loader (vxd_loader.c) and one in the NT host's import resolution
- * (hexport.c), both empty until a part of the work fills them (the NDIS host
- * adds "ndis.sys", docs/roadmap.md, task 6.2). A module in a table is resolved
+ * and linker (host/hmodules.h, read by hexport.c and hload.c), both empty
+ * until a part of the work fills them (the NDIS host adds "ndis.sys",
+ * docs/roadmap.md, task 6.2). A module in a table is resolved
  * by its lookup alone: a name its lookup does not give is missing, and never
  * taken from a module of the system's of the same name. Each lookup asks its
  * table only where WK_MODULE_HOOKS says it holds a module, so that an empty

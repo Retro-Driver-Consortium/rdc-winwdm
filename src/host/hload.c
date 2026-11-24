@@ -3,6 +3,7 @@
  * many WDM imports). The image is mapped into non-paged pool, relocated and
  * linked against the loaded system modules and the host's export tables. */
 #include "host.h"
+#include "hmodules.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -340,7 +341,8 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         PULONG iat = (PULONG)(base + d->FirstThunk);
         WH_MODULE *target = NULL;
         BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
-                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll");
+                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
+                                WhHookedModule(dll) != NULL;
         if (!virtualModule) {
             target = WhFindModule(dll);
             if (!target && NT_SUCCESS(loadDependency(dll, path))) target = WhFindModule(dll);

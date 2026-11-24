@@ -1,7 +1,7 @@
 /* Import resolution for host-mapped images. */
 #include "host.h"
 #include "../kernel/wdmsvc.h"
-#include "../kernel/wdmmodhook.h"
+#include "hmodules.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
@@ -44,18 +44,6 @@ static BOOLEAN listed(const WH_EXPORT *table, const char *name)
     return FALSE;
 }
 
-/* Modules other than the kernel, the HAL and the class modules that the host
- * supplies, each resolved by its own lookup and never by the system's module
- * of the same name (wdmmodhook.h); none yet. */
-static const WK_MODULE_HOOK hostModules[] = {
-    { NULL, NULL }
-};
-
-static int sameModule(const char *a, const char *b)
-{
-    return !WhStrICmp(a, b);
-}
-
 static PVOID real(const char *module, const char *name)
 {
     WH_MODULE *m = WhFindModule(module);
@@ -96,7 +84,7 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!WhStrICmp(module, "ks.sys")) return lookup(WhKsExports, name);
     if (!WhStrICmp(module, "usbd.sys")) return lookup(WhUsbdExports, name);
     {
-        const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(hostModules) ? WkModuleHookFind(hostModules, module, sameModule) : NULL;
+        const WK_MODULE_HOOK *hook = WhHookedModule(module);    /* hmodules.h */
         if (hook) return hook->Lookup(name);
     }
     {

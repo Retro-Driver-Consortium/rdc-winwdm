@@ -108,6 +108,22 @@ static void *resolve(const WK_MODULE_HOOK *table, const char *module, const char
     return (void *)&systemExport;
 }
 
+/* The NT host's linker (hload.c, link) as a model: the kernel, the HAL, the
+ * class modules and a module of the host's table take their names from
+ * WhResolveImport (here resolve, whose stand-in for the kernel and the HAL is
+ * the system's export); any other module is the system's loaded module, or is
+ * missing when there is none. systemHas says whether the system's module of
+ * that name is there and gives every name. The model, not hload.c, is what
+ * runs here: link needs the DDK. */
+static void *linkImport(const WK_MODULE_HOOK *table, const char *dll, const char *name, int systemHas)
+{
+    static int systemModuleExport;
+    int virtualModule = sameName(dll, "ntoskrnl.exe") || sameName(dll, "hal.dll") ||
+                        WkModuleHookFind(table, dll, sameName) != NULL;
+    if (virtualModule) return resolve(table, dll, name);
+    return systemHas ? (void *)&systemModuleExport : NULL;
+}
+
 /* The count both lookups test before they ask a table. */
 static const WK_MODULE_HOOK countNone[] = { { NULL, NULL } };
 static const WK_MODULE_HOOK countTwo[] = { { "a.sys", otherLookup }, { "b.sys", otherLookup }, { NULL, NULL } };
@@ -128,6 +144,14 @@ static void moduleHooks(void)
     CHECK(resolve(filled, "Ndis.Sys", "NdisMRegisterMiniport") == (void *)&ndisExport);
     /* A name its lookup lacks is missing, not taken from the system's module. */
     CHECK(resolve(filled, "ndis.sys", "NdisNoSuchName") == NULL);
+    /* Through the linker: a module of the table by its lookup alone, whether
+     * the system's module of the same name is there or not. */
+    CHECK(linkImport(filled, "NDIS.SYS", "NdisMRegisterMiniport", 1) == (void *)&ndisExport);
+    CHECK(linkImport(filled, "ndis.sys", "NdisMRegisterMiniport", 0) == (void *)&ndisExport);
+    CHECK(linkImport(filled, "ndis.sys", "NdisNoSuchName", 1) == NULL && linkImport(filled, "ndis.sys", "NdisNoSuchName", 0) == NULL);
+    /* With the table empty, as now: the system's module, or missing without it. */
+    CHECK(linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 1) != NULL && linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 1) != (void *)&ndisExport);
+    CHECK(linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 0) == NULL);
 }
 
 int main(void)

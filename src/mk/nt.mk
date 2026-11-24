@@ -87,7 +87,7 @@ HOST_BSS = $(CROSS)objcopy --rename-section .bss=.data,alloc,load,contents,data 
 build/host/%.o: host/%.c host/host.h host/htree.h host/hrundown.h host/hpure.h host/pcint.h host/pcwavert.h kernel/nt_legacy.h | build/host
 	$(CC32) $(HOST_CFLAGS) -c $< -o $@
 	$(HOST_BSS)
-build/host/hexport.o: kernel/wdmmodhook.h
+build/host/hexport.o build/host/hload.o: host/hmodules.h kernel/wdmmodhook.h
 build/host/k_%.o: kernel/%.c | build/host
 	$(CC32) $(HOST_CFLAGS) -c $< -o $@
 	$(HOST_BSS)
