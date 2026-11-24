@@ -1,0 +1,18 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: the Windows 3.x platform, settings from [WINWDM]
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread
+WINWDM: no file worker; hosted drivers' files of the system's are refused
+WINWDM tree: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: named, driver WDMQA\0000
+WINWDM tree: C:\WINDOWS\SYSTEM\WKEDUIRQ.SYS: read
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: WKEDUIRQ.SYS, PCI, Register_Device_Driver 0
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM\WKEDUIRQ.SYS
+WINWDM PnP: missing import HAL.dll!HalAllocateCommonBuffer
+WINWDM PnP: missing import HAL.dll!HalFreeCommonBuffer
+WINWDM PnP: missing import HAL.dll!HalGetAdapter
+WINWDM PnP: missing import HAL.dll!HalGetInterruptVector
+WINWDM PnP: missing import HAL.dll!HalTranslateBusAddress
+WINWDM PnP: WKEDUIRQ.SYS: map status 00000000, 20480 bytes at 8062F000, 16 imports, 5 missing
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: not started (DriverEntry or imports failed)

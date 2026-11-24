@@ -48,4 +48,7 @@ enum { WK_TARGET_QUERY_REMOVE, WK_TARGET_CANCELLED, WK_TARGET_COMPLETE };
 NTSTATUS WkNotifyTarget(PVOID target, ULONG event);
 /* A driver's own event; refused when it is one of the three above. */
 NTSTATUS WkNotifyCustom(PVOID target, PVOID structure);
+/* WkNotifyCustom's checks of the structure alone, which take no lock: up to
+ * DISPATCH_LEVEL on memory that is never paged. */
+NTSTATUS WkNotifyCustomCheck(PVOID structure);
 #endif

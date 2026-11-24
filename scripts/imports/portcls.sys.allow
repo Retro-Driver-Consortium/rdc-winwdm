@@ -1,0 +1,17 @@
+# portcls.sys.allow: the imports of src/build/PORTCLS.SYS, the PortCls stand-in (scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source at commit 9d06ab2.
+# Whether the systems it runs on export each name is not read by this check (README.md here).
+
+hal.dll!KeLowerIrql
+hal.dll!KeRaiseIrql
+ntoskrnl.exe!ExAllocatePool
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedAddUlong
+ntoskrnl.exe!IoConnectInterrupt
+ntoskrnl.exe!IoDisconnectInterrupt
+ntoskrnl.exe!KeAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KeInitializeSemaphore
+ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeReleaseSemaphore
+ntoskrnl.exe!KeReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!KeWaitForSingleObject

@@ -1,0 +1,6 @@
+0 started wkbus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 [0] \Device\WdmPdo0
+
+  2 started wkbus upper:wkfilt WKBUS\CHILD2 [2] \Device\00000002
+
+  3 started wkbus upper:wkfilt WKBUS\CHILD3 [3] \Device\00000003
+

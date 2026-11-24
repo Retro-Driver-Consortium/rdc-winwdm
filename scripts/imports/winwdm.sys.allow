@@ -1,0 +1,34 @@
+# winwdm.sys.allow: the imports of src/build/WINWDM.SYS, the NT kernel image (scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source at commit 9d06ab2.
+# Whether the systems it runs on export each name is not read by this check (README.md here).
+
+hal.dll!HalGetBusData
+hal.dll!HalTranslateBusAddress
+hal.dll!KeAcquireSpinLock
+hal.dll!KeReleaseSpinLock
+hal.dll!READ_PORT_UCHAR
+hal.dll!WRITE_PORT_UCHAR
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoAttachDeviceByPointer
+ntoskrnl.exe!IoCallDriver
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoCompleteRequest
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeNumberProcessors
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!NtWaitForSingleObject
+ntoskrnl.exe!ObDereferenceObject
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose

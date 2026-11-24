@@ -10,6 +10,7 @@
 #include <string.h>
 #include "vxd_host.h"
 #include "vxd_vmm.h"
+#include "vxd_plat31.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -18,6 +19,9 @@ volatile KIRQL WkIrql;
 static int masked, maskCalls;
 static long blocksOut;
 char WkVpicdHardwareThunk[1];
+char WkVpicdHardwareThunk31[1];
+static ULONG platformKind = WK_PLATFORM_95;
+ULONG WkPlatKind(VOID) { return platformKind; }
 
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskCalls; return t; }
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
@@ -151,6 +155,25 @@ int main(void)
         disconnect(f);
         CHECK(maskedIrq[11] == 2 && defaulted[11] == 2);
     }
+    /* VPICD 3.x (record 0009, section 3.2): no reference data; the handler
+     * finds its line by the IRQ handle. */
+    {
+        PKINTERRUPT e = NULL;
+        platformKind = WK_PLATFORM_3X;
+        memset(&lastDescriptor, 0, sizeof(lastDescriptor));
+        CHECK(connect(&e, isr, (PVOID)3, NULL, 7, 16, 16, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        CHECK(lastDescriptor.VID_Options == WK_VPICD_OPT_CAN_SHARE);
+        CHECK(lastDescriptor.VID_Hw_Int_Proc == (unsigned long)(ULONG_PTR)WkVpicdHardwareThunk31);
+        CHECK(lastDescriptor.VID_Hw_Int_Ref == 0 && lastDescriptor.VID_IRET_Time_Out == 500);
+        calls[3] = 0; claim[3] = 1;
+        CHECK(WkIrqDispatchByHandle(7 + 0x100) == 1 && calls[3] == 1);
+        claim[3] = 0;
+        CHECK(WkIrqDispatchByHandle(7 + 0x100) == 0 && calls[3] == 2);
+        CHECK(WkIrqDispatchByHandle(9 + 0x100) == 0 && calls[3] == 2);   /* not a line of ours */
+        disconnect(e);
+        CHECK(WkIrqDispatchByHandle(7 + 0x100) == 0 && calls[3] == 2);   /* gone with its last interrupt */
+        platformKind = WK_PLATFORM_95;
+    }
     disconnect(d);
     CHECK(maskedIrq[5] == 1);
     CHECK(blocksOut == 0);
@@ -160,6 +183,6 @@ int main(void)
     }
     printf("PASS: %d interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order "
            "until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock "
-           "masked at the synchronize level, the IRQ released with its last interrupt, nothing leaked.\n", checks);
+           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, nothing leaked.\n", checks);
     return 0;
 }

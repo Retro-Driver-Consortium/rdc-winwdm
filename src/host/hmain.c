@@ -12,6 +12,7 @@
 #define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
@@ -160,6 +161,9 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         case WH_IOCTL_SAVEDLOG:
             irp->IoStatus.Information = savedLog(irp->AssociatedIrp.SystemBuffer, out);
             break;
+        case WH_IOCTL_LEVELS:
+            irp->IoStatus.Information = WhLevelText(irp->AssociatedIrp.SystemBuffer, out);
+            break;
         default:
             status = STATUS_INVALID_DEVICE_REQUEST;
         }
@@ -294,6 +298,7 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     WhPortQuirks = 0;
     if (NT_SUCCESS(WhQueryValue(key, L"PortQuirks", &type, &WhPortQuirks, &bytes)) && WhPortQuirks)
         WhLog("host: %S port quirks %x\n", service, WhPortQuirks);
+    WhLevelForImage(key, service);
     status = WhLoadImage(&image, name, &driver->Image);
     WhPortQuirks = 0;
     if (!NT_SUCCESS(status)) { WhLog("host: %S image failed %x\n", service, status); report(key, status, 0); ZwClose(key); return status; }
@@ -358,6 +363,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
     if (!NT_SUCCESS(status)) return STATUS_SUCCESS;
     deleteTree(root, L"Interfaces");
+    WhLevelBegin(root);
     if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
         for (index = 0;; ++index) {
             UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];
@@ -377,6 +383,8 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
         reportAll(drivers);
         ZwClose(drivers);
     }
+    /* The drivers are loaded and their devices started: the mark goes. */
+    WhLevelEnd();
     ZwClose(root);
     WhUsbBridgeStart();
     return STATUS_SUCCESS;

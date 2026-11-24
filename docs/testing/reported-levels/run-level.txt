@@ -1,0 +1,19 @@
+@echo off
+rem Record 0006, first boot: A given 1.0 by its own entry, B automatic, the library none; 1.20 refused.
+echo %SystemRoot% > a:\root.txt
+copy a:\wklvlib.sys %SystemRoot%\system32\drivers\ > a:\copy.txt
+a:\hostctl install wklvla a:\wklvla.sys > a:\inst.txt
+a:\hostctl install wklvlb a:\wklvlb.sys >> a:\inst.txt
+a:\hostctl level wklvla 1.0 > a:\steps.txt
+a:\hostctl level wklvlb 1.20 >> a:\steps.txt
+a:\hostctl start > a:\start.txt
+a:\hostctl hold NUL 10 > nul
+a:\hostctl level > a:\level1.txt
+rem A change while loaded: B and the library given 1.0, A automatic; told at the next start only.
+a:\hostctl level wklvlb 1.0 >> a:\steps.txt
+a:\hostctl level wklvlib 1.0 >> a:\steps.txt
+a:\hostctl level wklvla auto >> a:\steps.txt
+a:\hostctl hold NUL 3 > nul
+a:\hostctl level > a:\level1b.txt
+a:\hostctl log > a:\log1.txt
+echo DONE > a:\done.txt

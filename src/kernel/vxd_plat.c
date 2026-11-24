@@ -8,6 +8,8 @@
  */
 #include "vxd_host.h"
 #include "vxd_vmm.h"
+#include "vxd_plat31.h"
+#include "vxd_tree31.h"
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -16,10 +18,6 @@
 #define PAGECONTIG 0x00000004UL
 #define PAGEFIXED 0x00000008UL
 #define HEAPZEROINIT 0x00000001UL
-#define PR_SYSTEM 0x80080000UL
-#define PR_FIXED 0x00000008UL
-#define PC_FIXED 0x00000008UL
-#define PC_WRITEABLE 0x00020000UL
 
 PVOID WkVmmHeapAllocate(ULONG bytes, ULONG flags);
 ULONG WkVmmHeapFree(PVOID address, ULONG flags);
@@ -30,19 +28,6 @@ ULONG WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
 ULONG WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
 ULONG WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
 ULONG WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageDecommit(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags);
-LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCloseKey(WK_HKEY key);
-LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
-LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
-LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
-LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
-    PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes);
 ULONG WkVmmSystemTime(VOID);
 ULONG WkVmmScheduleEvent(VOID);
 VOID WkVmmCancelEvent(ULONG handle);
@@ -50,6 +35,16 @@ ULONG WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
 VOID WkVmmCancelTimeOut(ULONG handle);
 PCSTR WkVmmConfigDirectory(VOID);
 ULONG WkVmmGetDdb(PCSTR name);
+ULONG WkVmmGetVersion(VOID);
+ULONG WkVmmCreateSemaphore(ULONG tokens);
+VOID WkVmmDestroySemaphore(ULONG handle);
+VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
+VOID WkVmmSignalSemaphoreNoSwitch(ULONG handle);
+ULONG WkVwin32CreateRing0Thread(ULONG stack, VOID (*start)(VOID), ULONG argument, VOID (*failed)(VOID));
+VOID WkPlatFileWorkerThunk(VOID);
+VOID WkPlatFileFailedThunk(VOID);
+VOID WkPlatFileWorkerLoop(VOID);
+VOID WkPlatFileFailed(VOID);
 VOID WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
@@ -279,51 +274,8 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
     return linear == 0xffffffffUL ? NULL : (PVOID)linear;
 }
 
-/* Scattered frames: one commit per frame, since PC_INCR only serves a
- * physically consecutive run. */
-PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
-{
-    ULONG linear, page, i;
-    if (!count) return NULL;
-    linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
-    if (linear == 0xffffffffUL || !linear) return NULL;
-    page = linear >> 12;
-    for (i = 0; i < count; ++i)
-        if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_FIXED | PC_WRITEABLE)) {
-            if (i) WkVmmPageDecommit(page, i, 0);
-            WkVmmPageFree(linear, 0);
-            return NULL;
-        }
-    return (PVOID)linear;
-}
-
-VOID WkPlatUnmapFrames(PVOID address, ULONG count)
-{
-    if (!address) return;
-    WkVmmPageDecommit((ULONG)address >> 12, count, 0);
-    WkVmmPageFree((ULONG)address, 0);
-}
-
-/* ----------------------------------------------------------- registry */
-
-LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegOpenKey(parent, subkey, result); }
-LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result) { return WkVmmRegCreateKey(parent, subkey, result); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { return WkVmmRegCloseKey(key); }
-LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
-{
-    return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
-}
-LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
-{
-    return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
-}
-LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return WkVmmRegDeleteValue(key, name); }
-LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return WkVmmRegDeleteKey(parent, subkey); }
-LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { return WkVmmRegEnumKey(key, index, name, chars); }
-LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
-{
-    return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
-}
+/* WkPlatMapFrames, WkPlatUnmapFrames and the WkPlatReg* functions are in
+ * vxd_plat31.c, routed by the platform (record 0009, sections 3.2 and 3.4). */
 
 /* ----------------------------------------------------------- contexts */
 
@@ -383,13 +335,23 @@ VOID WkPlatSwitch(PVOID from, PVOID to)
 
 const char *WkWindowsDirectory(void) { return windowsDirectory; }
 
+/* Get_DDB (10146h) is not in VMM 3.x's table: VMM.INC lists it after its
+ * WIN40SERVICES line, and with WIN31COMPAT the table ends at
+ * Get_Crit_Status_No_Block (100F1h). A call to it on Windows 3.x would be a
+ * dynamic link to a service that VMM lacks, so it is made on VMM 4.0 and later
+ * only, and below that no VxD is found by name. */
+static ULONG ddbOf(PCSTR padded)
+{
+    return WkVmmGetVersion() >= 0x0400 ? WkVmmGetDdb(padded) : 0;
+}
+
 int WkVxdLoaded(const char *name)
 {
     char padded[8];
     ULONG i;
     for (i = 0; i < 8; ++i) padded[i] = ' ';
     for (i = 0; i < 8 && name[i]; ++i) padded[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 32) : name[i];
-    return WkVmmGetDdb(padded) != 0;
+    return ddbOf(padded) != 0;
 }
 
 /* Get_Config_Directory is an initialisation service: kept while it can be
@@ -404,11 +366,75 @@ static VOID keepWindowsDirectory(VOID)
     windowsDirectory[i] = 0;
 }
 
+/* ------------------------------------------ the file worker (0008, 3.2) */
+
+#define BLOCK_SVC_INTS    0x01UL       /* VMM.H */
+#define BLOCK_THREAD_IDLE 0x10UL
+#define DDB_SERVICE_TABLE_SIZE 0x34    /* VxD_Desc_Block's DDB_Service_Table_Size */
+#define VWIN32_CREATE_RING0_THREAD 0x13 /* _VWIN32_CreateRing0Thread's index (VWIN32.H) */
+
+static volatile ULONG fileSemaphore;
+static VOID (*fileServe)(VOID);
+
+PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
+
+/* The worker's thread: woken by the semaphore, it serves what is queued. */
+VOID WkPlatFileWorkerLoop(VOID)
+{
+    for (;;) {
+        WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
+        fileServe();
+    }
+}
+
+/* VWIN32's, if the asynchronous create fails: the semaphore given back,
+ * then what waits answered as refused. */
+VOID WkPlatFileFailed(VOID)
+{
+    ULONG semaphore = fileSemaphore;
+    fileSemaphore = 0;
+    if (semaphore) WkVmmDestroySemaphore(semaphore);
+    WkFileWorkerFailed();
+}
+
+/* VWIN32's service only where its DDB counts it: that Windows 95's VWIN32
+ * serves it is not read (record 0008, section 2). */
+BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
+{
+    char name[8] = { 'V', 'W', 'I', 'N', '3', '2', ' ', ' ' };
+    PUCHAR ddb = (PUCHAR)(ULONG_PTR)ddbOf(name);
+    ULONG semaphore;
+    if (!ddb || *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) <= VWIN32_CREATE_RING0_THREAD) {
+        WkPlatDebug("WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread\r\n");
+        return FALSE;
+    }
+    semaphore = WkVmmCreateSemaphore(0);
+    if (!semaphore) return FALSE;
+    fileServe = serve;
+    fileSemaphore = semaphore;
+    if (!WkVwin32CreateRing0Thread(4096, WkPlatFileWorkerThunk, 0, WkPlatFileFailedThunk)) {
+        WkPlatDebug("WINWDM: _VWIN32_CreateRing0Thread refused\r\n");
+        fileSemaphore = 0;
+        WkVmmDestroySemaphore(semaphore);
+        return FALSE;
+    }
+    WkPlatDebug("WINWDM: the file worker asked for\r\n");
+    return TRUE;
+}
+
+VOID WkPlatFileWorkerWake(VOID)
+{
+    if (fileSemaphore) WkVmmSignalSemaphoreNoSwitch(fileSemaphore);
+}
+
 /* --------------------------------------------- stage 2's entry points */
 
 int WkStage2Init(void)
 {
     if (started) return 1;
+    /* The platform first: nothing outside VMM 3.0's table is called
+     * before it is chosen (record 0009, section 3.1). */
+    if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
@@ -422,13 +448,17 @@ int WkStage2Init(void)
 
 WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 {
-    WkStage2Init();
+    /* No platform, no stage 2: the devnode is left to the system. */
+    if (!WkStage2Init()) return WK_CR_DEFAULT;
     return WkPnpNewDevnode(devnode, loadType);
 }
 
 void WkStage2InitComplete(void)
 {
-    WkStage2Init();
+    if (!WkStage2Init()) return;
+    WkFileStart();                     /* before the images are read (record 0008, 3.9) */
+    /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
+    if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);
     WkPnpInitComplete();
 }
 
@@ -444,5 +474,7 @@ void WkStage2Exit(void)
     if (passEvent) WkVmmCancelEvent(passEvent);
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
+    if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Reset();
+    WkPlat31Exit();
     WkPlatRestore(token);
 }

@@ -1,0 +1,26 @@
+@echo off
+rem NT 3.1: a child added at run time is refused its device (IoCreateDevice c0000005), so the
+rem refusal by a registration is read on child 1 and the surprise removal comes last.
+a:\hostctl install wkbus a:\wkbus.sys /inf a:\wkbus.inf > a:\inst.txt
+a:\hostctl install wkfilt a:\wkbus.sys /inf a:\wkfilt.inf >> a:\inst.txt
+a:\hostctl start > a:\start.txt
+a:\hostctl hold NUL 30 > nul
+a:\hostctl tree > a:\tree1.txt
+a:\hostctl busctl watch 2 > a:\steps.txt
+a:\hostctl busctl veto 1 >> a:\steps.txt
+a:\hostctl busctl custom 2 >> a:\steps.txt
+a:\hostctl busctl async 2 >> a:\steps.txt
+a:\hostctl hold NUL 5 > nul
+a:\hostctl eject WKBUS\CHILD1 >> a:\steps.txt
+a:\hostctl busctl refuse 2 >> a:\steps.txt
+a:\hostctl eject WKBUS\CHILD2 >> a:\steps.txt
+a:\hostctl tree > a:\tree2.txt
+a:\hostctl eject WKBUS\CHILD2 >> a:\steps.txt
+a:\hostctl hold NUL 3 > nul
+a:\hostctl tree > a:\tree3.txt
+a:\hostctl busctl del 1 >> a:\steps.txt
+a:\hostctl hold NUL 8 > nul
+a:\hostctl tree > a:\tree4.txt
+a:\hostctl busctl stat >> a:\steps.txt
+a:\hostctl log > a:\log.txt
+echo DONE > a:\done.txt

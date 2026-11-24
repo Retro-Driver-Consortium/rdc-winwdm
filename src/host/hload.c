@@ -3,6 +3,8 @@
  * many WDM imports). The image is mapped into non-paged pool, relocated and
  * linked against the loaded system modules and the host's export tables. */
 #include "host.h"
+#include "hmodules.h"
+#include "htree.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -297,8 +299,156 @@ static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------- the level an image is told */
+
+/* Design record 0006, sections 3 and 9 (the names are drafts): WdmLevel in
+ * a driver's entry under Drivers, and in the host's key for the system; the
+ * mark LevelsPending and IgnoreLevels in the host's key. Set by
+ * WhLevelForImage, read when the image is linked, as WhPortQuirks is. */
+static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
+static WH_LEVEL_VALUE systemValue;
+static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked, levelsMarkTried;
+static HANDLE levelsKey;               /* the host's key, between Begin and End */
+
+static WH_LEVEL_VALUE readLevel(HANDLE key)
+{
+    WH_LEVEL_VALUE v;
+    ULONG type, value = 0, bytes = 4;
+    v.Have = key && NT_SUCCESS(WhQueryValue(key, L"WdmLevel", &type, &value, &bytes)) && type == REG_DWORD;
+    v.Value = value;
+    return v;
+}
+
+void WhLevelBegin(HANDLE hostKey)
+{
+    WH_LEVEL_VALUE none = { 0, 0 };
+    ULONG type, value = 0, bytes = 4;
+    unsigned why, notes;
+    levelsKey = hostKey;
+    systemValue = readLevel(hostKey);
+    levelsIgnored = NT_SUCCESS(WhQueryValue(hostKey, L"IgnoreLevels", &type, &value, &bytes)) && value == 1;
+    bytes = 4;
+    levelsMarkFound = NT_SUCCESS(WhQueryValue(hostKey, L"LevelsPending", &type, &value, &bytes));
+    if (levelsMarkFound) WhLog("host: Level settings were ignored: the last start did not finish.\n");
+    else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
+    levelsIgnored = levelsIgnored || levelsMarkFound;
+    WhSystemLevel = WhLevelChoose(none, systemValue, WH_LEVEL_HOST, levelsIgnored, &why, &notes);
+    if (notes & WH_NOTE_SYSTEM_NOT_UNDERSTOOD) WhLog("host: system-wide WdmLevel %x not understood, automatic\n", systemValue.Value);
+    if (notes & WH_NOTE_SYSTEM_10) WhLog("host: system-wide WdmLevel 1.0 not honoured on NT, automatic\n");
+    if (notes & WH_NOTE_NOT_RAISED) WhLog("host: system-wide WdmLevel %x above the host's level, not raised\n", systemValue.Value);
+    if (why == WH_WHY_SYSTEM) WhLog("host: system-wide WDM level %x\n", WhSystemLevel);
+}
+
+/* entry: the image's own key, or NULL to open Drivers\<name>. */
+void WhLevelForImage(HANDLE entry, PCWSTR name)
+{
+    HANDLE own = entry;
+    WH_LEVEL_VALUE value;
+    if (!own && levelsKey) {
+        HANDLE drivers;
+        if (NT_SUCCESS(WhOpenKey(&drivers, levelsKey, L"Drivers", FALSE))) {
+            if (!NT_SUCCESS(WhOpenKey(&own, drivers, name, FALSE))) own = NULL;
+            ZwClose(drivers);
+        }
+    }
+    value = readLevel(own);
+    if (own && own != entry) ZwClose(own);
+    linkLevel = WhLevelChoose(value, systemValue, WH_LEVEL_HOST, levelsIgnored, &linkWhy, &linkNotes);
+    /* Before the first image that is told a level of its own is loaded, the
+     * mark, written and flushed: found at the next start, it says this one
+     * did not finish. Without it on the disk no image is told a level of its
+     * own in this start, so that a start that stops is not repeated. */
+    if (linkLevel != WH_LEVEL_HOST && !levelsMarked && levelsKey) {
+        ULONG one = 1;
+        int written, flushed;
+        levelsMarkTried = TRUE;
+        written = NT_SUCCESS(WhSetValue(levelsKey, L"LevelsPending", REG_DWORD, &one, 4));
+        flushed = written && NT_SUCCESS(ZwFlushKey(levelsKey));
+        levelsMarked = written && flushed;
+        linkLevel = WhLevelAfterMark(linkLevel, WH_LEVEL_HOST, written, flushed, &linkWhy, &linkNotes);
+        if (!levelsMarked) {
+            WhLog("host: the mark LevelsPending could not be %s: level settings ignored for this start\n",
+                  written ? "flushed" : "written");
+            levelsIgnored = TRUE;
+        }
+    }
+    if (linkWhy == WH_WHY_AUTOMATIC && !linkNotes) return;
+    WhLog("host: %S told WDM level %x (%s)%s%s%s%s%s\n", name, linkLevel,
+          linkWhy == WH_WHY_OWN ? "its own setting" : linkWhy == WH_WHY_SYSTEM ? "the system-wide setting" : "automatic",
+          linkNotes & WH_NOTE_OWN_NOT_UNDERSTOOD ? "; its value not understood" : "",
+          linkNotes & WH_NOTE_NOT_RAISED ? "; above the host's level, not raised" : "",
+          linkNotes & WH_NOTE_SYSTEM_10 ? "; a system-wide 1.0 is not honoured on NT" : "",
+          linkNotes & WH_NOTE_IGNORED ? "; ignored for this start" : "",
+          linkNotes & WH_NOTE_NO_MARK ? "; the mark could not be kept" : "");
+}
+
+void WhLevelEnd(void)
+{
+    UNICODE_STRING name;
+    /* Also a mark written whose flush failed, so that none is left. */
+    if ((levelsMarked || levelsMarkTried || levelsMarkFound) && levelsKey) {
+        RtlInitUnicodeString(&name, L"LevelsPending");
+        ZwDeleteValueKey(levelsKey, &name);
+        ZwFlushKey(levelsKey);
+    }
+    levelsKey = NULL;
+    linkLevel = WH_LEVEL_HOST;
+    linkWhy = linkNotes = 0;
+}
+
+static void put(PCHAR out, ULONG capacity, ULONG *used, const char *text)
+{
+    while (*text && *used < capacity) out[(*used)++] = *text++;
+}
+
+/* Whether hosted image u imports from module m: read from u's import
+ * descriptors, which stay mapped with the image, so that every user is
+ * found however many libraries it imports. */
+static BOOLEAN importsFrom(WH_MODULE *u, WH_MODULE *m)
+{
+    PIMAGE_NT_HEADERS nt = headers(u->Base);
+    PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    PIMAGE_IMPORT_DESCRIPTOR d;
+    if (u == m || !dir->VirtualAddress || !dir->Size) return FALSE;
+    for (d = (PIMAGE_IMPORT_DESCRIPTOR)(u->Base + dir->VirtualAddress); d->Name; ++d)
+        if (!WhStrICmp((const char *)(u->Base + d->Name), m->Name)) return TRUE;
+    return FALSE;
+}
+
+static const char *levelName(unsigned level)
+{
+    return level == WH_LEVEL_10 ? "1.0" : level == WH_LEVEL_120 ? "1.20" : "1.10";
+}
+
+/* HOSTCTL level: every hosted image, its answer and why; a library's users.
+ * The wording is record 0006, section 9's draft. */
+ULONG WhLevelText(PCHAR out, ULONG capacity)
+{
+    WH_MODULE *m, *u;
+    ULONG used = 0;
+    if (levelsMarkFound) put(out, capacity, &used, "Level settings were ignored: the last start did not finish.\r\n");
+    for (m = WhModules; m; m = m->Next) {
+        if (!m->Hosted) continue;
+        put(out, capacity, &used, m->Name);
+        put(out, capacity, &used, "   ");
+        put(out, capacity, &used, levelName(m->Level));
+        put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : " (automatic");
+        if (m->Level != WH_LEVEL_HOST) put(out, capacity, &used, "; the host reports 1.10");
+        put(out, capacity, &used, ")\r\n");
+        for (u = WhModules; u; u = u->Next)
+            if (u->Hosted && importsFrom(u, m)) {
+                put(out, capacity, &used, "    a library, used by ");
+                put(out, capacity, &used, u->Name);
+                put(out, capacity, &used, "\r\n");
+            }
+    }
+    return used;
+}
+
 static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
 {
+    unsigned level = linkLevel, why = linkWhy, notes = linkNotes;
+    WCHAR entry[WH_MAX_NAME];
     /* Export drivers next to the importing image, then in System32\Drivers. */
     WCHAR path[260];
     UNICODE_STRING u;
@@ -307,6 +457,13 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
     NTSTATUS status;
     n = from->Length / 2u;
     for (i = 0; i < n && i < 200; ++i) { path[i] = from->Buffer[i]; if (path[i] == L'\\') cut = i + 1; }
+    /* A library answers for itself, from its own entry (its name without
+     * the extension), the system-wide value or automatic: it inherits from
+     * none of its users (design record 0006, section 3, point 5). */
+    n = WhLibraryEntryLength(dll);
+    for (i = 0; i < n && i < WH_MAX_NAME - 1; ++i) entry[i] = (WCHAR)dll[i];
+    entry[i] = 0;
+    WhLevelForImage(NULL, entry);
     for (i = 0; dll[i] && cut + i < 250; ++i) path[cut + i] = (WCHAR)dll[i];
     path[cut + i] = 0;
     RtlInitUnicodeString(&u, path);
@@ -324,6 +481,9 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
         DLLINIT init = (DLLINIT)WhModuleExport(m, "DllInitialize", 0, FALSE);
         if (init) init(&WhHostRegistryPath);
     }
+    linkLevel = level;
+    linkWhy = why;
+    linkNotes = notes;
     return status;
 }
 
@@ -340,11 +500,16 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         PULONG iat = (PULONG)(base + d->FirstThunk);
         WH_MODULE *target = NULL;
         BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
-                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll");
+                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
+                                WhHookedModule(dll) != NULL;
         if (!virtualModule) {
             target = WhFindModule(dll);
             if (!target && NT_SUCCESS(loadDependency(dll, path))) target = WhFindModule(dll);
             if (!target) { WhLog("host: %s: dependency %s not found\n", module->Name, dll); ++missing; continue; }
+            if (target->Hosted) {
+                if (module->Why != WH_WHY_AUTOMATIC)
+                    WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
+            }
         }
         for (; *lookup; ++lookup, ++iat) {
             PVOID address;
@@ -357,6 +522,9 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 address = target ? WhModuleExport(target, name, 0, FALSE) : WhResolveImport(dll, name);
                 if (!address) { WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name); ++missing; continue; }
                 if (!target) address = WhPortWrap(name, address);
+                /* Bound to the routine of the image's level (record 0006). */
+                if (!target && !WhStrICmp(dll, "ntoskrnl.exe") && !WhStrICmp(name, "IoIsWdmVersionAvailable"))
+                    address = WhLevelRoutine(module->Level);
             }
             *iat = (ULONG)(ULONG_PTR)address;
         }
@@ -403,6 +571,9 @@ NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
     module = addModule(name, image, imageSize, TRUE);
     if (!module) { status = STATUS_INSUFFICIENT_RESOURCES; goto bad; }
     module->Allocation = image;
+    module->Level = (USHORT)linkLevel;
+    module->Why = (UCHAR)linkWhy;
+    module->Notes = (UCHAR)linkNotes;
     status = link(module, mapped, path);
     if (!NT_SUCCESS(status)) {
         WH_MODULE **p;

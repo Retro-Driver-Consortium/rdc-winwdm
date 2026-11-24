@@ -43,10 +43,38 @@ Design record 0005 reads which names a WDM driver can import from two kits' impo
 |---|---|---|---|
 | `libfre/i386/wdm.lib` | the Windows 2000 DDK, 5.00.2195 | `deaa3f2a63bfa4cb7f4ba641fc8529dd7758263709611abc67db904fb59f2fb0` | the 354 names of WDM 1.10 |
 | `inc/wdm.h` | the same | `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85` | `WDM_MAJORVERSION` and `WDM_MINORVERSION`, calling forms |
-| `HELP_WIN98DDK.CHM` | the Windows 98 Second Edition DDK above | `3992be16cbefb6e40c1ebc34b3904dca6d7c5db542cf6d177d91f663e081926b` | the documented behaviour of the services of record 0005's section 3.6 and 3.7 |
+| `bin/i386mk.inc` | the same | `5be727e7e8185146547ece852b2f4967d5463ee253d3acae2227469bafb73702` | `MSC_CALL_TYPE=/Gz`, the calling convention of a routine the header declares with none (record 0005, section 3.8) |
+| `HELP_WIN98DDK.CHM` | the Windows 98 Second Edition DDK above | `3992be16cbefb6e40c1ebc34b3904dca6d7c5db542cf6d177d91f663e081926b` | the documented behaviour of the services of record 0005's sections 3.6 to 3.8 |
 | `HELP_OTHER.CHM` | the same | `e9c3e8ec6e5042661dbd6c04dd762238a33ece80b295013c1f9a37cd5e283d6f` | `Install_Exception_Handler` |
 | `LIB_I386_FREE_WDM.LIB` | the Windows 98 Second Edition DDK above | `e5be9c5bb3b7b7b26109b49f4c9146212dbff63d9c9daffd5841430a076ae21a` | the 336 names of the floor's nearest kit |
 
 The Windows 2000 DDK: `WIN2KDDK.EXE`, 68,905,688 bytes, the copy rdc-usb-windows records with its SHA-256 and source in its `docs/build-and-test.md`.
+
+## The WDM 1.0 surface (roadmap task 1.1)
+
+The Windows 98 first edition DDK and that edition's `NTKERN.VXD`. Not recorded yet.
+
+## The WDM 1.20 surface (roadmap task 1.5)
+
+An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Server 2003 DDK). Not recorded yet.
+
+## Windows 3.x (roadmap tasks 2.2 and 2.3)
+
+The interfaces of the VMM of Windows 3.0 and 3.1 and their PCI access. Design record 0009 takes from these kits the VMM's and VPICD's service numbers (each table counted as a build of the kit takes it, no symbol defined), the page allocation flags and `VPICD_IRQ_Descriptor`'s fields and options; facts only, nothing copied.
+
+The Windows 3.0 DDK: ten 5.25-inch floppy images, `Vdk1.img` (SHA-256 `a74dff200c5a9be7a2a35d7c7f2198f57980106a188ab8d7988f40a3e5590d88`, 1,228,800 bytes) and `Vdk2.img`, `disk01.img` to `disk08.img`; the Windows 3.0 DDK prerelease, from https://winworldpc.com/product/windows-sdk-ddk/windows-30 ; the note that comes with the set names https://archive.org/details/ibm-wgam-wbiz-collection as its source and says it was not dumped from original media. The files are compressed (SZDD) on the images and were expanded with 7-Zip.
+
+The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6ea5ea7f77e8075dfa864fe0872abb0d0cde45b0e9d00e5e523`, from https://winworldpc.com/product/windows-sdk-ddk/windows-31 .
+
+| Kit | File | SHA-256 | Taken from it |
+|---|---|---|---|
+| 3.0 | `INCLUDE\VMM.INC` on `Vdk1.img`, expanded | `28bd6edaba10434dfcad26bfcdab8dbd1a3cc28100cd6910c67397d8c05f92e9` | the VMM's service table (209 services), the page allocation flags |
+| 3.0 | `INCLUDE\VPICD.INC` on `Vdk1.img`, expanded | `2727ec5678b3a6085958d95542764526b25e518070473dccd580334044db5661` | VPICD's service table (18 services), `VPICD_IRQ_Descriptor` and its options |
+| 3.1 | `WIN31\DDK\386\INCLUDE\VMM.INC` | `37a636e5a3591cd7e29359a3606bf752236eea2eb930928d1fdafc6bc1c4d23b` | the VMM's service table (242 services), the page allocation flags |
+| 3.1 | `WIN31\DDK\386\INCLUDE\VPICD.INC` | `71dc75cc9511c57a8cf298ac1eda70d1fbfbe462b18f46ab7e3841184257e968` | VPICD's service table (21 services), `VPICD_IRQ_Descriptor` and its options |
+
+## NDIS (roadmap tasks 6.2 to 6.9)
+
+The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 and 5.1, each host system's NDIS 3.0 to 4.0, and the 802.11 OIDs of the supplicant. Not recorded yet.
 
 To check a copy: `sha256sum <file>`, or `certutil -hashfile <file> SHA256`.

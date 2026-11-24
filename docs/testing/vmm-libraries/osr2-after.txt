@@ -1,0 +1,39 @@
+Design record 0020, guest reading on QEMU (an emulator reading, single): WINWDM.386 built in a
+scratch copy of dev at 87d27ab with this branch's library code (src/kernel/vxd_modlib.h,
+wdmmodhook.h and vxd_loader.c of commit 07ab682, its image reads and Windows folder call renamed to
+dev's, WkFileExports left out), SHA-256
+b100034743469eea8817a6a66f711ab9d9c8820ff2c00d7990d0818f257d291f, since the branch base's own image
+stops before Init_Complete on this release (base-stops.txt). Windows 95 OSR2 (4.00.1111), a fresh
+qcow2 overlay over the read-only OSR2 base image (SHA-256
+61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50), QEMU 11.1.0, -machine pc,usb=off
+-cpu pentium -m 64 -icount shift=2. Before the first boot a DOS 7.1 floppy copied WINWDM.386 to
+C:\WINDOWS\SYSTEM (device=WINWDM.386 in [386Enh]), WKLIBU.SYS and WKLIBV.SYS to
+C:\WINDOWS\SYSTEM32\DRIVERS and WKLIBT.SYS to C:\WINDOWS\WINWDM, and imported with the real-mode
+REGEDIT a registry file giving the xHCI devnode (PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00)
+DevLoader *WDMKIT and NTMPDriver WKLIBU.SYS and the EHCI devnode
+(PCI\VEN_8086&DEV_24CD\BUS_00&DEV_06&FUNC_00) DevLoader *WDMKIT and NTMPDriver WKLIBV.SYS; QEMU
+qemu-xhci at 00:05.0 and usb-ehci at 00:06.0. WKLIBT.SYS SHA-256
+14d394f828aae3b37cc14e6f49b3366b83b067fe9b5fa10ef44daa4721ffed93, WKLIBU.SYS
+9e3d9793e2c01b2ad98f12a0d7f6a42227a6eed98d6149c39079a670e3b9019b, WKLIBV.SYS
+0947ecbef005c1807b7dec61e10653ff9f2427a85f10bea381ec639078f23106 (src/qa/vmm_lib_drv.c). First boot
+of the overlay, single reading. QEMU's debug console (port E9h), as captured, blank lines left out.
+
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: WKLIBU.SYS, PCI, Register_Device_Driver 0
+WINWDM PnP: PCI\VEN_8086&DEV_24CD\BUS_00&DEV_06&FUNC_00: WKLIBV.SYS, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 2 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\WKLIBV.SYS
+wklib library: DllInitialize
+WINWDM loader: library WKLIBT.SYS loaded, DllInitialize succeeded
+WINWDM loader: library WKLIBX.SYS not found or not read in WINWDM's folder: refused
+WINWDM PnP: missing import WKLIBX.SYS!WkltAbsent
+WINWDM PnP: WKLIBV.SYS: map status 00000000, 20480 bytes at C541E000, 3 imports, 1 missing
+WINWDM PnP: PCI\VEN_8086&DEV_24CD\BUS_00&DEV_06&FUNC_00: not started (DriverEntry or imports failed)
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\WKLIBU.SYS
+WINWDM PnP: WKLIBU.SYS: map status 00000000, 20480 bytes at C542A000, 2 imports, 0 missing
+WINWDM PnP: WKLIBU.SYS: DriverEntry with System\CurrentControlSet\Services\Class\USB\0000
+wklib driver: DriverEntry
+WINWDM PnP: WKLIBU.SYS: DriverEntry returned e00f0111
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: not started (DriverEntry or imports failed)

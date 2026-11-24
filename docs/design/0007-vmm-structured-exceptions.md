@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 3, the load check, is built. Section 4 stops at its step 3's rule: a hardware interrupt taken in hosted code enters WINWDM's thunk with the hosted code's selector in FS, so the check stays whole and the later steps are not taken (roadmap question 58, the maintainers' answer; `docs/testing/vmm-seh-load-check.md`, section 3). Its choices were taken by the recommended option and are recorded as delegated (section 7).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before each merge agreeing: it came by the merge `ffb9b79` and its last change (`3a43cab`) by the merge `2b3712c`, whose messages each say "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3, the load check, is built. Section 4 stops at its step 3's rule: a hardware interrupt taken in hosted code enters WINWDM's thunk with the hosted code's selector in FS, so the check stays whole and the later steps are not taken (roadmap question 58, the maintainers' answer; `docs/testing/vmm-seh-load-check.md`, section 3). Its choices were taken by the recommended option and are recorded as delegated (section 7).
 
 ## 1. What this record is
 

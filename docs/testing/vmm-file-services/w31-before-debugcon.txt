@@ -1,0 +1,3 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS

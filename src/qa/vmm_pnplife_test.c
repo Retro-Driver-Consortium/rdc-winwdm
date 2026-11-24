@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define _GNU_SOURCE
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,6 +170,12 @@ unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buf
 }
 void WkFileClose(unsigned long handle) { (void)handle; }
 const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
+/* Stage 2's image reads (vxd_file.c, record 0008, section 3.9), here the
+ * direct path of the stand-ins above. */
+ULONG WkImageFileOpen(PCSTR path) { return WkFileOpen(path); }
+ULONG WkImageFileSize(ULONG handle) { return WkFileSize(handle); }
+ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes) { return WkFileRead(handle, position, buffer, bytes); }
+VOID WkImageFileClose(ULONG handle) { WkFileClose(handle); }
 int WkVxdLoaded(const char *name) { (void)name; return 0; }
 
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
@@ -834,6 +841,35 @@ static void interfacesAndNotification(void)
     memcpy(custom.Event.Data4, "\xb0\x8f\x00\x60\x97\x13\x05\x3f", 8);
     CHECK(report(pdo, &custom) == STATUS_INVALID_DEVICE_REQUEST && t1.Customs == 1);
     CHECK(report((PDEVICE_OBJECT)imageBytes, &custom) == STATUS_INVALID_DEVICE_REQUEST);
+    /* A file filled in, or a structure shorter than its fixed part, is refused
+     * before anyone is told (WkNotifyCustomCheck, which the NT host's
+     * asynchronous form calls too). */
+    custom.Event = one;
+    custom.File = &file;
+    CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    custom.File = NULL;
+    custom.Size = 8;
+    CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    /* The fixed part ends after NameBufferOffset (24 to 27 bytes are short
+     * on x86, 28 the fixed part with no data): every size from the member
+     * before it up to it is refused, the fixed part alone taken. */
+    for (custom.Size = offsetof(TARGET_CHANGE, NameOffset); custom.Size < offsetof(TARGET_CHANGE, Data); ++custom.Size)
+        CHECK(report(pdo, &custom) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+    /* An allocation as short as its Size: refused on the size, nothing past
+     * it read for the answer. */
+    {
+        USHORT head[2] = { 1, (USHORT)offsetof(TARGET_CHANGE, NameOffset) };
+        unsigned char *shortOne = calloc(1, offsetof(TARGET_CHANGE, NameOffset));
+        CHECK(shortOne != NULL);
+        if (shortOne) {
+            memcpy(shortOne, head, sizeof(head));
+            memcpy(shortOne + offsetof(TARGET_CHANGE, Event), &one, sizeof(one));
+            CHECK(report(pdo, (PVOID)shortOne) == STATUS_INVALID_PARAMETER && t1.Customs == 1);
+            free(shortOne);
+        }
+    }
+    CHECK(report(pdo, &custom) == STATUS_SUCCESS && t1.Customs == 2 && t2.Customs == 2);
+    custom.Size = sizeof(custom);
     /* The removal: names gone before the PDO, its interfaces' removal and
      * its completion told, and nothing enabled on it again. */
     CHECK(drop(et2) == STATUS_SUCCESS);
