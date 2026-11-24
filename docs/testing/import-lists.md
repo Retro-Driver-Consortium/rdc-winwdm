@@ -1,0 +1,64 @@
+# The import lists and the checks run by the build
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+What was read for `scripts/check-imports.py`, the lists of `scripts/imports` and the Makefile's targets `tree-check`, `imports` and `imports-package` (roadmap task 0.4). Each reading was taken once: single readings. Host-only: no guest code changed, and nothing here can show in a guest; no guest was run. The whole build (`src/installer/cloud-build.sh`) was not run: the build host has no NSIS, so `package`, `media` and `imports-package` were not run.
+
+## 1. The tools and the build
+
+On Ubuntu 26.04 under WSL 2: the i686 MinGW-w64 GCC 13 (`i686-w64-mingw32-gcc-win32`, "13-win32") and the Open Watcom 2 snapshot of [build-reproduction.md](build-reproduction.md), section 1, from the folder that section describes; for the assembler and the linker that GCC runs, `-print-prog-name` gave the build host's own `binutils-mingw-w64-i686` 2.45.90.20260125-1ubuntu1+13.3; NASM 3.01 and JWlink with the SHA-256 that [vmm-stage-2.md](vmm-stage-2.md), section 1, names, for the VMM images. Python 3.14.4, GNU Make 4.4.1, git 2.53.0.
+
+Built in a copy of the tree, with `build-reproduction.md`'s `make` line: `make kernel build/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE`, then `python3 installer/build_gui.py` for the programs of `build/NT3` and `build/WIN3` (the first step of the `package` target), exit 0. Built twice, each time from an empty `build`: first at commit `9d06ab2`, then at `a0ee1f6`, whose `src` differs only by the Makefile's new targets and `cloud-build.sh`'s line; the images GCC links had the same SHA-256 both times, the Open Watcom images not (their link time stamps; build-reproduction.md, section 2, reads the same of `HOSTCTL.EXE`). The second build's:
+
+| Image | SHA-256 |
+|---|---|
+| `WINWDM.SYS` | `3f7170763f4c677823a0a0eb51b9fba097ee60bda3a1d9f6dcec721807a1e0b8` |
+| `W100.SYS` | `51af805f2f3d8f4a2c8a05fc6d111248c8650229afd5c39605905e718b88bce8` |
+| `W105.SYS` | `f1cfa971562c3d0bc60111b89b9aeb1d25174baef36040749f500eba466bb450` |
+| `W110.SYS` | `e8943f8474f23a750adeb74058a109ce76ca498c13f21ce906d68f47b0b34243` |
+| `W120.SYS` | `7db188d3aa92c9c50a809fde1b9cf0179a16b0b513744d67a8d41ad0fdff1103` |
+| `W130.SYS` | `dd7cd0ad1cecbef64cac3da5e0ea0897459b33062182d7dc1c9d33bd07cf44e4` |
+| `PORTCLS.SYS` | `98388064d628d7cad7b5102950e0f430ae39477996978dc88f860735c7b0032f` |
+| `KS.SYS` | `959423904d6372a4d5178f3169092d277deb5588364f27afb240b05f41792343` |
+| `USBD.SYS` | `20137609eb5b5e7d940580e2a35b207a9929fdf928223aeb1917862d31c49ff4` |
+| `WDMHOST.SYS` | `00fab3bb8e6fd790f326d1e933990271ed8843393647320bc26fcc34ccca9c64` |
+| `HOSTCTL.EXE` | `1f8a5a557355019d29786d610f39de15908d656fd0a57cfdcd79a5659c1897b0` |
+| `WDMWAVE.DLL` | `1b618fa934efb5a01a2407dae76225ae637e02fd7d738c1132a7a691b3a1c859` |
+| `WAVETEST.EXE` | `460ef524fe7b56b592ac5d6a87ad3674f8498415052f04aea6ed32a1fa18507a` |
+| `KITCHK.EXE` | `bc1a6c6ce2d960706c8facf87e4f1e2cb2d3538c6c97cd6c1177554fbeca9c3c` |
+| `NT3/SETUP.EXE` | `a0365a968e9f1e4ee94c0fb7392f5a3119412338f60ca7c38cba7bf9bef595ca` |
+| `NT3/INFO.EXE` | `2aac88d891fe64b1c546191d166db0df18bf1c422b1e88c9d084296ebe642d64` |
+| `NT3/UNINST.EXE` | `41c7cb23d28641513554578dfbe6ccba37cbc7f7ca6b0d9914d7be6d81a7d331` |
+| `NT3/NTSVC.EXE` | `6e61d99c6928cbc978dde1fea06d1da2744fc679e2356ad6d4d516a169b530a0` |
+
+The six kernel images of `build/NT3` are copies of those of `build` (`src/installer/build_gui.py`), with the same SHA-256.
+
+## 2. The reader
+
+**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 20 cases, 0 wrong", exit 0. The cases build small PE images in memory (named and ordinal imports, two modules, no import table, a delay import table, an NE, an LE and an amd64 image, no MZ header, a truncated file) and read lists (comments, notes, a row with no module or no `!`, a hexadecimal ordinal, an ordinal with a leading zero, a row twice) and compare them (a match, an import not listed, a row not imported, the name held to its case, the module matched without case).
+
+**Against two other readers:** the import sets the check reads of the 18 images of section 1 (the second build) and of `bin/DESKTOP/SETUP.EXE` were compared with those `src/qa/check_nt_imports.py`'s `imports()` reads (with its driver header checks off): the same set for all 19. For `WDMHOST.SYS`, the 94 names were also compared with the names `i686-w64-mingw32-objdump -p` prints: the same 94.
+
+**Drafting:** each list was written from `--report` on the image of the first build (the lists hold no SHA-256, and the second build's images match them, section 3), but `desktop-setup.exe.allow`, from `bin/DESKTOP/SETUP.EXE` as placed (`scripts/imports/README.md`).
+
+## 3. The check on the build
+
+On the images of the second build.
+
+**`make imports`** (in the copy of section 1): the 14 images of `IMPORT_IMAGES` each "ok" with its list, "check-imports: 14 images, 0 failed", exit 0: 30 imports for each kernel image, 13 for `PORTCLS.SYS`, 8 for `KS.SYS`, 2 for `USBD.SYS`, 94 for `WDMHOST.SYS`, 66 for `HOSTCTL.EXE`, 68 for `WDMWAVE.DLL`, 60 for `WAVETEST.EXE`, 39 for `KITCHK.EXE`.
+
+**What `imports-package` checks,** run by hand since `package` could not be built: the ten images of `build/NT3` and `bin/DESKTOP/SETUP.EXE` in place of `build/DESKTOP/SETUP.EXE`: each "ok", "check-imports: 11 images, 0 failed", exit 0: 122 imports for `SETUP.EXE` and `UNINST.EXE`, 106 for `INFO.EXE`, 45 for `NTSVC.EXE`, 158 for the NSIS installer.
+
+**`bin/` as placed:** the 18 PE images of the release in `bin/`: 15 "ok"; `bin/HOST/WDMHOST.SYS`, `bin/HOST/HOSTCTL.EXE` and `bin/HOST/WDMWAVE.DLL` failed, each for rows of its list that it does not import, and none for an import its list lacks: seven `ntoskrnl.exe` names for `WDMHOST.SYS` (`IoGetCurrentProcess`, `IoRegisterShutdownNotification`, `KeBugCheckEx`, `KeQueryTimeIncrement`, `KeReadStateEvent`, `PsInitialSystemProcess`, `PsTerminateSystemThread`), `kernel32.dll!SetLastError` for `HOSTCTL.EXE`, and `GetEnvironmentVariableA`, `GetTickCount`, `SetFilePointer` of `kernel32.dll` and `user32.dll!wvsprintfA` for `WDMWAVE.DLL`; exit 1. So those three files of `bin/HOST` import fewer names than the images built from the source here. The same three files as rebuilt on the branch `wt/binhost` at `2fe1e9c` (read in its worktree, nothing written there): each "ok", 94, 66 and 68 imports, exit 0.
+
+**Failing closed:** `build/WIN3/SETUP.EXE` "an NE image, which this check does not read" and `build/WINWDM.386` "an LE image, which this check does not read", exit 1.
+
+**Altered lists,** a copy of `scripts/imports` read with `--lists`, exit 1: one row taken out of `winwdm.sys.allow` and a row `ntoskrnl.exe!NotAnImport` put in, both reported ("imports hal.dll!HalGetBusData, which its list does not hold"; "its list holds ntoskrnl.exe!NotAnImport, which it does not import"); a row `ntoskrnl.exe!#0x10` added to `ks.sys.allow`, "ordinal '#0x10' is not decimal"; `usbd.sys.allow` deleted, "no list"; `W100.SYS`, with its list untouched, "ok".
+
+## 4. The tree check
+
+**`make tree-check`** in `src` of a fresh clone of the branch at `a0ee1f6`: "OK: text check: 428 files, ASCII with CRLF line endings (8 of them under a named exception); 26 documents with the notice line; 82 files marked -text not read (58 self-test cases)" and "OK: lists check: 5 ticked tasks, every summary sentence agrees", exit 0. With a file of LF endings planted in the clone (`src/planted.c`), the text check reported it and `make` stopped with exit 2.
+
+## 5. The host tests
+
+`make -k check` in the copy of section 1 at `a0ee1f6`, with the host's gcc 15.2.0: exit 0, 17 lines "PASS"; the last line "wdm_level_surface selftest passed".
