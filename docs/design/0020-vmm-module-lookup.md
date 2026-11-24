@@ -86,12 +86,12 @@ A library is mapped by the same code as stage 2's images, so R2 of record 0004, 
 ## 4. What changes, what stays
 
 - **Changes:** `src/kernel/vxd_loader.c`: the import loop links a module the backend does not answer itself to a library (sections 3.1 and 3.2); the libraries' list, folder, file reads and log. `src/kernel/vxd_modlib.h`, new: the pure part. `src/qa/vmm_modlib_test.c`, new: its host test.
-- **The build rule** that builds and runs that test, and the header among `vxd_loader.o`'s prerequisites, is a change to `src/mk/v95.mk` that this branch does not make itself; it is applied with the batch of branches that carries it (section 5).
+- **The build rules,** `src/mk/v95.mk`: the test's rule, the test among `VMM2_TESTS`, which `check` runs, and the header among `vxd_loader.o`'s prerequisites.
 - **Stays:** the kernel's, the HAL's and the hook table's names; `WkLoaderLookup`, which `vxd_wdm.c`'s `MmGetSystemRoutineAddress` calls for the kernel and the HAL; `vxd_pnp.c`, its folders, its driver images and their `DriverEntry`; the NT host; the installers. An image that imports no library is linked as before.
 
 ## 5. How it is tested
 
-- **On the build host:** `src/qa/vmm_modlib_test.c` over `vxd_modlib.h`: the names taken as file names; the folder from `StaticVxD` and its fallbacks; the export table by name and by ordinal, a forwarder, and tables that do not fit the image; a library loaded once and found again by another case of its name with no second read; each refusal of section 3.8 and that it is kept, and the two cases that are not kept; a cycle; every file's bytes freed. `make -k check` runs it with the other host tests, under the build rule above; the VMM image is built with the change.
+- **On the build host:** `src/qa/vmm_modlib_test.c` over `vxd_modlib.h`: the names taken as file names; the folder from `StaticVxD` and its fallbacks; the export table by name and by ordinal, a forwarder, and tables that do not fit the image; a library loaded once and found again by another case of its name with no second read; each refusal of section 3.8 and that it is kept, and the two cases that are not kept; a cycle; every file's bytes freed. `make -k check` runs it with the other host tests; the VMM image is built with the change.
 - **In a guest** (QEMU, an emulator reading, named so): on Windows 95 OSR2, a test driver that imports a test library from `<windir>\WINWDM\`, through the first stage's `LOADTEST.EXE` or stage 2: read, the library's `DllInitialize` called once, the importer's names linked to it, a second importer linked to the same library, and a library that is absent refused with its names missing. A reading is taken only where a Windows 95 base image is at hand and the load allows it; until then the guest half is not read.
 - **On NT:** nothing changes, so nothing is read again; section 3.10's account of W3 is a reading of the code.
 

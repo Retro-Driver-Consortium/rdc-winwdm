@@ -29,7 +29,7 @@ build/vxd_queue.o build/vxd_csq.o: build/vxd_%.o: kernel/%.c include/wdm_csq.h k
 build/vxd_worker.o: kernel/vxd_worker.c kernel/queue.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
-build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h kernel/wdmmodhook.h | build
+build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h kernel/wdmmodhook.h kernel/vxd_modlib.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
 build/vxd_hmathc.o: host/hmathc.c | build
@@ -45,7 +45,7 @@ $(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control
 	$(JWLINK) @kernel/vxd.lnk name $@ option map=$(basename $@).map file $(TARGET_OBJ)
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test
 CHECK_TESTS += $(VMM2_TESTS)
 
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
@@ -112,6 +112,9 @@ build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 
 build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
+	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+# Libraries for the loader (docs/design/0020-vmm-module-lookup.md, section 5).
+build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 
 # PE loader of the VMM backend: a test driver image and its Win32 client
