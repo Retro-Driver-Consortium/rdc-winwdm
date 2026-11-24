@@ -446,7 +446,7 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                     LIBRARY_CONTEXT c;
                     c.Note = note;
                     c.Context = context;
-                    library = WkLibLoad(&libraries, module, folder(), depth, &libraryCalls, &c);
+                    library = WkLibLoad(&libraries, module, folder(), depth, WkSchedInThread(), &libraryCalls, &c);
                 }
                 for (i = 0; names[i]; ++i) {
                     PVOID address;

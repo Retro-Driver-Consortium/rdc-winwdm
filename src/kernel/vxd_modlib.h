@@ -178,11 +178,14 @@ static inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *u
 }
 
 /* The library an import of name is linked to, loaded if need be, or 0: then
- * every name of it is missing for the importer. A library that is being
- * loaded (an import cycle, or another loader's load in progress) is not
- * given. One refused stays refused for the session, said once. */
+ * every name of it is missing for the importer. Libraries are loaded by one
+ * thread only, stage 2's Plug and Play thread; elsewhere (mayLoad 0, the
+ * first stage) one already loaded is given and none is loaded, and nothing is
+ * recorded. A library that is being loaded is an import cycle: it is not
+ * given, so the library that imports it is refused. One refused stays
+ * refused for the session, said once. */
 static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
-    const WK_LIB_CALLS *calls, void *context)
+    int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
     WK_LIBRARY *library = WkLibFind(*list, name);
     char path[WK_LIB_PATH_CHARS];
@@ -193,9 +196,10 @@ static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const c
     long status;
     if (library) {
         if (library->State == WK_LIB_READY) return library;
-        if (library->State == WK_LIB_LOADING) calls->Log(context, library->Name, "is still being loaded: its names are not linked");
+        if (library->State == WK_LIB_LOADING) calls->Log(context, library->Name, "imported again while it is loaded (a cycle): its names are not linked");
         return 0;
     }
+    if (!mayLoad) { calls->Log(context, name, "not loaded yet: loaded only for a driver stage 2 starts"); return 0; }
     if (!WkLibNameValid(name)) { calls->Log(context, "", "an import's module name is not a file name: not looked for"); return 0; }
     if (!folder || !folder[0]) { calls->Log(context, name, "WINWDM's folder is not known: not looked for"); return 0; }
     if (depth >= WK_LIB_DEPTH) { calls->Log(context, name, "nested too deep: not loaded"); return 0; }
@@ -237,6 +241,14 @@ static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const c
         return 0;
     }
     routine = WkLibExport(library->Base, library->Size, "DllInitialize", 0, 0, &forwarded);
+    if (forwarded) {
+        /* None of its code has run: the mapping is given back. */
+        calls->Unmap(context, library->Pages);
+        library->Base = 0;
+        library->State = WK_LIB_REFUSED;
+        calls->Log(context, name, "its DllInitialize is forwarded to another module: refused");
+        return 0;
+    }
     if (routine) {
         status = calls->Initialize(context, routine);
         if (WK_LIB_FAILED(status)) {

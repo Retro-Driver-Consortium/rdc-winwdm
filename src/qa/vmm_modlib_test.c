@@ -187,6 +187,8 @@ typedef struct {
     const char *Unlinked;                   /* a file with names that cannot be linked */
     const char *NoInit;                     /* a file with no DllInitialize */
     const char *Cycle;                      /* a file whose link imports this name again */
+    const char *CycleA, *CycleB;            /* two files whose links import each other */
+    const char *ForwardInit;                /* a file whose DllInitialize is forwarded */
     long InitStatus;
     int FailAllocate;
     int Reads, Frees, Maps, Unmaps, Inits, Allocations, Logs;
@@ -209,7 +211,11 @@ static unsigned char *tRead(void *c, const char *path, unsigned long limit, unsi
     if (named(path, world.Missing)) return NULL;
     ++world.Reads;
     *size = IMAGE_BYTES;
-    return makeImage(!named(path, world.NoInit));
+    {
+        unsigned char *b = makeImage(!named(path, world.NoInit));
+        if (named(path, world.ForwardInit)) put32(b + FUNCTIONS + 4, WkLibGet32(b + FUNCTIONS + 8));
+        return b;
+    }
 }
 static void tFree(void *c, unsigned char *b) { (void)c; ++world.Frees; free(b); }
 static int tExceptions(void *c, const unsigned char *b, unsigned long n) { (void)c; (void)b; (void)n; return named(world.LastPath, world.Exceptions); }
@@ -222,16 +228,22 @@ static long tMap(void *c, const unsigned char *bytes, unsigned long size, unsign
     world.LastDepth = depth;
     strcpy(path, world.LastPath);
     if (named(path, world.Bad)) return (long)0xC000007BL;   /* STATUS_INVALID_IMAGE_FORMAT */
+    *missing = named(path, world.Unlinked) ? 2 : 0;
     if (named(path, world.Cycle)) {
-        /* Its import of the same name, while it is being loaded. */
-        CHECK(WkLibLoad(world.List, world.Cycle, "C:\\WINDOWS\\WINWDM\\", depth, &calls, c) == NULL);
-        CHECK(strstr(world.LastLog, "still being loaded") != NULL);
+        /* Its import of the same name, while it is being loaded: not given,
+         * so its names are missing, as the loader counts them. */
+        CHECK(WkLibLoad(world.List, world.Cycle, "C:\\WINDOWS\\WINWDM\\", depth, 1, &calls, c) == NULL);
+        CHECK(strstr(world.LastLog, "a cycle") != NULL);
+        *missing = 1;
     }
+    if (named(path, world.CycleA) && !WkLibLoad(world.List, world.CycleB, "C:\\WINDOWS\\WINWDM\\", depth, 1, &calls, c))
+        *missing = 1;
+    if (named(path, world.CycleB) && !WkLibLoad(world.List, world.CycleA, "C:\\WINDOWS\\WINWDM\\", depth, 1, &calls, c))
+        *missing = 1;
     *base = malloc(size);
     memcpy(*base, bytes, size);
     *mapped = size;
     *pages = 0x1000 + (unsigned long)world.Maps;
-    *missing = named(path, world.Unlinked) ? 2 : 0;
     world.ExpectedInit = *base + CODE + 0x10;
     return 0;
 }
@@ -253,67 +265,95 @@ static void testLoad(void)
     world.Unlinked = "unlinked.sys";
     world.NoInit = "noinit.sys";
     world.Cycle = "cycle.sys";
+    world.CycleA = "cyca.sys";
+    world.CycleB = "cycb.sys";
+    world.ForwardInit = "fwdinit.sys";
 
     /* Loaded from the folder, linked one deeper, DllInitialize once. */
-    a = WkLibLoad(&list, "hidclass.sys", f, 0, &calls, NULL);
+    a = WkLibLoad(&list, "hidclass.sys", f, 0, 1, &calls, NULL);
     CHECK(a && a->State == WK_LIB_READY && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\hidclass.sys"));
     CHECK(world.Reads == 1 && world.Frees == 1 && world.Maps == 1 && world.Inits == 1 && world.LastDepth == 1);
     CHECK(strstr(world.LastLog, "DllInitialize succeeded") != NULL);
     CHECK(a && WkLibExport(a->Base, a->Size, "HidRegisterMinidriver", 0, 0, &forwarded) == a->Base + CODE);
     /* The same library for the next importer, by any case, with no read. */
-    b = WkLibLoad(&list, "HIDCLASS.SYS", f, 2, &calls, NULL);
+    b = WkLibLoad(&list, "HIDCLASS.SYS", f, 2, 1, &calls, NULL);
     CHECK(b == a && world.Reads == 1 && world.Inits == 1 && world.Maps == 1);
     /* Not found: refused once, then refused with no second look. */
-    CHECK(!WkLibLoad(&list, "absent.sys", f, 0, &calls, NULL));
+    CHECK(!WkLibLoad(&list, "absent.sys", f, 0, 1, &calls, NULL));
     CHECK(strstr(world.LastLog, "not found") != NULL && world.Reads == 1);
     world.Logs = 0;
-    CHECK(!WkLibLoad(&list, "ABSENT.SYS", f, 0, &calls, NULL) && world.Logs == 0 && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\absent.sys"));
+    CHECK(!WkLibLoad(&list, "ABSENT.SYS", f, 0, 1, &calls, NULL) && world.Logs == 0 && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\absent.sys"));
     /* Structured exceptions: refused before it is mapped, its bytes freed. */
-    CHECK(!WkLibLoad(&list, "seh.sys", f, 0, &calls, NULL));
+    CHECK(!WkLibLoad(&list, "seh.sys", f, 0, 1, &calls, NULL));
     CHECK(world.Maps == 1 && world.Frees == world.Reads && strstr(world.LastLog, "structured exceptions"));
     /* Refused by the mapping: nothing to give back. */
-    CHECK(!WkLibLoad(&list, "bad.sys", f, 0, &calls, NULL));
+    CHECK(!WkLibLoad(&list, "bad.sys", f, 0, 1, &calls, NULL));
     CHECK(world.Maps == 2 && world.Unmaps == 0 && strstr(world.LastLog, "not a valid image"));
     /* Names it cannot link: given back, never initialised. */
-    CHECK(!WkLibLoad(&list, "unlinked.sys", f, 0, &calls, NULL));
+    CHECK(!WkLibLoad(&list, "unlinked.sys", f, 0, 1, &calls, NULL));
     CHECK(world.Maps == 3 && world.Unmaps == 1 && world.Inits == 1 && strstr(world.LastLog, "cannot be linked"));
     /* No DllInitialize: loaded all the same. */
-    a = WkLibLoad(&list, "noinit.sys", f, 0, &calls, NULL);
+    a = WkLibLoad(&list, "noinit.sys", f, 0, 1, &calls, NULL);
     CHECK(a && a->State == WK_LIB_READY && world.Inits == 1 && strstr(world.LastLog, "no DllInitialize"));
     /* DllInitialize fails: kept mapped (its code ran), not used, not retried. */
     world.InitStatus = (long)0xC0000001L;
-    CHECK(!WkLibLoad(&list, "initfail.sys", f, 0, &calls, NULL));
+    CHECK(!WkLibLoad(&list, "initfail.sys", f, 0, 1, &calls, NULL));
     CHECK(world.Inits == 2 && world.Unmaps == 1 && strstr(world.LastLog, "DllInitialize failed"));
-    CHECK(!WkLibLoad(&list, "initfail.sys", f, 0, &calls, NULL) && world.Inits == 2);
+    CHECK(!WkLibLoad(&list, "initfail.sys", f, 0, 1, &calls, NULL) && world.Inits == 2);
     world.InitStatus = 0;
-    /* A cycle: the inner import is not given; the outer load goes on. */
-    a = WkLibLoad(&list, "cycle.sys", f, 0, &calls, NULL);
-    CHECK(a && a->State == WK_LIB_READY);
+    /* A cycle: the inner import is not given, so the library is refused,
+     * given back and never initialised; two libraries that import each
+     * other are both refused. */
+    {
+        int maps = world.Maps, unmaps = world.Unmaps, inits = world.Inits;
+        CHECK(!WkLibLoad(&list, "cycle.sys", f, 0, 1, &calls, NULL));
+        CHECK(world.Maps == maps + 1 && world.Unmaps == unmaps + 1 && world.Inits == inits);
+        CHECK(!WkLibLoad(&list, "cyca.sys", f, 0, 1, &calls, NULL));
+        CHECK(world.Maps == maps + 3 && world.Unmaps == unmaps + 3 && world.Inits == inits);
+        b = WkLibFind(list, "cycb.sys");
+        a = WkLibFind(list, "cyca.sys");
+        CHECK(a && b && a->State == WK_LIB_REFUSED && b->State == WK_LIB_REFUSED);
+    }
+    /* A forwarded DllInitialize: refused and given back, none of it run. */
+    {
+        int unmaps = world.Unmaps, inits = world.Inits;
+        CHECK(!WkLibLoad(&list, "fwdinit.sys", f, 0, 1, &calls, NULL));
+        CHECK(world.Unmaps == unmaps + 1 && world.Inits == inits && strstr(world.LastLog, "forwarded"));
+    }
+    /* Where no library may be loaded (the first stage): one loaded is given,
+     * none is loaded, nothing is recorded. */
+    {
+        int reads = world.Reads;
+        CHECK(WkLibLoad(&list, "hidclass.sys", f, 0, 0, &calls, NULL) != NULL);
+        CHECK(!WkLibLoad(&list, "notyet.sys", f, 0, 0, &calls, NULL) && world.Reads == reads);
+        CHECK(!WkLibFind(list, "notyet.sys") && strstr(world.LastLog, "not loaded yet"));
+        CHECK(WkLibLoad(&list, "notyet.sys", f, 0, 1, &calls, NULL) != NULL);
+    }
     /* Depth: at the limit it is not loaded and not recorded, so a shallower
      * import later loads it. */
-    CHECK(!WkLibLoad(&list, "deep.sys", f, WK_LIB_DEPTH, &calls, NULL) && strstr(world.LastLog, "too deep"));
+    CHECK(!WkLibLoad(&list, "deep.sys", f, WK_LIB_DEPTH, 1, &calls, NULL) && strstr(world.LastLog, "too deep"));
     CHECK(!WkLibFind(list, "deep.sys"));
-    a = WkLibLoad(&list, "deep.sys", f, WK_LIB_DEPTH - 1, &calls, NULL);
+    a = WkLibLoad(&list, "deep.sys", f, WK_LIB_DEPTH - 1, 1, &calls, NULL);
     CHECK(a && world.LastDepth == WK_LIB_DEPTH);
     /* Names that are not file names, and no folder: not looked for. */
     world.Logs = 0;
-    CHECK(!WkLibLoad(&list, "..\\SYSTEM\\hidclass.sys", f, 0, &calls, NULL) && world.Logs == 1);
-    CHECK(!WkLibLoad(&list, "other.sys", "", 0, &calls, NULL) && strstr(world.LastLog, "folder is not known"));
-    CHECK(!WkLibLoad(&list, "other.sys", NULL, 0, &calls, NULL) && !WkLibFind(list, "other.sys"));
+    CHECK(!WkLibLoad(&list, "..\\SYSTEM\\hidclass.sys", f, 0, 1, &calls, NULL) && world.Logs == 1);
+    CHECK(!WkLibLoad(&list, "other.sys", "", 0, 1, &calls, NULL) && strstr(world.LastLog, "folder is not known"));
+    CHECK(!WkLibLoad(&list, "other.sys", NULL, 0, 1, &calls, NULL) && !WkLibFind(list, "other.sys"));
     /* A path that does not fit: refused and recorded. */
     {
         char longFolder[WK_LIB_PATH_CHARS];
         memset(longFolder, 'F', sizeof(longFolder) - 8);
         longFolder[sizeof(longFolder) - 8] = 0;
-        CHECK(!WkLibLoad(&list, "toolong.sys", longFolder, 0, &calls, NULL) && strstr(world.LastLog, "too long"));
+        CHECK(!WkLibLoad(&list, "toolong.sys", longFolder, 0, 1, &calls, NULL) && strstr(world.LastLog, "too long"));
         b = WkLibFind(list, "toolong.sys");
         CHECK(b && b->State == WK_LIB_REFUSED);
     }
     /* No memory for its record: not recorded, loaded once memory is there. */
     world.FailAllocate = 1;
-    CHECK(!WkLibLoad(&list, "later.sys", f, 0, &calls, NULL) && !WkLibFind(list, "later.sys"));
+    CHECK(!WkLibLoad(&list, "later.sys", f, 0, 1, &calls, NULL) && !WkLibFind(list, "later.sys"));
     world.FailAllocate = 0;
-    CHECK(WkLibLoad(&list, "later.sys", f, 0, &calls, NULL) != NULL);
+    CHECK(WkLibLoad(&list, "later.sys", f, 0, 1, &calls, NULL) != NULL);
     CHECK(world.Frees == world.Reads);
 }
 
@@ -326,7 +366,8 @@ int main(void)
     if (failures) { printf("FAIL: %d of %d library checks\n", failures, checks); return 1; }
     printf("PASS: %d library checks: names taken as file names, WINWDM's folder from StaticVxD or the Windows folder,\n"
         "exports by name and ordinal with forwarders and tables that do not fit refused, a library loaded once and\n"
-        "shared, refusals kept (not found, structured exceptions, not an image, names unlinked, DllInitialize failed,\n"
-        "path too long), a cycle, the depth limit, no memory; every file read freed.\n", checks);
+        "shared, refusals kept (not found, structured exceptions, not an image, names unlinked, DllInitialize failed\n"
+        "or forwarded, path too long), cycles of one and of two libraries, the depth limit, no memory for a record,\n"
+        "none loaded where loading is not allowed; every file read freed.\n", checks);
     return 0;
 }
