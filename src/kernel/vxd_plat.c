@@ -9,12 +9,6 @@
 #include "vxd_host.h"
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
-#include "vxd_ini31.h"
-
-/* The platform, chosen once at stage 2's start (record 0009, section 3.1). */
-static ULONG platformKind = WK_PLATFORM_NONE;
-ULONG WkPlatKind(VOID) { return platformKind; }
-static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -23,10 +17,6 @@ static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 #define PAGECONTIG 0x00000004UL
 #define PAGEFIXED 0x00000008UL
 #define HEAPZEROINIT 0x00000001UL
-#define PR_SYSTEM 0x80080000UL
-#define PR_FIXED 0x00000008UL
-#define PC_FIXED 0x00000008UL
-#define PC_WRITEABLE 0x00020000UL
 
 PVOID WkVmmHeapAllocate(ULONG bytes, ULONG flags);
 ULONG WkVmmHeapFree(PVOID address, ULONG flags);
@@ -37,19 +27,6 @@ ULONG WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
 ULONG WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
 ULONG WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
 ULONG WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageDecommit(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags);
-LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCloseKey(WK_HKEY key);
-LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
-LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
-LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
-LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
-    PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes);
 ULONG WkVmmSystemTime(VOID);
 ULONG WkVmmScheduleEvent(VOID);
 VOID WkVmmCancelEvent(ULONG handle);
@@ -296,67 +273,8 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
     return linear == 0xffffffffUL ? NULL : (PVOID)linear;
 }
 
-/* Scattered frames: one commit per frame, since PC_INCR only serves a
- * physically consecutive run. */
-PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
-{
-    ULONG linear, page, i;
-    /* Refused on VMM 3.x, which has no _PageReserve (record 0009, question 71). */
-    if (!count || win3x()) return NULL;
-    linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
-    if (linear == 0xffffffffUL || !linear) return NULL;
-    page = linear >> 12;
-    for (i = 0; i < count; ++i)
-        if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_FIXED | PC_WRITEABLE)) {
-            if (i) WkVmmPageDecommit(page, i, 0);
-            WkVmmPageFree(linear, 0);
-            return NULL;
-        }
-    return (PVOID)linear;
-}
-
-VOID WkPlatUnmapFrames(PVOID address, ULONG count)
-{
-    if (!address) return;
-    WkVmmPageDecommit((ULONG)address >> 12, count, 0);
-    WkVmmPageFree((ULONG)address, 0);
-}
-
-/* ----------------------------------------------------------- registry */
-
-LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
-{
-    if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
-    return WkVmmRegOpenKey(parent, subkey, result);
-}
-LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
-{
-    if (win3x()) return WkIni31RegCreateKey(parent, subkey, result);
-    return WkVmmRegCreateKey(parent, subkey, result);
-}
-LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : WkVmmRegCloseKey(key); }
-LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
-{
-    if (win3x()) return WkIni31RegQueryValue(key, name, type, data, bytes);
-    return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
-}
-LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
-{
-    if (win3x()) return WkIni31RegSetValue(key, name, type, data, bytes);
-    return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
-}
-LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return win3x() ? WkIni31RegDeleteValue(key, name) : WkVmmRegDeleteValue(key, name); }
-LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return win3x() ? WkIni31RegDeleteKey(parent, subkey) : WkVmmRegDeleteKey(parent, subkey); }
-LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
-{
-    if (win3x()) return WkIni31RegEnumKey(key, index, name, chars);
-    return WkVmmRegEnumKey(key, index, name, chars);
-}
-LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
-{
-    if (win3x()) return WkIni31RegEnumValue(key, index, name, nameChars, type, data, bytes);
-    return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
-}
+/* WkPlatMapFrames, WkPlatUnmapFrames and the WkPlatReg* functions are in
+ * vxd_plat31.c, routed by the platform (record 0009, sections 3.2 and 3.4). */
 
 /* ----------------------------------------------------------- contexts */
 
@@ -512,21 +430,10 @@ VOID WkPlatFileWorkerWake(VOID)
 
 int WkStage2Init(void)
 {
-    ULONG refused;
     if (started) return 1;
-    /* Get_VMM_Version first: nothing outside VMM 3.0's table is called
-     * before the platform is chosen (record 0009, section 3.1). */
-    if (platformKind == WK_PLATFORM_NONE) {
-        platformKind = WkPlat31Choose(WkVmmGetVersion());
-        if (platformKind == WK_PLATFORM_NONE) {
-            WkPlatDebug("WINWDM: stage 2 not started: the VMM is not 3.x or 4.x\r\n");
-            return 0;
-        }
-        if (win3x()) {
-            WkPlat31ReadSettings(WkVmm31ProfileFirst, WkVmm31ProfileNext, &refused);
-            WkPlatDebug("WINWDM: the Windows 3.x platform, settings from [WINWDM]\r\n");
-        }
-    }
+    /* The platform first: nothing outside VMM 3.0's table is called
+     * before it is chosen (record 0009, section 3.1). */
+    if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
@@ -564,6 +471,6 @@ void WkStage2Exit(void)
     if (passEvent) WkVmmCancelEvent(passEvent);
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
-    if (win3x()) WkIni31Reset();
+    WkPlat31Exit();
     WkPlatRestore(token);
 }

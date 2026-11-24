@@ -18,8 +18,18 @@
 /* The platform for a Get_Vmm_Version answer (AH.AL). */
 ULONG WkPlat31Choose(ULONG version);
 
-/* The platform chosen at stage 2's start; WK_PLATFORM_NONE before. */
+/* The platform chosen at stage 2's start; WK_PLATFORM_NONE before, and
+ * after a version that is neither. */
 ULONG WkPlatKind(VOID);
+
+/* Stage 2's first step (Device_Init): Get_VMM_Version, the platform for it,
+ * and on VMM 3.x the settings read from SYSTEM.INI. Asked once: a later call
+ * returns the platform already chosen, a refused version staying refused,
+ * and calls no service. */
+ULONG WkPlat31Start(VOID);
+
+/* System_Exit: the settings freed on VMM 3.x; the platform stays chosen. */
+VOID WkPlat31Exit(VOID);
 
 /* Get_Profile_String and Get_Next_Profile_String: the value, or NULL when
  * the carry is set. Initialisation services: Device_Init only. */
