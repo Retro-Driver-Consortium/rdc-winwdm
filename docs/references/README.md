@@ -62,9 +62,9 @@ An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Serve
 
 The interfaces of the VMM of Windows 3.0 and 3.1 and their PCI access. Design record 0009 takes from these kits the VMM's and VPICD's service numbers (each table counted as a build of the kit takes it, no symbol defined), the page allocation flags and `VPICD_IRQ_Descriptor`'s fields and options; facts only, nothing copied.
 
-The Windows 3.0 DDK: ten 5.25-inch floppy images, `Vdk1.img` (SHA-256 `a74dff200c5a9be7a2a35d7c7f2198f57980106a188ab8d7988f40a3e5590d88`, 1,228,800 bytes) and `Vdk2.img`, `disk01.img` to `disk08.img`; their source is a WinWorld archive (the note that came with them names that site), its address not recorded. The files are compressed (SZDD) on the images and were expanded with 7-Zip.
+The Windows 3.0 DDK: ten 5.25-inch floppy images, `Vdk1.img` (SHA-256 `a74dff200c5a9be7a2a35d7c7f2198f57980106a188ab8d7988f40a3e5590d88`, 1,228,800 bytes) and `Vdk2.img`, `disk01.img` to `disk08.img`; the Windows 3.0 DDK prerelease, from https://winworldpc.com/product/windows-sdk-ddk/windows-30 ; the note that comes with the set names https://archive.org/details/ibm-wgam-wbiz-collection as its source and says it was not dumped from original media. The files are compressed (SZDD) on the images and were expanded with 7-Zip.
 
-The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6ea5ea7f77e8075dfa864fe0872abb0d0cde45b0e9d00e5e523`; its source is a WinWorld archive (the same kind of note), its address not recorded.
+The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6ea5ea7f77e8075dfa864fe0872abb0d0cde45b0e9d00e5e523`, from https://winworldpc.com/product/windows-sdk-ddk/windows-31 .
 
 | Kit | File | SHA-256 | Taken from it |
 |---|---|---|---|
