@@ -29,4 +29,46 @@ static inline int WhInterfaceNumber(const unsigned short *text, unsigned long ch
     *number = value;
     return 1;
 }
+
+/* A thread of the host's own, which must have ended before the host's image
+ * can go. Its handle is kept until a reference to its object is, and a thread
+ * whose object could not be referenced is waited for by the handle. */
+typedef struct {
+    void *Context;
+    long (*Reference)(void *context, void *handle, void **object);   /* NTSTATUS */
+    void (*Tell)(void *context);                                     /* asks it to end */
+    void (*WaitObject)(void *context, void *object);                 /* waits, lets the reference go */
+    void (*WaitHandle)(void *context, void *handle);
+    void (*Close)(void *context, void *handle);
+} WH_OWN_THREAD_OPS;
+typedef struct { void *Handle, *Object; } WH_OWN_THREAD;
+
+/* Takes the thread whose handle is given; the status of the reference. */
+static inline long WhOwnThreadTake(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread, void *handle)
+{
+    long status;
+    thread->Object = 0;
+    status = ops->Reference(ops->Context, handle, &thread->Object);
+    if (status >= 0) {
+        ops->Close(ops->Context, handle);
+        thread->Handle = 0;
+    } else {
+        thread->Object = 0;
+        thread->Handle = handle;
+    }
+    return status;
+}
+
+/* Tells it to end and returns when it has. */
+static inline void WhOwnThreadEnd(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread)
+{
+    if (!thread->Object && !thread->Handle) return;
+    ops->Tell(ops->Context);
+    if (thread->Object) ops->WaitObject(ops->Context, thread->Object);
+    else {
+        ops->WaitHandle(ops->Context, thread->Handle);
+        ops->Close(ops->Context, thread->Handle);
+    }
+    thread->Object = thread->Handle = 0;
+}
 #endif

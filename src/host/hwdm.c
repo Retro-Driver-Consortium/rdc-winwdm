@@ -96,41 +96,53 @@ typedef NTSTATUS (NTAPI *CREATE_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HAND
 static ULONG priorityAt;
 static KEVENT verified;
 
+typedef NTSTATUS (NTAPI *WAIT_HANDLE)(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
+static WAIT_HANDLE waitHandle;         /* NT 3.1 exports it as NtWaitForSingleObject alone */
+
+/* The host's own threads (hpure.h): the system's side. */
+static long ownReference(void *context, void *handle, void **object)
+{
+    (void)context;
+    return ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, object, NULL);
+}
+static void ownWaitObject(void *context, void *object)
+{
+    (void)context;
+    KeWaitForSingleObject(object, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(object);
+}
+static void ownWaitHandle(void *context, void *handle) { (void)context; waitHandle(handle, FALSE, NULL); }
+static void ownClose(void *context, void *handle) { (void)context; ZwClose(handle); }
+
 static VOID NTAPI verifiedThread(PVOID context)
 {
     (void)context;
     KeWaitForSingleObject(&verified, Executive, KernelMode, FALSE, NULL);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
+static void verifiedTell(void *context) { (void)context; KeSetEvent(&verified, IO_NO_INCREMENT, FALSE); }
+static const WH_OWN_THREAD_OPS verifiedOps = { NULL, ownReference, verifiedTell, ownWaitObject, ownWaitHandle, ownClose };
 
 /* Real-time priorities, which are neither boosted nor lowered, on a thread
- * that waits and that nobody else knows. */
+ * that waits and that nobody else knows. It has ended when this returns. */
 static BOOLEAN verifyPriority(ULONG at)
 {
     static const UCHAR tried[] = { 17, 30, 19, 27 };
     SET_PRIORITY set = (SET_PRIORITY)WhSystemRoutine("KeSetPriorityThread");
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
     HANDLE handle;
-    PVOID thread;
+    WH_OWN_THREAD thread;
     ULONG i;
     BOOLEAN ok = FALSE;
-    NTSTATUS status;
-    if (!set || !create) return FALSE;
+    if (!set || !create || !waitHandle) return FALSE;
     KeInitializeEvent(&verified, NotificationEvent, FALSE);
     if (!NT_SUCCESS(create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, verifiedThread, NULL))) return FALSE;
-    status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &thread, NULL);
-    ZwClose(handle);
-    if (NT_SUCCESS(status)) {
+    if (NT_SUCCESS(WhOwnThreadTake(&verifiedOps, &thread, handle)))
         for (i = 0, ok = TRUE; ok && i < sizeof(tried); ++i) {
-            set(thread, tried[i]);
-            ok = ((volatile UCHAR *)thread)[at] == tried[i];
+            set(thread.Object, tried[i]);
+            ok = ((volatile UCHAR *)thread.Object)[at] == tried[i];
         }
-    }
-    KeSetEvent(&verified, IO_NO_INCREMENT, FALSE);
-    if (NT_SUCCESS(status)) {
-        KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL);
-        ObDereferenceObject(thread);
-    }
+    WhOwnThreadEnd(&verifiedOps, &thread);
     return ok;
 }
 
@@ -147,9 +159,8 @@ static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
  * IoSetDeviceInterfaceState that makes the change, where the device may not
  * have started, and not in a system worker, which a driver's start may wait
  * for. */
-typedef NTSTATUS (NTAPI *WAIT_HANDLE)(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
 static KEVENT noticesEvent;
-static PVOID noticesThreadObject;
+static WH_OWN_THREAD notices;
 static volatile BOOLEAN noticesStop;
 
 static VOID NTAPI noticesThread(PVOID context)
@@ -167,17 +178,23 @@ static VOID NTAPI noticesThread(PVOID context)
 }
 
 VOID WhNoticesPending(VOID) { KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE); }
+static void noticesTell(void *context)
+{
+    (void)context;
+    noticesStop = TRUE;
+    KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
+}
+static const WH_OWN_THREAD_OPS noticesOps = { NULL, ownReference, noticesTell, ownWaitObject, ownWaitHandle, ownClose };
 
 /* At the host's start, before any hosted driver is loaded. */
 NTSTATUS WhWdmInit(VOID)
 {
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
-    /* NT 3.1 exports it by this name alone. */
-    WAIT_HANDLE wait = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     PIMAGE_NT_HEADERS nt = WhImageHeaders(WhFindModule("ntoskrnl.exe")->Base);
     HANDLE handle;
     NTSTATUS status;
     ULONG i;
+    waitHandle = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
         if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
             verifyPriority(priorities[i].At)) priorityAt = priorities[i].At;
@@ -185,29 +202,17 @@ NTSTATUS WhWdmInit(VOID)
           priorityAt ? "its byte" : "not known", priorityAt);
     KeInitializeEvent(&noticesEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&WhInterfaceLock, SynchronizationEvent, TRUE);
-    if (!create || !wait) return STATUS_PROCEDURE_NOT_FOUND;
+    if (!create || !waitHandle) return STATUS_PROCEDURE_NOT_FOUND;
     status = create(&handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, noticesThread, NULL);
     if (!NT_SUCCESS(status)) return status;
-    status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &noticesThreadObject, NULL);
-    if (!NT_SUCCESS(status)) {
-        /* Its end is waited for by its handle, so that the host can go. */
-        noticesStop = TRUE;
-        KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
-        wait(handle, FALSE, NULL);
-    }
-    ZwClose(handle);
+    status = WhOwnThreadTake(&noticesOps, &notices, handle);
+    if (!NT_SUCCESS(status)) WhOwnThreadEnd(&noticesOps, &notices);   /* by its handle, so that the host can go */
     return status;
 }
 
 /* The host's load has failed after WhWdmInit: the thread ends before the
  * image goes. */
-VOID WhWdmExit(VOID)
-{
-    noticesStop = TRUE;
-    KeSetEvent(&noticesEvent, IO_NO_INCREMENT, FALSE);
-    KeWaitForSingleObject(noticesThreadObject, Executive, KernelMode, FALSE, NULL);
-    ObDereferenceObject(noticesThreadObject);
-}
+VOID WhWdmExit(VOID) { WhOwnThreadEnd(&noticesOps, &notices); }
 
 /* ------------------------------------------------------------------ */
 /* Formats                                                             */
