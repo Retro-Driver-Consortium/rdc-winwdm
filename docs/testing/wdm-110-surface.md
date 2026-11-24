@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0005 (roadmap task 1.4, in part). Every guest reading here is on QEMU and was taken once: single readings. Captured evidence is under `docs/testing/evidence/`.
+What was read for design record 0005 (roadmap task 1.4, in part). Every guest reading here is on QEMU. Each was taken once, but for those whose section says they were taken again. Captured evidence is under `docs/testing/evidence/`.
 
 ## 1. What was read, on what
 
@@ -58,6 +58,8 @@ At `8be11d8` `make check` passed the same way, with these programs new or longer
 
 The host tests run the interlocked routines without their locks (the test is not an i386 program); the locks are read in the guests only, on one processor and, on NT 4.0, on two. What no test and no reading had at `abca17d` (`MmProbeAndLockProcessPages`, `IoOpenDeviceInterfaceRegistryKey`, the structured exceptions on NT) is in section 4.5.
 
+At `941abbc` (section 4.7) `make check` passed again, with these changed: `wdmsvc_test` 53 checks (the notices' queue and their order, an arrival held for its device's start, one dropped with its device, unregistering inside a call and while another thread's call runs without waiting), `vmm_pnplife_test` 242, `hpure_test` 5 (the finder of the priority's byte is gone).
+
 ## 4. Guest readings
 
 `WKW110.SYS` imports every one of the 354 names and calls a selection through its import table: 28 checks, printed one a line. `HOSTCTL selftest` runs the host's own checks; its one failure in every reading below, `IoGetDeviceInterfaces(KSCATEGORY_AUDIO)`, asks for an audio driver's interface, and no audio driver was installed.
@@ -95,7 +97,7 @@ As `docs/testing/vmm-stage-2.md`, section 4, sets a guest up, with a devnode key
 
 ### 4.5 NT 3.1 to 4.0 at `8be11d8`, NT 4.0 with two processors as well
 
-The second part of record 0005 (sections 3.5 to 3.7), in the arrangement of section 4.3, each reading single but the two-processor one. The two-processor NT 4.0 is the same installation with the multiprocessor kernel and HAL of its own CD chosen in `boot.ini` (`NTKRNLMP.EXE`, `HALMPS.DLL`; rdc-usb-windows' `tests/guests/nt/lifecycle`), on QEMU with `-smp 2,sockets=2,cores=1,threads=1`; the guest's count of processors was 2. `WKW110.SYS` now makes 60 checks on NT: to the 28 it adds a thread's priority asked while the thread changes it, keys, directories, a view of physical memory, `MmProbeAndLockProcessPages`, interfaces with their list, alias and registry key, notification, and ten of structured exceptions, taken by a frame of the thread's own chain at FS:[0] and unwound with `RtlUnwind`, as a compiler's `__try` does.
+The second part of record 0005 (sections 3.5 to 3.7), in the arrangement of section 4.3, each taken once but the two-processor one, taken as said under the table. The two-processor NT 4.0 is the same installation with the multiprocessor kernel and HAL of its own CD chosen in `boot.ini` (`NTKRNLMP.EXE`, `HALMPS.DLL`; rdc-usb-windows' `tests/guests/nt/lifecycle`), on QEMU with `-smp 2,sockets=2,cores=1,threads=1`; the guest's count of processors was 2. `WKW110.SYS` now makes 60 checks on NT: to the 28 it adds a thread's priority asked while the thread changes it, keys, directories, a view of physical memory, `MmProbeAndLockProcessPages`, interfaces with their list, alias and registry key, notification, and ten of structured exceptions, taken by a frame of the thread's own chain at FS:[0] and unwound with `RtlUnwind`, as a compiler's `__try` does.
 
 | File | SHA-256 | Read on |
 |---|---|---|
@@ -130,6 +132,30 @@ As section 4.4, on a fresh overlay for each reading.
 - **All 354 names** (`WKW110.SYS`): stage 2 mapped the image and named the 10 missing imports, the two groups of record 0005, section 3.6, and did not call `DriverEntry`.
 
 Evidence: `evidence/wdm-110b-osr2.txt`, `evidence/wdm-110b-osr2-refused.txt`.
+
+### 4.7 Notification told later, and the priority by the kernel's file: `abdb735` and `941abbc`
+
+Record 0005, sections 3.5 and 3.7, as changed after independent review: a notice waits for its device's start and is told in order from a thread of the host's (NT) or the PnP thread (Windows 95), unregistering does not wait, and the priority's place is known by the kernel's image and verified at PASSIVE_LEVEL. `WKW110.SYS` makes one check more, an interface enabled in `AddDevice`: 61 on NT, 52 on Windows 95. The guests and arrangement are those of sections 4.5 and 4.6; each reading was taken once, NT 3.1's once with each host.
+
+| File | SHA-256 | Read on |
+|---|---|---|
+| `WDMHOST.SYS` at `abdb735` | `7da36511ab2d7bf21a832c481fd6f9b0e5a2e5635464e719c11491c0de2dbf6c` | NT 3.1 (the first), 3.5, 3.51, 4.0 |
+| `WDMHOST.SYS` at `941abbc` | `d93ce097e756972c8e40f7dbf215d056b5fbcedf6ee43526841b26e9112284d6` | NT 3.1 (the second) |
+| `WKW110.SYS`, the same at both | `601e1f8d3a2da6291052af8ae0a40799c40d37ae7bf03062bf943b180ac01e94` | NT, and Windows 95's refusal |
+| `WINWDM.386` at `abdb735` | `3d16f9b533e68b3f0e7a77ffc375c922e6f3725e4ed239c29b5db064bdb80a0e` | Windows 95 |
+| `WKW110V.SYS` at `abdb735` | `84e183e54b0ea3bae6ab8fdd40039524c1f76951af16a683d61f8e9ac70ad20d` | Windows 95 |
+
+| | NT 3.1, first | NT 3.1, second | NT 3.5 | NT 3.51 | NT 4.0 | NT 4.0, two processors | Windows 95 OSR2 |
+|---|---|---|---|---|---|---|---|
+| Kernel image: stamp, checksum | 2c921d20 000c519c | 2c921d20 000c519c | 2e6a07f7 000bcfce | 2fc653bc 000cec3e | 3255a915 000d90d0 | 3255a937 000e76ab | - |
+| The priority's byte | not known | 1cd | 1a1 | 2f | 33 | 33 | - |
+| Names imported | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 354, 0 null | 344, 0 missing |
+| Checks | 61, 2 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 61, 0 failed | 52, 0 failed |
+| Told before the device's start; after | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 | 0; 1 |
+
+The installed NT 3.1's kernel, from its diskettes, is not the file NT 3.1's entry was read from, so the first host did not know it: the service answered 0, and the two checks of a priority failed as the limit says (the self-test's priority check with them). The installed file, whole in the disk image and its checksum good, has the same code at `KeSetPriorityThread` and the byte at the same place, and `941abbc` adds it. The one failure left of the host's self-test is the audio interface, as before. All 354 names on Windows 95 were refused as in section 4.6.
+
+Evidence: `evidence/wdm-110b-nt31-debugcon.txt` (the second), `wdm-110b-nt31-unknown-debugcon.txt` (the first), and the other files of sections 4.5 and 4.6, which are now of these images; those of `8be11d8` are in the history.
 
 ## 5. Not read
 
