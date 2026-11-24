@@ -1,0 +1,9 @@
+INF settings: 3 value(s) for 3 hardware ID(s) of wkbus.inf; Function 1 for 3, Function 0 for 0
+installed wkbus: \SystemRoot\System32\drivers\wkbus.sys
+  hardware ID PCI\VEN_1B36&DEV_0005
+  hardware ID PCI\VEN_1234&DEV_11E8
+  hardware ID WKBUS\CHILD
+INF settings: 2 value(s) for 2 hardware ID(s) of wkfilt.inf; Function 1 for 0, Function 0 for 2
+installed wkfilt: \SystemRoot\System32\drivers\wkbus.sys
+  hardware ID PCI\VEN_1B36&DEV_0001&CC_0604
+  hardware ID WKBUS\CHILD
