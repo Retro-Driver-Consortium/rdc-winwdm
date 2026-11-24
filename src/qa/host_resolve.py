@@ -2,7 +2,7 @@
 
 For each import list and each system, every name is resolved in the order of
 src/host/hexport.c: the host's override table and its HAL configuration
-calls first, on NT 3.1 to 3.51 its exact interlocked routines too and on
+calls first, on NT 3.1 to 3.51 its exact interlocked routines and its formatters too and on
 NT 3.1 its critical region routines, then the
 running kernel's and HAL's own exports, then the host's fallback tables; a name none of them has would make the host refuse the
 image. The host's tables are read from src/host/*.c; the systems' exports
@@ -88,6 +88,7 @@ def main():
     args = parser.parse_args()
     first = host_table("WhKernelOverride") | host_table("halBusData")
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
+    exact |= host_table("WhNt3Formats")          # the same
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
     fallback = set()
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",

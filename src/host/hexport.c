@@ -3,7 +3,7 @@
 #include "../kernel/wdmsvc.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
-extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[];
+extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -33,6 +33,16 @@ static PVOID lookup(const WH_EXPORT *table, const char *name)
     return NULL;
 }
 
+static BOOLEAN listed(const WH_EXPORT *table, const char *name)
+{
+    for (; table->Name; ++table) {
+        const char *a = table->Name, *b = name;
+        while (*a && *a == *b) ++a, ++b;
+        if (!*a && !*b) return TRUE;
+    }
+    return FALSE;
+}
+
 static PVOID real(const char *module, const char *name)
 {
     WH_MODULE *m = WhFindModule(module);
@@ -45,6 +55,7 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if ((p = lookup(WhKernelOverride, name))) return p;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
+        if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
         if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;
         if ((p = lookup(halBusData, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;

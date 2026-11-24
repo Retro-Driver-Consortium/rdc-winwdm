@@ -84,6 +84,20 @@ static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
 }
 
 /* ------------------------------------------------------------------ */
+/* Formats                                                             */
+/* ------------------------------------------------------------------ */
+
+/* The formatters NT 3.1 to 3.51 export do not know I64, which a WDM 1.10
+ * driver prints with (read: docs/testing/wdm-110-surface.md, section 4.2);
+ * there the portable ones are taken first (hexport.c). Names only: the
+ * addresses are the portable table's. */
+const WH_EXPORT WhNt3Formats[] = {
+    { "sprintf", NULL }, { "_snprintf", NULL }, { "vsprintf", NULL }, { "_vsnprintf", NULL },
+    { "swprintf", NULL }, { "_snwprintf", NULL }, { "_vsnwprintf", NULL },
+    { NULL, NULL }
+};
+
+/* ------------------------------------------------------------------ */
 /* Exceptions                                                          */
 /* ------------------------------------------------------------------ */
 
