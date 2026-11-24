@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was run for design record 0008 (the five file names of record 0005's section 3.6 on the VMM backend). Host tests only: the guest readings of record 0008, section 5, wait for the combined guest round and are not read here.
+What was run for design record 0008 (the five file names of record 0005's section 3.6 on the VMM backend). Host tests, and in section 4 readings on Windows 3.1 that the file services leave Windows 3.x running; the guest readings of record 0008, section 5, wait for the combined guest round and are not read here.
 
 ## 1. The host test
 
@@ -25,4 +25,18 @@ What was run for design record 0008 (the five file names of record 0005's sectio
 
 ## 3. Not read
 
-No guest was run: whether VWIN32's DDB on Windows 95 retail and OSR2 counts `_VWIN32_CreateRing0Thread`, whether the worker starts, and a test driver's files under the Windows folder are the guest readings of record 0008, section 5, for the combined round.
+No Windows 95 guest was run: whether VWIN32's DDB on Windows 95 retail and OSR2 counts `_VWIN32_CreateRing0Thread`, whether the worker starts, and a test driver's files under the Windows folder are the guest readings of record 0008, section 5, for the combined round.
+
+## 4. Windows 3.1: the file worker's start
+
+Since the file services came in, stage 2 starts the file worker at `Init_Complete` on every system (`WkStage2InitComplete`, `WkFileStart`), and `WkPlatFileWorkerStart` looked for VWIN32 with `Get_DDB` (10146h), a service that VMM 3.x does not have: the Windows 3.0 and 3.1 DDKs' `VMM.INC` list 209 and 242 VMM services, the last at 100D0h and 100F1h. Since then `Get_DDB` is called only when `Get_VMM_Version` answers 4.00 or above (`ddbOf` in `src/kernel/vxd_plat.c`), and below that no VxD is found by name, so the worker's start is refused as record 0008, section 1, has it for Windows 3.x.
+
+Read on Windows 3.1 in QEMU 11.1.0 (TCG, `-cpu pentium`, 32 MB, IDE), one reading of each image: a qcow2 overlay of an installed MS-DOS and Windows 3.1 disk (SHA-256 `fbd528a8c7d89f527bb859485d2034537adf94c2aae84db0cc5256a7b907a869`, only read), the image copied to `C:\WDMQA\WINWDM.386` and a line `device=C:\WDMQA\WINWDM.386` put after `[386Enh]` in `SYSTEM.INI`, `WIN /3` typed at the prompt, port E9h captured, a screendump taken.
+
+| Image | `WINWDM.386` SHA-256 | Port E9h | Screen |
+|---|---|---|---|
+| `dev` | `8aa64c10c5c33390f9dc23d2b23b04650512e452f7484ce4246d8b90bb83fec7` | the kit's lines, "WINWDM: stage 2 started", "WINWDM PnP: Init_Complete: 0 devnode(s) owned" (`vmm-file-services/w31-dev-debugcon.txt`) | Program Manager |
+| the file services, before the check | `56852cd259741ed904598af8e719cf3161abaad3ece571c461c46dab2ce758f9` | the kit's lines and "WINWDM: stage 2 started", nothing after (`vmm-file-services/w31-before-debugcon.txt`) | "Invalid VxD dynamic link call to device number 0001, service 0146." (`vmm-file-services/w31-before.png`) |
+| with the check | `3eb02f2ab3a9b2cdc0d632bf4d07e5aeef5f99c626d786c5bbf0351dfcd11fd9` | as `dev`'s, with "WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread" and "WINWDM: no file worker; hosted drivers' files of the system's are refused" before the `Init_Complete` line (`vmm-file-services/w31-after-debugcon.txt`) | Program Manager (`vmm-file-services/w31-after.png`) |
+
+Single readings, Windows 3.1 only: Windows 3.0 and Windows for Workgroups 3.11 were not read with these images. The first log line names VWIN32 on a system that has none: the text is the Windows 95 path's and was not changed. Windows 95 with the check, where the version is 4.00 and the path is as before, was not read.

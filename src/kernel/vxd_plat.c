@@ -50,6 +50,7 @@ ULONG WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
 VOID WkVmmCancelTimeOut(ULONG handle);
 PCSTR WkVmmConfigDirectory(VOID);
 ULONG WkVmmGetDdb(PCSTR name);
+ULONG WkVmmGetVersion(VOID);
 ULONG WkVmmCreateSemaphore(ULONG tokens);
 VOID WkVmmDestroySemaphore(ULONG handle);
 VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
@@ -392,13 +393,23 @@ VOID WkPlatSwitch(PVOID from, PVOID to)
 
 const char *WkWindowsDirectory(void) { return windowsDirectory; }
 
+/* Get_DDB (10146h) is not in VMM 3.x's table: VMM.INC lists it after its
+ * WIN40SERVICES line, and with WIN31COMPAT the table ends at
+ * Get_Crit_Status_No_Block (100F1h). A call to it on Windows 3.x would be a
+ * dynamic link to a service that VMM lacks, so it is made on VMM 4.0 and later
+ * only, and below that no VxD is found by name. */
+static ULONG ddbOf(PCSTR padded)
+{
+    return WkVmmGetVersion() >= 0x0400 ? WkVmmGetDdb(padded) : 0;
+}
+
 int WkVxdLoaded(const char *name)
 {
     char padded[8];
     ULONG i;
     for (i = 0; i < 8; ++i) padded[i] = ' ';
     for (i = 0; i < 8 && name[i]; ++i) padded[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 32) : name[i];
-    return WkVmmGetDdb(padded) != 0;
+    return ddbOf(padded) != 0;
 }
 
 /* Get_Config_Directory is an initialisation service: kept while it can be
@@ -449,7 +460,7 @@ VOID WkPlatFileFailed(VOID)
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 {
     char name[8] = { 'V', 'W', 'I', 'N', '3', '2', ' ', ' ' };
-    PUCHAR ddb = (PUCHAR)(ULONG_PTR)WkVmmGetDdb(name);
+    PUCHAR ddb = (PUCHAR)(ULONG_PTR)ddbOf(name);
     ULONG semaphore;
     if (!ddb || *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) <= VWIN32_CREATE_RING0_THREAD) {
         WkPlatDebug("WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread\r\n");
