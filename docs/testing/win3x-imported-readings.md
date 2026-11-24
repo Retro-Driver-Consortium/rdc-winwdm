@@ -39,5 +39,5 @@ The tree's section "Guest media": the Windows 3.00, 3.10 and Workgroups 3.11 flo
 ## 5. What is not read
 
 - A WDM driver binary on any of the four systems: the loader has no client on Windows 3.x (task 2.2); task 2.3 reads that.
-- The VMM backend's stage-2 services (record 0004) and the VMM images built from this repository's source, on any Windows 3.x guest: `docs/testing/vmm-stage-2.md` reads them on Windows 95.
+- Full exercise of the VMM backend's stage-2 services (record 0004) on Windows 3.x is not recorded here: `docs/testing/vmm-stage-2.md` reads them on Windows 95. Section 3 records the imported distribution's rebuilt-image check; `docs/testing/vmm-file-services.md`, section 4, records later Windows 3.1 start-up-only readings of images built from this repository's source.
 - What the `GetWinFlags` values mean beyond the helper's test of `WF_ENHANCED`: written as recorded, not interpreted.
