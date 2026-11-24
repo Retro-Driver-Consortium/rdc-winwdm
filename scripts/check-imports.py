@@ -90,9 +90,16 @@ class Image(object):
         opt = pe + 24
         if u16(data, opt) != 0x10B or option_size < 96:
             raise Fault("not a PE32 optional header")
+        if opt + option_size > len(data):
+            raise Fault("the optional header is truncated")
         self.base = u32(data, opt + 28)
         count = u32(data, opt + 92)
-        self.dirs = min(count, (option_size - 96) // 8)
+        # A count the header has no room for would hide the directories past
+        # the room: a fault, not a smaller count.
+        if count > (option_size - 96) // 8:
+            raise Fault("{} data directories in an optional header with room for {}".format(
+                count, (option_size - 96) // 8))
+        self.dirs = count
         self.opt = opt
         headers = u32(data, opt + 60)
         # Only the bytes the file holds can be read: a section's raw size,
@@ -136,8 +143,10 @@ class Image(object):
                     raise Fault("string at RVA {:#x} is not ASCII".format(rva))
         raise Fault("string RVA {:#x} is not in the file".format(rva))
 
-    def thunks(self, rva, into):
-        """Read a null-ended table of 32-bit thunks into the set into."""
+    def thunks(self, rva, into, delta=0):
+        """Read a null-ended table of 32-bit thunks into the set into; delta
+        is taken from each name's address (the image base for the old form of
+        the delay import table, whose addresses are VAs)."""
         while True:
             entry = u32(self.data, self.offset(rva, 4))
             if not entry:
@@ -145,44 +154,50 @@ class Image(object):
             if entry & 0x80000000:
                 into.add("#{}".format(entry & 0xFFFF))
             else:
-                self.offset(entry, 2)
-                into.add(self.string(entry + 2))
+                self.offset(entry - delta, 2)
+                into.add(self.string(entry - delta + 2))
             rva += 4
+
+    def descriptors(self, index, size):
+        """Yield the offset of each descriptor of directory index, of size
+        bytes each, up to the all-zero one; every descriptor, the last
+        included, must lie in the directory's declared range."""
+        rva, length = self.directory(index)
+        if not rva:
+            return
+        at = rva
+        while True:
+            if at + size > rva + length:
+                raise Fault("directory {} ends at {:#x} before its last descriptor".format(
+                    index, rva + length))
+            offset = self.offset(at, size)
+            if not any(self.data[offset:offset + size]):
+                return
+            yield offset
+            at += size
 
 
 def imports(data):
     """Return the set of (module in lower case, name or #ordinal) imported."""
     image = Image(data)
     result = set()
-    rva, size = image.directory(1)
-    if rva:
-        while True:
-            at = image.offset(rva, 20)
-            lookup, stamp, chain, name, address = struct.unpack_from("<5I", data, at)
-            if not (lookup or stamp or chain or name or address):
-                break
-            module = image.string(name).lower()
-            names = set()
-            image.thunks(lookup or address, names)
-            if not names:
-                result.add((module, None))
-            result.update((module, n) for n in names)
-            rva += 20
-    rva, size = image.directory(13)
-    if rva:
-        while True:
-            at = image.offset(rva, 32)
-            fields = struct.unpack_from("<8I", data, at)
-            if not any(fields):
-                break
-            attributes, name, table = fields[0], fields[1], fields[4]
-            # Attribute bit 0 clear: the old form, whose fields are VAs.
-            delta = 0 if attributes & 1 else image.base
-            module = image.string(name - delta).lower()
-            names = set()
-            image.thunks(table - delta, names)
-            result.update((module, n) for n in names)
-            rva += 32
+    for at in image.descriptors(1, 20):
+        lookup, stamp, chain, name, address = struct.unpack_from("<5I", data, at)
+        module = image.string(name).lower()
+        names = set()
+        image.thunks(lookup or address, names)
+        if not names:
+            result.add((module, None))
+        result.update((module, n) for n in names)
+    for at in image.descriptors(13, 32):
+        fields = struct.unpack_from("<8I", data, at)
+        attributes, name, table = fields[0], fields[1], fields[4]
+        # Attribute bit 0 clear: the old form, whose fields are VAs.
+        delta = 0 if attributes & 1 else image.base
+        module = image.string(name - delta).lower()
+        names = set()
+        image.thunks(table - delta, names, delta)
+        result.update((module, n) for n in names)
     return result
 
 
@@ -231,9 +246,13 @@ def list_for(path, lists):
 
 # --- the cases run before any image is read ---------------------------------
 
-def make_pe(table=None, delay=None, machine=0x14C, cut=0):
+def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
+            import_size=None, delay_size=None):
     """Build a small PE32 image in memory. table and delay map a module name
-    to its list of names (a str) and ordinals (an int)."""
+    to its list of names (a str) and ordinals (an int). va writes the delay
+    import table in its old form, with VAs; dirs is the header's count of
+    data directories; import_size and delay_size replace a directory's size;
+    cut takes bytes off the end."""
     data = bytearray(0x400)
     data[0:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x40)
@@ -244,7 +263,7 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0):
     struct.pack_into("<H", data, opt, 0x10B)
     struct.pack_into("<I", data, opt + 28, 0x10000)
     struct.pack_into("<I", data, opt + 60, 0x200)
-    struct.pack_into("<I", data, opt + 92, 16)
+    struct.pack_into("<I", data, opt + 92, dirs)
     sect = opt + 224
     # One section: RVA 0x1000, raw at 0x200, 0x200 bytes.
     struct.pack_into("<IIII", data, sect + 8, 0x200, 0x1000, 0x200, 0x200)
@@ -256,13 +275,13 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0):
         heap[0] += (len(blob) + 3) & ~3
         return at
 
-    def thunk_table(names):
+    def thunk_table(names, base=0):
         rvas = []
         for item in names:
             if isinstance(item, int):
                 rvas.append(0x80000000 | item)
             else:
-                rvas.append(put(b"\0\0" + item.encode("ascii") + b"\0"))
+                rvas.append(base + put(b"\0\0" + item.encode("ascii") + b"\0"))
         return put(struct.pack("<{}I".format(len(rvas) + 1), *(rvas + [0])))
 
     if table:
@@ -270,15 +289,19 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0):
         for module, names in table.items():
             descs.append((thunk_table(names), put(module.encode("ascii") + b"\0")))
         blob = b"".join(struct.pack("<5I", t, 0, 0, n, t) for t, n in descs) + bytes(20)
-        struct.pack_into("<II", data, opt + 96 + 8, 0x1000, len(blob))
+        size = len(blob) if import_size is None else import_size
+        struct.pack_into("<II", data, opt + 96 + 8, 0x1000, size)
         data[0x200:0x200 + len(blob)] = blob
     if delay:
+        base = 0x10000 if va else 0
         descs = []
         for module, names in delay.items():
-            descs.append((thunk_table(names), put(module.encode("ascii") + b"\0")))
-        blob = b"".join(struct.pack("<8I", 1, n, 0, 0, t, 0, 0, 0) for t, n in descs) + bytes(32)
+            descs.append((base + thunk_table(names, base), base + put(module.encode("ascii") + b"\0")))
+        blob = b"".join(struct.pack("<8I", 0 if va else 1, n, 0, 0, t, 0, 0, 0)
+                        for t, n in descs) + bytes(32)
         at = put(blob)
-        struct.pack_into("<II", data, opt + 96 + 8 * 13, at, len(blob))
+        size = len(blob) if delay_size is None else delay_size
+        struct.pack_into("<II", data, opt + 96 + 8 * 13, at, size)
     if cut:
         del data[-cut:]
     return bytes(data)
@@ -307,6 +330,19 @@ def self_test():
         ("delay imports are read",
          lambda: imports(make_pe({"a.dll": ["F"]}, delay={"B.DLL": ["G"]})),
          {("a.dll", "F"), ("b.dll", "G")}),
+        ("the old form of delay imports: names and ordinals",
+         lambda: imports(make_pe(delay={"B.DLL": ["G", 3]}, va=True)),
+         {("b.dll", "G"), ("b.dll", "#3")}),
+        ("more directories than the header has room for fail",
+         lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, dirs=17))), "fault"),
+        ("a truncated optional header fails",
+         lambda: outcome(lambda: imports(make_pe()[:0x58 + 100])), "fault"),
+        ("an import directory too small for one descriptor fails",
+         lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, import_size=1))), "fault"),
+        ("an import directory that ends before its terminator fails",
+         lambda: outcome(lambda: imports(make_pe({"a.dll": ["F"]}, import_size=20))), "fault"),
+        ("a delay import directory that ends before its terminator fails",
+         lambda: outcome(lambda: imports(make_pe(delay={"b.dll": ["G"]}, delay_size=32))), "fault"),
         ("an NE image fails", lambda: outcome(lambda: imports(bytes(ne))), "fault"),
         ("an LE image fails", lambda: outcome(lambda: imports(bytes(le))), "fault"),
         ("an amd64 image fails", lambda: outcome(lambda: imports(make_pe(machine=0x8664))), "fault"),
