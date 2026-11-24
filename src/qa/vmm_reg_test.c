@@ -411,6 +411,17 @@ static void testQueryTable(void)
     CHECK(write(RTL_REGISTRY_SERVICES, u"Drv\\Params", u"Inner", REG_DWORD, &def, 4) == STATUS_SUCCESS);
     CHECK(at(&machine, "System\\CurrentControlSet\\Services\\Drv\\Params") != NULL);
 
+    /* RtlDeleteRegistryValue: the value, a missing one, a missing key (not made). */
+    {
+        NTSTATUS (*delete)(ULONG, PCWSTR, PCWSTR) = service("RtlDeleteRegistryValue");
+        CHECK(write(RTL_REGISTRY_SERVICES, u"Drv", u"Gone", REG_DWORD, &d, 4) == STATUS_SUCCESS);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", u"Gone") == STATUS_SUCCESS);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", u"Gone") == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"NoKey", u"Gone") == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(at(&machine, "System\\CurrentControlSet\\Services\\NoKey") == NULL);
+        CHECK(delete(99, u"Drv", u"Gone") == STATUS_INVALID_PARAMETER);
+    }
+
     /* DIRECT: a ULONG, an allocated string, a default. */
     resetTable(t, 6);
     t[0].Flags = RTL_QUERY_REGISTRY_DIRECT; t[0].Name = u"DwordV"; t[0].EntryContext = &got;

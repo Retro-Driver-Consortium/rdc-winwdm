@@ -338,10 +338,14 @@ static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE han
     OBJECT_ATTRIBUTES a;
     PKEVENT event = NULL;
     HANDLE h;
-    if (!create || !type) return NULL;
+    /* NT 3.1 exports no ZwCreateEvent. NtCreateEvent is the same service,
+     * which takes the caller's previous mode: from a user's thread it
+     * refuses the kernel's pointers, and the answer is none. */
+    if (!create) create = (ZWCREATEEVENT)WhSystemRoutine("NtCreateEvent");
+    if (!create) return NULL;
     InitializeObjectAttributes(&a, name, OBJ_OPENIF | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (!NT_SUCCESS(create(&h, EVENT_ALL_ACCESS, &a, NotificationEvent, TRUE))) return NULL;
-    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, *type, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(h, 0, type ? *type : NULL, KernelMode, (PVOID *)&event, NULL))) { ZwClose(h); return NULL; }
     ObDereferenceObject(event);        /* valid while the handle is open */
     *handle = h;
     return event;
@@ -358,7 +362,7 @@ static NTSTATUS NTAPI ioCreateSystemThread(PVOID object, PHANDLE handle, ULONG a
 
 /* ----------------------------------------------- miscellaneous kernel */
 
-static VOID NTAPI mmPageEntireDriver(PVOID address) { (void)address; }    /* host images are non-paged */
+static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }    /* host images are non-paged */
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
 
 static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }

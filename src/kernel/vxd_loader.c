@@ -21,6 +21,7 @@
 #include "protocol.h"
 #include "resident.h"
 #include "vxd_host.h"
+#include "wdmsvc.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -202,7 +203,8 @@ static const EXPORT kernelExports[] = {
  * a hosted image takes the second stage's (its IRQL, its I/O manager). */
 static const WK_EXPORT *const stage2Exports[] = {
     WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
-    WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, NULL
+    WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports,
+    (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
 };
 
 PVOID WkLoaderLookup(const char *module, const char *name)

@@ -504,6 +504,25 @@ static NTSTATUS NTAPI wvRtlWriteRegistryValue(ULONG relativeTo, PCWSTR path, PCW
     return status;
 }
 
+static NTSTATUS NTAPI wvRtlDeleteRegistryValue(ULONG relativeTo, PCWSTR path, PCWSTR valueName)
+{
+    char name[WK_NAME_CHARS];
+    PSTR sub = pathBuffer();
+    WK_HKEY root, key;
+    BOOLEAN owned = FALSE;
+    NTSTATUS status;
+    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
+    status = locate(relativeTo, path, sub, &root);
+    name[0] = 0;
+    if (NT_SUCCESS(status) && valueName && !wideToAnsiZ(valueName, wideLength(valueName), name, sizeof(name)))
+        status = STATUS_NAME_TOO_LONG;
+    if (NT_SUCCESS(status)) status = openAt(root, sub, FALSE, &key, &owned);
+    if (NT_SUCCESS(status)) status = fromWin32(WkPlatRegDeleteValue(key, name));
+    if (owned) WkPlatRegCloseKey(key);
+    WkPoolFree(sub);
+    return status;
+}
+
 static NTSTATUS checkOrCreate(ULONG relativeTo, PCWSTR path, BOOLEAN create)
 {
     PSTR sub = pathBuffer();
@@ -879,6 +898,7 @@ static BOOLEAN NTAPI wvRtlEqualUnicodeString(PCUNICODE_STRING a, PCUNICODE_STRIN
 const WK_EXPORT WkRegistryExports[] = {
     { "RtlQueryRegistryValues", (PVOID)wvRtlQueryRegistryValues },
     { "RtlWriteRegistryValue", (PVOID)wvRtlWriteRegistryValue },
+    { "RtlDeleteRegistryValue", (PVOID)wvRtlDeleteRegistryValue },
     { "RtlCheckRegistryKey", (PVOID)wvRtlCheckRegistryKey },
     { "RtlCreateRegistryKey", (PVOID)wvRtlCreateRegistryKey },
     { "ZwOpenKey", (PVOID)wvZwOpenKey },

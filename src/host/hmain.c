@@ -14,6 +14,7 @@
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_SAVED_LOG 16384
 ULONG WhKernel2SelfTest(void);
+ULONG WhWdmSelfTest(void);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -142,7 +143,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
         }
         case WH_IOCTL_SELFTEST:
             if (out < 4) { status = STATUS_BUFFER_TOO_SMALL; break; }
-            *(PULONG)irp->AssociatedIrp.SystemBuffer = WhKernel2SelfTest();
+            *(PULONG)irp->AssociatedIrp.SystemBuffer = WhKernel2SelfTest() + WhWdmSelfTest();
             irp->IoStatus.Information = 4;
             break;
         case WH_IOCTL_USB:

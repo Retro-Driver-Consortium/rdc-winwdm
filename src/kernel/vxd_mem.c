@@ -406,6 +406,14 @@ static VOID NTAPI wkMmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPE
 
 /* Only what MmProbeAndLockPages locked is unlocked: not nonpaged pool, not
  * a partial MDL, which shares its source's pages. */
+/* Windows 95's system addresses are one space: a hosted driver's process is
+ * always the one it runs in. */
+static VOID NTAPI wkMmProbeAndLockProcessPages(PMDL mdl, PVOID process, KPROCESSOR_MODE mode, LOCK_OPERATION operation)
+{
+    (void)process;
+    wkMmProbeAndLockPages(mdl, mode, operation);
+}
+
 static VOID NTAPI wkMmUnlockPages(PMDL mdl)
 {
     unmapOwn(mdl);
@@ -551,6 +559,7 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmBuildMdlForNonPagedPool", (PVOID)WvMmBuildMdlForNonPagedPool },
     { "IoBuildPartialMdl", (PVOID)wkIoBuildPartialMdl },
     { "MmProbeAndLockPages", (PVOID)wkMmProbeAndLockPages },
+    { "MmProbeAndLockProcessPages", (PVOID)wkMmProbeAndLockProcessPages },
     { "MmUnlockPages", (PVOID)wkMmUnlockPages },
     { "MmMapLockedPages", (PVOID)wkMmMapLockedPages },
     { "MmMapLockedPagesSpecifyCache", (PVOID)wkMmMapLockedPagesSpecifyCache },

@@ -968,6 +968,30 @@ NTSTATUS NTAPI WhIoGetDeviceInterfaceAlias(PUNICODE_STRING link, const GUID *cat
     return status;
 }
 
+/* IoOpenDeviceInterfaceRegistryKey: the "Device Parameters" key of the
+ * interface's entry, made when it is not there. */
+NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+{
+    HANDLE list, entry;
+    WCHAR number[12];
+    ULONG i, index = 0;
+    NTSTATUS status;
+    (void)access;                      /* the host's keys are opened for everything */
+    if (!link || !key || link->Length < 30) return STATUS_INVALID_PARAMETER;
+    for (i = 17; i < link->Length / 2u && link->Buffer[i] >= L'0' && link->Buffer[i] <= L'9'; ++i)
+        index = index * 10 + (link->Buffer[i] - L'0');
+    list = openInterfaceList();
+    if (!list) return STATUS_OBJECT_NAME_NOT_FOUND;
+    number[0] = 0;
+    WhWcsAppendDec(number, index, 12);
+    status = WhOpenKey(&entry, list, number, FALSE);
+    ZwClose(list);
+    if (!NT_SUCCESS(status)) return status;
+    status = WhOpenKey(key, entry, L"Device Parameters", TRUE);
+    ZwClose(entry);
+    return status;
+}
+
 /* ------------------------------------------------------------ resources */
 
 static ULONG barCount(UCHAR header) { return (header & 0x7f) == 0 ? 6 : (header & 0x7f) == 1 ? 2 : 0; }

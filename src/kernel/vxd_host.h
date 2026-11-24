@@ -315,5 +315,10 @@ extern const WK_EXPORT WkDmaExports[];
 extern const WK_EXPORT WkRegistryExports[];
 extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
+extern const WK_EXPORT WkWdmExports[];
+
+/* The address a hosted image's import links to (vxd_loader.c): every table
+ * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */
+PVOID WkLoaderLookup(const char *module, const char *name);
 
 #endif

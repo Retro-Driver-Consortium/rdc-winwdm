@@ -1,0 +1,27 @@
+; Written by qa/wdm_level_surface.py: the names of a wdm.lib, see wdm110_test.c.
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+LIBRARY hal.dll
+EXPORTS
+    ExAcquireFastMutex
+    ExReleaseFastMutex
+    KeFlushWriteBuffer
+    KeGetCurrentIrql
+    KeQueryPerformanceCounter
+    KeStallExecutionProcessor
+    KfAcquireSpinLock
+    KfLowerIrql
+    KfRaiseIrql
+    KfReleaseSpinLock
+    READ_PORT_BUFFER_UCHAR
+    READ_PORT_BUFFER_ULONG
+    READ_PORT_BUFFER_USHORT
+    READ_PORT_UCHAR
+    READ_PORT_ULONG
+    READ_PORT_USHORT
+    WRITE_PORT_BUFFER_UCHAR
+    WRITE_PORT_BUFFER_ULONG
+    WRITE_PORT_BUFFER_USHORT
+    WRITE_PORT_UCHAR
+    WRITE_PORT_ULONG
+    WRITE_PORT_USHORT

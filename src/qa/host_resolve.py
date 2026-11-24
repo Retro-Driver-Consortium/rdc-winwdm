@@ -2,7 +2,8 @@
 
 For each import list and each system, every name is resolved in the order of
 src/host/hexport.c: the host's override table and its HAL configuration
-calls first, on NT 3.1 to 3.51 its exact interlocked routines too, then the
+calls first, on NT 3.1 to 3.51 its exact interlocked routines too and on
+NT 3.1 its critical region routines, then the
 running kernel's and HAL's own exports, then the host's fallback tables; a name none of them has would make the host refuse the
 image. The host's tables are read from src/host/*.c; the systems' exports
 from each system's own NTOSKRNL.EXE and HAL.DLL, which are not in this
@@ -31,6 +32,7 @@ import sys
 
 SYSTEMS = ("nt31", "nt35", "nt351", "nt40")
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host")
+KERNEL = os.path.join(HOST, "..", "kernel")
 
 
 def pe_exports(path):
@@ -58,10 +60,13 @@ def pe_exports(path):
 
 def host_table(name):
     """The names of one of the host's export tables, read from its source."""
-    for file in sorted(os.listdir(HOST)):
-        if file.endswith(".c"):
-            text = open(os.path.join(HOST, file)).read()
-            match = re.search(r"WH_EXPORT %s\[\] = \{(.*?)\{ NULL, NULL \}" % re.escape(name), text, re.S)
+    for folder in (HOST, KERNEL):
+        for file in sorted(os.listdir(folder)):
+            if not file.endswith(".c"):
+                continue
+            text = open(os.path.join(folder, file)).read()
+            match = re.search(r"(?:WH_EXPORT|WK_RTL_EXPORT) %s\[\] = \{(.*?)\{ (?:NULL, NULL|0, 0) \}" % re.escape(name),
+                              text, re.S)
             if match:
                 return set(re.findall(r'"([A-Za-z_0-9]+)"', match.group(1)))
     raise SystemExit("host table %s not found under %s" % (name, HOST))
@@ -83,8 +88,10 @@ def main():
     args = parser.parse_args()
     first = host_table("WhKernelOverride") | host_table("halBusData")
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
+    nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
     fallback = set()
-    for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhHalFallback"):
+    for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
+                 "WkSvcExports", "WkRtlExports", "WhHalFallback"):
         fallback |= host_table(name)
     systems = {}
     for system in SYSTEMS:
@@ -97,7 +104,7 @@ def main():
             hosted, missing = 0, []
             for full in names:
                 name = full.split("!", 1)[-1]
-                if name in first or (system != "nt40" and name in exact):
+                if name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
                     hosted += 1
                 elif name in systems[system]:
                     continue
