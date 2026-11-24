@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed once an independent review agrees it, under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11). Its questions (section 7) are taken by the recommended option and recorded as delegated, not as the maintainers' picks; the settings' section name and line form (question 73) are user-visible and drafts.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `b838e43` left it. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its questions (section 7) are taken by the recommended option and recorded as delegated, not as the maintainers' picks; question 74's answer holds only if section 5.3's readings bear it out; the settings' section name and line form (question 73) are user-visible and drafts.
 
 ## 1. What this record is
 
@@ -125,7 +125,7 @@ The Windows 3.0 and 3.1 DDKs are read as references and are not tracked. Their m
 
 ## 7. Questions
 
-Open until an independent review agrees this record: each recommendation is a proposed delegated answer, to be taken under the maintainers' standing instruction and recorded as delegated once a review agrees; not the maintainers' pick.
+Each is taken by the recommended option under the maintainers' standing instruction and recorded as delegated, an independent review agreeing; each is decided so, not by the maintainers' pick.
 
 - **70. One image or two** (section 3.1). (a) One image for Windows 3.0 to Windows 95, the platform chosen by `Get_VMM_Version` at `Device_Init`; (b) a second image for Windows 3.x, chosen by the installer; (c) one image, the platform chosen by the presence of CONFIGMG. **Recommended: (a).** The kit installs one image on both now, and (b) would double the targets; (c) asks for a VxD by name, which on VMM 3.x is the service `Get_DDB` that 3.x lacks.
 - **71. Mapping scattered frames on VMM 3.x** (section 3.2; `MmMapLockedPages` of an MDL whose pages are not contiguous). (a) Refused on Windows 3.x, `MmMapLockedPages` failing as it may, a contiguous MDL still mapped by `_MapPhysToLinear`; (b) a window of system pages allocated at `Device_Init` whose page table entries the platform rewrites; (c) copy through a contiguous bounce buffer. **Recommended: (a)** until a driver read on 3.x needs it: (b) writes page tables the VMM owns, which `AGENTS.md` asks to record as undocumented internals; (c) gives the caller a copy where it asked for a mapping.
