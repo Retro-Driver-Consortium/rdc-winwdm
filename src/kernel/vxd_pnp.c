@@ -28,7 +28,7 @@ enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUE
     REQUEST_QUERY, REQUEST_CANCEL };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
-enum { REQUEST_PREREMOVE = 20, REQUEST_NOTICES };
+enum { REQUEST_PREREMOVE = 20 };
 
 typedef struct _WK_IMAGE {
     struct _WK_IMAGE *Next;
@@ -216,6 +216,15 @@ static BOOLEAN queueWithResult(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYN
     WkPlatRestore(token);
     WvKeSetEvent(&requestEvent, 0, FALSE);
     return TRUE;
+}
+
+/* Interfaces' notices wait to be told in the PnP thread. A flag, which takes
+ * no memory. */
+static volatile BOOLEAN noticesDue;
+static VOID noticesPending(VOID)
+{
+    noticesDue = TRUE;
+    WvKeSetEvent(&requestEvent, 0, FALSE);
 }
 
 static VOID queue(UCHAR kind, WK_NODE *node) { queueWithResult(kind, node, 0, NULL); }
@@ -819,7 +828,7 @@ static VOID startNode(WK_NODE *node)
         return;
     }
     node->State = NODE_STARTED;
-    if (WkNoticeStarted(node)) queue(REQUEST_NOTICES, NULL);
+    if (WkNoticeStarted(node)) noticesPending();
     plog("%s: QUERY_CAPABILITIES %08lx", node->DeviceId, queryCapabilities(node));
     plog("%s: QUERY_PNP_DEVICE_STATE %08lx", node->DeviceId, simplePnp(node, IRP_MN_QUERY_PNP_DEVICE_STATE));
     plog("%s: system power S0 %08lx", node->DeviceId, systemPower(node, PowerSystemWorking, PowerActionNone));
@@ -1111,7 +1120,6 @@ static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
     case REQUEST_QUERY: return queryNode(node, argument);
     case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
     case REQUEST_PREREMOVE: return preremove(node);
-    case REQUEST_NOTICES: WkNoticeTell(); return STATUS_SUCCESS;
     case REQUEST_SHUTDOWN: shutdownAll(); shutdownDone = 1; return STATUS_SUCCESS;
     default: return STATUS_INVALID_PARAMETER;
     }
@@ -1121,13 +1129,23 @@ static VOID NTAPI pnpThread(PVOID context)
 {
     (void)context;
     for (;;) {
-        ULONG token = WkPlatDisable();
-        PLIST_ENTRY entry = requests.Flink;
+        ULONG token;
+        PLIST_ENTRY entry;
         WK_REQUEST *request;
         NTSTATUS status;
+        LARGE_INTEGER again;
+        BOOLEAN untold = FALSE;
+        if (noticesDue) {
+            noticesDue = FALSE;
+            untold = !WkNoticeTell();
+            if (untold) noticesDue = TRUE;       /* no memory: the requests first, then again */
+        }
+        token = WkPlatDisable();
+        entry = requests.Flink;
         if (entry == &requests) {
             WkPlatRestore(token);
-            WvKeWaitForSingleObject(&requestEvent, Executive, KernelMode, FALSE, NULL);
+            again.QuadPart = -200000;            /* 20 ms */
+            WvKeWaitForSingleObject(&requestEvent, Executive, KernelMode, FALSE, untold ? &again : NULL);
             continue;
         }
         entry->Blink->Flink = entry->Flink;
@@ -1627,22 +1645,15 @@ static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *
     return STATUS_SUCCESS;
 }
 
-/* Told in the PnP thread: the routines a driver registered must not run
+/* A change is told in the PnP thread: the routines a driver registered must not run
  * inside another driver's IoSetDeviceInterfaceState. An arrival waits for the
  * device's start. */
-static VOID noticeChange(WK_INTERFACE *entry, BOOLEAN arrival)
-{
-    WK_NODE *node = nodeOfPdo(entry->Pdo);
-    if (WkNoticePost(node, !node || node->State == NODE_STARTED, &entry->Class, &entry->Link, arrival))
-        queue(REQUEST_NOTICES, NULL);
-}
-
 static VOID disable(WK_INTERFACE *entry)
 {
     WkNameRemove(&entry->Link, WK_NAME_LINK);
     WkNameRemove(&entry->Device, WK_NAME_DEVICE);
     entry->Enabled = FALSE;
-    noticeChange(entry, FALSE);
+    if (WkNoticeRemoval(&entry->Link)) noticesPending();
 }
 
 /* The names of a removed device's interfaces go before its PDO does,
@@ -1813,15 +1824,21 @@ static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN en
     WK_INTERFACE *entry = interfaceOf(link);
     if (!entry || !entry->Pdo) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (enable && !entry->Enabled) {
-        NTSTATUS status = WkNameInsert(&entry->Device, WK_NAME_DEVICE, entry->Pdo);
-        if (!NT_SUCCESS(status)) return status;
-        status = WkNameInsert(&entry->Link, WK_NAME_LINK, &entry->Device);
+        WK_NODE *node = nodeOfPdo(entry->Pdo);
+        struct _WK_NOTICE *notice = WkNoticePrepare(&entry->Class, &entry->Link);
+        NTSTATUS status;
+        if (!notice) return STATUS_INSUFFICIENT_RESOURCES;
+        status = WkNameInsert(&entry->Device, WK_NAME_DEVICE, entry->Pdo);
+        if (NT_SUCCESS(status)) {
+            status = WkNameInsert(&entry->Link, WK_NAME_LINK, &entry->Device);
+            if (!NT_SUCCESS(status)) WkNameRemove(&entry->Device, WK_NAME_DEVICE);
+        }
         if (!NT_SUCCESS(status)) {
-            WkNameRemove(&entry->Device, WK_NAME_DEVICE);
+            WkNoticeDiscard(notice);
             return status;
         }
         entry->Enabled = TRUE;
-        noticeChange(entry, TRUE);
+        if (WkNoticeArrival(notice, node, !node || node->State == NODE_STARTED)) noticesPending();
     } else if (!enable && entry->Enabled)
         disable(entry);
     return STATUS_SUCCESS;

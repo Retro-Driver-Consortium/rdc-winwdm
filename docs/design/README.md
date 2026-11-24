@@ -25,4 +25,5 @@ A record carries no date, copies no code of another project, names no review too
 | [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | proposed | 4.4, 4.5, 4.6 |
 | [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | proposed | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | proposed | 1.4 |
+| [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | proposed; design only | 1.6 |
 | [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | proposed | 1.4 |
