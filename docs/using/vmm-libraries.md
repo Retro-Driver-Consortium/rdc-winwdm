@@ -16,5 +16,5 @@ A draft for the maintainers: the wording is not approved. Where `WINWDM.386` loo
 ## What happens to a library
 
 - It is loaded when stage 2 starts the first driver that imports it, and stays loaded until Windows shuts down. Its `DllInitialize`, where it has one, is called once, with the registry path `System\CurrentControlSet\Services\WinWdm`.
-- A library that cannot be loaded (not found, not a valid image, using structured exceptions, importing a name that cannot be linked, a failed or forwarded `DllInitialize`) is not tried again until Windows restarts; each driver that imports it is not started. The reason is written to the debug output as a line starting `WINWDM loader: library`.
+- A library that cannot be loaded (not found, not a valid image, using structured exceptions, importing a name that cannot be linked, a failed or forwarded `DllInitialize`) is not tried again until Windows restarts; stage 2 does not start a driver that imports it. The reason is written to the debug output as a line starting `WINWDM loader: library`.
 - The first stage's test loads (`LOADTEST.EXE`) use a library only once stage 2 has loaded it.

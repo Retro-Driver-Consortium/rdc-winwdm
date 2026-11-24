@@ -54,7 +54,7 @@ The libraries this loader loaded. A driver image stage 2 starts from a devnode (
 
 ### 3.6 How long a library stays (W2)
 
-For the session: once loaded, a library is never unloaded and its `DllUnload` is never called, whatever loads or unloads the images that import it. Stage 2 keeps every image it maps for the session (record 0004, section 3.15, R3), so an importer started from a devnode is never unloaded while a library it imports stays; the first stage (`WK_IOCTL_LOAD`) frees its image at the end of its request unless the driver kept a device (`vxd_loader.c` 448-452 at this base), and the libraries that image loaded stay. Question 104.
+For the session: once loaded, a library is never unloaded and its `DllUnload` is never called, whatever loads or unloads the images that import it. Stage 2 keeps every image it maps for the session (record 0004, section 3.15, R3), so an importer started from a devnode is never unloaded while a library it imports stays; the first stage (`WK_IOCTL_LOAD`) frees its image at the end of its request unless the driver kept a device (`vxd_loader.c` 448-452 at this base), and the libraries it used stay. Question 104.
 
 ### 3.7 The first stage
 

@@ -9,7 +9,7 @@
  *   WK_LIB_USER 2    WKLIBV.SYS, the same, and WkltAbsent of WKLIBX.SYS, a
  *                    library that is not installed, so it is not started
  *
- * A driver prints the value through DbgPrint and fails DriverEntry with a
+ * A driver notes its DriverEntry through DbgPrint and fails it with a
  * status that carries it, E00F0000h | value, so that stage 2's own line
  * "DriverEntry returned" shows it too; it keeps nothing. The value:
  * 100h times the DllInitialize calls, 1 for the 9x form, 10h always.
