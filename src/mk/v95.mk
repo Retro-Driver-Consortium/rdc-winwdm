@@ -29,7 +29,7 @@ build/vxd_queue.o build/vxd_csq.o: build/vxd_%.o: kernel/%.c include/wdm_csq.h k
 build/vxd_worker.o: kernel/vxd_worker.c kernel/queue.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
-build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h | build
+build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h kernel/wdmmodhook.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
 build/vxd_hmathc.o: host/hmathc.c | build

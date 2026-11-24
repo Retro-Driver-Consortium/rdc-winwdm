@@ -23,6 +23,7 @@
 #include "vxd_host.h"
 #include "wdmsvc.h"
 #include "vxd_seh.h"
+#include "wdmmodhook.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -208,11 +209,21 @@ static const WK_EXPORT *const stage2Exports[] = {
     (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
 };
 
+/* Modules other than the kernel and the HAL that this backend supplies, each
+ * resolved by its own lookup (wdmmodhook.h); none yet. The kernel and the HAL
+ * are never in it: they are looked up below. */
+static const WK_MODULE_HOOK loaderModules[] = {
+    { NULL, NULL }
+};
+
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
     ULONG t;
-    if (!same(module, "ntoskrnl.exe") && !same(module, "hal.dll")) return NULL;
+    if (!same(module, "ntoskrnl.exe") && !same(module, "hal.dll")) {
+        const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(loaderModules) ? WkModuleHookFind(loaderModules, module, same) : NULL;
+        return hook ? hook->Lookup(name) : NULL;
+    }
     for (t = 0; stage2Exports[t]; ++t) {
         const WK_EXPORT *x;
         for (x = stage2Exports[t]; x->Name; ++x) if (same(x->Name, name)) return x->Address;
