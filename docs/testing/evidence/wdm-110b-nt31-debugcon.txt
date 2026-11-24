@@ -3,8 +3,8 @@ WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fbd00000
 host: ntoskrnl.exe found at 80100000 by address scan
 host: hal.dll found at 80400000 by address scan
 host: kernel 3.10 at 80100000, HAL at 80400000
-host: KeTickCount kept by the host
 host: kernel image 2c921d20 000c519c, a thread's priority is its byte 1cd
+host: KeTickCount kept by the host
 host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
 host: mapped wkw110.sys at fe6f3000 (53248 bytes, alignment 1000/1000)
 WKW110: DriverEntry, device made
@@ -50,7 +50,7 @@ selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
 selftest: RtlInt64ToUnicodeString ok
 selftest: RtlHashUnicodeString ok
 selftest: stack limits ok
-selftest: stack fbcc7000 - fbcca000
+selftest: stack fbccd000 - fbcd0000
 selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
 selftest: PsGetVersion 3.10 build 528, processors 1, RDTSC 1 CX8 1 MMX 1
 selftest: PsGetVersion ok
@@ -65,9 +65,9 @@ selftest: KeQueryPriorityThread twice the same ok
 selftest: IoWMIAllocateInstanceIds ok
 selftest: remove lock ok
 selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
-WKW110: 4 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
 WKW110: I/O timer ok
-WKW110: counter at 1193000 Hz, 1198443 counts over a 1 s wait
+WKW110: counter at 1193000 Hz, 1198066 counts over a 1 s wait
 WKW110: performance counter over 1 s, up to 4 on a loaded host ok
 WKW110: critical region ok
 WKW110: IoCreateNotificationEvent twice, one event ok

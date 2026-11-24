@@ -3,7 +3,7 @@ WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fa4e0000
 host: kernel 3.50 at 80100000, HAL at 80400000
 host: kernel image 2e6a07f7 000bcfce, a thread's priority is its byte 1a1
 host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
-host: mapped wkw110.sys at fccfc000 (53248 bytes, alignment 1000/1000)
+host: mapped wkw110.sys at fccfd000 (53248 bytes, alignment 1000/1000)
 WKW110: DriverEntry, device made
 host: wkw110 DriverEntry -> 0
 host: wkw110 matches PCI 0:3.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
@@ -46,7 +46,7 @@ selftest: {6994AD04-93EF-11D0-A3CC-00A0C9223196}
 selftest: RtlInt64ToUnicodeString ok
 selftest: RtlHashUnicodeString ok
 selftest: stack limits ok
-selftest: stack fcac4000 - fcac7000
+selftest: stack fcacd000 - fcad0000
 selftest: IoGetDeviceInterfaces(KSCATEGORY_AUDIO) FAILED
 selftest: PsGetVersion 3.50 build 528, processors 1, RDTSC 1 CX8 1 MMX 1
 selftest: PsGetVersion ok
@@ -61,9 +61,9 @@ selftest: KeQueryPriorityThread twice the same ok
 selftest: IoWMIAllocateInstanceIds ok
 selftest: remove lock ok
 selftest: IoCreateNotificationEvent, signaled (refused on NT 3.1) ok
-WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: 4 I/O timer calls in 3.5 s, 0 after the stop
 WKW110: I/O timer ok
-WKW110: counter at 1193182 Hz, 1193713 counts over a 1 s wait
+WKW110: counter at 1193182 Hz, 1194897 counts over a 1 s wait
 WKW110: performance counter over 1 s, up to 4 on a loaded host ok
 WKW110: critical region ok
 WKW110: IoCreateNotificationEvent twice, one event ok

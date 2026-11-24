@@ -38,7 +38,7 @@ WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: system power S0 0000000
 WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: BusRelations c00000bb, 0 device(s)
 WKW110: 3 I/O timer calls in 3.5 s, 0 after the stop
 WKW110: I/O timer ok
-WKW110: counter at 10000000 Hz, 10020000 counts over a 1 s wait
+WKW110: counter at 10000000 Hz, 10010000 counts over a 1 s wait
 WKW110: performance counter over 1 s, up to 4 on a loaded host ok
 WKW110: critical region ok
 WKW110: IoCreateNotificationEvent twice, one event ok
@@ -52,7 +52,7 @@ WKW110: ExGetPreviousMode in a system thread ok
 WKW110: MmGetSystemRoutineAddress ok
 WKW110: data imports ok
 WKW110: the setter's thread object ok
-WKW110: 400000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
+WKW110: 402000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
 WKW110: KeQueryPriorityThread changes nothing ok
 WKW110: ZwCreateKey ok
 WKW110: ZwQueryKey, the name ok
