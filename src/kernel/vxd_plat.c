@@ -540,13 +540,14 @@ int WkStage2Init(void)
 
 WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 {
-    WkStage2Init();
+    /* No platform, no stage 2: the devnode is left to the system. */
+    if (!WkStage2Init()) return WK_CR_DEFAULT;
     return WkPnpNewDevnode(devnode, loadType);
 }
 
 void WkStage2InitComplete(void)
 {
-    WkStage2Init();
+    if (!WkStage2Init()) return;
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
     WkPnpInitComplete();
 }

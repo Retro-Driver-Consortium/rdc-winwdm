@@ -14,6 +14,17 @@
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
 
+#ifndef WK_HOST_TEST
+/* VPICD 3.x reads the descriptor up to VID_IRET_Time_Out, 28 bytes (VPICD.INC of
+ * the Windows 3.0 and 3.1 DDKs); the 4.0 fields come after it (record 0009,
+ * section 3.2). Checked on the x86 build only, where the layout is VPICD's. */
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_IRQ_Number) == 0, "VID_IRQ_Number");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Options) == 2, "VID_Options");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Hw_Int_Proc) == 4, "VID_Hw_Int_Proc");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_IRET_Time_Out) == 24, "VID_IRET_Time_Out");
+_Static_assert(__builtin_offsetof(WK_VPICD_DESCRIPTOR, VID_Hw_Int_Ref) >= 28, "the 4.0 fields after the 3.x prefix");
+#endif
+
 typedef struct _WK_IRQ WK_IRQ;
 
 typedef struct _WK_INTERRUPT {
