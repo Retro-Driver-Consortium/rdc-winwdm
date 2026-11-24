@@ -3,7 +3,8 @@
  * 0007). It raises nothing: what is read is whether the VMM backend loads
  * it, what its store reaches, and whether another selector put in FS is still
  * there after interrupts, after waiting and after the services WINWDM gives
- * through the VMM's.
+ * through the VMM's, and, with QEMU's edu device in slot 6, what FS a
+ * hardware interrupt's handlers have when it is taken with that selector.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -98,6 +99,87 @@ static void services(ULONG was, ULONG other)
     }
 }
 
+/* Interrupts taken while the other selector is in FS: QEMU's edu device in
+ * slot 6, when it is there, raises its line when told, and this code waits
+ * for the handler with the selector in FS and interrupts on, without a wait
+ * (a wait loads FS again). What FS the VMM's handler is entered with is
+ * counted by WINWDM's thunk; the hosted handler notes what it has itself. */
+#define EDU_SLOT 6
+#define EDU_RAISES 20
+
+typedef struct {
+    PULONG Registers;
+    volatile ULONG Handled, Other, Last;
+    ULONG Expected;
+} EDU;
+
+static BOOLEAN NTAPI eduIsr(PKINTERRUPT interrupt, PVOID context)
+{
+    EDU *edu = context;
+    ULONG cause = READ_REGISTER_ULONG(edu->Registers + 0x24 / 4), fs = getFs();
+    (void)interrupt;
+    if (!cause) return FALSE;
+    WRITE_REGISTER_ULONG(edu->Registers + 0x64 / 4, cause);
+    if (fs != edu->Expected) ++edu->Other;
+    edu->Last = fs;
+    ++edu->Handled;
+    return TRUE;
+}
+
+static void interrupts(ULONG was, ULONG other)
+{
+    PCI_COMMON_CONFIG pci;
+    PHYSICAL_ADDRESS bar;
+    PKINTERRUPT object = NULL;
+    EDU edu;
+    LARGE_INTEGER start, now;
+    ULONG raised = 0, timedOut = 0, lost = 0, i, line;
+    USHORT command;
+    NTSTATUS status;
+    if (HalGetBusData(PCIConfiguration, 0, EDU_SLOT, &pci, PCI_COMMON_HDR_LENGTH) != PCI_COMMON_HDR_LENGTH ||
+        pci.VendorID != 0x1234 || pci.DeviceID != 0x11e8) {
+        DbgPrint("WKSEHT: no edu device in slot %u; interrupts not read\n", EDU_SLOT);
+        return;
+    }
+    line = pci.u.type0.InterruptLine;
+    command = pci.Command | PCI_ENABLE_MEMORY_SPACE;
+    DbgPrint("WKSEHT: edu: BAR0 %x, IRQ %u, pin %u, command %x\n", pci.u.type0.BaseAddresses[0], line,
+        pci.u.type0.InterruptPin, pci.Command);
+    if (line < 3 || line > 15 || !pci.u.type0.InterruptPin) return;
+    if (command != pci.Command) HalSetBusDataByOffset(PCIConfiguration, 0, EDU_SLOT, &command, 4, 2);
+    bar.QuadPart = pci.u.type0.BaseAddresses[0] & ~0xful;
+    edu.Registers = MmMapIoSpace(bar, 4096, MmNonCached);
+    if (!edu.Registers || (READ_REGISTER_ULONG(edu.Registers) & 0xffff) != 0xed) {
+        DbgPrint("WKSEHT: edu: registers not read\n");
+        return;
+    }
+    edu.Handled = edu.Other = edu.Last = 0;
+    edu.Expected = other;
+    status = IoConnectInterrupt(&object, eduIsr, &edu, NULL, line, (KIRQL)(27 - line), (KIRQL)(27 - line),
+        LevelSensitive, TRUE, 1, FALSE);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("WKSEHT: edu: IoConnectInterrupt %x\n", status);
+        return;
+    }
+    for (i = 0; i < EDU_RAISES; ++i) {
+        ULONG expected = edu.Handled + 1;
+        setFs(other);
+        WRITE_REGISTER_ULONG(edu.Registers + 0x60 / 4, 1);
+        ++raised;
+        KeQuerySystemTime(&start);
+        do KeQuerySystemTime(&now);
+        while (edu.Handled < expected && now.QuadPart - start.QuadPart < 10000000);
+        if (edu.Handled < expected) ++timedOut;
+        if (getFs() != other) ++lost;
+        setFs(was);
+    }
+    IoDisconnectInterrupt(object);
+    WRITE_REGISTER_ULONG(edu.Registers + 0x64 / 4, 3);
+    DbgPrint("WKSEHT: edu: %u raised with %x in FS, %u handled, %u timed out; the hosted handler saw another FS %u times, "
+        "last %x; FS after the handler other than %x %u times\n",
+        raised, other, edu.Handled, timedOut, edu.Other, edu.Last, other, lost);
+}
+
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     ULONG before, inside, after;
@@ -119,6 +201,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
         ULONG cs;
         __asm__ volatile ("movl %%cs, %0" : "=r"(cs));
         services(getFs(), cs & 0xffff);
+        interrupts(getFs(), cs & 0xffff);
     }
     return STATUS_SUCCESS;
 }

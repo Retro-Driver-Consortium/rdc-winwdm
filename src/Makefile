@@ -398,7 +398,7 @@ build/WKW110.SYS: qa/wdm110_test.c qa/wdm110_names.h build/libwdm110-ntoskrnl.a 
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< build/libwdm110-ntoskrnl.a build/libwdm110-hal.a
 # A driver with a frame of its own at FS:[0] (design record 0007).
 build/WKSEHT.SYS: qa/seh_test.c | build
-	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl -lhal
 build/LOADTEST.EXE: qa/load_client.c | build
 	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/load_client.obj $<
 	wlink system nt option quiet runtime console=3.10 name $@ file build/load_client.obj
