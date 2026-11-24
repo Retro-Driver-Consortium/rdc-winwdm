@@ -50,6 +50,15 @@ ULONG WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
 VOID WkVmmCancelTimeOut(ULONG handle);
 PCSTR WkVmmConfigDirectory(VOID);
 ULONG WkVmmGetDdb(PCSTR name);
+ULONG WkVmmCreateSemaphore(ULONG tokens);
+VOID WkVmmDestroySemaphore(ULONG handle);
+VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
+VOID WkVmmSignalSemaphoreNoSwitch(ULONG handle);
+ULONG WkVwin32CreateRing0Thread(ULONG stack, VOID (*start)(VOID), ULONG argument, VOID (*failed)(VOID));
+VOID WkPlatFileWorkerThunk(VOID);
+VOID WkPlatFileFailedThunk(VOID);
+VOID WkPlatFileWorkerLoop(VOID);
+VOID WkPlatFileFailed(VOID);
 VOID WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
@@ -404,6 +413,67 @@ static VOID keepWindowsDirectory(VOID)
     windowsDirectory[i] = 0;
 }
 
+/* ------------------------------------------ the file worker (0008, 3.2) */
+
+#define BLOCK_SVC_INTS    0x01UL       /* VMM.H */
+#define BLOCK_THREAD_IDLE 0x10UL
+#define DDB_SERVICE_TABLE_SIZE 0x34    /* VxD_Desc_Block's DDB_Service_Table_Size */
+#define VWIN32_CREATE_RING0_THREAD 0x13 /* _VWIN32_CreateRing0Thread's index (VWIN32.H) */
+
+static volatile ULONG fileSemaphore;
+static VOID (*fileServe)(VOID);
+
+PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
+
+/* The worker's thread: woken by the semaphore, it serves what is queued. */
+VOID WkPlatFileWorkerLoop(VOID)
+{
+    for (;;) {
+        WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
+        fileServe();
+    }
+}
+
+/* VWIN32's, if the asynchronous create fails: the semaphore given back,
+ * then what waits answered as refused. */
+VOID WkPlatFileFailed(VOID)
+{
+    ULONG semaphore = fileSemaphore;
+    fileSemaphore = 0;
+    if (semaphore) WkVmmDestroySemaphore(semaphore);
+    WkFileWorkerFailed();
+}
+
+/* VWIN32's service only where its DDB counts it: that Windows 95's VWIN32
+ * serves it is not read (record 0008, section 2). */
+BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
+{
+    char name[8] = { 'V', 'W', 'I', 'N', '3', '2', ' ', ' ' };
+    PUCHAR ddb = (PUCHAR)(ULONG_PTR)WkVmmGetDdb(name);
+    ULONG semaphore;
+    if (!ddb || *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) <= VWIN32_CREATE_RING0_THREAD) {
+        WkPlatDebug("WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread\r\n");
+        return FALSE;
+    }
+    semaphore = WkVmmCreateSemaphore(0);
+    if (!semaphore) return FALSE;
+    fileServe = serve;
+    fileSemaphore = semaphore;
+    if (!WkVwin32CreateRing0Thread(4096, WkPlatFileWorkerThunk, 0, WkPlatFileFailedThunk)) {
+        WkPlatDebug("WINWDM: _VWIN32_CreateRing0Thread refused\r\n");
+        fileSemaphore = 0;
+        WkVmmDestroySemaphore(semaphore);
+        return FALSE;
+    }
+    WkPlatDebug("WINWDM: the file worker asked for\r\n");
+    return TRUE;
+}
+
+VOID WkPlatFileWorkerWake(VOID)
+{
+    if (fileSemaphore) WkVmmSignalSemaphoreNoSwitch(fileSemaphore);
+}
+
 /* --------------------------------------------- stage 2's entry points */
 
 int WkStage2Init(void)
@@ -429,6 +499,7 @@ WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 void WkStage2InitComplete(void)
 {
     WkStage2Init();
+    WkFileStart();                     /* before the images are read (record 0008, 3.9) */
     WkPnpInitComplete();
 }
 

@@ -45,13 +45,13 @@ $(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control
 	$(JWLINK) @kernel/vxd.lnk name $@ option map=$(basename $@).map file $(TARGET_OBJ)
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test
 CHECK_TESTS += $(VMM2_TESTS)
 
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
 # hosted WDM drivers import, each module built for the VxD and tested on the
 # build host against a stand-in platform of its own test's.
-VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm
+VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm file
 VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd_wdmsvc.res.o build/vxd_wdmnotify.res.o build/vxd_wdmrtl.res.o build/vxd2_platasm.obj
 build/vxd_wdmrtl.o: kernel/wdmrtl.c kernel/wdmrtl.h | build
 	$(CC32) $(DRIVER_CFLAGS) -DWK_VMM -c $< -o $@
@@ -101,6 +101,9 @@ build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
 build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
+# Files for hosted drivers (docs/design/0008-vmm-file-services.md, section 5).
+build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_file_host $(filter %.c,$^) -o $@
 build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter %.c,$^) -o $@
 build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c host/hmathc.c kernel/wdmrtl.h | build

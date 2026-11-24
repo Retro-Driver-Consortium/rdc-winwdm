@@ -122,6 +122,24 @@ LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars,
     PULONG type, PVOID data, PULONG bytes);
 
+/* The file worker (design record 0008, section 3.2): a thread of the VMM's
+ * own that makes every IFSMgr call stage 2 makes once it is asked for.
+ * WkPlatFileWorkerStart asks for it, the worker calling serve each time it
+ * is woken; FALSE when the platform has none or the create is refused at
+ * once. If the create fails later, the platform calls WkFileWorkerFailed.
+ * WkPlatFileWorkerWake neither blocks nor switches. WkPlatFileCall makes one
+ * IFSMgr_Ring0_FileIO call with the registers call holds, writes back EAX and
+ * ECX and returns the carry flag; only the worker calls it. */
+typedef struct {
+    ULONG Eax, Ebx, Ecx, Edx;
+    ULONG_PTR Esi;                     /* a flat pointer: 32 bits on the VMM */
+} WK_FILE_CALL;
+BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID));
+VOID WkPlatFileWorkerWake(VOID);
+ULONG WkPlatFileCall(WK_FILE_CALL *call);
+/* The Windows folder, ending in a backslash. */
+PCSTR WkPlatWindowsDirectory(VOID);
+
 /* ------------------------------------------------------------------ */
 /* The scheduler (vxd_sched.c)                                         */
 /* ------------------------------------------------------------------ */
@@ -145,6 +163,12 @@ NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *thre
 /* Drive passes from a context that may not return to the VMM until *done
  * is nonzero or the milliseconds pass; TRUE if *done was seen. */
 BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds);
+/* What ZwWaitForSingleObject waits on for an object that is no dispatcher
+ * object of its own: set by vxd_file.c for a file object (its Event, record
+ * 0008, section 3.4). NULL, or a NULL answer, waits on the object itself;
+ * *refusal set to an error refuses the wait. The handle's object is
+ * referenced for the wait's length. */
+extern PVOID (*WkSchedWaitObject)(PVOID object, NTSTATUS *refusal);
 /* The interrupt time in 100 ns units. */
 ULONGLONG WkSchedInterruptTime(VOID);
 
@@ -302,6 +326,23 @@ PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
 VOID WkIoShutdown(VOID);
 
 /* ------------------------------------------------------------------ */
+/* Files (vxd_file.c, design record 0008)                              */
+/* ------------------------------------------------------------------ */
+
+/* At Init_Complete: the file worker asked for. */
+VOID WkFileStart(VOID);
+/* The platform's, when the worker's create fails after it was asked for:
+ * what waits for it is answered as refused. */
+VOID WkFileWorkerFailed(VOID);
+/* Stage 2's reads of driver images (section 3.9): through the worker once it
+ * is asked for, directly where there is none. Open gives 0 when the file
+ * cannot be opened; Read gives the bytes read. Called in a WINWDM thread. */
+ULONG WkImageFileOpen(PCSTR path);
+ULONG WkImageFileSize(ULONG handle);
+ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes);
+VOID WkImageFileClose(ULONG handle);
+
+/* ------------------------------------------------------------------ */
 /* The Plug and Play manager (vxd_pnp.c)                               */
 /* ------------------------------------------------------------------ */
 
@@ -321,6 +362,7 @@ extern const WK_EXPORT WkRegistryExports[];
 extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
 extern const WK_EXPORT WkWdmExports[];
+extern const WK_EXPORT WkFileExports[];
 
 /* The address a hosted image's import links to (vxd_loader.c): every table
  * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */
