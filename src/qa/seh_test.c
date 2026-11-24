@@ -2,7 +2,8 @@
  * at FS:[0] and takes it off again, as a compiler's __try does (design record
  * 0007). It raises nothing: what is read is whether the VMM backend loads
  * it, what its store reaches, and whether another selector put in FS is still
- * there after interrupts and after waiting.
+ * there after interrupts, after waiting and after the services WINWDM gives
+ * through the VMM's.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -47,6 +48,49 @@ static void survival(void)
         was, other, lost, lostWaits, waits, last);
 }
 
+/* Each service called with the other selector in FS: what FS is after it. */
+static ULONG keptBy(ULONG was, ULONG other, int which)
+{
+    ULONG after;
+    PHYSICAL_ADDRESS bios;
+    PVOID p;
+    KEVENT event;
+    LARGE_INTEGER time;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    setFs(other);
+    switch (which) {
+    case 0: p = ExAllocatePool(NonPagedPool, 64); after = getFs(); setFs(other); if (p) ExFreePool(p); break;
+    case 1: bios.QuadPart = 0xf0000; p = MmMapIoSpace(bios, 4096, MmNonCached); after = getFs(); setFs(other); if (p) MmUnmapIoSpace(p, 4096); break;
+    case 2:
+        RtlInitUnicodeString(&name, L"\\Registry\\Machine\\System");
+        InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        if (NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &attributes))) { after = getFs(); setFs(other); ZwClose(key); }
+        else after = 0xdead;
+        break;
+    case 3: KeInitializeEvent(&event, NotificationEvent, FALSE); KeSetEvent(&event, 0, FALSE); after = getFs(); break;
+    case 4: { KTIMER timer; LARGE_INTEGER due; due.QuadPart = -10000000; KeInitializeTimer(&timer); KeSetTimer(&timer, due, NULL); after = getFs(); setFs(other); KeCancelTimer(&timer); } break;
+    default: KeQuerySystemTime(&time); after = getFs(); break;
+    }
+    {
+        ULONG last = getFs();
+        setFs(was);
+        return after == other && last == other ? 0 : (after != other ? after : last);
+    }
+}
+
+static void services(ULONG was, ULONG other)
+{
+    static const char *const names[] = { "ExAllocatePool and ExFreePool", "MmMapIoSpace and MmUnmapIoSpace",
+        "ZwOpenKey and ZwClose", "KeSetEvent", "KeSetTimer and KeCancelTimer", "KeQuerySystemTime" };
+    int i;
+    for (i = 0; i < 6; ++i) {
+        ULONG lost = keptBy(was, other, i);
+        DbgPrint("WKSEHT: %s with %x in FS: %s %x\n", names[i], other, lost ? "lost, then" : "kept", lost ? lost : other);
+    }
+}
+
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     ULONG before, inside, after;
@@ -64,5 +108,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
         "popfl\n" : "=&r"(before), "=&r"(inside), "=&r"(after) : : "memory", "cc");
     DbgPrint("WKSEHT: FS:[0] %x, with a frame %x, after %x\n", before, inside, after);
     survival();
+    {
+        ULONG cs;
+        __asm__ volatile ("movl %%cs, %0" : "=r"(cs));
+        services(getFs(), cs & 0xffff);
+    }
     return STATUS_SUCCESS;
 }

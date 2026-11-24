@@ -116,9 +116,34 @@ VOID WkPlatRequestPass(VOID)
     WkPlatRestore(token);
 }
 
+/* What FS the VMM's calls brought (vxd_plat.asm), told when it has changed. */
+extern volatile ULONG WkFsEntries[4], WkFsOther[4], WkFsLast[4];
+static ULONG fsToldOther[4];
+static VOID format(char *line, ULONG size, PCSTR text, ...)
+{
+    va_list arguments;
+    va_start(arguments, text);
+    WkFormat(line, size, text, arguments);
+    va_end(arguments);
+}
+static VOID tellFs(VOID)
+{
+    static const char *const names[4] = { "event", "time-out", "tick", "interrupt" };
+    ULONG i;
+    for (i = 0; i < 4; ++i)
+        if (WkFsOther[i] != fsToldOther[i]) {
+            char line[120];
+            fsToldOther[i] = WkFsOther[i];
+            format(line, sizeof(line), "WINWDM: FS at the VMM's %s: %lu of %lu entries another selector, last %lx\r\n",
+                names[i], WkFsOther[i], WkFsEntries[i], WkFsLast[i]);
+            WkPlatDebug(line);
+        }
+}
+
 VOID WkPlatOnEvent(VOID)
 {
     passEvent = 0;
+    tellFs();
     WkSchedPass();
 }
 
