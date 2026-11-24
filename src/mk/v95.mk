@@ -29,7 +29,7 @@ build/vxd_queue.o build/vxd_csq.o: build/vxd_%.o: kernel/%.c include/wdm_csq.h k
 build/vxd_worker.o: kernel/vxd_worker.c kernel/queue.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
-build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h | build
+build/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h kernel/wdmmodhook.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 
 build/vxd_hmathc.o: host/hmathc.c | build
@@ -68,8 +68,9 @@ build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
 # vxd_plat.asm and the lines that report them, built only with WK_FS_COUNT. The
 # option is off in every other target; the objects and the image go in
 # build/fsdiag, so that a release build never takes them. The stage-2 objects
-# are read at the second expansion, so that a module another fragment adds to
-# VMM2_MODULES is linked here too.
+# are read at the second expansion, so that modules another fragment adds to
+# VMM2_MODULES become prerequisites here too. Their objects must also be
+# listed in kernel/vxd.lnk to be linked.
 fsdiag: build/fsdiag/WINWDM.386
 build/fsdiag:
 	mkdir -p $@

@@ -1,6 +1,7 @@
 /* Import resolution for host-mapped images. */
 #include "host.h"
 #include "../kernel/wdmsvc.h"
+#include "hmodules.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
@@ -82,6 +83,10 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!WhStrICmp(module, "portcls.sys")) return lookup(WhPortClsExports, name);
     if (!WhStrICmp(module, "ks.sys")) return lookup(WhKsExports, name);
     if (!WhStrICmp(module, "usbd.sys")) return lookup(WhUsbdExports, name);
+    {
+        const WK_MODULE_HOOK *hook = WhHookedModule(module);    /* hmodules.h */
+        if (hook) return hook->Lookup(name);
+    }
     {
         WH_MODULE *m = WhFindModule(module);
         return m ? WhModuleExport(m, name, 0, FALSE) : NULL;

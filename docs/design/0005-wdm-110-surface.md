@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the merge agreeing: it came, with every change it has had, by the merge `8521808`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 3.8 and the rows of section 3.6 that name it, its third part, are such a change, proposed until then. Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third.
 
 ## 1. What this record is
 

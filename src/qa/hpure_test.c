@@ -1,5 +1,6 @@
 /* Host test of the driver host's pieces that touch nothing of the system
- * (src/host/hpure.h).
+ * (src/host/hpure.h), and of the module hook both backends' import lookups
+ * share (src/kernel/wdmmodhook.h).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -7,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../host/hpure.h"
+#include "../kernel/wdmmodhook.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -81,6 +83,77 @@ static void ownThreads(void)
     CHECK(!strcmp(done, "rcto"));
 }
 
+/* Module names compared as the two lookups compare them, case aside. */
+static int sameName(const char *a, const char *b)
+{
+    for (; *a && *b; ++a, ++b) {
+        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
+
+static int ndisExport;
+static void *ndisLookup(const char *name) { return !strcmp(name, "NdisMRegisterMiniport") ? (void *)&ndisExport : NULL; }
+static void *otherLookup(const char *name) { (void)name; return (void *)&failures; }
+
+/* The resolution vxd_loader.c and hexport.c make: a module in the table by
+ * its lookup alone; any other by what follows (here a stand-in for the
+ * system's module, which gives every name). */
+static void *resolve(const WK_MODULE_HOOK *table, const char *module, const char *name)
+{
+    static int systemExport;
+    const WK_MODULE_HOOK *hook = WkModuleHookFind(table, module, sameName);
+    if (hook) return hook->Lookup(name);
+    return (void *)&systemExport;
+}
+
+/* The NT host's linker (hload.c, link) as a model: the kernel, the HAL, the
+ * class modules and a module of the host's table take their names from
+ * WhResolveImport (here resolve, whose stand-in for the kernel and the HAL is
+ * the system's export); any other module is the system's loaded module, or is
+ * missing when there is none. systemHas says whether the system's module of
+ * that name is there and gives every name. The model, not hload.c, is what
+ * runs here: link needs the DDK. */
+static void *linkImport(const WK_MODULE_HOOK *table, const char *dll, const char *name, int systemHas)
+{
+    static int systemModuleExport;
+    int virtualModule = sameName(dll, "ntoskrnl.exe") || sameName(dll, "hal.dll") ||
+                        WkModuleHookFind(table, dll, sameName) != NULL;
+    if (virtualModule) return resolve(table, dll, name);
+    return systemHas ? (void *)&systemModuleExport : NULL;
+}
+
+/* The count both lookups test before they ask a table. */
+static const WK_MODULE_HOOK countNone[] = { { NULL, NULL } };
+static const WK_MODULE_HOOK countTwo[] = { { "a.sys", otherLookup }, { "b.sys", otherLookup }, { NULL, NULL } };
+
+static void moduleHooks(void)
+{
+    static const WK_MODULE_HOOK empty[] = { { NULL, NULL } };
+    static const WK_MODULE_HOOK filled[] = { { "ndis.sys", ndisLookup }, { "ndis.sys", otherLookup }, { NULL, NULL } };
+    CHECK(WK_MODULE_HOOKS(countNone) == 0 && WK_MODULE_HOOKS(countTwo) == 2);
+    /* The tables as both lookups have them now: nothing found, every module
+     * resolved as before. */
+    CHECK(!WkModuleHookFind(empty, "ndis.sys", sameName) && !WkModuleHookFind(empty, "ntoskrnl.exe", sameName));
+    CHECK(resolve(empty, "NDIS.SYS", "NdisMRegisterMiniport") != NULL && resolve(empty, "NDIS.SYS", "NdisMRegisterMiniport") != (void *)&ndisExport);
+    /* A filled table: the module found whatever its case, the first entry
+     * taken, other modules not found. */
+    CHECK(WkModuleHookFind(filled, "NDIS.SYS", sameName) == &filled[0] && WkModuleHookFind(filled, "ndis.sys", sameName) == &filled[0]);
+    CHECK(!WkModuleHookFind(filled, "ndis", sameName) && !WkModuleHookFind(filled, "ndis.sys2", sameName) && !WkModuleHookFind(filled, "hal.dll", sameName));
+    CHECK(resolve(filled, "Ndis.Sys", "NdisMRegisterMiniport") == (void *)&ndisExport);
+    /* A name its lookup lacks is missing, not taken from the system's module. */
+    CHECK(resolve(filled, "ndis.sys", "NdisNoSuchName") == NULL);
+    /* Through the linker: a module of the table by its lookup alone, whether
+     * the system's module of the same name is there or not. */
+    CHECK(linkImport(filled, "NDIS.SYS", "NdisMRegisterMiniport", 1) == (void *)&ndisExport);
+    CHECK(linkImport(filled, "ndis.sys", "NdisMRegisterMiniport", 0) == (void *)&ndisExport);
+    CHECK(linkImport(filled, "ndis.sys", "NdisNoSuchName", 1) == NULL && linkImport(filled, "ndis.sys", "NdisNoSuchName", 0) == NULL);
+    /* With the table empty, as now: the system's module, or missing without it. */
+    CHECK(linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 1) != NULL && linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 1) != (void *)&ndisExport);
+    CHECK(linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 0) == NULL);
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -92,7 +165,8 @@ int main(void)
     CHECK(!number("\\DosDevices\\WDMIF1\\ref", &v) && !number("\\DosDevices\\WDMIF1234567890", &v) && !number("\\DosDevices\\WDM", &v));
     CHECK(!WhInterfaceNumber(NULL, 20, &v) && v == 77);
     ownThreads();
+    moduleHooks();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook.\n", checks);
     return 0;
 }

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; its code on the driver host is section 12, not yet read in a guest. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Section 8 is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, design only, the independent review held before the merge agreeing: it came, with every change it had until then, by the merge `418d248`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 12, its code on the driver host, not yet read in a guest, is such a change. Section 8 is the maintainers' answer. The details of sections 3 to 6 are proposals, delegated; they are not the maintainers' picks.
 
 ## 1. What was asked and answered
 

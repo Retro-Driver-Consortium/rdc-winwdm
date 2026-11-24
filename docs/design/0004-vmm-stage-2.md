@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Agreed under the maintainers' blanket decision once an independent review agrees it (`AGENTS.md`, "How work is done"; roadmap question 11). Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and its last change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
 
 ## 1. What this record is
 

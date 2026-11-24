@@ -50,4 +50,20 @@ Design record 0005 reads which names a WDM driver can import from two kits' impo
 
 The Windows 2000 DDK: `WIN2KDDK.EXE`, 68,905,688 bytes, the copy rdc-usb-windows records with its SHA-256 and source in its `docs/build-and-test.md`.
 
+## The WDM 1.0 surface (roadmap task 1.1)
+
+The Windows 98 first edition DDK and that edition's `NTKERN.VXD`. Not recorded yet.
+
+## The WDM 1.20 surface (roadmap task 1.5)
+
+An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Server 2003 DDK). Not recorded yet.
+
+## Windows 3.x (roadmap tasks 2.2 and 2.3)
+
+The interfaces of the VMM of Windows 3.0 and 3.1 and their PCI access. Not recorded yet.
+
+## NDIS (roadmap tasks 6.2 to 6.9)
+
+The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 and 5.1, each host system's NDIS 3.0 to 4.0, and the 802.11 OIDs of the supplicant. Not recorded yet.
+
 To check a copy: `sha256sum <file>`, or `certutil -hashfile <file> SHA256`.
