@@ -65,6 +65,26 @@ Design record 0004's services (`src/kernel/vxd_host.h`, `src/kernel/vxd_*.c` of 
 
 Design record 0005's files (`src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, `src/qa/wdm_level_surface.py`, `wdm110_test.c`, `wdmrtl_test.c`, `vmm_wdm_test.c` and the stand-in header under `src/qa/vmm_wdm_host`, which extends `src/qa/vmm_hio_host`'s) are written new for this repository. `src/qa/wdm110_names.h`, `wdm110v_names.h` and the four `wdm110*.def` files are lists of names, written by `wdm_level_surface.py` from the import library `docs/references/README.md` names. The two constants of `rand` are those of Microsoft's C run time, taken as its interface: they decide the numbers a seed gives. GUID and string conversion follow `src/host/hkernel2.c`'s, this tree's own.
 
+## The WDM 1.20 surface
+
+Roadmap task 1.5. Nothing written yet; what its code and its name lists take from elsewhere is recorded here in the commit that brings them.
+
+## The Windows 3.x platform
+
+Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11, its device tree, settings file and loader client. Nothing written yet; recorded here in the commit that brings it.
+
+## NDIS
+
+Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each system's NDIS and the full NDIS layer of Windows 3.0 and 3.1. Nothing written yet; recorded here in the commit that brings it.
+
+## The supplicant
+
+Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18). Nothing has come in yet.
+
+## The programs without Open Watcom's runtime
+
+Roadmap task 0.10: what replaces the runtime in the Win16 and Win32 programs. Nothing written yet; recorded here in the commit that brings it.
+
 ## Third-party captures in the evidence
 
 `src/qa/evidence` tracks 47 PNG screenshots of Microsoft Windows and ReactOS guests and `hid-keyboard.bin`, 89 bytes of QEMU USB keyboard reports captured in a guest; `README.md`: "Windows guest screenshots document interoperability." The text evidence names Microsoft's drivers (`ICHAUD.SYS`, `ES1370MP.SYS`, `HIDPARSE.SYS`, `USBAUDIO.SYS` and others) by file name, version and hash; none of those drivers is tracked. They stay, recorded here (maintainers: "Accept all (Recommended)"; roadmap question 9).
