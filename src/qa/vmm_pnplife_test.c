@@ -140,9 +140,8 @@ unsigned long WkFileOpen(const char *path)
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
     ++filesOpened;
     if (!strcmp(path, tail)) return 7;
-    /* Two that store at FS:[0]. */
-    if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\sehno.sys") ||
-        !strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\sehyes.sys")) return 8;
+    /* Those that store at FS:[0]. */
+    if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\seh", 31)) return 8;
     --filesOpened;
     return 0;
 }
@@ -1170,12 +1169,14 @@ int main(void)
     /* The load check: an image that stores at FS:[0] is mapped and not run,
      * but where its software key allows it, at its first load (record 0007). */
     {
-        static const char *const values[] = { NULL, "0", "1" };
-        static const char *const names[] = { "sehno.sys", "sehno.sys", "sehyes.sys" };
+        static const char *const values[] = { NULL, "0", "10", "1oops", "", "11111111", "1" };
+        static const char *const names[] = { "sehno.sys", "sehno2.sys", "sehno3.sys", "sehno4.sys", "sehno5.sys", "sehno6.sys", "sehyes.sys" };
+        char id[] = "PCI\\VEN_1234&DEV_0071\\0";
         int k, entriesBefore, addsBefore, mapsBefore = maps;
-        for (k = 0; k < 3; ++k) {
-            WK_DEVNODE s = newDevnode(k == 0 ? "PCI\\VEN_1234&DEV_0071\\1" : k == 1 ? "PCI\\VEN_1234&DEV_0071\\2"
-                : "PCI\\VEN_1234&DEV_0071\\3", 0);
+        for (k = 0; k < 7; ++k) {
+            WK_DEVNODE s;
+            id[sizeof(id) - 2] = (char)('0' + k);
+            s = newDevnode(id, 0);
             driverFile = names[k];
             allowExceptions = values[k];
             entriesBefore = entries;
@@ -1183,8 +1184,8 @@ int main(void)
             CHECK(WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
             config_(s, WK_CONFIG_START, 0);
             drain();
-            CHECK(entries == entriesBefore + (k == 2) && addDevices == addsBefore + (k == 2));
-            CHECK(maps == mapsBefore + (k == 2 ? 2 : 1));
+            CHECK(entries == entriesBefore + (k == 6) && addDevices == addsBefore + (k == 6));
+            CHECK(maps == mapsBefore + k + 1);
         }
         driverFile = "model.sys";
         allowExceptions = NULL;

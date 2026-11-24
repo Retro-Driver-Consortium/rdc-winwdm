@@ -6,7 +6,7 @@ What was read for design record 0007, section 3, and the first part of its secti
 
 ## 1. Host tests
 
-`make check` in `src` passed under WSL 2, `vmm_seh_test` with 30 checks and `vmm_pnplife_test` with 251 (242 before) among them.
+`make check` in `src` passed under WSL 2, `vmm_seh_test` with 73 checks and `vmm_pnplife_test` with 281 (260 before) among them. The check run over 724 native i386 driver files (record 0007, section 2): 154 with a store, the 154 that import a handler's name; no other.
 
 ## 2. Windows 95 OSR2
 

@@ -389,10 +389,10 @@ static WK_IMAGE *loadImage(WK_NODE *node)
      * name for a driver whose handlers are known not to be reached (record
      * 0007, section 3). */
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
-        char allow[8];
+        char allow[8] = "";
         unsigned long bytesRead = sizeof(allow);
         BOOLEAN allowed = WkCmReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
-            WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead && allow[0] == '1';
+            WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
         plog("%s: %s at %08lx; %s", node->Driver, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
             : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
             : "cannot be looked through for structured exceptions", where,

@@ -45,7 +45,8 @@ static int of(const char *code, unsigned length)
     int r;
     make(code, length);
     r = scan(&where);
-    if (r == WK_SEH_STORES) CHECK(where == 0x1010);
+    /* At its first byte, or behind what comes before FS's prefixes. */
+    if (r == WK_SEH_STORES) CHECK(where >= 0x1010 && where < 0x1010 + length);
     return r;
 }
 #define OF(s) of(s, sizeof(s) - 1)
@@ -66,6 +67,37 @@ int main(void)
     CHECK(OF("\x64\xc7\x05\0\0\0\0\xff\xff\xff\xff") == WK_SEH_STORES);
     CHECK(OF("\x67\x64\x89\x26\0\0") == WK_SEH_STORES);              /* 16-bit addresses */
     CHECK(OF("\x64\x67\x8f\x06\0\0") == WK_SEH_STORES);
+    /* The same address by a SIB byte with neither base nor index (the long
+     * form some assemblers write), whatever its scale. */
+    CHECK(OF("\x64\x89\x24\x25\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\x89\x04\x65\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\x8f\x04\x25\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\xc7\x04\x25\0\0\0\0\xff\xff\xff\xff") == WK_SEH_STORES);
+    CHECK(OF("\x64\x87\x04\x25\0\0\0\0") == WK_SEH_STORES);
+    /* xchg, bytes and words, prefixes in other orders and the 16-bit forms. */
+    CHECK(OF("\x64\x87\x25\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\xa2\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\xc6\x05\0\0\0\0\x01") == WK_SEH_STORES);
+    CHECK(OF("\x66\x64\xa3\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x64\x66\x89\x05\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\xf0\x64\x87\x05\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x3e\x64\xa3\0\0\0\0") == WK_SEH_STORES);
+    CHECK(OF("\x67\x64\xa3\0\0\x90\x90") == WK_SEH_STORES);
+    CHECK(OF("\x64\x67\xa3\0\0\x90\x90") == WK_SEH_STORES);
+    CHECK(OF("\x67\x64\x8f\x06\0\0\x90\x90") == WK_SEH_STORES);
+    CHECK(OF("\x67\x64\xc7\x06\0\0\xff\xff\xff\xff") == WK_SEH_STORES);
+    /* No store: a SIB byte with a base or an index (one under a 16-bit
+     * address is taken from its second byte on), another segment last, pushes, other digits of the opcodes. */
+    CHECK(OF("\x64\x89\x24\x24\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x64\x89\x04\x05\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x67\x64\x89\x04\x25\0\0\0\0") == WK_SEH_STORES);   /* as from its second byte */
+    CHECK(OF("\x64\x65\xa3\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x64\xff\x34\x25\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x64\x8f\x0d\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x64\x8b\x24\x25\0\0\0\0") == WK_SEH_NONE);
+    CHECK(OF("\x64\x89\x24\x25\0\0\0\x01") == WK_SEH_NONE);
+    /* Data among code is not told from it: refused, as stated. */
+    CHECK(OF("text\x64\xa3\0\0\0\0") == WK_SEH_STORES);
     /* What is no store there: reads, another address, another segment, a
      * register's address, and text that begins with the prefix's letter. */
     CHECK(OF("\x64\xa1\0\0\0\0") == WK_SEH_NONE);

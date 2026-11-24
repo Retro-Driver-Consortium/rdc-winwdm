@@ -3,7 +3,9 @@
  * VxD and for the host test.
  *
  * A compiler keeps the chain of handlers at FS:[0] and puts a frame on it
- * with a store there, by its absolute address. Windows 95's FS in ring 0 is
+ * with a store there, by its absolute address. The bytes of the sections are
+ * looked at from each one on, with no disassembly, so that data among code,
+ * or an instruction's tail, that has such bytes refuses its image too. Windows 95's FS in ring 0 is
  * the flat segment, so the store would go to linear address 0, the interrupt
  * vectors of the current virtual machine (record 0005, section 3.6).
  *
@@ -18,27 +20,42 @@ static unsigned long get32(const unsigned char *p)
 }
 static unsigned long get16(const unsigned char *p) { return p[0] | ((unsigned long)p[1] << 8); }
 
-/* A store to the absolute address 0 of FS at p, size bytes left: the bytes it
- * takes, or 0. mov fs:[0],reg; mov fs:[0],eax; pop fs:[0]; mov fs:[0],imm32,
- * with a 32-bit address or, with the address size prefix before or behind
- * FS's, a 16-bit one. All but the first bytes are the address's zeros, which
- * is what keeps other bytes from being taken for one. */
+/* An instruction at p, size bytes left, that stores to the absolute address 0
+ * of FS: the bytes it takes to the end of the address, or 0.
+ *
+ * Prefixes in any order, the last of the segments being FS; then mov or xchg
+ * of a register, mov of an immediate, or pop; then the address, as a moffs
+ * (A2, A3), as ModRM's displacement alone, as that of a SIB byte with neither
+ * base nor index, and each of 16 bits with the address size prefix (no SIB
+ * there). The address's zeros keep most other bytes from being taken for
+ * one. Arithmetic on it, and an address in a register, are not looked for. */
 static unsigned long storeAt(const unsigned char *p, unsigned long size)
 {
-    unsigned long n = 0, narrow = 0, modrm;
-    if (size < 6) return 0;
-    if (p[0] == 0x67 && p[1] == 0x64) narrow = 1, n = 2;
-    else if (p[0] == 0x64 && p[1] == 0x67) narrow = 1, n = 2;
-    else if (p[0] == 0x64) n = 1;
-    else return 0;
-    modrm = narrow ? 0x06 : 0x05;      /* an address alone */
-    if (p[n] == 0xa3) n += 1;
-    else if (p[n] == 0x89 && (p[n + 1] & 0xc7) == modrm) n += 2;
-    else if ((p[n] == 0x8f || p[n] == 0xc7) && p[n + 1] == modrm) n += 2;
-    else return 0;
-    if (n + (narrow ? 2 : 4) > size) return 0;
-    if (narrow ? get16(p + n) != 0 : get32(p + n) != 0) return 0;
-    return n + (narrow ? 2 : 4);
+    unsigned long n = 0, narrow = 0, fs = 0, width;
+    unsigned char op;
+    for (; n < size && n < 6; ++n) {
+        unsigned char c = p[n];
+        if (c == 0x67) narrow = 1;
+        else if (c == 0x64) fs = 1;
+        else if (c == 0x26 || c == 0x2e || c == 0x36 || c == 0x3e || c == 0x65) fs = 0;
+        else if (c != 0x66 && c != 0xf0 && c != 0xf2 && c != 0xf3) break;
+    }
+    if (!fs || size - n < 2) return 0;
+    width = narrow ? 2 : 4;
+    op = p[n++];
+    if (op != 0xa2 && op != 0xa3) {
+        unsigned char modrm = p[n++];
+        if (op == 0x8f || op == 0xc6 || op == 0xc7) {
+            if (modrm & 0x38) return 0;                  /* /0 */
+        } else if (op < 0x86 || op > 0x89) return 0;     /* xchg, mov */
+        modrm &= 0xc7;
+        if (modrm == 0x04 && !narrow) {
+            if (n >= size || (p[n] & 0x3f) != 0x25) return 0;
+            ++n;
+        } else if (modrm != (narrow ? 0x06 : 0x05)) return 0;
+    }
+    if (n + width > size) return 0;
+    return (narrow ? get16(p + n) : get32(p + n)) ? 0 : n + width;
 }
 
 int WkSehScan(const unsigned char *file, unsigned long size, unsigned long *where)
