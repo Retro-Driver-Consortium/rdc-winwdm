@@ -155,7 +155,7 @@ static void interrupts(ULONG was, ULONG other)
     edu.Registers = MmMapIoSpace(bar, 4096, MmNonCached);
     if (!edu.Registers || (READ_REGISTER_ULONG(edu.Registers) & 0xffff) != 0xed) {
         DbgPrint("WKSEHT: edu: registers not read\n");
-        return;
+        goto unmap;
     }
     edu.Handled = edu.Other = edu.Last = 0;
     edu.Expected = other;
@@ -163,7 +163,7 @@ static void interrupts(ULONG was, ULONG other)
         LevelSensitive, TRUE, 1, FALSE);
     if (!NT_SUCCESS(status)) {
         DbgPrint("WKSEHT: edu: IoConnectInterrupt %x\n", status);
-        return;
+        goto unmap;
     }
     for (i = 0; i < EDU_RAISES; ++i) {
         ULONG expected = edu.Handled + 1;
@@ -183,6 +183,8 @@ static void interrupts(ULONG was, ULONG other)
     DbgPrint("WKSEHT: edu: %u raised with %x in FS, %u handled, %u timed out; the hosted handler saw another FS %u times, "
         "last %x; FS after the handler other than %x %u times\n",
         raised, other, edu.Handled, timedOut, edu.Other, edu.Last, other, lost);
+unmap:
+    if (edu.Registers) MmUnmapIoSpace(edu.Registers, 4096);
 }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)

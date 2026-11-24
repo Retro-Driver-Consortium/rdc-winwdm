@@ -6,7 +6,7 @@ DDK_INCLUDE ?= /usr/i686-w64-mingw32/include/ddk
 JWLINK ?= jwlink
 NASM ?= nasm
 
-.PHONY: all kernel sdk check
+.PHONY: all kernel sdk check fsdiag
 all: kernel
 TARGET_IDS = 100 105 110 120 130
 NT_IMAGES = build/WINWDM.SYS $(foreach v,$(TARGET_IDS),build/W$(v).SYS)
@@ -226,6 +226,22 @@ build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 build/vxd2_platasm.obj: kernel/vxd_plat.asm | build
 	$(NASM) -f win32 $< -o $@
+
+# The FS readings (docs/design/0007): WINWDM.386 with the VMM entry counters of
+# vxd_plat.asm and the lines that report them, built only with WK_FS_COUNT. The
+# option is off in every other target; the objects and the image go in
+# build/fsdiag, so that a release build never takes them.
+fsdiag: build/fsdiag/WINWDM.386
+build/fsdiag:
+	mkdir -p $@
+build/fsdiag/vxd2_plat.o: kernel/vxd_plat.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h | build/fsdiag
+	$(CC32) $(VMM_CFLAGS) -DWK_FS_COUNT -c $< -o $@
+build/fsdiag/vxd2_platasm.obj: kernel/vxd_plat.asm | build/fsdiag
+	$(NASM) -f win32 -dWK_FS_COUNT $< -o $@
+build/fsdiag/vxd.lnk: kernel/vxd.lnk | build/fsdiag
+	sed -e 's#build/vxd2_plat\.res\.o#build/fsdiag/vxd2_plat.res.o#' -e 's#build/vxd2_platasm\.obj#build/fsdiag/vxd2_platasm.obj#' $< > $@
+build/fsdiag/WINWDM.386: build/target600.o build/vxd.obj build/vxd_io.res.o build/vxd_control.res.o build/vxd_queue.res.o build/vxd_csq.res.o build/vxd_remove_lock.res.o build/vxd_irp.res.o build/vxd_resident.res.o build/vxd_worker.res.o build/vxd_loader.res.o build/host/hmath.res.o build/vxd_hmathc.res.o build/vxd_pci_device.res.o build/vxd_pci_bus.res.o build/check.o build/bitmap.o build/memory.o $(filter-out build/vxd2_plat.res.o build/vxd2_platasm.obj,$(VMM2_OBJECTS)) build/fsdiag/vxd2_plat.res.o build/fsdiag/vxd2_platasm.obj build/fsdiag/vxd.lnk
+	$(JWLINK) @build/fsdiag/vxd.lnk name $@ option map=$(basename $@).map file build/target600.o
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@

@@ -21,8 +21,12 @@ global %1
 %endmacro
 
 extern _WkPlatOnEvent, _WkPlatOnTimeOut, _WkPlatOnTick, _WkIrqDispatch
+
+%ifdef WK_FS_COUNT
 global _WkFsEntries, _WkFsOther, _WkFsLast
 
+; Built only with WK_FS_COUNT, the test option of the FS readings (the Makefile's
+; fsdiag target); a release image carries none of it.
 ; Each of the VMM's calls into stage 2 counts its entries, and those whose FS
 ; is not the flat data selector the VMM gives DS, with the last such FS: what
 ; FS the VMM's own handlers run with (design record 0007, section 4, step 1).
@@ -42,6 +46,10 @@ global _WkFsEntries, _WkFsOther, _WkFsLast
     pop edx
     pop eax
 %endmacro
+%else
+%macro FSSEEN 1
+%endmacro
+%endif
 
 ; ------------------------------------------------------------ VMM, cdecl
 VXDJMP _WkVmmHeapAllocate,     0001004Fh    ; _HeapAllocate(bytes, flags)
@@ -352,9 +360,11 @@ _WkPlatSwitchStacks:
     pop ebp
     ret
 
+%ifdef WK_FS_COUNT
 ; In the code section, as the C objects' data is (their .res.o), so that they
 ; are in the image's first object with the rest, not in an object of their own.
 align 4
 _WkFsEntries dd 0, 0, 0, 0
 _WkFsOther dd 0, 0, 0, 0
 _WkFsLast dd 0, 0, 0, 0
+%endif

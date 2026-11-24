@@ -116,7 +116,9 @@ VOID WkPlatRequestPass(VOID)
     WkPlatRestore(token);
 }
 
-/* What FS the VMM's calls brought (vxd_plat.asm), told when it has changed;
+#ifdef WK_FS_COUNT
+/* Built only with WK_FS_COUNT (the Makefile's fsdiag target; never in a release image).
+ * What FS the VMM's calls brought (vxd_plat.asm), told when it has changed;
  * a hardware interrupt's also when its entries have, so that no line for it
  * means that it was not entered. Each line is read with interrupts masked. */
 extern volatile ULONG WkFsEntries[4], WkFsOther[4], WkFsLast[4];
@@ -145,6 +147,9 @@ static VOID tellFs(VOID)
         }
     }
 }
+#else
+#define tellFs() ((void)0)
+#endif
 
 VOID WkPlatOnEvent(VOID)
 {

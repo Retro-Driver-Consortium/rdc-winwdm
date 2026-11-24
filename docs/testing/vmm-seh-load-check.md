@@ -19,6 +19,8 @@ Read first with `WINWDM.386` of `f157618` (`e3ac1f0d...`), then again, after an 
 | `WINWDM.386` at `5261dc2` | `8aa64c10c5c33390f9dc23d2b23b04650512e452f7484ce4246d8b90bb83fec7` |
 | `WKSEHT.SYS` | `e554df36d34bc35685efa8a8fe5dffe00d4c462a5e158907e4d0b51348bfcd0c` |
 
+The counters and the lines that report them are built only by `make fsdiag` in `src` (the option `WK_FS_COUNT`, objects and image under `build/fsdiag`); `build/WINWDM.386` and the `W1xx.386` targets carry none of it. Built under WSL 2 with the toolchain of `vmm-stage-2.md`, the image of `make fsdiag` has the SHA-256 of the interrupt reading's image below (`0684d8d3...`, same bytes), and `build/WINWDM.386` is 876 bytes smaller (163,825 against 164,701) and does not hold the string "FS at the VMM", which the other holds once. Host-only; not visible in a guest.
+
 - **Without the value:** 3 imports, 0 missing; "uses structured exceptions, a store at FS:[0] at 0000102e; not loaded, AllowExceptions is not set"; `DriverEntry` was not called. Evidence: `evidence/vmm-seh-osr2-refused.txt`.
 - **With `AllowExceptions` `10`:** refused as without it. Evidence: `evidence/vmm-seh-osr2-ten.txt`.
 - **With `AllowExceptions` `1`:** "allowed by AllowExceptions", and `DriverEntry` ran and returned success. FS:[0] read C90F9Eh, then the frame's own address (C100F6C0h) while the frame was on (interrupts were off), then C90F9Eh: the store reached linear address 0, the first interrupt vector, as record 0007 says of it.
