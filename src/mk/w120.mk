@@ -6,6 +6,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_SELFTESTS += qa/wdm_level_surface.py
+# The WDM 1.0 surface: the names Windows 98's VxDs register (design record 0022).
+CHECK_SELFTESTS += qa/vxd_export_tables.py
 
 # Every name of WDM 1.10's wdm.lib imported, a selection called (design record 0005).
 build/libwdm110-%.a: qa/wdm110_%.def | build

@@ -52,7 +52,27 @@ The Windows 2000 DDK: `WIN2KDDK.EXE`, 68,905,688 bytes, the copy rdc-usb-windows
 
 ## The WDM 1.0 surface (roadmap task 1.1)
 
-The Windows 98 first edition DDK and that edition's `NTKERN.VXD`. Not recorded yet.
+Design record 0022 takes names from the files below, read by `src/qa/vxd_export_tables.py`; nothing is tracked or copied. The sources are the maintainers' answer to roadmap question 121.
+
+Windows 98 first edition's retail CD, `win98fe-retail.iso`, SHA-256 `d8cc13d94cc749bb2ea55df9e612c4fa989cc132b9873293f498760c8ddbc69b` (rdc-usb-windows' `docs/media-and-kits.md` lists it as held), its CAB set in `win98\`:
+
+| File | Version | SHA-256 | Taken from it |
+|---|---|---|---|
+| `ntkern.vxd` | 4.10.0.1998 | `2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60` | the names it registers under `ntoskrnl.exe` and `hal.dll` |
+| `vmm32.vxd` (W3, module `VMM`) | | `c243a63ab3e4b4c2ac20a93a3f80715e1f0cdacc24b392d0707dfd39866f7eec` | the same |
+| `vtd.vxd` | | `2f832d8d34ca111994e0389520f3080fbf0f3dd2624a52ba60a38f791ba1b80c` | the same |
+| `vwin32.vxd` | | `8adac86c820ef449e00316a1601aafdb90f72e06ba83e214b277f62e0c550bfd` | the same |
+| `vxdldr.vxd` | | `3a474ecd8dff7342301a845b3c653f57123b46913a43b3b5c84203badb3cc484` | the same |
+| `vmcpd.vxd` | | `1da14f9ea7e56c36280d6a25ac90ab47d5f3b10c84754e61066e9986d8429553` | the same |
+
+No DDK of Windows 98 first edition's own release is held. `wdm.h` and `WDM.LIB` are those of the kit at hand, the Windows 98 DDK recorded above as the Second Edition DDK. Its `BUILD.TXT` (SHA-256 `1badf154ca9ec186bab23de303ad9eb8d0f0386155b8f52038fb70ccc8775783`) says "This DDK Release is synched to Windows98 Build bld1998.6".
+
+| Member | SHA-256 | Taken from it |
+|---|---|---|
+| `INC_WIN98_WDM.H` | `f6f768f802190b32066cb55acd1483aadcc498e5c7d9f2f03fc932f1bae28703` | `WDM_MAJORVERSION` 0x01, `WDM_MINORVERSION` 0x00; which names it spells |
+| `LIB_I386_FREE_WDM.LIB` | `e5be9c5bb3b7b7b26109b49f4c9146212dbff63d9c9daffd5841430a076ae21a` | the 336 names it imports (the row above) |
+| `INC_WIN98_VXDLDR.H` | `a7ffaa5304b40c0ca180883b5127297d0450f6bc355a1138400df96614d38072` | `_PELDR_AddExportTable`: VXDLDR's service 0Ch (its place in the service table), its nine arguments and their push order |
+| `INC_WIN98_VMM.INC` | (the row above) | `VXDLDR_DEVICE_ID` 27h |
 
 ## The WDM 1.20 surface (roadmap task 1.5)
 

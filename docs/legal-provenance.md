@@ -65,6 +65,10 @@ Design record 0004's services (`src/kernel/vxd_host.h`, `src/kernel/vxd_*.c` of 
 
 Design record 0005's files (`src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, `src/qa/wdm_level_surface.py`, `wdm110_test.c`, `wdmrtl_test.c`, `vmm_wdm_test.c` and the stand-in header under `src/qa/vmm_wdm_host`, which extends `src/qa/vmm_hio_host`'s) are written new for this repository. `src/qa/wdm110_names.h`, `wdm110v_names.h` and the four `wdm110*.def` files are lists of names, written by `wdm_level_surface.py` from the import library `docs/references/README.md` names. The two constants of `rand` are those of Microsoft's C run time, taken as its interface: they decide the numbers a seed gives. GUID and string conversion follow `src/host/hkernel2.c`'s, this tree's own.
 
+## The WDM 1.0 surface
+
+Roadmap task 1.1. Design record 0022's script `src/qa/vxd_export_tables.py` is written new for this repository; it reads `wdm.lib` with `wdm_level_surface.py`'s reader. The LE format's fields it reads and the service number and arguments of `_PELDR_AddExportTable` are facts, the service's from the Windows 98 DDK's `vxdldr.h` (`docs/references/README.md`). `docs/testing/wdm-10-surface/surface.csv` is a list of names, written by the script from the files `docs/references/README.md`, "The WDM 1.0 surface", names; none of those files is tracked.
+
 ## The WDM 1.20 surface
 
 Roadmap task 1.5. Nothing written yet; what its code and its name lists take from elsewhere is recorded here in the commit that brings them.

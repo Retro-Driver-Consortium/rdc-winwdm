@@ -1,0 +1,298 @@
+"""The names a Windows 9x VxD registers for WDM drivers, and the WDM 1.0 surface.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+
+On Windows 98 a WDM driver's imports of NTOSKRNL.EXE and HAL.DLL are not
+resolved against a PE file of that name: VxDs register export tables with
+VXDLDR's PE loader, by the service _PELDR_AddExportTable (VXDLDR, device 27h,
+service 0Ch; the Windows 98 DDK's vxdldr.h gives its nine arguments: the
+table's handle, the module's name, the counts of functions and of names, the
+ordinal base, the name, ordinal and address arrays, and a list). This reads,
+from a VxD file (LE) or from each module of a W3 container (VMM32.VXD), every
+call of that service whose nine arguments are pushed as immediates, and the
+names of the table each call registers. Nothing is run; the file's own
+fixups give the pointers.
+
+Usage, from src/:
+  python3 qa/vxd_export_tables.py tables VXD [VXD ...]
+  python3 qa/vxd_export_tables.py floor WDM.LIB WDM.H OUT.csv VXD [VXD ...]
+  python3 qa/vxd_export_tables.py selftest
+
+tables prints each call: the file (and W3 module), the module it registers
+under, the number of names, and the names. floor writes the WDM 1.0 surface
+of design record 0022: one row for each NTOSKRNL.EXE or HAL.DLL name that the
+kit's wdm.lib imports or that the VxDs register, with whether the kit's
+wdm.h spells it and which file registers it.
+"""
+import csv
+import os
+import re
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wdm_level_surface  # noqa: E402  (the reader of wdm.lib)
+
+ADD_EXPORT_TABLE = b"\xcd\x20\x0c\x00\x27\x00"   # int 20h, dd 0027000Ch
+MODULES = ("NTOSKRNL.EXE", "HAL.DLL")
+
+
+def le_modules(data):
+    """(name, offset of the LE header) of a VxD, or of each module of a W3 container."""
+    off, = struct.unpack_from("<I", data, 0x3C)
+    sig = data[off:off + 2]
+    if sig == b"LE":
+        return [(None, off)]
+    if sig != b"W3":
+        raise ValueError("neither LE nor W3 at %#x" % off)
+    count, = struct.unpack_from("<H", data, off + 4)
+    result = []
+    for i in range(count):
+        ent = off + 16 + 16 * i
+        result.append((data[ent:ent + 8].rstrip(b" \0").decode("ascii"),
+                       struct.unpack_from("<I", data, ent + 8)[0]))
+    return result
+
+
+class LE:
+    """An LE module's objects, loaded with their internal 32-bit fixups applied.
+
+    Object k is placed at k * BASE, so that a pointer names its object. An
+    object page table entry holds a page number (three bytes, high first)
+    that is both the data page and the page's entry in the fixup page table;
+    VMM32.VXD's modules show that the two follow it, not the logical order."""
+    BASE = 0x1000000
+
+    def __init__(self, data, le):
+        def h(o):
+            return struct.unpack_from("<I", data, le + o)[0]
+        npages, psize, objtab, nobj, pagetab = h(0x14), h(0x28), h(0x40), h(0x44), h(0x48)
+        fpt, frt, datapages = h(0x68), h(0x6C), h(0x80)
+        number = {}
+        for i in range(1, npages + 1):
+            e = data[le + pagetab + 4 * (i - 1):le + pagetab + 4 * i]
+            number[i] = (e[0] << 16) | (e[1] << 8) | e[2]
+        self.objects = {}
+        self.fixups = set()
+        for k in range(1, nobj + 1):
+            vsize, _base, _flags, first, count, _ = struct.unpack_from("<6I", data, le + objtab + 24 * (k - 1))
+            buf = bytearray(max(vsize, count * psize))
+            for p in range(count):
+                at = datapages + (number[first + p] - 1) * psize
+                chunk = data[at:at + psize]
+                buf[p * psize:p * psize + len(chunk)] = chunk
+            self.objects[k] = buf
+            for p in range(count):
+                page = number[first + p]
+                start, end = struct.unpack_from("<II", data, le + fpt + 4 * (page - 1))
+                self._fixups(data, le + frt + start, le + frt + end, k, buf, p * psize)
+
+    def _fixups(self, data, pos, stop, k, buf, pagebase):
+        while pos < stop:
+            src, flags = data[pos], data[pos + 1]
+            pos += 2
+            if src & 0x20:
+                n = data[pos]
+                pos += 1
+            else:
+                single, = struct.unpack_from("<h", data, pos)
+                pos += 2
+            if flags & 3:
+                raise ValueError("an import fixup; this reader reads internal references only")
+            if flags & 0x40:
+                tobj, = struct.unpack_from("<H", data, pos)
+                pos += 2
+            else:
+                tobj = data[pos]
+                pos += 1
+            toff = 0
+            if src & 0x0F != 2:
+                if flags & 0x10:
+                    toff, = struct.unpack_from("<I", data, pos)
+                    pos += 4
+                else:
+                    toff, = struct.unpack_from("<H", data, pos)
+                    pos += 2
+            if src & 0x20:
+                offs = struct.unpack_from("<%dh" % n, data, pos)
+                pos += 2 * n
+            else:
+                offs = (single,)
+            if src & 0x0F != 7:
+                continue
+            for so in offs:
+                at = pagebase + so
+                if 0 <= at <= len(buf) - 4:
+                    struct.pack_into("<I", buf, at, (tobj * self.BASE + toff) & 0xFFFFFFFF)
+                    self.fixups.add((k, at))
+
+    def dword(self, va):
+        return struct.unpack_from("<I", self.objects[va // self.BASE], va % self.BASE)[0]
+
+    def cstr(self, va):
+        buf = self.objects[va // self.BASE]
+        o = va % self.BASE
+        return bytes(buf[o:buf.index(b"\0", o)])
+
+    def pointer(self, va):
+        return (va // self.BASE, va % self.BASE) in self.fixups
+
+
+def pushes(le, k, site):
+    """The nine pushes before a call, in push order, or None: (value, is a pointer)."""
+    buf = le.objects[k]
+    found = []
+    at = site
+    while len(found) < 9:
+        if at >= 5 and buf[at - 5] == 0x68:
+            found.append((struct.unpack_from("<I", buf, at - 4)[0], (k, at - 4) in le.fixups))
+            at -= 5
+        elif at >= 2 and buf[at - 2] == 0x6A:
+            found.append((buf[at - 1], False))
+            at -= 2
+        else:
+            return None
+    return found[::-1]
+
+
+def tables(le):
+    """[(module, [names])] of each call of _PELDR_AddExportTable read in an LE module."""
+    out = []
+    for k, buf in sorted(le.objects.items()):
+        site = buf.find(ADD_EXPORT_TABLE)
+        while site >= 0:
+            args = pushes(le, k, site)
+            # push order: list, addresses, ordinals, names, base, names count, functions count, module, handle
+            if args and args[7][1] and args[3][1] and not args[5][1]:
+                module = le.cstr(args[7][0]).decode("ascii")
+                names = [le.cstr(le.dword(args[3][0] + 4 * i)).decode("ascii") for i in range(args[5][0])]
+                out.append((module, names))
+            else:
+                out.append((None, None))
+            site = buf.find(ADD_EXPORT_TABLE, site + 1)
+    return out
+
+
+def file_tables(path):
+    """[(label, module, names)] of a VxD file."""
+    data = open(path, "rb").read()
+    base = os.path.basename(path).lower()
+    out = []
+    for name, off in le_modules(data):
+        label = base + ("(%s)" % name if name else "")
+        for module, names in tables(LE(data, off)):
+            out.append((label, module, names))
+    return out
+
+
+def registered(paths):
+    """{(MODULE, name): [labels]} of the NTOSKRNL.EXE and HAL.DLL names the files register."""
+    found = {}
+    for path in paths:
+        for label, module, names in file_tables(path):
+            if module and module.upper() in MODULES:
+                for name in names:
+                    found.setdefault((module.upper(), name), [])
+                    if label not in found[(module.upper(), name)]:
+                        found[(module.upper(), name)].append(label)
+    return found
+
+
+def floor(lib, header, out, paths):
+    kit = wdm_level_surface.surface(lib)
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", open(header, "rb").read().decode("ascii", "replace"), flags=re.S)
+    spelled = set(re.findall(r"[A-Za-z_]\w*", text))
+    system = registered(paths)
+    rows = sorted(set(kit) | set(system), key=lambda r: (r[1].lower(), r[0]))
+    with open(out, "w", newline="") as f:
+        w = csv.writer(f, lineterminator="\r\n")
+        w.writerow(["Module", "Name", "In the kit's wdm.lib", "Spelled in the kit's wdm.h", "Registered on 98 FE by"])
+        for row in rows:
+            w.writerow([row[0], row[1], "yes" if row in kit else "", "yes" if row[1] in spelled else "",
+                        " ".join(system.get(row, []))])
+    both = sum(1 for r in rows if r in kit and r in system)
+    print("rows %d: kit %d, registered %d, both %d, kit only %d, registered only %d" % (
+        len(rows), len(kit), len(system), both, len(kit) - both, len(system) - both))
+
+
+def selftest():
+    # One object of one page: the call's pushes, the module name, two names, and the name array.
+    page = bytearray(0x1000)
+    strings = {0x200: b"ntoskrnl.exe\0", 0x210: b"IoFoo\0", 0x218: b"KeBar\0"}
+    for at, s in strings.items():
+        page[at:at + len(s)] = s
+    array = 0x240
+    pos, fix = 0x10, []
+
+    def push_ptr(target):
+        nonlocal pos
+        page[pos] = 0x68
+        struct.pack_into("<I", page, pos + 1, target)
+        fix.append((pos + 1, target))
+        pos += 5
+
+    def push_imm(value):
+        nonlocal pos
+        page[pos:pos + 2] = bytes((0x6A, value))
+        pos += 2
+    push_imm(0)                          # list
+    push_ptr(0x260)                      # addresses
+    push_ptr(0x250)                      # ordinals
+    push_ptr(array)                      # names
+    push_imm(1)                          # ordinal base
+    push_imm(2)                          # names
+    push_imm(2)                          # functions
+    push_ptr(0x200)                      # module
+    push_ptr(0x270)                      # handle
+    page[pos:pos + 6] = ADD_EXPORT_TABLE
+    for i, at in enumerate((0x210, 0x218)):
+        struct.pack_into("<I", page, array + 4 * i, at)
+        fix.append((array + 4 * i, at))
+    # The fixup records: type 7, internal, object 1, 16-bit target offset.
+    records = b"".join(struct.pack("<BBhBH", 7, 0, so, 1, t) for so, t in fix)
+    le = bytearray(0xC4)
+    le[0:2] = b"LE"
+    objtab, pagetab, fpt = 0xC4, 0xC4 + 24, 0xC4 + 28
+    frt = fpt + 8
+    datapages = 0x80 + frt + len(records)
+    datapages = (datapages + 0xFF) & ~0xFF
+    for off, val in ((0x14, 1), (0x28, 0x1000), (0x40, objtab), (0x44, 1), (0x48, pagetab),
+                     (0x68, fpt), (0x6C, frt), (0x80, datapages)):
+        struct.pack_into("<I", le, off, val)
+    le += struct.pack("<6I", 0x1000, 0, 0x2045, 1, 1, 0)
+    le += bytes((0, 0, 1, 0))
+    le += struct.pack("<II", 0, len(records)) + records
+    image = bytearray(0x80)
+    image[0:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x80)
+    image += le
+    image += b"\0" * (datapages - len(image)) + page
+    found = tables(LE(bytes(image), 0x80))
+    assert found == [("ntoskrnl.exe", ["IoFoo", "KeBar"])], found
+    # A call whose arguments are not pushed as immediates is reported, unread.
+    image[datapages + pos - 5] = 0x50
+    assert tables(LE(bytes(image), 0x80)) == [(None, None)]
+    print("vxd_export_tables selftest passed")
+
+
+def main(argv):
+    if argv[:1] == ["tables"] and len(argv) > 1:
+        for path in argv[1:]:
+            for label, module, names in file_tables(path):
+                if names is None:
+                    print("%s: a call not read (its arguments are not pushed immediates)" % label)
+                else:
+                    print("%s: %s %d: %s" % (label, module, len(names), " ".join(names)))
+    elif argv[:1] == ["floor"] and len(argv) > 4:
+        floor(argv[1], argv[2], argv[3], argv[4:])
+    elif argv == ["selftest"]:
+        selftest()
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
