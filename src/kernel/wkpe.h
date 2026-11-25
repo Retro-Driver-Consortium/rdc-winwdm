@@ -143,11 +143,14 @@ typedef struct _IMAGE_BASE_RELOCATION {
     ULONG SizeOfBlock;
 } IMAGE_BASE_RELOCATION, *PIMAGE_BASE_RELOCATION;
 
+/* The union is unnamed, as winnt.h declares it (its DUMMYUNIONNAME), so
+ * that the loaders name OriginalFirstThunk directly, as they do under
+ * MinGW-w64's ntimage.h; IMAGE_THUNK_DATA32's union is named u1 there too. */
 typedef struct _IMAGE_IMPORT_DESCRIPTOR {
     union {
         ULONG Characteristics;
         ULONG OriginalFirstThunk;
-    } u;
+    };
     ULONG TimeDateStamp;
     ULONG ForwarderChain;
     ULONG Name;
