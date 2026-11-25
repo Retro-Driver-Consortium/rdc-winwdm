@@ -1,0 +1,121 @@
+"""The names the class stand-ins must answer for the drivers of the RDC USB
+repositories, checked against this repository's own files.
+
+    python3 qa/standin_names.py selftest
+
+Run from src/, as make check runs it. Three checks, then the reader's own cases:
+
+1. usbd.sys on NT 3.1 to 4.0: the driver host's table WhUsbdExports
+   (host/hksusb.c) holds every name rdc-usb-windows' usbd.sys, rdcuusbd.sys,
+   exports (its src/wdm/usbd/rdcu_usbd.def at commit e774189a; design record
+   0024, section 3.6), so that a driver given the table where no usbd.sys file
+   is found sees the names the file would give.
+2. portcls.sys on Windows 95: kernel/portcls95.def, the exports of the
+   Windows 95 PORTCLS.SYS, names every name of the host's table
+   WhPortClsExports (host/pcadapter.c) and no other (question 258), among them
+   the eight portcls.sys names rdc-usb-class-drivers' rdcuuac1.sys imports
+   (its scripts/imports/rdcuuac1.imports at commit 50ddbfe; design record
+   0025, section 3.6).
+3. Every import of that image (scripts/imports/win95-portcls.sys.allow) is a
+   name of WINWDM.386's export tables (qa/wdm_level_surface.py's vmm_names),
+   so that the second stage links it as a library.
+
+A name is checked, not its behaviour. Exit 0 when every check holds.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wdm_level_surface  # noqa: E402  (vmm_names: WINWDM.386's tables)
+
+SRC = Path(__file__).resolve().parents[1]
+ALLOW = SRC.parent / "scripts" / "imports" / "win95-portcls.sys.allow"
+
+# rdc-usb-windows src/wdm/usbd/rdcu_usbd.def (e774189a): the undecorated names.
+RDCUUSBD = ("USBD_CalculateUsbBandwidth", "USBD_CreateConfigurationRequest", "USBD_CreateConfigurationRequestEx",
+            "USBD_Debug_LogEntry", "USBD_GetInterfaceLength", "USBD_GetUSBDIVersion",
+            "USBD_ParseConfigurationDescriptor", "USBD_ParseConfigurationDescriptorEx", "USBD_ParseDescriptors")
+# rdc-usb-class-drivers scripts/imports/rdcuuac1.imports (50ddbfe), lines 49 to 56.
+RDCUUAC1 = ("PcAddAdapterDevice", "PcInitializeAdapterDriver", "PcNewPort", "PcNewServiceGroup",
+            "PcRegisterAdapterPowerManagement", "PcRegisterPhysicalConnection", "PcRegisterSubdevice",
+            "PcRequestNewPowerState")
+
+TABLE = re.compile(r"WH_EXPORT\s+(\w+)\s*\[\s*\]\s*=\s*\{(.*?)\n\};", re.S)
+# { "Name", ... }, or the host's macros E(Name) and X(Name).
+ENTRY = re.compile(r"\{\s*\"([A-Za-z_][\w@]*)\"\s*,|\b[EX]\(\s*([A-Za-z_]\w*)\s*\)")
+
+
+def table(text, name):
+    """The names of the WH_EXPORT table called name in a C source's text."""
+    for found, body in TABLE.findall(text):
+        if found == name:
+            return {a or b for a, b in ENTRY.findall(body)}
+    raise SystemExit("standin_names: table %s not found" % name)
+
+
+def def_exports(text):
+    """The external names of a .def's EXPORTS rows, as build_msvc.py reads them."""
+    names = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.upper().startswith(("LIBRARY", "EXPORTS")):
+            continue
+        names.add(line.split("=", 1)[0].strip('"') if "=" in line else line.split("@", 1)[0])
+    return names
+
+
+def allow_names(text):
+    return {line.split()[0].split("!", 1)[1] for line in text.splitlines()
+            if line.strip() and not line.startswith("#")}
+
+
+def read(path):
+    return Path(path).read_text(encoding="ascii")
+
+
+def check():
+    failures = []
+    usbd = table(read(SRC / "host" / "hksusb.c"), "WhUsbdExports")
+    failures += ["WhUsbdExports lacks %s" % n for n in RDCUUSBD if n not in usbd]
+    exports = def_exports(read(SRC / "kernel" / "portcls95.def"))
+    host = table(read(SRC / "host" / "pcadapter.c"), "WhPortClsExports")
+    failures += ["portcls95.def lacks %s (rdcuuac1.sys)" % n for n in RDCUUAC1 if n not in exports]
+    failures += ["portcls95.def lacks %s (WhPortClsExports)" % n for n in sorted(host - exports)]
+    failures += ["portcls95.def has %s, not in WhPortClsExports" % n for n in sorted(exports - host)]
+    vmm = wdm_level_surface.vmm_names()
+    imports = allow_names(read(ALLOW))
+    failures += ["WINWDM.386 does not give %s" % n for n in sorted(imports - vmm)]
+    for f in failures:
+        print("FAIL: " + f)
+    print("standin_names: usbd.sys %d of %d, portcls.sys %d exports (%d of rdcuuac1.sys's %d), "
+          "%d imports against WINWDM.386's %d names, %d failures" % (
+              len(set(RDCUUSBD) & usbd), len(RDCUUSBD), len(exports), len(set(RDCUUAC1) & exports),
+              len(RDCUUAC1), len(imports), len(vmm), len(failures)))
+    return not failures
+
+
+def selftest():
+    text = ('const WH_EXPORT T[] = {\n    E(KsOne), X(PcTwo),\n    { "_Three@8", (PVOID)three },\n'
+            '    { NULL, NULL }\n};\nconst WH_EXPORT U[] = {\n    E(Other),\n};\n')
+    assert table(text, "T") == {"KsOne", "PcTwo", "_Three@8"}, table(text, "T")
+    assert table(text, "U") == {"Other"}
+    assert def_exports("LIBRARY X.SYS\nEXPORTS\n    PcA@8\n    PcB=x_PcB@12\n    \"_C@4\"=C@4\n") == {"PcA", "PcB", "_C@4"}
+    assert allow_names("# c\n\nhal.dll!KeA\nntoskrnl.exe!IoB   note\n") == {"KeA", "IoB"}
+    ok = check()
+    print("standin_names selftest %s" % ("passed" if ok else "FAILED"))
+    return ok
+
+
+def main(argv):
+    if argv != ["selftest"]:
+        print(__doc__.split("\n\n")[1])
+        return 2
+    return 0 if selftest() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

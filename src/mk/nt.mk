@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/hmath_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/hmath_test build/usbd_legacy_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
@@ -26,6 +26,11 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 
 build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The USBD routines of the host's table WhUsbdExports, as the host builds
+# them (design record 0024, section 3.6).
+build/usbd_legacy_test: qa/usbd_legacy_test.c kernel/usbd_legacy.c kernel/wkddk.h qa/usbd_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h | build
+	$(CC) -DWK_HOST -Iqa/usbd_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The vectors of hmath.asm's test against the host's own arithmetic, and
 # hmathc.c against the vectors (design record 0028, section 8); the MSVC
