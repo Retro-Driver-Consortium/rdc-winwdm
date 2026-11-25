@@ -36,6 +36,7 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | `INC_WIN98_VWIN32.H` | `6cb11cc1c498bd920d13a443179b2f07d8146792e5b1b521125f36b82239d651` | `DIOCParams` |
 | `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
 | `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
+| `INC_WIN98_CFGMGR32.H` | `a56f58eecaa4ab6a15b10c5770e4c017450daa5351df30e97a6b4e3853c89cb3` | `CR_NO_SUCH_DEVNODE` (0Dh) and `CR_ALREADY_SUCH_DEVNODE` (10h), for design record 0009's tree (`src/kernel/vxd_tree31.c`) |
 
 Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
 
@@ -90,6 +91,8 @@ The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6
 |---|---|---|---|
 | 3.0 | `INCLUDE\VMM.INC` on `Vdk1.img`, expanded | `28bd6edaba10434dfcad26bfcdab8dbd1a3cc28100cd6910c67397d8c05f92e9` | the VMM's service table (209 services), the page allocation flags |
 | 3.0 | `INCLUDE\VPICD.INC` on `Vdk1.img`, expanded | `2727ec5678b3a6085958d95542764526b25e518070473dccd580334044db5661` | VPICD's service table (18 services), `VPICD_IRQ_Descriptor` and its options |
+| 3.0 | `INCLUDE\PDB.INC` on `Vdk1.img`, expanded | `98e37dcd1a64d452455221606cf7411826ab58edc995eb6f504fa5a4954e7075` | `PDB_User_stack` at 2Eh in the PSP, for design record 0009 (`src/kernel/vxd_plat31.asm`) |
+| 3.0 | `PAGESWAP\PAGESWAP.ASM` on `Vdk1.img`, expanded | `c5d327d0afa62b409e7da7c754175a60b020fe909d252ee08d37d791936635a3` | the order of calls for MS-DOS by nested V86 execution, the current PSP read and its saved user stack put back after the call, which `vxd_plat31.asm` follows; no code taken |
 | 3.1 | `WIN31\DDK\386\INCLUDE\VMM.INC` | `37a636e5a3591cd7e29359a3606bf752236eea2eb930928d1fdafc6bc1c4d23b` | the VMM's service table (242 services), the page allocation flags |
 | 3.1 | `WIN31\DDK\386\INCLUDE\VPICD.INC` | `71dc75cc9511c57a8cf298ac1eda70d1fbfbe462b18f46ab7e3841184257e968` | VPICD's service table (21 services), `VPICD_IRQ_Descriptor` and its options |
 
