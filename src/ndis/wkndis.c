@@ -142,7 +142,16 @@ VOID NDISAPI NdisDprAcquireSpinLock(WKN_SPIN_LOCK *l)
 }
 VOID NDISAPI NdisDprReleaseSpinLock(WKN_SPIN_LOCK *l) { KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock); }
 
-UINT NDISAPI NdisSystemProcessorCount(void) { return 1; }
+/* The system's processors: KeNumberProcessors, a CCHAR exported by NT 3.1
+ * to 4.0 and by WINWDM, read through its import slot as the other images
+ * do (kernel/pci_bus.c): the Windows 2000 DDK declares it as that slot,
+ * other compilers name the slot itself. */
+#ifdef _MSC_VER
+#define processorCount KeNumberProcessors
+#else
+extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
+#endif
+UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCount; }
 
 VOID NDISAPI NdisMSleep(ULONG microseconds)
 {
@@ -1876,23 +1885,10 @@ VOID NDISAPI NdisMGetDeviceProperty(PVOID handle, PDEVICE_OBJECT *pdo, PDEVICE_O
 
 /* ------------------------------------------------------------ the WDM side (record 0030, section 3.3) */
 
-static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+/* The adapter record as a new device has it: nothing of a miniport's
+ * initialization in it, phase NEW, not yet among the live adapters. */
+static void initAdapter(WKN_ADAPTER *a, WKN_DRIVER *d, PDEVICE_OBJECT fdo, PDEVICE_OBJECT pdo)
 {
-    WKN_DRIVER *d;
-    PDEVICE_OBJECT fdo;
-    WKN_ADAPTER *a;
-    NTSTATUS s;
-    KIRQL old;
-    unsigned i;
-    KeAcquireSpinLock(&hostLock, &old);
-    for (d = drivers; d && d->DriverObject != driver; d = d->Next) ;
-    for (i = 0; i < WKN_LIVE_MAX && live[i]; ++i) ;
-    KeReleaseSpinLock(&hostLock, old);
-    if (!d) return STATUS_NO_SUCH_DEVICE;
-    if (i == WKN_LIVE_MAX) return STATUS_INSUFFICIENT_RESOURCES;
-    s = IoCreateDevice(driver, sizeof(WKN_ADAPTER), NULL, FILE_DEVICE_NETWORK, 0, FALSE, &fdo);
-    if (!NT_SUCCESS(s)) return s;
-    a = fdo->DeviceExtension;
     zero(a, sizeof(*a));
     a->Driver = d;
     a->Fdo = fdo;
@@ -1920,17 +1916,46 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     a->Block.DeviceObject = fdo;
     a->Block.PhysicalDeviceObject = pdo;
     a->Block.MaximumLookahead = WKN_FRAME_MAX;
+}
+
+/* The adapter among the live ones, whose handles the miniport's calls are
+ * admitted by; FALSE when the registry is full. */
+static BOOLEAN makeLive(WKN_ADAPTER *a)
+{
+    KIRQL old;
+    unsigned i;
+    KeAcquireSpinLock(&hostLock, &old);
+    for (i = 0; i < WKN_LIVE_MAX && live[i]; ++i) ;
+    if (i < WKN_LIVE_MAX) { live[i] = a; a->Live = TRUE; }
+    KeReleaseSpinLock(&hostLock, old);
+    return a->Live;
+}
+
+static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    WKN_DRIVER *d;
+    PDEVICE_OBJECT fdo;
+    WKN_ADAPTER *a;
+    NTSTATUS s;
+    KIRQL old;
+    unsigned i;
+    KeAcquireSpinLock(&hostLock, &old);
+    for (d = drivers; d && d->DriverObject != driver; d = d->Next) ;
+    for (i = 0; i < WKN_LIVE_MAX && live[i]; ++i) ;
+    KeReleaseSpinLock(&hostLock, old);
+    if (!d) return STATUS_NO_SUCH_DEVICE;
+    if (i == WKN_LIVE_MAX) return STATUS_INSUFFICIENT_RESOURCES;
+    s = IoCreateDevice(driver, sizeof(WKN_ADAPTER), NULL, FILE_DEVICE_NETWORK, 0, FALSE, &fdo);
+    if (!NT_SUCCESS(s)) return s;
+    a = fdo->DeviceExtension;
+    initAdapter(a, d, fdo, pdo);
     a->Lower = IoAttachDeviceToDeviceStack(fdo, pdo);
     a->Block.NextDeviceObject = a->Lower;
     if (!a->Lower) {
         IoDeleteDevice(fdo);
         return STATUS_UNSUCCESSFUL;
     }
-    KeAcquireSpinLock(&hostLock, &old);
-    for (i = 0; i < WKN_LIVE_MAX && live[i]; ++i) ;
-    if (i < WKN_LIVE_MAX) { live[i] = a; a->Live = TRUE; }
-    KeReleaseSpinLock(&hostLock, old);
-    if (!a->Live) {
+    if (!makeLive(a)) {
         IoDetachDevice(a->Lower);
         IoDeleteDevice(fdo);
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -2261,6 +2286,24 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MN_QUERY_REMOVE_DEVICE:
     case IRP_MN_QUERY_STOP_DEVICE:
         if (held(a)) return complete(irp, STATUS_UNSUCCESSFUL);
+        break;
+    case IRP_MN_STOP_DEVICE:
+        /* The miniport withdrawn and halted as for a removal, and the
+         * record made new, so that the start that follows (a restart, as
+         * WINWDM's backends send after a stop) initializes it again
+         * (question 265). */
+        stopAdapter(a);
+        {
+            WKN_DRIVER *d = a->Driver;
+            PDEVICE_OBJECT pdo = a->Pdo, lower = a->Lower;
+            initAdapter(a, d, device, pdo);
+            a->Lower = lower;
+            a->Block.NextDeviceObject = lower;
+            if (!makeLive(a)) {
+                a->Phase = WKN_PHASE_HALTED;     /* a later start fails; its removal deletes it */
+                DbgPrint("wkndis: no room among the live adapters after a stop\n");
+            }
+        }
         break;
     case IRP_MN_SURPRISE_REMOVAL:
         stopAdapter(a);

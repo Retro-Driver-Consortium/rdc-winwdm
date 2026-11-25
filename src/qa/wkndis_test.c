@@ -43,6 +43,7 @@ void NdisInitializeTimer(WKN_NDIS_TIMER *t, PVOID fn, PVOID ctx);
 void NdisSetTimer(WKN_NDIS_TIMER *t, UINT ms);
 void NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled);
 void NdisAllocatePacketPool(NST *s, PVOID *pool, UINT n, UINT reserved);
+UINT NdisSystemProcessorCount(void);
 void NdisFreePacketPool(PVOID pool);
 void NdisAllocatePacket(NST *s, WKN_PACKET **p, PVOID pool);
 void NdisFreePacket(WKN_PACKET *p);
@@ -1857,6 +1858,44 @@ static void sAddressRead(void *x)
     noLeaks();
 }
 
+/* A stop and a start of the adapter's device, as WINWDM's backends send
+ * them for a restart (question 265): the stop's query refused while an
+ * instance holds the adapter, allowed once it is released; the stop halts
+ * the miniport once; the start initializes it again, and the adapter is
+ * claimed and sends again; the removal halts the new initialization once.
+ * NdisSystemProcessorCount gives the system's processors. */
+static void sStopRestart(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    MPA *first;
+    (void)x;
+    defaults();
+    loadMiniport();
+    if (NdisSystemProcessorCount() != 2) kern_fail("NdisSystemProcessorCount answered %u, not the 2 processors", NdisSystemProcessorCount());
+    startAdapter(&r);
+    first = r.A;
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(c, 1, 0x31) && awaitDone(c, 1, 1000));
+    KCHECK(!NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_CANCEL_STOP_DEVICE)));
+    host->Release(1);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
+    KCHECK(first->Halts == 1);
+    if (!NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))) kern_fail("the start after a stop failed");
+    KCHECK(adapterCount == 2);
+    r.A = adapters[1];
+    KCHECK(r.A->Halts == 0 && first->Halts == 1);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(c, 2, 0x32) && awaitDone(c, 2, 1000));
+    KCHECK(r.A->SentCount == 1 && r.A->Sent[0][0] == 0x32);
+    host->Release(1);
+    removeAdapter(&r, 0);
+    KCHECK(first->Halts == 1);
+    noLeaks();
+}
+
 /* An instance that holds an adapter claims again: the same handle when no
  * number is asked or the adapter's own, nothing for another number. */
 static void sClaimAgain(void *x)
@@ -2153,6 +2192,7 @@ static const SCENARIO scenarios[] = {
     { "returned-then-withdrawn", sReturnedThenWithdrawn, 35, 0 },
     { "address-read", sAddressRead, 20, 4 },
     { "claim-again", sClaimAgain, 0, 1 },
+    { "stop-restart", sStopRestart, 20, 4 },
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
 };
 

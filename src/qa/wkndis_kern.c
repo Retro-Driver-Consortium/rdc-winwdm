@@ -218,12 +218,18 @@ static int spawn(void (*fn)(void *), void *arg, const char *name, int daemon)
     return i;
 }
 
+/* KeNumberProcessors through its import slot, as an i386 image reads it:
+ * the processors DPCs run on. */
+static CCHAR processors = 1;
+const CCHAR * const kernNumberProcessorsSlot __asm__("__imp__KeNumberProcessors") = &processors;
+
 void kern_start(unsigned seed, unsigned preempt, unsigned dpcProcessors)
 {
     rng = 0x9E3779B97F4A7C15ULL ^ ((unsigned long long)seed * 0x100000001B3ULL);
     if (!rng) rng = 1;
     preemptPercent = preempt;
     dpcCount = dpcProcessors ? dpcProcessors : 1;
+    processors = (CCHAR)dpcCount;
 }
 
 int kern_spawn(void (*fn)(void *), void *arg, const char *name)
