@@ -1,0 +1,26 @@
+# The Explorer installer's compile check, plain and with the NDIS component
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` at the commit that added the optional NDIS component. It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
+
+## 1. What was run
+
+NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads. `makensis -V2` was run twice: on the script as it stands, and with `/DWITH_NDIS`.
+
+Because makensis on Windows refuses the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
+
+## 2. Observed
+
+| Build | makensis exit | `SETUP.EXE` | The installer's own summary |
+|---|---|---|---|
+| Plain | 0 | 57,877 bytes | 4 pages, 1 section (1 required) |
+| `/DWITH_NDIS` | 0 | 60,525 bytes | 5 pages, 2 sections (1 required) |
+
+The extra page and section of the second build are the components page and the NDIS section, which is marked off by default (`/o`). The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
+
+## 3. Open
+
+- The forward-slash paths: makensis on Windows does not take them, so the script builds as it stands where `README.md` builds it (Linux) and needs its `../` paths in backslash form on a Windows build host. Whether the Linux build takes the backslash form was not read, so the script is left as it is and the difference is open.
+- Not read: the installer's behaviour in a guest, the NDIS section's off-by-default state on the components page, the error path of the NDIS section and `.onInstFailed`, the uninstaller; the real inputs; the patched i386 stubs.
+- Whether the components page text appears in the output was not checked by a string search, which finds nothing in a compressed installer; the page counts above are the evidence.

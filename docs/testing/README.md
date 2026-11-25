@@ -34,3 +34,4 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [test-plan.md](test-plan.md): roadmap task 0.8, the target systems, the readings of each kind, where each is recorded and what is still to read; a plan, not a result.
 - [names-check.md](names-check.md): roadmap task 0.9, each output name and whether it is meant to stand where a system file stands; the target systems' file lists are not read yet.
 - [vmm-pe-loader-readings.md](vmm-pe-loader-readings.md): roadmap task 3.1, the imported tree's first-stage reading of the VMM image's PE loader on Windows 95 and Windows 98 on QEMU, brought in as it stands; nothing run again.
+- [installer-compile-check.md](installer-compile-check.md): roadmap task 7.4, `desktop.nsi` compiled plain and with the NDIS component over dummy inputs (exit 0 both, 4 and 5 pages); a compile check, not a release build or a run of the installer.
