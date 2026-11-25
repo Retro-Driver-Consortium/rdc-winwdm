@@ -555,6 +555,8 @@ static BOOLEAN NTAPI ioCancelIrp(PIRP irp)
     return FALSE;
 }
 
+BOOLEAN NTAPI WvIoCancelIrp(PIRP irp) { return ioCancelIrp(irp); }
+
 /* ------------------------------------------------------------------ */
 /* File objects and IoGetDeviceObjectPointer                           */
 /* ------------------------------------------------------------------ */

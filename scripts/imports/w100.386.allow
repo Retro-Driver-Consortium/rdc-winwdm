@@ -58,6 +58,7 @@ vxd-0033!0004   _CONFIGMG_Get_Child
 vxd-0033!0005   _CONFIGMG_Get_Sibling
 vxd-0033!0007   _CONFIGMG_Get_Device_ID
 vxd-0033!000b   _CONFIGMG_Create_DevNode
+vxd-0033!000c   _CONFIGMG_Query_Remove_SubTree (the gateway, design record 0029)
 vxd-0033!000d   _CONFIGMG_Remove_SubTree
 vxd-0033!000e   _CONFIGMG_Register_Device_Driver
 vxd-0033!000f   _CONFIGMG_Register_Enumerator

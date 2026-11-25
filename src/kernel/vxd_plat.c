@@ -364,10 +364,53 @@ static VOID keepWindowsDirectory(VOID)
     windowsDirectory[i] = 0;
 }
 
-/* ------------------------------------------ the file worker (0008, 3.2) */
+/* ------------------------------------------- the gateway (record 0029) */
 
 #define BLOCK_SVC_INTS    0x01UL       /* VMM.H */
 #define BLOCK_THREAD_IDLE 0x10UL
+
+/* A caller's range is touched only inside the Win32 arenas, from 400000h to
+ * the system arena at C0000000h, with every page locked present and its
+ * entry saying present and user (and writable, for a range written): the
+ * lock alone says nothing of what the caller may touch (section 3.4). */
+#define WK_ARENA_LOW  0x00400000UL
+#define WK_ARENA_HIGH 0xC0000000UL
+#define WK_PTE_PRESENT 0x001UL         /* VMM.H P_PRES, P_WRITE, P_USER */
+#define WK_PTE_WRITE   0x002UL
+#define WK_PTE_USER    0x004UL
+
+BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
+{
+    ULONG first, count, i, entry, need = WK_PTE_PRESENT | WK_PTE_USER | (write ? WK_PTE_WRITE : 0);
+    if (!bytes) return TRUE;
+    if (address < WK_ARENA_LOW || bytes > WK_ARENA_HIGH || address > WK_ARENA_HIGH - bytes) return FALSE;
+    if (!WkPlatLockPages((PVOID)address, bytes, write)) return FALSE;
+    count = spanOf((PVOID)address, bytes, &first);
+    for (i = 0; i < count; ++i) {
+        entry = 0;
+        if (!WkVmmCopyPageTable(first + i, 1, &entry, 0) || (entry & need) != need) {
+            WkPlatUnlockPages((PVOID)address, bytes);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes)
+{
+    if (bytes) WkPlatUnlockPages((PVOID)address, bytes);
+}
+
+/* A semaphore made with no token: a token left before the wait is not
+ * lost. The wait services interrupts and lets the scheduler run others,
+ * the file worker's flags (record 0029, section 3.1). */
+ULONG WkPlatSemaphoreCreate(VOID) { return WkVmmCreateSemaphore(0); }
+VOID WkPlatSemaphoreDestroy(ULONG semaphore) { if (semaphore) WkVmmDestroySemaphore(semaphore); }
+VOID WkPlatSemaphoreWait(ULONG semaphore) { WkVmmWaitSemaphore(semaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE); }
+VOID WkPlatSemaphoreSignal(ULONG semaphore) { WkVmmSignalSemaphoreNoSwitch(semaphore); }
+
+/* ------------------------------------------ the file worker (0008, 3.2) */
+
 #define DDB_SERVICE_TABLE_SIZE 0x34    /* VxD_Desc_Block's DDB_Service_Table_Size */
 #define VWIN32_CREATE_RING0_THREAD 0x13 /* _VWIN32_CreateRing0Thread's index (VWIN32.H) */
 
@@ -441,6 +484,13 @@ int WkStage2Init(void)
     WkPnpInitialize();
     WkPlatDebug("WINWDM: stage 2 started\r\n");
     return 1;
+}
+
+/* W32_DEVICEIOCONTROL, DIOC_OPEN and DIOC_CLOSEHANDLE included, offered
+ * to the gateway first; without stage 2 everything is the kit's. */
+ULONG WkStage2Control(WK_DIOC *p)
+{
+    return started ? WkGateControl(p) : WK_GATE_PASS;
 }
 
 WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)

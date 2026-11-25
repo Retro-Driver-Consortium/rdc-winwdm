@@ -33,6 +33,8 @@ typedef struct WK_TREE {
     WK_CONFIGRET (*GetDevNodeStatus)(unsigned long *status, unsigned long *problem,
         WK_DEVNODE devnode, unsigned long flags);
     WK_CONFIGRET (*ReenumerateDevNode)(WK_DEVNODE devnode, unsigned long flags);
+    /* The gateway's safe removal (design record 0029, section 3.6). */
+    WK_CONFIGRET (*QueryRemoveSubTree)(WK_DEVNODE devnode, unsigned long flags);
 } WK_TREE;
 
 /* CONFIGMG's, the tree of Windows 95 (vxd_cm95.c). */

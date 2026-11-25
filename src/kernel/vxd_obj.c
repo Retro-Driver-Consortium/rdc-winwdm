@@ -312,6 +312,9 @@ PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name)
         WK_NAME *entry = findName(name);
         if (!entry) return NULL;
         if (entry->Kind == WK_NAME_DEVICE) return entry->Value;
+        /* Only a link's value is a name: an event's or a directory's is an
+         * object, which must not be read as one (record 0029, section 3.2). */
+        if (entry->Kind != WK_NAME_LINK) return NULL;
         name = entry->Value;
     }
     return NULL;

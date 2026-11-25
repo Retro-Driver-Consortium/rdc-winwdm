@@ -115,6 +115,7 @@ WK_CONFIGRET WkCmGetSibling(WK_DEVNODE *sibling, WK_DEVNODE devnode, unsigned lo
 WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
 WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
 WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WkCmQueryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags);
 WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);

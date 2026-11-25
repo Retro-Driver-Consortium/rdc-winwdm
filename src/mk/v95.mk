@@ -45,19 +45,21 @@ $(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control
 	$(JWLINK) @kernel/vxd.lnk name $@ option map=$(basename $@).map file $(TARGET_OBJ)
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test
 CHECK_TESTS += $(VMM2_TESTS)
 
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
 # hosted WDM drivers import, each module built for the VxD and tested on the
 # build host against a stand-in platform of its own test's.
-VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm file cm95 sync
+VMM2_MODULES = sched obj hio mem pci dma reg irq pnp pnpid seh plat wdm file cm95 sync gate
 VMM2_OBJECTS = $(patsubst %,build/vxd2_%.res.o,$(VMM2_MODULES)) build/vxd_wdmsvc.res.o build/vxd_wdmnotify.res.o build/vxd_wdmrtl.res.o build/vxd2_platasm.obj
 build/vxd_wdmrtl.o: kernel/wdmrtl.c kernel/wdmrtl.h | build
 	$(CC32) $(DRIVER_CFLAGS) -DWK_VMM -c $< -o $@
 build/vxd_wdmsvc.o build/vxd_wdmnotify.o: build/vxd_%.o: kernel/%.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
 build/vxd2_seh.o build/vxd2_pnp.o build/vxd_loader.o: kernel/vxd_seh.h
+build/vxd2_gate.o build/vxd2_pnp.o: include/wk_gate.h
+build/vxd2_gate.o: include/protocol.h
 build/vxd2_wdm.o build/vxd2_pnp.o build/vxd_loader.o: kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h
 build/vxd2_%.o: kernel/vxd_%.c kernel/vxd_host.h kernel/vxd_vmm.h kernel/vxd_pnp.h kernel/vxd_tree.h | build
 	$(CC32) $(VMM_CFLAGS) -c $< -o $@
@@ -82,6 +84,28 @@ build/fsdiag/vxd.lnk: kernel/vxd.lnk | build/fsdiag
 	sed -e 's#build/vxd2_plat\.res\.o#build/fsdiag/vxd2_plat.res.o#' -e 's#build/vxd2_platasm\.obj#build/fsdiag/vxd2_platasm.obj#' $< > $@
 build/fsdiag/WINWDM.386: build/target600.o build/vxd.obj build/vxd_io.res.o build/vxd_control.res.o build/vxd_queue.res.o build/vxd_csq.res.o build/vxd_remove_lock.res.o build/vxd_irp.res.o build/vxd_resident.res.o build/vxd_worker.res.o build/vxd_loader.res.o build/host/hmath.res.o build/vxd_hmathc.res.o build/vxd_pci_device.res.o build/vxd_pci_bus.res.o build/check.o build/bitmap.o build/memory.o $$(filter-out build/vxd2_plat.res.o build/vxd2_platasm.obj,$$(VMM2_OBJECTS)) build/fsdiag/vxd2_plat.res.o build/fsdiag/vxd2_platasm.obj build/fsdiag/vxd.lnk
 	$(JWLINK) @build/fsdiag/vxd.lnk name $@ option map=$(basename $@).map file build/target600.o
+# WK_IOCTL_LOAD, which maps and runs an image a program supplies, is built
+# only into this test image (option WK_KIT_LOAD; design record 0029, section
+# 8, the maintainers' answer: test builds only); build/WINWDM.386 and the
+# W1xx.386 targets answer it as an unknown control. kitload-check reads the
+# link maps: no release VMM image holds WkVxdLoad, the test image does.
+kitload: build/kitload/WINWDM.386
+build/kitload:
+	mkdir -p $@
+build/kitload/vxd.obj: kernel/vxd.asm | build/kitload
+	$(NASM) -f win32 -dWK_KIT_LOAD $< -o $@
+build/kitload/vxd_loader.o: kernel/vxd_loader.c include/protocol.h kernel/resident.h kernel/vxd_host.h kernel/wdmmodhook.h kernel/vxd_modlib.h kernel/vxd_seh.h kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h | build/kitload
+	$(CC32) $(VMM_CFLAGS) -DWK_KIT_LOAD -c $< -o $@
+build/kitload/vxd2_gate.o: kernel/vxd_gate.c kernel/vxd_host.h include/wk_gate.h include/protocol.h | build/kitload
+	$(CC32) $(VMM_CFLAGS) -DWK_KIT_LOAD -c $< -o $@
+build/kitload/vxd.lnk: kernel/vxd.lnk | build/kitload
+	sed -e 's#build/vxd\.obj#build/kitload/vxd.obj#' -e 's#build/vxd_loader\.res\.o#build/kitload/vxd_loader.res.o#' -e 's#build/vxd2_gate\.res\.o#build/kitload/vxd2_gate.res.o#' $< > $@
+build/kitload/WINWDM.386: build/target600.o build/kitload/vxd.obj build/vxd_io.res.o build/vxd_control.res.o build/vxd_queue.res.o build/vxd_csq.res.o build/vxd_remove_lock.res.o build/vxd_irp.res.o build/vxd_resident.res.o build/vxd_worker.res.o build/kitload/vxd_loader.res.o build/host/hmath.res.o build/vxd_hmathc.res.o build/vxd_pci_device.res.o build/vxd_pci_bus.res.o build/check.o build/bitmap.o build/memory.o $$(filter-out build/vxd2_gate.res.o,$$(VMM2_OBJECTS)) build/kitload/vxd2_gate.res.o build/kitload/vxd.lnk
+	$(JWLINK) @build/kitload/vxd.lnk name $@ option map=$(basename $@).map file build/target600.o
+kitload-check: $(VMM_IMAGES) build/kitload/WINWDM.386
+	for m in $(VMM_IMAGES:.386=.map); do if grep -qw _WkVxdLoad $$m; then echo "$$m holds WkVxdLoad"; exit 1; fi; done
+	grep -qw _WkVxdLoad build/kitload/WINWDM.map
+	@echo "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does"
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
@@ -101,6 +125,13 @@ build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
 build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
+# The gateway for Win32 programs (docs/design/0029-vmm-win32-gateway.md,
+# section 5): its release build and its WK_KIT_LOAD build.
+VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c
+build/vmm_gate_test: $(VMM_GATE_SOURCES) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
+build/vmm_gate_load_test: $(VMM_GATE_SOURCES) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+	$(VMM2_HOST_CC) -DWK_KIT_LOAD -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
 # Files for hosted drivers (docs/design/0008-vmm-file-services.md, section 5).
 build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_file_host $(filter %.c,$^) -o $@

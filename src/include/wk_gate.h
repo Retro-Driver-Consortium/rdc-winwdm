@@ -29,14 +29,16 @@
 #define WK_GATE_LEVEL         1UL           /* WK_GATE_INFO.Version */
 #define WK_GATE_MAX_BUFFER    0x40000UL     /* 256 KB each way (question 184) */
 #define WK_GATE_MAX_REQUESTS  8UL           /* opens and controls at once (question 185) */
-#define WK_GATE_MAX_HANDLES   64UL          /* bound handles (section 3.2) */
-#define WK_GATE_NAME_CHARS    255UL         /* longest name WK_GATE_OPEN takes */
+#define WK_GATE_MAX_HANDLES   64UL          /* handle slots, opening to closed (section 3.7) */
+#define WK_GATE_NAME_CHARS    320UL         /* longest name WK_GATE_OPEN takes (section 3.2) */
 #define WK_GATE_ID_CHARS      200UL         /* a device id, with its NUL */
 #define WK_GATE_TIMEOUT_MS    30000UL       /* a control cancelled after this (question 186) */
 
-/* Access bits of WK_GATE_OPEN_REQUEST.Access, as CreateFile's. */
+/* Access bits of WK_GATE_OPEN_REQUEST.Access, as CreateFile's; the
+ * generic ones are turned into the file rights (section 3.2). */
 #define WK_GATE_GENERIC_READ  0x80000000UL
 #define WK_GATE_GENERIC_WRITE 0x40000000UL
+#define WK_GATE_GENERIC_EXECUTE 0x20000000UL
 #define WK_GATE_GENERIC_ALL   0x10000000UL
 #define WK_GATE_READ_DATA     0x00000001UL
 #define WK_GATE_WRITE_DATA    0x00000002UL

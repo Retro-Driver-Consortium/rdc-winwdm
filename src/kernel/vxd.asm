@@ -5,8 +5,12 @@ global _WkDescriptor
 extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
-extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci, _WkVxdLoad
+extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci
+%ifdef WK_KIT_LOAD
+extern _WkVxdLoad                  ; test builds only (design record 0029, section 8)
+%endif
 extern _WkStage2Init, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkStage2Control
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
 global _WkGetSystemPages, _WkReturnSystemPages
@@ -101,6 +105,18 @@ control:
     clc
     ret
 .ioctl:
+    pushad                          ; the gateway first (design record 0029)
+    cld
+    push esi                        ; DIOCParams
+    call _WkStage2Control
+    add esp, 4
+    cmp eax, -1                     ; WK_GATE_PASS: the kit's
+    je .kit
+    mov [esp+28], eax               ; the Win32 error, through the saved EAX
+    popad
+    ret
+.kit:
+    popad
     mov eax, [esi+12]               ; DIOCParams.dioc_IOCtlCode
     test eax, eax                   ; DIOC_Open
     jz .open
@@ -123,8 +139,10 @@ control:
     je .stack
     cmp eax, 83372010h              ; WK_IOCTL_PCI
     je .pci
-    cmp eax, 8337201ch              ; WK_IOCTL_LOAD
+%ifdef WK_KIT_LOAD
+    cmp eax, 8337201ch              ; WK_IOCTL_LOAD, test builds only
     je .load
+%endif
     cmp eax, 83372000h              ; WK_IOCTL
     jne .unknown
     pushad
@@ -146,6 +164,7 @@ control:
     cld
     call pci_query
     jmp .result
+%ifdef WK_KIT_LOAD
 .load:
     pushad
     cld
@@ -153,6 +172,7 @@ control:
     call _WkVxdLoad
     add esp, 4
     jmp .result
+%endif
 .open:
     pushad
     cld
