@@ -21,9 +21,9 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 # Win16 program (NE); imports-package does the same for the programs and the
 # installer that the package target builds. check-imports, run by check,
 # reads the reader's cases and every NE program and LE VMM image the build
-# has made under build/, holding each to its list; one the build has not
-# made is not read, since a host with no Open Watcom or no Windows build host
-# has none.
+# has made under build/, holding each to its list; each image the build has
+# not made is printed and not read, since a host with no Open Watcom or no
+# Windows build host has none.
 .PHONY: tree-check imports imports-package check-imports
 tree-check:
 	python3 -I -B ../scripts/check-text.py
@@ -41,8 +41,8 @@ imports-package: package
 	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
 	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE
 check-imports:
-	@images="$(wildcard $(NE_LE_IMAGES))"; if [ -n "$$images" ]; then \
-	    python3 -I -B ../scripts/check-imports.py $$images; \
-	else python3 -I -B ../scripts/check-imports.py --self-test; \
-	    echo "check-imports: no NE program or LE VMM image is built; none read"; fi
+	@images="$(wildcard $(NE_LE_IMAGES))"; missing="$(filter-out $(wildcard $(NE_LE_IMAGES)),$(NE_LE_IMAGES))"; \
+	if [ -n "$$missing" ]; then echo "check-imports: not built, not read: $$missing"; fi; \
+	if [ -n "$$images" ]; then python3 -I -B ../scripts/check-imports.py $$images; \
+	else python3 -I -B ../scripts/check-imports.py --self-test; fi
 check: check-imports
