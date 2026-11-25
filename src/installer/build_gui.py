@@ -11,11 +11,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-from kits import tools_kit, TOOLS
+from kits import tools_kit
 
 root=Path(__file__).resolve().parents[1]
+in_tools=tools_kit(["watcom"],"h/stdio.h")
 watcom=Path(os.environ.get("WATCOM") or tools_kit(["watcom"],"h/stdio.h") or sys.exit("build_gui: no Open Watcom 2 tree (WATCOM or tools/watcom)"))
-if str(watcom).startswith(TOOLS):
+if in_tools and str(watcom)==in_tools:
     # the tree found in tools/: the compilers it holds, and WATCOM for them, as an installed tree would give
     os.environ["WATCOM"]=str(watcom)
     os.environ["PATH"]=os.pathsep.join([str(watcom/("binnt64" if os.name=="nt" else "binl64")),os.environ.get("PATH","")])

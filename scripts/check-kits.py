@@ -78,13 +78,14 @@ def is_tools_call(node):
 
 
 def check_source(text):
-    """(reads, missing): the kit reads in Text and the variables read with no fallback."""
+    """(reads, missing): the kit reads in Text (a str, or a file's bytes, which ast
+    reads under Python's own encoding rules) and the variables read with no fallback."""
     tree = ast.parse(text)
     covered = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and len(node.values) >= 2:
             r = kit_read(node.values[0])
-            if r and r[1] and any(is_tools_call(v) for v in node.values[1:]):
+            if r and r[1] and is_tools_call(node.values[1]):
                 covered.add(id(node.values[0]))
     reads = []
     missing = []
@@ -122,7 +123,7 @@ def scan(root):
                 if rel in ('scripts/check-kits.py', HELPER):
                     continue
                 with open(path, 'rb') as f:
-                    text = f.read().decode('ascii', 'replace')
+                    text = f.read()
                 try:
                     reads, missing = check_source(text)
                 except SyntaxError as e:
@@ -205,6 +206,13 @@ def self_test():
         expect(v + ' a comment line is no read', check_source("# d = os.environ.get('%s')" % v)[1], [])
         expect(v + ' a string naming it is no read', check_source("s = 'the variable %s'" % v)[1], [])
         expect(v + ' double quotes', check_source('d = os.environ.get("%s")' % v)[1], [v])
+    expect('a fallback behind another operand is unreachable',
+           check_source("d = os.environ.get('WATCOM') or '/x' or tools_kit(['w'], 'p')")[1], ['WATCOM'])
+    expect('a byte order mark is read',
+           check_source(b"\xef\xbb\xbfd = os.environ.get('WATCOM')")[1], ['WATCOM'])
+    expect('a non-ASCII name is read', check_source(b"\xc3\xa9 = os.environ.get('WATCOM')")[1], ['WATCOM'])
+    expect('an encoding line is honoured',
+           check_source(b"# -*- coding: latin-1 -*-\n\xe9 = os.environ.get('WATCOM')")[1], ['WATCOM'])
     expect('a write is no read', check_source("os.environ['WATCOM'] = 'x'")[1], [])
     expect('another variable is no kit', check_source("d = os.environ.get('HOME')")[1], [])
     expect('no kit read here', check_source('x = 1')[1], [])
