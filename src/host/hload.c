@@ -681,3 +681,27 @@ done:
 }
 
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base) { return headers(base); }
+
+/* ndis.sys for hosted images: WKNDIS.SYS, the NDIS 5 miniport host (design
+ * record 0030, section 3.2), loaded once from System32\Drivers, beside this
+ * host, with its DllInitialize called; never the system's own ndis.sys. A
+ * host that is not there or not loaded is tried once and said once. */
+PVOID WhNdisLookup(const char *name)
+{
+    static WH_MODULE *host;
+    static BOOLEAN tried;
+    if (!tried) {
+        UNICODE_STRING u;
+        tried = TRUE;
+        RtlInitUnicodeString(&u, L"\\SystemRoot\\System32\\Drivers\\WKNDIS.SYS");
+        if (NT_SUCCESS(WhLoadImage(&u, "wkndis.sys", &host))) {
+            typedef NTSTATUS (NTAPI *DLLINIT)(PUNICODE_STRING);
+            DLLINIT init = (DLLINIT)WhModuleExport(host, "DllInitialize", 0, FALSE);
+            if (init) init(&WhHostRegistryPath);
+        } else {
+            host = NULL;
+            WhLog("host: ndis.sys: WKNDIS.SYS not loaded; NDIS names are not linked\n");
+        }
+    }
+    return host ? WhModuleExport(host, name, 0, FALSE) : NULL;
+}

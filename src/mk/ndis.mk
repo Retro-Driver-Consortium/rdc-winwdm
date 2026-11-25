@@ -1,14 +1,20 @@
 # The NDIS 5 miniport host, its translators to each system's NDIS and the
 # supplicant (docs/roadmap.md, Phase 6; design record 0030), with their host
-# tests; included by src/Makefile. So far the host's pure parts with their
-# host test, and the check of the layouts an i386 miniport reaches, built by
-# the cross compiler as the images are and run by check through the test's
-# prerequisite.
+# tests; included by src/Makefile: the host's pure parts with their host
+# test; the check of the layouts an i386 miniport reaches, built by the
+# cross compiler as the images are and run by check through the test's
+# prerequisite; and the host test of WKNDIS.SYS's kernel side, the host's
+# own source over a test kernel (qa/wkndis_kern.c), its seeds per scenario
+# WKNDIS_SEEDS (WKNDIS.SYS itself is built with the MSVC images, record 0028).
 #
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/ndis_pure_test
+CHECK_TESTS += build/ndis_pure_test build/wkndis_test
+
+# WKNDIS.SYS, built by build_msvc.py (group ndis); held to its import list by
+# make imports (mk/bld.mk).
+MSVC_IMAGES += build/WKNDIS.SYS
 
 build/ndis/layout.o: ndis/ndislayout.c ndis/wkndisabi.h ndis/ndispure.h | build/ndis
 	$(CC32) $(DRIVER_CFLAGS) -std=gnu11 -c $< -o $@
@@ -18,3 +24,11 @@ build/ndis:
 
 build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h build/ndis/layout.o | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+WKNDIS_SEEDS ?= 24
+
+build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -Iqa/wkndis_host -Indis -Iqa $(filter %.c,$^) -o $@
+
+.PHONY: wkndis-check
+wkndis-check: build/wkndis_test
+	./build/wkndis_test $(WKNDIS_SEEDS)

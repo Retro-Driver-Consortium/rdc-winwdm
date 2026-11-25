@@ -1,0 +1,69 @@
+; The exports of WKNDIS.SYS, the NDIS 5 miniport host (design record 0030, section 3.4).
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+LIBRARY WKNDIS.SYS
+EXPORTS
+    NdisAllocateMemory@20
+    NdisAllocateMemoryWithTag@12
+    NdisFreeMemory@12
+    NdisAllocateSpinLock@4
+    NdisFreeSpinLock@4
+    NdisAcquireSpinLock@4
+    NdisReleaseSpinLock@4
+    NdisDprAcquireSpinLock@4
+    NdisDprReleaseSpinLock@4
+    NdisSystemProcessorCount@0
+    NdisMInitializeTimer@16
+    NdisInitializeTimer@12
+    NdisSetTimer@8
+    NdisMSetTimer@8
+    NdisMCancelTimer@8
+    NdisCancelTimer@8
+    NdisMSleep@4
+    NdisAllocatePacketPoolEx@20
+    NdisAllocatePacketPool@16
+    NdisFreePacketPool@4
+    NdisAllocatePacket@12
+    NdisFreePacket@4
+    NdisAllocateBufferPool@12
+    NdisFreeBufferPool@4
+    NdisAllocateBuffer@20
+    NdisFreeBuffer@4
+    NdisQueryBuffer@12
+    NdisQueryBufferOffset@12
+    NDIS_BUFFER_TO_SPAN_PAGES@4
+    NdisAdjustBufferLength@8
+    NdisUnchainBufferAtFront@8
+    NdisOpenConfiguration@12
+    NdisCloseConfiguration@4
+    NdisReadConfiguration@20
+    NdisWriteConfiguration@16
+    NdisReadNetworkAddress@16
+    NdisWriteErrorLogEntry
+    NdisMRegisterInterrupt@28
+    NdisMDeregisterInterrupt@4
+    NdisMRegisterIoPortRange@16
+    NdisMDeregisterIoPortRange@16
+    NdisMMapIoSpace@20
+    NdisMUnmapIoSpace@12
+    NdisMAllocateSharedMemory@20
+    NdisMFreeSharedMemory@24
+    NdisMAllocateMapRegisters@20
+    NdisMFreeMapRegisters@4
+    NdisMQueryAdapterResources@16
+    NdisMSendComplete@12
+    NdisMSendResourcesAvailable@4
+    NdisMResetComplete@12
+    NdisMIndicateStatus@16
+    NdisMIndicateStatusComplete@4
+    EthFilterDprIndicateReceive@32
+    EthFilterDprIndicateReceiveComplete@4
+    NdisInitializeWrapper@16
+    NdisTerminateWrapper@8
+    NdisMRegisterMiniport@12
+    NdisMSetAttributesEx@20
+    NdisMSetAttributes@16
+    NdisMGetDeviceProperty@24
+    DllInitialize@4
+    WkNdisAnchor DATA
