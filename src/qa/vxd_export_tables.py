@@ -17,13 +17,19 @@ fixups give the pointers.
 Usage, from src/:
   python3 qa/vxd_export_tables.py tables VXD [VXD ...]
   python3 qa/vxd_export_tables.py floor WDM.LIB WDM.H OUT.csv VXD [VXD ...]
+  python3 qa/vxd_export_tables.py cover SURFACE.csv EXPORTS OUT.csv
   python3 qa/vxd_export_tables.py selftest
 
 tables prints each call: the file (and W3 module), the module it registers
 under, the number of names, and the names. floor writes the WDM 1.0 surface
 of design record 0022: one row for each NTOSKRNL.EXE or HAL.DLL name that the
 kit's wdm.lib imports or that the VxDs register, with whether the kit's
-wdm.h spells it and which file registers it.
+wdm.h spells it and which file registers it. cover reads that CSV's floor
+(the rows both in the kit's wdm.lib and registered) and writes, for each
+name, whether WINWDM.386's second stage supplies it and where WDMHOST.SYS
+finds it on NT 3.1, 3.5, 3.51 and 4.0 ("system", "host" or nothing), by
+host_resolve.py's order; EXPORTS is the folder host_resolve.py --exports
+takes. A name is measured, not its behaviour (design record 0022, section 4).
 """
 import csv
 import os
@@ -33,6 +39,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wdm_level_surface  # noqa: E402  (the reader of wdm.lib)
+import host_resolve  # noqa: E402  (the driver host's resolution)
 
 ADD_EXPORT_TABLE = b"\xcd\x20\x0c\x00\x27\x00"   # int 20h, dd 0027000Ch
 MODULES = ("NTOSKRNL.EXE", "HAL.DLL")
@@ -216,6 +223,23 @@ def floor(lib, header, out, paths):
         len(rows), len(kit), len(system), both, len(kit) - both, len(system) - both))
 
 
+def cover(surface, exports, out):
+    with open(surface, newline="") as f:
+        rows = [r for r in csv.reader(f)][1:]
+    floor = [(r[0], r[1]) for r in rows if r[2] == "yes" and r[4]]
+    vmm = wdm_level_surface.vmm_names()
+    names = ["%s!%s" % (m.lower(), n) for m, n in floor]
+    where = host_resolve.resolve(exports, names)
+    with open(out, "w", newline="") as f:
+        w = csv.writer(f, lineterminator="\r\n")
+        w.writerow(["Module", "Name", "WINWDM.386 stage 2"] + ["WDMHOST.SYS on " + s for s in host_resolve.SYSTEMS])
+        for (m, n), full in zip(floor, names):
+            w.writerow([m, n, "yes" if n in vmm else ""] + [where[s][full] or "" for s in host_resolve.SYSTEMS])
+    print("floor %d: WINWDM.386 stage 2 %d; WDMHOST.SYS %s" % (len(floor), sum(1 for _, n in floor if n in vmm),
+          ", ".join("%s %d (host %d)" % (s, sum(1 for x in names if where[s][x]),
+                                          sum(1 for x in names if where[s][x] == "host")) for s in host_resolve.SYSTEMS)))
+
+
 def selftest():
     # One object of one page: the call's pushes, the module name, two names, and the name array.
     page = bytearray(0x1000)
@@ -286,6 +310,8 @@ def main(argv):
                     print("%s: %s %d: %s" % (label, module, len(names), " ".join(names)))
     elif argv[:1] == ["floor"] and len(argv) > 4:
         floor(argv[1], argv[2], argv[3], argv[4:])
+    elif argv[:1] == ["cover"] and len(argv) == 4:
+        cover(argv[1], argv[2], argv[3])
     elif argv == ["selftest"]:
         selftest()
     else:

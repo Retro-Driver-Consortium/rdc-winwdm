@@ -67,7 +67,7 @@ Design record 0005's files (`src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdms
 
 ## The WDM 1.0 surface
 
-Roadmap task 1.1. Design record 0022's script `src/qa/vxd_export_tables.py` is written new for this repository; it reads `wdm.lib` with `wdm_level_surface.py`'s reader. The LE format's fields it reads and the service number and arguments of `_PELDR_AddExportTable` are facts, the service's from the Windows 98 DDK's `vxdldr.h` (`docs/references/README.md`). `docs/testing/wdm-10-surface/surface.csv` is a list of names, written by the script from the files `docs/references/README.md`, "The WDM 1.0 surface", names; none of those files is tracked.
+Roadmap tasks 1.1 and 1.2. Design record 0022's script `src/qa/vxd_export_tables.py` is written new for this repository; it reads `wdm.lib` with `wdm_level_surface.py`'s reader. The LE format's fields it reads and the service number and arguments of `_PELDR_AddExportTable` are facts, the service's from the Windows 98 DDK's `vxdldr.h` (`docs/references/README.md`). `docs/testing/wdm-10-surface/surface.csv` and `coverage.csv` are lists of names, written by the script from the files `docs/references/README.md`, "The WDM 1.0 surface", names; none of those files is tracked.
 
 ## The WDM 1.20 surface
 

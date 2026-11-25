@@ -30,4 +30,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
 | [0009](0009-vmm-windows-3x.md) | The VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11 | agreed (its merge condition the maintainers', question 107) | 2.2, 2.3 |
 | [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |
-| [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1 |
+| [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1, 1.2 |

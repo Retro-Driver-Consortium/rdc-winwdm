@@ -6,7 +6,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 ## 1. What this record is
 
-Roadmap task 1.1: the WDM 1.0 surface, written down from named sources. Task 1.2, each backend's coverage of that surface, follows in its own section once that is written. Nothing here changes behaviour. The record says which names make up the floor that a release must complete (`AGENTS.md`, "Purpose": "WDM 1.0 is the floor a release must complete"), and where the list of those names is kept.
+Roadmap tasks 1.1 and 1.2: the WDM 1.0 surface, written down from named sources (sections 2 and 3), and each backend's coverage of it (section 4). Nothing here changes behaviour. The record says which names make up the floor that a release must complete (`AGENTS.md`, "Purpose": "WDM 1.0 is the floor a release must complete"), and where the list of those names is kept.
 
 Design record 0005 did the same for WDM 1.10, from the Windows 2000 DDK's `wdm.lib`. For the floor it could use only "the floor's nearest kit": the Windows 98 DDK's `WDM.LIB`, which this repository records as the Second Edition DDK. It left task 1.1 open for Windows 98 first edition's own names. This record reads them.
 
@@ -61,18 +61,97 @@ The kit's `wdm.h` spells 251 of the 320. The other 69 are the C run-time names, 
 
 The two remainders of section 3.2 are not in the floor. The 16 names only in the kit are WDM 1.10's where 1.10 has them (record 0005 measures them there). The 104 names only in the first edition are not part of any `wdm.lib`.
 
-## 4. What changes, what stays, and how it is tested
+## 4. Each backend's coverage (task 1.2)
+
+### 4.1 How it is measured
+
+By name first. `python3 qa/vxd_export_tables.py cover` reads the floor of section 3 and writes `docs/testing/wdm-10-surface/coverage.csv`, one row per name, with two kinds of column:
+
+- whether `WINWDM.386`'s second stage supplies the name: its export tables in `src/kernel`, read as `wdm_level_surface.py` reads them for record 0005;
+- where `WDMHOST.SYS` finds it on each NT release: the system's own `NTOSKRNL.EXE` and `HAL.DLL`, or the host's tables, in `src/qa/host_resolve.py`'s order.
+
+A name supplied is not a service complete. Behaviour is taken from what the records and the code say of each name: records 0005, 0007, 0008 and 0009, and the routines in `src/kernel/wdmsvc.c`, `vxd_hio.c` and `src/host/hkernel.c`. No new reading of behaviour is taken here.
+
+The four classes, as the task names them:
+
+- **implemented:** the name is supplied, and nothing recorded says it falls short;
+- **in part:** supplied, but a record or the code says what is missing;
+- **not implemented:** not supplied, or supplied but unable to work on that system;
+- **not possible on that system:** a record shows it cannot be supplied there.
+
+The NT kernel image `WINWDM.SYS` is not measured. It serves the SDK's source interface, `Wk` names that a driver is built against. It does not take in unchanged binaries, which this surface concerns.
+
+### 4.2 By name
+
+| Backend, system | Supplied | Of them from the backend itself | Not supplied |
+|---|---|---|---|
+| VMM backend, Windows 95 | 315 | all | 5: `ExRaiseStatus`, `ProbeForRead`, `ProbeForWrite`, `RtlRaiseException`, `RtlUnwind` |
+| VMM backend, Windows 3.0, 3.1, Windows for Workgroups 3.11 | 315, the same image (record 0009, section 3.1) | all | the same 5 |
+| Driver host, NT 3.1 | 320 | 148 from the host, the rest the system's | none |
+| Driver host, NT 3.5 | 320 | 93 | none |
+| Driver host, NT 3.51 | 320 | 86 | none |
+| Driver host, NT 4.0 | 320 | 42 | none |
+
+The five are structured exceptions. Record 0007 stops at its load check, which refuses a driver that stores at FS:[0], and its later steps are not taken (question 58, the maintainers' answer). The loader refuses an image that imports one of the five (record 0005, section 3.6).
+
+### 4.3 In part, and not implemented, by system
+
+**On every backend** (the shared services, `src/kernel/wdmsvc.c`, record 0005, section 3.3; and each backend's own):
+
+| Name | What is missing |
+|---|---|
+| `IoWMIWriteEvent` | fails (`STATUS_UNSUCCESSFUL`): nothing collects WMI data on these systems; the event stays the caller's |
+| `IoWMIRegistrationControl` | answers success and registers nothing (`vxd_hio.c`, `hkernel.c`), for the same reason |
+| `ZwPowerInformation` | answers `STATUS_NOT_IMPLEMENTED` |
+| `ExSetTimerResolution` | answers the clock's period and changes nothing |
+| `PoRegisterDeviceForIdleDetection` | gives a null pointer: no device goes to a lower power state by idleness. On NT 3.51 the name is the system's own, so the system's behaviour applies there |
+| `IoRegisterPlugPlayNotification` | a registration for hardware profile changes is taken and never called (record 0005, section 3.6); the other categories are done |
+
+**The VMM backend, Windows 95:**
+
+- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` refuse (`STATUS_ILLEGAL_FLOAT_CONTEXT`). A driver must look at the answer (question 43).
+- Structured exceptions: the five names of section 4.2, not implemented.
+- The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`) are implemented by record 0008 and host-tested, with guest readings still to take. Issue 0001 is open: the image that carries them stops before `Init_Complete` on Windows 95 OSR2 in QEMU, cause not found. That issue affects every name on that system until it is closed.
+
+Everything else is implemented by name; record 0005, section 3.6, lists what was read against the 98 SE DDK's documentation.
+
+**The VMM backend, Windows 3.0, 3.1 and Windows for Workgroups 3.11:** as on Windows 95, and further:
+
+- The five file names are not implemented. They resolve by name, but the file worker does not start below VMM 4.00, so no file opens (`docs/testing/vmm-file-services.md`, section 4; record 0008, section 1).
+- The registry is a tree in memory, read from `SYSTEM.INI`: a write by a hosted driver is lost at the restart (record 0009, section 3.4). Writes count as in part: `ZwSetValueKey`, `ZwCreateKey`, `ZwDeleteKey`, `RtlWriteRegistryValue`, `RtlDeleteRegistryValue`.
+- Not supplied there (record 0009, section 3.3): root enumeration of anything but PCI functions, docking and hardware profiles, and power messages from the system.
+- No WDM driver has yet been started on these systems. The driver-start readings are open (record 0009, section 5.4; question 107), so the whole column is by name and by design, not read.
+
+**The driver host, NT 3.1 to 4.0:**
+
+- `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` refuse on NT 3.1, 3.5 and 3.51, where they are the host's. NT 4.0 exports its own.
+- `IoOpenDeviceInterfaceRegistryKey`: the key is in the host's `Interfaces` key, which the host empties at each start, so a value does not outlast it (record 0005, section 3.6).
+- On NT 3.1, a child added while the host runs failed in `IoCreateDevice` with c0000005, not explained (roadmap task 1.4, `docs/testing/wdm-110-notify.md`). This is recorded, not classed by name.
+
+Everything else is implemented by name, on the system's own export or the host's (record 0005, section 3.5).
+
+### 4.4 Not possible
+
+The records name no floor name as not possible on any system. Two are close to it:
+
+- The structured exceptions on the VMM backend: the maintainers stopped that work at the load check (question 58).
+- The files on Windows 3.x: the platform service record 0008 rests on is VWIN32's, a Windows 95 VxD. Record 0009 reads images through MS-DOS by nested execution at `Init_Complete` only.
+
+Neither record says that either is impossible, so both stay "not implemented".
+
+## 5. What changes, what stays, and how it is tested
 
 Nothing of the drivers changes. New:
 
+- `src/qa/host_resolve.py`'s resolution made a function, `resolve`, which its own command and `vxd_export_tables.py cover` share; its output is unchanged;
 - `src/qa/vxd_export_tables.py`, with a self-test that builds an LE module with one call and its fixups, run by `make check` with the other script self-tests (`src/mk/w120.mk`);
-- the list `docs/testing/wdm-10-surface/surface.csv`;
+- the lists `docs/testing/wdm-10-surface/surface.csv` and `coverage.csv`;
 - the reading, `docs/testing/wdm-10-surface.md`;
 - the files named with their SHA-256 in `docs/references/README.md`.
 
-The surface is a reading of files on the build host. No guest can show it, so no guest reading is taken for this record.
+The surface and its coverage are readings of files and source on the build host. No guest can show them, so no guest reading is taken for this record. The behaviour behind each class is the readings the records cited above already hold, or the lack of them, which section 4.3 states.
 
-## 5. Questions
+## 6. Questions
 
 - **121** (sources): answered by the maintainers, as section 2 gives it.
 - **122** (what the floor is): (a) the names both the kit's library and the first edition give; (b) the kit's library alone; (c) both lists joined. **Recommended: (a).** A driver linked against the 1.0 kit that imports a name of (b)'s 16 does not load on the edition that defined the level. A name of (c)'s 104 is one that no `wdm.lib` lets a driver import. Decided under the maintainers' standing instruction: (a); delegated.

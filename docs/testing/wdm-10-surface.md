@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0022 (roadmap task 1.1). Everything here is a reading of files on the build host. No guest was run: a guest cannot show a list of names. Host-only; not visible in a guest.
+What was read for design record 0022 (roadmap tasks 1.1 and 1.2). Everything here is a reading of files on the build host. No guest was run: a guest cannot show a list of names. Host-only; not visible in a guest.
 
 ## 1. The script's self-test
 
@@ -48,3 +48,11 @@ Run the same way with the Second Edition's files: `rows 448: kit 336, registered
 ## 4. The imported inventory, read first
 
 Counted with Python 3.14.4's `csv` module, from the two evidence files `src/qa/evidence/wdm-surface.csv` and `wdm-classification.csv` and this record's CSV: 1046 rows in each evidence file. The classification's statuses: not-applicable 495, native 187, implemented-host 138, planned 84, header 81, implemented-sdk 61. Of the 320 floor names, 226 are identifiers of rows there, classified native 137, implemented-host 57, implemented-sdk 20, not-applicable 8, planned 3 and header 1. The other 94 have no row.
+
+## 5. The coverage by name
+
+`python3 -I -B qa/vxd_export_tables.py cover ../docs/testing/wdm-10-surface/surface.csv EXPORTS ../docs/testing/wdm-10-surface/coverage.csv`, from `src`, with the source of this branch. `EXPORTS` holds the `NTOSKRNL.EXE` and `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 that `docs/testing/wdmhost-bus-drivers.md`, section 3, names. The script printed:
+
+`floor 320: WINWDM.386 stage 2 315; WDMHOST.SYS nt31 320 (host 148), nt35 320 (host 93), nt351 320 (host 86), nt40 320 (host 42)`
+
+The five names the second stage does not supply are `ExRaiseStatus`, `ProbeForRead`, `ProbeForWrite`, `RtlRaiseException` and `RtlUnwind` (the CSV's empty cells). `python3 -I -B qa/host_resolve.py --exports EXPORTS` with the same 320 names as a list gave the same four counts and "missing: none" on each release, before and after its resolution was made a function. The CSV is `wdm-10-surface/coverage.csv`. Behaviour is not read here: design record 0022, section 4.3, takes it from the records it names.
