@@ -606,6 +606,16 @@ int main(void)
     WkObjectDereference(a);
     WvIoDeleteDevice(a2);
     CHECK(lowerDriver->DeviceObject == NULL);
+    /* One configuration block for every caller, its counts zero at the start and
+     * a driver's own count kept (design record 0025, section 3.4). */
+    {
+        typedef PCONFIGURATION_INFORMATION (*CONFIG)(VOID);
+        PCONFIGURATION_INFORMATION c1 = ((CONFIG)find("IoGetConfigurationInformation"))();
+        CHECK(c1 && c1->DiskCount == 0 && c1->SerialCount == 0 && c1->ParallelCount == 0 && !c1->AtDiskPrimaryAddressClaimed);
+        c1->SerialCount++;
+        CHECK(((CONFIG)find("IoGetConfigurationInformation"))() == c1 && c1->SerialCount == 1);
+        c1->SerialCount--;
+    }
     WkObjectDereference(lowerDriver);
     WkObjectDereference(filterDriver);
     CHECK(blocksOut == baseline);
@@ -618,6 +628,6 @@ int main(void)
            "IoGetDeviceObjectPointer with CREATE, CLEANUP, CLOSE and a failing CREATE, each IoBuild request and its "
            "copy-back, pending from a DPC and the work queue, completion routines and PendingReturned, cancellation, "
            "waits in and outside threads, power requests and states, the WDM version, shutdown order, driver "
-           "extensions, deletion with references held; nothing leaked.\n", checks);
+           "extensions, deletion with references held, the configuration block; nothing leaked.\n", checks);
     return 0;
 }
