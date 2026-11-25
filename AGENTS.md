@@ -37,12 +37,12 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/mmdrv` | `WDMWAVE.DLL`, the WinMM wave driver over the host's KS filters |
 | `src/gui` | Setup, Info and Uninstall: Win16 for Windows 3.x, Win32 for NT 3.x's Program Manager and for Explorer |
 | `src/rt` | The run time the Win16 and Win32 programs link in place of Open Watcom's: start-ups, strings, formatted output, streams, files and folders, the compiler's helpers (design record 0023; roadmap question 132) |
-| `src/installer` | The build's scripts, the NSIS installer, the floppy image and the release archive |
+| `src/installer` | The build's scripts, the NSIS installer and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
 | `src/Makefile` | The build: what its parts share, and the fragments it includes |
 | `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
-| `bin` | The built kernel images, installers, SDK archives and floppy image, as placed (question 1) |
+| `bin` | The built kernel images, installers, SDK archives and the earlier floppy image, as placed (question 1) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
 | `docs` | Roadmap, design records, test records, issues, provenance, references |
@@ -92,7 +92,7 @@ The record is `docs/legal-provenance.md`. These rules bind day-to-day work.
 - No tracked file or commit message names a review tool, a reviewer or a review round, or a development machine by its host name. No tracked file names a user's home path or a local drive path.
 - **Dates and upstream tags** (decided for the RDC repositories, maintainers: "Don't cite upstream tag anywhere. Just use the repos as-is. Year can keep 2026. Anywhere else no dates."): a copyright notice keeps its year; nothing else carries a date; a decision is attributed as (maintainers) with no date. A source is identified by its repository, its commit and the hashes of its files, with its version number beside them where it has one. The imported evidence and `src/qa/RESULTS.md` carried dates; they were first listed, then taken out by one text-only commit (question 5; maintainers: "Accept all (Recommended)").
 - User documents (`README.md`, the wizards' texts) say what the software does. Testing status belongs in `docs/testing/`; the imported `README.md`'s results were moved to `docs/testing/readme-results.md` (question 14; maintainers: "Accept all (Recommended)").
-- Text is ASCII with CRLF line endings: no byte of 0x80 or above, and no control byte other than TAB, CR and LF. Documents count as source for this rule (maintainers: "Docs count as source"). `.gitattributes` keeps the working files at CRLF and git's copy at LF; `scripts/check-text.py` checks it (task 0.4). The files marked `-text` (built binaries, images, captured data) are not text. Eight files are held to the rule with one part relaxed, each named with its reason in the check's `EXCEPTIONS` table: seven keep LF endings because the build or a host relies on them, until the build is reproduced (question 4; maintainers: "Accept all (Recommended)"), and one third-party notice keeps its contributors' names in UTF-8.
+- Text is ASCII with CRLF line endings: no byte of 0x80 or above, and no control byte other than TAB, CR and LF. Documents count as source for this rule (maintainers: "Docs count as source"). `.gitattributes` keeps the working files at CRLF and git's copy at LF; `scripts/check-text.py` checks it (task 0.4). The files marked `-text` (built binaries, images, captured data) are not text. Six files are held to the rule with one part relaxed, each named with its reason in the check's `EXCEPTIONS` table: five keep LF endings because the build or a host relies on them, until the build is reproduced (question 4; maintainers: "Accept all (Recommended)"), and one third-party notice keeps its contributors' names in UTF-8.
 
 ## Coding style
 

@@ -12,9 +12,7 @@ src/qa/evidence/*.bin -text
 
 # Files whose LF endings the build or a host relies on, each named in
 # scripts/check-text.py with its reason (docs/roadmap.md, question 4).
-src/installer/DISK.TXT text eol=lf
 src/installer/cloud-build.sh text eol=lf
-src/installer/mkmedia.sh text eol=lf
 src/installer/nsis-i386.patch text eol=lf
 src/qa/host_vm.py text eol=lf
 src/qa/w9x_boot.py text eol=lf
