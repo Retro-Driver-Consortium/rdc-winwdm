@@ -29,6 +29,10 @@ typedef struct OPEN {
     struct ADAPTER *Adapter;
     WKT_HANDLE BindingContext;           /* NDIS's, for NdisCompleteCloseAdapter */
     WKT_HANDLE FilterHandle;
+    /* this open's own settings, which its queries answer; the adapter is
+     * given their union by the filter library (filterChange, addressChange) */
+    WKN_U32 Filter, MulticastLength;
+    WKN_U8 Multicast[WKT_MULTICAST_MAX * 6];
 } OPEN;
 
 typedef struct ADAPTER {
@@ -45,6 +49,7 @@ typedef struct ADAPTER {
 static WKT_HANDLE wrapper;
 static WKT_HANDLE macHandle;
 static int lastId;
+static int retired;                      /* an adapter retired: its timer may name the copy's code */
 
 static void zero(void *p, ULONG n) { UCHAR *b = p; while (n--) *b++ = 0; }
 
@@ -102,12 +107,17 @@ static WKT_STATUS WKT_API addressChange(unsigned oldCount, char (*oldAddresses)[
     return WkTrSet(&o->Adapter->Nt.Core, WKT_OID_802_3_MULTICAST_LIST, newAddresses, newCount * 6, &read, &needed);
 }
 
-/* An open whose close waited for an indication in progress. */
+/* An open whose close waited for an indication in progress. The filter
+ * library calls it with the lock held; the protocol is told with it
+ * released, since the protocol may call the MAC again from there. */
 static void WKT_API closeAction(WKT_HANDLE binding)
 {
     OPEN *o = binding;
+    ADAPTER *a = o->Adapter;
+    NdisReleaseSpinLock(&a->FilterLock);
     NdisCompleteCloseAdapter(o->BindingContext, WKN_SUCCESS);
     WktNtFree(o, sizeof(*o));
+    NdisAcquireSpinLock(&a->FilterLock);
 }
 
 /* ------------------------------------------------------------ the MAC's handlers */
@@ -186,7 +196,31 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
     unsigned long done = 0, needed = 0, value;
     const WKN_U8 *b = r->InformationBuffer;
     WKT_STATUS s;
-    if (r->RequestType != WKT_REQUEST_SET) {
+    if (r->RequestType != WKT_REQUEST_SET && o &&
+            (r->Oid == WKT_OID_GEN_CURRENT_PACKET_FILTER || r->Oid == WKT_OID_802_3_MULTICAST_LIST)) {
+        /* the open's own setting */
+        unsigned long n;
+        WKN_U8 filter[4], *from = filter;
+        NdisAcquireSpinLock(&a->FilterLock);
+        if (r->Oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) {
+            filter[0] = (WKN_U8)o->Filter; filter[1] = (WKN_U8)(o->Filter >> 8);
+            filter[2] = (WKN_U8)(o->Filter >> 16); filter[3] = (WKN_U8)(o->Filter >> 24);
+            n = 4;
+        } else {
+            from = o->Multicast;
+            n = o->MulticastLength;
+        }
+        if (r->InformationBufferLength < n) {
+            needed = n;
+            s = WKT_INVALID_LENGTH;
+        } else {
+            unsigned long i;
+            for (i = 0; i < n; ++i) ((WKN_U8 *)r->InformationBuffer)[i] = from[i];
+            done = n;
+            s = WKN_SUCCESS;
+        }
+        NdisReleaseSpinLock(&a->FilterLock);
+    } else if (r->RequestType != WKT_REQUEST_SET) {
         s = WkTrQuery(&a->Nt.Core, r->Oid, r->InformationBuffer, r->InformationBufferLength, &done, &needed);
     } else if (o && r->Oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) {
         /* Through the filter library, which keeps each open's filter and
@@ -198,6 +232,7 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
             else {
                 NdisAcquireSpinLock(&a->FilterLock);
                 s = EthFilterAdjust(a->Filter, o->FilterHandle, r, (unsigned)value, TRUE);
+                if (s == WKN_SUCCESS) o->Filter = value;
                 NdisReleaseSpinLock(&a->FilterLock);
                 done = 4;
             }
@@ -209,6 +244,11 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
             NdisAcquireSpinLock(&a->FilterLock);
             s = EthChangeFilterAddresses(a->Filter, o->FilterHandle, r, r->InformationBufferLength / 6,
                 (char (*)[6])r->InformationBuffer, TRUE);
+            if (s == WKN_SUCCESS) {
+                unsigned long i;
+                for (i = 0; i < r->InformationBufferLength; ++i) o->Multicast[i] = b[i];
+                o->MulticastLength = r->InformationBufferLength;
+            }
             NdisReleaseSpinLock(&a->FilterLock);
             done = r->InformationBufferLength;
         }
@@ -233,6 +273,18 @@ static WKT_STATUS WKT_API queryGlobalStatistics(WKT_HANDLE macAdapterContext, WK
 
 static VOID WKT_API unloadMac(WKT_HANDLE macContext) { (void)macContext; }
 
+/* An adapter whose instance was claimed: released, its timer cancelled,
+ * its record not freed, since NDIS 3.0 gives a driver no way to know that a
+ * firing the cancel did not stop has run; such a firing finds the instance
+ * stopped and returns at once (WkTrDrain). */
+static void retire(ADAPTER *a)
+{
+    retired = 1;
+    WkTrStop(&a->Nt.Core);              /* no callback of the host comes after it, so no kick */
+    KeCancelTimer((PKTIMER)&a->Timer.Timer);
+}
+
+/* An adapter whose instance claimed nothing: its timer never set. */
 static void freeAdapter(ADAPTER *a)
 {
     NdisFreeSpinLock(&a->FilterLock);
@@ -273,30 +325,22 @@ static WKT_STATUS WKT_API addAdapter(WKT_HANDLE macContext, WKT_HANDLE configura
     s = WkTrStart(&a->Nt.Core, settings.HasNumber, settings.Number, settings.WaitSeconds);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis31: no hosted adapter to claim within %u seconds\n", settings.WaitSeconds);
-        freeAdapter(a);
+        if (a->Nt.Core.EverClaimed) retire(a); else freeAdapter(a);
         return WKN_ADAPTER_NOT_FOUND;
     }
-    /* No ports, no DMA, an internal adapter: the form RLTKLAN 1.1 records
-     * of NT 3.1's own NE2000 MAC, with its one map register. */
+    /* No ports, no DMA, no map registers, an internal adapter: every field 0. */
     zero(&info, sizeof(info));
-    info.PhysicalMapRegistersNeeded = 1;
     s = NdisRegisterAdapter(&a->NdisAdapter, macHandle, a, configuration, name, &info);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis31: NdisRegisterAdapter failed (%08lx)\n", s);
-        WkTrStop(&a->Nt.Core);
-        KeCancelTimer((PKTIMER)&a->Timer.Timer);
-        WktNtSleep(a, 50);
-        freeAdapter(a);
+        retire(a);
         return s;
     }
     if (!EthCreateFilter(WKT_MULTICAST_MAX, addressChange, filterChange, closeAction, a->Nt.Core.Current,
             &a->FilterLock, &a->Filter)) {
         DbgPrint("wkndis31: EthCreateFilter failed\n");
-        WkTrStop(&a->Nt.Core);
-        KeCancelTimer((PKTIMER)&a->Timer.Timer);
-        WktNtSleep(a, 50);
+        retire(a);
         NdisDeregisterAdapter(a->NdisAdapter);
-        freeAdapter(a);
         return WKN_RESOURCES;
     }
     WkTrOpen(&a->Nt.Core);
@@ -306,12 +350,9 @@ static WKT_STATUS WKT_API addAdapter(WKT_HANDLE macContext, WKT_HANDLE configura
 static VOID WKT_API removeAdapter(WKT_HANDLE macAdapterContext)
 {
     ADAPTER *a = macAdapterContext;
-    WkTrStop(&a->Nt.Core);              /* no callback of the host comes after it, so no kick */
-    KeCancelTimer((PKTIMER)&a->Timer.Timer);
-    WktNtSleep(a, 50);                  /* a firing past the cancel returns at once */
+    retire(a);
     EthDeleteFilter(a->Filter);
     NdisDeregisterAdapter(a->NdisAdapter);
-    freeAdapter(a);
 }
 
 /* DriverEntry of the copy. */
@@ -353,6 +394,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     const UCHAR *base = WkImageBase((const UCHAR *)macEntry);
     ULONG size = base ? WkImageSize(base) : 0, i;
     UCHAR *copy;
+    NTSTATUS status;
     NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING);
     if (!size) {
         DbgPrint("wkndis31: the image's headers were not found\n");
@@ -367,5 +409,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         return STATUS_UNSUCCESSFUL;
     }
     entry = (NTSTATUS (NTAPI *)(PDRIVER_OBJECT, PUNICODE_STRING))(copy + ((const UCHAR *)macEntry - base));
-    return entry(driver, path);
+    status = entry(driver, path);
+    /* A failed registration leaves nothing of the copy in use, unless an
+     * adapter was retired, whose timer may still name the copy's code. */
+    if (!NT_SUCCESS(status) && !*(const int *)(copy + ((const UCHAR *)&retired - base))) WktNtFree(copy, size);
+    return status;
 }

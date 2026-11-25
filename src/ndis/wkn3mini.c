@@ -107,9 +107,15 @@ static WKT_STATUS WKT_API initialize(WKT_STATUS *openError, unsigned *selected, 
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis3: no hosted adapter to claim within %u seconds\n", settings.WaitSeconds);
         NdisWriteErrorLogEntry(handle, WKT_ERROR_ADAPTER_NOT_FOUND, 0);
-        NdisFreeSpinLock(&m->Nt.GatherLock);
-        NdisFreeSpinLock(&m->Nt.Lock);
-        WktNtFree(m, sizeof(*m));
+        if (m->Nt.Core.EverClaimed) {
+            /* a claim let go: its timer may have been set; kept as a halt keeps it */
+            WKN_U8 cancelled;
+            NdisMCancelTimer(&m->Timer, &cancelled);
+        } else {
+            NdisFreeSpinLock(&m->Nt.GatherLock);
+            NdisFreeSpinLock(&m->Nt.Lock);
+            WktNtFree(m, sizeof(*m));
+        }
         return WKN_ADAPTER_NOT_FOUND;
     }
     *selected = i;
@@ -117,18 +123,16 @@ static WKT_STATUS WKT_API initialize(WKT_STATUS *openError, unsigned *selected, 
     return WKN_SUCCESS;
 }
 
+/* The record is not freed: NDIS 3.0 gives a driver no way to know that a
+ * firing of its timer the cancel did not stop has run, and such a firing
+ * finds the instance stopped and returns at once (WkTrDrain). A halt is
+ * rare on these systems, which have no removal of an adapter. */
 static VOID WKT_API halt(PVOID context)
 {
     MINI *m = context;
     WKN_U8 cancelled;
     WkTrStop(&m->Nt.Core);              /* no callback of the host comes after it, so no kick */
     NdisMCancelTimer(&m->Timer, &cancelled);
-    /* A firing already past the cancel finds the instance stopped and
-     * returns at once; give it time to have done so. */
-    WktNtSleep(m, 50);
-    NdisFreeSpinLock(&m->Nt.GatherLock);
-    NdisFreeSpinLock(&m->Nt.Lock);
-    WktNtFree(m, sizeof(*m));
 }
 
 static WKT_STATUS WKT_API query(PVOID context, WKN_U32 oid, PVOID buffer, WKN_U32 length, WKN_U32 *written, WKN_U32 *needed)

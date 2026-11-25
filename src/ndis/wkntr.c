@@ -54,7 +54,11 @@ static int keepLocked(WKT *t, unsigned long oid, const unsigned char *data, unsi
 {
     switch (oid) {
     case WKT_OID_802_3_PERMANENT_ADDRESS:
-        if (done >= 6) { copyBytes(t->Permanent, data, 6); t->HavePermanent = 1; }
+        if (done >= 6) {
+            copyBytes(t->Permanent, data, 6);
+            t->HavePermanent = 1;
+            if (!t->HaveCurrent) copyBytes(t->Current, data, 6);   /* until the current one answers */
+        }
         break;
     case WKT_OID_802_3_CURRENT_ADDRESS:
         if (done >= 6) { copyBytes(t->Current, data, 6); t->HaveCurrent = 1; }
@@ -82,6 +86,9 @@ static WKT_SLOT *slotLocked(WKT *t, unsigned char kind)
         if (t->Slot[i].Kind == WKT_SLOT_FREE) {
             t->Slot[i].Kind = kind;
             t->Slot[i].Owner = t;
+            t->Slot[i].Issuing = 1;
+            t->Slot[i].Done = 0;
+            t->Slot[i].Generation = t->Generation;
             return &t->Slot[i];
         }
     }
@@ -109,10 +116,14 @@ static void ask(WKT *t, int set, unsigned long oid, const void *data, unsigned l
     unlock(t);
     if (!s) return;
     r = t->Host->Request(handle, set, oid, s->Data, length, &done, &needed, s);
-    if (r == WKN_PENDING) return;        /* RequestDone frees the slot */
     lock(t);
-    if (!set && r == WKN_SUCCESS) queued = keepLocked(t, oid, s->Data, done);
-    s->Kind = WKT_SLOT_FREE;
+    if (r == WKN_PENDING) {
+        /* free once its RequestDone has come too */
+        if (s->Done) s->Kind = WKT_SLOT_FREE; else s->Issuing = 0;
+    } else {
+        if (!set && r == WKN_SUCCESS && s->Generation == t->Generation) queued = keepLocked(t, oid, s->Data, done);
+        s->Kind = WKT_SLOT_FREE;
+    }
     unlock(t);
     if (queued) kick(t);
 }
@@ -185,9 +196,10 @@ static void cbRequestDone(void *context, void *cookie, unsigned long status, uns
     int queued = 0;
     (void)needed;
     lock(t);
-    if (s && s->Owner == t && s->Kind != WKT_SLOT_FREE) {
-        if (s->Kind == WKT_SLOT_QUERY && status == WKN_SUCCESS) queued = keepLocked(t, s->Oid, s->Data, done);
-        s->Kind = WKT_SLOT_FREE;
+    if (s && s->Owner == t && s->Kind != WKT_SLOT_FREE && !s->Done) {
+        if (s->Kind == WKT_SLOT_QUERY && status == WKN_SUCCESS && s->Generation == t->Generation)
+            queued = keepLocked(t, s->Oid, s->Data, done);
+        if (s->Issuing) s->Done = 1; else s->Kind = WKT_SLOT_FREE;
     }
     unlock(t);
     if (queued) kick(t);
@@ -203,6 +215,9 @@ static void cbResetDone(void *context, unsigned long status)
         t->ResetDue = 1;
         t->ResetStatus = status;
         due = 1;
+    } else if (t->ResetIssuing) {
+        t->ResetEarly = 1;               /* taken if the call answers pending */
+        t->ResetEarlyStatus = status;
     }
     unlock(t);
     if (due) kick(t);
@@ -215,63 +230,100 @@ static void cbResetDone(void *context, unsigned long status)
 static void cbWithdrawn(void *context)
 {
     WKT *t = context;
-    unsigned i;
     lock(t);
     if (t->State == WKT_BOUND) {
         t->State = WKT_ORPHAN;
         t->Handle = 0;
     }
+    ++t->Generation;                     /* answers asked of the old claim not kept */
+    t->Replaying = 0;
     if (t->Refused) { t->Refused = 0; t->ResourcesDue = 1; }
     if (t->ResetOwned) {
         t->ResetOwned = 0;
         t->ResetDue = 1;
         t->ResetStatus = WKN_SUCCESS;
+    } else if (t->ResetIssuing) {
+        t->ResetEarly = 1;
+        t->ResetEarlyStatus = WKN_SUCCESS;
     }
-    for (i = 0; i < WKT_SLOTS; ++i) t->Slot[i].Kind = WKT_SLOT_FREE;
     mediaLocked(t, 0);
     unlock(t);
     kick(t);
 }
 
+#define WKT_DIRTY_MULTICAST 1
+#define WKT_DIRTY_LOOKAHEAD 2
+#define WKT_DIRTY_FILTER    4
+
+static void put4(unsigned char *b, unsigned long v)
+{
+    b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24);
+}
+
+/* Gives the adapter the settings marked, multicast list, look-ahead, then
+ * packet filter, as the host gives them after an addressing reset; then
+ * those the system set meanwhile, until none is left; the lock held on
+ * entry, released while the host is called, held on return with Replaying
+ * cleared. */
+static void replayLocked(WKT *t, unsigned char marked)
+{
+    unsigned char multicast[WKT_MULTICAST_MAX * 6], lookahead[4], filter[4];
+    unsigned long multicastLength;
+    while (marked && t->Replaying) {
+        marked &= (unsigned char)((t->MulticastSet ? WKT_DIRTY_MULTICAST : 0) | (t->LookaheadSet ? WKT_DIRTY_LOOKAHEAD : 0) |
+            (t->FilterSet ? WKT_DIRTY_FILTER : 0));
+        multicastLength = t->MulticastLength;
+        copyBytes(multicast, t->Multicast, multicastLength);
+        put4(lookahead, t->Lookahead);
+        put4(filter, t->Filter);
+        unlock(t);
+        if (marked & WKT_DIRTY_MULTICAST) ask(t, 1, WKT_OID_802_3_MULTICAST_LIST, multicast, multicastLength);
+        if (marked & WKT_DIRTY_LOOKAHEAD) ask(t, 1, WKT_OID_GEN_CURRENT_LOOKAHEAD, lookahead, 4);
+        if (marked & WKT_DIRTY_FILTER) ask(t, 1, WKT_OID_GEN_CURRENT_PACKET_FILTER, filter, 4);
+        lock(t);
+        marked = t->Dirty;
+        t->Dirty = 0;
+    }
+    t->Replaying = 0;
+}
+
+/* The adapter's answers the instance keeps, asked at the claim and again
+ * at a return. */
+static void askAdapter(WKT *t)
+{
+    ask(t, 0, WKT_OID_802_3_PERMANENT_ADDRESS, 0, 6);
+    ask(t, 0, WKT_OID_802_3_CURRENT_ADDRESS, 0, 6);
+    ask(t, 0, WKT_OID_GEN_LINK_SPEED, 0, 4);
+    ask(t, 0, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, 0, 4);
+    ask(t, 0, WKT_OID_GEN_MEDIA_CONNECT_STATUS, 0, 4);
+}
+
 /* An adapter of the same address given back (question 278): the settings
- * the system made given to it again, multicast list, look-ahead, then
- * packet filter, as the host gives them after an addressing reset, and its
- * media state asked; the media connected until it answers. */
+ * the system made given to it again, those the system makes meanwhile after
+ * them, and its answers asked again; the media connected until it answers.
+ * A Returned that comes while the claim that gives it is still being made
+ * takes the place of the claim's own handle (WkTrStart). */
 static void cbReturned(void *context, void *adapter)
 {
     WKT *t = context;
-    int back = 0, queued = 0;
-    unsigned char multicast[WKT_MULTICAST_MAX * 6], value[4];
-    unsigned long multicastLength = 0, lookahead = 0, filter = 0;
-    unsigned char hasMulticast, hasLookahead, hasFilter;
+    int queued;
     lock(t);
-    if (t->State == WKT_ORPHAN) {
-        t->State = WKT_BOUND;
-        t->Handle = adapter;
-        back = 1;
-        queued = mediaLocked(t, 1);
+    if (t->State != WKT_ORPHAN) {
+        unlock(t);
+        return;
     }
-    hasMulticast = t->MulticastSet;
-    hasLookahead = t->LookaheadSet;
-    hasFilter = t->FilterSet;
-    if (hasMulticast) { multicastLength = t->MulticastLength; copyBytes(multicast, t->Multicast, multicastLength); }
-    lookahead = t->Lookahead;
-    filter = t->Filter;
+    t->State = WKT_BOUND;
+    t->Handle = adapter;
+    t->Replaying = 1;
+    t->Dirty = 0;
+    t->HaveCurrent = 0;
+    queued = mediaLocked(t, 1);
     unlock(t);
-    if (!back) return;
     if (queued) kick(t);
-    if (hasMulticast) ask(t, 1, WKT_OID_802_3_MULTICAST_LIST, multicast, multicastLength);
-    if (hasLookahead) {
-        value[0] = (unsigned char)lookahead; value[1] = (unsigned char)(lookahead >> 8);
-        value[2] = (unsigned char)(lookahead >> 16); value[3] = (unsigned char)(lookahead >> 24);
-        ask(t, 1, WKT_OID_GEN_CURRENT_LOOKAHEAD, value, 4);
-    }
-    if (hasFilter) {
-        value[0] = (unsigned char)filter; value[1] = (unsigned char)(filter >> 8);
-        value[2] = (unsigned char)(filter >> 16); value[3] = (unsigned char)(filter >> 24);
-        ask(t, 1, WKT_OID_GEN_CURRENT_PACKET_FILTER, value, 4);
-    }
-    ask(t, 0, WKT_OID_GEN_MEDIA_CONNECT_STATUS, 0, 4);
+    lock(t);
+    replayLocked(t, WKT_DIRTY_MULTICAST | WKT_DIRTY_LOOKAHEAD | WKT_DIRTY_FILTER);
+    unlock(t);
+    askAdapter(t);
 }
 
 /* ------------------------------------------------------------ the instance */
@@ -299,12 +351,18 @@ void WkTrInit(WKT *t, const WKT_SYS *sys, int id, unsigned sysMajor, unsigned sy
 
 #define WKT_STEP_MS 250U
 
+/* The instance's own requests all free again, after Release, which drops
+ * their completions and after which no callback comes. */
+static void freeSlots(WKT *t)
+{
+    unsigned i;
+    lock(t);
+    for (i = 0; i < WKT_SLOTS; ++i) t->Slot[i].Kind = WKT_SLOT_FREE;
+    unlock(t);
+}
+
 unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSeconds)
 {
-    static const unsigned long asked[] = {
-        WKT_OID_802_3_PERMANENT_ADDRESS, WKT_OID_802_3_CURRENT_ADDRESS, WKT_OID_GEN_LINK_SPEED,
-        WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_MEDIA_CONNECT_STATUS
-    };
     unsigned long waited, limit = (unsigned long)waitSeconds * 1000UL;
     unsigned i;
     for (waited = 0;; waited += WKT_STEP_MS) {
@@ -312,9 +370,11 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
         if (t->Host && t->Host->Size >= sizeof(WKN_HOST_INTERFACE)) {
             void *handle = 0;
             unsigned long s;
+            int whole;
             /* Bound before the claim, its handle not yet known: a callback
              * of the claim may come before the call returns, a Withdrawn
-             * among them, which leaves the instance an orphan. */
+             * among them, which leaves the instance an orphan, or a
+             * Withdrawn and a Returned, whose handle then stands. */
             lock(t);
             t->State = WKT_BOUND;
             t->Handle = 0;
@@ -322,16 +382,43 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
             s = t->Host->Claim(t->Id, hasNumber, number, 0, &t->Client, &handle);
             lock(t);
             if (s == WKN_SUCCESS && handle) {
-                if (t->State == WKT_BOUND) t->Handle = handle;
+                t->EverClaimed = 1;
+                if (t->State == WKT_BOUND && !t->Handle) t->Handle = handle;
                 unlock(t);
-                break;
+                askAdapter(t);
+                /* The answers, as long as the adapter takes to give them
+                 * (the host resets a miniport that holds a request, record
+                 * 0030, section 3.4). */
+                for (;;) {
+                    unsigned busy = 0;
+                    lock(t);
+                    for (i = 0; i < WKT_SLOTS; ++i) if (t->Slot[i].Kind == WKT_SLOT_QUERY) ++busy;
+                    unlock(t);
+                    if (!busy) break;
+                    t->Sys->Sleep(t->Sys->Context, 10);
+                }
+                lock(t);
+                whole = t->HavePermanent;
+                unlock(t);
+                if (whole) return WKN_SUCCESS;
+                /* No address (the adapter withdrawn before it answered): the
+                 * system's NDIS is told the adapter's address at once, so the
+                 * claim is let go and made again. */
+                t->Host->Release(t->Id);
+                freeSlots(t);
+                lock(t);
+                t->State = WKT_IDLE;
+                t->Handle = 0;
+                unlock(t);
+            } else {
+                t->State = WKT_IDLE;
+                unlock(t);
             }
-            t->State = WKT_IDLE;
-            unlock(t);
         }
         if (waited >= limit) {
             if (t->Host) {
                 t->Host->Release(t->Id);
+                freeSlots(t);
                 t->Host = 0;
                 t->Sys->ReleaseHost(t->Sys->Context);
             }
@@ -339,22 +426,6 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
         }
         t->Sys->Sleep(t->Sys->Context, WKT_STEP_MS);
     }
-    for (i = 0; i < sizeof(asked) / sizeof(asked[0]); ++i)
-        ask(t, 0, asked[i], 0, asked[i] == WKT_OID_802_3_PERMANENT_ADDRESS || asked[i] == WKT_OID_802_3_CURRENT_ADDRESS ? 6 : 4);
-    /* The answers, as long as the adapter takes to give them (the host
-     * resets a miniport that holds a request, record 0030, section 3.4). */
-    for (;;) {
-        unsigned busy = 0;
-        lock(t);
-        for (i = 0; i < WKT_SLOTS; ++i) if (t->Slot[i].Kind == WKT_SLOT_QUERY) ++busy;
-        unlock(t);
-        if (!busy) break;
-        t->Sys->Sleep(t->Sys->Context, 10);
-    }
-    lock(t);
-    if (!t->HaveCurrent && t->HavePermanent) { copyBytes(t->Current, t->Permanent, 6); t->HaveCurrent = 1; }
-    unlock(t);
-    return WKN_SUCCESS;
 }
 
 void WkTrOpen(WKT *t)
@@ -374,6 +445,7 @@ void WkTrStop(WKT *t)
     unlock(t);
     if (t->Host) {
         t->Host->Release(t->Id);         /* no callback runs or comes after it */
+        freeSlots(t);
         t->Host = 0;
         t->Sys->ReleaseHost(t->Sys->Context);
     }
@@ -502,8 +574,14 @@ unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned lo
         lock(t);
         if (oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) { t->Filter = value; t->FilterSet = 1; }
         else { t->Lookahead = value; t->LookaheadSet = 1; }
-        unlock(t);
-        ask(t, 1, oid, b, 4);
+        if (t->Replaying) {
+            /* given after the replay, so that it is the adapter's last */
+            t->Dirty |= oid == WKT_OID_GEN_CURRENT_PACKET_FILTER ? WKT_DIRTY_FILTER : WKT_DIRTY_LOOKAHEAD;
+            unlock(t);
+        } else {
+            unlock(t);
+            ask(t, 1, oid, b, 4);
+        }
         *read = 4;
         return WKN_SUCCESS;
     case WKT_OID_802_3_MULTICAST_LIST:
@@ -513,8 +591,13 @@ unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned lo
         copyBytes(t->Multicast, b, length);
         t->MulticastLength = length;
         t->MulticastSet = 1;
-        unlock(t);
-        ask(t, 1, oid, b, length);
+        if (t->Replaying) {
+            t->Dirty |= WKT_DIRTY_MULTICAST;
+            unlock(t);
+        } else {
+            unlock(t);
+            ask(t, 1, oid, b, length);
+        }
         *read = length;
         return WKN_SUCCESS;
     default:
@@ -556,20 +639,35 @@ unsigned long WkTrReset(WKT *t)
 {
     void *handle;
     unsigned long s;
+    int due = 0;
     lock(t);
-    if (t->State != WKT_BOUND || t->ResetOwned) {
+    if (t->State != WKT_BOUND || !t->Handle || t->ResetOwned || t->ResetIssuing) {
         unlock(t);
         return WKN_SUCCESS;
     }
-    t->ResetOwned = 1;                   /* before the call: its ResetDone may come first */
+    /* Its ResetDone, or a withdrawal, may come before the call returns:
+     * kept until the call says whether the reset is pending. */
+    t->ResetIssuing = 1;
+    t->ResetEarly = 0;
     handle = t->Handle;
     unlock(t);
     s = t->Host->Reset(handle);
-    if (s == WKN_PENDING) return WKN_PENDING;
     lock(t);
-    t->ResetOwned = 0;
+    t->ResetIssuing = 0;
+    if (s == WKN_PENDING) {
+        if (t->ResetEarly) {
+            t->ResetDue = 1;
+            t->ResetStatus = t->ResetEarlyStatus;
+            due = 1;
+        } else {
+            t->ResetOwned = 1;
+        }
+    }
+    t->ResetEarly = 0;
     unlock(t);
-    return WKN_SUCCESS;                  /* one already in the miniport, or the adapter gone */
+    if (due) kick(t);
+    /* Not pending: one already in the miniport, or the adapter gone. */
+    return s == WKN_PENDING ? WKN_PENDING : WKN_SUCCESS;
 }
 
 void WkTrDrain(WKT *t)

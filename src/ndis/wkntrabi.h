@@ -44,11 +44,13 @@ typedef struct {
 #define WKT_REQUEST_QUERY_STATISTICS 2
 
 /* NDIS_ADAPTER_INFORMATION as NdisRegisterAdapter reads it, room for one
- * port descriptor: DMA channel, master, 32-bit addresses, adapter type,
- * map registers, maximum mapping, the port descriptors. */
+ * port descriptor: DMA channel, master, 32-bit addresses, the activate
+ * callback, adapter type (at 0Ch), map registers (10h), maximum mapping,
+ * the number of port descriptors (18h) and the descriptors (1Ch). */
 typedef struct {
     unsigned DmaChannel;
     WKN_U8 Master, Dma32BitAddresses, Pad[2];
+    WKN_PTR ActivateCallback;
     int AdapterType;                     /* NdisInterfaceInternal 0 */
     WKN_U32 PhysicalMapRegistersNeeded;
     WKN_U32 MaximumPhysicalMapping;

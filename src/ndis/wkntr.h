@@ -75,7 +75,7 @@
 #define WKT_MULTICAST_MAX  32U           /* the host keeps 32 for a replay (record 0030, section 3.4b) */
 #define WKT_RING           16U           /* frames and statuses kept for WkTrDrain */
 #define WKT_SEND_LIMIT     16U           /* sends given to the host and not yet done */
-#define WKT_SLOTS          8U            /* the instance's own requests to the host at once */
+#define WKT_SLOTS          12U           /* the instance's own requests to the host at once */
 #define WKT_SLOT_DATA      (WKT_MULTICAST_MAX * 6U)
 
 /* What the instance needs of its system. Lock and Unlock guard the
@@ -106,10 +106,16 @@ enum { WKT_SLOT_FREE, WKT_SLOT_QUERY, WKT_SLOT_SET };
 enum { WKT_RX_FRAME, WKT_RX_STATUS };
 
 /* One request of the instance's own to the host: a query of the start or
- * of a return, or a set passed on. Its buffer lives until RequestDone. */
+ * of a return, or a set passed on. It is free again only once both the call
+ * that gave it has returned and, for a pending one, its RequestDone has
+ * come, so that the host's buffer is never reused while the host holds it;
+ * an answer is kept only for the claim (Generation) that asked it. */
 typedef struct {
     struct WKT *Owner;
     unsigned char Kind;
+    unsigned char Issuing;               /* the call to the host not yet returned */
+    unsigned char Done;                  /* its RequestDone came while Issuing */
+    unsigned long Generation;
     unsigned long Oid;
     unsigned long Length;
     unsigned char Data[WKT_SLOT_DATA];
@@ -128,8 +134,10 @@ typedef struct WKT {
     WKN_CLIENT Client;
     int Id;
     void *Handle;                        /* the host's, while bound */
+    unsigned long Generation;            /* moved at each Withdrawn */
     unsigned char State;
     unsigned char Open;                  /* the system's NDIS takes indications */
+    unsigned char EverClaimed;           /* a claim was made: the host may have called Kick */
     unsigned SysMajor, SysMinor;         /* the system's NDIS, as detected (question 277) */
     /* what the adapter answered, kept for the queries and an orphan */
     unsigned char Permanent[6], Current[6];
@@ -139,6 +147,9 @@ typedef struct WKT {
     unsigned long Filter, Lookahead, MulticastLength;
     unsigned char Multicast[WKT_MULTICAST_MAX * 6];
     unsigned char FilterSet, LookaheadSet, MulticastSet;
+    /* the settings being given to an adapter given back; those the system
+     * sets meanwhile are marked and given after them */
+    unsigned char Replaying, Dirty;
     /* counters, the instance's own */
     unsigned long XmitOk, XmitError, RcvOk, RcvError, RcvNoBuffer;
     /* sends */
@@ -148,7 +159,10 @@ typedef struct WKT {
     WKT_ENTRY Ring[WKT_RING];
     unsigned RingHead, RingCount;
     unsigned char ResourcesDue, ResetDue, ResetOwned, Draining, DrainAgain;
-    unsigned long ResetStatus;
+    /* a reset whose call to the host has not returned, and a ResetDone or
+     * withdrawal that came meanwhile, taken only if the call answers pending */
+    unsigned char ResetIssuing, ResetEarly;
+    unsigned long ResetStatus, ResetEarlyStatus;
     const unsigned char *CurrentFrame;   /* during Indicate */
     unsigned CurrentLength;
     WKT_SLOT Slot[WKT_SLOTS];

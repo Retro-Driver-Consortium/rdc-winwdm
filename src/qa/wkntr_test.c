@@ -38,6 +38,7 @@ typedef struct {
     unsigned char transferred[1600];
     unsigned transferLength;
     int reenter;                         /* Indicate runs WkTrDrain again */
+    char log[4096];                      /* in order: Fnn a frame (its first byte), C an end of frames, Snnnnnnnn a status */
     WKT *t;
 } SYS;
 
@@ -51,18 +52,36 @@ static void fKick(void *c) { (void)c; out(); sys.kicks++; }
 static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
 static void fRelease(void *c) { (void)c; out(); sys.released++; }
 static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; }
+static void logf_(const char *text)
+{
+    size_t n = strlen(sys.log);
+    if (n + strlen(text) + 1 < sizeof(sys.log)) strcpy(sys.log + n, text);
+}
+
 static void fIndicate(void *c, const unsigned char *frame, unsigned length)
 {
+    char e[8];
     (void)c;
     out();
     sys.indicated++;
+    snprintf(e, sizeof(e), "F%02x ", frame[0]);
+    logf_(e);
     memcpy(sys.lastFrame, frame, length);
     sys.lastLength = length;
     sys.transferLength = WkTrTransfer(sys.t, 2, sys.transferred, 3);
     if (sys.reenter) WkTrDrain(sys.t);
 }
-static void fComplete(void *c) { (void)c; out(); sys.completes++; }
-static void fStatus(void *c, unsigned long s) { (void)c; out(); if (sys.statuses < MAXLOG) sys.status[sys.statuses] = s; sys.statuses++; }
+static void fComplete(void *c) { (void)c; out(); sys.completes++; logf_("C "); }
+static void fStatus(void *c, unsigned long s)
+{
+    char e[16];
+    (void)c;
+    out();
+    if (sys.statuses < MAXLOG) sys.status[sys.statuses] = s;
+    sys.statuses++;
+    snprintf(e, sizeof(e), "S%08lx ", s);
+    logf_(e);
+}
 static void fResetDone(void *c, unsigned long s) { (void)c; out(); sys.resetDones++; sys.resetStatus = s; }
 static void fResources(void *c) { (void)c; out(); sys.resources++; }
 
@@ -71,15 +90,19 @@ static const WKT_SYS sysTable = { 0, fLock, fUnlock, fKick, fFind, fRelease, fSl
 
 /* ------------------------------------------------------------ the fake host */
 
-typedef struct { int set; unsigned long oid; void *buffer; unsigned long length; void *cookie; unsigned char data[256]; } HREQ;
+typedef struct { int set, pending; unsigned long oid; void *buffer; unsigned long length; void *cookie; unsigned char data[256]; } HREQ;
 typedef struct {
     int claimTries, claimAfter;          /* Claim succeeds from try claimAfter on */
     int claimInstance, claimHasNumber, claimExact;
     unsigned claimNumber;
     const WKN_CLIENT *client;
     void *handle;
-    int withdrawInClaim;
+    int withdrawInClaim;                 /* the next claim's Withdrawn delivered inside it */
+    void *returnInClaim;                 /* and then a Returned with this handle */
     int releases, releasedId;
+    int stale;                           /* calls refused on a handle no longer the adapter's */
+    void (*onRequest)(unsigned long oid); /* run once, at the next request's entry */
+    void (*onReset)(void);               /* run once, at the next reset's entry */
     HREQ req[MAXLOG];
     int reqs;
     int pendQueries;                     /* queries left pending for the test to answer */
@@ -126,7 +149,14 @@ static unsigned long hClaim(int instance, int hasNumber, unsigned number, int ex
     host.client = client;
     if (++host.claimTries < host.claimAfter) { *adapter = 0; return WKN_ADAPTER_NOT_FOUND; }
     *adapter = host.handle;
-    if (host.withdrawInClaim) client->Withdrawn(client->Context);
+    if (host.withdrawInClaim) {
+        host.withdrawInClaim = 0;
+        client->Withdrawn(client->Context);
+        if (host.returnInClaim) {
+            host.handle = host.returnInClaim;
+            client->Returned(client->Context, host.handle);
+        }
+    }
     return WKN_SUCCESS;
 }
 
@@ -136,15 +166,22 @@ static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *b
     unsigned long *done, unsigned long *needed, void *cookie)
 {
     HREQ *r;
+    int i;
     out();
     *done = *needed = 0;
-    CHECK(adapter == host.handle);
+    if (host.onRequest) {
+        void (*hook)(unsigned long) = host.onRequest;
+        host.onRequest = 0;
+        hook(oid);
+    }
+    if (adapter != host.handle) { host.stale++; return WKN_ADAPTER_REMOVED; }
+    /* the host still holds every pending request's buffer: never given again */
+    for (i = 0; i < host.reqs; ++i) CHECK(!(host.req[i].pending && host.req[i].cookie == cookie));
     if (host.reqs >= MAXLOG) return WKN_RESOURCES;
     r = &host.req[host.reqs++];
-    r->set = set; r->oid = oid; r->buffer = buffer; r->length = length; r->cookie = cookie;
+    r->set = set; r->oid = oid; r->buffer = buffer; r->length = length; r->cookie = cookie; r->pending = 0;
     if (set && length <= sizeof(r->data)) memcpy(r->data, buffer, length);
-    if (set) return WKN_PENDING;
-    if (host.pendQueries) return WKN_PENDING;
+    if (set || host.pendQueries) { r->pending = 1; return WKN_PENDING; }
     return host.answerStatus ? host.answerStatus : answerQuery(oid, buffer, length, done);
 }
 
@@ -153,6 +190,8 @@ static void finishRequest(int i, unsigned long status)
 {
     HREQ *r = &host.req[i];
     unsigned long done = 0;
+    if (!r->pending) return;             /* answered once only */
+    r->pending = 0;
     if (!r->set && status == WKN_SUCCESS) status = answerQuery(r->oid, r->buffer, r->length, &done);
     host.client->RequestDone(host.client->Context, r->cookie, status, done, 0);
 }
@@ -172,7 +211,12 @@ static unsigned long hSend(void *adapter, const WKN_PIECE *pieces, unsigned coun
 static unsigned long hReset(void *adapter)
 {
     out();
-    (void)adapter;
+    if (host.onReset) {
+        void (*hook)(void) = host.onReset;
+        host.onReset = 0;
+        hook();
+    }
+    if (adapter != host.handle) { host.stale++; return WKN_ADAPTER_REMOVED; }
     host.resets++;
     if (host.resetResult == WKN_PENDING && host.resetDoneInside) host.client->ResetDone(host.client->Context, WKN_SUCCESS);
     return host.resetResult;
@@ -286,7 +330,7 @@ static void sleepAnswers(void *c, unsigned ms)
     (void)c;
     out();
     sys.slept += ms;
-    for (i = 0; i < host.reqs; ++i) if (host.req[i].cookie) { finishRequest(i, WKN_SUCCESS); host.req[i].cookie = 0; }
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
 }
 
 static void startPending(void)
@@ -396,7 +440,7 @@ static void slots(void)
     CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 3);
     finishRequest(0, WKN_SUCCESS);
     /* a second completion naming a slot already free is ignored: one slot free, not two */
-    finishRequest(0, WKN_SUCCESS);
+    host.client->RequestDone(host.client->Context, host.req[0].cookie, WKN_SUCCESS, 0, 0);
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
     common();
@@ -476,6 +520,7 @@ static void receives(void)
     CHECK(q32(WKT_OID_GEN_RCV_NO_BUFFER) == 3);
     WkTrDrain(tr);
     CHECK(sys.indicated == 2 + (int)WKT_RING && sys.lastFrame[0] == 10 + WKT_RING - 1 && sys.completes == 2);
+    CHECK(!strcmp(sys.log, "F01 F02 C F0a F0b F0c F0d F0e F0f F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 C "));
     CHECK(q32(WKT_OID_GEN_RCV_OK) == 2 + WKT_RING);
     /* a drain entered again from within an indication gives each frame once */
     sys.reenter = 1;
@@ -506,6 +551,8 @@ static void statuses(void)
     WkTrDrain(tr);
     CHECK(sys.statuses == 2 && sys.status[0] == WKN_MEDIA_DISCONNECT && sys.status[1] == WKN_MEDIA_CONNECT);
     CHECK(sys.indicated == 1 && sys.completes == 1);
+    /* in the order they came: the frame's run ended before the status after it */
+    CHECK(!strcmp(sys.log, "S4001000c F05 C S4001000b "));
     common();
 }
 
@@ -513,7 +560,7 @@ static void withdrawReturn(void)
 {
     unsigned char m[12];
     unsigned long r, n;
-    int i, filterAt = -1, lookAt = -1, multiAt = -1, mediaAt = -1;
+    int i, filterAt = -1, lookAt = -1, multiAt = -1, mediaAt = -1, permAt = -1;
     started("withdraw-return", 4, 0);
     memset(m, 0x33, sizeof(m));
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0F) == WKN_SUCCESS);
@@ -537,8 +584,9 @@ static void withdrawReturn(void)
         if (host.req[i].oid == WKT_OID_GEN_CURRENT_LOOKAHEAD) lookAt = i;
         if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) filterAt = i;
         if (host.req[i].oid == WKT_OID_GEN_MEDIA_CONNECT_STATUS) mediaAt = i;
+        if (host.req[i].oid == WKT_OID_802_3_PERMANENT_ADDRESS) permAt = i;
     }
-    CHECK(host.reqs == 4 && multiAt == 0 && lookAt == 1 && filterAt == 2 && mediaAt == 3);
+    CHECK(host.reqs == 8 && multiAt == 0 && lookAt == 1 && filterAt == 2 && permAt == 3 && mediaAt == 7);
     CHECK(host.req[0].length == 12 && host.req[0].data[0] == 0x33 && host.req[1].data[0] == 128 && host.req[2].data[0] == 0x0B);
     WkTrDrain(tr);
     CHECK(sys.statuses == 2 && sys.status[1] == WKN_MEDIA_CONNECT);
@@ -552,7 +600,7 @@ static void withdrawReturn(void)
     host.client->Returned(host.client->Context, host.handle);
     WkTrDrain(tr);
     CHECK(sys.statuses == 0);
-    CHECK(host.reqs == 1 && host.req[0].oid == WKT_OID_GEN_MEDIA_CONNECT_STATUS);   /* nothing set, nothing replayed */
+    CHECK(host.reqs == 5 && host.req[0].oid == WKT_OID_802_3_PERMANENT_ADDRESS);   /* nothing set, nothing replayed */
     common();
 }
 
@@ -572,15 +620,111 @@ static void withdrawRefused(void)
 
 static void withdrawInClaim(void)
 {
+    unsigned char b[6];
+    unsigned long w, n;
     fresh("withdraw-during-claim", 4, 0);
     host.withdrawInClaim = 1;
+    /* no address for the claim withdrawn: let go and made again */
     CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    CHECK(host.claimTries == 2 && host.releases == 1 && sys.released == 0);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_PERMANENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && !memcmp(b, host.permanent, 6));
     WkTrOpen(tr);
-    CHECK(host.reqs == 0);               /* nothing asked of a withdrawn claim */
-    CHECK(sendBytes(60) == WKN_FAILURE && host.sends == 0);
-    host.handle = (void *)0x4404;
+    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == host.handle);
+    /* a Withdrawn and a Returned both inside the claim: the returned handle stands */
+    fresh("withdraw-during-claim", 4, 0);
+    host.withdrawInClaim = 1;
+    host.returnInClaim = (void *)0x5505;
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    CHECK(host.claimTries == 1 && host.releases == 0);
+    WkTrOpen(tr);
+    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == (void *)0x5505);
+    CHECK(host.stale == 0);
+    common();
+}
+
+/* A set's request overtaken, between its slot's reservation and its call
+ * into the host, by a Withdrawn and a Returned whose replay asks the host. */
+static void overtake(unsigned long oid)
+{
+    (void)oid;
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0x6606;
     host.client->Returned(host.client->Context, host.handle);
-    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == (void *)0x4404);
+}
+
+static void slotRace(void)
+{
+    int i, pending = 0;
+    unsigned char m[6];
+    unsigned long r, n;
+    started("slot-race", 4, 0);
+    memset(m, 1, 6);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 100) == WKN_SUCCESS);
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    host.reqs = 0;
+    host.onRequest = overtake;
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    CHECK(host.stale == 1);              /* the overtaken set: refused on the old handle */
+    /* the replay (3) and the queries (5): each its own slot, none reused while the host holds it */
+    CHECK(host.reqs == 8);
+    for (i = 0; i < host.reqs; ++i) pending += host.req[i].pending;
+    CHECK(pending == 3);
+    /* more sets while the replay's are still pending: never a slot the host holds (checked by the host) */
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 200) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 300) == WKN_SUCCESS);
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0F) == WKN_SUCCESS && host.req[host.reqs - 1].data[0] == 0x0F);
+    common();
+}
+
+/* A set the system makes while the replay of a return is giving the adapter
+ * its old settings: the new one reaches the adapter last. */
+static void setInReplay(unsigned long oid)
+{
+    CHECK(oid == WKT_OID_802_3_MULTICAST_LIST);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x2F) == WKN_SUCCESS);
+}
+
+static void replayRace(void)
+{
+    unsigned char m[6];
+    unsigned long r, n;
+    int i, last = -1, filters = 0;
+    started("replay-race", 4, 0);
+    memset(m, 1, 6);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    host.reqs = 0;
+    host.handle = (void *)0x7707;
+    host.onRequest = setInReplay;
+    host.client->Returned(host.client->Context, host.handle);
+    for (i = 0; i < host.reqs; ++i) if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) { last = i; ++filters; }
+    CHECK(filters == 2 && last >= 0 && host.req[last].data[0] == 0x2F);
+    CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 0x2F);
+    /* after the replay a set goes at once again */
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x01) == WKN_SUCCESS && host.req[host.reqs - 1].data[0] == 0x01);
+    common();
+}
+
+/* A withdrawal while a reset's call is still being made, the host then
+ * refusing the old handle: no reset end is told for a reset never pending. */
+static void withdrawInReset(void)
+{
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0x8808;
+}
+
+static void resetRace(void)
+{
+    started("reset-race", 4, 0);
+    host.onReset = withdrawInReset;
+    CHECK(WkTrReset(tr) == WKN_SUCCESS);
+    CHECK(host.stale == 1);
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 0);
     common();
 }
 
@@ -698,6 +842,9 @@ int main(void)
     withdrawReturn();
     withdrawRefused();
     withdrawInClaim();
+    slotRace();
+    replayRace();
+    resetRace();
     resets();
     stop();
     image();
