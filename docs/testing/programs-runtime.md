@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 0.10, design record 0023: what was run for the run time of `src/rt` and the programs rebuilt with it, and what was observed. Each build and run was made once: single readings. No guest was run (section 7).
+Roadmap task 0.10, design record 0023: what was run for the run time of `src/rt` and the programs rebuilt with it, and what was observed. Each build and run was made once: single readings. One guest reading, on QEMU (section 7).
 
 ## 1. The tools
 
@@ -54,6 +54,12 @@ The same test built for `make check` with the host's compiler (`build/rt_test`, 
 - The NE headers of the three rebuilt Win16 programs beside `bin/WIN3`'s: the flags (`0302h`), heap (1024), stack (16000), target system and expected Windows version (`0300h`) the same; the data segment is now the first segment and the code the second, and `SETUP.EXE` and `UNINST.EXE` import one module fewer (`KEYBOARD`, whose one row the runtime brought): [programs-runtime/ne-headers.txt](programs-runtime/ne-headers.txt). The data group starts with the start-up's 16 bytes for `InitTask` (`_NULL BEGDATA DGROUP 0001:0000 00000010` in each map).
 - The windowed programs were not run on the build host: Setup and Uninstall change the system they run on.
 
-## 7. Not read
+## 7. One guest reading: NT 3.51, Setup and Uninstall through six targets
 
-No guest. The readings task 0.10 asks for (design record 0023, section 8.3) are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1, 3.51 and 4.0 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.
+On QEMU, single reading, from an overlay on an installed NT 3.51 disk, with QEMU's `pci-testdev` (as `src/qa/RESULTS.md`'s six-target cycles were read, `src/qa/evidence/nt351-targets.txt`): a floppy (SHA-256 `d4eccc005cd78c5e7da45ee9e1cda211f541999b78f95a35baa135466fc9ad12`) with this branch's `NT3/SETUP.EXE`, `INFO.EXE`, `UNINST.EXE`, `NTSVC.EXE`, the six NT kernel images, `KITCHK.EXE` and `PMCHECK.EXE` of the build of section 3 (`ddb2de1`'s sources, the same for these programs at this record's commit); `PMCHECK.EXE /cycle` ran Setup for each of the six targets, compared the installed `WINWDM.SYS` with the selected image, ran `KITCHK /pci=<target>` and removed the kit through Uninstall's wizard before the next. `TARGETS.TXT`: each of the six "selected in Setup" and "Installed kernel matches the selected image. Live PCI diagnostic passed.", then "Target selection cycle PASS": [programs-runtime/nt351-smoke/TARGETS.TXT](programs-runtime/nt351-smoke/TARGETS.TXT), with `KITCHK`'s reports for the first and last targets beside it. So on NT 3.51 the Win32 windowed start-up, the streams, the folder functions and the search, and Uninstall's temporary copy run as these programs use them.
+
+The same cycle run first on NT 4.0, without `pci-testdev`, ended "Target selection cycle FAIL" at the first target: Setup had installed it (the installed kernel matched, the driver answered for 1.00), and `KITCHK` failed on two checks the cycle's environment did not meet, the PCI test device (error 2) and, on NT 4.0, an Add/Remove Programs entry, which only the Explorer installer writes (`src/qa/guest_check.c`). Not kept as evidence.
+
+## 8. Not read
+
+The other guest readings. The readings task 0.10 asks for (design record 0023, section 8.3) are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1 and 4.0, and its Info on NT 3.51 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.

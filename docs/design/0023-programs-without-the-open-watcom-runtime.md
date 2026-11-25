@@ -131,7 +131,7 @@ With the runtime gone, the programs import less: its start-up, heap, console and
 
 ### 8.3 Not read: the guests
 
-Task 0.10 asks each rebuilt program "read on its guests". None is read yet; they are left for the release's guest rounds. The readings: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11 (the start-up, the command line `/cleanup`, `SYSTEM.INI`'s edit through the streams, the folder's search and removal); of `NT3` on NT 3.1, 3.51 and 4.0 (and Info on Windows 95); `KITCHK.EXE` and `W16CHECK.EXE` as `src/qa/RESULTS.md` runs them; `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host.
+Task 0.10 asks each rebuilt program "read on its guests". One is read: Setup and Uninstall of `NT3` through the six targets on NT 3.51 in QEMU, single reading (`docs/testing/programs-runtime.md`, section 7). The rest are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11 (the start-up, the command line `/cleanup`, `SYSTEM.INI`'s edit through the streams, the folder's search and removal); of `NT3` on NT 3.1 and 4.0, and its Info on NT 3.51 (and Info on Windows 95); `KITCHK.EXE` and `W16CHECK.EXE` as `src/qa/RESULTS.md` runs them; `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host.
 
 ## 9. Questions
 
