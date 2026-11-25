@@ -122,11 +122,12 @@ LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars,
     PULONG type, PVOID data, PULONG bytes);
 
-/* The file worker (design record 0008, section 3.2): a thread of the VMM's
- * own that makes every IFSMgr call stage 2 makes once it is asked for.
- * WkPlatFileWorkerStart asks for it, the worker calling serve each time it
- * is woken; FALSE when the platform has none or the create is refused at
- * once. If the create fails later, the platform calls WkFileWorkerFailed.
+/* The file worker (design record 0008, section 3.2; record 0021): a thread
+ * of the VMM's own that makes every IFSMgr call stage 2 makes once it runs.
+ * WkPlatFileWorkerOffered, at Init_Complete, says whether the platform can
+ * make it, calling nothing that makes it. WkPlatFileWorkerStart, at
+ * Kernel32_Initialized, makes it, the worker calling serve once as it starts
+ * and then each time it is woken; FALSE when the create is refused.
  * WkPlatFileWorkerWake neither blocks nor switches. WkPlatFileCall makes one
  * IFSMgr_Ring0_FileIO call with the registers call holds, writes back EAX and
  * ECX and returns the carry flag; only the worker calls it. */
@@ -134,6 +135,7 @@ typedef struct {
     ULONG Eax, Ebx, Ecx, Edx;
     ULONG_PTR Esi;                     /* a flat pointer: 32 bits on the VMM */
 } WK_FILE_CALL;
+BOOLEAN WkPlatFileWorkerOffered(VOID);
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID));
 VOID WkPlatFileWorkerWake(VOID);
 ULONG WkPlatFileCall(WK_FILE_CALL *call);
@@ -329,14 +331,18 @@ VOID WkIoShutdown(VOID);
 /* Files (vxd_file.c, design record 0008)                              */
 /* ------------------------------------------------------------------ */
 
-/* At Init_Complete: the file worker asked for. */
+/* At Init_Complete: the file worker asked for, where the platform offers it;
+ * requests for files of the system's queue from then on. */
 VOID WkFileStart(VOID);
-/* The platform's, when the worker's create fails after it was asked for:
- * what waits for it is answered as refused. */
+/* At Kernel32_Initialized: the file worker made (record 0021). */
+VOID WkFileKernel32(VOID);
+/* When the worker's create is refused after it was asked for: what waits
+ * for it is answered as refused. */
 VOID WkFileWorkerFailed(VOID);
-/* Stage 2's reads of driver images (section 3.9): through the worker once it
- * is asked for, directly where there is none. Open gives 0 when the file
- * cannot be opened; Read gives the bytes read. Called in a WINWDM thread. */
+/* Stage 2's reads of driver images (record 0008, section 3.9; record 0021,
+ * section 3.3): through the worker once it runs, directly before that and
+ * where there is none. Open gives 0 when the file cannot be opened; Read
+ * gives the bytes read. Called in a WINWDM thread. */
 ULONG WkImageFileOpen(PCSTR path);
 ULONG WkImageFileSize(ULONG handle);
 ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes);

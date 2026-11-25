@@ -42,9 +42,7 @@ VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
 VOID WkVmmSignalSemaphoreNoSwitch(ULONG handle);
 ULONG WkVwin32CreateRing0Thread(ULONG stack, VOID (*start)(VOID), ULONG argument, VOID (*failed)(VOID));
 VOID WkPlatFileWorkerThunk(VOID);
-VOID WkPlatFileFailedThunk(VOID);
 VOID WkPlatFileWorkerLoop(VOID);
-VOID WkPlatFileFailed(VOID);
 VOID WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
@@ -378,47 +376,46 @@ static VOID (*fileServe)(VOID);
 
 PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
 
-/* The worker's thread: woken by the semaphore, it serves what is queued. */
+/* The worker's thread: it serves once as it starts, so that stage 2 knows it
+ * runs (record 0021, section 3.3), then each time the semaphore wakes it. */
 VOID WkPlatFileWorkerLoop(VOID)
 {
     for (;;) {
-        WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
         fileServe();
+        WkVmmWaitSemaphore(fileSemaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE);
     }
 }
 
-/* VWIN32's, if the asynchronous create fails: the semaphore given back,
- * then what waits answered as refused. */
-VOID WkPlatFileFailed(VOID)
-{
-    ULONG semaphore = fileSemaphore;
-    fileSemaphore = 0;
-    if (semaphore) WkVmmDestroySemaphore(semaphore);
-    WkFileWorkerFailed();
-}
-
 /* VWIN32's service only where its DDB counts it: that Windows 95's VWIN32
- * serves it is not read (record 0008, section 2). */
-BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
+ * serves it is not read (record 0008, section 2). Asked at Init_Complete;
+ * nothing of VWIN32's is called there (record 0021, section 3.1). */
+BOOLEAN WkPlatFileWorkerOffered(VOID)
 {
     char name[8] = { 'V', 'W', 'I', 'N', '3', '2', ' ', ' ' };
     PUCHAR ddb = (PUCHAR)(ULONG_PTR)ddbOf(name);
-    ULONG semaphore;
     if (!ddb || *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) <= VWIN32_CREATE_RING0_THREAD) {
         WkPlatDebug("WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread\r\n");
         return FALSE;
     }
-    semaphore = WkVmmCreateSemaphore(0);
+    return TRUE;
+}
+
+/* At Kernel32_Initialized, once the Win32 kernel the service makes a thread
+ * of is up: a synchronous create, so that EAX 0 is the refusal and no
+ * failure procedure is called later (record 0021, section 3.2). */
+BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
+{
+    ULONG semaphore = WkVmmCreateSemaphore(0);
     if (!semaphore) return FALSE;
     fileServe = serve;
     fileSemaphore = semaphore;
-    if (!WkVwin32CreateRing0Thread(4096, WkPlatFileWorkerThunk, 0, WkPlatFileFailedThunk)) {
+    if (!WkVwin32CreateRing0Thread(4096, WkPlatFileWorkerThunk, 0, NULL)) {
         WkPlatDebug("WINWDM: _VWIN32_CreateRing0Thread refused\r\n");
         fileSemaphore = 0;
         WkVmmDestroySemaphore(semaphore);
         return FALSE;
     }
-    WkPlatDebug("WINWDM: the file worker asked for\r\n");
+    WkPlatDebug("WINWDM: the file worker made\r\n");
     return TRUE;
 }
 
@@ -460,6 +457,14 @@ void WkStage2InitComplete(void)
     /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);
     WkPnpInitComplete();
+}
+
+/* Kernel32_Initialized: the Win32 kernel is up, so the file worker, a Win32
+ * thread at ring 0, can be made (record 0021, section 3.2). */
+void WkStage2Kernel32Initialized(void)
+{
+    if (!started) return;
+    WkFileKernel32();
 }
 
 void WkStage2Exit(void)

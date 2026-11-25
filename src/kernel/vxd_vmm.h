@@ -187,6 +187,7 @@ int WkIrqDispatch(unsigned long reference);
 int WkStage2Init(void);                                /* idempotent */
 WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType);
 void WkStage2InitComplete(void);
+void WkStage2Kernel32Initialized(void);
 void WkStage2Exit(void);
 
 /* The Plug and Play manager's (vxd_pnp.c), called by those. */

@@ -4,9 +4,10 @@
  * ring-0 file services and for a device stage 2 hosts through its own I/O
  * manager; and stage 2's own reads of driver images (section 3.9).
  *
- * Every call into IFSMgr is made by the file worker, a thread of the VMM's
- * own (record 0008, section 3.2), once it has been asked for, never by a
- * WINWDM thread or in the dispatch pass: a file system may wait for what the
+ * Every call into IFSMgr for a hosted driver is made by the file worker, a
+ * thread of the VMM's own (record 0008, section 3.2), made at
+ * Kernel32_Initialized (record 0021), never by a WINWDM thread or in the
+ * dispatch pass: a file system may wait for what the
  * code the pass interrupted holds, or for a hosted driver whose IRPs the pass
  * completes. A WINWDM thread queues its request and waits on the request's
  * event; the worker makes the call and queues the request's DPC, which sets
@@ -80,8 +81,9 @@ typedef struct {
 } WK_FILE;
 
 #define WORKER_NONE     0              /* no worker: files of the system's refused */
-#define WORKER_STARTING 1              /* asked for: requests wait for its first run */
-#define WORKER_RUNNING  2
+#define WORKER_STARTING 1              /* asked for, not yet run: requests wait for its first run */
+#define WORKER_MADE     2              /* made at Kernel32_Initialized, not yet run */
+#define WORKER_RUNNING  3              /* it has run: image reads go through it too */
 static volatile LONG workerState;
 static WK_FILE_REQUEST *queueHead, *queueTail;
 
@@ -153,14 +155,25 @@ static VOID serve(VOID)
     }
 }
 
+/* Init_Complete: only whether the platform can make the worker is asked;
+ * the thread is made at Kernel32_Initialized (record 0021, section 3.1). */
 VOID WkFileStart(VOID)
 {
     if (workerState != WORKER_NONE) return;
-    workerState = WORKER_STARTING;
-    if (!WkPlatFileWorkerStart(serve)) {
-        workerState = WORKER_NONE;
+    if (!WkPlatFileWorkerOffered()) {
         WkPlatDebug("WINWDM: no file worker; hosted drivers' files of the system's are refused\r\n");
+        return;
     }
+    workerState = WORKER_STARTING;
+    WkPlatDebug("WINWDM: the file worker asked for, to be made at Kernel32_Initialized\r\n");
+}
+
+/* Kernel32_Initialized: the worker made; a refusal answers what waits. */
+VOID WkFileKernel32(VOID)
+{
+    if (workerState != WORKER_STARTING) return;
+    workerState = WORKER_MADE;         /* before the create, whose thread may run at once */
+    if (!WkPlatFileWorkerStart(serve)) WkFileWorkerFailed();
 }
 
 /* What waits for the worker is answered as refused; a close is not made. */
@@ -218,9 +231,12 @@ static BOOLEAN call(WK_FILE_CALL *registers, ULONG *carry) { return callAs(REQUE
 /* Stage 2's image reads (section 3.9)                                 */
 /* ------------------------------------------------------------------ */
 
+/* Through the worker only once it has run: before Kernel32_Initialized the
+ * images of the system's start are read directly, as where there is none
+ * (record 0021, section 3.3). */
 static BOOLEAN imageCall(WK_FILE_CALL *registers, ULONG *carry)
 {
-    return WkSchedInThread() && call(registers, carry);
+    return workerState == WORKER_RUNNING && WkSchedInThread() && call(registers, carry);
 }
 
 /* On VMM 3.x the images read at Init_Complete, never IFSMgr (record 0009,
