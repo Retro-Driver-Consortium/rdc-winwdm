@@ -3,6 +3,7 @@
 #include "protocol.h"
 #include "queue.h"
 #include "pci_device.h"
+#include "wkcc.h"
 
 extern int WkCheck(void);
 static const WCHAR name[] = L"\\Device\\WdmKit";
@@ -14,13 +15,14 @@ typedef struct {
 } CONTROL_EXTENSION;
 
 static PDEVICE_OBJECT baseDevice, filterDevice;
-static BOOLEAN online;
-static BOOLEAN attached;
+/* LONG, not BOOLEAN: the interlocked forms of wkcc.h are 32-bit. */
+static volatile LONG online;
+static volatile LONG attached;
 static const UCHAR countFrames = 1;
 
 static VOID detachFilter(void)
 {
-    if (__atomic_exchange_n(&attached, FALSE, __ATOMIC_ACQ_REL))
+    if (WK_XCHG(&attached, FALSE))
         IoDetachDevice(baseDevice);
 }
 
@@ -121,7 +123,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 #ifndef WK_VMM
     if (stack->MajorFunction==IRP_MJ_DEVICE_CONTROL &&
         stack->Parameters.DeviceIoControl.IoControlCode==WK_IOCTL_QUIESCE) {
-        __atomic_store_n(&online, FALSE, __ATOMIC_RELEASE);
+        WK_STORE(&online, FALSE);
         detachFilter();
         irp->IoStatus.Status=STATUS_SUCCESS;
         irp->IoStatus.Information=0;
@@ -129,7 +131,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
         return STATUS_SUCCESS;
     }
 #endif
-    if (!__atomic_load_n(&online, __ATOMIC_ACQUIRE) &&
+    if (!WK_LOAD(&online) &&
         stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL &&
         stack->MajorFunction != IRP_MJ_CLEANUP && stack->MajorFunction != IRP_MJ_CLOSE) {
         irp->IoStatus.Status = STATUS_DEVICE_NOT_READY;
@@ -197,7 +199,7 @@ static VOID NTAPI unload(PDRIVER_OBJECT driver)
     (void)driver;
     RtlInitUnicodeString(&link, alias);
     IoDeleteSymbolicLink(&link);
-    __atomic_store_n(&online, FALSE, __ATOMIC_RELEASE);
+    WK_STORE(&online, FALSE);
     WkStopQueue();
     detachFilter();
     IoDeleteDevice(filterDevice);
@@ -237,7 +239,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     status = IoAttachDeviceByPointer(filterDevice, lower);
     if (!NT_SUCCESS(status))
         goto deleteFilter;
-    __atomic_store_n(&attached, TRUE, __ATOMIC_RELEASE);
+    WK_STORE(&attached, TRUE);
     ((CONTROL_EXTENSION *)filterDevice->DeviceExtension)->lower = lower;
     RtlInitUnicodeString(&link, alias);
     status = IoCreateSymbolicLink(&link, &devname);
@@ -249,7 +251,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
         goto detach;
     }
     filterDevice->Flags &= ~DO_DEVICE_INITIALIZING;
-    __atomic_store_n(&online, TRUE, __ATOMIC_RELEASE);
+    WK_STORE(&online, TRUE);
     return STATUS_SUCCESS;
 detach:
     detachFilter();

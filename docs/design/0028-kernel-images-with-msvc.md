@@ -162,9 +162,9 @@ Every file of `src/include` that a driver of another project includes (`wdm_*.h`
 
 Each step is one commit or more, built on a Windows build host, and keeps the GCC build working.
 
-1. **`wkcc.h`, `hmath.asm`, `build_msvc.py`; `libwinwdm`, `WINWDM.SYS` and the five `W1xx.SYS`.** The shared objects (`bitmap`, `memory`, `check`, `target`) and the NT backend.
+1. **`wkcc.h`, `wkddk.h` (the names of section 6 that the kernel sources take from later DDKs), `build_msvc.py`; `libwinwdm`, `WINWDM.SYS` and the five `W1xx.SYS`.** The shared objects (`bitmap`, `memory`, `check`, `target`) and the NT backend. `hmath.asm` comes with step 3, the first image that calls a helper.
 2. **`PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`.** Their exports through `link /def`.
-3. **`WDMHOST.SYS`.** The 23 host files and the ten kernel files it reuses, `hmath.asm`, `/merge:.bss=.data`.
+3. **`WDMHOST.SYS`.** The 23 host files and the ten kernel files it reuses, `hmath.asm` and its test, `/merge:.bss=.data`.
 4. **The NT test drivers** and the `lib /def` import libraries.
 5. **The VMM objects, `coff_res.py`, JWlink on Windows; `WINWDM.386`, the five `W1xx.386`, `build/fsdiag/WINWDM.386`, `libwinwdm-vmm`.**
 6. **The documents:** `README.md`, "Build on Linux" (the Windows step and its kits), `AGENTS.md` (the toolchain line, `-ffreestanding` and `-Werror` replaced by their MSVC forms), `docs/testing/build-reproduction.md` (the kits as section 2 names them; the binutils version kept as history), `docs/references/README.md`, `docs/legal-provenance.md`, `src/installer/cloud-build.sh`.

@@ -3,9 +3,15 @@
 
 /* Rebuild the consumer with this header. Wk-prefixed symbols keep native
  * kernel imports available to other translation units in the same driver. */
-#include <stdint.h>
 #ifdef WK_NATIVE_TYPES
+#if defined(_MSC_VER)
+/* The Windows 2000 DDK declares RTL_BITMAP in ntddk.h only. */
+#include <ntddk.h>
+#elif !defined(_NTDDK_)
 #include <wdm.h>
+#endif
+#elif !defined(_MSC_VER)
+#include <stdint.h>
 #endif
 #if defined(__i386__) && defined(__GNUC__)
 #define WK_CALL __attribute__((stdcall))
@@ -16,10 +22,18 @@
 #endif
 
 #ifndef WK_NATIVE_TYPES
+#ifdef _MSC_VER
+/* MSVC 6.0 has no stdint.h; its x86 types of these widths. */
+typedef unsigned long ULONG;
+typedef unsigned char BOOLEAN;
+typedef unsigned long ULONG_PTR;
+typedef unsigned __int64 ULONGLONG;
+#else
 typedef uint32_t ULONG;
 typedef uint8_t BOOLEAN;
 typedef uintptr_t ULONG_PTR;
 typedef uint64_t ULONGLONG;
+#endif
 typedef char CCHAR;
 typedef struct _RTL_BITMAP {
     ULONG SizeOfBitMap;
