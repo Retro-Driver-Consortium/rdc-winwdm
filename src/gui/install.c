@@ -83,15 +83,17 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
 #ifdef WK_NDIS
-    char ndisdir[PATH_CAP];
+    char ndisdir[PATH_CAP]="";
 #endif
     char *leaf; FILE *f; int i, written=0;
+    BOOL registered=FALSE, marked=FALSE;
 #ifdef WK_NDIS
     int ndisWritten=0;
+    BOOL ndisMade=FALSE;
 #else
+    /* The component's choice is not offered in this build. */
     (void)ndis;
 #endif
-    BOOL registered=FALSE, marked=FALSE;
     if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
     if (GetWindowsDirectory(to,sizeof(to)) && strlen(to)<PATH_CAP-17) {
@@ -128,6 +130,9 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
     if (ndis) {
         wsprintf(ndisdir,"%s\\NDIS",dir);
         if (mkdir(ndisdir) && !emptyFolder(ndisdir)) goto failed;
+        /* From here the folder may be removed on failure; before this point
+         * it has no name to remove. */
+        ndisMade=TRUE;
         for (i=0;i<3;++i) {
             strcpy(leaf+1,ndisFiles[i]);
             wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]);
@@ -144,8 +149,12 @@ failed:
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
     remove(manifest);
 #ifdef WK_NDIS
-    for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
-    rmdir(ndisdir);
+    /* A failure before the NDIS folder was reached, or with the component
+     * unticked, must not name it at all. */
+    if (ndisMade) {
+        for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
+        rmdir(ndisdir);
+    }
 #endif
     for (i=0;i<written;++i) { wsprintf(to,"%s\\%s",dir,files[i]); remove(to); }
     rmdir(dir);
