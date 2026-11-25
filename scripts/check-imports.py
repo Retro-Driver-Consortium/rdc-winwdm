@@ -15,10 +15,24 @@ two images of one name, as NT3/SETUP.EXE and DESKTOP/SETUP.EXE. An image with
 no list fails. scripts/imports/README.md gives the format of a list.
 
 The import table and the delay import table are read from the image's bytes,
-with no dumper; every table must lie in the bytes the file holds. The check
-fails closed: an image that is not an x86 PE32 image (a 16-bit NE program, an
-LE VxD, an amd64 image), one it cannot parse, and a list it cannot parse are
-failures. What the systems themselves export is not read here: that is
+with no dumper; every table must lie in the bytes the file holds. Two other
+forms are read too (docs/roadmap.md, question 123):
+
+- a 16-bit NE program (the Win16 programs of WIN3): its imports are the
+  relocation records of its segments that name an imported ordinal or name,
+  each with its module from the module reference table, written MODULE!#n
+  or MODULE!NAME, the module in lower case, as the PE rows are;
+- an LE VxD (WINWDM.386 and the W1xx.386 targets): a VxD has no import
+  table; what it takes from the system are the VMM's and the other VxDs'
+  services, each called by int 20h followed by a dword holding the device id
+  in its high word and the service number in its low word (bit 15, the jump
+  bit of VxDJmp, set apart). Every int 20h whose dword follows it in an
+  executable object is read as one, written vxd-DDDD!SSSS, both four
+  lower-case hexadecimal digits. An LE image that names an imported module
+  fails, since its fixups to it are not read.
+
+The check fails closed: an LX image, an amd64 image, an image it cannot
+parse, and a list it cannot parse are failures. What the systems themselves export is not read here: that is
 src/qa/check_nt_imports.py's, against export catalogs that are not tracked.
 
 Before any image is read, the reader and the comparison run on cases in
@@ -77,9 +91,8 @@ class Image(object):
             raise Fault("no MZ header")
         pe = u32(data, 0x3C)
         sig = data[pe:pe + 4]
-        if sig[:2] in (b"NE", b"LE", b"LX"):
-            raise Fault("an {} image, which this check does not read".format(
-                sig[:2].decode("ascii")))
+        if sig[:2] == b"LX":
+            raise Fault("an LX image, which this check does not read")
         if sig != b"PE\0\0":
             raise Fault("no PE signature")
         machine = u16(data, pe + 4)
@@ -177,8 +190,103 @@ class Image(object):
             at += size
 
 
+def new_header(data):
+    if data[:2] != b"MZ":
+        raise Fault("no MZ header")
+    at = u32(data, 0x3C)
+    return at, data[at:at + 2]
+
+
+def ne_imports(data, ne):
+    """The (module, name or #ordinal) a 16-bit NE image imports through its
+    segments' relocation records."""
+    count = u16(data, ne + 0x1C)
+    segtab = ne + u16(data, ne + 0x22)
+    modref = ne + u16(data, ne + 0x28)
+    names = ne + u16(data, ne + 0x2A)
+    nmods = u16(data, ne + 0x1E)
+    shift = u16(data, ne + 0x32)
+
+    def pascal(at):
+        if at >= len(data):
+            raise Fault("a name past the end of the file at {:#x}".format(at))
+        length = data[at]
+        if at + 1 + length > len(data):
+            raise Fault("a name past the end of the file at {:#x}".format(at))
+        try:
+            return data[at + 1:at + 1 + length].decode("ascii")
+        except UnicodeDecodeError:
+            raise Fault("a name at {:#x} is not ASCII".format(at))
+
+    def module(index):
+        if not 1 <= index <= nmods:
+            raise Fault("module reference {} of {}".format(index, nmods))
+        return pascal(names + u16(data, modref + 2 * (index - 1))).lower()
+
+    result = set()
+    for i in range(count):
+        entry = segtab + 8 * i
+        sector, length, flags = u16(data, entry), u16(data, entry + 2), u16(data, entry + 4)
+        if not flags & 0x0100 or not sector:
+            continue
+        at = (sector << shift) + (length or 0x10000)
+        records = u16(data, at)
+        for r in range(records):
+            rec = at + 2 + 8 * r
+            if rec + 8 > len(data):
+                raise Fault("relocation records past the end of the file")
+            kind = data[rec + 1] & 3
+            if kind == 1:
+                result.add((module(u16(data, rec + 4)), "#{}".format(u16(data, rec + 6))))
+            elif kind == 2:
+                result.add((module(u16(data, rec + 4)), pascal(names + u16(data, rec + 6))))
+    return result
+
+
+def le_imports(data, le):
+    """The (vxd-DDDD, SSSS) services an LE VxD calls by int 20h."""
+    if u32(data, le + 0x74):
+        raise Fault("an LE image that imports modules, which this check does not read")
+    npages, psize = u32(data, le + 0x14), u32(data, le + 0x28)
+    objtab, nobj, pagetab = le + u32(data, le + 0x40), u32(data, le + 0x44), le + u32(data, le + 0x48)
+    datapages = u32(data, le + 0x80)
+    last = u32(data, le + 0x2C)
+    result = set()
+    for k in range(nobj):
+        entry = objtab + 24 * k
+        flags, first, count = u32(data, entry + 8), u32(data, entry + 12), u32(data, entry + 16)
+        if not flags & 0x0004:
+            continue
+        code = bytearray()
+        for p in range(count):
+            page = first + p
+            if not 1 <= page <= npages:
+                raise Fault("object {} names page {} of {}".format(k + 1, page, npages))
+            at = pagetab + 4 * (page - 1)
+            if at + 4 > len(data):
+                raise Fault("the object page table is truncated")
+            number = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2]
+            start = datapages + (number - 1) * psize
+            size = last if number == npages and last else psize
+            if start + size > len(data):
+                raise Fault("page {} past the end of the file".format(number))
+            code += data[start:start + size]
+        at = code.find(b"\xcd\x20")
+        while at >= 0:
+            if at + 6 <= len(code):
+                service, device = struct.unpack_from("<HH", code, at + 2)
+                result.add(("vxd-{:04x}".format(device), "{:04x}".format(service & 0x7FFF)))
+            at = code.find(b"\xcd\x20", at + 1)
+    return result
+
+
 def imports(data):
     """Return the set of (module in lower case, name or #ordinal) imported."""
+    head, sig = new_header(data)
+    if sig == b"NE":
+        return ne_imports(data, head)
+    if sig == b"LE":
+        return le_imports(data, head)
     image = Image(data)
     result = set()
     for at in image.descriptors(1, 20):
@@ -214,6 +322,9 @@ def parse_list(text):
         module, bang, name = row.partition("!")
         if not bang or not module or not name or "!" in name:
             raise Fault("line {}: {!r} is not MODULE!SYMBOL".format(number, row))
+        if module.lower().startswith("vxd-") and not (
+                len(module) == 8 and len(name) == 4 and all(c in "0123456789abcdef" for c in module[4:] + name)):
+            raise Fault("line {}: {!r} is not vxd-DDDD!SSSS in lower-case hexadecimal".format(number, row))
         if name.startswith("#") and not (name[1:].isdigit() and name[1:] == str(int(name[1:]))):
             raise Fault("line {}: ordinal {!r} is not decimal".format(number, name))
         key = (module.lower(), name)
@@ -309,6 +420,61 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
     return bytes(data)
 
 
+def make_ne(relocs, modules=("KERNEL", "USER"), cut=0):
+    """A small NE image: one segment of 16 bytes with relocation records,
+    each (kind, module index, ordinal or name); kind 1 an imported ordinal,
+    2 an imported name."""
+    data = bytearray(0x400)
+    data[0:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x40)
+    ne = 0x40
+    data[ne:ne + 2] = b"NE"
+    names = bytearray(b"\0")
+    offsets = []
+    for m in modules:
+        offsets.append(len(names))
+        names += bytes([len(m)]) + m.encode("ascii")
+    name_at = {}
+    for kind, _, target in relocs:
+        if kind == 2 and target not in name_at:
+            name_at[target] = len(names)
+            names += bytes([len(target)]) + target.encode("ascii")
+    struct.pack_into("<H", data, ne + 0x1C, 1)
+    struct.pack_into("<H", data, ne + 0x1E, len(modules))
+    struct.pack_into("<H", data, ne + 0x22, 0x40)
+    struct.pack_into("<H", data, ne + 0x28, 0x50)
+    struct.pack_into("<H", data, ne + 0x2A, 0x60)
+    struct.pack_into("<H", data, ne + 0x32, 4)
+    struct.pack_into("<HHHH", data, ne + 0x40, 0x20, 16, 0x0100, 16)
+    for i, off in enumerate(offsets):
+        struct.pack_into("<H", data, ne + 0x50 + 2 * i, off)
+    data[ne + 0x60:ne + 0x60 + len(names)] = names
+    at = 0x200 + 16
+    struct.pack_into("<H", data, at, len(relocs))
+    for i, (kind, index, target) in enumerate(relocs):
+        value = target if kind == 1 else name_at[target]
+        struct.pack_into("<BBHHH", data, at + 2 + 8 * i, 3, kind, 0, index, value)
+    if cut:
+        del data[-cut:]
+    return bytes(data)
+
+
+def make_le(code, executable=True, imported=0):
+    """A small LE image: one object of one page holding code."""
+    data = bytearray(0x400)
+    data[0:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x80)
+    le = 0x80
+    data[le:le + 2] = b"LE"
+    for off, val in ((0x14, 1), (0x28, 0x1000), (0x2C, len(code)), (0x40, 0xC4), (0x44, 1),
+                     (0x48, 0xC4 + 24), (0x74, imported), (0x80, 0x200)):
+        struct.pack_into("<I", data, le + off, val)
+    struct.pack_into("<6I", data, le + 0xC4, 0x1000, 0, 0x2045 if executable else 0x2043, 1, 1, 0)
+    data[le + 0xC4 + 24:le + 0xC4 + 28] = bytes((0, 0, 1, 0))
+    data[0x200:0x200 + len(code)] = code
+    return bytes(data[:0x200 + len(code)])
+
+
 def outcome(function):
     try:
         return function()
@@ -318,10 +484,9 @@ def outcome(function):
 
 def self_test():
     """Run the cases; return the number that gave the wrong result."""
-    ne = bytearray(make_pe())
-    ne[0x40:0x44] = b"NE\0\0"
-    le = bytearray(make_pe())
-    le[0x40:0x44] = b"LE\0\0"
+    lx = bytearray(make_pe())
+    lx[0x40:0x44] = b"LX\0\0"
+    calls = b"\x90\xcd\x20\x0e\x00\x01\x00\x90\xcd\x20\x46\x81\x01\x00\xc3"
     cases = [
         ("named and ordinal imports",
          lambda: imports(make_pe({"NTOSKRNL.exe": ["IoCreateDevice", 7]})),
@@ -349,8 +514,20 @@ def self_test():
          lambda: len(compare(imports(make_pe({"A.dll": ["F"]}, delay={"B.dll": []}, va=True)), {("a.dll", "F")})), 1),
         ("a delay import directory that ends before its terminator fails",
          lambda: outcome(lambda: imports(make_pe(delay={"b.dll": ["G"]}, delay_size=32))), "fault"),
-        ("an NE image fails", lambda: outcome(lambda: imports(bytes(ne))), "fault"),
-        ("an LE image fails", lambda: outcome(lambda: imports(bytes(le))), "fault"),
+        ("an NE image: an imported ordinal and an imported name",
+         lambda: imports(make_ne([(1, 1, 5), (2, 2, "MessageBox"), (1, 1, 5)])),
+         {("kernel", "#5"), ("user", "MessageBox")}),
+        ("an NE module reference out of range fails",
+         lambda: outcome(lambda: imports(make_ne([(1, 3, 5)]))), "fault"),
+        ("an NE image whose relocations are cut off fails",
+         lambda: outcome(lambda: imports(make_ne([(1, 1, 5)])[:0x212])), "fault"),
+        ("an LE image: a VxDCall and a VxDJmp",
+         lambda: imports(make_le(calls)), {("vxd-0001", "000e"), ("vxd-0001", "0146")}),
+        ("an LE image: a data object is not read",
+         lambda: imports(make_le(calls, executable=False)), set()),
+        ("an LE image that imports modules fails",
+         lambda: outcome(lambda: imports(make_le(calls, imported=1))), "fault"),
+        ("an LX image fails", lambda: outcome(lambda: imports(bytes(lx))), "fault"),
         ("an amd64 image fails", lambda: outcome(lambda: imports(make_pe(machine=0x8664))), "fault"),
         ("no MZ fails", lambda: outcome(lambda: imports(b"ZM" + bytes(0x3FE))), "fault"),
         ("a truncated file fails",
@@ -363,6 +540,9 @@ def self_test():
         ("a hexadecimal ordinal fails", lambda: outcome(lambda: parse_list("a.dll!#0x10\r\n")), "fault"),
         ("an ordinal with a leading zero fails", lambda: outcome(lambda: parse_list("a.dll!#012\r\n")), "fault"),
         ("a row twice fails", lambda: outcome(lambda: parse_list("A.DLL!F\r\na.dll!F\r\n")), "fault"),
+        ("a VxD service row", lambda: parse_list("vxd-0001!000e  Schedule_Global_Event\r\n"),
+         {("vxd-0001", "000e")}),
+        ("a VxD service row in upper case fails", lambda: outcome(lambda: parse_list("vxd-0001!000E\r\n")), "fault"),
         ("a match", lambda: compare({("a.dll", "F")}, {("a.dll", "F")}), []),
         ("an import not listed", lambda: len(compare({("a.dll", "F"), ("a.dll", "G")}, {("a.dll", "F")})), 1),
         ("a row not imported", lambda: len(compare({("a.dll", "F")}, {("a.dll", "F"), ("a.dll", "G")})), 1),

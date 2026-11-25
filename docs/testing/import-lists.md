@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for `scripts/check-imports.py`, the lists of `scripts/imports` and the Makefile's targets `tree-check`, `imports` and `imports-package` (roadmap task 0.4). Each reading was taken once: single readings. Host-only: no guest code changed, and nothing here can show in a guest; no guest was run. The whole build (`src/installer/cloud-build.sh`) was not run: the build host has no NSIS, so `package`, `media` and `imports-package` were not run.
+What was read for `scripts/check-imports.py`, the lists of `scripts/imports` (section 6 for the VMM images and the Win16 programs) and the Makefile's targets `tree-check`, `imports` and `imports-package` (roadmap task 0.4). Each reading was taken once: single readings. Host-only: no guest code changed, and nothing here can show in a guest; no guest was run. The whole build (`src/installer/cloud-build.sh`) was not run: the build host has no NSIS, so `package`, `media` and `imports-package` were not run.
 
 ## 1. The tools and the build
 
@@ -64,3 +64,29 @@ On the images of the second build, with the reader as it stands with the eight c
 ## 5. The host tests
 
 `make -k check` in the copy of section 1 at `a0ee1f6`, with the host's gcc 15.2.0: exit 0, 17 lines "PASS"; the last line "wdm_level_surface selftest passed".
+
+## 6. The VMM images and the Win16 programs
+
+The check's reader was extended to the two forms it failed before (question 123; `scripts/imports/README.md`, "Format"), and lists were drafted for the six VMM images and the three Win16 programs. Single readings, host-only.
+
+**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 35 cases, 0 wrong". The cases "an NE image fails" and "an LE image fails" are gone. They are replaced by:
+
+- an NE image with an imported ordinal and an imported name (one of them twice), read as two rows;
+- an NE module reference out of range, which fails;
+- an NE image whose relocation records are cut off, which fails;
+- an LE image with a VxDCall and a VxDJmp, read as two rows with the jump bit taken off;
+- an LE object that is not executable, which is not read;
+- an LE image that names an imported module, which fails;
+- an LX image, which fails;
+- a VxD row in a list, read;
+- a VxD row in upper case, which fails.
+
+**The build:** the tools of section 1, under WSL 2, in a copy of the tree with the branch's working files whose `src/kernel`, `src/gui`, `src/include`, `src/resources`, `src/host` and `src/installer` are those of commit `b4a3a8a`. `make kernel` with the JWlink of `vmm-stage-2.md`, section 1, then `python3 installer/build_gui.py`, exit 0. `build/WIN3` holds copies of the six VMM images with the same bytes as those of `build`.
+
+**The services read against the source:** `--report` on `build/WINWDM.386` gives 66 rows. The dwords that follow an `int 20h` in `src/kernel/*.asm`, as `int 20h` and `dd` lines and as `VXDJMP` lines, the jump bit taken off, also give 66 pairs of device and service. The two sets are the same, so no `int 20h` byte pair outside those calls was read as a call. The five `W1xx.386` images give the same 66 rows.
+
+**The check on the build:** `check-imports.py` on `build/WINWDM.386`, the five `W1xx.386`, `build/WIN3/SETUP.EXE`, `INFO.EXE` and `UNINST.EXE`, and `build/WIN3/WINWDM.386`: each "ok", 66 services for each VMM image, 77 imports for `SETUP.EXE` and `UNINST.EXE`, 52 for `INFO.EXE`, "check-imports: 10 images, 0 failed". The NT images and the four programs of `build/NT3` from the same build: "check-imports: 10 images, 0 failed".
+
+**`make imports`** in a fresh copy of the branch's working files, with the same tools: the 20 images of `IMPORT_IMAGES`, now with the six VMM images, each "ok", "check-imports: 20 images, 0 failed", exit 0. The PE counts are those of section 3, but `WDMHOST.SYS` 96 and `HOSTCTL.EXE` 67, with their lists as they stand on `dev`. Then `build_gui.py`, and the check by hand on what `imports-package` adds from `build/WIN3` (the six VMM images and three programs) with `build/NT3`'s `WINWDM.SYS` and four programs: "check-imports: 14 images, 0 failed". `imports-package` itself was not run: the build host has no NSIS.
+
+**`bin/WIN3` as placed:** the three Win16 programs are each "ok" with the lists drafted from the build: the same 77, 52 and 77 imports. The six VMM images fail, each for 57 rows of its list that it does not import. Each calls 9 VMM services (`vxd-0001`), none another VxD's. So the images of `bin/WIN3` are older than the second stage, which the build from source has.
