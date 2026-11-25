@@ -17,6 +17,8 @@
 #include <string.h>
 #include <pthread.h>
 #include <time.h>
+#include <errno.h>
+#include <unistd.h>
 
 static void nap(long us) { struct timespec d; d.tv_sec = us / 1000000; d.tv_nsec = (us % 1000000) * 1000; nanosleep(&d, 0); }
 #include "../ndis/wkntr.h"
@@ -184,13 +186,14 @@ static unsigned long hClaim(int instance, int hasNumber, unsigned number, int ex
     return WKN_SUCCESS;
 }
 
-static pthread_mutex_t ev;
+static void lockEv(void);
+static void unlockEv(void);
 static void hRelease(int instance)
 {
     out();
-    pthread_mutex_lock(&ev);
+    lockEv();
     host.releases++;
-    pthread_mutex_unlock(&ev);
+    unlockEv();
     host.releasedId = instance;
     host.let = 1;
 }
@@ -955,17 +958,30 @@ static void freshRound(void)
 
 /* The halt while the timer's issuer is inside the host's Request: the
  * release waits for it, and nothing reaches the host after the release. */
-/* The events of stop-race, each set under ev and waited for with a bound. */
+/* The events of stop-race, each set under ev and waited for with a bound.
+ * A synchronization error, or an event that does not come in time, ends
+ * the whole test unsuccessfully at once, and a watchdog (alarm) ends it if
+ * the scenario takes longer than 30 s in all, so that it cannot hang. */
 static pthread_mutex_t ev = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t evc = PTHREAD_COND_INITIALIZER;
 static int entered, resumed, stopWaiting, stopDone;
 
+static void die(const char *what)
+{
+    printf("FAIL %s: %s\n", scenario, what);
+    fflush(stdout);
+    exit(1);
+}
+
+static void lockEv(void) { if (pthread_mutex_lock(&ev)) die("mutex lock"); }
+static void unlockEv(void) { if (pthread_mutex_unlock(&ev)) die("mutex unlock"); }
+
 static void setEvent(int *flag)
 {
-    pthread_mutex_lock(&ev);
+    lockEv();
     *flag = 1;
-    pthread_cond_broadcast(&evc);
-    pthread_mutex_unlock(&ev);
+    if (pthread_cond_broadcast(&evc)) die("condition broadcast");
+    unlockEv();
 }
 
 static void markStopWaiting(void) { setEvent(&stopWaiting); }
@@ -974,15 +990,18 @@ static void markStopWaiting(void) { setEvent(&stopWaiting); }
 static int waitEvent(int *flag, long ms)
 {
     struct timespec until;
-    int set;
-    clock_gettime(CLOCK_REALTIME, &until);
+    int set, rc = 0;
+    if (clock_gettime(CLOCK_REALTIME, &until)) die("clock");
     until.tv_sec += ms / 1000;
     until.tv_nsec += (ms % 1000) * 1000000L;
     if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
-    pthread_mutex_lock(&ev);
-    while (!*flag && pthread_cond_timedwait(&evc, &ev, &until) == 0) {}
+    lockEv();
+    while (!*flag && rc != ETIMEDOUT) {
+        rc = pthread_cond_timedwait(&evc, &ev, &until);
+        if (rc && rc != ETIMEDOUT) die("condition wait");
+    }
     set = *flag;
-    pthread_mutex_unlock(&ev);
+    unlockEv();
     return set;
 }
 
@@ -991,7 +1010,7 @@ static void pauseHere(unsigned long oid)
 {
     (void)oid;
     setEvent(&entered);
-    waitEvent(&resumed, 10000);
+    if (!waitEvent(&resumed, 10000)) die("the issuer was not resumed");
 }
 static void *drainThread(void *arg) { (void)arg; WkTrDrain(tr); return 0; }
 static void *stopThread(void *arg) { (void)arg; WkTrStop(tr); setEvent(&stopDone); return 0; }
@@ -1009,19 +1028,21 @@ static void stopRace(void)
     entered = resumed = stopWaiting = stopDone = 0;
     sys.realSleep = 1;
     host.onRequest = pauseHere;
-    CHECK(pthread_create(&a, 0, drainThread, 0) == 0);
-    CHECK(waitEvent(&entered, 5000));    /* the timer's issuer inside Request */
-    CHECK(pthread_create(&b, 0, stopThread, 0) == 0);
-    CHECK(waitEvent(&stopWaiting, 5000));    /* the halt waiting for the issuer */
-    pthread_mutex_lock(&ev);
+    alarm(30);                           /* the watchdog: SIGALRM ends the process */
+    if (pthread_create(&a, 0, drainThread, 0)) die("thread create");
+    if (!waitEvent(&entered, 5000)) die("the timer's issuer never reached the host");
+    if (pthread_create(&b, 0, stopThread, 0)) die("thread create");
+    if (!waitEvent(&stopWaiting, 5000)) die("the halt never waited for the issuer");
+    lockEv();
     releases = host.releases;
     done = stopDone;
-    pthread_mutex_unlock(&ev);
-    CHECK(releases == 0 && !done);       /* not released while the issuer is in the host */
+    unlockEv();
+    CHECK(releases == 0 && !done);       /* not released while the issuer is held in the host */
     setEvent(&resumed);
-    CHECK(pthread_join(a, 0) == 0);
-    CHECK(waitEvent(&stopDone, 5000));
-    CHECK(pthread_join(b, 0) == 0);
+    if (pthread_join(a, 0)) die("thread join");
+    if (!waitEvent(&stopDone, 5000)) die("the halt never ended");
+    if (pthread_join(b, 0)) die("thread join");
+    alarm(0);
     sys.realSleep = 0;
     CHECK(host.releases == 1 && sys.released == 1);
     WkTrDrain(tr);
