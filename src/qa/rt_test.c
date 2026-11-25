@@ -1,14 +1,22 @@
-/* RTTEST.EXE - host test of the run time in src/rt (design record 0023):
- * the string and conversion functions, the formatter, the compiler's
- * 64-bit and floating-point helpers, the streams and the folder functions.
- * A Win32 console program linked with the run time alone; it works in a
- * scratch folder it makes under the current one and removes. Prints one
- * line per failure and a count; exits with the number of failures.
+/* RTTEST.EXE - test of the run time in src/rt (design record 0023): the
+ * string and conversion functions, the formatter, the console start-up's
+ * argument splitting, the compiler's 64-bit and floating-point helpers, the
+ * streams and the folder functions. Built twice: as a Win32 console program
+ * linked with the run time alone (mk/gui.mk, build/RTTEST.EXE), and for
+ * make check with the host's compiler (WK_RT_HOST, build/rt_test), the run
+ * time's portable files under renamed names (qa/rt_host) and POSIX files in
+ * place of KERNEL32's, without the folder functions and with the host's
+ * arithmetic. Its files are made in the current folder and removed. Prints
+ * one line per failure and a count; exits with the number of failures.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#ifndef WK_RT_HOST
 #include <windows.h>
+#else
+#include <ctype.h>
+#endif
 #include <math.h>
 #include "wkrt.h"
 
@@ -101,10 +109,72 @@ static void helpers(void)
     i = (int)(8000.0 * sin(-z)); CHECK(i == -3835);
 }
 
-static void files(void)
+static int splits(const char *line, int count, const char *joined)
+{
+    char *argv[8], text[128], all[128];
+    int n = WkSplitArgs(line, argv, text), i;
+    all[0] = 0;
+    for (i = 0; i < n && i < 8; ++i) { strcat(all, "["); strcat(all, argv[i]); strcat(all, "]"); }
+    if (n != count || argv[n] != NULL || strcmp(all, joined)) {
+        printf("  split <%s>: %d %s, want %d %s\n", line, n, all, count, joined);
+        return 0;
+    }
+    return 1;
+}
+
+/* The rules of rtargs.c: argv[0] by its own rule, blanks, quotes, a doubled
+ * quote inside quotes, and backslashes before and away from a quote. */
+static void arguments(void)
+{
+    CHECK(splits("A.EXE", 1, "[A.EXE]"));
+    CHECK(splits("  \"C:\\X Y\\A.EXE\" one\ttwo  ", 3, "[C:\\X Y\\A.EXE][one][two]"));
+    CHECK(splits("C:\\A\\\"B.EXE x", 2, "[C:\\A\\\"B.EXE][x]"));
+    CHECK(splits("A \"a b\" \"\" c", 4, "[A][a b][][c]"));
+    CHECK(splits("A \"a\"\"b\" x\"\"y", 3, "[A][a\"b][xy]"));
+    CHECK(splits("A a\\\\\"b c\" d\\e", 3, "[A][a\\b c][d\\e]"));
+    CHECK(splits("A a\\\\\\\"b", 2, "[A][a\\\"b]"));
+    CHECK(splits("A a\\\"b\\\" c", 3, "[A][a\"b\"][c]"));
+    CHECK(WkSplitArgs("", NULL, NULL) == 0 && WkSplitArgs("  ", NULL, NULL) == 0);
+}
+
+static void streams(void)
 {
     FILE *f;
     char line[64], data[1200];
+    int i;
+    remove("RTTEST.TXT"); remove("RTTEST.BIN"); remove("RTTEST.BN2");
+    f = fopen("RTTEST.TXT", "w");
+    CHECK(f != NULL);
+    if (!f) return;
+    CHECK(fputs("one\ntwo\n", f) == 0 && fprintf(f, "%s=%lu\n", "three", 3UL) == 8);
+    CHECK(fclose(f) == 0);
+    f = fopen("RTTEST.TXT", "rb");
+    CHECK(f && fread(data, 1, sizeof(data), f) == 19 && !memcmp(data, "one\r\ntwo\r\nthree=3\r\n", 19) && feof(f) && !ferror(f));
+    if (f) fclose(f);
+    f = fopen("RTTEST.TXT", "r");
+    CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, "one\n"));
+    CHECK(f && fgets(line, 4, f) && !strcmp(line, "two") && fgets(line, sizeof(line), f) && !strcmp(line, "\n"));
+    CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, "three=3\n") && !fgets(line, sizeof(line), f));
+    if (f) fclose(f);
+    for (i = 0; i < (int)sizeof(data); ++i) data[i] = (char)(i * 7);
+    f = fopen("RTTEST.BIN", "wb");
+    CHECK(f && fwrite(data, 1, sizeof(data), f) == sizeof(data) && fclose(f) == 0);
+    f = fopen("RTTEST.BIN", "rb");
+    CHECK(f && fseek(f, 0, SEEK_END) == 0 && ftell(f) == (long)sizeof(data) && fseek(f, 0, SEEK_SET) == 0);
+    memset(line, 0, sizeof(line));
+    CHECK(f && fread(line, 1, 10, f) == 10 && ftell(f) == 10 && !memcmp(line, data, 10));
+    CHECK(f && fseek(f, 5, SEEK_CUR) == 0 && fread(line, 1, 1, f) == 1 && line[0] == data[15]);
+    CHECK(f && fread(data, 1, sizeof(data), f) == sizeof(data) - 16);
+    if (f) fclose(f);
+    CHECK(rename("RTTEST.BIN", "RTTEST.BN2") == 0 && fopen("RTTEST.BIN", "rb") == NULL);
+    CHECK(fopen("RTTEST.X", "a") == NULL && fopen("RTTEST.X", "r+") == NULL);
+    CHECK(remove("RTTEST.BN2") == 0 && remove("RTTEST.TXT") == 0 && remove("RTTEST.TXT") == -1);
+}
+
+#ifndef WK_RT_HOST
+static void folders(void)
+{
+    FILE *f;
     struct find_t item;
     unsigned attr, result;
     int i, found;
@@ -119,19 +189,8 @@ static void files(void)
     _dos_findclose(&item);
     CHECK(found == 0 && result == 18);
     CHECK(access("RTTEST.DIR\\T.TXT", 0) == -1);
-    f = fopen("RTTEST.DIR\\T.TXT", "w");
-    CHECK(f != NULL);
-    if (!f) return;
-    CHECK(fputs("one\ntwo\n", f) == 0 && fprintf(f, "%s=%lu\n", "three", 3UL) == 8);
-    CHECK(fclose(f) == 0 && access("RTTEST.DIR\\T.TXT", 0) == 0);
-    f = fopen("RTTEST.DIR\\T.TXT", "rb");
-    CHECK(f && fread(data, 1, sizeof(data), f) == 19 && !memcmp(data, "one\r\ntwo\r\nthree=3\r\n", 19) && feof(f) && !ferror(f));
-    if (f) fclose(f);
-    f = fopen("RTTEST.DIR\\T.TXT", "r");
-    CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, "one\n"));
-    CHECK(f && fgets(line, 4, f) && !strcmp(line, "two") && fgets(line, sizeof(line), f) && !strcmp(line, "\n"));
-    CHECK(f && fgets(line, sizeof(line), f) && !strcmp(line, "three=3\n") && !fgets(line, sizeof(line), f));
-    if (f) fclose(f);
+    f = fopen("RTTEST.DIR\\T.TXT", "wb");
+    CHECK(f && fclose(f) == 0 && access("RTTEST.DIR\\T.TXT", 0) == 0);
     result = _dos_findfirst("RTTEST.DIR\\*.*", _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_SUBDIR | _A_ARCH, &item);
     for (found = 0; !result; result = _dos_findnext(&item))
         if (!strcmp(item.name, "T.TXT")) ++found;
@@ -146,32 +205,31 @@ static void files(void)
         _dos_findclose(&item);
         CHECK(found == i && result == 18);
     }
+    /* A search whose every entry is filtered out fails and keeps no handle. */
+    result = _dos_findfirst("RTTEST.DIR\\SUB\\*.*", _A_NORMAL, &item);
+    CHECK(result == 18 && item.handle == NULL);
     CHECK(rmdir("RTTEST.DIR\\SUB") == 0);
-    for (i = 0; i < (int)sizeof(data); ++i) data[i] = (char)(i * 7);
-    f = fopen("RTTEST.DIR\\B.BIN", "wb");
-    CHECK(f && fwrite(data, 1, sizeof(data), f) == sizeof(data) && fclose(f) == 0);
-    f = fopen("RTTEST.DIR\\B.BIN", "rb");
-    CHECK(f && fseek(f, 0, SEEK_END) == 0 && ftell(f) == (long)sizeof(data) && fseek(f, 0, SEEK_SET) == 0);
-    memset(line, 0, sizeof(line));
-    CHECK(f && fread(line, 1, 10, f) == 10 && ftell(f) == 10 && !memcmp(line, data, 10));
-    CHECK(f && fseek(f, 5, SEEK_CUR) == 0 && fread(line, 1, 1, f) == 1 && line[0] == data[15]);
-    CHECK(f && fread(data, 1, sizeof(data), f) == sizeof(data) - 16);
-    if (f) fclose(f);
-    CHECK(rename("RTTEST.DIR\\B.BIN", "RTTEST.DIR\\C.BIN") == 0 && access("RTTEST.DIR\\B.BIN", 0) == -1);
-    CHECK(fopen("RTTEST.DIR\\B.BIN", "rb") == NULL && fopen("RTTEST.DIR\\X", "a") == NULL);
+    CHECK(rename("RTTEST.DIR\\T.TXT", "RTTEST.DIR\\U.TXT") == 0 && access("RTTEST.DIR\\T.TXT", 0) == -1);
     CHECK(rmdir("RTTEST.DIR") == -1);
-    CHECK(remove("RTTEST.DIR\\C.BIN") == 0 && remove("RTTEST.DIR\\T.TXT") == 0 && remove("RTTEST.DIR\\T.TXT") == -1);
+    CHECK(remove("RTTEST.DIR\\U.TXT") == 0 && remove("RTTEST.DIR\\U.TXT") == -1);
     CHECK(chdir("RTTEST.DIR") == 0 && chdir("..") == 0);
     CHECK(rmdir("RTTEST.DIR") == 0 && access("RTTEST.DIR", 0) == -1);
 }
+#endif
 
 int main(int argc, char **argv)
 {
     strings();
     formatter();
+    arguments();
     helpers();
-    files();
+    streams();
+#ifndef WK_RT_HOST
+    folders();
     CHECK(argc >= 1 && argv[argc] == NULL && strstr(argv[0], "RTTEST") != NULL);
+#else
+    CHECK(argc >= 1 && argv[argc] == NULL);
+#endif
     if (argc > 1) {
         int i;
         for (i = 1; i < argc; ++i) printf("argv[%d]=[%s]\n", i, argv[i]);

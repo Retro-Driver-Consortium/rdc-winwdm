@@ -29,11 +29,14 @@ static unsigned take(struct find_t *item, unsigned want, WIN32_FIND_DATAA *d)
 unsigned _dos_findfirst(const char *pattern, unsigned attrib, struct find_t *item)
 {
     WIN32_FIND_DATAA d;
+    unsigned error;
     HANDLE h = FindFirstFileA(pattern, &d);
     if (h == INVALID_HANDLE_VALUE) { item->handle = NULL; return (unsigned)GetLastError(); }
     item->handle = h;
     item->want = attrib;
-    return take(item, attrib, &d);
+    error = take(item, attrib, &d);
+    if (error) { FindClose(h); item->handle = NULL; }
+    return error;
 }
 
 unsigned _dos_findnext(struct find_t *item)

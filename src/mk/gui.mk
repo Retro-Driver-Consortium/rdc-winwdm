@@ -18,8 +18,8 @@ W32CC = INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -zl -s -i=rt
 W16CC = INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -zl -s -i=rt
 RT_WARN = -wx -we -os
 
-RT32_OBJS = $(addprefix build/rt/32/,rtstr.obj rtconv.obj rtfmt.obj rtfile.obj rtw32.obj rtpath32.obj rtren32.obj \
-    rtfind32.obj rtmem32.obj rthelp32.obj)
+RT32_OBJS = $(addprefix build/rt/32/,rtstr.obj rtconv.obj rtfmt.obj rtfile.obj rtargs.obj rtw32.obj \
+    rtpath32.obj rtren32.obj rtfind32.obj rtmem32.obj rthelp32.obj)
 RT16_OBJS = $(addprefix build/rt/16/,rtstr.obj rtfmt.obj rtfile.obj rtw16.obj rtint16.obj)
 RT32 = build/rt/wkrt32.lib
 RT16 = build/rt/wkrt16.lib
@@ -39,6 +39,7 @@ W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
 package: rt
 CHECK_SELFTESTS += installer/check_rt.py
+CHECK_TESTS += build/rt_test
 
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
@@ -50,7 +51,7 @@ RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.
 gui: kernel rt
 	python3 installer/build_gui.py
 rt-check: gui $(RT_PROGRAMS)
-	python3 -I -B installer/check_rt.py $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map \
+	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map \
 	    $(foreach p,WIN3/INFO WIN3/SETUP WIN3/UNINST NT3/INFO NT3/SETUP NT3/UNINST NT3/NTSVC,build/obj/$(p)/link.map)
 
 build/rt/32 build/rt/16:
@@ -79,8 +80,14 @@ $(RT16): $(RT16_OBJS)
 	rm -f $@
 	wlib -q -n -b $@ $(addprefix +,$^)
 
-# The run time's host test: qa/rt_test.c, built with the run time alone; a
-# Win32 console program, run where Win32 programs run.
+# The run time's test, qa/rt_test.c: built with the run time alone, a Win32
+# console program run where Win32 programs run; and for make check with the
+# host's compiler, 32-bit, the run time's portable files under renamed names
+# (qa/rt_host/names.h) over POSIX files (qa/rt_host/wkos.c).
+RT_HOST_SOURCES = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtargs.c qa/rt_host/wkos.c qa/rt_test.c
+build/rt_test: $(RT_HOST_SOURCES) rt/wkrt.h qa/rt_host/names.h | build
+	$(CC) -m32 -std=gnu99 -O1 -fno-builtin -Wall -Wextra -Werror -Wno-sign-compare -D__NO_CTYPE -include qa/rt_host/names.h -Irt \
+	    $(RT_HOST_SOURCES) -lm -o $@
 build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32CC) -wx -we -fo=build/rt_test.obj $<
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
@@ -130,8 +137,9 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 	    stem=$${source##*/}; \
 	    INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -zl -s -i=../../rt -i=../../include -i=../../gui -fo="$${stem%.c}.obj" "$$source" || exit 1; \
 	done
-	cd build/w16check && wlink system windows option quiet,nodefaultlibs,stack=16000,version=3.0,map=../W16CHECK.map name ../W16CHECK.EXE \
-	    file ../rt/gui16.obj,win16_target_check.obj,probe.obj,target.obj library ../rt/wkrt16.lib
+	wlink system windows option quiet,nodefaultlibs,stack=16000,version=3.0,map=build/W16CHECK.map name build/W16CHECK.EXE \
+	    file build/rt/gui16.obj,build/w16check/win16_target_check.obj,build/w16check/probe.obj,build/w16check/target.obj \
+	    library build/rt/wkrt16.lib
 
 build/HOSTCTL.EXE: qa/hostctl.c | build
 	$(W32CC) -fo=build/hostctl.obj $<

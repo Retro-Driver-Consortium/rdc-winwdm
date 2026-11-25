@@ -39,36 +39,6 @@ void _wstart(void)
 #elif defined(WK_CONSOLE)
 int main(int argc, char **argv);
 
-/* Splits the command line as Microsoft's C run time does for argv: blanks
- * separate, double quotes group, 2n backslashes before a quote give n and
- * a quote, 2n+1 give n and a literal quote. Returns the count; fills argv
- * and text when they are given. */
-static int split(const char *c, char **argv, char *text)
-{
-    int argc = 0, quoted, slashes;
-    for (;;) {
-        while (*c == ' ' || *c == '\t') ++c;
-        if (!*c) break;
-        if (argv) argv[argc] = text;
-        ++argc; quoted = 0;
-        while (*c && (quoted || (*c != ' ' && *c != '\t'))) {
-            for (slashes = 0; *c == '\\'; ++c) ++slashes;
-            if (*c == '"') {
-                for (; slashes >= 2; slashes -= 2) if (text) *text++ = '\\';
-                if (slashes) { if (text) *text++ = '"'; }
-                else quoted = !quoted;
-                ++c;
-            } else {
-                for (; slashes; --slashes) if (text) *text++ = '\\';
-                if (*c && (quoted || (*c != ' ' && *c != '\t'))) { if (text) *text++ = *c; ++c; }
-            }
-        }
-        if (text) *text++ = 0;
-    }
-    if (argv) argv[argc] = NULL;
-    return argc;
-}
-
 /* The argument count, a name an object holding main asks the linker for. */
 int _argc;
 
@@ -77,10 +47,10 @@ int _argc;
 void _cstart(void)
 {
     const char *line = GetCommandLineA();
-    int argc = split(line, NULL, NULL);
-    char **argv = malloc((argc + 1) * sizeof(char *) + strlen(line) + 1);
+    int argc = WkSplitArgs(line, NULL, NULL);
+    char **argv = malloc((argc + 1) * sizeof(char *) + strlen(line) + argc + 1);
     if (!argv) ExitProcess(255);
-    split(line, argv, (char *)(argv + argc + 1));
+    WkSplitArgs(line, argv, (char *)(argv + argc + 1));
     _argc = argc;
     ExitProcess((UINT)main(argc, argv));
 }

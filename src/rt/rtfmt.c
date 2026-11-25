@@ -187,7 +187,7 @@ int fprintf(FILE *file, const char *f, ...)
     return n;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WK_RT_HOST)
 int printf(const char *f, ...)
 {
     va_list a;

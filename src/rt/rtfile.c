@@ -175,7 +175,7 @@ int feof(FILE *f)
     return f->end && !f->error;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WK_RT_HOST)
 extern long WkOsStandard(int which);
 
 static FILE *standard(int which, FILE **slot)

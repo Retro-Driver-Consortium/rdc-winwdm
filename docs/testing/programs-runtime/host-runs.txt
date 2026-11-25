@@ -3,7 +3,7 @@ WAVETEST list|play|control|record|sound
 exit 2
 > WAVETEST driver WDMWAVE.DLL
 [Drivers32] wave=wdmaud.drv
-WDMWAVE.DLL: wodMessage 007B2F02, widMessage 007B30E6
+WDMWAVE.DLL: wodMessage 00772F02, widMessage 007730E6
   output devices 0
   input devices 0
 exit 0

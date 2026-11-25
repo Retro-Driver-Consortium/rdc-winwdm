@@ -23,7 +23,7 @@ typedef struct WkFile FILE;
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WK_RT_HOST)
 extern FILE *WkStdout(void);
 extern FILE *WkStderr(void);
 #define stdout (WkStdout())
@@ -61,7 +61,7 @@ int chdir(const char *path);
 #define _A_VOLID  0x08
 #define _A_SUBDIR 0x10
 #define _A_ARCH   0x20
-#ifdef _WIN32
+#if defined(_WIN32) || defined(WK_RT_HOST)
 struct find_t {
     void *handle;
     unsigned want, attrib;
@@ -84,6 +84,9 @@ unsigned _dos_getfileattr(const char *path, unsigned *attrib);
 unsigned _dos_findfirst(const char *pattern, unsigned attrib, struct find_t *item);
 unsigned _dos_findnext(struct find_t *item);
 unsigned _dos_findclose(struct find_t *item);
+
+/* The console start-up's argument vector (rtargs.c). */
+int WkSplitArgs(const char *line, char **argv, char *text);
 
 /* The platform's file handle under the streams (rtw32.c, rtw16.c). */
 long WkOsOpen(const char *path, int write);

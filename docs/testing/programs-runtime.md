@@ -14,11 +14,11 @@ Every program compiled from `dev` at `b4a3a8a` (its programs' sources and their 
 
 ## 3. The build and the checks
 
-At this branch's tip, in the copy: `make imports rt-check check`, then `check-imports.py` over `build/NT3` and `build/WIN3` (the package's images; `imports-package` needs NSIS, which the build host lacks).
+At this branch's tip, in the copy, after removing the programs and maps of the earlier builds: `make imports rt-check check`, then `check-imports.py` over `build/NT3` and `build/WIN3` (the package's images; `imports-package` needs NSIS, which the build host lacks).
 
-- **The link maps** (`check_rt.py`, 23 maps: the 16 programs of `mk/gui.mk` and the 7 of `build_gui.py`): every one `ok`, each module an object of its link line or of `wkrt32.lib` or `wkrt16.lib`, the other libraries giving none; the self-test, 4 cases, 0 failures: [programs-runtime/rt-check.txt](programs-runtime/rt-check.txt). `WIN3/INFO.EXE` and `NT3/NTSVC.EXE` take no module of the run time but the start-up.
+- **The link maps** (`check_rt.py`, 23 maps: the 16 programs of `mk/gui.mk` and the 7 of `build_gui.py`): every one `ok`, each module an object under `src/build` or of `wkrt32.lib` or `wkrt16.lib`, the other libraries giving none; the self-test, 7 cases, 0 failures: [programs-runtime/rt-check.txt](programs-runtime/rt-check.txt). `WIN3/INFO.EXE` and `NT3/NTSVC.EXE` take no module of the run time but the start-up.
 - **The import lists:** `make imports`, 20 images, 0 failed; the package's folders, 19 images, 0 failed: [programs-runtime/imports.txt](programs-runtime/imports.txt).
-- **`make check`:** the host tests and the self-tests of the Makefile pass, `check_rt.py`'s among them (the build's log, not tracked).
+- **`make check`:** the host tests and the self-tests of the Makefile pass, `build/rt_test` and `check_rt.py`'s among them (the build's log, not tracked, but `rt_test`'s line).
 
 The rebuilt programs, this build (a Win32 image's bytes carry the link time stamp, so another build differs there):
 
@@ -27,14 +27,14 @@ The rebuilt programs, this build (a Win32 image's bytes carry the link time stam
 | `WIN3/SETUP.EXE` | 15974 | `3784afd4fd932265ca1b08763df47e2b50061a3338f60d75fba52668ed2f00da` | 28878 |
 | `WIN3/INFO.EXE` | 5958 | `4eec48172fe32b522da7be54dd290004a9a4619b79b0e9061b56ece86b39d3f9` | 7026 |
 | `WIN3/UNINST.EXE` | 15600 | `5180e07c350da42693e368297c4317b12f1948b196bd639276af3c7bb2446b5d` | 28498 |
-| `NT3/SETUP.EXE` | 17920 | `d5c5990546cf6798717bcececac8ed49eb1f7ba135340ce8f26ea84fe3198dbc` | 44032 |
-| `NT3/INFO.EXE` | 15872 | `d7ca5c531b60be215c217f2058adf2943ece6b48034a68b358092d8181f29ad1` | 34304 |
-| `NT3/UNINST.EXE` | 17408 | `36514bea76f4ab4b8ff6181958db28564750b5a34ba3c0e82dfe62fd3460f442` | 43520 |
-| `NT3/NTSVC.EXE` | 4608 | `72cf6aa2970d1505f077ca78176a4315cac59053406cf8ee5f8bfe944d7cf29a` | (not in `bin/`) |
-| `KITCHK.EXE` | 9216 | `e3ecbb23095935674cd8088e3dd205a69984b1e9a432a43dc0c179706c533d6c` | 33280 |
-| `HOSTCTL.EXE` | 36864 | `918b9c5d6fcc7df86abaf6af664b1f7fba37b4623c7781c54140c5c61c562da6` | 70656 |
-| `WAVETEST.EXE` | 13824 | `681f81f9e5858a5b6e0d72c441d127a94b59621f8fc081e494a3ab732c9c42ed` | 45056 |
-| `WDMWAVE.DLL` | 15360 | `f258ed3478d49d81884d169eace9701a1392f6f94046bb5e50ef44d0b7b9f8c0` | 36352 |
+| `NT3/SETUP.EXE` | 17920 | `496d78a66760168754b724e0749b4f1df502b3579e0db2177b1b3078d27b537c` | 44032 |
+| `NT3/INFO.EXE` | 15872 | `c49cb69caeeb3e92d410dfb2847ccf152896709c423767c0d913b5c7a4948801` | 34304 |
+| `NT3/UNINST.EXE` | 17408 | `9521da4796b9324c2dc9747b82299bd13806d075bd16925681f4e6295284b96d` | 43520 |
+| `NT3/NTSVC.EXE` | 4608 | `7b6d4d20c90241539aa1600b9c70ee422b19276268f1d3cd79ee58da27083660` | (not in `bin/`) |
+| `KITCHK.EXE` | 9216 | `a2f8c8cb36f79eaa6e13ca2a7347afca57cd0ff0ce429bdd83ff19c7c8865928` | 33280 |
+| `HOSTCTL.EXE` | 37376 | `f80020a865fe47979da260dcbcf12fe2bd0c7904527c91f9b312fa4bfe65b491` | 70656 |
+| `WAVETEST.EXE` | 13824 | `8a7144dd88474752d334f6a376dd170b8b02ecb5420d59a4848d681abcbfe752` | 45056 |
+| `WDMWAVE.DLL` | 15360 | `178280bb0ce19c226a5cf1e9616d5d790f3295e72f4cc9c37a37cd5627745554` | 36352 |
 
 Without `option dosseg` the linker wrote a Win32 program's uninitialized data into the file (`HOSTCTL.EXE` 460800 bytes, its `DGROUP` section's raw size `69200h` against `2000h` in a build with the runtime); with it, the uninitialized data is left out, as before. `mk/gui.mk` and `build_gui.py` give it on every Win32 link.
 
@@ -44,7 +44,9 @@ Each list's rows, before (drafted from the images linked with the runtime) and a
 
 ## 5. The run time's host test
 
-`RTTEST.EXE` (`src/qa/rt_test.c`) run on the build host from a scratch folder: 70 checks, 0 failures, with no argument and with the arguments `"a b" plain` (each printed back as given): [programs-runtime/rttest.txt](programs-runtime/rttest.txt). Four altered copies of the run time, each built and run the same way, each failed it (exit 1, one failure each, the check that names the altered part): the remainder's high dword of `__U8D` zeroed, a lone zero digit dropped by the formatter, text mode writing LF alone, and the search's attribute filter off: [programs-runtime/altered.txt](programs-runtime/altered.txt).
+`RTTEST.EXE` (`src/qa/rt_test.c`) run on the build host from a scratch folder: 83 checks, 0 failures, with no argument and with the arguments `"a b" plain` (each printed back as given): [programs-runtime/rttest.txt](programs-runtime/rttest.txt). Four altered copies of the run time, each built and run the same way, each failed it (exit 1 or 2, the checks that name the altered part): the remainder's high dword of `__U8D` zeroed (1 failure), a lone zero digit dropped by the formatter (1), text mode writing LF alone (1), and the search's attribute filter off, every entry taken (2: a folder found by a search for files, and a search that should find nothing): [programs-runtime/altered.txt](programs-runtime/altered.txt).
+
+The same test built for `make check` with the host's compiler (`build/rt_test`, section 3): 65 checks, 0 failures (its line of the build's log: [programs-runtime/rt-host.txt](programs-runtime/rt-host.txt)); it leaves out the folder functions, 18 of the 83 checks.
 
 ## 6. The programs on the build host, and the Win16 headers
 
