@@ -1,0 +1,169 @@
+Module,Name,WDMHOST.SYS on nt31,WDMHOST.SYS on nt35,WDMHOST.SYS on nt351,WDMHOST.SYS on nt40
+NTOSKRNL.EXE or HAL.DLL,DbgBreakPointWithStatus,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,DbgPrintEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExAcquireResourceExclusiveLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExAcquireResourceSharedLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSharedStarveExclusive,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSharedWaitForExclusive,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSpinLockExclusive,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSpinLockExclusiveAtDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSpinLockShared,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExAcquireSpinLockSharedAtDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExConvertExclusiveToSharedLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExCreateCallback,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExDeleteResourceLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExFreePoolWithTag,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExGetExclusiveWaiterCount,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExGetSharedWaiterCount,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExInitializeResourceLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExInterlockedAddLargeInteger,system,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExInterlockedFlushSList,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExIsProcessorFeaturePresent,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,ExIsResourceAcquiredExclusiveLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExIsResourceAcquiredSharedLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExNotifyCallback,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExRegisterCallback,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExReinitializeResourceLite,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExReleaseResourceForThreadLite,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExReleaseResourceLite,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExReleaseSpinLockExclusive,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExReleaseSpinLockExclusiveFromDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExReleaseSpinLockShared,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExReleaseSpinLockSharedFromDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExSetResourceOwnerPointer,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,ExTryConvertSharedSpinLockExclusive,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExTryToAcquireFastMutex,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ExUnregisterCallback,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,ExpInterlockedPopEntrySList,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,ExpInterlockedPushEntrySList,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,HalGetBusData,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,HalGetBusDataByOffset,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,HalSetBusData,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,HalSetBusDataByOffset,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,InterlockedExchangeAdd,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,InterlockedPopEntrySList,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,InterlockedPushEntrySList,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoAcquireRemoveLockEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoAllocateWorkItem,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoCreateNotificationEvent,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,IoCreateSystemThread,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoForwardIrpSynchronously,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoFreeWorkItem,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoGetAttachedDevice,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,IoGetInitialStack,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,IoGetStackLimits,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,IoInitializeRemoveLockEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoQueueWorkItem,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoRegisterDriverReinitialization,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoReleaseRemoveLockAndWaitEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoReleaseRemoveLockEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoReportResourceUsage,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoReportTargetDeviceChangeAsynchronous,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoRequestDeviceEject,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoSetCompletionRoutineEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoValidateDeviceIoControlAccess,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,IoWithinStackLimits,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KdChangeOption,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KdDebuggerEnabled,system,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KdDisableDebugger,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KdEnableDebugger,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KdRefreshDebuggerNotPresent,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeAcquireInStackQueuedSpinLock,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeAcquireInStackQueuedSpinLockAtDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeDeregisterBugCheckCallback,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KeEnterCriticalRegion,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KeLeaveCriticalRegion,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KeQueryActiveProcessors,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeQueryPriorityThread,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeQueryTickCount,system,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KeRaiseIrqlToDpcLevel,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,KeRaiseIrqlToSynchLevel,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,KeRegisterBugCheckCallback,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,KeReleaseInStackQueuedSpinLock,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeReleaseInStackQueuedSpinLockFromDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeSetSystemAffinityThread,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeTestSpinLock,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,KeTryToAcquireSpinLockAtDpcLevel,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,Mm64BitPhysicalAddress,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,MmGetSystemRoutineAddress,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,MmHighestUserAddress,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,MmMapLockedPagesSpecifyCache,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,MmUserProbeAddress,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,NtBuildNumber,host,host,system,system
+NTOSKRNL.EXE or HAL.DLL,PoRegisterSystemState,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,PoSetDeviceBusy,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,PoSetSystemState,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,PoUnregisterSystemState,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,PsGetCurrentThread,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,PsGetVersion,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,RtlCmDecodeMemIoResource,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlCmEncodeMemIoResource,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlDowncaseUnicodeChar,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlHashUnicodeString,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlInitStringEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlInt64ToUnicodeString,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlIntPtrToUnicodeString,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlIoDecodeMemIoResource,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlIoEncodeMemIoResource,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlUlongByteSwap,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlUlonglongByteSwap,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlUshortByteSwap,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,RtlxUnicodeStringToAnsiSize,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,ZwWaitForSingleObject,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,_alldiv,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_alldvrm,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,_allmul,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_allrem,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_allshl,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_allshr,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_aulldiv,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_aulldvrm,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,_aullrem,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_aullshr,host,host,host,system
+NTOSKRNL.EXE or HAL.DLL,_purecall,host,system,system,system
+NTOSKRNL.EXE or HAL.DLL,_vsnwprintf,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,memcmp,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,vDbgPrintEx,host,host,host,host
+NTOSKRNL.EXE or HAL.DLL,vDbgPrintExWithPrefix,host,host,host,host
+PORTCLS.SYS,PcAddAdapterDevice,host,host,host,host
+PORTCLS.SYS,PcAddContentHandlers,host,host,host,host
+PORTCLS.SYS,PcCompleteIrp,host,host,host,host
+PORTCLS.SYS,PcCreateContentMixed,host,host,host,host
+PORTCLS.SYS,PcDestroyContent,host,host,host,host
+PORTCLS.SYS,PcDispatchIrp,host,host,host,host
+PORTCLS.SYS,PcForwardContentToDeviceObject,host,host,host,host
+PORTCLS.SYS,PcForwardContentToFileObject,host,host,host,host
+PORTCLS.SYS,PcForwardContentToInterface,host,host,host,host
+PORTCLS.SYS,PcForwardIrpSynchronous,host,host,host,host
+PORTCLS.SYS,PcGetContentRights,host,host,host,host
+PORTCLS.SYS,PcGetDeviceProperty,host,host,host,host
+PORTCLS.SYS,PcGetTimeInterval,host,host,host,host
+PORTCLS.SYS,PcInitializeAdapterDriver,host,host,host,host
+PORTCLS.SYS,PcNewDmaChannel,host,host,host,host
+PORTCLS.SYS,PcNewInterruptSync,host,host,host,host
+PORTCLS.SYS,PcNewMiniport,host,host,host,host
+PORTCLS.SYS,PcNewPort,host,host,host,host
+PORTCLS.SYS,PcNewRegistryKey,host,host,host,host
+PORTCLS.SYS,PcNewResourceList,host,host,host,host
+PORTCLS.SYS,PcNewResourceSublist,host,host,host,host
+PORTCLS.SYS,PcNewServiceGroup,host,host,host,host
+PORTCLS.SYS,PcRegisterAdapterPowerManagement,host,host,host,host
+PORTCLS.SYS,PcRegisterIoTimeout,host,host,host,host
+PORTCLS.SYS,PcRegisterPhysicalConnection,host,host,host,host
+PORTCLS.SYS,PcRegisterPhysicalConnectionFromExternal,host,host,host,host
+PORTCLS.SYS,PcRegisterPhysicalConnectionToExternal,host,host,host,host
+PORTCLS.SYS,PcRegisterSubdevice,host,host,host,host
+PORTCLS.SYS,PcRequestNewPowerState,host,host,host,host
+PORTCLS.SYS,PcUnregisterIoTimeout,host,host,host,host
+KS.SYS,KsCreatePin,host,host,host,host
+KS.SYS,KsPinDataIntersection,host,host,host,host
+KS.SYS,KsPinPropertyHandler,host,host,host,host
+KS.SYS,KsTopologyPropertyHandler,host,host,host,host
+KS.SYS,KsValidateConnectRequest,host,host,host,host
+USBD.SYS,USBD_CreateConfigurationRequest,host,host,host,host
+USBD.SYS,USBD_CreateConfigurationRequestEx,host,host,host,host
+USBD.SYS,USBD_GetInterfaceLength,host,host,host,host
+USBD.SYS,USBD_GetUSBDIVersion,host,host,host,host
+USBD.SYS,USBD_ParseConfigurationDescriptor,host,host,host,host
+USBD.SYS,USBD_ParseConfigurationDescriptorEx,host,host,host,host
+USBD.SYS,USBD_ParseDescriptors,host,host,host,host
