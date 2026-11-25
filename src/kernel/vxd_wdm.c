@@ -429,7 +429,7 @@ static VOID NTAPI listFree(PVOID block) { WkPoolFree(block); }
 
 typedef struct _WK_LINK { struct _WK_LINK *Next; } WK_LINK;
 /* The head's first word, whatever the headers call its members. */
-typedef WK_LINK *__attribute__((may_alias)) WK_FIRST;
+typedef WK_LINK *WK_MAY_ALIAS WK_FIRST;
 #define LIST_FIRST(list) (*(WK_FIRST *)(PVOID)&(list)->ListHead)
 
 static PVOID popList(PGENERAL_LOOKASIDE list)
@@ -722,7 +722,7 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     /* "To the end of the section" would be all 4 GB. */
     if (!*size || *size > 0x7fffffffUL) return STATUS_INVALID_VIEW_SIZE;
     bytes = (ULONG)((*size + below + 4095) & ~(SIZE_T)4095);
-    if (bytes > (ULONGLONG)0x100000000ULL - physical) return STATUS_INVALID_VIEW_SIZE;
+    if (bytes > (ULONGLONG)WK_U64C(0x100000000) - physical) return STATUS_INVALID_VIEW_SIZE;
     for (view = views; view; view = view->Next)
         if (!view->Open && view->Physical == physical && view->Bytes == bytes) break;
     if (!view) {

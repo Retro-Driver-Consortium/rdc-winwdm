@@ -782,12 +782,12 @@ ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments)
             }
             break;
         case 'd': case 'i': {
-            LONGLONG v = large ? va_arg(arguments, long long) : va_arg(arguments, int);
+            LONGLONG v = large ? va_arg(arguments, LONGLONG) : va_arg(arguments, int);
             putNumber(&out, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, v < 0, FALSE, leftAlign, pad, width);
             break;
         }
         case 'u': case 'x': case 'X': case 'o': {
-            ULONGLONG v = large ? va_arg(arguments, unsigned long long) : va_arg(arguments, unsigned int);
+            ULONGLONG v = large ? va_arg(arguments, ULONGLONG) : va_arg(arguments, unsigned int);
             putNumber(&out, v, *format == 'u' ? 10 : *format == 'o' ? 8 : 16, FALSE, *format == 'X', leftAlign, pad, width);
             break;
         }

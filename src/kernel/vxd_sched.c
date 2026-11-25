@@ -75,7 +75,14 @@ static ULONG lastMilliseconds, wraps;
  * reader's loop sees a consistent value. */
 static volatile struct { ULONG LowPart; LONG High1Time; LONG High2Time; } tickCount;
 
-extern unsigned long long WhUnsignedDiv(unsigned long long, unsigned long long);
+extern WK_U64 WK_CDECL WhUnsignedDiv(WK_U64, WK_U64);
+
+/* The DPC's last field, which marks it queued: DpcData in the later DDKs,
+ * Lock in the Windows 2000 DDK's ntddk.h, the same pointer at the same
+ * offset. */
+#if defined(_MSC_VER)
+#define DpcData Lock
+#endif
 
 static VOID wake(WK_THREAD *thread, NTSTATUS status);
 static VOID cancelTimer(PKTIMER timer);

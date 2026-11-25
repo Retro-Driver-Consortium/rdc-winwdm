@@ -19,6 +19,7 @@
 #define WINWDM_VXD_HOST_H
 #include <stdarg.h>
 #include <ntddk.h>
+#include "wkcc.h"
 
 /* One import a hosted image may take: its name and the service's address.
  * Each module ends its table with { NULL, NULL }. */

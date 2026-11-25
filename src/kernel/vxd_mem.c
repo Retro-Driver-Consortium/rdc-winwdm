@@ -39,13 +39,14 @@ static PUCHAR mdlVirtual(PMDL mdl)
 #ifndef WK_HOST_TEST
 /* The VxD links no C library; the DDK's inline helpers and the hosted
  * drivers' imports reach these. Loop distribution is off so that the
- * compiler does not turn a loop back into a call of the function itself. */
-#define WK_NO_PATTERNS __attribute__((optimize("no-tree-loop-distribute-patterns")))
-void *memset(void *destination, int value, size_t count) WK_NO_PATTERNS;
-void *memmove(void *destination, const void *source, size_t count) WK_NO_PATTERNS;
-int memcmp(const void *first, const void *second, size_t count) WK_NO_PATTERNS;
+ * compiler does not turn a loop back into a call of the function itself
+ * (WK_NO_PATTERNS, wkcc.h). cdecl, as the compiler calls them (design
+ * record 0028, section 4.3). */
+void *WK_CDECL memset(void *destination, int value, size_t count) WK_NO_PATTERNS;
+void *WK_CDECL memmove(void *destination, const void *source, size_t count) WK_NO_PATTERNS;
+int WK_CDECL memcmp(const void *first, const void *second, size_t count) WK_NO_PATTERNS;
 
-void *memset(void *destination, int value, size_t count)
+void *WK_CDECL memset(void *destination, int value, size_t count)
 {
     volatile unsigned char *to = destination;
     while (count--)
@@ -53,7 +54,7 @@ void *memset(void *destination, int value, size_t count)
     return destination;
 }
 
-void *memmove(void *destination, const void *source, size_t count)
+void *WK_CDECL memmove(void *destination, const void *source, size_t count)
 {
     volatile unsigned char *to = destination;
     const unsigned char *from = source;
@@ -69,7 +70,7 @@ void *memmove(void *destination, const void *source, size_t count)
     return destination;
 }
 
-int memcmp(const void *first, const void *second, size_t count)
+int WK_CDECL memcmp(const void *first, const void *second, size_t count)
 {
     const unsigned char *a = first, *b = second;
     for (; count; --count, ++a, ++b)

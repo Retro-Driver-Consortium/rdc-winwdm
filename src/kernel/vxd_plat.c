@@ -92,7 +92,7 @@ static VOID readBootTime(VOID)
     y = year - 1601;
     days = y * 365 + y / 4 - y / 100 + y / 400 + before[month - 1] + day - 1;
     if (month > 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0)) ++days;
-    bootTime = ((ULONGLONG)days * 86400 + hour * 3600 + minute * 60 + second) * 10000000ULL;
+    bootTime = ((ULONGLONG)days * 86400 + hour * 3600 + minute * 60 + second) * WK_U64C(10000000);
     /* Get_System_Time counts from the VMM's start; take it off. */
     {
         ULONGLONG since = (ULONGLONG)WkVmmSystemTime() * 10000;
@@ -176,14 +176,12 @@ VOID WkPlatOnTick(VOID)
 
 ULONG WkPlatDisable(VOID)
 {
-    ULONG flags;
-    __asm__ volatile ("pushfl; cli; popl %0" : "=r"(flags) : : "memory");
-    return flags;
+    return WkCcSaveDisable();
 }
 
 VOID WkPlatRestore(ULONG token)
 {
-    if (token & 0x200) __asm__ volatile ("sti" : : : "memory");
+    if (token & 0x200) WkCcEnable();
 }
 
 VOID WkPlatDebug(PCSTR text)
@@ -194,17 +192,17 @@ VOID WkPlatDebug(PCSTR text)
 ULONG WkPlatPortRead(USHORT port, ULONG width)
 {
     ULONG value = 0;
-    if (width == 1) { UCHAR v; __asm__ volatile ("inb %w1,%0" : "=a"(v) : "Nd"(port)); value = v; }
-    else if (width == 2) { USHORT v; __asm__ volatile ("inw %w1,%0" : "=a"(v) : "Nd"(port)); value = v; }
-    else __asm__ volatile ("inl %w1,%0" : "=a"(value) : "Nd"(port));
+    if (width == 1) value = WkCcInByte(port);
+    else if (width == 2) value = WkCcInWord(port);
+    else value = WkCcInDword(port);
     return value;
 }
 
 VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
 {
-    if (width == 1) __asm__ volatile ("outb %b0,%w1" : : "a"(value), "Nd"(port));
-    else if (width == 2) __asm__ volatile ("outw %w0,%w1" : : "a"(value), "Nd"(port));
-    else __asm__ volatile ("outl %0,%w1" : : "a"(value), "Nd"(port));
+    if (width == 1) WkCcOutByte(port, (UCHAR)value);
+    else if (width == 2) WkCcOutWord(port, (USHORT)value);
+    else WkCcOutDword(port, value);
 }
 
 /* ------------------------------------------------------------- memory */

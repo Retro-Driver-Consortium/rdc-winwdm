@@ -160,8 +160,9 @@ static VOID append(char *target, ULONG bytes, const char *text)
 static PWSTR widen(const char *text)
 {
     ULONG n = length(text), i;
+    PWSTR w;
     for (i = 0; i < n; ++i) if ((UCHAR)text[i] > 0x7f) return NULL;
-    PWSTR w = WkPoolAllocate((n + 1) * sizeof(WCHAR));
+    w = WkPoolAllocate((n + 1) * sizeof(WCHAR));
     if (!w) return NULL;
     for (i = 0; i < n; ++i) w[i] = (UCHAR)text[i];
     return w;

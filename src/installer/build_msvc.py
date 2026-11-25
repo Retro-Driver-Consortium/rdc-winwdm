@@ -12,6 +12,10 @@ GROUP is one of:
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
+    vmm       WINWDM.386, W100.386 to W130.386, fsdiag/WINWDM.386 and the
+              SDK's winwdm-vmm.lib: the C objects by MSVC 6.0, laid out by
+              coff_res.py, the assembly by NASM, linked by JWlink (--jwlink,
+              else WK_JWLINK)
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -63,6 +67,7 @@ class Build:
         self.w2k = os.path.abspath(args.w2kddk)
         self.nt4 = os.path.abspath(args.nt4ddk)
         self.nasm = os.path.abspath(args.nasm) if args.nasm else None
+        self.jwlink = os.path.abspath(args.jwlink) if args.jwlink else None
         self.keep_going = args.keep_going
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
@@ -257,6 +262,117 @@ class Build:
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
 
+    # The VMM images (design record 0028, sections 4.6 and 7, step 5).
+    VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
+            ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
+            ('vxd_resident', 'kernel/resident.c'), ('vxd_worker', 'kernel/vxd_worker.c'),
+            ('vxd_loader', 'kernel/vxd_loader.c'), ('vxd_pci_device', 'kernel/pci_device.c'),
+            ('vxd_pci_bus', 'kernel/pci_bus.c'), ('vxd_wdmsvc', 'kernel/wdmsvc.c'),
+            ('vxd_wdmnotify', 'kernel/wdmnotify.c')]
+    # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
+    VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
+            'cm95', 'sync', 'ini31', 'plat31', 'tree31']
+
+    def vmm_tools(self):
+        if not self.jwlink or not os.path.isfile(self.jwlink):
+            raise SystemExit('build_msvc: no JWlink at %r (--jwlink or WK_JWLINK)' % self.jwlink)
+
+    def res(self, obj):
+        """The resident layout of a VMM object (coff_res.py, in place of the
+        objcopy rule of src/Makefile)."""
+        out = obj[:-len('.obj')] + '.res.obj'
+        name = os.path.relpath(out, self.obj)
+        self.run(name, [sys.executable, '-I', '-B', os.path.join(self.src, 'installer', 'coff_res.py'), obj, out])
+        return out
+
+    def asm_fs(self, name, source):
+        """vxd_plat.asm with the FS readings' counters (src/mk/v95.mk, fsdiag)."""
+        obj = os.path.join(self.obj, name + '.obj')
+        self.run(name, [self.nasm, '-f', 'win32', '-dWK_FS_COUNT', '-o', obj, source.replace('/', os.sep)],
+                 True, self.src)
+        return obj
+
+    def vmm_lnk(self, name, replace=()):
+        """kernel/vxd.lnk with the GCC build's object names given the MSVC
+        build's, so that the one list serves both builds until step 7."""
+        with open(os.path.join(self.src, 'kernel', 'vxd.lnk'), encoding='ascii') as f:
+            text = f.read()
+        lines = []
+        for line in text.splitlines():
+            if line.startswith('file '):
+                objs = []
+                for o in line[5:].split(','):
+                    o = dict(replace).get(o, o)
+                    if o.endswith('.res.o'):
+                        o = o[:-len('.o')] + '.obj'
+                    elif o.endswith('.o'):
+                        o = o[:-len('.o')] + '.obj'
+                    objs.append(os.path.join(self.obj, o[len('build/'):].replace('/', os.sep)))
+                line = 'file ' + ','.join(objs)
+            lines.append(line)
+        path = os.path.join(self.obj, name)
+        with open(path, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('\n'.join(lines) + '\n')
+        return path
+
+    def jwlink_vxd(self, image, lnk, target):
+        path = os.path.join(self.out, image.replace('/', os.sep))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        base = os.path.splitext(path)[0]
+        self.run(image.replace('/', '_'), [self.jwlink, '@' + lnk, 'name', path, 'option', 'map=' + base + '.map',
+                                            'file', target])
+        return path
+
+    def group_vmm(self):
+        """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386 and the SDK's
+        winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        self.vmm_tools()
+        for top in (self.obj, self.logs):
+            for sub in ('fsdiag', 'host'):
+                os.makedirs(os.path.join(top, sub), exist_ok=True)
+        # No COMDAT sections for JWlink (design record 0028, section 4.3).
+        # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
+        # dllimport whenever _NTDDK_ is defined, which it defines itself, unless
+        # _BLDR_ is (its lines 501 and 516); the VMM defines those routines.
+        vmm = lambda *e: self.vmm(['-Gy-', '-D_BLDR_'] + list(e))
+        drv = lambda *e: self.driver(['-Gy-'] + list(e))
+        res = [self.cc(n, s, vmm()) for n, s in self.VMM1]
+        res += [self.cc('vxd2_' + m, 'kernel/vxd_%s.c' % m, vmm()) for m in self.VMM2]
+        res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
+        res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
+        fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
+        plain = [self.cc('check', 'kernel/check.c', vmm('-DWK_NATIVE_TYPES')),
+                 self.cc('bitmap', 'kernel/bitmap.c', drv()),
+                 self.cc('memory', 'kernel/memory.c', drv())]
+        images = [('600', 'WINWDM.386')] + [(t, 'W%s.386' % t) for t in TARGET_IDS]
+        targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
+                       for tid, image in images)
+        self.check_compiled()
+        for o in res + [fs_plat]:
+            self.res(o)
+        self.asm('vxd', 'kernel/vxd.asm')
+        self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
+        self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')
+        self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
+        hmath = os.path.join(self.obj, 'host', 'hmath.obj')
+        if not os.path.isfile(os.path.join(self.src, 'host', 'hmath.asm')):
+            raise SystemExit('build_msvc: no host/hmath.asm (design record 0028, section 4.9)')
+        os.makedirs(os.path.dirname(hmath), exist_ok=True)
+        self.asm(os.path.join('host', 'hmath'), 'host/hmath.asm')
+        self.res(hmath)
+        lnk = self.vmm_lnk('vxd-msvc.lnk')
+        for tid, image in images:
+            self.jwlink_vxd(image, lnk, targets[tid])
+        fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('build/vxd2_plat.res.o', 'build/fsdiag/vxd2_plat.res.o'),
+                                                  ('build/vxd2_platasm.obj', 'build/fsdiag/vxd2_platasm.obj')])
+        self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
+        self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
+                 [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
+
+
+# The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
+ASSEMBLING.append('vmm')
+
 
 def finish_image(path):
     """The link time stamp set to 0 and the checksum written again (question 174)."""
@@ -282,8 +398,9 @@ def main(argv):
     p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK'))
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
     p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
+    p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'selftest'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'selftest', 'vmm'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
