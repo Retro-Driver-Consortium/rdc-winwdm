@@ -85,7 +85,7 @@ As `README.md`, "Build on Linux", gives it: the source `nsis_3.11.orig.tar.gz` (
 | `WIN3/WINWDM.386` and the five `W1xx.386` | 19457 bytes against 26305 built ([vmm-stage-2.md](vmm-stage-2.md), section 1, matched the first stage's evidence, not `bin/`) |
 | `DESKTOP/SETUP.EXE`, `WINWDM.IMA` | differ: they hold the files above |
 
-So the MinGW-w64 images and libraries differ from `bin/`'s, which the earlier binutils built (section 5; built with that version, section 2 found them the same bytes); the Win32 programs reproduce but for time stamps; the Win16 programs, the VMM images, and so the installer and the floppy, do not, and `bin/`'s `WDMWAVE.DLL` was also not reproduced. The NSIS installer's own bytes (stub, plugins, script) were not compared apart from its payload.
+So the MinGW-w64 images and libraries differ from `bin/`'s; section 2 records matches with the earlier toolchain for the NT images and `libwinwdm.a`, but not `libwinwdm-vmm.a`; the Win32 programs reproduce but for time stamps; the Win16 programs, the VMM images, and so the installer and the floppy, do not, and `bin/`'s `WDMWAVE.DLL` was also not reproduced. The NSIS installer's own bytes (stub, plugins, script) were not compared apart from its payload.
 
 ## 8. `dev` with the programs of task 0.10
 
