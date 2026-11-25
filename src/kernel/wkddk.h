@@ -30,6 +30,18 @@
 #undef ExAllocatePoolWithQuota
 #endif
 
+/* MinGW's DDK clears the lock inline; the Windows 2000 DDK imports the
+ * routine, which the import lists do not hold. A zero lock is unlocked. */
+#if defined(_MSC_VER)
+#undef KeInitializeSpinLock
+#define KeInitializeSpinLock(lock) ((void)(*(lock) = 0))
+#endif
+
+/* A message-signalled interrupt's flag (Windows Vista's), which PcNewInterruptSync refuses. */
+#ifndef CM_RESOURCE_INTERRUPT_MESSAGE
+#define CM_RESOURCE_INTERRUPT_MESSAGE 2
+#endif
+
 #ifndef STATUS_CONTINUE_COMPLETION
 #define STATUS_CONTINUE_COMPLETION STATUS_SUCCESS
 #endif

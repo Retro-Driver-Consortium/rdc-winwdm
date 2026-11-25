@@ -130,8 +130,12 @@ static NTSTATUS NTAPI registerRoutine(IInterruptSync *iface, PINTERRUPTSYNCROUTI
     service->Callback = routine;
     service->Context = context;
     previous = lockInterrupt(object);
-    if (first) InsertHeadList(&object->Routines, &service->Link);
-    else InsertTailList(&object->Routines, &service->Link);
+    /* Braced: the 2000 DDK's list routines are macros of more than one statement. */
+    if (first) {
+        InsertHeadList(&object->Routines, &service->Link);
+    } else {
+        InsertTailList(&object->Routines, &service->Link);
+    }
     unlockInterrupt(object, previous);
     return STATUS_SUCCESS;
 }

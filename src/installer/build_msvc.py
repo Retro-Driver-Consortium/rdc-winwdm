@@ -6,9 +6,9 @@
 
 GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
-    class     KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS waits for
-              C declarations of the PortCls interfaces: the 2000 DDK's
-              portcls.h declares them for C++ only)
+    class     PORTCLS.SYS, KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS
+              against kernel/msvc/portcls.h, the C declarations of the PortCls
+              interfaces, the 2000 DDK's portcls.h declaring them for C++ only)
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
@@ -214,14 +214,18 @@ class Build:
         return path
 
     def group_class(self):
-        """KS.SYS and USBD.SYS (src/mk/ref.mk)."""
+        """PORTCLS.SYS, KS.SYS and USBD.SYS (src/mk/ref.mk)."""
         nt4 = lambda *n: [os.path.join(self.nt4lib, x) for x in n]
         ks_memory = self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
         ks = [self.cc('ks_property', 'kernel/ks_property.c', self.ddk()),
               self.cc('ks_connect', 'kernel/ks_connect.c', self.ddk()),
               self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk())]
         usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
+        portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
+                   self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
         self.check_compiled()
+        self.link_exports('PORTCLS.SYS', portcls + [ks_memory], nt4('ntoskrnl.lib', 'hal.lib'),
+                          self.exports_def('kernel/portcls.def', 'portcls-msvc.def'))
         self.link_exports('KS.SYS', ks + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/ks.def', 'ks-msvc.def'))
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
