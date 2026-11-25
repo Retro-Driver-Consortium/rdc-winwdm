@@ -113,12 +113,16 @@ The five are structured exceptions. Record 0007 stops at its load check, which r
 - Structured exceptions: the five names of section 4.2, not implemented.
 - The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`): in part, by record 0008, host-tested, with guest readings still to take. Refused (record 0008, sections 3.6 and 3.7): `EaBuffer`; on a file of the system's `FILE_SUPERSEDE`, `FILE_DIRECTORY_FILE`, `FILE_DELETE_ON_CLOSE`, `FILE_OPEN_BY_FILE_ID` and `FILE_NO_INTERMEDIATE_BUFFERING`; `IoCreateFile`'s `CreateFileType` other than `CreateFileTypeNone` and `ExtraCreateParameters`; a write at the end on a synchronous handle of a hosted device; any call above `PASSIVE_LEVEL` or outside a WINWDM thread. Issue 0001 is open: the image that carries them stopped before `Init_Complete` on Windows 95 OSR2 in QEMU, cause not found, so with that image no driver was started there. Until it is closed, the Windows 95 column rests on the readings taken before the file services came in.
 
+- Sections (`ZwOpenSection`, `ZwMapViewOfSection`, `ZwUnmapViewOfSection`): in part. Only `\Device\PhysicalMemory` opens; a view is at a system address, for ring 0; a view let go keeps its mapping for the next view of the same range, since the VMM does not unmap physical memory (record 0005, section 3.7; `src/kernel/vxd_wdm.c`).
+- `ZwQueryKey` and `ZwEnumerateKey`: in part. A key's class, title and write time are not given, since Windows 95 does not keep them (record 0005, section 3.7; `describeKey` in `src/kernel/vxd_reg.c`).
+
 Everything else is implemented by name; record 0005, section 3.6, lists what was read against the 98 SE DDK's documentation.
 
 **The VMM backend, Windows 3.0, 3.1 and Windows for Workgroups 3.11:** as on Windows 95, and further:
 
 - The five file names are in part, by less than on Windows 95. The file worker does not start below VMM 4.00 (`docs/testing/vmm-file-services.md`, section 4), so a file of the system's is refused with `STATUS_NOT_SUPPORTED`. A device stage 2 hosts opens, reads and writes without the worker (record 0008, sections 3.6 and 3.7, "The second half is not affected"), with Windows 95's refusals.
 - The registry is a tree in memory, read from `SYSTEM.INI`: a write by a hosted driver is lost at the restart (record 0009, section 3.4). Writes count as in part: `ZwSetValueKey`, `ZwCreateKey`, `ZwDeleteKey`, `RtlWriteRegistryValue`, `RtlDeleteRegistryValue`.
+- `MmMapLockedPages`: in part. An MDL already mapped, or one of non-paged pool, gives its address, but a new mapping of an MDL's frames is refused (NULL): `WkPlatMapFrames` refuses on VMM 3.x, which has no `_PageReserve` (`src/kernel/vxd_plat31.c`, `src/kernel/vxd_mem.c`; question 71). The contiguous MDL that question 71's answer maps by `_MapPhysToLinear` is not built in the code.
 - Not supplied there (record 0009, section 3.3): root enumeration of anything but PCI functions, docking and hardware profiles, and power messages from the system.
 - No WDM driver has yet been started on these systems. The driver-start readings are open (record 0009, section 5.4; question 107), so the whole column is by name and by design, not read.
 
