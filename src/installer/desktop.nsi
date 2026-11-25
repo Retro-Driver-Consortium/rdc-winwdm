@@ -6,6 +6,9 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+!ifdef WITH_NDIS
+Var NdisStarted
+!endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
 InstallDir "$WINDIR\WINWDM"
@@ -174,19 +177,35 @@ SectionEnd
 ; adapters and registering the translators belong to the NDIS tasks. The WPA
 ; supplicant component (task 6.9) is added under it when that task lands.
 Section /o "NDIS layer (optional)" SecNdis
+  StrCpy $NdisStarted "1"
   ClearErrors
   SetOutPath "$INSTDIR\NDIS"
+  IfErrors ndis_failed
+  SetOverwrite try
   File "../build/NDIS/WKNDIS.SYS"
   File "../build/NDIS/WKNDIS3.SYS"
   File "../build/NDIS/WKNDIS31.SYS"
+  SetOverwrite lastused
   SetOutPath "$INSTDIR"
-  IfErrors 0 ndis_done
-    ; Leave the WDM component as installed; take back only the NDIS files.
-    Delete "$INSTDIR\NDIS\*.*"
-    RMDir "$INSTDIR\NDIS"
+  IfErrors ndis_failed ndis_done
+  ndis_failed:
+    SetOverwrite lastused
+    SetOutPath "$INSTDIR"
+    Call NdisCleanup
     MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
   ndis_done:
 SectionEnd
+Function NdisCleanup
+  ; Take back only the NDIS files; the WDM component stays as installed.
+  Delete "$INSTDIR\NDIS\WKNDIS.SYS"
+  Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
+  Delete "$INSTDIR\NDIS\WKNDIS31.SYS"
+  RMDir "$INSTDIR\NDIS"
+FunctionEnd
+Function .onInstFailed
+  StrCmp $NdisStarted "1" 0 +2
+    Call NdisCleanup
+FunctionEnd
 !endif
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
@@ -227,9 +246,13 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
+!ifdef WITH_NDIS
   ; The optional NDIS layer, when it was installed.
-  Delete /REBOOTOK "$INSTDIR\NDIS\*.*"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS31.SYS"
   RMDir /REBOOTOK "$INSTDIR\NDIS"
+!endif
   RMDir /REBOOTOK "$INSTDIR\HOST"
   Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
   RMDir /REBOOTOK "$INSTDIR"
