@@ -17,18 +17,32 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 # tree-check: the text rule, the roadmap's lists and the kits' tools folder
 # fallback (check-kits.py), over the git tree, so it
 # needs git and runs from a clone. imports: each image of the release held
-# to its list in scripts/imports, the PE images and the VMM images (LE);
-# imports-package does the same for the programs and the installer that the
-# package target builds, the Win16 programs (NE) among them.
-.PHONY: tree-check imports imports-package
+# to its list in scripts/imports, the PE images, the VMM images (LE) and the
+# Win16 program (NE); imports-package does the same for the programs and the
+# installer that the package target builds. check-imports, run by check,
+# reads the reader's cases and every NE program and LE VMM image the build
+# has made under build/, holding each to its list; one the build has not
+# made is not read, since a host with no Open Watcom or no Windows build host
+# has none.
+.PHONY: tree-check imports imports-package check-imports
 tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py
 	python3 -I -B ../scripts/check-kits.py
-IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
+NE_LE_IMAGES = build/W16CHECK.EXE build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
+    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 \
+    $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
+IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/W16CHECK.EXE \
+    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
 	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
 	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE
+check-imports:
+	@images="$(wildcard $(NE_LE_IMAGES))"; if [ -n "$$images" ]; then \
+	    python3 -I -B ../scripts/check-imports.py $$images; \
+	else python3 -I -B ../scripts/check-imports.py --self-test; \
+	    echo "check-imports: no NE program or LE VMM image is built; none read"; fi
+check: check-imports

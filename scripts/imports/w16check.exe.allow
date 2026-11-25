@@ -1,0 +1,28 @@
+# W16CHECK.EXE (make rt-check): the Win16 program; its imports by module and
+# ordinal or name (scripts/imports/README.md). It links qa/win16_target_check.c
+# with gui/probe.c, gui/target.c and the run time of src/rt.
+# Drafted with check-imports.py --report from an image built from these
+# sources before this list was written, not from the build that made the
+# other lists; unverified, no image having been built for this list.
+# Notes: no source names the imported routines; the ordinals are the
+# linker's, from the Windows import libraries of the Open Watcom kit.
+
+kernel!#132
+kernel!#134
+kernel!#166
+kernel!#29
+kernel!#30
+kernel!#74
+kernel!#91
+user!#109
+user!#110
+user!#111
+user!#113
+user!#114
+user!#13
+user!#36
+user!#430
+user!#49
+user!#5
+user!#50
+user!#91
