@@ -7,8 +7,8 @@
 sdk: build/winwdm.lib build/winwdm-vmm.lib
 
 .PHONY: package
-package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/FEAUDIO/QEMUAUD.INF \
-    build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE
+package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE
 	python3 installer/build_gui.py
 	mkdir -p build/DESKTOP
 	makensis -V2 installer/desktop.nsi

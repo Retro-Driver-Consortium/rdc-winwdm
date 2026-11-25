@@ -24,6 +24,11 @@ out=root/"build"
 def run(*args, cwd=root, env=None):
     subprocess.run([str(a) for a in args],cwd=cwd,env=env,check=True)
 
+# The NDIS components page (design record 0031, section 3.2) is built only when
+# --ndis is given, as desktop.nsi offers it only in a /DWITH_NDIS build; the
+# plain build keeps the two-page wizard.
+ndis="--ndis" in sys.argv
+
 for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
     win16=platform=="WIN3"
     dest=out/platform; dest.mkdir(exist_ok=True)
@@ -35,11 +40,12 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         if role in ("SETUP","UNINST"): sources+=["install","dde","ini" if win16 else "service"]
         if role=="NTSVC": sources=["service_tool","service","probe","target"]
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
+        defines=["-d"+define] + (["-dWK_NDIS"] if ndis else [])
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
             run(cc,"-zq","-bt="+target,* (["-ml","-zw","-2"] if win16 else ["-3r"]),"-zl","-s",
-                "-i="+str(root/"rt"),"-i="+str(root/"include"),"-i="+str(root/"gui"),"-d"+define,
+                "-i="+str(root/"rt"),"-i="+str(root/"include"),"-i="+str(root/"gui"),*defines,
                 "-fo="+str(obj),root/"gui"/(src+".c"),env=env)
         exe=dest/(role+".EXE")
         commands=["system "+("windows" if win16 else "nt_win"),

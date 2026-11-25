@@ -133,6 +133,8 @@ Section "WDM software driver and WINWDM Info"
       Goto failed
   ${Else}
     !insertmacro TargetDriver WIN3 386
+    ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
+    File "../build/WIN95/PORTCLS.SYS"
     IfErrors failed
     ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
     StrCmp $0 "" +2
@@ -165,6 +167,7 @@ Section "WDM software driver and WINWDM Info"
     Delete "$INSTDIR\INFO.EXE"
     Delete "$INSTDIR\WINWDM.386"
     Delete "$INSTDIR\WINWDM.SYS"
+    Delete "$INSTDIR\PORTCLS.SYS"
     Delete "$INSTDIR\NTSVC.EXE"
     Delete "$INSTDIR\HOST\*.*"
     RMDir "$INSTDIR\HOST"
@@ -237,6 +240,7 @@ Section "Uninstall"
   info_removed:
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
+  Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
   ${If} ${IsNT}
     ; Unregister the WinMM driver; a running host stays until restart.

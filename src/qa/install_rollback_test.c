@@ -1,0 +1,639 @@
+/* install_rollback_test.c - the wizards' failure paths, run on the host.
+ * install.c is compiled here against install_host/shim.h, over a fake disk,
+ * so that a failure can be injected at each step: a copy, the marker, the
+ * driver registration, the Program Manager group and the optional NDIS
+ * component. Each case checks that the rollback removes only the files and
+ * folders this run made, and never names the NDIS folder when the run did
+ * not reach it or the component was unticked.
+ *
+ * WK_INSTALL_TEST_WIN32 selects install.c's Win32 branch, as build_gui.py's
+ * wcc386 target compiles it; without it the Win16 branch is compiled, as
+ * wcc does. The plain and the WK_NDIS builds are each built and run.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "install_host/shim.h"
+
+#ifdef WK_INSTALL_TEST_WIN32
+#ifndef _WIN32
+#define _WIN32
+#endif
+#endif
+
+#include "../gui/install.c"
+
+/* The one C library function this harness prints with; stdio.h is left out
+ * because FILE here is the run time's type. */
+extern int printf(const char *format, ...);
+
+#define KITDIR "C:\\WINDOWS\\WINWDM"
+#define NDISDIR KITDIR "\\NDIS"
+#ifdef _WIN32
+#define KERNEL_NAME "WINWDM.SYS"
+#else
+#define KERNEL_NAME "WINWDM.386"
+#endif
+
+#define FS_FILES 16
+#define FS_DIRS 8
+#define FS_LOG 24
+#define FS_STREAMS 4
+
+typedef struct {
+    char path[PATH_CAP];
+    char data[256];
+    size_t size;
+} FsFile;
+typedef struct {
+    char path[PATH_CAP];
+} FsPath;
+
+struct WkFile {
+    int used;
+    int writing;
+    char path[PATH_CAP];
+    size_t pos;
+    int bad;
+};
+static struct WkFile streams[FS_STREAMS];
+
+static FsFile fsFiles[FS_FILES];
+static int fsFileCount;
+static FsPath fsDirs[FS_DIRS];
+static int fsDirCount;
+
+static FsPath removed[FS_LOG];
+static int removedCount;
+static FsPath goneDirs[FS_LOG];
+static int goneCount;
+static FsPath messages[FS_LOG];
+static int messageCount;
+
+static BOOL failGroup, failService;
+static char failWriteName[PATH_CAP];
+static char failMkdirName[PATH_CAP];
+static int driverCalls, groupCalls;
+static int failures;
+
+static int foldChar(int c)
+{
+    return (c>='A' && c<='Z') ? c+32 : c;
+}
+
+static int samePath(const char *a,const char *b)
+{
+    while (*a && foldChar((unsigned char)*a)==foldChar((unsigned char)*b)) { ++a; ++b; }
+    return *a==*b;
+}
+
+static void logPath(char *dst,const char *src)
+{
+    size_t i;
+    for (i=0;i<PATH_CAP-1 && src[i];++i) dst[i]=src[i];
+    dst[i]=0;
+}
+
+static int startsWithFold(const char *text,const char *prefix)
+{
+    while (*prefix) {
+        if (foldChar((unsigned char)*text)!=foldChar((unsigned char)*prefix)) return 0;
+        ++text; ++prefix;
+    }
+    return 1;
+}
+
+#ifdef WK_NDIS
+/* Whether any path this run removed or named as a folder lies in NDIS. */
+static int touchedNdis(void)
+{
+    int i;
+    for (i=0;i<goneCount;++i) if (startsWithFold(goneDirs[i].path,NDISDIR)) return 1;
+    for (i=0;i<removedCount;++i) if (startsWithFold(removed[i].path,NDISDIR)) return 1;
+    return 0;
+}
+#endif
+
+static void check(int ok,const char *what)
+{
+    if (!ok) { ++failures; printf("  FAIL: %s\n",what); }
+}
+
+static FsFile *findFile(const char *path)
+{
+    int i;
+    for (i=0;i<fsFileCount;++i) if (samePath(fsFiles[i].path,path)) return &fsFiles[i];
+    return 0;
+}
+
+static int findDir(const char *path)
+{
+    int i;
+    for (i=0;i<fsDirCount;++i) if (samePath(fsDirs[i].path,path)) return 1;
+    return 0;
+}
+
+static FsFile *createFile(const char *path)
+{
+    FsFile *file=findFile(path);
+    if (file) { file->size=0; return file; }
+    if (fsFileCount>=FS_FILES) return 0;
+    file=&fsFiles[fsFileCount++];
+    logPath(file->path,path);
+    file->size=0;
+    return file;
+}
+
+static void seedFile(const char *path)
+{
+    FsFile *file=createFile(path);
+    if (file) { strcpy(file->data,"source file"); file->size=11; }
+}
+
+static void reset(void)
+{
+    int i;
+    fsFileCount=0; fsDirCount=0;
+    removedCount=0; goneCount=0; messageCount=0;
+    failGroup=FALSE; failService=FALSE;
+    failWriteName[0]=0; failMkdirName[0]=0;
+    driverCalls=0; groupCalls=0;
+    for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
+    seedFile("C:\\KIT\\SETUP.EXE");
+    seedFile("C:\\KIT\\WINWDM.SYS");
+    seedFile("C:\\KIT\\WINWDM.386");
+    seedFile("C:\\KIT\\INFO.EXE");
+    seedFile("C:\\KIT\\UNINST.EXE");
+    seedFile("C:\\KIT\\WKNDIS.SYS");
+    seedFile("C:\\KIT\\WKNDIS3.SYS");
+    seedFile("C:\\KIT\\WKNDIS31.SYS");
+}
+
+/* The run time's streams, on the fake disk. */
+static struct WkFile *newStream(void)
+{
+    int i;
+    for (i=0;i<FS_STREAMS;++i) if (!streams[i].used) { streams[i].used=1; return &streams[i]; }
+    return 0;
+}
+
+FILE *fopen(const char *path,const char *mode)
+{
+    struct WkFile *s;
+    if (mode[0]=='r') {
+        if (!findFile(path)) return 0;
+    } else {
+        if (failWriteName[0] && samePath(path,failWriteName)) return 0;
+        if (!createFile(path)) return 0;
+    }
+    s=newStream();
+    if (!s) return 0;
+    logPath(s->path,path);
+    s->writing=mode[0]!='r';
+    s->pos=0;
+    s->bad=0;
+    return s;
+}
+
+int fclose(FILE *s)
+{
+    if (s) s->used=0;
+    return 0;
+}
+
+size_t fread(void *data,size_t size,size_t count,FILE *s)
+{
+    FsFile *file;
+    size_t want, avail, n;
+    if (!s || s->writing || !size) return 0;
+    file=findFile(s->path);
+    if (!file) return 0;
+    want=size*count;
+    avail=file->size-s->pos;
+    n=want<avail ? want : avail;
+    memcpy(data,file->data+s->pos,n);
+    s->pos+=n;
+    return n/size;
+}
+
+size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
+{
+    FsFile *file;
+    size_t want;
+    if (!s || !s->writing || !size) return 0;
+    file=findFile(s->path);
+    if (!file) { s->bad=1; return 0; }
+    want=size*count;
+    if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
+    memcpy(file->data+file->size,data,want);
+    file->size+=want;
+    return count;
+}
+
+int ferror(FILE *s)
+{
+    return s ? s->bad : 0;
+}
+
+int remove(const char *path)
+{
+    int i;
+    for (i=0;i<fsFileCount;++i) {
+        if (samePath(fsFiles[i].path,path)) {
+            if (removedCount<FS_LOG) logPath(removed[removedCount++].path,path);
+            fsFiles[i]=fsFiles[--fsFileCount];
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int access(const char *path,int mode)
+{
+    (void)mode;
+    return findFile(path) ? 0 : -1;
+}
+
+int mkdir(const char *path)
+{
+    if (failMkdirName[0] && samePath(path,failMkdirName)) return -1;
+    if (findDir(path)) return -1;
+    if (fsDirCount>=FS_DIRS) return -1;
+    logPath(fsDirs[fsDirCount++].path,path);
+    return 0;
+}
+
+int rmdir(const char *path)
+{
+    int i, found=-1;
+    char prefix[PATH_CAP+2];
+    if (goneCount<FS_LOG) logPath(goneDirs[goneCount++].path,path);
+    for (i=0;i<fsDirCount;++i) if (samePath(fsDirs[i].path,path)) { found=i; break; }
+    if (found<0) return -1;
+    logPath(prefix,path);
+    strcat(prefix,"\\");
+    for (i=0;i<fsFileCount;++i) if (startsWithFold(fsFiles[i].path,prefix)) return -1;
+    fsDirs[found]=fsDirs[--fsDirCount];
+    return 0;
+}
+
+int chdir(const char *path)
+{
+    (void)path;
+    return 0;
+}
+
+unsigned _dos_getfileattr(const char *path,unsigned *attrib)
+{
+    if (findDir(path)) { *attrib=_A_SUBDIR; return 0; }
+    if (findFile(path)) { *attrib=_A_NORMAL; return 0; }
+    return 2;
+}
+
+unsigned _dos_findfirst(const char *pattern,unsigned attrib,struct find_t *item)
+{
+    char dir[PATH_CAP];
+    const char *slash;
+    (void)attrib; (void)item;
+    slash=strrchr(pattern,'\\');
+    if (!slash) return 2;
+    logPath(dir,pattern);
+    dir[slash-pattern]=0;
+    return findDir(dir) ? 18 : 2;
+}
+
+unsigned _dos_findnext(struct find_t *item)
+{
+    (void)item;
+    return 18;
+}
+
+unsigned _dos_findclose(struct find_t *item)
+{
+    (void)item;
+    return 0;
+}
+
+/* The Windows names, on the fake disk. */
+UINT GetWindowsDirectory(char *dir,UINT cap)
+{
+    if (cap<10) return 0;
+    strcpy(dir,"C:\\WINDOWS");
+    return 10;
+}
+
+DWORD GetModuleFileName(HINSTANCE app,char *file,DWORD cap)
+{
+    (void)app;
+    if (cap<16) return 0;
+    strcpy(file,"C:\\KIT\\SETUP.EXE");
+    return 15;
+}
+
+int MessageBox(HWND w,const char *text,const char *title,UINT type)
+{
+    (void)w; (void)title; (void)type;
+    if (messageCount<FS_LOG) logPath(messages[messageCount++].path,text);
+    return 1;
+}
+
+int wsprintf(char *out,const char *format,...)
+{
+    va_list a;
+    char buffer[PATH_CAP*2];
+    va_start(a,format);
+    vsprintf(buffer,format,a);
+    va_end(a);
+    logPath(out,buffer);
+    return (int)strlen(out);
+}
+
+DWORD GetWinFlags(void)
+{
+    return WF_ENHANCED;
+}
+
+unsigned short GetWindowWord(HWND w,int index)
+{
+    (void)w; (void)index;
+    return 0;
+}
+
+DWORD GetTempPathA(DWORD cap,char *dir)
+{
+    if (cap<7) return 0;
+    strcpy(dir,"C:\\TEMP");
+    return 6;
+}
+
+UINT GetTempFileNameA(const char *dir,const char *prefix,UINT unique,char *name)
+{
+    (void)dir; (void)prefix; (void)unique; (void)name;
+    return 0;
+}
+
+UINT GetTempFileName(const char *dir,const char *prefix,UINT unique,char *name)
+{
+    (void)dir; (void)prefix; (void)unique; (void)name;
+    return 0;
+}
+
+BOOL CreateProcessA(char *app,char *command,void *pa,void *ta,BOOL inherit,
+                    DWORD flags,void *env,void *cwd,STARTUPINFOA *start,
+                    PROCESS_INFORMATION *child)
+{
+    (void)app; (void)command; (void)pa; (void)ta; (void)inherit; (void)flags;
+    (void)env; (void)cwd; (void)start; (void)child;
+    return FALSE;
+}
+
+BOOL CloseHandle(HANDLE h)
+{
+    (void)h;
+    return TRUE;
+}
+
+DWORD GetLastError(void)
+{
+    return 0;
+}
+
+BOOL MoveFileExA(char *from,char *to,DWORD flags)
+{
+    (void)from; (void)to; (void)flags;
+    return FALSE;
+}
+
+UINT WinExec(const char *command,UINT show)
+{
+    (void)command; (void)show;
+    return 0;
+}
+
+static int compareFold(const char *a,const char *b)
+{
+    while (*a && foldChar((unsigned char)*a)==foldChar((unsigned char)*b)) { ++a; ++b; }
+    return foldChar((unsigned char)*a)-foldChar((unsigned char)*b);
+}
+
+int lstrcmpi(const char *a,const char *b)
+{
+    return compareFold(a,b);
+}
+
+int stricmp(const char *a,const char *b)
+{
+    return compareFold(a,b);
+}
+
+/* The driver, service and Program Manager registrations install.c calls. */
+BOOL WkService(const char *path,BOOL install)
+{
+    (void)path; (void)install;
+    ++driverCalls;
+    return failService ? FALSE : TRUE;
+}
+
+BOOL WkEditVxd(const char *path,BOOL install)
+{
+    (void)path; (void)install;
+    ++driverCalls;
+    return failService ? FALSE : TRUE;
+}
+
+BOOL WkGroup(HWND w,const char *dir,BOOL install)
+{
+    (void)w; (void)dir;
+    ++groupCalls;
+    return (install && failGroup) ? FALSE : TRUE;
+}
+
+const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0, "WINWDM", "WINWDM" } };
+
+static BOOL runInstall(BOOL ndis)
+{
+    return WkInstall(0,0,ndis);
+}
+
+static int kitFilesExist(void)
+{
+    return findFile(KITDIR "\\KIT.ID") && findFile(KITDIR "\\" KERNEL_NAME) &&
+           findFile(KITDIR "\\INFO.EXE") && findFile(KITDIR "\\UNINST.EXE");
+}
+
+static void caseKitCopyFails(void)
+{
+    reset();
+    strcpy(failWriteName,KITDIR "\\" KERNEL_NAME);
+    check(!runInstall(FALSE),"install reports failure");
+    check(messageCount==1,"one message is shown");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(removedCount==0,"no file is removed");
+#ifdef WK_NDIS
+    check(!touchedNdis(),"the NDIS folder is not named");
+#endif
+}
+
+static void caseMarkerFails(void)
+{
+    reset();
+    strcpy(failWriteName,KITDIR "\\KIT.ID");
+    check(!runInstall(FALSE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(removedCount==3,"the three kit files are removed");
+    check(!findFile(KITDIR "\\INFO.EXE"),"INFO.EXE is gone");
+#ifdef WK_NDIS
+    check(!touchedNdis(),"the NDIS folder is not named");
+#endif
+}
+
+static void caseRegistrationFails(void)
+{
+    reset();
+    failService=TRUE;
+    check(!runInstall(FALSE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(removedCount==4,"the marker and kit files are removed");
+    check(groupCalls==0,"no Program Manager group was made");
+#ifdef WK_NDIS
+    check(!touchedNdis(),"the NDIS folder is not named with the component unticked");
+#endif
+}
+
+static void caseGroupFails(void)
+{
+    reset();
+    failGroup=TRUE;
+    check(!runInstall(FALSE),"install reports failure");
+    check(groupCalls==2,"the group is made and then removed");
+    check(driverCalls==2,"the driver is registered and then unregistered");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(removedCount==4,"the marker and kit files are removed");
+#ifdef WK_NDIS
+    check(!touchedNdis(),"the NDIS folder is not named with the component unticked");
+#endif
+}
+
+static void caseSucceeds(void)
+{
+    reset();
+    check(runInstall(FALSE),"install succeeds");
+    check(goneCount==0,"nothing is removed");
+    check(kitFilesExist(),"the kit files and marker are in place");
+    check(!findDir(NDISDIR),"no NDIS folder is made");
+}
+
+#ifdef WK_NDIS
+static void caseKitCopyFailsNdis(void)
+{
+    reset();
+    strcpy(failWriteName,KITDIR "\\" KERNEL_NAME);
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(!touchedNdis(),"the NDIS folder is not named before it is made");
+    check(removedCount==0,"no file is removed");
+}
+
+static void caseMarkerFailsNdis(void)
+{
+    reset();
+    strcpy(failWriteName,KITDIR "\\KIT.ID");
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(!touchedNdis(),"the NDIS folder is not named before it is made");
+    check(removedCount==3,"the three kit files are removed");
+}
+
+static void caseRegistrationFailsNdisOn(void)
+{
+    reset();
+    failService=TRUE;
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(removedCount==7,"the marker, kit and NDIS files are removed");
+    check(!findFile(NDISDIR "\\WKNDIS.SYS") && !findFile(NDISDIR "\\WKNDIS31.SYS"),
+          "the NDIS files are gone");
+}
+
+static void caseNdisCopyFails(void)
+{
+    reset();
+    strcpy(failWriteName,NDISDIR "\\WKNDIS3.SYS");
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(removedCount==5,"only the files written are removed");
+    check(!findFile(NDISDIR "\\WKNDIS.SYS"),"the first NDIS file is removed");
+    check(!findFile(NDISDIR "\\WKNDIS3.SYS"),"the failed copy left no file");
+}
+
+static void caseNdisFolderFails(void)
+{
+    reset();
+    strcpy(failMkdirName,NDISDIR);
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(!touchedNdis(),"a folder this run did not make is not named");
+    check(removedCount==4,"the marker and kit files are removed");
+}
+
+static void caseSucceedsNdis(void)
+{
+    reset();
+    check(runInstall(TRUE),"install succeeds");
+    check(goneCount==0,"nothing is removed");
+    check(kitFilesExist(),"the kit files and marker are in place");
+    check(findFile(NDISDIR "\\WKNDIS.SYS") && findFile(NDISDIR "\\WKNDIS31.SYS"),
+          "the NDIS files are in place");
+}
+#else
+static void caseNdisFlagIgnoredFails(void)
+{
+    reset();
+    failService=TRUE;
+    check(!runInstall(TRUE),"install reports failure");
+    check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
+    check(!findDir(NDISDIR),"the plain build names no NDIS folder");
+}
+
+static void caseNdisFlagIgnoredOk(void)
+{
+    reset();
+    check(runInstall(TRUE),"install succeeds with the component flag set");
+    check(!findDir(NDISDIR),"the plain build makes no NDIS folder");
+}
+#endif
+
+static void runCase(const char *name,void (*fn)(void))
+{
+    int before=failures;
+    fn();
+    printf("%-38s %s\n",name,failures==before ? "PASS" : "FAIL");
+}
+
+int main(void)
+{
+    runCase("kit copy fails",caseKitCopyFails);
+    runCase("marker fails",caseMarkerFails);
+    runCase("registration fails",caseRegistrationFails);
+    runCase("group fails",caseGroupFails);
+    runCase("install succeeds",caseSucceeds);
+#ifdef WK_NDIS
+    runCase("kit copy fails, NDIS ticked",caseKitCopyFailsNdis);
+    runCase("marker fails, NDIS ticked",caseMarkerFailsNdis);
+    runCase("registration fails, NDIS ticked",caseRegistrationFailsNdisOn);
+    runCase("NDIS copy fails",caseNdisCopyFails);
+    runCase("NDIS folder fails",caseNdisFolderFails);
+    runCase("install succeeds, NDIS ticked",caseSucceedsNdis);
+#else
+    runCase("NDIS flag ignored on failure",caseNdisFlagIgnoredFails);
+    runCase("NDIS flag ignored on success",caseNdisFlagIgnoredOk);
+#endif
+    if (failures) {
+        printf("%d failed checks\n",failures);
+        return 1;
+    }
+    printf("all checks passed\n");
+    return 0;
+}
