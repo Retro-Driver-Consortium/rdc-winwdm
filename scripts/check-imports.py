@@ -206,6 +206,11 @@ def ne_imports(data, ne):
     names = ne + u16(data, ne + 0x2A)
     nmods = u16(data, ne + 0x1E)
     shift = u16(data, ne + 0x32)
+    # The whole of both tables must lie in the file, not only what is read of them.
+    if segtab + 8 * count > len(data):
+        raise Fault("the segment table is truncated")
+    if modref + 2 * nmods > len(data):
+        raise Fault("the module reference table is truncated")
 
     def pascal(at):
         if at >= len(data):
@@ -251,6 +256,8 @@ def le_imports(data, le):
     objtab, nobj, pagetab = le + u32(data, le + 0x40), u32(data, le + 0x44), le + u32(data, le + 0x48)
     datapages = u32(data, le + 0x80)
     last = u32(data, le + 0x2C)
+    if not psize or last > psize:
+        raise Fault("page size {} with a last page of {}".format(psize, last))
     result = set()
     for k in range(nobj):
         entry = objtab + 24 * k
@@ -266,6 +273,10 @@ def le_imports(data, le):
             if at + 4 > len(data):
                 raise Fault("the object page table is truncated")
             number = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2]
+            if data[at + 3]:
+                raise Fault("page {} has type {:#x}, not a page of the file".format(page, data[at + 3]))
+            if not 1 <= number <= npages:
+                raise Fault("page {} names page {} of the file, of {}".format(page, number, npages))
             start = datapages + (number - 1) * psize
             size = last if number == npages and last else psize
             if start + size > len(data):
@@ -459,8 +470,9 @@ def make_ne(relocs, modules=("KERNEL", "USER"), cut=0):
     return bytes(data)
 
 
-def make_le(code, executable=True, imported=0):
-    """A small LE image: one object of one page holding code."""
+def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0)):
+    """A small LE image: one object of one page holding code; entry is its
+    object page table entry."""
     data = bytearray(0x400)
     data[0:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x80)
@@ -470,7 +482,7 @@ def make_le(code, executable=True, imported=0):
                      (0x48, 0xC4 + 24), (0x74, imported), (0x80, 0x200)):
         struct.pack_into("<I", data, le + off, val)
     struct.pack_into("<6I", data, le + 0xC4, 0x1000, 0, 0x2045 if executable else 0x2043, 1, 1, 0)
-    data[le + 0xC4 + 24:le + 0xC4 + 28] = bytes((0, 0, 1, 0))
+    data[le + 0xC4 + 24:le + 0xC4 + 28] = bytes(entry)
     data[0x200:0x200 + len(code)] = code
     return bytes(data[:0x200 + len(code)])
 
@@ -527,6 +539,12 @@ def self_test():
          lambda: imports(make_le(calls, executable=False)), set()),
         ("an LE image that imports modules fails",
          lambda: outcome(lambda: imports(make_le(calls, imported=1))), "fault"),
+        ("an LE page numbered 0 fails",
+         lambda: outcome(lambda: imports(make_le(calls, entry=(0, 0, 0, 0)))), "fault"),
+        ("an LE page of another type fails",
+         lambda: outcome(lambda: imports(make_le(calls, entry=(0, 0, 1, 1)))), "fault"),
+        ("an NE segment table cut off fails",
+         lambda: outcome(lambda: imports(make_ne([], modules=())[:0x40 + 0x40 + 6])), "fault"),
         ("an LX image fails", lambda: outcome(lambda: imports(bytes(lx))), "fault"),
         ("an amd64 image fails", lambda: outcome(lambda: imports(make_pe(machine=0x8664))), "fault"),
         ("no MZ fails", lambda: outcome(lambda: imports(b"ZM" + bytes(0x3FE))), "fault"),

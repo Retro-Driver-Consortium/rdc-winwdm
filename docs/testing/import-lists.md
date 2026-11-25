@@ -69,7 +69,7 @@ On the images of the second build, with the reader as it stands with the eight c
 
 The check's reader was extended to the two forms it failed before (question 123; `scripts/imports/README.md`, "Format"), and lists were drafted for the six VMM images and the three Win16 programs. Single readings, host-only.
 
-**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 35 cases, 0 wrong". The cases "an NE image fails" and "an LE image fails" are gone. They are replaced by:
+**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 38 cases, 0 wrong". The cases "an NE image fails" and "an LE image fails" are gone. They are replaced by:
 
 - an NE image with an imported ordinal and an imported name (one of them twice), read as two rows;
 - an NE module reference out of range, which fails;
@@ -77,9 +77,13 @@ The check's reader was extended to the two forms it failed before (question 123;
 - an LE image with a VxDCall and a VxDJmp, read as two rows with the jump bit taken off;
 - an LE object that is not executable, which is not read;
 - an LE image that names an imported module, which fails;
+- an LE object page table entry naming page 0, and one of a page type other than a page of the file, each of which fails;
+- an NE image whose segment table is cut off inside its one entry, which fails;
 - an LX image, which fails;
 - a VxD row in a list, read;
 - a VxD row in upper case, which fails.
+
+Read again after the last three cases came in, with the reader that fails them: the 33 images of this section's build (the six VMM images and their copies in `build/WIN3`, the three Win16 programs, the NT images, the PE images of section 3's list that `make imports` built, and the four programs of `build/NT3`), "check-imports: 33 images, 0 failed", and `bin/WIN3`'s three programs, "3 images, 0 failed".
 
 **The build:** the tools of section 1, under WSL 2, in a copy of the tree with the branch's working files whose `src/kernel`, `src/gui`, `src/include`, `src/resources`, `src/host` and `src/installer` are those of commit `b4a3a8a`. `make kernel` with the JWlink of `vmm-stage-2.md`, section 1, then `python3 installer/build_gui.py`, exit 0. `build/WIN3` holds copies of the six VMM images with the same bytes as those of `build`.
 
