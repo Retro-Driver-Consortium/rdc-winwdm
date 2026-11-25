@@ -42,37 +42,52 @@ static void claims(void)
     int back, a, b, s;
     WkNdisClaimsInit(&c);
     /* nothing ready: nothing to claim, the instance waits */
-    CHECK(WkNdisClaim(&c, 1, 0, 0) == WKN_NONE);
+    CHECK(WkNdisClaim(&c, 1, 0, 0, 0) == WKN_NONE);
     a = WkNdisAdapterReady(&c, macA, &back);
     CHECK(a != WKN_NONE && back == 0 && c.Adapter[a].Number == 0);
-    CHECK(WkNdisClaim(&c, 1, 0, 0) == a);
-    CHECK(WkNdisClaim(&c, 1, 0, 0) == a);          /* asked again: the same */
-    CHECK(WkNdisClaim(&c, 2, 0, 0) == WKN_NONE);   /* held: not given twice */
+    CHECK(WkNdisClaim(&c, 1, 0, 0, 0) == a);
+    CHECK(WkNdisClaim(&c, 1, 0, 0, 0) == a);          /* asked again: the same */
+    CHECK(WkNdisClaim(&c, 2, 0, 0, 0) == WKN_NONE);   /* held: not given twice */
     b = WkNdisAdapterReady(&c, macB, &back);
     CHECK(b != WKN_NONE && b != a && c.Adapter[b].Number == 1);
-    CHECK(WkNdisClaim(&c, 2, 0, 0) == b);
+    CHECK(WkNdisClaim(&c, 2, 0, 0, 0) == b);
     /* by number: an instance naming 0 does not take adapter 1 */
     WkNdisRelease(&c, 2);
     CHECK(WkNdisHeld(&c, 2) == WKN_NONE && c.Adapter[b].Holder == 0);
-    CHECK(WkNdisClaim(&c, 3, 1, 0) == WKN_NONE);   /* 0 is held by instance 1 */
-    CHECK(WkNdisClaim(&c, 3, 1, 1) == b);
+    CHECK(WkNdisClaim(&c, 3, 1, 0, 0) == WKN_NONE);   /* 0 is held by instance 1 */
+    CHECK(WkNdisClaim(&c, 3, 1, 1, 0) == b);
     /* withdrawn: the holder keeps the address and waits for it */
     CHECK(WkNdisAdapterWithdrawn(&c, a) == 1);
     CHECK(WkNdisHeld(&c, 1) == WKN_NONE);
-    CHECK(WkNdisClaim(&c, 1, 0, 0) == WKN_NONE);
+    CHECK(WkNdisClaim(&c, 1, 0, 0, 0) == WKN_NONE);
     s = WkNdisAdapterReady(&c, macC, &back);       /* another address */
     CHECK(s != WKN_NONE && back == 0);
-    CHECK(WkNdisClaim(&c, 1, 0, 0) == WKN_NONE);   /* not taken by the orphan */
-    CHECK(WkNdisClaim(&c, 4, 0, 0) == s);
+    CHECK(WkNdisClaim(&c, 1, 0, 0, 0) == WKN_NONE);   /* not taken by the orphan */
+    CHECK(WkNdisClaim(&c, 4, 0, 0, 0) == s);
     s = WkNdisAdapterReady(&c, macA, &back);       /* its own comes back */
     CHECK(s != WKN_NONE && back == 1 && c.Adapter[s].Number == 3);
     CHECK(WkNdisHeld(&c, 1) == s && c.Adapter[s].Holder == 1);
-    CHECK(WkNdisClaim(&c, 5, 0, 0) == WKN_NONE);   /* given back before any claim */
+    CHECK(WkNdisClaim(&c, 5, 0, 0, 0) == WKN_NONE);   /* given back before any claim */
     /* withdrawing a free or unknown slot changes nothing */
     CHECK(WkNdisAdapterWithdrawn(&c, -1) == 0);
     CHECK(WkNdisAdapterWithdrawn(&c, WKN_MAX_ADAPTERS) == 0);
     /* instance 0 is never an instance */
-    CHECK(WkNdisClaim(&c, 0, 0, 0) == WKN_NONE);
+    CHECK(WkNdisClaim(&c, 0, 0, 0, 0) == WKN_NONE);
+    /* a Windows 95 node's exact claim: its number only, never given back by address */
+    {
+        WKN_CLAIMS w;
+        int x;
+        WkNdisClaimsInit(&w);
+        x = WkNdisAdapterReady(&w, macA, &back);
+        CHECK(WkNdisClaim(&w, 7, 1, 0, 1) == x);
+        CHECK(WkNdisClaim(&w, 7, 1, 1, 1) == WKN_NONE);   /* held, but not the number asked */
+        CHECK(WkNdisAdapterWithdrawn(&w, x) == 7);
+        CHECK(!w.Instance[0].Orphan);
+        x = WkNdisAdapterReady(&w, macA, &back);          /* same address, number 1 */
+        CHECK(back == 0 && w.Adapter[x].Holder == 0);
+        CHECK(WkNdisClaim(&w, 7, 1, 0, 1) == WKN_NONE);   /* number 0 is gone */
+        CHECK(WkNdisClaim(&w, 8, 1, 1, 1) == x);          /* the new node's instance */
+    }
     /* a full table */
     {
         WKN_CLAIMS f;
@@ -80,8 +95,8 @@ static void claims(void)
         WkNdisClaimsInit(&f);
         for (i = 0; i < WKN_MAX_ADAPTERS; ++i) CHECK(WkNdisAdapterReady(&f, macA, &back) == (int)i);
         CHECK(WkNdisAdapterReady(&f, macB, &back) == WKN_NONE);
-        for (i = 0; i < WKN_MAX_INSTANCES; ++i) CHECK(WkNdisClaim(&f, (int)i + 1, 0, 0) == (int)i);
-        CHECK(WkNdisClaim(&f, 99, 0, 0) == WKN_NONE);
+        for (i = 0; i < WKN_MAX_INSTANCES; ++i) CHECK(WkNdisClaim(&f, (int)i + 1, 0, 0, 0) == (int)i);
+        CHECK(WkNdisClaim(&f, 99, 0, 0, 0) == WKN_NONE);
     }
 }
 

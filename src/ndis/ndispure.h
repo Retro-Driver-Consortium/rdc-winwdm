@@ -68,6 +68,7 @@ typedef struct {
     int Id;                              /* 0 when the record is unused */
     int Slot;                            /* the adapter held, or WKN_NONE */
     int Orphan;                          /* its adapter withdrawn: Address kept */
+    int Exact;                           /* a Windows 95 node's: its number only, never given back by address */
     unsigned char Address[6];
 } WKN_INSTANCE;
 
@@ -86,8 +87,12 @@ int WkNdisAdapterReady(WKN_CLAIMS *c, const unsigned char address[6], int *retur
 int WkNdisAdapterWithdrawn(WKN_CLAIMS *c, int slot);
 /* An instance claims: by number when hasNumber, else the first free ready
  * adapter. The slot, or WKN_NONE (nothing to claim yet, or the instance
- * table full). An instance that holds an adapter gets it again. */
-int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number);
+ * table full). An instance that holds an adapter gets it again, if it is the
+ * number asked for. An exact claim (a Windows 95 node's, record 0030,
+ * section 3.8) takes the numbered adapter only: its instance is never given
+ * an adapter back by address, and its adapter's withdrawal leaves it holding
+ * nothing until its halt. */
+int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number, int exact);
 /* An instance goes (its halt): its adapter, if any, is free again. */
 void WkNdisRelease(WKN_CLAIMS *c, int instance);
 /* The slot an instance holds, or WKN_NONE. */

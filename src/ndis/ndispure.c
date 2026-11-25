@@ -34,6 +34,7 @@ static WKN_INSTANCE *instanceOf(WKN_CLAIMS *c, int id, int make)
     free->Id = id;
     free->Slot = WKN_NONE;
     free->Orphan = 0;
+    free->Exact = 0;
     return free;
 }
 
@@ -48,6 +49,7 @@ void WkNdisClaimsInit(WKN_CLAIMS *c)
         c->Instance[i].Id = 0;
         c->Instance[i].Slot = WKN_NONE;
         c->Instance[i].Orphan = 0;
+        c->Instance[i].Exact = 0;
     }
     c->NextNumber = 0;
 }
@@ -88,18 +90,20 @@ int WkNdisAdapterWithdrawn(WKN_CLAIMS *c, int slot)
     a->Holder = 0;
     if (holder && (n = instanceOf(c, holder, 0))) {
         n->Slot = WKN_NONE;
-        n->Orphan = 1;
+        n->Orphan = !n->Exact;
         for (k = 0; k < 6; ++k) n->Address[k] = a->Address[k];
     }
     return holder;
 }
 
-int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number)
+int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number, int exact)
 {
     WKN_INSTANCE *n;
     unsigned i;
     if (!instance || !(n = instanceOf(c, instance, 1))) return WKN_NONE;
-    if (n->Slot != WKN_NONE) return n->Slot;
+    if (exact) n->Exact = 1;
+    if (n->Slot != WKN_NONE)
+        return hasNumber && c->Adapter[n->Slot].Number != number ? WKN_NONE : n->Slot;
     if (n->Orphan) return WKN_NONE;      /* waits for its own adapter by address */
     for (i = 0; i < WKN_MAX_ADAPTERS; ++i) {
         WKN_ADAPTER_SLOT *a = &c->Adapter[i];
