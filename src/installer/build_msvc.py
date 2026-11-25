@@ -25,6 +25,8 @@ GROUP is one of:
               the link maps) and the SDK's winwdm-vmm.lib: the C objects by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
+    ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030): not
+              written yet; it stops, saying so
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -424,9 +426,21 @@ class Build:
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
 
-    # The NDIS 5 host, WKNDIS.SYS, and its translators (design record 0030)
-    # get a group of their own here, with their names in mk/ndis.mk's
-    # MSVC_IMAGES, when their sources come in; the Makefile builds no image.
+    def group_ndis(self):
+        """WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), a kernel
+        library of the native subsystem like the host's other libraries. Not
+        written until its source is in the tree; what it is to do: compile
+        src/ndis/wkndis.c and src/ndis/ndispure.c with the host's flags (C89);
+        link with entry DriverEntry against the NT 4.0 DDK's ntoskrnl.lib and
+        hal.lib, exporting from src/ndis/wkndis.def by a .def of
+        External=Internal rows (stdcall names undecorated, WkNdisAnchor as
+        DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them); its
+        image held to scripts/imports/wkndis.sys.allow; its name added to
+        mk/ndis.mk's MSVC_IMAGES. The Makefile builds no image."""
+        source = os.path.join(self.src, 'ndis', 'wkndis.c')
+        if not os.path.isfile(source):
+            raise SystemExit('build_msvc: ndis: no src/ndis/wkndis.c in this tree (design record 0030)')
+        raise SystemExit('build_msvc: ndis: the group is not written yet (design record 0030)')
 
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
@@ -621,7 +635,7 @@ def main(argv):
     p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
