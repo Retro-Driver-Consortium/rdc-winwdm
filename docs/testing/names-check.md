@@ -17,7 +17,7 @@ The names are taken from the release script's output list (`src/installer/releas
 | `WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE` | the driver host, its control tool, the WinMM wave driver and its test | no | to read |
 | `NTSVC.EXE` | the program that installs and removes the NT driver | no | to read |
 | `SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` | the setup programs, built per edition folder (`WIN3`, `NT3`, `DESKTOP`) and installed in the kit's own folder, not a system folder | no; the names are generic, so a collision can arise only in a folder where a user puts them with other programs | to read |
-| `libwinwdm.a`, `libwinwdm-vmm.a` | the SDK libraries a driver links, not installed on a target system | no | not applicable: not placed on a target system |
+| `winwdm.lib`, `winwdm-vmm.lib` | the SDK libraries a driver links, not installed on a target system | no | not applicable: not placed on a target system |
 | `QEMUAUD.INF` | the reference audio INF of the `FEAUDIO` folder, an INF for a driver of the user's own | no | to read |
 | `README.TXT` | the text beside the edition folders | no | to read |
 | `KITCHK.EXE` | the guest check program | no | to read |
