@@ -141,6 +141,25 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 	    file build/rt/gui16.obj,build/w16check/win16_target_check.obj,build/w16check/probe.obj,build/w16check/target.obj \
 	    library build/rt/wkrt16.lib
 
+# Setup and Uninstall's failure paths, install.c read by a host test over a
+# fake disk (qa/install_host/shim.h): the WDM copies, the marker, the driver
+# and group registration, and the optional NDIS component, whose folder may
+# be named for removal only when the run reached it. Both branches of the
+# file, as wcc and wcc386 compile them, plain and with -dWK_NDIS.
+INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c
+INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
+CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
+    build/install_rollback16_test build/install_rollback16_ndis_test
+
+build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 qa/install_rollback_test.c -o $@
+build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
+build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
+build/install_rollback16_ndis_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) -DWK_NDIS qa/install_rollback_test.c -o $@
+
 build/HOSTCTL.EXE: qa/hostctl.c | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32

@@ -2,11 +2,11 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` after the last change of the optional NDIS component (the sizes below are of that last compile). It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
+Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` after the Windows 95 `PORTCLS.SYS` was placed in the kit (the sizes below are of that last compile; the earlier compile of the NDIS component is design record 0031, section 4). It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
 
 ## 1. What was run
 
-NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads. `makensis` was run twice, by the maintainers' own run: on the script as it stands, and with `/DWITH_NDIS`. Its verbosity option is not recorded here; the page and section counts below are those the run's logs print.
+NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads, the Windows 95 `PORTCLS.SYS` among them. `makensis` was run twice: on the script as it stands, and with `/DWITH_NDIS`. The logs and the summary `RESULT.txt` of the run are kept in the lane's scratch folder, not tracked. The page and section counts below are those the logs print.
 
 Because makensis on Windows was reported to refuse the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`; that diagnostic is from the run's notes and is not in the logs of the two successful compiles), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
 
@@ -14,10 +14,10 @@ Because makensis on Windows was reported to refuse the script's forward-slash `F
 
 | Build | makensis exit | `SETUP.EXE` | The installer's own summary |
 |---|---|---|---|
-| Plain | 0 | 57,879 bytes | 4 pages, 1 section (1 required) |
-| `/DWITH_NDIS` | 0 | 60,529 bytes | 5 pages, 2 sections (1 required) |
+| Plain | 0 | 57,909 bytes | 4 pages, 1 section (1 required) |
+| `/DWITH_NDIS` | 0 | 60,560 bytes | 5 pages, 2 sections (1 required) |
 
-The extra page and section of the second build are, by the script (lines 26 to 29 and 175 to 197), the components page and the NDIS section, which is marked off by default (`/o`); the installer was not shown, so the page itself was not seen. The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
+The extra page and section of the second build are, by the script (lines 26 to 29 and 178 to 200), the components page and the NDIS section, which is marked off by default (`/o`); the installer was not shown, so the page itself was not seen. The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. The Windows 95 `PORTCLS.SYS` `File` and the uninstaller's delete by name grow the two installers by 30 and 31 bytes over the previous compile and leave the page and section counts unchanged. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
 
 ## 3. Open
 
