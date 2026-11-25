@@ -529,17 +529,18 @@ static ULONG openDevice(WK_DIOC *p)
     }
     s->File = r.File;
     s->Granted = r.Granted;
-    if (s->Dropped) {
-        /* Closed meanwhile by another thread of the program (section 3.7). */
-        postClose(s);
-        return ERROR_INVALID_HANDLE_;
+    /* The count first, since its page lock may block; then, with nothing
+     * between, a close by another thread meanwhile seen and the slot bound
+     * or closed (section 3.7). */
+    error = storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_;
+    {
+        ULONG token = WkPlatDisable();
+        if (s->Dropped && !error) error = ERROR_INVALID_HANDLE_;
+        if (error) postClose(s);
+        else s->State = SLOT_BOUND;
+        WkPlatRestore(token);
     }
-    if (!storeCount(p, 0)) {
-        postClose(s);
-        return ERROR_INVALID_PARAMETER_;
-    }
-    s->State = SLOT_BOUND;
-    return 0;
+    return error;
 }
 
 static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)

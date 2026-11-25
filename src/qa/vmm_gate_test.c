@@ -811,6 +811,18 @@ int main(void)
     waitHook = NULL;
     passes(10);
     CHECK(cleanups == 1 && closes == 1);
+    /* A close while the open's last count write blocks: the open answers
+     * ERROR_INVALID_HANDLE and what it opened is closed, its slot freed. */
+    cleanups = closes = 0;
+    hookDevice = 0x36;
+    lockHookAfter = 3;
+    lockHook = hookCloseNow;
+    CHECK(openAs(0x36, "GATE0", 0) == 6);
+    passes(10);
+    CHECK(cleanups == 1 && closes == 1);
+    CHECK(openAs(0x36, "GATE0", 0) == 0);
+    dioc(WK_DIOC_CLOSE, PROCESS, 0x36);
+    passes(10);
     /* A close while a control's page lock blocks: the control keeps its own
      * reference and ends, CLEANUP and CLOSE follow. */
     CHECK(openAs(0x35, "GATE0", 0) == 0);
