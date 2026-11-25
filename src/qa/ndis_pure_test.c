@@ -100,6 +100,33 @@ static void claims(void)
     }
 }
 
+/* A Windows 95 node names its adapter by address (question 266): the ready
+ * adapter of that address, a free one before a held one, its number for an
+ * exact claim; none for an address no ready adapter has. */
+static void byAddress(void)
+{
+    WKN_CLAIMS c;
+    int back, a, b, a2;
+    unsigned n = 77;
+    WkNdisClaimsInit(&c);
+    CHECK(WkNdisFindAddress(&c, macA, &n) == WKN_NONE && n == 77);
+    a = WkNdisAdapterReady(&c, macA, &back);
+    b = WkNdisAdapterReady(&c, macB, &back);
+    CHECK(WkNdisFindAddress(&c, macB, &n) == b && n == 1);
+    CHECK(WkNdisFindAddress(&c, macA, &n) == a && n == 0);
+    CHECK(WkNdisClaim(&c, 5, 1, n, 1) == a);
+    /* a second adapter of the same address: the free one first */
+    a2 = WkNdisAdapterReady(&c, macA, &back);
+    CHECK(back == 0 && WkNdisFindAddress(&c, macA, &n) == a2 && n == 2);
+    CHECK(WkNdisClaim(&c, 6, 1, n, 1) == a2);
+    CHECK(WkNdisFindAddress(&c, macA, &n) == a && n == 0);
+    WkNdisAdapterWithdrawn(&c, a);
+    WkNdisAdapterWithdrawn(&c, a2);
+    n = 77;
+    CHECK(WkNdisFindAddress(&c, macA, &n) == WKN_NONE && n == 77);
+    CHECK(WkNdisFindAddress(&c, macC, &n) == WKN_NONE);
+}
+
 static WKN_NODE node[6];
 
 static void sendSerialized(void)
@@ -210,6 +237,7 @@ int main(void)
 {
     characteristics();
     claims();
+    byAddress();
     sendSerialized();
     sendDeserialized();
     requests();

@@ -375,6 +375,12 @@ static PVOID ndisLookup(const char *name)
     if (!*(PULONG)(WkDescriptor + DDB_REFERENCE_DATA)) {
         PVOID anchor = WkLibExport(library->Base, library->Size, "WkNdisAnchor", 0, 0, &forwarded);
         if (anchor) *(PULONG)(WkDescriptor + DDB_REFERENCE_DATA) = (ULONG)(ULONG_PTR)anchor;
+        /* Windows 95's device nodes, one per ready adapter, on which the
+         * translator's INF installs (section 3.8; question 266). */
+        {
+            PVOID nodes = WkLibExport(library->Base, library->Size, "WkNdisNodes", 0, 0, &forwarded);
+            if (nodes) ((VOID (NTAPI *)(VOID))nodes)();
+        }
     }
     return WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
 }

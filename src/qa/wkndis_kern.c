@@ -558,7 +558,7 @@ PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode) { (void)mode; return MmGe
 /* ------------------------------------------------------------ devices, IRPs */
 
 typedef struct VALUE { struct VALUE *Next; char Name[64]; ULONG Type, Length; unsigned char Data[4096]; } VALUE;
-typedef struct { VALUE *Values; unsigned Seen[32]; } PDO_EXTENSION;
+typedef struct { VALUE *Values; unsigned Seen[32]; unsigned Invalidated; } PDO_EXTENSION;
 typedef struct { PDEVICE_OBJECT Device; char Name[64]; } NAMED;
 static NAMED named[8];
 static DRIVER_OBJECT busDriver;
@@ -710,6 +710,70 @@ NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor)
 }
 
 NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor) { return kern_irp(top, IRP_MJ_PNP, minor); }
+
+NTSTATUS kern_irp_info(PDEVICE_OBJECT top, UCHAR major, UCHAR minor, ULONG parameter, ULONG_PTR *information)
+{
+    PIRP irp = calloc(1, sizeof(IRP));
+    NTSTATUS s;
+    irp->StackCount = top->StackSize;
+    irp->CurrentLocation = (CCHAR)(irp->StackCount + 1);
+    irp->Current = &irp->Stack[(int)irp->StackCount];
+    irp->Stack[irp->StackCount - 1].MajorFunction = major;
+    irp->Stack[irp->StackCount - 1].MinorFunction = minor;
+    /* The parameter's member of each query: the first of each, which
+     * overlap in the union. */
+    irp->Stack[irp->StackCount - 1].Parameters.QueryId.IdType = (BUS_QUERY_ID_TYPE)parameter;
+    irp->IoStatus.Status = (NTSTATUS)0xC00000BB;
+    s = IofCallDriver(top, irp);
+    if (s == STATUS_PENDING) {
+        while (irp->PendingReturned != 2) kern_sleep(1);
+        s = irp->IoStatus.Status;
+    } else if (irp->PendingReturned != 2) {
+        kern_fail("IRP %u.%u returned %08x without being completed", major, minor, (unsigned)s);
+    }
+    *information = irp->IoStatus.Information;
+    return s;
+}
+
+VOID IoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type)
+{
+    kern_point();
+    if (device->DriverObject != &busDriver) kern_fail("IoInvalidateDeviceRelations on a device not of the bus");
+    if (type == BusRelations) ++((PDO_EXTENSION *)device->DeviceExtension)->Invalidated;
+}
+
+unsigned kern_pdo_invalidated(PDEVICE_OBJECT pdo) { return ((PDO_EXTENSION *)pdo->DeviceExtension)->Invalidated; }
+
+/* References taken by ObReferenceObject and not yet dropped, per object. */
+static struct { PVOID Object; long Count; } refs[32];
+
+LONG ObfReferenceObject(PVOID object)
+{
+    unsigned i, f = 32;
+    kern_point();
+    for (i = 0; i < 32; ++i) {
+        if (refs[i].Object == object && refs[i].Count) return ++refs[i].Count;
+        if (!refs[i].Count && f == 32) f = i;
+    }
+    if (f == 32) kern_fail("too many referenced objects");
+    refs[f].Object = object;
+    return refs[f].Count = 1;
+}
+
+LONG ObfDereferenceObject(PVOID object)
+{
+    unsigned i;
+    kern_point();
+    for (i = 0; i < 32; ++i) if (refs[i].Object == object && refs[i].Count) return --refs[i].Count;
+    kern_fail("an object dereferenced that holds no reference");
+}
+
+long kern_references(PVOID object)
+{
+    unsigned i;
+    for (i = 0; i < 32; ++i) if (refs[i].Object == object && refs[i].Count) return refs[i].Count;
+    return 0;
+}
 
 /* ------------------------------------------------------------ the registry */
 

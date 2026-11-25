@@ -100,6 +100,11 @@ int WkNdisClaim(WKN_CLAIMS *c, int instance, int hasNumber, unsigned number, int
 void WkNdisRelease(WKN_CLAIMS *c, int instance);
 /* The slot an instance holds, or WKN_NONE. */
 int WkNdisHeld(const WKN_CLAIMS *c, int instance);
+/* The ready adapter of this permanent address, for a Windows 95 node named
+ * by it (record 0030, section 3.8; question 266): the first one no instance
+ * holds, else the first one held, with its number in *number; WKN_NONE (and
+ * *number untouched) when no ready adapter has the address. */
+int WkNdisFindAddress(const WKN_CLAIMS *c, const unsigned char address[6], unsigned *number);
 
 /* ------------------------------------------------------------ the queues */
 

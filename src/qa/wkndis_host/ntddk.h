@@ -145,6 +145,16 @@ typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *device, struct
 #define IRP_MN_QUERY_STOP_DEVICE 0x05
 #define IRP_MN_CANCEL_STOP_DEVICE 0x06
 #define IRP_MN_SURPRISE_REMOVAL 0x17
+#define IRP_MN_QUERY_DEVICE_RELATIONS 0x07
+#define IRP_MN_QUERY_CAPABILITIES 0x09
+#define IRP_MN_QUERY_DEVICE_TEXT 0x0C
+#define IRP_MN_QUERY_ID 0x13
+#define IRP_MN_SET_POWER 0x02
+#define IRP_MN_QUERY_POWER 0x03
+
+typedef enum { BusRelations, EjectionRelations, PowerRelations, RemovalRelations, TargetDeviceRelation } DEVICE_RELATION_TYPE;
+typedef enum { BusQueryDeviceID, BusQueryHardwareIDs, BusQueryCompatibleIDs, BusQueryInstanceID } BUS_QUERY_ID_TYPE;
+typedef enum { DeviceTextDescription, DeviceTextLocationInformation } DEVICE_TEXT_TYPE;
 
 typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION, *PDRIVER_EXTENSION;
 typedef struct _DRIVER_OBJECT {
@@ -166,10 +176,17 @@ typedef struct _DEVICE_OBJECT {
 
 typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Control;
+    union {
+        struct { DEVICE_RELATION_TYPE Type; } QueryDeviceRelations;
+        struct { BUS_QUERY_ID_TYPE IdType; } QueryId;
+        struct { DEVICE_TEXT_TYPE DeviceTextType; ULONG LocaleId; } QueryDeviceText;
+    } Parameters;
     PDEVICE_OBJECT DeviceObject;
     PIO_COMPLETION_ROUTINE CompletionRoutine;
     PVOID Context;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+
+typedef struct { ULONG Count; PDEVICE_OBJECT Objects[1]; } DEVICE_RELATIONS, *PDEVICE_RELATIONS;
 #define SL_INVOKE_ON_SUCCESS 0x40
 #define SL_INVOKE_ON_ERROR 0x80
 #define SL_INVOKE_ON_CANCEL 0x20
@@ -236,6 +253,11 @@ NTSTATUS IofCallDriver(PDEVICE_OBJECT device, PIRP irp);
 VOID IofCompleteRequest(PIRP irp, CCHAR boost);
 VOID PoStartNextPowerIrp(PIRP irp);
 NTSTATUS PoCallDriver(PDEVICE_OBJECT device, PIRP irp);
+VOID IoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type);
+LONG ObfReferenceObject(PVOID object);
+LONG ObfDereferenceObject(PVOID object);
+#define ObReferenceObject(o) ObfReferenceObject(o)
+#define ObDereferenceObject(o) ObfDereferenceObject(o)
 NTSTATUS IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ACCESS_MASK access, PHANDLE key);
 NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS cls, PVOID info,
     ULONG length, PULONG result);
