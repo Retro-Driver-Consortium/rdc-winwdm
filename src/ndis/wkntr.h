@@ -77,6 +77,7 @@
 #define WKT_SEND_LIMIT     16U           /* sends given to the host and not yet done */
 #define WKT_SLOTS          12U           /* the instance's own requests to the host at once */
 #define WKT_SLOT_DATA      (WKT_MULTICAST_MAX * 6U)
+#define WKT_PUMP_SHARE     4U            /* requests one issuer gives before leaving the rest to WkTrDrain */
 
 /* What the instance needs of its system. Lock and Unlock guard the
  * instance's record (an NDIS spin lock of the translator); every other
@@ -150,8 +151,11 @@ typedef struct WKT {
     /* What the instance still has to give the host, one bit each (WKT_DUE_):
      * the three settings, then the five answers it asks; given in that
      * order by one issuer at a time (Pumping), each with its value as it is
-     * when it is given, and kept marked while no request of its own is free. */
-    unsigned char Due, Pumping;
+     * when it is given, and kept marked while no request of its own is free.
+     * Sweep: the marks of the round being given, each given once in it
+     * before marks made since; PumpDue: the rest of a round left to
+     * WkTrDrain once an issuer has given its share (WKT_PUMP_SHARE). */
+    unsigned char Due, Pumping, Sweep, PumpDue;
     /* counters, the instance's own */
     unsigned long XmitOk, XmitError, RcvOk, RcvError, RcvNoBuffer;
     /* sends */
@@ -196,7 +200,8 @@ unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned lo
 unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count);
 /* A reset: WKN_SUCCESS, or WKN_PENDING with ResetDone to follow. */
 unsigned long WkTrReset(WKT *t);
-/* Gives the system what is kept; run from the translator's timer. */
+/* Gives the system what is kept, and the host what an issuer left to it;
+ * run from the translator's timer. */
 void WkTrDrain(WKT *t);
 /* The frame being indicated (during Indicate), for the transfer handler:
  * copies at most length bytes from offset past the header into out, the

@@ -51,7 +51,8 @@ static void fUnlock(void *c) { (void)c; sys.lockHeld = 0; }
 static void fKick(void *c) { (void)c; out(); sys.kicks++; }
 static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
 static void fRelease(void *c) { (void)c; out(); sys.released++; }
-static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; }
+/* A sleep lets the timer run: what an issuer left to WkTrDrain is given. */
+static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; if (sys.t) WkTrDrain(sys.t); }
 static void logf_(const char *text)
 {
     size_t n = strlen(sys.log);
@@ -319,7 +320,8 @@ static void startWait(void)
     /* the start's queries answered at once here; later in start-pending */
     CHECK(WkTrStart(tr, 1, 2, 30) == WKN_SUCCESS);
     CHECK(sys.findTries == 4 && host.claimTries == 3);
-    CHECK(sys.slept == 5 * 250);
+    /* five waits for the claim, and one for the fifth query, which the issuer leaves to the timer */
+    CHECK(sys.slept == 5 * 250 + 10);
     CHECK(host.claimInstance == 7 && host.claimHasNumber == 1 && host.claimNumber == 2 && host.claimExact == 0);
     CHECK(host.reqs == 5);
     CHECK(WkTrQuery(tr, WKT_OID_802_3_PERMANENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && w == 6 && !memcmp(b, host.permanent, 6));
@@ -336,6 +338,7 @@ static void sleepAnswers(void *c, unsigned ms)
     (void)c;
     out();
     sys.slept += ms;
+    WkTrDrain(sys.t);
     for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
 }
 
@@ -588,6 +591,7 @@ static void withdrawReturn(void)
     host.reqs = 0;
     host.handle = (void *)0x2202;
     host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(tr);                       /* the issuer's share past WKT_PUMP_SHARE */
     for (i = 0; i < host.reqs; ++i) {
         if (host.req[i].oid == WKT_OID_802_3_MULTICAST_LIST) multiAt = i;
         if (host.req[i].oid == WKT_OID_GEN_CURRENT_LOOKAHEAD) lookAt = i;
@@ -675,6 +679,8 @@ static void slotRace(void)
     host.onRequest = overtake;
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
     CHECK(host.stale == 1);              /* the overtaken set: refused on the old handle */
+    WkTrDrain(tr);
+    WkTrDrain(tr);
     /* the replay (3) and the queries (5): each its own slot, none reused while the host holds it */
     CHECK(host.reqs == 8);
     for (i = 0; i < host.reqs; ++i) pending += host.req[i].pending;
@@ -727,6 +733,8 @@ static void replayRace(void)
     hookOid = WKT_OID_GEN_CURRENT_PACKET_FILTER;
     host.onRequest = hookAt;
     host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(tr);
+    WkTrDrain(tr);
     for (i = 0; i < host.reqs; ++i) if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) { last = i; ++filters; }
     CHECK(filters == 2 && last >= 0 && host.req[last].data[0] == 0x2F);
     CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 0x2F);
@@ -762,39 +770,102 @@ static void retryForgets(void)
     common();
 }
 
-/* Every request of the instance's own still held by the host when an
- * adapter is given back: the return's answers asked as requests come free,
- * none dropped, the new answers kept. */
+/* An adapter given back while the system keeps setting its multicast list:
+ * the requests of the return held by the host, more sets made, every
+ * request of the instance's own out; the return's five queries all given
+ * as requests come back, the new answers kept. */
 static void refreshPressure(void)
 {
-    int i, asked[5] = { 0, 0, 0, 0, 0 }, old;
+    int i, asked[5] = { 0, 0, 0, 0, 0 }, old, rounds;
     static const unsigned long oids[5] = { WKT_OID_802_3_PERMANENT_ADDRESS, WKT_OID_802_3_CURRENT_ADDRESS,
         WKT_OID_GEN_LINK_SPEED, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_MEDIA_CONNECT_STATUS };
     unsigned char m[6];
     unsigned long r, n;
     started("refresh-pressure", 4, 0);
-    host.pendQueries = 1;
     memset(m, 3, 6);
-    for (i = 0; i < 3; ++i) {
-        CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 1) == WKN_SUCCESS);
-        CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 64) == WKN_SUCCESS);
-        CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
-    }
-    old = host.reqs;
-    CHECK(old == 9);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 1) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 64) == WKN_SUCCESS);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);   /* all done before the withdrawal */
     host.client->Withdrawn(host.client->Context);
+    old = host.reqs;
     host.handle = (void *)0x9909;
     host.linkSpeed = 2000000;
+    host.pendQueries = 1;                /* the new adapter holds every request */
     host.client->Returned(host.client->Context, host.handle);
-    CHECK(host.reqs == old + 3);         /* only three requests free: the three settings */
-    for (i = 0; i < old; ++i) finishRequest(i, WKN_SUCCESS);
-    for (i = old; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    /* the system sets its list again and again while the return's requests are held */
+    for (rounds = 0; rounds < 20; ++rounds) {
+        m[0] = (unsigned char)(10 + rounds);
+        CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+        WkTrDrain(tr);
+    }
+    CHECK(host.reqs - old == (int)WKT_SLOTS);   /* every request of its own out */
+    for (rounds = 0; rounds < 10; ++rounds) {
+        for (i = old; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+        WkTrDrain(tr);
+    }
     for (i = old; i < host.reqs; ++i) {
         int k;
+        CHECK(!host.req[i].pending);
         for (k = 0; k < 5; ++k) if (host.req[i].oid == oids[k]) asked[k]++;
     }
     for (i = 0; i < 5; ++i) CHECK(asked[i] == 1);
     CHECK(q32(WKT_OID_GEN_LINK_SPEED) == 2000000);
+    /* the list's last value is the adapter's last */
+    for (i = host.reqs - 1; i >= old && host.req[i].oid != WKT_OID_802_3_MULTICAST_LIST; --i) {}
+    CHECK(i >= old && host.req[i].data[0] == 10 + 19);
+    common();
+}
+
+/* A multicast list set again inside each of its own requests, the host
+ * answering every request at once: the round's other settings and the
+ * five queries still given, in a bounded number of the list's requests. */
+static int replenished;
+static void replenish(unsigned long oid)
+{
+    unsigned char m[6];
+    unsigned long r, n;
+    if (oid == WKT_OID_802_3_MULTICAST_LIST && replenished < 50) {
+        ++replenished;
+        memset(m, replenished, 6);
+        WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n);
+    }
+    host.onRequest = replenish;
+}
+
+static void fairRounds(void)
+{
+    int i, asked[5] = { 0, 0, 0, 0, 0 }, filters = 0, lists = 0;
+    static const unsigned long oids[5] = { WKT_OID_802_3_PERMANENT_ADDRESS, WKT_OID_802_3_CURRENT_ADDRESS,
+        WKT_OID_GEN_LINK_SPEED, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_MEDIA_CONNECT_STATUS };
+    unsigned char m[6];
+    unsigned long r, n;
+    started("fair-rounds", 4, 0);
+    host.doneInside = 1;
+    memset(m, 1, 6);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    host.reqs = 0;
+    host.handle = (void *)0xBB0B;
+    replenished = 0;
+    host.onRequest = replenish;
+    host.client->Returned(host.client->Context, host.handle);
+    /* one issuer's share, then the timer's */
+    CHECK(host.reqs <= (int)WKT_PUMP_SHARE);
+    for (i = 0; i < 3; ++i) WkTrDrain(tr);
+    /* within the first two shares: the round's filter and five queries, the list only twice */
+    CHECK(host.reqs >= 2 * (int)WKT_PUMP_SHARE);
+    for (i = 0; i < 2 * (int)WKT_PUMP_SHARE && i < host.reqs; ++i) {
+        int k;
+        if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) filters++;
+        if (host.req[i].oid == WKT_OID_802_3_MULTICAST_LIST) lists++;
+        for (k = 0; k < 5; ++k) if (host.req[i].oid == oids[k]) asked[k]++;
+    }
+    CHECK(filters == 1);
+    for (i = 0; i < 5; ++i) CHECK(asked[i] == 1);
+    CHECK(lists == 2);                   /* once a round */
+    host.onRequest = 0;
     common();
 }
 
@@ -961,6 +1032,7 @@ int main(void)
     doneInside();
     retryForgets();
     refreshPressure();
+    fairRounds();
     delayedSet();
     resets();
     stop();

@@ -113,14 +113,21 @@ static void put4(unsigned char *b, unsigned long v)
  * instance is bound and a request is free. One issuer at a time: a caller
  * that finds one running leaves its marks to it, so that the host is given
  * the settings in the order they were taken, each with its value as it is
- * when given, the system's last setting last. Called with the lock
- * released; whoever frees a request runs it again. */
+ * when given, the system's last setting last. Rounds: the marks present
+ * when a round begins are each given once before any mark made since, so
+ * that a setting made again and again holds nothing else back. An issuer
+ * gives at most WKT_PUMP_SHARE requests and leaves the rest to WkTrDrain,
+ * so that one called with a lock of the system held (the MAC's filter
+ * actions) gives a bounded share there. Called with the lock released;
+ * whoever frees a request runs it again. */
 static void pump(WKT *t)
 {
     static const unsigned long answers[] = {
         WKT_OID_802_3_PERMANENT_ADDRESS, WKT_OID_802_3_CURRENT_ADDRESS, WKT_OID_GEN_LINK_SPEED,
         WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_MEDIA_CONNECT_STATUS
     };
+    unsigned given = 0;
+    int later = 0;
     lock(t);
     if (t->Pumping) {
         unlock(t);
@@ -134,12 +141,21 @@ static void pump(WKT *t)
         unsigned char bit, i;
         int set, queued = 0;
         if (!t->Due || t->State != WKT_BOUND || !t->Handle) break;
-        for (i = 0; !(t->Due & (1U << i)); ++i) {}
+        t->Sweep &= t->Due;
+        if (!t->Sweep) t->Sweep = t->Due;    /* a new round */
+        if (given == WKT_PUMP_SHARE) {
+            t->PumpDue = 1;              /* the rest from WkTrDrain */
+            later = 1;
+            break;
+        }
+        for (i = 0; !(t->Sweep & (1U << i)); ++i) {}
         bit = (unsigned char)(1U << i);
         set = (bit & WKT_DUE_SETTINGS) != 0;
         s = slotLocked(t, (unsigned char)(set ? WKT_SLOT_SET : WKT_SLOT_QUERY));
         if (!s) break;                   /* kept marked until a request is free */
         t->Due &= (unsigned char)~bit;
+        t->Sweep &= (unsigned char)~bit;
+        ++given;
         handle = t->Handle;
         if (bit == WKT_DUE_MULTICAST) {
             oid = WKT_OID_802_3_MULTICAST_LIST;
@@ -178,6 +194,7 @@ static void pump(WKT *t)
     }
     t->Pumping = 0;
     unlock(t);
+    if (later) kick(t);
 }
 
 /* ------------------------------------------------------------ the host's callbacks (wkndisif.h) */
@@ -681,6 +698,12 @@ void WkTrDrain(WKT *t)
 {
     int frames;
     lock(t);
+    if (t->PumpDue) {
+        t->PumpDue = 0;
+        unlock(t);
+        pump(t);
+        lock(t);
+    }
     if (t->Draining) {
         t->DrainAgain = 1;
         unlock(t);
