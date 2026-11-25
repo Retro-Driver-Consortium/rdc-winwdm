@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` at the commit that added the optional NDIS component. It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
+Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` after the last change of the optional NDIS component (the sizes below are of that last compile). It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
 
 ## 1. What was run
 
@@ -14,8 +14,8 @@ Because makensis on Windows refuses the script's forward-slash `File` paths (`..
 
 | Build | makensis exit | `SETUP.EXE` | The installer's own summary |
 |---|---|---|---|
-| Plain | 0 | 57,877 bytes | 4 pages, 1 section (1 required) |
-| `/DWITH_NDIS` | 0 | 60,525 bytes | 5 pages, 2 sections (1 required) |
+| Plain | 0 | 57,879 bytes | 4 pages, 1 section (1 required) |
+| `/DWITH_NDIS` | 0 | 60,529 bytes | 5 pages, 2 sections (1 required) |
 
 The extra page and section of the second build are the components page and the NDIS section, which is marked off by default (`/o`). The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
 
@@ -23,4 +23,4 @@ The extra page and section of the second build are the components page and the N
 
 - The forward-slash paths: makensis on Windows does not take them, so the script builds as it stands where `README.md` builds it (Linux) and needs its `../` paths in backslash form on a Windows build host. Whether the Linux build takes the backslash form was not read, so the script is left as it is and the difference is open.
 - Not read: the installer's behaviour in a guest, the NDIS section's off-by-default state on the components page, the error path of the NDIS section and `.onInstFailed`, the uninstaller; the real inputs; the patched i386 stubs.
-- Whether the components page text appears in the output was not checked by a string search, which finds nothing in a compressed installer; the page counts above are the evidence.
+- The run's string search for the components page text found nothing in either installer, and a search for "WINWDM", which both contain, found nothing either: the script sets `SetCompressor zlib`, so a search of the file cannot see its strings. The result does not say the page is absent and does not show that it is present; the page and section counts above are the evidence that a fifth page and a second section exist, and that the page is the components page and what it shows were not seen (design record 0031, section 4).
