@@ -12,8 +12,8 @@ Two kinds of file are not held to the whole rule, and both are named where a
 reader sees them:
 
 - A file .gitattributes marks -text (bin/, the images, the captured .bin) is
-  not read as text. Their number is printed with every run. Whether bin/
-  stays tracked is docs/roadmap.md, question 1.
+  not read as text. Their number is printed with every run. bin/ is no
+  longer tracked (docs/roadmap.md, task 0.11).
 - A file in EXCEPTIONS below is held to the rule with one part relaxed, for
   the reason written beside it: LF endings where the build or a host relies
   on them (question 4), or bytes above 0x7F in a third-party notice. An entry

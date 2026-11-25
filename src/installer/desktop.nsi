@@ -6,6 +6,9 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+!ifdef WITH_NDIS
+Var NdisStarted
+!endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
 InstallDir "$WINDIR\WINWDM"
@@ -18,6 +21,12 @@ SetCompressor zlib
 !define MUI_WELCOMEPAGE_TITLE "WINWDM"
 !define MUI_WELCOMEPAGE_TEXT "Install the WDM software driver with bitmap, filter and cancel-safe queue support.$\r$\n$\r$\nOpen WINWDM Info from the desktop. Use Add/Remove Programs to remove the kit."
 !insertmacro MUI_PAGE_WELCOME
+; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
+; images are in the build. Without it the installer offers WDM alone.
+!ifdef WITH_NDIS
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters."
+!insertmacro MUI_PAGE_COMPONENTS
+!endif
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "Open WINWDM Info from the desktop to check the driver. Windows 95 and 98 need a restart to load the VxD."
@@ -163,6 +172,42 @@ Section "WDM software driver and WINWDM Info"
     Abort "Setup could not install the driver or register the kit."
   finished:
 SectionEnd
+!ifdef WITH_NDIS
+; Off by default (/o). It copies the NDIS images beside the kit; hosting
+; adapters and registering the translators belong to the NDIS tasks. The WPA
+; supplicant component (task 6.9) is added under it when that task lands.
+Section /o "NDIS layer (optional)" SecNdis
+  StrCpy $NdisStarted "1"
+  ClearErrors
+  SetOutPath "$INSTDIR\NDIS"
+  IfErrors ndis_failed
+  SetOverwrite try
+  File "../build/NDIS/WKNDIS.SYS"
+  File "../build/NDIS/WKNDIS3.SYS"
+  File "../build/NDIS/WKNDIS31.SYS"
+  SetOverwrite lastused
+  SetOutPath "$INSTDIR"
+  IfErrors ndis_failed ndis_done
+  ndis_failed:
+    SetOverwrite lastused
+    SetOutPath "$INSTDIR"
+    Call NdisCleanup
+    MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
+  ndis_done:
+SectionEnd
+Function NdisCleanup
+  ; Take back only the NDIS files; the WDM component stays as installed.
+  SetOutPath "$INSTDIR"
+  Delete "$INSTDIR\NDIS\WKNDIS.SYS"
+  Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
+  Delete "$INSTDIR\NDIS\WKNDIS31.SYS"
+  RMDir "$INSTDIR\NDIS"
+FunctionEnd
+Function .onInstFailed
+  StrCmp $NdisStarted "1" 0 +2
+    Call NdisCleanup
+FunctionEnd
+!endif
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
   close_info:
@@ -202,6 +247,13 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
+!ifdef WITH_NDIS
+  ; The optional NDIS layer, when it was installed.
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS31.SYS"
+  RMDir /REBOOTOK "$INSTDIR\NDIS"
+!endif
   RMDir /REBOOTOK "$INSTDIR\HOST"
   Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
   RMDir /REBOOTOK "$INSTDIR"

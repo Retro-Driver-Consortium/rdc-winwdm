@@ -1,7 +1,9 @@
 # Build outputs: the Makefile writes everything it builds under src/build.
-# bin/ is tracked as the maintainers placed it (docs/roadmap.md, question 1),
-# so no binary extension is ignored here: a new file there stays visible.
+# src/installer/release.py stages the release's files in bin/, which is not
+# tracked (docs/roadmap.md, task 0.11 and question 1; releases/ records what
+# each release held).
 /src/build/
+/bin/
 
 # The release listing: src/installer/release.py writes it into each release
 # archive; not tracked (docs/roadmap.md, question 2).

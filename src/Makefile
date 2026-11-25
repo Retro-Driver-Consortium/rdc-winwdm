@@ -1,18 +1,22 @@
-CROSS ?= i686-w64-mingw32-
-CC32 ?= $(CROSS)gcc
+# The kernel images (WINWDM.SYS and the W1xx.SYS targets, WINWDM.386 and the
+# W1xx.386 targets, WDMHOST.SYS, the class modules), the SDK's libraries and
+# the test drivers are built by installer/build_msvc.py with MSVC 6.0 and the
+# DDKs on a Windows build host, which writes them into build/ (design record
+# 0028, step 7). Make builds none of them: it takes them from build/, and a
+# missing one stops it with a message naming the script (MSVC_IMAGES below).
+# The i686 MinGW-w64 cross compiler is kept for one compile-only check that
+# builds no image, mk/ndis.mk's layouts (record 0028, question 215).
+CC32 ?= i686-w64-mingw32-gcc
 DRIVER_CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-ident -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Iinclude
-NT_DRIVER_LDFLAGS = -nostdlib -Wl,--subsystem,native:3.10,--major-os-version,3,--minor-os-version,10,--entry,_DriverEntry@8,--image-base,0x10000,--section-alignment,4096,--file-alignment,4096,--enable-reloc-section,--disable-auto-import,--disable-dynamicbase,--disable-nxcompat,--exclude-all-symbols,--no-insert-timestamp
-DDK_INCLUDE ?= /usr/i686-w64-mingw32/include/ddk
-JWLINK ?= jwlink
 NASM ?= nasm
 
 # The build is this file and one fragment per part of the work under mk/,
 # included below in a fixed order; each part keeps its rules, its images and
 # its host tests (CHECK_TESTS, CHECK_SELFTESTS) in its own fragment, so that
 # work on one part edits that fragment and not another's. This file holds
-# what the parts share: the tool and flag settings, the kernel images' names
-# and targets, the objects more than one part links, the resident section
-# rule, the host tests of the shared libraries and the check target.
+# what the parts share: the tool and flag settings, the kernel images' names,
+# the rule that stops on an image build_msvc.py has not written, the host
+# tests of the shared libraries and the check target.
 #   mk/ref.mk   the class modules (PORTCLS.SYS, KS.SYS, USBD.SYS), their test drivers and test
 #   mk/nt.mk    the NT backend's images, the SDK's NT library, WDMHOST.SYS, their test drivers and tests
 #   mk/v95.mk   the VMM backend's images, its stage-2 modules, their test drivers and tests
@@ -28,45 +32,13 @@ TARGET_IDS = 100 105 110 120 130
 NT_IMAGES = build/WINWDM.SYS $(foreach v,$(TARGET_IDS),build/W$(v).SYS)
 VMM_IMAGES = build/WINWDM.386 $(foreach v,$(TARGET_IDS),build/W$(v).386)
 kernel: $(NT_IMAGES) $(VMM_IMAGES)
-build/WINWDM.SYS build/WINWDM.386: TARGET_OBJ = build/target600.o
-$(foreach v,$(TARGET_IDS),$(eval build/W$(v).SYS build/W$(v).386: TARGET_OBJ = build/target$(v).o))
-
-build/target%.o: kernel/target.c include/wdm_target.h include/protocol.h | build
-	$(CC32) $(DRIVER_CFLAGS) -DWK_TARGET_INDEX=WK_INDEX_$* -c $< -o $@
 
 build:
 	mkdir -p $@
 
-build/bitmap.o: kernel/bitmap.c include/wdm_bitmap.h | build
-	$(CC32) $(DRIVER_CFLAGS) -c $< -o $@
-
-build/check.o: kernel/check.c include/wdm_bitmap.h | build
-	$(CC32) $(VMM_CFLAGS) -DWK_NATIVE_TYPES -c $< -o $@
-
-# MinGW-w64 v12's power stack union uses a second spelling for NTDDI_VISTA.
-DDK_CFLAGS = $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 -D_WIN32_WINNT=0x0500 -DNTDDI_VERSION=0x05000000 -DNTDDI_WINVISTA=NTDDI_VISTA
-NT_CFLAGS = $(DDK_CFLAGS) -include kernel/nt_legacy.h
-
-build/memory.o: kernel/memory.c | build
-	$(CC32) $(DRIVER_CFLAGS) -c $< -o $@
-
-build/ks_memory.o: kernel/memory.c | build
-	$(CC32) $(DRIVER_CFLAGS) -DWK_LOCAL_MEMSET -c $< -o $@
-
-VMM_CFLAGS = $(DDK_CFLAGS) -D_NTOSKRNL_ -D_NTSYSTEM_ -D_NTHALDLL_ -DWK_VMM
-
-build/nt_queue.o build/vxd_queue.o: include/wdm_remove_lock.h include/wdm_irp.h
-build/nt_pci_bus.o build/vxd_pci_bus.o: kernel/queue.h
-build/ntdriver.o build/vxd_control.o build/vxd_resident.o build/nt_queue.o build/vxd_queue.o: include/wdm_target.h
-
-# A Windows 3.x VxD keeps the control procedure and its live state together.
-# Preserve section-relative COFF fixups while laying out the resident object.
-build/%.res.o: build/%.o
-	$(CROSS)objcopy --rename-section '.rdata=.text$$const,alloc,load,code,contents' \
-	    --rename-section '.bss=.text$$state,alloc,load,code,contents' \
-	    --rename-section '.data=.text$$data,alloc,load,code,contents' $< $@
-
-.SECONDEXPANSION:
+# Every image build_msvc.py writes that a rule here or in a fragment names;
+# each fragment adds its own.
+MSVC_IMAGES = $(NT_IMAGES) $(VMM_IMAGES)
 
 # The host tests of the libraries the parts share, run first by check.
 CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test
@@ -90,12 +62,16 @@ build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_b
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The compiler forms and the later DDKs' names (design record 0028, sections
-# 4.4 and 6), which nt_legacy.h, queue.h, portcls_x86.h and the files below
-# include: every object and host test that reads them.
+# 4.4 and 6), which the host tests below compile.
 WK_CC_HEADERS = kernel/wkcc.h kernel/wkddk.h
-build/ntdriver.o build/vxd_control.o build/nt_queue.o build/vxd_queue.o build/nt_csq.o build/vxd_csq.o     build/nt_worker.o build/vxd_worker.o build/nt_remove_lock.o build/vxd_remove_lock.o build/nt_irp.o     build/nt_pci_bus.o build/vxd_pci_bus.o build/nt_pci_device.o build/vxd_pci_device.o build/vxd_io.o     build/vxd2_sync.o build/memory.o build/ks_memory.o build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
+build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
 
 include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk
+
+# The images build_msvc.py writes: none is made here. A missing one stops the
+# build; its file is not touched, so that a stale image is never taken.
+$(MSVC_IMAGES):
+	@echo "$@ is missing: build it with src/installer/build_msvc.py on the Windows build host and copy its build folder here (README.md, Build on Linux)" >&2; exit 1
 
 # Every part's host tests in the order the fragments add them, then the
 # scripts' own cases; the first to fail stops the check.

@@ -1,0 +1,887 @@
+The GCC objects of vxd_loader.c and vxd_plat.c before and after step 5 (record 0028, open points).
+MinGW-w64 GCC (i686-w64-mingw32-gcc 13-win32) under WSL 2, make build/vxd_loader.o build/vxd2_plat.o build/fsdiag/vxd2_plat.o
+A: the tree of 47844f3^1 (dev before step 5); B: 47844f3 (step 5 merged); C: B with the four statements below
+written again as A has them, nothing else changed.
+
+## A against B, function by function (objdump -d -r, addresses taken out): which functions differ
+# vxd_loader.o
+only in A: []
+only in B: []
+same: 44 functions; differ: 4: _dbgPrint _request _mapImage _WkVxdLoad
+# vxd2_plat.o
+only in A: []
+only in B: []
+same: 25 functions; differ: 11: _contextGuard _WkPlatRequestPass _WkPlatArmTimer _WkPlatOnTimeOut _WkPlatDisable _WkPlatDebug _WkPlatPortWrite _WkPlatFileWorkerOffered _WkPlatFileWorkerStart _WkStage2Init _WkStage2Exit
+# fsdiag/vxd2_plat.o
+only in A: []
+only in B: []
+same: 25 functions; differ: 12: _contextGuard _WkPlatRequestPass _WkPlatOnEvent _WkPlatArmTimer _WkPlatOnTimeOut _WkPlatDisable _WkPlatDebug _WkPlatPortWrite _WkPlatFileWorkerOffered _WkPlatFileWorkerStart _WkStage2Init _WkStage2Exit
+
+## C: the edits to B (diff -u B C)
+--- B/src/kernel/wkcc.h
++++ C/src/kernel/wkcc.h
+@@ -102,7 +102,7 @@
+ static __inline__ void WkCcOutDword(unsigned short port, unsigned long v)
+ { __asm__ volatile ("outl %0,%w1" : : "a"(v), "Nd"(port)); }
+ static __inline__ unsigned long WkCcSaveDisable(void)
+-{ unsigned long f; __asm__ volatile ("pushfl; popl %0; cli" : "=r"(f) : : "memory", "cc"); return f; }
++{ unsigned long f; __asm__ volatile ("pushfl; cli; popl %0" : "=r"(f) : : "memory"); return f; }
+ static __inline__ void WkCcRestore(unsigned long f)
+ { __asm__ volatile ("pushl %0; popfl" : : "r"(f) : "memory", "cc"); }
+ static __inline__ void WkCcEnable(void) { __asm__ volatile ("sti" : : : "memory"); }
+--- B/src/kernel/vxd_loader.c
++++ C/src/kernel/vxd_loader.c
+@@ -77,7 +77,7 @@
+ 
+ static void debugText(const char *text)
+ {
+-    while (*text) { WkCcOutByte(0xe9, (UCHAR)*text); ++text; }
++    while (*text) { __asm__ volatile ("outb %%al,%%dx" : : "a"(*text), "d"(0xe9)); ++text; }
+ }
+ 
+ /* ------------------------------------------------ services for drivers */
+--- B/src/kernel/vxd_plat.c
++++ C/src/kernel/vxd_plat.c
+@@ -201,8 +201,8 @@
+ 
+ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
+ {
+-    if (width == 1) WkCcOutByte(port, (UCHAR)value);
+-    else if (width == 2) WkCcOutWord(port, (USHORT)value);
++    if (width == 1) __asm__ volatile ("outb %b0,%w1" : : "a"(value), "Nd"(port));
++    else if (width == 2) __asm__ volatile ("outw %w0,%w1" : : "a"(value), "Nd"(port));
+     else WkCcOutDword(port, value);
+ }
+ 
+
+## A against C, byte for byte (cmp)
+vxd_loader.o: the same bytes
+vxd2_plat.o: the same bytes
+fsdiag/vxd2_plat.o: the same bytes
+
+## A against B in full
+# vxd_loader.o
+==== _dbgPrint (14 -> 12 lines)
+--- 
++++ 
+@@ -1,14 +1,12 @@
+-mov    0x4(%esp),%ecx
+-mov    (%ecx),%al
++mov    0x4(%esp),%edx
++mov    (%edx),%al
+ test   %al,%al
+-je     <_dbgPrint+0x18>
+-mov    $0xe9,%edx
+-nop
+-out    %al,(%dx)
+-inc    %ecx
+-mov    (%ecx),%al
++je     <_dbgPrint+0x15>
++xchg   %ax,%ax
++out    %al,$0xe9
++inc    %edx
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_dbgPrint+0x10>
++jne    <_dbgPrint+0xc>
+ xor    %eax,%eax
+ ret
+-nop
+==== _request (64 -> 64 lines)
+--- 
++++ 
+@@ -33,5 +33,5 @@
+ mov    %edx,0xc(%ebx)
+ movl   $0xc00000bb,0x18(%ebx)
+-movl   $0x50c,-0x8(%eax)
++movl   $0x508,-0x8(%eax)
+   reloc dir32	.text
+ movl   $0x0,-0x4(%eax)
+==== _mapImage (689 -> 689 lines)
+--- 
++++ 
+@@ -273,5 +273,5 @@
+ mov    %eax,(%esp)
+ call   *0x1a8(%esp)
+-mov    $0x2dc,%eax
++mov    $0x2d8,%eax
+   reloc dir32	.text
+ jmp    <_mapImage+0x32a>
+==== _WkVxdLoad (291 -> 273 lines)
+--- 
++++ 
+@@ -47,5 +47,5 @@
+ mov    0xc(%edi),%edx
+ mov    %esi,0x1c(%esp)
+-movl   $0x424,0x18(%esp)
++movl   $0x420,0x18(%esp)
+   reloc dir32	.text
+ lea    0xc(%esi),%eax
+@@ -72,36 +72,36 @@
+ call   <_WkVxdLoad+0xee>
+   reloc DISP32	_WkSehScan
+-mov    (%esi),%ebp
+-test   %ebp,%ebp
+-js     <_WkVxdLoad+0x1a8>
+-test   %eax,%eax
+-jne    <_WkVxdLoad+0x183>
+-mov    $0x424,%ecx
++mov    (%esi),%ecx
++test   %ecx,%ecx
++js     <_WkVxdLoad+0x198>
++test   %eax,%eax
++jne    <_WkVxdLoad+0x173>
++mov    $0x424,%edx
+   reloc dir32	.rdata
+ mov    $0x57,%al
+-mov    $0xe9,%edx
+-out    %al,(%dx)
+-inc    %ecx
+-mov    (%ecx),%al
++nop
++out    %al,$0xe9
++inc    %edx
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_WkVxdLoad+0x10c>
++jne    <_WkVxdLoad+0x104>
+ mov    0x3c(%esp),%eax
+ mov    %eax,0x28(%esp)
++test   %ecx,%ecx
++js     <_WkVxdLoad+0x34b>
++mov    0xc(%esi),%eax
++test   %eax,%eax
++je     <_WkVxdLoad+0x1a2>
++testb  $0x1,(%edi)
++jne    <_WkVxdLoad+0x1a2>
++mov    0x28(%esp),%ebp
+ test   %ebp,%ebp
+-js     <_WkVxdLoad+0x367>
+-mov    0xc(%esi),%eax
+-test   %eax,%eax
+-je     <_WkVxdLoad+0x1b2>
+-testb  $0x1,(%edi)
+-jne    <_WkVxdLoad+0x374>
+-mov    0x28(%esp),%eax
+-test   %eax,%eax
+-je     <_WkVxdLoad+0x14c>
++je     <_WkVxdLoad+0x13d>
+ mov    0x40(%esp),%eax
+ mov    %eax,(%esp)
+-call   <_WkVxdLoad+0x14c>
++call   <_WkVxdLoad+0x13d>
+   reloc DISP32	_WkReturnSystemPages
+ xor    %eax,%eax
+-xchg   %ax,%ax
++nop
+ mov    0x18(%ebx),%edx
+ mov    (%esi,%eax,1),%cl
+@@ -109,11 +109,11 @@
+ inc    %eax
+ cmp    $0x830,%eax
+-jne    <_WkVxdLoad+0x150>
++jne    <_WkVxdLoad+0x140>
+ mov    0x20(%ebx),%eax
+ test   %eax,%eax
+-je     <_WkVxdLoad+0x16e>
++je     <_WkVxdLoad+0x15e>
+ movl   $0x830,(%eax)
+ mov    %esi,(%esp)
+-call   <_WkVxdLoad+0x176>
++call   <_WkVxdLoad+0x166>
+   reloc DISP32	_WkResidentFree
+ mov    $0x1,%eax
+@@ -131,19 +131,19 @@
+ mov    %esi,(%esp)
+ call   <_noteMissing>
+-mov    (%esi),%ebp
+-test   %ebp,%ebp
+-jns    <_WkVxdLoad+0x100>
+-mov    $0x444,%ecx
+-  reloc dir32	.rdata
+-jmp    <_WkVxdLoad+0x105>
++mov    (%esi),%ecx
++test   %ecx,%ecx
++jns    <_WkVxdLoad+0xfc>
++mov    $0x444,%edx
++  reloc dir32	.rdata
++jmp    <_WkVxdLoad+0x101>
+ mov    0x28(%esp),%eax
+ mov    0x3c(%eax),%ecx
+ mov    %ecx,0x2c(%esp)
+ movl   $0xbc,(%esp)
+-call   <_WkVxdLoad+0x1c9>
++call   <_WkVxdLoad+0x1b9>
+   reloc DISP32	_WkResidentAllocate
+ mov    %eax,%ebp
+ test   %eax,%eax
+-je     <_WkVxdLoad+0x3b1>
++je     <_WkVxdLoad+0x365>
+ mov    0x2c(%esp),%ecx
+ mov    0x28(%esp),%eax
+@@ -156,5 +156,5 @@
+ movb   $0x0,-0x1(%eax)
+ cmp    %edx,%eax
+-jne    <_WkVxdLoad+0x1e9>
++jne    <_WkVxdLoad+0x1d9>
+ movl   $0xa80004,0x0(%ebp)
+ mov    0x28(%esp),%eax
+@@ -169,10 +169,10 @@
+ lea    0x48(%esp),%ecx
+ mov    %ecx,(%esp)
+-call   <_WkVxdLoad+0x22e>
++call   <_WkVxdLoad+0x21e>
+   reloc DISP32	_RtlInitUnicodeString@8
+ sub    $0x8,%esp
+-mov    0x2c(%esp),%edx
+-mov    0x28(%esp),%eax
+-add    0x28(%edx),%eax
++mov    0x2c(%esp),%ecx
++mov    0x28(%esp),%eax
++add    0x28(%ecx),%eax
+ lea    0x48(%esp),%ecx
+ mov    %ecx,0x4(%esp)
+@@ -180,33 +180,29 @@
+ call   *%eax
+ sub    $0x8,%esp
+-mov    %eax,0x2c(%esp)
++mov    %eax,%ecx
+ mov    %eax,0x10(%esi)
+ test   %eax,%eax
+-js     <_WkVxdLoad+0x3bc>
+-mov    $0x488,%ecx
++js     <_WkVxdLoad+0x370>
++mov    $0x488,%edx
+   reloc dir32	.rdata
+ mov    $0x57,%al
+-mov    $0xe9,%edx
+-nop
+-out    %al,(%dx)
+-inc    %ecx
+-mov    (%ecx),%al
++out    %al,$0xe9
++inc    %edx
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_WkVxdLoad+0x268>
+-mov    0x2c(%esp),%eax
+-test   %eax,%eax
+-js     <_WkVxdLoad+0x3a4>
++jne    <_WkVxdLoad+0x250>
++test   %ecx,%ecx
++js     <_WkVxdLoad+0x358>
+ mov    0x4(%ebp),%edx
+ mov    %edx,0x2c(%esp)
+ test   %edx,%edx
+-je     <_WkVxdLoad+0x323>
++je     <_WkVxdLoad+0x307>
+ mov    0x14(%esi),%eax
+ inc    %eax
+-nop
+ mov    0xc(%edx),%edx
+ mov    %eax,%ecx
+ inc    %eax
+ test   %edx,%edx
+-jne    <_WkVxdLoad+0x290>
++jne    <_WkVxdLoad+0x274>
+ mov    %ecx,0x14(%esi)
+ mov    0x8(%edi),%eax
+@@ -243,5 +239,5 @@
+ mov    0x34(%ebp),%eax
+ test   %eax,%eax
+-je     <_WkVxdLoad+0x3a4>
++je     <_WkVxdLoad+0x358>
+ mov    %ebp,(%esp)
+ call   *%eax
+@@ -250,42 +246,28 @@
+ mov    0x28(%esp),%edi
+ test   %edi,%edi
+-je     <_WkVxdLoad+0x14c>
++je     <_WkVxdLoad+0x13d>
+ mov    0x4(%ebp),%eax
+ test   %eax,%eax
+-jne    <_WkVxdLoad+0x14c>
++jne    <_WkVxdLoad+0x13d>
+ mov    0x40(%esp),%eax
+ mov    %eax,(%esp)
+-call   <_WkVxdLoad+0x35a>
++call   <_WkVxdLoad+0x33e>
+   reloc DISP32	_WkReturnSystemPages
+ mov    %ebp,(%esp)
+-call   <_WkVxdLoad+0x362>
++call   <_WkVxdLoad+0x346>
+   reloc DISP32	_WkResidentFree
+-jmp    <_WkVxdLoad+0x14c>
+-test   %eax,%eax
+-jne    <_WkVxdLoad+0x140>
+-jmp    <_WkVxdLoad+0x14c>
+-mov    0x28(%esp),%eax
+-mov    0x3c(%eax),%edx
+-mov    %edx,0x2c(%esp)
+-movl   $0xbc,(%esp)
+-call   <_WkVxdLoad+0x38b>
+-  reloc DISP32	_WkResidentAllocate
+-mov    %eax,%ebp
+-test   %eax,%eax
+-je     <_WkVxdLoad+0x3b1>
+-mov    0x2c(%esp),%edx
+-mov    0x28(%esp),%eax
+-add    %eax,%edx
+-mov    %edx,0x2c(%esp)
+-jmp    <_WkVxdLoad+0x1e1>
++jmp    <_WkVxdLoad+0x13d>
++test   %eax,%eax
++jne    <_WkVxdLoad+0x131>
++jmp    <_WkVxdLoad+0x13d>
+ mov    0x28(%esp),%edx
+ test   %edx,%edx
+-jne    <_WkVxdLoad+0x343>
+-jmp    <_WkVxdLoad+0x14c>
++jne    <_WkVxdLoad+0x327>
++jmp    <_WkVxdLoad+0x13d>
+ movl   $0xc000009a,(%esi)
+-jmp    <_WkVxdLoad+0x140>
+-mov    $0x464,%ecx
+-  reloc dir32	.rdata
+-jmp    <_WkVxdLoad+0x260>
+-nop
+-nop
++jmp    <_WkVxdLoad+0x131>
++mov    $0x464,%edx
++  reloc dir32	.rdata
++jmp    <_WkVxdLoad+0x24e>
++nop
++nop
+# vxd2_plat.o
+==== _contextGuard (10 -> 11 lines)
+--- 
++++ 
+@@ -1,10 +1,11 @@
+-mov    $0x57,%eax
++mov    $0x57,%al
+ mov    $0x0,%edx
+   reloc dir32	.rdata
+-xchg   %ax,%ax
++nop
+ inc    %edx
+ out    %al,$0xe9
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_contextGuard+0xc>
+-jmp    <_contextGuard+0x16>
++jne    <_contextGuard+0x8>
++jmp    <_contextGuard+0x11>
++nop
+==== _WkPlatRequestPass (23 -> 23 lines)
+--- 
++++ 
+@@ -2,6 +2,6 @@
+ sub    $0x8,%esp
+ pushf
++pop    %ebx
+ cli
+-pop    %ebx
+ mov    0xb4,%eax
+   reloc dir32	.bss
+==== _WkPlatArmTimer (40 -> 40 lines)
+--- 
++++ 
+@@ -4,6 +4,6 @@
+ mov    0x20(%esp),%ebx
+ pushf
++pop    %esi
+ cli
+-pop    %esi
+ mov    0xb0,%eax
+   reloc dir32	.bss
+==== _WkPlatOnTimeOut (26 -> 26 lines)
+--- 
++++ 
+@@ -4,6 +4,6 @@
+   reloc dir32	.bss
+ pushf
++pop    %ebx
+ cli
+-pop    %ebx
+ mov    0xb4,%eax
+   reloc dir32	.bss
+==== _WkPlatDisable (4 -> 4 lines)
+--- 
++++ 
+@@ -1,4 +1,4 @@
+ pushf
++pop    %eax
+ cli
+-pop    %eax
+ ret
+==== _WkPlatDebug (12 -> 12 lines)
+--- 
++++ 
+@@ -1,12 +1,12 @@
+ mov    0x4(%esp),%edx
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+-je     <_WkPlatDebug+0x16>
+-nop
++je     <_WkPlatDebug+0x15>
++xchg   %ax,%ax
+ inc    %edx
+ out    %al,$0xe9
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+ jne    <_WkPlatDebug+0xc>
+ ret
+-nop
++xchg   %ax,%ax
+==== _WkPlatPortWrite (14 -> 14 lines)
+--- 
++++ 
+@@ -1,4 +1,4 @@
++mov    0xc(%esp),%eax
+ mov    0x4(%esp),%edx
+-mov    0xc(%esp),%eax
+ cmpl   $0x1,0x8(%esp)
+ je     <_WkPlatPortWrite+0x1c>
+==== _WkPlatFileWorkerOffered (30 -> 30 lines)
+--- 
++++ 
+@@ -5,20 +5,20 @@
+   reloc DISP32	_WkVmmGetVersion
+ cmp    $0x3ff,%eax
+-ja     <_WkPlatFileWorkerOffered+0x3c>
+-mov    $0x57,%eax
++ja     <_WkPlatFileWorkerOffered+0x38>
++mov    $0x57,%al
+ mov    $0x24,%edx
+   reloc dir32	.rdata
+-lea    0x0(%esi),%esi
++xchg   %ax,%ax
+ inc    %edx
+ out    %al,$0xe9
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_WkPlatFileWorkerOffered+0x2c>
++jne    <_WkPlatFileWorkerOffered+0x28>
+ add    $0x2c,%esp
+ ret
+-xchg   %ax,%ax
++lea    0x0(%esi),%esi
+ lea    0x18(%esp),%eax
+ mov    %eax,(%esp)
+-call   <_WkPlatFileWorkerOffered+0x48>
++call   <_WkPlatFileWorkerOffered+0x44>
+   reloc DISP32	_WkVmmGetDdb
+ test   %eax,%eax
+==== _WkPlatFileWorkerStart (57 -> 55 lines)
+--- 
++++ 
+@@ -25,19 +25,17 @@
+   reloc DISP32	_WkVwin32CreateRing0Thread
+ test   %eax,%eax
+-mov    $0x57,%eax
+-je     <_WkPlatFileWorkerStart+0x74>
++mov    $0x57,%al
++je     <_WkPlatFileWorkerStart+0x6c>
+ mov    $0x84,%edx
+   reloc dir32	.rdata
+-nop
+ inc    %edx
+ out    %al,$0xe9
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_WkPlatFileWorkerStart+0x60>
++jne    <_WkPlatFileWorkerStart+0x5c>
+ mov    $0x1,%al
+ add    $0x18,%esp
+ pop    %ebx
+ ret
+-lea    0x0(%esi),%esi
+ mov    $0x58,%edx
+   reloc dir32	.rdata
+@@ -45,11 +43,11 @@
+ inc    %edx
+ out    %al,$0xe9
+-movzbl (%edx),%eax
++mov    (%edx),%al
+ test   %al,%al
+-jne    <_WkPlatFileWorkerStart+0x7c>
++jne    <_WkPlatFileWorkerStart+0x74>
+ movl   $0x0,0x4
+   reloc dir32	.bss
+ mov    %ebx,(%esp)
+-call   <_WkPlatFileWorkerStart+0x98>
++call   <_WkPlatFileWorkerStart+0x8f>
+   reloc DISP32	_WkVmmDestroySemaphore
+ xor    %eax,%eax
+==== _WkStage2Init (374 -> 372 lines)
+--- 
++++ 
+@@ -13,9 +13,9 @@
+   reloc DISP32	_WkPlat31Start
+ test   %eax,%eax
+-je     <_WkStage2Init+0x368>
++je     <_WkStage2Init+0x2f8>
+ call   <_WkStage2Init+0x29>
+   reloc DISP32	_WkVmmConfigDirectory
+ test   %eax,%eax
+-je     <_WkStage2Init+0x374>
++je     <_WkStage2Init+0x304>
+ mov    (%eax),%cl
+ xor    %edx,%edx
+@@ -25,5 +25,5 @@
+ nop
+ cmp    $0x7e,%edx
+-je     <_WkStage2Init+0x42f>
++je     <_WkStage2Init+0x3fa>
+ mov    %cl,0x20(%edx)
+   reloc dir32	.bss
+@@ -42,17 +42,18 @@
+   reloc dir32	.bss
+ pushf
++pop    %esi
+ cli
+-pop    %esi
+ mov    $0x186a1,%edx
+-mov    $0xa,%ecx
++mov    $0xa,%cl
+ jmp    <_WkStage2Init+0x7f>
++lea    0x0(%esi),%esi
+ dec    %edx
+ je     <_WkStage2Init+0x89>
+-mov    %ecx,%eax
++mov    %cl,%al
+ out    %al,$0x70
+ in     $0x71,%al
+ test   %al,%al
+ js     <_WkStage2Init+0x7c>
+-mov    $0xb,%eax
++mov    $0xb,%al
+ out    %al,$0x70
+ in     $0x71,%al
+@@ -64,5 +65,5 @@
+ movzbl %al,%eax
+ mov    %eax,0x28(%esp)
+-mov    $0x2,%eax
++mov    $0x2,%al
+ out    %al,$0x70
+ in     $0x71,%al
+@@ -70,9 +71,9 @@
+ movzbl %al,%eax
+ mov    %eax,0x2c(%esp)
+-mov    $0x4,%eax
++mov    $0x4,%al
+ out    %al,$0x70
+ in     $0x71,%al
+ mov    %al,0x20(%esp)
+-mov    $0x7,%eax
++mov    $0x7,%al
+ out    %al,$0x70
+ in     $0x71,%al
+@@ -80,15 +81,15 @@
+ movzbl %al,%eax
+ mov    %eax,0x24(%esp)
+-mov    $0x8,%eax
++mov    $0x8,%al
+ out    %al,$0x70
+ in     $0x71,%al
+ mov    %al,0x34(%esp)
++movzbl %al,%edi
++mov    $0x9,%al
++out    %al,$0x70
++in     $0x71,%al
++mov    %al,0x38(%esp)
+ movzbl %al,%ebp
+-mov    $0x9,%eax
+-out    %al,$0x70
+-in     $0x71,%al
+-mov    %al,0x38(%esp)
+-movzbl %al,%edi
+-mov    $0x32,%eax
++mov    $0x32,%al
+ out    %al,$0x70
+ in     $0x71,%al
+@@ -96,5 +97,5 @@
+ movzbl %al,%ebx
+ and    $0x200,%esi
+-je     <_WkStage2Init+0x111>
++je     <_WkStage2Init+0xfc>
+ sti
+ mov    0x1c(%esp),%al
+@@ -103,7 +104,7 @@
+ and    $0x7f,%esi
+ testb  $0x2,0x1c(%esp)
+-je     <_WkStage2Init+0x37c>
++je     <_WkStage2Init+0x36c>
+ test   %al,%al
+-jne    <_WkStage2Init+0x1bd>
++jne    <_WkStage2Init+0x1a8>
+ movzbl %cl,%eax
+ shr    $0x4,%eax
+@@ -134,18 +135,18 @@
+ add    %edx,%eax
+ mov    %eax,0x24(%esp)
++mov    %edi,%eax
++shr    $0x4,%eax
++lea    (%eax,%eax,4),%eax
++add    %eax,%eax
++mov    0x34(%esp),%edx
++and    $0xf,%edx
++lea    (%eax,%edx,1),%edi
+ mov    %ebp,%eax
+ shr    $0x4,%eax
+ lea    (%eax,%eax,4),%eax
+ add    %eax,%eax
+-mov    0x34(%esp),%edx
++mov    0x38(%esp),%edx
+ and    $0xf,%edx
+ lea    (%eax,%edx,1),%ebp
+-mov    %edi,%eax
+-shr    $0x4,%eax
+-lea    (%eax,%eax,4),%eax
+-add    %eax,%eax
+-mov    0x38(%esp),%edx
+-and    $0xf,%edx
+-lea    (%eax,%edx,1),%edi
+ shr    $0x4,%ebx
+ lea    (%ebx,%ebx,4),%ebx
+@@ -156,51 +157,56 @@
+ lea    -0x13(%ebx),%eax
+ cmp    $0x2,%eax
+-ja     <_WkStage2Init+0x3a0>
++ja     <_WkStage2Init+0x390>
+ lea    (%ebx,%ebx,4),%eax
+ lea    (%eax,%eax,4),%eax
+ shl    $0x2,%eax
+-lea    -0x1(%ebp),%edx
++lea    -0x1(%edi),%edx
+ cmp    $0xb,%edx
+-ja     <_WkStage2Init+0x304>
++ja     <_WkStage2Init+0x30c>
+ mov    0x24(%esp),%ebx
+ lea    -0x1(%ebx),%ecx
+ cmp    $0x1e,%ecx
+-ja     <_WkStage2Init+0x304>
+-lea    (%edi,%eax,1),%ecx
+-mov    %ecx,0x1c(%esp)
+-lea    -0x641(%edi,%eax,1),%eax
++ja     <_WkStage2Init+0x30c>
++lea    0x0(%ebp,%eax,1),%ecx
++lea    -0x641(%ebp,%eax,1),%eax
+ movzwl 0xc0(%edx,%edx,1),%edx
+   reloc dir32	.rdata
+ add    %ebx,%edx
+-lea    (%eax,%eax,8),%ecx
+-lea    (%eax,%ecx,8),%ecx
+-lea    (%ecx,%ecx,4),%ebx
+-add    %edx,%ebx
++lea    (%eax,%eax,8),%ebx
++lea    (%eax,%ebx,8),%ebx
++lea    (%ebx,%ebx,4),%ebp
++add    %edx,%ebp
+ mov    %eax,%edx
+ shr    $0x2,%edx
+-add    %edx,%ebx
+-mov    $0x51eb851f,%edi
+-mul    %edi
+-mov    %edx,%ecx
+-shr    $0x7,%ecx
+-add    %ebx,%ecx
+-shr    $0x5,%edx
+-sub    %edx,%ecx
+-lea    -0x1(%ecx),%ebx
+-cmp    $0x2,%ebp
+-jbe    <_WkStage2Init+0x25c>
+-mov    0x1c(%esp),%ebp
+-mov    %ebp,%eax
+-test   $0x3,%al
+-jne    <_WkStage2Init+0x413>
+-mul    %edi
++lea    0x0(%ebp,%edx,1),%ebx
++mov    %ebx,0x1c(%esp)
++mov    $0x51eb851f,%ebp
++mul    %ebp
++mov    %edx,%ebx
++shr    $0x7,%ebx
++mov    0x1c(%esp),%eax
++add    %eax,%ebx
++mov    %edx,%eax
++shr    $0x5,%eax
++sub    %eax,%ebx
++cmp    $0x2,%edi
++jbe    <_WkStage2Init+0x24c>
++test   $0x3,%cl
++jne    <_WkStage2Init+0x23d>
++mov    %ecx,%eax
++mul    %ebp
+ shr    $0x5,%edx
+ lea    (%edx,%edx,4),%eax
+ lea    (%eax,%eax,4),%eax
+ shl    $0x2,%eax
+-cmp    %eax,%ebp
+-je     <_WkStage2Init+0x413>
+-mov    %ecx,%ebx
+-lea    0x0(%esi),%esi
++cmp    %eax,%ecx
++jne    <_WkStage2Init+0x24d>
++mov    $0x190,%edi
++mov    %ecx,%eax
++xor    %edx,%edx
++div    %edi
++test   %edx,%edx
++je     <_WkStage2Init+0x24d>
++dec    %ebx
+ lea    (%esi,%esi,1),%eax
+ add    %esi,%eax
+@@ -253,5 +259,5 @@
+ mov    %edx,0xa4
+   reloc dir32	.bss
+-call   <_WkStage2Init+0x2e5>
++call   <_WkStage2Init+0x2d6>
+   reloc DISP32	_WkVmmSystemTime
+ mov    $0x2710,%edx
+@@ -264,41 +270,8 @@
+ mov    %edx,%edi
+ sbb    %ebx,%edi
+-jb     <_WkStage2Init+0x40a>
+-xor    %ecx,%ecx
+-xor    %ebx,%ebx
+-mov    %ecx,0xa0
+-  reloc dir32	.bss
+-mov    %ebx,0xa4
+-  reloc dir32	.bss
+-movb   $0x1,0xa9
+-  reloc dir32	.bss
+-call   <_WkStage2Init+0x320>
+-  reloc DISP32	_WkSchedInitialize
+-call   <_WkStage2Init+0x325>
+-  reloc DISP32	_WkObjectCallbacks
+-movl   $0x1,0x4(%esp)
+-movl   $0xa,(%esp)
+-call   <_WkStage2Init+0x339>
+-  reloc DISP32	_WkVmmSetTimeOut
+-mov    %eax,0xac
+-  reloc dir32	.bss
+-call   <_WkStage2Init+0x343>
+-  reloc DISP32	_WkPnpInitialize
+-mov    $0x57,%eax
+-mov    $0xa3,%edx
+-  reloc dir32	.rdata
+-lea    0x0(%esi),%esi
+-inc    %edx
+-out    %al,$0xe9
+-movzbl (%edx),%eax
+-test   %al,%al
+-jne    <_WkStage2Init+0x350>
+-mov    $0x1,%eax
+-add    $0x4c,%esp
+-pop    %ebx
+-pop    %esi
+-pop    %edi
+-pop    %ebp
+-ret
++jae    <_WkStage2Init+0x30c>
++sub    %eax,%ecx
++sbb    %edx,%ebx
++jmp    <_WkStage2Init+0x310>
+ nop
+ xor    %eax,%eax
+@@ -313,6 +286,43 @@
+ jmp    <_WkStage2Init+0x66>
+ nop
++xor    %ecx,%ecx
++xor    %ebx,%ebx
++mov    %ecx,0xa0
++  reloc dir32	.bss
++mov    %ebx,0xa4
++  reloc dir32	.bss
++movb   $0x1,0xa9
++  reloc dir32	.bss
++call   <_WkStage2Init+0x328>
++  reloc DISP32	_WkSchedInitialize
++call   <_WkStage2Init+0x32d>
++  reloc DISP32	_WkObjectCallbacks
++movl   $0x1,0x4(%esp)
++movl   $0xa,(%esp)
++call   <_WkStage2Init+0x341>
++  reloc DISP32	_WkVmmSetTimeOut
++mov    %eax,0xac
++  reloc dir32	.bss
++call   <_WkStage2Init+0x34b>
++  reloc DISP32	_WkPnpInitialize
++mov    $0x57,%al
++mov    $0xa3,%edx
++  reloc dir32	.rdata
++xchg   %ax,%ax
++inc    %edx
++out    %al,$0xe9
++mov    (%edx),%al
+ test   %al,%al
+-je     <_WkStage2Init+0x3b4>
++jne    <_WkStage2Init+0x354>
++mov    $0x1,%eax
++add    $0x4c,%esp
++pop    %ebx
++pop    %esi
++pop    %edi
++pop    %ebp
++ret
++xchg   %ax,%ax
++test   %al,%al
++je     <_WkStage2Init+0x3a4>
+ mov    $0xc,%ecx
+ mov    %esi,%eax
+@@ -321,12 +331,12 @@
+ mov    %edx,%esi
+ cmpb   $0x0,0x20(%esp)
+-jns    <_WkStage2Init+0x1bd>
++jns    <_WkStage2Init+0x1a8>
+ add    $0xc,%esi
+-jmp    <_WkStage2Init+0x1bd>
+-cmp    $0x50,%edi
++jmp    <_WkStage2Init+0x1a8>
++cmp    $0x50,%ebp
+ sbb    %eax,%eax
+ and    $0x64,%eax
+ add    $0x76c,%eax
+-jmp    <_WkStage2Init+0x1d2>
++jmp    <_WkStage2Init+0x1bd>
+ xchg   %ax,%ax
+ movzbl %cl,%eax
+@@ -356,19 +366,7 @@
+ mov    %edx,%esi
+ test   %cl,%cl
+-jns    <_WkStage2Init+0x16b>
++jns    <_WkStage2Init+0x156>
+ add    $0xc,%esi
+-jmp    <_WkStage2Init+0x16b>
+-sub    %eax,%ecx
+-sbb    %edx,%ebx
+-jmp    <_WkStage2Init+0x308>
+-mov    $0x190,%edi
+-mov    0x1c(%esp),%eax
+-xor    %edx,%edx
+-div    %edi
+-test   %edx,%edx
+-jne    <_WkStage2Init+0x25c>
+-mov    %ecx,%ebx
+-jmp    <_WkStage2Init+0x25c>
++jmp    <_WkStage2Init+0x156>
+ mov    $0x7d,%esi
+ jmp    <_WkStage2Init+0x57>
+-lea    0x0(%esi),%esi
+==== _WkStage2Exit (76 -> 76 lines)
+--- 
++++ 
+@@ -11,6 +11,6 @@
+   reloc dir32	.bss
+ pushf
++pop    %ebx
+ cli
+-pop    %ebx
+ mov    0xac,%eax
+   reloc dir32	.bss

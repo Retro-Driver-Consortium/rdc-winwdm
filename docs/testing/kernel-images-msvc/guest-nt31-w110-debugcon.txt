@@ -1,0 +1,78 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fbd00000
+host: ntoskrnl.exe found at 80100000 by address scan
+host: hal.dll found at 80400000 by address scan
+host: kernel 3.10 at 80100000, HAL at 80400000
+host: kernel image 2c921d20 000c519c, a thread's priority is its byte 1cd
+host: KeTickCount kept by the host
+host: loading wkw110 from \SystemRoot\System32\drivers\wkw110.sys
+host: mapped wkw110.sys at fe6f7000 (36864 bytes, alignment 1000/1000)
+WKW110: DriverEntry, device made
+host: wkw110 DriverEntry -> 0
+host: HAL has no PCI handler, using configuration mechanism 1
+host: PCI walk: 1 bus(es), 6 function(s), 0 stack(s) started
+host: wkw110 in 0 stack(s) (c000000e)
+host: WINUSB not present (c0000034)
+WKW110: _snprintf gave 29 characters: -0042|ab  |0xff|1099511627776
+WKW110: _snprintf and strcmp ok
+WKW110: swprintf and _wcsicmp ok
+WKW110: string routines ok
+WKW110: conversions ok
+WKW110: qsort ok
+WKW110: byte swaps ok
+WKW110: 64-bit arithmetic ok
+WKW110: RtlTimeToTimeFields ok
+WKW110: ExfInterlockedAddUlong ok
+WKW110: ExInterlockedCompareExchange64 ok
+WKW110: GUID and string ok
+WKW110: remove lock acquired ok
+WKW110: the remover waits ok
+WKW110: an acquire while removing is refused ok
+WKW110: the last release ends its wait ok
+WKW110: device queue, by key ok
+WKW110: IoStartPacket and IoStartNextPacket ok
+WKW110: 4 I/O timer calls in 3.5 s, 0 after the stop
+WKW110: I/O timer ok
+WKW110: counter at 1193000 Hz, 1199043 counts over a 1 s wait
+WKW110: performance counter over 1 s, up to 4 on a loaded host ok
+WKW110: critical region ok
+WKW110: IoCreateNotificationEvent twice, one event ok
+WKW110: paged lookaside list ok
+WKW110: share access ok
+WKW110: IoWMIAllocateInstanceIds ok
+WKW110: KeSaveFloatingPointState c000014a
+WKW110: clock period 150000, ExSetTimerResolution 150000
+WKW110: KeQueryPriorityThread ok
+WKW110: ExGetPreviousMode in a system thread ok
+WKW110: MmGetSystemRoutineAddress ok
+WKW110: data imports ok
+WKW110: the setter's thread object ok
+WKW110: 398000 priority queries, 0 other than the two set; the thread saw 0 changes not its own
+WKW110: KeQueryPriorityThread changes nothing ok
+WKW110: ZwCreateKey ok
+WKW110: ZwQueryKey, the name ok
+WKW110: 1 subkeys (10), 1 values (12, 4)
+WKW110: ZwQueryKey, the counts ok
+WKW110: ZwDeleteKey refuses a key with a subkey ok
+WKW110: ZwDeleteKey ok
+WKW110: a directory object, and its name taken ok
+WKW110: its name free again ok
+WKW110: ZwOpenSection ok
+WKW110: ZwMapViewOfSection 0, base 7e000, offset fe000, size 10000
+WKW110: a view of physical memory ok
+WKW110: ZwUnmapViewOfSection ok
+WKW110: MmProbeAndLockProcessPages ok
+WKW110: no device was added; its interfaces are not checked
+WKW110: no exception ok
+WKW110: ExRaiseStatus, taken ok
+WKW110: RtlRaiseException gave e0001101
+WKW110: RtlRaiseException, taken ok
+WKW110: an exception inside another's frame ok
+WKW110: ProbeForRead, a misaligned address ok
+WKW110: ProbeForRead of a system address c0000005
+WKW110: ProbeForRead, a system address ok
+WKW110: ProbeForWrite, a system address ok
+WKW110: MmProbeAndLockPages, an address not there ok
+WKW110: MmProbeAndLockProcessPages, another process refused ok
+WKW110: 354 names imported, 0 null; 50 checks, 0 failed
+host: shutdown: 0 stack(s) told
