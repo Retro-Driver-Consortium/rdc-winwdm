@@ -2,13 +2,21 @@
  * addresses supplied to the device belong to the buffer allocated below. */
 #include <ntddk.h>
 #include "wdm_dma.h"
+#include "../kernel/wkcc.h"
 
 #define EDU_PCI_ID 0x11e81234UL
 #define EDU_SLOT_SELECT 0x80002800UL
 #define EDU_RAM 0x40000UL
 #define BLOCK_SIZE 4096
 #define BUS_LIMIT 0x0fffffffUL
+/* The import slot of KeNumberProcessors, a CCHAR on NT 3.1 to 4.0. Under MSVC
+ * the DDK's KeNumberProcessors, a PCCHAR, is that slot: the 2000 DDK's
+ * ntoskrnl.lib imports it as a constant. */
+#ifdef _MSC_VER
+#define processorCount KeNumberProcessors
+#else
 extern const CCHAR *const processorCount __asm__("__imp__KeNumberProcessors");
+#endif
 #ifdef WK_EDU_INTERRUPT
 NTSTATUS WkEduTestInterrupt(PDRIVER_OBJECT driver, PULONG registers, ULONG pciInterrupt,
                             void (*report)(const char *, ULONG));
@@ -19,11 +27,11 @@ static void trace(const char *label, ULONG value)
     const char *prefix = "WINWDM EDU ";
     const char *digits = "0123456789abcdef";
     int bit;
-    while (*prefix) __asm__ volatile ("outb %0,$0xe9" : : "a" ((UCHAR)*prefix++));
-    while (*label) __asm__ volatile ("outb %0,$0xe9" : : "a" ((UCHAR)*label++));
+    while (*prefix) WkCcOutByte(0xe9, (UCHAR)*prefix++);
+    while (*label) WkCcOutByte(0xe9, (UCHAR)*label++);
     for (bit = 28; bit >= 0; bit -= 4)
-        __asm__ volatile ("outb %0,$0xe9" : : "a" ((UCHAR)digits[(value >> bit) & 15]));
-    __asm__ volatile ("outb %0,$0xe9" : : "a" ((UCHAR)'\n'));
+        WkCcOutByte(0xe9, (UCHAR)digits[(value >> bit) & 15]);
+    WkCcOutByte(0xe9, (UCHAR)'\n');
 }
 
 /* The NT 3.1 PC HAL has no PCI bus handler. In this one-CPU fixture the
@@ -32,14 +40,14 @@ static void trace(const char *label, ULONG value)
 static ULONG pciRegister(ULONG offset, const USHORT *command)
 {
     ULONG flags, selector, value;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r" (flags) : : "memory", "cc");
-    __asm__ volatile ("inl %%dx,%%eax" : "=a" (selector) : "d" (0xcf8));
-    __asm__ volatile ("outl %%eax,%%dx" : : "a" (EDU_SLOT_SELECT | offset), "d" (0xcf8));
+    flags = WkCcSaveDisable();
+    selector = WkCcInDword(0xcf8);
+    WkCcOutDword(0xcf8, EDU_SLOT_SELECT | offset);
     if (command)
-        __asm__ volatile ("outw %%ax,%%dx" : : "a" (*command), "d" (0xcfc));
-    __asm__ volatile ("inl %%dx,%%eax" : "=a" (value) : "d" (0xcfc));
-    __asm__ volatile ("outl %%eax,%%dx" : : "a" (selector), "d" (0xcf8));
-    __asm__ volatile ("pushl %0; popfl" : : "r" (flags) : "memory", "cc");
+        WkCcOutWord(0xcfc, *command);
+    value = WkCcInDword(0xcfc);
+    WkCcOutDword(0xcf8, selector);
+    WkCcRestore(flags);
     return value;
 }
 

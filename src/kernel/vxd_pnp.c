@@ -161,8 +161,9 @@ static VOID append(char *target, ULONG bytes, const char *text)
 static PWSTR widen(const char *text)
 {
     ULONG n = length(text), i;
+    PWSTR w;
     for (i = 0; i < n; ++i) if ((UCHAR)text[i] > 0x7f) return NULL;
-    PWSTR w = WkPoolAllocate((n + 1) * sizeof(WCHAR));
+    w = WkPoolAllocate((n + 1) * sizeof(WCHAR));
     if (!w) return NULL;
     for (i = 0; i < n; ++i) w[i] = (UCHAR)text[i];
     return w;
@@ -988,10 +989,10 @@ static NTSTATUS queryNode(WK_NODE *node, ULONG what)
     status = what == QUERY_REMOVE ? WkNotifyTarget(node, WK_TARGET_QUERY_REMOVE) : STATUS_SUCCESS;
     if (!NT_SUCCESS(status)) plog("%s: removal refused by a notification, %08lx", node->DeviceId, status);
     else {
-        status = simplePnp(node, what == QUERY_STOP ? IRP_MN_QUERY_STOP_DEVICE : IRP_MN_QUERY_REMOVE_DEVICE);
+        status = simplePnp(node, (UCHAR)(what == QUERY_STOP ? IRP_MN_QUERY_STOP_DEVICE : IRP_MN_QUERY_REMOVE_DEVICE));
         plog("%s: %s %08lx", node->DeviceId, what == QUERY_STOP ? "QUERY_STOP_DEVICE" : "QUERY_REMOVE_DEVICE", status);
         if (!NT_SUCCESS(status)) {
-            simplePnp(node, what == QUERY_STOP ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE);
+            simplePnp(node, (UCHAR)(what == QUERY_STOP ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE));
             if (what == QUERY_REMOVE) WkNotifyTarget(node, WK_TARGET_CANCELLED);
         }
     }
@@ -1789,7 +1790,7 @@ static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags
         PVOID entry;
         GUID class;
         if (!data) return STATUS_INVALID_PARAMETER;
-        status = WkNotifyAdd(category, data, NULL, NULL, driver, call, context, (flags & 1) != 0, result);
+        status = WkNotifyAdd(category, data, NULL, NULL, driver, call, context, (BOOLEAN)((flags & 1) != 0), result);
         if (!NT_SUCCESS(status) || !(flags & 1 /* PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES */)) return status;
         /* The interfaces enabled now; their own notices are older than the
          * registration and pass it by. Those whose device has not started
@@ -1840,7 +1841,7 @@ static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN en
             return status;
         }
         entry->Enabled = TRUE;
-        if (WkNoticeArrival(notice, node, !node || node->State == NODE_STARTED)) noticesPending();
+        if (WkNoticeArrival(notice, node, (BOOLEAN)(!node || node->State == NODE_STARTED))) noticesPending();
     } else if (!enable && entry->Enabled)
         disable(entry);
     return STATUS_SUCCESS;

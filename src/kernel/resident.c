@@ -3,6 +3,7 @@
  * on a page boundary. The first allocation map and its data live in the same
  * locked VMM allocation, so freeing never needs another allocation. */
 #include "resident.h"
+#include "wkcc.h"
 
 #define WK_PAGE_SIZE 4096UL
 #define RESERVE_PAGES 16UL
@@ -19,10 +20,10 @@ typedef struct _ARENA {
 
 static ARENA *arenas;
 static ARENA *reserve;
-extern PVOID WkGetSystemPages(ULONG pages, PULONG handle);
-extern VOID WkReturnSystemPages(ULONG handle);
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern PVOID WK_CDECL WkGetSystemPages(ULONG pages, PULONG handle);
+extern VOID WK_CDECL WkReturnSystemPages(ULONG handle);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 
 static ARENA *createArena(ULONG capacity)
 {

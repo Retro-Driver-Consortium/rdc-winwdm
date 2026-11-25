@@ -19,7 +19,7 @@
  * itself is a library, loaded from WINWDM's own folder (design record 0020,
  * vxd_modlib.h). */
 #include <ntddk.h>
-#include <ntimage.h>
+#include "wkpe.h"
 #include "protocol.h"
 #include "resident.h"
 #include "vxd_host.h"
@@ -33,10 +33,10 @@
 #define IMAGE_REL_BASED_HIGHLOW 3
 #endif
 
-extern PVOID WkGetSystemPages(ULONG pages, PULONG handle);
-extern void WkReturnSystemPages(ULONG handle);
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern PVOID WK_CDECL WkGetSystemPages(ULONG pages, PULONG handle);
+extern void WK_CDECL WkReturnSystemPages(ULONG handle);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 NTSTATUS NTAPI WkIoInitializeRemoveLockEx(PIO_REMOVE_LOCK, ULONG, ULONG, ULONG, ULONG);
 NTSTATUS NTAPI WkIoAcquireRemoveLockEx(PIO_REMOVE_LOCK, PVOID, PCSTR, ULONG, ULONG);
 VOID NTAPI WkIoReleaseRemoveLockEx(PIO_REMOVE_LOCK, PVOID, ULONG);
@@ -77,7 +77,7 @@ static int same(const char *a, const char *b)
 
 static void debugText(const char *text)
 {
-    while (*text) { __asm__ volatile ("outb %%al,%%dx" : : "a"(*text), "d"(0xe9)); ++text; }
+    while (*text) { WkCcOutByte(0xe9, (UCHAR)*text); ++text; }
 }
 
 /* ------------------------------------------------ services for drivers */
@@ -130,12 +130,12 @@ static LONG __fastcall interlockedCompareExchange(volatile LONG *v, LONG x, LONG
     WkRestoreInterrupts(l);
     return old;
 }
-static UCHAR NTAPI readPortUchar(PUCHAR p) { UCHAR v; __asm__ volatile ("inb %w1,%0" : "=a"(v) : "Nd"((USHORT)(ULONG_PTR)p)); return v; }
-static USHORT NTAPI readPortUshort(PUSHORT p) { USHORT v; __asm__ volatile ("inw %w1,%0" : "=a"(v) : "Nd"((USHORT)(ULONG_PTR)p)); return v; }
-static ULONG NTAPI readPortUlong(PULONG p) { ULONG v; __asm__ volatile ("inl %w1,%0" : "=a"(v) : "Nd"((USHORT)(ULONG_PTR)p)); return v; }
-static VOID NTAPI writePortUchar(PUCHAR p, UCHAR v) { __asm__ volatile ("outb %0,%w1" : : "a"(v), "Nd"((USHORT)(ULONG_PTR)p)); }
-static VOID NTAPI writePortUshort(PUSHORT p, USHORT v) { __asm__ volatile ("outw %0,%w1" : : "a"(v), "Nd"((USHORT)(ULONG_PTR)p)); }
-static VOID NTAPI writePortUlong(PULONG p, ULONG v) { __asm__ volatile ("outl %0,%w1" : : "a"(v), "Nd"((USHORT)(ULONG_PTR)p)); }
+static UCHAR NTAPI readPortUchar(PUCHAR p) { return WkCcInByte((USHORT)(ULONG_PTR)p); }
+static USHORT NTAPI readPortUshort(PUSHORT p) { return WkCcInWord((USHORT)(ULONG_PTR)p); }
+static ULONG NTAPI readPortUlong(PULONG p) { return WkCcInDword((USHORT)(ULONG_PTR)p); }
+static VOID NTAPI writePortUchar(PUCHAR p, UCHAR v) { WkCcOutByte((USHORT)(ULONG_PTR)p, v); }
+static VOID NTAPI writePortUshort(PUSHORT p, USHORT v) { WkCcOutWord((USHORT)(ULONG_PTR)p, v); }
+static VOID NTAPI writePortUlong(PULONG p, ULONG v) { WkCcOutDword((USHORT)(ULONG_PTR)p, v); }
 /* About one microsecond per read of the ISA system control port. */
 static VOID NTAPI keStallExecutionProcessor(ULONG us) { while (us--) readPortUchar((PUCHAR)0x61); }
 static VOID NTAPI rtlInitAnsiString(PANSI_STRING s, PCSZ text)
@@ -558,7 +558,7 @@ typedef struct {
     PVOID In; ULONG InBytes; PVOID Out; ULONG OutBytes; PULONG Returned;
 } DIOC_PARAMS;
 
-int WkVxdLoad(DIOC_PARAMS *p)
+int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
 {
     WK_LOAD_REQUEST *q = p->In;
     WK_LOAD_REPLY *r;

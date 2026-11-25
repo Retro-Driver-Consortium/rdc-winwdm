@@ -47,6 +47,8 @@ $(VMM_IMAGES): $$(TARGET_OBJ) build/vxd.obj build/vxd_io.res.o build/vxd_control
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test
 CHECK_TESTS += $(VMM2_TESTS)
+# The MSVC build's stand-in for the %.res.o rule's objcopy (design record 0028, section 4.6).
+CHECK_SELFTESTS += installer/coff_res.py
 
 # Stage 2 of the VMM backend (docs/design/0004-vmm-stage-2.md): the services
 # hosted WDM drivers import, each module built for the VxD and tested on the

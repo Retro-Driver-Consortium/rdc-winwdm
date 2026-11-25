@@ -33,10 +33,10 @@ VOID WkPlat31Exit(VOID);
 
 /* Get_Profile_String and Get_Next_Profile_String: the value, or NULL when
  * the carry is set. Initialisation services: Device_Init only. */
-typedef PCSTR (*WK_PROFILE_FIRST)(PCSTR section, PCSTR key);
-typedef PCSTR (*WK_PROFILE_NEXT)(PCSTR previous, PCSTR key);
-PCSTR WkVmm31ProfileFirst(PCSTR section, PCSTR key);
-PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key);
+typedef PCSTR (WK_CDECL *WK_PROFILE_FIRST)(PCSTR section, PCSTR key);
+typedef PCSTR (WK_CDECL *WK_PROFILE_NEXT)(PCSTR previous, PCSTR key);
+PCSTR WK_CDECL WkVmm31ProfileFirst(PCSTR section, PCSTR key);
+PCSTR WK_CDECL WkVmm31ProfileNext(PCSTR previous, PCSTR key);
 
 /* The Entry lines of SYSTEM.INI's [WINWDM] section into the settings
  * (vxd_ini31.c); the lines taken, *refused the lines that did not parse,
@@ -56,11 +56,11 @@ typedef struct {
     ULONG Eax, Ebx, Ecx, Edx;
     ULONG Ds;
 } WK_DOS31;
-ULONG WkDos31Int21(WK_DOS31 *registers);
+ULONG WK_CDECL WkDos31Int21(WK_DOS31 *registers);
 
 /* _Allocate_Global_V86_Data_Area (100A8h, Device_Init only): the linear
  * address of the area, 0 when none. vxd_plat31.asm. */
-ULONG_PTR WkVmm31GlobalV86(ULONG bytes, ULONG flags);
+ULONG_PTR WK_CDECL WkVmm31GlobalV86(ULONG bytes, ULONG flags);
 #define WK_GVDA_PARA_ALIGN 0x00000004UL   /* GVDAParaAlign, VMM.INC */
 #define WK_GVDA_ZERO_INIT  0x00000200UL   /* GVDAZeroInit, VMM.INC */
 
@@ -77,6 +77,6 @@ BOOLEAN WkPlat31ReadFile(PCSTR path, PUCHAR *bytes, PULONG size);
 /* VPICD 3.x calls its handler with the IRQ handle in EAX and no reference
  * data; this thunk passes the handle to WkIrqDispatchByHandle. */
 extern char WkVpicdHardwareThunk31[];
-int WkIrqDispatchByHandle(unsigned long handle);
+int WK_CDECL WkIrqDispatchByHandle(unsigned long handle);
 
 #endif

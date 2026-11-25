@@ -14,6 +14,7 @@
  * these. The layouts are WDK 7.1's (inc/ddk/wdm.h), the fully specified form
  * only: the only one this library takes, and the largest of the union. */
 #define CONNECT_FULLY_SPECIFIED 0x1
+#define CONNECT_MESSAGE_BASED 0x3
 typedef struct _IO_CONNECT_INTERRUPT_FULLY_SPECIFIED_PARAMETERS {
     PDEVICE_OBJECT PhysicalDeviceObject;
     PKINTERRUPT *InterruptObject;

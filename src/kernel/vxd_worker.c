@@ -1,16 +1,22 @@
 #include "queue.h"
+#include "wkcc.h"
 
 /* All supported VMM guests run on one processor. Preserve the caller's x86
  * interrupt-enable state across nested queue and cancel locks. */
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
-extern ULONG WkScheduleEvent(void);
-extern void WkCancelEvent(ULONG event);
-extern int WkVxdQuery(void);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
+extern ULONG WK_CDECL WkScheduleEvent(void);
+extern void WK_CDECL WkCancelEvent(ULONG event);
+extern int WK_CDECL WkVxdQuery(void);
 static KSPIN_LOCK cancelLock;
 static ULONG event;
 static BOOLEAN stopping;
 
+/* The VMM defines the routine the hosted drivers import; wkddk.h's macro of
+ * the same name, for the NT images under MSVC, is taken off here. */
+#ifdef KeInitializeSpinLock
+#undef KeInitializeSpinLock
+#endif
 VOID NTAPI KeInitializeSpinLock(PKSPIN_LOCK lock)
 {
     *lock = 0;
@@ -75,7 +81,7 @@ BOOLEAN WkWakeWorker(void)
     return scheduled;
 }
 
-int WkRunEvent(void)
+int WK_CDECL WkRunEvent(void)
 {
     KIRQL previous = WkMaskInterrupts();
     event = 0;

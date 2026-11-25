@@ -131,7 +131,7 @@ static BOOLEAN keyOf(T31NODE *node, unsigned long flags, PCSTR subkey, char *out
 
 /* ------------------------------------------------- the WK_TREE members */
 
-static WK_CONFIGRET locateDevNode(WK_DEVNODE *devnode, const char *id, unsigned long flags)
+static WK_CONFIGRET WK_CDECL locateDevNode(WK_DEVNODE *devnode, const char *id, unsigned long flags)
 {
     T31NODE *n;
     (void)flags;
@@ -141,7 +141,7 @@ static WK_CONFIGRET locateDevNode(WK_DEVNODE *devnode, const char *id, unsigned 
     return CR_NO_SUCH_DEVNODE;
 }
 
-static WK_CONFIGRET getDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags)
+static WK_CONFIGRET WK_CDECL getDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
     (void)flags;
@@ -167,7 +167,7 @@ static T31NODE *newNode(const char *id, T31NODE *parent)
     return n;
 }
 
-static WK_CONFIGRET createDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags)
+static WK_CONFIGRET WK_CDECL createDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags)
 {
     T31NODE *p = nodeOf(parent), *n;
     (void)flags;
@@ -181,7 +181,7 @@ static WK_CONFIGRET createDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNOD
 
 /* The manager has removed its own nodes of the subtree before it calls
  * this (vxd_pnp.c, removeNode); the tree forgets them, children first. */
-static WK_CONFIGRET removeSubTree(WK_DEVNODE devnode, unsigned long flags)
+static WK_CONFIGRET WK_CDECL removeSubTree(WK_DEVNODE devnode, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode), **link;
     (void)flags;
@@ -198,7 +198,7 @@ static WK_CONFIGRET removeSubTree(WK_DEVNODE devnode, unsigned long flags)
     return WK_CR_SUCCESS;
 }
 
-static WK_CONFIGRET registerDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
+static WK_CONFIGRET WK_CDECL registerDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
@@ -210,7 +210,7 @@ static WK_CONFIGRET registerDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER 
     return WK_CR_SUCCESS;
 }
 
-static WK_CONFIGRET registerEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
+static WK_CONFIGRET WK_CDECL registerEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
     (void)flags;
@@ -219,7 +219,7 @@ static WK_CONFIGRET registerEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER hand
     return WK_CR_SUCCESS;
 }
 
-static WK_CONFIGRET getAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags)
+static WK_CONFIGRET WK_CDECL getAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
     (void)flags;
@@ -229,7 +229,7 @@ static WK_CONFIGRET getAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE devnode, uns
     return WK_CR_SUCCESS;
 }
 
-static WK_CONFIGRET readRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+static WK_CONFIGRET WK_CDECL readRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, void *buffer, unsigned long *length, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
@@ -246,7 +246,7 @@ static WK_CONFIGRET readRegistryValue(WK_DEVNODE devnode, const char *subkey, co
     return found == type ? WK_CR_SUCCESS : WK_CR_FAILURE;
 }
 
-static WK_CONFIGRET writeRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+static WK_CONFIGRET WK_CDECL writeRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, const void *buffer, unsigned long length, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
@@ -261,7 +261,7 @@ static WK_CONFIGRET writeRegistryValue(WK_DEVNODE devnode, const char *subkey, c
     return r == WK_ERROR_SUCCESS ? WK_CR_SUCCESS : WK_CR_FAILURE;
 }
 
-static WK_CONFIGRET getDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
+static WK_CONFIGRET WK_CDECL getDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
     unsigned long length, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
@@ -273,7 +273,7 @@ static WK_CONFIGRET getDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *
     return WK_CR_SUCCESS;
 }
 
-static WK_CONFIGRET getDevNodeStatus(unsigned long *status, unsigned long *problem,
+static WK_CONFIGRET WK_CDECL getDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode);
@@ -288,7 +288,7 @@ static VOID give(T31NODE *n);
 
 /* CONFIGMG's reenumeration: the enumerator called, then each child it made
  * that the settings give a driver handed to the manager as a new devnode. */
-static WK_CONFIGRET reenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
+static WK_CONFIGRET WK_CDECL reenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
     T31NODE *n = nodeOf(devnode), *c;
     (void)flags;
@@ -301,7 +301,7 @@ static WK_CONFIGRET reenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 
 /* Windows 3.x has no Win32 program to ask for a removal (record 0029,
  * section 3.11): refused. */
-static WK_CONFIGRET queryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
+static WK_CONFIGRET WK_CDECL queryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
 {
     (void)devnode; (void)flags;
     return WK_CR_FAILURE;

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-A draft for the maintainers (roadmap task 4.5): the wording is not approved. What `WDMHOST.SYS`, the driver host, reads from the registry and writes into it, for an installer that installs a WDM driver to be hosted, as rdc-usb-windows' installer does (maintainers: "rdc-usb-windows installer writes them (Recommended)"). The form is design record 0003, section 3.12; the level settings are design record 0006.
+The wording is accepted as drafted (maintainers; roadmap task 4.5). What `WDMHOST.SYS`, the driver host, reads from the registry and writes into it, for an installer that installs a WDM driver to be hosted, as rdc-usb-windows' installer does (maintainers: "rdc-usb-windows installer writes them (Recommended)"). The form is design record 0003, section 3.12; the level settings are design record 0006.
 
 Every key named here is under `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`, unless it says otherwise.
 

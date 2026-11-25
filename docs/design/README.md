@@ -39,3 +39,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | proposed | 0.7 |
 | [0028](0028-kernel-images-with-msvc.md) | The kernel images built with MSVC 6.0 and the DDKs | proposed | 0.4, 0.7 |
 | [0029](0029-vmm-win32-gateway.md) | The gateway: Win32 programs reaching hosted drivers on Windows 95 | agreed (questions 181, 182, 187 and 188 the maintainers') | 3.4 |
+| [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | proposed | 6.2, 6.3, 6.4, 6.5 |

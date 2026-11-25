@@ -55,7 +55,7 @@ typedef struct _WK_THREAD {
     LONG Priority;
 } WK_THREAD;
 
-volatile KIRQL WkIrql;
+volatile KIRQL WkIrql = PASSIVE_LEVEL;
 
 static LIST_ENTRY dpcQueue;
 static LIST_ENTRY timerList;
@@ -75,7 +75,14 @@ static ULONG lastMilliseconds, wraps;
  * reader's loop sees a consistent value. */
 static volatile struct { ULONG LowPart; LONG High1Time; LONG High2Time; } tickCount;
 
-extern unsigned long long WhUnsignedDiv(unsigned long long, unsigned long long);
+extern WK_U64 WK_CDECL WhUnsignedDiv(WK_U64, WK_U64);
+
+/* The DPC's last field, which marks it queued: DpcData in the later DDKs,
+ * Lock in the Windows 2000 DDK's ntddk.h, the same pointer at the same
+ * offset. */
+#if defined(_MSC_VER)
+#define DpcData Lock
+#endif
 
 static VOID wake(WK_THREAD *thread, NTSTATUS status);
 static VOID cancelTimer(PKTIMER timer);
@@ -489,7 +496,7 @@ static NTSTATUS NTAPI keWaitForMultipleObjects(ULONG count, PVOID objects[], WAI
     PKWAIT_BLOCK blocks)
 {
     (void)reason; (void)mode; (void)alertable; (void)blocks;
-    return waitObjects(count, (DISPATCHER_HEADER **)objects, type == WaitAll, timeout);
+    return waitObjects(count, (DISPATCHER_HEADER **)objects, (BOOLEAN)(type == WaitAll), timeout);
 }
 
 static NTSTATUS NTAPI keWaitForMutexObject(PVOID object, KWAIT_REASON reason,
@@ -501,8 +508,8 @@ static NTSTATUS NTAPI keWaitForMutexObject(PVOID object, KWAIT_REASON reason,
 /* Events. */
 VOID NTAPI WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
 {
-    initHeader(&event->Header, type == SynchronizationEvent ? WK_TYPE_EVENT_SYNCHRONIZATION
-        : WK_TYPE_EVENT_NOTIFICATION, sizeof(KEVENT) / sizeof(LONG), state ? 1 : 0);
+    initHeader(&event->Header, (UCHAR)(type == SynchronizationEvent ? WK_TYPE_EVENT_SYNCHRONIZATION
+        : WK_TYPE_EVENT_NOTIFICATION), (UCHAR)(sizeof(KEVENT) / sizeof(LONG)), state ? 1 : 0);
 }
 
 LONG NTAPI WvKeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
@@ -661,8 +668,8 @@ static VOID armTimer(PKTIMER timer, ULONGLONG due)
 
 static VOID NTAPI keInitializeTimerEx(PKTIMER timer, TIMER_TYPE type)
 {
-    initHeader(&timer->Header, type == SynchronizationTimer ? WK_TYPE_TIMER_SYNCHRONIZATION
-        : WK_TYPE_TIMER_NOTIFICATION, sizeof(KTIMER) / sizeof(LONG), 0);
+    initHeader(&timer->Header, (UCHAR)(type == SynchronizationTimer ? WK_TYPE_TIMER_SYNCHRONIZATION
+        : WK_TYPE_TIMER_NOTIFICATION), (UCHAR)(sizeof(KTIMER) / sizeof(LONG)), 0);
     timer->DueTime.QuadPart = 0;
     timer->TimerListEntry.Flink = timer->TimerListEntry.Blink = NULL;
     timer->Dpc = NULL;
@@ -856,7 +863,7 @@ static NTSTATUS NTAPI zwYieldExecution(VOID)
     return keDelayExecutionThread(KernelMode, FALSE, &zero);
 }
 
-PVOID (*WkSchedWaitObject)(PVOID object, NTSTATUS *refusal);
+PVOID (*WkSchedWaitObject)(PVOID object, NTSTATUS *refusal) = NULL;
 
 static NTSTATUS NTAPI zwWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout)
 {

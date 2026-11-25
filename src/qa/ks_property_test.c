@@ -7,11 +7,13 @@ NTSTATUS WkStartKsFilter(PDRIVER_OBJECT driver);
 
 static const GUID pinCategory = {0x62011f10, 0x7422, 0x4189, {0x8a,1,2,3,4,5,6,7}};
 static const GUID nodeType = {0x62011f11, 0x7422, 0x4189, {0x8a,1,2,3,4,5,6,7}};
+/* KSIDENTIFIER: a structure around a union whose first member is the
+ * structure of Set, Id and Flags, in both DDKs; braced in full for C90. */
 static const KSPIN_INTERFACE streamInterface = {
-    .Set = {0x1a8766a0,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, .Id = KSINTERFACE_STANDARD_STREAMING
+    {{{0x1a8766a0,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, KSINTERFACE_STANDARD_STREAMING, 0}}
 };
 static const KSPIN_MEDIUM deviceMedium = {
-    .Set = {0x4747b320,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, .Id = KSMEDIUM_STANDARD_DEVIO
+    {{{0x4747b320,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, KSMEDIUM_STANDARD_DEVIO, 0}}
 };
 static const KSTOPOLOGY_CONNECTION connection = {KSFILTER_NODE, 1, 0, 0};
 

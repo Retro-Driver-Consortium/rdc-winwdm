@@ -9,8 +9,8 @@
 static volatile ULONG occupied;
 
 #ifdef WK_VMM
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL irql);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL irql);
 #else
 /* NT 3.1's PC HAL exposes HalGetBusData but has no PCI bus handler.
  * The pre-XP DDK declares KeNumberProcessors through the import pointer:
