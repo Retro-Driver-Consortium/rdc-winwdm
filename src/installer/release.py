@@ -21,7 +21,7 @@ project = source.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("destination", type=Path, nargs="?", help="optional ZIP output")
 args = parser.parse_args()
-outputs = [Path(name) for name in ("WINWDM.IMA", "libwinwdm.a", "libwinwdm-vmm.a", "KITCHK.EXE")]
+outputs = [Path(name) for name in ("WIN3.IMA", "NT3.IMA", "DESKTOP.IMA", "libwinwdm.a", "libwinwdm-vmm.a", "KITCHK.EXE")]
 for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
     outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver)]
     outputs += [Path(platform) / (stem + Path(driver).suffix) for stem in ("W100","W105","W110","W120","W130")]

@@ -20,9 +20,8 @@ def main():
     parser.add_argument("installed_disk", type=Path)
     parser.add_argument("overlay", type=Path, help="create once, reuse after reboot")
     project = Path(__file__).resolve().parents[2]
-    media = project / "bin" / "WINWDM.IMA"
-    parser.add_argument("--media", type=Path, default=media if media.is_file() else
-                        project / "src" / "build" / "WINWDM.IMA")
+    parser.add_argument("--media", type=Path, help="the kit floppy image; default: the system's edition image "
+                        "(WIN3.IMA, NT3.IMA or DESKTOP.IMA, question 133) from bin/, else build/")
     parser.add_argument("--boot-floppy", type=Path, help="optional raw DOS boot floppy in A:")
     parser.add_argument("--chs", nargs=3, metavar=("CYLS", "HEADS", "SECS"), type=int,
                         help="match the installed IDE drive's BIOS geometry")
@@ -32,6 +31,11 @@ def main():
     parser.add_argument("--usb-audio", metavar="WAV", type=Path,
                         help="attach QEMU USB Audio on port 1 and record this boot to a new WAV file")
     args = parser.parse_args()
+    if args.media is None:
+        edition = {"win3": "WIN3", "nt31": "NT3", "nt35": "NT3", "nt351": "NT3"}.get(args.system, "DESKTOP")
+        args.media = project / "bin" / (edition + ".IMA")
+        if not args.media.is_file():
+            args.media = project / "src" / "build" / (edition + ".IMA")
     env = os.environ.copy()
     firmware = []
     cloud = Path(env.get("WDM_TOOLS", "/workspace/.wdm-tools")) / "root/usr"

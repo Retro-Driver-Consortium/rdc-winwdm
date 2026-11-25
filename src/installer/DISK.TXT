@@ -1,7 +1,9 @@
 WINWDM
 Development build for 32-bit x86
 
-Run the installer for this computer:
+The kit comes on three 1.44 MB disks, one for each kind of computer. This
+disk holds one of these installers; run the one for this computer from the
+disk that holds it:
 
   WIN3\SETUP.EXE      Windows 3.0 / 3.1x, 386 enhanced mode
   NT3\SETUP.EXE       Windows NT 3.x, Program Manager
@@ -18,7 +20,7 @@ systems, use the Info desktop shortcut and Add/Remove Programs.
 The NT backend installs WINWDM.SYS. The enhanced-mode backend installs
 WINWDM.386. See README.md for implemented APIs and vendor driver coverage.
 
-HOST holds the WDM driver host for Windows NT 3.1 - 4.0, which runs
+HOST, on the NT3 disk, holds the WDM driver host for Windows NT 3.1 - 4.0, which runs
 unchanged WDM .SYS drivers (for example PortCls audio drivers):
 
   HOST\HOSTCTL install NAME C:\DRIVERS\NAME.SYS /inf C:\DRIVERS\NAME.INF

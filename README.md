@@ -12,13 +12,13 @@ Installers and SDK archives are in [bin](bin/). The source, build scripts and QE
 
 ## Install
 
-Mount `bin/WINWDM.IMA` as a 1.44 MB floppy in a running Windows guest. Choose the installer for its shell.
+The kit comes as three 1.44 MB floppy images, one for each kind of Windows guest: `bin/WIN3.IMA`, `bin/NT3.IMA` and `bin/DESKTOP.IMA`. In a running Windows guest, mount the image the first column of the table names and choose the installer for its shell.
 
 | Windows guest | Setup path on A: | Access after installation |
 | --- | --- | --- |
-| Windows 3.0 or 3.1x in 386 enhanced mode | `A:\WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
-| Windows NT 3.1, 3.50 or 3.51 with Program Manager | `A:\NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
-| Windows 95, 98 FE or NT 4.0 with Explorer | `A:\DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
+| Windows 3.0 or 3.1x in 386 enhanced mode (`WIN3.IMA`) | `A:\WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
+| Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3.IMA`) | `A:\NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
+| Windows 95, 98 FE or NT 4.0 with Explorer (`DESKTOP.IMA`) | `A:\DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
 
 Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page. Setup installs one target-specific kernel image under the standard driver filename. Version 6.0 is the default. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. WINWDM Info queries the active kernel to display the selection.
 
@@ -129,7 +129,7 @@ The native QA executable `bin/KITCHK.EXE /pci=1.00` requires the named target an
 
 ## Build on Linux
 
-From the WINWDM directory in the provisioned cloud workspace, run `sh src/installer/cloud-build.sh` to rebuild the kit, verify the floppy and stage the deliverables in `bin/`. Set `WDM_TOOLS` if the provisioned tool tree was moved.
+From the WINWDM directory in the provisioned cloud workspace, run `sh src/installer/cloud-build.sh` to rebuild the kit, verify the three floppy images and stage the deliverables in `bin/`. Set `WDM_TOOLS` if the provisioned tool tree was moved.
 
 Install GNU Make, a host C compiler, Python 3, i686 MinGW-w64 GCC/binutils and DDK headers, NASM, JWlink, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
 
@@ -143,7 +143,7 @@ python3 installer/release.py
 
 Override `CC32`, `DDK_INCLUDE` and `JWLINK` on the Make command line when the tools live outside the defaults. The tested toolchain used MinGW-w64 headers 12, GCC 14, NASM 2.16.03, and JWlink revision `c1d62bc567324c144da7be7bab9d2bda96aa1bb3`. The version constants come from the Microsoft header. The actual x86 compilation uses the MinGW DDK declarations. Intermediate build files appear under `src/build/`.
 
-The bitmap library also has C linkage for C++ callers. When including the MinGW-w64 12 DDK in a C++ translation unit, define `__INTRINSIC_DEFINED_InterlockedBitTestAndSet` and `__INTRINSIC_DEFINED_InterlockedBitTestAndReset` on the compiler command line to avoid duplicate declarations in those headers. From the project directory run `python3 src/installer/release.py WINWDM-X86.zip` after the build to bundle the installers, floppy, library, source tree and test evidence.
+The bitmap library also has C linkage for C++ callers. When including the MinGW-w64 12 DDK in a C++ translation unit, define `__INTRINSIC_DEFINED_InterlockedBitTestAndSet` and `__INTRINSIC_DEFINED_InterlockedBitTestAndReset` on the compiler command line to avoid duplicate declarations in those headers. From the project directory run `python3 src/installer/release.py WINWDM-X86.zip` after the build to bundle the installers, the three floppy images, library, source tree and test evidence.
 
 The i386 NSIS stub and plugins matter on a Pentium. Some packaged x86 ANSI builds emit CMOV instructions. On Linux with the NSIS 3.11 source, a MinGW-w64 cross compiler and SCons, apply `src/installer/nsis-i386.patch` in the NSIS source tree and run the following command.
 
@@ -166,7 +166,7 @@ python3 src/qa/qemu_guest.py win98fe win98FE_AHCI_test_1.vhd win98fe-test.qcow2 
 python3 src/qa/qemu_guest.py win3 win31-installed.img win31-test.qcow2 --boot-floppy dos.img --chs 128 16 63
 ```
 
-The launcher attaches the kit floppy read-only. Add `--headless` to open the QEMU monitor in the terminal. Use `screendump screen.ppm` there to capture the guest and `quit` to close QEMU. The development archive contains the kit and its test evidence. Supply an OS disk for each guest. The [guest test matrix](src/qa/RESULTS.md) records which systems actually booted and which flows ran.
+The launcher attaches the guest's edition floppy image (`WIN3.IMA`, `NT3.IMA` or `DESKTOP.IMA`; `--media` names another) read-only. Add `--headless` to open the QEMU monitor in the terminal. Use `screendump screen.ppm` there to capture the guest and `quit` to close QEMU. The development archive contains the kit and its test evidence. Supply an OS disk for each guest. The [guest test matrix](src/qa/RESULTS.md) records which systems actually booted and which flows ran.
 
 For USB audio on Windows 98 FE, copy `bin/FEAUDIO/QEMUAUD.INF` into the guest's Windows INF directory before attaching QEMU's USB audio device. This optional file matches VID 46F4 and PID 0002 to the audio class driver on the original FE media. Supply that media if Windows asks for files. Boot with `--usb-audio playback.wav` using a new WAV filename for each run. To repeat the measurement, build `build/W9DEVS.EXE` and `build/ICHWAVE.EXE`, run each with `/usb` in the guest, close QEMU and run `python3 src/qa/ich_wave_capture.py playback.wav` on the host. [Guest report, binary checks and recording measurements](src/qa/evidence/win98fe-usb-audio.txt)
 
