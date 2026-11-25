@@ -155,7 +155,9 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
     return STATUS_SUCCESS;
 }
 
-PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
+/* depth: how many forwarders into a usbd.sys file this lookup is inside, so
+ * that a chain of them ends (design record 0024, section 3.1). */
+static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal, unsigned depth)
 {
     PIMAGE_NT_HEADERS nt = headers(module->Base);
     PIMAGE_DATA_DIRECTORY dir;
@@ -211,9 +213,20 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
         WhCopy(dll + n, ".sys", 5);
         if (!WhStrICmp(dll, "ntoskrnl.sys")) WhCopy(dll, "ntoskrnl.exe", 13);
         if (!WhStrICmp(dll, "hal.sys")) WhCopy(dll, "hal.dll", 8);
+        /* Into usbd.sys where a file of it is used: that file's export alone,
+         * never the host's table, so that a file is never mixed with it. */
+        if (WhDepFileFirst(dll) && !WhHookedModule(dll)) {
+            WH_MODULE *file = WhFindModule(dll);
+            if (file) return depth < 8 ? moduleExport(file, dot + 1, 0, FALSE, depth + 1) : NULL;
+        }
         return WhResolveImport(dll, dot + 1);
     }
     return module->Base + rva;
+}
+
+PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
+{
+    return moduleExport(module, name, ordinal, byOrdinal, 0);
 }
 
 PVOID WhSystemRoutine(const char *name)
@@ -460,9 +473,20 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN d
     UNICODE_STRING u;
     WH_MODULE *m;
     ULONG i, cut = 0, n;
-    NTSTATUS status, first;
+    NTSTATUS status, first, besideStatus = STATUS_SUCCESS;
+    ULONG length;
     n = from->Length / 2u;
-    for (i = 0; i < n && i < 200; ++i) { beside[i] = from->Buffer[i]; if (beside[i] == L'\\') cut = i + 1; }
+    /* The importing image's folder: up to its last backslash, over the whole
+     * path; a folder and name that do not fit are refused (not absent), never
+     * cut short into another folder (record 0024, section 3.1). */
+    length = 0;
+    while (dll[length]) ++length;
+    {
+        int fits;
+        cut = WhDepFolderEnd((const unsigned short *)from->Buffer, n, length, 250, &fits);
+        if (!fits) { besideStatus = STATUS_NAME_TOO_LONG; cut = 0; }
+    }
+    for (i = 0; i < cut; ++i) beside[i] = from->Buffer[i];
     /* A library answers for itself, from its own entry (its name without
      * the extension), the system-wide value or automatic: it inherits from
      * none of its users (design record 0006, section 3, point 5). */
@@ -477,10 +501,12 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN d
     for (i = 0; dll[i] && n + i < 250; ++i) drivers[n + i] = (WCHAR)dll[i];
     drivers[n + i] = 0;
     RtlInitUnicodeString(&u, driversFirst ? drivers : beside);
-    status = first = WhLoadImage(&u, dll, &m);
+    if (!driversFirst && !NT_SUCCESS(besideStatus)) status = first = besideStatus;
+    else status = first = WhLoadImage(&u, dll, &m);
     if (!NT_SUCCESS(status) && WhDepTryNext(driversFirst, (unsigned long)status)) {
         RtlInitUnicodeString(&u, driversFirst ? beside : drivers);
-        status = WhLoadImage(&u, dll, &m);
+        if (driversFirst && !NT_SUCCESS(besideStatus)) status = besideStatus;
+        else status = WhLoadImage(&u, dll, &m);
         /* Found in neither: said as absent; found in the second and refused:
          * that failure. */
         if (driversFirst && !NT_SUCCESS(status) && WhDepAbsent((unsigned long)status)) status = STATUS_OBJECT_NAME_NOT_FOUND;

@@ -39,14 +39,15 @@ typedef struct _WK_LIBRARY {
 
 /* What the loader gives. Allocate gives a zeroed block that is never freed
  * (a library's record); Read returns the whole file's bytes (freed by Free)
- * or 0; Exceptions is nonzero for an image record 0007's check refuses; Map
+ * or 0, and sets *found nonzero where the file was opened (0 then means it was
+ * there and not read whole: empty, over the limit, no pool, a short read); Exceptions is nonzero for an image record 0007's check refuses; Map
  * maps, relocates and links bytes, loading the libraries it imports at depth,
  * and returns 0 with the count of names it could not link, or a failure;
  * Unmap gives a mapping back; Initialize calls a DllInitialize and returns its
  * status; Log writes one line about a library. */
 typedef struct {
     void *(*Allocate)(void *context, unsigned long bytes);
-    unsigned char *(*Read)(void *context, const char *path, unsigned long limit, unsigned long *size);
+    unsigned char *(*Read)(void *context, const char *path, unsigned long limit, unsigned long *size, int *found);
     void (*Free)(void *context, unsigned char *bytes);
     int (*Exceptions)(void *context, const unsigned char *bytes, unsigned long size);
     long (*Map)(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
@@ -216,9 +217,11 @@ static inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *u
 
 /* The library an import of name is linked to, loaded if need be, or 0: then
  * every name of it is missing for the importer. folders lists where its file
- * is looked for, in order, ended by 0 (WkLibFolders): the first file read
- * whole is the one mapped, and one read but refused is not passed over for
- * the next folder's (record 0024, question 143's rule on the VMM backend). Libraries are loaded by one
+ * is looked for, in order, ended by 0 (WkLibFolders): only a folder where the
+ * file is absent passes to the next; the first file found is the one used,
+ * and one found but not read whole, or read and refused, is not passed over
+ * for the next folder's (record 0024, question 143's rule on the VMM
+ * backend). Libraries are loaded by one
  * thread only, stage 2's Plug and Play thread; elsewhere (mayLoad 0, the
  * first stage) one already loaded is given and none is loaded, and nothing is
  * recorded. A library that is being loaded is an import cycle: it is not
@@ -231,7 +234,7 @@ static inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, con
     char path[WK_LIB_PATH_CHARS];
     unsigned long size = 0, missing = 0, used = 0, length, i, f;
     unsigned char *bytes = 0;
-    int fits = 1;
+    int fits = 1, found = 0;
     void *routine;
     int forwarded;
     long status;
@@ -264,16 +267,17 @@ static inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, con
     library->Next = *list;
     *list = library;
     if (library->State == WK_LIB_REFUSED) { calls->Log(context, name, "its path is too long: refused"); return 0; }
-    for (f = 0; !bytes && f < WK_LIB_FOLDERS && folders[f]; ++f) {
+    for (f = 0; !bytes && !found && f < WK_LIB_FOLDERS && folders[f]; ++f) {
         used = 0;
         WkLibCopy(path, sizeof(path), &used, folders[f]);
         WkLibCopy(path, sizeof(path), &used, name);
-        bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size);
+        bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size, &found);
     }
     if (!bytes) {
         library->State = WK_LIB_REFUSED;
-        calls->Log(context, name, f > 1 ? "not found or not read in any of its folders: refused"
-                                        : "not found or not read in WINWDM's folder: refused");
+        if (found && folders[1]) calls->Log(context, name, "found and not read whole (empty, too large or a short read): refused");
+        else calls->Log(context, name, f > 1 ? "not found in any of its folders: refused"
+                                             : "not found or not read in WINWDM's folder: refused");
         return 0;
     }
     if (folders[1]) {

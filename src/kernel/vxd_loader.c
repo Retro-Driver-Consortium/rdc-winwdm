@@ -215,7 +215,7 @@ static const WK_EXPORT *const stage2Exports[] = {
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
  * supplement registers its Plug and Play calls, imported by that supplement's
  * USBD.SYS (IoInvalidateDeviceRelations, IoOpenDeviceRegistryKey), so that
- * file links when it is the usbd.sys found (design record 0024, question 146):
+ * file links when it is the usbd.sys found (design record 0024, question 145):
  * answered by the kernel's names. */
 static PVOID ntpnpLookup(const char *name)
 {
@@ -276,11 +276,12 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
 static void *libAllocate(void *context, unsigned long bytes) { (void)context; return WkPoolAllocate(bytes); }
 static void libFree(void *context, unsigned char *bytes) { (void)context; WkPoolFree(bytes); }
 
-static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size)
+static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size, int *found)
 {
     ULONG file = WkImageFileOpen(path), done = 0;
     PUCHAR bytes = NULL;
     (void)context;
+    *found = file != 0;
     if (!file) return NULL;
     *size = WkImageFileSize(file);
     if (*size && *size <= limit) bytes = WkPoolAllocate(*size);

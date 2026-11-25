@@ -191,9 +191,10 @@ typedef struct {
     const char *ForwardInit;                /* a file whose DllInitialize is forwarded */
     const char *MissingIn;                  /* a folder in which no file is found */
     const char *ExceptionsIn;               /* a folder whose files use structured exceptions */
+    const char *ShortIn;                    /* a folder whose files open and are not read whole */
     long InitStatus;
     int FailAllocate;
-    int Reads, Frees, Maps, Unmaps, Inits, Allocations, Logs;
+    int Reads, Frees, Maps, Unmaps, Inits, Allocations, Logs, Opened;
     unsigned LastDepth;
     char LastPath[WK_LIB_PATH_CHARS];
     char LastLog[WK_LIB_PATH_CHARS + 64];
@@ -205,13 +206,16 @@ static WORLD world;
 
 static void *tAllocate(void *c, unsigned long n) { (void)c; if (world.FailAllocate) return NULL; ++world.Allocations; return calloc(1, n); }
 static int named(const char *path, const char *name) { size_t a = strlen(path), b = name ? strlen(name) : 0; return name && a >= b && !strcmp(path + a - b, name); }
-static unsigned char *tRead(void *c, const char *path, unsigned long limit, unsigned long *size)
+static unsigned char *tRead(void *c, const char *path, unsigned long limit, unsigned long *size, int *found)
 {
     (void)c;
     CHECK(limit == WK_LIB_FILE_LIMIT);
     strcpy(world.LastPath, path);
+    *found = 0;
     if (named(path, world.Missing)) return NULL;
     if (world.MissingIn && !strncmp(path, world.MissingIn, strlen(world.MissingIn))) return NULL;
+    *found = 1;
+    if (world.ShortIn && !strncmp(path, world.ShortIn, strlen(world.ShortIn))) { ++world.Opened; return NULL; }
     ++world.Reads;
     *size = IMAGE_BYTES;
     {
@@ -443,6 +447,26 @@ static void testSystemFolders(void)
     reads = world.Reads;
     CHECK(reads == 1 && world.Maps == 0 && world.Frees == 1 && strstr(world.LastLog, "structured exceptions"));
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Reads == reads);
+
+    /* Found in SYSTEM32\DRIVERS and not read whole (too large, a short
+     * read): refused there, SYSTEM's and WINWDM's not read, kept refused. */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.ShortIn = drivers;
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    CHECK(world.Opened == 1 && world.Reads == 0 && strstr(world.LastLog, "not read whole") != NULL);
+    CHECK(!strcmp(world.LastPath, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\usbd.sys"));
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Opened == 1);
+    /* Absent in SYSTEM32\DRIVERS, not read whole in SYSTEM: refused there,
+     * WINWDM's not read. */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.MissingIn = drivers;
+    world.ShortIn = system;
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Opened == 1);
+    CHECK(!strcmp(world.LastPath, "C:\\WINDOWS\\SYSTEM\\usbd.sys"));
 
     /* A folder whose path does not fit refuses the library, whichever
      * folder would have given it. */

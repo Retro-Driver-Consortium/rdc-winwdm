@@ -182,6 +182,31 @@ static void dependencies(void)
     }
     CHECK(!WhDepAbsent(0) && WhDepAnswer(1, 1, 0) == WH_DEP_FILE && WhDepAnswer(0, 1, 0) == WH_DEP_FILE);
     CHECK(WhDepAnswer(1, 1, 0xC0000034UL) == WH_DEP_FILE);
+    /* The importing image's folder, over the whole path. */
+    {
+        static unsigned short path[400];
+        unsigned long n, cut;
+        int fits = 7;
+        for (n = 0; n < 300; ++n) path[n] = 'a';
+        path[0] = '\\';
+        path[260] = '\\';
+        /* A last backslash past the 200th character is found (it was not). */
+        cut = WhDepFolderEnd(path, 300, 8, 250, &fits);
+        CHECK(cut == 261 && !fits);
+        /* At the limit: a folder of 241 and a name of 8 fit in 250, 242 do not. */
+        path[260] = 'a';
+        path[240] = '\\';
+        CHECK(WhDepFolderEnd(path, 300, 8, 250, &fits) == 241 && fits);
+        path[240] = 'a';
+        path[241] = '\\';
+        CHECK(WhDepFolderEnd(path, 300, 8, 250, &fits) == 242 && !fits);
+        /* No backslash: no folder, the name alone. */
+        for (n = 0; n < 20; ++n) path[n] = 'b';
+        CHECK(WhDepFolderEnd(path, 20, 8, 250, &fits) == 0 && fits);
+        path[5] = '\\';
+        CHECK(WhDepFolderEnd(path, 20, 8, 250, &fits) == 6 && fits);
+        CHECK(WhDepFolderEnd(path, 0, 8, 250, &fits) == 0 && fits);
+    }
 }
 
 int main(void)

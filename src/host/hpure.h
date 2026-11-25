@@ -108,6 +108,21 @@ static inline int WhDepTryNext(int fileFirst, unsigned long status)
     return fileFirst ? WhDepAbsent(status) : 1;
 }
 
+/* The length of the importing image's folder in path (chars characters),
+ * up to and with its last backslash, read over the whole path; 0 where it
+ * has none. *fits is nonzero when that folder and a name of nameChars
+ * characters fit in limit characters with a terminator to spare: where they
+ * do not, the file beside the image is not looked for under a shortened
+ * path, which would name another folder (design record 0024, section 3.1). */
+static inline unsigned long WhDepFolderEnd(const unsigned short *path, unsigned long chars, unsigned long nameChars,
+    unsigned long limit, int *fits)
+{
+    unsigned long i, cut = 0;
+    for (i = 0; i < chars; ++i) if (path[i] == '\\') cut = i + 1;
+    *fits = cut + nameChars < limit;
+    return cut;
+}
+
 /* What answers the module's names: the file when one was loaded; for usbd.sys
  * with no file in any folder, the host's table; else nothing, its names
  * unlinked and the importer refused. Never a mix of the two. */
