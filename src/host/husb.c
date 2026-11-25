@@ -753,7 +753,7 @@ void WhWinUsbRead(struct WH_WINUSB *w)
     w->DisableTbt = WhWinUsbSetting(winUsbValue(parameters, parametersKind, L"DisableTbt"),
                                     winUsbValue(service, serviceKind, L"DisableTbt"), &fromService);
     if (WhWinUsbLoaded(deviceKind) && (w->DisableControllers != WH_WINUSB_NOT_SET || w->DisableTbt != WH_WINUSB_NOT_SET)) {
-        WhLog("host: WINUSB started before the host (its device lookup gave %x): its settings are taken as not set\n",
+        WhLog("host: WINUSB may have started before the host (its device lookup gave %x): its settings are taken as not set\n",
               status);
         w->DisableControllers = w->DisableTbt = WH_WINUSB_NOT_SET;
     }
@@ -761,7 +761,9 @@ void WhWinUsbRead(struct WH_WINUSB *w)
     if (service) ZwClose(service);
     if (w->Present)
         WhLog("host: WINUSB is %s; its DisableControllers %x, DisableTbt %x (ffffffff: not set)\n",
-              WhWinUsbLoaded(deviceKind) ? "loaded" : "installed to start, or its key not readable",
+              deviceKind == WH_REG_VALUE ? "loaded" :
+              deviceKind == WH_REG_UNKNOWN ? "of uncertain state (its device lookup failed)" :
+              "installed to start, or its key not readable",
               w->DisableControllers, w->DisableTbt);
 }
 

@@ -6,7 +6,7 @@ What was run for design record 0026 (roadmap task 4.4): which PCI functions the 
 
 ## 1. Host tests
 
-`make check imports` in `src` under WSL 2 (`gcc` 15.2.0, GNU Make 4.4.1), on a copy of the branch's `src` and `scripts`: `make` exited 0. `htree_test` printed "Driver host tree: 109 checks of driver ranks, key names, the PCI walk through bridges, BAR decoding, teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed." (73 before; the 36 added are `testWinUsb`'s, the sixty-four cases of the four controller kinds against the sixteen `DisableControllers` masks counted as one). `check-imports` printed "check-imports: 20 images, 0 failed", `WDMHOST.SYS` with 96 imports within its list: reading WINUSB's keys and the tick count needs no import the host did not have.
+`make check imports` in `src` under WSL 2 (`gcc` 15.2.0, GNU Make 4.4.1), on a copy of the branch's `src` and `scripts`: `make` exited 0. `htree_test` printed "Driver host tree: 109 checks of driver ranks, key names, the PCI walk through bridges, BAR decoding, teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed." (73 before; the 36 added are `testWinUsb`'s, the sixty-four cases of the four controller kinds against the sixteen `DisableControllers` masks counted as one). `check-imports` printed "check-imports: 20 images, 0 failed", `WDMHOST.SYS` with 96 imports within its list: looking up WINUSB's client device and reading its keys needs no import the host did not have.
 
 ## 2. Altered copies
 
@@ -17,10 +17,10 @@ Each copy changes one rule of `src/host/htree.c` in a fresh copy of `src` and bu
 | a UHCI controller WINUSB's whatever `DisableControllers` says | 1 |
 | `DisableControllers` read with xHCI on the EHCI bit | 3 |
 | USB4 host interfaces left to the host | 2 |
-| Intel functions of class 0880 left to the host | 2 |
+| Intel functions of class 0880 left to the host | 3 |
 | WINUSB's table of Intel IDs not used | 2 |
-| the three IDs shared with bridges taken at any class | 2 |
-| `DisableTbt` ignored | 3 |
+| the three IDs shared with bridges taken at any class | 3 |
+| `DisableTbt` ignored | 4 |
 | every vendor's function of class 0880 taken | 1 |
 | a controller of the four kinds not tested against the host-interface rule | 1 |
 | WINUSB present only by its device | 6 |
