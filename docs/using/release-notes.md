@@ -20,8 +20,8 @@ These parts were not tried in the systems named, or not tried at all, in this re
 
 ### Windows 95
 
-- Reading and writing files for a hosted driver was tried on Windows 95 OSR2 only; Windows 95 retail was not tried.
-- A hosted USB controller driver was tried on Windows 95 OSR2 with a device; removing a device, stopping or restarting it, shutdown, a class driver on a device, and Windows 95 retail with a hosted driver were not tried.
+- Reading a hosted driver's image was tried on Windows 95 OSR2 only; a file of the system's opened, read or written by a hosted driver was not tried, and Windows 95 retail was not tried.
+- A hosted USB controller driver was tried on Windows 95 OSR2 with a device, and on that system a class driver on a USB keyboard was loaded and started; using the keyboard was not tried. Removing a device, stopping or restarting it, shutdown, and Windows 95 retail with a hosted driver were not tried.
 - The gateway that lets a Windows program reach a hosted driver was not tried on Windows 95.
 - The class module that stands in where a system has no PORTCLS of its own was not tried on Windows 95.
 
