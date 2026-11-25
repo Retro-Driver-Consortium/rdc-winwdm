@@ -13,9 +13,9 @@ What was read for design record 0024: on NT `usbd.sys` from a file in `System32\
 - `hpure_test`: "PASS: 68 checks of the driver host's pure pieces" (24 on `dev` at `33c28af`, run the same way): which module is file-first, the three absent statuses passing to the next folder and, in both, to the table, seven other failures not passed over for `usbd.sys` and refused, other libraries as before, the importing image's folder over the whole path and at the 250-character limit.
 - `vmm_modlib_test`: "PASS: 173 library checks" (121 on `dev` at `33c28af`): the system's folders, the folder list for `usbd.sys` and for other names, `usbd.sys` found in each of its three folders in turn, absent in all three and kept refused, read and refused in the first with no second read, opened and not read whole with no later folder read, a folder too long, no folder listed.
 
-The images linked; `check-imports.py`: "20 images, 0 failed". `WINWDM.386` SHA-256 `5c22ab191db8faecae85b7224068a42756ea166c8b602e3f6a112fd24522e930`, `WDMHOST.SYS` `cb0d74f1553225f25bfb5a43f8191991d696a3485158d780760e25a2c4d471cb` (as built; the build is not yet reproducible, task 0.7). `scripts/check-text.py`: OK.
+The images linked; `check-imports.py`: "20 images, 0 failed". `WINWDM.386` SHA-256 `5c22ab191db8faecae85b7224068a42756ea166c8b602e3f6a112fd24522e930`, `WDMHOST.SYS` `e94bb009c891cc833341c2f6e61570682c30e934b47ee6361d106698a0514cad` (as built; the build is not yet reproducible, task 0.7). `scripts/check-text.py`: OK.
 
-Not run on the build host: `link`, `loadDependency` and the forwarder rule of `WhModuleExport` in `hload.c`, and the loader's folder list and read in `vxd_loader.c`, which call the system; only the pure routines they call are tested.
+Not run on the build host: `link`, `loadDependency` and the forwarder rule of `WhModuleExport` (a chain through a `usbd.sys` file not followed past it) in `hload.c`, and the loader's folder list and read in `vxd_loader.c`, which call the system; only the pure routines they call are tested.
 
 ## 2. Altered copies
 

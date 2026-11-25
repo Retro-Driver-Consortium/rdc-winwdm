@@ -155,9 +155,11 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
     return STATUS_SUCCESS;
 }
 
-/* depth: how many forwarders into a usbd.sys file this lookup is inside, so
- * that a chain of them ends (design record 0024, section 3.1). */
-static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal, unsigned depth)
+/* follow: whether an export that is a forwarder is followed. A lookup that
+ * a forwarder into a usbd.sys file makes does not follow a second one, so
+ * that no chain of forwarders through that file recurses (design record
+ * 0024, section 3.1). */
+static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal, BOOLEAN follow)
 {
     PIMAGE_NT_HEADERS nt = headers(module->Base);
     PIMAGE_DATA_DIRECTORY dir;
@@ -204,6 +206,7 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
     if (!rva) return NULL;
     if (rva >= dir->VirtualAddress && rva < dir->VirtualAddress + dir->Size) {
         char dll[WH_MAX_NAME];
+        if (!follow) return NULL;
         const char *forward = (const char *)(module->Base + rva), *dot = forward;
         ULONG n;
         while (*dot && *dot != '.') ++dot;
@@ -217,7 +220,7 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
          * never the host's table, so that a file is never mixed with it. */
         if (WhDepFileFirst(dll) && !WhHookedModule(dll)) {
             WH_MODULE *file = WhFindModule(dll);
-            if (file) return depth < 8 ? moduleExport(file, dot + 1, 0, FALSE, depth + 1) : NULL;
+            if (file) return moduleExport(file, dot + 1, 0, FALSE, FALSE);
         }
         return WhResolveImport(dll, dot + 1);
     }
@@ -226,7 +229,7 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
 
 PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
 {
-    return moduleExport(module, name, ordinal, byOrdinal, 0);
+    return moduleExport(module, name, ordinal, byOrdinal, TRUE);
 }
 
 PVOID WhSystemRoutine(const char *name)
