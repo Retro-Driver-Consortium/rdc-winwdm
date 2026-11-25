@@ -27,14 +27,14 @@ The rebuilt programs, this build (a Win32 image's bytes carry the link time stam
 | `WIN3/SETUP.EXE` | 15974 | `3784afd4fd932265ca1b08763df47e2b50061a3338f60d75fba52668ed2f00da` | 28878 |
 | `WIN3/INFO.EXE` | 5958 | `4eec48172fe32b522da7be54dd290004a9a4619b79b0e9061b56ece86b39d3f9` | 7026 |
 | `WIN3/UNINST.EXE` | 15600 | `5180e07c350da42693e368297c4317b12f1948b196bd639276af3c7bb2446b5d` | 28498 |
-| `NT3/SETUP.EXE` | 17920 | `496d78a66760168754b724e0749b4f1df502b3579e0db2177b1b3078d27b537c` | 44032 |
-| `NT3/INFO.EXE` | 15872 | `c49cb69caeeb3e92d410dfb2847ccf152896709c423767c0d913b5c7a4948801` | 34304 |
-| `NT3/UNINST.EXE` | 17408 | `9521da4796b9324c2dc9747b82299bd13806d075bd16925681f4e6295284b96d` | 43520 |
-| `NT3/NTSVC.EXE` | 4608 | `7b6d4d20c90241539aa1600b9c70ee422b19276268f1d3cd79ee58da27083660` | (not in `bin/`) |
-| `KITCHK.EXE` | 9216 | `a2f8c8cb36f79eaa6e13ca2a7347afca57cd0ff0ce429bdd83ff19c7c8865928` | 33280 |
-| `HOSTCTL.EXE` | 37376 | `f80020a865fe47979da260dcbcf12fe2bd0c7904527c91f9b312fa4bfe65b491` | 70656 |
-| `WAVETEST.EXE` | 13824 | `8a7144dd88474752d334f6a376dd170b8b02ecb5420d59a4848d681abcbfe752` | 45056 |
-| `WDMWAVE.DLL` | 15360 | `178280bb0ce19c226a5cf1e9616d5d790f3295e72f4cc9c37a37cd5627745554` | 36352 |
+| `NT3/SETUP.EXE` | 17920 | `441ef37467b73a048c2a7b7a1585c0ad3b83afdf0a19c2ca81365aae64d75b3c` | 44032 |
+| `NT3/INFO.EXE` | 15872 | `657afd7bdd7034d9749ca7fb9343c56985dcb69cd453a2c75e76fa5584894b25` | 34304 |
+| `NT3/UNINST.EXE` | 17408 | `99af90764880940e317976f4bff52b6ce8e474cf7f83b2dfc43c403492aedf6a` | 43520 |
+| `NT3/NTSVC.EXE` | 4608 | `148a4b525e9ab9e639bccaf97f588a53420bd1d1788081b67b82f3de0fd5f49c` | (not in `bin/`) |
+| `KITCHK.EXE` | 9216 | `9b30130d214a97bbfc5d919fba4c4ef20d274829083fcdf2fd135a4b31dbf3a4` | 33280 |
+| `HOSTCTL.EXE` | 37376 | `ed3e38b994de686a1ef9bd2cdad612fa6e8f1e02d1cf6130e86ebd901ec4437f` | 70656 |
+| `WAVETEST.EXE` | 13824 | `65935c66abd9923f943d272dc52e48128861553c644295bcb76a8fcadc52864a` | 45056 |
+| `WDMWAVE.DLL` | 15360 | `a2ea231473908ab614425c30c44a7ef9b5eaf007c9fdaca078b87af9f148dd6d` | 36352 |
 
 Without `option dosseg` the linker wrote a Win32 program's uninitialized data into the file (`HOSTCTL.EXE` 460800 bytes, its `DGROUP` section's raw size `69200h` against `2000h` in a build with the runtime); with it, the uninitialized data is left out, as before. `mk/gui.mk` and `build_gui.py` give it on every Win32 link.
 
@@ -44,9 +44,9 @@ Each list's rows, before (drafted from the images linked with the runtime) and a
 
 ## 5. The run time's host test
 
-`RTTEST.EXE` (`src/qa/rt_test.c`) run on the build host from a scratch folder: 83 checks, 0 failures, with no argument and with the arguments `"a b" plain` (each printed back as given): [programs-runtime/rttest.txt](programs-runtime/rttest.txt). Four altered copies of the run time, each built and run the same way, each failed it (exit 1 or 2, the checks that name the altered part): the remainder's high dword of `__U8D` zeroed (1 failure), a lone zero digit dropped by the formatter (1), text mode writing LF alone (1), and the search's attribute filter off, every entry taken (2: a folder found by a search for files, and a search that should find nothing): [programs-runtime/altered.txt](programs-runtime/altered.txt).
+`RTTEST.EXE` (`src/qa/rt_test.c`) run on the build host from a scratch folder: 85 checks, 0 failures, with no argument and with the arguments `"a b" plain` (each printed back as given): [programs-runtime/rttest.txt](programs-runtime/rttest.txt). Four altered copies of the run time, each built and run the same way, each failed it (exit 1 or 2, the checks that name the altered part): the remainder's high dword of `__U8D` zeroed (1 failure), a lone zero digit dropped by the formatter (1), text mode writing LF alone (1), and the search's attribute filter off, every entry taken (2: a folder found by a search for files, and a search that should find nothing): [programs-runtime/altered.txt](programs-runtime/altered.txt).
 
-The same test built for `make check` with the host's compiler (`build/rt_test`, section 3): 65 checks, 0 failures (its line of the build's log: [programs-runtime/rt-host.txt](programs-runtime/rt-host.txt)); it leaves out the folder functions, 18 of the 83 checks.
+The same test built for `make check` with the host's compiler (`build/rt_test`, section 3): 67 checks, 0 failures (its line of the build's log: [programs-runtime/rt-host.txt](programs-runtime/rt-host.txt)); it leaves out the folder functions, 18 of the 85 checks.
 
 ## 6. The programs on the build host, and the Win16 headers
 

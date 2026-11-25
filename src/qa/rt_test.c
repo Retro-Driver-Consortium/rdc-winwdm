@@ -128,7 +128,9 @@ static void arguments(void)
 {
     CHECK(splits("A.EXE", 1, "[A.EXE]"));
     CHECK(splits("  \"C:\\X Y\\A.EXE\" one\ttwo  ", 3, "[C:\\X Y\\A.EXE][one][two]"));
-    CHECK(splits("C:\\A\\\"B.EXE x", 2, "[C:\\A\\\"B.EXE][x]"));
+    CHECK(splits("C:\\A\\\"B.EXE x", 1, "[C:\\A\\B.EXE x]"));
+    CHECK(splits("\"C:\\Program Files\"\\HOSTCTL.EXE tree", 2, "[C:\\Program Files\\HOSTCTL.EXE][tree]"));
+    CHECK(splits("C:\\\"X Y\"\\A.EXE\t\"\" z", 3, "[C:\\X Y\\A.EXE][][z]"));
     CHECK(splits("A \"a b\" \"\" c", 4, "[A][a b][][c]"));
     CHECK(splits("A \"a\"\"b\" x\"\"y", 3, "[A][a\"b][xy]"));
     CHECK(splits("A a\\\\\"b c\" d\\e", 3, "[A][a\\b c][d\\e]"));

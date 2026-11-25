@@ -1,1 +1,1 @@
-rt_test: 65 checks, 0 failures
+rt_test: 67 checks, 0 failures

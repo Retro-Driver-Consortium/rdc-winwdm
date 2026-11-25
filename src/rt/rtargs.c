@@ -10,8 +10,9 @@
 
 #define PUT(ch) do { if (text) *text++ = (ch); } while (0)
 
-/* The program's name, argv[0], runs to the first blank, or within double
- * quotes to the closing one, with no other rule. Each later argument is
+/* The program's name, argv[0], runs to the first blank outside double
+ * quotes; its quotes are dropped and nothing else is special in it (a path
+ * may hold quoted parts). Each later argument is
  * delimited by blanks; double quotes group, and within a quoted part two
  * double quotes give one; 2n backslashes before a double quote give n and
  * the quote opens or closes a part, 2n+1 give n and a literal quote; other
@@ -24,11 +25,9 @@ int WkSplitArgs(const char *c, char **argv, char *text)
     if (*c) {
         if (argv) argv[argc] = text;
         ++argc;
-        if (*c == '"') {
-            for (++c; *c && *c != '"'; ++c) PUT(*c);
-            if (*c) ++c;
-        } else {
-            for (; *c && *c != ' ' && *c != '\t'; ++c) PUT(*c);
+        for (quoted = 0; *c && (quoted || (*c != ' ' && *c != '\t')); ++c) {
+            if (*c == '"') quoted = !quoted;
+            else PUT(*c);
         }
         PUT(0);
     }
