@@ -1638,7 +1638,7 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
 /* ------------------------------------------------------------ the PCI scan */
 
 typedef struct {
-    BOOLEAN WinUsb;
+    WH_WINUSB WinUsb;                  /* design record 0026 */
     ULONG Found;
 } WH_SCAN;
 
@@ -1698,12 +1698,13 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     driver = pciDriver(&probe);
     if (!driver) return;
     if (claimed(bus, slot, function)) return;
-    if (scan->WinUsb && config[0x0b] == 0x0c && config[0x0a] == 0x03) {
-        /* WINUSB's NT driver drives every USB host controller it finds and
-         * claims no resources the host could see: one controller, one
-         * stack (maintainers: "Either, never both on one controller"). */
-        WhLog("host: PCI %u:%u.%u is a USB host controller and WINUSB is present: %S not started on it\n",
-              bus, slot, function, driver->Service);
+    if (WhWinUsbTakes(&scan->WinUsb, config[0] | (ULONG)config[1] << 8, config[2] | (ULONG)config[3] << 8,
+                      (ULONG)config[0x0b] << 16 | (ULONG)config[0x0a] << 8 | config[0x09])) {
+        /* WINUSB's NT driver drives this controller by its own settings and
+         * claims no resources the host could see: one controller, one stack
+         * (maintainers: "Either, never both on one controller"; record 0026). */
+        WhLog("host: PCI %u:%u.%u (class %02x%02x%02x) is WINUSB's by its settings: %S not started on it\n",
+              bus, slot, function, config[0x0b], config[0x0a], config[0x09], driver->Service);
         driver->Status = STATUS_DEVICE_BUSY;
         return;
     }
@@ -1736,7 +1737,7 @@ NTSTATUS WhPnpStartAll(void)
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");
         return STATUS_NOT_SUPPORTED;
     }
-    scan.WinUsb = WhUsbBridgePresent();
+    WhWinUsbRead(&scan.WinUsb);
     scan.Found = 0;
     for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
         ULONG id = 0;

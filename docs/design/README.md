@@ -34,3 +34,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1, 1.2 |
 | [0024](0024-usbd-file-before-table.md) | usbd.sys from a file before the host's own table, on both backends | proposed | 3.2, 4.6 |
 | [0025](0025-vmm-stage-2-names.md) | The second stage's names beyond WDM 1.0: what Windows 98 Second Edition gives, in task 3.2's groups | proposed | 3.2 |
+| [0026](0026-winusb-beside-the-host.md) | WINUSB's NT driver beside the driver host: one controller, one stack | proposed | 4.4 |

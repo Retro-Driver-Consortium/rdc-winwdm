@@ -289,7 +289,10 @@ extern KSPIN_LOCK WhGlobalLock;
 
 /* husb.c: WINUSB client bridge */
 NTSTATUS WhUsbBridgeStart(void);
-BOOLEAN WhUsbBridgePresent(void);
+/* WINUSB's presence and the settings of its own that say which controllers
+ * it leaves out (design record 0026), read before the PCI walk. */
+struct WH_WINUSB;
+void WhWinUsbRead(struct WH_WINUSB *winusb);
 ULONG WhUsbList(PVOID buffer, ULONG capacity);
 
 /* PortCls / KS (pc*.c) */
