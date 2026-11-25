@@ -688,56 +688,117 @@ NTSTATUS WhUsbBridgeStart(void)
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
-/* One of WINUSB's own settings as its NT driver reads them (WINUSB 1.4,
- * src/nt/src/ntos.c, ReadConfig and QueryDword): from Parameters under its
- * service key, else from the service key itself; a REG_DWORD, all ones taken
- * as absent. Anything else is absent, which leaves the controllers to
- * WINUSB. */
-static WH_U32 winUsbSetting(HANDLE service, HANDLE parameters, PCWSTR name)
+/* WINUSB's keys are read, never written: opened for reading only, an absent
+ * key told from one that could not be opened. */
+static int winUsbOpen(HANDLE root, PCWSTR path, PHANDLE key)
 {
-    HANDLE keys[2];
-    ULONG i;
-    keys[0] = parameters;
-    keys[1] = service;
-    for (i = 0; i < 2; ++i) {
-        ULONG type = 0, value = 0, bytes = sizeof(value);
-        if (keys[i] && NT_SUCCESS(WhQueryValue(keys[i], name, &type, &value, &bytes)) && type == REG_DWORD &&
-            bytes == sizeof(value) && value != WH_WINUSB_NOT_SET)
-            return value;
-    }
-    return WH_WINUSB_NOT_SET;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    NTSTATUS status;
+    *key = NULL;
+    RtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, root, NULL);
+    status = ZwOpenKey(key, KEY_READ, &attributes);
+    if (NT_SUCCESS(status)) return WH_REG_VALUE;
+    *key = NULL;
+    return status == STATUS_OBJECT_NAME_NOT_FOUND ? WH_REG_ABSENT : WH_REG_UNKNOWN;
+}
+
+/* One REG_DWORD of a key, as WH_REG_READ: absent when the key or the value
+ * is not there, unknown for another type or size or any other failure. */
+static WH_REG_READ winUsbValue(HANDLE key, int keyKind, PCWSTR name)
+{
+    WH_REG_READ r;
+    ULONG type = 0, value = 0, bytes = sizeof(value);
+    NTSTATUS status;
+    r.Kind = keyKind == WH_REG_VALUE ? WH_REG_UNKNOWN : keyKind;
+    r.Value = 0;
+    if (keyKind != WH_REG_VALUE) return r;
+    status = WhQueryValue(key, name, &type, &value, &bytes);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) r.Kind = WH_REG_ABSENT;
+    else if (NT_SUCCESS(status) && type == REG_DWORD && bytes == sizeof(value)) { r.Kind = WH_REG_VALUE; r.Value = value; }
+    return r;
+}
+
+/* When a key was last written (KEY_BASIC_INFORMATION). */
+static BOOLEAN winUsbWritten(HANDLE key, ULONGLONG *time)
+{
+    KEY_BASIC_INFORMATION *info;
+    ULONG size = sizeof(*info) + 256 * sizeof(WCHAR), got = 0;
+    NTSTATUS status;
+    if (!key) return FALSE;
+    info = WhAlloc(PagedPool, size);
+    if (!info) return FALSE;
+    status = ZwQueryKey(key, KeyBasicInformation, info, size, &got);
+    if (NT_SUCCESS(status)) *time = (ULONGLONG)info->LastWriteTime.QuadPart;
+    WhFree(info);
+    return NT_SUCCESS(status);
+}
+
+/* When the system started, in system time: now less the ticks since then,
+ * from the kernel's KeQueryTickCount, else its KeTickCount, times the tick's
+ * length. */
+static BOOLEAN systemStart(ULONGLONG *time)
+{
+    typedef VOID (NTAPI *WH_QUERY_TICK)(PLARGE_INTEGER);
+    WH_QUERY_TICK query = (WH_QUERY_TICK)WhSystemRoutine("KeQueryTickCount");
+    volatile ULONG *count = (volatile ULONG *)WhSystemRoutine("KeTickCount");
+    LARGE_INTEGER now, ticks;
+    ULONGLONG up;
+    if (query) query(&ticks);
+    else if (count) { ticks.HighPart = 0; ticks.LowPart = *count; }
+    else return FALSE;
+    KeQuerySystemTime(&now);
+    up = (ULONGLONG)ticks.QuadPart * KeQueryTimeIncrement();
+    if (up > (ULONGLONG)now.QuadPart) return FALSE;
+    *time = (ULONGLONG)now.QuadPart - up;
+    return TRUE;
 }
 
 /* Whether WINUSB's NT driver is loaded, or installed to start, before the
  * bridge registers, and which controllers its own settings leave out (design
  * record 0026). Its service is winusbnt on NT 3.1 - 4.0 (WINUSB 1.4's
- * MANUAL-NT.md, "Configuration"). */
+ * MANUAL-NT.md, "Configuration"); its settings are read as it reads them
+ * (src/nt/src/ntos.c, ReadConfig and QueryDword). What cannot be read for
+ * certain, and settings written since the system started while WINUSB is
+ * already loaded (it read them at its own start), count as not set, which
+ * leaves the controllers to WINUSB. */
 void WhWinUsbRead(struct WH_WINUSB *w)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     PFILE_OBJECT file;
-    HANDLE service = NULL, parameters = NULL;
-    BOOLEAN found = FALSE, haveStart = FALSE;
-    ULONG start = 0, type = 0, bytes = sizeof(start);
+    HANDLE service, parameters = NULL;
+    int serviceKind, parametersKind = WH_REG_ABSENT, fromService[2];
+    BOOLEAN found = FALSE, haveStart;
+    ULONGLONG started = 0, written = 0;
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
     if (NT_SUCCESS(IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device))) {
         ObDereferenceObject(file);
         found = TRUE;
     }
-    if (NT_SUCCESS(WhOpenKey(&service, NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winusbnt", FALSE))) {
-        if (!NT_SUCCESS(WhOpenKey(&parameters, service, L"Parameters", FALSE))) parameters = NULL;
-        haveStart = NT_SUCCESS(WhQueryValue(service, L"Start", &type, &start, &bytes)) && type == REG_DWORD &&
-                    bytes == sizeof(start);
-    } else service = NULL;
-    w->Present = WhWinUsbPresent(found, service != NULL, haveStart, start);
-    w->DisableControllers = winUsbSetting(service, parameters, L"DisableControllers");
-    w->DisableTbt = winUsbSetting(service, parameters, L"DisableTbt");
+    serviceKind = winUsbOpen(NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winusbnt", &service);
+    if (serviceKind == WH_REG_VALUE) parametersKind = winUsbOpen(service, L"Parameters", &parameters);
+    w->Present = WhWinUsbPresent(found, serviceKind, winUsbValue(service, serviceKind, L"Start"));
+    w->DisableControllers = WhWinUsbSetting(winUsbValue(parameters, parametersKind, L"DisableControllers"),
+                                            winUsbValue(service, serviceKind, L"DisableControllers"), &fromService[0]);
+    w->DisableTbt = WhWinUsbSetting(winUsbValue(parameters, parametersKind, L"DisableTbt"),
+                                    winUsbValue(service, serviceKind, L"DisableTbt"), &fromService[1]);
+    if (found && (w->DisableControllers != WH_WINUSB_NOT_SET || w->DisableTbt != WH_WINUSB_NOT_SET)) {
+        haveStart = systemStart(&started);
+        if ((parametersKind == WH_REG_VALUE &&
+             WhWinUsbChanged(1, haveStart && winUsbWritten(parameters, &written), written, started)) ||
+            ((fromService[0] || fromService[1]) &&
+             WhWinUsbChanged(1, haveStart && winUsbWritten(service, &written), written, started))) {
+            WhLog("host: WINUSB is loaded and its settings were written since the system started: taken as not set\n");
+            w->DisableControllers = w->DisableTbt = WH_WINUSB_NOT_SET;
+        }
+    }
     if (parameters) ZwClose(parameters);
     if (service) ZwClose(service);
     if (w->Present)
         WhLog("host: WINUSB is %s; its DisableControllers %x, DisableTbt %x (ffffffff: not set)\n",
-              found ? "loaded" : "installed to start", w->DisableControllers, w->DisableTbt);
+              found ? "loaded" : "installed to start, or its key not readable", w->DisableControllers, w->DisableTbt);
 }
 
 /* WH_IOCTL_USB: the device list. */

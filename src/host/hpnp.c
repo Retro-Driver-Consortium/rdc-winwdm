@@ -1698,7 +1698,7 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     driver = pciDriver(&probe);
     if (!driver) return;
     if (claimed(bus, slot, function)) return;
-    if (WhWinUsbTakes(&scan->WinUsb, config[0] | (ULONG)config[1] << 8,
+    if (WhWinUsbTakes(&scan->WinUsb, config[0] | (ULONG)config[1] << 8, config[2] | (ULONG)config[3] << 8,
                       (ULONG)config[0x0b] << 16 | (ULONG)config[0x0a] << 8 | config[0x09])) {
         /* WINUSB's NT driver drives this controller by its own settings and
          * claims no resources the host could see: one controller, one stack
