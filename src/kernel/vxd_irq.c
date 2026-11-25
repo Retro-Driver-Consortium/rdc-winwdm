@@ -59,13 +59,13 @@ static KIRQL highestIrql(WK_IRQ *line)
 
 /* VPICD's handler (through WkVpicdHardwareThunk), interrupts masked. */
 static ULONG claimedCount;
-int WkIrqDispatch(unsigned long reference);
+int WK_CDECL WkIrqDispatch(unsigned long reference);
 
 /* VPICD 3.x's handler (through WkVpicdHardwareThunk31): the line found by
  * the IRQ handle, since VPICD 3.x passes no reference data (record 0009,
  * section 3.2). A handle not on the list, as in the moment between the
  * virtualization and the line's place on it, is not ours. */
-int WkIrqDispatchByHandle(unsigned long handle)
+int WK_CDECL WkIrqDispatchByHandle(unsigned long handle)
 {
     WK_IRQ *line;
     for (line = lines; line; line = line->Next)
@@ -73,7 +73,7 @@ int WkIrqDispatchByHandle(unsigned long handle)
     return 0;
 }
 
-int WkIrqDispatch(unsigned long reference)
+int WK_CDECL WkIrqDispatch(unsigned long reference)
 {
     WK_IRQ *line = (WK_IRQ *)reference;
     WK_INTERRUPT *i;

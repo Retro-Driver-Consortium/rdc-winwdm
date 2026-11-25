@@ -33,10 +33,10 @@
 #define IMAGE_REL_BASED_HIGHLOW 3
 #endif
 
-extern PVOID WkGetSystemPages(ULONG pages, PULONG handle);
-extern void WkReturnSystemPages(ULONG handle);
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern PVOID WK_CDECL WkGetSystemPages(ULONG pages, PULONG handle);
+extern void WK_CDECL WkReturnSystemPages(ULONG handle);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 NTSTATUS NTAPI WkIoInitializeRemoveLockEx(PIO_REMOVE_LOCK, ULONG, ULONG, ULONG, ULONG);
 NTSTATUS NTAPI WkIoAcquireRemoveLockEx(PIO_REMOVE_LOCK, PVOID, PCSTR, ULONG, ULONG);
 VOID NTAPI WkIoReleaseRemoveLockEx(PIO_REMOVE_LOCK, PVOID, ULONG);
@@ -555,7 +555,7 @@ typedef struct {
     PVOID In; ULONG InBytes; PVOID Out; ULONG OutBytes; PULONG Returned;
 } DIOC_PARAMS;
 
-int WkVxdLoad(DIOC_PARAMS *p)
+int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
 {
     WK_LOAD_REQUEST *q = p->In;
     WK_LOAD_REPLY *r;

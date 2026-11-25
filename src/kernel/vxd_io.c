@@ -7,6 +7,7 @@
 #include "resident.h"
 #include "vmm_event.h"
 #include "wdm_remove_lock.h"
+#include "wkcc.h"
 
 extern NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT,PUNICODE_STRING);
 static DRIVER_OBJECT driver;
@@ -23,8 +24,8 @@ static IO_REMOVE_LOCK lifetime;
 static BOOLEAN initialized;
 static PDEVICE_OBJECT endpoint;
 static BOOLEAN linked;
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 
 static const WCHAR deviceName[]=L"\\Device\\WdmKit";
 static const WCHAR linkName[]=L"\\DosDevices\\WdmKit";
@@ -380,32 +381,32 @@ done:
     return status;
 }
 
-int WkVxdOpen(void) { return NT_SUCCESS(submit(IRP_MJ_CREATE,0,NULL)); }
-int WkVxdClose(void) { return NT_SUCCESS(submit(IRP_MJ_CLOSE,0,NULL)); }
-int WkVxdStack(void)
+int WK_CDECL WkVxdOpen(void) { return NT_SUCCESS(submit(IRP_MJ_CREATE,0,NULL)); }
+int WK_CDECL WkVxdClose(void) { return NT_SUCCESS(submit(IRP_MJ_CLOSE,0,NULL)); }
+int WK_CDECL WkVxdStack(void)
 {
     ULONG value=0;
     return NT_SUCCESS(submit(IRP_MJ_DEVICE_CONTROL,WK_IOCTL_STACK,&value)) &&
            value==(WK_STACK_BASE|WK_STACK_FILTER);
 }
-int WkVxdPci(void)
+int WK_CDECL WkVxdPci(void)
 {
     ULONG count=0;
     return NT_SUCCESS(submit(IRP_MJ_DEVICE_CONTROL,WK_IOCTL_PCI,&count)) && count==2;
 }
-int WkVxdQuery(void)
+int WK_CDECL WkVxdQuery(void)
 {
     ULONG value=0;
     return NT_SUCCESS(submit(IRP_MJ_DEVICE_CONTROL,WK_IOCTL,&value)) &&
            value==WK_SIGNATURE && WkVxdStack();
 }
-int WkVxdDeferred(void)
+int WK_CDECL WkVxdDeferred(void)
 {
     ULONG value=0;
     return NT_SUCCESS(submit(IRP_MJ_DEVICE_CONTROL,WK_IOCTL_DEFERRED,&value)) &&
            value==WK_SIGNATURE;
 }
-void WkVxdStop(void)
+void WK_CDECL WkVxdStop(void)
 {
     if (!initialized || !NT_SUCCESS(IoAcquireRemoveLock(&lifetime,&driver))) return;
     IoReleaseRemoveLockAndWait(&lifetime,&driver);
@@ -413,7 +414,7 @@ void WkVxdStop(void)
     initialized=FALSE;
     WkStopResidentPool();
 }
-int WkVxdStart(void)
+int WK_CDECL WkVxdStart(void)
 {
     UNICODE_STRING path;
     if (!WkStartResidentPool()) return 0;

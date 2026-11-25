@@ -53,6 +53,8 @@ ASSEMBLING = ['selftest']
 BASE_FLAGS = ['-nologo', '-c', '-X', '-W3', '-WX', '-Gz', '-Gy', '-Zp8', '-O1', '-Gs99999', '-GX-', '-Zl',
               '-D_X86_=1', '-Di386=1', '-DSTD_CALL', '-DCONDITION_HANDLING=1', '-DNT_UP=1', '-DNT_INST=0',
               '-DWIN32=100', '-D_NT1X_=100', '-DWINNT=1', '-D_WIN32_WINNT=0x0500']
+NO_COMDAT = 'no-comdat'
+O1_NO_COMDAT = ['-Og', '-Os', '-Oy', '-Ob1']
 
 LINK_DRIVER = ['-nologo', '-driver', '-subsystem:native,3.10', '-osversion:3.10', '-entry:DriverEntry@8',
                '-base:0x10000', '-align:4096', '-filealign:4096', '-fixed:no', '-nodefaultlib', '-release']
@@ -123,7 +125,15 @@ class Build:
         # Run in src with the file named relative to it, so that __FILE__ (the
         # 2000 DDK's remove-lock macros take it) names no folder of the build
         # host, as GCC's rules in src give it.
-        self.run(name, [self.tool['cl']] + BASE_FLAGS + flags + ['-Fo' + obj, source.replace('/', os.sep)], True, self.src)
+        base = BASE_FLAGS
+        if NO_COMDAT in flags:
+            # MSVC 6.0 has no -Gy- (it reads -Gy and an unknown -G-, warning
+            # D4002). -Gy out, and -O1 (-Og -Os -Oy -Ob1 -Gs -Gf -Gy) given as
+            # its parts but -Gf, whose pooled strings are COMDAT sections of
+            # .data, and -Gy; -Gs99999 follows.
+            base = sum([O1_NO_COMDAT if f == '-O1' else [] if f == '-Gy' else [f] for f in BASE_FLAGS], [])
+            flags = [f for f in flags if f != NO_COMDAT]
+        self.run(name, [self.tool['cl']] + base + flags + ['-Fo' + obj, source.replace('/', os.sep)], True, self.src)
         return obj
 
     # The flag sets of src/Makefile, as MSVC takes them.
@@ -334,8 +344,14 @@ class Build:
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
         # dllimport whenever _NTDDK_ is defined, which it defines itself, unless
         # _BLDR_ is (its lines 501 and 516); the VMM defines those routines.
-        vmm = lambda *e: self.vmm(['-Gy-', '-D_BLDR_'] + list(e))
-        drv = lambda *e: self.driver(['-Gy-'] + list(e))
+        # ntddk.h and wkddk.h first in every VMM object: a file that reaches
+        # wdm.h first (through queue.h, resident.h or vmm_event.h) would take
+        # its routines dllimport, which wdm.h declares unconditionally;
+        # wkddk.h marks wdm.h read once ntddk.h is in.
+        fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h'),
+              '-FI' + os.path.join(self.src, 'kernel', 'wkddk.h')]
+        vmm = lambda *e: self.vmm([NO_COMDAT, '-D_BLDR_'] + fi + list(e))
+        drv = lambda *e: self.driver([NO_COMDAT] + list(e))
         res = [self.cc(n, s, vmm()) for n, s in self.VMM1]
         res += [self.cc('vxd2_' + m, 'kernel/vxd_%s.c' % m, vmm()) for m in self.VMM2]
         res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
@@ -350,6 +366,10 @@ class Build:
         self.check_compiled()
         for o in res + [fs_plat]:
             self.res(o)
+        # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
+        # target.c's table of versions in .rdata, which JWlink would make an
+        # object of its own, where GCC folds it into the code.
+        targets = dict((tid, self.res(o)) for tid, o in targets.items())
         self.asm('vxd', 'kernel/vxd.asm')
         self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
         self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')

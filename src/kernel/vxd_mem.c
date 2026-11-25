@@ -387,7 +387,7 @@ static VOID NTAPI wkMmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPE
     (void)mode;
     mdl->MdlFlags &= ~WK_MDL_LOCK_FAILED;
     /* A device writes into the pages of IoWriteAccess and IoModifyAccess. */
-    if (!WkPlatLockPages(start, mdl->ByteCount, operation != IoReadAccess)) {
+    if (!WkPlatLockPages(start, mdl->ByteCount, (BOOLEAN)(operation != IoReadAccess))) {
         clearFrames(mdl);
         mdl->MdlFlags |= WK_MDL_LOCK_FAILED;
         WkPlatDebug("WINWDM: MmProbeAndLockPages: a page cannot be locked\r\n");

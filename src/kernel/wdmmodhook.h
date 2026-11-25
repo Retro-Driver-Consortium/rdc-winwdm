@@ -31,7 +31,7 @@ typedef struct {
 
 /* The entry of table for module, or 0; equal is the caller's comparison of
  * module names, nonzero when they are the same name. */
-static inline const WK_MODULE_HOOK *WkModuleHookFind(const WK_MODULE_HOOK *table, const char *module,
+static __inline const WK_MODULE_HOOK *WkModuleHookFind(const WK_MODULE_HOOK *table, const char *module,
     int (*equal)(const char *a, const char *b))
 {
     for (; table->Module; ++table) if (equal(table->Module, module)) return table;

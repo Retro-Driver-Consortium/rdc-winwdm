@@ -19,31 +19,32 @@
 #define PAGEFIXED 0x00000008UL
 #define HEAPZEROINIT 0x00000001UL
 
-PVOID WkVmmHeapAllocate(ULONG bytes, ULONG flags);
-ULONG WkVmmHeapFree(PVOID address, ULONG flags);
-PVOID WkVmmPageAllocate(ULONG pages, ULONG type, ULONG vm, ULONG alignMask, ULONG minPhys,
+PVOID WK_CDECL WkVmmHeapAllocate(ULONG bytes, ULONG flags);
+ULONG WK_CDECL WkVmmHeapFree(PVOID address, ULONG flags);
+PVOID WK_CDECL WkVmmPageAllocate(ULONG pages, ULONG type, ULONG vm, ULONG alignMask, ULONG minPhys,
     ULONG maxPhys, PULONG physical, ULONG flags, PULONG handle);
-ULONG WkVmmPageFree(ULONG handle, ULONG flags);
-ULONG WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
-ULONG WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
-ULONG WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmSystemTime(VOID);
-ULONG WkVmmScheduleEvent(VOID);
-VOID WkVmmCancelEvent(ULONG handle);
-ULONG WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
-VOID WkVmmCancelTimeOut(ULONG handle);
-PCSTR WkVmmConfigDirectory(VOID);
-ULONG WkVmmGetDdb(PCSTR name);
-ULONG WkVmmGetVersion(VOID);
-ULONG WkVmmCreateSemaphore(ULONG tokens);
-VOID WkVmmDestroySemaphore(ULONG handle);
-VOID WkVmmWaitSemaphore(ULONG handle, ULONG flags);
-VOID WkVmmSignalSemaphoreNoSwitch(ULONG handle);
-ULONG WkVwin32CreateRing0Thread(ULONG stack, VOID (*start)(VOID), ULONG argument, VOID (*failed)(VOID));
-VOID WkPlatFileWorkerThunk(VOID);
-VOID WkPlatFileWorkerLoop(VOID);
-VOID WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
+ULONG WK_CDECL WkVmmPageFree(ULONG handle, ULONG flags);
+ULONG WK_CDECL WkVmmCopyPageTable(ULONG page, ULONG count, PULONG buffer, ULONG flags);
+ULONG WK_CDECL WkVmmMapPhysToLinear(ULONG physical, ULONG bytes, ULONG flags);
+ULONG WK_CDECL WkVmmLinPageLock(ULONG page, ULONG count, ULONG flags);
+ULONG WK_CDECL WkVmmLinPageUnLock(ULONG page, ULONG count, ULONG flags);
+ULONG WK_CDECL WkVmmSystemTime(VOID);
+ULONG WK_CDECL WkVmmScheduleEvent(VOID);
+VOID WK_CDECL WkVmmCancelEvent(ULONG handle);
+ULONG WK_CDECL WkVmmSetTimeOut(ULONG milliseconds, ULONG which);
+VOID WK_CDECL WkVmmCancelTimeOut(ULONG handle);
+PCSTR WK_CDECL WkVmmConfigDirectory(VOID);
+ULONG WK_CDECL WkVmmGetDdb(PCSTR name);
+ULONG WK_CDECL WkVmmGetVersion(VOID);
+ULONG WK_CDECL WkVmmCreateSemaphore(ULONG tokens);
+VOID WK_CDECL WkVmmDestroySemaphore(ULONG handle);
+VOID WK_CDECL WkVmmWaitSemaphore(ULONG handle, ULONG flags);
+VOID WK_CDECL WkVmmSignalSemaphoreNoSwitch(ULONG handle);
+ULONG WK_CDECL WkVwin32CreateRing0Thread(ULONG stack, VOID (WK_CDECL *start)(VOID), ULONG argument,
+    VOID (WK_CDECL *failed)(VOID));
+VOID WK_CDECL WkPlatFileWorkerThunk(VOID);
+VOID WK_CDECL WkPlatFileWorkerLoop(VOID);
+VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
 static BOOLEAN started, stopping;
@@ -144,7 +145,7 @@ static VOID tellFs(VOID)
 #define tellFs() ((void)0)
 #endif
 
-VOID WkPlatOnEvent(VOID)
+VOID WK_CDECL WkPlatOnEvent(VOID)
 {
     passEvent = 0;
     tellFs();
@@ -159,14 +160,14 @@ VOID WkPlatArmTimer(ULONG milliseconds)
     WkPlatRestore(token);
 }
 
-VOID WkPlatOnTimeOut(VOID)
+VOID WK_CDECL WkPlatOnTimeOut(VOID)
 {
     passTimeOut = 0;
     WkPlatRequestPass();
 }
 
 /* The 10 ms tick, re-armed from its own callback while stage 2 runs. */
-VOID WkPlatOnTick(VOID)
+VOID WK_CDECL WkPlatOnTick(VOID)
 {
     tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
     WkSchedTick();
@@ -376,7 +377,7 @@ PCSTR WkPlatWindowsDirectory(VOID) { return windowsDirectory; }
 
 /* The worker's thread: it serves once as it starts, so that stage 2 knows it
  * runs (record 0021, section 3.3), then each time the semaphore wakes it. */
-VOID WkPlatFileWorkerLoop(VOID)
+VOID WK_CDECL WkPlatFileWorkerLoop(VOID)
 {
     for (;;) {
         fileServe();
@@ -424,7 +425,7 @@ VOID WkPlatFileWorkerWake(VOID)
 
 /* --------------------------------------------- stage 2's entry points */
 
-int WkStage2Init(void)
+int WK_CDECL WkStage2Init(void)
 {
     if (started) return 1;
     /* The platform first: nothing outside VMM 3.0's table is called
@@ -441,14 +442,14 @@ int WkStage2Init(void)
     return 1;
 }
 
-WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
+WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 {
     /* No platform, no stage 2: the devnode is left to the system. */
     if (!WkStage2Init()) return WK_CR_DEFAULT;
     return WkPnpNewDevnode(devnode, loadType);
 }
 
-void WkStage2InitComplete(void)
+void WK_CDECL WkStage2InitComplete(void)
 {
     if (!WkStage2Init()) return;
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
@@ -459,13 +460,13 @@ void WkStage2InitComplete(void)
 
 /* Kernel32_Initialized: the Win32 kernel is up, so the file worker, a Win32
  * thread at ring 0, can be made (record 0021, section 3.2). */
-void WkStage2Kernel32Initialized(void)
+void WK_CDECL WkStage2Kernel32Initialized(void)
 {
     if (!started) return;
     WkFileKernel32();
 }
 
-void WkStage2Exit(void)
+void WK_CDECL WkStage2Exit(void)
 {
     ULONG token;
     if (!started) return;

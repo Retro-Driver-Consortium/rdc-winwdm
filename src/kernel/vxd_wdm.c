@@ -476,7 +476,13 @@ static VOID NTAPI exInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST list, P
 {
     (void)flags;
     makeList(&list->L, NonPagedPool, allocate, release, size, tag, depth);
+    /* The spin lock field: Lock in the Windows 2000 DDK's ntddk.h,
+     * Lock__ObsoleteButDoNotDelete in MinGW-w64's; the same offset. */
+#ifdef _MSC_VER
+    list->Lock = 0;
+#else
     *(PKSPIN_LOCK)&list->Lock__ObsoleteButDoNotDelete = 0;
+#endif
 }
 
 static VOID NTAPI exInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST list, PVOID allocate, PVOID release,
@@ -714,7 +720,7 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     if (zeroBits > 20) return STATUS_INVALID_PARAMETER_4;
     if (zeroBits) return STATUS_NO_MEMORY;
     if (offset) {
-        if (offset->QuadPart < 0 || offset->QuadPart > 0xffffffffLL) return STATUS_INVALID_VIEW_SIZE;
+        if (offset->QuadPart < 0 || offset->QuadPart > WK_S64C(0xffffffff)) return STATUS_INVALID_VIEW_SIZE;
         physical = offset->LowPart;
     }
     below = physical & (VIEW_UNIT - 1);

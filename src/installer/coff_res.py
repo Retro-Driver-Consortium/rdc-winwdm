@@ -13,10 +13,17 @@ in the file. Every other byte of meaning stays: the data, the relocations
 objcopy keeps them. Windows 3.x then finds the control procedure and its live
 state in one object of the image.
 
+A .debug$F section, the frame data MSVC 6.0 writes for some routines even
+under -Oy-, is emptied: kept in its place with no data and no relocation, its
+section symbol's length and relocation count 0, so that no other section or
+symbol is renumbered. It is debugger information only (marked discardable);
+GCC's objects carry none.
+
 The object is refused, and nothing written, when it holds a communal symbol
 (a file-scope variable with no initializer and no static, which a linker
 places in a segment of its own), a section other than .text, .rdata, .data,
-.bss, .drectve and the three renamed ones (.debug$* among them), a COMDAT
+.bss, .drectve, .debug$F and the three renamed ones (every other .debug$*
+among them), a COMDAT
 section, a .drectve that names a library, or line numbers. Exit 0 when OUT
 was written, 1 when refused.
 
@@ -28,6 +35,7 @@ import sys
 
 RENAME = {b'.rdata': b'.text$const', b'.bss': b'.text$state', b'.data': b'.text$data'}
 KEEP = (b'.text', b'.drectve') + tuple(RENAME.values())
+FRAME = b'.debug$F'
 # IMAGE_SCN_CNT_CODE, MEM_EXECUTE, MEM_READ, MEM_WRITE: what objcopy gives
 # alloc,load,code,contents with no readonly (read from its output).
 RES_FLAGS = 0x00000020 | 0x20000000 | 0x40000000 | 0x80000000
@@ -70,7 +78,7 @@ def parse(data):
 def check(obj):
     for s in obj['secs']:
         n = s['name']
-        if n not in KEEP and n not in RENAME:
+        if n not in KEEP and n not in RENAME and n != FRAME:
             raise Refused('section %s' % n.decode('ascii', 'replace'))
         if s['flags'] & SCN_COMDAT:
             raise Refused('COMDAT section %s' % n.decode('ascii', 'replace'))
@@ -100,10 +108,21 @@ def rewrite(data):
     check(obj)
     strtab = bytearray(obj['strtab'])
     nsec = len(obj['secs'])
+    syms = bytearray(obj['syms'])
+    frames = [n + 1 for n, s in enumerate(obj['secs']) if s['name'] == FRAME]
+    i = 0
+    while i < obj['nsym']:
+        secno, cls, naux = struct.unpack_from('<hxxBB', syms, 18 * i + 12)
+        # IMAGE_SYM_CLASS_STATIC with an auxiliary record: a section symbol.
+        if secno in frames and cls == 3 and naux:
+            struct.pack_into('<IH', syms, 18 * (i + 1), 0, 0)
+        i += 1 + naux
     pos = 20 + 40 * nsec
     headers, bodies = [], []
     for s in obj['secs']:
-        name, flags, body = s['name'], s['flags'], s['body']
+        name, flags, body, relocs, size = s['name'], s['flags'], s['body'], s['relocs'], s['size']
+        if name == FRAME:
+            body, relocs, size = None, b'', 0
         if name in RENAME:
             if name == b'.bss':
                 body = b'\0' * s['size']
@@ -118,17 +137,17 @@ def rewrite(data):
         else:
             raw = name
         praw = prel = 0
-        if body is not None and s['size']:
+        if body is not None and size:
             pos = (pos + 3) & ~3
             praw = pos
             bodies.append((pos, body))
             pos += len(body)
-        if s['relocs']:
+        if relocs:
             prel = pos
-            bodies.append((pos, s['relocs']))
-            pos += len(s['relocs'])
-        headers.append(struct.pack('<8sIIIIIIHHI', raw.ljust(8, b'\0'), s['vsize'], s['vaddr'], s['size'],
-                                   praw, prel, 0, len(s['relocs']) // 10, 0, flags))
+            bodies.append((pos, relocs))
+            pos += len(relocs)
+        headers.append(struct.pack('<8sIIIIIIHHI', raw.ljust(8, b'\0'), s['vsize'], s['vaddr'], size,
+                                   praw, prel, 0, len(relocs) // 10, 0, flags))
     pos = (pos + 3) & ~3
     symptr = pos if obj['nsym'] else 0
     struct.pack_into('<I', strtab, 0, len(strtab))
@@ -139,7 +158,7 @@ def rewrite(data):
         out += b'\0' * (at - len(out))
         out += b
     out += b'\0' * (pos - len(out))
-    out += obj['syms']
+    out += syms
     out += strtab
     return bytes(out)
 
@@ -182,6 +201,9 @@ TEXT = 0x60500020
 RDATA = 0x40300040
 DATA = 0xC0300040
 BSS = 0xC0300080
+# What MSVC 6.0 gives .debug$F: initialized data, no padding, 1-byte aligned,
+# discardable, readable.
+FRAME_FLAGS = 0x42100048
 
 
 def _base_sections():
@@ -236,7 +258,23 @@ def selftest():
             ok(False, what + ' not refused')
 
     refused(make_object(_base_sections(), _sym(b'_common', 4, 0, 2), 1), 'communal symbol')
-    for bad in (b'.debug$S', b'.CRT$XCU', b'.text$mn', b'.tls'):
+    # .debug$F (section 6, its symbol 10) between .drectve and a further
+    # .data, with a relocation into .text: emptied, nothing renumbered.
+    fsrc = make_object(_base_sections() + [(FRAME, FRAME_FLAGS, b'\x07' * 16, 16, [(0, 0, 7)]),
+                                           (b'.data', DATA, b'\x05' * 4, 4, [])], _sym(b'_f', 0, 7, 2), 1)
+    fa, fb = parse(fsrc), parse(rewrite(fsrc))
+    ok([s['name'] for s in fb['secs']][5:] == [FRAME, b'.text$data'], 'sections after .debug$F in their places')
+    ok(fb['secs'][5]['size'] == 0 and not fb['secs'][5]['relocs'] and fb['secs'][5]['body'] is None,
+       '.debug$F emptied')
+    ok(fb['secs'][5]['flags'] == FRAME_FLAGS, 'flags of .debug$F kept')
+    ok(fb['secs'][6]['body'] == b'\x05' * 4, 'the section after .debug$F kept')
+    ok(fb['nsym'] == fa['nsym'], 'no symbol taken out')
+    ok(fb['syms'][:18 * 11] == fa['syms'][:18 * 11], 'symbols up to the .debug$F section symbol kept')
+    ok(struct.unpack_from('<IH', fb['syms'], 18 * 11) == (0, 0), '.debug$F length and relocations 0 in its symbol')
+    ok(fb['syms'][18 * 11 + 6:18 * 12] == fa['syms'][18 * 11 + 6:18 * 12], 'rest of its auxiliary record kept')
+    ok(fb['syms'][18 * 12:] == fa['syms'][18 * 12:], 'symbols after it kept')
+    ok(rewrite(rewrite(fsrc)) == rewrite(fsrc), 'an emptied .debug$F rewritten to the same bytes')
+    for bad in (b'.debug$S', b'.debug$T', b'.CRT$XCU', b'.text$mn', b'.tls'):
         refused(make_object(_base_sections() + [(bad, DATA, b'\0' * 4, 4, [])]), 'section %r' % bad)
     refused(make_object([(b'.text', TEXT | SCN_COMDAT, b'\x90', 1, [])]), 'COMDAT section')
     refused(make_object([(b'.drectve', 0x00100A00, b'-defaultlib:LIBC ', 17, [])]), '.drectve naming a library')
