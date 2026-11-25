@@ -11,6 +11,11 @@ GROUP is one of:
               interfaces, the 2000 DDK's portcls.h declaring them for C++ only)
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
+    tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
+              (WKS064.SYS to WKLIBV.SYS) and the import libraries they link,
+              against the 2000 DDK's libraries, host/hmath.asm's helpers in
+              WKW110.SYS and WKW110V.SYS; needs the nt group's
+              winwdm.lib and the class group's memory object first
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
@@ -44,7 +49,7 @@ import pe_checksum  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
-ASSEMBLING = ['host', 'selftest']
+ASSEMBLING = ['host', 'tests', 'selftest']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -260,6 +265,113 @@ class Build:
         self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
                                         os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
 
+    def import_lib(self, name, dll, names):
+        """An import library from a .def that LIBRARY dll and EXPORTS names
+        give, written into the object folder: each name imported by itself,
+        the symbol its name with the C underscore (lib /def), as GCC's
+        dlltool gives it from the same names."""
+        deffile = os.path.join(self.obj, name + '.def')
+        with open(deffile, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('LIBRARY %s\nEXPORTS\n' % dll)
+            for n in names:
+                f.write('    %s\n' % n)
+        return self.lib_def(name, deffile)
+
+    def lib_def(self, name, deffile):
+        path = os.path.join(self.obj, name + '.lib')
+        self.run(name, [self.tool['lib'], '-nologo', '-machine:ix86', '-def:' + deffile, '-out:' + path])
+        return path
+
+    def link_def(self, image, objs, libs, rows):
+        """An image whose exports are rows (external name, symbol), numbered
+        from 1 in the order of their names, as GNU ld numbers them."""
+        rows = sorted(rows, key=lambda r: r[0].encode('ascii'))
+        deffile = os.path.join(self.obj, os.path.splitext(image)[0].lower() + '-exports.def')
+        with open(deffile, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('EXPORTS\n')
+            for i, (external, symbol) in enumerate(rows, 1):
+                f.write('    %s=%s @%d\n' % (external, symbol, i))
+        return self.link(image, objs, libs, ['-def:' + deffile])
+
+    def group_tests(self):
+        """The test drivers (src/mk/nt.mk, ref.mk, w120.mk, v95.mk), linked
+        with the 2000 DDK's import libraries (design record 0028, section 4.1)."""
+        lib = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
+        winwdm = os.path.join(self.out, 'winwdm.lib')
+        ks_memory = os.path.join(self.obj, 'ks_memory.obj')
+        for need in (winwdm, ks_memory):
+            if not os.path.isfile(need):
+                raise SystemExit('build_msvc: tests needs %s (groups nt and class first)' % need)
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'tests'), exist_ok=True)
+        d = lambda name, source, *e: self.cc('tests/' + name, source, self.ddk(list(e)))
+        n = lambda name, source, *e: self.cc('tests/' + name, source, self.nt(list(e)))
+        o = {}
+        for size in ('064', '076'):
+            o['WKS' + size] = [d('wks' + size, 'qa/scsi_registration.c', '-DWK_SCSI_DESCRIPTOR_SIZE=%d' % int(size))]
+        o['WKEDUDMA'] = [d('edudma', 'qa/edu_dma.c')]
+        o['WKEDUIRQ'] = [d('eduirq_dma', 'qa/edu_dma.c', '-DWK_EDU_INTERRUPT'),
+                         d('eduirq_irq', 'qa/edu_interrupt.c', '-DWK_EDU_INTERRUPT')]
+        for image, probe in (('WKSADPT', []), ('WKSPCI', ['-DWK_SCSI_PCI']), ('WKSCTRL', ['-DWK_SCSI_CONTROL'])):
+            o[image] = [d(image.lower(), 'qa/scsi_registration.c', '-DWK_SCSI_DESCRIPTOR_SIZE=80', '-DWK_SCSI_ADAPT', *probe)]
+        o['WKUSBT'] = [d('wkusbt', 'qa/usb_test_drv.c')]
+        o['WKBUS'] = [d('wkbus', 'qa/bus_test.c')]
+        o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
+        for x in ('A', 'B'):
+            o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
+        o['WKHID'] = [n('wkhid', 'qa/hid_client.c')]
+        o['WKPCINT'] = [d('pcint_dma', 'qa/edu_dma.c', '-DWK_EDU_INTERRUPT', '-DWK_EDU_PORTCLS'),
+                        d('pcint_irq', 'qa/edu_interrupt.c', '-DWK_EDU_INTERRUPT', '-DWK_EDU_PORTCLS'),
+                        d('pcint_portcls', 'qa/portcls_interrupt.c', '-DWK_EDU_INTERRUPT', '-DWK_EDU_PORTCLS')]
+        o['WKKS'] = [n('wkks_property', 'qa/ks_property_test.c'), n('wkks_intersection', 'qa/ks_intersection_test.c'),
+                     d('wkks_pin', 'qa/ks_pin_io.c')]
+        o['WKW110'] = [d('wkw110', 'qa/wdm110_test.c')]
+        o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
+        o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
+        o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
+        o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
+        o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
+        o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
+        # wdm110_test.c's 64-bit multiply and divide: MSVC calls _allmul and
+        # _alldiv, which GCC does inline; the driver host's helpers.
+        helpers = [self.cc('tests/hmathc', 'host/hmathc.c', self.driver())]
+        self.check_compiled()
+        helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
+        # The import libraries of src/mk's dlltool rules and the libraries' links.
+        wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
+        wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue'])
+        wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
+        w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
+        w110v = [self.lib_def('wdm110v-' + m, os.path.join(self.src, 'qa', 'wdm110v_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
+        links = [
+            ('WKS064', [], lib('scsiport.lib')), ('WKS076', [], lib('scsiport.lib')),
+            ('WKEDUDMA', [winwdm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKEDUIRQ', [winwdm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSADPT', [winwdm], lib('scsiport.lib')), ('WKSPCI', [winwdm], lib('scsiport.lib')),
+            ('WKSCTRL', [winwdm], lib('scsiport.lib')),
+            ('WKUSBT', [], lib('ntoskrnl.lib', 'usbd.lib')),
+            ('WKBUS', [], lib('ntoskrnl.lib')),
+            ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
+            ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
+            ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKPCINT', [winwdm], lib('portcls.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKKS', [ks_memory], lib('ks.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKW110', helpers + w110, []), ('WKW110V', helpers + w110v, []),
+            ('WKLOADT', [], lib('ntoskrnl.lib')),
+            ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
+            ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
+        ]
+        for image, extra, libs in links:
+            self.link(image + '.SYS', o[image] + extra, libs)
+        # The libraries export under the names GCC gives them: WkLevelAsk@0 as
+        # GNU ld writes a stdcall name, WKLIBT's names as --kill-at leaves them.
+        # link takes a decorated (stdcall) symbol as written and adds the
+        # underscore to a plain (cdecl) one.
+        self.link_def('WKLVLIB.SYS', o['WKLVLIB'], lib('ntoskrnl.lib'), [('WkLevelAsk@0', '_WkLevelAsk@0')])
+        self.link_def('WKLIBT.SYS', o['WKLIBT'], lib('ntoskrnl.lib'),
+                      [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue')])
+
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
         A test program, not an image: it links MSVC 6.0's own C library."""
@@ -334,7 +446,7 @@ def main(argv):
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
     p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'selftest'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')

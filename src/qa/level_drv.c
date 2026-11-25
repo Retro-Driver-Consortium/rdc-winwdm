@@ -21,6 +21,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ntddk.h>
+#include "../kernel/wkcc.h"
 
 typedef BOOLEAN (NTAPI *IS_AVAILABLE)(UCHAR, UCHAR);
 
@@ -33,7 +34,16 @@ static ULONG answers(IS_AVAILABLE ask)
 
 #ifdef WK_LEVEL_LIB
 
-__declspec(dllexport) ULONG NTAPI WkLevelAsk(VOID)
+/* MSVC exports a stdcall name decorated (_Name@N) for __declspec(dllexport);
+ * the MSVC build exports these by a .def under the names GNU ld gives them
+ * (src/installer/build_msvc.py), so nothing is marked here. */
+#ifdef _MSC_VER
+#define WK_EXPORT
+#else
+#define WK_EXPORT __declspec(dllexport)
+#endif
+
+WK_EXPORT ULONG NTAPI WkLevelAsk(VOID)
 {
     return answers(IoIsWdmVersionAvailable);
 }
@@ -53,7 +63,12 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 
 #else
 
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
 #include <usbdlib.h>
 
 __declspec(dllimport) ULONG NTAPI WkLevelAsk(VOID);
@@ -104,7 +119,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     KeInitializeTimer(&timer);
     KeInitializeDpc(&dpc, later, NULL);
     ExInitializeWorkItem(&work, worker, NULL);
-    due.QuadPart = -20000000LL;        /* 2 s */
+    due.QuadPart = -WK_S64C(20000000);        /* 2 s */
     KeSetTimer(&timer, due, &dpc);
     return STATUS_SUCCESS;
 }

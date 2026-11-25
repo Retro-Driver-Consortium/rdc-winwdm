@@ -10,9 +10,30 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ntddk.h>
+/* The 2000 DDK's pool tagging taken off (wkddk.h): ExAllocatePool imported, as by the GCC image. */
+#include "../kernel/wkddk.h"
 
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (void)driver; (void)pdo; return STATUS_SUCCESS; }
 
+#ifdef _MSC_VER
+static ULONG getFs(void)
+{
+    ULONG v;
+    __asm { xor eax, eax }
+    __asm { mov ax, fs }
+    __asm { mov v, eax }
+    return v;
+}
+static void setFs(ULONG v) { __asm { mov eax, v } __asm { mov fs, ax } }
+static ULONG getCs(void)
+{
+    ULONG v;
+    __asm { xor eax, eax }
+    __asm { mov ax, cs }
+    __asm { mov v, eax }
+    return v;
+}
+#else
 static ULONG getFs(void)
 {
     ULONG fs;
@@ -20,6 +41,13 @@ static ULONG getFs(void)
     return fs & 0xffff;
 }
 static void setFs(ULONG fs) { __asm__ volatile ("movw %w0, %%fs" : : "r"(fs)); }
+static ULONG getCs(void)
+{
+    ULONG cs;
+    __asm__ volatile ("movl %%cs, %0" : "=r"(cs));
+    return cs;
+}
+#endif
 
 /* The code segment's selector stands in for one of WINWDM's: flat as FS's
  * own is, so nothing that reads through it goes astray, and told from it. */
@@ -27,8 +55,7 @@ static void survival(void)
 {
     LARGE_INTEGER start, now, wait;
     ULONG was = getFs(), other = 0, lost = 0, waits = 0, lostWaits = 0, last = 0, i;
-    __asm__ volatile ("movl %%cs, %0" : "=r"(other));
-    other &= 0xffff;
+    other = getCs() & 0xffff;
     KeQuerySystemTime(&start);
     setFs(other);
     do {
@@ -193,6 +220,22 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     (void)registry;
     driver->DriverExtension->AddDevice = addDevice;
     /* Interrupts off, so that nothing uses what the frame stands in. */
+#ifdef _MSC_VER
+    __asm { pushfd }
+    __asm { cli }
+    __asm { mov eax, fs:[0] }
+    __asm { mov before, eax }
+    __asm { push 0 }
+    __asm { push dword ptr fs:[0] }
+    __asm { mov fs:[0], esp }
+    __asm { mov eax, fs:[0] }
+    __asm { mov inside, eax }
+    __asm { pop dword ptr fs:[0] }
+    __asm { add esp, 4 }
+    __asm { mov eax, fs:[0] }
+    __asm { mov after, eax }
+    __asm { popfd }
+#else
     __asm__ volatile (
         "pushfl\n cli\n"
         "movl %%fs:0, %0\n"
@@ -202,13 +245,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
         "popl %%fs:0\n addl $4, %%esp\n"
         "movl %%fs:0, %2\n"
         "popfl\n" : "=&r"(before), "=&r"(inside), "=&r"(after) : : "memory", "cc");
+#endif
     DbgPrint("WKSEHT: FS:[0] %x, with a frame %x, after %x\n", before, inside, after);
     survival();
-    {
-        ULONG cs;
-        __asm__ volatile ("movl %%cs, %0" : "=r"(cs));
-        services(getFs(), cs & 0xffff);
-        interrupts(getFs(), cs & 0xffff);
-    }
+    services(getFs(), getCs() & 0xffff);
+    interrupts(getFs(), getCs() & 0xffff);
     return STATUS_SUCCESS;
 }
