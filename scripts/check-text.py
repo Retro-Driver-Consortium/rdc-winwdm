@@ -25,9 +25,11 @@ Every Markdown file must also carry the document notice line as its third
 line, under its title and a blank line (AGENTS.md, "Third-party material and
 provenance"; docs/roadmap.md, question 26), in the one wording of NOTICE
 below. Not held to it: the licence files at the root, by their names in
-NOTICE_LICENSES, a file in NOTICE_EXEMPT below with its reason, and captured
+NOTICE_LICENSES, a file in NOTICE_EXEMPT below with its reason, captured
 evidence (anything under a folder of docs/testing/ or under src/qa/evidence/),
-which stays exactly as captured. A NOTICE_EXEMPT entry naming no listed file
+which stays exactly as captured, and a lane's fragment under fragments/<lane>/
+(its lines are the shared list's, and gather-fragments.py refuses any line
+before its first directive). A NOTICE_EXEMPT entry naming no listed file
 is a fault, and so is a Markdown file .gitattributes marks -text, since
 neither its text nor its notice line would be read.
 
@@ -98,6 +100,11 @@ def needs_notice(rel, exempt):
     if rel.startswith("src/qa/evidence/"):
         return False
     if rel.startswith("docs/testing/") and "/" in rel[len("docs/testing/"):]:
+        return False
+    # A lane's fragment is not a document of its own: its lines are the
+    # shared list's, and gather-fragments.py refuses any line before the
+    # first directive, so a notice line would have no place there.
+    if rel.startswith("fragments/") and "/" in rel[len("fragments/"):]:
         return False
     return True
 
@@ -171,6 +178,10 @@ EXCEPTION_CASES = [
 # exempt giving 0 whatever its bytes.
 NOTICE_GOOD = b"# T\r\n\r\n" + NOTICE.encode("ascii") + b"\r\n\r\nText.\r\n"
 NOTICE_CASES = [
+    ("a lane's fragment carries no notice line", "fragments/a/docs/roadmap.md",
+     b"<!-- question 5 -->\r\n5. x\r\n", 0),
+    ("the fragments' README is a document and carries the notice line", "fragments/README.md",
+     b"# f\r\n\r\nText.\r\n", 1),
     ("a document with the notice line", "docs/a.md", NOTICE_GOOD, 0),
     ("a document with the notice line and nothing after it", "a.md",
      b"# T\r\n\r\n" + NOTICE.encode("ascii"), 0),
