@@ -16,9 +16,9 @@ The checks of this repository. The build itself is the Makefile in `src` and the
   python3 -I -B scripts/check-text.py [--self-test] [--root DIR]
   ```
 
-  Before any file is read the detector runs on 28 cases in memory, the exception check on 6 the notice check on 19 and the `-text` check on 5; if one gives the wrong count, nothing is checked and the exit is 1. `--self-test` runs the cases only; `--root` checks another tree. Exit 0 when every file is clean, 1 otherwise.
+  Before any file is read the detector runs on 28 cases in memory, the exception check on 6 the notice check on 21 and the `-text` check on 5; if one gives the wrong count, nothing is checked and the exit is 1. `--self-test` runs the cases only; `--root` checks another tree. Exit 0 when every file is clean, 1 otherwise.
 
-- `check-lists.py`: every sentence "Tasks a, b and c are ticked" in `docs/roadmap.md` and `AGENTS.md` names exactly the tasks the roadmap ticks (`- [x] N.M`), in numeric order; `--check`, the default, reports a stale one with the sentence it should be and exits 1, `--fix` rewrites it in place with its CRLF kept, and a "begun" list that names a ticked task is reported too (it is not rewritten). `--lint` warns, exit 0 unless `--strict`, of a phrase that calls a question open ("Adopted for the work, open to the maintainers", "Stays the maintainers'", "proposed, not decided", "(proposed; roadmap question N)") in the entry of an Open question the roadmap marks decided (a line of its entry holds "Decided" or "Answered"), text inside double quotes skipped. Its 36 self-test cases run on every run, before anything is read; `--self-test` runs them alone.
+- `check-lists.py`: every sentence "Tasks a, b and c are ticked" in `docs/roadmap.md` and `AGENTS.md` names exactly the tasks the roadmap ticks (`- [x] N.M`), in numeric order; `--check`, the default, reports a stale one with the sentence it should be and exits 1, `--fix` rewrites it in place with its CRLF kept, and a "begun" list that names a ticked task is reported too (it is not rewritten). `--lint` warns, exit 0 unless `--strict`, of a phrase that calls a question open ("Adopted for the work, open to the maintainers", "Stays the maintainers'", "proposed, not decided", "(proposed; roadmap question N)") in the entry of an Open question the roadmap marks decided (a line of its entry holds "Decided" or "Answered"), text inside double quotes skipped. Where `fragments/` holds a lane's folder, it gathers every fragment with `gather-fragments.py` first, a refused fragment failing it, and reads the roadmap with its fragments gathered, so that a lane's questions and notes are held as the shared list's will be (`--fix` writes the shared file alone; "The shared lists' fragments"). Its 36 self-test cases run on every run, before anything is read; `--self-test` runs them alone.
 
 - `check-kits.py`: every script under `src` and `scripts` that reads a kit from the environment (`WK_MSVC6`, `WK_W2KDDK`, `WK_NT4DDK`, `WK_NASM`, `WK_JWLINK`, `WATCOM`) also looks in `tools/` when the variable is not set, as `src/installer/kits.py` does: `tools/MSVC600` or `tools/msvc6`, `tools/ntddk`, `tools/nt4ddk` (the NT 4.0 DDK's `ddk` folder), `tools/nasm/nasm.exe`, `tools/jwlink/jwlink.exe` and `tools/watcom`; an option and a set variable win. It parses each script and fails each read that is not written `os.environ.get('VAR') or tools_kit(...)` (or `tools_file(...)`) (a fallback named in a string, a docstring or a comment does not count). Its self-test cases, fixture trees and a helper copy among them, run on every invocation, before anything is read; `--self-test` runs them alone.
 
@@ -31,3 +31,36 @@ The checks of this repository. The build itself is the Makefile in `src` and the
   ```
   python3 -I -B scripts/check-imports.py [--self-test] [--report] [--lists DIR] IMAGE...
   ```
+
+## The shared lists' fragments
+
+Design record 0032. A lane does not edit a shared list to add to it; it writes its additions in a fragment of its own, and the batch gathers them. Python 3 runs `gather-fragments.py`, whose head comment gives every rule.
+
+**Where.** `fragments/<lane>/` and nowhere else, `<lane>` the branch's name without `wt/` (lower-case letters, digits, `.`, `_` and `-`): `wt/next30` writes under `fragments/next30/`. Under it, each fragment sits at the path of the shared file it adds to, which must be in the tree:
+
+| To add | The lane writes |
+|---|---|
+| a roadmap question, or a note to a question or a task | `fragments/<lane>/docs/roadmap.md` |
+| a status line or paragraph of `README.md` or `AGENTS.md` | `fragments/<lane>/README.md` or `fragments/<lane>/AGENTS.md` |
+
+**The forms.** The script's form is set by the shared file's extension. This tree's shared lists are Markdown today, so a fragment is the `.md` form: blocks, each after one directive line, `<!-- question N -->` and the question's lines (the first `N. ...`), `<!-- note to question N -->` and lines to add at the end of question N's entry, `<!-- note to task N.M -->` and lines to add under task N.M's line, `<!-- end of list in section TITLE -->` and a new item for that section's first list, `<!-- end of section TITLE -->` and lines to add at the end of that section (a blank line first sets a paragraph apart). A `.tsv` list's rows and a `.json` list's items have their forms too, in the script's head, for a tree that gains such a list. ASCII and CRLF, as every tracked file; a fragment is held to the text rule like any other file, and to no notice line, its lines being the shared list's.
+
+**What is refused.** A question number already in the roadmap or in another fragment; a note to a question or task the roadmap does not have once; a block with no line of text, or text before the first directive; a directive the script does not read; a row or item a list already holds unchanged; a fragment whose shared file is not in the tree, or of another kind than `.md`, `.tsv` or `.json`; a folder under `fragments/` that is not a lane's.
+
+**The order.** Lanes in the ordinal order of their folder names, in a lane as written; questions by number. The same fragments give the same bytes.
+
+**Commands.**
+
+- `python scripts/gather-fragments.py check`: every fragment gathered in memory, each refused one named, exit 1; nothing written. `check-lists.py` gathers them too whenever `fragments/` holds a lane's folder, so the build runs the same rule.
+- `python scripts/gather-fragments.py gather`: the batch step. Every shared list written with its fragments gathered, every fragment deleted (`fragments/README.md` stays), nothing written if one is refused. The batch runs it after its merges, before its review and its build, and commits the result as one commit.
+- `python scripts/gather-fragments.py split --lane <lane> <shared list> ...`: after a tool wrote a `.tsv` or `.json` list in place, the rows and items it added or changed against the merge base with dev (`--base` names another) move into the lane's fragment, and the shared list is put back. This tree has no such tool today; the command is the one the other RDC repositories use.
+
+**Who reads them gathered.** `check-lists.py` reads `docs/roadmap.md` with its fragments gathered, so a lane's questions and notes are checked before the batch gathers them.
+
+**Not split.** An edit of a line already in a shared list (a task ticked, a question answered, a status line reworded) is an edit of the shared file. A fragment adds; it does not rewrite, except an arrival manifest's row, which it may replace whole.
+
+`tests/test-gather-fragments.py` is the script's host test (the order, the refusals, the commands, and this tree's roadmap and status lists split into fragments and gathered back to their bytes):
+
+```
+python tests/test-gather-fragments.py
+```
