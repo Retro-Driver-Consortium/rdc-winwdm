@@ -6,7 +6,7 @@ Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` at the commit t
 
 ## 1. What was run
 
-NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads. `makensis -V2` was run twice: on the script as it stands, and with `/DWITH_NDIS`.
+NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads. `makensis` was run twice, by the maintainers' own run: on the script as it stands, and with `/DWITH_NDIS`. Its verbosity option is not recorded here; the page and section counts below are those the run's logs print.
 
 Because makensis on Windows refuses the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
 

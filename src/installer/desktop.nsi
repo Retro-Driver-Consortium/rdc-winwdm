@@ -197,6 +197,7 @@ Section /o "NDIS layer (optional)" SecNdis
 SectionEnd
 Function NdisCleanup
   ; Take back only the NDIS files; the WDM component stays as installed.
+  SetOutPath "$INSTDIR"
   Delete "$INSTDIR\NDIS\WKNDIS.SYS"
   Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
   Delete "$INSTDIR\NDIS\WKNDIS31.SYS"
