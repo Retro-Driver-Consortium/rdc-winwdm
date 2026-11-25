@@ -59,6 +59,17 @@ How each part sits beside GPL-2.0-or-later is the maintainers' to judge; on the 
 
 USBNT 1.3 and WINUSB's `src/nt` are under GPL-2.0-or-later, so their code may come in, each file with its provenance recorded here in the commit that brings it (maintainers: "Yes, USBNT too (Recommended)"), and WINUSB's code as the maintainers said of WINUSB 1.4-pre in the rdc-usb repositories (maintainers: "Just get the code from there, no need to cite or commit."): WINUSB's repository is not committed here, and each file that comes in is still recorded here (`AGENTS.md`, "Third-party material and provenance"). Nothing of them has come in yet.
 
+## ReactOS 0.4.16: files that may be adapted
+
+The maintainers allowed function bodies to be adapted from ReactOS (maintainers: "Adapt compatible files (Recommended)"). The option read: "Allow adapting function bodies from files whose own header says GPL-2.0-or-later, LGPL-or-later, MIT or BSD, into rdc-winwdm, windows, class and DOS, each with a provenance entry (URL, tag, commit, SHA-256, notices kept), like WINUSB. 'See COPYING' (v2 text only), MS-PL and header-less files stay reading only, so the repos keep 'or later'. Core stays reading only (MPL)."
+
+- **The source:** ReactOS, https://github.com/reactos/reactos, version 0.4.16, commit `822e8647792a2c43f033e3e00ed273d59f163c7b`. The tree is read from a local copy kept outside this repository and is never tracked.
+- **What may be adapted:** function bodies from files whose own header says GPL-2.0-or-later, LGPL-or-later, MIT or BSD.
+- **What stays reading only** (facts only, as `AGENTS.md`, "Third-party material and provenance", allows): files whose header says only "GPL - See COPYING" or "See COPYING", MS-PL files, files with no licence line, and files whose own header does not state one of the licences above.
+- **Each adapted file has its own entry** here, added in the commit that brings it in: in "Code that may come in", above, or a section of its own beside it. The entry gives the file here, the ReactOS path, the version and commit above, the SHA-256 of the ReactOS file, the licence line as the file states it, and the notices kept: every copyright, licence and disclaimer notice of the source stays beside the adapted text, and the adapted file says it was changed.
+- **ReactOS is NT 5.x.** Every function adapted is checked against the WDM 1.0 surface and the older systems this work supports before it is used; structures, calls and IRP flow that exist only from Windows XP are not assumed on them.
+- **rdc-usb-core** (MPL-2.0) takes nothing from ReactOS: it is reading only there.
+
 ## The VMM backend's second stage
 
 Design record 0004's services (`src/kernel/vxd_host.h`, `src/kernel/vxd_*.c` of stage 2, `src/kernel/vxd_plat.asm` and their host tests `src/qa/vmm_*_test.c` with the stand-in headers under `src/qa/vmm_*_host`) are written new for this repository. rdc-usb-windows' `src/ntwdm/wdmpnp.c` (Windows 98 SE's start order) and `src/vxd/rdcuvxd.c` (a CONFIGMG walk), both GPL-2.0-or-later, were read for their order and calls; nothing was taken from them, from USBNT, from WINUSB, from xHCI98 or from any Linux-derived file. The Windows 95 interfaces (service numbers, structure layouts, constants) are facts taken from the Windows 98 SE DDK's headers, each named with its SHA-256 in `docs/references/README.md`; the WDM declarations are MinGW-w64's DDK headers, as for the rest of the tree.
