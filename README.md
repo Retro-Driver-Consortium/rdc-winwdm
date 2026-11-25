@@ -8,11 +8,11 @@ WINWDM implements 26 RTL bitmap routines, six cancel-safe queue routines, four r
 
 The NT backend loads a native x86 PE driver (`WINWDM.SYS`). The enhanced-mode backend links the same function-driver source into a Windows VxD (`WINWDM.386`). Windows 98 FE also has a native WDM loader in `NTKERN.VXD`. The current Win9x installer uses the VxD backend. Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement.
 
-Installers and SDK archives are in [bin](bin/). The source, build scripts and QEMU evidence are in [src](src/). The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md).
+Installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages; the source tree holds none. The source, build scripts and QEMU evidence are in [src](src/). The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md).
 
 ## Install
 
-There is no installation disk. Copy the folder for the Windows guest, with everything in it, from `bin/` (or from the release archive's `bin/`) to the guest by any means, and run its installer there. The first column of the table names the folder. (The `bin/WINWDM.IMA` that is tracked is the earlier one-floppy image; the current build does not make it.)
+There is no installation disk. The kit comes from a release archive or from a build, never from the source tree. Copy the folder for the Windows guest, with everything in it, from the release archive's `bin/` (or from the `bin/` that a build stages, "Build on Linux") to the guest by any means, and run its installer there. The first column of the table names the folder. What each release held is recorded in [releases](releases/).
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
@@ -172,4 +172,4 @@ For USB audio on Windows 98 FE, copy `bin/FEAUDIO/QEMUAUD.INF` into the guest's 
 
 ## License
 
-Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Original WINWDM source and artwork are under the GNU General Public License version 2 or (at your option) any later version, SPDX `GPL-2.0-or-later`; the licence's text is in [LICENSE](LICENSE). The documentation is under the Creative Commons Attribution 4.0 International License, SPDX `CC-BY-4.0`, as [LICENSE-docs.md](LICENSE-docs.md) says. The Windows applications link the Open Watcom runtime. Its source is available from the [Open Watcom project](https://github.com/open-watcom/open-watcom-v2). The Explorer installer includes the NSIS zlib stub and plugins compiled for i386. The build uses MinGW-w64 DDK declarations. Their licensing and attribution notices are in [licenses](licenses/). Windows guest screenshots document interoperability. Operating system images and vendor driver packages are supplied separately by the tester.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Original WINWDM source and artwork are under the GNU General Public License version 2 or (at your option) any later version, SPDX `GPL-2.0-or-later`; the licence's text is in [LICENSE](LICENSE). The documentation is under the Creative Commons Attribution 4.0 International License, SPDX `CC-BY-4.0`, as [LICENSE-docs.md](LICENSE-docs.md) says. The Windows applications are built with Open Watcom's compilers and linker and link none of its library. Its source is available from the [Open Watcom project](https://github.com/open-watcom/open-watcom-v2). The Explorer installer includes the NSIS zlib stub and plugins compiled for i386. The build uses MinGW-w64 DDK declarations. Their licensing and attribution notices are in [licenses](licenses/). Windows guest screenshots document interoperability. Operating system images and vendor driver packages are supplied separately by the tester.

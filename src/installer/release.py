@@ -1,4 +1,4 @@
-"""Stage the installers in WINWDM/bin and optionally package the entire project."""
+"""Stage the installers in WINWDM/bin, an untracked folder, and optionally package the entire project."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -35,18 +35,27 @@ outputs += [Path("HOST") / name for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMW
 # DISK.TXT is the text beside the edition folders: copy a folder to the machine, run its SETUP.EXE.
 outputs.append(Path("README.TXT"))
 
+def built_file(relative):
+    if relative.name == "README.TXT":
+        return source / "installer" / "DISK.TXT"
+    if relative.parts[0] == "HOST":
+        return source / "build" / relative.name
+    return source / "build" / relative
+
+
+# bin/ is a staging folder, not tracked (.gitignore; docs/roadmap.md, task 0.11).
+# Check every input first, so that a partial build leaves bin/ as it was.
+missing = [str(built_file(relative)) for relative in outputs if not built_file(relative).is_file()]
+if missing:
+    raise SystemExit("release.py: not built: " + ", ".join(missing))
+
 for relative in outputs:
     target = project / "bin" / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
         temp_path = Path(temp.name)
     try:
-        built = source / "build" / relative
-        if relative.name == "README.TXT":
-            built = source / "installer" / "DISK.TXT"
-        if relative.parts[0] == "HOST":
-            built = source / "build" / relative.name
-        shutil.copyfile(built, temp_path)
+        shutil.copyfile(built_file(relative), temp_path)
         temp_path.replace(target)
     finally:
         temp_path.unlink(missing_ok=True)
