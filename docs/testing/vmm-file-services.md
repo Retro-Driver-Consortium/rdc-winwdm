@@ -45,14 +45,15 @@ Single readings, Windows 3.1 only: Windows 3.0 and Windows for Workgroups 3.11 w
 
 Host only; not read in a guest.
 
-`make -k check` in a copy of `src` passed under WSL 2 with the host's `gcc`: every host test printed its PASS line and make reported no failure. `vmm_file_test` now has 206 checks (193 at the branch's base). What it reads of the worker's states, against a stand-in platform whose `WkPlatFileWorkerOffered` and `WkPlatFileWorkerStart` the test sets:
+`make -k check` in a copy of `src` passed under WSL 2 with the host's `gcc`: every host test printed its PASS line and make reported no failure. `vmm_file_test` now has 209 checks (193 at the branch's base). What it reads of the worker's states, against a stand-in platform whose `WkPlatFileWorkerOffered` and `WkPlatFileWorkerStart` the test sets:
 
 - No worker offered: files of the system's refused, the image read directly, and `WkFileKernel32` making nothing.
 - Asked for at `Init_Complete` (`WkFileStart`) with no create called; a request waiting; the create at `Kernel32_Initialized` (`WkFileKernel32`) refused, the request answered `STATUS_NOT_SUPPORTED`; `WkFileKernel32` again making nothing.
 - Asked for again: an image read before `Kernel32_Initialized` made directly (four direct calls); the worker made once, a second `WkFileKernel32` making no second one; an image read while it is made and not yet run still direct; after its first run, through it (four worker calls, no direct one).
 - Asked for again with the worker held: an image open made directly at once, not queued.
+- A worker that runs inside its create, before the create returns: the made state, set before the create, not written over, and an image open queued to the worker at once and served by it (one worker call, no direct one).
 
-Altered copies of `src/kernel/vxd_file.c`, each built with the same test and each failing it: image reads through the worker while it is only asked for (4 failures of 206 checks); the thread made at `Init_Complete` (6 of 206); no made state, so a second `Kernel32_Initialized` makes a second thread (1 of 206); a refused create at `Kernel32_Initialized` not answered (60 of 180, the test cut short).
+Altered copies of `src/kernel/vxd_file.c`, each built with the same test and each failing it: image reads through the worker while it is only asked for (6 failures of 209 checks); the thread made at `Init_Complete` (6 of 209); no made state, so a second `Kernel32_Initialized` makes a second thread (1 of 209); a refused create at `Kernel32_Initialized` not answered (73 of 193, the test cut short); the made state set after the create, writing over a first run inside it (2 of 209).
 
 `WINWDM.386` and `W100.386` to `W130.386` built from this source with the i686 MinGW-w64 cross compiler, NASM and JWlink and linked with no warning; `WINWDM.386` SHA-256 `40f56307bc25545050fc9ad4072b9a28aa58fb0743626f519ed7632b66138359`, its map listing `_WkStage2Kernel32Initialized` and `_WkPlatFileWorkerOffered`. The test does not read the platform's side (`vxd_plat.c`, `vxd_plat.asm`, the control procedure's 0031h).
 

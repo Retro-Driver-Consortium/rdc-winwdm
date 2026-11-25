@@ -96,7 +96,7 @@ const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
 
 /* The worker: offered at Init_Complete, made at Kernel32_Initialized; the
  * test runs serve between passes, unless it is held. */
-static int workerOffer = 1, workerCreate = 1, workerStarts, wakes, workerHeld;
+static int workerOffer = 1, workerCreate = 1, workerStarts, wakes, workerHeld, serveInCreate;
 static VOID (*serveFn)(VOID);
 BOOLEAN WkPlatFileWorkerOffered(VOID) { return workerOffer ? TRUE : FALSE; }
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
@@ -104,6 +104,7 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
     ++workerStarts;
     if (!workerCreate) return FALSE;
     serveFn = serve;
+    if (serveInCreate) serve();            /* the thread's first run before the create returns */
     return TRUE;
 }
 VOID WkPlatFileWorkerWake(VOID) { ++wakes; }
@@ -1009,6 +1010,25 @@ int main(void)
     WkFileClose(imageHandle);
     workerHeld = 0;
     WkFileKernel32();
+
+    /* A worker that runs before its create returns: the made state set
+     * first is not written over, and image reads go through it at once. */
+    WkFileWorkerFailed();
+    WkFileStart();
+    serveInCreate = 1;
+    WkFileKernel32();
+    serveInCreate = 0;
+    direct = 0;
+    calls = 0;
+    workerHeld = 1;                           /* no run of the test's own */
+    imageHandle = 1;
+    CHECK(NT_SUCCESS(WkSchedCreateThread(imageOpen, NULL, NULL)));
+    for (i = 0; i < 10; ++i) WkSchedPass();
+    CHECK(imageHandle == 1 && direct == 0);   /* queued to the worker, not read directly */
+    workerHeld = 0;
+    for (i = 0; i < 10 && imageHandle == 1; ++i) { WkSchedPass(); runWorker(); }
+    CHECK(imageHandle >= 5 && direct == 0 && calls == 1);
+    WkFileClose(imageHandle);
 
     inThread(jobRaised);
     inThread(jobHosted);
