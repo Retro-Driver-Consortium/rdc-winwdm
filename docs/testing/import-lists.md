@@ -69,7 +69,7 @@ On the images of the second build, with the reader as it stands with the eight c
 
 The check's reader was extended to the two forms it failed before (question 123; `scripts/imports/README.md`, "Format"), and lists were drafted for the six VMM images and the three Win16 programs. Single readings, host-only.
 
-**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 38 cases, 0 wrong". The cases "an NE image fails" and "an LE image fails" are gone. They are replaced by:
+**Self-test:** `python3 -I -B scripts/check-imports.py --self-test`: "self-test: 43 cases, 0 wrong". The cases "an NE image fails" and "an LE image fails" are gone. They are replaced by:
 
 - an NE image with an imported ordinal and an imported name (one of them twice), read as two rows;
 - an NE module reference out of range, which fails;
@@ -78,7 +78,11 @@ The check's reader was extended to the two forms it failed before (question 123;
 - an LE object that is not executable, which is not read;
 - an LE image that names an imported module, which fails;
 - an LE object page table entry naming page 0, and one of a page type other than a page of the file, each of which fails;
-- an NE image whose segment table is cut off inside its one entry, which fails;
+- an NE image whose segment table is cut off inside its one entry, which fails, and the same image with the whole entry, which is read;
+- an NE image whose module reference table is cut off, though no relocation uses it, which fails;
+- an LE page size of 0, a last page larger than a page, and a page number past the file's pages, each of which fails.
+
+Each of the five failing cases on this list's last three lines was also given to the reader of the commit before them (`c8d7901`), which did not fail it: it read each image, giving no row, or for the page size of 0 the two rows. So each case tests its own guard.
 - an LX image, which fails;
 - a VxD row in a list, read;
 - a VxD row in upper case, which fails.

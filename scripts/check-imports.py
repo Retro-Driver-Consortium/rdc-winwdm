@@ -470,21 +470,32 @@ def make_ne(relocs, modules=("KERNEL", "USER"), cut=0):
     return bytes(data)
 
 
-def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0)):
+def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0), psize=0x1000, last=None, pad=0):
     """A small LE image: one object of one page holding code; entry is its
-    object page table entry."""
+    object page table entry, psize and last the header's page sizes, pad
+    zero bytes added at the end, so that a page the header names lies in the file."""
     data = bytearray(0x400)
     data[0:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x80)
     le = 0x80
     data[le:le + 2] = b"LE"
-    for off, val in ((0x14, 1), (0x28, 0x1000), (0x2C, len(code)), (0x40, 0xC4), (0x44, 1),
+    for off, val in ((0x14, 1), (0x28, psize), (0x2C, len(code) if last is None else last), (0x40, 0xC4), (0x44, 1),
                      (0x48, 0xC4 + 24), (0x74, imported), (0x80, 0x200)):
         struct.pack_into("<I", data, le + off, val)
     struct.pack_into("<6I", data, le + 0xC4, 0x1000, 0, 0x2045 if executable else 0x2043, 1, 1, 0)
     data[le + 0xC4 + 24:le + 0xC4 + 28] = bytes(entry)
     data[0x200:0x200 + len(code)] = code
-    return bytes(data[:0x200 + len(code)])
+    return bytes(data[:0x200 + len(code)]) + bytes(pad)
+
+
+def ne_moved(table, back):
+    """An intact NE image with no relocations whose segment table (table
+    "seg") or module reference table ("mod") is moved to the last back
+    bytes of the file, which are zero."""
+    data = bytearray(make_ne([], modules=("KERNEL",)))
+    data += bytes(back)
+    struct.pack_into("<H", data, 0x40 + (0x22 if table == "seg" else 0x28), len(data) - back - 0x40)
+    return bytes(data)
 
 
 def outcome(function):
@@ -544,7 +555,17 @@ def self_test():
         ("an LE page of another type fails",
          lambda: outcome(lambda: imports(make_le(calls, entry=(0, 0, 1, 1)))), "fault"),
         ("an NE segment table cut off fails",
-         lambda: outcome(lambda: imports(make_ne([], modules=())[:0x40 + 0x40 + 6])), "fault"),
+         lambda: outcome(lambda: imports(ne_moved("seg", 6))), "fault"),
+        ("the same image with the whole entry is read",
+         lambda: imports(ne_moved("seg", 8)), set()),
+        ("an NE module reference table cut off fails, though no relocation uses it",
+         lambda: outcome(lambda: imports(ne_moved("mod", 1))), "fault"),
+        ("an LE page size of 0 fails",
+         lambda: outcome(lambda: imports(make_le(calls, psize=0))), "fault"),
+        ("an LE last page larger than a page fails",
+         lambda: outcome(lambda: imports(make_le(calls, last=0x1001, pad=0x1001))), "fault"),
+        ("an LE page numbered past the file's pages fails",
+         lambda: outcome(lambda: imports(make_le(calls, entry=(0, 0, 2, 0), pad=0x2000))), "fault"),
         ("an LX image fails", lambda: outcome(lambda: imports(bytes(lx))), "fault"),
         ("an amd64 image fails", lambda: outcome(lambda: imports(make_pe(machine=0x8664))), "fault"),
         ("no MZ fails", lambda: outcome(lambda: imports(b"ZM" + bytes(0x3FE))), "fault"),
