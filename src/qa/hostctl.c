@@ -480,6 +480,16 @@ static void importId(const char *installName, const char *id, void *context)
         RegSetValueEx(h, "Function", 0, REG_DWORD, (BYTE *)&v, 4);
         ++x->function[function];
     } else RegDeleteValue(h, "Function");          /* a reinstalled INF may no longer name NAME */
+    /* The INF's class and class GUID, which the host answers for the device
+     * (DevicePropertyClassName, DevicePropertyClassGuid) as Windows 2000
+     * answers them from the INF it installed. */
+    install = infSection("Version");
+    if (install >= 0 && infValue(install, "Class", value) && value[0])
+        RegSetValueEx(h, "Class", 0, REG_SZ, (BYTE *)value, (DWORD)strlen(value) + 1);
+    else RegDeleteValue(h, "Class");
+    if (install >= 0 && infValue(install, "ClassGUID", value) && value[0])
+        RegSetValueEx(h, "ClassGuid", 0, REG_SZ, (BYTE *)value, (DWORD)strlen(value) + 1);
+    else RegDeleteValue(h, "ClassGuid");
     RegCloseKey(h);
     x->values += w;
     ++x->ids;
