@@ -120,6 +120,19 @@ static MEMOPEN opens[MAXOPEN];
 static ULONG lastMode, lastAction, calls, closes;
 static char lastPath[260];
 
+/* IFSMgr's ring-0 handle is the address of its own handle structure, a
+ * value with a high word (design record 0021, section 8): the stand-in's
+ * handles have one too, so that a handle cut to its low word names no open
+ * file. */
+#define HANDLE_HIGH 0xC1F30000UL
+static ULONG handleOf(int h) { return HANDLE_HIGH | (ULONG)(h + 5); }
+static int openOf(ULONG handle)
+{
+    int h = (int)(handle & 0xFFFF) - 5;
+    if ((handle & 0xFFFF0000UL) != HANDLE_HIGH || h < 0 || h >= MAXOPEN || !opens[h].Used) return -1;
+    return h;
+}
+
 static int findFile(const char *name)
 {
     int i;
@@ -162,14 +175,14 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         opens[h].Used = 1;
         opens[h].File = f;
         opens[h].Mode = c->Ebx;
-        c->Eax = (ULONG)h + 5;
+        c->Eax = handleOf(h);
         return 0;
     }
     case 0xD600: case 0xD601: {
-        int h = (int)c->Ebx - 5;
+        int h = openOf(c->Ebx);
         MEMFILE *f;
         ULONG n = c->Ecx;
-        if (h < 0 || h >= MAXOPEN || !opens[h].Used) return fail(c, 6);
+        if (h < 0) return fail(c, 6);
         f = &files[opens[h].File];
         if ((c->Eax & 0xFFFF) == 0xD600) {
             if ((opens[h].Mode & 3) == 1) return fail(c, 5);
@@ -187,15 +200,15 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         return 0;
     }
     case 0xD700: {
-        int h = (int)c->Ebx - 5;
-        if (h < 0 || h >= MAXOPEN || !opens[h].Used) return fail(c, 6);
+        int h = openOf(c->Ebx);
+        if (h < 0) return fail(c, 6);
         opens[h].Used = 0;
         ++closes;
         return 0;
     }
     case 0xD800: {
-        int h = (int)c->Ebx - 5;
-        if (h < 0 || h >= MAXOPEN || !opens[h].Used) return fail(c, 6);
+        int h = openOf(c->Ebx);
+        if (h < 0) return fail(c, 6);
         c->Eax = files[opens[h].File].Size;
         return 0;
     }
@@ -1028,6 +1041,7 @@ int main(void)
     workerHeld = 0;
     for (i = 0; i < 10 && imageHandle == 1; ++i) { WkSchedPass(); runWorker(); }
     CHECK(imageHandle >= 5 && direct == 0 && calls == 1);
+    CHECK((imageHandle & 0xFFFF0000UL) == HANDLE_HIGH);   /* the whole of EAX, not its low word */
     WkFileClose(imageHandle);
 
     inThread(jobRaised);

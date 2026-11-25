@@ -97,13 +97,15 @@ static WK_FILE_REQUEST *queueHead, *queueTail;
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
 static VOID zero(PVOID d, ULONG n) { PUCHAR a = d; while (n--) *a++ = 0; }
 
+/* The value in four hex digits, or eight when it has a high word (a handle,
+ * the address IFSMgr gives). */
 static VOID logError(PCSTR text, ULONG value)
 {
     char line[96];
     static const char hex[] = "0123456789ABCDEF";
     ULONG n = 0, i;
     for (i = 0; text[i] && n < sizeof(line) - 16; ++i) line[n++] = text[i];
-    for (i = 4; i-- > 0; ) line[n++] = hex[(value >> (i * 4)) & 15];
+    for (i = value > 0xFFFF ? 8 : 4; i-- > 0; ) line[n++] = hex[(value >> (i * 4)) & 15];
     line[n++] = 'h'; line[n++] = '\r'; line[n++] = '\n'; line[n] = 0;
     WkPlatDebug(line);
 }
@@ -256,7 +258,7 @@ ULONG WkImageFileOpen(PCSTR path)
     r.Ebx = ACCESS_READONLY | SHARE_DENYWRITE;
     r.Edx = ACTION_OPENEXISTING;
     r.Esi = (ULONG_PTR)path;
-    if (imageCall(&r, &carry)) return carry ? 0 : r.Eax & 0xFFFF;
+    if (imageCall(&r, &carry)) return carry ? 0 : r.Eax;     /* the handle is the whole of EAX */
     return WkFileOpen(path);
 }
 
@@ -584,7 +586,7 @@ static NTSTATUS openSystemFile(PCUNICODE_STRING name, ACCESS_MASK g, ULONG attri
     registers.Esi = (ULONG_PTR)file->Path;
     if (!call(&registers, &carry)) { status = STATUS_NOT_SUPPORTED; goto fail; }
     if (carry) { status = fromError(registers.Eax); goto fail; }
-    file->Handle = registers.Eax & 0xFFFF;
+    file->Handle = registers.Eax;          /* the whole of EAX: an address of IFSMgr's (record 0021, section 8) */
     file->Opened = TRUE;
     *information = openInformation(disposition, registers.Ecx);
     *result = file;
