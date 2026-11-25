@@ -4,7 +4,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-sdk: build/libwinwdm.a build/libwinwdm-vmm.a
+sdk: build/winwdm.lib build/winwdm-vmm.lib
 
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/FEAUDIO/QEMUAUD.INF \

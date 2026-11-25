@@ -473,23 +473,17 @@ class Build:
         print('build_msvc: kitload-check: no release VMM image holds WkVxdLoad; kitload/WINWDM.386 does')
 
     def vmm_lnk(self, name, replace=()):
-        """kernel/vxd.lnk with the GCC build's object names given the MSVC
-        build's, so that the one list serves both builds until step 7."""
+        """kernel/vxd.lnk, its objects named relative to the object folder,
+        with those of a test build (fsdiag, kitload) put in place of the
+        release build's."""
         with open(os.path.join(self.src, 'kernel', 'vxd.lnk'), encoding='ascii') as f:
             text = f.read()
         lines = []
         for line in text.splitlines():
             if line.startswith('file '):
-                objs = []
-                for o in line[5:].split(','):
-                    o = dict(replace).get(o, o)
-                    if o.endswith('.res.o'):
-                        o = o[:-len('.o')] + '.obj'
-                    elif o.endswith('.o'):
-                        o = o[:-len('.o')] + '.obj'
-                    # Relative to the object folder, where JWlink runs: a
-                    # folder name with a space would split an absolute path.
-                    objs.append(o[len('build/'):].replace('/', os.sep))
+                # Relative to the object folder, where JWlink runs: a folder
+                # name with a space would split an absolute path.
+                objs = [dict(replace).get(o, o).replace('/', os.sep) for o in line[5:].split(',')]
                 line = 'file ' + ','.join(objs)
             lines.append(line)
         path = os.path.join(self.obj, name)
@@ -563,12 +557,12 @@ class Build:
         lnk = self.vmm_lnk('vxd-msvc.lnk')
         for tid, image in images:
             self.jwlink_vxd(image, lnk, targets[tid])
-        fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('build/vxd2_plat.res.o', 'build/fsdiag/vxd2_plat.res.o'),
-                                                  ('build/vxd2_platasm.obj', 'build/fsdiag/vxd2_platasm.obj')])
+        fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('vxd2_plat.res.obj', 'fsdiag/vxd2_plat.res.obj'),
+                                                  ('vxd2_platasm.obj', 'fsdiag/vxd2_platasm.obj')])
         self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
-        kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('build/vxd.obj', 'build/kitload/vxd.obj'),
-                                                   ('build/vxd_loader.res.o', 'build/kitload/vxd_loader.res.o'),
-                                                   ('build/vxd2_gate.res.o', 'build/kitload/vxd2_gate.res.o')])
+        kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('vxd.obj', 'kitload/vxd.obj'),
+                                                   ('vxd_loader.res.obj', 'kitload/vxd_loader.res.obj'),
+                                                   ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
