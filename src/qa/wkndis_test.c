@@ -813,7 +813,8 @@ static void sRemovalRace(void *x)
 }
 
 /* Two receives made whole by transfers pending at
- * once, completed the other way round: each frame whole and its own. */
+ * once, completed the other way round, and a third by a transfer finished
+ * at once: each frame whole and its own. */
 static void sTransfers(void *x)
 {
     RIG r;
@@ -854,6 +855,18 @@ static void sTransfers(void *x)
     KCHECK(c->Receives == 2);
     KCHECK(c->Frames[0][14] == 0x33 && c->Frames[0][30] == 0x22);
     KCHECK(c->Frames[1][14] == 0x33 && c->Frames[1][30] == 0x11);
+    /* A third finished by the transfer handler itself. */
+    memset(r.A->Payload[3], 0x44, 64);
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))r.A->Block->EthRxIndicateHandler)(
+            r.A->Block->EthDB, (PVOID)(ULONG_PTR)0x003, (PCHAR)h, h, 14, la, 16, 60);
+        KeLowerIrql(old);
+    }
+    for (i = 0; i < 1000 && c->Receives < 3; ++i) kern_sleep(1);
+    KCHECK(c->Receives == 3);
+    KCHECK(c->Frames[2][14] == 0x33 && c->Frames[2][30] == 0x44);
     host->Release(1);
     removeAdapter(&r, 0);
     noLeaks();
