@@ -17,7 +17,7 @@ Because makensis on Windows was reported to refuse the script's forward-slash `F
 | Plain | 0 | 57,879 bytes | 4 pages, 1 section (1 required) |
 | `/DWITH_NDIS` | 0 | 60,529 bytes | 5 pages, 2 sections (1 required) |
 
-The extra page and section of the second build are the components page and the NDIS section, which is marked off by default (`/o`). The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
+The extra page and section of the second build are, by the script (lines 26 to 29 and 175 to 197), the components page and the NDIS section, which is marked off by default (`/o`); the installer was not shown, so the page itself was not seen. The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
 
 ## 3. Open
 
