@@ -3,6 +3,8 @@
 fragments refused (a question number twice, a bad fragment of each form), and
 the shared lists of this tree split into fragments and gathered again giving
 the same bytes, so that a check reading the gathered list sees 0 differences.
+check-lists.py is held to the same rule for every summary list it reads, an
+AGENTS.md status fragment included.
 
     python tests/test-gather-fragments.py
 
@@ -10,7 +12,9 @@ Exit 0 when every case passes. Each case works in a scratch folder of its own,
 deleted after it.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -23,6 +27,9 @@ ROOT = os.path.normpath(os.path.join(HERE, ".."))
 spec = importlib.util.spec_from_file_location("gather_fragments", os.path.join(ROOT, "scripts", "gather-fragments.py"))
 gf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gf)
+spec = importlib.util.spec_from_file_location("check_lists", os.path.join(ROOT, "scripts", "check-lists.py"))
+cl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cl)
 
 CR = "\r\n"
 
@@ -370,6 +377,52 @@ class ThisTree(unittest.TestCase):
             self.assertEqual(lines[k - 1], "")
             base = lines[:k - 1] + lines[k + 1:]
             self.same(rel, crlf(*base), [("a", crlf("<!-- end of section ## Status -->", "", lines[k]))])
+
+
+class ListCheck(unittest.TestCase):
+    """check-lists.py reads every summary list with its fragments gathered:
+    an AGENTS.md status fragment's stale sentence fails the check, and --fix
+    writes the shared file alone and leaves the fragment as written."""
+
+    def setUp(self):
+        self.t = Tree()
+        self.t.write("docs/roadmap.md", crlf(
+            "# Roadmap", "", "## Phase 1", "", "- [x] 1.1 One.", "- [x] 1.2 Two.", "",
+            "Tasks 1.1 and 1.2 are ticked.", ""))
+        self.agents = crlf("# AGENTS.md", "", "## Status", "", "- Imported.",
+                           "- Tasks 1.1 and 1.2 are ticked.")
+        self.t.write("AGENTS.md", self.agents)
+        with open(os.path.join(ROOT, "scripts", "gather-fragments.py"), "rb") as f:
+            self.t.write("scripts/gather-fragments.py", f.read())
+        self.stale = crlf("<!-- end of list in section ## Status -->",
+                          "- Tasks 9.8 and 9.9 are ticked.")
+
+    def tearDown(self):
+        self.t.close()
+
+    def check(self, *args):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = cl.main(["--root", self.t.root] + list(args))
+        return code, buf.getvalue()
+
+    def test_a_status_fragment_is_checked_as_gathered(self):
+        self.assertEqual(self.check()[0], 0)
+        self.t.write("fragments/a/AGENTS.md", self.stale)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(gf.main(["check", "--root", self.t.root]), 0, buf.getvalue())
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn('AGENTS.md:7: stale: "Tasks 9.8 and 9.9 are ticked" should read '
+                      '"Tasks 1.1 and 1.2 are ticked"', out)
+
+    def test_fix_writes_the_shared_file_and_leaves_the_fragment(self):
+        self.t.write("fragments/a/AGENTS.md", self.stale)
+        code, out = self.check("--fix")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.t.read("fragments/a/AGENTS.md"), self.stale)
+        self.assertEqual(self.t.read("AGENTS.md"), self.agents)
 
 
 if __name__ == "__main__":
