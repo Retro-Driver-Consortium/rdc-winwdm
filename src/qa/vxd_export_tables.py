@@ -146,21 +146,38 @@ class LE:
         return (va // self.BASE, va % self.BASE) in self.fixups
 
 
+# Push order of _PELDR_AddExportTable's arguments: list, addresses, ordinals,
+# names, base, names count, functions count, module, handle. The five
+# pointers are pushed with a fixup; the three numbers without one.
+POINTERS = (1, 2, 3, 7, 8)
+NUMBERS = (4, 5, 6)
+
+
 def pushes(le, k, site):
-    """The nine pushes before a call, in push order, or None: (value, is a pointer)."""
+    """The nine pushes before a call, in push order, or None: (value, is a pointer).
+
+    Read backwards, a byte 68h or 6Ah may be an operand of the push before;
+    so every way of reading nine pushes of the two forms (push imm32, push
+    imm8 sign-extended) that ends at the call is tried, and the one whose
+    pointers carry fixups and whose numbers do not is taken. None when no
+    reading fits, or when two different ones do."""
     buf = le.objects[k]
-    found = []
-    at = site
-    while len(found) < 9:
+    fits = []
+
+    def walk(at, found):
+        if len(found) == 9:
+            args = found[::-1]
+            if all(args[i][1] for i in POINTERS) and not any(args[i][1] for i in NUMBERS):
+                fits.append(args)
+            return
         if at >= 5 and buf[at - 5] == 0x68:
-            found.append((struct.unpack_from("<I", buf, at - 4)[0], (k, at - 4) in le.fixups))
-            at -= 5
-        elif at >= 2 and buf[at - 2] == 0x6A:
-            found.append((buf[at - 1], False))
-            at -= 2
-        else:
-            return None
-    return found[::-1]
+            walk(at - 5, found + [(struct.unpack_from("<I", buf, at - 4)[0], (k, at - 4) in le.fixups)])
+        if at >= 2 and buf[at - 2] == 0x6A:
+            walk(at - 2, found + [(struct.unpack_from("<b", buf, at - 1)[0] & 0xFFFFFFFF, False)])
+    walk(site, [])
+    if not fits or any(f != fits[0] for f in fits):
+        return None
+    return fits[0]
 
 
 def tables(le):
@@ -171,7 +188,7 @@ def tables(le):
         while site >= 0:
             args = pushes(le, k, site)
             # push order: list, addresses, ordinals, names, base, names count, functions count, module, handle
-            if args and args[7][1] and args[3][1] and not args[5][1]:
+            if args:
                 module = le.cstr(args[7][0]).decode("ascii")
                 names = [le.cstr(le.dword(args[3][0] + 4 * i)).decode("ascii") for i in range(args[5][0])]
                 out.append((module, names))
@@ -294,6 +311,28 @@ def selftest():
     image += b"\0" * (datapages - len(image)) + page
     found = tables(LE(bytes(image), 0x80))
     assert found == [("ntoskrnl.exe", ["IoFoo", "KeBar"])], found
+    # A push imm8 of -1 is sign-extended.
+    other = bytearray(image)
+    base = datapages + 0x10
+    other[base + 21:base + 23] = bytes((0x6A, 0xFF))     # the functions count
+    assert pushes(LE(bytes(other), 0x80), 1, pos)[6][0] == 0xFFFFFFFF
+    # A pointer whose operand holds 68h before a push imm8: read backwards
+    # from the push imm8, 68h is first taken as an opcode; the fixups decide.
+    class Stub(object):
+        pass
+    stub = Stub()
+    code = bytearray(bytes((0x6A, 0)))                    # list
+    fix = set()
+    for value in (0x260, 0x00680000, 0x240):              # addresses, ordinals (68h inside), names
+        fix.add((1, len(code) + 1))
+        code += bytes((0x68,)) + struct.pack("<I", value)
+    code += bytes((0x6A, 1, 0x6A, 2, 0x6A, 2))            # base, names count, functions count
+    for value in (0x200, 0x270):                          # module, handle
+        fix.add((1, len(code) + 1))
+        code += bytes((0x68,)) + struct.pack("<I", value)
+    stub.objects, stub.fixups = {1: code}, fix
+    got = pushes(stub, 1, len(code))
+    assert got is not None and got[2] == (0x00680000, True) and got[4] == (1, False), got
     # A call whose arguments are not pushed as immediates is reported, unread.
     image[datapages + pos - 5] = 0x50
     assert tables(LE(bytes(image), 0x80)) == [(None, None)]

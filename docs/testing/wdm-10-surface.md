@@ -6,7 +6,7 @@ What was read for design record 0022 (roadmap tasks 1.1 and 1.2). Everything her
 
 ## 1. The script's self-test
 
-`python3 -I -B qa/vxd_export_tables.py selftest`, from `src`, with Python 3.14.4: "vxd_export_tables selftest passed". The test builds an LE module of one page that holds a call of `_PELDR_AddExportTable`, its nine pushes, a module name, two names and their fixups. It reads back `ntoskrnl.exe` with the two names. With one push replaced by `push eax`, it reads the call as not readable.
+`python3 -I -B qa/vxd_export_tables.py selftest`, from `src`, with Python 3.14.4: "vxd_export_tables selftest passed". The test builds an LE module of one page that holds a call of `_PELDR_AddExportTable`, its nine pushes, a module name, two names and their fixups. It reads back `ntoskrnl.exe` with the two names. With one push replaced by `push eax`, it reads the call as not readable. A push imm8 of FFh is read as -1, sign-extended. A pointer whose operand holds 68h before a push imm8, which read backwards first looks like a push of its own, is read right, the pushes with and without fixups deciding.
 
 ## 2. The files and the tables they register
 
