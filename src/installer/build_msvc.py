@@ -706,6 +706,14 @@ def main(argv):
     if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
         print('build_msvc: no NASM at %r (--nasm, WK_NASM or tools/nasm/nasm.exe)' % args.nasm)
         return 1
+    if args.groups == ['w32']:
+        # Open Watcom only: no MSVC state to set up.
+        import build_w32
+        w = build_w32.W32(args.src, args.out, args.watcom, args.nasm)
+        for path in w.programs() + w.copies():
+            print('build_msvc: wrote %s' % path)
+        print('build_msvc: w32 done')
+        return 0
     b = Build(args)
     for g in args.groups:
         getattr(b, 'group_' + g)()
