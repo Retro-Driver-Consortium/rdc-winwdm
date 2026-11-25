@@ -91,7 +91,13 @@ Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for W
 
 ## NDIS
 
-Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each system's NDIS and the full NDIS layer of Windows 3.0 and 3.1. Nothing written yet; recorded here in the commit that brings it.
+Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each system's NDIS and the full NDIS layer of Windows 3.0 and 3.1. No code yet. Design record 0030 takes facts (layouts, names, statements of what a system's NDIS takes), never code, from these sources; none of them is tracked:
+
+- **The Windows 2000 DDK's `inc/ddk/ndis.h`**, SHA-256 `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483`, of the kit `docs/references/README.md` records: the NDIS 5.0 structures and constants.
+- **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: `src/net/cdcnet/imports-ndis5.txt` (SHA-256 `62e1649198010d6376957c1bd337ce57ba8e88952e8750983f8c12bf481f6cc4`), the import names of its NDIS 5.0 miniport, and its built `out/net/cdcnet/ndis5/free/cdcnet.sys` (SHA-256 `4acbe0bfe311cebb16027c75142c957449cc8928ba68acbbc6f47ac673d53b51`), the offsets it calls through.
+- **RLTKLAN 1.1**, the archive `RLTKLAN-1.1-final.zip` the maintainers placed (SHA-256 `b3f7bbdb48a1a6443f727d126bb1e23de0c186996b2c5b415a734b053adcf9dc`; its project, https://github.com/ages2001/RLTKLAN, says it has moved into WINLAN), its `LICENSE` (SHA-256 `d53a45709b29ebc5f1c59d5f3a3ae508ed13aa5f44235b9ea55183fd009b6bab`) stating "GPL-2.0-only": the statements of its `README.MD`, `build/build.sh` and `src/w9xshim.c` on what each system's NDIS takes, and the import lists of `build/ndis5/ndis.def`, `build/ndis3/ndis.def` and `build/ndisnt31/ndis.def`, each file's SHA-256 in record 0030, section 2. No code of it is adapted.
+- **WINUSB 1.4-pre**, the archive `WINUSB-1.4-pre-20261123b.zip` the maintainers placed (SHA-256 `85d362e9413a0ec8b0910a1dcce116162b80a3064b040764b2ee474f162d4a1a`): its `docs/SPLIT-DESIGN.md` (SHA-256 `5601cc33c403e2b66e044ad79d20727c074d82da0621e22d3bd27dcd0f72728c`) read for whether it has an NDIS host; it has none.
+- **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/network/ndis` read; every file of it says "COPYRIGHT: See COPYING in the top level directory", so it stays reading only and nothing of it is adapted.
 
 ## The supplicant
 
