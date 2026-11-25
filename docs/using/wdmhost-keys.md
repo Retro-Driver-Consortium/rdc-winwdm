@@ -4,7 +4,25 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 A draft for the maintainers (roadmap task 4.5): the wording is not approved. What `WDMHOST.SYS`, the driver host, reads from the registry and writes into it, for an installer that installs a WDM driver to be hosted, as rdc-usb-windows' installer does (maintainers: "rdc-usb-windows installer writes them (Recommended)"). The form is design record 0003, section 3.12; the level settings are design record 0006.
 
-Every key named here is under `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`.
+Every key named here is under `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`, unless it says otherwise.
+
+## The host's own service: `Services\WDMHOST`
+
+The host is an ordinary kernel driver service. `HOSTCTL install` makes it with these values, through the Service Control Manager; an installer that does not use `HOSTCTL` writes the same.
+
+| Value | Type | Value written | What it does |
+|---|---|---|---|
+| `Type` | REG_DWORD | 1 | a kernel driver |
+| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto` | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
+| `ErrorControl` | REG_DWORD | 1 | the system goes on if the host does not start |
+| `ImagePath` | REG_EXPAND_SZ | `\SystemRoot\System32\drivers\WDMHOST.SYS` | the host's file, where `HOSTCTL install` copies it |
+| `DisplayName` | REG_SZ | `WINWDM driver host` | its display name, as the Service Control Manager keeps it |
+
+The host reads none of these itself; NT's own loader does.
+
+## Whether the host is installed
+
+An installer that needs the host, as rdc-usb-windows' does on NT 3.1 to 4.0 (its question 497), finds it by the key `Services\WDMHOST` with a `Start` other than 4 and the file its `ImagePath` names. The WDM level the host reports does not have to be read: it is 1.10 on every NT release, by the maintainers' decision (maintainers: "Report 1.10 (Recommended)"; design record 0003, section 3.7), lowered only for a driver whose own `WdmLevel` says so (below); the host writes no value that says it.
 
 ## A hosted driver: `Drivers\<NAME>`
 
@@ -32,8 +50,12 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 | Key or value | Type | What it is |
 |---|---|---|
 | `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
-| `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host |
+| `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host: `Category` (the interface class GUID as text) and `CategoryGuid` (the same, REG_BINARY), `Path` (`\.\WDMIF<n>`, the name a program opens), `Target` (the device object it leads to), `Driver` (the function driver's name), `Enabled` (REG_DWORD, 0 or 1), `Reference` (the reference string, where there is one), with the INF's `HKR` values of that interface |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
+
+## WINUSB's settings, read and not written
+
+Where WINUSB's NT driver is installed, the host reads, never writes, its service key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\winusbnt` (design record 0026): its `Start`, and its `DisableControllers` and `DisableTbt` from `Parameters` under that key, else from the key itself, as WINUSB reads them. A controller those settings give to WINUSB gets no hosted driver; one they leave out may. To have a hosted driver take, say, the xHCI controllers while WINUSB keeps the others, `DisableControllers` is set to 8 (WINUSB's own documentation gives the bits: 1 UHCI, 2 OHCI, 4 EHCI, 8 xHCI); `DisableTbt` set to 1 leaves the Thunderbolt and USB4 host interfaces to the host. WINUSB reads them once, at its own start, so the host honours them only when it starts before WINUSB (both started with the system, the host first); when WINUSB has already started, every controller it can take is left to it. A key or value the host cannot read leaves the controllers to WINUSB. After changing either setting, restart the system before starting WINUSB. Installing, enabling or starting WINUSB while hosted drivers drive controllers is not covered and can give a controller to both stacks.
 
 ## The level settings for the whole system
 

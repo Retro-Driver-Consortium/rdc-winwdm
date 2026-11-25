@@ -22,6 +22,7 @@
  * The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same
  * author), version 3. */
 #include "host.h"
+#include "htree.h"
 #include <usb.h>
 #include <usbioctl.h>
 
@@ -687,17 +688,83 @@ NTSTATUS WhUsbBridgeStart(void)
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
-/* Whether WINUSB's NT driver is loaded, before the bridge registers: it
- * drives the USB host controllers itself, so the host leaves them alone. */
-BOOLEAN WhUsbBridgePresent(void)
+/* WINUSB's keys are read, never written: opened for reading only, an absent
+ * key told from one that could not be opened. */
+static int winUsbOpen(HANDLE root, PCWSTR path, PHANDLE key)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    NTSTATUS status;
+    *key = NULL;
+    RtlInitUnicodeString(&name, path);
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, root, NULL);
+    status = ZwOpenKey(key, KEY_READ, &attributes);
+    if (NT_SUCCESS(status)) return WH_REG_VALUE;
+    *key = NULL;
+    return status == STATUS_OBJECT_NAME_NOT_FOUND ? WH_REG_ABSENT : WH_REG_UNKNOWN;
+}
+
+/* One REG_DWORD of a key, as WH_REG_READ: absent when the key or the value
+ * is not there, unknown for another type or size or any other failure. */
+static WH_REG_READ winUsbValue(HANDLE key, int keyKind, PCWSTR name)
+{
+    WH_REG_READ r;
+    ULONG type = 0, value = 0, bytes = sizeof(value);
+    NTSTATUS status;
+    r.Kind = keyKind == WH_REG_VALUE ? WH_REG_UNKNOWN : keyKind;
+    r.Value = 0;
+    if (keyKind != WH_REG_VALUE) return r;
+    status = WhQueryValue(key, name, &type, &value, &bytes);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) r.Kind = WH_REG_ABSENT;
+    else if (NT_SUCCESS(status) && type == REG_DWORD && bytes == sizeof(value)) { r.Kind = WH_REG_VALUE; r.Value = value; }
+    return r;
+}
+
+/* Whether WINUSB's NT driver is loaded, or installed to start, before the
+ * bridge registers, and which controllers its own settings leave out (design
+ * record 0026). Its service is winusbnt on NT 3.1 - 4.0 (WINUSB 1.4's
+ * MANUAL-NT.md, "Configuration"); its settings are read as it reads them
+ * (src/nt/src/ntos.c, ReadConfig and QueryDword). WINUSB reads them once, at
+ * its own start, so the host honours them only when WINUSB has not started:
+ * when its device \Device\WinUsbDev is not there by name. A WINUSB already
+ * loaded, or one whose device could not be looked up for another reason,
+ * may have read other values, and its settings count as not set, which
+ * leaves every controller it can take to it. What cannot be read for certain
+ * counts the same way. */
+void WhWinUsbRead(struct WH_WINUSB *w)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     PFILE_OBJECT file;
+    HANDLE service, parameters = NULL;
+    int deviceKind, serviceKind, parametersKind = WH_REG_ABSENT, fromService;
+    NTSTATUS status;
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
-    if (!NT_SUCCESS(IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device))) return FALSE;
-    ObDereferenceObject(file);
-    return TRUE;
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device);
+    if (NT_SUCCESS(status)) {
+        ObDereferenceObject(file);
+        deviceKind = WH_REG_VALUE;
+    } else deviceKind = status == STATUS_OBJECT_NAME_NOT_FOUND ? WH_REG_ABSENT : WH_REG_UNKNOWN;
+    serviceKind = winUsbOpen(NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winusbnt", &service);
+    if (serviceKind == WH_REG_VALUE) parametersKind = winUsbOpen(service, L"Parameters", &parameters);
+    w->Present = WhWinUsbPresent(WhWinUsbLoaded(deviceKind), serviceKind, winUsbValue(service, serviceKind, L"Start"));
+    w->DisableControllers = WhWinUsbSetting(winUsbValue(parameters, parametersKind, L"DisableControllers"),
+                                            winUsbValue(service, serviceKind, L"DisableControllers"), &fromService);
+    w->DisableTbt = WhWinUsbSetting(winUsbValue(parameters, parametersKind, L"DisableTbt"),
+                                    winUsbValue(service, serviceKind, L"DisableTbt"), &fromService);
+    if (WhWinUsbLoaded(deviceKind) && (w->DisableControllers != WH_WINUSB_NOT_SET || w->DisableTbt != WH_WINUSB_NOT_SET)) {
+        WhLog("host: WINUSB may have started before the host (its device lookup gave %x): its settings are taken as not set\n",
+              status);
+        w->DisableControllers = w->DisableTbt = WH_WINUSB_NOT_SET;
+    }
+    if (parameters) ZwClose(parameters);
+    if (service) ZwClose(service);
+    if (w->Present)
+        WhLog("host: WINUSB is %s; its DisableControllers %x, DisableTbt %x (ffffffff: not set)\n",
+              deviceKind == WH_REG_VALUE ? "loaded" :
+              deviceKind == WH_REG_UNKNOWN ? "of uncertain state (its device lookup failed)" :
+              "installed to start, or its key not readable",
+              w->DisableControllers, w->DisableTbt);
 }
 
 /* WH_IOCTL_USB: the device list. */

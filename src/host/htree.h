@@ -150,4 +150,52 @@ unsigned WhLibraryEntryLength(const char *file);
 /* IoIsWdmVersionAvailable's answer at a level. */
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor);
 
+/* ------------------------------------------------- WINUSB beside the host */
+
+/* One controller, one stack (maintainers: "Either, never both on one
+ * controller (Recommended)"; design record 0026). WINUSB's NT driver drives
+ * the controllers its own settings do not leave out and claims no resources
+ * the host could see, so the host takes a controller only where WINUSB is
+ * absent or its settings leave that controller out. Whatever the host cannot
+ * read for certain counts the way that leaves the controller to WINUSB. */
+#define WH_WINUSB_NOT_SET 0xffffffffu  /* a value WINUSB's own reading takes as absent */
+typedef struct WH_WINUSB {
+    int Present;                       /* WhWinUsbPresent's answer */
+    WH_U32 DisableControllers;         /* bit 0 UHCI, 1 OHCI, 2 EHCI, 3 xHCI; WH_WINUSB_NOT_SET: none */
+    WH_U32 DisableTbt;                 /* not 0: no Thunderbolt or USB4 host interface; WH_WINUSB_NOT_SET: 0 */
+} WH_WINUSB;
+/* What one registry read gave: absent (the key or value is not there), a
+ * REG_DWORD value, or anything else (another type or size, a failure). */
+#define WH_REG_ABSENT 0
+#define WH_REG_VALUE 1
+#define WH_REG_UNKNOWN 2
+typedef struct {
+    int Kind;
+    WH_U32 Value;
+} WH_REG_READ;
+/* Present when its device \Device\WinUsbDev is there as the host starts, or
+ * its service key is there with a Start other than 4 (or none), or the key
+ * or its Start could not be read, so that a WINUSB started after the host is
+ * not missed. serviceKey is a WH_REG_ kind (VALUE: the key is there). */
+int WhWinUsbPresent(int deviceFound, int serviceKey, WH_REG_READ start);
+/* One setting as WINUSB reads it: from Parameters, else from the service key
+ * (WINUSB 1.4, ntos.c, ReadConfig and QueryDword), all ones taken as absent.
+ * A read that is neither absent nor a REG_DWORD gives WH_WINUSB_NOT_SET and
+ * stops there, so that a key the host cannot read never lets a value further
+ * on decide. *fromService is set when the service key's value is taken. */
+WH_U32 WhWinUsbSetting(WH_REG_READ parameters, WH_REG_READ service, int *fromService);
+/* Whether WINUSB may already have started, and so read its settings before
+ * the host: its device was found (WH_REG_VALUE) or its lookup failed other
+ * than by the name not being there (WH_REG_UNKNOWN). Only a name not found
+ * (WH_REG_ABSENT) says it has not. Its settings are honoured only then. */
+int WhWinUsbLoaded(int deviceKind);
+/* Whether WINUSB drives the PCI function of this vendor, device ID and class
+ * code (base class << 16 | subclass << 8 | programming interface), so that
+ * no hosted driver may: a USB host controller of a kind its
+ * DisableControllers does not leave out; unless DisableTbt, a USB4 host
+ * interface (0C0340), any Intel function of class 0880, and any Intel
+ * function whose device ID WINUSB's table of Thunderbolt host interfaces
+ * names but for the three it shares with their bridges. */
+int WhWinUsbTakes(const WH_WINUSB *winusb, WH_U32 vendor, WH_U32 device, WH_U32 classCode);
+
 #endif
