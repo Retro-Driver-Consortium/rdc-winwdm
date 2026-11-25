@@ -24,6 +24,13 @@ Two things are kept from going stale:
   python3 -I -B scripts/check-lists.py [--check | --fix | --lint [--strict]
       | --self-test] [--root DIR]
 
+Where fragments/ holds a lane's folder, scripts/gather-fragments.py gathers
+every fragment first (a refused one fails this check), and every summary list
+(docs/roadmap.md and AGENTS.md) is read with its own fragments gathered, so
+that a lane's questions, notes and status lines are held as the shared list's
+will be (scripts/README.md, "The shared lists' fragments"). --fix writes the
+shared files alone: a sentence of ticked tasks is never in a fragment.
+
 --self-test runs the cases only. Every other run first runs them, and if one
 gives the wrong answer nothing is checked and the exit is 1.
 
@@ -275,6 +282,22 @@ def read(root, rel):
         return None
 
 
+def fragment_reader(root):
+    """The tree's gather-fragments module when fragments/ holds a lane's
+    folder, else None; the module gathers every fragment in memory."""
+    script = os.path.join(root, "scripts", "gather-fragments.py")
+    top = os.path.join(root, "fragments")
+    if not os.path.isfile(script) or not os.path.isdir(top):
+        return None
+    if not any(os.path.isdir(os.path.join(top, n)) for n in os.listdir(top)):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gather_fragments", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def documents(root):
     """The Markdown files git tracks under root but the roadmap, as {path: text}."""
     try:
@@ -318,6 +341,26 @@ def main(argv):
     road = read(root, ROADMAP)
     if road is None:
         return 1
+    road_shared = road
+    gathered = {}
+    # The fragments: with a lane's folder under fragments/ every fragment is
+    # checked first, and every summary list is read with its own gathered.
+    # --fix writes the shared files alone.
+    try:
+        gf = fragment_reader(root)
+    except (OSError, ImportError, SyntaxError) as e:
+        print("ERROR: lists check: scripts/gather-fragments.py cannot be read: %s" % e)
+        return 1
+    if gf is not None:
+        texts, faults, _ = gf.gather_all(root)
+        for fault in faults:
+            print("ERROR: lists check: fragments: %s" % fault)
+        if faults:
+            print("ERROR: lists check: the fragments do not gather "
+                  "(scripts/gather-fragments.py check)")
+            return 1
+        gathered = texts
+        road = texts.get(ROADMAP, road)
     if mode == "lint":
         docs = documents(root)
         if docs is None:
@@ -335,7 +378,16 @@ def main(argv):
         return 1
     bad = 0
     for rel in SUMMARY_FILES:
-        text = road if rel == ROADMAP else read(root, rel)
+        # --fix writes the shared files alone; --check reads every summary
+        # list as the batch will have it, with its fragments gathered.
+        if mode == "fix":
+            text = road_shared if rel == ROADMAP else read(root, rel)
+        elif rel in gathered:
+            text = gathered[rel]
+        elif rel == ROADMAP:
+            text = road
+        else:
+            text = read(root, rel)
         if text is None:
             return 1
         new, faults = rewrite(text, tasks)

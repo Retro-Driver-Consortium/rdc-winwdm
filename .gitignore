@@ -27,3 +27,9 @@ docs/references/*
 # Python caches
 __pycache__/
 *.pyc
+
+# gather-fragments.py's journal and its temporary files: present only while a
+# gather runs, or after one was interrupted, and removed by the gather that
+# finishes it (scripts/README.md, "The shared lists' fragments").
+/.gather-journal.json
+*.gather-tmp
