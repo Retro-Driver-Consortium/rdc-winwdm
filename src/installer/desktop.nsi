@@ -18,6 +18,12 @@ SetCompressor zlib
 !define MUI_WELCOMEPAGE_TITLE "WINWDM"
 !define MUI_WELCOMEPAGE_TEXT "Install the WDM software driver with bitmap, filter and cancel-safe queue support.$\r$\n$\r$\nOpen WINWDM Info from the desktop. Use Add/Remove Programs to remove the kit."
 !insertmacro MUI_PAGE_WELCOME
+; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
+; images are in the build. Without it the installer offers WDM alone.
+!ifdef WITH_NDIS
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters."
+!insertmacro MUI_PAGE_COMPONENTS
+!endif
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "Open WINWDM Info from the desktop to check the driver. Windows 95 and 98 need a restart to load the VxD."
@@ -163,6 +169,18 @@ Section "WDM software driver and WINWDM Info"
     Abort "Setup could not install the driver or register the kit."
   finished:
 SectionEnd
+!ifdef WITH_NDIS
+; Off by default (/o). It copies the NDIS images beside the kit; hosting
+; adapters and registering the translators belong to the NDIS tasks. The WPA
+; supplicant component (task 6.9) is added under it when that task lands.
+Section /o "NDIS layer (optional)" SecNdis
+  SetOutPath "$INSTDIR\NDIS"
+  File "../build/NDIS/WKNDIS.SYS"
+  File "../build/NDIS/WKNDIS3.SYS"
+  File "../build/NDIS/WKNDIS31.SYS"
+  SetOutPath "$INSTDIR"
+SectionEnd
+!endif
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
   close_info:
@@ -202,6 +220,9 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
+  ; The optional NDIS layer, when it was installed.
+  Delete /REBOOTOK "$INSTDIR\NDIS\*.*"
+  RMDir /REBOOTOK "$INSTDIR\NDIS"
   RMDir /REBOOTOK "$INSTDIR\HOST"
   Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
   RMDir /REBOOTOK "$INSTDIR"
