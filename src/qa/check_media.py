@@ -80,7 +80,7 @@ if len(sys.argv) > 1:
             entry = "WINWDM/bin/" + path
             require(entry in names, entry + " is not in the archive")
             require(archive.read(entry) == data, entry + " differs from the build")
-        for stray in sorted(n for n in names if n.endswith(".IMA")):
+        for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
     print("PASS: the archive holds all %d files of the three editions and the host, and the text beside them." % len(shipped))
 print("PASS: all twenty-three executable files of the three edition folders and the host are built, loader headers and 16-color icons.")
