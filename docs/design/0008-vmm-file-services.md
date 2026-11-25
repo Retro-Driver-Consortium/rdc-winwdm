@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `d410e94` left it. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 4's account of where the open of a hosted device is made, and section 3.6's teardown from the work queue, are such changes, made with the code. Its choices are taken by the recommended option and recorded as delegated (section 7), not as the maintainers' picks.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `d410e94` left it. A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 4's account of where the open of a hosted device is made, and section 3.6's teardown from the work queue, are such changes, made with the code. Its choices are taken by the recommended option and recorded as delegated (section 7), not as the maintainers' picks. Design record 0021 changes when the worker is made (at `Kernel32_Initialized`, by a synchronous create, not at `Init_Complete`; section 3.2) and makes stage 2's image reads directly until the worker has run, not queued while it is pending (section 3.9; question 64's queued part), for issue 0001; where they differ, record 0021 holds.
 
 ## 1. What this record is
 

@@ -30,5 +30,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
 | [0009](0009-vmm-windows-3x.md) | The VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11 | agreed (its merge condition the maintainers', question 107) | 2.2, 2.3 |
 | [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |
+| [0021](0021-file-worker-at-kernel32.md) | The file worker made once the Win32 kernel is up (issue 0001) | proposed | 1.3 |
 | [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1, 1.2 |
 | [0023](0023-programs-without-the-open-watcom-runtime.md) | The Win16 and Win32 programs without Open Watcom's runtime | proposed | 0.10 |
+| [0024](0024-usbd-file-before-table.md) | usbd.sys from a file before the host's own table, on both backends | proposed | 3.2, 4.6 |

@@ -5,6 +5,7 @@
 #include "host.h"
 #include "hmodules.h"
 #include "htree.h"
+#include "hpure.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -154,7 +155,11 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
     return STATUS_SUCCESS;
 }
 
-PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
+/* follow: whether an export that is a forwarder is followed. A lookup that
+ * a forwarder into a usbd.sys file makes does not follow a second one, so
+ * that no chain of forwarders through that file recurses (design record
+ * 0024, section 3.1). */
+static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal, BOOLEAN follow)
 {
     PIMAGE_NT_HEADERS nt = headers(module->Base);
     PIMAGE_DATA_DIRECTORY dir;
@@ -201,6 +206,7 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
     if (!rva) return NULL;
     if (rva >= dir->VirtualAddress && rva < dir->VirtualAddress + dir->Size) {
         char dll[WH_MAX_NAME];
+        if (!follow) return NULL;
         const char *forward = (const char *)(module->Base + rva), *dot = forward;
         ULONG n;
         while (*dot && *dot != '.') ++dot;
@@ -210,9 +216,20 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
         WhCopy(dll + n, ".sys", 5);
         if (!WhStrICmp(dll, "ntoskrnl.sys")) WhCopy(dll, "ntoskrnl.exe", 13);
         if (!WhStrICmp(dll, "hal.sys")) WhCopy(dll, "hal.dll", 8);
+        /* Into usbd.sys where a file of it is used: that file's export alone,
+         * never the host's table, so that a file is never mixed with it. */
+        if (WhDepFileFirst(dll) && !WhHookedModule(dll)) {
+            WH_MODULE *file = WhFindModule(dll);
+            if (file) return moduleExport(file, dot + 1, 0, FALSE, FALSE);
+        }
         return WhResolveImport(dll, dot + 1);
     }
     return module->Base + rva;
+}
+
+PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
+{
+    return moduleExport(module, name, ordinal, byOrdinal, TRUE);
 }
 
 PVOID WhSystemRoutine(const char *name)
@@ -445,18 +462,34 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
     return used;
 }
 
-static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
+/* Loads dll from the folder of the importing image (from) and from
+ * System32\Drivers: in that order, or the other for usbd.sys (driversFirst,
+ * design record 0024, question 142), the second tried as WhDepTryNext says.
+ * For usbd.sys a failure where neither folder holds the file is
+ * STATUS_OBJECT_NAME_NOT_FOUND, else the failure of the attempt that found
+ * one. */
+static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN driversFirst)
 {
     unsigned level = linkLevel, why = linkWhy, notes = linkNotes;
     WCHAR entry[WH_MAX_NAME];
-    /* Export drivers next to the importing image, then in System32\Drivers. */
-    WCHAR path[260];
+    WCHAR beside[260], drivers[260];
     UNICODE_STRING u;
     WH_MODULE *m;
     ULONG i, cut = 0, n;
-    NTSTATUS status;
+    NTSTATUS status, first, besideStatus = STATUS_SUCCESS;
+    ULONG length;
     n = from->Length / 2u;
-    for (i = 0; i < n && i < 200; ++i) { path[i] = from->Buffer[i]; if (path[i] == L'\\') cut = i + 1; }
+    /* The importing image's folder: up to its last backslash, over the whole
+     * path; a folder and name that do not fit are refused (not absent), never
+     * cut short into another folder (record 0024, section 3.1). */
+    length = 0;
+    while (dll[length]) ++length;
+    {
+        int fits;
+        cut = WhDepFolderEnd((const unsigned short *)from->Buffer, n, length, 250, &fits);
+        if (!fits) { besideStatus = STATUS_NAME_TOO_LONG; cut = 0; }
+    }
+    for (i = 0; i < cut; ++i) beside[i] = from->Buffer[i];
     /* A library answers for itself, from its own entry (its name without
      * the extension), the system-wide value or automatic: it inherits from
      * none of its users (design record 0006, section 3, point 5). */
@@ -464,17 +497,24 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
     for (i = 0; i < n && i < WH_MAX_NAME - 1; ++i) entry[i] = (WCHAR)dll[i];
     entry[i] = 0;
     WhLevelForImage(NULL, entry);
-    for (i = 0; dll[i] && cut + i < 250; ++i) path[cut + i] = (WCHAR)dll[i];
-    path[cut + i] = 0;
-    RtlInitUnicodeString(&u, path);
-    status = WhLoadImage(&u, dll, &m);
-    if (!NT_SUCCESS(status)) {
-        WhWcsCopy(path, L"\\SystemRoot\\System32\\Drivers\\", 260);
-        n = (ULONG)WhWcsLen(path);
-        for (i = 0; dll[i] && n + i < 250; ++i) path[n + i] = (WCHAR)dll[i];
-        path[n + i] = 0;
-        RtlInitUnicodeString(&u, path);
-        status = WhLoadImage(&u, dll, &m);
+    for (i = 0; dll[i] && cut + i < 250; ++i) beside[cut + i] = (WCHAR)dll[i];
+    beside[cut + i] = 0;
+    WhWcsCopy(drivers, L"\\SystemRoot\\System32\\Drivers\\", 260);
+    n = (ULONG)WhWcsLen(drivers);
+    for (i = 0; dll[i] && n + i < 250; ++i) drivers[n + i] = (WCHAR)dll[i];
+    drivers[n + i] = 0;
+    RtlInitUnicodeString(&u, driversFirst ? drivers : beside);
+    if (!driversFirst && !NT_SUCCESS(besideStatus)) status = first = besideStatus;
+    else status = first = WhLoadImage(&u, dll, &m);
+    if (!NT_SUCCESS(status) && WhDepTryNext(driversFirst, (unsigned long)status)) {
+        RtlInitUnicodeString(&u, driversFirst ? beside : drivers);
+        if (driversFirst && !NT_SUCCESS(besideStatus)) status = besideStatus;
+        else status = WhLoadImage(&u, dll, &m);
+        /* Found in neither: said as absent; found in the second and refused:
+         * that failure. */
+        if (driversFirst && !NT_SUCCESS(status) && WhDepAbsent((unsigned long)status)) status = STATUS_OBJECT_NAME_NOT_FOUND;
+    } else if (!NT_SUCCESS(status)) {
+        status = first;
     }
     if (NT_SUCCESS(status)) {
         typedef NTSTATUS (NTAPI *DLLINIT)(PUNICODE_STRING);
@@ -485,6 +525,19 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from)
     linkWhy = why;
     linkNotes = notes;
     return status;
+}
+
+/* Each name of an import descriptor whose module gives none, logged as the
+ * linker logs a name not found, so that a missing dependency's names are
+ * listed as a missing kernel name is. The count logged. */
+static ULONG unlinkedNames(WH_MODULE *module, const char *dll, PULONG lookup)
+{
+    ULONG count = 0;
+    for (; *lookup; ++lookup, ++count) {
+        if (*lookup & IMAGE_ORDINAL_FLAG32) WhLog("host: %s: unresolved %s!#%u\n", module->Name, dll, (unsigned)(*lookup & 0xffff));
+        else WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, (const char *)(module->Base + *lookup + 2));
+    }
+    return count ? count : 1;
 }
 
 static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING path)
@@ -499,13 +552,40 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         PULONG lookup = (PULONG)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
         PULONG iat = (PULONG)(base + d->FirstThunk);
         WH_MODULE *target = NULL;
+        BOOLEAN fileFirst = WhDepFileFirst(dll) && WhHookedModule(dll) == NULL;
         BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
-                                !WhStrICmp(dll, "usbd.sys") || !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
+                                !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
                                 WhHookedModule(dll) != NULL;
-        if (!virtualModule) {
+        if (fileFirst) {
+            /* usbd.sys (design record 0024): a module of that name already
+             * there, the system's or one loaded for an earlier image, else
+             * the file in System32\Drivers, then beside the image; the
+             * host's own table only where there is no file at all. */
+            NTSTATUS status = STATUS_SUCCESS;
             target = WhFindModule(dll);
-            if (!target && NT_SUCCESS(loadDependency(dll, path))) target = WhFindModule(dll);
-            if (!target) { WhLog("host: %s: dependency %s not found\n", module->Name, dll); ++missing; continue; }
+            if (!target) {
+                status = loadDependency(dll, path, TRUE);
+                if (NT_SUCCESS(status)) target = WhFindModule(dll);
+            }
+            switch (WhDepAnswer(TRUE, target != NULL, (unsigned long)status)) {
+            case WH_DEP_TABLE:
+                WhLog("host: %s: no %s file; the host's own routines answer\n", module->Name, dll);
+                break;
+            case WH_DEP_REFUSED:
+                WhLog("host: %s: %s found and not loaded (%x); its names are not linked\n", module->Name, dll, status);
+                missing += unlinkedNames(module, dll, lookup);
+                continue;
+            default:
+                break;
+            }
+        } else if (!virtualModule) {
+            target = WhFindModule(dll);
+            if (!target && NT_SUCCESS(loadDependency(dll, path, FALSE))) target = WhFindModule(dll);
+            if (!target) {
+                WhLog("host: %s: dependency %s not found\n", module->Name, dll);
+                missing += unlinkedNames(module, dll, lookup);
+                continue;
+            }
             if (target->Hosted) {
                 if (module->Why != WH_WHY_AUTOMATIC)
                     WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
