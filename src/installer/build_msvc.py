@@ -31,7 +31,10 @@ GROUP is one of:
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
-assemble); a missing kit stops the build. --src is the
+assemble), else from the repository's tools folder (tools/MSVC600 or
+tools/msvc6, tools/ntddk, tools/nt4ddk, tools/nasm/nasm.exe and
+tools/jwlink/jwlink.exe; installer/kits.py); a missing kit stops the build.
+--src is the
 repository's src folder (default: the folder above this script), --out the
 folder the images are written to (default: <src>/build). Every tool runs with
 a PATH, INCLUDE and LIB of this script's own and nothing else inherited. Each
@@ -56,6 +59,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pe_checksum  # noqa: E402
+from kits import tools_kit, tools_file  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
@@ -483,7 +487,7 @@ class Build:
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
-            raise SystemExit('build_msvc: no JWlink at %r (--jwlink or WK_JWLINK)' % self.jwlink)
+            raise SystemExit('build_msvc: no JWlink at %r (--jwlink, WK_JWLINK or tools/jwlink/jwlink.exe)' % self.jwlink)
 
     def res(self, obj):
         """The resident layout of a VMM object (coff_res.py, in place of the
@@ -657,25 +661,25 @@ def main(argv):
     p = argparse.ArgumentParser(description='Builds the kernel images with MSVC 6.0 and the DDKs.')
     p.add_argument('--src', default=here)
     p.add_argument('--out', default=None)
-    p.add_argument('--msvc', default=os.environ.get('WK_MSVC6'))
-    p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK'))
-    p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
-    p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
-    p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK'))
+    p.add_argument('--msvc', default=os.environ.get('WK_MSVC6') or tools_kit(['MSVC600', 'msvc6'], 'VC98/BIN/CL.EXE'))
+    p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK') or tools_kit(['ntddk'], 'inc/ddk/ntddk.h'))
+    p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK') or tools_kit(['nt4ddk'], 'lib/i386/free/ntoskrnl.lib'))
+    p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
+    p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
-    need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc or WK_MSVC6'),
-            (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk or WK_W2KDDK'),
-            (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk or WK_NT4DDK')]
+    need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc, WK_MSVC6 or tools/MSVC600'),
+            (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk, WK_W2KDDK or tools/ntddk'),
+            (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     for root, probe, how in need:
         if not root or not os.path.isfile(os.path.join(root, probe)):
             print('build_msvc: no %s under %r (%s)' % (probe, root, how))
             return 1
     if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
-        print('build_msvc: no NASM at %r (--nasm or WK_NASM)' % args.nasm)
+        print('build_msvc: no NASM at %r (--nasm, WK_NASM or tools/nasm/nasm.exe)' % args.nasm)
         return 1
     b = Build(args)
     for g in args.groups:

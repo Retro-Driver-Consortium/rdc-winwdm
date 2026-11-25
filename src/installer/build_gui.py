@@ -7,10 +7,14 @@ map is written beside each object for installer/check_rt.py."""
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from kits import tools_kit
+
 root=Path(__file__).resolve().parents[1]
-watcom=Path(os.environ["WATCOM"])
+watcom=Path(os.environ.get("WATCOM") or tools_kit(["watcom"],"h/stdio.h") or sys.exit("build_gui: no Open Watcom 2 tree (WATCOM or tools/watcom)"))
 out=root/"build"
 def run(*args, cwd=root, env=None):
     subprocess.run([str(a) for a in args],cwd=cwd,env=env,check=True)

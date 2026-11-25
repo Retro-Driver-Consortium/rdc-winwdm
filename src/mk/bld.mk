@@ -14,7 +14,8 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	makensis -V2 installer/desktop.nsi
 
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
-# tree-check: the text rule and the roadmap's lists, over the git tree, so it
+# tree-check: the text rule, the roadmap's lists and the kits' tools folder
+# fallback (check-kits.py), over the git tree, so it
 # needs git and runs from a clone. imports: each image of the release held
 # to its list in scripts/imports, the PE images and the VMM images (LE);
 # imports-package does the same for the programs and the installer that the
@@ -23,6 +24,7 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py
+	python3 -I -B ../scripts/check-kits.py
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
