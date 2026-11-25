@@ -86,7 +86,7 @@ void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity)
 
 LONG WhInterlockedAdd(volatile LONG *value, LONG add)
 {
-    return __atomic_add_fetch(value, add, __ATOMIC_SEQ_CST);
+    return WK_ADD_FETCH(value, add);
 }
 
 /* --------------------------------------------------------------- registry */
@@ -151,14 +151,13 @@ static PVOID NTAPI exAllocatePoolWithQuotaTag(POOL_TYPE pool, SIZE_T bytes, ULON
 
 static VOID NTAPI exFreePoolWithTag(PVOID block, ULONG tag) { (void)tag; ExFreePool(block); }
 
-static LONG __fastcall interlockedIncrement(volatile LONG *v) { return __atomic_add_fetch(v, 1, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedDecrement(volatile LONG *v) { return __atomic_sub_fetch(v, 1, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedExchange(volatile LONG *v, LONG x) { return __atomic_exchange_n(v, x, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedExchangeAdd(volatile LONG *v, LONG x) { return __atomic_fetch_add(v, x, __ATOMIC_SEQ_CST); }
+static LONG __fastcall interlockedIncrement(volatile LONG *v) { return WK_ADD_FETCH(v, 1); }
+static LONG __fastcall interlockedDecrement(volatile LONG *v) { return WK_ADD_FETCH(v, -1); }
+static LONG __fastcall interlockedExchange(volatile LONG *v, LONG x) { return WK_XCHG(v, x); }
+static LONG __fastcall interlockedExchangeAdd(volatile LONG *v, LONG x) { return WK_FETCH_ADD(v, x); }
 static LONG __fastcall interlockedCompareExchange(volatile LONG *v, LONG x, LONG c)
 {
-    __atomic_compare_exchange_n(v, &c, x, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return c;
+    return WK_CMPXCHG(v, x, c);
 }
 
 static LONG_PTR __fastcall obfReferenceObject(PVOID object)
@@ -237,7 +236,7 @@ static VOID __fastcall exAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (__atomic_sub_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 0) {
+    if (WK_ADD_FETCH(&mutex->Count, -1) != 0) {
         ++mutex->Contention;
         KeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     }
@@ -249,7 +248,7 @@ static VOID __fastcall exReleaseFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old = (KIRQL)mutex->OldIrql;
     mutex->Owner = NULL;
-    if (__atomic_add_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 1)
+    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
         KeSetEvent(&mutex->Event, 0, FALSE);
     KeLowerIrql(old);
 }
@@ -257,9 +256,8 @@ static VOID __fastcall exReleaseFastMutex(PFAST_MUTEX mutex)
 static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
-    LONG one = 1;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (__atomic_compare_exchange_n(&mutex->Count, &one, 0, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    if (WK_CMPXCHG(&mutex->Count, 0, 1) == 1) {
         mutex->Owner = (PKTHREAD)1;
         mutex->OldIrql = old;
         return TRUE;
@@ -270,7 +268,7 @@ static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 
 static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 {
-    if (__atomic_sub_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 0)
+    if (WK_ADD_FETCH(&mutex->Count, -1) != 0)
         KeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     mutex->Owner = (PKTHREAD)1;
 }
@@ -278,7 +276,7 @@ static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 static VOID __fastcall exReleaseFastMutexUnsafe(PFAST_MUTEX mutex)
 {
     mutex->Owner = NULL;
-    if (__atomic_add_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 1)
+    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
         KeSetEvent(&mutex->Event, 0, FALSE);
 }
 
@@ -329,7 +327,7 @@ static BOOLEAN NTAPI keSetTimerEx(PKTIMER timer, LARGE_INTEGER due, LONG period,
     WH_TIMER *t;
     BOOLEAN queued;
     KeAcquireSpinLock(&timerLock, &old);
-    t = findTimer(timer, period != 0);
+    t = findTimer(timer, (BOOLEAN)(period != 0));
     if (t) {
         t->Active = period != 0;
         t->Period = period;
@@ -605,20 +603,20 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
 
 static ULONG __cdecl dbgPrint(PCSTR format, ...)
 {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
+    va_list args;
+    va_start(args, format);
     WhLogV(format, args);
-    __builtin_va_end(args);
+    va_end(args);
     return 0;
 }
 
 static ULONG __cdecl dbgPrintEx(ULONG component, ULONG level, PCSTR format, ...)
 {
-    __builtin_va_list args;
+    va_list args;
     (void)component; (void)level;
-    __builtin_va_start(args, format);
+    va_start(args, format);
     WhLogV(format, args);
-    __builtin_va_end(args);
+    va_end(args);
     return 0;
 }
 

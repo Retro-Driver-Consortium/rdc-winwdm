@@ -1,0 +1,42 @@
+# build/PORTCLS.SYS
+[Ordinal/Name Pointer] Table -- Ordinal Base 1
+	          Ordinal   Hint Name
+	[   0] +base[   1]  0000 PcGetTimeInterval
+	[   1] +base[   2]  0001 PcNewInterruptSync
+	[   2] +base[   3]  0002 PcNewResourceList
+	[   3] +base[   4]  0003 PcNewResourceSublist
+
+# build/KS.SYS
+[Ordinal/Name Pointer] Table -- Ordinal Base 1
+	          Ordinal   Hint Name
+	[   0] +base[   1]  0000 KsCreatePin
+	[   1] +base[   2]  0001 KsPinDataIntersection
+	[   2] +base[   3]  0002 KsPinPropertyHandler
+	[   3] +base[   4]  0003 KsTopologyPropertyHandler
+	[   4] +base[   5]  0004 KsValidateConnectRequest
+
+# build/USBD.SYS
+[Ordinal/Name Pointer] Table -- Ordinal Base 1
+	          Ordinal   Hint Name
+	[   0] +base[   1]  0000 USBD_CreateConfigurationRequest
+	[   1] +base[   2]  0001 USBD_CreateConfigurationRequestEx
+	[   2] +base[   3]  0002 USBD_GetInterfaceLength
+	[   3] +base[   4]  0003 USBD_GetUSBDIVersion
+	[   4] +base[   5]  0004 USBD_ParseConfigurationDescriptor
+	[   5] +base[   6]  0005 USBD_ParseConfigurationDescriptorEx
+	[   6] +base[   7]  0006 USBD_ParseDescriptors
+	[   7] +base[   8]  0007 _USBD_CreateConfigurationRequestEx@8
+	[   8] +base[   9]  0008 _USBD_ParseConfigurationDescriptorEx@28
+	[   9] +base[  10]  0009 _USBD_ParseDescriptors@16
+
+# build/WKLVLIB.SYS
+[Ordinal/Name Pointer] Table -- Ordinal Base 1
+	          Ordinal   Hint Name
+	[   0] +base[   1]  0000 WkLevelAsk@0
+
+# build/WKLIBT.SYS
+[Ordinal/Name Pointer] Table -- Ordinal Base 1
+	          Ordinal   Hint Name
+	[   0] +base[   1]  0000 DllInitialize
+	[   1] +base[   2]  0001 WkltValue
+

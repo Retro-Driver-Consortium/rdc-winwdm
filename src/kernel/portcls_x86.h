@@ -2,6 +2,7 @@
 #define WINWDM_PORTCLS_X86_H
 
 #include <ntddk.h>
+#include "wkddk.h"
 /* The MinGW kernel headers omit TCHAR from the KS audio volume declaration. */
 #if defined(__MINGW32__) && !defined(_TCHAR_DEFINED)
 typedef WCHAR TCHAR;

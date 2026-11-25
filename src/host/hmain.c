@@ -70,7 +70,7 @@ typedef struct {
 
 static void systemRelease(WH_SYSTEM_CALL *c)
 {
-    if (__sync_sub_and_fetch(&c->Parties, 1) == 0) WhFree(c);
+    if (WK_ADD_FETCH(&c->Parties, -1) == 0) WhFree(c);
 }
 
 static VOID NTAPI systemCall(PVOID context)
@@ -95,7 +95,7 @@ static NTSTATUS inSystem(NTSTATUS (*action)(ULONG), ULONG argument, ULONG second
     c->Parties = 2;
     ExInitializeWorkItem(&c->Item, systemCall, c);
     ExQueueWorkItem(&c->Item, DelayedWorkQueue);
-    wait.QuadPart = -10LL * 1000 * 1000 * (LONGLONG)seconds;
+    wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * (LONGLONG)seconds;
     if (KeWaitForSingleObject(&c->Done, Executive, KernelMode, FALSE, seconds ? &wait : NULL) == STATUS_SUCCESS)
         status = c->Status;
     systemRelease(c);

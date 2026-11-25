@@ -27,11 +27,9 @@ static ULONG processors(void)
 /* Interrupt-safe global lock for the list primitives (uniprocessor hosts). */
 static ULONG lockAll(void)
 {
-    ULONG flags;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
-    return flags;
+    return WkCcSaveDisable();
 }
-static void unlockAll(ULONG flags) { __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc"); }
+static void unlockAll(ULONG flags) { WkCcRestore(flags); }
 
 /* ------------------------------------------------- executive resources */
 
@@ -200,7 +198,11 @@ static VOID NTAPI exInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST l, PVOI
 {
     (void)flags;
     initLookaside(&l->L, NonPagedPool, allocate, free, size, tag, depth);
+#if defined(_MSC_VER)
+    KeInitializeSpinLock(&l->Lock);    /* the 2000 DDK's name of the field */
+#else
     KeInitializeSpinLock((PKSPIN_LOCK)&l->Lock__ObsoleteButDoNotDelete);
+#endif
 }
 static VOID NTAPI exInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST l, PVOID allocate, PVOID free, ULONG flags,
                                                   SIZE_T size, ULONG tag, USHORT depth)
@@ -239,30 +241,29 @@ static void spinExclusive(volatile LONG *lock)
 {
     for (;;) {
         LONG v = *lock;
-        if (!v && __atomic_compare_exchange_n(lock, &v, (LONG)EX_EXCLUSIVE, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
-        __asm__ volatile ("pause");
+        if (!v && WK_CMPXCHG(lock, EX_EXCLUSIVE, 0) == 0) return;
+        WkCcPause();
     }
 }
 static void spinShared(volatile LONG *lock)
 {
     for (;;) {
         LONG v = *lock;
-        if (!(v & (LONG)EX_EXCLUSIVE) && __atomic_compare_exchange_n(lock, &v, v + 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
-        __asm__ volatile ("pause");
+        if (!(v & (LONG)EX_EXCLUSIVE) && WK_CMPXCHG(lock, v + 1, v) == v) return;
+        WkCcPause();
     }
 }
 static KIRQL NTAPI exAcquireSpinLockExclusive(volatile LONG *lock) { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); spinExclusive(lock); return old; }
 static VOID NTAPI exAcquireSpinLockExclusiveAtDpcLevel(volatile LONG *lock) { spinExclusive(lock); }
 static KIRQL NTAPI exAcquireSpinLockShared(volatile LONG *lock) { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); spinShared(lock); return old; }
 static VOID NTAPI exAcquireSpinLockSharedAtDpcLevel(volatile LONG *lock) { spinShared(lock); }
-static VOID NTAPI exReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock) { __atomic_store_n(lock, 0, __ATOMIC_RELEASE); }
+static VOID NTAPI exReleaseSpinLockExclusiveFromDpcLevel(volatile LONG *lock) { WK_STORE(lock, 0); }
 static VOID NTAPI exReleaseSpinLockExclusive(volatile LONG *lock, KIRQL old) { exReleaseSpinLockExclusiveFromDpcLevel(lock); KeLowerIrql(old); }
-static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock) { __atomic_sub_fetch(lock, 1, __ATOMIC_RELEASE); }
+static VOID NTAPI exReleaseSpinLockSharedFromDpcLevel(volatile LONG *lock) { WK_FETCH_ADD(lock, -1); }
 static VOID NTAPI exReleaseSpinLockShared(volatile LONG *lock, KIRQL old) { exReleaseSpinLockSharedFromDpcLevel(lock); KeLowerIrql(old); }
 static ULONG NTAPI exTryConvertSharedSpinLockExclusive(volatile LONG *lock)
 {
-    LONG one = 1;
-    return __atomic_compare_exchange_n(lock, &one, (LONG)EX_EXCLUSIVE, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    return WK_CMPXCHG(lock, EX_EXCLUSIVE, 1) == 1;
 }
 
 /* ------------------------------------------------------- spin lock tests */
@@ -271,7 +272,7 @@ static BOOLEAN __fastcall keTestSpinLock(PKSPIN_LOCK lock) { return *(volatile K
 /* Uniprocessor kernels do not mark their spin locks at DISPATCH_LEVEL. */
 static BOOLEAN __fastcall keTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
-    return processors() == 1 || !__atomic_exchange_n((volatile LONG *)lock, 1, __ATOMIC_ACQUIRE);
+    return processors() == 1 || !WK_XCHG((volatile LONG *)lock, 1);
 }
 static KAFFINITY NTAPI keQueryActiveProcessors(VOID) { ULONG n = processors(); return n >= 32 ? ~0UL : (1UL << n) - 1; }
 static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity) { (void)affinity; }
@@ -409,22 +410,49 @@ static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULON
 
 static ULONG cpuidEdx(void)
 {
-    ULONG before, after, edx = 0, eax = 1, ebx, ecx = 0;
+    ULONG before, after, features = 0;
+#if defined(_MSC_VER)
+    /* EFLAGS.ID toggled: the processor has CPUID if the bit takes. */
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { mov ecx, eax }
+    __asm { xor eax, 0x200000 }
+    __asm { push eax }
+    __asm { popfd }
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { push ecx }
+    __asm { popfd }
+    __asm { mov before, ecx }
+    __asm { mov after, eax }
+    if (!((before ^ after) & 0x200000)) return 0;
+    /* CPUID as its two bytes, EBX kept by hand: the compiler does not
+     * see what an _emit changes. */
+    __asm { push ebx }
+    __asm { mov eax, 1 }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f }
+    __asm { _emit 0xa2 }
+    __asm { pop ebx }
+    __asm { mov features, edx }
+#else
+    ULONG eax = 1, ebx, ecx = 0;
     __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
                       : "=&r"(before), "=&r"(after));
     if (!((before ^ after) & 0x200000)) return 0;
-    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-    return edx;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(features));
+#endif
+    return features;
 }
 static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)
 {
     ULONG edx = cpuidEdx();
     switch (feature) {
-    case 1: return !(edx & 1);                       /* PF_FLOATING_POINT_EMULATED */
-    case 2: return (edx >> 8) & 1;                   /* PF_COMPARE_EXCHANGE_DOUBLE (CMPXCHG8B) */
-    case 3: return (edx >> 23) & 1;                  /* PF_MMX_INSTRUCTIONS_AVAILABLE */
-    case 8: return (edx >> 4) & 1;                   /* PF_RDTSC_INSTRUCTION_AVAILABLE */
-    default: return FALSE;                           /* SSE and later need OS support NT 3.x/4.0 lacks */
+    case 1: return (BOOLEAN)!(edx & 1);         /* PF_FLOATING_POINT_EMULATED */
+    case 2: return (BOOLEAN)((edx >> 8) & 1);   /* PF_COMPARE_EXCHANGE_DOUBLE (CMPXCHG8B) */
+    case 3: return (BOOLEAN)((edx >> 23) & 1);  /* PF_MMX_INSTRUCTIONS_AVAILABLE */
+    case 8: return (BOOLEAN)((edx >> 4) & 1);   /* PF_RDTSC_INSTRUCTION_AVAILABLE */
+    default: return FALSE;                      /* SSE and later need OS support NT 3.x/4.0 lacks */
     }
 }
 
@@ -449,9 +477,9 @@ static NTSTATUS NTAPI kdEnableDebugger(VOID) { return STATUS_SUCCESS; }
 static NTSTATUS NTAPI kdChangeOption(ULONG option, ULONG inLength, PVOID in, ULONG outLength, PVOID out, PULONG outNeeded)
 { (void)option; (void)inLength; (void)in; (void)outLength; (void)out; if (outNeeded) *outNeeded = 0; return STATUS_DEBUGGER_INACTIVE; }
 static BOOLEAN NTAPI kdRefreshDebuggerNotPresent(VOID) { return TRUE; }
-static ULONG NTAPI vDbgPrintEx(ULONG component, ULONG level, PCCH format, __builtin_va_list args)
+static ULONG NTAPI vDbgPrintEx(ULONG component, ULONG level, PCCH format, va_list args)
 { (void)component; (void)level; WhLogV(format, args); return STATUS_SUCCESS; }
-static ULONG NTAPI vDbgPrintExWithPrefix(PCCH prefix, ULONG component, ULONG level, PCCH format, __builtin_va_list args)
+static ULONG NTAPI vDbgPrintExWithPrefix(PCCH prefix, ULONG component, ULONG level, PCCH format, va_list args)
 { (void)component; (void)level; WhLog("%s", prefix); WhLogV(format, args); return STATUS_SUCCESS; }
 
 /* ------------------------------------------------------------------ RTL */
@@ -566,11 +594,11 @@ static NTSTATUS NTAPI rtlCmEncodeMemIoResource(PCM_PARTIAL_RESOURCE_DESCRIPTOR d
     d->u.Memory.Start.QuadPart = (LONGLONG)start;
     if (type == CmResourceTypeMemoryLarge) {
         d->Flags &= ~0xe00;
-        if (length < (1ULL << 40)) { d->Flags |= 0x200; shift = 8; }
-        else if (length < (1ULL << 48)) { d->Flags |= 0x400; shift = 16; }
+        if (length < (WK_U64C(1) << 40)) { d->Flags |= 0x200; shift = 8; }
+        else if (length < (WK_U64C(1) << 48)) { d->Flags |= 0x400; shift = 16; }
         else { d->Flags |= 0x800; shift = 32; }
-        if (length & ((1ULL << shift) - 1)) return STATUS_INVALID_PARAMETER;
-    } else if (length > 0xffffffffULL) return STATUS_INVALID_PARAMETER;
+        if (length & ((WK_U64C(1) << shift) - 1)) return STATUS_INVALID_PARAMETER;
+    } else if (length > WK_U64C(0xffffffff)) return STATUS_INVALID_PARAMETER;
     d->u.Memory.Length = (ULONG)(length >> shift);
     return STATUS_SUCCESS;
 }
@@ -589,10 +617,10 @@ static NTSTATUS NTAPI rtlIoEncodeMemIoResource(PIO_RESOURCE_DESCRIPTOR d, UCHAR 
     d->Type = type;
     if (type == CmResourceTypeMemoryLarge) {
         d->Flags &= ~0xe00;
-        if (length < (1ULL << 40)) { d->Flags |= 0x200; shift = 8; }
-        else if (length < (1ULL << 48)) { d->Flags |= 0x400; shift = 16; }
+        if (length < (WK_U64C(1) << 40)) { d->Flags |= 0x200; shift = 8; }
+        else if (length < (WK_U64C(1) << 48)) { d->Flags |= 0x400; shift = 16; }
         else { d->Flags |= 0x800; shift = 32; }
-    } else if (length > 0xffffffffULL || alignment > 0xffffffffULL) return STATUS_INVALID_PARAMETER;
+    } else if (length > WK_U64C(0xffffffff) || alignment > WK_U64C(0xffffffff)) return STATUS_INVALID_PARAMETER;
     d->u.Memory.Length = (ULONG)(length >> shift);
     d->u.Memory.Alignment = (ULONG)(alignment >> shift);
     d->u.Memory.MinimumAddress.QuadPart = (LONGLONG)minimum;
@@ -776,7 +804,7 @@ ULONG WhKernel2SelfTest(void)
           "GUID string round trip");
     if (text.Buffer) { WhLog("selftest: %Z\n", &text); ExFreePool(text.Buffer); }
     back.Buffer = digits; back.MaximumLength = sizeof(digits);
-    CHECK(NT_SUCCESS(rtlInt64ToUnicodeString(0x123456789ULL, 16, &back)) && back.Length == 18 && digits[0] == '1' && digits[8] == '9',
+    CHECK(NT_SUCCESS(rtlInt64ToUnicodeString(WK_U64C(0x123456789), 16, &back)) && back.Length == 18 && digits[0] == '1' && digits[8] == '9',
           "RtlInt64ToUnicodeString");
     RtlInitUnicodeString(&text, L"Ab");
     CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 1, &hash)) && hash == 'A' * 65599u + 'B', "RtlHashUnicodeString");

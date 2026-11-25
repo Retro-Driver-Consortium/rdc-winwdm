@@ -620,7 +620,7 @@ static ULONG readFilters(WH_NODE *n, PCWSTR value, WH_DRIVER **out, ULONG max)
     for (pass = 0; pass < 2; ++pass) {
         ULONG bytes = sizeof(list) - 4, type;
         PCWSTR p;
-        if (!NT_SUCCESS(WhOpenDeviceKey(n->Pdo, pass == 0, KEY_READ, &key))) continue;
+        if (!NT_SUCCESS(WhOpenDeviceKey(n->Pdo, (BOOLEAN)(pass == 0), KEY_READ, &key))) continue;
         WhZero(list, sizeof(list));
         if (NT_SUCCESS(WhQueryValue(key, value, &type, list, &bytes)) && (type == REG_MULTI_SZ || type == REG_SZ)) {
             for (p = list; *p && p < list + 126; p += WhWcsLen(p) + 1) {
@@ -888,7 +888,7 @@ static VOID NTAPI surpriseTick(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 static void armSurprise(void)
 {
     LARGE_INTEGER due;
-    due.QuadPart = -10LL * 1000 * 1000;    /* 1 s */
+    due.QuadPart = -WK_S64C(10) * 1000 * 1000;    /* 1 s */
     KeSetTimer(&surpriseTimer, due, &surpriseDpc);
 }
 
@@ -1195,7 +1195,7 @@ void WhShutdown(void)
     WH_NODE *root, *n;
     NTSTATUS locked;
     ULONG count = 0;
-    wait.QuadPart = -10LL * 1000 * 1000 * 10;  /* 10 s */
+    wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
     locked = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait);
     if (locked != STATUS_SUCCESS) {
         /* The tree may be changing under a request that does not finish:

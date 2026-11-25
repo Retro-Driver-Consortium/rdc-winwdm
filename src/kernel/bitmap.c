@@ -193,13 +193,25 @@ ULONG WK_CALL RtlFindLongestRunClear(PRTL_BITMAP map, ULONG *start)
     return run.NumberOfBits;
 }
 
+/* The two halves are scanned apart: a 64-bit shift is a call of the
+ * compiler's helper under MSVC, which NT 3.1 does not export. */
+typedef union { ULONGLONG q; ULONG w[2]; } WK_QUAD;
+
 CCHAR WK_CALL RtlFindLeastSignificantBit(ULONGLONG value)
 {
+    WK_QUAD v;
+    ULONG word;
     CCHAR bit = 0;
-    if (!value)
+    v.q = value;
+    if (!v.w[0] && !v.w[1])
         return (CCHAR)-1;
-    while (!(value & 1)) {
-        value >>= 1;
+    word = v.w[0];
+    if (!word) {
+        word = v.w[1];
+        bit = 32;
+    }
+    while (!(word & 1)) {
+        word >>= 1;
         ++bit;
     }
     return bit;
@@ -207,10 +219,18 @@ CCHAR WK_CALL RtlFindLeastSignificantBit(ULONGLONG value)
 
 CCHAR WK_CALL RtlFindMostSignificantBit(ULONGLONG value)
 {
+    WK_QUAD v;
+    ULONG word;
     CCHAR bit = -1;
-    while (value) {
+    v.q = value;
+    word = v.w[0];
+    if (v.w[1]) {
+        word = v.w[1];
+        bit = 31;
+    }
+    while (word) {
         ++bit;
-        value >>= 1;
+        word >>= 1;
     }
     return bit;
 }

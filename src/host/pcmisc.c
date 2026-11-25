@@ -499,7 +499,7 @@ NTSTATUS NTAPI PcNewDmaChannel(PDMACHANNEL *out, PUNKNOWN outer, POOL_TYPE pool,
 {
     (void)outer; (void)pool;
     if (!out || !description) return STATUS_INVALID_PARAMETER;
-    return PcNewMasterDma(out, PcDeviceFromFdo(device), description, description->MaximumLength, !description->Master);
+    return PcNewMasterDma(out, PcDeviceFromFdo(device), description, description->MaximumLength, (BOOLEAN)!description->Master);
 }
 
 /* --------------------------------------------------------------- port events */
@@ -529,7 +529,7 @@ static VOID NTAPI eventsAdd(PPORTEVENTS iface, PKSEVENT_ENTRY entry)
 
 static VOID NTAPI eventsGenerate(PPORTEVENTS iface, GUID *set, ULONG id, BOOL pinEvent, ULONG pin, BOOL nodeEvent, ULONG node)
 {
-    PcPortGenerateEvents(PC_PORT_FROM_EVENTS(iface), set, id, pinEvent != 0, pin, nodeEvent != 0, node);
+    PcPortGenerateEvents(PC_PORT_FROM_EVENTS(iface), set, id, (BOOLEAN)(pinEvent != 0), pin, (BOOLEAN)(nodeEvent != 0), node);
 }
 
 const IPortEventsVtbl PcPortEventsVtbl = { eventsQuery, eventsAddRef, eventsRelease, eventsAdd, eventsGenerate };

@@ -54,5 +54,8 @@ build/ks_pin_test.o: qa/ks_pin_io.c qa/ks_pin_test.h kernel/nt_legacy.h | build
 build/WKKS.SYS: qa/ks_property_test.c build/ks_intersection_test.o build/ks_pin_test.o build/libks-legacy.a build/ks_memory.o | build
 	$(CC32) $(NT_CFLAGS) $(NT_DRIVER_LDFLAGS) -o $@ $^ -lntoskrnl -lhal
 
+# WKHID.SYS and WKKS.SYS link $^, so their objects' rules carry the headers instead.
+build/PORTCLS.SYS build/KS.SYS build/ks_intersection.o build/WKPCINT.SYS build/ks_intersection_test.o build/ks_pin_test.o: $(WK_CC_HEADERS)
+
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
