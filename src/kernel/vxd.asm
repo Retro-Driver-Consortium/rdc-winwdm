@@ -114,6 +114,7 @@ control:
     je .kit
     mov [esp+28], eax               ; the Win32 error, through the saved EAX
     popad
+    clc                             ; the compare above may have set it
     ret
 .kit:
     popad

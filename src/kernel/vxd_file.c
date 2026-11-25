@@ -78,6 +78,7 @@ typedef struct {
     PIRP Teardown[2];                  /* a hosted device's CLEANUP and CLOSE, reserved at the open */
     VOID (*Closed)(PVOID context);     /* the gateway's, told once CLOSE has been sent (record 0029) */
     PVOID ClosedContext;
+    KPROCESSOR_MODE Mode;              /* the CREATE's, given to its CLEANUP and CLOSE too */
     WORK_QUEUE_ITEM Later;             /* their sending, where the last reference cannot wait */
     char Path[WK_PATH_BYTES];
 } WK_FILE;
@@ -444,6 +445,7 @@ static VOID teardown(WK_FILE *file)
         next->MajorFunction = majors[i];
         next->FileObject = &file->File;
         irp->Tail.Overlay.OriginalFileObject = &file->File;
+        irp->RequestorMode = file->Mode;
         irp->IoStatus.Status = STATUS_SUCCESS;
         WkIoSendAndWait(file->File.DeviceObject, irp);
         WvIoFreeIrp(irp);
@@ -1024,6 +1026,7 @@ NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULON
         FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, UserMode, &information, &file);
     if (!NT_SUCCESS(status)) return status;
     file->Closed = closed;
+    file->Mode = UserMode;
     file->ClosedContext = context;
     *result = &file->File;
     *grantedAccess = g;
@@ -1043,6 +1046,7 @@ VOID WkFileCleanupDevice(PVOID object)
     next->MajorFunction = IRP_MJ_CLEANUP;
     next->FileObject = &file->File;
     irp->Tail.Overlay.OriginalFileObject = &file->File;
+    irp->RequestorMode = file->Mode;
     irp->IoStatus.Status = STATUS_SUCCESS;
     WkIoSendAndWait(file->File.DeviceObject, irp);
     WvIoFreeIrp(irp);

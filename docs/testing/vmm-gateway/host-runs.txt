@@ -49,3 +49,23 @@ ok   build/W130.386: 67 imports, list w130.386.allow
 check-imports: 20 images, 0 failed
 ok build/GATETEST.map: 9 modules (7 from the run time), libraries kernel32.lib, wkrt32.lib
 MAKE-EXIT 0
+== make check kernel kitload-check imports, after the fixes of the carry flag, reservations, node list and teardown mode (vmm_gate_test 148 checks) ==
+cc -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -Iqa/vmm_gate_host qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c -o build/vmm_gate_test
+cc -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -DWK_KIT_LOAD -Iqa/vmm_gate_host qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c -o build/vmm_gate_load_test
+kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does
+ok   build/WINWDM.386: 67 imports, list winwdm.386.allow
+ok   build/W100.386: 67 imports, list w100.386.allow
+ok   build/W105.386: 67 imports, list w105.386.allow
+ok   build/W110.386: 67 imports, list w110.386.allow
+ok   build/W120.386: 67 imports, list w120.386.allow
+ok   build/W130.386: 67 imports, list w130.386.allow
+check-imports: 20 images, 0 failed
+PASS: 66 object checks: references and removal, handles of both kinds and their table's limit, names and links with both DOS prefixes, directories, callback objects, DbgPrint formats.
+PASS: 83 I/O manager checks: sends refused where no wait is possible (DISPATCH_LEVEL, a DPC), devices, names and collisions, stacks attached and detached, links, IoGetDeviceObjectPointer with CREATE, CLEANUP, CLOSE and a failing CREATE, each IoBuild request and its copy-back, pending from a DPC and the work queue, completion routines and PendingReturned, cancellation, waits in and outside threads, power requests and states, the WDM version, shutdown order, driver extensions, deletion with references held, the configuration block; nothing leaked.
+PASS: 319 Plug and Play lifecycle checks: start deferred to Init_Complete and one DriverEntry, a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled children first, a stale relations request dropped, removal children first with the PDO's name gone, shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices, the gateway's interfaces, nodes and removal.
+PASS: 209 file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,
+vmm_gate_test (release): WK_IOCTL_LOAD refused as unknown
+vmm_gate_test: 148 checks, 0 failures
+vmm_gate_test (WK_KIT_LOAD): WK_IOCTL_LOAD handed to the kit
+vmm_gate_test: 148 checks, 0 failures
+MAKE-EXIT 0

@@ -89,7 +89,7 @@ static WK_SLOT slots[WK_GATE_MAX_HANDLES];
 static WK_PAIR doubtful[WK_GATE_MAX_HANDLES];
 static ULONG doubtfulCount;
 static ULONG inFlight;
-static BOOLEAN closerMade;
+static volatile ULONG closerState;
 static KEVENT closerEvent;
 
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
@@ -198,9 +198,12 @@ static VOID NTAPI closer(PVOID context)
         for (i = 0; i < WK_GATE_MAX_HANDLES; ++i) {
             WK_SLOT *s = &slots[i];
             PFILE_OBJECT file;
+            ULONG token;
             if (s->State != SLOT_CLOSING || s->CleanedUp) continue;
+            token = WkPlatDisable();
             file = s->File;
             s->File = NULL;
+            WkPlatRestore(token);
             if (file) WkFileCleanupDevice(file);
             s->CleanedUp = TRUE;
             if (file) WkObjectDereference(file);
@@ -396,21 +399,60 @@ static VOID NTAPI gateThread(PVOID context)
 /* The caller's side                                                   */
 /* ------------------------------------------------------------------ */
 
+/* A place among the 8 requests at once, taken before anything that may
+ * block (a page lock, a heap allocation, the wait), given back by the
+ * caller on every way out (section 3.3). */
+static BOOLEAN reserveRequest(VOID)
+{
+    BOOLEAN taken = FALSE;
+    ULONG token = WkPlatDisable();
+    if (inFlight < WK_GATE_MAX_REQUESTS) {
+        ++inFlight;
+        taken = TRUE;
+    }
+    WkPlatRestore(token);
+    return taken;
+}
+
+static VOID releaseRequest(VOID)
+{
+    ULONG token = WkPlatDisable();
+    --inFlight;
+    WkPlatRestore(token);
+}
+
 /* Runs r in a WINWDM thread of its own and waits for it (section 3.1); a
  * Win32 error when it could not be started. */
 static ULONG run(WK_GATE_REQUEST *r)
 {
     r->Semaphore = WkPlatSemaphoreCreate();
     if (!r->Semaphore) return ERROR_NOT_ENOUGH_MEMORY_;
-    ++inFlight;
     if (!NT_SUCCESS(WkSchedCreateThread(gateThread, r, NULL))) {
-        --inFlight;
         WkPlatSemaphoreDestroy(r->Semaphore);
         return ERROR_NOT_ENOUGH_MEMORY_;
     }
     while (!r->Done) WkPlatSemaphoreWait(r->Semaphore);
-    --inFlight;
     WkPlatSemaphoreDestroy(r->Semaphore);
+    return 0;
+}
+
+/* The close thread, made once: a caller that finds it being made by
+ * another is refused, so that two are never made. */
+enum { CLOSER_NONE, CLOSER_MAKING, CLOSER_MADE };
+
+static ULONG ensureCloser(VOID)
+{
+    ULONG token = WkPlatDisable(), state = closerState;
+    if (state == CLOSER_NONE) closerState = CLOSER_MAKING;
+    WkPlatRestore(token);
+    if (state == CLOSER_MADE) return 0;
+    if (state == CLOSER_MAKING) return ERROR_BUSY_;
+    WvKeInitializeEvent(&closerEvent, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(WkSchedCreateThread(closer, NULL, NULL))) {
+        closerState = CLOSER_NONE;
+        return ERROR_NOT_ENOUGH_MEMORY_;
+    }
+    closerState = CLOSER_MADE;
     return 0;
 }
 
@@ -436,34 +478,50 @@ static ULONG openDevice(WK_DIOC *p)
         WkPlatDebug("WINWDM gateway: an open on a doubtful handle refused\r\n");
         return ERROR_NOT_SUPPORTED_;
     }
-    /* The whole input is copied before any of it is read (section 3.4). */
     if (p->InBytes < sizeof(ULONG) + 2 || p->InBytes > sizeof(in)) return ERROR_INVALID_PARAMETER_;
-    if (!fetch(in, p->In, p->InBytes)) return ERROR_INVALID_PARAMETER_;
-    for (n = 0; sizeof(ULONG) + n < p->InBytes && in[sizeof(ULONG) + n]; ++n) ;
-    if (sizeof(ULONG) + n >= p->InBytes) return ERROR_INVALID_PARAMETER_;  /* no NUL */
-    if (!nameValid(in + sizeof(ULONG), n)) return ERROR_INVALID_NAME_;
-    if (!countWritable(p)) return ERROR_INVALID_PARAMETER_;
     /* No handle is bound without the thread that will close it. */
-    if (!closerMade) {
-        WvKeInitializeEvent(&closerEvent, SynchronizationEvent, FALSE);
-        if (!NT_SUCCESS(WkSchedCreateThread(closer, NULL, NULL))) return ERROR_NOT_ENOUGH_MEMORY_;
-        closerMade = TRUE;
+    if ((error = ensureCloser()) != 0) return error;
+    /* The pair, a slot and a place among the requests are taken at once,
+     * before anything that may block, so that another thread of the program
+     * cannot bind the pair or take the places meanwhile. */
+    {
+        ULONG token = WkPlatDisable();
+        if (slotOf(p)) error = ERROR_ALREADY_ASSIGNED_;
+        else if (inFlight >= WK_GATE_MAX_REQUESTS) error = ERROR_BUSY_;
+        else {
+            for (i = 0; i < WK_GATE_MAX_HANDLES && !s; ++i) if (slots[i].State == SLOT_FREE) s = &slots[i];
+            if (!s) error = ERROR_TOO_MANY_OPEN_FILES_;
+            else {
+                ++inFlight;
+                zero(s, sizeof(*s));
+                s->State = SLOT_OPENING;
+                s->Process = p->Process;
+                s->Device = p->Device;
+            }
+        }
+        WkPlatRestore(token);
+        if (error) return error;
     }
-    if (inFlight >= WK_GATE_MAX_REQUESTS) return ERROR_BUSY_;
-    for (i = 0; i < WK_GATE_MAX_HANDLES && !s; ++i) if (slots[i].State == SLOT_FREE) s = &slots[i];
-    if (!s) return ERROR_TOO_MANY_OPEN_FILES_;
-    copy(&asked, in, sizeof(asked));
-    zero(&r, sizeof(r));
-    r.Kind = REQUEST_OPEN;
-    r.Access = asked;
-    r.Name = in + sizeof(ULONG);
-    r.Slot = s;
-    zero(s, sizeof(*s));
-    s->State = SLOT_OPENING;
-    s->Process = p->Process;
-    s->Device = p->Device;
-    error = run(&r);
-    if (!error) error = errorOf(r.Status);
+    /* The whole input is copied before any of it is read (section 3.4). */
+    if (!fetch(in, p->In, p->InBytes)) error = ERROR_INVALID_PARAMETER_;
+    else {
+        for (n = 0; sizeof(ULONG) + n < p->InBytes && in[sizeof(ULONG) + n]; ++n) ;
+        if (sizeof(ULONG) + n >= p->InBytes) error = ERROR_INVALID_PARAMETER_;  /* no NUL */
+        else if (!nameValid(in + sizeof(ULONG), n)) error = ERROR_INVALID_NAME_;
+        else if (!countWritable(p)) error = ERROR_INVALID_PARAMETER_;
+        else if (s->Dropped) error = ERROR_INVALID_HANDLE_;  /* closed meanwhile */
+    }
+    if (!error) {
+        copy(&asked, in, sizeof(asked));
+        zero(&r, sizeof(r));
+        r.Kind = REQUEST_OPEN;
+        r.Access = asked;
+        r.Name = in + sizeof(ULONG);
+        r.Slot = s;
+        error = run(&r);
+        if (!error) error = errorOf(r.Status);
+    }
+    releaseRequest();
     if (error) {
         zero(s, sizeof(*s));
         return error;
@@ -482,43 +540,52 @@ static ULONG openDevice(WK_DIOC *p)
 
 static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)
 {
-    ULONG method = p->Code & 3, need = (p->Code >> 14) & 3, error, count = 0, systemBytes;
+    ULONG method = p->Code & 3, need = (p->Code >> 14) & 3, error = 0, count = 0, systemBytes;
+    ACCESS_MASK granted;
     WK_GATE_REQUEST r;
-    if (p->Overlapped) return ERROR_NOT_SUPPORTED_;
-    if (method == METHOD_NEITHER) return ERROR_NOT_SUPPORTED_;
+    zero(&r, sizeof(r));
+    /* The binding's file and access taken at once, before anything that may
+     * block: a close by another thread meanwhile then lets the binding's
+     * reference go, not this request's (section 3.7). */
+    {
+        ULONG token = WkPlatDisable();
+        r.File = s->State == SLOT_BOUND ? s->File : NULL;
+        granted = s->Granted;
+        if (r.File) WkObjectReference(r.File);
+        WkPlatRestore(token);
+        if (!r.File) return ERROR_INVALID_HANDLE_;
+    }
+    if (p->Overlapped || method == METHOD_NEITHER) error = ERROR_NOT_SUPPORTED_;
     /* As NT's I/O manager refuses a code a handle lacks the access for
      * (question 187). */
-    if (((need & FILE_READ_ACCESS) && !(s->Granted & FILE_READ_DATA)) ||
-        ((need & FILE_WRITE_ACCESS) && !(s->Granted & FILE_WRITE_DATA))) return ERROR_ACCESS_DENIED_;
-    if (p->InBytes > WK_GATE_MAX_BUFFER || p->OutBytes > WK_GATE_MAX_BUFFER) return ERROR_INVALID_PARAMETER_;
-    if (!alive(s->File->DeviceObject)) return ERROR_DEV_NOT_EXIST_;
-    if (!countWritable(p)) return ERROR_INVALID_PARAMETER_;
-    if (method != METHOD_IN_DIRECT && !writable(p->Out, p->OutBytes)) return ERROR_INVALID_PARAMETER_;
-    if (inFlight >= WK_GATE_MAX_REQUESTS) return ERROR_BUSY_;
-    zero(&r, sizeof(r));
+    else if (((need & FILE_READ_ACCESS) && !(granted & FILE_READ_DATA)) ||
+             ((need & FILE_WRITE_ACCESS) && !(granted & FILE_WRITE_DATA))) error = ERROR_ACCESS_DENIED_;
+    else if (p->InBytes > WK_GATE_MAX_BUFFER || p->OutBytes > WK_GATE_MAX_BUFFER) error = ERROR_INVALID_PARAMETER_;
+    else if (!alive(r.File->DeviceObject)) error = ERROR_DEV_NOT_EXIST_;
+    else if (!reserveRequest()) error = ERROR_BUSY_;
+    if (error) {
+        WkObjectDereference(r.File);
+        return error;
+    }
     r.Kind = REQUEST_CONTROL;
     r.Method = (UCHAR)method;
     r.Code = p->Code;
     r.InputBytes = p->InBytes;
     r.OutputBytes = p->OutBytes;
     systemBytes = method == METHOD_BUFFERED && p->OutBytes > p->InBytes ? p->OutBytes : p->InBytes;
-    if (systemBytes && !(r.System = WkPoolAllocate(systemBytes))) return ERROR_NOT_ENOUGH_MEMORY_;
-    if (method != METHOD_BUFFERED && p->OutBytes && !(r.Output = WkPoolAllocate(p->OutBytes))) {
-        WkPoolFree(r.System);
-        return ERROR_NOT_ENOUGH_MEMORY_;
-    }
+    if (!countWritable(p) || (method != METHOD_IN_DIRECT && !writable(p->Out, p->OutBytes)))
+        error = ERROR_INVALID_PARAMETER_;
+    else if ((systemBytes && !(r.System = WkPoolAllocate(systemBytes))) ||
+             (method != METHOD_BUFFERED && p->OutBytes && !(r.Output = WkPoolAllocate(p->OutBytes))))
+        error = ERROR_NOT_ENOUGH_MEMORY_;
     /* In-direct's second buffer is read by the device; out-direct's present
      * contents go first, so that what the device leaves stays as it was. */
-    if (!fetch(r.System, p->In, p->InBytes) || (method != METHOD_BUFFERED && !fetch(r.Output, p->Out, p->OutBytes))) {
-        WkPoolFree(r.System);
-        WkPoolFree(r.Output);
-        return ERROR_INVALID_PARAMETER_;
-    }
-    r.File = s->File;
-    WkObjectReference(r.File);         /* let go by the thread */
-    error = run(&r);
+    else if (!fetch(r.System, p->In, p->InBytes) || (method != METHOD_BUFFERED && !fetch(r.Output, p->Out, p->OutBytes)))
+        error = ERROR_INVALID_PARAMETER_;
+    else error = run(&r);              /* the thread lets the request's reference go */
+    releaseRequest();
     if (error) {
-        WkObjectDereference(r.File);   /* not the last: the binding holds one */
+        WkObjectDereference(r.File);
     } else {
         /* The count is the transfer's, held to the output length; a
          * warning's data is copied too, as NT copies STATUS_BUFFER_OVERFLOW's. */
@@ -584,7 +651,7 @@ static ULONG listNodes(WK_DIOC *p)
 {
     WK_GATE_NODES_REPLY reply;
     WK_GATE_NODE *list = NULL;
-    ULONG total, error = 0;
+    ULONG total, error = 0, attempt;
     if (p->OutBytes < sizeof(reply)) return ERROR_INSUFFICIENT_BUFFER_;
     if (p->OutBytes > WK_GATE_MAX_BUFFER || !countWritable(p) || !writable(p->Out, p->OutBytes))
         return ERROR_INVALID_PARAMETER_;
@@ -596,9 +663,30 @@ static ULONG listNodes(WK_DIOC *p)
         storeCount(p, sizeof(reply));
         return ERROR_MORE_DATA_;
     }
-    if (total && !(list = WkPoolAllocate(total * sizeof(WK_GATE_NODE)))) return ERROR_NOT_ENOUGH_MEMORY_;
-    /* The list cannot change between the two calls: nothing here blocks. */
-    reply.Count = total ? WkPnpGateNodes(list, total) : 0;
+    /* The heap allocation may block, and the list change meanwhile: a list
+     * grown past what was allocated is counted again, and no more records
+     * are copied than were allocated and filled. */
+    for (attempt = 0; total; ++attempt) {
+        ULONG now;
+        if (!(list = WkPoolAllocate(total * sizeof(WK_GATE_NODE)))) return ERROR_NOT_ENOUGH_MEMORY_;
+        now = WkPnpGateNodes(list, total);
+        if (now <= total) {
+            total = now;
+            break;
+        }
+        WkPoolFree(list);
+        list = NULL;
+        if (attempt == 3) return ERROR_BUSY_;
+        total = now;
+        if (sizeof(reply) + total * sizeof(WK_GATE_NODE) > p->OutBytes) {
+            reply.Count = total;
+            reply.Needed = sizeof(reply) + total * sizeof(WK_GATE_NODE);
+            if (!store(p->Out, &reply, sizeof(reply))) return ERROR_INVALID_PARAMETER_;
+            storeCount(p, sizeof(reply));
+            return ERROR_MORE_DATA_;
+        }
+    }
+    reply.Count = total;
     reply.Needed = sizeof(reply) + reply.Count * sizeof(WK_GATE_NODE);
     if (!store(p->Out, &reply, sizeof(reply)) ||
         !store(p->Out + sizeof(reply), list, reply.Count * sizeof(WK_GATE_NODE))) error = ERROR_INVALID_PARAMETER_;
@@ -614,15 +702,21 @@ static ULONG removeNode(WK_DIOC *p)
     char id[WK_GATE_ID_CHARS];
     ULONG n, configRet = 0;
     NTSTATUS status;
+    ULONG token;
     if (p->InBytes < 2 || p->InBytes > sizeof(id)) return ERROR_INVALID_PARAMETER_;
-    if (!fetch(id, p->In, p->InBytes)) return ERROR_INVALID_PARAMETER_;
-    for (n = 0; n < p->InBytes && id[n]; ++n) ;
-    if (n == p->InBytes || !n) return ERROR_INVALID_PARAMETER_;
-    if (!countWritable(p) || (p->OutBytes >= sizeof(ULONG) && !writable(p->Out, sizeof(ULONG))))
-        return ERROR_INVALID_PARAMETER_;
-    if (removing) return ERROR_BUSY_;  /* one removal at a time (section 3.6) */
+    /* One removal at a time (section 3.6), taken before anything blocks. */
+    token = WkPlatDisable();
+    n = removing;
     removing = TRUE;
-    status = WkPnpGateRemove(id, &configRet);
+    WkPlatRestore(token);
+    if (n) return ERROR_BUSY_;
+    if (!fetch(id, p->In, p->InBytes)) status = STATUS_INVALID_PARAMETER;
+    else {
+        for (n = 0; n < p->InBytes && id[n]; ++n) ;
+        if (n == p->InBytes || !n || !countWritable(p) ||
+            (p->OutBytes >= sizeof(ULONG) && !writable(p->Out, sizeof(ULONG)))) status = STATUS_INVALID_PARAMETER;
+        else status = WkPnpGateRemove(id, &configRet);
+    }
     removing = FALSE;
     if (!NT_SUCCESS(status)) return errorOf(status);
     if (p->OutBytes >= sizeof(ULONG)) {

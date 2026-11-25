@@ -112,6 +112,9 @@ VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { mdl->MappedSystemVa = mdl->St
 typedef struct { ULONG_PTR Start, Bytes; int Flags; } RANGE;
 static RANGE ranges[16];
 static int locks, rangeChecks;
+/* Run once at the next range check: another thread of the program while
+ * the caller's page lock blocks. */
+static void (*lockHook)(void);
 static void layOut(const void *p, size_t n, int flags)
 {
     int i;
@@ -127,6 +130,11 @@ BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
 {
     int i;
     ++rangeChecks;
+    if (lockHook) {
+        void (*hook)(void) = lockHook;
+        lockHook = NULL;
+        hook();
+    }
     if (!bytes) return TRUE;
     if (address + bytes < address) return FALSE;
     for (i = 0; i < 16; ++i) {
@@ -236,7 +244,7 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
 #define C_HOLDNC CODE(0x80A, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 static int creates, cleanups, closes, controls, neitherSeen, kitSeen, cancels;
-static KPROCESSOR_MODE seenMode, seenCreateMode;
+static KPROCESSOR_MODE seenMode, seenCreateMode, seenCleanupMode = 9, seenCloseMode = 9;
 static ACCESS_MASK seenAccess;
 static ULONG seenOptions, seenShare, seenIn, seenOut, seenCode;
 static char seenName[80];
@@ -307,6 +315,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
     }
     case IRP_MJ_CLEANUP:
         ++cleanups;
+        seenCleanupMode = irp->RequestorMode;
         /* What the file still holds is cancelled, as NT drivers do. */
         for (i = heldCount; i-- > 0;)
             if (IoGetCurrentIrpStackLocation(held[i])->FileObject == s->FileObject) completeHeld((int)i, STATUS_CANCELLED, 0);
@@ -314,6 +323,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
         return STATUS_SUCCESS;
     case IRP_MJ_CLOSE:
         ++closes;
+        seenCloseMode = irp->RequestorMode;
         finish(irp, STATUS_SUCCESS, 0);
         return STATUS_SUCCESS;
     case IRP_MJ_DEVICE_CONTROL:
@@ -441,6 +451,17 @@ static void hookCloseAfterHold(void)
         hookStep = 1;
         dioc(WK_DIOC_CLOSE, PROCESS, hookDevice);
     }
+}
+static int closesAtHook = -1, cleanupsAtHook = -1;
+static void passes(int n);
+/* The close posted and the close thread run while the control's page lock
+ * blocks. */
+static void hookCloseNow(void)
+{
+    dioc(WK_DIOC_CLOSE, PROCESS, hookDevice);
+    passes(10);
+    closesAtHook = closes;
+    cleanupsAtHook = cleanups;
 }
 static int completeAtMs;
 static NTSTATUS completeWith;
@@ -753,7 +774,7 @@ int main(void)
     CHECK(gate(WK_GATE_CLOSE, 0x31, NULL, 0, NULL, 0) == 6);
     CHECK(dioc(WK_DIOC_CLOSE, PROCESS, 0x31) == WK_GATE_PASS);
     passes(10);
-    CHECK(cleanups == 1 && closes == 1);
+    CHECK(cleanups == 1 && closes == 1 && seenCleanupMode == UserMode && seenCloseMode == UserMode);
     /* A close during an open: the open closes what it opened. */
     cleanups = closes = 0;
     hookDevice = 0x32;
@@ -763,6 +784,17 @@ int main(void)
     waitHook = NULL;
     passes(10);
     CHECK(cleanups == 1 && closes == 1);
+    /* A close while a control's page lock blocks: the control keeps its own
+     * reference and ends, CLEANUP and CLOSE follow. */
+    CHECK(openAs(0x35, "GATE0", 0) == 0);
+    cleanups = closes = 0;
+    hookDevice = 0x35;
+    lockHook = hookCloseNow;
+    CHECK(gate(C_ECHO, 0x35, in, 1, out, 4) == 0 && lastReturned == 2);
+    CHECK(cleanupsAtHook == 1 && closesAtHook == 0);   /* the control's reference held the file */
+    passes(10);
+    CHECK(cleanups == 1 && closes == 1);
+    CHECK(gate(C_ECHO, 0x35, in, 1, out, 4) == WK_GATE_PASS);
     /* A close with no memory left: the close thread, made with the first
      * open, sends both from the IRPs reserved at the open, with no further
      * call into the gateway. */
