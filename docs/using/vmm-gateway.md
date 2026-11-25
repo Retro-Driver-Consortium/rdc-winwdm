@@ -37,4 +37,4 @@ These three may be sent on any `\\.\WDMKIT` handle.
 
 ## The kit's own controls
 
-`WK_IOCTL_LOAD`, the first stage's test path that maps and runs a driver image a program sends, is answered only by the test image `make kitload` builds (`build/kitload/WINWDM.386`); the images of a release answer it as an unknown control (`ERROR_NOT_SUPPORTED`). The other kit controls are answered as before on a handle not bound to a device.
+`WK_IOCTL_LOAD`, the first stage's test path that maps and runs a driver image a program sends, is answered only by the test image `build/kitload/WINWDM.386`, which `src/installer/build_msvc.py` builds; the images of a release answer it as an unknown control (`ERROR_NOT_SUPPORTED`). The other kit controls are answered as before on a handle not bound to a device.

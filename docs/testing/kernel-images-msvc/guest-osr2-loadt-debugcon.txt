@@ -1,0 +1,14 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM PnP: Init_Complete: 0 devnode(s) owned
+WINWDM: the file worker made
+WINWDM loader: image mapped
+WKLOADT: DriverEntry
+WINWDM loader: DriverEntry succeeded
+WKLOADT: unloaded
+WINWDM loader: image mapped
+WKLOADT: DriverEntry
+WINWDM loader: DriverEntry succeeded
+WKLOADT: unloaded

@@ -12,17 +12,21 @@ GROUP is one of:
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS) and the import libraries they link,
-              against the 2000 DDK's libraries, host/hmath.asm's helpers in
-              WKW110.SYS and WKW110V.SYS; needs the nt group's
-              winwdm.lib and the class group's memory object first
+              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS) and the import
+              libraries they link, against the 2000 DDK's libraries,
+              host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
+              WKGATE.SYS; needs the nt group's winwdm.lib and the class
+              group's memory object first
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
-    vmm       WINWDM.386, W100.386 to W130.386, fsdiag/WINWDM.386 and the
-              SDK's winwdm-vmm.lib: the C objects by MSVC 6.0, laid out by
-              coff_res.py, the assembly by NASM, linked by JWlink (--jwlink,
-              else WK_JWLINK)
+    vmm       WINWDM.386, W100.386 to W130.386, fsdiag/WINWDM.386, the test
+              image kitload/WINWDM.386 (WK_KIT_LOAD, with kitload-check over
+              the link maps) and the SDK's winwdm-vmm.lib: the C objects by
+              MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
+              by JWlink (--jwlink, else WK_JWLINK)
+    ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030): not
+              written yet; it stops, saying so
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -44,6 +48,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -343,12 +348,14 @@ class Build:
         o['WKW110'] = [d('wkw110', 'qa/wdm110_test.c')]
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
+        o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
-        # wdm110_test.c's 64-bit multiply and divide: MSVC calls _allmul and
-        # _alldiv, which GCC does inline; the driver host's helpers.
+        # wdm110_test.c's 64-bit multiply and divide and gate_drv.c's multiply:
+        # MSVC calls _allmul and _alldiv, which GCC does inline; the driver
+        # host's helpers.
         helpers = [self.cc('tests/hmathc', 'host/hmathc.c', self.driver())]
         self.check_compiled()
         helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
@@ -373,6 +380,8 @@ class Build:
             ('WKKS', [ks_memory], lib('ks.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKW110', helpers + w110, []), ('WKW110V', helpers + w110v, []),
             ('WKLOADT', [], lib('ntoskrnl.lib')),
+            # The timer's 64-bit due time: MSVC calls _allmul.
+            ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
@@ -417,6 +426,22 @@ class Build:
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
 
+    def group_ndis(self):
+        """WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), a kernel
+        library of the native subsystem like the host's other libraries. Not
+        written until its source is in the tree; what it is to do: compile
+        src/ndis/wkndis.c and src/ndis/ndispure.c with the host's flags (C89);
+        link with entry DriverEntry against the NT 4.0 DDK's ntoskrnl.lib and
+        hal.lib, exporting from src/ndis/wkndis.def by a .def of
+        External=Internal rows (stdcall names undecorated, WkNdisAnchor as
+        DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them); its
+        image held to scripts/imports/wkndis.sys.allow; its name added to
+        mk/ndis.mk's MSVC_IMAGES. The Makefile builds no image."""
+        source = os.path.join(self.src, 'ndis', 'wkndis.c')
+        if not os.path.isfile(source):
+            raise SystemExit('build_msvc: ndis: no src/ndis/wkndis.c in this tree (design record 0030)')
+        raise SystemExit('build_msvc: ndis: the group is not written yet (design record 0030)')
+
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
             ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
@@ -426,7 +451,7 @@ class Build:
             ('vxd_wdmnotify', 'kernel/wdmnotify.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
-            'cm95', 'sync', 'ini31', 'plat31', 'tree31']
+            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -440,31 +465,43 @@ class Build:
         self.run(name, [sys.executable, '-I', '-B', os.path.join(self.src, 'installer', 'coff_res.py'), obj, out])
         return out
 
-    def asm_fs(self, name, source):
-        """vxd_plat.asm with the FS readings' counters (src/mk/v95.mk, fsdiag)."""
+    def asm_def(self, name, source, define):
+        """A NASM source assembled with one name defined (src/mk/v95.mk: the
+        FS readings' counters of fsdiag, the load route of kitload)."""
         obj = os.path.join(self.obj, name + '.obj')
-        self.run(name, [self.nasm, '-f', 'win32', '-dWK_FS_COUNT', '-o', obj, source.replace('/', os.sep)],
+        self.run(name, [self.nasm, '-f', 'win32', '-d' + define, '-o', obj, source.replace('/', os.sep)],
                  True, self.src)
         return obj
 
+    def asm_fs(self, name, source):
+        """vxd_plat.asm with the FS readings' counters (src/mk/v95.mk, fsdiag)."""
+        return self.asm_def(name, source, 'WK_FS_COUNT')
+
+    def kitload_check(self, images):
+        """src/mk/v95.mk's kitload-check over JWlink's maps: no release VMM
+        image holds WkVxdLoad, the test image kitload/WINWDM.386 does."""
+        def holds(image):
+            with open(os.path.join(self.out, os.path.splitext(image)[0] + '.map'), 'rb') as f:
+                return re.search(br'\b_WkVxdLoad\b', f.read()) is not None
+        found = [image for image in images if holds(image)]
+        if found:
+            raise SystemExit('build_msvc: kitload-check: %s holds WkVxdLoad' % ' '.join(found))
+        if not holds(os.path.join('kitload', 'WINWDM.386')):
+            raise SystemExit('build_msvc: kitload-check: kitload/WINWDM.386 does not hold WkVxdLoad')
+        print('build_msvc: kitload-check: no release VMM image holds WkVxdLoad; kitload/WINWDM.386 does')
+
     def vmm_lnk(self, name, replace=()):
-        """kernel/vxd.lnk with the GCC build's object names given the MSVC
-        build's, so that the one list serves both builds until step 7."""
+        """kernel/vxd.lnk, its objects named relative to the object folder,
+        with those of a test build (fsdiag, kitload) put in place of the
+        release build's."""
         with open(os.path.join(self.src, 'kernel', 'vxd.lnk'), encoding='ascii') as f:
             text = f.read()
         lines = []
         for line in text.splitlines():
             if line.startswith('file '):
-                objs = []
-                for o in line[5:].split(','):
-                    o = dict(replace).get(o, o)
-                    if o.endswith('.res.o'):
-                        o = o[:-len('.o')] + '.obj'
-                    elif o.endswith('.o'):
-                        o = o[:-len('.o')] + '.obj'
-                    # Relative to the object folder, where JWlink runs: a
-                    # folder name with a space would split an absolute path.
-                    objs.append(o[len('build/'):].replace('/', os.sep))
+                # Relative to the object folder, where JWlink runs: a folder
+                # name with a space would split an absolute path.
+                objs = [dict(replace).get(o, o).replace('/', os.sep) for o in line[5:].split(',')]
                 line = 'file ' + ','.join(objs)
             lines.append(line)
         path = os.path.join(self.obj, name)
@@ -485,7 +522,7 @@ class Build:
         winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host'):
+            for sub in ('fsdiag', 'host', 'kitload'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -504,6 +541,10 @@ class Build:
         res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
         res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
+        # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
+        # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
+        kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
+               for n, s in (('vxd_loader', 'kernel/vxd_loader.c'), ('vxd2_gate', 'kernel/vxd_gate.c'))]
         plain = [self.cc('check', 'kernel/check.c', vmm('-DWK_NATIVE_TYPES')),
                  self.cc('bitmap', 'kernel/bitmap.c', drv()),
                  self.cc('memory', 'kernel/memory.c', drv())]
@@ -511,7 +552,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat]:
+        for o in res + [fs_plat] + kit:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -521,6 +562,7 @@ class Build:
         self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
         self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')
         self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
+        self.asm_def(os.path.join('kitload', 'vxd'), 'kernel/vxd.asm', 'WK_KIT_LOAD')
         hmath = os.path.join(self.obj, 'host', 'hmath.obj')
         if not os.path.isfile(os.path.join(self.src, 'host', 'hmath.asm')):
             raise SystemExit('build_msvc: no host/hmath.asm (design record 0028, section 4.9)')
@@ -533,9 +575,14 @@ class Build:
         lnk = self.vmm_lnk('vxd-msvc.lnk')
         for tid, image in images:
             self.jwlink_vxd(image, lnk, targets[tid])
-        fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('build/vxd2_plat.res.o', 'build/fsdiag/vxd2_plat.res.o'),
-                                                  ('build/vxd2_platasm.obj', 'build/fsdiag/vxd2_platasm.obj')])
+        fs = self.vmm_lnk('vxd-msvc-fsdiag.lnk', [('vxd2_plat.res.obj', 'fsdiag/vxd2_plat.res.obj'),
+                                                  ('vxd2_platasm.obj', 'fsdiag/vxd2_platasm.obj')])
         self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
+        kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('vxd.obj', 'kitload/vxd.obj'),
+                                                   ('vxd_loader.res.obj', 'kitload/vxd_loader.res.obj'),
+                                                   ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
+        self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
+        self.kitload_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
@@ -588,7 +635,7 @@ def main(argv):
     p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
