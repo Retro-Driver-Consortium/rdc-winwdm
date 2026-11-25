@@ -1352,6 +1352,12 @@ static void giveReset(WKN_ADAPTER *a)
     WKN_STATUS st;
     KIRQL old;
     KeAcquireSpinLock(&a->Lock, &old);
+    /* Chosen under the lock and taken under it again: a failed start may
+     * have dropped the reset in between, and halts once it sees none. */
+    if (a->ResetState != WKN_RESET_WANTED || (a->Phase != WKN_PHASE_READY && a->Phase != WKN_PHASE_INITIALIZING)) {
+        KeReleaseSpinLock(&a->Lock, old);
+        return;
+    }
     a->ResetState = WKN_RESET_RUNNING;
     ++a->ResetGeneration;
     a->ResetServing = a->ResetWaiters;
