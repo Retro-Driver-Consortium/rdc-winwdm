@@ -108,27 +108,27 @@ typedef WK_CONFIGRET (__cdecl *WK_CMENUMHANDLER)(unsigned long function, unsigne
 
 /* The CONFIGMG services, by their DDK names without the _CONFIGMG_ part;
  * the arguments in the DDK's order. */
-WK_CONFIGRET WkCmLocateDevNode(WK_DEVNODE *devnode, const char *id, unsigned long flags);
-WK_CONFIGRET WkCmGetParent(WK_DEVNODE *parent, WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmGetChild(WK_DEVNODE *child, WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmGetSibling(WK_DEVNODE *sibling, WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
-WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
-WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
+WK_CONFIGRET WK_CDECL WkCmLocateDevNode(WK_DEVNODE *devnode, const char *id, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmGetParent(WK_DEVNODE *parent, WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmGetChild(WK_DEVNODE *child, WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmGetSibling(WK_DEVNODE *sibling, WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags);
-WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);
-WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+WK_CONFIGRET WK_CDECL WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmGetAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, void *buffer, unsigned long *length, unsigned long flags);
-WK_CONFIGRET WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
+WK_CONFIGRET WK_CDECL WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, const void *buffer, unsigned long length, unsigned long flags);
-WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
+WK_CONFIGRET WK_CDECL WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buffer,
     unsigned long length, unsigned long flags);
-WK_CONFIGRET WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
+WK_CONFIGRET WK_CDECL WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
-WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
 
 /* ------------------------------------------------------------------ */
 /* Files and the system                                                */
@@ -137,10 +137,10 @@ WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
 /* IFSMgr's ring-0 file services (R0_OPENCREATFILE, R0_GETFILESIZE,
  * R0_READFILE, R0_CLOSEFILE): a handle, or 0 when the file cannot be
  * opened for reading. */
-unsigned long WkFileOpen(const char *path);
-unsigned long WkFileSize(unsigned long handle);
-unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes);
-void WkFileClose(unsigned long handle);
+unsigned long WK_CDECL WkFileOpen(const char *path);
+unsigned long WK_CDECL WkFileSize(unsigned long handle);
+unsigned long WK_CDECL WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes);
+void WK_CDECL WkFileClose(unsigned long handle);
 
 /* The Windows folder (VMM's Get_Config_Directory), ending in a backslash. */
 const char *WkWindowsDirectory(void);
@@ -170,25 +170,25 @@ typedef struct {
 #pragma pack(pop)
 
 /* An IRQ handle, or 0 when VPICD refused the IRQ. */
-unsigned long WkVpicdVirtualize(WK_VPICD_DESCRIPTOR *descriptor);
-void WkVpicdPhysEoi(unsigned long irq);
-void WkVpicdPhysicallyMask(unsigned long irq);
-void WkVpicdPhysicallyUnmask(unsigned long irq);
-void WkVpicdForceDefaultBehavior(unsigned long irq);
+unsigned long WK_CDECL WkVpicdVirtualize(WK_VPICD_DESCRIPTOR *descriptor);
+void WK_CDECL WkVpicdPhysEoi(unsigned long irq);
+void WK_CDECL WkVpicdPhysicallyMask(unsigned long irq);
+void WK_CDECL WkVpicdPhysicallyUnmask(unsigned long irq);
+void WK_CDECL WkVpicdForceDefaultBehavior(unsigned long irq);
 /* The address VPICD calls (VID_Hw_Int_Proc): enters WkIrqDispatch with the
  * reference data and returns carry clear when it claimed the interrupt. */
 extern char WkVpicdHardwareThunk[];
-int WkIrqDispatch(unsigned long reference);
+int WK_CDECL WkIrqDispatch(unsigned long reference);
 
 /* ------------------------------------------------------------------ */
 /* Stage 2's entry points from the control procedure (vxd.asm)          */
 /* ------------------------------------------------------------------ */
 
-int WkStage2Init(void);                                /* idempotent */
-WK_CONFIGRET WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType);
-void WkStage2InitComplete(void);
-void WkStage2Kernel32Initialized(void);
-void WkStage2Exit(void);
+int WK_CDECL WkStage2Init(void);                                /* idempotent */
+WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType);
+void WK_CDECL WkStage2InitComplete(void);
+void WK_CDECL WkStage2Kernel32Initialized(void);
+void WK_CDECL WkStage2Exit(void);
 
 /* The Plug and Play manager's (vxd_pnp.c), called by those. */
 void WkPnpInitialize(void);

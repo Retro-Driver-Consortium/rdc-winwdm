@@ -429,7 +429,7 @@ static VOID NTAPI listFree(PVOID block) { WkPoolFree(block); }
 
 typedef struct _WK_LINK { struct _WK_LINK *Next; } WK_LINK;
 /* The head's first word, whatever the headers call its members. */
-typedef WK_LINK *__attribute__((may_alias)) WK_FIRST;
+typedef WK_LINK *WK_MAY_ALIAS WK_FIRST;
 #define LIST_FIRST(list) (*(WK_FIRST *)(PVOID)&(list)->ListHead)
 
 static PVOID popList(PGENERAL_LOOKASIDE list)
@@ -476,7 +476,13 @@ static VOID NTAPI exInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST list, P
 {
     (void)flags;
     makeList(&list->L, NonPagedPool, allocate, release, size, tag, depth);
+    /* The spin lock field: Lock in the Windows 2000 DDK's ntddk.h,
+     * Lock__ObsoleteButDoNotDelete in MinGW-w64's; the same offset. */
+#ifdef _MSC_VER
+    list->Lock = 0;
+#else
     *(PKSPIN_LOCK)&list->Lock__ObsoleteButDoNotDelete = 0;
+#endif
 }
 
 static VOID NTAPI exInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST list, PVOID allocate, PVOID release,
@@ -714,7 +720,7 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     if (zeroBits > 20) return STATUS_INVALID_PARAMETER_4;
     if (zeroBits) return STATUS_NO_MEMORY;
     if (offset) {
-        if (offset->QuadPart < 0 || offset->QuadPart > 0xffffffffLL) return STATUS_INVALID_VIEW_SIZE;
+        if (offset->QuadPart < 0 || offset->QuadPart > WK_S64C(0xffffffff)) return STATUS_INVALID_VIEW_SIZE;
         physical = offset->LowPart;
     }
     below = physical & (VIEW_UNIT - 1);
@@ -722,7 +728,7 @@ static NTSTATUS NTAPI zwMapViewOfSection(HANDLE section, HANDLE process, PVOID *
     /* "To the end of the section" would be all 4 GB. */
     if (!*size || *size > 0x7fffffffUL) return STATUS_INVALID_VIEW_SIZE;
     bytes = (ULONG)((*size + below + 4095) & ~(SIZE_T)4095);
-    if (bytes > (ULONGLONG)0x100000000ULL - physical) return STATUS_INVALID_VIEW_SIZE;
+    if (bytes > (ULONGLONG)WK_U64C(0x100000000) - physical) return STATUS_INVALID_VIEW_SIZE;
     for (view = views; view; view = view->Next)
         if (!view->Open && view->Physical == physical && view->Bytes == bytes) break;
     if (!view) {

@@ -597,7 +597,7 @@ static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, 
     if (length) {
         /* Locked for the call, so that the worker never meets a page that
          * is not present (section 3.4); dirty for a read. */
-        if (!WkPlatLockPages(buffer, length, !write)) return STATUS_INSUFFICIENT_RESOURCES;
+        if (!WkPlatLockPages(buffer, length, (BOOLEAN)!write)) return STATUS_INSUFFICIENT_RESOURCES;
         locked = TRUE;
     }
     zero(&registers, sizeof(registers));
@@ -606,7 +606,7 @@ static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, 
     registers.Ecx = length;
     registers.Edx = *at;
     registers.Esi = (ULONG_PTR)buffer;
-    if (!callAs(atEnd ? REQUEST_END_WRITE : REQUEST_CALL, &registers, &carry)) {
+    if (!callAs((UCHAR)(atEnd ? REQUEST_END_WRITE : REQUEST_CALL), &registers, &carry)) {
         if (locked) WkPlatUnlockPages(buffer, length);
         return STATUS_NOT_SUPPORTED;
     }
@@ -952,7 +952,7 @@ static NTSTATUS transfer(BOOLEAN write, HANDLE handle, HANDLE eventHandle, PIO_A
         LARGE_INTEGER where;
         if (atEnd) { where.HighPart = -1; where.LowPart = FILE_WRITE_TO_END_OF_FILE; }
         else where = current ? file->File.CurrentByteOffset : *offset;
-        status = hostedRequest(file, write ? IRP_MJ_WRITE : IRP_MJ_READ, buffer, length, &where, 0, &moved);
+        status = hostedRequest(file, (UCHAR)(write ? IRP_MJ_WRITE : IRP_MJ_READ), buffer, length, &where, 0, &moved);
         if (sync && NT_SUCCESS(status)) file->File.CurrentByteOffset.QuadPart = where.QuadPart + moved;
     }
     WvKeSetEvent(&file->File.Event, 0, FALSE);

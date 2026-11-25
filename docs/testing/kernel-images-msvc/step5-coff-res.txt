@@ -1,0 +1,15 @@
+== coff_res.py rewrite against objcopy's (i686-w64-mingw32-objcopy, the %.res.o rule's options), each object of the MSVC vmm group
+objects: fsdiag/vxd2_plat host/hmath target100 target105 target110 target120 target130 target600 vxd2_cm95 vxd2_dma vxd2_file vxd2_hio vxd2_ini31 vxd2_irq vxd2_mem vxd2_obj vxd2_pci vxd2_plat vxd2_plat31 vxd2_pnp vxd2_pnpid vxd2_reg vxd2_sched vxd2_seh vxd2_sync vxd2_tree31 vxd2_wdm vxd_control vxd_csq vxd_hmathc vxd_io vxd_irp vxd_loader vxd_pci_bus vxd_pci_device vxd_queue vxd_remove_lock vxd_resident vxd_wdmnotify vxd_wdmrtl vxd_wdmsvc vxd_worker 
+cmpres: 42 objects, 0 differ
+== the comparison's own check: an object not rewritten, and two different objects
+DIFF vxd_io.obj section order [b'.rdata', b'.text', b'.bss', b'.data'] | [b'.text$const', b'.text', b'.text$state', b'.text$data']; b'.rdata' missing; b'.bss' m
+DIFF vxd2_pnp.res.obj section order [b'.text$const', b'.text$data', b'.text', b'.text$state'] | [b'.text$const', b'.text$data', b'.text$state', b'.text']; .text
+cmpres: 2 objects, 2 differ
+== coff_res.py selftest
+coff_res selftest: 48 checks, 0 failures
+== altered copies of coff_res.py
+frame-kept         exit 1: coff_res selftest: 48 checks, 1 failures
+frame-aux-kept     exit 1: coff_res selftest: 48 checks, 1 failures
+debug-s-accepted   exit 1: coff_res selftest: 48 checks, 2 failures
+frame-relocs-kept  exit 1: coff_res selftest: 48 checks, 1 failures
+altered: 4 copies, 4 caught

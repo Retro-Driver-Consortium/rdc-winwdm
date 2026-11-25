@@ -15,6 +15,13 @@
 enum { WK_WDM_TARGETS(WK_TARGET_ENUM) WK_TARGET_COUNT };
 #undef WK_TARGET_ENUM
 #define WK_FULL_TARGET 0x0600
-unsigned WkTargetVersion(void);
-int WkMatchTarget(unsigned long controlCode);
+/* vxd.asm calls both by their cdecl names; MSVC compiles the kernel images
+ * stdcall by default (-Gz). */
+#ifdef _MSC_VER
+#define WK_TARGET_CDECL __cdecl
+#else
+#define WK_TARGET_CDECL
+#endif
+unsigned WK_TARGET_CDECL WkTargetVersion(void);
+int WK_TARGET_CDECL WkMatchTarget(unsigned long controlCode);
 #endif

@@ -1,0 +1,9 @@
+self-test: 53 cases, 0 wrong
+ok   WINWDM.386: 66 imports, list winwdm.386.allow
+ok   W100.386: 66 imports, list w100.386.allow
+ok   W105.386: 66 imports, list w105.386.allow
+ok   W110.386: 66 imports, list w110.386.allow
+ok   W120.386: 66 imports, list w120.386.allow
+ok   W130.386: 66 imports, list w130.386.allow
+ok   fsdiag/WINWDM.386: 66 imports, list winwdm.386.allow
+check-imports: 7 images, 0 failed
