@@ -348,8 +348,9 @@ static void rangesInit(void)
 
 NTSTATUS PcNewUartMiniport(PMINIPORT *out)
 {
+    UART *u;
     rangesInit();
-    UART *u = WhAlloc(NonPagedPool, sizeof(*u));
+    u = WhAlloc(NonPagedPool, sizeof(*u));
     if (!u) return STATUS_INSUFFICIENT_RESOURCES;
     u->Vtbl = &uartVtbl;
     u->References = 1;

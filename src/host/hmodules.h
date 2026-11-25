@@ -19,13 +19,13 @@ static const WK_MODULE_HOOK WhHostModules[] = {
     { NULL, NULL }
 };
 
-static inline int WhSameModule(const char *a, const char *b)
+static __inline int WhSameModule(const char *a, const char *b)
 {
     return !WhStrICmp(a, b);
 }
 
 /* The entry for module, or NULL when the host does not supply it. */
-static inline const WK_MODULE_HOOK *WhHookedModule(const char *module)
+static __inline const WK_MODULE_HOOK *WhHookedModule(const char *module)
 {
     return WK_MODULE_HOOKS(WhHostModules) ? WkModuleHookFind(WhHostModules, module, WhSameModule) : NULL;
 }

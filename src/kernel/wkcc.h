@@ -116,6 +116,7 @@ static __inline__ void WkCcPause(void) { __asm__ volatile ("pause"); }
 #define WK_STORE(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #define WK_FETCH_ADD(p, v) __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
 #define WK_ADD_FETCH(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
+#define WK_CMPXCHG(p, v, c) __sync_val_compare_and_swap((p), (c), (v))
 
 #else
 #error "wkcc.h: no form for this compiler"

@@ -40,7 +40,7 @@ static VOID NTAPI tickRun(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     LARGE_INTEGER due;
     (void)dpc; (void)context; (void)a1; (void)a2;
     tickUpdate();
-    due.QuadPart = -10LL * 1000 * 10;  /* 10 ms */
+    due.QuadPart = -WK_S64C(10) * 1000 * 10;  /* 10 ms */
     KeSetTimer(&tickTimer, due, &tickDpc);
 }
 

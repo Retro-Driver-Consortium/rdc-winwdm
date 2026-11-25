@@ -51,7 +51,7 @@ static NTSTATUS NTAPI portQuery(PPORT iface, REFIID id, PVOID *out)
                       p->Kind == PC_PORT_MIDI ? &iidPortMidi : p->Kind == PC_PORT_WAVERT ? &iidPortWaveRT : &IID_IPortTopology;
     *out = NULL;
     if (PcIsUnknown(id) || PcGuidEqual(id, &IID_IPort) || PcGuidEqual(id, own)) *out = p;
-    else if (PcGuidEqual(id, &IID_IPortEvents)) *out = &p->EventsVtbl;
+    else if (PcGuidEqual(id, &IID_IPortEvents)) *out = (PVOID)&p->EventsVtbl;
     else if (PcGuidEqual(id, &iidPortClsVersion)) return PcVersionObject(out);
     if (!*out) { WhLog("portcls: port does not provide %G\n", id); return STATUS_NOINTERFACE; }
     WhInterlockedAdd(&p->References, 1);
@@ -615,11 +615,18 @@ void PcObjectCleanup(PFILE_OBJECT file)
 static void finishIrps(LIST_ENTRY *done)
 {
     while (!IsListEmpty(done)) {
-        LIST_ENTRY *e = RemoveHeadList(done);
-        PIRP irp = CONTAINING_RECORD(e, IRP, Tail.Overlay.ListEntry);
-        PC_IRP *info = irp->Tail.Overlay.DriverContext[0];
-        PC_PIN *pin = info->Pin;
-        BOOLEAN eos = info->EndOfStream && NT_SUCCESS(info->Status);
+        LIST_ENTRY *e;
+        PIRP irp;
+        PC_IRP *info;
+        PC_PIN *pin;
+        BOOLEAN eos;
+        /* Before the other statements: the 2000 DDK's RemoveHeadList is a
+         * macro of more than one statement. */
+        e = RemoveHeadList(done);
+        irp = CONTAINING_RECORD(e, IRP, Tail.Overlay.ListEntry);
+        info = irp->Tail.Overlay.DriverContext[0];
+        pin = info->Pin;
+        eos = info->EndOfStream && NT_SUCCESS(info->Status);
         (void)IoSetCancelRoutine(irp, NULL);
         if (info->MappedHeaders) WhCopy(info->MappedHeaders, info->Headers, info->HeaderBytes);
         if (info->HeaderMdl) {
@@ -1602,7 +1609,7 @@ NTSTATUS PcObjectIoctl(PIRP irp, PFILE_OBJECT file)
         break;
     case IOCTL_KS_WRITE_STREAM: case IOCTL_KS_READ_STREAM:
         if (type != PC_OBJ_PIN) { status = STATUS_INVALID_DEVICE_REQUEST; break; }
-        status = streamIo(file->FsContext, irp, s, s->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM);
+        status = streamIo(file->FsContext, irp, s, (BOOLEAN)(s->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM));
         if (status == STATUS_PENDING) return status;
         irp->IoStatus.Information = 0;
         break;

@@ -19,9 +19,11 @@
 #ifndef WINWDM_HTREE_H
 #define WINWDM_HTREE_H
 
+#include "../kernel/wkcc.h"
+
 typedef unsigned short WH_WCHAR;
 typedef unsigned int WH_U32;
-typedef unsigned long long WH_U64;
+typedef WK_U64 WH_U64;
 
 /* ------------------------------------------------------------ driver IDs */
 

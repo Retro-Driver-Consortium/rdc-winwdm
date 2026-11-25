@@ -15,13 +15,13 @@ static KSPIN_LOCK accounting;
 /* One thread, the remover, may wait on any one remove lock. The opaque KEVENT
  * storage records a one-shot semaphore and a signal bit. No VMM resource is
  * retained for a lock whose removal never needs to block. */
-extern ULONG WkCreateSemaphore(void);
-extern void WkWaitSemaphore(ULONG semaphore);
-extern void WkSignalSemaphore(ULONG semaphore);
-extern void WkDestroySemaphore(ULONG semaphore);
-extern void WkYieldVM(void);
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern ULONG WK_CDECL WkCreateSemaphore(void);
+extern void WK_CDECL WkWaitSemaphore(ULONG semaphore);
+extern void WK_CDECL WkSignalSemaphore(ULONG semaphore);
+extern void WK_CDECL WkDestroySemaphore(ULONG semaphore);
+extern void WK_CDECL WkYieldVM(void);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 
 void initEvent(PKEVENT event)
 {

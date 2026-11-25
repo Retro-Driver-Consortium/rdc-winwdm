@@ -9,6 +9,8 @@ GROUP is one of:
     class     PORTCLS.SYS, KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS
               against kernel/msvc/portcls.h, the C declarations of the PortCls
               interfaces, the 2000 DDK's portcls.h declaring them for C++ only)
+    host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
+              arithmetic from host/hmath.asm and host/hmathc.c
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
@@ -42,7 +44,7 @@ import pe_checksum  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
-ASSEMBLING = ['selftest']
+ASSEMBLING = ['host', 'selftest']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -134,10 +136,11 @@ class Build:
     def vmm(self, extra=()):
         return self.ddk(['-D_NTOSKRNL_', '-D_NTSYSTEM_', '-D_NTHAL_', '-D_NTHALDLL_', '-DWK_VMM'] + list(extra))
 
-    def link(self, image, objs, libs):
+    def link(self, image, objs, libs, extra=()):
         path = os.path.join(self.out, image)
         base = os.path.splitext(path)[0]
-        self.run(image, [self.tool['link']] + LINK_DRIVER + ['-map:' + base + '.map', '-out:' + path] + objs + libs)
+        self.run(image, [self.tool['link']] + LINK_DRIVER + list(extra) + ['-map:' + base + '.map', '-out:' + path] +
+                 objs + libs)
         finish_image(path)
         return path
 
@@ -231,6 +234,29 @@ class Build:
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
 
+    # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
+    HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
+                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'husb', 'hksusb', 'hport', 'pcadapter',
+                    'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
+    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl']
+
+    def group_host(self):
+        """WDMHOST.SYS (src/mk/nt.mk)."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'host'), exist_ok=True)
+        host = self.nt(['-DWK_HOST'])
+        objs = [self.cc('host/' + n, 'host/%s.c' % n, host) for n in self.HOST_SOURCES]
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
+        objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
+        objs.append(self.asm('host/hmath', 'host/hmath.asm'))
+        objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
+        self.check_compiled()
+        # The zero-initialized data in .data, so that no section of the image is
+        # marked as uninitialized data for NT 3.1's loader, as the GCC build has it.
+        self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
+                                        os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
+
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
         A test program, not an image: it links MSVC 6.0's own C library."""
@@ -263,18 +289,36 @@ class Build:
 
 
 def finish_image(path):
-    """The link time stamp set to 0 and the checksum written again (question 174)."""
+    """The link time stamps set to 0, the file header's and the export
+    directory's, and the checksum written again (question 174), so that a
+    build gives the same bytes each time."""
     with open(path, 'rb') as f:
         data = bytearray(f.read())
     pe = struct.unpack_from('<I', data, 0x3c)[0]
     if data[pe:pe + 4] != b'PE\0\0':
         raise SystemExit('build_msvc: %s is not a PE image' % path)
     struct.pack_into('<I', data, pe + 8, 0)
+    export = file_offset(data, pe, struct.unpack_from('<I', data, pe + 24 + 96)[0])
+    if export is not None:
+        struct.pack_into('<I', data, export + 4, 0)
     offset = pe + 24 + 64
     struct.pack_into('<I', data, offset, 0)
     struct.pack_into('<I', data, offset, pe_checksum.checksum(bytes(data), offset))
     with open(path, 'wb') as f:
         f.write(data)
+
+
+def file_offset(data, pe, rva):
+    """Where in the file the image's address rva lies, or None (rva 0 or in no section)."""
+    if not rva:
+        return None
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    for i in range(sections):
+        s = pe + 24 + optional + 40 * i
+        size, address, raw_size, raw = struct.unpack_from('<IIII', data, s + 8)
+        if address <= rva < address + max(size, raw_size):
+            return raw + rva - address
+    return None
 
 
 def main(argv):
@@ -287,7 +331,7 @@ def main(argv):
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
     p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'selftest'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'selftest'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
