@@ -12,6 +12,9 @@ included.
 
 Exit 0 when every case passes. Each case works in a scratch folder of its own,
 deleted after it.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
 """
 
 import contextlib
@@ -606,6 +609,14 @@ class ListCheck(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn('AGENTS.md:7: stale: "Tasks 9.8 and 9.9 are ticked" should read '
                       '"Tasks 1.1 and 1.2 are ticked"', out)
+
+    def test_a_file_misplaced_in_fragments_fails_the_check(self):
+        self.t.write("fragments/README.md", crlf("# Fragments", ""))
+        self.assertEqual(self.check()[0], 0)
+        self.t.write("fragments/oops.md", crlf("stray", ""))
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("fragments", out)
 
     def test_fix_writes_the_shared_file_and_leaves_the_fragment(self):
         self.t.write("fragments/a/AGENTS.md", self.stale)

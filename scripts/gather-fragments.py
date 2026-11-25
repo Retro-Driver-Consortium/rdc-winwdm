@@ -108,6 +108,9 @@ roadmap (scripts/README.md, "The shared lists' fragments"). A .tsv or .json
 list added later is read through read_json and read_manifest below, as the
 arrival scripts of the other RDC repositories read theirs. The same file
 serves every rdc repository that has the layout.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
 """
 
 import argparse

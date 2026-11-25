@@ -24,7 +24,7 @@ Two things are kept from going stale:
   python3 -I -B scripts/check-lists.py [--check | --fix | --lint [--strict]
       | --self-test] [--root DIR]
 
-Where fragments/ holds a lane's folder, scripts/gather-fragments.py gathers
+Where the tree has a fragments/ folder, scripts/gather-fragments.py gathers
 every fragment first (a refused one fails this check), and every summary list
 (docs/roadmap.md and AGENTS.md) is read with its own fragments gathered, so
 that a lane's questions, notes and status lines are held as the shared list's
@@ -283,13 +283,12 @@ def read(root, rel):
 
 
 def fragment_reader(root):
-    """The tree's gather-fragments module when fragments/ holds a lane's
-    folder, else None; the module gathers every fragment in memory."""
+    """The tree's gather-fragments module when the tree has a fragments/
+    folder, else None; the module gathers every fragment in memory and
+    refuses what is misplaced there."""
     script = os.path.join(root, "scripts", "gather-fragments.py")
     top = os.path.join(root, "fragments")
     if not os.path.isfile(script) or not os.path.isdir(top):
-        return None
-    if not any(os.path.isdir(os.path.join(top, n)) for n in os.listdir(top)):
         return None
     import importlib.util
     spec = importlib.util.spec_from_file_location("gather_fragments", script)
@@ -343,7 +342,7 @@ def main(argv):
         return 1
     road_shared = road
     gathered = {}
-    # The fragments: with a lane's folder under fragments/ every fragment is
+    # The fragments: with a fragments/ folder every fragment is
     # checked first, and every summary list is read with its own gathered.
     # --fix writes the shared files alone.
     try:
