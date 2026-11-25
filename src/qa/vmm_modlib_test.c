@@ -189,12 +189,14 @@ typedef struct {
     const char *Cycle;                      /* a file whose link imports this name again */
     const char *CycleA, *CycleB;            /* two files whose links import each other */
     const char *ForwardInit;                /* a file whose DllInitialize is forwarded */
+    const char *MissingIn;                  /* a folder in which no file is found */
+    const char *ExceptionsIn;               /* a folder whose files use structured exceptions */
     long InitStatus;
     int FailAllocate;
     int Reads, Frees, Maps, Unmaps, Inits, Allocations, Logs;
     unsigned LastDepth;
     char LastPath[WK_LIB_PATH_CHARS];
-    char LastLog[160];
+    char LastLog[WK_LIB_PATH_CHARS + 64];
     void *ExpectedInit;
     WK_LIBRARY **List;
 } WORLD;
@@ -209,6 +211,7 @@ static unsigned char *tRead(void *c, const char *path, unsigned long limit, unsi
     CHECK(limit == WK_LIB_FILE_LIMIT);
     strcpy(world.LastPath, path);
     if (named(path, world.Missing)) return NULL;
+    if (world.MissingIn && !strncmp(path, world.MissingIn, strlen(world.MissingIn))) return NULL;
     ++world.Reads;
     *size = IMAGE_BYTES;
     {
@@ -218,7 +221,12 @@ static unsigned char *tRead(void *c, const char *path, unsigned long limit, unsi
     }
 }
 static void tFree(void *c, unsigned char *b) { (void)c; ++world.Frees; free(b); }
-static int tExceptions(void *c, const unsigned char *b, unsigned long n) { (void)c; (void)b; (void)n; return named(world.LastPath, world.Exceptions); }
+static int tExceptions(void *c, const unsigned char *b, unsigned long n)
+{
+    (void)c; (void)b; (void)n;
+    return named(world.LastPath, world.Exceptions) ||
+        (world.ExceptionsIn && !strncmp(world.LastPath, world.ExceptionsIn, strlen(world.ExceptionsIn)));
+}
 static const WK_LIB_CALLS calls;
 static long tMap(void *c, const unsigned char *bytes, unsigned long size, unsigned depth,
     unsigned char **base, unsigned long *mapped, unsigned long *pages, unsigned long *missing)
@@ -357,17 +365,118 @@ static void testLoad(void)
     CHECK(world.Frees == world.Reads);
 }
 
+/* ------------------------------------- usbd.sys from the system's folders */
+
+static void testSystemFolders(void)
+{
+    char out[WK_LIB_PATH_CHARS];
+    const char *list[WK_LIB_FOLDERS + 1];
+    const char *drivers = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\", *system = "C:\\WINDOWS\\SYSTEM\\", *own = "C:\\WINDOWS\\WINWDM\\";
+    WK_LIBRARY *list2 = NULL, *a;
+    int reads, logs;
+
+    /* The system's folders, with or without the Windows folder's backslash. */
+    CHECK(WkLibSystemFolder(out, sizeof(out), "C:\\WINDOWS", "SYSTEM32\\DRIVERS\\") == 28 && !strcmp(out, drivers));
+    CHECK(WkLibSystemFolder(out, sizeof(out), "C:\\WINDOWS\\", "SYSTEM\\") && !strcmp(out, system));
+    CHECK(!WkLibSystemFolder(out, sizeof(out), "", "SYSTEM\\"));
+    CHECK(!WkLibSystemFolder(out, sizeof(out), NULL, "SYSTEM\\"));
+    CHECK(WkLibSystemFolder(out, 19, "C:\\WINDOWS", "SYSTEM\\") == 18);
+    CHECK(!WkLibSystemFolder(out, 18, "C:\\WINDOWS", "SYSTEM\\"));
+    CHECK(!WkLibSystemFolder(out, 10, "C:\\WINDOWS", "SYSTEM\\"));
+
+    /* usbd.sys, by any case: the system's folders first, then WINWDM's. */
+    CHECK(WkLibFolders("usbd.sys", own, drivers, system, list) == 3);
+    CHECK(list[0] == drivers && list[1] == system && list[2] == own && list[3] == NULL);
+    CHECK(WkLibFolders("USBD.SYS", own, drivers, system, list) == 3 && list[0] == drivers);
+    /* Every other library: WINWDM's folder alone (record 0020). */
+    CHECK(WkLibFolders("hidclass.sys", own, drivers, system, list) == 1 && list[0] == own && list[1] == NULL);
+    CHECK(WkLibFolders("usbd.sy", own, drivers, system, list) == 1 && list[0] == own);
+    CHECK(WkLibFolders("xusbd.sys", own, drivers, system, list) == 1 && list[0] == own);
+    /* A folder not known is left out. */
+    CHECK(WkLibFolders("usbd.sys", own, "", system, list) == 2 && list[0] == system && list[1] == own);
+    CHECK(WkLibFolders("usbd.sys", "", drivers, NULL, list) == 1 && list[0] == drivers && list[1] == NULL);
+    CHECK(WkLibFolders("hidclass.sys", "", drivers, system, list) == 0 && list[0] == NULL);
+
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    (void)WkLibFolders("usbd.sys", own, drivers, system, list);
+
+    /* Found in SYSTEM32\DRIVERS: read there, once, and said so. */
+    a = WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL);
+    CHECK(a && a->State == WK_LIB_READY && world.Reads == 1 && !strcmp(world.LastPath, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\usbd.sys"));
+    CHECK(world.Logs == 2 && strstr(world.LastLog, "DllInitialize succeeded"));
+    CHECK(WkLibLoadFrom(&list2, "USBD.SYS", list, 0, 1, &calls, NULL) == a && world.Reads == 1);
+
+    /* Not in SYSTEM32\DRIVERS: SYSTEM's. */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.MissingIn = drivers;
+    a = WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL);
+    CHECK(a && a->State == WK_LIB_READY && world.Reads == 1 && !strcmp(world.LastPath, "C:\\WINDOWS\\SYSTEM\\usbd.sys"));
+
+    /* In neither: WINWDM's own. */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.MissingIn = "C:\\WINDOWS\\SYSTEM";
+    a = WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL);
+    CHECK(a && a->State == WK_LIB_READY && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\usbd.sys"));
+
+    /* In none: refused once, all three looked in, and kept refused. */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.Missing = "usbd.sys";
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    CHECK(strstr(world.LastLog, "any of its folders") != NULL && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\usbd.sys"));
+    logs = world.Logs;
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Logs == logs);
+
+    /* Read in SYSTEM32\DRIVERS but refused (structured exceptions): not
+     * passed over for SYSTEM's or WINWDM's (question 143's rule). */
+    list2 = NULL;
+    memset(&world, 0, sizeof(world));
+    world.List = &list2;
+    world.ExceptionsIn = drivers;
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    reads = world.Reads;
+    CHECK(reads == 1 && world.Maps == 0 && world.Frees == 1 && strstr(world.LastLog, "structured exceptions"));
+    CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Reads == reads);
+
+    /* A folder whose path does not fit refuses the library, whichever
+     * folder would have given it. */
+    {
+        char longFolder[WK_LIB_PATH_CHARS];
+        const char *longList[WK_LIB_FOLDERS + 1];
+        memset(longFolder, 'F', sizeof(longFolder) - 8);
+        longFolder[sizeof(longFolder) - 8] = 0;
+        list2 = NULL;
+        memset(&world, 0, sizeof(world));
+        world.List = &list2;
+        (void)WkLibFolders("usbd.sys", longFolder, drivers, system, longList);
+        CHECK(!WkLibLoadFrom(&list2, "usbd.sys", longList, 0, 1, &calls, NULL) && world.Reads == 0 && strstr(world.LastLog, "too long"));
+    }
+    /* No folder listed: not looked for, not recorded. */
+    list2 = NULL;
+    (void)WkLibFolders("hidclass.sys", "", drivers, system, list);
+    CHECK(!WkLibLoadFrom(&list2, "hidclass.sys", list, 0, 1, &calls, NULL) && !list2 && strstr(world.LastLog, "folder is not known"));
+    CHECK(world.Frees == world.Reads);
+}
+
 int main(void)
 {
     testExports();
     testNames();
     testFolder();
     testLoad();
+    testSystemFolders();
     if (failures) { printf("FAIL: %d of %d library checks\n", failures, checks); return 1; }
     printf("PASS: %d library checks: names taken as file names, WINWDM's folder from StaticVxD or the Windows folder,\n"
         "exports by name and ordinal with forwarders and tables that do not fit refused, a library loaded once and\n"
         "shared, refusals kept (not found, structured exceptions, not an image, names unlinked, DllInitialize failed\n"
         "or forwarded, path too long), cycles of one and of two libraries, the depth limit, no memory for a record,\n"
-        "none loaded where loading is not allowed; every file read freed.\n", checks);
+        "none loaded where loading is not allowed; usbd.sys from SYSTEM32\\DRIVERS, SYSTEM, then WINWDM's folder, one\n"
+        "read but refused not passed over; every file read freed.\n", checks);
     return 0;
 }

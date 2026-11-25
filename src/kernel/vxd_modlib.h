@@ -1,8 +1,9 @@
 /* Libraries for the VMM backend's loader (vxd_loader.c; design record 0020):
  * an image that imports a module other than the kernel, the HAL and the
  * modules WINWDM supplies (wdmmodhook.h) is linked to a library of that name,
- * the one already loaded, else the file of that name in WINWDM's own folder,
- * mapped and linked as stage 2 maps its images, its DllInitialize called once.
+ * the one already loaded, else the file of that name in WINWDM's own folder
+ * (usbd.sys first in the system's folders, design record 0024), mapped and
+ * linked as stage 2 maps its images, its DllInitialize called once.
  * A library stays loaded for the session, as stage 2's images do (record 0004,
  * section 3.15, R3).
  *
@@ -165,6 +166,42 @@ static inline void *WkLibExport(const unsigned char *base, unsigned long size, c
     return (void *)(base + rva);
 }
 
+#define WK_LIB_FOLDERS 3                 /* folders a library is looked for in, at most */
+
+/* A folder of the Windows folder, with its closing backslash, into out:
+ * windows, a backslash where it has none, then sub (as "SYSTEM\\"). 0 when out
+ * is too small or windows is empty, else the length. */
+static inline unsigned long WkLibSystemFolder(char *out, unsigned long capacity, const char *windows, const char *sub)
+{
+    unsigned long n = 0, i;
+    if (!windows || !windows[0]) return 0;
+    for (i = 0; windows[i]; ++i) if (n + 1 < capacity) out[n++] = windows[i]; else return 0;
+    if (out[n - 1] != '\\') { if (n + 1 < capacity) out[n++] = '\\'; else return 0; }
+    for (i = 0; sub[i]; ++i) if (n + 1 < capacity) out[n++] = sub[i]; else return 0;
+    out[n] = 0;
+    return n;
+}
+
+/* The folders an import of name is looked for in, in order, into list,
+ * ended by 0 (design record 0024, question 144): usbd.sys in the system's
+ * SYSTEM32\DRIVERS, then SYSTEM, where the USB supplement's copy and
+ * rdc-usb-windows's are installed, then WINWDM's own folder; every other
+ * library in WINWDM's own folder alone (design record 0020, section 3.3: a
+ * hidclass.sys of the system's stays with its own loader). An empty folder is
+ * left out. The count of folders listed. */
+static inline unsigned WkLibFolders(const char *name, const char *own, const char *drivers, const char *system,
+    const char *list[WK_LIB_FOLDERS + 1])
+{
+    unsigned n = 0;
+    if (WkLibSameName(name, "usbd.sys")) {
+        if (drivers && drivers[0]) list[n++] = drivers;
+        if (system && system[0]) list[n++] = system;
+    }
+    if (own && own[0]) list[n++] = own;
+    list[n] = 0;
+    return n;
+}
+
 static inline WK_LIBRARY *WkLibFind(WK_LIBRARY *list, const char *name)
 {
     for (; list; list = list->Next) if (WkLibSameName(list->Name, name)) return list;
@@ -178,19 +215,23 @@ static inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *u
 }
 
 /* The library an import of name is linked to, loaded if need be, or 0: then
- * every name of it is missing for the importer. Libraries are loaded by one
+ * every name of it is missing for the importer. folders lists where its file
+ * is looked for, in order, ended by 0 (WkLibFolders): the first file read
+ * whole is the one mapped, and one read but refused is not passed over for
+ * the next folder's (record 0024, question 143's rule on the VMM backend). Libraries are loaded by one
  * thread only, stage 2's Plug and Play thread; elsewhere (mayLoad 0, the
  * first stage) one already loaded is given and none is loaded, and nothing is
  * recorded. A library that is being loaded is an import cycle: it is not
  * given, so the library that imports it is refused. One refused stays
  * refused for the session, said once. */
-static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
-    int mayLoad, const WK_LIB_CALLS *calls, void *context)
+static inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
+    unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
     WK_LIBRARY *library = WkLibFind(*list, name);
     char path[WK_LIB_PATH_CHARS];
-    unsigned long size = 0, missing = 0, used = 0, expected = 0, i;
-    unsigned char *bytes;
+    unsigned long size = 0, missing = 0, used = 0, length, i, f;
+    unsigned char *bytes = 0;
+    int fits = 1;
     void *routine;
     int forwarded;
     long status;
@@ -201,29 +242,47 @@ static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const c
     }
     if (!mayLoad) { calls->Log(context, name, "not loaded yet: loaded only for a driver stage 2 starts"); return 0; }
     if (!WkLibNameValid(name)) { calls->Log(context, "", "an import's module name is not a file name: not looked for"); return 0; }
-    if (!folder || !folder[0]) { calls->Log(context, name, "WINWDM's folder is not known: not looked for"); return 0; }
+    if (!folders || !folders[0] || !folders[0][0]) { calls->Log(context, name, "WINWDM's folder is not known: not looked for"); return 0; }
     if (depth >= WK_LIB_DEPTH) { calls->Log(context, name, "nested too deep: not loaded"); return 0; }
     library = calls->Allocate(context, sizeof(*library));
     if (!library) { calls->Log(context, name, "no memory to load it"); return 0; }
     for (i = 0; name[i]; ++i) library->Name[i] = name[i];
     library->Name[i] = 0;
-    expected = i;
-    for (i = 0; folder[i]; ++i) ++expected;
-    WkLibCopy(path, sizeof(path), &used, folder);
-    WkLibCopy(path, sizeof(path), &used, name);
+    /* Every folder's path must fit, so that which folders are looked in does
+     * not depend on the length of one. */
+    for (f = 0; f < WK_LIB_FOLDERS && folders[f]; ++f) {
+        const char *p;
+        length = i;
+        for (p = folders[f]; *p; ++p) ++length;
+        if (length + 1 > sizeof(path)) fits = 0;
+    }
     library->Base = 0;
     library->Size = library->Pages = 0;
     /* In the list before anything waits, so that a cycle, or a second
      * loader meanwhile, finds it. */
-    library->State = used == expected ? WK_LIB_LOADING : WK_LIB_REFUSED;
+    library->State = fits ? WK_LIB_LOADING : WK_LIB_REFUSED;
     library->Next = *list;
     *list = library;
     if (library->State == WK_LIB_REFUSED) { calls->Log(context, name, "its path is too long: refused"); return 0; }
-    bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size);
+    for (f = 0; !bytes && f < WK_LIB_FOLDERS && folders[f]; ++f) {
+        used = 0;
+        WkLibCopy(path, sizeof(path), &used, folders[f]);
+        WkLibCopy(path, sizeof(path), &used, name);
+        bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size);
+    }
     if (!bytes) {
         library->State = WK_LIB_REFUSED;
-        calls->Log(context, name, "not found or not read in WINWDM's folder: refused");
+        calls->Log(context, name, f > 1 ? "not found or not read in any of its folders: refused"
+                                        : "not found or not read in WINWDM's folder: refused");
         return 0;
+    }
+    if (folders[1]) {
+        /* Which of its folders gave it, where it has more than one. */
+        char line[WK_LIB_PATH_CHARS + 16];
+        unsigned long n = 0;
+        WkLibCopy(line, sizeof(line), &n, "read from ");
+        WkLibCopy(line, sizeof(line), &n, path);
+        calls->Log(context, name, line);
     }
     if (calls->Exceptions(context, bytes, size)) {
         calls->Free(context, bytes);
@@ -261,6 +320,16 @@ static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const c
     library->State = WK_LIB_READY;
     calls->Log(context, name, routine ? "loaded, DllInitialize succeeded" : "loaded, no DllInitialize");
     return library;
+}
+
+/* A library looked for in one folder alone, WINWDM's own (record 0020). */
+static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
+    int mayLoad, const WK_LIB_CALLS *calls, void *context)
+{
+    const char *folders[2];
+    folders[0] = folder;
+    folders[1] = 0;
+    return WkLibLoadFrom(list, name, folders, depth, mayLoad, calls, context);
 }
 
 #endif
