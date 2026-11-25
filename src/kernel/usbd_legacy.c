@@ -170,6 +170,40 @@ VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info)
     }
 }
 
+#ifdef WK_HOST
+/* The two routines of Windows 98 Second Edition's and NT 4.0's USBD.SYS that
+ * rdc-usb-windows' rdcuusbd.sys exports and the host's table lacked (design
+ * record 0024, section 3.6). Each answers as rdcuusbd.sys does, so that a
+ * driver sees one answer whether the host takes usbd.sys from that file or
+ * from its table (question 255). Neither is declared by the 2000 DDK under
+ * _USBD_; WDK 7.1's usbdlib.h gives USBD_CalculateUsbBandwidth's form. */
+ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed);
+VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
+
+/* Bits a frame for an endpoint's largest packet with worst-case bit stuffing:
+ * the packet and its protocol overhead, 8 bits a byte, 7/6 for the stuffing;
+ * 0 for control and bulk endpoints, which reserve no periodic bandwidth. The
+ * overheads are USB 2.0's full-speed ones, 9 bytes for isochronous (table
+ * 5-4) and 13 for interrupt (table 5-7); a low-speed bit takes eight
+ * full-speed bit times. */
+ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed)
+{
+    ULONG bits;
+    if (endpointType == UsbdPipeTypeIsochronous) bits = maxPacketSize + 9;
+    else if (endpointType == UsbdPipeTypeInterrupt) bits = maxPacketSize + 13;
+    else return 0;
+    bits = bits * 8 * 7 / 6;
+    return lowSpeed ? bits * 8 : bits;
+}
+
+/* The host keeps no debugging log of USBD's: an entry is accepted and dropped,
+ * as rdcuusbd.sys does. */
+VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3)
+{
+    (void)name; (void)info1; (void)info2; (void)info3;
+}
+#endif
+
 #ifndef WK_HOST
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
