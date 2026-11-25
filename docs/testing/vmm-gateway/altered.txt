@@ -1,22 +1,24 @@
- 1. RequestorMode KernelMode: caught (exit 1): vmm_gate_test: 148 checks, 3 failures
+ 1. RequestorMode KernelMode: caught (exit 1): vmm_gate_test: 150 checks, 3 failures
  2. the caller input address given to the driver: caught (exit -11): 
- 3. the output copied for an error: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
- 4. METHOD_NEITHER passed: caught (exit 1): vmm_gate_test: 148 checks, 3 failures
- 5. the buffer limit off: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
+ 3. the output copied for an error: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
+ 4. METHOD_NEITHER passed: caught (exit 1): vmm_gate_test: 150 checks, 3 failures
+ 5. the buffer limit off: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
  6. the arena check off (reads not checked): caught (exit -11): 
- 7. the page-entry check off (writes checked as reads): caught (exit 1): vmm_gate_test: 148 checks, 3 failures
- 8. the access check off: caught (exit 1): vmm_gate_test: 148 checks, 1 failures
- 9. a \Device name opened: caught (exit 1): vmm_gate_test: 148 checks, 3 failures
-10. a code of device type 8337h passed to the driver: caught (exit 1): vmm_gate_test: 148 checks, 1 failures
-11. CLEANUP left to the last reference: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
-12. the stale binding kept at DIOC_OPEN: caught (exit 1): vmm_gate_test: 148 checks, 5 failures
+ 7. the page-entry check off (writes checked as reads): caught (exit 1): vmm_gate_test: 150 checks, 3 failures
+ 8. the access check off: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+ 9. a \Device name opened: caught (exit 1): vmm_gate_test: 150 checks, 3 failures
+10. a code of device type 8337h passed to the driver: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+11. CLEANUP left to the last reference: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
+12. the stale binding kept at DIOC_OPEN: caught (exit 1): vmm_gate_test: 150 checks, 5 failures
 13. removal of a foreign devnode allowed: caught (exit 1): FAIL: 2 of 319 Plug and Play lifecycle checks
 14. the cancel at 30 seconds left out: caught (exit 1): FAIL: a semaphore never signalled
-15. the generic rights passed unmapped: caught (exit 1): vmm_gate_test: 148 checks, 4 failures
-16. the doubtful pair cleared at DIOC_CLOSEHANDLE: caught (exit 1): vmm_gate_test: 148 checks, 1 failures
-17. the close needing memory of its own, no fallback: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
-18. WK_IOCTL_LOAD handed on in the release build: caught (exit 1): vmm_gate_test: 148 checks, 1 failures
-19. teardown IRPs left KernelMode: caught (exit 1): vmm_gate_test: 148 checks, 1 failures
-20. the binding read without a reference of the control: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
-21. the count of an out-direct control taken from the copy: caught (exit 1): vmm_gate_test: 148 checks, 2 failures
-altered copies: 21 of 21 caught
+15. the generic rights passed unmapped: caught (exit 1): vmm_gate_test: 150 checks, 4 failures
+16. the doubtful pair cleared at DIOC_CLOSEHANDLE: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+17. the close needing memory of its own, no fallback: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
+18. WK_IOCTL_LOAD handed on in the release build: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+19. teardown IRPs left KernelMode: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+20. the binding read without a reference of the control: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
+21. a count that cannot be written ignored: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+22. the request place given back before the copy-back: caught (exit 1): vmm_gate_test: 150 checks, 1 failures
+23. the count of an out-direct control taken from the copy: caught (exit 1): vmm_gate_test: 150 checks, 2 failures
+altered copies: 23 of 23 caught

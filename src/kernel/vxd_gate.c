@@ -129,7 +129,8 @@ static BOOLEAN writable(ULONG_PTR address, ULONG bytes)
 }
 
 static BOOLEAN countWritable(WK_DIOC *p) { return !p->Returned || writable(p->Returned, sizeof(ULONG)); }
-static VOID storeCount(WK_DIOC *p, ULONG count) { if (p->Returned) store(p->Returned, &count, sizeof(count)); }
+/* FALSE when lpcbBytesReturned could not be written (section 3.4). */
+static BOOLEAN storeCount(WK_DIOC *p, ULONG count) { return !p->Returned || store(p->Returned, &count, sizeof(count)); }
 
 /* ------------------------------------------------------------------ */
 /* Statuses                                                            */
@@ -533,8 +534,11 @@ static ULONG openDevice(WK_DIOC *p)
         postClose(s);
         return ERROR_INVALID_HANDLE_;
     }
+    if (!storeCount(p, 0)) {
+        postClose(s);
+        return ERROR_INVALID_PARAMETER_;
+    }
     s->State = SLOT_BOUND;
-    storeCount(p, 0);
     return 0;
 }
 
@@ -583,7 +587,6 @@ static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)
     else if (!fetch(r.System, p->In, p->InBytes) || (method != METHOD_BUFFERED && !fetch(r.Output, p->Out, p->OutBytes)))
         error = ERROR_INVALID_PARAMETER_;
     else error = run(&r);              /* the thread lets the request's reference go */
-    releaseRequest();
     if (error) {
         WkObjectDereference(r.File);
     } else {
@@ -596,11 +599,12 @@ static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)
             if (!store(p->Out, r.Output, p->OutBytes)) error = ERROR_INVALID_PARAMETER_;
         }
         if (error) count = 0;
-        storeCount(p, count);
+        if (!storeCount(p, count) && !error) error = ERROR_INVALID_PARAMETER_;
         if (!error) error = errorOf(r.Status);
     }
     WkPoolFree(r.System);
     WkPoolFree(r.Output);
+    releaseRequest();                  /* after the buffers: 8 requests bound the memory held */
     return error;
 }
 
@@ -616,8 +620,8 @@ static ULONG version(WK_DIOC *p)
     info.MaxBuffer = WK_GATE_MAX_BUFFER;
     info.MaxRequests = WK_GATE_MAX_REQUESTS;
     info.MaxHandles = WK_GATE_MAX_HANDLES;
-    if (!countWritable(p) || !store(p->Out, &info, sizeof(info))) return ERROR_INVALID_PARAMETER_;
-    storeCount(p, sizeof(info));
+    if (!countWritable(p) || !store(p->Out, &info, sizeof(info)) || !storeCount(p, sizeof(info)))
+        return ERROR_INVALID_PARAMETER_;
     return 0;
 }
 
@@ -636,13 +640,10 @@ static ULONG interfaces(WK_DIOC *p)
     status = WkPnpGateInterfaces(&guid, q.Flags, list, p->OutBytes, &needed);
     if (!NT_SUCCESS(status)) error = errorOf(status);
     else if (needed > p->OutBytes) {
-        storeCount(p, needed);         /* the length needed, nothing else written */
-        error = ERROR_MORE_DATA_;
-    } else if (!store(p->Out, list, needed)) error = ERROR_INVALID_PARAMETER_;
-    else {
-        storeCount(p, needed);
-        error = 0;
-    }
+        /* the length needed, nothing else written */
+        error = storeCount(p, needed) ? ERROR_MORE_DATA_ : ERROR_INVALID_PARAMETER_;
+    } else if (!store(p->Out, list, needed) || !storeCount(p, needed)) error = ERROR_INVALID_PARAMETER_;
+    else error = 0;
     WkPoolFree(list);
     return error;
 }
@@ -659,8 +660,7 @@ static ULONG listNodes(WK_DIOC *p)
     reply.Count = total;
     reply.Needed = sizeof(reply) + total * sizeof(WK_GATE_NODE);
     if (reply.Needed > p->OutBytes) {
-        if (!store(p->Out, &reply, sizeof(reply))) return ERROR_INVALID_PARAMETER_;
-        storeCount(p, sizeof(reply));
+        if (!store(p->Out, &reply, sizeof(reply)) || !storeCount(p, sizeof(reply))) return ERROR_INVALID_PARAMETER_;
         return ERROR_MORE_DATA_;
     }
     /* The heap allocation may block, and the list change meanwhile: a list
@@ -681,8 +681,7 @@ static ULONG listNodes(WK_DIOC *p)
         if (sizeof(reply) + total * sizeof(WK_GATE_NODE) > p->OutBytes) {
             reply.Count = total;
             reply.Needed = sizeof(reply) + total * sizeof(WK_GATE_NODE);
-            if (!store(p->Out, &reply, sizeof(reply))) return ERROR_INVALID_PARAMETER_;
-            storeCount(p, sizeof(reply));
+            if (!store(p->Out, &reply, sizeof(reply)) || !storeCount(p, sizeof(reply))) return ERROR_INVALID_PARAMETER_;
             return ERROR_MORE_DATA_;
         }
     }
@@ -690,7 +689,7 @@ static ULONG listNodes(WK_DIOC *p)
     reply.Needed = sizeof(reply) + reply.Count * sizeof(WK_GATE_NODE);
     if (!store(p->Out, &reply, sizeof(reply)) ||
         !store(p->Out + sizeof(reply), list, reply.Count * sizeof(WK_GATE_NODE))) error = ERROR_INVALID_PARAMETER_;
-    else storeCount(p, reply.Needed);
+    else if (!storeCount(p, reply.Needed)) error = ERROR_INVALID_PARAMETER_;
     WkPoolFree(list);
     return error;
 }
@@ -720,12 +719,17 @@ static ULONG removeNode(WK_DIOC *p)
     removing = FALSE;
     if (!NT_SUCCESS(status)) return errorOf(status);
     if (p->OutBytes >= sizeof(ULONG)) {
-        store(p->Out, &configRet, sizeof(configRet));
-        storeCount(p, sizeof(configRet));
-    } else storeCount(p, 0);
+        if (!store(p->Out, &configRet, sizeof(configRet)) || !storeCount(p, sizeof(configRet)))
+            return ERROR_INVALID_PARAMETER_;
+    } else if (!storeCount(p, 0)) return ERROR_INVALID_PARAMETER_;
     if (configRet == 0) return 0;
     return configRet == CR_REMOVE_VETOED_ ? ERROR_ACCESS_DENIED_ : ERROR_GEN_FAILURE_;
 }
+
+#ifdef WK_HOST_TEST
+/* The host test reads the requests counted (section 5). */
+ULONG WkGateRequestsInFlight(VOID) { return inFlight; }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* The entry point from the control procedure                          */
@@ -780,8 +784,7 @@ ULONG WkGateControl(WK_DIOC *p)
         case WK_GATE_CLOSE:
             if (!s || s->State != SLOT_BOUND) return ERROR_INVALID_HANDLE_;
             unbind(s);
-            storeCount(p, 0);
-            return 0;
+            return storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_;
         case WK_GATE_INTERFACES: return interfaces(p);
         case WK_GATE_NODES: return listNodes(p);
         case WK_GATE_REMOVE: return mayBlock() ? removeNode(p) : ERROR_BUSY_;

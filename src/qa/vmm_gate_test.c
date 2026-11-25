@@ -115,6 +115,7 @@ static int locks, rangeChecks;
 /* Run once at the next range check: another thread of the program while
  * the caller's page lock blocks. */
 static void (*lockHook)(void);
+static int lockHookAfter;               /* 0: the next check; n: the n-th from now */
 static void layOut(const void *p, size_t n, int flags)
 {
     int i;
@@ -130,7 +131,8 @@ BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
 {
     int i;
     ++rangeChecks;
-    if (lockHook) {
+    if (lockHook && lockHookAfter && --lockHookAfter) {
+    } else if (lockHook) {
         void (*hook)(void) = lockHook;
         lockHook = NULL;
         hook();
@@ -477,6 +479,20 @@ static void hookDropRange(void)
         completeHeld(0, STATUS_SUCCESS, 4);
     }
 }
+/* The count's range gone while the control waits. */
+static void hookDropCount(void)
+{
+    if (heldCount) {
+        layOut(&lastReturned, sizeof(lastReturned), 0);
+        completeHeld(0, STATUS_SUCCESS, 4);
+    }
+}
+/* The copy-back's page lock blocking: the control still holds its place,
+ * so another request finds the eight places as they were. */
+static ULONG duringCopyBack = 0xFFFFFFFF;
+ULONG WkGateRequestsInFlight(VOID);
+static ULONG inFlightProbe(void) { return WkGateRequestsInFlight(); }
+static void hookCopyBack(void) { duringCopyBack = inFlightProbe(); }
 /* Eight held controls from eight callers, then a ninth refused. */
 static ULONG ninth = 0xFFFFFFFF, nestedResults[8];
 static UCHAR nestedOut[8][8];
@@ -680,6 +696,17 @@ int main(void)
     CHECK(gate(C_HOLD, 0x20, in, 1, out, 8) == 87 && lastReturned == 0);
     waitHook = NULL;
     layOut(out, sizeof(out), R_PRESENT | R_WRITE);
+    /* The count's range gone by then: refused, though the data was copied. */
+    waitHook = hookDropCount;
+    CHECK(gate(C_HOLD, 0x20, in, 1, out, 8) == 87);
+    waitHook = NULL;
+    layOut(&lastReturned, sizeof(lastReturned), R_PRESENT | R_WRITE);
+    /* A request's place is held until its buffers are freed: at the
+     * copy-back's page lock it is still counted. */
+    waitHook = NULL;
+    lockHookAfter = 4;
+    lockHook = hookCopyBack;
+    CHECK(gate(C_ECHO, 0x20, in, 1, out, 4) == 0 && duringCopyBack == 1 && inFlightProbe() == 0);
     /* Access bits: 0x20 opened with access 0; 0x22 with read data only. */
     CHECK(gate(C_READ, 0x20, in, 1, out, 4) == 5 && gate(C_WRITE, 0x20, in, 1, out, 4) == 5);
     CHECK(gate(C_READ, 0x22, in, 1, out, 4) == 0 && gate(C_WRITE, 0x22, in, 1, out, 4) == 5);
