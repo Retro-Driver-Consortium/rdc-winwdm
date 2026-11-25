@@ -56,7 +56,7 @@ The check (`docs/testing/installer-compile-check.md`, NSIS 3.11 over 22 dummy in
 
 - **Out of scope here:** the WPA supplicant component (task 6.9); registering the translators and the host with the system's NDIS (tasks 6.2 to 6.4); the NDIS component for Windows 3.x (release 2); the component choice in the `src/gui` wizards (question 232); a release build of the installer, with the real images; the installer's wording, a draft for the maintainers.
 - **Not read:** any run of the installer or the uninstaller in a guest; the components page as shown; the NDIS section's default state on it; the error path of the NDIS section and `.onInstFailed`; the patched i386 NSIS build `README.md` describes (the check used the stock 3.11 build).
-- **Tests to come:** a guest reading on each first-release system (NT 3.1, 3.50, 3.51, 4.0 and Windows 95 where the Explorer installer applies, per `docs/testing/test-plan.md`) of install without NDIS, install with it, a forced NDIS-copy failure, and uninstall of both, on an emulator and called that.
+- **Tests to come:** a guest reading, on the systems the Explorer installer is for (NT 4.0 and Windows 95; `README.md`'s table names Windows 95, 98 first edition and NT 4.0 with Explorer; the test plan's row for the installer names NT 3.1 to 4.0 and Windows 95, `docs/testing/test-plan.md`, to be reconciled with it), of install without NDIS, install with it, a forced NDIS-copy failure, and uninstall of both, on an emulator and called that.
 
 ## 6. Questions
 
