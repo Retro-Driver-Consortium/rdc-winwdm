@@ -439,6 +439,28 @@ static BOOLEAN parentThere(PCUNICODE_STRING name)
     return entry && entry->Kind == WK_NAME_DIRECTORY;
 }
 
+NTSTATUS WkNameForObject(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING full, UCHAR *kind, PVOID *value)
+{
+    WK_NAME *entry;
+    NTSTATUS status;
+    *kind = 0;
+    *value = NULL;
+    systemDirectories();
+    status = absoluteName(attributes, full);
+    if (!NT_SUCCESS(status) || !full->Buffer) return status;
+    entry = findName(full);
+    if (entry) {
+        *kind = entry->Kind;
+        *value = entry->Value;
+    } else if (!parentThere(full)) {
+        WkPoolFree(full->Buffer);
+        full->Buffer = NULL;
+        full->Length = full->MaximumLength = 0;
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI zwCreateDirectoryObject(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
     ULONG flags = attributes ? attributes->Attributes : 0;

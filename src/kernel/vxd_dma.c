@@ -502,7 +502,72 @@ static NTSTATUS NTAPI ioAllocateAdapterChannel(PVOID adapter, PDEVICE_OBJECT dev
     return allocateAdapterChannel(adapter, device, mapRegisters, execution, context);
 }
 
+/* The HAL's forms of the same adapter, for a driver built against the
+ * 2000 DDK's ntddk.h (design record 0025, section 3.5): HalGetAdapter is
+ * IoGetDmaAdapter, the others its operations. An adapter the second stage
+ * did not make is refused where the routine can answer and ignored where it
+ * cannot. */
+static PVOID NTAPI halGetAdapter(PDEVICE_DESCRIPTION description, PULONG numberOfMapRegisters)
+{
+    return WvIoGetDmaAdapter(NULL, description, numberOfMapRegisters);
+}
+
+static BOOLEAN ours(PVOID adapter) { return adapter && WkObjectIs(adapter, WK_OBJECT_ADAPTER); }
+
+static PHYSICAL_ADDRESS NTAPI ioMapTransfer(PVOID adapter, PMDL mdl, PVOID mapRegisterBase,
+    PVOID currentVa, PULONG length, BOOLEAN writeToDevice)
+{
+    PHYSICAL_ADDRESS none;
+    if (ours(adapter)) return mapTransfer(adapter, mdl, mapRegisterBase, currentVa, length, writeToDevice);
+    none.QuadPart = 0;
+    if (length) *length = 0;
+    return none;
+}
+
+static BOOLEAN NTAPI ioFlushAdapterBuffers(PVOID adapter, PMDL mdl, PVOID mapRegisterBase,
+    PVOID currentVa, ULONG length, BOOLEAN writeToDevice)
+{
+    return ours(adapter) && flushAdapterBuffers(adapter, mdl, mapRegisterBase, currentVa, length, writeToDevice);
+}
+
+static VOID NTAPI ioFreeMapRegisters(PVOID adapter, PVOID mapRegisterBase, ULONG count)
+{
+    if (ours(adapter)) freeMapRegisters(adapter, mapRegisterBase, count);
+}
+
+static VOID NTAPI ioFreeAdapterChannel(PVOID adapter)
+{
+    if (ours(adapter)) freeAdapterChannel(adapter);
+}
+
+static PVOID NTAPI halAllocateCommonBuffer(PVOID adapter, ULONG length, PPHYSICAL_ADDRESS logical,
+    BOOLEAN cacheEnabled)
+{
+    if (ours(adapter)) return allocateCommonBuffer(adapter, length, logical, cacheEnabled);
+    if (logical) logical->QuadPart = 0;
+    return NULL;
+}
+
+static VOID NTAPI halFreeCommonBuffer(PVOID adapter, ULONG length, PHYSICAL_ADDRESS logical,
+    PVOID address, BOOLEAN cacheEnabled)
+{
+    if (ours(adapter)) freeCommonBuffer(adapter, length, logical, address, cacheEnabled);
+}
+
+static ULONG NTAPI halReadDmaCounter(PVOID adapter)
+{
+    return ours(adapter) ? readDmaCounter(adapter) : 0;
+}
+
 const WK_EXPORT WkDmaExports[] = {
+    { "HalGetAdapter", (PVOID)halGetAdapter },
+    { "IoMapTransfer", (PVOID)ioMapTransfer },
+    { "IoFlushAdapterBuffers", (PVOID)ioFlushAdapterBuffers },
+    { "IoFreeMapRegisters", (PVOID)ioFreeMapRegisters },
+    { "IoFreeAdapterChannel", (PVOID)ioFreeAdapterChannel },
+    { "HalAllocateCommonBuffer", (PVOID)halAllocateCommonBuffer },
+    { "HalFreeCommonBuffer", (PVOID)halFreeCommonBuffer },
+    { "HalReadDmaCounter", (PVOID)halReadDmaCounter },
     { "IoAllocateAdapterChannel", (PVOID)ioAllocateAdapterChannel },
     { "IoGetDmaAdapter", (PVOID)WvIoGetDmaAdapter },
     { NULL, NULL }

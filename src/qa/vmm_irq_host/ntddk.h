@@ -154,6 +154,10 @@ typedef PVOID POBJECT_TYPE;
 typedef intptr_t LONG_PTR;
 
 typedef ULONG_PTR KAFFINITY;
+typedef KAFFINITY *PKAFFINITY;
+/* For HalGetInterruptVector and HalTranslateBusAddress (design record 0025, section 3.4). */
+typedef enum { Internal, Isa, Eisa, MicroChannel, TurboChannel, PCIBus } INTERFACE_TYPE;
+typedef LARGE_INTEGER *PPHYSICAL_ADDRESS;
 typedef enum { LevelSensitive, Latched } KINTERRUPT_MODE;
 struct _KINTERRUPT;
 typedef struct _KINTERRUPT *PKINTERRUPT;

@@ -28,8 +28,12 @@ forms are read too (docs/roadmap.md, question 123):
   in its high word and the service number in its low word (bit 15, the jump
   bit of VxDJmp, set apart). Every int 20h whose dword follows it in an
   executable object is read as one, written vxd-DDDD!SSSS, both four
-  lower-case hexadecimal digits. An LE image that names an imported module
-  fails, since its fixups to it are not read.
+  lower-case hexadecimal digits, but where a fixup of the image writes any
+  of its six bytes: those are the bytes of an instruction whose relocated
+  address holds CD 20 (design record 0025, section 5), since a VxD call's
+  dword is never relocated. The fixups are the internal references of the
+  fixup record table; a record of another form fails. An LE image that
+  names an imported module fails, since its fixups to it are not read.
 
 The check fails closed: an LX image, an amd64 image, an image it cannot
 parse, and a list it cannot parse are failures. What the systems themselves export is not read here: that is
@@ -248,6 +252,59 @@ def ne_imports(data, ne):
     return result
 
 
+# The bytes an LE fixup of each source type writes (the LE format's source
+# types: byte, 16-bit selector, 16:16 pointer, 16-bit offset, 16:32 pointer,
+# 32-bit offset, 32-bit self-relative offset).
+LE_SOURCE_BYTES = {0x00: 1, 0x02: 2, 0x03: 4, 0x05: 2, 0x06: 6, 0x07: 4, 0x08: 4}
+
+
+def le_fixed(data, le, npages):
+    """{page: [(offset, bytes)]}: where in each page (1-based) the image's
+    fixups write, the offset page-relative and possibly negative (a fixup
+    that begins in the page before). Only internal references are read: an
+    LE image that imports nothing has no other kind; any other form fails."""
+    fpt_off, frt_off = u32(data, le + 0x68), u32(data, le + 0x6C)
+    if not fpt_off and not frt_off:
+        return {}
+    fpt, frt = le + fpt_off, le + frt_off
+    if not fpt_off or not frt_off or fpt + 4 * (npages + 1) > len(data):
+        raise Fault("the fixup page table is missing or truncated")
+    result = {}
+    for page in range(1, npages + 1):
+        start, end = u32(data, fpt + 4 * (page - 1)), u32(data, fpt + 4 * page)
+        at, stop = frt + start, frt + end
+        if end < start or stop > len(data):
+            raise Fault("the fixups of page {} lie outside the file".format(page))
+        while at < stop:
+            if at + 2 > stop:
+                raise Fault("a fixup record of page {} is cut off".format(page))
+            source, flags = data[at], data[at + 1]
+            at += 2
+            size = LE_SOURCE_BYTES.get(source & 0x0F)
+            if size is None or source & 0x10 or flags & 0x07 or flags & 0x80:
+                raise Fault("a fixup record of a form this check does not read ({:#04x} {:#04x})".format(source, flags))
+            if source & 0x20:
+                count = data[at]
+                at += 1
+            else:
+                count = 0
+                offsets = [struct.unpack_from("<h", data, at)[0]]
+                at += 2
+            at += 2 if flags & 0x40 else 1
+            if source & 0x0F != 0x02:
+                at += 4 if flags & 0x10 else 2
+            if source & 0x20:
+                if at + 2 * count > stop:
+                    raise Fault("a fixup record of page {} is cut off".format(page))
+                offsets = [struct.unpack_from("<h", data, at + 2 * i)[0] for i in range(count)]
+                at += 2 * count
+            if at > stop:
+                raise Fault("a fixup record of page {} is cut off".format(page))
+            for offset in offsets:
+                result.setdefault(page, []).append((offset, size))
+    return result
+
+
 def le_imports(data, le):
     """The (vxd-DDDD, SSSS) services an LE VxD calls by int 20h."""
     if u32(data, le + 0x74):
@@ -258,6 +315,7 @@ def le_imports(data, le):
     last = u32(data, le + 0x2C)
     if not psize or last > psize:
         raise Fault("page size {} with a last page of {}".format(psize, last))
+    fixed = le_fixed(data, le, npages)
     result = set()
     for k in range(nobj):
         entry = objtab + 24 * k
@@ -265,6 +323,7 @@ def le_imports(data, le):
         if not flags & 0x0004:
             continue
         code = bytearray()
+        written = set()
         for p in range(count):
             page = first + p
             if not 1 <= page <= npages:
@@ -281,10 +340,12 @@ def le_imports(data, le):
             size = last if number == npages and last else psize
             if start + size > len(data):
                 raise Fault("page {} past the end of the file".format(number))
+            for offset, length in fixed.get(page, ()):
+                written.update(range(len(code) + offset, len(code) + offset + length))
             code += data[start:start + size]
         at = code.find(b"\xcd\x20")
         while at >= 0:
-            if at + 6 <= len(code):
+            if at + 6 <= len(code) and not written.intersection(range(at, at + 6)):
                 service, device = struct.unpack_from("<HH", code, at + 2)
                 result.add(("vxd-{:04x}".format(device), "{:04x}".format(service & 0x7FFF)))
             at = code.find(b"\xcd\x20", at + 1)
@@ -470,10 +531,13 @@ def make_ne(relocs, modules=("KERNEL", "USER"), cut=0):
     return bytes(data)
 
 
-def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0), psize=0x1000, last=None, pad=0):
+def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0), psize=0x1000, last=None, pad=0,
+            fixups=None, fixup_end=None):
     """A small LE image: one object of one page holding code; entry is its
     object page table entry, psize and last the header's page sizes, pad
-    zero bytes added at the end, so that a page the header names lies in the file."""
+    zero bytes added at the end, so that a page the header names lies in the file.
+    fixups, when given, are the page's fixup records (bytes), after the
+    object page table; fixup_end, when given, is the page's end in its table."""
     data = bytearray(0x400)
     data[0:2] = b"MZ"
     struct.pack_into("<I", data, 0x3C, 0x80)
@@ -484,6 +548,11 @@ def make_le(code, executable=True, imported=0, entry=(0, 0, 1, 0), psize=0x1000,
         struct.pack_into("<I", data, le + off, val)
     struct.pack_into("<6I", data, le + 0xC4, 0x1000, 0, 0x2045 if executable else 0x2043, 1, 1, 0)
     data[le + 0xC4 + 24:le + 0xC4 + 28] = bytes(entry)
+    if fixups is not None:
+        fpt = 0xC4 + 28
+        struct.pack_into("<II", data, le + 0x68, fpt, fpt + 8)
+        struct.pack_into("<II", data, le + fpt, 0, len(fixups) if fixup_end is None else fixup_end)
+        data[le + fpt + 8:le + fpt + 8 + len(fixups)] = fixups
     data[0x200:0x200 + len(code)] = code
     return bytes(data[:0x200 + len(code)]) + bytes(pad)
 
@@ -510,6 +579,12 @@ def self_test():
     lx = bytearray(make_pe())
     lx[0x40:0x44] = b"LX\0\0"
     calls = b"\x90\xcd\x20\x0e\x00\x01\x00\x90\xcd\x20\x46\x81\x01\x00\xc3"
+    two = {("vxd-0001", "000e"), ("vxd-0001", "0146")}
+    # mov [ecx*8+0002BC20h], dl: its SIB byte CD and the low byte of its
+    # relocated address 20 read as int 20h (design record 0025, section 5).
+    relocated = calls + b"\x88\x14\xcd\x20\xbc\x02\x00\xc3"
+    at_address = b"\x07\x00\x12\x00\x01\x00\x10"          # 32-bit offset at 12h, object 1, offset 1000h
+    as_list = b"\x27\x10\x02\x01\x00\x10\x00\x00\x12\x00\x30\x00"   # the same in a source list of two
     cases = [
         ("named and ordinal imports",
          lambda: imports(make_pe({"NTOSKRNL.exe": ["IoCreateDevice", 7]})),
@@ -546,6 +621,22 @@ def self_test():
          lambda: outcome(lambda: imports(make_ne([(1, 1, 5)])[:0x212])), "fault"),
         ("an LE image: a VxDCall and a VxDJmp",
          lambda: imports(make_le(calls)), {("vxd-0001", "000e"), ("vxd-0001", "0146")}),
+        ("an LE image: an int 20h whose bytes a fixup writes is no call",
+         lambda: imports(make_le(relocated, fixups=at_address)), two),
+        ("the same bytes with no fixup there are read as a call",
+         lambda: imports(make_le(relocated)), two | {("vxd-c300", "02bc")}),
+        ("a fixup in a source list is read",
+         lambda: imports(make_le(relocated, fixups=as_list)), two),
+        ("an LE fixup to an imported module fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x07\x01\x12\x00\x01\x05\x00"))), "fault"),
+        ("an LE additive fixup fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x07\x04\x12\x00\x01\x00\x10\x00\x00"))), "fault"),
+        ("an LE fixup of an unknown source type fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x04\x00\x12\x00\x01\x00\x10"))), "fault"),
+        ("an LE fixup record cut off fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=at_address[:5]))), "fault"),
+        ("LE fixups past the end of the file fail",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=at_address, fixup_end=0x10000))), "fault"),
         ("an LE image: a data object is not read",
          lambda: imports(make_le(calls, executable=False)), set()),
         ("an LE image that imports modules fails",

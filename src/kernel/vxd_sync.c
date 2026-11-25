@@ -1,0 +1,428 @@
+/* Stage 2 of the VMM backend: names of Windows 98 Second Edition's set in
+ * task 3.2's groups beyond WDM 1.0 (design record 0025, sections 3.1 to
+ * 3.3): the HAL's stdcall IRQL forms and two interlocked routines, events
+ * by handle, and executive resources.
+ *
+ * Everything here stands on the scheduler (vxd_sched.c) and the objects
+ * (vxd_obj.c); ring-0 code on the VMM is not preempted but by interrupts,
+ * so a resource's state changes only where its caller runs.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_host.h"
+
+/* ------------------------------------------------------------------ */
+/* IRQL and interlocked operations (record 0025, section 3.1)          */
+/* ------------------------------------------------------------------ */
+
+/* The stdcall forms NT 3.1 to 4.0's HALs export and this repository's
+ * PORTCLS.SYS imports: the scheduler's KfRaiseIrql and KfLowerIrql, so a
+ * raise above DISPATCH_LEVEL masks interrupts (record 0004, D10). */
+static VOID NTAPI keRaiseIrql(KIRQL irql, PKIRQL old)
+{
+    KIRQL previous = WvKfRaiseIrql(irql);
+    if (old) *old = previous;
+}
+
+static VOID NTAPI keLowerIrql(KIRQL irql) { WvKfLowerIrql(irql); }
+
+/* The stdcall form of NT 3.1 to 4.0 (src/kernel/portcls_x86.h); one
+ * processor, so masking is the whole lock. */
+static ULONG NTAPI exInterlockedAddUlong(PULONG addend, ULONG increment, PKSPIN_LOCK lock)
+{
+    ULONG token = WkPlatDisable(), old = *addend;
+    (void)lock;
+    *addend = old + increment;
+    WkPlatRestore(token);
+    return old;
+}
+
+/* The header as wdmrtl.c's ExInterlockedPushEntrySList keeps it. */
+static PSINGLE_LIST_ENTRY FASTCALL exInterlockedFlushSList(PSLIST_HEADER head)
+{
+    ULONG token = WkPlatDisable();
+    PSINGLE_LIST_ENTRY first = head->Next.Next;
+    head->Next.Next = NULL;
+    head->Depth = 0;
+    WkPlatRestore(token);
+    return first;
+}
+
+/* ------------------------------------------------------------------ */
+/* Events by handle (record 0025, section 3.2)                         */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    KEVENT Event;                      /* first: ObReferenceObjectByHandle gives a PKEVENT */
+    UNICODE_STRING Name;               /* in pool; Buffer NULL for none */
+} WK_EVENT_OBJECT;
+
+static VOID removeEvent(PVOID body)
+{
+    WK_EVENT_OBJECT *event = body;
+    if (!event->Name.Buffer) return;
+    WkNameRemove(&event->Name, WK_NAME_EVENT);
+    WkPoolFree(event->Name.Buffer);
+    event->Name.Buffer = NULL;
+}
+
+static NTSTATUS NTAPI zwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    EVENT_TYPE type, BOOLEAN state)
+{
+    ULONG flags = attributes ? attributes->Attributes : 0;
+    WK_EVENT_OBJECT *event = NULL;
+    UNICODE_STRING name;
+    UCHAR kind;
+    PVOID value;
+    NTSTATUS status;
+    (void)access;
+    if (!handle) return STATUS_INVALID_PARAMETER;
+    *handle = NULL;
+    if (type != NotificationEvent && type != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
+    status = WkNameForObject(attributes, &name, &kind, &value);
+    if (!NT_SUCCESS(status)) return status;
+    if (kind) {
+        WkPoolFree(name.Buffer);
+        if (!(flags & OBJ_OPENIF)) return STATUS_OBJECT_NAME_COLLISION;
+        if (kind != WK_NAME_EVENT) return STATUS_OBJECT_TYPE_MISMATCH;
+        event = value;
+        WkObjectReference(event);
+        status = STATUS_OBJECT_NAME_EXISTS;
+    } else {
+        event = WkObjectCreate(sizeof(*event), WK_OBJECT_EVENT, removeEvent);
+        if (!event) {
+            WkPoolFree(name.Buffer);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        WvKeInitializeEvent(&event->Event, type, state);
+        if (name.Buffer) {
+            status = WkNameInsert(&name, WK_NAME_EVENT, event);
+            if (!NT_SUCCESS(status)) {
+                WkPoolFree(name.Buffer);
+                WkObjectDereference(event);
+                return status;
+            }
+            event->Name = name;        /* kept until the last reference goes */
+        }
+    }
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)event);
+    if (!*handle) {
+        WkObjectDereference(event);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return status;
+}
+
+static NTSTATUS NTAPI zwOpenEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    UNICODE_STRING name;
+    UCHAR kind;
+    PVOID value;
+    NTSTATUS status;
+    (void)access;
+    if (!handle) return STATUS_INVALID_PARAMETER;
+    *handle = NULL;
+    status = WkNameForObject(attributes, &name, &kind, &value);
+    if (!NT_SUCCESS(status)) return status;
+    if (!name.Buffer) return STATUS_OBJECT_NAME_INVALID;
+    WkPoolFree(name.Buffer);
+    if (!kind) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (kind != WK_NAME_EVENT) return STATUS_OBJECT_TYPE_MISMATCH;
+    WkObjectReference(value);
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)value);
+    if (!*handle) {
+        WkObjectDereference(value);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI zwSetEvent(HANDLE handle, PLONG previous)
+{
+    ULONG_PTR value;
+    LONG state;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
+    if (!WkObjectIs((PVOID)value, WK_OBJECT_EVENT)) return STATUS_OBJECT_TYPE_MISMATCH;
+    state = WvKeSetEvent(&((WK_EVENT_OBJECT *)value)->Event, 0, FALSE);
+    if (previous) *previous = state;
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* Executive resources (record 0025, section 3.3)                      */
+/* ------------------------------------------------------------------ */
+
+#define WK_RESOURCE_SIGNATURE 0x73655257UL   /* "WRes" */
+#define WK_SHARERS_FIRST 4
+
+typedef struct {
+    PVOID Owner;                       /* NULL: a free slot */
+    ULONG Count;
+} WK_SHARER;
+
+/* Kept in the caller's ERESOURCE. */
+typedef struct {
+    ULONG Signature;
+    PVOID Owner;                       /* the exclusive owner, or NULL */
+    ULONG Recursion;                   /* its count, shared requests it made included */
+    ULONG Shared;                      /* shared holds of every owner */
+    ULONG ExclusiveWaiters, SharedWaiters;
+    WK_SHARER *Sharers;                /* in pool */
+    ULONG Slots;
+    KEVENT Wake;                       /* notification: set and cleared at a release */
+} WK_RESOURCE;
+typedef char wkResourceFits[sizeof(WK_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
+
+/* The owner a request is made for: the running WINWDM thread, or one value
+ * for every caller outside the threads. */
+static UCHAR outsideThreads;
+static PVOID owner(VOID)
+{
+    PVOID thread = WkSchedCurrentThread();
+    return thread ? thread : (PVOID)&outsideThreads;
+}
+
+static WK_RESOURCE *resourceOf(PERESOURCE resource)
+{
+    WK_RESOURCE *r = (WK_RESOURCE *)resource;
+    if (!r || r->Signature != WK_RESOURCE_SIGNATURE) {
+        WkPlatDebug("WINWDM: executive resource not initialized\r\n");
+        return NULL;
+    }
+    return r;
+}
+
+static NTSTATUS NTAPI exInitializeResourceLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = (WK_RESOURCE *)resource;
+    ULONG i;
+    for (i = 0; i < sizeof(ERESOURCE); ++i) ((PUCHAR)resource)[i] = 0;
+    r->Sharers = WkPoolAllocate(WK_SHARERS_FIRST * sizeof(WK_SHARER));
+    if (!r->Sharers) return STATUS_INSUFFICIENT_RESOURCES;
+    r->Slots = WK_SHARERS_FIRST;
+    WvKeInitializeEvent(&r->Wake, NotificationEvent, FALSE);
+    r->Signature = WK_RESOURCE_SIGNATURE;
+    return STATUS_SUCCESS;
+}
+
+/* Back to the state initialization gives, keeping the table of owners. */
+static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = (WK_RESOURCE *)resource;
+    ULONG i;
+    if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
+    r->Owner = NULL;
+    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = 0;
+    for (i = 0; i < r->Slots; ++i) {
+        r->Sharers[i].Owner = NULL;
+        r->Sharers[i].Count = 0;
+    }
+    WvKeInitializeEvent(&r->Wake, NotificationEvent, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI exDeleteResourceLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    if (!r) return STATUS_INVALID_PARAMETER;
+    WkPoolFree(r->Sharers);
+    r->Sharers = NULL;
+    r->Slots = 0;
+    r->Signature = 0;
+    return STATUS_SUCCESS;
+}
+
+static WK_SHARER *sharerOf(WK_RESOURCE *r, PVOID who)
+{
+    ULONG i;
+    for (i = 0; i < r->Slots; ++i)
+        if (r->Sharers[i].Owner == who) return &r->Sharers[i];
+    return NULL;
+}
+
+/* A free slot of the table, the table doubled when full; NULL when it
+ * cannot grow. */
+static WK_SHARER *freeSharer(WK_RESOURCE *r)
+{
+    WK_SHARER *slot = sharerOf(r, NULL), *grown;
+    ULONG i;
+    if (slot) return slot;
+    grown = WkPoolAllocate(r->Slots * 2 * sizeof(WK_SHARER));
+    if (!grown) return NULL;
+    for (i = 0; i < r->Slots; ++i) grown[i] = r->Sharers[i];
+    WkPoolFree(r->Sharers);
+    r->Sharers = grown;
+    slot = &grown[r->Slots];
+    r->Slots *= 2;
+    return slot;
+}
+
+/* Whether this caller may wait: in a WINWDM thread at APC_LEVEL or below,
+ * or outside the threads and the pass, where the scheduler's wait drives
+ * passes; never in a DPC. */
+static BOOLEAN mayWait(VOID)
+{
+    if (WkIrql > APC_LEVEL) return FALSE;
+    return WkSchedInThread() || !WkSchedInPass();
+}
+
+/* Until the next release that may let a waiter in, or 10 ms. */
+static VOID waitForRelease(WK_RESOURCE *r)
+{
+    LARGE_INTEGER bound;
+    bound.QuadPart = -100000;
+    WvKeWaitForSingleObject(&r->Wake, Executive, KernelMode, FALSE, &bound);
+}
+
+static BOOLEAN acquireExclusive(PERESOURCE resource, BOOLEAN wait)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    if (!r) return FALSE;
+    for (;;) {
+        if (r->Owner == me) {
+            ++r->Recursion;
+            return TRUE;
+        }
+        if (!r->Owner && !r->Shared) {
+            r->Owner = me;
+            r->Recursion = 1;
+            return TRUE;
+        }
+        if (!wait) return FALSE;
+        if (!mayWait()) {
+            WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
+            return FALSE;
+        }
+        ++r->ExclusiveWaiters;
+        waitForRelease(r);
+        --r->ExclusiveWaiters;
+    }
+}
+
+static BOOLEAN NTAPI exAcquireResourceExclusiveLite(PERESOURCE resource, BOOLEAN wait)
+{
+    return acquireExclusive(resource, wait);
+}
+
+static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
+{
+    return acquireExclusive(resource, FALSE);
+}
+
+static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    if (!r) return FALSE;
+    for (;;) {
+        WK_SHARER *s;
+        if (r->Owner == me) {
+            ++r->Recursion;
+            return TRUE;
+        }
+        s = sharerOf(r, me);
+        if (s) {
+            ++s->Count;
+            ++r->Shared;
+            return TRUE;
+        }
+        /* A new shared owner comes in only with no exclusive owner or
+         * waiter; one the table cannot take waits as if it had found one. */
+        if (!r->Owner && !r->ExclusiveWaiters && (s = freeSharer(r)) != NULL) {
+            s->Owner = me;
+            s->Count = 1;
+            ++r->Shared;
+            return TRUE;
+        }
+        if (!wait) return FALSE;
+        if (!mayWait()) {
+            WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
+            return FALSE;
+        }
+        ++r->SharedWaiters;
+        waitForRelease(r);
+        --r->SharedWaiters;
+    }
+}
+
+static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    WK_SHARER *s;
+    if (!r) return;
+    if (r->Owner == me) {
+        if (!--r->Recursion) r->Owner = NULL;
+    } else if ((s = sharerOf(r, me)) != NULL) {
+        --r->Shared;
+        if (!--s->Count) s->Owner = NULL;
+    } else {
+        WkPlatDebug("WINWDM: executive resource released by a caller that holds nothing\r\n");
+        return;
+    }
+    /* Free: any waiter may come in. Shared with no exclusive waiter: a
+     * shared waiter may (one the table could not take). Every waiting thread
+     * runs and checks; the event is cleared again at once. */
+    if (!r->Owner && ((!r->Shared && (r->ExclusiveWaiters || r->SharedWaiters)) ||
+        (r->Shared && r->SharedWaiters && !r->ExclusiveWaiters))) {
+        WvKeSetEvent(&r->Wake, 0, FALSE);
+        WvKeClearEvent(&r->Wake);
+    }
+}
+
+static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    return r && r->Owner == owner();
+}
+
+static ULONG NTAPI exIsResourceAcquiredSharedLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    WK_SHARER *s;
+    if (!r) return 0;
+    if (r->Owner == me) return r->Recursion;
+    s = sharerOf(r, me);
+    return s ? s->Count : 0;
+}
+
+static ULONG NTAPI exGetExclusiveWaiterCount(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    return r ? r->ExclusiveWaiters : 0;
+}
+
+static ULONG NTAPI exGetSharedWaiterCount(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    return r ? r->SharedWaiters : 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* The exports                                                         */
+/* ------------------------------------------------------------------ */
+
+const WK_EXPORT WkSyncExports[] = {
+    { "KeRaiseIrql", (PVOID)keRaiseIrql },
+    { "KeLowerIrql", (PVOID)keLowerIrql },
+    { "ExInterlockedAddUlong", (PVOID)exInterlockedAddUlong },
+    { "ExInterlockedFlushSList", (PVOID)exInterlockedFlushSList },
+    { "ZwCreateEvent", (PVOID)zwCreateEvent },
+    { "ZwOpenEvent", (PVOID)zwOpenEvent },
+    { "ZwSetEvent", (PVOID)zwSetEvent },
+    { "ExInitializeResourceLite", (PVOID)exInitializeResourceLite },
+    { "ExReinitializeResourceLite", (PVOID)exReinitializeResourceLite },
+    { "ExDeleteResourceLite", (PVOID)exDeleteResourceLite },
+    { "ExAcquireResourceExclusiveLite", (PVOID)exAcquireResourceExclusiveLite },
+    { "ExAcquireResourceSharedLite", (PVOID)exAcquireResourceSharedLite },
+    { "ExTryToAcquireResourceExclusiveLite", (PVOID)exTryToAcquireResourceExclusiveLite },
+    { "ExReleaseResourceLite", (PVOID)exReleaseResourceLite },
+    { "ExIsResourceAcquiredExclusiveLite", (PVOID)exIsResourceAcquiredExclusiveLite },
+    { "ExIsResourceAcquiredSharedLite", (PVOID)exIsResourceAcquiredSharedLite },
+    { "ExGetExclusiveWaiterCount", (PVOID)exGetExclusiveWaiterCount },
+    { "ExGetSharedWaiterCount", (PVOID)exGetSharedWaiterCount },
+    { NULL, NULL }
+};

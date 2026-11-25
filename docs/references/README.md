@@ -75,6 +75,19 @@ No DDK of Windows 98 first edition's own release is held. `wdm.h` and `WDM.LIB` 
 | `INC_WIN98_VXDLDR.H` | `a7ffaa5304b40c0ca180883b5127297d0450f6bc355a1138400df96614d38072` | `_PELDR_AddExportTable`: VXDLDR's service 0Ch (its place in the service table), its nine arguments and their push order |
 | `INC_WIN98_VMM.INC` | (the row above) | `VXDLDR_DEVICE_ID` 27h |
 
+## The second stage's names beyond WDM 1.0 (roadmap task 3.2)
+
+Design record 0025 takes the calling forms and the documented behaviour of the names it adds from these headers; facts only, nothing copied.
+
+| File | Kit | SHA-256 | Taken from it |
+|---|---|---|---|
+| `inc/ddk/ntddk.h` | the Windows 2000 DDK above, 5.00.2195 | `dbe255b02daeaeb9b2b0f01186782f6eeafea62b6e37e79b4a077200e75310d4` | the executive resource routines, `HalGetInterruptVector`, `HalTranslateBusAddress`, `IoGetConfigurationInformation` and `CONFIGURATION_INFORMATION`, `HalGetAdapter` and the HAL's adapter routines; which of the 98 SE set's names it declares |
+| `inc/wdm.h` | the same | (the row of record 0005 above) | `KeRaiseIrql` and `KeLowerIrql` (their non-x86 declarations), `ExInterlockedFlushSList`; which names it declares |
+| `inc/ddk/wdm.h` | WDK 7.1.0, 7600.16385 (`GRMWDK_EN_7600_1.ISO`, the copy rdc-usb-windows records with its SHA-256 and source in its `docs/build-and-test.md`) | `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d` | `ZwOpenEvent`; which names it declares |
+| `inc/ddk/ntifs.h` | the same | `e550436a26e8df53460434778a26073dcfab00b462c7f426fb40bcc4217e3fc2` | `ZwCreateEvent`, `ZwSetEvent`; which names it declares |
+| `inc/ddk/ntddk.h` | the same | `5e2f8a81e82ae74bbbafaaf4e0ab9712e123d13ee751e4dee55c0941eff1e39c` | which names it declares |
+| `ExAcquireResourceSharedLite` reference page | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exacquireresourcesharedlite | (a web page) | "Remarks": when shared access is granted; IRQL at or below APC_LEVEL |
+
 ## The WDM 1.20 surface (roadmap task 1.5)
 
 An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Server 2003 DDK). Not recorded yet.
