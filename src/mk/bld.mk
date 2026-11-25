@@ -19,17 +19,18 @@ media: package
 
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
 # tree-check: the text rule and the roadmap's lists, over the git tree, so it
-# needs git and runs from a clone. imports: each PE image of the release held
-# to its list in scripts/imports; imports-package does the same for the
-# programs and the installer that the package target builds.
+# needs git and runs from a clone. imports: each image of the release held
+# to its list in scripts/imports, the PE images and the VMM images (LE);
+# imports-package does the same for the programs and the installer that the
+# package target builds, the Win16 programs (NE) among them.
 .PHONY: tree-check imports imports-package
 tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py
-IMPORT_IMAGES = $(NT_IMAGES) build/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/HOSTCTL.EXE \
+IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
 	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
-	    build/DESKTOP/SETUP.EXE
+	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE

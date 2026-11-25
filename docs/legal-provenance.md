@@ -30,7 +30,7 @@ Quoted as they stand; nothing is concluded from them.
 
 ## What is WINWDM's own
 
-Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files in `bin/` as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork".
+Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files in `bin/` as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork". The checks under `scripts` (`check-text.py`, `check-lists.py`, `check-imports.py`) and the import lists of `scripts/imports` are written new for this repository; `check-imports.py` follows the approach of rdc-usb-windows' `scripts/check-imports.ps1`, read, with no code copied (its opening comment). The lists hold names an image imports, and, for the VMM images, VxD device ids and service numbers, facts of the kits `docs/references/README.md` names, taken as `src/kernel/*.asm` calls them.
 
 ## Third-party notices (`licenses/`)
 
@@ -65,13 +65,17 @@ Design record 0004's services (`src/kernel/vxd_host.h`, `src/kernel/vxd_*.c` of 
 
 Design record 0005's files (`src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, `src/qa/wdm_level_surface.py`, `wdm110_test.c`, `wdmrtl_test.c`, `vmm_wdm_test.c` and the stand-in header under `src/qa/vmm_wdm_host`, which extends `src/qa/vmm_hio_host`'s) are written new for this repository. `src/qa/wdm110_names.h`, `wdm110v_names.h` and the four `wdm110*.def` files are lists of names, written by `wdm_level_surface.py` from the import library `docs/references/README.md` names. The two constants of `rand` are those of Microsoft's C run time, taken as its interface: they decide the numbers a seed gives. GUID and string conversion follow `src/host/hkernel2.c`'s, this tree's own.
 
+## The WDM 1.0 surface
+
+Roadmap tasks 1.1 and 1.2. Design record 0022's script `src/qa/vxd_export_tables.py` is written new for this repository; it reads `wdm.lib` with `wdm_level_surface.py`'s reader. The LE format's fields it reads and the service number and arguments of `_PELDR_AddExportTable` are facts, the service's from the Windows 98 DDK's `vxdldr.h` (`docs/references/README.md`). `docs/testing/wdm-10-surface/surface.csv` and `coverage.csv` are lists of names, written by the script from the files `docs/references/README.md`, "The WDM 1.0 surface", names; none of those files is tracked.
+
 ## The WDM 1.20 surface
 
 Roadmap task 1.5. Nothing written yet; what its code and its name lists take from elsewhere is recorded here in the commit that brings them.
 
 ## The Windows 3.x platform
 
-Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11, its device tree, settings file and loader client. Design record 0009's files (`src/kernel/vxd_plat31.c`, `vxd_plat31.h`, `vxd_plat31.asm`, `vxd_ini31.c`, `vxd_ini31.h`, `vxd_tree.h`, `vxd_cm95.c`, `vxd_tree31.c`, `vxd_tree31.h`, `src/mk/w3x.mk` and the host tests `src/qa/vmm_plat31_test.c`, `vmm_ini31_test.c` and `vmm_tree31_test.c`) are written new for this repository. The VMM's and VPICD's service numbers, the client register structure, the page allocation flags and `VPICD_IRQ_Descriptor`'s fields are facts taken from the Windows 3.0 and 3.1 DDKs' headers, each named with its SHA-256 in `docs/references/README.md`, "Windows 3.x"; a few values are those of the Windows 98 SE DDK's `VMM.H`, named there too. Three sources of facts are not yet named there with their SHA-256: the Windows 98 SE DDK's `CFGMGR32.H` (two `CONFIGRET` values of `vxd_tree31.c`), and of the Windows 3.0 DDK `PDB.INC` (the PSP's saved user stack offset, `vxd_plat31.asm`) and the `PAGESWAP` sample, whose order of calls `vxd_plat31.asm` follows to call MS-DOS by nested V86 execution (the current PSP read, its saved user stack put back after the call); no code was taken from it. Adding their lines there is open.
+Roadmap tasks 2.2 and 2.3: the VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11, its device tree, settings file and loader client. Design record 0009's files (`src/kernel/vxd_plat31.c`, `vxd_plat31.h`, `vxd_plat31.asm`, `vxd_ini31.c`, `vxd_ini31.h`, `vxd_tree.h`, `vxd_cm95.c`, `vxd_tree31.c`, `vxd_tree31.h`, `src/mk/w3x.mk` and the host tests `src/qa/vmm_plat31_test.c`, `vmm_ini31_test.c` and `vmm_tree31_test.c`) are written new for this repository. The VMM's and VPICD's service numbers, the client register structure, the page allocation flags and `VPICD_IRQ_Descriptor`'s fields are facts taken from the Windows 3.0 and 3.1 DDKs' headers, each named with its SHA-256 in `docs/references/README.md`, "Windows 3.x"; a few values are those of the Windows 98 SE DDK's `VMM.H`, named there too. Three more sources of facts are named there with their SHA-256: the Windows 98 SE DDK's `CFGMGR32.H` (two `CONFIGRET` values of `vxd_tree31.c`), and of the Windows 3.0 DDK `PDB.INC` (the PSP's saved user stack offset, `vxd_plat31.asm`) and the `PAGESWAP` sample's `PAGESWAP.ASM`, whose order of calls `vxd_plat31.asm` follows to call MS-DOS by nested V86 execution (the current PSP read, its saved user stack put back after the call); no code was taken from it.
 
 ## NDIS
 

@@ -36,6 +36,7 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | `INC_WIN98_VWIN32.H` | `6cb11cc1c498bd920d13a443179b2f07d8146792e5b1b521125f36b82239d651` | `DIOCParams` |
 | `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
 | `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
+| `INC_WIN98_CFGMGR32.H` | `a56f58eecaa4ab6a15b10c5770e4c017450daa5351df30e97a6b4e3853c89cb3` | `CR_NO_SUCH_DEVNODE` (0Dh) and `CR_ALREADY_SUCH_DEVNODE` (10h), for design record 0009's tree (`src/kernel/vxd_tree31.c`) |
 
 Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
 
@@ -52,7 +53,27 @@ The Windows 2000 DDK: `WIN2KDDK.EXE`, 68,905,688 bytes, the copy rdc-usb-windows
 
 ## The WDM 1.0 surface (roadmap task 1.1)
 
-The Windows 98 first edition DDK and that edition's `NTKERN.VXD`. Not recorded yet.
+Design record 0022 takes names from the files below, read by `src/qa/vxd_export_tables.py`; nothing is tracked or copied. The sources are the maintainers' answer to roadmap question 121.
+
+Windows 98 first edition's retail CD, `win98fe-retail.iso`, SHA-256 `d8cc13d94cc749bb2ea55df9e612c4fa989cc132b9873293f498760c8ddbc69b` (rdc-usb-windows' `docs/media-and-kits.md` lists it as held), its CAB set in `win98\`:
+
+| File | Version | SHA-256 | Taken from it |
+|---|---|---|---|
+| `ntkern.vxd` | 4.10.0.1998 | `2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60` | the names it registers under `ntoskrnl.exe` and `hal.dll` |
+| `vmm32.vxd` (W3, module `VMM`) | | `c243a63ab3e4b4c2ac20a93a3f80715e1f0cdacc24b392d0707dfd39866f7eec` | the same |
+| `vtd.vxd` | | `2f832d8d34ca111994e0389520f3080fbf0f3dd2624a52ba60a38f791ba1b80c` | the same |
+| `vwin32.vxd` | | `8adac86c820ef449e00316a1601aafdb90f72e06ba83e214b277f62e0c550bfd` | the same |
+| `vxdldr.vxd` | | `3a474ecd8dff7342301a845b3c653f57123b46913a43b3b5c84203badb3cc484` | the same |
+| `vmcpd.vxd` | | `1da14f9ea7e56c36280d6a25ac90ab47d5f3b10c84754e61066e9986d8429553` | the same |
+
+No DDK of Windows 98 first edition's own release is held. `wdm.h` and `WDM.LIB` are those of the kit at hand, the Windows 98 DDK recorded above as the Second Edition DDK. Its `BUILD.TXT` (SHA-256 `1badf154ca9ec186bab23de303ad9eb8d0f0386155b8f52038fb70ccc8775783`) says "This DDK Release is synched to Windows98 Build bld1998.6".
+
+| Member | SHA-256 | Taken from it |
+|---|---|---|
+| `INC_WIN98_WDM.H` | `f6f768f802190b32066cb55acd1483aadcc498e5c7d9f2f03fc932f1bae28703` | `WDM_MAJORVERSION` 0x01, `WDM_MINORVERSION` 0x00; which names it spells |
+| `LIB_I386_FREE_WDM.LIB` | `e5be9c5bb3b7b7b26109b49f4c9146212dbff63d9c9daffd5841430a076ae21a` | the 336 names it imports (the row above) |
+| `INC_WIN98_VXDLDR.H` | `a7ffaa5304b40c0ca180883b5127297d0450f6bc355a1138400df96614d38072` | `_PELDR_AddExportTable`: VXDLDR's service 0Ch (its place in the service table), its nine arguments and their push order |
+| `INC_WIN98_VMM.INC` | (the row above) | `VXDLDR_DEVICE_ID` 27h |
 
 ## The WDM 1.20 surface (roadmap task 1.5)
 
@@ -70,6 +91,8 @@ The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6
 |---|---|---|---|
 | 3.0 | `INCLUDE\VMM.INC` on `Vdk1.img`, expanded | `28bd6edaba10434dfcad26bfcdab8dbd1a3cc28100cd6910c67397d8c05f92e9` | the VMM's service table (209 services), the page allocation flags |
 | 3.0 | `INCLUDE\VPICD.INC` on `Vdk1.img`, expanded | `2727ec5678b3a6085958d95542764526b25e518070473dccd580334044db5661` | VPICD's service table (18 services), `VPICD_IRQ_Descriptor` and its options |
+| 3.0 | `INCLUDE\PDB.INC` on `Vdk1.img`, expanded | `98e37dcd1a64d452455221606cf7411826ab58edc995eb6f504fa5a4954e7075` | `PDB_User_stack` at 2Eh in the PSP, for design record 0009 (`src/kernel/vxd_plat31.asm`) |
+| 3.0 | `PAGESWAP\PAGESWAP.ASM` on `Vdk1.img`, expanded | `c5d327d0afa62b409e7da7c754175a60b020fe909d252ee08d37d791936635a3` | the order of calls for MS-DOS by nested V86 execution, the current PSP read and its saved user stack put back after the call, which `vxd_plat31.asm` follows; no code taken |
 | 3.1 | `WIN31\DDK\386\INCLUDE\VMM.INC` | `37a636e5a3591cd7e29359a3606bf752236eea2eb930928d1fdafc6bc1c4d23b` | the VMM's service table (242 services), the page allocation flags |
 | 3.1 | `WIN31\DDK\386\INCLUDE\VPICD.INC` | `71dc75cc9511c57a8cf298ac1eda70d1fbfbe462b18f46ab7e3841184257e968` | VPICD's service table (21 services), `VPICD_IRQ_Descriptor` and its options |
 

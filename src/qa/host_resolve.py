@@ -81,11 +81,8 @@ def read_list(path):
     return names
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--exports", required=True, help="folder with nt31, nt35, nt351 and nt40")
-    parser.add_argument("lists", nargs="+")
-    args = parser.parse_args()
+def resolve(exports, names):
+    """{system: {name: "host", "system" or None}} for names given as "module!name"."""
     first = host_table("WhKernelOverride") | host_table("halBusData")
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
@@ -94,30 +91,40 @@ def main():
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
                  "WkSvcExports", "WkRtlExports", "WhHalFallback"):
         fallback |= host_table(name)
-    systems = {}
+    result = {}
     for system in SYSTEMS:
-        folder = os.path.join(args.exports, system)
-        systems[system] = pe_exports(os.path.join(folder, "NTOSKRNL.EXE")) | pe_exports(os.path.join(folder, "HAL.DLL"))
+        folder = os.path.join(exports, system)
+        own = pe_exports(os.path.join(folder, "NTOSKRNL.EXE")) | pe_exports(os.path.join(folder, "HAL.DLL"))
+        where = result[system] = {}
+        for full in names:
+            name = full.split("!", 1)[-1]
+            if name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
+                where[full] = "host"
+            elif name in own:
+                where[full] = "system"
+            elif name in fallback:
+                where[full] = "host"
+            else:
+                where[full] = None
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--exports", required=True, help="folder with nt31, nt35, nt351 and nt40")
+    parser.add_argument("lists", nargs="+")
+    args = parser.parse_args()
     failed = False
     for path in args.lists:
         names = read_list(path)
+        where = resolve(args.exports, names)
         for system in SYSTEMS:
-            hosted, missing = 0, []
-            for full in names:
-                name = full.split("!", 1)[-1]
-                if name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
-                    hosted += 1
-                elif name in systems[system]:
-                    continue
-                elif name in fallback:
-                    hosted += 1
-                else:
-                    missing.append(full)
+            hosted = sum(1 for full in names if where[system][full] == "host")
+            missing = [full for full in names if where[system][full] is None]
             print("%-28s %-6s %3d imports, %2d from the host, missing: %s"
                   % (os.path.basename(path), system, len(names), hosted, " ".join(missing) or "none"))
             failed = failed or bool(missing)
     return 1 if failed else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

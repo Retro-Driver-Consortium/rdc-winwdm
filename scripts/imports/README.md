@@ -2,13 +2,13 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The import lists: for each PE image the build produces, the names it imports (`AGENTS.md`, "The rules that define this repository": each binary imports only what its target system exports; `docs/roadmap.md`, task 0.4). `scripts/check-imports.py` reads each image and fails on an import its list does not hold and on a row of its list the image does not import.
+The import lists: for each image of the release the build produces, the names it imports (`AGENTS.md`, "The rules that define this repository": each binary imports only what its target system exports; `docs/roadmap.md`, task 0.4). `scripts/check-imports.py` reads each image and fails on an import its list does not hold and on a row of its list the image does not import.
 
 ## Which list an image is held to
 
-`<folder>-<file>.allow`, where `<folder>` is the name of the folder the image is in, when that list exists, and otherwise `<file>.allow`; both in lower case. The folder form is for images that share a name: `nt3-setup.exe.allow` for `build/NT3/SETUP.EXE` and `desktop-setup.exe.allow` for `build/DESKTOP/SETUP.EXE`. `src/installer/build_gui.py` copies the NT kernel images into `build/NT3`, and both copies are held to one list, `winwdm.sys.allow` and the `w1xx.sys.allow` lists. An image with no list fails the check.
+`<folder>-<file>.allow`, where `<folder>` is the name of the folder the image is in, when that list exists, and otherwise `<file>.allow`; both in lower case. The folder form is for images that share a name: `nt3-setup.exe.allow` for `build/NT3/SETUP.EXE` and `desktop-setup.exe.allow` for `build/DESKTOP/SETUP.EXE`. `src/installer/build_gui.py` copies the NT kernel images into `build/NT3` and the VMM images into `build/WIN3`, and both copies of each are held to one list: `winwdm.sys.allow` and the `w1xx.sys.allow` lists, `winwdm.386.allow` and the `w1xx.386.allow` lists. The Win16 programs share their names with those of `build/NT3`, so theirs are `win3-setup.exe.allow`, `win3-info.exe.allow` and `win3-uninst.exe.allow`. An image with no list fails the check.
 
-The lists cover the x86 PE images of the release (`bin/` as placed, `src/Makefile`): the six NT kernel images, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, `WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE`, `KITCHK.EXE`, the four programs of `build/NT3` (`SETUP.EXE`, `INFO.EXE`, `UNINST.EXE`, `NTSVC.EXE`) and the NSIS installer `build/DESKTOP/SETUP.EXE`. Not covered: the Win16 programs of `build/WIN3` (NE images) and the VMM images `WINWDM.386` and `W1xx.386` (LE images), which have no PE import table and which the check fails rather than passes; the test drivers and programs the Makefile builds for `src/qa`.
+The lists cover the x86 PE images of the release (`bin/` as placed, `src/Makefile`): the six NT kernel images, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, `WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE`, `KITCHK.EXE`, the four programs of `build/NT3` (`SETUP.EXE`, `INFO.EXE`, `UNINST.EXE`, `NTSVC.EXE`) and the NSIS installer `build/DESKTOP/SETUP.EXE`; and, with no PE import table, the VMM images `WINWDM.386` and `W1xx.386` (LE) and the three Win16 programs of `build/WIN3` (NE), each read as the format below says (question 123). Not covered: the test drivers and programs the Makefile builds for `src/qa`.
 
 ## Format
 
@@ -21,11 +21,16 @@ MODULE!SYMBOL   notes to the end of the line
 - `MODULE!SYMBOL`: the module and the imported name, as `ntoskrnl.exe!IoCreateDevice`. The module is matched without case, as the loader matches it; the name exactly. An import by ordinal is written `MODULE!#n`, with `n` in decimal and no leading zero. A row may appear once.
 - Notes: optional, to the end of the line.
 
+The other two forms (question 123):
+
+- **A Win16 program (NE):** its imports are the relocation records of its segments that name an imported ordinal or an imported name. The module is the name in its module reference table, in lower case and with no extension, as `kernel`, `user`, `gdi`: `user!#1` or `user!MessageBox`.
+- **A VMM image (LE):** a VxD has no import table. What it takes from the system are the services of the VMM and of other VxDs, each called by `int 20h` and a dword with the device id in its high word and the service number in its low word, bit 15 being the jump bit of a VxDJmp. Every `int 20h` in an executable object is read as one, and the row is `vxd-DDDD!SSSS`, both four lower-case hexadecimal digits, the jump bit taken off: `vxd-0001!000e` for the VMM's `Schedule_Global_Event`. The notes name the service, from the comment beside its call in `src/kernel/*.asm`. An LE image that names an imported module fails the check.
+
 There is no flavour column, as rdc-usb-windows's lists have: this build makes one image of each name.
 
 ## What the check does not read
 
-Whether NT 3.1 to 4.0 (or, for the NSIS installer, Windows 95) export each name a list holds: a list says what an image imports, and a new row is the point at which that question is asked. The tree's `src/qa/check_nt_imports.py` reads the images' imports against export catalogs of NT 3.1 to 4.0 that are not tracked (`src/qa/RESULTS.md`; evidence `src/qa/evidence/nt-imports.txt`).
+Whether NT 3.1 to 4.0 (or, for the NSIS installer, Windows 95) export each name a list holds, and whether each VMM version (3.0, 3.1, 4.0) has each service a VMM image's list holds: a list says what an image imports, and a new row is the point at which that question is asked. The tree's `src/qa/check_nt_imports.py` reads the images' imports against export catalogs of NT 3.1 to 4.0 that are not tracked (`src/qa/RESULTS.md`; evidence `src/qa/evidence/nt-imports.txt`).
 
 ## Drafting a list
 
@@ -33,4 +38,4 @@ Whether NT 3.1 to 4.0 (or, for the NSIS installer, Windows 95) export each name 
 python3 -I -B scripts/check-imports.py --report src/build/NEW.SYS
 ```
 
-prints the image's imports as rows and checks nothing. Each list here was drafted that way from the image built from source at commit `9d06ab2`, but `desktop-setup.exe.allow`, drafted from `bin/DESKTOP/SETUP.EXE` as placed (`docs/testing/import-lists.md`).
+prints the image's imports as rows and checks nothing. Each list here was drafted that way from the image built from source at commit `9d06ab2`, but `desktop-setup.exe.allow`, drafted from `bin/DESKTOP/SETUP.EXE` as placed, and the lists of the VMM images and the Win16 programs, drafted from the images built from source at commit `b4a3a8a` (`docs/testing/import-lists.md`).
