@@ -21,7 +21,7 @@ project = source.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("destination", type=Path, nargs="?", help="optional ZIP output")
 args = parser.parse_args()
-outputs = [Path(name) for name in ("WINWDM.IMA", "libwinwdm.a", "libwinwdm-vmm.a", "KITCHK.EXE")]
+outputs = [Path(name) for name in ("libwinwdm.a", "libwinwdm-vmm.a", "KITCHK.EXE")]
 for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
     outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver)]
     outputs += [Path(platform) / (stem + Path(driver).suffix) for stem in ("W100","W105","W110","W120","W130")]
@@ -32,6 +32,9 @@ outputs.append(Path("USB/USBD.SYS"))
 outputs.append(Path("FEAUDIO/QEMUAUD.INF"))
 outputs += [Path("HOST") / name for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE")]
 
+# DISK.TXT is the text beside the edition folders: copy a folder to the machine, run its SETUP.EXE.
+outputs.append(Path("README.TXT"))
+
 for relative in outputs:
     target = project / "bin" / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -39,6 +42,8 @@ for relative in outputs:
         temp_path = Path(temp.name)
     try:
         built = source / "build" / relative
+        if relative.name == "README.TXT":
+            built = source / "installer" / "DISK.TXT"
         if relative.parts[0] == "HOST":
             built = source / "build" / relative.name
         shutil.copyfile(built, temp_path)
@@ -52,7 +57,7 @@ if args.destination is not None:
     files += sorted((project / "licenses").glob("*.txt"))
     files.append(source / "Makefile")
     for folder in ("gui", "host", "include", "installer", "kernel", "mk", "mmdrv", "qa", "resources", "rt"):
-        files += [f for f in (source / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+        files += [f for f in (source / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts and not f.name.lower().endswith((".img", ".ima"))]
     args.destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=args.destination.parent, delete=False) as temp:
         temp_path = Path(temp.name)

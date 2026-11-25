@@ -13,10 +13,6 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	mkdir -p build/DESKTOP
 	makensis -V2 installer/desktop.nsi
 
-.PHONY: media
-media: package
-	sh installer/mkmedia.sh
-
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
 # tree-check: the text rule and the roadmap's lists, over the git tree, so it
 # needs git and runs from a clone. imports: each image of the release held
