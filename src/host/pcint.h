@@ -5,7 +5,16 @@
 #ifndef WINWDM_PCINT_H
 #define WINWDM_PCINT_H
 
+#ifdef WK_PCLIB
+/* Built into the Windows 95 PORTCLS.SYS (design record 0025, section 3.6):
+ * the host's services given by the WDM kernel's own, and the adapter's
+ * exports made public so that the image's .def can name them. */
+#include "../kernel/portcls_wdm.h"
+#define PC_EXPORT
+#else
 #include "host.h"
+#define PC_EXPORT static
+#endif
 #if defined(__MINGW32__) && !defined(_TCHAR_DEFINED)
 typedef WCHAR TCHAR;
 #define _TCHAR_DEFINED
