@@ -2,7 +2,7 @@
 (design record 0028, sections 4.1 to 4.8).
 
     python build_msvc.py [--src DIR] [--out DIR] [--msvc DIR] [--w2kddk DIR]
-                         [--nt4ddk DIR] [--nasm FILE] GROUP...
+                         [--nt4ddk DIR] [--nasm FILE] [--watcom DIR] [GROUP...]
 
 GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
@@ -28,6 +28,13 @@ GROUP is one of:
               by JWlink (--jwlink, else WK_JWLINK)
     ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030): not
               written yet; it stops, saying so
+    w32       HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE with Open Watcom 2
+              (build_w32.py, by the rules of src/mk/gui.mk), and WKBUS.INF,
+              WKFILT.INF and the RUN-*.TXT files copied from their tracked
+              paths, all into the same folder as the images
+
+With no GROUP the whole build runs: every group but ndis, in the order above
+with w32 last.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -63,7 +70,8 @@ from kits import tools_kit, tools_file  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
-ASSEMBLING = ['host', 'tests', 'selftest']
+ASSEMBLING = ['host', 'tests', 'selftest', 'w32']
+WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'w32']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -87,6 +95,7 @@ class Build:
         self.nt4 = os.path.abspath(args.nt4ddk)
         self.nasm = os.path.abspath(args.nasm) if args.nasm else None
         self.jwlink = os.path.abspath(args.jwlink) if args.jwlink else None
+        self.watcom = os.path.abspath(args.watcom) if args.watcom else None
         self.keep_going = args.keep_going
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
@@ -458,6 +467,14 @@ class Build:
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
 
+    def group_w32(self):
+        """The Win32 programs of src/mk/gui.mk and the files of the guest rounds
+        that need no compile, by build_w32.py (Open Watcom 2, not MSVC)."""
+        import build_w32
+        w = build_w32.W32(self.src, self.out, self.watcom, self.nasm)
+        for path in w.programs() + w.copies():
+            print('build_msvc: wrote %s' % path)
+
     def group_ndis(self):
         """WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), a kernel
         library of the native subsystem like the host's other libraries. Not
@@ -667,13 +684,21 @@ def main(argv):
     p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis'])
+    p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32'])
     args = p.parse_args(argv)
+    if not args.groups:
+        args.groups = list(WHOLE)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
     need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc, WK_MSVC6 or tools/MSVC600'),
             (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk, WK_W2KDDK or tools/ntddk'),
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
+    if args.groups == ['w32']:
+        need = []
+    if 'w32' in args.groups and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
+        print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)
+        return 1
     for root, probe, how in need:
         if not root or not os.path.isfile(os.path.join(root, probe)):
             print('build_msvc: no %s under %r (%s)' % (probe, root, how))
