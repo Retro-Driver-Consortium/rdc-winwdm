@@ -174,11 +174,18 @@ SectionEnd
 ; adapters and registering the translators belong to the NDIS tasks. The WPA
 ; supplicant component (task 6.9) is added under it when that task lands.
 Section /o "NDIS layer (optional)" SecNdis
+  ClearErrors
   SetOutPath "$INSTDIR\NDIS"
   File "../build/NDIS/WKNDIS.SYS"
   File "../build/NDIS/WKNDIS3.SYS"
   File "../build/NDIS/WKNDIS31.SYS"
   SetOutPath "$INSTDIR"
+  IfErrors 0 ndis_done
+    ; Leave the WDM component as installed; take back only the NDIS files.
+    Delete "$INSTDIR\NDIS\*.*"
+    RMDir "$INSTDIR\NDIS"
+    MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
+  ndis_done:
 SectionEnd
 !endif
 Section "Uninstall"
