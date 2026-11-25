@@ -66,7 +66,7 @@ The scenarios, each with what it checks; "earlier" is the kernel side this recor
 | send-packets-race, send-packets-deserialized-resources, send-packets-lifecycle | send-completion-race, deserialized-resources and lifecycle again with the miniport's `SendPacketsHandler` instead of its `SendHandler`: sends pending, completed at once, refused for resources (final for a deserialized miniport, restarted for a serialized one) | not run | 0 of 300, 0 of 4, 0 of 4 |
 | returned-alone | an adapter given back by address whose miniport indicates a frame while the translator's `Returned` runs: no callback to the instance before or during `Returned`, the frame after it | not run | 0 of 300 |
 | returned-then-withdrawn | an adapter that becomes ready during the old adapter's withdrawal, given back at its end, and itself withdrawn while its `Returned` is still queued (its loop held by its timer function, which stalls): the instance gets `Returned`, then `Withdrawn` | not run | 0 of 300 |
-| address-read | a miniport holding its permanent-address query: reset by the hang timer, armed before the read, after two hang periods, its start failed, halted once; one whose attributes waive request time-outs waited for 5 s and started; a read with no pool, one the miniport fails and one of four bytes each fail the start; only the adapter that started can be claimed | not run | 0 of 4 |
+| address-read | a miniport holding its permanent-address query: reset by the hang timer, armed before the read, after two hang periods, its start failed, halted once; one whose attributes waive request time-outs waited for 8 s, past three hang periods, and started; a read with no pool, one the miniport fails and one of four bytes each fail the start; only the adapter that started can be claimed | not run | 0 of 4 |
 | claim-again | an instance holding an adapter claims again: the same handle with no number asked, nothing for another number | not run | 0 of 1 |
 | rdcutnet-shape | rdc-usb-class-drivers' CDC-ECM test miniport's shape: serialized, its time-outs ignored, every indication and send completion from its own timer set by `NdisSetTimer` at 0 ms | 0 of 24 | 0 of 300 |
 
@@ -82,18 +82,18 @@ Each copy changes one rule of `src/ndis/wkndis.c` in a copy outside the tree, an
 
 | Copy | Scenarios failing |
 |---|---|
-| work queued without waking the loop | basic, send-completion-race, deserialized-resources, serialized-handlers, removal-race, transfers, indications-deserialized, indications-serialized, reclaim, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, reset-suspends, addressing-reset, addressing-failures, time-outs, owner, ordering, lifecycle, rdcutnet-shape |
+| work queued without waking the loop | basic, send-completion-race, deserialized-resources, serialized-handlers, removal-race, transfers, indications-deserialized, indications-serialized, reclaim, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, reset-suspends, addressing-reset, addressing-failures, time-outs, owner, ordering, lifecycle, send-packets-race, send-packets-deserialized-resources, send-packets-lifecycle, returned-alone, returned-then-withdrawn, address-read, rdcutnet-shape |
 | requests given during a reset | reset-suspends |
 | nothing abandoned at a reset | reset-suspends, time-outs |
 | no replay after an addressing reset | addressing-reset, addressing-failures |
 | completions to whoever holds the instance | owner |
-| returned before the withdrawal ends | ordering |
-| halt before the operations settle | removal-race, resources-after-withdrawal |
+| returned before the withdrawal ends | ordering, returned-then-withdrawn |
+| halt before the operations settle | removal-race, resources-after-withdrawal, returned-then-withdrawn |
 | reset handler entered again | reset-reservation, reset-suspends, addressing-reset, addressing-failures |
 | a transfer finished in its handler never settled | transfers |
 | a pending transfer completion never settled | transfers |
 | a transfer completion queued while its handler runs | transfers |
-| the loop never marked running | serialized-handlers, transfers, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, timer-no-record |
+| the loop never marked running | serialized-handlers, transfers, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, timer-no-record, ordering, send-packets-deserialized-resources, returned-alone, returned-then-withdrawn |
 | a handle admitted without its claim generation | reclaim |
 | a timer with no record run beside the loop | timer-no-record |
 | no time-out reset without a hang check | time-outs |
@@ -103,9 +103,16 @@ Each copy changes one rule of `src/ndis/wkndis.c` in a copy outside the tree, an
 | a replay with no pool not reported | addressing-failures |
 | a reset completed later told its own status despite a replay with no pool | addressing-failures |
 | a reset answered at once told its own status despite a replay with no pool | addressing-failures |
+| an instance given back bound before its Returned | reclaim, ordering, returned-alone, returned-then-withdrawn |
+| a withdrawal not waiting for a Returned | returned-then-withdrawn |
+| a held address read never reset | address-read |
+| the hang timer not armed for the address read | address-read |
+| an address read of fewer than six bytes accepted | address-read |
+| a waived request time-out still reset during the address read | address-read (with the 8 s wait) |
+| a repeated claim ignoring the number asked | claim-again |
 | a multicast list too long for a replay accepted | addressing-failures |
 
-All 22 caught (`22 of 22 altered copies caught`).
+All 29 caught. In the run of all 29 (`28 of 29 altered copies caught`), "a waived request time-out still reset during the address read" was missed: address-read answered the waived read after 5 s, inside the two to three hang periods (4 to 6 s) in which the copy's reset comes; with the answer at 8 s that copy fails address-read (`1 of 1 altered copies caught`).
 
 ## 5. The image, its imports and the module hooks
 

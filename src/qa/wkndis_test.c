@@ -1772,7 +1772,7 @@ static void answerAddressLater(void *x)
     (void)x;
     while (adapterCount < 2 || !adapters[1]->RequestPending) kern_sleep(1);
     a = adapters[1];
-    kern_sleep(5000);
+    kern_sleep(8000);                    /* past three hang periods of two seconds */
     if (a->Resets) kern_fail("a miniport waiving request time-outs was reset during its address read");
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     mpCompleteRequest(a, WKN_SUCCESS);
