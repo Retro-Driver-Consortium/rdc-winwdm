@@ -23,7 +23,10 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 # reads the reader's cases and every NE program and LE VMM image the build
 # has made under build/, holding each to its list; each image the build has
 # not made is printed and not read, since a host with no Open Watcom or no
-# Windows build host has none.
+# Windows build host has none. It reads the images the build has made and
+# makes none, so it must not run in the same parallel invocation as an image
+# producer: src/installer/cloud-build.sh builds first and runs check in a
+# second invocation.
 .PHONY: tree-check imports imports-package check-imports
 tree-check:
 	python3 -I -B ../scripts/check-text.py
