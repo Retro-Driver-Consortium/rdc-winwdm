@@ -123,3 +123,5 @@ Built as in section 4 from the working tree of `0f4234f`, groups `nt class host 
 - **The GCC build kept working**: with the toolchain of section 7, from an empty `build` folder, `make all check` with the class modules, `WDMHOST.SYS` and the 22 test drivers, exit 0, every host test passing; `check-imports.py` over its ten release images, 0 failed.
 
 SHA-256 of the 22, single build: [step4-sha256.txt](kernel-images-msvc/step4-sha256.txt). None is read yet in a guest (record 0028, section 9).
+
+Built again after step 5 came in from `dev` (`nt class host tests selftest`, exit 0, no warning; `wkcc_test` 15 checks and `hmath_test` 593 checks, 0 failures): the 22 test drivers, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS` and `WDMHOST.SYS` the same bytes as above. `WINWDM.SYS` and the five `W1xx.SYS` differ from section 4's bytes; step 5 changed `src/kernel/target.c`, `pci_bus.c` and `src/include/wdm_target.h`, which they are built from (which change moves which bytes was not read). They have the same 30 imports as the GCC images of the same tree, and the import check over the ten release images passed: 10 images, 0 failed. The GCC build of the same tree, as above: exit 0.
