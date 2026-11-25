@@ -37,12 +37,12 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/mmdrv` | `WDMWAVE.DLL`, the WinMM wave driver over the host's KS filters |
 | `src/gui` | Setup, Info and Uninstall: Win16 for Windows 3.x, Win32 for NT 3.x's Program Manager and for Explorer |
 | `src/rt` | The run time the Win16 and Win32 programs link in place of Open Watcom's: start-ups, strings, formatted output, streams, files and folders, the compiler's helpers (design record 0023; roadmap question 132) |
-| `src/installer` | The build's scripts, the NSIS installer, the floppy image and the release archive |
+| `src/installer` | The build's scripts, the NSIS installer and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
 | `src/Makefile` | The build: what its parts share, and the fragments it includes |
 | `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
-| `bin` | The built kernel images, installers, SDK archives and floppy image, as placed (question 1) |
+| `bin` | The built kernel images, installers, SDK archives and the earlier floppy image, as placed (question 1) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
 | `docs` | Roadmap, design records, test records, issues, provenance, references |
