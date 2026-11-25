@@ -281,7 +281,7 @@ def le_fixed(data, le, npages):
             source, flags = data[at], data[at + 1]
             at += 2
             size = LE_SOURCE_BYTES.get(source & 0x0F)
-            if size is None or source & 0x10 or flags & 0x07 or flags & 0x80:
+            if size is None or source & ~0x2F or flags & ~0x50:
                 raise Fault("a fixup record of a form this check does not read ({:#04x} {:#04x})".format(source, flags))
             if source & 0x20:
                 count = data[at]
@@ -584,7 +584,7 @@ def self_test():
     # relocated address 20 read as int 20h (design record 0025, section 5).
     relocated = calls + b"\x88\x14\xcd\x20\xbc\x02\x00\xc3"
     at_address = b"\x07\x00\x12\x00\x01\x00\x10"          # 32-bit offset at 12h, object 1, offset 1000h
-    as_list = b"\x27\x10\x02\x01\x00\x10\x00\x00\x12\x00\x30\x00"   # the same in a source list of two
+    as_list = b"\x27\x10\x02\x01\x00\x10\x00\x00\x30\x00\x12\x00"   # the same, second in a source list of two
     cases = [
         ("named and ordinal imports",
          lambda: imports(make_pe({"NTOSKRNL.exe": ["IoCreateDevice", 7]})),
@@ -631,6 +631,10 @@ def self_test():
          lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x07\x01\x12\x00\x01\x05\x00"))), "fault"),
         ("an LE additive fixup fails",
          lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x07\x04\x12\x00\x01\x00\x10\x00\x00"))), "fault"),
+        ("an LE fixup with a flag this check does not read fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x07\x08\x12\x00\x01\x00\x10"))), "fault"),
+        ("an LE fixup with a reserved source bit fails",
+         lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x47\x00\x12\x00\x01\x00\x10"))), "fault"),
         ("an LE fixup of an unknown source type fails",
          lambda: outcome(lambda: imports(make_le(relocated, fixups=b"\x04\x00\x12\x00\x01\x00\x10"))), "fault"),
         ("an LE fixup record cut off fails",

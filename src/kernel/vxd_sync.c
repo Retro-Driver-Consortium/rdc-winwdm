@@ -55,16 +55,40 @@ static PSINGLE_LIST_ENTRY FASTCALL exInterlockedFlushSList(PSLIST_HEADER head)
 
 typedef struct {
     KEVENT Event;                      /* first: ObReferenceObjectByHandle gives a PKEVENT */
-    UNICODE_STRING Name;               /* in pool; Buffer NULL for none */
+    UNICODE_STRING Name;               /* in pool; Buffer NULL for none, or once gone */
+    ULONG Handles;                     /* open handles: the name goes with the last */
 } WK_EVENT_OBJECT;
 
-static VOID removeEvent(PVOID body)
+static VOID dropName(WK_EVENT_OBJECT *event)
 {
-    WK_EVENT_OBJECT *event = body;
     if (!event->Name.Buffer) return;
     WkNameRemove(&event->Name, WK_NAME_EVENT);
     WkPoolFree(event->Name.Buffer);
     event->Name.Buffer = NULL;
+}
+
+static VOID removeEvent(PVOID body) { dropName(body); }
+
+/* A temporary object's name goes with its last handle, as on NT; a pointer
+ * still referenced keeps the event itself (ZwClose, vxd_obj.c). */
+static VOID handleClosed(PVOID body)
+{
+    WK_EVENT_OBJECT *event = body;
+    if (WkObjectIs(body, WK_OBJECT_EVENT) && event->Handles && !--event->Handles) dropName(event);
+}
+
+/* A handle for the event, counted; the caller's reference goes with it. */
+static NTSTATUS handleFor(WK_EVENT_OBJECT *event, PHANDLE handle)
+{
+    WkObjectHandleClosed = handleClosed;
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)event);
+    if (!*handle) {
+        if (!event->Handles) dropName(event);
+        WkObjectDereference(event);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ++event->Handles;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI zwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
@@ -103,14 +127,10 @@ static NTSTATUS NTAPI zwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_
                 WkObjectDereference(event);
                 return status;
             }
-            event->Name = name;        /* kept until the last reference goes */
+            event->Name = name;        /* kept until the last handle goes */
         }
     }
-    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)event);
-    if (!*handle) {
-        WkObjectDereference(event);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+    if (!NT_SUCCESS(handleFor(event, handle))) return STATUS_INSUFFICIENT_RESOURCES;
     return status;
 }
 
@@ -130,12 +150,7 @@ static NTSTATUS NTAPI zwOpenEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_AT
     if (!kind) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (kind != WK_NAME_EVENT) return STATUS_OBJECT_TYPE_MISMATCH;
     WkObjectReference(value);
-    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)value);
-    if (!*handle) {
-        WkObjectDereference(value);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    return STATUS_SUCCESS;
+    return handleFor(value, handle);
 }
 
 static NTSTATUS NTAPI zwSetEvent(HANDLE handle, PLONG previous)

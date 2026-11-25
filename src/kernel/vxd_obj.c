@@ -189,6 +189,7 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
 }
 
 static VOID directoryClosed(PVOID body);
+VOID (*WkObjectHandleClosed)(PVOID body);
 
 static NTSTATUS NTAPI zwClose(HANDLE handle)
 {
@@ -198,6 +199,7 @@ static NTSTATUS NTAPI zwClose(HANDLE handle)
     if (kind == WK_HANDLE_KEY) WkRegCloseKey(value);
     else if (kind == WK_HANDLE_OBJECT) {
         if (WkObjectIs((PVOID)value, WK_OBJECT_DIRECTORY)) directoryClosed((PVOID)value);
+        else if (WkObjectHandleClosed) WkObjectHandleClosed((PVOID)value);
         WkObjectDereference((PVOID)value);
     }
     return STATUS_SUCCESS;

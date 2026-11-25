@@ -343,7 +343,29 @@ int main(void)
         CHECK(CALL(SET_EVENT, "ZwSetEvent")(hd, &previous) == STATUS_OBJECT_TYPE_MISMATCH);
         CHECK(CALL(SET_EVENT, "ZwSetEvent")((HANDLE)(ULONG_PTR)0x7ffc, &previous) == STATUS_INVALID_HANDLE);
 
-        /* The name lasts while any handle or reference holds the object. */
+        /* A referenced pointer keeps the event, not its name: the name goes
+         * with the last handle, and the same name then makes a new event. */
+        {
+            WCHAR b6[64];
+            UNICODE_STRING kept;
+            HANDLE hk = NULL, hk2 = NULL;
+            PVOID pk = NULL, pk2 = NULL;
+            name(&kept, "\\BaseNamedObjects\\WkKept", b6);
+            attributesOf(&a, &kept, 0, NULL);
+            CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&hk, 0, &a, NotificationEvent, FALSE) == STATUS_SUCCESS);
+            CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(hk, 0, NULL, KernelMode, &pk, NULL) == STATUS_SUCCESS);
+            CHECK(CALL(CLOSE, "ZwClose")(hk) == STATUS_SUCCESS);
+            CHECK(CALL(OPEN_EVENT, "ZwOpenEvent")(&hx, 0, &a) == STATUS_OBJECT_NAME_NOT_FOUND && hx == NULL);
+            CHECK(CALL(CREATE_EVENT, "ZwCreateEvent")(&hk2, 0, &a, NotificationEvent, FALSE) == STATUS_SUCCESS);
+            CHECK(CALL(REF_HANDLE, "ObReferenceObjectByHandle")(hk2, 0, NULL, KernelMode, &pk2, NULL) == STATUS_SUCCESS);
+            CHECK(pk2 != pk);
+            CHECK(WvKeSetEvent((PRKEVENT)pk, 0, FALSE) == 0 && CALL(READ_EVENT, "KeReadStateEvent")((PRKEVENT)pk2) == 0);
+            CALL(OBF, "ObfDereferenceObject")(pk);
+            CALL(OBF, "ObfDereferenceObject")(pk2);
+            CHECK(CALL(CLOSE, "ZwClose")(hk2) == STATUS_SUCCESS);
+        }
+
+        /* The name lasts while any handle holds the object. */
         CHECK(CALL(CLOSE, "ZwClose")(h2) == STATUS_SUCCESS);
         CHECK(CALL(CLOSE, "ZwClose")(h3) == STATUS_SUCCESS);
         attributesOf(&a, &n1, 0, NULL);

@@ -235,6 +235,11 @@ PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name);
  * neither the root nor a directory there is STATUS_OBJECT_PATH_NOT_FOUND
  * (design record 0025, section 3.2). */
 NTSTATUS WkNameForObject(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING full, UCHAR *kind, PVOID *value);
+/* Called by ZwClose for an object handle's object (not a directory) before
+ * the handle's reference goes; set by vxd_sync.c, so that a named event's
+ * name goes with its last handle, as a temporary object's name does on NT
+ * (design record 0025, section 3.2). NULL: nothing to do. */
+extern VOID (*WkObjectHandleClosed)(PVOID body);
 
 /* \Callback\PowerState (made, with \Callback\SetSystemTime, at the first
  * call) and a notification of its registrations. */

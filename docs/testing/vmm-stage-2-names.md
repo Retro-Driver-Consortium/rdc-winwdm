@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0025: the names of Windows 98 Second Edition's set that `WINWDM.386` lacked, those the record adds, their host tests and altered copies, the images and the import check. Host only: nothing here was run in a guest (section 4).
+What was read for design record 0025: the names of Windows 98 Second Edition's set that `WINWDM.386` lacked, those the record adds, their host tests and altered copies, the images and the import check. Host only: nothing here was run in a guest (section 5).
 
 ## 1. The names counted
 
@@ -25,17 +25,17 @@ What was read for design record 0025: the names of Windows 98 Second Edition's s
 
 **Observed:** `make` ended with status 0; every host test printed its pass line and none a failure. The ones this record changes, against `dev` at `953e5e8` run the same way:
 
-- `vmm_sync_test` (new): "PASS: 122 checks of the names beyond WDM 1.0 (design record 0025)": `KeRaiseIrql` above DISPATCH_LEVEL masking and `KeLowerIrql` unmasking; `ExInterlockedAddUlong`'s value before; `ExInterlockedFlushSList` on two entries and on none; events by handle unnamed, named, relative to a directory handle, with `OBJ_OPENIF`, colliding, under a missing directory, against a name of another kind, opened and not found, set with their previous state, waited on through `ZwWaitForSingleObject` (a synchronization event waking one thread and resetting) and through `ObReferenceObjectByHandle`'s pointer, the name kept while a handle holds the object and gone with the last, a name that cannot be kept taking its object with it; executive resources: recursion of both kinds, a shared owner granted again while an exclusive waiter waits, the exclusive waiter woken at the release with the clock not moved, the shared waiter after it, the waiter counts, a refusal in a DPC and in a thread at DISPATCH_LEVEL, six shared owners (the table grown past four), a fifth owner the table cannot take waiting and granted at a release, a caller outside the threads waiting through passes, a release by a caller that holds nothing, reinitialize, delete and an initialize with no pool; no pool block left.
+- `vmm_sync_test` (new): "PASS: 131 checks of the names beyond WDM 1.0 (design record 0025)": `KeRaiseIrql` above DISPATCH_LEVEL masking and `KeLowerIrql` unmasking; `ExInterlockedAddUlong`'s value before; `ExInterlockedFlushSList` on a two-entry chain linked by hand and on none; events by handle unnamed, named, relative to a directory handle, with `OBJ_OPENIF`, colliding, under a missing directory, against a name of another kind, opened and not found, set with their previous state, waited on through `ZwWaitForSingleObject` (a synchronization event waking one thread and resetting), `ObReferenceObjectByHandle`'s pointer read and cleared as a `KEVENT`, the name kept while a handle holds the event and gone with the last though a referenced pointer keeps the event (the same name then making a new one), a name that cannot be kept taking its object with it; executive resources: recursion of both kinds, a shared owner granted again while an exclusive waiter waits, the exclusive waiter woken at the release with the clock not moved, the shared waiter after it, the waiter counts, a refusal in a DPC and in a thread at DISPATCH_LEVEL, six shared owners (the table grown past four), a fifth owner the table cannot take waiting and granted at a release, a caller outside the threads waiting through passes, a release by a caller that holds nothing, reinitialize, delete and an initialize with no pool; no pool block left.
 - `vmm_irq_test`: "PASS: 74 interrupt checks" (42 at the base): `HalGetInterruptVector` for each of the four bus types at levels 0, 10 and 15, a level of 16, two other bus types and no IRQL pointer, its vector and IRQL passed to `IoConnectInterrupt`; `HalTranslateBusAddress` for memory and ports on each bus type, the port FFFFh, a port above it, an address above 4 GB, address space 2, another bus type and missing pointers.
 - `vmm_hio_test`: "PASS: 83 I/O manager checks" (81 at the base): `IoGetConfigurationInformation`, one block, its counts zero, a driver's count kept.
 - `vmm_dma_test` (it prints no count): `HalGetAdapter` refusing slave DMA and giving a 24-bit adapter of three map registers; `HalAllocateCommonBuffer` and `HalFreeCommonBuffer` below 16 MB; `HalReadDmaCounter`; a page above 16 MB bounced through `IoMapTransfer` and `IoFlushAdapterBuffers` both ways; `IoFreeMapRegisters` giving the bounce page back; a channel kept and `IoFreeAdapterChannel` granting the next; a 32-bit adapter mapping the page as its own address; an object of another kind and none refused or ignored by each.
-- `scripts/check-imports.py --self-test`: "51 cases, 0 wrong" (43 at the base); section 3.
+- `scripts/check-imports.py --self-test`: "53 cases, 0 wrong" (43 at the base); section 3.
 
 ## 3. Altered copies
 
-Each altered copy changes one place of a source in a copy, builds its test with the build host's compiler (or runs the copy of the check's self-test) and runs it; a copy that hung was stopped after 60 seconds. Script and log: `alter.py` and `alter2.log` of the branch's work, not tracked.
+Each altered copy changes one place of a source in a copy, builds its test with the build host's compiler (or runs the copy of the check's self-test) and runs it; a copy that hung was stopped after 60 seconds. Script and log: `alter.py` and `alter3.log` of the branch's work, not tracked.
 
-All 24 failed their test (a hang stopped after 60 seconds counted as a failure; the first run's `s4`, which left `mayWait`'s IRQL test in place, did not fail, since a DPC runs at DISPATCH_LEVEL and that test alone refuses it; it was replaced by the two copies below, and the thread at DISPATCH_LEVEL case added):
+All 27 failed their test (a hang stopped after 60 seconds, or a crash, counted as a failure). An earlier run's copy that made only `mayWait`'s last line answer TRUE did not fail, since a DPC runs at DISPATCH_LEVEL and the IRQL test before it refuses it alone; it was replaced by the two `mayWait` copies below, and the case of a thread at DISPATCH_LEVEL added:
 
 | Copy | Test | Result |
 |---|---|---|
@@ -48,7 +48,8 @@ All 24 failed their test (a hang stopped after 60 seconds counted as a failure; 
 | `ExInterlockedFlushSList` keeping the depth | `vmm_sync_test` | 2 failures |
 | `ExInterlockedAddUlong` returning the new value | `vmm_sync_test` | 3 failures |
 | `KeLowerIrql` not unmasking | `vmm_sync_test` | 5 failures |
-| an event's name kept after its last reference | `vmm_sync_test` | 7 failures |
+| an event's name kept after its last handle | `vmm_sync_test` | crashed (signal 11) |
+| an event's name never dropped | `vmm_sync_test` | crashed (signal 11) |
 | `OBJ_OPENIF` ignored | `vmm_sync_test` | 4 failures |
 | `ZwSetEvent` on any object | `vmm_sync_test` | crashed (signal 11) |
 | a release by a caller that holds nothing taken as exclusive | `vmm_sync_test` | hung |
@@ -60,9 +61,11 @@ All 24 failed their test (a hang stopped after 60 seconds counted as a failure; 
 | `IoFlushAdapterBuffers` answering TRUE for a foreign adapter | `vmm_dma_test` | 2 failures |
 | `IoFreeAdapterChannel` doing nothing | `vmm_dma_test` | 2 failures |
 | `HalAllocateCommonBuffer` leaving a foreign adapter's address | `vmm_dma_test` | 2 failures |
-| the check not consulting the fixups | `check-imports.py --self-test` | 2 of 51 wrong |
-| the check reading the first offset of a source list only | `check-imports.py --self-test` | 1 of 51 wrong |
-| the check taking fixups to imported modules | `check-imports.py --self-test` | 1 of 51 wrong |
+| the check not consulting the fixups | `check-imports.py --self-test` | 2 of 53 wrong |
+| the check reading the first offset of a source list only | `check-imports.py --self-test` | 1 of 53 wrong |
+| the check discarding a source list's offsets | `check-imports.py --self-test` | 1 of 53 wrong |
+| the check taking fixups to imported modules | `check-imports.py --self-test` | 1 of 53 wrong |
+| the check taking the chaining flag | `check-imports.py --self-test` | 1 of 53 wrong |
 
 ## 4. The images and the import check
 
