@@ -1,7 +1,12 @@
 /* Export tables for the KS.SYS and USBD.SYS names the host provides. */
 #include "host.h"
 #include <ks.h>
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
 #include <usbdlib.h>
 
 NTSTATUS NTAPI KsCreatePin(HANDLE, PKSPIN_CONNECT, ACCESS_MASK, PHANDLE);

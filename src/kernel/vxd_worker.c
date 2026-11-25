@@ -12,6 +12,11 @@ static KSPIN_LOCK cancelLock;
 static ULONG event;
 static BOOLEAN stopping;
 
+/* The VMM defines the routine the hosted drivers import; wkddk.h's macro of
+ * the same name, for the NT images under MSVC, is taken off here. */
+#ifdef KeInitializeSpinLock
+#undef KeInitializeSpinLock
+#endif
 VOID NTAPI KeInitializeSpinLock(PKSPIN_LOCK lock)
 {
     *lock = 0;

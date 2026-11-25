@@ -11,7 +11,14 @@
 typedef NTSTATUS (NTAPI *WH_ASSIGN_SLOT)(PUNICODE_STRING, PUNICODE_STRING, PDRIVER_OBJECT, PDEVICE_OBJECT,
                                          INTERFACE_TYPE, ULONG, ULONG, PCM_RESOURCE_LIST *);
 typedef ULONG (NTAPI *WH_BUS_DATA_OFFSET)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG, ULONG);
+/* The import slot of KeNumberProcessors, a CCHAR on NT 3.1 to 4.0. The DDK's
+ * KeNumberProcessors, a PCCHAR, is that slot: the NT 4.0 DDK's ntoskrnl.lib
+ * defines _KeNumberProcessors at the slot, beside __imp__KeNumberProcessors. */
+#if defined(_MSC_VER)
+#define processorCount KeNumberProcessors
+#else
 extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
+#endif
 
 static PDEVICE_OBJECT pdos[32];
 static ULONG pdoCount, interfaceCount;
@@ -43,13 +50,13 @@ static const GUID busTypeUsb = {0x9d7debbc, 0xc85d, 0x11d1, {0x9e, 0xb4, 0x00, 0
 static ULONG mech1(ULONG address, ULONG write, BOOLEAN store)
 {
     ULONG saved, value = 0, flags;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
-    __asm__ volatile ("inl %%dx,%%eax" : "=a"(saved) : "d"(0xcf8));
-    __asm__ volatile ("outl %%eax,%%dx" : : "a"(address), "d"(0xcf8));
-    if (store) __asm__ volatile ("outl %%eax,%%dx" : : "a"(write), "d"(0xcfc));
-    else __asm__ volatile ("inl %%dx,%%eax" : "=a"(value) : "d"(0xcfc));
-    __asm__ volatile ("outl %%eax,%%dx" : : "a"(saved), "d"(0xcf8));
-    __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+    flags = WkCcSaveDisable();
+    saved = WkCcInDword(0xcf8);
+    WkCcOutDword(0xcf8, address);
+    if (store) WkCcOutDword(0xcfc, write);
+    else value = WkCcInDword(0xcfc);
+    WkCcOutDword(0xcf8, saved);
+    WkCcRestore(flags);
     return value;
 }
 
@@ -259,7 +266,7 @@ typedef struct {
 
 static void timedRelease(WH_TIMED *t)
 {
-    if (__sync_sub_and_fetch(&t->Parties, 1) == 0) {
+    if (WK_ADD_FETCH(&t->Parties, -1) == 0) {
         IoFreeIrp(t->Irp);
         ObDereferenceObject(t->Target);
         WhFree(t);
@@ -299,7 +306,7 @@ static NTSTATUS sendTimed(PDEVICE_OBJECT target, PIRP irp, ULONG seconds, ULONG_
     IoSetCompletionRoutine(irp, timedDone, timed, TRUE, TRUE, TRUE);
     ExInitializeWorkItem(&timed->Item, timedSend, timed);
     ExQueueWorkItem(&timed->Item, CriticalWorkQueue);
-    wait.QuadPart = -10LL * 1000 * 1000 * (LONGLONG)seconds;
+    wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * (LONGLONG)seconds;
     if (KeWaitForSingleObject(&timed->Event, Executive, KernelMode, FALSE, &wait) == STATUS_SUCCESS) {
         status = irp->IoStatus.Status;
         if (information) *information = irp->IoStatus.Information;
@@ -748,7 +755,7 @@ static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, PHANDLE key)
 
 NTSTATUS NTAPI WhIoOpenDeviceRegistryKey(PDEVICE_OBJECT device, ULONG type, ACCESS_MASK access, PHANDLE key)
 {
-    return WhOpenDeviceKey(device, (type & PLUGPLAY_REGKEY_DEVICE) != 0, access, key);
+    return WhOpenDeviceKey(device, (BOOLEAN)((type & PLUGPLAY_REGKEY_DEVICE) != 0), access, key);
 }
 
 /* ------------------------------------------------------ device interfaces */
@@ -1077,7 +1084,7 @@ static ULONG sizeBar(WH_PDO *pdo, ULONG index, WH_BAR *bar)
 {
     ULONG offset = 0x10 + 4 * index, value, sized, high = 0, sizedHigh = 0, ones = 0xffffffffUL, flags, used;
     WhCopy(&value, pdo->Config + offset, 4);
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    flags = WkCcSaveDisable();
     configWrite(pdo->Bus, pdo->Slot, pdo->Function, &ones, offset, 4);
     configRead(pdo->Bus, pdo->Slot, pdo->Function, &sized, offset, 4);
     configWrite(pdo->Bus, pdo->Slot, pdo->Function, &value, offset, 4);
@@ -1087,7 +1094,7 @@ static ULONG sizeBar(WH_PDO *pdo, ULONG index, WH_BAR *bar)
         configRead(pdo->Bus, pdo->Slot, pdo->Function, &sizedHigh, offset + 4, 4);
         configWrite(pdo->Bus, pdo->Slot, pdo->Function, &high, offset + 4, 4);
     }
-    __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+    WkCcRestore(flags);
     used = WhBarDecode(value, sized, high, sizedHigh, bar);
     if (sized == value && high == sizedHigh && value != 0xffffffffUL) {
         /* The all-ones write did not reach the register (some HALs refuse
@@ -1198,14 +1205,14 @@ static void fixHal64(WH_PDO *pdo, PCM_RESOURCE_LIST raw)
         WhLog("host:   64-bit BAR %u: %08x %08x as the HAL left it\n", i, high, low);
         /* The BAR sized whole (both registers), then put back as it was,
          * whatever its upper half holds. */
-        __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+        flags = WkCcSaveDisable();
         configWrite(pdo->Bus, pdo->Slot, pdo->Function, &ones, 0x10 + 4 * i, 4);
         configWrite(pdo->Bus, pdo->Slot, pdo->Function, &ones, 0x14 + 4 * i, 4);
         configRead(pdo->Bus, pdo->Slot, pdo->Function, &sizedLow, 0x10 + 4 * i, 4);
         configRead(pdo->Bus, pdo->Slot, pdo->Function, &sizedHigh, 0x14 + 4 * i, 4);
         configWrite(pdo->Bus, pdo->Slot, pdo->Function, &low, 0x10 + 4 * i, 4);
         configWrite(pdo->Bus, pdo->Slot, pdo->Function, &high, 0x14 + 4 * i, 4);
-        __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+        WkCcRestore(flags);
         WhBarDecode(low, sizedLow, 0, sizedHigh, &bar);
         mine = findRange(list, CmResourceTypeMemory, low & ~15UL);
         if (high != 0xffffffffUL)
@@ -1376,7 +1383,7 @@ static void buildIds(WH_PDO *pdo)
     UCHAR rev = pdo->Config[8], prog = pdo->Config[9], sub = pdo->Config[10], base = pdo->Config[11];
     pdo->HardwareIds[0] = pdo->HardwareIds[1] = 0;
     pdo->CompatibleIds[0] = pdo->CompatibleIds[1] = 0;
-#define START(x) (WhWcsCopy(id, L"PCI\\VEN_", 80), WhWcsAppendHex(id, vendor, 4, 80), WhWcsAppend(id, L"&DEV_", 80), WhWcsAppendHex(id, device, 4, 80))
+#define START() (WhWcsCopy(id, L"PCI\\VEN_", 80), WhWcsAppendHex(id, vendor, 4, 80), WhWcsAppend(id, L"&DEV_", 80), WhWcsAppendHex(id, device, 4, 80))
     START(); WhWcsAppend(id, L"&SUBSYS_", 80); WhWcsAppendHex(id, subsys, 8, 80);
     WhWcsAppend(id, L"&REV_", 80); WhWcsAppendHex(id, rev, 2, 80); addId(pdo->HardwareIds, 256, id);
     START(); WhWcsAppend(id, L"&SUBSYS_", 80); WhWcsAppendHex(id, subsys, 8, 80); addId(pdo->HardwareIds, 256, id);

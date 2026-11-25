@@ -1,0 +1,45 @@
+SAME IAdapterPowerManagement IUnknown 6
+SAME IDmaChannel IUnknown 15
+SAME IDmaChannelSlave IDmaChannel 19
+SAME IDrmPort IUnknown 8
+SAME IDrmPort2 IDrmPort 10
+SAME IInterruptSync IUnknown 8
+SAME IMiniport IUnknown 5
+SAME IMiniportMidi IMiniport 8
+SAME IMiniportMidiStream IUnknown 7
+SAME IMiniportTopology IMiniport 6
+SAME IMiniportWaveCyclic IMiniport 7
+SAME IMiniportWaveCyclicStream IUnknown 9
+SAME IMiniportWavePci IMiniport 8
+SAME IMiniportWavePciStream IUnknown 11
+SAME IMusicTechnology IUnknown 4
+SAME IPort IUnknown 6
+DIFF IPortClsVersion
+   A IUnknown ['QueryInterface', 'AddRef', 'Release', 'GetVersion']
+   B IUnknown ['GetVersion']
+SAME IPortEvents IUnknown 5
+SAME IPortMidi IPort 8
+SAME IPortTopology IPort 6
+SAME IPortWaveCyclic IPort 9
+SAME IPortWavePci IPort 8
+SAME IPortWavePciStream IUnknown 6
+SAME IPowerNotify IUnknown 4
+SAME IRegistryKey IUnknown 11
+SAME IResourceList IUnknown 11
+SAME IServiceGroup IServiceSink 9
+SAME IServiceSink IUnknown 4
+ONLY-B IAdapterPowerManagement2
+ONLY-B IMiniportWaveRT
+ONLY-B IMiniportWaveRTStream
+ONLY-B IMiniportWaveRTStreamNotification
+ONLY-B IPinCount
+ONLY-B IPinName
+ONLY-B IPortClsPower
+ONLY-B IPortClsSubdeviceEx
+ONLY-B IPortWMIRegistration
+ONLY-B IPortWaveRT
+ONLY-B IPortWaveRTStream
+ONLY-B IPreFetchOffset
+ONLY-B IUnregisterPhysicalConnection
+ONLY-B IUnregisterSubdevice
+same 27 diff 1

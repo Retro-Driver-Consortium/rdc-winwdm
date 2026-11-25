@@ -23,11 +23,5 @@ NTHALAPI VOID NTAPI KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL oldIrql);
 NTHALAPI VOID NTAPI KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL oldIrql);
 NTKERNELAPI LONG_PTR NTAPI ObDereferenceObject(PVOID object);
 NTSYSAPI NTSTATUS NTAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
-#ifdef _MSC_VER
-/* MinGW's DDK clears the lock inline; the Windows 2000 DDK imports the
- * routine, which the import lists do not hold. A zero lock is unlocked. */
-#undef KeInitializeSpinLock
-#define KeInitializeSpinLock(lock) ((void)(*(lock) = 0))
-#endif
 #define IoSetCancelRoutine(irp,routine) ((PDRIVER_CANCEL)WK_XCHG_PTR(&(irp)->CancelRoutine,(routine)))
 #endif
