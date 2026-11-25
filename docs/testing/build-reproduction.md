@@ -97,8 +97,8 @@ Question 133, answer (a): `make media` writes one 1.44 MB image for each edition
 
 | Image | Size | Free after the files | Holds |
 |---|---|---|---|
-| `WIN3.IMA` | 1474560 | 176128 | `README.TXT`, `WIN3`: `SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` and the six `.386` images |
+| `WIN3.IMA` | 1474560 | 139264 | `README.TXT`, `WIN3`: `SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` and the six `.386` images |
 | `NT3.IMA` | 1474560 | 819200 | `README.TXT`, `NT3`: `SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` and the six `.SYS` images; `HOST`: `WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE` |
-| `DESKTOP.IMA` | 1474560 | 484864 | `README.TXT`, `DESKTOP`: `SETUP.EXE` (the Explorer installer, which carries the kernel images and the host's files inside it) |
+| `DESKTOP.IMA` | 1474560 | 465920 | `README.TXT`, `DESKTOP`: `SETUP.EXE` (the Explorer installer, which carries the kernel images and the host's files inside it) |
 
-`check_media.py` fails the build when an image is not 1474560 bytes, is missing a file, holds a file that is not its edition's, or holds a file that differs from the build or has a wrong loader header; each of these was planted once in a copy of the build (a file deleted from `NT3.IMA`, a stray file on `DESKTOP.IMA`, another edition's `INFO.EXE` copied over `WIN3/INFO.EXE`, `DESKTOP.IMA` cut short), each caught with exit 1, the unchanged images passing after. `mkmedia.sh` itself stops at `mcopy`'s "Disk full" for an edition that no longer fits. The `WIN3` image has the least room left, 176128 bytes. Not read in a guest: an install from one of the images (the guest job of the branch's `GUESTJOBS.txt`).
+`check_media.py` fails the build when an image is not 1474560 bytes, is missing a file, holds a file that is not its edition's, or holds a file that differs from the build or has a wrong loader header; each of these was planted once in a copy of the build (a file deleted from `NT3.IMA`, a stray file on `DESKTOP.IMA`, another edition's `INFO.EXE` copied over `WIN3/INFO.EXE`, `DESKTOP.IMA` cut short), each caught with exit 1, the unchanged images passing after. `mkmedia.sh` itself stops at `mcopy`'s "Disk full" for an edition that no longer fits. The `WIN3` image has the least room left, 139264 bytes. Not read in a guest: an install from one of the images (the guest job of the branch's `GUESTJOBS.txt`).
