@@ -46,7 +46,7 @@ The arena and page-entry checks themselves (`WkPlatCallerLock`, `vxd_plat.c`) ca
 
 - `build/WINWDM.386` and the five `W1xx.386` targets linked with the gateway; `scripts/check-imports.py` over the 20 images of `make imports`: "check-imports: 20 images, 0 failed", each VMM image 67 imports, `_CONFIGMG_Query_Remove_SubTree` (0033000Ch) added to their lists.
 - `make kitload-check`: "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does" (the link maps read for the symbol `_WkVxdLoad`). So `WK_IOCTL_LOAD` is answered only by the test image, as the maintainers answered (record 0029, section 8).
-- `build/WKGATE.SYS` built; its 26 imports from `ntoskrnl.exe` are each named in an export table of `src/kernel` (a reading of names, not of a load).
+- `build/WKGATE.SYS` built; its 26 imports from `ntoskrnl.exe` are each named in an export table of the VMM backend (`src/kernel/vxd_*.c`, `wdmrtl.c`, `wdmsvc.c`, `wdmnotify.c`) (a reading of names, not of a load).
 - `build/GATETEST.EXE` built with the project's run time; `rt-check`: "ok build/GATETEST.map: 9 modules (7 from the run time), libraries kernel32.lib, wkrt32.lib".
 
 ## 5. Not read

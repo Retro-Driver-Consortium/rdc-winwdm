@@ -558,7 +558,7 @@ int main(void)
         char longName[WK_GATE_NAME_CHARS + 2];
         memset(longName, 'A', sizeof(longName));
         longName[WK_GATE_NAME_CHARS + 1] = 0;
-        CHECK(openAs(++d, longName, 0) == 87 || openAs(d, longName, 0) == 123);
+        CHECK(openAs(++d, longName, 0) == 87);                /* 321 characters: the input too long */
         longName[WK_GATE_NAME_CHARS] = 0;
         CHECK(openAs(++d, longName, 0) == 2);             /* 320 characters: looked up */
     }
