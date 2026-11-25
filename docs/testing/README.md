@@ -35,3 +35,4 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [names-check.md](names-check.md): roadmap task 0.9, each output name and whether it is meant to stand where a system file stands; the target systems' file lists are not read yet.
 - [vmm-pe-loader-readings.md](vmm-pe-loader-readings.md): roadmap task 3.1, the imported tree's first-stage reading of the VMM image's PE loader on Windows 95 and Windows 98 on QEMU, brought in as it stands; nothing run again.
 - [installer-compile-check.md](installer-compile-check.md): roadmap task 7.4, `desktop.nsi` compiled plain and with the NDIS component over dummy inputs (exit 0 both, 4 and 5 pages); a compile check, not a release build or a run of the installer.
+- [release-staging.md](release-staging.md): roadmap task 0.11, `bin/` no longer tracked: `src/installer/release.py` on a stand-in build tree, the ignore rule and the record of `releases/1.1-pre.md` checked against git; host-only.

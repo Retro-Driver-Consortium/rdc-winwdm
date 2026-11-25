@@ -12,7 +12,7 @@ The record of where the contents of this repository come from: what is WINWDM's 
 
 ## The import
 
-The tree arrived as the maintainers placed it, the WINWDM 1.1-pre tree: the first commit of `main`, every file byte for byte (`docs/testing/import-and-host-tests.md`, section 1). Its `SHA256SUMS` lists 295 of its files, each matching; 15 files besides that listing are not in it; they are part of the import, as placed (maintainers: "Accept all (Recommended)"; roadmap question 13). `SHA256SUMS` itself is no longer tracked (question 2); the first commit of `main` keeps it.
+The tree arrived as the maintainers placed it, the WINWDM 1.1-pre tree: the first commit of `main`, every file byte for byte (`docs/testing/import-and-host-tests.md`, section 1). Its `SHA256SUMS` lists 295 of its files, each matching; 15 files besides that listing are not in it; they are part of the import, as placed (maintainers: "Accept all (Recommended)"; roadmap question 13). `SHA256SUMS` itself is no longer tracked (question 2); the first commit of `main` keeps it. Its built files, `bin/`, are no longer tracked either (maintainers: "Remove bin/ now"; roadmap task 0.11 and question 1): the first commit of `main` keeps them, and `releases/1.1-pre.md` names each with its size and SHA-256.
 
 ## The licence statements, as they stand
 
@@ -30,7 +30,7 @@ Quoted as they stand; nothing is concluded from them.
 
 ## What is WINWDM's own
 
-Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files in `bin/` as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork". The checks under `scripts` (`check-text.py`, `check-lists.py`, `check-imports.py`) and the import lists of `scripts/imports` are written new for this repository; `check-imports.py` follows the approach of rdc-usb-windows' `scripts/check-imports.ps1`, read, with no code copied (its opening comment). The lists hold names an image imports, and, for the VMM images, VxD device ids and service numbers, facts of the kits `docs/references/README.md` names, taken as `src/kernel/*.asm` calls them.
+Everything under `src` but what the next sections name, the artwork under `src/resources` (drawn by `src/resources/art.py`), and the built files of a release (its `bin/`, recorded in `releases/`) as far as they are built from it. `README.md` calls this "Original WINWDM source and artwork". The checks under `scripts` (`check-text.py`, `check-lists.py`, `check-imports.py`) and the import lists of `scripts/imports` are written new for this repository; `check-imports.py` follows the approach of rdc-usb-windows' `scripts/check-imports.ps1`, read, with no code copied (its opening comment). The lists hold names an image imports, and, for the VMM images, VxD device ids and service numbers, facts of the kits `docs/references/README.md` names, taken as `src/kernel/*.asm` calls them.
 
 ## Third-party notices (`licenses/`)
 
@@ -119,7 +119,7 @@ Roadmap task 0.10: what replaces the runtime in the Win16 and Win32 programs (de
 
 ## Microsoft's files
 
-No Microsoft file is tracked: no driver, no DDK header, no install media. `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` in `bin/` are WINWDM's own builds with the framework's names (`AGENTS.md`, "No framework file of Windows is copied").
+No Microsoft file is tracked: no driver, no DDK header, no install media. `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` of a release (its `bin/AUDIO` and `bin/USB`) are WINWDM's own builds with the framework's names (`AGENTS.md`, "No framework file of Windows is copied").
 
 ## Keeping this record true
 

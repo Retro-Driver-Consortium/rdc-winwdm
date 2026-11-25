@@ -2,8 +2,8 @@
 # "Commits and tracked text"); git stores it with LF.
 * text=auto eol=crlf
 
-# Built binaries, images and captured data are never converted (whether bin/
-# stays tracked is docs/roadmap.md, question 1).
+# Built binaries, images and captured data are never converted (bin/, the
+# staging folder of src/installer/release.py, is not tracked: task 0.11).
 bin/** -text
 *.png -text
 *.ico -text

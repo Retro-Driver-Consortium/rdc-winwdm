@@ -27,7 +27,7 @@ The imported tree, unchanged but for its text normalised (`docs/roadmap.md`, Pha
 
 ## Repository layout
 
-What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the standards add it:
+What exists now, as the tree arrived (`src`, `licenses`; its `bin` since removed, task 0.11) and as the standards add it:
 
 | Path | Holds |
 |---|---|
@@ -42,7 +42,7 @@ What exists now, as the tree arrived (`src`, `bin`, `licenses`) and as the stand
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
 | `src/Makefile` | The build: what its parts share, and the fragments it includes |
 | `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
-| `bin` | The built kernel images, installers, SDK archives and the earlier floppy image, as placed (question 1) |
+| `releases` | What each release held: each file's name, size and SHA-256 and the commit that holds it, the imported tree's `bin/` the first entry (task 0.11) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
 | `docs` | Roadmap, design records, test records, issues, provenance, references |
@@ -79,7 +79,7 @@ The names of the imported tree stand as they arrived: the product name WINWDM, t
 
 The record is `docs/legal-provenance.md`. These rules bind day-to-day work.
 
-- Never add a third-party document, binary, listing or install image: not a specification, not a Microsoft driver, not a DDK header, not a guest disk. Keep them in a git-ignored folder (`external/`, `tools/`, `docs/references/`) and record where to fetch them: filename, version, SHA-256, URL. What the imported tree already tracks is recorded, as found, in `docs/legal-provenance.md`; `bin/` stays until the build reproduces from source, then goes and each release is recorded in `releases/` (maintainers: "Keep until build reproduces (Recommended)"; roadmap tasks 0.7 and 0.11).
+- Never add a third-party document, binary, listing or install image: not a specification, not a Microsoft driver, not a DDK header, not a guest disk. Keep them in a git-ignored folder (`external/`, `tools/`, `docs/references/`) and record where to fetch them: filename, version, SHA-256, URL. What the imported tree already tracks is recorded, as found, in `docs/legal-provenance.md`; `bin/` was to stay until the build reproduced from source (maintainers: "Keep until build reproduces (Recommended)"); it is removed, and each release is recorded in `releases/` (maintainers: "Remove bin/ now"; roadmap task 0.11, question 1). No built file is tracked: `src/installer/release.py` stages the release in an untracked `bin/`, and the kit comes from a release archive or a build.
 - A fact may be tracked; the artifact it came from may not. Write facts so a fresh clone can check them: the header and its version, the specification section, the exact command.
 - Other implementations (ReactOS, Wine, mingw-w64's headers) are interface documentation, not source. Structure layouts, offsets, constants and observed call order may be taken; function bodies are not copied. The exception is the maintainers': WINUSB's code, as they said of WINUSB 1.4-pre in the rdc-usb repositories (maintainers: "Just get the code from there, no need to cite or commit."), and USBNT 1.3's and WINUSB's `src/nt` (maintainers: "Yes, USBNT too (Recommended)"), may come in; WINUSB's own repository is not committed here, and each file that comes in is recorded in `docs/legal-provenance.md`, as that record's "Code that may come in" says. Where a file carries declarations taken from another project, it names them (as `src/host/pcwavert.h` names mingw-w64's `portcls.h`), and `docs/legal-provenance.md` records them. ReactOS 0.4.16 is an exception: function bodies may be adapted from its files whose own header says GPL-2.0-or-later, LGPL-or-later, MIT or BSD (maintainers: "Adapt compatible files (Recommended)"), each adapted file with its own entry in `docs/legal-provenance.md`, notices kept; files that say only "See COPYING", MS-PL files and files with no licence line stay reading only.
 - Defeat no protection mechanism and patch no binary that is not this project's own. The tree's own build post-processes its own images (`src/installer/pe_checksum.py`, the section renames of the Makefile); that is not patching.
