@@ -64,7 +64,7 @@ typedef struct _WKN_WORK {
 enum {
     WKN_W_SEND_DONE = 1, WKN_W_REQUEST_DONE, WKN_W_RESET_DONE, WKN_W_RESOURCES, WKN_W_RECEIVE,
     WKN_W_TRANSFER_DONE, WKN_W_STATUS, WKN_W_STATUS_DONE, WKN_W_RETURNS, WKN_W_TIMER, WKN_W_HANG,
-    WKN_W_WITHDRAW
+    WKN_W_WITHDRAW, WKN_W_RETURNED
 };
 
 /* The owner of an operation: the instance (its index + 1) and the
@@ -217,6 +217,12 @@ typedef struct _WKN_ADAPTER {
     WKN_TIMER TimerInline[WKN_TIMER_INLINE];
     WKN_TIMER *TimerPool;
     WKN_WORK WithdrawItem;
+    /* Returned for an instance given this adapter back by its address,
+     * delivered by the loop (question 262); ReturnPending until then. */
+    WKN_WORK ReturnedItem;
+    int ReturnIndex;
+    ULONG ReturnGeneration;
+    BOOLEAN ReturnPending;
     int Slot;                            /* in the claims, or WKN_NONE */
     int Bound;                           /* the instance (index + 1) holding it, 0 when none (the host's lock) */
     UCHAR Address[6];

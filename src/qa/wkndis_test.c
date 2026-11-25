@@ -81,6 +81,7 @@ typedef struct {
 #define OID_SPEED     0x00010107UL
 #define OID_TEST_SLOW 0xFF000001UL       /* the fake miniport pends it */
 #define DESERIALIZE 0x20UL
+#define IGNORE_TIMEOUTS 0x03UL           /* NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT and _REQUEST_TIMEOUT */
 
 /* ------------------------------------------------------------ the fake miniport */
 
@@ -148,12 +149,17 @@ static void enter(MPA *a, int level)
 }
 static void leave(MPA *a) { --a->Inside; }
 
+/* returned-then-withdrawn: the adapter whose loop its timer function
+ * holds, stalling, while holdLoop is set; loopHeld once it does. */
+static MPA *volatile holdLoopOf;
+static volatile int holdLoop, loopHeld;
 static void mpTimer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
 {
     MPA *a = context;
     (void)s1; (void)s2; (void)s3;
     enter(a, DISPATCH_LEVEL);
     ++a->TimerRuns;
+    while (holdLoop && a == holdLoopOf) { loopHeld = 1; kern_stall(1); }
     if (!a->Stop) NdisMSetTimer(&a->Timer, 1);
     leave(a);
 }
@@ -408,6 +414,7 @@ typedef struct {
     int Withdrawn;
     WKN_CLIENT C;
     unsigned Receives, Statuses, Resets, Returned;
+    int InReturned;                      /* inside its Returned */
     ULONG ResetStatus;                   /* the last ResetDone's */
     unsigned char LastFrame[1600];
     unsigned LastLength;
@@ -422,6 +429,7 @@ static void note(int kind, CLIENT *c, ULONG_PTR cookie, ULONG status)
 {
     if (kern_locks()) kern_fail("translator called with a host spin lock held");
     if (c->Withdrawn && kind != EV_RETURNED) kern_fail("callback %d to a withdrawn handle", kind);
+    if (c->InReturned) kern_fail("callback %d during Returned", kind);
     if (eventCount < 4096) {
         EVENT *e = &events[eventCount++];
         e->Kind = kind; e->Client = c->Id; e->Handle = c->Handle; e->Cookie = cookie; e->Status = status;
@@ -452,10 +460,28 @@ static void clSendDone(void *x, void *cookie, unsigned long status) { done(x, EV
 static void clRequestDone(void *x, void *cookie, unsigned long status, unsigned long d, unsigned long n) { (void)d; (void)n; done(x, EV_REQUEST, cookie, status); }
 static void clResetDone(void *x, unsigned long status) { CLIENT *c = x; note(EV_RESET, c, 0, status); c->ResetStatus = status; ++c->Resets; }
 static void clWithdrawn(void *x) { CLIENT *c = x; note(EV_WITHDRAWN, c, 0, 0); c->Withdrawn = 1; }
+static int returnedIndicates;           /* returned-alone: a frame indicated during Returned */
 static void clReturned(void *x, void *adapter)
 {
     CLIENT *c = x;
     if (!c->Withdrawn) kern_fail("Returned before Withdrawn");
+    {
+        int k;
+        c->InReturned = 1;               /* other processors run meanwhile */
+        if (returnedIndicates && adapterCount >= 2) {
+            /* The adapter's miniport indicates a frame meanwhile. */
+            MPA *a = adapters[adapterCount - 1];
+            unsigned char f[60];
+            KIRQL old;
+            memset(f, 0x77, sizeof(f));
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))a->Block->EthRxIndicateHandler)(
+                a->Block->EthDB, NULL, (PCHAR)f, f, 14, f + 14, 46, 46);
+            KeLowerIrql(old);
+        }
+        for (k = 0; k < 50; ++k) kern_point();
+        c->InReturned = 0;
+    }
     c->Withdrawn = 0;
     c->Handle = adapter;
     ++c->Returned;
@@ -671,6 +697,8 @@ static void sRegistration(void *x)
  * processor at any point after the handler; each completed once, and the
  * removal not held by a send counted twice. */
 static NST pendSend(MPA *a, WKN_PACKET *p) { (void)a; (void)p; return WKN_PENDING; }
+/* The send scenarios run again with the miniport's SendPacketsHandler. */
+static int sendPacketsVariant;
 static void completerBody(void *x)
 {
     MPA *a = x;
@@ -690,7 +718,7 @@ static void sSendRace(void *x)
     (void)x;
     defaults();
     conf.OnSend = pendSend;
-    conf.SendPackets = (int)(kern_now() & 1);
+    conf.SendPackets = sendPacketsVariant;
     loadMiniport();
     startAdapter(&r);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
@@ -714,6 +742,7 @@ static void sDeserializedResources(void *x)
     defaults();
     conf.Attributes = DESERIALIZE;
     conf.OnSend = refuseFirst;
+    conf.SendPackets = sendPacketsVariant;
     loadMiniport();
     startAdapter(&r);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
@@ -986,6 +1015,10 @@ static void indications(int deserialized)
     removeAdapter(&r, 0);
     noLeaks();
 }
+static void sSendRacePackets(void *x) { sendPacketsVariant = 1; sSendRace(x); }
+static void sDeserializedResourcesPackets(void *x) { sendPacketsVariant = 1; sDeserializedResources(x); }
+static void sLifecycle(void *x);
+static void sLifecyclePackets(void *x) { sendPacketsVariant = 1; sLifecycle(x); }
 static void sIndicationsDeserialized(void *x) { (void)x; indications(1); }
 static void sIndicationsSerialized(void *x) { (void)x; indications(0); }
 
@@ -997,6 +1030,7 @@ static void sReclaim(void *x)
     RIG r1, r2;
     CLIENT *c = &clients[0];
     void *old;
+    unsigned i;
     (void)x;
     defaults();
     loadMiniport();
@@ -1006,6 +1040,7 @@ static void sReclaim(void *x)
     removeAdapter(&r1, 1);
     KCHECK(c->Withdrawn == 1);
     startAdapter(&r2);
+    for (i = 0; i < 1000 && !c->Returned; ++i) kern_sleep(1);   /* delivered by the new adapter's loop */
     KCHECK(c->Returned == 1 && !c->Withdrawn && c->Handle);
     KCHECK(sendFrame(c, 1, 0x61) && awaitDone(c, 1, 1000));
     KCHECK(r2.A->SentCount == 1 && r2.A->Sent[0][0] == 0x61);
@@ -1299,7 +1334,7 @@ static void resetterBody(void *x)
         unsigned long s = host->Reset(c->Handle);
         if (s == WKN_PENDING) ++c->Done[1000];
         else if (s != WKN_RESET_IN_PROGRESS && s != WKN_ADAPTER_REMOVED) kern_fail("reset answered %08lx", s);
-        kern_sleep(1);
+        kern_sleep(300);                 /* across the one-second hang check */
     }
 }
 static void resetCompleter(void *x)
@@ -1334,6 +1369,15 @@ static void sResetReservation(void *x)
     while (!kern_done(t1) || !kern_done(t2)) kern_sleep(1);
     for (i = 0; i < 3000 && c->Resets < c->Done[1000]; ++i) kern_sleep(1);
     KCHECK(c->Resets == c->Done[1000]);
+    if (!r.A->Hangs) kern_fail("no hang check ran while the translators reset");
+    {
+        /* The hang check's own reset: given to the miniport, told to no
+         * translator. */
+        unsigned before = r.A->Resets, told = c->Resets;
+        kern_sleep(1500);
+        if (r.A->Resets == before) kern_fail("the hang check's TRUE led to no reset");
+        KCHECK(c->Resets == told);
+    }
     host->Release(1);
     removeAdapter(&r, 0);
     while (!kern_done(dev)) kern_sleep(1);
@@ -1440,7 +1484,7 @@ static void sAddressingReset(void *x)
  * the miniport sees it (question 250). */
 static NST failMulticastAfterReset(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
 {
-    (void)buffer;
+    if (!set && oid == OID_PERMANENT && length >= 6) { memcpy(buffer, a->Conf.Mac, 6); *done = 6; return WKN_SUCCESS; }
     if (set && oid == OID_MULTICAST && a->Resets) return WKN_FAILURE;
     if (set) *done = length;
     return WKN_SUCCESS;
@@ -1520,7 +1564,6 @@ static void sAddressingFailures(void *x)
 /* A miniport with no hang check (question 248): a send it holds, then a
  * request, past two hang periods leads to a reset; with its attributes
  * ignoring packet and request time-outs, the same are left in it. */
-#define IGNORE_TIMEOUTS 0x03UL
 static void sTimeouts(void *x)
 {
     RIG r;
@@ -1614,6 +1657,195 @@ static void sTimerNoRecord(void *x)
     while (!kern_done(t1) || !kern_done(t2)) kern_sleep(1);
     for (i = 0; i < 8; ++i) KCHECK(awaitDone(c, 1 + i, 3000) && awaitDone(c, 20 + i, 3000));
     KCHECK(r.A->TimerRuns > 0);
+    host->Release(1);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* An adapter given back by address whose miniport indicates a frame
+ * while the translator's Returned runs, other processors running
+ * meanwhile: nothing reaches the instance before its Returned has returned
+ * (question 262), and the frame comes after it. */
+static void releaseLoop(void *x)
+{
+    (void)x;
+    kern_sleep(20);
+    holdLoop = 0;
+}
+static void sReturnedAlone(void *x)
+{
+    RIG r1, r2;
+    CLIENT *c = &clients[0];
+    unsigned i;
+    (void)x;
+    defaults();
+    loadMiniport();
+    startAdapter(&r1);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    removeAdapter(&r1, 1);
+    KCHECK(c->Withdrawn == 1);
+    returnedIndicates = 1;
+    startAdapter(&r2);
+    for (i = 0; i < 1000 && !c->Returned; ++i) kern_sleep(1);
+    KCHECK(c->Returned == 1);
+    for (i = 0; i < 1000 && !c->Receives; ++i) kern_sleep(1);
+    KCHECK(c->Receives == 1);
+    host->Release(1);
+    removeAdapter(&r2, 0);
+    noLeaks();
+}
+
+/* An adapter given back to an instance at the end of the old adapter's
+ * withdrawal, and itself withdrawn while its Returned is still queued (its
+ * loop held by its timer function): the instance gets Returned, then
+ * Withdrawn, nothing else (question 262). */
+static RIG oldRig;
+static void removeOld(void *x) { (void)x; removeAdapter(&oldRig, 1); }
+static void sReturnedThenWithdrawn(void *x)
+{
+    RIG rb;
+    CLIENT *c = &clients[0];
+    unsigned i;
+    int rm, rel;
+    (void)x;
+    defaults();
+    conf.OnSend = pendSend;
+    loadMiniport();
+    startAdapter(&oldRig);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(c, 1, 1));
+    for (i = 0; i < 1000 && !oldRig.A->PendingCount; ++i) kern_sleep(1);
+    KCHECK(oldRig.A->PendingCount == 1);
+    rm = kern_spawn(removeOld, NULL, "removal");   /* waits for the send */
+    kern_sleep(5);
+    conf.OnSend = NULL;
+    conf.Timer = 1;
+    startAdapter(&rb);                   /* ready during the old withdrawal: kept for the instance */
+    holdLoopOf = rb.A;
+    holdLoop = 1;
+    for (i = 0; i < 1000 && !loopHeld; ++i) kern_sleep(1);
+    KCHECK(loopHeld);
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        mpCompleteSend(oldRig.A, WKN_SUCCESS);
+        KeLowerIrql(old);
+    }
+    while (!kern_done(rm)) kern_sleep(1);
+    KCHECK(c->Withdrawn == 1 && c->Returned == 0);
+    rel = kern_spawn(releaseLoop, NULL, "device");
+    removeAdapter(&rb, 1);
+    while (!kern_done(rel)) kern_sleep(1);
+    KCHECK(c->Returned == 1 && c->Withdrawn == 1);
+    host->Release(1);
+    noLeaks();
+}
+
+/* The permanent-address read at start (question 261): a miniport that
+ * holds it is reset after two hang periods and its start fails, halted
+ * once; one whose attributes waive request time-outs is waited for; a read
+ * with no pool, one the miniport fails and one of four bytes each fail the
+ * start; no adapter that failed is published to translators. */
+static NST holdAddress(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    (void)a; (void)buffer; (void)length; (void)done;
+    if (!set && oid == OID_PERMANENT) return WKN_PENDING;
+    return WKN_SUCCESS;
+}
+static NST failAddress(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    (void)a; (void)buffer; (void)length; (void)done;
+    return !set && oid == OID_PERMANENT ? WKN_FAILURE : WKN_SUCCESS;
+}
+static NST shortAddress(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    (void)length;
+    if (!set && oid == OID_PERMANENT) { memcpy(buffer, a->Conf.Mac, 4); *done = 4; }
+    return WKN_SUCCESS;
+}
+static NST resetDropsRequest(MPA *a, PBOOLEAN addressing) { (void)addressing; a->RequestPending = 0; return WKN_SUCCESS; }
+static void noPoolAfterInitialize(MPA *a, PVOID config) { (void)a; (void)config; kern_fail_pool_after(1); }
+static void answerAddressLater(void *x)
+{
+    MPA *a;
+    KIRQL old;
+    (void)x;
+    while (adapterCount < 2 || !adapters[1]->RequestPending) kern_sleep(1);
+    a = adapters[1];
+    kern_sleep(5000);
+    if (a->Resets) kern_fail("a miniport waiving request time-outs was reset during its address read");
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    mpCompleteRequest(a, WKN_SUCCESS);
+    KeLowerIrql(old);
+}
+static void failedStart(void (*init)(MPA *, PVOID), NST (*onRequest)(MPA *, int, ULONG, PVOID, ULONG, PULONG), int resets)
+{
+    RIG r;
+    unsigned before = adapterCount;
+    conf.OnInitialize = init;
+    conf.OnRequest = onRequest;
+    r.Pdo = kern_make_pdo();
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    if (NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))) kern_fail("a start whose address read failed succeeded");
+    kern_fail_pool_after(0);
+    KCHECK(adapterCount == before + 1);
+    r.A = adapters[before];
+    KCHECK(r.A->Halts == 1 && (int)r.A->Resets == resets);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(r.A->Halts == 1);
+}
+static void sAddressRead(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    int t;
+    (void)x;
+    defaults();
+    conf.OnReset = resetDropsRequest;
+    loadMiniport();
+    failedStart(NULL, holdAddress, 1);
+    /* Waived: waited for, then started. */
+    conf.Attributes = IGNORE_TIMEOUTS;
+    conf.OnRequest = holdAddress;
+    t = kern_spawn(answerAddressLater, NULL, "device");
+    startAdapter(&r);
+    while (!kern_done(t)) kern_sleep(1);
+    KCHECK(r.A->Resets == 0);
+    conf.Attributes = 0;
+    failedStart(noPoolAfterInitialize, NULL, 0);
+    failedStart(NULL, failAddress, 0);
+    failedStart(NULL, shortAddress, 0);
+    /* Only the adapter that started is there to claim. */
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    host->Release(1);
+    KCHECK(claim(c, 2) == WKN_SUCCESS);
+    {
+        void *h = NULL;
+        KCHECK(host->Claim(3, 0, 0, 0, &clients[1].C, &h) == WKN_ADAPTER_NOT_FOUND && !h);
+    }
+    host->Release(2);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* An instance that holds an adapter claims again: the same handle when no
+ * number is asked or the adapter's own, nothing for another number. */
+static void sClaimAgain(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    void *first, *h = NULL;
+    (void)x;
+    defaults();
+    loadMiniport();
+    startAdapter(&r);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    first = c->Handle;
+    KCHECK(host->Claim(1, 0, 0, 0, &c->C, &h) == WKN_SUCCESS && h == first);
+    h = NULL;
+    if (host->Claim(1, 1, 99, 0, &c->C, &h) != WKN_ADAPTER_NOT_FOUND || h) kern_fail("a held adapter given for another number");
+    KCHECK(host->Claim(1, 0, 0, 0, &c->C, &h) == WKN_SUCCESS && h == first);
     host->Release(1);
     removeAdapter(&r, 0);
     noLeaks();
@@ -1749,6 +1981,7 @@ static void sLifecycle(void *x)
     conf.HangSeconds = 1;
     conf.OnHang = hungSometimes;
     conf.OnSend = pendThenSucceed;
+    conf.SendPackets = sendPacketsVariant;
     loadMiniport();
     startAdapter(&r);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
@@ -1885,6 +2118,13 @@ static const SCENARIO scenarios[] = {
     { "owner", sOwner, 20, 4 },
     { "ordering", sOrdering, 60, 400 },
     { "lifecycle", sLifecycle, 20, 4 },
+    { "send-packets-race", sSendRacePackets, 35, 0 },
+    { "send-packets-deserialized-resources", sDeserializedResourcesPackets, 20, 4 },
+    { "send-packets-lifecycle", sLifecyclePackets, 20, 4 },
+    { "returned-alone", sReturnedAlone, 35, 0 },
+    { "returned-then-withdrawn", sReturnedThenWithdrawn, 35, 0 },
+    { "address-read", sAddressRead, 20, 4 },
+    { "claim-again", sClaimAgain, 0, 1 },
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
 };
 

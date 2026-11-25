@@ -28,6 +28,7 @@ void kern_fail(const char *format, ...) __attribute__((noreturn, format(printf, 
 #define KCHECK(c) do { if (!(c)) kern_fail("%s:%d: %s", __FILE__, __LINE__, #c); } while (0)
 void kern_point(void);                   /* a point where another processor may run */
 void kern_sleep(unsigned ms);            /* this processor waits, virtual time */
+void kern_stall(unsigned ms);            /* the same at any IRQL, as a stall spins while time passes */
 void kern_quiesce(void);                 /* waits until no DPC is queued or running */
 int kern_done(int thread);
 ULONGLONG kern_now(void);

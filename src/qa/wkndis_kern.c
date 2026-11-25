@@ -257,6 +257,16 @@ void kern_sleep(unsigned ms)
     KeDelayExecutionThread(KernelMode, FALSE, &d);
 }
 
+/* The test's own wait at any IRQL (a fake miniport holding its handler):
+ * the processor runs nothing else meanwhile, as a stall at DISPATCH_LEVEL,
+ * and the virtual clock moves. */
+void kern_stall(unsigned ms)
+{
+    thr[me].Wake = now + (ULONGLONG)ms * 10000;
+    thr[me].State = T_SLEEP;
+    block();
+}
+
 void kern_quiesce(void)
 {
     for (;;) {

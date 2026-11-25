@@ -46,7 +46,7 @@ typedef VOID (NDISAPI *TIMERFUNCTION)(PVOID s1, PVOID context, PVOID s2, PVOID s
 
 /* The translator instances, kept apart from the adapters so that an
  * instance outlives the adapter it held (question 208). */
-enum { IN_FREE, IN_UNBOUND, IN_BOUND, IN_WITHDRAWING, IN_ORPHAN, IN_RELEASING };
+enum { IN_FREE, IN_UNBOUND, IN_BOUND, IN_WITHDRAWING, IN_ORPHAN, IN_RELEASING, IN_RETURNING };
 typedef struct {
     int Id;
     UCHAR State;
@@ -322,17 +322,49 @@ static void bindLocked(int index, WKN_ADAPTER *a)
     a->Bound = index + 1;
 }
 
-/* Tells an instance its adapter is back (Returned), outside every lock. */
-static void notifyReturned(int index, ULONG generation)
+/* An instance given an adapter back by its address: bound with a new
+ * handle, but Returning, so that nothing reaches it until its Returned has
+ * been delivered, and that by the adapter's loop, between two of the loop's
+ * other callbacks (question 262); the host's lock held. */
+static void queueReturnedLocked(int index, WKN_ADAPTER *a)
+{
+    bindLocked(index, a);
+    instances[index].State = IN_RETURNING;
+    a->ReturnIndex = index;
+    a->ReturnGeneration = instances[index].Generation;
+    KeAcquireSpinLockAtDpcLevel(&a->Lock);
+    a->ReturnPending = TRUE;
+    postLocked(a, &a->ReturnedItem, WKN_W_RETURNED);
+    KeReleaseSpinLockFromDpcLevel(&a->Lock);
+}
+
+/* The loop's delivery of Returned: the instance bound from now on, if it
+ * is still the one the adapter was given back to. */
+static void deliverReturned(WKN_ADAPTER *a)
 {
     WKN_OWNER o;
     WKN_CLIENT c;
-    o.Instance = index + 1;
-    o.Generation = generation;
-    if (beginCallback(o, FALSE, &c)) {
-        if (c.Returned) c.Returned(c.Context, handleOf(index, generation));
+    INSTANCE *in;
+    BOOLEAN ok;
+    KIRQL old;
+    o.Instance = a->ReturnIndex + 1;
+    o.Generation = a->ReturnGeneration;
+    KeAcquireSpinLock(&hostLock, &old);
+    in = &instances[a->ReturnIndex];
+    ok = in->Id && in->Generation == a->ReturnGeneration && in->State == IN_RETURNING && in->Adapter == a;
+    if (ok) {
+        in->State = IN_BOUND;
+        c = in->Client;
+        ++in->Calls;
+    }
+    KeReleaseSpinLock(&hostLock, old);
+    if (ok) {
+        if (c.Returned) c.Returned(c.Context, handleOf(a->ReturnIndex, a->ReturnGeneration));
         endCallback(o);
     }
+    KeAcquireSpinLock(&a->Lock, &old);
+    a->ReturnPending = FALSE;
+    KeReleaseSpinLock(&a->Lock, old);
 }
 
 /* ------------------------------------------------------------ timers */
@@ -1085,6 +1117,14 @@ static void doHang(WKN_ADAPTER *a)
         a->ResetState = WKN_RESET_WANTED;
         hung = TRUE;
     }
+    /* While initializing: the permanent-address read, held as long, unless
+     * the attributes waive request time-outs (question 261). */
+    if (a->Phase == WKN_PHASE_INITIALIZING && a->ResetState == WKN_RESET_IDLE && a->Driver->Chars.ResetHandler &&
+        !(a->Attributes & NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT) && a->RequestInMiniport &&
+        a->RequestInMiniport->Kind == WKN_RQ_ADDRESS && a->HangTick - a->RequestInMiniport->GivenTick >= 3) {
+        a->ResetState = WKN_RESET_WANTED;
+        hung = TRUE;
+    }
     KeReleaseSpinLock(&a->Lock, old);
     if (hung) DbgPrint("wkndis: a send or request held past the time-out; the miniport is reset\n");
     if (check && ((CHECKFORHANG)a->Driver->Chars.CheckForHangHandler)(ctxOf(a)) && a->Driver->Chars.ResetHandler) {
@@ -1093,7 +1133,7 @@ static void doHang(WKN_ADAPTER *a)
         KeReleaseSpinLock(&a->Lock, old);
     }
     KeAcquireSpinLock(&a->Lock, &old);
-    if (a->Phase == WKN_PHASE_READY) {
+    if (a->Phase == WKN_PHASE_READY || a->Phase == WKN_PHASE_INITIALIZING) {
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)a->HangSeconds * 10000000;
         a->HangSet = TRUE;
@@ -1256,6 +1296,9 @@ static void doItem(WKN_ADAPTER *a, WKN_WORK *w)
     case WKN_W_WITHDRAW:
         doWithdraw(a);
         break;
+    case WKN_W_RETURNED:
+        deliverReturned(a);
+        break;
     default:
         break;
     }
@@ -1270,7 +1313,9 @@ static int chooseLocked(WKN_ADAPTER *a, WKN_REQUEST **r, WKN_SEND **s)
 {
     WKN_NODE *n;
     if (a->Phase != WKN_PHASE_READY) {
-        /* The address read runs before the adapter is ready to translators. */
+        /* The address read runs before the adapter is ready to translators,
+         * and the reset that a held address read asks for. */
+        if (a->Phase == WKN_PHASE_INITIALIZING && a->ResetState == WKN_RESET_WANTED) return GIVE_RESET;
         if (a->Phase == WKN_PHASE_INITIALIZING && !a->RequestInMiniport && a->RequestHead && a->RequestHead->Kind == WKN_RQ_ADDRESS) {
             *r = a->RequestHead;
             a->RequestHead = (*r)->Next;
@@ -1914,7 +1959,7 @@ static VOID NTAPI hangDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     (void)dpc; (void)a1; (void)a2;
     KeAcquireSpinLockAtDpcLevel(&a->Lock);
     a->HangSet = FALSE;
-    if (a->Phase == WKN_PHASE_READY) postLocked(a, &a->HangItem, WKN_W_HANG);
+    if (a->Phase == WKN_PHASE_READY || a->Phase == WKN_PHASE_INITIALIZING) postLocked(a, &a->HangItem, WKN_W_HANG);
     KeReleaseSpinLockFromDpcLevel(&a->Lock);
 }
 
@@ -1926,13 +1971,22 @@ static BOOLEAN quietLocked(WKN_ADAPTER *a)
 }
 
 /* The permanent address, asked once the miniport is initialized, by the
- * loop, before translators can reach the adapter. */
-static void readAddress(WKN_ADAPTER *a)
+ * loop, before translators can reach the adapter. A miniport that holds the
+ * query is reset by the hang timer as a request time-out resets it later
+ * (doHang), and the reset settles the query as aborted. TRUE only for a
+ * whole address, which is what the adapter is claimed and given back by
+ * (question 261). */
+static BOOLEAN readAddress(WKN_ADAPTER *a)
 {
     KEVENT e;
     WKN_REQUEST *r = newRequest(6);
+    BOOLEAN ok;
+    WKN_STATUS status;
     KIRQL old;
-    if (!r) return;
+    if (!r) {
+        DbgPrint("wkndis: no pool to read the adapter's address; it is not started\n");
+        return FALSE;
+    }
     KeInitializeEvent(&e, NotificationEvent, FALSE);
     r->Kind = WKN_RQ_ADDRESS;
     r->Oid = OID_802_3_PERMANENT_ADDRESS;
@@ -1944,7 +1998,11 @@ static void readAddress(WKN_ADAPTER *a)
     wakeLocked(a);
     KeReleaseSpinLock(&a->Lock, old);
     KeWaitForSingleObject(&e, Executive, KernelMode, FALSE, NULL);
+    status = r->Status;
+    ok = status == WKN_SUCCESS && r->Done >= 6;
     freeRequest(r);
+    if (!ok) DbgPrint("wkndis: the adapter's address could not be read (%08lx); it is not started\n", status);
+    return ok;
 }
 
 static NTSTATUS startAdapter(WKN_ADAPTER *a)
@@ -1952,8 +2010,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     int medium[1] = { 0 };               /* NdisMedium802_3 */
     UINT selected = 0;
     WKN_STATUS open = 0, s;
-    int returned, slot, bind = -1;
-    ULONG generation = 0;
+    int returned, slot;
     KIRQL old;
     if (a->Phase != WKN_PHASE_NEW) return STATUS_INVALID_DEVICE_REQUEST;
     KeAcquireSpinLock(&a->Lock, &old);
@@ -1969,11 +2026,39 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     }
     a->Block.MediaType = 0;
     WkNdisSendInit(&a->Sends, !serialized(a));
-    readAddress(a);
     KeInitializeDpc(&a->HangDpc, hangDpc, a);
     KeAcquireSpinLock(&a->Lock, &old);
+    {                                    /* the address read's time-out (doHang) */
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)a->HangSeconds * 10000000;
+        a->HangSet = TRUE;
+        KeSetTimer(&a->HangTimer, due, &a->HangDpc);
+    }
+    KeReleaseSpinLock(&a->Lock, old);
+    if (!readAddress(a)) {
+        /* Not published to translators: the miniport halted, as a failed
+         * start leaves it; its removal deletes it. */
+        unsigned i;
+        WKN_TIMER *t;
+        KeAcquireSpinLock(&a->Lock, &old);
+        a->Phase = WKN_PHASE_HALTING;
+        if (a->HangSet && KeCancelTimer(&a->HangTimer)) a->HangSet = FALSE;
+        unpostLocked(a, &a->HangItem);
+        KeReleaseSpinLock(&a->Lock, old);
+        ((HALT)a->Driver->Chars.HaltHandler)(ctxOf(a));
+        KeAcquireSpinLock(&a->Lock, &old);
+        a->Phase = WKN_PHASE_HALTED;
+        for (i = 0; i < WKN_TIMER_INLINE; ++i) unpostLocked(a, &a->TimerInline[i].Item);
+        for (t = a->TimerPool; t; t = t->Next) unpostLocked(a, &t->Item);
+        KeReleaseSpinLock(&a->Lock, old);
+        return STATUS_UNSUCCESSFUL;
+    }
+    KeAcquireSpinLock(&a->Lock, &old);
     a->Phase = WKN_PHASE_READY;
-    {                                    /* the hang check, or the time-outs without one */
+    /* The hang check, or the time-outs without one: the timer the address
+     * read armed goes on (a firing queued or in the loop sets it again),
+     * else it is set now. */
+    if (!a->HangSet && !a->HangItem.Queued) {
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)a->HangSeconds * 10000000;
         a->HangSet = TRUE;
@@ -1994,12 +2079,11 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
         int i;
         for (i = 0; i < WKN_MAX_INSTANCES; ++i) if (instances[i].Id == returned) break;
         if (i < WKN_MAX_INSTANCES) {
-            if (instances[i].State == IN_ORPHAN) { bindLocked(i, a); bind = i; generation = instances[i].Generation; }
+            if (instances[i].State == IN_ORPHAN) queueReturnedLocked(i, a);
             else if (instances[i].State == IN_WITHDRAWING) instances[i].PendingReturn = a;
         }
     }
     KeReleaseSpinLock(&hostLock, old);
-    if (bind >= 0) notifyReturned(bind, generation);
     DbgPrint("wkndis: adapter ready, number %d\n", slot == WKN_NONE ? -1 : (int)claims.Adapter[slot].Number);
     return STATUS_SUCCESS;
 }
@@ -2019,6 +2103,7 @@ static void waitFor(WKN_ADAPTER *a, BOOLEAN (*test)(WKN_ADAPTER *a))
 }
 
 static BOOLEAN noCalls(WKN_ADAPTER *a) { return a->Calls == 0; }
+static BOOLEAN returnDelivered(WKN_ADAPTER *a) { return !a->ReturnPending; }
 
 /* Everything given to the miniport settled: the withdrawal taken by the
  * loop, every translator's operation finished and told, nothing in the
@@ -2028,7 +2113,7 @@ static BOOLEAN settled(WKN_ADAPTER *a)
 {
     return a->Phase == WKN_PHASE_WITHDRAWN && !a->WithdrawItem.Queued && !a->OpsOpen && WkNdisSendIdle(&a->Sends) &&
         !a->InMiniport && !a->RequestInMiniport && !a->RequestHead && a->ResetState == WKN_RESET_IDLE && !a->ReplayHead &&
-        !a->RxPending && !a->ReturnsOut;
+        !a->RxPending && !a->ReturnsOut && !a->ReturnPending;
 }
 
 static BOOLEAN finished(WKN_ADAPTER *a) { return quietLocked(a) && a->Entries == 0; }
@@ -2043,8 +2128,8 @@ static BOOLEAN finished(WKN_ADAPTER *a) { return quietLocked(a) && a->Entries ==
 static void stopAdapter(WKN_ADAPTER *a)
 {
     KIRQL old;
-    int index = -1, bind = -1;
-    ULONG generation = 0, newGeneration = 0;
+    int index = -1;
+    ULONG generation = 0;
     WKN_OWNER owner;
     WKN_CLIENT c;
     unsigned i;
@@ -2055,7 +2140,14 @@ static void stopAdapter(WKN_ADAPTER *a)
     run = a->Phase == WKN_PHASE_READY;
     KeReleaseSpinLock(&a->Lock, old);
     if (run) {
-        KeAcquireSpinLock(&hostLock, &old);
+        /* An instance this adapter was given back to has its Returned
+         * before anything of the withdrawal (question 262). */
+        for (;;) {
+            KeAcquireSpinLock(&hostLock, &old);
+            if (!a->Bound || instances[a->Bound - 1].State != IN_RETURNING) break;
+            KeReleaseSpinLock(&hostLock, old);
+            waitFor(a, returnDelivered);
+        }
         a->Admit = FALSE;
         if (a->Slot != WKN_NONE) {
             WkNdisAdapterWithdrawn(&claims, a->Slot);
@@ -2086,11 +2178,10 @@ static void stopAdapter(WKN_ADAPTER *a)
                 ++instances[index].Generation;
                 instances[index].Adapter = NULL;
                 instances[index].State = IN_ORPHAN;
-                if (back) { bindLocked(index, back); bind = index; newGeneration = instances[index].Generation; }
+                if (back) queueReturnedLocked(index, back);
             }
             a->Bound = 0;
             KeReleaseSpinLock(&hostLock, old);
-            if (bind >= 0) notifyReturned(bind, newGeneration);
         }
     } else {
         goto out;                        /* never started, its start failed, or already halted */
@@ -2219,7 +2310,8 @@ static unsigned long hostClaim(int instance, int hasNumber, unsigned number, int
     }
     in->Client = *client;
     if (in->State == IN_BOUND) {
-        a = in->Adapter;
+        /* Its adapter again, if it is the number asked for (WkNdisClaim). */
+        a = WkNdisClaim(&claims, instance, hasNumber, number, exact) != WKN_NONE ? in->Adapter : NULL;
     } else if (in->State == IN_UNBOUND) {
         slot = WkNdisClaim(&claims, instance, hasNumber, number, exact);
         if (slot != WKN_NONE && (a = slotAdapter[slot]) != NULL && a->Admit) bindLocked(index, a);
