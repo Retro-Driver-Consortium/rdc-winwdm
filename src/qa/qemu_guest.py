@@ -1,4 +1,4 @@
-"""Boot an installed x86 guest with a persistent QEMU overlay and the kit floppy."""
+"""Boot an installed x86 guest with a persistent QEMU overlay and a test floppy that carries the kit into it."""
 import argparse
 import json
 import os
@@ -12,6 +12,22 @@ def info(path, env):
     return json.loads(result)
 
 
+def make_test_media(build, edition, image, parser):
+    """A 1.44 MB FAT floppy holding the edition's folder (and the driver host's files beside NT3), made with mtools."""
+    folders = [build / edition]
+    if not folders[0].is_dir():
+        parser.error("%s is not built: run make package in src, or name a floppy image with --media" % folders[0])
+    if image.exists():
+        image.unlink()
+    subprocess.check_call(["mformat", "-C", "-i", str(image), "-f", "1440", "-v", "WDMKIT", "::"])
+    subprocess.check_call(["mcopy", "-s", "-i", str(image), str(folders[0]), "::"])
+    if edition == "NT3":
+        subprocess.check_call(["mmd", "-i", str(image), "::HOST"])
+        for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE"):
+            subprocess.check_call(["mcopy", "-i", str(image), str(build / name), "::HOST"])
+    return image
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     memory = {"win3": 16, "win95": 64, "win98": 64, "win98fe": 96, "nt31": 32,
@@ -20,9 +36,9 @@ def main():
     parser.add_argument("installed_disk", type=Path)
     parser.add_argument("overlay", type=Path, help="create once, reuse after reboot")
     project = Path(__file__).resolve().parents[2]
-    media = project / "bin" / "WINWDM.IMA"
-    parser.add_argument("--media", type=Path, default=media if media.is_file() else
-                        project / "src" / "build" / "WINWDM.IMA")
+    parser.add_argument("--media", type=Path, help="a floppy image of your own to attach instead of the test floppy")
+    parser.add_argument("--edition", choices=("WIN3", "NT3", "DESKTOP"),
+                        help="the edition folder of src/build to put on the test floppy; default: the system's own")
     parser.add_argument("--boot-floppy", type=Path, help="optional raw DOS boot floppy in A:")
     parser.add_argument("--chs", nargs=3, metavar=("CYLS", "HEADS", "SECS"), type=int,
                         help="match the installed IDE drive's BIOS geometry")
@@ -44,7 +60,20 @@ def main():
         bios = cloud / "share/seabios"
         firmware = ["-L", str(cloud / "share/qemu"), "-L", str(bios), "-bios", str(bios / "bios.bin")]
     base = args.installed_disk.resolve(strict=True)
-    media = args.media.resolve(strict=True)
+    if args.media is not None:
+        media = args.media.resolve(strict=True)
+    else:
+        # The kit is shipped as plain files (question 133); this floppy only carries them into the guest.
+        edition = args.edition or {"win3": "WIN3", "nt31": "NT3", "nt35": "NT3", "nt351": "NT3"}.get(args.system, "DESKTOP")
+        overlay_path = args.overlay.resolve()
+        image = overlay_path.with_name(overlay_path.name + ".kit.img")
+        # The test floppy is deleted and made again: never a disk the guest or the launch names.
+        taken = [args.installed_disk.resolve(), overlay_path]
+        if args.boot_floppy is not None:
+            taken.append(args.boot_floppy.resolve())
+        if image in taken:
+            parser.error("%s is also named as a disk; choose another overlay name or give the floppy with --media" % image)
+        media = make_test_media(project / "src" / "build", edition, image, parser)
     overlay = args.overlay.resolve()
     capture = args.usb_audio.resolve() if args.usb_audio is not None else None
     if capture is not None and (capture.exists() or capture == overlay):
