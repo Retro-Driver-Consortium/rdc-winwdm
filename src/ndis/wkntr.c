@@ -306,6 +306,7 @@ static void cbWithdrawn(void *context)
         t->Handle = 0;
     }
     ++t->Generation;                     /* answers asked of the old claim not kept */
+    t->Sweep = 0;                        /* the next claim begins a round of its own */
     if (t->Refused) { t->Refused = 0; t->ResourcesDue = 1; }
     if (t->ResetOwned) {
         t->ResetOwned = 0;
@@ -337,6 +338,7 @@ static void cbReturned(void *context, void *adapter)
     }
     t->State = WKT_BOUND;
     t->Handle = adapter;
+    t->Sweep = 0;
     t->HaveCurrent = 0;
     t->Due |= (unsigned char)(WKT_DUE_ANSWERS | (t->MulticastSet ? WKT_DUE_MULTICAST : 0) |
         (t->LookaheadSet ? WKT_DUE_LOOKAHEAD : 0) | (t->FilterSet ? WKT_DUE_FILTER : 0));
@@ -370,6 +372,27 @@ void WkTrInit(WKT *t, const WKT_SYS *sys, int id, unsigned sysMajor, unsigned sy
 }
 
 #define WKT_STEP_MS 250U
+
+/* The instance's claim ending (newState WKT_IDLE or WKT_STOPPED): no new
+ * issue begins, what was left to the timer is dropped, and the issuer that
+ * may be giving a request (from the timer, a callback or a system call)
+ * has finished with the host before the caller lets the host go. */
+static void quiesce(WKT *t, unsigned char newState)
+{
+    int pumping;
+    lock(t);
+    t->State = newState;
+    t->PumpDue = 0;
+    t->Sweep = 0;
+    unlock(t);
+    for (;;) {
+        lock(t);
+        pumping = t->Pumping;
+        unlock(t);
+        if (!pumping) return;
+        t->Sys->Sleep(t->Sys->Context, 1);
+    }
+}
 
 /* The instance's own requests all free again, after Release, which drops
  * their completions and after which no callback comes; the adapter's
@@ -438,10 +461,11 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
                 /* No address (the adapter withdrawn before it answered): the
                  * system's NDIS is told the adapter's address at once, so the
                  * claim is let go and made again. */
+                quiesce(t, WKT_IDLE);
                 t->Host->Release(t->Id);
+                quiesce(t, WKT_IDLE);    /* whatever a callback before the release began */
                 freeSlots(t);
                 lock(t);
-                t->State = WKT_IDLE;
                 t->Handle = 0;
                 unlock(t);
             } else {
@@ -451,7 +475,9 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
         }
         if (waited >= limit) {
             if (t->Host) {
+                quiesce(t, WKT_IDLE);
                 t->Host->Release(t->Id);
+                quiesce(t, WKT_IDLE);
                 freeSlots(t);
                 t->Host = 0;
                 t->Sys->ReleaseHost(t->Sys->Context);
@@ -474,11 +500,12 @@ void WkTrStop(WKT *t)
 {
     int draining;
     lock(t);
-    t->State = WKT_STOPPED;
     t->Open = 0;
     unlock(t);
+    quiesce(t, WKT_STOPPED);             /* before the host is let go */
     if (t->Host) {
         t->Host->Release(t->Id);         /* no callback runs or comes after it */
+        quiesce(t, WKT_STOPPED);
         freeSlots(t);
         t->Host = 0;
         t->Sys->ReleaseHost(t->Sys->Context);

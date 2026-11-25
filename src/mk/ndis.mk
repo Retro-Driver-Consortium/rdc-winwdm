@@ -43,4 +43,4 @@ MSVC_IMAGES += build/WKNDIS3.SYS build/WKNDIS31.SYS
 imports: build/WKNDIS3.SYS build/WKNDIS31.SYS
 
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@

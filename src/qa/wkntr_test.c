@@ -5,14 +5,20 @@
  * translator gives the system's NDIS. Each scenario names what it checks.
  * Every call into the host and every routine of the system but the lock is
  * checked to come with the instance's lock released, and the lock never to
- * be taken twice.
+ * be taken twice. The lock is a real mutex, held per thread, for the one
+ * scenario that runs two threads (stop-race).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <time.h>
+
+static void nap(long us) { struct timespec d; d.tv_sec = us / 1000000; d.tv_nsec = (us % 1000000) * 1000; nanosleep(&d, 0); }
 #include "../ndis/wkntr.h"
 #include "../ndis/wknimage.h"
 
@@ -38,6 +44,7 @@ typedef struct {
     unsigned char transferred[1600];
     unsigned transferLength;
     int reenter;                         /* Indicate runs WkTrDrain again */
+    int realSleep;                       /* a sleep takes real time (stop-race) */
     char log[4096];                      /* in order: Fnn a frame (its first byte), C an end of frames, Snnnnnnnn a status */
     WKT *t;
 } SYS;
@@ -45,14 +52,16 @@ typedef struct {
 static SYS sys;
 static const WKN_HOST_INTERFACE hostTable;
 
-static void out(void) { if (sys.lockHeld) sys.outboundLocked++; }
-static void fLock(void *c) { (void)c; if (sys.lockHeld) sys.lockTwice++; sys.lockHeld = 1; }
-static void fUnlock(void *c) { (void)c; sys.lockHeld = 0; }
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local int held;          /* this thread holds the instance's lock */
+static void out(void) { if (held) sys.outboundLocked++; }
+static void fLock(void *c) { (void)c; if (held) sys.lockTwice++; pthread_mutex_lock(&mutex); held = 1; }
+static void fUnlock(void *c) { (void)c; held = 0; pthread_mutex_unlock(&mutex); }
 static void fKick(void *c) { (void)c; out(); sys.kicks++; }
 static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
 static void fRelease(void *c) { (void)c; out(); sys.released++; }
 /* A sleep lets the timer run: what an issuer left to WkTrDrain is given. */
-static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; if (sys.t) WkTrDrain(sys.t); }
+static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; if (sys.realSleep) nap(1000); if (sys.t) WkTrDrain(sys.t); }
 static void logf_(const char *text)
 {
     size_t n = strlen(sys.log);
@@ -122,6 +131,8 @@ typedef struct {
     int failCurrent;
     int failPermanentOnTry, failCurrentOnTry; /* the claim try whose address query fails */
     int doneInside;                      /* a set's RequestDone delivered before Request returns */
+    int let;                             /* the instance released: no call may follow */
+    int afterRelease;                    /* calls that did */
 } HOST;
 
 static HOST host;
@@ -145,6 +156,7 @@ static unsigned long answerQuery(unsigned long oid, void *buffer, unsigned long 
 static unsigned long hClaim(int instance, int hasNumber, unsigned number, int exact, const WKN_CLIENT *client, void **adapter)
 {
     out();
+    host.let = 0;
     host.claimInstance = instance;
     host.claimHasNumber = hasNumber;
     host.claimNumber = number;
@@ -163,7 +175,7 @@ static unsigned long hClaim(int instance, int hasNumber, unsigned number, int ex
     return WKN_SUCCESS;
 }
 
-static void hRelease(int instance) { out(); host.releases++; host.releasedId = instance; }
+static void hRelease(int instance) { out(); host.releases++; host.releasedId = instance; host.let = 1; }
 
 static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *buffer, unsigned long length,
     unsigned long *done, unsigned long *needed, void *cookie)
@@ -172,6 +184,7 @@ static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *b
     int i;
     out();
     *done = *needed = 0;
+    if (host.let) host.afterRelease++;
     if (host.onRequest) {
         void (*hook)(unsigned long) = host.onRequest;
         host.onRequest = 0;
@@ -305,7 +318,8 @@ static void common(void)
 {
     CHECK(sys.lockTwice == 0);
     CHECK(sys.outboundLocked == 0);
-    CHECK(sys.lockHeld == 0);
+    CHECK(held == 0);
+    CHECK(host.afterRelease == 0);
 }
 
 /* ------------------------------------------------------------ scenarios */
@@ -893,6 +907,75 @@ static void delayedSet(void)
     common();
 }
 
+/* A second withdrawal and return while the first return's round is still
+ * being given: the new claim begins a round of its own, its settings
+ * before its queries. */
+static void freshRound(void)
+{
+    int i, first;
+    unsigned char m[6];
+    unsigned long r, n;
+    started("fresh-round", 4, 0);
+    host.doneInside = 1;
+    memset(m, 1, 6);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 64) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0xCC0C;
+    host.client->Returned(host.client->Context, host.handle);   /* a share given, four queries left */
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0xDD0D;
+    first = host.reqs;
+    host.client->Returned(host.client->Context, host.handle);
+    for (i = 0; i < 3; ++i) WkTrDrain(tr);
+    CHECK(host.reqs - first == 8);
+    CHECK(host.req[first].oid == WKT_OID_802_3_MULTICAST_LIST && host.req[first + 1].oid == WKT_OID_GEN_CURRENT_LOOKAHEAD &&
+        host.req[first + 2].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER && host.req[first + 3].oid == WKT_OID_802_3_PERMANENT_ADDRESS);
+    common();
+}
+
+/* The halt while the timer's issuer is inside the host's Request: the
+ * release waits for it, and nothing reaches the host after the release. */
+static volatile int paused, resume;
+static void pauseHere(unsigned long oid)
+{
+    (void)oid;
+    paused = 1;
+    while (!resume) nap(1000);
+}
+static void *drainThread(void *arg) { (void)arg; WkTrDrain(tr); return 0; }
+static void *stopThread(void *arg) { (void)arg; WkTrStop(tr); return 0; }
+
+static void stopRace(void)
+{
+    pthread_t a, b;
+    int i, releasesWhilePaused;
+    started("stop-race", 4, 0);
+    host.doneInside = 1;
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0xEE0E;
+    host.client->Returned(host.client->Context, host.handle);   /* a share given, the rest left to the timer */
+    sys.realSleep = 1;
+    paused = resume = 0;
+    host.onRequest = pauseHere;
+    pthread_create(&a, 0, drainThread, 0);
+    for (i = 0; i < 5000 && !paused; ++i) nap(1000);
+    CHECK(paused);
+    pthread_create(&b, 0, stopThread, 0);
+    nap(100000);
+    releasesWhilePaused = host.releases;
+    resume = 1;
+    pthread_join(a, 0);
+    pthread_join(b, 0);
+    CHECK(releasesWhilePaused == 0);     /* the release waited for the issuer */
+    CHECK(host.releases == 1 && sys.released == 1);
+    WkTrDrain(tr);
+    sys.realSleep = 0;
+    common();
+}
+
 /* A withdrawal while a reset's call is still being made, the host then
  * refusing the old handle: no reset end is told for a reset never pending. */
 static void withdrawInReset(void)
@@ -1033,6 +1116,8 @@ int main(void)
     retryForgets();
     refreshPressure();
     fairRounds();
+    freshRound();
+    stopRace();
     delayedSet();
     resets();
     stop();
