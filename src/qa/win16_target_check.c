@@ -2,7 +2,7 @@
  * /install=<version> operates the actual wizard. After restarting Windows,
  * /check=<version> uses the same live VxD entry points as WINWDM Info. */
 #include "kit.h"
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 static HWND waitForButton(const char *caption)

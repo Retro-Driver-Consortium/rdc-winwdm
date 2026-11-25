@@ -1,7 +1,7 @@
 /* Play distinct channel tones on one named AC'97 or USB audio endpoint. */
 #include <windows.h>
 #include <mmsystem.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 #define SAMPLE_RATE 48000U

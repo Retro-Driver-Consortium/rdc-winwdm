@@ -1,7 +1,7 @@
 /* /remove invokes the registered uninstaller. /open-remove also verifies removal
  * with Info open, and /verify checks the file and registration after a restart. */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR args, int show)

@@ -1,5 +1,7 @@
 system nt_dll initinstance terminstance
 option quiet
+# The entry point: rt/rtstart.c's, which calls LibMain (design record 0023).
+option start='_WkStartDll@12'
 runtime windows=3.10
 export DriverProc='_DriverProc@20'
 export wodMessage='_wodMessage@20'

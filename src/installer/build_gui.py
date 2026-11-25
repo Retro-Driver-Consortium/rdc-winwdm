@@ -1,4 +1,9 @@
-"""Build the English Program Manager and Explorer editions from the same GUI."""
+"""Build the English Program Manager and Explorer editions from the same GUI.
+
+Each program links the run time of rt/ (design record 0023), built by the
+Makefile's rt target first, and nothing of Open Watcom's library: -zl, -s,
+"option nodefaultlibs", the start-up from rt/ and rt/'s library; a link
+map is written beside each object for installer/check_rt.py."""
 import os
 import shutil
 import subprocess
@@ -24,15 +29,19 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
-            run(cc,"-zq","-bt="+target,* (["-ml","-zw","-2"] if win16 else ["-3r"]),
-                "-i="+str(root/"include"),"-i="+str(root/"gui"),"-d"+define,
+            run(cc,"-zq","-bt="+target,* (["-ml","-zw","-2"] if win16 else ["-3r"]),"-zl","-s",
+                "-i="+str(root/"rt"),"-i="+str(root/"include"),"-i="+str(root/"gui"),"-d"+define,
                 "-fo="+str(obj),root/"gui"/(src+".c"),env=env)
         exe=dest/(role+".EXE")
         commands=["system "+("windows" if win16 else "nt_win"),
-                  "option quiet,stack=16000","name "+str(exe)]
+                  "option quiet,nodefaultlibs,stack=16000","name "+str(exe),
+                  "option map="+str(objdir/"link.map")]
         if win16: commands.append("option version=3.0")
-        else: commands.append("runtime windows=3.10")
-        commands.extend("file "+str(o) for o in objects)
+        else: commands+=["runtime windows=3.10","option start=_wstart_","option dosseg"]
+        rt=out/"rt"
+        startup=rt/("gui16.obj" if win16 else "gui32.obj")
+        commands.extend("file "+str(o) for o in [startup]+objects)
+        commands.append("library "+str(rt/("wkrt16.lib" if win16 else "wkrt32.lib")))
         response=objdir/"link.lnk"; response.write_text("\n".join(commands)+"\n")
         run("wlink","@"+str(response),env=env)
         if role!="NTSVC":

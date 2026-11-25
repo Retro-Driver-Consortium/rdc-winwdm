@@ -2,7 +2,7 @@
  * /test takes A:\\HDA026.SYS, /ich takes A:\\ICHAUD.SYS. */
 #include <windows.h>
 #include <winsvc.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)

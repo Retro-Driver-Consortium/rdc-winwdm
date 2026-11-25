@@ -1,0 +1,24 @@
+check_rt selftest: 4 cases, 0 failures
+ok build/KITCHK.map: 6 modules (4 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/UNTEST.map: 6 modules (4 from the run time), libraries kernel32.lib, user32.lib, advapi32.lib, wkrt32.lib
+ok build/PMCHECK.map: 6 modules (4 from the run time), libraries kernel32.lib, user32.lib, wkrt32.lib
+ok build/HDALOAD.map: 6 modules (4 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/W9DEVS.map: 6 modules (4 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/ICHWAVE.map: 6 modules (4 from the run time), libraries kernel32.lib, wkrt32.lib, winmm.lib
+ok build/PCTEST.map: 6 modules (4 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/VENDTEST.map: 6 modules (4 from the run time), libraries kernel32.lib, user32.lib, advapi32.lib, wkrt32.lib
+ok build/NTCHECK.map: 6 modules (4 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/W16CHECK.map: 9 modules (5 from the run time), libraries windows.lib, wkrt16.lib
+ok build/HOSTCTL.map: 9 modules (7 from the run time), libraries kernel32.lib, advapi32.lib, wkrt32.lib
+ok build/LOADTEST.map: 7 modules (5 from the run time), libraries kernel32.lib, wkrt32.lib
+ok build/WAVETEST.map: 9 modules (7 from the run time), libraries kernel32.lib, wkrt32.lib, winmm.lib
+ok build/QAAGENT.map: 7 modules (5 from the run time), libraries kernel32.lib, user32.lib, advapi32.lib, wkrt32.lib
+ok build/RTTEST.map: 12 modules (10 from the run time), libraries kernel32.lib, wkrt32.lib
+ok build/WDMWAVE.map: 4 modules (2 from the run time), libraries kernel32.lib, user32.lib, advapi32.lib, wkrt32.lib
+ok build/obj/WIN3/INFO/link.map: 4 modules (0 from the run time), libraries windows.lib
+ok build/obj/WIN3/SETUP/link.map: 12 modules (5 from the run time), libraries windows.lib, wkrt16.lib
+ok build/obj/WIN3/UNINST/link.map: 12 modules (5 from the run time), libraries windows.lib, wkrt16.lib
+ok build/obj/NT3/INFO/link.map: 6 modules (1 from the run time), libraries kernel32.lib, user32.lib, gdi32.lib, advapi32.lib, comdlg32.lib, wkrt32.lib
+ok build/obj/NT3/SETUP/link.map: 12 modules (5 from the run time), libraries kernel32.lib, user32.lib, gdi32.lib, advapi32.lib, wkrt32.lib
+ok build/obj/NT3/UNINST/link.map: 12 modules (5 from the run time), libraries kernel32.lib, user32.lib, gdi32.lib, advapi32.lib, wkrt32.lib
+ok build/obj/NT3/NTSVC/link.map: 5 modules (0 from the run time), libraries kernel32.lib, advapi32.lib

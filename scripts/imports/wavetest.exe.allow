@@ -1,44 +1,26 @@
 # wavetest.exe.allow: the imports of src/build/WAVETEST.EXE, the wave test program (scripts/check-imports.py; the format in README.md here).
-# Drafted with check-imports.py --report from the image built from source at commit 9d06ab2.
+# Redrafted with check-imports.py --report from the image built from source with the run time of src/rt
+# in place of Open Watcom's (design record 0023, section 6); first drafted at commit 9d06ab2.
 # Whether the systems it runs on export each name is not read by this check (README.md here).
 
 kernel32.dll!CloseHandle
 kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA
 kernel32.dll!ExitProcess
-kernel32.dll!FlushFileBuffers
-kernel32.dll!GetACP
-kernel32.dll!GetCPInfo
 kernel32.dll!GetCommandLineA
-kernel32.dll!GetCommandLineW
-kernel32.dll!GetCurrentThreadId
-kernel32.dll!GetFileType
 kernel32.dll!GetLastError
-kernel32.dll!GetModuleFileNameA
-kernel32.dll!GetModuleFileNameW
-kernel32.dll!GetModuleHandleA
-kernel32.dll!GetOEMCP
 kernel32.dll!GetPrivateProfileStringA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
 kernel32.dll!GetTickCount
-kernel32.dll!GetVersion
 kernel32.dll!LoadLibraryA
-kernel32.dll!MultiByteToWideChar
-kernel32.dll!SetConsoleCtrlHandler
-kernel32.dll!SetEnvironmentVariableA
+kernel32.dll!ReadFile
 kernel32.dll!SetFilePointer
-kernel32.dll!SetStdHandle
-kernel32.dll!SetUnhandledExceptionFilter
 kernel32.dll!Sleep
-kernel32.dll!UnhandledExceptionFilter
 kernel32.dll!VirtualAlloc
 kernel32.dll!VirtualFree
-kernel32.dll!VirtualQuery
 kernel32.dll!WaitForSingleObject
-kernel32.dll!WideCharToMultiByte
 kernel32.dll!WriteFile
-user32.dll!CharUpperA
 winmm.dll!sndPlaySoundA
 winmm.dll!waveInAddBuffer
 winmm.dll!waveInClose

@@ -1,0 +1,57 @@
+# The Win16 and Win32 programs without Open Watcom's runtime
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Roadmap task 0.10, design record 0023: what was run for the run time of `src/rt` and the programs rebuilt with it, and what was observed. Each build and run was made once: single readings. No guest was run (section 7).
+
+## 1. The tools
+
+The toolchain of [build-reproduction.md](build-reproduction.md), section 1 (MinGW-w64 GCC 13.2.0 and its headers for the kernel images; Open Watcom 2 at commit `7fc05beace33da698a26e252e02c639c6e470620`, its `binl64` tools, for the programs and the run time), NASM 3.01 and JWlink of [vmm-stage-2.md](vmm-stage-2.md), section 1, all run under WSL 2 on Ubuntu 26.04, with `make` in `src` of a copy of the branch's working tree. The Win32 programs of sections 5 and 6 were run on the build host itself, a Windows 11 x64 machine (32-bit programs under its WOW64 layer): not a target system of this repository.
+
+## 2. The runtime calls before the change
+
+Every program compiled from `dev` at `b4a3a8a` (its programs' sources and their build are the same at this branch's base, `33c28af`: `git diff --stat b4a3a8a 33c28af` touches only `src/qa/host_resolve.py` and `src/qa/vxd_export_tables.py` there) with its build's flags and `-zl -s`, linked with the linker's system for it, no runtime and `option undefsok`; the names the linker reported undefined (`W1028`), per program: [programs-runtime/inventory.txt](programs-runtime/inventory.txt). The names, 55 in all with the start-up names `_wstart_`, `_cstart_`, `__argc` and `__DLLstart_`, are design record 0023's section 3.
+
+## 3. The build and the checks
+
+At this branch's tip, in the copy: `make imports rt-check check`, then `check-imports.py` over `build/NT3` and `build/WIN3` (the package's images; `imports-package` needs NSIS, which the build host lacks).
+
+- **The link maps** (`check_rt.py`, 23 maps: the 16 programs of `mk/gui.mk` and the 7 of `build_gui.py`): every one `ok`, each module an object of its link line or of `wkrt32.lib` or `wkrt16.lib`, the other libraries giving none; the self-test, 4 cases, 0 failures: [programs-runtime/rt-check.txt](programs-runtime/rt-check.txt). `WIN3/INFO.EXE` and `NT3/NTSVC.EXE` take no module of the run time but the start-up.
+- **The import lists:** `make imports`, 20 images, 0 failed; the package's folders, 19 images, 0 failed: [programs-runtime/imports.txt](programs-runtime/imports.txt).
+- **`make check`:** the host tests and the self-tests of the Makefile pass, `check_rt.py`'s among them (the build's log, not tracked).
+
+The rebuilt programs, this build (a Win32 image's bytes carry the link time stamp, so another build differs there):
+
+| File | Size | SHA-256 | `bin/`'s size |
+|---|---|---|---|
+| `WIN3/SETUP.EXE` | 15974 | `3784afd4fd932265ca1b08763df47e2b50061a3338f60d75fba52668ed2f00da` | 28878 |
+| `WIN3/INFO.EXE` | 5958 | `4eec48172fe32b522da7be54dd290004a9a4619b79b0e9061b56ece86b39d3f9` | 7026 |
+| `WIN3/UNINST.EXE` | 15600 | `5180e07c350da42693e368297c4317b12f1948b196bd639276af3c7bb2446b5d` | 28498 |
+| `NT3/SETUP.EXE` | 17920 | `d5c5990546cf6798717bcececac8ed49eb1f7ba135340ce8f26ea84fe3198dbc` | 44032 |
+| `NT3/INFO.EXE` | 15872 | `d7ca5c531b60be215c217f2058adf2943ece6b48034a68b358092d8181f29ad1` | 34304 |
+| `NT3/UNINST.EXE` | 17408 | `36514bea76f4ab4b8ff6181958db28564750b5a34ba3c0e82dfe62fd3460f442` | 43520 |
+| `NT3/NTSVC.EXE` | 4608 | `72cf6aa2970d1505f077ca78176a4315cac59053406cf8ee5f8bfe944d7cf29a` | (not in `bin/`) |
+| `KITCHK.EXE` | 9216 | `e3ecbb23095935674cd8088e3dd205a69984b1e9a432a43dc0c179706c533d6c` | 33280 |
+| `HOSTCTL.EXE` | 36864 | `918b9c5d6fcc7df86abaf6af664b1f7fba37b4623c7781c54140c5c61c562da6` | 70656 |
+| `WAVETEST.EXE` | 13824 | `681f81f9e5858a5b6e0d72c441d127a94b59621f8fc081e494a3ab732c9c42ed` | 45056 |
+| `WDMWAVE.DLL` | 15360 | `f258ed3478d49d81884d169eace9701a1392f6f94046bb5e50ef44d0b7b9f8c0` | 36352 |
+
+Without `option dosseg` the linker wrote a Win32 program's uninitialized data into the file (`HOSTCTL.EXE` 460800 bytes, its `DGROUP` section's raw size `69200h` against `2000h` in a build with the runtime); with it, the uninitialized data is left out, as before. `mk/gui.mk` and `build_gui.py` give it on every Win32 link.
+
+## 4. The import lists
+
+Each list's rows, before (drafted from the images linked with the runtime) and after (redrafted from this build's): `nt3-info.exe` 106 and 84, `nt3-setup.exe` 122 and 93, `nt3-uninst.exe` 122 and 93, `nt3-ntsvc.exe` 45 and 22, `kitchk.exe` 39 and 19, `hostctl.exe` 67 and 45, `wavetest.exe` 60 and 41, `wdmwave.dll` 68 and 38, `win3-info.exe` 52 and 50, `win3-setup.exe` 77 and 70, `win3-uninst.exe` 77 and 70. Every row after is a row before, but `kernel32.dll!ReadFile` in `kitchk.exe` and `wavetest.exe`, a row of `nt3-setup.exe`'s list before (compared with `comm` over the sorted rows). None of the lists before held `kernel!#102` (`DOS3Call`).
+
+## 5. The run time's host test
+
+`RTTEST.EXE` (`src/qa/rt_test.c`) run on the build host from a scratch folder: 70 checks, 0 failures, with no argument and with the arguments `"a b" plain` (each printed back as given): [programs-runtime/rttest.txt](programs-runtime/rttest.txt). Four altered copies of the run time, each built and run the same way, each failed it (exit 1, one failure each, the check that names the altered part): the remainder's high dword of `__U8D` zeroed, a lone zero digit dropped by the formatter, text mode writing LF alone, and the search's attribute filter off: [programs-runtime/altered.txt](programs-runtime/altered.txt).
+
+## 6. The programs on the build host, and the Win16 headers
+
+- `WAVETEST` (its usage, exit 2), `WAVETEST driver WDMWAVE.DLL` (the DLL loaded through its new entry, `wodMessage` and `widMessage` found and called, 0 devices: no driver host there), `HOSTCTL tree` (`open WDMHOST failed, error 2`, as [build-reproduction.md](build-reproduction.md), section 4, read of the earlier build), `LOADTEST` (its usage) and `LOADTEST nosuch.sys` (`cannot open nosuch.sys`): [programs-runtime/host-runs.txt](programs-runtime/host-runs.txt).
+- The NE headers of the three rebuilt Win16 programs beside `bin/WIN3`'s: the flags (`0302h`), heap (1024), stack (16000), target system and expected Windows version (`0300h`) the same; the data segment is now the first segment and the code the second, and `SETUP.EXE` and `UNINST.EXE` import one module fewer (`KEYBOARD`, whose one row the runtime brought): [programs-runtime/ne-headers.txt](programs-runtime/ne-headers.txt). The data group starts with the start-up's 16 bytes for `InitTask` (`_NULL BEGDATA DGROUP 0001:0000 00000010` in each map).
+- The windowed programs were not run on the build host: Setup and Uninstall change the system they run on.
+
+## 7. Not read
+
+No guest. The readings task 0.10 asks for (design record 0023, section 8.3) are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1, 3.51 and 4.0 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.

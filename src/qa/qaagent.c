@@ -3,7 +3,7 @@
  * directory with the output in OUT.TXT, copies that output to COM1 and shuts
  * the guest down (unless a file named NOSHUT is present). */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 static HANDLE com = INVALID_HANDLE_VALUE;

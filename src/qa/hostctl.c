@@ -50,7 +50,7 @@
  */
 #include <windows.h>
 #include <winioctl.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>

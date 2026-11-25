@@ -1,6 +1,6 @@
 /* Capture the device instance and class records created by Win9x Plug and Play. */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 static void printValue(FILE *report, HKEY key, const char *name)
