@@ -8,7 +8,7 @@ Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` after the last 
 
 NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads. `makensis` was run twice, by the maintainers' own run: on the script as it stands, and with `/DWITH_NDIS`. Its verbosity option is not recorded here; the page and section counts below are those the run's logs print.
 
-Because makensis on Windows refuses the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
+Because makensis on Windows was reported to refuse the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`; that diagnostic is from the run's notes and is not in the logs of the two successful compiles), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
 
 ## 2. Observed
 
@@ -21,6 +21,6 @@ The extra page and section of the second build are the components page and the N
 
 ## 3. Open
 
-- The forward-slash paths: makensis on Windows does not take them, so the script builds as it stands where `README.md` builds it (Linux) and needs its `../` paths in backslash form on a Windows build host. Whether the Linux build takes the backslash form was not read, so the script is left as it is and the difference is open.
+- The forward-slash paths: the Windows check compiled a scratch copy with the quoted relative paths normalised to backslashes. Neither the script as it stands on Linux, where `README.md` builds it, nor the backslash form on Linux was checked, so the script is left as it is and the difference is open.
 - Not read: the installer's behaviour in a guest, the NDIS section's off-by-default state on the components page, the error path of the NDIS section and `.onInstFailed`, the uninstaller; the real inputs; the patched i386 stubs.
-- The run's string search for the components page text found nothing in either installer, and a search for "WINWDM", which both contain, found nothing either: the script sets `SetCompressor zlib`, so a search of the file cannot see its strings. The result does not say the page is absent and does not show that it is present; the page and section counts above are the evidence that a fifth page and a second section exist, and that the page is the components page and what it shows were not seen (design record 0031, section 4).
+- The run's string search for the components page text found nothing in either installer, and a search for "WINWDM", which both contain, found nothing either: the script sets `SetCompressor zlib`, and these raw searches cannot establish whether the page is present or absent. The result does not say the page is absent and does not show that it is present; the page and section counts above are the evidence that a fifth page and a second section exist, and that the page is the components page and what it shows were not seen (design record 0031, section 4).
