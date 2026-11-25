@@ -1,0 +1,15 @@
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: WKLIBU.SYS, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\WKLIBU.SYS
+wklib library: DllInitialize
+WINWDM loader: library WKLIBT.SYS loaded, DllInitialize succeeded
+WINWDM PnP: WKLIBU.SYS: map status 00000000, 20480 bytes at C5416000, 2 imports, 0 missing
+WINWDM PnP: WKLIBU.SYS: DriverEntry with System\CurrentControlSet\Services\Class\USB\0000
+wklib driver: DriverEntry
+WINWDM PnP: WKLIBU.SYS: DriverEntry returned e00f0111
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: not started (DriverEntry or imports failed)
+WINWDM: the file worker made
