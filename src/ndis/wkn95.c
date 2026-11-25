@@ -498,6 +498,10 @@ static W95STATUS W95API mpInitialize(W95STATUS *openError, unsigned *selected, i
     else if (host->Find(address, &number) != WKN_SUCCESS) reason = 3;
     else if ((s = host->Claim(a->Instance, 1, number, 1, &a->Client, &a->Adapter)) != WKN_SUCCESS) reason = 4;
     if (reason) {
+        /* A failed claim may still hold the instance's record in the host
+         * (wkndis.c, hostClaim): given back, so that failures cannot use up
+         * the host's instances. */
+        if (reason == 4) host->Release(a->Instance);
         NdisWriteErrorLogEntry(handle, W95_ERROR_ADAPTER_NOT_FOUND, 1, reason);
         NdisFreeMemory(a, sizeof(*a), 0);
         return WKN_ADAPTER_NOT_FOUND;

@@ -244,16 +244,34 @@ static unsigned long hFind(const unsigned char a[6], unsigned *number)
     if (findAnswer == WKN_SUCCESS) *number = !memcmp(a, nodeAddress[1], 6) ? 7 : 3;
     return findAnswer;
 }
+/* Instances the host keeps a record of, as hostClaim keeps one for a claim
+ * that fails; at most 8 (WKN_MAX_INSTANCES). */
+static int reserved[8];
+static int reserve(int instance)
+{
+    int i;
+    for (i = 0; i < 8; ++i) if (reserved[i] == instance) return 1;
+    for (i = 0; i < 8; ++i) if (!reserved[i]) { reserved[i] = instance; return 1; }
+    return 0;
+}
 static unsigned long hClaim(int instance, int hasNumber, unsigned number, int exact, const WKN_CLIENT *c, void **adapter)
 {
     claimInstance = instance; claimHasNumber = hasNumber; claimNumber = number; claimExact = exact;
+    if (!reserve(instance)) return WKN_RESOURCES;
     if (claimAnswer != WKN_SUCCESS) return claimAnswer;
     client = *c;
     claimed = 1;
     *adapter = (void *)0x1234;
     return WKN_SUCCESS;
 }
-static void hRelease(int instance) { CHECK(instance == claimInstance && inNdis); released = 1; claimed = 0; }
+static void hRelease(int instance)
+{
+    int i;
+    CHECK(instance == claimInstance && inNdis);
+    for (i = 0; i < 8; ++i) if (reserved[i] == instance) reserved[i] = 0;
+    released = 1;
+    claimed = 0;
+}
 static unsigned long sendAnswer = WKN_PENDING;
 static unsigned char sentFrame[16][1600];
 static unsigned sentLength[16], sentCount;
@@ -431,7 +449,16 @@ static void initializeFailures(void)
     freshWorld(); findAnswer = WKN_ADAPTER_NOT_FOUND;
     CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 3);
     freshWorld(); claimAnswer = WKN_ADAPTER_NOT_FOUND;
-    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 4);
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 4 && released);
+    /* failed claims, more than the host has instances, leave none held */
+    {
+        int i;
+        for (i = 0; i < 12; ++i) CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 4);
+        claimAnswer = WKN_SUCCESS;
+        CHECK(initialize() == WKN_SUCCESS);
+        halt();
+        for (i = 0; i < 8; ++i) CHECK(!reserved[i]);
+    }
     freshWorld(); failAllocate = 1;
     CHECK(initialize() == WKN_RESOURCES);
     CHECK(allocations == before);

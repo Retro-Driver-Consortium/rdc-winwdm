@@ -6,9 +6,9 @@ What was run for the Windows 95 translator of design record 0030 (roadmap task 6
 
 ## 1. The translator's host test
 
-`src/qa/wkn95_test.c` builds `src/ndis/wkn95.c` for the build host (GCC, `-Wall -Wextra -Werror`) over a fake of what Windows 95 gives the translator: `NDIS.VXD`'s names, the VMM's `Get_VMM_Version` and `Get_DDB`, CONFIGMG's tree of device nodes with each node's software and hardware values, and a fake host interface. One processor, as Windows 95 has: the host's callbacks are made by the test from outside the system's NDIS, and every call of the fake NDIS that gives the system something (send, request and reset completions, frames, statuses, resources) counts a fault when it is made outside a handler or the timer, or with the translator's lock held; the translator's timer runs only when the test fires it. What it checks is listed at the head of the file: the NDIS 3.0 registration with all thirteen handlers; a node's address from its id, in either case, nothing else taken; the host refused without `WDMKIT`'s descriptor, on a VMM before 4.0, without its signature, version or `Find`; the node found by the instance's mark in its software or hardware branch, the mark written empty again, a mark found only on a node of another device or on two nodes refused (`NDIS_STATUS_ADAPTER_NOT_FOUND`, error log reasons 2, 3 and 4); the adapter found by the node's address and claimed with its number, exactly; sends copied whole from a packet of two buffers and completed to the system only from the timer and in the order given, though the host completed them out of order; a 65th send refused for resources and `NdisMSendResourcesAvailable` given once one completes; a send the host refuses failed at once; the driver version answered 3.0 without the host, MAC options `8000008Fh` given to the system as `0Fh`, a query and a set completed from the timer with their statuses, the host's `NDIS_STATUS_ADAPTER_REMOVED` given as `NDIS_STATUS_FAILURE`, a stale completion ignored; a frame indicated with its whole look-ahead and its transfer copied from the byte after the header at the offset asked, a transfer past the end cut to the frame, a runt not taken, the seventeenth frame waiting dropped, nothing indicated while the block has no filter; media connect not given to NDIS 3.1, a reset start given, the status completion given once; a reset passed and completed from the timer with no addressing reset, one in progress answered done; after `Withdrawn` sends and requests failed; the halt releasing the claim before anything else, then completing, in order, a send still out (failed), a send whose completion was queued (its own status) and another still out (failed); every allocation given back.
+`src/qa/wkn95_test.c` builds `src/ndis/wkn95.c` for the build host (GCC, `-Wall -Wextra -Werror`) over a fake of what Windows 95 gives the translator: `NDIS.VXD`'s names, the VMM's `Get_VMM_Version` and `Get_DDB`, CONFIGMG's tree of device nodes with each node's software and hardware values, and a fake host interface. One processor, as Windows 95 has: the host's callbacks are made by the test from outside the system's NDIS, and every call of the fake NDIS that gives the system something (send, request and reset completions, frames, statuses, resources) counts a fault when it is made outside a handler or the timer, or with the translator's lock held; the translator's timer runs only when the test fires it. What it checks is listed at the head of the file: the NDIS 3.0 registration with all thirteen handlers; a node's address from its id, in either case, nothing else taken; the host refused without `WDMKIT`'s descriptor, on a VMM before 4.0, without its signature, version or `Find`; the node found by the instance's mark in its software or hardware branch, the mark written empty again, a mark found only on a node of another device or on two nodes refused (`NDIS_STATUS_ADAPTER_NOT_FOUND`, error log reasons 2, 3 and 4); a failed claim given back to the host, so that twelve failed initializations in a row, more than the host's eight instances, leave none held and the next one succeeds; the adapter found by the node's address and claimed with its number, exactly; sends copied whole from a packet of two buffers and completed to the system only from the timer and in the order given, though the host completed them out of order; a 65th send refused for resources and `NdisMSendResourcesAvailable` given once one completes; a send the host refuses failed at once; the driver version answered 3.0 without the host, MAC options `8000008Fh` given to the system as `0Fh`, a query and a set completed from the timer with their statuses, the host's `NDIS_STATUS_ADAPTER_REMOVED` given as `NDIS_STATUS_FAILURE`, a stale completion ignored; a frame indicated with its whole look-ahead and its transfer copied from the byte after the header at the offset asked, a transfer past the end cut to the frame, a runt not taken, the seventeenth frame waiting dropped, nothing indicated while the block has no filter; media connect not given to NDIS 3.1, a reset start given, the status completion given once; a reset passed and completed from the timer with no addressing reset, one in progress answered done; after `Withdrawn` sends and requests failed; the halt releasing the claim before anything else, then completing, in order, a send still out (failed), a send whose completion was queued (its own status) and another still out (failed); every allocation given back. The halt's giving of queued frames, statuses and request or reset completions is not exercised; only sends are.
 
-`make check` (`src/Makefile`, on the build host under Linux): `wkn95_test: 1402 checks, 0 failures`.
+`make check` (`src/Makefile`, on the build host under Linux): `wkn95_test: 1509 checks, 0 failures`.
 
 ## 2. The host's device nodes
 
@@ -18,7 +18,7 @@ What was run for the Windows 95 translator of design record 0030 (roadmap task 6
 
 ## 3. Altered copies
 
-Each copy changes one rule in a copy outside the tree, is built with the tree's test, and must fail it. Of `src/ndis/wkn95.c`, against `wkn95_test` (1402 checks in the unaltered test):
+Each copy changes one rule in a copy outside the tree, is built with the tree's test, and must fail it. Of `src/ndis/wkn95.c`, against `wkn95_test` (1509 checks in the unaltered test):
 
 | Copy | Result |
 |---|---|
@@ -29,16 +29,17 @@ Each copy changes one rule in a copy outside the tree, is built with the tree's 
 | the claim not exact | 2 failures |
 | the halt leaving sends out | 1 failure |
 | the mark left in the key | 2 failures |
-| two nodes with the mark trusted | 2 failures |
+| two nodes with the mark trusted | 3 failures |
 | the driver version asked of the miniport | 3 failures |
 | a transfer from the frame's start, not the look-ahead's | 2 failures |
 | a full table not reported when room comes back | 2 failures |
 | the hardware branch not read for the mark | the test killed by signal 11 (inferred: the initialization it expects failed, and a later step used the instance never made) |
-| a host without `Find` taken | 2 failures |
+| a host without `Find` taken | 3 failures |
 | the removal status passed to NDIS 3.1 unchanged | 3 failures |
 | a reset in progress passed on as a failure | 1 failure |
+| a failed claim not given back to the host | the test killed by signal 6 (inferred: the host's instances used up, the initialization that should succeed failed, and a later step used the instance never made) |
 
-`15 of 15 altered copies caught`. Of `src/ndis/wkndisnode.c`, against `wkndis_test 24 win95-nodes`, and of `ndispure.c`'s `WkNdisFindAddress`, against `ndis_pure_test`:
+`16 of 16 altered copies caught`. Of `src/ndis/wkndisnode.c`, against `wkndis_test 24 win95-nodes`, and of `ndispure.c`'s `WkNdisFindAddress`, against `ndis_pure_test`:
 
 | Copy | Result |
 |---|---|
@@ -51,11 +52,11 @@ Each copy changes one rule in a copy outside the tree, is built with the tree's 
 | a gone adapter's child still reported | `win95-nodes` failing |
 | a held adapter found before a free one | `ndis_pure_test`: 2 failures |
 
-`8 of 8 altered copies caught`. These copies were run on the source before one cast was added to `wkn95.c` for MSVC 6.0 (`findHost`'s copy of the anchor's address, a `const` qualifier MSVC warned of); nothing else differs.
+`8 of 8 altered copies caught`. Both sets were run on the source as committed, the failed claim's release included.
 
 ## 4. The images and their imports
 
-Built on the Windows build host from this branch's tree with MSVC 6.0, by `build_msvc.py`'s group `ndis`, into a folder of its own: `python -I -B src/installer/build_msvc.py --src <the tree's src> --out <a folder> --msvc <MSVC600> --w2kddk <the 2000 DDK> --nt4ddk <the NT 4.0 DDK's ddk folder> --nasm <nasm.exe> ndis`: `build_msvc: ndis done`, no warning under `-W3 -WX` (the first run stopped at the warning the cast above answers). It builds `WKNDIS.SYS` with `wkndisnode.c` among its objects, then `WKNDIS95.SYS`: `wkn95.c` and `ndispure.c` with the driver flags, the local fill routine, `wkn95vmm.asm` by NASM, linked as the other kernel images with the 2000 DDK's `ndis.lib`.
+Built on the Windows build host from this branch's tree with MSVC 6.0, by `build_msvc.py`'s group `ndis`, into a folder of its own: `python -I -B src/installer/build_msvc.py --src <the tree's src> --out <a folder> --msvc <MSVC600> --w2kddk <the 2000 DDK> --nt4ddk <the NT 4.0 DDK's ddk folder> --nasm <nasm.exe> ndis`: `build_msvc: ndis done`, no warning under `-W3 -WX` (a first run stopped at MSVC 6.0's warning of a `const` qualifier in `findHost`, answered by a cast), and again, with the same result and the same import counts below, from the source as committed after the failed claim's release was added. It builds `WKNDIS.SYS` with `wkndisnode.c` among its objects, then `WKNDIS95.SYS`: `wkn95.c` and `ndispure.c` with the driver flags, the local fill routine, `wkn95vmm.asm` by NASM, linked as the other kernel images with the 2000 DDK's `ndis.lib`.
 
 `scripts/check-imports.py` on both: `ok ...WKNDIS95.SYS: 23 imports, list wkndis95.sys.allow`, every one of `ndis.sys`; `ok ...WKNDIS.SYS: 36 imports, list wkndis.sys.allow`, the two new ones `ntoskrnl.exe!IoInvalidateDeviceRelations` and `ntoskrnl.exe!ObfReferenceObject`, both among the names `WINWDM.386` and `WDMHOST.SYS` supply (`src/kernel/vxd_hio.c` and `vxd_obj.c`; `src/host/hkernel2.c` and `hkernel.c`). `WKNDIS.SYS`'s export table, read from the image: 64 names, `WkNdisNodes` the last after `WkNdisAnchor`. Each of the 23 names of `WKNDIS95.SYS`'s list appears in the Windows 95 DDK's `DEBUG/NDIS.VXD` (SHA-256 `bf63b0031933ef69ddf6db891dc5b74c72986e177f11cd527304a12bc6d17143`) as a string, all within one run of names from `NdisAcquireSpinLock` to `WRITE_REGISTER_ULONG` that holds the kernel's and HAL's names beside NDIS's (`KeAcquireSpinLock`, `READ_PORT_UCHAR`), read as its table of the names it gives an image of the NT format (inferred from that content); that is the debug build of the DDK, not the system's retail file, and not read on a system.
 
