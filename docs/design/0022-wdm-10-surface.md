@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its sources are the maintainers' answer to question 121. Question 122 is decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 5), not as the maintainers' pick.
+**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its sources are the maintainers' answer to question 121. Question 122 is decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
 
 ## 1. What this record is
 
@@ -59,7 +59,7 @@ The kit's `WDM.LIB` imports 336 names from those two modules. 320 are in both li
 
 The kit's `wdm.h` spells 251 of the 320. The other 69 are the C run-time names, the formats, `Exfi386InterlockedExchangeUlong`, `IoRegisterShutdownNotification`, `NtClose`, `RtlRaiseException`, `RtlUnwind` and `ZwPowerInformation`. The library imports them, but that header declares none of them under its own name. Calling forms come from the header where it has them, as record 0005 takes them from the Windows 2000 DDK's.
 
-The two remainders of section 3.2 are not in the floor. The 16 names only in the kit are WDM 1.10's where 1.10 has them (record 0005 measures them there). The 104 names only in the first edition are not part of any `wdm.lib`.
+The two remainders of section 3.2 are not in the floor. The 16 names only in the kit are WDM 1.10's where 1.10 has them (record 0005 measures them there). The 104 names only in the first edition are not imported by the 1.0 kit's `wdm.lib`; a later kit's may import some of them (`RtlxUnicodeStringToAnsiSize` and `Mm64BitPhysicalAddress` are among the names record 0005 counts as WDM 1.10's additions).
 
 ## 4. Each backend's coverage (task 1.2)
 
@@ -111,7 +111,7 @@ The five are structured exceptions. Record 0007 stops at its load check, which r
 
 - `KeSaveFloatingPointState` and `KeRestoreFloatingPointState` refuse (`STATUS_ILLEGAL_FLOAT_CONTEXT`). A driver must look at the answer (question 43).
 - Structured exceptions: the five names of section 4.2, not implemented.
-- The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`) are implemented by record 0008 and host-tested, with guest readings still to take. Issue 0001 is open: the image that carries them stops before `Init_Complete` on Windows 95 OSR2 in QEMU, cause not found. That issue affects every name on that system until it is closed.
+- The five file names (`IoCreateFile`, `ZwCreateFile`, `ZwReadFile`, `ZwWriteFile`, `ZwQueryInformationFile`) are implemented by record 0008 and host-tested, with guest readings still to take. Issue 0001 is open: the image that carries them stopped before `Init_Complete` on Windows 95 OSR2 in QEMU, cause not found, so with that image no driver was started there. Until it is closed, the Windows 95 column rests on the readings taken before the file services came in.
 
 Everything else is implemented by name; record 0005, section 3.6, lists what was read against the 98 SE DDK's documentation.
 
@@ -154,4 +154,4 @@ The surface and its coverage are readings of files and source on the build host.
 ## 6. Questions
 
 - **121** (sources): answered by the maintainers, as section 2 gives it.
-- **122** (what the floor is): (a) the names both the kit's library and the first edition give; (b) the kit's library alone; (c) both lists joined. **Recommended: (a).** A driver linked against the 1.0 kit that imports a name of (b)'s 16 does not load on the edition that defined the level. A name of (c)'s 104 is one that no `wdm.lib` lets a driver import. Decided under the maintainers' standing instruction: (a); delegated.
+- **122** (what the floor is): (a) the names both the kit's library and the first edition give; (b) the kit's library alone; (c) both lists joined. **Recommended: (a).** A driver linked against the 1.0 kit that imports a name of (b)'s 16 does not load on the edition that defined the level. A name of (c)'s 104 is one the 1.0 kit's `wdm.lib` does not let a driver import. Decided under the maintainers' standing instruction: (a); delegated.
