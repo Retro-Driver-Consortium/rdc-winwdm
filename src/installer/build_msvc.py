@@ -317,7 +317,9 @@ class Build:
                         o = o[:-len('.o')] + '.obj'
                     elif o.endswith('.o'):
                         o = o[:-len('.o')] + '.obj'
-                    objs.append(os.path.join(self.obj, o[len('build/'):].replace('/', os.sep)))
+                    # Relative to the object folder, where JWlink runs: a
+                    # folder name with a space would split an absolute path.
+                    objs.append(o[len('build/'):].replace('/', os.sep))
                 line = 'file ' + ','.join(objs)
             lines.append(line)
         path = os.path.join(self.obj, name)
