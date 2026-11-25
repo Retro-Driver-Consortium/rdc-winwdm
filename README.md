@@ -131,6 +131,14 @@ The native QA executable `bin/KITCHK.EXE /pci=1.00` requires the named target an
 
 From the WINWDM directory in the provisioned cloud workspace, run `sh src/installer/cloud-build.sh` to rebuild the kit, verify the installer folders and stage the deliverables in `bin/`. Set `WDM_TOOLS` if the provisioned tool tree was moved.
 
+The kernel images (`WINWDM.SYS` and the `W1xx.SYS` targets, `WDMHOST.SYS`, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, `WINWDM.386` and the `W1xx.386` targets) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script:
+
+```
+python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> nt class host tests selftest vmm
+```
+
+Each kit may be given instead by `WK_MSVC6`, `WK_W2KDDK`, `WK_NT4DDK`, `WK_NASM` and `WK_JWLINK`; a missing kit stops the script. The kits: MSVC 6.0 (`cl` 12.00.8804), the Windows 2000 DDK 5.00.2195, the Windows NT 4.0 DDK 4.00.1381, NASM 3.02 for Windows and JWlink 1.9beta 13 built for Windows with Open Watcom 2 from https://github.com/JWasm/JWlink at commit `0613199039ec83adab3a9422523eabb991b7131b`, with line 80 of `c/libr.c` changed from `unsigned long` to `size_t`; `docs/references/README.md` gives their hashes. The script writes the images into `src/build` under the names Make uses, the test image `src/build/kitload/WINWDM.386` among them; when Make runs on another host, copy that folder there before the next step. Until the GCC rules of the kernel images are taken out of the Makefile, Make can still build them with MinGW-w64 as below.
+
 Install GNU Make, a host C compiler, Python 3, i686 MinGW-w64 GCC/binutils and DDK headers, NASM, JWlink, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
 
 ```sh

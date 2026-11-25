@@ -14,7 +14,7 @@ Named by the imported tree and not yet recorded with a SHA-256:
 | `KsPinDataIntersection` | `README.md`, "Kernel Streaming on native NT" | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-kspindataintersection |
 | QEMU's `pci-testdev` specification | `README.md`, "PCI test device" | https://www.qemu.org/docs/master/specs/pci-testdev.html |
 
-The WDM 1.0 surface of roadmap task 1.1 and the NDIS documents of design record 0002 are recorded here, each with its SHA-256, when a record first cites a section of them. The toolchain's sources (NSIS 3.11, Open Watcom, JWlink) are named in `README.md`, "Build on Linux", and are recorded with their versions and hashes by roadmap task 0.7.
+The WDM 1.0 surface of roadmap task 1.1 and the NDIS documents of design record 0002 are recorded here, each with its SHA-256, when a record first cites a section of them. The toolchain's sources (NSIS 3.11, Open Watcom, JWlink) are named in `README.md`, "Build on Linux", and are recorded with their versions and hashes by roadmap task 0.7; the kits of the kernel images, below.
 
 ## The Windows 98 Second Edition DDK, for the VMM backend's second stage
 
@@ -118,5 +118,28 @@ The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 
 | `inc/ddk/ndis.h` | the Windows 2000 DDK above, 5.00.2195 (its `inc/ddk/ntddk.h` of the hash recorded above) | `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483` | the NDIS 5.0 declarations: `BINARY_COMPATIBLE` for x86 miniports, the layout of the part of `NDIS_MINIPORT_BLOCK` that macros reach, `NDIS_PACKET`, `NDIS_PACKET_PRIVATE`, `NDIS_SPIN_LOCK`, `NDIS_TIMER`, `NDIS_MINIPORT_TIMER`, the miniport characteristics |
 
 Each host system's own NDIS documents are not held; the host versions of record 0030, section 3.6, are as RLTKLAN 1.1 states them, cited there with the hashes of its files.
+
+## The kernel images' kits (design record 0028)
+
+The kernel images and the test drivers are built with these kits by `src/installer/build_msvc.py` on a Windows build host (`README.md`, "Build on Linux"). None is tracked; the files below are the ones whose hashes the record reads, each in the kit as rdc-usb-windows records it (file, version, SHA-256 and source in its `docs/build-and-test.md`).
+
+| File | Kit | SHA-256 |
+|---|---|---|
+| `VC98/BIN/CL.EXE` (`cl` 12.00.8804) | MSVC 6.0 (`MSVC600.zip`) | `1bf99f206271ecdbd13da2829192ea2c02e2a44c740b8d72935d5d9cb753b156` |
+| `VC98/BIN/LINK.EXE` | the same | `9672e578fdfaa43bdb8e9c16071682988665cb90bba2904bf02f6a5576d8ffbc` |
+| `VC98/BIN/LIB.EXE` | the same | `2a2b5c23b1ca784f6b62fdd2e9d29ce10bc85e95f47117bda03767f02d68f2f6` |
+| `inc/wdm.h` | the Windows 2000 DDK above, 5.00.2195 | `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85` |
+| `inc/ddk/ntddk.h` | the same | `dbe255b02daeaeb9b2b0f01186782f6eeafea62b6e37e79b4a077200e75310d4` |
+| `inc/ks.h` | the same | `48c999f605262b1ce58335c285735c8a6f4fbfb9b696b5da82cf003866f5bf49` |
+| `inc/portcls.h` | the same | `5b2e60e4996352acb5341a4d9f7744655429e46f92af01846847f3016c5f1c59` |
+| `inc/usbdi.h` | the same | `9bae54984cb0a16e61f5310fb943cb899729f948ca0ed680ee12aff655e4736f` |
+| `libfre/i386/usbd.lib` | the same | `80ebb4b92b5962cb6d7512743c6ff003250f205d6b8aa6712a96bf53c86f44d0` |
+| `ddk/inc/ntddk.h` | the Windows NT 4.0 DDK, 4.00.1381 (`winnt40-ddk-4.00.1381.iso`) | `b05518d5d2009dccebe4b5523cba342687c1e8f6d6cdd4f78fe4a42ed816b799` |
+| `ddk/lib/i386/free/ntoskrnl.lib` | the same | `f70bd66cd5a2740349311b20a0e666947bd5994d7bb3b43dd29fd697d50b7125` |
+| `ddk/lib/i386/free/hal.lib` | the same | `0e92f70f59d4a9df5cb269a1e606907e8e4b12b034bcbc76f66c30af80c25041` |
+| `ddk/lib/i386/free/scsiport.lib` | the same | `c2468dcb492353d6ccb8a0501742044be839579a7934a8e9a1ec2c6fb8f28069` |
+| `nasm.exe` | NASM 3.02 for Windows, the build rdc-usb-windows records | `04ec2385879f7e1c45dbe76c4020970555de48eeb97c23f59620ede061328f51` |
+
+JWlink for Windows is built from source, not fetched as a binary (record 0028, section 4.2; question 197): https://github.com/JWasm/JWlink at commit `0613199039ec83adab3a9422523eabb991b7131b`, the archive of that commit SHA-256 `24d0cc5235d54eccf92b7edfa08b494d2c8a13e4930caa665af830a3984a2210`, built by `wmake` of the archive's own makefile with Open Watcom 2's Windows tools, line 80 of `c/libr.c` changed from `unsigned long` to `size_t` (the file's SHA-256 `82c43c3d41cc9180ff35e6c217e19c6192169ac62afa412dac841c84b4e40521` before, `75febdf8b288c5582c1e3bf0150976eb9da6800247c6b0c199723c5586b9bc76` after). The executable: 306176 bytes, banner "JWlink Version 1.9beta 13", SHA-256 `0e6fbcb520744ae2c41f5dc1da5bb2b6b7f18c5edfdb687beb1aafa13bde0c0f` (`docs/testing/kernel-images-msvc.md`, section 8).
 
 To check a copy: `sha256sum <file>`, or `certutil -hashfile <file> SHA256`.
