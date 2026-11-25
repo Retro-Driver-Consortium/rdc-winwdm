@@ -37,3 +37,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0025](0025-vmm-stage-2-names.md) | The second stage's names beyond WDM 1.0: what Windows 98 Second Edition gives, in task 3.2's groups | proposed | 3.2 |
 | [0026](0026-winusb-beside-the-host.md) | WINUSB's NT driver beside the driver host: one controller, one stack | proposed | 4.4 |
 | [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | proposed | 0.7 |
+| [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | proposed | 6.2, 6.3, 6.4, 6.5 |
