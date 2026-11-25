@@ -25,8 +25,8 @@ GROUP is one of:
               the link maps) and the SDK's winwdm-vmm.lib: the C objects by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
-    ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030): not
-              written yet; it stops, saying so
+    ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), with
+              its exports from ndis/wkndis.def and host/hmath.asm's helpers
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -58,7 +58,7 @@ import pe_checksum  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
-ASSEMBLING = ['host', 'tests', 'selftest']
+ASSEMBLING = ['host', 'tests', 'selftest', 'ndis']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -212,28 +212,35 @@ class Build:
         0028, section 4.7): each row External=Internal @ordinal, the external
         name the GCC image exports (the @N taken off where --kill-at takes it
         off), the routine's decorated name, and the ordinal GNU ld gives it,
-        the exports numbered in the order of their names."""
+        the exports numbered in the order of their names. A row marked DATA
+        (a variable) keeps the mark; a ; line is a comment."""
         rows = []
         with open(os.path.join(self.src, source), encoding='ascii') as f:
             for line in f:
                 line = line.strip()
-                if not line or line.upper().startswith(('LIBRARY', 'EXPORTS')):
+                if not line or line.startswith(';') or line.upper().startswith(('LIBRARY', 'EXPORTS')):
                     continue
+                data = ''
+                if line.endswith(' DATA'):
+                    line, data = line[:-len(' DATA')].rstrip(), ' DATA'
                 if '=' in line:
                     external, internal = line.split('=', 1)
                     external = external.strip('"')
                 else:
                     internal = line
                     external = line.split('@', 1)[0]
-                rows.append((external, internal))
+                rows.append((external, internal, data))
         rows.sort(key=lambda r: r[0].encode('ascii'))
         path = os.path.join(self.obj, name)
         with open(path, 'w', encoding='ascii', newline='\r\n') as f:
             f.write('EXPORTS\n')
-            for i, (external, internal) in enumerate(rows, 1):
-                # link reads the internal name as the object's symbol: the C
-                # name's leading underscore written out.
-                f.write('    %s=_%s @%d\n' % (external, internal, i))
+            for i, (external, internal, data) in enumerate(rows, 1):
+                # link reads a decorated (stdcall) internal name as the
+                # object's symbol, the C name's leading underscore written
+                # out, and adds the underscore itself to a plain (cdecl or
+                # data) one.
+                symbol = '_' + internal if '@' in internal else internal
+                f.write('    %s=%s @%d%s\n' % (external, symbol, i, data))
         return path
 
     def link_exports(self, image, objs, libs, deffile):
@@ -428,19 +435,31 @@ class Build:
 
     def group_ndis(self):
         """WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), a kernel
-        library of the native subsystem like the host's other libraries. Not
-        written until its source is in the tree; what it is to do: compile
-        src/ndis/wkndis.c and src/ndis/ndispure.c with the host's flags (C89);
-        link with entry DriverEntry against the NT 4.0 DDK's ntoskrnl.lib and
-        hal.lib, exporting from src/ndis/wkndis.def by a .def of
-        External=Internal rows (stdcall names undecorated, WkNdisAnchor as
-        DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them); its
-        image held to scripts/imports/wkndis.sys.allow; its name added to
-        mk/ndis.mk's MSVC_IMAGES. The Makefile builds no image."""
-        source = os.path.join(self.src, 'ndis', 'wkndis.c')
-        if not os.path.isfile(source):
-            raise SystemExit('build_msvc: ndis: no src/ndis/wkndis.c in this tree (design record 0030)')
-        raise SystemExit('build_msvc: ndis: the group is not written yet (design record 0030)')
+        library of the native subsystem like the host's other libraries
+        (src/mk/ndis.mk): src/ndis/wkndis.c and src/ndis/ndispure.c with the
+        DDK flags, as the class modules are, the local fill routine and the
+        driver host's 64-bit helpers (host/hmath.asm, host/hmathc.c) they
+        link; entry DriverEntry, against the 2000 DDK's ntoskrnl.lib and
+        hal.lib; its exports from src/ndis/wkndis.def under the names GNU ld
+        gives them with --kill-at (stdcall names undecorated, WkNdisAnchor as
+        DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them). The
+        image is held to scripts/imports/wkndis.sys.allow by make imports."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'ndis'), exist_ok=True)
+        objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
+                self.cc('ndis/ndispure', 'ndis/ndispure.c', self.ddk()),
+                self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
+                # The timers' 64-bit due times: MSVC calls _allmul, which GCC
+                # does inline; the driver host's helpers, as WKGATE.SYS links.
+                self.cc('ndis/hmathc', 'host/hmathc.c', self.driver())]
+        self.check_compiled()
+        objs.append(self.asm('ndis/hmath', 'host/hmath.asm'))
+        # The 2000 DDK's libraries, as the test drivers link: the NT 4.0
+        # DDK's ntoskrnl.lib lacks the WDM names it imports
+        # (IoOpenDeviceRegistryKey, PoCallDriver, PoStartNextPowerIrp),
+        # which WINWDM provides.
+        w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
+        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
 
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),

@@ -12,6 +12,10 @@
 
 CHECK_TESTS += build/ndis_pure_test build/wkndis_test
 
+# WKNDIS.SYS, built by build_msvc.py (group ndis); held to its import list by
+# make imports (mk/bld.mk).
+MSVC_IMAGES += build/WKNDIS.SYS
+
 build/ndis/layout.o: ndis/ndislayout.c ndis/wkndisabi.h ndis/ndispure.h | build/ndis
 	$(CC32) $(DRIVER_CFLAGS) -std=gnu11 -c $< -o $@
 
