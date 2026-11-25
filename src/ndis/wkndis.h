@@ -14,6 +14,14 @@
 #include "ndispure.h"
 #include "wkndisif.h"
 
+/* As kernel/wkddk.h has it for the other images: the Windows 2000 DDK
+ * imports KeInitializeSpinLock, which the import list does not hold; a zero
+ * lock is unlocked. */
+#if defined(_MSC_VER)
+#undef KeInitializeSpinLock
+#define KeInitializeSpinLock(lock) ((void)(*(lock) = 0))
+#endif
+
 typedef unsigned int UINT, *PUINT;
 typedef ULONG WKN_STATUS;
 
@@ -74,6 +82,7 @@ typedef struct _WKN_SEND {
     BOOLEAN Completed;                   /* Item queued by the miniport's completion */
     WKN_STATUS CompleteStatus;
     ULONG ResetGeneration;               /* the adapter's when given to the miniport */
+    ULONG GivenTick;                     /* the adapter's hang tick when given */
     WKN_OWNER Owner;
     PVOID Cookie;
     PMDL Mdl;
@@ -95,6 +104,7 @@ typedef struct _WKN_REQUEST {
     WKN_STATUS Status;
     ULONG Oid, Length, Done, Needed;
     ULONG ResetGeneration;
+    ULONG GivenTick;                     /* the adapter's hang tick when given */
     WKN_OWNER Owner;
     PVOID Cookie;
     PVOID UserBuffer;
@@ -116,6 +126,7 @@ typedef struct _WKN_RX {
     WKN_WORK Item;
     struct _WKN_RX *Next;                /* the transfers pending */
     UCHAR State;
+    BOOLEAN InHandler;                   /* the transfer handler not yet returned */
     WKN_STATUS TransferStatus;
     ULONG Transferred;
     WKN_PACKET *Packet;
@@ -185,6 +196,7 @@ typedef struct _WKN_ADAPTER {
     BOOLEAN ResetCompleted, ResetAddressing;
     WKN_STATUS ResetStatus;
     ULONG ResetGeneration;
+    ULONG HangTick;                      /* hang timer firings taken by the loop */
     WKN_RESET_WAITER *ResetWaiters, *ResetServing;
     WKN_WORK ResetItem;
     BOOLEAN FilterSaved, LookaheadSaved;

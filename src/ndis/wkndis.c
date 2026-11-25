@@ -26,6 +26,8 @@
 #define OID_GEN_CURRENT_LOOKAHEAD     0x0001010FUL
 #define OID_802_3_PERMANENT_ADDRESS   0x01010101UL
 #define OID_802_3_MULTICAST_LIST      0x01010103UL
+#define NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT  0x01UL
+#define NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT 0x02UL
 #define NDIS_ATTRIBUTE_DESERIALIZE    0x20UL
 
 typedef WKN_STATUS (NDISAPI *INITIALIZE)(WKN_STATUS *openError, PUINT selected, int *media, UINT count,
@@ -384,7 +386,7 @@ VOID NDISAPI NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID handle, PVOID fun
             a->TimerPool = r;
             KeReleaseSpinLock(&a->Lock, old);
         } else {
-            DbgPrint("wkndis: no record for a miniport timer; it runs from its DPC\n");
+            DbgPrint("wkndis: no record for a miniport timer; its DPC runs it as the loop\n");
         }
     }
     exitMiniport(a);
@@ -395,16 +397,29 @@ static VOID NTAPI miniportTimerDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     WKN_MINIPORT_TIMER *t = context;
     WKN_ADAPTER *a = enterMiniport(t->Miniport);
     WKN_TIMER *r = NULL;
+    BOOLEAN run = FALSE;
     (void)dpc;
-    if (!a) return;                      /* its adapter gone: a timer its halt left set */
-    KeAcquireSpinLockAtDpcLevel(&a->Lock);
-    if (a->Phase != WKN_PHASE_HALTED) {
+    if (!a) return;
+    for (;;) {
+        KeAcquireSpinLockAtDpcLevel(&a->Lock);
+        if (a->Phase == WKN_PHASE_HALTED) break;
         r = timerOfLocked(a, t);
-        if (r) postLocked(a, &r->Item, WKN_W_TIMER);
+        if (r) { postLocked(a, &r->Item, WKN_W_TIMER); break; }
+        /* No record (no pool when it was initialized): this DPC runs the
+         * function as the loop, taking the loop's mark, after the processor
+         * that runs the loop now has let it go, so that the miniport is
+         * still entered by one caller (question 249). */
+        if (!a->Running) { a->Running = TRUE; run = TRUE; break; }
+        KeReleaseSpinLockFromDpcLevel(&a->Lock);
     }
     KeReleaseSpinLockFromDpcLevel(&a->Lock);
-    if (!r && a->Phase != WKN_PHASE_HALTED)
+    if (run) {
         ((TIMERFUNCTION)t->MiniportTimerFunction)(a1, t->MiniportTimerContext, a2, NULL);
+        KeAcquireSpinLockAtDpcLevel(&a->Lock);
+        a->Running = FALSE;
+        wakeLocked(a);                   /* what was queued while it ran */
+        KeReleaseSpinLockFromDpcLevel(&a->Lock);
+    }
     exitMiniport(a);
 }
 
@@ -843,9 +858,15 @@ static void finishRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
 }
 
 /* What a successful set of an addressing OID leaves to replay after an
- * addressing reset; the adapter's lock held. */
+ * addressing reset, and a failed replay's status made the reset's, so that
+ * its ResetDone does not report settings it could not give back (question
+ * 250); the adapter's lock held. */
 static void keepAddressingLocked(WKN_ADAPTER *a, WKN_REQUEST *r)
 {
+    if (r->Kind == WKN_RQ_REPLAY && r->Status != WKN_SUCCESS && a->ResetStatus == WKN_SUCCESS) {
+        a->ResetStatus = r->Status;
+        DbgPrint("wkndis: replay of OID %08lx after a reset failed (%08lx)\n", r->Oid, r->Status);
+    }
     if (!r->Set || r->Status != WKN_SUCCESS || r->Kind != WKN_RQ_TRANSLATOR) return;
     if (r->Oid == OID_GEN_CURRENT_PACKET_FILTER && r->Length >= 4) { copy(&a->Filter, r->Data, 4); a->FilterSaved = TRUE; }
     else if (r->Oid == OID_GEN_CURRENT_LOOKAHEAD && r->Length >= 4) { copy(&a->Lookahead, r->Data, 4); a->LookaheadSaved = TRUE; }
@@ -884,7 +905,11 @@ static void queueReplaysLocked(WKN_ADAPTER *a)
         /* Pool under the adapter's lock: at DISPATCH_LEVEL from nonpaged
          * pool, which a spin lock allows. */
         WKN_REQUEST *r = newRequest(lengths[i]);
-        if (!r) { DbgPrint("wkndis: no pool to replay OID %08lx after a reset\n", oids[i]); continue; }
+        if (!r) {
+            DbgPrint("wkndis: no pool to replay OID %08lx after a reset\n", oids[i]);
+            a->ResetStatus = WKN_RESOURCES;  /* the reset reported failed (question 250) */
+            continue;
+        }
         r->Kind = WKN_RQ_REPLAY;
         r->Set = TRUE;
         r->Oid = oids[i];
@@ -957,8 +982,9 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
     while (sends) {
         WKN_SEND *n = sends->Next;
         KIRQL old;
-        /* An abandoned send's record stays (Abandoned) until the halt, so
-         * that the miniport's late completion of it is recognised. */
+        /* An abandoned send's record stays (Abandoned) until a completion
+         * naming its packet or the halt, so that the miniport's late
+         * completion of it is recognised. */
         WKN_CLIENT c;
         if (beginCallback(sends->Owner, TRUE, &c)) {
             if (c.SendDone) c.SendDone(c.Context, sends->Cookie, WKN_REQUEST_ABORTED);
@@ -1026,16 +1052,41 @@ static void doReturns(WKN_ADAPTER *a)
     KeReleaseSpinLock(&a->Lock, old);
 }
 
+/* Whether the miniport, having no hang check, holds a send (a serialized
+ * miniport's) or a request it was given at least two hang periods ago,
+ * unless its attributes say to ignore such time-outs (question 248); the
+ * adapter's lock held. */
+static BOOLEAN timedOutLocked(WKN_ADAPTER *a)
+{
+    WKN_SEND *s;
+    if (!(a->Attributes & NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT) && a->RequestInMiniport &&
+        a->HangTick - a->RequestInMiniport->GivenTick >= 3)
+        return TRUE;
+    if (!serialized(a) || (a->Attributes & NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT)) return FALSE;
+    for (s = a->InMiniport; s; s = s->Next)
+        if (!s->Completed && a->HangTick - s->GivenTick >= 3) return TRUE;
+    return FALSE;
+}
+
 /* The hang check, one of the miniport's handlers; a TRUE answer asks for a
- * reset unless one is already asked or running. Set again while the adapter
- * is ready. */
+ * reset unless one is already asked or running. A miniport without one is
+ * reset when it holds a send or request past the time-out instead. Set
+ * again while the adapter is ready. */
 static void doHang(WKN_ADAPTER *a)
 {
     KIRQL old;
     BOOLEAN check;
+    BOOLEAN hung = FALSE;
     KeAcquireSpinLock(&a->Lock, &old);
+    ++a->HangTick;
     check = a->Phase == WKN_PHASE_READY && a->ResetState == WKN_RESET_IDLE && a->Driver->Chars.CheckForHangHandler;
+    if (a->Phase == WKN_PHASE_READY && a->ResetState == WKN_RESET_IDLE && !a->Driver->Chars.CheckForHangHandler &&
+        a->Driver->Chars.ResetHandler && timedOutLocked(a)) {
+        a->ResetState = WKN_RESET_WANTED;
+        hung = TRUE;
+    }
     KeReleaseSpinLock(&a->Lock, old);
+    if (hung) DbgPrint("wkndis: a send or request held past the time-out; the miniport is reset\n");
     if (check && ((CHECKFORHANG)a->Driver->Chars.CheckForHangHandler)(ctxOf(a)) && a->Driver->Chars.ResetHandler) {
         KeAcquireSpinLock(&a->Lock, &old);
         if (a->Phase == WKN_PHASE_READY && a->ResetState == WKN_RESET_IDLE) a->ResetState = WKN_RESET_WANTED;
@@ -1284,6 +1335,7 @@ static void giveRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
     KeAcquireSpinLock(&a->Lock, &old);
     r->State = WKN_OP_IN_MINIPORT;
     r->ResetGeneration = a->ResetGeneration;
+    r->GivenTick = a->HangTick;
     a->RequestInMiniport = r;
     KeReleaseSpinLock(&a->Lock, old);
     st = h(ctxOf(a), r->Oid, r->Data, r->Length, &r->Done, &r->Needed);
@@ -1314,6 +1366,7 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
     KeAcquireSpinLock(&a->Lock, &old);
     s->State = WKN_OP_IN_HANDLER;
     s->ResetGeneration = a->ResetGeneration;
+    s->GivenTick = a->HangTick;
     s->Next = a->InMiniport;
     a->InMiniport = s;
     KeReleaseSpinLock(&a->Lock, old);
@@ -1597,20 +1650,27 @@ static VOID NDISAPI ethIndicate(PVOID filter, PVOID receiveContext, PCHAR addres
     rx->Packet->Private.Count = 1;
     rx->Packet->Private.TotalLength = rx->Expect;
     rx->State = WKN_RX_TRANSFER;
+    rx->InHandler = TRUE;
     KeAcquireSpinLock(&a->Lock, &old);
     ++a->RxPending;
     rx->Next = a->Transfers;
     a->Transfers = rx;
     KeReleaseSpinLock(&a->Lock, old);
+    /* Called here, inside the miniport's own indication, as NDIS calls it
+     * for a protocol's NdisTransferData, not by the loop. A completion that
+     * comes before the handler returns settles the record but leaves it to
+     * be queued here, so that the loop never frees it while the handler
+     * runs; the first of the answer and the completion counts. */
     s = ((TRANSFERDATA)a->Driver->Chars.TransferDataHandler)(rx->Packet, &transferred, ctxOf(a), receiveContext,
         lookaheadSize, rx->Expect);
     KeAcquireSpinLock(&a->Lock, &old);
+    rx->InHandler = FALSE;
     if (s != WKN_PENDING && rx->State == WKN_RX_TRANSFER) {
         rx->State = WKN_RX_WHOLE;
         rx->TransferStatus = s;
         rx->Transferred = transferred;
-        postLocked(a, &rx->Item, WKN_W_TRANSFER_DONE);
     }
+    if (rx->State == WKN_RX_WHOLE) postLocked(a, &rx->Item, WKN_W_TRANSFER_DONE);
     KeReleaseSpinLock(&a->Lock, old);
     exitMiniport(a);
 }
@@ -1638,7 +1698,7 @@ static VOID NDISAPI tdComplete(PVOID handle, WKN_PACKET *packet, WKN_STATUS stat
         rx->State = WKN_RX_WHOLE;
         rx->TransferStatus = status;
         rx->Transferred = transferred;
-        postLocked(a, &rx->Item, WKN_W_TRANSFER_DONE);
+        if (!rx->InHandler) postLocked(a, &rx->Item, WKN_W_TRANSFER_DONE);
     }
     KeReleaseSpinLock(&a->Lock, old);
     exitMiniport(a);
@@ -1909,7 +1969,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     KeInitializeDpc(&a->HangDpc, hangDpc, a);
     KeAcquireSpinLock(&a->Lock, &old);
     a->Phase = WKN_PHASE_READY;
-    if (a->Driver->Chars.CheckForHangHandler) {
+    {                                    /* the hang check, or the time-outs without one */
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)a->HangSeconds * 10000000;
         a->HangSet = TRUE;
@@ -2207,6 +2267,12 @@ static unsigned long hostRequest(void *adapter, int set, unsigned long oid, void
     BOOLEAN taken = FALSE;
     *done = *needed = 0;
     if (!a) return WKN_ADAPTER_REMOVED;
+    /* A multicast list longer than an addressing reset can give back is
+     * refused before the miniport sees it (question 250). */
+    if (set && oid == OID_802_3_MULTICAST_LIST && length > WKN_MULTICAST_MAX * 6) {
+        leaveCall(a);
+        return WKN_MULTICAST_FULL;
+    }
     r = newRequest(length);
     if (!r) { leaveCall(a); return WKN_RESOURCES; }
     r->Kind = WKN_RQ_TRANSLATOR;
