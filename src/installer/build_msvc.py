@@ -414,6 +414,9 @@ class Build:
             raise SystemExit('build_msvc: no host/hmath.asm (design record 0028, section 4.9)')
         os.makedirs(os.path.dirname(hmath), exist_ok=True)
         self.asm(os.path.join('host', 'hmath'), 'host/hmath.asm')
+        # With --keep-going an assembly that failed is only listed: stop
+        # before an object of an earlier build is rewritten or linked.
+        self.check_compiled()
         self.res(hmath)
         lnk = self.vmm_lnk('vxd-msvc.lnk')
         for tid, image in images:
