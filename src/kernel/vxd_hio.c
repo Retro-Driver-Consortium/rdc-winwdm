@@ -437,7 +437,7 @@ static BOOLEAN describeOutput(PIRP irp, PVOID buffer, ULONG length)
 static PIRP NTAPI ioBuildDeviceIoControlRequest(ULONG code, PDEVICE_OBJECT device, PVOID input, ULONG inputLength,
     PVOID output, ULONG outputLength, BOOLEAN internal, PKEVENT event, PIO_STATUS_BLOCK iosb)
 {
-    PIRP irp = builtIrp(device, internal ? IRP_MJ_INTERNAL_DEVICE_CONTROL : IRP_MJ_DEVICE_CONTROL, event, iosb, TRUE);
+    PIRP irp = builtIrp(device, (UCHAR)(internal ? IRP_MJ_INTERNAL_DEVICE_CONTROL : IRP_MJ_DEVICE_CONTROL), event, iosb, TRUE);
     PIO_STACK_LOCATION next;
     if (!irp) return NULL;
     next = irp->Tail.Overlay.CurrentStackLocation - 1;
@@ -481,7 +481,7 @@ fail:
 static PIRP buildFsd(UCHAR major, PDEVICE_OBJECT device, PVOID buffer, ULONG length, PLARGE_INTEGER offset,
     PKEVENT event, PIO_STATUS_BLOCK iosb)
 {
-    PIRP irp = builtIrp(device, major, event, iosb, event != NULL);
+    PIRP irp = builtIrp(device, major, event, iosb, (BOOLEAN)(event != NULL));
     PIO_STACK_LOCATION next;
     if (!irp) return NULL;
     next = irp->Tail.Overlay.CurrentStackLocation - 1;

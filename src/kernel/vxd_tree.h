@@ -16,23 +16,23 @@
 /* Each member has the arguments and result of the CONFIGMG service of its
  * name (vxd_vmm.h, WkCm*). */
 typedef struct WK_TREE {
-    WK_CONFIGRET (*LocateDevNode)(WK_DEVNODE *devnode, const char *id, unsigned long flags);
-    WK_CONFIGRET (*GetDeviceID)(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
-    WK_CONFIGRET (*CreateDevNode)(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
-    WK_CONFIGRET (*RemoveSubTree)(WK_DEVNODE devnode, unsigned long flags);
-    WK_CONFIGRET (*RegisterDeviceDriver)(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
+    WK_CONFIGRET (WK_CDECL *LocateDevNode)(WK_DEVNODE *devnode, const char *id, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *GetDeviceID)(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *CreateDevNode)(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *RemoveSubTree)(WK_DEVNODE devnode, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *RegisterDeviceDriver)(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
         unsigned long refData, unsigned long flags);
-    WK_CONFIGRET (*RegisterEnumerator)(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);
-    WK_CONFIGRET (*GetAllocLogConf)(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags);
-    WK_CONFIGRET (*ReadRegistryValue)(WK_DEVNODE devnode, const char *subkey, const char *name,
+    WK_CONFIGRET (WK_CDECL *RegisterEnumerator)(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *GetAllocLogConf)(WK_CMCONFIG *config, WK_DEVNODE devnode, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *ReadRegistryValue)(WK_DEVNODE devnode, const char *subkey, const char *name,
         unsigned long type, void *buffer, unsigned long *length, unsigned long flags);
-    WK_CONFIGRET (*WriteRegistryValue)(WK_DEVNODE devnode, const char *subkey, const char *name,
+    WK_CONFIGRET (WK_CDECL *WriteRegistryValue)(WK_DEVNODE devnode, const char *subkey, const char *name,
         unsigned long type, const void *buffer, unsigned long length, unsigned long flags);
-    WK_CONFIGRET (*GetDevNodeKey)(WK_DEVNODE devnode, const char *subkey, char *buffer,
+    WK_CONFIGRET (WK_CDECL *GetDevNodeKey)(WK_DEVNODE devnode, const char *subkey, char *buffer,
         unsigned long length, unsigned long flags);
-    WK_CONFIGRET (*GetDevNodeStatus)(unsigned long *status, unsigned long *problem,
+    WK_CONFIGRET (WK_CDECL *GetDevNodeStatus)(unsigned long *status, unsigned long *problem,
         WK_DEVNODE devnode, unsigned long flags);
-    WK_CONFIGRET (*ReenumerateDevNode)(WK_DEVNODE devnode, unsigned long flags);
+    WK_CONFIGRET (WK_CDECL *ReenumerateDevNode)(WK_DEVNODE devnode, unsigned long flags);
 } WK_TREE;
 
 /* CONFIGMG's, the tree of Windows 95 (vxd_cm95.c). */

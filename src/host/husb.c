@@ -23,7 +23,25 @@
  * author), version 3. */
 #include "host.h"
 #include "htree.h"
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
+/* Names of Windows XP's usb.h (WDK 7.1 inc/api/usb.h) the 2000 DDK lacks. */
+#ifndef URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL
+#define URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL 0x001E
+#endif
+#ifndef URB_FUNCTION_SYNC_RESET_PIPE
+#define URB_FUNCTION_SYNC_RESET_PIPE 0x0030
+#endif
+#ifndef URB_FUNCTION_SYNC_CLEAR_STALL
+#define URB_FUNCTION_SYNC_CLEAR_STALL 0x0031
+#endif
+#ifndef USBD_STATUS_ISO_TD_ERROR
+#define USBD_STATUS_ISO_TD_ERROR ((USBD_STATUS)0xC0030000L)
+#endif
 #include <usbioctl.h>
 
 #define UC_CALL __cdecl
@@ -364,7 +382,7 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         ULONG zero = 0;
         BOOLEAN set = f == URB_FUNCTION_SET_FEATURE_TO_DEVICE || f == URB_FUNCTION_SET_FEATURE_TO_INTERFACE ||
                       f == URB_FUNCTION_SET_FEATURE_TO_ENDPOINT || f == URB_FUNCTION_SET_FEATURE_TO_OTHER;
-        return control(u, urb, r, set ? USB_REQUEST_SET_FEATURE : USB_REQUEST_CLEAR_FEATURE, ft->FeatureSelector,
+        return control(u, urb, r, (UCHAR)(set ? USB_REQUEST_SET_FEATURE : USB_REQUEST_CLEAR_FEATURE), ft->FeatureSelector,
                        ft->Index, NULL, NULL, &zero);
     }
     case URB_FUNCTION_GET_CONFIGURATION: {
@@ -413,7 +431,7 @@ typedef struct {
     UC_ISO_PACKET Iso[1];
 } WH_XFER;
 
-static void xferPut(WH_XFER *w) { if (!InterlockedDecrement(&w->Refs)) ExFreePool(w); }
+static void xferPut(WH_XFER *w) { if (!WK_ADD_FETCH(&w->Refs, -1)) ExFreePool(w); }
 
 static VOID NTAPI cancelWorker(PVOID context)
 {
@@ -454,7 +472,7 @@ static void UC_CALL xferDone(UC_XFER *x)
                                 x->Status ? usbdStatus(x->Status) : USBD_STATUS_ISOCH_REQUEST_FAILED;
         irp->IoStatus.Status = urb->UrbHeader.Status == USBD_STATUS_SUCCESS ? STATUS_SUCCESS : ntStatus(x->Status ? x->Status : -8);
         irp->IoStatus.Information = 0;
-        if (IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&w->Refs);
+        if (IoSetCancelRoutine(irp, NULL)) WK_FETCH_ADD(&w->Refs, -1);
         IoCompleteRequest(irp, IO_NO_INCREMENT);
         xferPut(w);
         return;
@@ -463,7 +481,7 @@ static void UC_CALL xferDone(UC_XFER *x)
     urb->UrbHeader.Status = usbdStatus(x->Status);
     irp->IoStatus.Status = ntStatus(x->Status);
     irp->IoStatus.Information = 0;
-    if (IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&w->Refs);   /* the cancel routine will not run */
+    if (IoSetCancelRoutine(irp, NULL)) WK_FETCH_ADD(&w->Refs, -1);   /* the cancel routine will not run */
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     xferPut(w);
 }
@@ -517,7 +535,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         if (IoSetCancelRoutine(irp, NULL)) {
             ExFreePool(w);
         } else {
-            InterlockedDecrement(&w->Refs);            /* the cancel routine holds the other reference */
+            WK_FETCH_ADD(&w->Refs, -1);            /* the cancel routine holds the other reference */
         }
         urb->UrbHeader.Status = usbdStatus(r);
         irp->IoStatus.Status = r == UC_ERR_BUSY ? STATUS_DEVICE_BUSY : ntStatus(r);
@@ -593,7 +611,7 @@ static VOID NTAPI readDevices(PVOID context)
 {
     ULONG i;
     (void)context;
-    InterlockedExchange(&usbWorkQueued, 0);
+    WK_XCHG(&usbWorkQueued, 0);
     for (i = 0; i < WH_USB_MAX; ++i) {
         WH_USB_DEVICE d;
         UCHAR descriptor[18];
@@ -641,7 +659,7 @@ static void UC_CALL arrival(void *context, const UC_DEVINFO *info)
     KeAcquireSpinLock(&usbLock, &old);
     if (usbCount < WH_USB_MAX) usbDevices[usbCount++] = d;
     KeReleaseSpinLock(&usbLock, old);
-    if (!InterlockedExchange(&usbWorkQueued, 1)) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
+    if (!WK_XCHG(&usbWorkQueued, 1)) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
 }
 
 static void UC_CALL removal(void *context, ULONG id)

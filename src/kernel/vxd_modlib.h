@@ -57,9 +57,9 @@ typedef struct {
     void (*Log)(void *context, const char *library, const char *what);
 } WK_LIB_CALLS;
 
-static inline int WkLibLower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static __inline int WkLibLower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
-static inline int WkLibSameName(const char *a, const char *b)
+static __inline int WkLibSameName(const char *a, const char *b)
 {
     while (*a && WkLibLower((unsigned char)*a) == WkLibLower((unsigned char)*b)) ++a, ++b;
     return WkLibLower((unsigned char)*a) == WkLibLower((unsigned char)*b);
@@ -68,7 +68,7 @@ static inline int WkLibSameName(const char *a, const char *b)
 /* A name as an import descriptor gives it, taken as a file name in the folder
  * only: printable ASCII, no path, drive or wild card, not "." or "..", and
  * shorter than WK_LIB_NAME_CHARS. */
-static inline int WkLibNameValid(const char *name)
+static __inline int WkLibNameValid(const char *name)
 {
     unsigned long n;
     int dots = 1;
@@ -86,7 +86,7 @@ static inline int WkLibNameValid(const char *name)
  * file the StaticVxD value names (the installer writes it as the folder it
  * installed to, followed by WINWDM.386), else the Windows folder's WINWDM.
  * staticVxd may be 0. 0 when out is too small, else the length. */
-static inline unsigned long WkLibFolder(char *out, unsigned long capacity, const char *staticVxd, const char *windows)
+static __inline unsigned long WkLibFolder(char *out, unsigned long capacity, const char *staticVxd, const char *windows)
 {
     unsigned long n = 0, cut = 0, i;
     if (staticVxd) {
@@ -109,14 +109,14 @@ static inline unsigned long WkLibFolder(char *out, unsigned long capacity, const
     return n;
 }
 
-static inline unsigned long WkLibGet32(const unsigned char *p)
+static __inline unsigned long WkLibGet32(const unsigned char *p)
 {
     return p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
 }
-static inline unsigned long WkLibGet16(const unsigned char *p) { return p[0] | ((unsigned long)p[1] << 8); }
+static __inline unsigned long WkLibGet16(const unsigned char *p) { return p[0] | ((unsigned long)p[1] << 8); }
 
 /* Whether the NUL-terminated string at rva lies inside the image. */
-static inline int WkLibStringInside(const unsigned char *base, unsigned long size, unsigned long rva)
+static __inline int WkLibStringInside(const unsigned char *base, unsigned long size, unsigned long rva)
 {
     for (; rva < size; ++rva) if (!base[rva]) return 1;
     return 0;
@@ -125,7 +125,7 @@ static inline int WkLibStringInside(const unsigned char *base, unsigned long siz
 /* A routine of a mapped library by name, or by ordinal when byOrdinal; 0 when
  * it has none. A name is compared as NT's loader compares it, case and all.
  * An export forwarded to another module is not given: *forwarded is set. */
-static inline void *WkLibExport(const unsigned char *base, unsigned long size, const char *name,
+static __inline void *WkLibExport(const unsigned char *base, unsigned long size, const char *name,
     unsigned ordinal, int byOrdinal, int *forwarded)
 {
     unsigned long header, directory, directorySize, functions, names, ordinals, count, nameCount, first, index, rva, i;
@@ -172,7 +172,7 @@ static inline void *WkLibExport(const unsigned char *base, unsigned long size, c
 /* A folder of the Windows folder, with its closing backslash, into out:
  * windows, a backslash where it has none, then sub (as "SYSTEM\\"). 0 when out
  * is too small or windows is empty, else the length. */
-static inline unsigned long WkLibSystemFolder(char *out, unsigned long capacity, const char *windows, const char *sub)
+static __inline unsigned long WkLibSystemFolder(char *out, unsigned long capacity, const char *windows, const char *sub)
 {
     unsigned long n = 0, i;
     if (!windows || !windows[0]) return 0;
@@ -190,7 +190,7 @@ static inline unsigned long WkLibSystemFolder(char *out, unsigned long capacity,
  * library in WINWDM's own folder alone (design record 0020, section 3.3: a
  * hidclass.sys of the system's stays with its own loader). An empty folder is
  * left out. The count of folders listed. */
-static inline unsigned WkLibFolders(const char *name, const char *own, const char *drivers, const char *system,
+static __inline unsigned WkLibFolders(const char *name, const char *own, const char *drivers, const char *system,
     const char *list[WK_LIB_FOLDERS + 1])
 {
     unsigned n = 0;
@@ -203,13 +203,13 @@ static inline unsigned WkLibFolders(const char *name, const char *own, const cha
     return n;
 }
 
-static inline WK_LIBRARY *WkLibFind(WK_LIBRARY *list, const char *name)
+static __inline WK_LIBRARY *WkLibFind(WK_LIBRARY *list, const char *name)
 {
     for (; list; list = list->Next) if (WkLibSameName(list->Name, name)) return list;
     return 0;
 }
 
-static inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *used, const char *text)
+static __inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *used, const char *text)
 {
     while (*text && *used + 1 < capacity) out[(*used)++] = *text++;
     out[*used] = 0;
@@ -227,7 +227,7 @@ static inline void WkLibCopy(char *out, unsigned long capacity, unsigned long *u
  * recorded. A library that is being loaded is an import cycle: it is not
  * given, so the library that imports it is refused. One refused stays
  * refused for the session, said once. */
-static inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
+static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
     unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
     WK_LIBRARY *library = WkLibFind(*list, name);
@@ -327,7 +327,7 @@ static inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, con
 }
 
 /* A library looked for in one folder alone, WINWDM's own (record 0020). */
-static inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
+static __inline WK_LIBRARY *WkLibLoad(WK_LIBRARY **list, const char *name, const char *folder, unsigned depth,
     int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
     const char *folders[2];

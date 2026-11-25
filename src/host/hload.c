@@ -79,8 +79,16 @@ WH_MODULE *WhFindModule(const char *name)
     return NULL;
 }
 
+/* What the loader put in the import slots of a kernel and a HAL routine: an
+ * address inside each image. MSVC reads the slot for the address of a routine
+ * the DDK declares dllimport, as these two are. */
+#if defined(_MSC_VER)
+#define importedKernel ((PVOID)IoCreateDevice)
+#define importedHal ((PVOID)HalGetBusData)
+#else
 extern PVOID importedKernel __asm__("__imp__IoCreateDevice@28");
 extern PVOID importedHal __asm__("__imp__HalGetBusData@20");
+#endif
 
 /* NT 3.1: walks down from a routine of the module to its image header.
  * The pages between a resident routine and the header of the same
@@ -206,9 +214,9 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
     if (!rva) return NULL;
     if (rva >= dir->VirtualAddress && rva < dir->VirtualAddress + dir->Size) {
         char dll[WH_MAX_NAME];
-        if (!follow) return NULL;
         const char *forward = (const char *)(module->Base + rva), *dot = forward;
         ULONG n;
+        if (!follow) return NULL;
         while (*dot && *dot != '.') ++dot;
         n = (ULONG)(dot - forward);
         if (!*dot || n + 5 > sizeof(dll)) return NULL;

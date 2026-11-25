@@ -106,7 +106,11 @@ void PcSignalEvents(PVOID owner, const GUID *set, ULONG id)
         }
     }
     KeReleaseSpinLock(&eventLock, old);
-    while (!IsListEmpty(&oneShot)) release(CONTAINING_RECORD(RemoveHeadList(&oneShot), PC_EVENT, Link));
+    while (!IsListEmpty(&oneShot)) {
+        /* A statement of its own: the 2000 DDK's RemoveHeadList is a macro of more than one. */
+        LIST_ENTRY *e = RemoveHeadList(&oneShot);
+        release(CONTAINING_RECORD(e, PC_EVENT, Link));
+    }
 }
 
 /* Position-dependent events of a pin and of its clocks: bytes is the pin's
@@ -115,7 +119,7 @@ void PcCheckPositionEvents(PVOID pin, PVOID clock, ULONGLONG bytes, ULONG perSec
 {
     LIST_ENTRY *l;
     KIRQL old;
-    LONGLONG time = perSecond ? (LONGLONG)(bytes * 10000000ULL / perSecond) : 0;
+    LONGLONG time = perSecond ? (LONGLONG)(bytes * WK_U64C(10000000) / perSecond) : 0;
     init();
     KeAcquireSpinLock(&eventLock, &old);
     for (l = events.Flink; l != &events; l = l->Flink) {
@@ -150,7 +154,10 @@ void PcDisableFileEvents(PFILE_OBJECT file)
         if (e->File == file) { RemoveEntryList(&e->Link); InsertTailList(&gone, &e->Link); }
     }
     KeReleaseSpinLock(&eventLock, old);
-    while (!IsListEmpty(&gone)) release(CONTAINING_RECORD(RemoveHeadList(&gone), PC_EVENT, Link));
+    while (!IsListEmpty(&gone)) {
+        LIST_ENTRY *e = RemoveHeadList(&gone);
+        release(CONTAINING_RECORD(e, PC_EVENT, Link));
+    }
 }
 
 static const PCEVENT_ITEM *findEvent(const PCAUTOMATION_TABLE *t, const GUID *set, ULONG id)
@@ -320,7 +327,10 @@ NTSTATUS PcDisableEvent(PIRP irp, PIO_STACK_LOCATION s)
         }
     }
     KeReleaseSpinLock(&eventLock, old);
-    while (!IsListEmpty(&gone)) release(CONTAINING_RECORD(RemoveHeadList(&gone), PC_EVENT, Link));
+    while (!IsListEmpty(&gone)) {
+        LIST_ENTRY *e = RemoveHeadList(&gone);
+        release(CONTAINING_RECORD(e, PC_EVENT, Link));
+    }
     return found ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
@@ -367,8 +377,8 @@ static LONGLONG physicalTime(void)
 {
     LARGE_INTEGER frequency, now = KeQueryPerformanceCounter(&frequency);
     if (!frequency.QuadPart) return 0;
-    return (LONGLONG)((ULONGLONG)now.QuadPart / (ULONGLONG)frequency.QuadPart * 10000000ULL +
-                      (ULONGLONG)now.QuadPart % (ULONGLONG)frequency.QuadPart * 10000000ULL / (ULONGLONG)frequency.QuadPart);
+    return (LONGLONG)((ULONGLONG)now.QuadPart / (ULONGLONG)frequency.QuadPart * WK_U64C(10000000) +
+                      (ULONGLONG)now.QuadPart % (ULONGLONG)frequency.QuadPart * WK_U64C(10000000) / (ULONGLONG)frequency.QuadPart);
 }
 
 static LONGLONG clockTime(PC_CLOCK *c)
@@ -376,7 +386,7 @@ static LONGLONG clockTime(PC_CLOCK *c)
     ULONG rate;
     if (!c->Pin) return 0;
     rate = PcPinByteRate(c->Pin);
-    return rate ? (LONGLONG)(PcPinPosition(c->Pin) * 10000000ULL / rate) : 0;
+    return rate ? (LONGLONG)(PcPinPosition(c->Pin) * WK_U64C(10000000) / rate) : 0;
 }
 
 static LONGLONG FASTCALL fnTime(PFILE_OBJECT file) { return clockTime(file->FsContext); }

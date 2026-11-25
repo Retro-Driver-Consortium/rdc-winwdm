@@ -9,7 +9,16 @@
 
 #define _KSDDK_
 #include "../kernel/nt_legacy.h"
-#include <ntimage.h>
+#include <stdarg.h>
+#include <limits.h>
+#include "../kernel/wkpe.h"
+
+#if defined(_MSC_VER)
+/* Two kernel exports the 2000 DDK does not declare, as WDK 7.1 declares
+ * them (inc/ddk/wdm.h, inc/ddk/ntddk.h). */
+NTSYSAPI NTSTATUS NTAPI ZwDeleteValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName);
+extern DECLSPEC_IMPORT PEPROCESS PsInitialSystemProcess;
+#endif
 
 /* The stdcall entry points of NT 3.1 - 4.0 instead of the DDK's macros. */
 #undef KeRaiseIrql
@@ -156,7 +165,7 @@ extern ULONG WhNtVersion;              /* 0x0310, 0x0350, 0x0351, 0x0400 */
 
 /* hlog.c */
 void WhLog(const char *format, ...);
-void WhLogV(const char *format, __builtin_va_list args);
+void WhLogV(const char *format, va_list args);
 void WhLogWide(const char *prefix, PCWSTR text, ULONG chars);
 
 /* hload.c */

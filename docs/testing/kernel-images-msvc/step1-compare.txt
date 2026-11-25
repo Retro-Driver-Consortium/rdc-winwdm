@@ -1,0 +1,96 @@
+== WINWDM.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+== W100.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+== W105.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+== W110.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+== W120.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+== W130.SYS  (gcc 43753 bytes, msvc 28672 bytes)
+  imports: same 30
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc True                                     msvc False   <-- differs
+  characteristics  gcc 0x306                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .bss:c0000080 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs

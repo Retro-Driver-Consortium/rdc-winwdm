@@ -9,7 +9,7 @@
 
 /* The number of an interface link, \DosDevices\WDMIF<number>, and nothing
  * else; FALSE (0) for any other text. */
-static inline int WhInterfaceNumber(const unsigned short *text, unsigned long chars, unsigned long *number)
+static __inline int WhInterfaceNumber(const unsigned short *text, unsigned long chars, unsigned long *number)
 {
     static const char prefix[] = "\\DOSDEVICES\\WDMIF";
     unsigned long i, n = 0, value = 0;
@@ -44,7 +44,7 @@ typedef struct {
 typedef struct { void *Handle, *Object; } WH_OWN_THREAD;
 
 /* Takes the thread whose handle is given; the status of the reference. */
-static inline long WhOwnThreadTake(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread, void *handle)
+static __inline long WhOwnThreadTake(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread, void *handle)
 {
     long status;
     thread->Object = 0;
@@ -60,7 +60,7 @@ static inline long WhOwnThreadTake(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *
 }
 
 /* Tells it to end and returns when it has. */
-static inline void WhOwnThreadEnd(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread)
+static __inline void WhOwnThreadEnd(const WH_OWN_THREAD_OPS *ops, WH_OWN_THREAD *thread)
 {
     if (!thread->Object && !thread->Handle) return;
     ops->Tell(ops->Context);
@@ -79,7 +79,7 @@ enum { WH_DEP_FILE = 1, WH_DEP_TABLE, WH_DEP_REFUSED };
 
 /* Whether dll is such a module: usbd.sys, by any case. portcls.sys and ks.sys
  * are the host's own alone (question 141). */
-static inline int WhDepFileFirst(const char *dll)
+static __inline int WhDepFileFirst(const char *dll)
 {
     const char *want = "usbd.sys";
     for (; *dll && *want; ++dll, ++want) {
@@ -94,7 +94,7 @@ static inline int WhDepFileFirst(const char *dll)
  * STATUS_OBJECT_PATH_NOT_FOUND. Any other failure (a file there that cannot be
  * read or is not an image, its own names unlinked) is a file found and
  * refused. */
-static inline int WhDepAbsent(unsigned long status)
+static __inline int WhDepAbsent(unsigned long status)
 {
     return status == 0xC000000FUL || status == 0xC0000034UL || status == 0xC000003AUL;
 }
@@ -103,7 +103,7 @@ static inline int WhDepAbsent(unsigned long status)
  * tried. For usbd.sys only where the file was absent, so that a file found
  * and refused is not passed over (question 143); other libraries as before,
  * the next folder after any failure. */
-static inline int WhDepTryNext(int fileFirst, unsigned long status)
+static __inline int WhDepTryNext(int fileFirst, unsigned long status)
 {
     return fileFirst ? WhDepAbsent(status) : 1;
 }
@@ -114,7 +114,7 @@ static inline int WhDepTryNext(int fileFirst, unsigned long status)
  * characters fit in limit characters with a terminator to spare: where they
  * do not, the file beside the image is not looked for under a shortened
  * path, which would name another folder (design record 0024, section 3.1). */
-static inline unsigned long WhDepFolderEnd(const unsigned short *path, unsigned long chars, unsigned long nameChars,
+static __inline unsigned long WhDepFolderEnd(const unsigned short *path, unsigned long chars, unsigned long nameChars,
     unsigned long limit, int *fits)
 {
     unsigned long i, cut = 0;
@@ -126,7 +126,7 @@ static inline unsigned long WhDepFolderEnd(const unsigned short *path, unsigned 
 /* What answers the module's names: the file when one was loaded; for usbd.sys
  * with no file in any folder, the host's table; else nothing, its names
  * unlinked and the importer refused. Never a mix of the two. */
-static inline int WhDepAnswer(int fileFirst, int loaded, unsigned long status)
+static __inline int WhDepAnswer(int fileFirst, int loaded, unsigned long status)
 {
     if (loaded) return WH_DEP_FILE;
     return fileFirst && WhDepAbsent(status) ? WH_DEP_TABLE : WH_DEP_REFUSED;
@@ -144,7 +144,7 @@ static inline int WhDepAnswer(int fileFirst, int loaded, unsigned long status)
 #define WH_CLASS_NONE 0
 #define WH_CLASS_INF 1
 #define WH_CLASS_MEDIA 2
-static inline int WhClassSource(int infNamesIt, int hostPci, unsigned baseClass)
+static __inline int WhClassSource(int infNamesIt, int hostPci, unsigned baseClass)
 {
     if (infNamesIt) return WH_CLASS_INF;
     return hostPci && baseClass == 0x04 ? WH_CLASS_MEDIA : WH_CLASS_NONE;
