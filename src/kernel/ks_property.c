@@ -130,7 +130,9 @@ NTSTATUS NTAPI KsTopologyPropertyHandler(PIRP irp, PKSPROPERTY property, PVOID o
     }
 }
 
-#ifndef WK_HOST
+/* KS.SYS's entry; the driver host and the Windows 95 PORTCLS.SYS (WK_PCLIB)
+ * link these routines into an image with an entry of its own. */
+#if !defined(WK_HOST) && !defined(WK_PCLIB)
 static VOID NTAPI unload(PDRIVER_OBJECT driver)
 {
     (void)driver;

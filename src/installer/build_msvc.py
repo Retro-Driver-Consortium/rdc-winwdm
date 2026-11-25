@@ -8,7 +8,8 @@ GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
     class     PORTCLS.SYS, KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS
               against kernel/msvc/portcls.h, the C declarations of the PortCls
-              interfaces, the 2000 DDK's portcls.h declaring them for C++ only)
+              interfaces, the 2000 DDK's portcls.h declaring them for C++ only),
+              and WIN95/PORTCLS.SYS, the driver host's PortCls for Windows 95
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
@@ -268,6 +269,33 @@ class Build:
                           self.exports_def('kernel/ks.def', 'ks-msvc.def'))
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
+        self.group_win95_portcls(portcls + [ks_memory])
+
+    # The driver host's PortCls (HOST_SOURCES' pc* files) as the Windows 95
+    # PORTCLS.SYS builds it.
+    PCLIB_SOURCES = ['pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
+
+    def group_win95_portcls(self, shared):
+        """WIN95/PORTCLS.SYS: the driver host's PortCls built over the WDM
+        kernel's own routines (WK_PCLIB, kernel/portcls_wdm.c) with the KS
+        helpers it calls and PcNewInterruptSync's and the resource lists'
+        objects of PORTCLS.SYS, exporting every name of the host's table
+        WhPortClsExports (kernel/portcls95.def), for WINWDM.386's library
+        loader on Windows 95 (design record 0025, section 3.6). Linked with
+        the 2000 DDK's import libraries: its Plug and Play names are WDM's,
+        which the NT 4.0 DDK's do not hold."""
+        # The image's folder, and the same name for its objects and logs.
+        for top in (self.obj, self.logs, self.out):
+            os.makedirs(os.path.join(top, 'WIN95'), exist_ok=True)
+        flags = self.ddk(['-DWK_PCLIB'])
+        objs = [self.cc('WIN95/' + n, 'host/%s.c' % n, flags) for n in self.PCLIB_SOURCES]
+        objs.append(self.cc('WIN95/portcls_wdm', 'kernel/portcls_wdm.c', flags))
+        # KS.SYS's sources again, without KS.SYS's entry (ks_property.c).
+        objs += [self.cc('WIN95/' + n, 'kernel/%s.c' % n, flags) for n in ('ks_property', 'ks_connect', 'ks_intersection')]
+        self.check_compiled()
+        w2k = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
+        self.link_exports(os.path.join('WIN95', 'PORTCLS.SYS'), objs + shared, w2k('ntoskrnl.lib', 'hal.lib'),
+                          self.exports_def('kernel/portcls95.def', 'portcls95-msvc.def'))
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',

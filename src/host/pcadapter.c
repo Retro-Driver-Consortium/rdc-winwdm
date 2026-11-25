@@ -151,7 +151,7 @@ NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
 
 /* ------------------------------------------------------------- exports */
 
-static NTSTATUS NTAPI x_PcInitializeAdapterDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path, PC_ADD_DEVICE add)
+PC_EXPORT NTSTATUS NTAPI x_PcInitializeAdapterDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path, PC_ADD_DEVICE add)
 {
     (void)path;
     WhLog("portcls: x_PcInitializeAdapterDriver %p\n", driver);
@@ -178,7 +178,7 @@ static VOID NTAPI ioTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     if (dev->TimerCount) KeSetTimer(&dev->IoTimer, due, &dev->IoTimerDpc);
 }
 
-static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, PC_START_DEVICE start,
+PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, PC_START_DEVICE start,
                                          ULONG maxObjects, ULONG extensionSize)
 {
     PDEVICE_OBJECT fdo;
@@ -213,7 +213,7 @@ static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcRegisterSubdevice(PDEVICE_OBJECT fdo, PWCHAR name, PUNKNOWN unknown)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterSubdevice(PDEVICE_OBJECT fdo, PWCHAR name, PUNKNOWN unknown)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     PC_PORT *port = PcPortFromUnknown(unknown);
@@ -243,26 +243,26 @@ static NTSTATUS addConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, 
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, PUNKNOWN to, ULONG toPin)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, PUNKNOWN to, ULONG toPin)
 {
     return addConnection(fdo, from, fromPin, to, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnectionToExternal(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin,
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnectionToExternal(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin,
                                                              PUNICODE_STRING to, ULONG toPin)
 {
     (void)to;
     return addConnection(fdo, from, fromPin, NULL, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnectionFromExternal(PDEVICE_OBJECT fdo, PUNICODE_STRING from, ULONG fromPin,
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnectionFromExternal(PDEVICE_OBJECT fdo, PUNICODE_STRING from, ULONG fromPin,
                                                                PUNKNOWN to, ULONG toPin)
 {
     (void)from;
     return addConnection(fdo, NULL, fromPin, to, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID fdo)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID fdo)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     PADAPTERPOWERMANAGEMENT power;
@@ -274,7 +274,7 @@ static NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID
     return status;
 }
 
-static NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_STATE state)
+PC_EXPORT NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_STATE state)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     if (!dev) return STATUS_INVALID_PARAMETER;
@@ -282,13 +282,13 @@ static NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcGetDeviceProperty(PVOID fdo, DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID buffer, PULONG result)
+PC_EXPORT NTSTATUS NTAPI x_PcGetDeviceProperty(PVOID fdo, DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID buffer, PULONG result)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     return WhIoGetDeviceProperty(dev ? dev->Pdo : fdo, property, length, buffer, result);
 }
 
-static NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS status)
+PC_EXPORT NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS status)
 {
     (void)device;
     if (status == STATUS_PENDING) { IoMarkIrpPending(irp); return status; }
@@ -297,14 +297,14 @@ static NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS 
     return status;
 }
 
-static NTSTATUS NTAPI x_PcForwardIrpSynchronous(PDEVICE_OBJECT fdo, PIRP irp)
+PC_EXPORT NTSTATUS NTAPI x_PcForwardIrpSynchronous(PDEVICE_OBJECT fdo, PIRP irp)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     if (!dev) return STATUS_INVALID_PARAMETER;
     return forwardSync(dev, irp);
 }
 
-static NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     LARGE_INTEGER due;
@@ -316,7 +316,7 @@ static NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER rout
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
+PC_EXPORT NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     ULONG i;
@@ -330,14 +330,14 @@ static NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER ro
     return STATUS_NOT_FOUND;
 }
 
-static NTSTATUS NTAPI x_PcNewPort(PPORT *out, REFCLSID id)
+PC_EXPORT NTSTATUS NTAPI x_PcNewPort(PPORT *out, REFCLSID id)
 {
     NTSTATUS status = PcCreatePort(out, id);
     WhLog("portcls: x_PcNewPort %G -> %x\n", id, status);
     return status;
 }
 
-static NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
+PC_EXPORT NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
 {
     /* The Microsoft UART (MPU-401) miniport is pcmidi.c; the FM synthesizer and the
      * DirectMusic miniports are not part of the host. */
@@ -354,7 +354,7 @@ static NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
     return STATUS_INVALID_PARAMETER;
 }
 
-static NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, ACCESS_MASK access,
+PC_EXPORT NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, ACCESS_MASK access,
     PVOID device, PVOID subdevice, POBJECT_ATTRIBUTES attributes, ULONG options, PULONG disposition)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(device);
@@ -362,17 +362,17 @@ static NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer
 }
 
 /* Digital rights management: content is accepted without restrictions. */
-static NTSTATUS NTAPI x_PcAddContentHandlers(ULONG id, PVOID *handlers, ULONG count)
+PC_EXPORT NTSTATUS NTAPI x_PcAddContentHandlers(ULONG id, PVOID *handlers, ULONG count)
 { (void)id; (void)handlers; (void)count; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcCreateContentMixed(PULONG ids, ULONG count, PULONG mixed)
+PC_EXPORT NTSTATUS NTAPI x_PcCreateContentMixed(PULONG ids, ULONG count, PULONG mixed)
 { (void)ids; (void)count; if (mixed) *mixed = 0; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcDestroyContent(ULONG id) { (void)id; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
+PC_EXPORT NTSTATUS NTAPI x_PcDestroyContent(ULONG id) { (void)id; return STATUS_SUCCESS; }
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
 { (void)id; (void)reason; (void)info; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file) { (void)id; (void)file; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file) { (void)id; (void)file; return STATUS_SUCCESS; }
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
 { (void)id; (void)unknown; (void)methods; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcGetContentRights(ULONG id, PDRMRIGHTS rights)
+PC_EXPORT NTSTATUS NTAPI x_PcGetContentRights(ULONG id, PDRMRIGHTS rights)
 {
     (void)id;
     if (rights) { rights->CopyProtect = FALSE; rights->Reserved = 0; rights->DigitalOutputDisable = FALSE; }
