@@ -21,9 +21,18 @@
 
 #ifdef WK_LIB_LIBRARY
 
+/* MSVC exports a stdcall name decorated (_Name@N) for __declspec(dllexport);
+ * the MSVC build exports these by a .def under the names GNU ld gives them
+ * (src/installer/build_msvc.py), so nothing is marked here. */
+#ifdef _MSC_VER
+#define WK_EXPORT
+#else
+#define WK_EXPORT __declspec(dllexport)
+#endif
+
 static ULONG initializations, nineX;
 
-__declspec(dllexport) NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
+WK_EXPORT NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
 {
     ++initializations;
     nineX = path && path->Buffer && path->Length >= 2 && path->Buffer[0] != L'\\';
@@ -31,7 +40,7 @@ __declspec(dllexport) NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
     return STATUS_SUCCESS;
 }
 
-__declspec(dllexport) ULONG __cdecl WkltValue(VOID)
+WK_EXPORT ULONG __cdecl WkltValue(VOID)
 {
     return initializations * 0x100 + nineX + 0x10;
 }

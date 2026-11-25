@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ntddk.h>
+#include "../kernel/wkcc.h"
 
 #ifdef WK_VMM_NAMES
 #define NAMES "wdm110v_names.h"        /* WKW110V.SYS: what the VMM backend supplies */
@@ -23,25 +24,40 @@
 #define NAMES "wdm110_names.h"
 #endif
 
+/* Each name's import slot, __imp__<name>. MSVC adds the underscore of a C
+ * name, so its C name is _imp__<name>; GCC names it by an asm label. */
+#ifdef _MSC_VER
+#define IMP(n) _imp__##n
+#define NAME(n) extern PVOID _imp__##n;
+#define F(name, type) ((type)_imp__##name)
+#else
+#define IMP(n) imp_##n
 #define NAME(n) extern PVOID imp_##n __asm__("__imp__" #n);
+#define F(name, type) ((type)imp_##name)
+#endif
 #include NAMES
 #undef NAME
 static PVOID *const imports[] = {
+/* Pasted in the macro itself, so that a name the DDK also defines as a
+ * macro is not expanded first. */
+#ifdef _MSC_VER
+#define NAME(n) &_imp__##n,
+#else
 #define NAME(n) &imp_##n,
+#endif
 #include NAMES
 #undef NAME
 };
 
-#define print ((ULONG (__cdecl *)(PCSTR, ...))imp_DbgPrint)
+#define print ((ULONG (__cdecl *)(PCSTR, ...))IMP(DbgPrint))
 static ULONG checks, failed;
-static VOID check(BOOLEAN ok, PCSTR what)
+static VOID check(int ok, PCSTR what)
 {
     ++checks;
     if (!ok) ++failed;
     print("WKW110: %s %s\n", what, ok ? "ok" : "FAILED");
 }
 
-#define F(name, type) ((type)imp_##name)
 typedef LONGLONG (NTAPI *COUNTER)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *WAIT)(PVOID, KWAIT_REASON, KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
@@ -77,7 +93,7 @@ static VOID runtime(VOID)
     LONGLONG big = 7, next = 9, want = 7;
     GUID guid = { 0x00112233, 0x4455, 0x6677, { 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff } }, back;
     UNICODE_STRING string;
-    int n = F(_snprintf, int (__cdecl *)(char *, SIZE_T, const char *, ...))(text, sizeof(text), "%05d|%-4s|%#x|%I64u", -42, "ab", 255, 1ULL << 40);
+    int n = F(_snprintf, int (__cdecl *)(char *, SIZE_T, const char *, ...))(text, sizeof(text), "%05d|%-4s|%#x|%I64u", -42, "ab", 255, WK_U64C(1) << 40);
     print("WKW110: _snprintf gave %d characters: %s\n", n, text);
     check(n == 29 && !F(strcmp, int (__cdecl *)(const char *, const char *))(text, "-0042|ab  |0xff|1099511627776"), "_snprintf and strcmp");
     F(swprintf, int (__cdecl *)(WCHAR *, const WCHAR *, ...))(wide, L"%s-%S", L"wide", "narrow");
@@ -94,12 +110,12 @@ static VOID runtime(VOID)
           F(isxdigit, int (__cdecl *)(int))('f'), "conversions");
     F(qsort, VOID (__cdecl *)(PVOID, SIZE_T, SIZE_T, int (__cdecl *)(const void *, const void *)))(numbers, 5, sizeof(int), compare);
     check(numbers[0] == 1 && numbers[2] == 3 && numbers[4] == 5, "qsort");
-    check(F(RtlUlonglongByteSwap, ULONGLONG (FASTCALL *)(ULONGLONG))(0x0102030405060708ULL) == 0x0807060504030201ULL &&
+    check(F(RtlUlonglongByteSwap, ULONGLONG (FASTCALL *)(ULONGLONG))(WK_U64C(0x0102030405060708)) == WK_U64C(0x0807060504030201) &&
           F(RtlUshortByteSwap, USHORT (FASTCALL *)(USHORT))(0x1234) == 0x3412, "byte swaps");
-    check(F(RtlExtendedLargeIntegerDivide, LONGLONG (NTAPI *)(LONGLONG, ULONG, PULONG))(1000000000007LL, 10, &remainder) == 100000000000LL && remainder == 7 &&
-          F(RtlExtendedIntegerMultiply, LONGLONG (NTAPI *)(LONGLONG, LONG))(0x100000001LL, -3) == -0x300000003LL &&
-          F(RtlExtendedMagicDivide, LONGLONG (NTAPI *)(LONGLONG, ULONGLONG, CCHAR))(-123456789012LL, 0xd1b71758e219652cULL, 13) == -12345678, "64-bit arithmetic");
-    time.QuadPart = 116444736000000000LL;
+    check(F(RtlExtendedLargeIntegerDivide, LONGLONG (NTAPI *)(LONGLONG, ULONG, PULONG))(WK_S64C(1000000000007), 10, &remainder) == WK_S64C(100000000000) && remainder == 7 &&
+          F(RtlExtendedIntegerMultiply, LONGLONG (NTAPI *)(LONGLONG, LONG))(WK_S64C(0x100000001), -3) == -WK_S64C(0x300000003) &&
+          F(RtlExtendedMagicDivide, LONGLONG (NTAPI *)(LONGLONG, ULONGLONG, CCHAR))(-WK_S64C(123456789012), WK_U64C(0xd1b71758e219652c), 13) == -12345678, "64-bit arithmetic");
+    time.QuadPart = WK_S64C(116444736000000000);
     F(RtlTimeToTimeFields, VOID (NTAPI *)(PLARGE_INTEGER, PTIME_FIELDS))(&time, &f);
     check(f.Year == 1970 && f.Month == 1 && f.Day == 1 && f.Weekday == 4, "RtlTimeToTimeFields");
     check(F(ExfInterlockedAddUlong, ULONG (FASTCALL *)(PULONG, ULONG, PKSPIN_LOCK))(&value, 3, &lock) == 5 && value == 8 && !lock, "ExfInterlockedAddUlong");
@@ -253,8 +269,8 @@ static VOID others(VOID)
     check(F(KeQueryPriorityThread, KPRIORITY (NTAPI *)(PVOID))(F(KeGetCurrentThread, PVOID (NTAPI *)(VOID))()) > 0, "KeQueryPriorityThread");
     check(F(ExGetPreviousMode, KPROCESSOR_MODE (NTAPI *)(VOID))() == KernelMode, "ExGetPreviousMode in a system thread");
     F(RtlInitUnicodeString, INIT_STRING)(&name, L"KeSetEvent");
-    check(F(MmGetSystemRoutineAddress, PVOID (NTAPI *)(PUNICODE_STRING))(&name) == imp_KeSetEvent, "MmGetSystemRoutineAddress");
-    check(!*(PBOOLEAN)imp_Mm64BitPhysicalAddress && imp_KeFlushWriteBuffer != NULL, "data imports");
+    check(F(MmGetSystemRoutineAddress, PVOID (NTAPI *)(PUNICODE_STRING))(&name) == IMP(KeSetEvent), "MmGetSystemRoutineAddress");
+    check(!*(PBOOLEAN)IMP(Mm64BitPhysicalAddress) && IMP(KeFlushWriteBuffer) != NULL, "data imports");
 }
 
 /* ------------------------------------------------- a thread's priority */
@@ -522,6 +538,73 @@ static VOID interfaces(VOID)
  * handler took, or 0. The handler unwinds with RtlUnwind, by its import, and
  * goes on after the call, as a driver's compiler has it. One caller at a
  * time: the frame and the code are kept in the two variables. */
+#ifdef _MSC_VER
+/* The same code as naked routines. The handler ends as the guard does,
+ * so it repeats the guard's last seven instructions. */
+static ULONG wkFrame, wkCode;
+static __declspec(naked) void wkUnwound(void)
+{
+    __asm {
+        mov esp, wkFrame
+        mov ebp, [esp + 8]
+        mov eax, wkCode
+        pop dword ptr fs:[0]
+        add esp, 8
+        pop edi
+        pop esi
+        pop ebx
+        pop ebp
+        ret
+    }
+}
+static __declspec(naked) void wkHandler(void)       /* cdecl: record, frame, context, dispatcher */
+{
+    __asm {
+        mov eax, [esp + 4]
+        test dword ptr [eax + 4], 6                    /* unwinding: go on */
+        jnz search
+        mov ecx, [esp + 8]
+        mov wkFrame, ecx
+        mov edx, [eax]
+        mov wkCode, edx
+        push 0
+        push eax
+        push offset wkUnwound
+        push ecx
+        call dword ptr [_imp__RtlUnwind]
+        jmp wkUnwound
+    search:
+        mov eax, 1                                     /* ExceptionContinueSearch */
+        ret
+    }
+}
+__declspec(naked) ULONG __cdecl wkGuard(VOID (__cdecl *fn)(PVOID), PVOID argument)
+{
+    (void)fn; (void)argument;
+    __asm {
+        push ebp
+        mov ebp, esp
+        push ebx
+        push esi
+        push edi
+        push ebp                                       /* the frame: its chain, its handler, EBP */
+        push offset wkHandler
+        push dword ptr fs:[0]
+        mov fs:[0], esp
+        push dword ptr [ebp + 12]
+        call dword ptr [ebp + 8]
+        add esp, 4
+        xor eax, eax
+        pop dword ptr fs:[0]
+        add esp, 8
+        pop edi
+        pop esi
+        pop ebx
+        pop ebp
+        ret
+    }
+}
+#else
 ULONG __cdecl wkGuard(VOID (__cdecl *fn)(PVOID), PVOID argument);
 __asm__(
     ".text\n"
@@ -573,6 +656,7 @@ __asm__(
     "wkFrame: .long 0\n"
     "wkCode: .long 0\n"
     ".text\n");
+#endif
 
 typedef VOID (NTAPI *PROBE)(PVOID, ULONG, ULONG);
 static VOID __cdecl raiseStatus(PVOID context) { F(ExRaiseStatus, VOID (NTAPI *)(NTSTATUS))((NTSTATUS)(ULONG_PTR)context); }
@@ -634,21 +718,50 @@ static VOID exceptions(VOID)
 /* What the chain of a hosted image's handlers would stand on: FS in this
  * thread, the segment it names and the first doubleword there (record 0005,
  * section 3.6). */
+#ifdef _MSC_VER
+#pragma pack(push, 1)
+#endif
+typedef struct { USHORT Limit; ULONG Base; }
+#ifndef _MSC_VER
+__attribute__((packed))
+#endif
+WK_GDTR;
+#ifdef _MSC_VER
+#pragma pack(pop)
+#endif
 static VOID exceptions(VOID)
 {
-    USHORT fs = 0;
+    USHORT sel = 0;
     ULONG limit = 0, head = 0;
     UCHAR valid = 0;
-    struct { USHORT Limit; ULONG Base; } __attribute__((packed)) gdt;
-    __asm__ volatile ("movw %%fs, %0" : "=r"(fs));
+    WK_GDTR gdt;
+#ifdef _MSC_VER
+    __asm { mov ax, fs }
+    __asm { mov sel, ax }
+    __asm { sgdt fword ptr gdt }
+    __asm { movzx ecx, sel }
+    __asm { mov eax, limit }
+    __asm { lsl eax, ecx }
+    __asm { setz valid }
+    __asm { mov limit, eax }
+#else
+    __asm__ volatile ("movw %%fs, %0" : "=r"(sel));
     __asm__ volatile ("sgdt %0" : "=m"(gdt));
-    __asm__ volatile ("lsll %2, %0; setz %1" : "+r"(limit), "=q"(valid) : "r"((ULONG)fs) : "cc");
-    if (valid && fs & ~3 && fs < gdt.Limit) {
-        PUCHAR d = (PUCHAR)gdt.Base + (fs & ~7);
+    __asm__ volatile ("lsll %2, %0; setz %1" : "+r"(limit), "=q"(valid) : "r"((ULONG)sel) : "cc");
+#endif
+    if (valid && sel & ~3 && sel < gdt.Limit) {
+        PUCHAR d = (PUCHAR)gdt.Base + (sel & ~7);
         ULONG base = d[2] | (d[3] << 8) | (d[4] << 16) | ((ULONG)d[7] << 24);
-        if (limit >= 3) __asm__ volatile ("movl %%fs:0, %0" : "=r"(head));
-        print("WKW110: FS %x, base %x, limit %x, access %x, first doubleword %x\n", fs, base, limit, d[5], head);
-    } else print("WKW110: FS %x, not a segment of the GDT\n", fs);
+        if (limit >= 3) {
+#ifdef _MSC_VER
+            __asm { mov eax, fs:[0] }
+            __asm { mov head, eax }
+#else
+            __asm__ volatile ("movl %%fs:0, %0" : "=r"(head));
+#endif
+        }
+        print("WKW110: FS %x, base %x, limit %x, access %x, first doubleword %x\n", sel, base, limit, d[5], head);
+    } else print("WKW110: FS %x, not a segment of the GDT\n", sel);
 }
 #endif
 

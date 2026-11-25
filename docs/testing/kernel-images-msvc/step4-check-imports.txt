@@ -1,0 +1,12 @@
+self-test: 53 cases, 0 wrong
+ok   WINWDM.SYS: 30 imports, list winwdm.sys.allow
+ok   W100.SYS: 30 imports, list w100.sys.allow
+ok   W105.SYS: 30 imports, list w105.sys.allow
+ok   W110.SYS: 30 imports, list w110.sys.allow
+ok   W120.SYS: 30 imports, list w120.sys.allow
+ok   W130.SYS: 30 imports, list w130.sys.allow
+ok   PORTCLS.SYS: 13 imports, list portcls.sys.allow
+ok   KS.SYS: 8 imports, list ks.sys.allow
+ok   USBD.SYS: 2 imports, list usbd.sys.allow
+ok   WDMHOST.SYS: 96 imports, list wdmhost.sys.allow
+check-imports: 10 images, 0 failed
