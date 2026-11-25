@@ -46,8 +46,9 @@ build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis
 # built by build_msvc.py (group ndis).
 CHECK_TESTS += build/wkntr_test
 MSVC_IMAGES += build/WKNDIS3.SYS build/WKNDIS31.SYS
-# Their lists: make imports checks every prerequisite it is given.
-imports: build/WKNDIS3.SYS build/WKNDIS31.SYS
+# Their lists, and the Windows 95 translator's: make imports checks every
+# prerequisite it is given.
+imports: build/WKNDIS95.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS
 
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
