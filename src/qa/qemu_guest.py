@@ -65,7 +65,15 @@ def main():
     else:
         # The kit is shipped as plain files (question 133); this floppy only carries them into the guest.
         edition = args.edition or {"win3": "WIN3", "nt31": "NT3", "nt35": "NT3", "nt351": "NT3"}.get(args.system, "DESKTOP")
-        media = make_test_media(project / "src" / "build", edition, args.overlay.resolve().with_suffix(".kit.img"), parser)
+        overlay_path = args.overlay.resolve()
+        image = overlay_path.with_name(overlay_path.name + ".kit.img")
+        # The test floppy is deleted and made again: never a disk the guest or the launch names.
+        taken = [args.installed_disk.resolve(), overlay_path]
+        if args.boot_floppy is not None:
+            taken.append(args.boot_floppy.resolve())
+        if image in taken:
+            parser.error("%s is also named as a disk; choose another overlay name or give the floppy with --media" % image)
+        media = make_test_media(project / "src" / "build", edition, image, parser)
     overlay = args.overlay.resolve()
     capture = args.usb_audio.resolve() if args.usb_audio is not None else None
     if capture is not None and (capture.exists() or capture == overlay):
