@@ -1,6 +1,10 @@
 #ifndef WINWDM_REMOVE_LOCK_H
 #define WINWDM_REMOVE_LOCK_H
+/* The Windows 2000 DDK's wdm.h and ntddk.h declare the same types and
+ * cannot both be included; its ntddk.h carries every WDM name. */
+#ifndef _NTDDK_
 #include <wdm.h>
+#endif
 
 /* The DDK's Io*RemoveLock macros call these four size-aware entry points. */
 #define IoInitializeRemoveLockEx WkIoInitializeRemoveLockEx

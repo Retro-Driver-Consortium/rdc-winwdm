@@ -1,6 +1,11 @@
 #ifndef WK_QUEUE_H
 #define WK_QUEUE_H
+/* The Windows 2000 DDK's wdm.h and ntddk.h declare the same types and
+ * cannot both be included; its ntddk.h carries every WDM name. */
+#ifndef _NTDDK_
 #include <wdm.h>
+#endif
+#include "wkddk.h"
 
 NTSTATUS WkStartQueue(PDEVICE_OBJECT device);
 VOID WkStopQueue(void);

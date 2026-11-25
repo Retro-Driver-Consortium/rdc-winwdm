@@ -1,0 +1,359 @@
+"""Builds the kernel images with MSVC 6.0 and the DDKs on a Windows host
+(design record 0028, sections 4.1 to 4.8).
+
+    python build_msvc.py [--src DIR] [--out DIR] [--msvc DIR] [--w2kddk DIR]
+                         [--nt4ddk DIR] [--nasm FILE] GROUP...
+
+GROUP is one of:
+    nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
+    class     PORTCLS.SYS, KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS
+              against kernel/msvc/portcls.h, the C declarations of the PortCls
+              interfaces, the 2000 DDK's portcls.h declaring them for C++ only)
+    host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
+              arithmetic from host/hmath.asm and host/hmathc.c
+    selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
+              helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
+              console program of the build host and run there
+
+The kits are taken from the options, else from the environment (WK_MSVC6,
+WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
+assemble); a missing kit stops the build. --src is the
+repository's src folder (default: the folder above this script), --out the
+folder the images are written to (default: <src>/build). Every tool runs with
+a PATH, INCLUDE and LIB of this script's own and nothing else inherited. Each
+compile and link writes its output to <out>/msvc-logs/<name>.log; the first
+that fails stops the build, its log printed.
+
+Each image is marked for NT 3.1 (subsystem and OS version 3.10), linked at
+0x10000 with 4096-byte sections, its link time stamp set to 0 and its
+checksum written (pe_checksum.py), as the GCC build's images are.
+
+Exit 0 when every image of every group asked for was written; 1 otherwise.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import argparse
+import os
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pe_checksum  # noqa: E402
+
+TARGET_IDS = ['100', '105', '110', '120', '130']
+# The groups that assemble a NASM source and so need --nasm.
+ASSEMBLING = ['host', 'selftest']
+
+# The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
+# with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
+BASE_FLAGS = ['-nologo', '-c', '-X', '-W3', '-WX', '-Gz', '-Gy', '-Zp8', '-O1', '-Gs99999', '-GX-', '-Zl',
+              '-D_X86_=1', '-Di386=1', '-DSTD_CALL', '-DCONDITION_HANDLING=1', '-DNT_UP=1', '-DNT_INST=0',
+              '-DWIN32=100', '-D_NT1X_=100', '-DWINNT=1', '-D_WIN32_WINNT=0x0500']
+
+LINK_DRIVER = ['-nologo', '-driver', '-subsystem:native,3.10', '-osversion:3.10', '-entry:DriverEntry@8',
+               '-base:0x10000', '-align:4096', '-filealign:4096', '-fixed:no', '-nodefaultlib', '-release']
+
+
+class Build:
+    def __init__(self, args):
+        self.src = os.path.abspath(args.src)
+        self.out = os.path.abspath(args.out)
+        # Absolute: compiles run in src and links in the object folder.
+        self.msvc = os.path.abspath(args.msvc)
+        self.w2k = os.path.abspath(args.w2kddk)
+        self.nt4 = os.path.abspath(args.nt4ddk)
+        self.nasm = os.path.abspath(args.nasm) if args.nasm else None
+        self.keep_going = args.keep_going
+        self.failed = []
+        self.logs = os.path.join(self.out, 'msvc-logs')
+        self.obj = os.path.join(self.out, 'msvc-obj')
+        for d in (self.out, self.logs, self.obj):
+            os.makedirs(d, exist_ok=True)
+        # The build host's Windows folder, which the tools need on PATH.
+        sysroot = os.environ.get('SystemRoot')
+        if not sysroot:
+            raise SystemExit('build_msvc: SystemRoot is not set')
+        temp = os.environ.get('TEMP', self.obj)
+        self.env = {
+            'PATH': os.pathsep.join([os.path.join(self.msvc, 'VC98', 'BIN'),
+                                     os.path.join(self.msvc, 'Common', 'MSDev98', 'Bin'),
+                                     os.path.join(sysroot, 'system32')]),
+            'SystemRoot': sysroot, 'TEMP': temp, 'TMP': temp, 'INCLUDE': '', 'LIB': '',
+        }
+        self.ddk_inc = ['-I' + os.path.join(self.src, 'include'),
+                        # this repository's stand-ins for headers the 2000 DDK lacks
+                        '-I' + os.path.join(self.src, 'kernel', 'msvc'),
+                        '-I' + os.path.join(self.w2k, 'inc', 'ddk'),
+                        '-I' + os.path.join(self.w2k, 'inc', 'ddk', 'wdm'),
+                        '-I' + os.path.join(self.w2k, 'inc'),
+                        # excpt.h and stdarg.h, which the 2000 DDK leaves to the
+                        # compiler; headers only, no library of it is linked.
+                        '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')]
+        self.nt4lib = os.path.join(self.nt4, 'lib', 'i386', 'free')
+        # Windows looks for the program on the caller's PATH, not the child's.
+        self.tool = dict((t, os.path.join(self.msvc, 'VC98', 'BIN', t.upper() + '.EXE')) for t in ('cl', 'link', 'lib'))
+
+    def run(self, name, argv, keep_going=False, cwd=None):
+        log = os.path.join(self.logs, name + '.log')
+        with open(log, 'wb') as f:
+            r = subprocess.run(argv, cwd=cwd or self.obj, env=self.env, stdout=f, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            with open(log, 'rb') as f:
+                sys.stdout.write(f.read().decode('ascii', 'replace'))
+            if keep_going and self.keep_going:
+                self.failed.append(name)
+                return
+            raise SystemExit('build_msvc: %s failed (exit %d), log %s' % (name, r.returncode, log))
+
+    def asm(self, name, source):
+        """A NASM source assembled as vxd.asm is (design record 0028, section 4.9)."""
+        obj = os.path.join(self.obj, name + '.obj')
+        self.run(name, [self.nasm, '-f', 'win32', '-o', obj, source.replace('/', os.sep)], True, self.src)
+        return obj
+
+    def check_compiled(self):
+        # With --keep-going every compile of a group runs before the first link.
+        if self.failed:
+            raise SystemExit('build_msvc: %d compiles failed: %s' % (len(self.failed), ' '.join(self.failed)))
+
+    def cc(self, name, source, flags):
+        obj = os.path.join(self.obj, name + '.obj')
+        # Run in src with the file named relative to it, so that __FILE__ (the
+        # 2000 DDK's remove-lock macros take it) names no folder of the build
+        # host, as GCC's rules in src give it.
+        self.run(name, [self.tool['cl']] + BASE_FLAGS + flags + ['-Fo' + obj, source.replace('/', os.sep)], True, self.src)
+        return obj
+
+    # The flag sets of src/Makefile, as MSVC takes them.
+    def driver(self, extra=()):
+        return ['-I' + os.path.join(self.src, 'include'), '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')] + list(extra)
+
+    def ddk(self, extra=()):
+        return self.ddk_inc + list(extra)
+
+    def nt(self, extra=()):
+        return self.ddk(['-FI' + os.path.join(self.src, 'kernel', 'nt_legacy.h')] + list(extra))
+
+    def vmm(self, extra=()):
+        return self.ddk(['-D_NTOSKRNL_', '-D_NTSYSTEM_', '-D_NTHAL_', '-D_NTHALDLL_', '-DWK_VMM'] + list(extra))
+
+    def link(self, image, objs, libs, extra=()):
+        path = os.path.join(self.out, image)
+        base = os.path.splitext(path)[0]
+        self.run(image, [self.tool['link']] + LINK_DRIVER + list(extra) + ['-map:' + base + '.map', '-out:' + path] +
+                 objs + libs)
+        finish_image(path)
+        return path
+
+    def lib(self, name, objs):
+        path = os.path.join(self.out, name)
+        self.run(name, [self.tool['lib'], '-nologo', '-out:' + path] + objs)
+        return path
+
+    def group_nt(self):
+        """WINWDM.SYS and the W1xx.SYS targets, and winwdm.lib (src/mk/nt.mk)."""
+        shared = [
+            self.cc('ntdriver', 'kernel/control.c', self.nt()),
+            self.cc('nt_queue', 'kernel/queue.c', self.nt()),
+            self.cc('nt_csq', 'kernel/csq.c', self.nt()),
+            self.cc('nt_remove_lock', 'kernel/remove_lock.c', self.nt()),
+            self.cc('nt_irp', 'kernel/irp.c', self.nt()),
+            self.cc('nt_worker', 'kernel/nt_worker.c', self.nt()),
+            self.cc('nt_pci_device', 'kernel/pci_device.c', self.nt()),
+            self.cc('nt_pci_bus', 'kernel/pci_bus.c', self.nt()),
+            self.cc('check', 'kernel/check.c', self.vmm(['-DWK_NATIVE_TYPES'])),
+            self.cc('bitmap', 'kernel/bitmap.c', self.driver()),
+            self.cc('memory', 'kernel/memory.c', self.driver()),
+        ]
+        libs = [os.path.join(self.nt4lib, 'ntoskrnl.lib'), os.path.join(self.nt4lib, 'hal.lib')]
+        images = [('600', 'WINWDM.SYS')] + [(t, 'W%s.SYS' % t) for t in TARGET_IDS]
+        targets = [self.cc('target' + tid, 'kernel/target.c', self.driver(['-DWK_TARGET_INDEX=WK_INDEX_' + tid]))
+                   for tid, image in images]
+        sdk = [os.path.join(self.obj, 'bitmap.obj'), os.path.join(self.obj, 'nt_csq.obj'),
+               os.path.join(self.obj, 'nt_remove_lock.obj'), os.path.join(self.obj, 'nt_irp.obj'),
+               self.cc('nt_scsi', 'kernel/scsi.c', self.ddk()),
+               self.cc('nt_dma', 'kernel/dma.c', self.ddk()),
+               self.cc('nt_interrupt', 'kernel/interrupt.c', self.ddk())]
+        self.check_compiled()
+        for target, (tid, image) in zip(targets, images):
+            self.link(image, [target] + shared, libs)
+        self.lib('winwdm.lib', sdk)
+
+
+    def exports_def(self, source, name):
+        """The .def link reads, written from a .def of src for GNU ld (design record
+        0028, section 4.7): each row External=Internal @ordinal, the external
+        name the GCC image exports (the @N taken off where --kill-at takes it
+        off), the routine's decorated name, and the ordinal GNU ld gives it,
+        the exports numbered in the order of their names."""
+        rows = []
+        with open(os.path.join(self.src, source), encoding='ascii') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.upper().startswith(('LIBRARY', 'EXPORTS')):
+                    continue
+                if '=' in line:
+                    external, internal = line.split('=', 1)
+                    external = external.strip('"')
+                else:
+                    internal = line
+                    external = line.split('@', 1)[0]
+                rows.append((external, internal))
+        rows.sort(key=lambda r: r[0].encode('ascii'))
+        path = os.path.join(self.obj, name)
+        with open(path, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('EXPORTS\n')
+            for i, (external, internal) in enumerate(rows, 1):
+                # link reads the internal name as the object's symbol: the C
+                # name's leading underscore written out.
+                f.write('    %s=_%s @%d\n' % (external, internal, i))
+        return path
+
+    def link_exports(self, image, objs, libs, deffile):
+        path = os.path.join(self.out, image)
+        base = os.path.splitext(path)[0]
+        self.run(image, [self.tool['link']] + LINK_DRIVER + ['-def:' + deffile, '-implib:' + base + '.lib',
+                 '-map:' + base + '.map', '-out:' + path] + objs + libs)
+        finish_image(path)
+        return path
+
+    def group_class(self):
+        """PORTCLS.SYS, KS.SYS and USBD.SYS (src/mk/ref.mk)."""
+        nt4 = lambda *n: [os.path.join(self.nt4lib, x) for x in n]
+        ks_memory = self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
+        ks = [self.cc('ks_property', 'kernel/ks_property.c', self.ddk()),
+              self.cc('ks_connect', 'kernel/ks_connect.c', self.ddk()),
+              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk())]
+        usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
+        portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
+                   self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
+        self.check_compiled()
+        self.link_exports('PORTCLS.SYS', portcls + [ks_memory], nt4('ntoskrnl.lib', 'hal.lib'),
+                          self.exports_def('kernel/portcls.def', 'portcls-msvc.def'))
+        self.link_exports('KS.SYS', ks + [ks_memory], nt4('ntoskrnl.lib'),
+                          self.exports_def('kernel/ks.def', 'ks-msvc.def'))
+        self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
+                          self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
+
+    # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
+    HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
+                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'husb', 'hksusb', 'hport', 'pcadapter',
+                    'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
+    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl']
+
+    def group_host(self):
+        """WDMHOST.SYS (src/mk/nt.mk)."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'host'), exist_ok=True)
+        host = self.nt(['-DWK_HOST'])
+        objs = [self.cc('host/' + n, 'host/%s.c' % n, host) for n in self.HOST_SOURCES]
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
+        objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
+        objs.append(self.asm('host/hmath', 'host/hmath.asm'))
+        objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
+        self.check_compiled()
+        # The zero-initialized data in .data, so that no section of the image is
+        # marked as uninitialized data for NT 3.1's loader, as the GCC build has it.
+        self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
+                                        os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
+
+    def group_selftest(self):
+        """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
+        A test program, not an image: it links MSVC 6.0's own C library."""
+        obj = os.path.join(self.obj, 'wkcc_test.obj')
+        exe = os.path.join(self.out, 'wkcc_test.exe')
+        self.run('wkcc_test', [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                               '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE'), '-Fo' + obj,
+                               os.path.join('qa', 'wkcc_test.c')], cwd=self.src)
+        self.run('wkcc_test-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + exe, obj,
+                                    '-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')])
+        self.run('wkcc_test-run', [exe])
+        with open(os.path.join(self.logs, 'wkcc_test-run.log'), 'rb') as f:
+            sys.stdout.write(f.read().decode('ascii', 'replace'))
+        # hmath.asm's helpers, linked with hmathc.c as the images link them;
+        # the program's C library is linked after them, so the compiler's
+        # calls of _allmul and the others resolve to hmath.asm's.
+        test = [self.asm('hmath_test-asm', 'host/hmath.asm')]
+        for name, source in (('hmath_test-c', 'host/hmathc.c'), ('hmath_test', 'qa/hmath_test.c')):
+            obj = os.path.join(self.obj, name + '.obj')
+            self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                            '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE'), '-Fo' + obj,
+                            source.replace('/', os.sep)], cwd=self.src)
+            test.append(obj)
+        exe = os.path.join(self.out, 'hmath_test.exe')
+        self.run('hmath_test-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + exe] + test +
+                 ['-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')])
+        self.run('hmath_test-run', [exe])
+        with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
+            sys.stdout.write(f.read().decode('ascii', 'replace'))
+
+
+def finish_image(path):
+    """The link time stamps set to 0, the file header's and the export
+    directory's, and the checksum written again (question 174), so that a
+    build gives the same bytes each time."""
+    with open(path, 'rb') as f:
+        data = bytearray(f.read())
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        raise SystemExit('build_msvc: %s is not a PE image' % path)
+    struct.pack_into('<I', data, pe + 8, 0)
+    export = file_offset(data, pe, struct.unpack_from('<I', data, pe + 24 + 96)[0])
+    if export is not None:
+        struct.pack_into('<I', data, export + 4, 0)
+    offset = pe + 24 + 64
+    struct.pack_into('<I', data, offset, 0)
+    struct.pack_into('<I', data, offset, pe_checksum.checksum(bytes(data), offset))
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def file_offset(data, pe, rva):
+    """Where in the file the image's address rva lies, or None (rva 0 or in no section)."""
+    if not rva:
+        return None
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    for i in range(sections):
+        s = pe + 24 + optional + 40 * i
+        size, address, raw_size, raw = struct.unpack_from('<IIII', data, s + 8)
+        if address <= rva < address + max(size, raw_size):
+            return raw + rva - address
+    return None
+
+
+def main(argv):
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    p = argparse.ArgumentParser(description='Builds the kernel images with MSVC 6.0 and the DDKs.')
+    p.add_argument('--src', default=here)
+    p.add_argument('--out', default=None)
+    p.add_argument('--msvc', default=os.environ.get('WK_MSVC6'))
+    p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK'))
+    p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
+    p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
+    p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'host', 'selftest'])
+    args = p.parse_args(argv)
+    if args.out is None:
+        args.out = os.path.join(args.src, 'build')
+    need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc or WK_MSVC6'),
+            (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk or WK_W2KDDK'),
+            (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk or WK_NT4DDK')]
+    for root, probe, how in need:
+        if not root or not os.path.isfile(os.path.join(root, probe)):
+            print('build_msvc: no %s under %r (%s)' % (probe, root, how))
+            return 1
+    if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
+        print('build_msvc: no NASM at %r (--nasm or WK_NASM)' % args.nasm)
+        return 1
+    b = Build(args)
+    for g in args.groups:
+        getattr(b, 'group_' + g)()
+    print('build_msvc: %s done' % ', '.join(args.groups))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

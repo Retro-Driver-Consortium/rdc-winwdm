@@ -4,6 +4,7 @@
 #include "pci_device.h"
 #include "protocol.h"
 #include "queue.h"
+#include "wkcc.h"
 #define WK_QEMU_TEST_ID 0x00051b36UL
 static volatile ULONG occupied;
 
@@ -12,8 +13,13 @@ extern KIRQL WkMaskInterrupts(void);
 extern void WkRestoreInterrupts(KIRQL irql);
 #else
 /* NT 3.1's PC HAL exposes HalGetBusData but has no PCI bus handler.
- * The pre-XP DDK declares KeNumberProcessors through the import pointer. */
+ * The pre-XP DDK declares KeNumberProcessors through the import pointer:
+ * MinGW's under its own name, the Windows 2000 DDK's as KeNumberProcessors. */
+#ifdef _MSC_VER
+#define processorCount KeNumberProcessors
+#else
 extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
+#endif
 #endif
 
 static ULONG config(unsigned slot, unsigned reg)
@@ -22,17 +28,16 @@ static ULONG config(unsigned slot, unsigned reg)
 #ifdef WK_VMM
     KIRQL irql=WkMaskInterrupts();
 #else
-    ULONG flags;
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory", "cc");
+    ULONG flags = WkCcSaveDisable();
 #endif
-    __asm__ volatile ("inl %%dx,%%eax":"=a"(saved):"d"(0xcf8));
-    __asm__ volatile ("outl %%eax,%%dx"::"a"(addr),"d"(0xcf8));
-    __asm__ volatile ("inl %%dx,%%eax":"=a"(value):"d"(0xcfc));
-    __asm__ volatile ("outl %%eax,%%dx"::"a"(saved),"d"(0xcf8));
+    saved = WkCcInDword(0xcf8);
+    WkCcOutDword(0xcf8, addr);
+    value = WkCcInDword(0xcfc);
+    WkCcOutDword(0xcf8, saved);
 #ifdef WK_VMM
     WkRestoreInterrupts(irql);
 #else
-    __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+    WkCcRestore(flags);
 #endif
     return value;
 }
@@ -40,14 +45,12 @@ static ULONG config(unsigned slot, unsigned reg)
 #ifdef WK_VMM
 UCHAR NTAPI READ_PORT_UCHAR(PUCHAR port)
 {
-    UCHAR value;
-    __asm__ volatile ("inb %%dx,%%al":"=a"(value):"d"((USHORT)(ULONG_PTR)port));
-    return value;
+    return WkCcInByte((USHORT)(ULONG_PTR)port);
 }
 
 VOID NTAPI WRITE_PORT_UCHAR(PUCHAR port,UCHAR value)
 {
-    __asm__ volatile ("outb %%al,%%dx"::"a"(value),"d"((USHORT)(ULONG_PTR)port));
+    WkCcOutByte((USHORT)(ULONG_PTR)port, value);
 }
 #endif
 
@@ -119,14 +122,16 @@ static NTSTATUS NTAPI completed(PDEVICE_OBJECT device,PIRP irp,PVOID context)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
+typedef struct { IRP irp; IO_STACK_LOCATION frame; } WK_SEND_PACKET;
+
 static NTSTATUS send(PDEVICE_OBJECT device,UCHAR major,UCHAR minor,
                      PCM_RESOURCE_LIST resources,DEVICE_POWER_STATE power,PULONG count)
 {
-    struct { IRP irp; IO_STACK_LOCATION frame; } packet;
+    WK_SEND_PACKET packet;
     PIO_STACK_LOCATION stack;
     IO_STATUS_BLOCK result;
     NTSTATUS status;
-    C_ASSERT(FIELD_OFFSET(typeof(packet),frame)==sizeof(IRP));
+    C_ASSERT(FIELD_OFFSET(WK_SEND_PACKET,frame)==sizeof(IRP));
     result.Status=STATUS_PENDING;
     result.Information=0;
     IoInitializeIrp(&packet.irp,IoSizeOfIrp(1),1);
@@ -160,7 +165,7 @@ NTSTATUS WkTestPci(PDEVICE_OBJECT control,PULONG count)
     WK_PCI_EXTENSION *state;
     NTSTATUS status;
     ULONG value=0;
-    if (__atomic_exchange_n(&occupied,1,__ATOMIC_ACQUIRE))
+    if (WK_XCHG(&occupied,1))
         return STATUS_DEVICE_BUSY;
     status=findPorts(&resources);
     if (!NT_SUCCESS(status)) goto done;
@@ -191,6 +196,6 @@ remove:
         else status=STATUS_DEVICE_DATA_ERROR;
     }
 done:
-    __atomic_store_n(&occupied,0,__ATOMIC_RELEASE);
+    WK_STORE(&occupied,0);
     return status;
 }

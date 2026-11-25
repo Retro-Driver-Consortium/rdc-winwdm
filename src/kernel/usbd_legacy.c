@@ -1,6 +1,12 @@
 /* USB 1.x descriptor walking and select-configuration URBs for x86 NT. */
 #include <ntddk.h>
+#include "wkddk.h"
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
 #define _USBD_
 #include <usbdlib.h>
 

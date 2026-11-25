@@ -2,6 +2,7 @@
 #define PC_NO_IMPORTS
 #include "portcls_x86.h"
 #include "portcls_dispatch.h"
+#include "wkcc.h"
 
 /* Original stdcall entry points are present on NT 3.1 through NT 4.0. */
 #undef KeRaiseIrql
@@ -89,7 +90,7 @@ static BOOLEAN NTAPI dispatchInterrupt(PKINTERRUPT interrupt, PVOID context)
 static PKINTERRUPT NTAPI getInterrupt(IInterruptSync *iface)
 {
     INTERRUPT_SYNC *object = CONTAINING_RECORD(iface, INTERRUPT_SYNC, Interface);
-    return __atomic_load_n(&object->Connected, __ATOMIC_ACQUIRE);
+    return (PKINTERRUPT)WK_LOAD_PTR(&object->Connected);
 }
 
 static NTSTATUS NTAPI connect(IInterruptSync *iface)
@@ -102,7 +103,7 @@ static NTSTATUS NTAPI connect(IInterruptSync *iface)
     else {
         status = IoConnectInterrupt(&interrupt, dispatchInterrupt, object, &object->InterruptLock,
             object->Vector, object->Level, object->Level, object->Trigger, object->Share, object->Affinity, FALSE);
-        if (NT_SUCCESS(status)) __atomic_store_n(&object->Connected, interrupt, __ATOMIC_RELEASE);
+        if (NT_SUCCESS(status)) WK_STORE(&object->Connected, interrupt);
     }
     KeReleaseSemaphore(&object->ConnectionLock, IO_NO_INCREMENT, 1, FALSE);
     return status;
@@ -113,7 +114,7 @@ static VOID NTAPI disconnect(IInterruptSync *iface)
     INTERRUPT_SYNC *object = CONTAINING_RECORD(iface, INTERRUPT_SYNC, Interface);
     PKINTERRUPT interrupt;
     KeWaitForSingleObject(&object->ConnectionLock, Executive, KernelMode, FALSE, NULL);
-    interrupt = __atomic_exchange_n(&object->Connected, NULL, __ATOMIC_ACQ_REL);
+    interrupt = (PKINTERRUPT)WK_XCHG_PTR(&object->Connected, NULL);
     if (interrupt) IoDisconnectInterrupt(interrupt);
     KeReleaseSemaphore(&object->ConnectionLock, IO_NO_INCREMENT, 1, FALSE);
 }
@@ -129,8 +130,12 @@ static NTSTATUS NTAPI registerRoutine(IInterruptSync *iface, PINTERRUPTSYNCROUTI
     service->Callback = routine;
     service->Context = context;
     previous = lockInterrupt(object);
-    if (first) InsertHeadList(&object->Routines, &service->Link);
-    else InsertTailList(&object->Routines, &service->Link);
+    /* Braced: the 2000 DDK's list routines are macros of more than one statement. */
+    if (first) {
+        InsertHeadList(&object->Routines, &service->Link);
+    } else {
+        InsertTailList(&object->Routines, &service->Link);
+    }
     unlockInterrupt(object, previous);
     return STATUS_SUCCESS;
 }

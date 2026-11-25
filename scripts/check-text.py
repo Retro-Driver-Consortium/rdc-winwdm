@@ -63,12 +63,9 @@ NON_ASCII = "non-ascii"
 
 # Each file held to the rule with one part relaxed, and why.
 EXCEPTIONS = {
-    "src/installer/DISK.TXT": (LF, "src/installer/mkmedia.sh adds a CR to every line "
-                                   "when it writes the floppy's README.TXT"),
     "src/installer/QEMUAUD.INF": (LF, "the Makefile adds a CR to every line when it "
                                       "writes build/FEAUDIO/QEMUAUD.INF"),
     "src/installer/cloud-build.sh": (LF, "run by sh on the Linux build host"),
-    "src/installer/mkmedia.sh": (LF, "run by sh on the Linux build host"),
     "src/installer/nsis-i386.patch": (LF, "applied to NSIS's source, which has LF endings"),
     "src/qa/host_vm.py": (LF, "has a #! line; a Linux host may run it directly"),
     "src/qa/w9x_boot.py": (LF, "has a #! line; a Linux host may run it directly"),

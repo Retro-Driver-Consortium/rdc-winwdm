@@ -1,0 +1,9 @@
+FAIL: exchange gives the value before and stores the new one
+FAIL: exchange of a negative value
+FAIL: pointer exchange
+FAIL: pointer exchange with null
+FAIL: fetch-add gives the value before
+FAIL: add-fetch gives the value after
+FAIL: add-fetch to zero
+FAIL: add-fetch wraps as two's complement
+wkcc_test: 15 checks, 8 failures

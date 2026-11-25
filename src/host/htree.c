@@ -158,9 +158,9 @@ WH_U32 WhBarDecode(WH_U32 value, WH_U32 sized, WH_U32 valueHigh, WH_U32 sizedHig
 
 int WhBarUsable(const WH_BAR *bar)
 {
-    if (bar->Kind == WH_BAR_IO) return bar->Base + bar->Length <= 0x10000ull;
+    if (bar->Kind == WH_BAR_IO) return bar->Base + bar->Length <= WK_U64C(0x10000);
     if (bar->Kind == WH_BAR_MEM32 || bar->Kind == WH_BAR_MEM64)
-        return bar->Length && bar->Length <= 0xffffffffull && bar->Base + bar->Length <= 0x100000000ull;
+        return bar->Length && bar->Length <= WK_U64C(0xffffffff) && bar->Base + bar->Length <= WK_U64C(0x100000000);
     return 0;
 }
 

@@ -12,7 +12,33 @@ typedef struct {
     BOOLEAN Master, ScatterGather, Wide;
 } WH_DMA;
 
+#if defined(_MSC_VER)
+/* The 2000 DDK's DMA_OPERATIONS ends at PutScatterGatherList; Windows XP's
+ * goes on with three routines, which the host gives (the layout of WDK 7.1's
+ * inc/ddk/wdm.h). */
+typedef struct {
+    ULONG Size;
+    PPUT_DMA_ADAPTER PutDmaAdapter;
+    PALLOCATE_COMMON_BUFFER AllocateCommonBuffer;
+    PFREE_COMMON_BUFFER FreeCommonBuffer;
+    PALLOCATE_ADAPTER_CHANNEL AllocateAdapterChannel;
+    PFLUSH_ADAPTER_BUFFERS FlushAdapterBuffers;
+    PFREE_ADAPTER_CHANNEL FreeAdapterChannel;
+    PFREE_MAP_REGISTERS FreeMapRegisters;
+    PMAP_TRANSFER MapTransfer;
+    PGET_DMA_ALIGNMENT GetDmaAlignment;
+    PREAD_DMA_COUNTER ReadDmaCounter;
+    PGET_SCATTER_GATHER_LIST GetScatterGatherList;
+    PPUT_SCATTER_GATHER_LIST PutScatterGatherList;
+    NTSTATUS (NTAPI *CalculateScatterGatherList)(PDMA_ADAPTER, PMDL, PVOID, ULONG, PULONG, PULONG);
+    NTSTATUS (NTAPI *BuildScatterGatherList)(PDMA_ADAPTER, PDEVICE_OBJECT, PMDL, PVOID, ULONG,
+                                             PDRIVER_LIST_CONTROL, PVOID, BOOLEAN, PVOID, ULONG);
+    NTSTATUS (NTAPI *BuildMdlFromScatterGatherList)(PDMA_ADAPTER, PSCATTER_GATHER_LIST, PMDL, PMDL *);
+} WH_DMA_OPERATIONS;
+static WH_DMA_OPERATIONS operations;
+#else
 static DMA_OPERATIONS operations;
+#endif
 
 static VOID NTAPI putAdapter(PDMA_ADAPTER adapter) { WhFree(adapter); }
 
@@ -193,7 +219,7 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
     if (!dma->Hal) { WhLog("host: HalGetAdapter failed\n"); WhFree(dma); return NULL; }
     dma->Public.Version = 1;
     dma->Public.Size = sizeof(DMA_ADAPTER);
-    dma->Public.DmaOperations = &operations;
+    dma->Public.DmaOperations = (PDMA_OPERATIONS)&operations;
     dma->MapRegisters = registers;
     dma->Master = d.Master;
     dma->ScatterGather = d.ScatterGather;

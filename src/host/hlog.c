@@ -9,7 +9,7 @@ static BOOLEAN debugPort = TRUE;
 
 static void emit(char c)
 {
-    if (debugPort) __asm__ volatile ("outb %%al,%%dx" : : "a"(c), "d"(0xe9));
+    if (debugPort) WkCcOutByte(0xe9, (unsigned char)c);
     ring[ringHead++ % WH_RING] = c;
 }
 
@@ -32,12 +32,12 @@ static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN 
     while (count) emit(digits[--count]);
 }
 
-void WhLogV(const char *format, __builtin_va_list args)
+void WhLogV(const char *format, va_list args)
 {
     ULONG flags;
     /* Callers include interrupt service routines: mask interrupts instead of
      * taking a spin lock (the host targets uniprocessor x86 NT). */
-    __asm__ volatile ("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
+    flags = WkCcSaveDisable();
     for (; *format; ++format) {
         int width = 0;
         char pad = ' ';
@@ -47,30 +47,30 @@ void WhLogV(const char *format, __builtin_va_list args)
         while (*format >= '0' && *format <= '9') width = width * 10 + *format++ - '0';
         switch (*format) {
         case 'd': {
-            LONG v = __builtin_va_arg(args, LONG);
-            emitNumber(v < 0 ? (ULONG)-v : (ULONG)v, 10, width, pad, v < 0);
+            LONG v = va_arg(args, LONG);
+            emitNumber(v < 0 ? (ULONG)-v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
             break;
         }
-        case 'u': emitNumber(__builtin_va_arg(args, ULONG), 10, width, pad, FALSE); break;
-        case 'x': emitNumber(__builtin_va_arg(args, ULONG), 16, width, pad, FALSE); break;
-        case 'p': emitNumber((ULONG)(ULONG_PTR)__builtin_va_arg(args, PVOID), 16, 8, '0', FALSE); break;
-        case 'c': emit((char)__builtin_va_arg(args, int)); break;
-        case 's': { const char *s = __builtin_va_arg(args, const char *); emitText(s ? s : "(null)"); break; }
+        case 'u': emitNumber(va_arg(args, ULONG), 10, width, pad, FALSE); break;
+        case 'x': emitNumber(va_arg(args, ULONG), 16, width, pad, FALSE); break;
+        case 'p': emitNumber((ULONG)(ULONG_PTR)va_arg(args, PVOID), 16, 8, '0', FALSE); break;
+        case 'c': emit((char)va_arg(args, int)); break;
+        case 's': { const char *s = va_arg(args, const char *); emitText(s ? s : "(null)"); break; }
         case 'S': {                                   /* NUL-terminated wide string */
-            PCWSTR s = __builtin_va_arg(args, PCWSTR);
+            PCWSTR s = va_arg(args, PCWSTR);
             if (!s) emitText("(null)");
             else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
             break;
         }
         case 'Z': {                                   /* PUNICODE_STRING */
-            PCUNICODE_STRING u = __builtin_va_arg(args, PCUNICODE_STRING);
+            PCUNICODE_STRING u = va_arg(args, PCUNICODE_STRING);
             ULONG i;
             if (!u || !u->Buffer) emitText("(null)");
             else for (i = 0; i < u->Length / 2u; ++i) emit((char)(u->Buffer[i] < 0x80 && u->Buffer[i] >= 0x20 ? u->Buffer[i] : '.'));
             break;
         }
         case 'G': {                                   /* const GUID * */
-            const GUID *g = __builtin_va_arg(args, const GUID *);
+            const GUID *g = va_arg(args, const GUID *);
             int i;
             if (!g) { emitText("(null)"); break; }
             emitNumber(g->Data1, 16, 8, '0', FALSE); emit('-');
@@ -83,15 +83,15 @@ void WhLogV(const char *format, __builtin_va_list args)
         default: emit('?'); break;
         }
     }
-    __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+    WkCcRestore(flags);
 }
 
 void WhLog(const char *format, ...)
 {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
+    va_list args;
+    va_start(args, format);
     WhLogV(format, args);
-    __builtin_va_end(args);
+    va_end(args);
 }
 
 void WhLogWide(const char *prefix, PCWSTR text, ULONG chars)

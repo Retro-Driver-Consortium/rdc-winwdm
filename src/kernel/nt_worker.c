@@ -1,5 +1,6 @@
-#include <ntifs.h>
+#include "nt_legacy.h"
 #include "queue.h"
+#include "wkcc.h"
 
 static KEVENT available;
 static PVOID worker;
@@ -10,7 +11,7 @@ static VOID NTAPI threadMain(PVOID unused)
     (void)unused;
     for (;;) {
         KeWaitForSingleObject(&available, Executive, KernelMode, FALSE, NULL);
-        if (__atomic_load_n(&stopping, __ATOMIC_ACQUIRE))
+        if (WK_LOAD(&stopping))
             break;
         WkDrainRequests(STATUS_SUCCESS);
     }
@@ -30,7 +31,7 @@ NTSTATUS WkStartWorker(void)
         return status;
     status = ObReferenceObjectByHandle(handle, SYNCHRONIZE, NULL, KernelMode, &worker, NULL);
     if (!NT_SUCCESS(status)) {
-        __atomic_store_n(&stopping, 1, __ATOMIC_RELEASE);
+        WK_STORE(&stopping, 1);
         KeSetEvent(&available, IO_NO_INCREMENT, FALSE);
         NtWaitForSingleObject(handle, FALSE, NULL);
     }
@@ -46,7 +47,7 @@ BOOLEAN WkWakeWorker(void)
 
 VOID WkStopWorker(void)
 {
-    __atomic_store_n(&stopping, 1, __ATOMIC_RELEASE);
+    WK_STORE(&stopping, 1);
     KeSetEvent(&available, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(worker, Executive, KernelMode, FALSE, NULL);
     ObDereferenceObject(worker);

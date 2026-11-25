@@ -13,16 +13,29 @@
  */
 #include <stdarg.h>
 #include "wdmrtl.h"
+#include "wkcc.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef int s32;
-typedef unsigned long long u64;
-typedef long long s64;
+typedef WK_U64 u64;
+typedef WK_S64 s64;
+#if defined(_MSC_VER)
+typedef unsigned int uptr;
+#else
 typedef __SIZE_TYPE__ uptr;
+#endif
 
-#if defined(__i386__)
+/* wkddk.h, which the driver host's build brings in, defines CDECL empty. */
+#undef STD
+#undef FAST
+#undef CDECL
+#if defined(_MSC_VER)
+#define STD __stdcall
+#define FAST __fastcall
+#define CDECL __cdecl
+#elif defined(__i386__)
 #define STD __attribute__((stdcall))
 #define FAST __attribute__((fastcall))
 #define CDECL __attribute__((cdecl))
@@ -40,7 +53,7 @@ typedef struct { u16 Length, MaximumLength; u8 *Buffer; } RTL_ANSI;
 typedef struct { u16 Length, MaximumLength; u16 *Buffer; } RTL_WIDE;
 
 /* host/hmathc.c */
-u64 WhUnsignedDivRem(u64 n, u64 d, u64 *rem);
+u64 WK_CDECL WhUnsignedDivRem(u64 n, u64 d, u64 *rem);
 
 /* ------------------------------------------------------------------ */
 /* Interlocked operations                                              */
@@ -66,6 +79,21 @@ static uptr lockEnter(volatile uptr *lock)
             while (*lock & 1) ;
         }
 #endif
+#elif defined(_MSC_VER)
+    flags = WkCcSaveDisable();
+#ifndef WK_VMM
+    if (lock) {
+        volatile uptr *held = lock;
+        for (;;) {
+            u8 was;
+            __asm { mov ecx, held }
+            __asm { lock bts dword ptr [ecx], 0 }
+            __asm { setc was }
+            if (!was) break;
+            while (*lock & 1) ;
+        }
+    }
+#endif
 #endif
     (void)lock;
     return flags;
@@ -78,6 +106,15 @@ static void lockLeave(volatile uptr *lock, uptr flags)
     if (lock) __asm__ volatile ("lock; btrl $0, %0" : "+m"(*lock) : : "memory", "cc");
 #endif
     __asm__ volatile ("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
+#elif defined(_MSC_VER)
+#ifndef WK_VMM
+    if (lock) {
+        volatile uptr *held = lock;
+        __asm { mov ecx, held }
+        __asm { lock btr dword ptr [ecx], 0 }
+    }
+#endif
+    WkCcRestore(flags);
 #endif
     (void)lock;
     (void)flags;
@@ -645,7 +682,7 @@ static u32 daysInYears(u32 y) { return y * 365 + y / 4 - y / 100 + y / 400; }   
 
 static void STD rTimeToFields(const s64 *time, RTL_TIME_FIELDS *f)
 {
-    u64 r, days = WhUnsignedDivRem((u64)*time, 864000000000ULL, &r);
+    u64 r, days = WhUnsignedDivRem((u64)*time, WK_U64C(864000000000), &r);
     u32 ms = (u32)WhUnsignedDivRem(r, 10000, &r), d = (u32)days, y = d / 365, month;
     while (daysInYears(y) > d) --y;
     d -= daysInYears(y);

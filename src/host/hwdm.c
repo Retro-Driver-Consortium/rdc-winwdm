@@ -165,9 +165,9 @@ static volatile BOOLEAN noticesStop;
 
 static VOID NTAPI noticesThread(PVOID context)
 {
-    (void)context;
     LARGE_INTEGER again;
     BOOLEAN untold = FALSE;
+    (void)context;
     for (;;) {
         again.QuadPart = -500000;      /* 50 ms, when there was no memory to tell with */
         KeWaitForSingleObject(&noticesEvent, Executive, KernelMode, FALSE, untold ? &again : NULL);
@@ -333,7 +333,7 @@ ULONG WhWdmSelfTest(void)
     CHECK(IMPORT("_snprintf") && ((SNPRINTF)p)(text, sizeof(text), "%04x %s", 0x1f, "ok") == 7 && text[2] == '1' && text[6] == 'k',
           "_snprintf");
     CHECK(IMPORT("RtlUlongByteSwap") && ((SWAP32)p)(0x11223344) == 0x44332211, "RtlUlongByteSwap");
-    CHECK(IMPORT("RtlUlonglongByteSwap") && ((SWAP64)p)(0x1122334455667788ULL) == 0x8877665544332211ULL, "RtlUlonglongByteSwap");
+    CHECK(IMPORT("RtlUlonglongByteSwap") && ((SWAP64)p)(WK_U64C(0x1122334455667788)) == WK_U64C(0x8877665544332211), "RtlUlonglongByteSwap");
     CHECK(IMPORT("ExfInterlockedAddUlong") && ((ADD_ULONG)p)(&value, 3, &lock) == 5 && value == 8 && !lock, "ExfInterlockedAddUlong");
     time.QuadPart = 0;
     CHECK(IMPORT("RtlTimeToTimeFields") && (((TO_FIELDS)p)(&time, &fields), fields.Year == 1601 && fields.Month == 1 &&
