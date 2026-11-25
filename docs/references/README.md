@@ -111,11 +111,14 @@ The Windows 3.1 DDK: `win31-ddk.iso`, 483,975,168 bytes, SHA-256 `1d8ee1917880c6
 
 ## NDIS (roadmap tasks 6.2 to 6.9)
 
-The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 and 5.1, each host system's NDIS 3.0 to 4.0, and the 802.11 OIDs of the supplicant. Design record 0030 takes facts from the file below; nothing is tracked or copied.
+The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 and 5.1, each host system's NDIS 3.0 to 4.0, and the 802.11 OIDs of the supplicant. Design record 0030 takes facts from the files and pages below; nothing is tracked or copied.
 
 | File | Kit | SHA-256 | Taken from it |
 |---|---|---|---|
-| `inc/ddk/ndis.h` | the Windows 2000 DDK above, 5.00.2195 (its `inc/ddk/ntddk.h` of the hash recorded above) | `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483` | the NDIS 5.0 declarations: `BINARY_COMPATIBLE` for x86 miniports, the layout of the part of `NDIS_MINIPORT_BLOCK` that macros reach, `NDIS_PACKET`, `NDIS_PACKET_PRIVATE`, `NDIS_SPIN_LOCK`, `NDIS_TIMER`, `NDIS_MINIPORT_TIMER`, the miniport characteristics |
+| `inc/ddk/ndis.h` | the Windows 2000 DDK above, 5.00.2195 (its `inc/ddk/ntddk.h` of the hash recorded above) | `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483` | the NDIS 5.0 declarations: `BINARY_COMPATIBLE` for x86 miniports, the layout of the part of `NDIS_MINIPORT_BLOCK` that macros reach, `NDIS_PACKET`, `NDIS_PACKET_PRIVATE`, `NDIS_SPIN_LOCK`, `NDIS_TIMER`, `NDIS_MINIPORT_TIMER`, the miniport characteristics; `NDIS_STATUS_REQUEST_ABORTED` and `NDIS_STATUS_RESET_IN_PROGRESS`, the `NDIS_ATTRIBUTE_` values, `NdisMSetTimer` defined as `NdisSetTimer` |
+| `inc/ntddndis.h` | the Windows 2000 DDK above, 5.00.2195 | `c6d605f2babdcc1d5b346ddaf4b3f2f07541338ddabf6ec799be0f1202d6e19f` | the values of `OID_GEN_CURRENT_PACKET_FILTER`, `OID_GEN_CURRENT_LOOKAHEAD`, `OID_802_3_PERMANENT_ADDRESS` and `OID_802_3_MULTICAST_LIST` |
+
+Two pages of the NDIS 5 documentation, archived on Microsoft Learn, are cited by design record 0030 for what NDIS promises a miniport, read for facts only: "NdisMIndicateReceivePacket function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff553533(v=vs.85) (when a miniport has an indicated packet back), and "W_SEND_HANDLER callback function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550518(v=vs.85) (a deserialized miniport's `NDIS_STATUS_RESOURCES` from its send handler). They are web pages, identified by their addresses; no copy is held.
 
 Each host system's own NDIS documents are not held; the host versions of record 0030, section 3.6, are as RLTKLAN 1.1 states them, cited there with the hashes of its files.
 
