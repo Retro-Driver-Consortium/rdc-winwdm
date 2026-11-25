@@ -36,6 +36,8 @@ def main():
         args.media = project / "bin" / (edition + ".IMA")
         if not args.media.is_file():
             args.media = project / "src" / "build" / (edition + ".IMA")
+        if not args.media.is_file():
+            parser.error("%s is not built: run make media in src, or name a floppy image with --media" % args.media.name)
     env = os.environ.copy()
     firmware = []
     cloud = Path(env.get("WDM_TOOLS", "/workspace/.wdm-tools")) / "root/usr"

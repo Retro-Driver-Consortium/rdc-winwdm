@@ -12,7 +12,7 @@ Installers and SDK archives are in [bin](bin/). The source, build scripts and QE
 
 ## Install
 
-The kit comes as three 1.44 MB floppy images, one for each kind of Windows guest: `bin/WIN3.IMA`, `bin/NT3.IMA` and `bin/DESKTOP.IMA`. In a running Windows guest, mount the image the first column of the table names and choose the installer for its shell.
+The kit comes as three 1.44 MB floppy images, one for each kind of Windows guest: `bin/WIN3.IMA`, `bin/NT3.IMA` and `bin/DESKTOP.IMA`. In a running Windows guest, mount the image the first column of the table names and choose the installer for its shell. `make media` builds the images into `src/build/` and `src/installer/release.py` stages them in `bin/` (the `bin/WINWDM.IMA` that is tracked is the earlier one-floppy image, which the current build no longer fits).
 
 | Windows guest | Setup path on A: | Access after installation |
 | --- | --- | --- |

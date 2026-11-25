@@ -189,6 +189,7 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
 }
 
 static VOID directoryClosed(PVOID body);
+VOID (*WkObjectHandleClosed)(PVOID body);
 
 static NTSTATUS NTAPI zwClose(HANDLE handle)
 {
@@ -198,6 +199,7 @@ static NTSTATUS NTAPI zwClose(HANDLE handle)
     if (kind == WK_HANDLE_KEY) WkRegCloseKey(value);
     else if (kind == WK_HANDLE_OBJECT) {
         if (WkObjectIs((PVOID)value, WK_OBJECT_DIRECTORY)) directoryClosed((PVOID)value);
+        else if (WkObjectHandleClosed) WkObjectHandleClosed((PVOID)value);
         WkObjectDereference((PVOID)value);
     }
     return STATUS_SUCCESS;
@@ -437,6 +439,28 @@ static BOOLEAN parentThere(PCUNICODE_STRING name)
     parent.Length -= sizeof(WCHAR);
     entry = findName(&parent);
     return entry && entry->Kind == WK_NAME_DIRECTORY;
+}
+
+NTSTATUS WkNameForObject(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING full, UCHAR *kind, PVOID *value)
+{
+    WK_NAME *entry;
+    NTSTATUS status;
+    *kind = 0;
+    *value = NULL;
+    systemDirectories();
+    status = absoluteName(attributes, full);
+    if (!NT_SUCCESS(status) || !full->Buffer) return status;
+    entry = findName(full);
+    if (entry) {
+        *kind = entry->Kind;
+        *value = entry->Value;
+    } else if (!parentThere(full)) {
+        WkPoolFree(full->Buffer);
+        full->Buffer = NULL;
+        full->Length = full->MaximumLength = 0;
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI zwCreateDirectoryObject(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)

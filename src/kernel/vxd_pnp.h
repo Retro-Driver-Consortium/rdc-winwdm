@@ -13,11 +13,6 @@
 #include "vxd_host.h"
 #include "vxd_vmm.h"
 
-/* NT's PC HAL gives an ISA or PCI IRQ the device IRQL 27 - IRQ
- * (PROFILE_LEVEL less the IRQ); drivers pass it back to IoConnectInterrupt
- * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
-#define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
-
 /* A CM_RESOURCE_LIST for config on bus, raw or translated; the bytes it
  * needs (0 when config holds no resource, NT's "no resources"). Written
  * only when bytes is large enough. */

@@ -882,7 +882,14 @@ static NTSTATUS NTAPI ioReportResourceForDetection(PDRIVER_OBJECT driver, PVOID 
 static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
 static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
 
+/* One block for every caller, its counts zero at the start: Windows 95's
+ * disks, ports and drives are not the second stage's devices, and a driver
+ * counting its own there may write it (design record 0025, section 3.4). */
+static CONFIGURATION_INFORMATION configuration;
+static PCONFIGURATION_INFORMATION NTAPI ioGetConfigurationInformation(VOID) { return &configuration; }
+
 const WK_EXPORT WkIoExports[] = {
+    { "IoGetConfigurationInformation", (PVOID)ioGetConfigurationInformation },
     { "IoCreateDevice", (PVOID)WvIoCreateDevice },
     { "IoDeleteDevice", (PVOID)WvIoDeleteDevice },
     { "IoAttachDeviceToDeviceStack", (PVOID)WvIoAttachDeviceToDeviceStack },

@@ -149,6 +149,11 @@ PCSTR WkPlatWindowsDirectory(VOID);
 /* The emulated IRQL (record 0004, section 3.2). */
 extern volatile KIRQL WkIrql;
 
+/* NT's PC HAL gives an ISA or PCI IRQ the device IRQL 27 - IRQ
+ * (PROFILE_LEVEL less the IRQ); drivers pass it back to IoConnectInterrupt
+ * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
+#define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
+
 VOID WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
 VOID WkSchedPass(VOID);
@@ -197,6 +202,7 @@ VOID FASTCALL WvKfLowerIrql(KIRQL irql);
 #define WK_OBJECT_DRIVER   6
 #define WK_OBJECT_OTHER    7
 #define WK_OBJECT_DIRECTORY 8
+#define WK_OBJECT_EVENT    9                  /* an event made by handle (vxd_sync.c) */
 
 /* An object stage 2 makes: body zeroed, one reference held by the caller.
  * remove runs when the last reference goes, before the memory is freed. */
@@ -217,10 +223,23 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value);
  * compare without case. */
 #define WK_NAME_DEVICE 1
 #define WK_NAME_LINK   2
+#define WK_NAME_EVENT  5                      /* value an event object (vxd_sync.c) */
 NTSTATUS WkNameInsert(PCUNICODE_STRING name, UCHAR kind, PVOID value);
 BOOLEAN WkNameRemove(PCUNICODE_STRING name, UCHAR kind);
 /* Resolves links (up to eight deep) to a device object, or NULL. */
 PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name);
+/* The name an object made or opened with attributes has, made absolute as
+ * ZwCreateDirectoryObject makes it, in pool for the caller to free (Buffer
+ * NULL when the attributes give none); *kind and *value the entry of that
+ * name (kind 0 when there is none). A name with no entry whose parent is
+ * neither the root nor a directory there is STATUS_OBJECT_PATH_NOT_FOUND
+ * (design record 0025, section 3.2). */
+NTSTATUS WkNameForObject(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING full, UCHAR *kind, PVOID *value);
+/* Called by ZwClose for an object handle's object (not a directory) before
+ * the handle's reference goes; set by vxd_sync.c, so that a named event's
+ * name goes with its last handle, as a temporary object's name does on NT
+ * (design record 0025, section 3.2). NULL: nothing to do. */
+extern VOID (*WkObjectHandleClosed)(PVOID body);
 
 /* \Callback\PowerState (made, with \Callback\SetSystemTime, at the first
  * call) and a notification of its registrations. */
@@ -369,6 +388,7 @@ extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
 extern const WK_EXPORT WkWdmExports[];
 extern const WK_EXPORT WkFileExports[];
+extern const WK_EXPORT WkSyncExports[];
 
 /* The address a hosted image's import links to (vxd_loader.c): every table
  * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */

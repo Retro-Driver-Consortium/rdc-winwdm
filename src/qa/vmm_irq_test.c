@@ -174,6 +174,57 @@ int main(void)
         CHECK(WkIrqDispatchByHandle(7 + 0x100) == 0 && calls[3] == 2);   /* gone with its last interrupt */
         platformKind = WK_PLATFORM_95;
     }
+    /* For drivers that ask the HAL (design record 0025, section 3.4): the
+     * vector and IRQL of the second stage's start IRP, passed back to
+     * IoConnectInterrupt; bus addresses as their own translation. */
+    {
+        typedef ULONG (*VECTOR)(INTERFACE_TYPE, ULONG, ULONG, ULONG, PKIRQL, PKAFFINITY);
+        typedef BOOLEAN (*TRANSLATE)(INTERFACE_TYPE, ULONG, PHYSICAL_ADDRESS, PULONG, PPHYSICAL_ADDRESS);
+        VECTOR vector = (VECTOR)find("HalGetInterruptVector");
+        TRANSLATE translate = (TRANSLATE)find("HalTranslateBusAddress");
+        static const INTERFACE_TYPE pc[] = { Internal, Isa, Eisa, PCIBus };
+        PKINTERRUPT g = NULL;
+        KIRQL irql = 0xff;
+        KAFFINITY affinity = 99;
+        PHYSICAL_ADDRESS bus, out;
+        ULONG space, v;
+        unsigned t;
+        for (t = 0; t < 4; ++t) {
+            irql = 0xff; affinity = 99;
+            CHECK(vector(pc[t], 0, 10, 10, &irql, &affinity) == 10 && irql == 17 && affinity == 1);
+            irql = 0xff; affinity = 99;
+            CHECK(vector(pc[t], 0, 0, 0, &irql, &affinity) == 0 && irql == 27 && affinity == 1);
+            CHECK(vector(pc[t], 0, 15, 15, &irql, &affinity) == 15 && irql == 12);
+        }
+        irql = 0xff; affinity = 99;
+        CHECK(vector(Isa, 0, 16, 16, &irql, &affinity) == 0 && irql == 0 && affinity == 0);
+        irql = 0xff; affinity = 99;
+        CHECK(vector(MicroChannel, 0, 5, 5, &irql, &affinity) == 0 && irql == 0 && affinity == 0);
+        CHECK(vector(TurboChannel, 0, 5, 5, &irql, &affinity) == 0);
+        CHECK(vector(Isa, 0, 5, 5, NULL, &affinity) == 0);
+        v = vector(PCIBus, 0, 6, 6, &irql, &affinity);
+        CHECK(connect(&g, isr, (PVOID)0, NULL, v, irql, irql, LevelSensitive, TRUE, affinity, FALSE) == STATUS_SUCCESS);
+        CHECK(virtualized[6] == 1 && unmasked[6] == 1);
+        disconnect(g);
+
+        for (t = 0; t < 4; ++t) {
+            bus.QuadPart = 0xfebf0000LL; space = 0; out.QuadPart = 1;
+            CHECK(translate(pc[t], 0, bus, &space, &out) && out.QuadPart == 0xfebf0000LL && space == 0);
+            bus.QuadPart = 0x3f8; space = 1; out.QuadPart = 1;
+            CHECK(translate(pc[t], 0, bus, &space, &out) && out.QuadPart == 0x3f8 && space == 1);
+        }
+        bus.QuadPart = 0xffff; space = 1;
+        CHECK(translate(Isa, 0, bus, &space, &out) && out.QuadPart == 0xffff);
+        bus.QuadPart = 0x10000; space = 1; out.QuadPart = 1;
+        CHECK(!translate(Isa, 0, bus, &space, &out) && out.QuadPart == 1);
+        bus.QuadPart = 0x100000000LL; space = 0;
+        CHECK(!translate(PCIBus, 0, bus, &space, &out) && out.QuadPart == 1);
+        bus.QuadPart = 0x1000; space = 2;
+        CHECK(!translate(PCIBus, 0, bus, &space, &out) && space == 2);
+        space = 0;
+        CHECK(!translate(MicroChannel, 0, bus, &space, &out));
+        CHECK(!translate(PCIBus, 0, bus, NULL, &out) && !translate(PCIBus, 0, bus, &space, NULL));
+    }
     disconnect(d);
     CHECK(maskedIrq[5] == 1);
     CHECK(blocksOut == 0);
@@ -183,6 +234,6 @@ int main(void)
     }
     printf("PASS: %d interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order "
            "until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock "
-           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, nothing leaked.\n", checks);
+           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, HalGetInterruptVector\'s vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing leaked.\n", checks);
     return 0;
 }
