@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State:** open, cause not looked into. Seen on an emulator only (QEMU); not read on a real machine.
+**State:** open. Cause inferred, not read: design record 0021, section 2, takes the stop to be `_VWIN32_CreateRing0Thread` called at `Init_Complete`, before the Win32 kernel whose thread it makes is up, and moves the call to `Kernel32_Initialized`; that image is built and host-tested, not read in a guest. Seen on an emulator only (QEMU); not read on a real machine.
 
 ## What was observed
 
@@ -19,4 +19,4 @@ So the stop came in with what `1a76d31` carries and `87d27ab` does not: the file
 
 ## Not known
 
-Which part of what `1a76d31` carries stops it (the file worker's start at `Init_Complete` through VWIN32 is a candidate, not read); whether Windows 95 retail stops the same; whether a boot with no devnode given to `WINWDM.386` stops.
+Which part of what `1a76d31` carries stops it: design record 0021 infers the file worker's start at `Init_Complete` through VWIN32 from the lines the image writes and those it does not, not read; whether Windows 95 retail stops the same; whether a boot with no devnode given to `WINWDM.386` stops.
