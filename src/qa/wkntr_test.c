@@ -1,0 +1,707 @@
+/* Host test of the translators' shared part (src/ndis/wkntr.c) and of the
+ * NT 3.1 translator's image copy (src/ndis/wknimage.c), design record 0030,
+ * sections 3.7 to 3.9: the translator over a fake host that keeps the
+ * interface's promises (wkndisif.h) and a fake system that records what the
+ * translator gives the system's NDIS. Each scenario names what it checks.
+ * Every call into the host and every routine of the system but the lock is
+ * checked to come with the instance's lock released, and the lock never to
+ * be taken twice.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../ndis/wkntr.h"
+#include "../ndis/wknimage.h"
+
+static int failures, checks;
+static const char *scenario;
+#define CHECK(cond) do { ++checks; if (!(cond)) { printf("FAIL %s (%s:%d) %s\n", scenario, __FILE__, __LINE__, #cond); \
+    ++failures; } } while (0)
+
+/* ------------------------------------------------------------ the fake system */
+
+#define MAXLOG 128
+typedef struct {
+    int lockHeld, lockTwice, outboundLocked;
+    int kicks;
+    int findTries, findAfter;            /* FindHost answers from try findAfter on */
+    int released;
+    unsigned slept;
+    int indicated, completes, statuses, resetDones, resources;
+    unsigned char lastFrame[1600];
+    unsigned lastLength;
+    unsigned long status[MAXLOG];
+    unsigned long resetStatus;
+    unsigned char transferred[1600];
+    unsigned transferLength;
+    int reenter;                         /* Indicate runs WkTrDrain again */
+    WKT *t;
+} SYS;
+
+static SYS sys;
+static const WKN_HOST_INTERFACE hostTable;
+
+static void out(void) { if (sys.lockHeld) sys.outboundLocked++; }
+static void fLock(void *c) { (void)c; if (sys.lockHeld) sys.lockTwice++; sys.lockHeld = 1; }
+static void fUnlock(void *c) { (void)c; sys.lockHeld = 0; }
+static void fKick(void *c) { (void)c; out(); sys.kicks++; }
+static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
+static void fRelease(void *c) { (void)c; out(); sys.released++; }
+static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; }
+static void fIndicate(void *c, const unsigned char *frame, unsigned length)
+{
+    (void)c;
+    out();
+    sys.indicated++;
+    memcpy(sys.lastFrame, frame, length);
+    sys.lastLength = length;
+    sys.transferLength = WkTrTransfer(sys.t, 2, sys.transferred, 3);
+    if (sys.reenter) WkTrDrain(sys.t);
+}
+static void fComplete(void *c) { (void)c; out(); sys.completes++; }
+static void fStatus(void *c, unsigned long s) { (void)c; out(); if (sys.statuses < MAXLOG) sys.status[sys.statuses] = s; sys.statuses++; }
+static void fResetDone(void *c, unsigned long s) { (void)c; out(); sys.resetDones++; sys.resetStatus = s; }
+static void fResources(void *c) { (void)c; out(); sys.resources++; }
+
+static const WKT_SYS sysTable = { 0, fLock, fUnlock, fKick, fFind, fRelease, fSleep, fIndicate, fComplete, fStatus,
+    fResetDone, fResources };
+
+/* ------------------------------------------------------------ the fake host */
+
+typedef struct { int set; unsigned long oid; void *buffer; unsigned long length; void *cookie; unsigned char data[256]; } HREQ;
+typedef struct {
+    int claimTries, claimAfter;          /* Claim succeeds from try claimAfter on */
+    int claimInstance, claimHasNumber, claimExact;
+    unsigned claimNumber;
+    const WKN_CLIENT *client;
+    void *handle;
+    int withdrawInClaim;
+    int releases, releasedId;
+    HREQ req[MAXLOG];
+    int reqs;
+    int pendQueries;                     /* queries left pending for the test to answer */
+    unsigned long answerStatus;          /* of queries answered at once */
+    int sends, sendsPending;
+    void *sendHandle;
+    unsigned char sendFrame[1600];
+    unsigned sendLength;
+    unsigned long sendResult;
+    int sendDoneInside;
+    unsigned long resetResult;
+    int resetDoneInside;
+    int resets;
+    unsigned char permanent[6], current[6];
+    unsigned long linkSpeed, frameSize, media;
+    int failCurrent;
+} HOST;
+
+static HOST host;
+
+static void put(unsigned char *b, unsigned long v) { b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24); }
+
+static unsigned long answerQuery(unsigned long oid, void *buffer, unsigned long length, unsigned long *done)
+{
+    *done = 0;
+    switch (oid) {
+    case WKT_OID_802_3_PERMANENT_ADDRESS: if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.permanent, 6); *done = 6; break;
+    case WKT_OID_802_3_CURRENT_ADDRESS: if (host.failCurrent) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.current, 6); *done = 6; break;
+    case WKT_OID_GEN_LINK_SPEED: put(buffer, host.linkSpeed); *done = 4; break;
+    case WKT_OID_GEN_MAXIMUM_FRAME_SIZE: put(buffer, host.frameSize); *done = 4; break;
+    case WKT_OID_GEN_MEDIA_CONNECT_STATUS: put(buffer, host.media); *done = 4; break;
+    default: return WKN_NOT_SUPPORTED;
+    }
+    return WKN_SUCCESS;
+}
+
+static unsigned long hClaim(int instance, int hasNumber, unsigned number, int exact, const WKN_CLIENT *client, void **adapter)
+{
+    out();
+    host.claimInstance = instance;
+    host.claimHasNumber = hasNumber;
+    host.claimNumber = number;
+    host.claimExact = exact;
+    host.client = client;
+    if (++host.claimTries < host.claimAfter) { *adapter = 0; return WKN_ADAPTER_NOT_FOUND; }
+    *adapter = host.handle;
+    if (host.withdrawInClaim) client->Withdrawn(client->Context);
+    return WKN_SUCCESS;
+}
+
+static void hRelease(int instance) { out(); host.releases++; host.releasedId = instance; }
+
+static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *buffer, unsigned long length,
+    unsigned long *done, unsigned long *needed, void *cookie)
+{
+    HREQ *r;
+    out();
+    *done = *needed = 0;
+    CHECK(adapter == host.handle);
+    if (host.reqs >= MAXLOG) return WKN_RESOURCES;
+    r = &host.req[host.reqs++];
+    r->set = set; r->oid = oid; r->buffer = buffer; r->length = length; r->cookie = cookie;
+    if (set && length <= sizeof(r->data)) memcpy(r->data, buffer, length);
+    if (set) return WKN_PENDING;
+    if (host.pendQueries) return WKN_PENDING;
+    return host.answerStatus ? host.answerStatus : answerQuery(oid, buffer, length, done);
+}
+
+/* The test answers the pending request i as the host would deliver it. */
+static void finishRequest(int i, unsigned long status)
+{
+    HREQ *r = &host.req[i];
+    unsigned long done = 0;
+    if (!r->set && status == WKN_SUCCESS) status = answerQuery(r->oid, r->buffer, r->length, &done);
+    host.client->RequestDone(host.client->Context, r->cookie, status, done, 0);
+}
+
+static unsigned long hSend(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie)
+{
+    out();
+    host.sends++;
+    host.sendHandle = adapter;
+    host.sendLength = WkNdisCopyFrame(host.sendFrame, sizeof(host.sendFrame), pieces, count);
+    if (host.sendResult != WKN_PENDING) return host.sendResult;
+    host.sendsPending++;
+    if (host.sendDoneInside) { host.sendsPending--; host.client->SendDone(host.client->Context, cookie, WKN_SUCCESS); }
+    return WKN_PENDING;
+}
+
+static unsigned long hReset(void *adapter)
+{
+    out();
+    (void)adapter;
+    host.resets++;
+    if (host.resetResult == WKN_PENDING && host.resetDoneInside) host.client->ResetDone(host.client->Context, WKN_SUCCESS);
+    return host.resetResult;
+}
+
+static const WKN_HOST_INTERFACE hostTable = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset };
+
+/* ------------------------------------------------------------ helpers */
+
+static WKT *tr;
+
+static void fresh(const char *name, unsigned major, unsigned minor)
+{
+    static const unsigned char perm[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
+    static const unsigned char cur[6] = { 0x02, 0x54, 0x00, 0x12, 0x34, 0x56 };
+    scenario = name;
+    memset(&sys, 0, sizeof(sys));
+    memset(&host, 0, sizeof(host));
+    if (!tr) tr = malloc(sizeof(*tr));
+    memset(tr, 0xA5, sizeof(*tr));
+    sys.t = tr;
+    host.handle = (void *)0x1101;
+    host.claimAfter = 1;
+    host.sendResult = WKN_PENDING;
+    host.resetResult = WKN_PENDING;
+    memcpy(host.permanent, perm, 6);
+    memcpy(host.current, cur, 6);
+    host.linkSpeed = 1000000;
+    host.frameSize = 1500;
+    host.media = 0;
+    WkTrInit(tr, &sysTable, 7, major, minor);
+}
+
+static void started(const char *name, unsigned major, unsigned minor)
+{
+    fresh(name, major, minor);
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    WkTrOpen(tr);
+    host.reqs = 0;
+}
+
+static unsigned long q32(unsigned long oid)
+{
+    unsigned char b[4];
+    unsigned long w, n;
+    CHECK(WkTrQuery(tr, oid, b, 4, &w, &n) == WKN_SUCCESS);
+    return (unsigned long)b[0] | ((unsigned long)b[1] << 8) | ((unsigned long)b[2] << 16) | ((unsigned long)b[3] << 24);
+}
+
+static unsigned long set32(unsigned long oid, unsigned long v)
+{
+    unsigned char b[4];
+    unsigned long r, n;
+    put(b, v);
+    return WkTrSet(tr, oid, b, 4, &r, &n);
+}
+
+static unsigned long sendBytes(unsigned length)
+{
+    static unsigned char frame[2000];
+    WKN_PIECE p[2];
+    unsigned i;
+    for (i = 0; i < length && i < sizeof(frame); ++i) frame[i] = (unsigned char)i;
+    p[0].Data = frame; p[0].Length = length < 6 ? length : 6;
+    p[1].Data = frame + p[0].Length; p[1].Length = length - p[0].Length;
+    return WkTrSend(tr, p, 2);
+}
+
+static void frame(unsigned length, unsigned char tag)
+{
+    unsigned char f[1600];
+    unsigned i;
+    f[0] = tag;
+    for (i = 1; i < sizeof(f); ++i) f[i] = (unsigned char)(tag + i);
+    host.client->Receive(host.client->Context, f, length);
+}
+
+static void common(void)
+{
+    CHECK(sys.lockTwice == 0);
+    CHECK(sys.outboundLocked == 0);
+    CHECK(sys.lockHeld == 0);
+}
+
+/* ------------------------------------------------------------ scenarios */
+
+static void startWait(void)
+{
+    unsigned char b[6];
+    unsigned long w, n;
+    fresh("start-wait", 4, 0);
+    sys.findAfter = 3;                   /* no host for three tries */
+    host.claimAfter = 3;                 /* then nothing to claim twice */
+    /* the start's queries answered at once here; later in start-pending */
+    CHECK(WkTrStart(tr, 1, 2, 30) == WKN_SUCCESS);
+    CHECK(sys.findTries == 4 && host.claimTries == 3);
+    CHECK(sys.slept == 5 * 250);
+    CHECK(host.claimInstance == 7 && host.claimHasNumber == 1 && host.claimNumber == 2 && host.claimExact == 0);
+    CHECK(host.reqs == 5);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_PERMANENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && w == 6 && !memcmp(b, host.permanent, 6));
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_CURRENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && !memcmp(b, host.current, 6));
+    CHECK(q32(WKT_OID_GEN_LINK_SPEED) == 1000000);
+    CHECK(q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 0);
+    common();
+}
+
+/* A fake sleep that answers the start's pending queries on its first call. */
+static void sleepAnswers(void *c, unsigned ms)
+{
+    int i;
+    (void)c;
+    out();
+    sys.slept += ms;
+    for (i = 0; i < host.reqs; ++i) if (host.req[i].cookie) { finishRequest(i, WKN_SUCCESS); host.req[i].cookie = 0; }
+}
+
+static void startPending(void)
+{
+    static WKT_SYS s2;
+    unsigned char b[6];
+    unsigned long w, n;
+    fresh("start-pending", 3, 0);
+    s2 = sysTable;
+    s2.Sleep = sleepAnswers;
+    WkTrInit(tr, &s2, 7, 3, 0);
+    host.pendQueries = 1;
+    host.media = 1;                      /* disconnected */
+    host.current[0] = 0x06;
+    CHECK(WkTrStart(tr, 0, 0, 30) == WKN_SUCCESS);
+    CHECK(sys.slept > 0);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_CURRENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && b[0] == 0x06);
+    CHECK(q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
+    /* the current address not answered: the permanent one stands for it */
+    fresh("start-pending", 3, 0);
+    s2 = sysTable;
+    s2.Sleep = sleepAnswers;
+    WkTrInit(tr, &s2, 7, 3, 0);
+    host.pendQueries = 1;
+    host.failCurrent = 1;
+    CHECK(WkTrStart(tr, 0, 0, 30) == WKN_SUCCESS);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_CURRENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && !memcmp(b, host.permanent, 6));
+    common();
+}
+
+static void startTimeout(void)
+{
+    fresh("start-timeout", 3, 0);
+    sys.findAfter = 1000;                /* never a host */
+    CHECK(WkTrStart(tr, 0, 0, 2) == WKN_ADAPTER_NOT_FOUND);
+    CHECK(sys.slept == 2000 && sys.released == 0 && host.releases == 0);
+    fresh("start-timeout", 3, 0);
+    host.claimAfter = 1000;              /* a host, never an adapter */
+    CHECK(WkTrStart(tr, 0, 0, 1) == WKN_ADAPTER_NOT_FOUND);
+    CHECK(host.releases == 1 && host.releasedId == 7 && sys.released == 1);
+    CHECK(sendBytes(60) == WKN_FAILURE && host.sends == 0);
+    common();
+}
+
+static void queries(void)
+{
+    unsigned char b[512];
+    unsigned long w, n, i, count;
+    int seen;
+    started("queries", 4, 0);
+    CHECK(WkTrQuery(tr, WKT_OID_GEN_SUPPORTED_LIST, b, sizeof(b), &w, &n) == WKN_SUCCESS);
+    count = w / 4;
+    CHECK(count >= 30 && w % 4 == 0);
+    for (i = 0; i < count; ++i) {
+        unsigned long oid = (unsigned long)b[4 * i] | ((unsigned long)b[4 * i + 1] << 8) | ((unsigned long)b[4 * i + 2] << 16) |
+            ((unsigned long)b[4 * i + 3] << 24);
+        unsigned char x[512];
+        unsigned long xw, xn;
+        CHECK(WkTrQuery(tr, oid, x, sizeof(x), &xw, &xn) == WKN_SUCCESS);
+        if (xw) {
+            CHECK(WkTrQuery(tr, oid, x, xw - 1, &xw, &xn) == WKT_INVALID_LENGTH && xn > 0);
+        }
+    }
+    seen = WkTrQuery(tr, 0x00010201UL, b, sizeof(b), &w, &n) == WKN_NOT_SUPPORTED;
+    CHECK(seen);
+    CHECK(WkTrQuery(tr, WKT_OID_GEN_DRIVER_VERSION, b, 2, &w, &n) == WKN_SUCCESS && w == 2 && b[0] == 0 && b[1] == 3);
+    CHECK(q32(WKT_OID_GEN_MAXIMUM_TOTAL_SIZE) == 1514);
+    CHECK(q32(WKT_OID_802_3_MAXIMUM_LIST_SIZE) == 32);
+    CHECK(q32(WKT_OID_GEN_MEDIA_IN_USE) == 0);
+    CHECK(q32(WKT_OID_GEN_MAC_OPTIONS) == WKT_MAC_OPTIONS);
+    CHECK(host.reqs == 0);               /* no query reaches the host */
+    common();
+}
+
+static void sets(void)
+{
+    unsigned char m[33 * 6], b[256];
+    unsigned long r, n, w;
+    started("sets", 4, 0);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
+    CHECK(host.reqs == 1 && host.req[0].set && host.req[0].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER && host.req[0].data[0] == 0x0B);
+    CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 0x0B);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x100) == WKN_NOT_SUPPORTED && host.reqs == 1);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 1501) == WKT_INVALID_DATA && host.reqs == 1);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 256) == WKN_SUCCESS && host.reqs == 2);
+    CHECK(q32(WKT_OID_GEN_CURRENT_LOOKAHEAD) == 256);
+    memset(m, 1, sizeof(m));
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 33 * 6, &r, &n) == WKN_MULTICAST_FULL && host.reqs == 2);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 7, &r, &n) == WKT_INVALID_LENGTH && n == 12);
+    m[6] = 9;
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 12, &r, &n) == WKN_SUCCESS && r == 12 && host.reqs == 3);
+    CHECK(host.req[2].length == 12 && host.req[2].data[6] == 9);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_MULTICAST_LIST, b, sizeof(b), &w, &n) == WKN_SUCCESS && w == 12 && b[6] == 9);
+    CHECK(WkTrSet(tr, WKT_OID_GEN_CURRENT_PACKET_FILTER, m, 3, &r, &n) == WKT_INVALID_LENGTH && n == 4);
+    CHECK(WkTrSet(tr, WKT_OID_GEN_LINK_SPEED, m, 4, &r, &n) == WKN_NOT_SUPPORTED && host.reqs == 3);
+    common();
+}
+
+static void slots(void)
+{
+    int i;
+    started("slots", 4, 0);
+    for (i = 0; i < (int)WKT_SLOTS; ++i) CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 1) == WKN_SUCCESS);
+    CHECK(host.reqs == (int)WKT_SLOTS);
+    /* every slot held by the host: the set answered and kept, not passed */
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 3) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS);
+    CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 3);
+    finishRequest(0, WKN_SUCCESS);
+    /* a second completion naming a slot already free is ignored: one slot free, not two */
+    finishRequest(0, WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
+    common();
+}
+
+static void sendLimit(void)
+{
+    unsigned i;
+    started("send-limit", 4, 0);
+    for (i = 0; i < WKT_SEND_LIMIT; ++i) CHECK(sendBytes(60) == WKN_SUCCESS);
+    CHECK(host.sends == (int)WKT_SEND_LIMIT && host.sendLength == 60 && host.sendFrame[59] == 59);
+    CHECK(sendBytes(60) == WKN_RESOURCES && host.sends == (int)WKT_SEND_LIMIT);
+    CHECK(sendBytes(60) == WKN_RESOURCES);
+    WkTrDrain(tr);
+    CHECK(sys.resources == 0);
+    host.client->SendDone(host.client->Context, tr, WKN_SUCCESS);
+    WkTrDrain(tr);
+    CHECK(sys.resources == 1);
+    WkTrDrain(tr);
+    CHECK(sys.resources == 1);           /* once */
+    CHECK(sendBytes(60) == WKN_SUCCESS);
+    CHECK(sendBytes(60) == WKN_RESOURCES);
+    for (i = 0; i < WKT_SEND_LIMIT; ++i) host.client->SendDone(host.client->Context, tr, i ? WKN_SUCCESS : WKN_FAILURE);
+    WkTrDrain(tr);
+    CHECK(sys.resources == 2);
+    CHECK(q32(WKT_OID_GEN_XMIT_OK) == WKT_SEND_LIMIT);
+    CHECK(q32(WKT_OID_GEN_XMIT_ERROR) == 1);
+    common();
+}
+
+static void sendFinal(void)
+{
+    started("send-final", 4, 0);
+    host.sendResult = WKN_FAILURE;
+    CHECK(sendBytes(60) == WKN_FAILURE);
+    host.sendResult = WKN_RESOURCES;     /* the host without pool: the frame dropped, never left refused */
+    CHECK(sendBytes(60) == WKN_FAILURE);
+    host.sendResult = WKN_SUCCESS;
+    CHECK(sendBytes(60) == WKN_SUCCESS);
+    CHECK(q32(WKT_OID_GEN_XMIT_ERROR) == 2 && q32(WKT_OID_GEN_XMIT_OK) == 1);
+    /* a send done inside the host's Send, before it answers pending */
+    host.sendResult = WKN_PENDING;
+    host.sendDoneInside = 1;
+    {
+        unsigned i;
+        for (i = 0; i < WKT_SEND_LIMIT + 4; ++i) CHECK(sendBytes(60) == WKN_SUCCESS);
+    }
+    CHECK(q32(WKT_OID_GEN_XMIT_OK) == 1 + WKT_SEND_LIMIT + 4);
+    common();
+}
+
+static void receives(void)
+{
+    unsigned i;
+    fresh("receives", 4, 0);
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    /* before the system takes indications: kept */
+    frame(60, 1);
+    frame(1514, 2);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 0);
+    WkTrOpen(tr);
+    CHECK(sys.kicks > 0);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 2 && sys.completes == 1 && sys.lastLength == 1514 && sys.lastFrame[0] == 2);
+    /* three bytes from offset 2 past the 14-byte header: bytes 16 to 18 of the frame */
+    CHECK(sys.transferLength == 3 && sys.transferred[0] == (unsigned char)(2 + 16) && sys.transferred[2] == (unsigned char)(2 + 18));
+    /* the transfer only during the indication */
+    {
+        unsigned char x[4];
+        CHECK(WkTrTransfer(tr, 0, x, 4) == 0);
+    }
+    frame(13, 3);                        /* shorter than a header */
+    frame(1515, 3);                      /* longer than a frame */
+    CHECK(q32(WKT_OID_GEN_RCV_ERROR) == 2);
+    for (i = 0; i < WKT_RING + 3; ++i) frame(64, (unsigned char)(10 + i));
+    CHECK(q32(WKT_OID_GEN_RCV_NO_BUFFER) == 3);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 2 + (int)WKT_RING && sys.lastFrame[0] == 10 + WKT_RING - 1 && sys.completes == 2);
+    CHECK(q32(WKT_OID_GEN_RCV_OK) == 2 + WKT_RING);
+    /* a drain entered again from within an indication gives each frame once */
+    sys.reenter = 1;
+    frame(64, 40);
+    frame(64, 41);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 4 + (int)WKT_RING && sys.lastFrame[0] == 41);
+    common();
+}
+
+static void statuses(void)
+{
+    started("status-by-version", 3, 0);
+    host.client->Status(host.client->Context, WKN_MEDIA_DISCONNECT, 0, 0);
+    host.client->Status(host.client->Context, WKN_RESET_START, 0, 0);
+    host.client->Status(host.client->Context, 0x40010012UL, 0, 0);     /* another status: not passed */
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 1 && sys.status[0] == WKN_RESET_START);
+    CHECK(q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
+    host.client->Status(host.client->Context, WKN_MEDIA_CONNECT, 0, 0);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 1 && q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 0);
+    started("status-by-version", 4, 0);
+    host.client->Status(host.client->Context, WKN_MEDIA_DISCONNECT, 0, 0);
+    host.client->Status(host.client->Context, WKN_MEDIA_DISCONNECT, 0, 0);   /* no change: not told again */
+    frame(60, 5);
+    host.client->Status(host.client->Context, WKN_MEDIA_CONNECT, 0, 0);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 2 && sys.status[0] == WKN_MEDIA_DISCONNECT && sys.status[1] == WKN_MEDIA_CONNECT);
+    CHECK(sys.indicated == 1 && sys.completes == 1);
+    common();
+}
+
+static void withdrawReturn(void)
+{
+    unsigned char m[12];
+    unsigned long r, n;
+    int i, filterAt = -1, lookAt = -1, multiAt = -1, mediaAt = -1;
+    started("withdraw-return", 4, 0);
+    memset(m, 0x33, sizeof(m));
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0F) == WKN_SUCCESS);
+    CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 128) == WKN_SUCCESS);
+    CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 12, &r, &n) == WKN_SUCCESS);
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 1 && sys.status[0] == WKN_MEDIA_DISCONNECT);
+    CHECK(sendBytes(60) == WKN_FAILURE);
+    CHECK(q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);  /* kept for the return */
+    frame(60, 1);                        /* nothing of an old claim after Withdrawn */
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 0);
+    host.reqs = 0;
+    host.handle = (void *)0x2202;
+    host.client->Returned(host.client->Context, host.handle);
+    for (i = 0; i < host.reqs; ++i) {
+        if (host.req[i].oid == WKT_OID_802_3_MULTICAST_LIST) multiAt = i;
+        if (host.req[i].oid == WKT_OID_GEN_CURRENT_LOOKAHEAD) lookAt = i;
+        if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) filterAt = i;
+        if (host.req[i].oid == WKT_OID_GEN_MEDIA_CONNECT_STATUS) mediaAt = i;
+    }
+    CHECK(host.reqs == 4 && multiAt == 0 && lookAt == 1 && filterAt == 2 && mediaAt == 3);
+    CHECK(host.req[0].length == 12 && host.req[0].data[0] == 0x33 && host.req[1].data[0] == 128 && host.req[2].data[0] == 0x0B);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 2 && sys.status[1] == WKN_MEDIA_CONNECT);
+    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == (void *)0x2202);
+    /* a Returned that is not after a Withdrawn changes nothing */
+    host.client->Returned(host.client->Context, (void *)0x3303);
+    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == (void *)0x2202);
+    /* on NDIS 3.0 the media changes are kept but not told */
+    started("withdraw-return", 3, 0);
+    host.client->Withdrawn(host.client->Context);
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 0);
+    CHECK(host.reqs == 1 && host.req[0].oid == WKT_OID_GEN_MEDIA_CONNECT_STATUS);   /* nothing set, nothing replayed */
+    common();
+}
+
+static void withdrawRefused(void)
+{
+    unsigned i;
+    started("withdraw-refused", 4, 0);
+    for (i = 0; i < WKT_SEND_LIMIT; ++i) CHECK(sendBytes(60) == WKN_SUCCESS);
+    CHECK(sendBytes(60) == WKN_RESOURCES);
+    for (i = 0; i < WKT_SEND_LIMIT; ++i) host.client->SendDone(host.client->Context, tr, WKN_ADAPTER_REMOVED);
+    host.client->Withdrawn(host.client->Context);
+    WkTrDrain(tr);
+    CHECK(sys.resources == 1);
+    CHECK(sendBytes(60) == WKN_FAILURE);
+    common();
+}
+
+static void withdrawInClaim(void)
+{
+    fresh("withdraw-during-claim", 4, 0);
+    host.withdrawInClaim = 1;
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    WkTrOpen(tr);
+    CHECK(host.reqs == 0);               /* nothing asked of a withdrawn claim */
+    CHECK(sendBytes(60) == WKN_FAILURE && host.sends == 0);
+    host.handle = (void *)0x4404;
+    host.client->Returned(host.client->Context, host.handle);
+    CHECK(sendBytes(60) == WKN_SUCCESS && host.sendHandle == (void *)0x4404);
+    common();
+}
+
+static void resets(void)
+{
+    started("reset", 4, 0);
+    CHECK(WkTrReset(tr) == WKN_PENDING && host.resets == 1);
+    CHECK(WkTrReset(tr) == WKN_SUCCESS && host.resets == 1);   /* one at a time */
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 0);
+    host.client->ResetDone(host.client->Context, WKN_FAILURE);
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 1 && sys.resetStatus == WKN_FAILURE);
+    host.client->ResetDone(host.client->Context, WKN_SUCCESS);  /* not asked: ignored */
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 1);
+    host.resetDoneInside = 1;            /* done before Reset answers pending */
+    CHECK(WkTrReset(tr) == WKN_PENDING);
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 2 && sys.resetStatus == WKN_SUCCESS);
+    host.resetDoneInside = 0;
+    host.resetResult = WKN_RESET_IN_PROGRESS;
+    CHECK(WkTrReset(tr) == WKN_SUCCESS);
+    host.resetResult = WKN_PENDING;
+    CHECK(WkTrReset(tr) == WKN_PENDING);
+    host.client->Withdrawn(host.client->Context);   /* a reset asked and the adapter gone: told done */
+    WkTrDrain(tr);
+    CHECK(sys.resetDones == 3);
+    CHECK(WkTrReset(tr) == WKN_SUCCESS && host.resets == 4);
+    common();
+}
+
+static void stop(void)
+{
+    started("stop", 4, 0);
+    frame(60, 1);
+    WkTrStop(tr);
+    CHECK(host.releases == 1 && host.releasedId == 7 && sys.released == 1);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == 0);
+    CHECK(sendBytes(60) == WKN_FAILURE);
+    common();
+}
+
+/* ------------------------------------------------------------ the image copy */
+
+static void image(void)
+{
+    unsigned char *mem = aligned_alloc(WKN_IMAGE_PAGE, 4 * WKN_IMAGE_PAGE), *img = mem + WKN_IMAGE_PAGE, *copy;
+    unsigned long pe = 0x80, opt = pe + 24, i;
+    scenario = "image";
+    memset(mem, 0, 4 * WKN_IMAGE_PAGE);
+    img[0] = 'M'; img[1] = 'Z'; put(img + 0x3C, pe);
+    img[pe] = 'P'; img[pe + 1] = 'E';
+    img[opt] = 0x0B; img[opt + 1] = 0x01;
+    put(img + opt + 0x38, 3 * WKN_IMAGE_PAGE);                   /* SizeOfImage */
+    put(img + opt + 0x5C, 16);                                    /* NumberOfRvaAndSizes */
+    put(img + opt + 0x60 + 40, 0x2000);                           /* the relocations at 2000h */
+    put(img + opt + 0x60 + 44, 16);
+    put(img + 0x2000, 0x1000); put(img + 0x2004, 16);             /* one block for page 1000h */
+    img[0x2008] = 0x10; img[0x2009] = 0x30;                       /* HIGHLOW at 1010h */
+    img[0x200A] = 0x00; img[0x200B] = 0x00;                       /* ABSOLUTE */
+    img[0x200C] = 0xFC; img[0x200D] = 0x3F;                       /* HIGHLOW at 1FFCh */
+    img[0x200E] = 0x00; img[0x200F] = 0x00;
+    put(img + 0x1010, 0x10001234);
+    put(img + 0x1FFC, 0x10005678);
+    img[0x1F00] = 'M'; img[0x1F01] = 'Z';                         /* not at a page start: never taken */
+    CHECK(WkImageSize(img) == 3 * WKN_IMAGE_PAGE);
+    CHECK(WkImageSize(img + WKN_IMAGE_PAGE) == 0);
+    CHECK(WkImageBase(img + 0x1800) == img);
+    CHECK(WkImageBase(img) == img);
+    CHECK(WkImageBase(img + 0x2FFF) == img);
+    copy = malloc(3 * WKN_IMAGE_PAGE);
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    CHECK(WkImageRelocate(copy, 3 * WKN_IMAGE_PAGE, 0x00200000UL) == 1);
+    CHECK(copy[0x1010] == 0x34 && copy[0x1012] == 0x20 && copy[0x1013] == 0x10);
+    CHECK(copy[0x1FFC] == 0x78 && copy[0x1FFE] == 0x20);
+    for (i = 0; i < 3 * WKN_IMAGE_PAGE; ++i) if (i < 0x1010 || (i > 0x1013 && i < 0x1FFC) || i > 0x1FFF) if (copy[i] != img[i]) break;
+    CHECK(i == 3 * WKN_IMAGE_PAGE);      /* nothing else moved */
+    /* a negative delta wraps */
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    CHECK(WkImageRelocate(copy, 3 * WKN_IMAGE_PAGE, 0xFFFFF000UL) == 1 && copy[0x1011] == 0x02 && copy[0x1013] == 0x10);
+    /* another type refused */
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    copy[0x200B] = 0xA0;
+    CHECK(WkImageRelocate(copy, 3 * WKN_IMAGE_PAGE, 0x1000) == 0);
+    /* a site past the image refused */
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    put(copy + 0x2000, 0x2FF0);
+    copy[0x2008] = 0x0E; copy[0x2009] = 0x30;
+    CHECK(WkImageRelocate(copy, 3 * WKN_IMAGE_PAGE, 0x1000) == 0);
+    /* a block longer than the directory refused */
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    put(copy + 0x2004, 24);
+    CHECK(WkImageRelocate(copy, 3 * WKN_IMAGE_PAGE, 0x1000) == 0);
+    /* a copy shorter than its image refused */
+    memcpy(copy, img, 3 * WKN_IMAGE_PAGE);
+    CHECK(WkImageRelocate(copy, 2 * WKN_IMAGE_PAGE, 0x1000) == 0);
+    free(copy);
+    free(mem);
+}
+
+int main(void)
+{
+    startWait();
+    startPending();
+    startTimeout();
+    queries();
+    sets();
+    slots();
+    sendLimit();
+    sendFinal();
+    receives();
+    statuses();
+    withdrawReturn();
+    withdrawRefused();
+    withdrawInClaim();
+    resets();
+    stop();
+    image();
+    free(tr);
+    printf("wkntr_test: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
