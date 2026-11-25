@@ -22,6 +22,7 @@
  * The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same
  * author), version 3. */
 #include "host.h"
+#include "htree.h"
 #include <usb.h>
 #include <usbioctl.h>
 
@@ -687,17 +688,56 @@ NTSTATUS WhUsbBridgeStart(void)
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
-/* Whether WINUSB's NT driver is loaded, before the bridge registers: it
- * drives the USB host controllers itself, so the host leaves them alone. */
-BOOLEAN WhUsbBridgePresent(void)
+/* One of WINUSB's own settings as its NT driver reads them (WINUSB 1.4,
+ * src/nt/src/ntos.c, ReadConfig and QueryDword): from Parameters under its
+ * service key, else from the service key itself; a REG_DWORD, all ones taken
+ * as absent. Anything else is absent, which leaves the controllers to
+ * WINUSB. */
+static WH_U32 winUsbSetting(HANDLE service, HANDLE parameters, PCWSTR name)
+{
+    HANDLE keys[2];
+    ULONG i;
+    keys[0] = parameters;
+    keys[1] = service;
+    for (i = 0; i < 2; ++i) {
+        ULONG type = 0, value = 0, bytes = sizeof(value);
+        if (keys[i] && NT_SUCCESS(WhQueryValue(keys[i], name, &type, &value, &bytes)) && type == REG_DWORD &&
+            bytes == sizeof(value) && value != WH_WINUSB_NOT_SET)
+            return value;
+    }
+    return WH_WINUSB_NOT_SET;
+}
+
+/* Whether WINUSB's NT driver is loaded, or installed to start, before the
+ * bridge registers, and which controllers its own settings leave out (design
+ * record 0026). Its service is winusbnt on NT 3.1 - 4.0 (WINUSB 1.4's
+ * MANUAL-NT.md, "Configuration"). */
+void WhWinUsbRead(struct WH_WINUSB *w)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     PFILE_OBJECT file;
+    HANDLE service = NULL, parameters = NULL;
+    BOOLEAN found = FALSE, haveStart = FALSE;
+    ULONG start = 0, type = 0, bytes = sizeof(start);
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
-    if (!NT_SUCCESS(IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device))) return FALSE;
-    ObDereferenceObject(file);
-    return TRUE;
+    if (NT_SUCCESS(IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &file, &device))) {
+        ObDereferenceObject(file);
+        found = TRUE;
+    }
+    if (NT_SUCCESS(WhOpenKey(&service, NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winusbnt", FALSE))) {
+        if (!NT_SUCCESS(WhOpenKey(&parameters, service, L"Parameters", FALSE))) parameters = NULL;
+        haveStart = NT_SUCCESS(WhQueryValue(service, L"Start", &type, &start, &bytes)) && type == REG_DWORD &&
+                    bytes == sizeof(start);
+    } else service = NULL;
+    w->Present = WhWinUsbPresent(found, service != NULL, haveStart, start);
+    w->DisableControllers = winUsbSetting(service, parameters, L"DisableControllers");
+    w->DisableTbt = winUsbSetting(service, parameters, L"DisableTbt");
+    if (parameters) ZwClose(parameters);
+    if (service) ZwClose(service);
+    if (w->Present)
+        WhLog("host: WINUSB is %s; its DisableControllers %x, DisableTbt %x (ffffffff: not set)\n",
+              found ? "loaded" : "installed to start", w->DisableControllers, w->DisableTbt);
 }
 
 /* WH_IOCTL_USB: the device list. */

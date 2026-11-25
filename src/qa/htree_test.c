@@ -226,6 +226,52 @@ static void testLevels(void)
     CHECK(WhLevelAvailable(0x100, 0, 0xff) && !WhLevelAvailable(0x120, 2, 0));
 }
 
+/* WINUSB beside the host (design record 0026). */
+static void testWinUsb(void)
+{
+    WH_WINUSB w;
+    /* Present: its device; else its service installed to start. */
+    CHECK(WhWinUsbPresent(1, 0, 0, 0) && WhWinUsbPresent(1, 1, 1, 4));
+    CHECK(WhWinUsbPresent(0, 1, 1, 0) && WhWinUsbPresent(0, 1, 1, 1) && WhWinUsbPresent(0, 1, 1, 3));
+    CHECK(WhWinUsbPresent(0, 1, 0, 0));
+    CHECK(!WhWinUsbPresent(0, 1, 1, 4) && !WhWinUsbPresent(0, 0, 0, 0) && !WhWinUsbPresent(0, 0, 1, 2));
+    /* Absent: it takes nothing, a USB host controller included. */
+    w.Present = 0; w.DisableControllers = WH_WINUSB_NOT_SET; w.DisableTbt = WH_WINUSB_NOT_SET;
+    CHECK(!WhWinUsbTakes(&w, 0x1b36, 0x0c0330) && !WhWinUsbTakes(&w, 0x8086, 0x088000));
+    /* Present with no settings: every USB host controller of the four kinds,
+     * every USB4 host interface, every Intel function of class 0880. */
+    w.Present = 1;
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x0c0300) && WhWinUsbTakes(&w, 0x1106, 0x0c0310));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x0c0320) && WhWinUsbTakes(&w, 0x1b36, 0x0c0330));
+    CHECK(WhWinUsbTakes(&w, 0x1022, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x088000));
+    /* Not its: a USB device controller, an unspecified interface, another
+     * vendor's 0880, an Intel bridge, anything else. */
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c03fe) && !WhWinUsbTakes(&w, 0x8086, 0x0c0380));
+    CHECK(!WhWinUsbTakes(&w, 0x1022, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x060400));
+    CHECK(!WhWinUsbTakes(&w, 0x1b36, 0x00ff00) && !WhWinUsbTakes(&w, 0x8086, 0x0c0500));
+    /* DisableControllers leaves out each kind by its own bit only. */
+    w.DisableControllers = 8;
+    CHECK(!WhWinUsbTakes(&w, 0x1b36, 0x0c0330) && WhWinUsbTakes(&w, 0x8086, 0x0c0320));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x0c0300) && WhWinUsbTakes(&w, 0x8086, 0x0c0310));
+    w.DisableControllers = 4;
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c0320) && WhWinUsbTakes(&w, 0x1b36, 0x0c0330));
+    w.DisableControllers = 1;
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c0300) && WhWinUsbTakes(&w, 0x8086, 0x0c0310));
+    w.DisableControllers = 2;
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c0310) && WhWinUsbTakes(&w, 0x8086, 0x0c0300));
+    w.DisableControllers = 15;
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c0300) && !WhWinUsbTakes(&w, 0x8086, 0x0c0330));
+    /* ...and not the Thunderbolt and USB4 host interfaces, which DisableTbt does. */
+    CHECK(WhWinUsbTakes(&w, 0x1022, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x088000));
+    w.DisableTbt = 0;
+    CHECK(WhWinUsbTakes(&w, 0x1022, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x088000));
+    w.DisableTbt = 1;
+    CHECK(!WhWinUsbTakes(&w, 0x1022, 0x0c0340) && !WhWinUsbTakes(&w, 0x8086, 0x088000));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x0c0320));
+    w.DisableControllers = 0;
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x0c0320) && !WhWinUsbTakes(&w, 0x8086, 0x088000));
+}
+
 int main(void)
 {
     testIds();
@@ -234,8 +280,9 @@ int main(void)
     testPostOrder();
     testVersion();
     testLevels();
+    testWinUsb();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order, the version answer and the choice of an image's level passed.\n", checks);
+           "teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed.\n", checks);
     return 0;
 }

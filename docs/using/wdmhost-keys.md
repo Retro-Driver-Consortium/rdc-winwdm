@@ -35,6 +35,10 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 | `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
 
+## WINUSB's settings, read and not written
+
+Where WINUSB's NT driver is installed, the host reads, never writes, its service key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\winusbnt` (design record 0026): its `Start`, and its `DisableControllers` and `DisableTbt` from `Parameters` under that key, else from the key itself, as WINUSB reads them. A controller those settings give to WINUSB gets no hosted driver; one they leave out may. To have a hosted driver take, say, the xHCI controllers while WINUSB keeps the others, `DisableControllers` is set to 8 (WINUSB's own documentation gives the bits: 1 UHCI, 2 OHCI, 4 EHCI, 8 xHCI); `DisableTbt` set to 1 leaves the Thunderbolt and USB4 host interfaces to the host. Both are read at the start of the system.
+
 ## The level settings for the whole system
 
 For troubleshooting only (design record 0006); none is there in ordinary use.

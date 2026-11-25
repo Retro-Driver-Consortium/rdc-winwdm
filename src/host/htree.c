@@ -242,3 +242,36 @@ unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flush
     *notes |= WH_NOTE_NO_MARK;
     return host;
 }
+
+/* --------------------------------------------------- WINUSB beside the host */
+
+int WhWinUsbPresent(int deviceFound, int serviceFound, int haveStart, WH_U32 start)
+{
+    if (deviceFound) return 1;
+    return serviceFound && (!haveStart || start != 4);
+}
+
+/* As WINUSB 1.4's NT driver chooses at its start (src/nt/src/usbcore.c,
+ * UsbInit; tbt.c, TbtProbe), read from its source: a USB host controller of
+ * programming interface 00, 10, 20 or 30 whose bit of DisableControllers is
+ * clear; a Thunderbolt or USB4 host interface unless DisableTbt. TbtProbe
+ * knows Intel's host interfaces by a table of device IDs; the host takes
+ * every Intel function of class 0880 for one, which leaves WINUSB a few
+ * functions it does not drive rather than give a hosted driver one it does. */
+int WhWinUsbTakes(const WH_WINUSB *w, WH_U32 vendor, WH_U32 classCode)
+{
+    WH_U32 off = w->DisableControllers == WH_WINUSB_NOT_SET ? 0 : w->DisableControllers;
+    int tbt = w->DisableTbt == WH_WINUSB_NOT_SET || w->DisableTbt == 0;
+    if (!w->Present) return 0;
+    if ((classCode >> 8) == 0x0c03) {
+        switch (classCode & 0xff) {
+        case 0x00: return !(off & 1);
+        case 0x10: return !(off & 2);
+        case 0x20: return !(off & 4);
+        case 0x30: return !(off & 8);
+        case 0x40: return tbt;
+        default: return 0;
+        }
+    }
+    return tbt && vendor == 0x8086 && (classCode >> 8) == 0x0880;
+}

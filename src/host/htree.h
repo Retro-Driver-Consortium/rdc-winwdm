@@ -150,4 +150,28 @@ unsigned WhLibraryEntryLength(const char *file);
 /* IoIsWdmVersionAvailable's answer at a level. */
 int WhLevelAvailable(unsigned level, unsigned major, unsigned minor);
 
+/* ------------------------------------------------- WINUSB beside the host */
+
+/* One controller, one stack (maintainers: "Either, never both on one
+ * controller (Recommended)"; design record 0026). WINUSB's NT driver drives
+ * the controllers its own settings do not leave out and claims no resources
+ * the host could see, so the host takes a controller only where WINUSB is
+ * absent or its settings leave that controller out. */
+#define WH_WINUSB_NOT_SET 0xffffffffu  /* a value WINUSB's own reading takes as absent */
+typedef struct WH_WINUSB {
+    int Present;                       /* WhWinUsbPresent's answer */
+    WH_U32 DisableControllers;         /* bit 0 UHCI, 1 OHCI, 2 EHCI, 3 xHCI; WH_WINUSB_NOT_SET: none */
+    WH_U32 DisableTbt;                 /* not 0: no Thunderbolt or USB4 host interface; WH_WINUSB_NOT_SET: 0 */
+} WH_WINUSB;
+/* Present when its device \Device\WinUsbDev is there as the host starts, or
+ * its service is installed to start at all (a Start value other than 4, or
+ * none), so that a WINUSB started after the host is not missed. */
+int WhWinUsbPresent(int deviceFound, int serviceFound, int haveStart, WH_U32 start);
+/* Whether WINUSB drives the PCI function of this vendor and class code
+ * (base class << 16 | subclass << 8 | programming interface), so that no
+ * hosted driver may: a USB host controller of a kind its DisableControllers
+ * does not leave out; a USB4 host interface (0C0340) or any Intel function
+ * of class 0880 (Thunderbolt host interfaces among them) unless DisableTbt. */
+int WhWinUsbTakes(const WH_WINUSB *winusb, WH_U32 vendor, WH_U32 classCode);
+
 #endif
