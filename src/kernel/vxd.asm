@@ -6,7 +6,7 @@ extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
 extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci, _WkVxdLoad
-extern _WkStage2Init, _WkStage2InitComplete, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkStage2Init, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
 global _WkGetSystemPages, _WkReturnSystemPages
@@ -31,6 +31,8 @@ control:
     je .devnode
     cmp eax, 2                     ; Init_Complete
     je .complete
+    cmp eax, 31h                   ; Kernel32_Initialized (VMM.H; record 0021)
+    je .kernel32
     cmp eax, 1                     ; Device_Init
     jne .ok
     pushad
@@ -54,6 +56,13 @@ control:
     pushad
     cld
     call _WkStage2InitComplete
+    popad
+    clc
+    ret
+.kernel32:
+    pushad
+    cld
+    call _WkStage2Kernel32Initialized
     popad
     clc
     ret

@@ -288,8 +288,8 @@ _WkFileClose:
 
 ; ------------------------------------------------ the file worker (0008)
 global _WkPlatFileCall, _WkVmmCreateSemaphore, _WkVmmDestroySemaphore, _WkVmmWaitSemaphore, _WkVmmSignalSemaphoreNoSwitch
-global _WkVwin32CreateRing0Thread, _WkPlatFileWorkerThunk, _WkPlatFileFailedThunk
-extern _WkPlatFileWorkerLoop, _WkPlatFileFailed
+global _WkVwin32CreateRing0Thread, _WkPlatFileWorkerThunk
+extern _WkPlatFileWorkerLoop
 
 ; WkPlatFileCall(call): one IFSMgr_Ring0_FileIO call with the registers of
 ; WK_FILE_CALL (EAX, EBX, ECX, EDX, ESI at offsets 0 to 16); EAX and ECX
@@ -354,7 +354,8 @@ _WkVmmSignalSemaphoreNoSwitch:
     ret
 
 ; WkVwin32CreateRing0Thread(stack, start, argument, failed): EAX as the
-; service gives it, 0 when the create is refused.
+; service gives it, 0 when the create is refused; failed 0 asks for a
+; synchronous create (the page's ESI FALSE).
 _WkVwin32CreateRing0Thread:
     push ebx
     push esi
@@ -374,14 +375,6 @@ _WkPlatFileWorkerThunk:
     call _WkPlatFileWorkerLoop
 .again:
     jmp .again
-
-; Called by VWIN32 if the asynchronous create fails.
-_WkPlatFileFailedThunk:
-    pushad
-    cld
-    call _WkPlatFileFailed
-    popad
-    ret
 
 ; --------------------------------------------------------------- VPICD
 global _WkVpicdVirtualize, _WkVpicdPhysEoi, _WkVpicdPhysicallyMask

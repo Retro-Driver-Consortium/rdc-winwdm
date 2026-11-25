@@ -94,12 +94,15 @@ VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type) { (
 PCSTR WkPlatWindowsDirectory(VOID) { return "C:\\WINDOWS\\"; }
 const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
 
-/* The worker: the test runs serve between passes, unless it is held. */
-static int workerOffer = 1, wakes, workerHeld;
+/* The worker: offered at Init_Complete, made at Kernel32_Initialized; the
+ * test runs serve between passes, unless it is held. */
+static int workerOffer = 1, workerCreate = 1, workerStarts, wakes, workerHeld;
 static VOID (*serveFn)(VOID);
+BOOLEAN WkPlatFileWorkerOffered(VOID) { return workerOffer ? TRUE : FALSE; }
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 {
-    if (!workerOffer) return FALSE;
+    ++workerStarts;
+    if (!workerCreate) return FALSE;
     serveFn = serve;
     return TRUE;
 }
@@ -641,7 +644,7 @@ static void jobHostedNoMemory(void)
     CHECK(creates == createsBefore && blocksOut == before);
 }
 
-/* An image read refused by the worker's failure is made directly. */
+/* An image read before the worker has run is made directly. */
 static volatile ULONG imageHandle = 1;
 static VOID imageOpen(PVOID context)
 {
@@ -829,9 +832,11 @@ int main(void)
     }
 
     /* No worker: files of the system's refused, the image read directly,
-     * the hosted half unaffected. */
+     * the hosted half unaffected; Kernel32_Initialized makes nothing. */
     workerOffer = 0;
     WkFileStart();
+    WkFileKernel32();
+    CHECK(workerStarts == 0);
     addFile("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\A.SYS", "MZimage");
     inThread(jobNoWorker);
     direct = 0;
@@ -841,20 +846,41 @@ int main(void)
     inThread(jobHosted);
     CHECK(blocksOut == blocksBefore);
 
-    /* The worker asked for, its creation pending: a request waits for its
-     * first run; the create then failing answers it as refused. */
+    /* Init_Complete asks for the worker and makes nothing (record 0021):
+     * a request waits for its first run; the create at Kernel32_Initialized
+     * refused answers it as refused. */
     workerOffer = 1;
     workerHeld = 1;
     WkFileStart();
+    CHECK(workerStarts == 0 && serveFn == NULL);
     CHECK(NT_SUCCESS(WkSchedCreateThread(pendingOpen, NULL, NULL)));
     for (i = 0; i < 20; ++i) WkSchedPass();
     CHECK(pendingStatus == 1);
-    WkFileWorkerFailed();
+    workerCreate = 0;
+    WkFileKernel32();
+    workerCreate = 1;
+    CHECK(workerStarts == 1 && serveFn == NULL);
     for (i = 0; i < 20 && pendingStatus == 1; ++i) WkSchedPass();
     CHECK(pendingStatus == STATUS_NOT_SUPPORTED);
-    /* An image read while the create is pending is served at the first run. */
+    WkFileKernel32();
+    CHECK(workerStarts == 1);                 /* none asked for: nothing made */
+    /* Between Init_Complete and Kernel32_Initialized an image is read
+     * directly, nothing queued; once the worker has run, through it. */
     workerHeld = 0;
     WkFileStart();
+    direct = 0;
+    calls = 0;
+    inThread(jobImage);
+    CHECK(direct == 4 && calls == 4 && imageBytes == 7);
+    WkFileKernel32();
+    CHECK(workerStarts == 2 && serveFn != NULL);
+    WkFileKernel32();
+    CHECK(workerStarts == 2);                 /* made once */
+    direct = 0;
+    calls = 0;
+    inThread(jobImage);                       /* made, not yet run: still direct */
+    CHECK(direct == 4 && calls == 4 && imageBytes == 7);
+    runWorker();                              /* its first run, as it starts */
     direct = 0;
     calls = 0;
     inThread(jobImage);
@@ -970,22 +996,19 @@ int main(void)
     CHECK(cleanups == 1 && closesIrp == 1 && blocksOut < blocksBefore);
     inThread(jobHostedNoMemory);
 
-    /* An image read queued while the create is pending, refused by its
-     * failure, then made directly. */
+    /* Asked for again and not yet run (the worker held): an image read is
+     * made directly at once, not queued behind the worker's first run. */
     workerHeld = 1;
     WkFileWorkerFailed();
     WkFileStart();
     direct = 0;
     imageHandle = 1;
     CHECK(NT_SUCCESS(WkSchedCreateThread(imageOpen, NULL, NULL)));
-    for (i = 0; i < 10; ++i) WkSchedPass();
-    CHECK(imageHandle == 1 && direct == 0);
-    WkFileWorkerFailed();
     for (i = 0; i < 10 && imageHandle == 1; ++i) WkSchedPass();
     CHECK(imageHandle >= 5 && direct == 1);
     WkFileClose(imageHandle);
     workerHeld = 0;
-    WkFileStart();
+    WkFileKernel32();
 
     inThread(jobRaised);
     inThread(jobHosted);
@@ -994,8 +1017,9 @@ int main(void)
     if (failures) { printf("vmm_file: %d failure(s) of %d checks\n", failures, checks); return 1; }
     printf("PASS: %d file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,\n"
            "the checks before IFSMgr, names, positions, writes at the end as one request, append only, queries, waits on\n"
-           "the handle and one closed while it lasts, two threads on one handle, closes from a DPC, no worker, a pending\n"
-           "and a failed worker, image reads served, direct and refused then direct)\n"
+           "the handle and one closed while it lasts, two threads on one handle, closes from a DPC, no worker, a worker\n"
+           "asked for at Init_Complete and made at Kernel32_Initialized or refused there, image reads direct until it has\n"
+           "run and through it after)\n"
            "and a hosted device's (names with a suffix, links, relative opens, the driver's create result, its allocation\n"
            "size, buffered transfers, queries, cleanup and close, from the work queue after a DPC, no memory for them);\n"
            "no pool block left by them.\n", checks);
