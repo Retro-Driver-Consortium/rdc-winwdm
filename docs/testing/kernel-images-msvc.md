@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0028's readings: the base build its comparisons are made with, the measurements its inventory rests on, and each step of the port. Unless stated otherwise, each reading was run once: single readings. No guest was run for this record; the guest readings of the record's section 9 are queued, not read.
+Design record 0028's readings: the base build its comparisons are made with, the measurements its inventory rests on, and each step of the port. Unless stated otherwise, each reading was run once: single readings. Sections 1 to 12 record host-side work. Section 13 records the first single emulator readings; the remaining guest readings of design record 0028, section 9, are queued, not read.
 
 ## 1. The base build
 
