@@ -51,7 +51,7 @@ if args.destination is not None:
     files += [project / "bin" / relative for relative in outputs]
     files += sorted((project / "licenses").glob("*.txt"))
     files.append(source / "Makefile")
-    for folder in ("gui", "host", "include", "installer", "kernel", "mk", "mmdrv", "qa", "resources"):
+    for folder in ("gui", "host", "include", "installer", "kernel", "mk", "mmdrv", "qa", "resources", "rt"):
         files += [f for f in (source / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts]
     args.destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=args.destination.parent, delete=False) as temp:

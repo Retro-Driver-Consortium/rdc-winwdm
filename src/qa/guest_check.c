@@ -2,7 +2,7 @@
  * beside this executable. The test opens the installed driver and uses its
  * public IOCTL; no service or registry settings are changed. */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 #include "protocol.h"
 #include "wdm_target.h"

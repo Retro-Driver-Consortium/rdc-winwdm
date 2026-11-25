@@ -38,4 +38,4 @@ Whether NT 3.1 to 4.0 (or, for the NSIS installer, Windows 95) export each name 
 python3 -I -B scripts/check-imports.py --report src/build/NEW.SYS
 ```
 
-prints the image's imports as rows and checks nothing. Each list here was drafted that way from the image built from source at commit `9d06ab2`, but `desktop-setup.exe.allow`, drafted from `bin/DESKTOP/SETUP.EXE` as placed, and the lists of the VMM images and the Win16 programs, drafted from the images built from source at commit `b4a3a8a` (`docs/testing/import-lists.md`).
+prints the image's imports as rows and checks nothing. Each list here was drafted that way from the image built from source at commit `9d06ab2`, but `desktop-setup.exe.allow`, drafted from `bin/DESKTOP/SETUP.EXE` as placed, and the lists of the VMM images and the Win16 programs, drafted from the images built from source at commit `b4a3a8a` (`docs/testing/import-lists.md`). The lists of the eleven programs built with Open Watcom (`nt3-*`, `win3-*`, `kitchk.exe`, `hostctl.exe`, `wavetest.exe`, `wdmwave.dll`) were then redrafted from the images built with the run time of `src/rt` in place of Open Watcom's (design record 0023, section 6).

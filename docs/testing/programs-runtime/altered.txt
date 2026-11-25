@@ -1,0 +1,18 @@
+== altered copy 1: rthelp32.asm, __U8D: the remainder high dword set to 0 (mov ecx, edi -> mov ecx, 0)
+FAIL line 99: a / d == 0x123456789ABCDEF0ULL / 0xFEDCBA987ULL && a % d == 0x123456789ABCDEF0ULL % 0xFEDCBA987ULL
+rt_test: 85 checks, 1 failures
+rt_test: 85 checks, 1 failures
+== altered copy 2: rtfmt.c, decimal(): the lone 0 digit dropped (|| i == 9 removed)
+  format "100%% %u %s": got "100%  (null)" (12), want "100% 0 (null)"
+FAIL line 86: formats("100% 0 (null)", "100%% %u %s", 0, (char *)NULL)
+rt_test: 85 checks, 1 failures
+rt_test: 85 checks, 1 failures
+== altered copy 3: rtfile.c, fwrite(): text mode writes LF alone (out(f, "\r\n", 2) -> out(f, "\n", 1))
+FAIL line 154: f && fread(data, 1, sizeof(data), f) == 19 && !memcmp(data, "one\r\ntwo\r\nthree=3\r\n", 19) && feof(f) && !ferror(f)
+rt_test: 85 checks, 1 failures
+rt_test: 85 checks, 1 failures
+== altered copy 4: rtfind32.c, take(): the search attribute filter off, every entry taken ("& ~want)" -> "& ~want & 0)")
+FAIL line 208: found == i && result == 18
+FAIL line 212: result == 18 && item.handle == NULL
+rt_test: 85 checks, 2 failures
+rt_test: 85 checks, 2 failures

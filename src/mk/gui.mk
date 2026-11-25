@@ -1,73 +1,166 @@
-# The Win16 and Win32 programs built with Open Watcom: the QA programs,
-# HOSTCTL.EXE and WDMWAVE.DLL (Setup, Info and Uninstall are built by
-# installer/build_gui.py); included by src/Makefile.
+# The Win16 and Win32 programs built with Open Watcom: the run time of the
+# project's own that they link in place of Open Watcom's (rt/, design record
+# 0023), the QA programs, HOSTCTL.EXE and WDMWAVE.DLL (Setup, Info and
+# Uninstall are built by installer/build_gui.py, with the run time built
+# here); included by src/Makefile.
+#
+# Every program is compiled with -zl (no default library named in its
+# objects) and -s (no stack checks, which call into the library) and linked
+# with "option nodefaultlibs", its start-up from rt/ and rt/'s library; the
+# libraries the linker's system names add (kernel32 and the rest for Win32,
+# windows for Win16) are import libraries. installer/check_rt.py reads each
+# link map and fails a module taken from any other library.
 #
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+W32CC = INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -zl -s -i=rt
+W16CC = INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -zl -s -i=rt
+RT_WARN = -wx -we -os
+
+RT32_OBJS = $(addprefix build/rt/32/,rtstr.obj rtconv.obj rtfmt.obj rtfile.obj rtargs.obj rtw32.obj \
+    rtpath32.obj rtren32.obj rtfind32.obj rtmem32.obj rthelp32.obj)
+RT16_OBJS = $(addprefix build/rt/16/,rtstr.obj rtfmt.obj rtfile.obj rtw16.obj rtint16.obj)
+RT32 = build/rt/wkrt32.lib
+RT16 = build/rt/wkrt16.lib
+RT_GUI32 = build/rt/gui32.obj
+RT_CON32 = build/rt/con32.obj
+RT_DLL32 = build/rt/dll32.obj
+RT_GUI16 = build/rt/gui16.obj
+
+# The link lines: a windowed or console Win32 program. "option dosseg"
+# orders the segments as MS-DOS's convention has them, the uninitialized
+# data last, so that the linker leaves it out of the file (the runtime's
+# start-up asked for that order before).
+W32_WIN = wlink system nt_win option quiet,nodefaultlibs,dosseg runtime windows=3.10 option start=_wstart_ file $(RT_GUI32)
+W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10 option start=_cstart_ file $(RT_CON32)
+
+.PHONY: rt rt-check
+rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
+package: rt
+CHECK_SELFTESTS += installer/check_rt.py
+CHECK_TESTS += build/rt_test
+
+# Every program of the package and of this fragment read by check_rt.py.
+RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
+    build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
+    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE
+# Setup, Info and Uninstall as the package builds them (without the NSIS
+# installer, so that a build host with no NSIS can check them).
+.PHONY: gui
+gui: kernel rt
+	python3 installer/build_gui.py
+rt-check: gui $(RT_PROGRAMS)
+	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map \
+	    $(foreach p,WIN3/INFO WIN3/SETUP WIN3/UNINST NT3/INFO NT3/SETUP NT3/UNINST NT3/NTSVC,build/obj/$(p)/link.map)
+
+build/rt/32 build/rt/16:
+	mkdir -p $@
+
+build/rt/32/%.obj: rt/%.c rt/wkrt.h | build/rt/32
+	$(W32CC) $(RT_WARN) -fo=$@ $<
+build/rt/16/%.obj: rt/%.c rt/wkrt.h | build/rt/16
+	$(W16CC) $(RT_WARN) -fo=$@ $<
+build/rt/32/rthelp32.obj: rt/rthelp32.asm | build/rt/32
+	$(NASM) -f obj $< -o $@
+build/rt/16/rtint16.obj: rt/rtint16.asm | build/rt/16
+	$(NASM) -f obj $< -o $@
+$(RT_GUI16): rt/rtstart16.asm | build/rt/16
+	$(NASM) -f obj $< -o $@
+$(RT_GUI32): rt/rtstart.c rt/wkrt.h | build/rt/32
+	$(W32CC) $(RT_WARN) -dWK_GUI -fo=$@ $<
+$(RT_CON32): rt/rtstart.c rt/wkrt.h | build/rt/32
+	$(W32CC) $(RT_WARN) -dWK_CONSOLE -fo=$@ $<
+$(RT_DLL32): rt/rtstart.c rt/wkrt.h | build/rt/32
+	$(W32CC) $(RT_WARN) -dWK_DLL -fo=$@ $<
+$(RT32): $(RT32_OBJS)
+	rm -f $@
+	wlib -q -n -b $@ $(addprefix +,$^)
+$(RT16): $(RT16_OBJS)
+	rm -f $@
+	wlib -q -n -b $@ $(addprefix +,$^)
+
+# The run time's test, qa/rt_test.c: built with the run time alone, a Win32
+# console program run where Win32 programs run; and for make check with the
+# host's compiler, 32-bit, the run time's portable files under renamed names
+# (qa/rt_host/names.h) over POSIX files (qa/rt_host/wkos.c).
+RT_HOST_SOURCES = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtargs.c qa/rt_host/wkos.c qa/rt_test.c
+build/rt_test: $(RT_HOST_SOURCES) rt/wkrt.h qa/rt_host/names.h | build
+	$(CC) -m32 -std=gnu99 -O1 -fno-builtin -Wall -Wextra -Werror -Wno-sign-compare -D__NO_CTYPE -include qa/rt_host/names.h -Irt \
+	    $(RT_HOST_SOURCES) -lm -o $@
+build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
+	$(W32CC) -wx -we -fo=build/rt_test.obj $<
+	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
+
+W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT
+$(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
+
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -i=include -fo=build/guest_check.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/guest_check.obj
+	$(W32CC) -i=include -fo=build/guest_check.obj $<
+	$(W32_WIN) name $@ option map=build/KITCHK.map file build/guest_check.obj library $(RT32)
 
 build/UNTEST.EXE: qa/desktop_remove.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/desktop_remove.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/desktop_remove.obj
+	$(W32CC) -fo=build/desktop_remove.obj $<
+	$(W32_WIN) name $@ option map=build/UNTEST.map file build/desktop_remove.obj library $(RT32)
 
 build/PMCHECK.EXE: qa/program_manager_check.c include/wdm_target.h | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -i=include -fo=build/program_manager_check.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/program_manager_check.obj
+	$(W32CC) -i=include -fo=build/program_manager_check.obj $<
+	$(W32_WIN) name $@ option map=build/PMCHECK.map file build/program_manager_check.obj library $(RT32)
 
 build/HDALOAD.EXE: qa/wdmhda_load.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/wdmhda_load.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/wdmhda_load.obj
+	$(W32CC) -fo=build/wdmhda_load.obj $<
+	$(W32_WIN) name $@ option map=build/HDALOAD.map file build/wdmhda_load.obj library $(RT32)
 
 build/W9DEVS.EXE: qa/win9x_devices.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/win9x_devices.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/win9x_devices.obj
+	$(W32CC) -fo=build/win9x_devices.obj $<
+	$(W32_WIN) name $@ option map=build/W9DEVS.map file build/win9x_devices.obj library $(RT32)
 
 build/ICHWAVE.EXE: qa/ich_wave.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/ich_wave.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/ich_wave.obj library winmm
+	$(W32CC) -fo=build/ich_wave.obj $<
+	$(W32_WIN) name $@ option map=build/ICHWAVE.map file build/ich_wave.obj library $(RT32),winmm
 
 build/PCTEST.EXE: qa/portcls_service.c qa/ks_pin_test.h | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/portcls_service.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/portcls_service.obj
+	$(W32CC) -fo=build/portcls_service.obj $<
+	$(W32_WIN) name $@ option map=build/PCTEST.map file build/portcls_service.obj library $(RT32)
 
 build/VENDTEST.EXE: qa/vendor_lifecycle.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/vendor_lifecycle.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/vendor_lifecycle.obj
+	$(W32CC) -fo=build/vendor_lifecycle.obj $<
+	$(W32_WIN) name $@ option map=build/VENDTEST.map file build/vendor_lifecycle.obj library $(RT32)
 
 build/NTCHECK.EXE: qa/native_controls.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/native_controls.obj $<
-	wlink system nt_win option quiet runtime windows=3.10 name $@ file build/native_controls.obj
+	$(W32CC) -fo=build/native_controls.obj $<
+	$(W32_WIN) name $@ option map=build/NTCHECK.map file build/native_controls.obj library $(RT32)
 
-build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h include/protocol.h include/wdm_target.h | build
+build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h include/protocol.h include/wdm_target.h rt/wkrt.h $(RT16) $(RT_GUI16) | build
 	mkdir -p build/w16check
 	cd build/w16check && for source in $(addprefix ../../,$(filter %.c,$^)); do \
 	    stem=$${source##*/}; \
-	    INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -i=../../include -i=../../gui -fo="$${stem%.c}.obj" "$$source" || exit 1; \
+	    INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -zl -s -i=../../rt -i=../../include -i=../../gui -fo="$${stem%.c}.obj" "$$source" || exit 1; \
 	done
-	cd build/w16check && wlink system windows option quiet,stack=16000,version=3.0 name ../W16CHECK.EXE file win16_target_check.obj,probe.obj,target.obj
+	wlink system windows option quiet,nodefaultlibs,stack=16000,version=3.0,map=build/W16CHECK.map name build/W16CHECK.EXE \
+	    file build/rt/gui16.obj,build/w16check/win16_target_check.obj,build/w16check/probe.obj,build/w16check/target.obj \
+	    library build/rt/wkrt16.lib
 
 build/HOSTCTL.EXE: qa/hostctl.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/hostctl.obj $<
-	wlink system nt option quiet runtime console=3.10 name $@ file build/hostctl.obj library advapi32
+	$(W32CC) -fo=build/hostctl.obj $<
+	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
 # WinMM wave driver (user mode) that plays and records through the host.
-build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wdmwave.lnk | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -bd -3r -ox -wx -we -fo=build/wdmwave.obj $<
-	wlink @mmdrv/wdmwave.lnk name $@ file build/wdmwave.obj
+build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
+	$(W32CC) -bd -ox -wx -we -fo=build/wdmwave.obj $<
+	wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=build/WDMWAVE.map \
+	    name $@ file $(RT_DLL32),build/wdmwave.obj library $(RT32)
 	python3 installer/pe_checksum.py $@
 
 # The Win32 client of the VMM backend's PE loader test (WKLOADT.SYS, mk/v95.mk).
 build/LOADTEST.EXE: qa/load_client.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/load_client.obj $<
-	wlink system nt option quiet runtime console=3.10 name $@ file build/load_client.obj
+	$(W32CC) -fo=build/load_client.obj $<
+	$(W32_CON) name $@ option map=build/LOADTEST.map file build/load_client.obj library $(RT32)
 
 build/WAVETEST.EXE: qa/wave_client.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/wave_client.obj $<
-	wlink system nt option quiet runtime console=3.10 name $@ file build/wave_client.obj library winmm
+	$(W32CC) -fo=build/wave_client.obj $<
+	$(W32_CON) name $@ option map=build/WAVETEST.map file build/wave_client.obj library $(RT32),winmm
 
 build/QAAGENT.EXE: qa/qaagent.c | build
-	INCLUDE="$(WATCOM)/h/nt:$(WATCOM)/h" wcc386 -zq -bt=nt -3r -fo=build/qaagent.obj $<
-	wlink system nt option quiet runtime console=3.10 name $@ file build/qaagent.obj library advapi32
+	$(W32CC) -fo=build/qaagent.obj $<
+	$(W32_CON) name $@ option map=build/QAAGENT.map file build/qaagent.obj library $(RT32),advapi32

@@ -1,9 +1,6 @@
 #include "kit.h"
-#include <direct.h>
-#include <dos.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
-#include <io.h>
 
 extern BOOL WkGroup(HWND,const char *,BOOL);
 #ifdef _WIN32

@@ -1,7 +1,7 @@
 /* Exercise the shipping Info commands through CreateProcess and inspect the SCM. */
 #include <windows.h>
 #include <winsvc.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 
 static FILE *logFile;

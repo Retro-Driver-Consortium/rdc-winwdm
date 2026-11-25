@@ -2,7 +2,7 @@
  * in C:\PEQA or C:\DMAQA. The test creates and removes its own services. */
 #include <windows.h>
 #include <winsvc.h>
-#include <stdio.h>
+#include "wkrt.h"
 
 static BOOL runControl(SC_HANDLE manager, const char *name, const char *file, FILE *report)
 {

@@ -1,0 +1,22 @@
+HDALOAD: _wstart_ fclose_ fopen_ fprintf_ fputs_ 
+HOSTCTL: IF@DSIN __CHP __I8D ___iob __argc _cstart_ abs_ atoi_ atol_ fclose_ fflush_ fgets_ fopen_ fputs_ fread_ free_ fseek_ ftell_ fwrite_ malloc_ memcmp_ memcpy_ memmove_ memset_ printf_ sprintf_ strcat_ strchr_ strcmp_ strcpy_ stricmp_ strlen_ strnicmp_ strrchr_ strstr_ strtoul_ toupper_ 
+ICHWAVE: _wstart_ fclose_ fopen_ fprintf_ strcmp_ strstr_ 
+KITCHK: _wstart_ fclose_ fopen_ fprintf_ memset_ strcpy_ strncmp_ strrchr_ 
+LOADTEST: __argc _cstart_ fclose_ fopen_ fread_ fseek_ ftell_ malloc_ memset_ printf_ stricmp_ 
+NT3_INFO: _wstart_ memchr_ memcpy_ memset_ strlen_ strncmp_ strnicmp_ strrchr_ 
+NT3_NTSVC: _wstart_ 
+NT3_SETUP: _dos_findclose_ _dos_findfirst_ _dos_findnext_ _dos_getfileattr_ _wstart_ access_ chdir_ fclose_ fopen_ fread_ fwrite_ memcmp_ memset_ mkdir_ remove_ rmdir_ strcat_ strcmp_ strcpy_ stricmp_ strlen_ strrchr_ 
+NT3_UNINST: _dos_findclose_ _dos_findfirst_ _dos_findnext_ _dos_getfileattr_ _wstart_ access_ chdir_ fclose_ fopen_ fread_ fwrite_ memcmp_ memset_ mkdir_ remove_ rmdir_ strcat_ strcmp_ strcpy_ stricmp_ strlen_ strrchr_ 
+NTCHECK: _wstart_ fclose_ fflush_ fopen_ fprintf_ fputs_ sprintf_ 
+PCTEST: _wstart_ fclose_ fflush_ fopen_ fprintf_ fputs_ strcat_ strcpy_ 
+PMCHECK: _wstart_ fclose_ fflush_ fopen_ fprintf_ fputs_ fread_ memcmp_ memset_ sprintf_ strcat_ 
+QAAGENT: _cstart_ memset_ sprintf_ strlen_ strrchr_ 
+UNTEST: _wstart_ fclose_ fopen_ fprintf_ memset_ sprintf_ strcmp_ strcpy_ strrchr_ 
+VENDTEST: _wstart_ fclose_ fflush_ fopen_ fprintf_ memset_ 
+W16CHECK: _wstart_ fclose_ fgets_ fopen_ fprintf_ fputs_ strcat_ strcmp_ strlen_ strncmp_ 
+W9DEVS: _wstart_ fclose_ fopen_ fprintf_ strcat_ strcpy_ strlen_ strncmp_ 
+WAVETEST: IF@DSIN __CHP __argc _cstart_ abs_ atoi_ atol_ fclose_ fopen_ free_ fwrite_ malloc_ memset_ printf_ stricmp_ 
+WDMWAVE: __DLLstart_ __U8D __U8LS __U8M memset_ 
+WIN3_INFO: _wstart_ 
+WIN3_SETUP: _dos_findclose_ _dos_findfirst_ _dos_findnext_ _dos_getfileattr_ _wstart_ access_ chdir_ fclose_ fgets_ fopen_ fprintf_ fread_ fwrite_ memcmp_ mkdir_ remove_ rename_ rmdir_ strcat_ strcmp_ strcpy_ stricmp_ strlen_ strrchr_ 
+WIN3_UNINST: _dos_findclose_ _dos_findfirst_ _dos_findnext_ _dos_getfileattr_ _wstart_ access_ chdir_ fclose_ fgets_ fopen_ fprintf_ fread_ fwrite_ memcmp_ mkdir_ remove_ rename_ rmdir_ strcat_ strcmp_ strcpy_ stricmp_ strlen_ strrchr_ 

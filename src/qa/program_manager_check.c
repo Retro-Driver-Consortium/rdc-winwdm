@@ -2,7 +2,7 @@
  * The test selects each target through Setup, checks the installed image and
  * executes the PCI diagnostic. The last target remains installed for reboot. */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 #include "wdm_target.h"
 

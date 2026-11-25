@@ -1,7 +1,7 @@
 /* Run the two fixed test services from the native NT drivers directory. */
 #include <windows.h>
 #include <winsvc.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 #include <winioctl.h>
 #include "ks_pin_test.h"

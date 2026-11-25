@@ -12,7 +12,7 @@
  */
 #include <windows.h>
 #include <mmsystem.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>

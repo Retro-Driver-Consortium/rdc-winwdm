@@ -1,0 +1,13 @@
+WDM 1.00 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+WDM 1.05 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+WDM 1.10 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+WDM 1.20 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+WDM 1.30 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+WDM 6.0 selected in Setup
+Installed kernel matches the selected image. Live PCI diagnostic passed.
+Target selection cycle PASS
