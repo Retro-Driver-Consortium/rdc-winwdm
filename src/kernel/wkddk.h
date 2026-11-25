@@ -8,6 +8,28 @@
 #ifndef WK_DDK_H
 #define WK_DDK_H
 
+/* The 2000 DDK's ntddk.h carries every name of its wdm.h but does not mark
+ * wdm.h as read; a later #include <wdm.h> (portcls.h has one) would declare
+ * every type again. Marked read here once ntddk.h is in. */
+#if defined(_MSC_VER) && defined(_NTDDK_) && !defined(_WDMDDK_)
+#define _WDMDDK_
+#endif
+
+/* ks.h declares its GUIDs as DEFINE_GUIDEX gives them, EXTERN_C const
+ * CDECL GUID; only the user-mode windef.h defines CDECL. On data the
+ * convention means nothing (MSVC ignores it, warning C4229), so empty. */
+#if defined(_MSC_VER) && !defined(CDECL)
+#define CDECL
+#endif
+
+/* The 2000 DDK's ntddk.h sets POOL_TAGGING and maps ExAllocatePool and
+ * ExAllocatePoolWithQuota to their tagged forms, which the import lists do
+ * not hold; the untagged routines, as MinGW's DDK calls them. */
+#if defined(_MSC_VER) && defined(POOL_TAGGING)
+#undef ExAllocatePool
+#undef ExAllocatePoolWithQuota
+#endif
+
 #ifndef STATUS_CONTINUE_COMPLETION
 #define STATUS_CONTINUE_COMPLETION STATUS_SUCCESS
 #endif

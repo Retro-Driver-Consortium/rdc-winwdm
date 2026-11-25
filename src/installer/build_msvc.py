@@ -6,6 +6,9 @@
 
 GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
+    class     KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS waits for
+              C declarations of the PortCls interfaces: the 2000 DDK's
+              portcls.h declares them for C++ only)
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c built as a
               console program of the build host and run there
 
@@ -51,9 +54,10 @@ class Build:
     def __init__(self, args):
         self.src = os.path.abspath(args.src)
         self.out = os.path.abspath(args.out)
-        self.msvc = args.msvc
-        self.w2k = args.w2kddk
-        self.nt4 = args.nt4ddk
+        # Absolute: compiles run in src and links in the object folder.
+        self.msvc = os.path.abspath(args.msvc)
+        self.w2k = os.path.abspath(args.w2kddk)
+        self.nt4 = os.path.abspath(args.nt4ddk)
         self.keep_going = args.keep_going
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
@@ -69,6 +73,8 @@ class Build:
             'SystemRoot': sysroot, 'TEMP': temp, 'TMP': temp, 'INCLUDE': '', 'LIB': '',
         }
         self.ddk_inc = ['-I' + os.path.join(self.src, 'include'),
+                        # this repository's stand-ins for headers the 2000 DDK lacks
+                        '-I' + os.path.join(self.src, 'kernel', 'msvc'),
                         '-I' + os.path.join(self.w2k, 'inc', 'ddk'),
                         '-I' + os.path.join(self.w2k, 'inc', 'ddk', 'wdm'),
                         '-I' + os.path.join(self.w2k, 'inc'),
@@ -159,6 +165,57 @@ class Build:
         self.lib('winwdm.lib', sdk)
 
 
+    def exports_def(self, source, name):
+        """The .def link reads, written from a .def of src for GNU ld (design record
+        0028, section 4.7): each row External=Internal @ordinal, the external
+        name the GCC image exports (the @N taken off where --kill-at takes it
+        off), the routine's decorated name, and the ordinal GNU ld gives it,
+        the exports numbered in the order of their names."""
+        rows = []
+        with open(os.path.join(self.src, source), encoding='ascii') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.upper().startswith(('LIBRARY', 'EXPORTS')):
+                    continue
+                if '=' in line:
+                    external, internal = line.split('=', 1)
+                    external = external.strip('"')
+                else:
+                    internal = line
+                    external = line.split('@', 1)[0]
+                rows.append((external, internal))
+        rows.sort(key=lambda r: r[0].encode('ascii'))
+        path = os.path.join(self.obj, name)
+        with open(path, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('EXPORTS\n')
+            for i, (external, internal) in enumerate(rows, 1):
+                # link reads the internal name as the object's symbol: the C
+                # name's leading underscore written out.
+                f.write('    %s=_%s @%d\n' % (external, internal, i))
+        return path
+
+    def link_exports(self, image, objs, libs, deffile):
+        path = os.path.join(self.out, image)
+        base = os.path.splitext(path)[0]
+        self.run(image, [self.tool['link']] + LINK_DRIVER + ['-def:' + deffile, '-implib:' + base + '.lib',
+                 '-map:' + base + '.map', '-out:' + path] + objs + libs)
+        finish_image(path)
+        return path
+
+    def group_class(self):
+        """KS.SYS and USBD.SYS (src/mk/ref.mk)."""
+        nt4 = lambda *n: [os.path.join(self.nt4lib, x) for x in n]
+        ks_memory = self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
+        ks = [self.cc('ks_property', 'kernel/ks_property.c', self.ddk()),
+              self.cc('ks_connect', 'kernel/ks_connect.c', self.ddk()),
+              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk())]
+        usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
+        self.check_compiled()
+        self.link_exports('KS.SYS', ks + [ks_memory], nt4('ntoskrnl.lib'),
+                          self.exports_def('kernel/ks.def', 'ks-msvc.def'))
+        self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
+                          self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
+
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
         A test program, not an image: it links MSVC 6.0's own C library."""
@@ -198,7 +255,7 @@ def main(argv):
     p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK'))
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
-    p.add_argument('groups', nargs='+', choices=['nt', 'selftest'])
+    p.add_argument('groups', nargs='+', choices=['nt', 'class', 'selftest'])
     args = p.parse_args(argv)
     if args.out is None:
         args.out = os.path.join(args.src, 'build')

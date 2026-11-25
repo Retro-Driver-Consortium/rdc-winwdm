@@ -89,6 +89,12 @@ build/csq_test: qa/csq_test.c kernel/csq.c include/wdm_csq.h qa/csq_host/wdm.h |
 build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_bitmap.h | build
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
+# The compiler forms and the later DDKs' names (design record 0028, sections
+# 4.4 and 6), which nt_legacy.h, queue.h, portcls_x86.h and the files below
+# include: every object and host test that reads them.
+WK_CC_HEADERS = kernel/wkcc.h kernel/wkddk.h
+build/ntdriver.o build/vxd_control.o build/nt_queue.o build/vxd_queue.o build/nt_csq.o build/vxd_csq.o     build/nt_worker.o build/vxd_worker.o build/nt_remove_lock.o build/vxd_remove_lock.o build/nt_irp.o     build/nt_pci_bus.o build/vxd_pci_bus.o build/nt_pci_device.o build/vxd_pci_device.o build/vxd_io.o     build/vxd2_sync.o build/memory.o build/ks_memory.o build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
+
 include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk
 
 # Every part's host tests in the order the fragments add them, then the

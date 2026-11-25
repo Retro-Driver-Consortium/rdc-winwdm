@@ -5,6 +5,16 @@
 
 static const WCHAR pinName[] = KSSTRING_Pin L"\\";
 #define PIN_PREFIX_BYTES (sizeof(pinName) - sizeof(WCHAR))
+/* MSVC 6.0 takes no designated initializer: there the first member of the
+ * union, the structure of Set, Id and Flags, in order. */
+#ifdef _MSC_VER
+static const KSIDENTIFIER defaultInterface = {
+    {{{0x1a8766a0,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, KSINTERFACE_STANDARD_STREAMING, 0}}
+};
+static const KSIDENTIFIER defaultMedium = {
+    {{{0x4747b320,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}}, KSMEDIUM_STANDARD_DEVIO, 0}}
+};
+#else
 static const KSIDENTIFIER defaultInterface = {
     .Set = {0x1a8766a0,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}},
     .Id = KSINTERFACE_STANDARD_STREAMING
@@ -13,6 +23,7 @@ static const KSIDENTIFIER defaultMedium = {
     .Set = {0x4747b320,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}},
     .Id = KSMEDIUM_STANDARD_DEVIO
 };
+#endif
 static const GUID wildcard = {0};
 
 NTSTATUS NTAPI KsCreatePin(HANDLE filter, PKSPIN_CONNECT connect, ACCESS_MASK access, PHANDLE result)
