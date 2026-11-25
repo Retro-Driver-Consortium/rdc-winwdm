@@ -82,7 +82,7 @@ The check's reader was extended to the two forms it failed before (question 123;
 - an NE image whose module reference table is cut off, though no relocation uses it, which fails;
 - an LE page size of 0, a last page larger than a page, and a page number past the file's pages, each of which fails.
 
-Each of the five failing cases on this list's last three lines was also given to the reader of the commit before them (`c8d7901`), which did not fail it: it read each image, giving no row, or for the page size of 0 the two rows. So each case tests its own guard.
+Each of the five failing cases on this list's last three lines was also given to the reader of the commit before them (`c8d7901`), which did not fail it: it read each image, giving no row, or, for the page size of 0 and the long last page, the image's two rows. So each case tests its own guard.
 - an LX image, which fails;
 - a VxD row in a list, read;
 - a VxD row in upper case, which fails.
