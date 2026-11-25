@@ -5,10 +5,20 @@
 #define BTN_CANCEL 112
 #define BTN_PCI 113
 #define BOX_TARGET 114
+#ifdef WK_NDIS
+#define BOX_NDIS 115
+#define PAGE_NDIS 1
+#define PAGE_TARGET 2
+#else
+#define PAGE_TARGET 1
+#endif
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
 static HWND targetBox;
+#ifdef WK_NDIS
+static HWND ndisBox;
+#endif
 static int selectionAtOpen=CB_ERR;
 static int activeTarget=-1;
 static HINSTANCE app;
@@ -43,6 +53,17 @@ static BOOL handleTargetKey(const MSG *message)
         SendMessage(targetBox,CB_SETCURSEL,saved,0);
     return TRUE;
 }
+
+#ifdef WK_NDIS
+/* The NDIS component's checkbox, read when the install begins; the plain
+ * build has no page, so the choice is always off. */
+static BOOL ndisChoice(void)
+{
+    return ndisBox && SendMessage(ndisBox,BM_GETCHECK,0,0)==BST_CHECKED;
+}
+#else
+static BOOL ndisChoice(void) { return FALSE; }
+#endif
 
 static void panel(HDC dc,int x,int y,int width,int height,COLORREF color)
 {
@@ -79,7 +100,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
     HFONT old;
     int pad=bodyHeight, gap=(bodyHeight+1)/2, buttonHeight=bodyHeight+10;
     int rail,left,right,footer,top,buttonWidth,buttonX,comboHeight;
-    BOOL choose=targetBox && page==1 && !completed;
+    BOOL choose=targetBox && page==PAGE_TARGET && !completed;
     const char *title,*line,*detail;
 #ifdef WK_INFO
     char information[72];
@@ -94,12 +115,32 @@ static void layout(HWND window,HDC dc,BOOL draw)
     line=completed ? "WINWDM has been unregistered." : "Remove the driver, Info and the WINWDM group.";
     detail=completed ? "Choose Finish to close this window." : "Close WINWDM Info before continuing.";
 #else
+#ifdef WK_NDIS
+    if (completed) {
+        title="Setup complete";
+        line="The driver and WINWDM Info are installed.";
+        detail="Open Info from the WINWDM group. Restart Windows first if prompted.";
+    } else if (page==PAGE_NDIS) {
+        title="Choose components";
+        line="WDM is always installed.";
+        detail="The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters.";
+    } else if (page==PAGE_TARGET) {
+        title="Choose a WDM target";
+        line="";
+        detail="The 1.x targets use smaller startup checks. The 6.0 target runs the extended checks.";
+    } else {
+        title="WINWDM Setup";
+        line="Install the kernel driver and WINWDM Info.";
+        detail="Choose Next to select the target version.";
+    }
+#else
     title=completed ? "Setup complete" : page ? "Choose a WDM target" : "WINWDM Setup";
     line=completed ? "The driver and WINWDM Info are installed." :
         page ? "" : "Install the kernel driver and WINWDM Info.";
     detail=completed ? "Open Info from the WINWDM group. Restart Windows first if prompted." :
         page ? "The 1.x targets use smaller startup checks. The 6.0 target runs the extended checks." :
         "Choose Next to select the target version.";
+#endif
 #endif
     GetClientRect(window,&area);
     rail=area.right/5; left=rail+pad; right=area.right-pad;
@@ -129,6 +170,15 @@ static void layout(HWND window,HDC dc,BOOL draw)
         if (comboHeight<bodyHeight || comboHeight>bodyHeight*3) comboHeight=bodyHeight+8;
         top+=comboHeight;
     } else if (!draw && targetBox) ShowWindow(targetBox,SW_HIDE);
+#ifdef WK_NDIS
+    if (ndisBox && page==PAGE_NDIS && !completed) {
+        if (!draw) {
+            MoveWindow(ndisBox,left,top,right-left,bodyHeight+8,TRUE);
+            ShowWindow(ndisBox,SW_SHOW);
+        }
+        top+=bodyHeight+8;
+    } else if (!draw && ndisBox) ShowWindow(ndisBox,SW_HIDE);
+#endif
     paragraph(dc,left,top+pad,right,detail,RGB(0,0,0),draw);
     SelectObject(dc,old);
     if (!draw) {
@@ -161,8 +211,8 @@ static void paint(HWND w)
 
 static void update(HWND w)
 {
-    SetWindowText(nextButton,completed ? "&Finish" : page ? "&Install" : "&Next >");
-    EnableWindow(backButton,page==1 && !completed);
+    SetWindowText(nextButton,completed ? "&Finish" : page==PAGE_TARGET ? "&Install" : "&Next >");
+    EnableWindow(backButton,page>0 && !completed);
     EnableWindow(cancelButton,!completed);
     refresh(w);
 }
@@ -206,6 +256,12 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             for (i=0;i<WK_TARGET_COUNT;++i)
                 SendMessage(targetBox,CB_ADDSTRING,0,(LPARAM)(LPCSTR)WkTargets[i].label);
             SendMessage(targetBox,CB_SETCURSEL,WK_INDEX_600,0);
+#ifdef WK_NDIS
+            ndisBox=CreateWindow("BUTTON","NDIS layer (optional)",
+                                 WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                                 98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
+            if (!ndisBox) return -1;
+#endif
         }
         backButton=CreateWindow("BUTTON","< &Back",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
                                116,r.bottom-32,75,23,w,(HMENU)BTN_BACK,app,NULL);
@@ -270,7 +326,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             return 0;
 #endif
         case BTN_CANCEL: DestroyWindow(w); return 0;
-        case BTN_BACK: page=0; update(w); return 0;
+        case BTN_BACK: --page; update(w); return 0;
         case BTN_MAIN:
 #ifdef WK_INFO
             live=WkKernelReady();
@@ -286,8 +342,8 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                 refresh(w);
             }
 #else
-            if (!page) ++page;
-            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0))) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
+            if (page<PAGE_TARGET) ++page;
+            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
             update(w);
 #endif
 #endif

@@ -9,6 +9,11 @@ extern BOOL WkGroup(HWND,const char *,BOOL);
 #define KERNEL_FILE "WINWDM.386"
 #endif
 static const char *files[]={KERNEL_FILE,"INFO.EXE","UNINST.EXE"};
+#ifdef WK_NDIS
+/* The NDIS images the optional component copies, the same three desktop.nsi
+ * copies (question 241): the host and the two translators. */
+static const char *ndisFiles[]={"WKNDIS.SYS","WKNDIS3.SYS","WKNDIS31.SYS"};
+#endif
 static const char marker[]="WINWDM software driver 1\r\n";
 
 static BOOL error(HWND w,const char *msg)
@@ -74,10 +79,19 @@ static BOOL driverChange(const char *driver,BOOL install)
     return WkEditVxd(driver,install);
 #endif
 }
-BOOL WkInstall(HWND w, unsigned selection)
+BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
-    char *leaf; FILE *f; int i, written=0; BOOL registered=FALSE, marked=FALSE;
+#ifdef WK_NDIS
+    char ndisdir[PATH_CAP];
+#endif
+    char *leaf; FILE *f; int i, written=0;
+#ifdef WK_NDIS
+    int ndisWritten=0;
+#else
+    (void)ndis;
+#endif
+    BOOL registered=FALSE, marked=FALSE;
     if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
     if (GetWindowsDirectory(to,sizeof(to)) && strlen(to)<PATH_CAP-17) {
@@ -110,6 +124,18 @@ BOOL WkInstall(HWND w, unsigned selection)
     if (!f) goto failed;
     marked=fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1;
     if (fclose(f) || !marked) goto failed;
+#ifdef WK_NDIS
+    if (ndis) {
+        wsprintf(ndisdir,"%s\\NDIS",dir);
+        if (mkdir(ndisdir) && !emptyFolder(ndisdir)) goto failed;
+        for (i=0;i<3;++i) {
+            strcpy(leaf+1,ndisFiles[i]);
+            wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]);
+            if (!copy(source,to)) goto failed;
+            ++ndisWritten;
+        }
+    }
+#endif
     registered=driverChange(driver,TRUE);
     if (!registered || !WkGroup(w,dir,TRUE)) goto failed;
     return TRUE;
@@ -117,6 +143,10 @@ failed:
     if (registered) { WkGroup(w,dir,FALSE); if (!driverChange(driver,FALSE))
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
     remove(manifest);
+#ifdef WK_NDIS
+    for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
+    rmdir(ndisdir);
+#endif
     for (i=0;i<written;++i) { wsprintf(to,"%s\\%s",dir,files[i]); remove(to); }
     rmdir(dir);
     return error(w,"Setup could not finish. Check the source files, Program Manager and write access.");
@@ -133,6 +163,16 @@ BOOL WkUninstall(HWND w)
         wsprintf(to,"%s\\%s",dir,files[i]);
         if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
     }
+#ifdef WK_NDIS
+    /* The optional NDIS component, when it was installed; a file that is not
+     * there is not an error, as desktop.nsi's uninstaller has it. */
+    for (i=0;i<3;++i) {
+        wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[i]);
+        if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+    }
+    wsprintf(to,"%s\\NDIS",dir);
+    rmdir(to);
+#endif
     if (remove(manifest)) return error(w,"Could not remove the installation marker.");
     /* A Program Manager item may make the kit directory the process working
      * directory. DOS cannot remove a directory while it is current. */
