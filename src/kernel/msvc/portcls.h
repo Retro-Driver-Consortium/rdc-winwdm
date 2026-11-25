@@ -2,8 +2,8 @@
  * portcls.h declares the interfaces for C++ only (design record 0028,
  * section 6). Only the MSVC build searches this folder.
  *
- * Taken from mingw-w64's ddk/portcls.h, which says "This file is in the public
- * domain." (SHA-256 4d0c185e70e9fdc0ee8916e5623175ceaaa3affcaf1529b7dfc8481845d2591b,
+ * Taken from mingw-w64's ddk/portcls.h, which names ReactOS Kernel Streaming and
+ * Andrew Greenwood and says "This file is in the public domain." (SHA-256 4d0c185e70e9fdc0ee8916e5623175ceaaa3affcaf1529b7dfc8481845d2591b,
  * the header the GCC build compiles against), its declarations as that header
  * gives them to C with the host's NTDDI_VERSION of 0x05000000: its C++ branches,
  * its IMP_ macros and PC_IMPLEMENTATION blocks (C++ class bodies) and the blocks
@@ -16,7 +16,7 @@
  * 2000 DDK does not carry, are laid out below as WDK 7.1's inc/ddk/drmk.h
  * lays them out.
  *
- * Copyright (c) 2026 Retro Driver Consortium.
+ * Copyright (c) 2026 Retro Driver Consortium. Original author: Andrew Greenwood.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef PORTCLS_H
 #define PORTCLS_H

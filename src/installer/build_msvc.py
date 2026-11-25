@@ -71,7 +71,10 @@ class Build:
         self.obj = os.path.join(self.out, 'msvc-obj')
         for d in (self.out, self.logs, self.obj):
             os.makedirs(d, exist_ok=True)
-        sysroot = os.environ.get('SystemRoot', r'C:\Windows')
+        # The build host's Windows folder, which the tools need on PATH.
+        sysroot = os.environ.get('SystemRoot')
+        if not sysroot:
+            raise SystemExit('build_msvc: SystemRoot is not set')
         temp = os.environ.get('TEMP', self.obj)
         self.env = {
             'PATH': os.pathsep.join([os.path.join(self.msvc, 'VC98', 'BIN'),
