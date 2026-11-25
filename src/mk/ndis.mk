@@ -39,3 +39,15 @@ wkndis-check: build/wkndis_test
 # 3.9): ndis/wkn95.c over a fake NDIS.VXD, VMM, CONFIGMG and host.
 build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Indis $(filter %.c,$^) -o $@
+
+# The NT translators (design record 0030, section 3.7): the shared part
+# ndis/wkntr.c and the NT 3.1 translator's image copy ndis/wknimage.c, with
+# their host test; WKNDIS3.SYS (NT 3.50 to 4.0) and WKNDIS31.SYS (NT 3.1)
+# built by build_msvc.py (group ndis).
+CHECK_TESTS += build/wkntr_test
+MSVC_IMAGES += build/WKNDIS3.SYS build/WKNDIS31.SYS
+# Their lists: make imports checks every prerequisite it is given.
+imports: build/WKNDIS3.SYS build/WKNDIS31.SYS
+
+build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
