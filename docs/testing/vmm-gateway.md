@@ -6,7 +6,7 @@ What was read for design record 0029 (roadmap task 3.4): the gateway's host test
 
 ## 1. How it was run
 
-In a copy of `src` of branch `wt/wwnext10` under WSL 2: the build host's GCC 15.2.0 for the host tests, the i686 MinGW-w64 cross compiler (GCC 13, `win32` threads) with GNU Binutils 2.45.90 for the images, NASM 3.01, JWlink 1.9beta 13, and the Open Watcom 2 of `docs/testing/programs-runtime.md` for `GATETEST.EXE`. `make check kernel kitload-check imports build/WKGATE.SYS build/GATETEST.EXE rt-check`, then `make check` again after the Plug and Play test's summary line was extended. Both ended with status 0. The lines quoted are in [vmm-gateway/host-runs.txt](vmm-gateway/host-runs.txt).
+In a copy of `src` of branch `wt/wwnext10` under WSL 2: the build host's GCC 15.2.0 for the host tests, the i686 MinGW-w64 cross compiler (GCC 13, `win32` threads) with GNU Binutils 2.45.90 for the images, NASM 3.01, JWlink 1.9beta 13, and the Open Watcom 2 of `docs/testing/programs-runtime.md` for `GATETEST.EXE`. `make check kernel kitload-check imports build/WKGATE.SYS build/GATETEST.EXE rt-check`, then `make check` again after the Plug and Play test's summary line was extended, then the first command again after `dev` was merged into the branch. All three ended with status 0. The lines quoted are in [vmm-gateway/host-runs.txt](vmm-gateway/host-runs.txt).
 
 ## 2. Host tests
 
