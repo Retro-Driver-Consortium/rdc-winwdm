@@ -215,7 +215,46 @@ static VOID NTAPI keReleaseInterruptSpinLock(PKINTERRUPT object, KIRQL old)
     WkPlatRestore(lockTokens[interrupt->Line->Number & 15]);
 }
 
+/* ------------------------------------------------------------------ */
+/* For drivers that ask the HAL (design record 0025, section 3.4)      */
+/* ------------------------------------------------------------------ */
+
+/* The buses of a PC whose IRQs and addresses the second stage knows. */
+static BOOLEAN pcBus(INTERFACE_TYPE type)
+{
+    return type == Internal || type == Isa || type == Eisa || type == PCIBus;
+}
+
+/* The vector and IRQL the second stage's start IRP gives for the IRQ, so
+ * that IoConnectInterrupt takes them back (record 0004, D7); 0 for a bus or
+ * level it cannot translate, as NT's HAL answers one. */
+static ULONG NTAPI halGetInterruptVector(INTERFACE_TYPE type, ULONG bus, ULONG level, ULONG vector,
+    PKIRQL irql, PKAFFINITY affinity)
+{
+    (void)bus; (void)vector;
+    if (irql) *irql = 0;
+    if (affinity) *affinity = 0;
+    if (!pcBus(type) || level > 15 || !irql || !affinity) return 0;
+    *irql = WK_IRQL_OF(level);
+    *affinity = 1;
+    return level;
+}
+
+/* On a PC the bus and the processor see one address; AddressSpace 0 is
+ * memory and 1 ports, and both are kept. */
+static BOOLEAN NTAPI halTranslateBusAddress(INTERFACE_TYPE type, ULONG bus, PHYSICAL_ADDRESS address,
+    PULONG space, PPHYSICAL_ADDRESS translated)
+{
+    (void)bus;
+    if (!pcBus(type) || !space || !translated || address.HighPart || *space > 1) return FALSE;
+    if (*space == 1 && address.LowPart > 0xffff) return FALSE;
+    *translated = address;
+    return TRUE;
+}
+
 const WK_EXPORT WkInterruptExports[] = {
+    { "HalGetInterruptVector", (PVOID)halGetInterruptVector },
+    { "HalTranslateBusAddress", (PVOID)halTranslateBusAddress },
     { "IoConnectInterrupt", (PVOID)ioConnectInterrupt },
     { "IoDisconnectInterrupt", (PVOID)ioDisconnectInterrupt },
     { "KeSynchronizeExecution", (PVOID)keSynchronizeExecution },

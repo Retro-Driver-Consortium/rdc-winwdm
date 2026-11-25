@@ -110,6 +110,15 @@ static ULONG expectedRun(PPFN_NUMBER frames, ULONG position, ULONG length)
     return run < length ? run : length;
 }
 
+/* A routine of the module's export table, by name. */
+static PVOID dmaExport(const char *name)
+{
+    const WK_EXPORT *e;
+    for (e = WkDmaExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    printf("FAIL: export %s missing\n", name);
+    exit(1);
+}
+
 static int plainCalls;
 static IO_ALLOCATION_ACTION NTAPI plainControl(PDEVICE_OBJECT d, PIRP irp, PVOID base, PVOID context)
 {
@@ -433,6 +442,111 @@ int main(void)
         CHECK(obsolete && obsolete(wide, &device, 0x10000, plainControl, &plainCalls) == STATUS_INSUFFICIENT_RESOURCES && plainCalls == 1);
     }
 
+    /* The HAL's forms for drivers built against the 2000 DDK's ntddk.h
+     * (design record 0025, section 3.5): HalGetAdapter is IoGetDmaAdapter,
+     * the others the adapter's operations, on the bounced and the identity
+     * paths; slave DMA refused; an adapter not made here refused. */
+    {
+        typedef PVOID (*GET)(PDEVICE_DESCRIPTION, PULONG);
+        typedef PHYSICAL_ADDRESS (*MAP)(PVOID, PMDL, PVOID, PVOID, PULONG, BOOLEAN);
+        typedef BOOLEAN (*FLUSHB)(PVOID, PMDL, PVOID, PVOID, ULONG, BOOLEAN);
+        typedef VOID (*FREEREG)(PVOID, PVOID, ULONG);
+        typedef VOID (*FREECH)(PVOID);
+        typedef PVOID (*ALLOCC)(PVOID, ULONG, PPHYSICAL_ADDRESS, BOOLEAN);
+        typedef VOID (*FREEC)(PVOID, ULONG, PHYSICAL_ADDRESS, PVOID, BOOLEAN);
+        typedef ULONG (*COUNTER)(PVOID);
+        typedef NTSTATUS (*CHANNEL)(PVOID, PDEVICE_OBJECT, ULONG, PDRIVER_CONTROL, PVOID);
+        GET get = (GET)dmaExport("HalGetAdapter");
+        MAP map = (MAP)dmaExport("IoMapTransfer");
+        FLUSHB flush = (FLUSHB)dmaExport("IoFlushAdapterBuffers");
+        FREEREG freeRegisters = (FREEREG)dmaExport("IoFreeMapRegisters");
+        FREECH freeChannel = (FREECH)dmaExport("IoFreeAdapterChannel");
+        ALLOCC allocateCommon = (ALLOCC)dmaExport("HalAllocateCommonBuffer");
+        FREEC freeCommon = (FREEC)dmaExport("HalFreeCommonBuffer");
+        COUNTER counter = (COUNTER)dmaExport("HalReadDmaCounter");
+        CHANNEL channel = (CHANNEL)dmaExport("IoAllocateAdapterChannel");
+        DEVICE_DESCRIPTION d;
+        PVOID hal, foreign;
+        ULONG n = 0;
+        long objectsBefore = liveObjects;
+
+        memset(&d, 0, sizeof(d));
+        d.Version = 1;
+        d.Master = FALSE;
+        d.InterfaceType = Isa;
+        d.MaximumLength = 0x2000;
+        CHECK(get(&d, &n) == NULL && liveObjects == objectsBefore);
+        d.Master = TRUE;
+        d.InterfaceType = PCIBus;
+        hal = get(&d, &n);
+        CHECK(hal && n == 3 && WkObjectIs(hal, WK_OBJECT_ADAPTER));
+
+        contiguousBefore = liveContiguous;
+        common = allocateCommon(hal, 4096, &logical, FALSE);
+        CHECK(common && lastHighestPage == 0xfff && WkPlatPageFrame(common, &frame) && logical.LowPart == frame << 12);
+        CHECK(liveContiguous == contiguousBefore + 1);
+        freeCommon(hal, 4096, logical, common, FALSE);
+        CHECK(liveContiguous == contiguousBefore);
+        CHECK(counter(hal) == 0);
+
+        memset(&seen, 0, sizeof(seen));
+        contiguousBefore = liveContiguous;
+        CHECK(channel(hal, &device, 1, execution, NULL) == STATUS_SUCCESS && seen.base);
+        memcpy(va, "hal bounce write", 16);
+        length = 16;
+        address = map(hal, high, seen.base, va, &length, TRUE);
+        CHECK(length == 16 && address.HighPart == 0 && address.LowPart < 0x1000000UL);
+        CHECK(pageOfFrame(address.LowPart >> 12) && !memcmp(pageOfFrame(address.LowPart >> 12), "hal bounce write", 16));
+        CHECK(flush(hal, high, seen.base, va, 16, TRUE));
+        length = 16;
+        address = map(hal, high, seen.base, va, &length, FALSE);
+        CHECK(length == 16 && address.LowPart < 0x1000000UL);
+        if (pageOfFrame(address.LowPart >> 12))
+            memcpy(pageOfFrame(address.LowPart >> 12), "hal bounce read!", 16);
+        CHECK(flush(hal, high, seen.base, va, 16, FALSE) && !memcmp(va, "hal bounce read!", 16));
+        CHECK(liveContiguous == contiguousBefore + 1);
+        freeRegisters(hal, seen.base, 1);
+        CHECK(liveContiguous == contiguousBefore);
+
+        /* A kept channel given back by IoFreeAdapterChannel grants the next. */
+        keptBase = NULL;
+        CHECK(channel(hal, &device, 1, keepAll, NULL) == STATUS_SUCCESS && keptBase);
+        orderCount = 0;
+        CHECK(channel(hal, &device, 1, orderA, NULL) == STATUS_SUCCESS && orderCount == 0);
+        freeChannel(hal);
+        CHECK(orderCount == 1 && order[0] == 'A');
+
+        /* A 32-bit master's adapter maps the same page as its own address. */
+        {
+            PVOID hal32;
+            d.Dma32BitAddresses = TRUE;
+            hal32 = get(&d, &n);
+            CHECK(hal32 && n == 3);
+            length = 16;
+            address = map(hal32, high, NULL, va, &length, TRUE);
+            CHECK(length == 16 && address.HighPart == 0 && address.LowPart == ((0x2000UL << 12) | 0x18));
+            if (hal32) ((PDMA_ADAPTER)hal32)->DmaOperations->PutDmaAdapter(hal32);
+        }
+
+        /* An object of another kind, and none. */
+        foreign = WkObjectCreate(16, WK_OBJECT_OTHER, NULL);
+        length = 16;
+        CHECK(map(foreign, high, NULL, va, &length, TRUE).QuadPart == 0 && length == 0);
+        length = 16;
+        CHECK(map(NULL, high, NULL, va, &length, TRUE).QuadPart == 0 && length == 0);
+        CHECK(!flush(foreign, high, NULL, va, 16, FALSE) && !flush(NULL, high, NULL, va, 16, FALSE));
+        logical.QuadPart = 0x55;
+        CHECK(allocateCommon(foreign, 4096, &logical, FALSE) == NULL && logical.QuadPart == 0);
+        CHECK(counter(foreign) == 0 && counter(NULL) == 0);
+        freeRegisters(foreign, NULL, 1);
+        freeChannel(foreign);
+        freeCommon(foreign, 4096, logical, NULL, FALSE);
+        CHECK(liveContiguous == contiguousBefore);
+        WkObjectDereference(foreign);
+        ((PDMA_ADAPTER)hal)->DmaOperations->PutDmaAdapter(hal);
+        CHECK(liveObjects == objectsBefore);
+    }
+
     WvIoFreeMdl(high);
     WvIoFreeMdl(contiguousMdl);
     WvIoFreeMdl(mdl);
@@ -450,6 +564,6 @@ int main(void)
            "common buffers, identity transfers clipped to physical runs, 24-bit pages bounced "
            "both ways and refused when no register is left, slave DMA refused, the channel at "
            "DISPATCH_LEVEL and its limit, a held channel queuing later allocations in order, map registers reserved at acceptance and given back when the waiter cannot be made, nested requests drained in order, "
-           "MDLs without locked pages refused, merged scatter/gather lists; nothing leaked.\n");
+           "MDLs without locked pages refused, merged scatter/gather lists, the HAL's adapter names (design record 0025); nothing leaked.\n");
     return 0;
 }
