@@ -691,6 +691,9 @@ static void sRegistration(void *x)
     KCHECK(NdisMRegisterMiniport(w, &c, 0x50) == WKN_BAD_CHARACTERISTICS);
     c.HaltHandler = NULL;
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
+    mpCharacteristics(&c);
+    c.ResetHandler = NULL;               /* required in NDIS 5 */
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
 }
 
 /* Sends pending in the miniport, completed by another
@@ -1764,14 +1767,32 @@ static NST shortAddress(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, 
     return WKN_SUCCESS;
 }
 static NST resetDropsRequest(MPA *a, PBOOLEAN addressing) { (void)addressing; a->RequestPending = 0; return WKN_SUCCESS; }
+/* A reset that fails the held query first and completes itself later; the
+ * fake's halt refuses to run while the reset is still in it. */
+static NST resetFailsQueryThenPends(MPA *a, PBOOLEAN addressing)
+{
+    (void)addressing;
+    mpCompleteRequest(a, WKN_FAILURE);
+    return WKN_PENDING;
+}
+static void completeResetLater(void *x)
+{
+    unsigned index = (unsigned)(ULONG_PTR)x;
+    KIRQL old;
+    while (adapterCount <= index || !adapters[index]->ResetPending) kern_sleep(1);
+    kern_sleep(50);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    mpCompleteReset(adapters[index], WKN_SUCCESS);
+    KeLowerIrql(old);
+}
 static void noPoolAfterInitialize(MPA *a, PVOID config) { (void)a; (void)config; kern_fail_pool_after(1); }
 static void answerAddressLater(void *x)
 {
     MPA *a;
     KIRQL old;
     (void)x;
-    while (adapterCount < 2 || !adapters[1]->RequestPending) kern_sleep(1);
-    a = adapters[1];
+    while (adapterCount < 3 || !adapters[2]->RequestPending) kern_sleep(1);
+    a = adapters[2];
     kern_sleep(8000);                    /* past three hang periods of two seconds */
     if (a->Resets) kern_fail("a miniport waiving request time-outs was reset during its address read");
     KeRaiseIrql(DISPATCH_LEVEL, &old);
@@ -1805,6 +1826,13 @@ static void sAddressRead(void *x)
     conf.OnReset = resetDropsRequest;
     loadMiniport();
     failedStart(NULL, holdAddress, 1);
+    /* The reset fails the query, then completes 50 ms later: the halt
+     * after it. */
+    conf.OnReset = resetFailsQueryThenPends;
+    t = kern_spawn(completeResetLater, (void *)(ULONG_PTR)adapterCount, "device");
+    failedStart(NULL, holdAddress, 1);
+    while (!kern_done(t)) kern_sleep(1);
+    conf.OnReset = resetDropsRequest;
     /* Waived: waited for, then started. */
     conf.Attributes = IGNORE_TIMEOUTS;
     conf.OnRequest = holdAddress;

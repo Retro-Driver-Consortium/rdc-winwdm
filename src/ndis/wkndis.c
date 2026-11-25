@@ -1823,7 +1823,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
         return s;
     }
     if (!chars->InitializeHandler || !chars->HaltHandler || !chars->QueryInformationHandler ||
-        !chars->SetInformationHandler || (!chars->SendHandler && !chars->SendPacketsHandler))
+        !chars->SetInformationHandler || !chars->ResetHandler || (!chars->SendHandler && !chars->SendPacketsHandler))
         return WKN_BAD_CHARACTERISTICS;
     copy(&d->Chars, chars, sizeof(d->Chars));
     o = d->DriverObject;
@@ -2005,6 +2005,9 @@ static BOOLEAN readAddress(WKN_ADAPTER *a)
     return ok;
 }
 
+static void waitFor(WKN_ADAPTER *a, BOOLEAN (*test)(WKN_ADAPTER *a));
+static BOOLEAN startDrained(WKN_ADAPTER *a);
+
 static NTSTATUS startAdapter(WKN_ADAPTER *a)
 {
     int medium[1] = { 0 };               /* NdisMedium802_3 */
@@ -2041,10 +2044,14 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
         unsigned i;
         WKN_TIMER *t;
         KeAcquireSpinLock(&a->Lock, &old);
-        a->Phase = WKN_PHASE_HALTING;
+        a->Phase = WKN_PHASE_HALTING;    /* no more hang checks, nothing more given */
         if (a->HangSet && KeCancelTimer(&a->HangTimer)) a->HangSet = FALSE;
         unpostLocked(a, &a->HangItem);
+        if (a->ResetState == WKN_RESET_WANTED) a->ResetState = WKN_RESET_IDLE;   /* asked, not given: no waiters */
         KeReleaseSpinLock(&a->Lock, old);
+        /* A reset the time-out gave the miniport, which may have completed
+         * the query before its own completion, finishes before the halt. */
+        waitFor(a, startDrained);
         ((HALT)a->Driver->Chars.HaltHandler)(ctxOf(a));
         KeAcquireSpinLock(&a->Lock, &old);
         a->Phase = WKN_PHASE_HALTED;
@@ -2104,6 +2111,14 @@ static void waitFor(WKN_ADAPTER *a, BOOLEAN (*test)(WKN_ADAPTER *a))
 
 static BOOLEAN noCalls(WKN_ADAPTER *a) { return a->Calls == 0; }
 static BOOLEAN returnDelivered(WKN_ADAPTER *a) { return !a->ReturnPending; }
+
+/* A failed start's adapter with nothing in its miniport: no reset, no
+ * request, no hang check pending. */
+static BOOLEAN startDrained(WKN_ADAPTER *a)
+{
+    return a->ResetState == WKN_RESET_IDLE && !a->ResetItem.Queued && !a->RequestInMiniport && !a->HangSet &&
+        !a->HangItem.Queued;
+}
 
 /* Everything given to the miniport settled: the withdrawal taken by the
  * loop, every translator's operation finished and told, nothing in the
