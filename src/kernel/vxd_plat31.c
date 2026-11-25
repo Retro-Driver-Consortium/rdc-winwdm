@@ -18,21 +18,21 @@
 #define PC_FIXED 0x00000008UL
 #define PC_WRITEABLE 0x00020000UL
 
-ULONG WkVmmGetVersion(VOID);
-ULONG WkVmmPageFree(ULONG handle, ULONG flags);
-ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageDecommit(ULONG page, ULONG count, ULONG flags);
-ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags);
-LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
-LONG WkVmmRegCloseKey(WK_HKEY key);
-LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
-LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
-LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
-LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
+ULONG WK_CDECL WkVmmGetVersion(VOID);
+ULONG WK_CDECL WkVmmPageFree(ULONG handle, ULONG flags);
+ULONG WK_CDECL WkVmmPageReserve(ULONG page, ULONG count, ULONG flags);
+ULONG WK_CDECL WkVmmPageDecommit(ULONG page, ULONG count, ULONG flags);
+ULONG WK_CDECL WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags);
+LONG WK_CDECL WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
+LONG WK_CDECL WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
+LONG WK_CDECL WkVmmRegCloseKey(WK_HKEY key);
+LONG WK_CDECL WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
+LONG WK_CDECL WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
+LONG WK_CDECL WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
+LONG WK_CDECL WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
     PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
-LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes);
+LONG WK_CDECL WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes);
+LONG WK_CDECL WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes);
 
 /* The platform, chosen once at stage 2's start (record 0009, section 3.1). */
 static ULONG platformKind = WK_PLATFORM_NONE;

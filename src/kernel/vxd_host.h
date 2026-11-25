@@ -19,6 +19,13 @@
 #define WINWDM_VXD_HOST_H
 #include <stdarg.h>
 #include <ntddk.h>
+#include "wkcc.h"
+
+/* Stage 1's IoGetAttachedDevice (vxd_io.c), which MinGW-w64's ntddk.h
+ * declares and the Windows 2000 DDK's ntddk.h does not. */
+#ifdef _MSC_VER
+PDEVICE_OBJECT NTAPI IoGetAttachedDevice(PDEVICE_OBJECT device);
+#endif
 
 /* One import a hosted image may take: its name and the service's address.
  * Each module ends its table with { NULL, NULL }. */
@@ -138,7 +145,7 @@ typedef struct {
 BOOLEAN WkPlatFileWorkerOffered(VOID);
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID));
 VOID WkPlatFileWorkerWake(VOID);
-ULONG WkPlatFileCall(WK_FILE_CALL *call);
+ULONG WK_CDECL WkPlatFileCall(WK_FILE_CALL *call);
 /* The Windows folder, ending in a backslash. */
 PCSTR WkPlatWindowsDirectory(VOID);
 

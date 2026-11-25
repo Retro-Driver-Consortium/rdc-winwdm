@@ -445,6 +445,28 @@ static VOID NTAPI putScatterGatherList(PDMA_ADAPTER adapter, PSCATTER_GATHER_LIS
     WkPoolFree(list);
 }
 
+/* MSVC 6.0 takes no designated initializer: there, the fields in the order
+ * of the Windows 2000 DDK's DMA_OPERATIONS (ntddk.h), the version 1 fields
+ * this backend gives; GCC keeps the names (-Wextra warns of the fields a
+ * positional list leaves out). Size is each header's own: MinGW-w64's
+ * DMA_OPERATIONS carries the later versions' fields too, left NULL here. */
+#ifdef _MSC_VER
+static DMA_OPERATIONS operations = {
+    sizeof(DMA_OPERATIONS),
+    putDmaAdapter,
+    allocateCommonBuffer,
+    freeCommonBuffer,
+    allocateAdapterChannel,
+    flushAdapterBuffers,
+    freeAdapterChannel,
+    freeMapRegisters,
+    mapTransfer,
+    getDmaAlignment,
+    readDmaCounter,
+    getScatterGatherList,
+    putScatterGatherList
+};
+#else
 static DMA_OPERATIONS operations = {
     .Size = sizeof(DMA_OPERATIONS),
     .PutDmaAdapter = putDmaAdapter,
@@ -460,6 +482,7 @@ static DMA_OPERATIONS operations = {
     .GetScatterGatherList = getScatterGatherList,
     .PutScatterGatherList = putScatterGatherList,
 };
+#endif
 
 PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description,
     PULONG numberOfMapRegisters)

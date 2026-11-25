@@ -189,7 +189,7 @@ BOOLEAN WkHandleRemove(HANDLE handle, UCHAR *kind, ULONG_PTR *value)
 }
 
 static VOID directoryClosed(PVOID body);
-VOID (*WkObjectHandleClosed)(PVOID body);
+VOID (*WkObjectHandleClosed)(PVOID body) = NULL;
 
 static NTSTATUS NTAPI zwClose(HANDLE handle)
 {
@@ -486,7 +486,7 @@ static NTSTATUS NTAPI zwCreateDirectoryObject(PHANDLE handle, ACCESS_MASK access
         } else if (!parentThere(&name)) status = STATUS_OBJECT_PATH_NOT_FOUND;
     }
     if (NT_SUCCESS(status) && !directory)
-        status = newDirectory(name.Buffer ? &name : NULL, (flags & OBJ_PERMANENT) != 0, &directory);
+        status = newDirectory(name.Buffer ? &name : NULL, (BOOLEAN)((flags & OBJ_PERMANENT) != 0), &directory);
     WkPoolFree(name.Buffer);
     if (!NT_SUCCESS(status)) return status;
     *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)directory);
@@ -721,7 +721,7 @@ static VOID putString(WK_OUT *out, const char *text, const WCHAR *wide, ULONG le
     else n = length;
     if (precision >= 0 && (ULONG)precision < n) n = (ULONG)precision;
     if (!leftAlign) while (width > n) { put(out, ' '); --width; }
-    for (i = 0; i < n; ++i) put(out, text ? text[i] : (wide[i] < 128 ? (char)wide[i] : '?'));
+    for (i = 0; i < n; ++i) put(out, (char)(text ? text[i] : (wide[i] < 128 ? (char)wide[i] : '?')));
     if (leftAlign) while (width > n) { put(out, ' '); --width; }
 }
 
@@ -782,13 +782,13 @@ ULONG WkFormat(char *buffer, ULONG size, PCSTR format, va_list arguments)
             }
             break;
         case 'd': case 'i': {
-            LONGLONG v = large ? va_arg(arguments, long long) : va_arg(arguments, int);
-            putNumber(&out, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, v < 0, FALSE, leftAlign, pad, width);
+            LONGLONG v = large ? va_arg(arguments, LONGLONG) : va_arg(arguments, int);
+            putNumber(&out, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, (BOOLEAN)(v < 0), FALSE, leftAlign, pad, width);
             break;
         }
         case 'u': case 'x': case 'X': case 'o': {
-            ULONGLONG v = large ? va_arg(arguments, unsigned long long) : va_arg(arguments, unsigned int);
-            putNumber(&out, v, *format == 'u' ? 10 : *format == 'o' ? 8 : 16, FALSE, *format == 'X', leftAlign, pad, width);
+            ULONGLONG v = large ? va_arg(arguments, ULONGLONG) : va_arg(arguments, unsigned int);
+            putNumber(&out, v, *format == 'u' ? 10 : *format == 'o' ? 8 : 16, FALSE, (BOOLEAN)(*format == 'X'), leftAlign, pad, width);
             break;
         }
         case 'p':
