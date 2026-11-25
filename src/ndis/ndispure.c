@@ -134,6 +134,23 @@ int WkNdisHeld(const WKN_CLAIMS *c, int instance)
     return WKN_NONE;
 }
 
+int WkNdisFindAddress(const WKN_CLAIMS *c, const unsigned char address[6], unsigned *number)
+{
+    unsigned i;
+    int held = WKN_NONE;
+    for (i = 0; i < WKN_MAX_ADAPTERS; ++i) {
+        const WKN_ADAPTER_SLOT *a = &c->Adapter[i];
+        if (!a->Ready || !sameAddress(a->Address, address)) continue;
+        if (!a->Holder) {
+            *number = a->Number;
+            return (int)i;
+        }
+        if (held == WKN_NONE) held = (int)i;
+    }
+    if (held != WKN_NONE) *number = c->Adapter[held].Number;
+    return held;
+}
+
 /* ------------------------------------------------------------ the queues */
 
 static void pushTail(WKN_NODE **head, WKN_NODE **tail, WKN_NODE *n)

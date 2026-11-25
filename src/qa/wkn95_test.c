@@ -1,0 +1,645 @@
+/* Host test of WKNDIS95.SYS, the translator for Windows 95 (src/ndis/wkn95.c,
+ * design record 0030, sections 3.5 to 3.9; questions 266 to 271): the
+ * translator built for the build host over a fake of what Windows 95 gives
+ * it (NDIS.VXD's NDIS names, the VMM's Get_DDB, CONFIGMG's device tree) and
+ * a fake host interface. One processor, as Windows 95 has: the host's
+ * callbacks come from the test outside the system's NDIS, and the fake NDIS
+ * fails any call of it made there, or made with the translator's lock held;
+ * the translator's timer is fired by the test as NDIS fires it.
+ *
+ * Checks: the NDIS 3.0 registration; the node's address read from its id;
+ * the host found by WINWDM's descriptor, refused without its signature,
+ * version or Find; the node found by the instance's mark, the mark cleared,
+ * a node of another device or two nodes with the mark refused; the adapter
+ * found by the node's address and claimed exactly by its number; sends
+ * copied and completed to the system only from the timer and in the order
+ * given, a full table refused for resources and released by a completion, a
+ * send the host refuses failed at once; requests passed and completed from
+ * the timer, the driver version answered as NDIS 3.0, MAC options cut to
+ * NDIS 3.1's bits; frames indicated whole from the timer with their
+ * transfers, dropped when the timer is behind; statuses filtered for NDIS
+ * 3.1; resets passed, one in progress answered done; a withdrawn adapter's
+ * sends and requests failed; the halt releasing the claim and completing
+ * every send still out, in order; memory given back.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wkn95.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+unsigned long DriverEntry(void *driver, void *registryPath);
+
+/* ------------------------------------------------------------ the fake NDIS.VXD */
+
+static int inNdis;                       /* in a handler or the timer: the system's context */
+static int locked;
+static int ndisOutside;                  /* NDIS called from outside its context, or locked */
+static void ndisCall(void) { if (!inNdis || locked) ++ndisOutside; }
+
+static W95CHARS chars;
+static unsigned charsLength;
+static WKN_MINIPORT_BLOCK block;
+static int filter;                       /* what EthDB points at */
+static void *timerFn, *timerCtx;
+static int timerArmed, timerSets;
+static long allocations;
+static unsigned errorLogs;
+static unsigned long lastErrorCode, lastErrorValue;
+
+void NdisInitializeWrapper(W95HANDLE *w, void *a, void *b, void *c) { (void)a; (void)b; (void)c; *w = &chars; }
+void NdisTerminateWrapper(W95HANDLE w, void *s) { (void)w; (void)s; }
+W95STATUS NdisMRegisterMiniport(W95HANDLE w, W95CHARS *c, unsigned length)
+{
+    (void)w;
+    chars = *c;
+    charsLength = length;
+    return WKN_SUCCESS;
+}
+static void *attributesContext;
+void NdisMSetAttributes(W95HANDLE h, void *ctx, W95BOOL busMaster, int type) { (void)h; (void)busMaster; (void)type; attributesContext = ctx; }
+static int failAllocate;
+W95STATUS NdisAllocateMemory(void **p, unsigned length, unsigned flags, WKN_U32 lo, long hi)
+{
+    (void)flags; (void)lo; (void)hi;
+    if (failAllocate) return WKN_RESOURCES;
+    *p = malloc(length);
+    memset(*p, 0xCD, length);
+    ++allocations;
+    return WKN_SUCCESS;
+}
+void NdisFreeMemory(void *p, unsigned length, unsigned flags) { (void)flags; memset(p, 0xDD, length); free(p); --allocations; }
+
+/* The configuration NDIS.VXD opens: the key of the node this
+ * initialization is for (configNode), its software branch. */
+#define NODES 8
+typedef struct { const char *Id; int Parent; char Mark[2][40]; } FNODE;   /* Mark[0] software, [1] hardware */
+static FNODE tree[NODES];
+static unsigned treeCount;
+static int configNode = -1, configBranch, configTwice = -1;
+static unsigned marksWritten;
+void NdisOpenConfiguration(W95STATUS *s, W95HANDLE *h, W95HANDLE wrapperContext)
+{
+    *s = wrapperContext == (W95HANDLE)&tree ? WKN_SUCCESS : WKN_FAILURE;
+    *h = (W95HANDLE)&configNode;
+}
+void NdisWriteConfiguration(W95STATUS *s, W95HANDLE h, W95STRING *k, W95PARAMETER *v)
+{
+    char key[40], value[40];
+    unsigned i;
+    (void)h;
+    for (i = 0; i < k->Length / 2 && i < 39; ++i) key[i] = (char)((unsigned short *)k->Buffer)[i];
+    key[i] = 0;
+    for (i = 0; i < v->ParameterData.StringData.Length / 2 && i < 39; ++i) value[i] = (char)((unsigned short *)v->ParameterData.StringData.Buffer)[i];
+    value[i] = 0;
+    *s = WKN_FAILURE;
+    if (strcmp(key, "WkNdisNode") || v->ParameterType != W95_PARAMETER_STRING || configNode < 0) return;
+    strcpy(tree[configNode].Mark[configBranch], value);
+    if (configTwice >= 0) strcpy(tree[configTwice].Mark[configBranch], value);
+    ++marksWritten;
+    *s = WKN_SUCCESS;
+}
+void NdisCloseConfiguration(W95HANDLE h) { (void)h; }
+void NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, W95HANDLE h, void *fn, void *ctx) { (void)t; (void)h; timerFn = fn; timerCtx = ctx; timerArmed = 0; }
+void NdisSetTimer(WKN_NDIS_TIMER *t, unsigned ms) { (void)t; CHECK(ms == 0); timerArmed = 1; ++timerSets; }
+void NdisMCancelTimer(WKN_MINIPORT_TIMER *t, W95BOOL *c) { (void)t; *c = (W95BOOL)timerArmed; timerArmed = 0; }
+
+/* What the system was given, in order. */
+enum { G_SEND = 1, G_QUERY, G_SET, G_RESET, G_RX, G_RXDONE, G_STATUS, G_STATUSDONE, G_RESOURCES };
+typedef struct { int Kind; void *Packet; W95STATUS Status; unsigned Length; unsigned char Byte; } GIVEN;
+static GIVEN given[256];
+static unsigned givenCount;
+static void give(int kind, void *p, W95STATUS s, unsigned length, unsigned char b)
+{
+    ndisCall();
+    if (givenCount < 256) { given[givenCount].Kind = kind; given[givenCount].Packet = p; given[givenCount].Status = s; given[givenCount].Length = length; given[givenCount].Byte = b; ++givenCount; }
+}
+void NdisMSendComplete(W95HANDLE h, WKN_PACKET *p, W95STATUS s) { CHECK(h == &block); give(G_SEND, p, s, 0, 0); }
+void NdisMSendResourcesAvailable(W95HANDLE h) { CHECK(h == &block); give(G_RESOURCES, 0, 0, 0, 0); }
+void NdisMQueryInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_QUERY, 0, s, 0, 0); }
+void NdisMSetInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_SET, 0, s, 0, 0); }
+void NdisMResetComplete(W95HANDLE h, W95STATUS s, W95BOOL addressing) { CHECK(h == &block && !addressing); give(G_RESET, 0, s, 0, 0); }
+void NdisMIndicateStatus(W95HANDLE h, W95STATUS s, void *b, unsigned l) { (void)b; CHECK(h == &block); give(G_STATUS, 0, s, l, 0); }
+void NdisMIndicateStatusComplete(W95HANDLE h) { CHECK(h == &block); give(G_STATUSDONE, 0, 0, 0, 0); }
+
+/* A fake NDIS_BUFFER: Next first, as both NT's MDL and Windows 95's buffer
+ * have it. */
+typedef struct FBUF { struct FBUF *Next; unsigned char *Va; unsigned Length; } FBUF;
+void NdisQueryBuffer(void *b, void **va, unsigned *length) { *va = ((FBUF *)b)->Va; *length = ((FBUF *)b)->Length; }
+
+/* The protocol's transfer during an indication (NdisTransferData). */
+static unsigned transferOffset, transferBytes;
+static unsigned char transferred[2000];
+static unsigned transferCount;
+void EthFilterDprIndicateReceive(void *f, W95HANDLE ctx, char *address, void *header, unsigned headerSize,
+    void *lookahead, unsigned lookaheadSize, unsigned packetSize)
+{
+    unsigned char *h = header;
+    CHECK(f == &filter && headerSize == 14 && lookaheadSize == packetSize && (unsigned char *)lookahead == h + 14);
+    CHECK(address == header);
+    give(G_RX, 0, 0, packetSize, h[14]);
+    if (transferBytes) {
+        WKN_PACKET p;
+        FBUF b[2];
+        unsigned done = 0;
+        W95STATUS s;
+        memset(&p, 0, sizeof(p));
+        memset(transferred, 0, sizeof(transferred));
+        b[0].Next = &b[1]; b[0].Va = transferred; b[0].Length = 7;
+        b[1].Next = NULL; b[1].Va = transferred + 7; b[1].Length = sizeof(transferred) - 7;
+        p.Private.Head = &b[0];
+        s = ((W95STATUS (*)(WKN_PACKET *, unsigned *, void *, W95HANDLE, unsigned, unsigned))chars.TransferDataHandler)(
+            &p, &done, attributesContext, ctx, transferOffset, transferBytes);
+        CHECK(s == WKN_SUCCESS);
+        transferCount = done;
+    }
+}
+void EthFilterDprIndicateReceiveComplete(void *f) { CHECK(f == &filter); give(G_RXDONE, 0, 0, 0, 0); }
+void NdisWriteErrorLogEntry(W95HANDLE h, unsigned long code, unsigned long count, ...)
+{
+    va_list v;
+    (void)h;
+    va_start(v, count);
+    lastErrorValue = count ? va_arg(v, unsigned long) : 0;
+    va_end(v);
+    lastErrorCode = code;
+    ++errorLogs;
+}
+
+/* ------------------------------------------------------------ the fake VMM and CONFIGMG */
+
+static unsigned vmmVersion = 0x400;
+static unsigned char ddb[0x50];
+static int haveDdb = 1;
+static WKN_ANCHOR anchor;
+unsigned Wkn95VmmVersion(void) { return vmmVersion; }
+void *Wkn95GetDdb(const char *name) { CHECK(!memcmp(name, "WDMKIT  ", 8)); return haveDdb ? ddb : NULL; }
+unsigned long Wkn95Lock(void) { CHECK(!locked); locked = 1; return 0x200; }
+void Wkn95Unlock(unsigned long flags) { CHECK(locked && flags == 0x200); locked = 0; }
+
+/* Devnode n + 1 is tree[n]; root is tree[0]. */
+static unsigned long cmBad(W95DEVNODE dn) { return dn < 1 || dn > treeCount; }
+unsigned long Wkn95CmLocate(W95DEVNODE *dn, const char *id, unsigned long f) { (void)f; CHECK(!id); *dn = 1; return 0; }
+unsigned long Wkn95CmParent(W95DEVNODE *p, W95DEVNODE dn, unsigned long f)
+{
+    (void)f;
+    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    *p = (W95DEVNODE)tree[dn - 1].Parent + 1;
+    return 0;
+}
+unsigned long Wkn95CmChild(W95DEVNODE *c, W95DEVNODE dn, unsigned long f)
+{
+    unsigned i;
+    (void)f;
+    for (i = 0; i < treeCount; ++i) if (tree[i].Parent == (int)dn - 1) { *c = i + 1; return 0; }
+    return 0x13;
+}
+unsigned long Wkn95CmSibling(W95DEVNODE *s, W95DEVNODE dn, unsigned long f)
+{
+    unsigned i;
+    (void)f;
+    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    for (i = dn; i < treeCount; ++i) if (tree[i].Parent == tree[dn - 1].Parent) { *s = i + 1; return 0; }
+    return 0x13;
+}
+unsigned long Wkn95CmDeviceId(W95DEVNODE dn, char *b, unsigned long length, unsigned long f)
+{
+    (void)f;
+    if (cmBad(dn) || strlen(tree[dn - 1].Id) >= length) return 0x1A;
+    strcpy(b, tree[dn - 1].Id);
+    return 0;
+}
+unsigned long Wkn95CmReadValue(W95DEVNODE dn, const char *sub, const char *name, unsigned long type, void *b,
+    unsigned long *length, unsigned long flags)
+{
+    const char *v;
+    CHECK(!sub && type == W95_REG_SZ && flags <= 1);
+    if (cmBad(dn) || strcmp(name, "WkNdisNode")) return 0x13;
+    v = tree[dn - 1].Mark[flags == W95_REGISTRY_SOFTWARE ? 0 : 1];
+    if (!v[0]) return 0x13;
+    if (strlen(v) + 1 > *length) return 0x1A;
+    strcpy(b, v);
+    *length = (unsigned long)strlen(v) + 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------ the fake host */
+
+static unsigned char nodeAddress[2][6] = { { 0x02, 0x00, 0x4C, 0x4F, 0x4F, 0x50 }, { 0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF } };
+static WKN_CLIENT client;
+static int claimed, claimInstance, claimExact, claimHasNumber, released;
+static unsigned claimNumber, findCalls;
+static unsigned long findAnswer = WKN_SUCCESS, claimAnswer = WKN_SUCCESS;
+static unsigned char foundAddress[6];
+static unsigned long hFind(const unsigned char a[6], unsigned *number)
+{
+    ++findCalls;
+    memcpy(foundAddress, a, 6);
+    if (findAnswer == WKN_SUCCESS) *number = !memcmp(a, nodeAddress[1], 6) ? 7 : 3;
+    return findAnswer;
+}
+static unsigned long hClaim(int instance, int hasNumber, unsigned number, int exact, const WKN_CLIENT *c, void **adapter)
+{
+    claimInstance = instance; claimHasNumber = hasNumber; claimNumber = number; claimExact = exact;
+    if (claimAnswer != WKN_SUCCESS) return claimAnswer;
+    client = *c;
+    claimed = 1;
+    *adapter = (void *)0x1234;
+    return WKN_SUCCESS;
+}
+static void hRelease(int instance) { CHECK(instance == claimInstance && inNdis); released = 1; claimed = 0; }
+static unsigned long sendAnswer = WKN_PENDING;
+static unsigned char sentFrame[16][1600];
+static unsigned sentLength[16], sentCount;
+static void *sendCookie[128];
+static unsigned sendCookies;
+static unsigned long hSend(void *adapter, const WKN_PIECE *p, unsigned count, void *cookie)
+{
+    unsigned n;
+    CHECK(adapter == (void *)0x1234 && !locked);
+    if (sendAnswer != WKN_PENDING) return sendAnswer;
+    n = WkNdisCopyFrame(sentFrame[sentCount % 16], sizeof(sentFrame[0]), p, count);
+    sentLength[sentCount % 16] = n;
+    ++sentCount;
+    if (sendCookies < 128) sendCookie[sendCookies++] = cookie;
+    return WKN_PENDING;
+}
+static unsigned long requestAnswer = WKN_PENDING;
+static unsigned requests;
+static void *requestCookie, *requestBuffer;
+static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *buffer, unsigned long length,
+    unsigned long *done, unsigned long *needed, void *cookie)
+{
+    (void)set; (void)oid; (void)length;
+    CHECK(adapter == (void *)0x1234);
+    ++requests;
+    requestCookie = cookie;
+    requestBuffer = buffer;
+    *done = 4; *needed = 0;
+    return requestAnswer;
+}
+static unsigned long resetAnswer = WKN_PENDING;
+static unsigned resets;
+static unsigned long hReset(void *adapter) { CHECK(adapter == (void *)0x1234); ++resets; return resetAnswer; }
+static WKN_HOST_INTERFACE table = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, hFind };
+
+/* ------------------------------------------------------------ helpers */
+
+static void fire(void)
+{
+    if (!timerArmed) return;
+    timerArmed = 0;
+    inNdis = 1;
+    ((void (*)(void *, void *, void *, void *))timerFn)(NULL, timerCtx, NULL, NULL);
+    inNdis = 0;
+}
+
+static void freshTree(void)
+{
+    memset(tree, 0, sizeof(tree));
+    tree[0].Id = "HTREE\\ROOT\\0"; tree[0].Parent = -1;
+    tree[1].Id = "ROOT\\PCI\\0000"; tree[1].Parent = 0;
+    tree[2].Id = "USB\\VID_0B95&PID_7720\\5&1"; tree[2].Parent = 1;
+    tree[3].Id = "WKNDIS\\ADAPTER\\02004C4F4F50"; tree[3].Parent = 2;
+    tree[4].Id = "USB\\VID_0BDA&PID_8152\\5&2"; tree[4].Parent = 1;
+    tree[5].Id = "wkndis\\adapter\\525400abcdef"; tree[5].Parent = 4;
+    tree[6].Id = "ROOT\\NET\\0000"; tree[6].Parent = 0;
+    treeCount = 7;
+}
+
+static void freshWorld(void)
+{
+    WKN_ANCHOR *p = &anchor;
+    freshTree();
+    memset(&block, 0, sizeof(block));
+    block.EthDB = &filter;
+    anchor.Signature = WKN_SIGNATURE;
+    anchor.Version = WKN_VERSION;
+    anchor.Table = &table;
+    table.Size = sizeof(WKN_HOST_INTERFACE);
+    memset(ddb, 0, sizeof(ddb));
+    memcpy(ddb + 0x2C, &p, sizeof(p));
+    haveDdb = 1; vmmVersion = 0x400; failAllocate = 0;
+    configNode = 5; configBranch = 0; configTwice = -1;
+    findAnswer = claimAnswer = WKN_SUCCESS;
+    sendAnswer = requestAnswer = resetAnswer = WKN_PENDING;
+    claimed = released = 0; findCalls = 0; errorLogs = 0; givenCount = 0; sentCount = 0; sendCookies = 0;
+    requests = resets = 0; timerArmed = 0; timerSets = 0; transferBytes = 0;
+}
+
+static W95STATUS initialize(void)
+{
+    int media[2] = { 1, 0 };             /* token ring, then 802.3 */
+    unsigned selected = 99;
+    W95STATUS open = 1, s;
+    inNdis = 1;
+    s = ((W95STATUS (*)(W95STATUS *, unsigned *, int *, unsigned, W95HANDLE, W95HANDLE))chars.InitializeHandler)(
+        &open, &selected, media, 2, &block, (W95HANDLE)&tree);
+    inNdis = 0;
+    if (s == WKN_SUCCESS) CHECK(selected == 1 && open == 0);
+    return s;
+}
+
+static void halt(void)
+{
+    inNdis = 1;
+    ((void (*)(void *))chars.HaltHandler)(attributesContext);
+    inNdis = 0;
+}
+
+static W95STATUS send(WKN_PACKET *p)
+{
+    W95STATUS s;
+    inNdis = 1;
+    s = ((W95STATUS (*)(void *, WKN_PACKET *, unsigned))chars.SendHandler)(attributesContext, p, 0);
+    inNdis = 0;
+    return s;
+}
+
+static W95STATUS query(int set, unsigned long oid, void *b, unsigned long length, unsigned long *done, unsigned long *needed)
+{
+    W95STATUS s;
+    inNdis = 1;
+    s = ((W95STATUS (*)(void *, unsigned long, void *, unsigned long, unsigned long *, unsigned long *))
+        (set ? chars.SetInformationHandler : chars.QueryInformationHandler))(attributesContext, oid, b, length, done, needed);
+    inNdis = 0;
+    return s;
+}
+
+/* ------------------------------------------------------------ the checks */
+
+static void registration(void)
+{
+    CHECK(DriverEntry((void *)1, (void *)2) == WKN_SUCCESS);
+    CHECK(charsLength == sizeof(W95CHARS));
+    CHECK(chars.MajorNdisVersion == 3 && chars.MinorNdisVersion == 0);
+    CHECK(chars.CheckForHangHandler && chars.DisableInterruptHandler && chars.EnableInterruptHandler && chars.HaltHandler &&
+          chars.HandleInterruptHandler && chars.InitializeHandler && chars.ISRHandler && chars.QueryInformationHandler &&
+          chars.ReconfigureHandler && chars.ResetHandler && chars.SendHandler && chars.SetInformationHandler &&
+          chars.TransferDataHandler);
+}
+
+static void pure(void)
+{
+    unsigned char a[6];
+    CHECK(Wkn95NodeAddress("WKNDIS\\ADAPTER\\02004C4F4F50", a) && a[0] == 0x02 && a[5] == 0x50);
+    CHECK(Wkn95NodeAddress("wkndis\\adapter\\525400abcdef", a) && a[3] == 0xAB && a[5] == 0xEF);
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\02004C4F4F5", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\02004C4F4F500", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\02004C4F4G50", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTERS\\02004C4F4F50", a));
+    CHECK(!Wkn95NodeAddress("USB\\VID_0B95&PID_7720\\5&1", a));
+    CHECK(Wkn95MacOptions(0x8000038FUL | 0x10) == 0x0F);
+    CHECK(Wkn95MacOptions(0x8UL) == 0x0D);
+    CHECK(Wkn95Status(WKN_ADAPTER_REMOVED) == WKN_FAILURE && Wkn95Status(WKN_REQUEST_ABORTED) == WKN_REQUEST_ABORTED);
+}
+
+static void initializeFailures(void)
+{
+    int media[1] = { 1 };
+    unsigned selected;
+    W95STATUS open, s;
+    long before = allocations;
+    freshWorld();
+    inNdis = 1;
+    s = ((W95STATUS (*)(W95STATUS *, unsigned *, int *, unsigned, W95HANDLE, W95HANDLE))chars.InitializeHandler)(
+        &open, &selected, media, 1, &block, (W95HANDLE)&tree);
+    inNdis = 0;
+    CHECK(s == W95_UNSUPPORTED_MEDIA);
+    freshWorld(); haveDdb = 0;
+    CHECK(initialize() == WKN_FAILURE && errorLogs == 1 && lastErrorCode == W95_ERROR_DRIVER_FAILURE);
+    freshWorld(); vmmVersion = 0x30A;
+    CHECK(initialize() == WKN_FAILURE);
+    freshWorld(); anchor.Signature = 0;
+    CHECK(initialize() == WKN_FAILURE);
+    freshWorld(); anchor.Version = 1;
+    CHECK(initialize() == WKN_FAILURE);
+    freshWorld(); table.Size = sizeof(WKN_HOST_INTERFACE) - sizeof(void *);
+    CHECK(initialize() == WKN_FAILURE && !findCalls);
+    /* a node of another device holds the mark: no node of ours */
+    freshWorld(); configNode = 4;
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorCode == W95_ERROR_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
+    /* two nodes hold it: not trusted */
+    freshWorld(); configTwice = 3;
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2);
+    freshWorld(); findAnswer = WKN_ADAPTER_NOT_FOUND;
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 3);
+    freshWorld(); claimAnswer = WKN_ADAPTER_NOT_FOUND;
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 4);
+    freshWorld(); failAllocate = 1;
+    CHECK(initialize() == WKN_RESOURCES);
+    CHECK(allocations == before);
+}
+
+static void initializeFound(void)
+{
+    freshWorld();
+    /* the mark in the hardware branch is found as well */
+    configNode = 3; configBranch = 1;
+    CHECK(initialize() == WKN_SUCCESS);
+    CHECK(!memcmp(foundAddress, nodeAddress[0], 6) && claimHasNumber && claimNumber == 3 && claimExact);
+    CHECK(tree[3].Mark[1][0] == 0 && marksWritten >= 2);   /* the mark cleared again */
+    halt();
+    CHECK(released);
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    CHECK(!memcmp(foundAddress, nodeAddress[1], 6) && claimNumber == 7 && claimExact && claimInstance > 0);
+    CHECK(tree[5].Mark[0][0] == 0);
+    CHECK(!timerArmed && !ndisOutside);
+    halt();
+}
+
+static unsigned char payload[8][100];
+static FBUF bufs[80][2];
+static WKN_PACKET packets[80];
+static WKN_PACKET *packet(unsigned i)
+{
+    memset(&packets[i], 0, sizeof(packets[i]));
+    memset(payload[i % 8], (int)(0x40 + i), sizeof(payload[0]));
+    bufs[i][0].Next = &bufs[i][1]; bufs[i][0].Va = payload[i % 8]; bufs[i][0].Length = 14;
+    bufs[i][1].Next = NULL; bufs[i][1].Va = payload[i % 8] + 14; bufs[i][1].Length = 46;
+    packets[i].Private.Head = &bufs[i][0];
+    return &packets[i];
+}
+
+static void sends(void)
+{
+    unsigned i;
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    for (i = 0; i < 3; ++i) CHECK(send(packet(i)) == WKN_PENDING);
+    CHECK(sentCount == 3 && sentLength[0] == 60 && sentFrame[1][0] == 0x41 && sentFrame[1][59] == 0x41);
+    /* completed by the host out of order, from outside the system's NDIS */
+    client.SendDone(client.Context, sendCookie[1], WKN_SUCCESS);
+    client.SendDone(client.Context, sendCookie[2], WKN_ADAPTER_REMOVED);
+    CHECK(givenCount == 0 && timerArmed);
+    fire();
+    CHECK(givenCount == 0);              /* the first is not done: nothing yet */
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    fire();
+    CHECK(givenCount == 3 && given[0].Packet == &packets[0] && given[1].Packet == &packets[1] && given[2].Packet == &packets[2]);
+    CHECK(given[2].Status == WKN_FAILURE && given[0].Status == WKN_SUCCESS);
+    /* a full table: refused for resources, released by a completion */
+    givenCount = 0; sendCookies = 0;
+    for (i = 0; i < 64; ++i) CHECK(send(packet(i)) == WKN_PENDING);
+    CHECK(send(packet(64)) == WKN_RESOURCES);
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    fire();
+    CHECK(givenCount == 2 && given[0].Kind == G_SEND && given[1].Kind == G_RESOURCES);
+    for (i = 1; i < 64; ++i) client.SendDone(client.Context, sendCookie[i], WKN_SUCCESS);
+    fire();
+    CHECK(givenCount == 65);
+    /* refused by the host at once: failed, the slot taken back */
+    sendAnswer = WKN_RESOURCES;
+    CHECK(send(packet(70)) == WKN_FAILURE);
+    sendAnswer = WKN_PENDING; sendCookies = 0; givenCount = 0;
+    CHECK(send(packet(71)) == WKN_PENDING);
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    fire();
+    CHECK(givenCount == 1 && given[0].Packet == &packets[71]);
+    CHECK(!ndisOutside);
+    halt();
+}
+
+static void requestsAndResets(void)
+{
+    unsigned long done = 99, needed = 99, v = 0;
+    unsigned short version = 0;
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    /* the driver version is the translator's: NDIS 3.0 */
+    CHECK(query(0, W95_OID_DRIVER_VERSION, &version, 2, &done, &needed) == WKN_SUCCESS && version == 0x0300 && done == 2 && !requests);
+    CHECK(query(0, W95_OID_DRIVER_VERSION, &version, 1, &done, &needed) != WKN_SUCCESS && needed == 2);
+    /* a query pending, its answer written by the host, completed from the timer */
+    CHECK(query(0, W95_OID_MAC_OPTIONS, &v, 4, &done, &needed) == WKN_PENDING && requests == 1);
+    v = 0x8000008FUL;                    /* the host writes the miniport's answer */
+    client.RequestDone(client.Context, requestCookie, WKN_SUCCESS, 4, 0);
+    CHECK(givenCount == 0);
+    fire();
+    CHECK(givenCount == 1 && given[0].Kind == G_QUERY && given[0].Status == WKN_SUCCESS && done == 4 && v == 0x0F);
+    /* a set, completed with its status */
+    givenCount = 0;
+    CHECK(query(1, 0x0001010EUL, &v, 4, &done, &needed) == WKN_PENDING);
+    client.RequestDone(client.Context, requestCookie, WKN_ADAPTER_REMOVED, 0, 0);
+    fire();
+    CHECK(givenCount == 1 && given[0].Kind == G_SET && given[0].Status == WKN_FAILURE);
+    /* answered by the host at once */
+    requestAnswer = WKN_SUCCESS;
+    CHECK(query(0, 0x00010107UL, &v, 4, &done, &needed) == WKN_SUCCESS && done == 4);
+    /* a stale completion of an earlier request is ignored */
+    givenCount = 0;
+    client.RequestDone(client.Context, (void *)1, WKN_SUCCESS, 0, 0);
+    fire();
+    CHECK(givenCount == 0);
+    /* resets */
+    {
+        W95BOOL addressing = 1;
+        W95STATUS s;
+        inNdis = 1;
+        s = ((W95STATUS (*)(W95BOOL *, void *))chars.ResetHandler)(&addressing, attributesContext);
+        inNdis = 0;
+        CHECK(s == WKN_PENDING && !addressing && resets == 1);
+        client.ResetDone(client.Context, WKN_SUCCESS);
+        fire();
+        CHECK(givenCount == 1 && given[0].Kind == G_RESET && given[0].Status == WKN_SUCCESS);
+        resetAnswer = WKN_RESET_IN_PROGRESS;
+        inNdis = 1;
+        s = ((W95STATUS (*)(W95BOOL *, void *))chars.ResetHandler)(&addressing, attributesContext);
+        inNdis = 0;
+        CHECK(s == WKN_SUCCESS);
+        inNdis = 1;
+        CHECK(!((W95BOOL (*)(void *))chars.CheckForHangHandler)(attributesContext));
+        inNdis = 0;
+    }
+    /* withdrawn: sends and requests failed */
+    client.Withdrawn(client.Context);
+    CHECK(send(packet(0)) == WKN_FAILURE);
+    CHECK(query(0, 0x00010107UL, &v, 4, &done, &needed) == WKN_FAILURE);
+    CHECK(!ndisOutside);
+    halt();
+}
+
+static void receives(void)
+{
+    unsigned char frame[100];
+    unsigned i;
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    for (i = 0; i < sizeof(frame); ++i) frame[i] = (unsigned char)i;
+    transferOffset = 10; transferBytes = 20;
+    client.Receive(client.Context, frame, sizeof(frame));
+    CHECK(givenCount == 0);
+    fire();
+    CHECK(givenCount == 2 && given[0].Kind == G_RX && given[0].Length == 86 && given[0].Byte == 14 && given[1].Kind == G_RXDONE);
+    /* the transfer: from the byte after the header, at its offset */
+    CHECK(transferCount == 20 && transferred[0] == 24 && transferred[6] == 30 && transferred[7] == 31 && transferred[19] == 43);
+    /* past the end: only what the frame has */
+    givenCount = 0; transferOffset = 80; transferBytes = 50;
+    client.Receive(client.Context, frame, sizeof(frame));
+    fire();
+    CHECK(transferCount == 6 && transferred[5] == 99);
+    transferBytes = 0;
+    /* runts and frames longer than an Ethernet frame are not taken */
+    givenCount = 0;
+    client.Receive(client.Context, frame, 13);
+    fire();
+    CHECK(givenCount == 0);
+    /* the timer behind: sixteen frames waiting, the seventeenth lost */
+    for (i = 0; i < 17; ++i) { frame[14] = (unsigned char)i; client.Receive(client.Context, frame, 60); }
+    fire();
+    CHECK(givenCount == 17 && given[0].Byte == 0 && given[15].Byte == 15 && given[16].Kind == G_RXDONE);
+    /* no filter yet: nothing indicated */
+    givenCount = 0;
+    block.EthDB = NULL;
+    client.Receive(client.Context, frame, 60);
+    fire();
+    CHECK(givenCount == 0);
+    block.EthDB = &filter;
+    /* statuses: NDIS 3.1 has no media connect */
+    client.Status(client.Context, WKN_MEDIA_CONNECT, NULL, 0);
+    client.Status(client.Context, WKN_RESET_START, NULL, 0);
+    client.StatusComplete(client.Context);
+    fire();
+    CHECK(givenCount == 2 && given[0].Kind == G_STATUS && given[0].Status == WKN_RESET_START && given[1].Kind == G_STATUSDONE);
+    CHECK(!ndisOutside);
+    halt();
+}
+
+static void halting(void)
+{
+    long before;
+    freshWorld();
+    before = allocations;
+    CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
+    CHECK(send(packet(0)) == WKN_PENDING && send(packet(1)) == WKN_PENDING && send(packet(2)) == WKN_PENDING);
+    /* the second completed by the host and not yet given; the others still out */
+    client.SendDone(client.Context, sendCookie[1], WKN_SUCCESS);
+    CHECK(timerArmed);
+    halt();
+    CHECK(released && !timerArmed);
+    CHECK(givenCount == 3 && given[0].Packet == &packets[0] && given[0].Status == WKN_FAILURE &&
+          given[1].Packet == &packets[1] && given[1].Status == WKN_SUCCESS && given[2].Packet == &packets[2] &&
+          given[2].Status == WKN_FAILURE);
+    CHECK(allocations == before);
+    CHECK(!ndisOutside);
+}
+
+int main(void)
+{
+    registration();
+    pure();
+    initializeFailures();
+    initializeFound();
+    sends();
+    requestsAndResets();
+    receives();
+    halting();
+    printf("wkn95_test: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+}

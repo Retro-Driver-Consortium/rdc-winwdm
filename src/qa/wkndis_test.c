@@ -59,6 +59,7 @@ void NdisWriteConfiguration(NST *s, PVOID h, PUNICODE_STRING keyword, ULONG *par
 void NdisCloseConfiguration(PVOID h);
 void NdisReadNetworkAddress(NST *s, PVOID *address, UINT *length, PVOID h);
 extern const WKN_ANCHOR WkNdisAnchor;
+void WkNdisNodes(void);
 
 /* NDIS_CONFIGURATION_PARAMETER as the host gives it on the build host. */
 typedef struct { ULONG Type; union { ULONG Integer; UNICODE_STRING String; } Data; } CPARAM;
@@ -2155,6 +2156,115 @@ static void sUtnetShape(void *x)
     noLeaks();
 }
 
+/* Windows 95's nodes (question 266): none reported until the VMM loader
+ * asks for them; then one child per ready adapter, WKNDIS\ADAPTER with
+ * the permanent address as its instance, its relations' reference taken,
+ * the adapter found by that address and claimed exactly by its number; a
+ * stop and a start keep the same child; a child removed while still
+ * reported is deleted with the adapter, one no longer reported at its own
+ * removal; nothing left over. */
+static int wideIs(ULONG_PTR info, const char *text, int list)
+{
+    const WCHAR *w = (const WCHAR *)info;
+    size_t i, n = strlen(text);
+    if (!w) return 0;
+    for (i = 0; i < n; ++i) if (w[i] != (WCHAR)(unsigned char)text[i]) return 0;
+    if (w[n]) return 0;
+    if (list && w[n + 1]) return 0;
+    ExFreePool((PVOID)info);
+    return 1;
+}
+
+static PDEVICE_RELATIONS busRelations(PDEVICE_OBJECT fdo)
+{
+    ULONG_PTR info = 0;
+    KCHECK(NT_SUCCESS(kern_irp_info(fdo, IRP_MJ_PNP, IRP_MN_QUERY_DEVICE_RELATIONS, BusRelations, &info)));
+    return (PDEVICE_RELATIONS)info;
+}
+
+static PDEVICE_OBJECT onlyChild(PDEVICE_OBJECT fdo)
+{
+    PDEVICE_RELATIONS list = busRelations(fdo);
+    PDEVICE_OBJECT child;
+    KCHECK(list && list->Count == 1);
+    child = list->Objects[0];
+    KCHECK(kern_references(child) == 1);
+    ObDereferenceObject(child);
+    ExFreePool(list);
+    return child;
+}
+
+static void sWin95Nodes(void *x)
+{
+    RIG r, q;
+    CLIENT *c = &clients[0];
+    PDEVICE_RELATIONS list;
+    PDEVICE_OBJECT child;
+    ULONG_PTR info = 0;
+    unsigned number = 99;
+    long devices;
+    (void)x;
+    defaults();
+    loadMiniport();
+    /* NT: no node asked for, none reported */
+    startAdapter(&q);
+    KCHECK(kern_pdo_invalidated(q.Pdo) == 0);
+    KCHECK(busRelations(q.Fdo) == NULL);
+    removeAdapter(&q, 0);
+    WkNdisNodes();
+    startAdapter(&r);
+    KCHECK(kern_pdo_invalidated(r.Pdo) == 1);
+    child = onlyChild(r.Fdo);
+    KCHECK(child != r.Fdo && child != r.Pdo);
+    KCHECK(NT_SUCCESS(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_ID, BusQueryDeviceID, &info)) && wideIs(info, "WKNDIS\\ADAPTER", 0));
+    KCHECK(NT_SUCCESS(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_ID, BusQueryHardwareIDs, &info)) && wideIs(info, "WKNDIS\\ADAPTER", 1));
+    KCHECK(NT_SUCCESS(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_ID, BusQueryInstanceID, &info)) && wideIs(info, "02004C4F4F50", 0));
+    info = 0;
+    KCHECK(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_ID, BusQueryCompatibleIDs, &info) == (NTSTATUS)0xC00000BB && !info);
+    KCHECK(NT_SUCCESS(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_DEVICE_TEXT, DeviceTextDescription, &info)) && wideIs(info, "WINWDM network adapter", 0));
+    KCHECK(NT_SUCCESS(kern_irp_info(child, IRP_MJ_PNP, IRP_MN_QUERY_DEVICE_RELATIONS, TargetDeviceRelation, &info)));
+    list = (PDEVICE_RELATIONS)info;
+    KCHECK(list && list->Count == 1 && list->Objects[0] == child && kern_references(child) == 1);
+    ObDereferenceObject(child);
+    ExFreePool(list);
+    KCHECK(NT_SUCCESS(kern_pnp(child, IRP_MN_START_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_irp(child, IRP_MJ_POWER, IRP_MN_SET_POWER)));
+    KCHECK(kern_irp(child, IRP_MJ_CREATE, 0) == STATUS_INVALID_DEVICE_REQUEST);
+    KCHECK(kern_pdo_seen(r.Pdo, IRP_MN_START_DEVICE) == 1);   /* the child's IRPs reach no lower device */
+    /* the translator's exact claim by the node's address */
+    KCHECK(host->Size >= sizeof(WKN_HOST_INTERFACE) && host->Find);
+    KCHECK(host->Find(conf.Mac, &number) == WKN_SUCCESS && number == 1);
+    clientInit(c, 1);
+    KCHECK(host->Claim(1, 1, number, 1, &c->C, &c->Handle) == WKN_SUCCESS && c->Handle);
+    KCHECK(sendFrame(c, 1, 0x41) && awaitDone(c, 1, 1000));
+    /* a stop and a start: the same child */
+    host->Release(1);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE)));
+    r.A = adapters[adapterCount - 1];
+    KCHECK(onlyChild(r.Fdo) == child);
+    /* removal as WINWDM.386 sends it: the child first, while still reported */
+    devices = kern_outstanding(KM_DEVICE);
+    KCHECK(NT_SUCCESS(kern_pnp(child, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(kern_outstanding(KM_DEVICE) == devices);
+    removeAdapter(&r, 1);
+    /* a second adapter: gone first, then its child removed */
+    startAdapter(&q);
+    child = onlyChild(q.Fdo);
+    KCHECK(NT_SUCCESS(kern_pnp(q.Fdo, IRP_MN_SURPRISE_REMOVAL)));
+    list = busRelations(q.Fdo);
+    KCHECK(list && list->Count == 0);
+    ExFreePool(list);
+    devices = kern_outstanding(KM_DEVICE);
+    KCHECK(NT_SUCCESS(kern_pnp(child, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(kern_outstanding(KM_DEVICE) < devices);
+    KCHECK(NT_SUCCESS(kern_pnp(q.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(q.A->Halts == 1);
+    KCHECK(host->Find(conf.Mac, &number) == WKN_ADAPTER_NOT_FOUND);
+    noLeaks();
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -2194,6 +2304,7 @@ static const SCENARIO scenarios[] = {
     { "claim-again", sClaimAgain, 0, 1 },
     { "stop-restart", sStopRestart, 20, 4 },
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
+    { "win95-nodes", sWin95Nodes, 20, 4 },
 };
 
 int main(int argc, char **argv)

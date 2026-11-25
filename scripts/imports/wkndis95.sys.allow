@@ -1,0 +1,27 @@
+# wkndis95.sys.allow: the imports of src/build/WKNDIS95.SYS, the translator for Windows 95 (design record 0030, sections 3.7 and 3.8; scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
+# NDIS.SYS alone: each name is one Windows 95's NDIS.VXD gives an image of the NT format, read from the name table of the Windows 95 DDK's DEBUG/NDIS.VXD (docs/testing/ndis-win95.md); whether the system's own retail NDIS.VXD gives each is not read by this check.
+
+ndis.sys!EthFilterDprIndicateReceive
+ndis.sys!EthFilterDprIndicateReceiveComplete
+ndis.sys!NdisAllocateMemory
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMIndicateStatus
+ndis.sys!NdisMIndicateStatusComplete
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMQueryInformationComplete
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMResetComplete
+ndis.sys!NdisMSendComplete
+ndis.sys!NdisMSendResourcesAvailable
+ndis.sys!NdisMSetAttributes
+ndis.sys!NdisMSetInformationComplete
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisQueryBuffer
+ndis.sys!NdisSetTimer
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWriteConfiguration
+ndis.sys!NdisWriteErrorLogEntry

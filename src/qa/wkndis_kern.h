@@ -52,6 +52,14 @@ NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor);
 NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor);
 PDEVICE_OBJECT kern_named(const char *name);
 PDRIVER_OBJECT kern_make_driver(void);
+/* An IRP with one query parameter (the relation, id or text type), its
+ * answer's Information in *information; the bus PDO's count of
+ * IoInvalidateDeviceRelations for its BusRelations; the references
+ * ObReferenceObject took on an object and ObDereferenceObject has not
+ * dropped. */
+NTSTATUS kern_irp_info(PDEVICE_OBJECT top, UCHAR major, UCHAR minor, ULONG parameter, ULONG_PTR *information);
+unsigned kern_pdo_invalidated(PDEVICE_OBJECT pdo);
+long kern_references(PVOID object);
 
 /* The driver key of a physical device object. */
 void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length);
