@@ -22,6 +22,7 @@ ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
 ntoskrnl.exe!KeWaitForSingleObject
