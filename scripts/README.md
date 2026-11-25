@@ -51,15 +51,15 @@ Design record 0032. A lane does not edit a shared list to add to it; it writes i
 
 **Commands.**
 
-- `python scripts/gather-fragments.py check`: every fragment gathered in memory, each refused one named, exit 1; nothing written. `check-lists.py` gathers them too whenever `fragments/` holds a lane's folder, so the build runs the same rule.
-- `python scripts/gather-fragments.py gather`: the batch step. Every shared list written with its fragments gathered, every fragment deleted (`fragments/README.md` stays), nothing written if one is refused. The batch runs it after its merges, before its review and its build, and commits the result as one commit.
+- `python scripts/gather-fragments.py check`: every fragment gathered in memory, each refused one named, exit 1; nothing written. A journal a gather left pending is a fault too, since the fragments it holds are partly folded in already. `check-lists.py` gathers them too whenever `fragments/` holds a lane's folder, so the build runs the same rule.
+- `python scripts/gather-fragments.py gather`: the batch step. Every shared list written with its fragments gathered, every fragment deleted (`fragments/README.md` stays), nothing written if one is refused. The batch runs it after its merges, before its review and its build, and commits the result as one commit. The gather is a transaction: its plan is written to `.gather-journal.json` at the root of the tree (git-ignored) before the first shared file is replaced, each shared file is replaced whole, and the journal is removed only once every fragment of the plan is deleted. A gather that finds the journal finishes the interrupted plan before reading anything, so a retry adds no line twice; a plan none of whose shared files was written is dropped whole and its fragments kept. A damaged journal, or a shared file or fragment that something else changed meanwhile, stops the gather with the journal kept for a hand to settle. `check` and `split` refuse while a journal is pending.
 - `python scripts/gather-fragments.py split --lane <lane> <shared list> ...`: after a tool wrote a `.tsv` or `.json` list in place, the rows and items it added or changed against the merge base with dev (`--base` names another) move into the lane's fragment, and the shared list is put back. This tree has no such tool today; the command is the one the other RDC repositories use.
 
 **Who reads them gathered.** `check-lists.py` reads `docs/roadmap.md` and `AGENTS.md` with their fragments gathered, so a lane's questions, notes and status lines are checked before the batch gathers them.
 
 **Not split.** An edit of a line already in a shared list (a task ticked, a question answered, a status line reworded) is an edit of the shared file. A fragment adds; it does not rewrite, except an arrival manifest's row, which it may replace whole.
 
-`tests/test-gather-fragments.py` is the script's host test (the order, the refusals, the commands, this tree's roadmap and status lists split into fragments and gathered back to their bytes, and `check-lists.py` reading a status fragment gathered):
+`tests/test-gather-fragments.py` is the script's host test (the order, the refusals, the commands, this tree's roadmap and status lists split into fragments and gathered back to their bytes, `check-lists.py` reading a status fragment gathered, and the journal of an interrupted gather, with the failure injected between the shared lists' writes and the fragments' deletions):
 
 ```
 python tests/test-gather-fragments.py

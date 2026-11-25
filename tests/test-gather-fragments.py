@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Host tests of scripts/gather-fragments.py: the order of gathering, the
-fragments refused (a question number twice, a bad fragment of each form), and
-the shared lists of this tree split into fragments and gathered again giving
-the same bytes, so that a check reading the gathered list sees 0 differences.
-check-lists.py is held to the same rule for every summary list it reads, an
-AGENTS.md status fragment included.
+fragments refused (a question number twice, a bad fragment of each form), the
+shared lists of this tree split into fragments and gathered again giving the
+same bytes, so that a check reading the gathered list sees 0 differences, and
+the journal an interrupted gather leaves, which the next gather finishes or
+rolls back without gathering anything twice. check-lists.py is held to the
+same rule for every summary list it reads, an AGENTS.md status fragment
+included.
 
     python tests/test-gather-fragments.py
 
@@ -241,6 +243,7 @@ class Gather(unittest.TestCase):
         for rel, text in want.items():
             self.assertEqual(self.t.read(rel), text)
         self.assertEqual(sorted(os.listdir(os.path.join(self.t.root, "fragments"))), ["README.md"])
+        self.assertFalse(os.path.isfile(os.path.join(self.t.root, gf.JOURNAL)))
         self.assertEqual(gf.main(["check", "--root", self.t.root]), 0)
         self.assertEqual(self.ok(), {})
 
@@ -262,6 +265,193 @@ class Gather(unittest.TestCase):
         self.assertEqual([r["file_here"] for r in rows], ["src/a.c", "src/b.c", "src/c.c"])
         obj = gf.read_json(os.path.join(self.t.root, "scripts", "p.json"), self.t.root)
         self.assertEqual(len(obj["regions"]), 2)
+
+
+class Journal(unittest.TestCase):
+    """The journal of an interrupted gather: the failure is injected between
+    the shared lists' writes and the fragments' deletions, and the next
+    gather finishes or rolls back the plan without gathering anything twice."""
+
+    STATUS = crlf("# AGENTS.md", "", "## Status", "", "- Imported.")
+    NOTE = crlf("<!-- end of list in section ## Status -->", "- One new line.")
+
+    def setUp(self):
+        self.t = Tree()
+        self.t.write("docs/roadmap.md", ROAD)
+        self.t.write("AGENTS.md", self.STATUS)
+
+    def tearDown(self):
+        self.t.close()
+
+    def path(self, rel):
+        return os.path.join(*([self.t.root] + rel.split("/")))
+
+    def journal(self):
+        return os.path.isfile(self.path(gf.JOURNAL))
+
+    def fragment(self, rel):
+        return os.path.isfile(self.path(rel))
+
+    def fail_removal_once(self):
+        """The first fragment's deletion fails, as a refused delete would."""
+        real = gf.remove_fragment
+        calls = []
+
+        def remove(path):
+            if not calls:
+                calls.append(path)
+                raise OSError("injected")
+            return real(path)
+        return real, remove
+
+    def interrupted_gather(self, fragment):
+        """A gather whose first fragment deletion fails; the fragment's line
+        is in the shared file and the fragment is still there."""
+        self.t.write(fragment, self.NOTE)
+        real, remove = self.fail_removal_once()
+        gf.remove_fragment = remove
+        try:
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        finally:
+            gf.remove_fragment = real
+        self.assertEqual(self.t.read("AGENTS.md").count("- One new line."), 1)
+        self.assertTrue(self.fragment(fragment))
+        self.assertTrue(self.journal())
+
+    def test_a_failed_deletion_is_finished_by_the_next_gather(self):
+        self.interrupted_gather("fragments/a/AGENTS.md")
+        # The retry finishes the plan: the fragment goes, and the line it
+        # added is not added a second time.
+        self.assertEqual(gf.main(["gather", "--root", self.t.root]), 0)
+        self.assertEqual(self.t.read("AGENTS.md"),
+                         crlf("# AGENTS.md", "", "## Status", "", "- Imported.", "- One new line."))
+        self.assertFalse(self.fragment("fragments/a/AGENTS.md"))
+        self.assertFalse(self.journal())
+
+    def test_a_question_pending_after_the_failure_is_not_refused_on_the_retry(self):
+        self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- question 8 -->", "8. **Eight.**"))
+        real, remove = self.fail_removal_once()
+        gf.remove_fragment = remove
+        try:
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        finally:
+            gf.remove_fragment = real
+        # The question is in the roadmap and its fragment still on disk, the
+        # state that made a retry fail as already present.
+        self.assertEqual(self.t.read("docs/roadmap.md").count("8. **Eight.**"), 1)
+        self.assertTrue(self.fragment("fragments/a/docs/roadmap.md"))
+        self.assertEqual(gf.main(["gather", "--root", self.t.root]), 0)
+        self.assertEqual(self.t.read("docs/roadmap.md").count("8. **Eight.**"), 1)
+        self.assertFalse(self.fragment("fragments/a/docs/roadmap.md"))
+        self.assertFalse(self.journal())
+
+    def test_a_failure_between_the_writes_is_finished_by_the_next_gather(self):
+        self.t.write("fragments/a/AGENTS.md", self.NOTE)
+        self.t.write("fragments/b/docs/roadmap.md", crlf("<!-- question 8 -->", "8. **Eight.**"))
+        real = gf.write_atomic
+        calls = []
+
+        def write(path, data):
+            calls.append(path)
+            if len(calls) == 3:  # the journal, AGENTS.md, then the roadmap
+                raise OSError("injected")
+            return real(path, data)
+        gf.write_atomic = write
+        try:
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        finally:
+            gf.write_atomic = real
+        # One shared list carries its fragment's text, the other does not.
+        self.assertEqual(self.t.read("AGENTS.md").count("- One new line."), 1)
+        self.assertNotIn("8. **Eight.**", self.t.read("docs/roadmap.md"))
+        self.assertTrue(self.journal())
+        self.assertEqual(gf.main(["gather", "--root", self.t.root]), 0)
+        self.assertIn("8. **Eight.**", self.t.read("docs/roadmap.md"))
+        self.assertEqual(self.t.read("AGENTS.md").count("- One new line."), 1)
+        self.assertFalse(self.fragment("fragments/a/AGENTS.md"))
+        self.assertFalse(self.fragment("fragments/b/docs/roadmap.md"))
+        self.assertFalse(self.journal())
+
+    def test_a_failure_at_the_first_write_rolls_back_and_keeps_the_fragment(self):
+        self.t.write("fragments/a/AGENTS.md", self.NOTE)
+        real = gf.write_atomic
+        calls = []
+
+        def write(path, data):
+            calls.append(path)
+            if len(calls) == 2:  # the journal, then the first shared list
+                raise OSError("injected")
+            return real(path, data)
+        gf.write_atomic = write
+        try:
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        finally:
+            gf.write_atomic = real
+        self.assertEqual(self.t.read("AGENTS.md"), self.STATUS)
+        self.assertTrue(self.fragment("fragments/a/AGENTS.md"))
+        self.assertTrue(self.journal())
+        # The next gather drops the plan, keeps the fragment and applies it
+        # once.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 0)
+        self.assertIn("written no shared list", out.getvalue())
+        self.assertEqual(self.t.read("AGENTS.md").count("- One new line."), 1)
+        self.assertFalse(self.fragment("fragments/a/AGENTS.md"))
+        self.assertFalse(self.journal())
+
+    def test_a_failure_writing_the_journal_writes_nothing(self):
+        self.t.write("fragments/a/AGENTS.md", self.NOTE)
+        real = gf.write_atomic
+
+        def write(path, data):
+            raise OSError("injected")
+        gf.write_atomic = write
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        finally:
+            gf.write_atomic = real
+        self.assertIn("no shared list was written", out.getvalue())
+        self.assertEqual(self.t.read("AGENTS.md"), self.STATUS)
+        self.assertTrue(self.fragment("fragments/a/AGENTS.md"))
+        self.assertFalse(self.journal())
+
+    def test_a_fragment_changed_after_the_failure_stops_the_next_gather(self):
+        self.interrupted_gather("fragments/a/AGENTS.md")
+        changed = crlf("<!-- end of list in section ## Status -->", "- A changed line.")
+        self.t.write("fragments/a/AGENTS.md", changed)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        self.assertIn("fragments/a/AGENTS.md changed after the interrupted gather",
+                      out.getvalue())
+        self.assertTrue(self.journal())
+        self.assertEqual(self.t.read("fragments/a/AGENTS.md"), changed)
+        self.assertEqual(self.t.read("AGENTS.md").count("- One new line."), 1)
+        self.assertNotIn("- A changed line.", self.t.read("AGENTS.md"))
+
+    def test_check_refuses_while_a_journal_is_pending(self):
+        self.interrupted_gather("fragments/a/AGENTS.md")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gf.main(["check", "--root", self.t.root]), 1)
+        self.assertIn("a gather was interrupted", out.getvalue())
+        texts, faults, _ = gf.gather_all(self.t.root)
+        self.assertEqual(len(faults), 1, faults)
+        self.assertIn("a gather was interrupted", faults[0])
+
+    def test_a_damaged_journal_stops_the_gather_with_nothing_changed(self):
+        self.t.write("fragments/a/AGENTS.md", self.NOTE)
+        self.t.write(gf.JOURNAL, crlf("{"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 1)
+        self.assertIn("not a journal this script wrote", out.getvalue())
+        self.assertEqual(self.t.read("AGENTS.md"), self.STATUS)
+        self.assertTrue(self.fragment("fragments/a/AGENTS.md"))
+        self.assertTrue(self.journal())
 
 
 class SplitTree(unittest.TestCase):

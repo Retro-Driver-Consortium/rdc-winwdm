@@ -67,13 +67,30 @@ Commands (one per run; the root is the tree this script is in unless --root):
 
   python scripts/gather-fragments.py check [--emit REL --out FILE]
       Every fragment read and gathered in memory; nothing written. Exit 1 with
-      each fault named when a fragment is refused. --emit writes the gathered
-      text of the shared file REL to FILE (a scratch file), for a check that
-      reads that list.
+      each fault named when a fragment is refused. A gather journal still
+      pending is a fault too, since the fragments it holds are partly folded
+      in already. --emit writes the gathered text of the shared file REL to
+      FILE (a scratch file), for a check that reads that list.
   python scripts/gather-fragments.py gather
       The batch step: every shared file written with its fragments gathered,
       then every fragment deleted (fragments/README.md kept). Nothing is
       written when any fragment is refused. Commit what it changed.
+
+      A gather is a transaction, so one interrupted part way can be finished
+      by the next gather, and no content is gathered twice. Before the first
+      shared file is written the whole plan goes to .gather-journal.json at
+      the root of the tree: each shared file's text before and after, and
+      each fragment's SHA-256. Every shared file is replaced whole by a
+      rename of a written temporary file, so it is never half written. The
+      journal goes only once every fragment is deleted.
+
+      A gather that finds the journal finishes that plan before reading
+      anything: a shared file still as it was is replaced with the planned
+      text, a fragment still present is deleted if its SHA-256 is the one
+      recorded, and a shared file or fragment something else changed stops
+      the gather with the journal kept for a hand to settle. A journal none
+      of whose shared files was written is dropped and its fragments kept,
+      the gather then starting afresh, so nothing is applied twice.
   python scripts/gather-fragments.py split --lane LANE [--base REF] REL...
       For a .tsv or .json shared file a tool wrote in place (arrival.py make,
       regions --merge, refresh-arrival-sha.ps1 -Shared): the rows or items
@@ -94,6 +111,7 @@ serves every rdc repository that has the layout.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -101,6 +119,8 @@ import subprocess
 import sys
 
 FRAGMENTS = "fragments"
+JOURNAL = ".gather-journal.json"
+TEMP_SUFFIX = ".gather-tmp"
 LANE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 QUESTIONS = "## Open questions"
 DIRECTIVE_RE = re.compile(r"^<!-- (question (\d+)|note to question (\d+)|note to task (\d+(?:\.\d+)+)|end of section (.+?)|end of list in section (.+?)) -->$")
@@ -113,10 +133,14 @@ class Refused(Exception):
 
 # ------------------------------------------------------------ reading
 
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def read_text(path, what):
     """The file's text, ASCII with CRLF endings and a final CRLF, as lines."""
-    with open(path, "rb") as f:
-        data = f.read()
+    data = read_bytes(path)
     for i, b in enumerate(data):
         if b >= 0x80 or (b < 0x20 and b not in (9, 10, 13)):
             raise Refused("%s: byte 0x%02X at offset %d; a list is ASCII" % (what, b, i))
@@ -171,6 +195,9 @@ def lanes_of(root):
 def fragments_by_target(root):
     """{shared rel: [(lane, fragment path)]} in lane order, and the faults."""
     lanes, faults = lanes_of(root)
+    if os.path.isfile(journal_path(root)):
+        faults.append("%s: a gather was interrupted; run python scripts/gather-fragments.py "
+                      "gather to finish it" % JOURNAL)
     out = {}
     for lane in lanes:
         base = os.path.join(root, FRAGMENTS, lane)
@@ -471,6 +498,160 @@ def gather_md(rel, shared_lines, frags):
     return lines
 
 
+# ------------------------------------------------------------ the journal
+
+def journal_path(root):
+    return os.path.join(root, JOURNAL)
+
+
+def remove_fragment(path):
+    os.remove(path)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def journal_text(plan):
+    return json.dumps(plan, indent=2).replace("\n", "\r\n") + "\r\n"
+
+
+def write_atomic(path, data):
+    """Write data to path so that a reader finds the old bytes or the new
+    ones, never a part: a temporary file in the same folder, flushed to the
+    disk, renamed over the file."""
+    tmp = path + TEMP_SUFFIX
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        if os.path.isfile(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+
+
+def journal_plan(root, texts, by):
+    """The plan: each shared file's bytes before and its gathered text after,
+    and each fragment's path and SHA-256, in the gather's order."""
+    shared = {}
+    for rel in sorted(texts):
+        shared[rel] = {"before": digest(read_bytes(os.path.join(root, *rel.split("/")))),
+                       "text": texts[rel]}
+    fragments = []
+    for rel in sorted(by):
+        for lane, p in by[rel]:
+            fragments.append({"path": os.path.relpath(p, root).replace("\\", "/"),
+                              "sha256": digest(read_bytes(p))})
+    return {"version": 1, "shared": shared, "fragments": fragments}
+
+
+def journal_read(root):
+    """The journal's plan, held to the form this script writes, so that a
+    damaged or hand-edited journal writes and removes nothing."""
+    try:
+        plan = json.loads(read_bytes(journal_path(root)).decode("ascii"))
+        if (not isinstance(plan, dict) or plan.get("version") != 1
+                or not isinstance(plan.get("shared"), dict)
+                or not isinstance(plan.get("fragments"), list)):
+            raise ValueError("not version 1 with a shared object and a list of fragments")
+        for rel, ent in plan["shared"].items():
+            why = path_fault(rel) if isinstance(rel, str) else "not a path"
+            if why or rel.split("/")[0] == FRAGMENTS:
+                raise ValueError("shared file %r: %s"
+                                 % (rel, why or "a path under fragments/"))
+            if (not isinstance(ent, dict) or not isinstance(ent.get("before"), str)
+                    or not isinstance(ent.get("text"), str)):
+                raise ValueError("shared file %r: no before and text" % rel)
+            ent["text"].encode("ascii")
+        for ent in plan["fragments"]:
+            if (not isinstance(ent, dict) or not isinstance(ent.get("path"), str)
+                    or not isinstance(ent.get("sha256"), str)):
+                raise ValueError("a fragment is not an object with a path and a sha256")
+            why = path_fault(ent["path"])
+            parts = ent["path"].split("/")
+            if why or parts[0] != FRAGMENTS or len(parts) < 3:
+                raise ValueError("%r is not a fragment's path: %s"
+                                 % (ent["path"], why or "not below fragments/<lane>/"))
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError) as e:
+        raise Refused("%s: not a journal this script wrote (%s); a gather was interrupted; "
+                      "settle it and remove the file by hand" % (JOURNAL, e))
+    return plan
+
+
+def recover(root):
+    """Finish a gather an interruption cut short: the line for the report,
+    or None when no journal is pending.
+
+    The writes happen before any fragment is deleted, so a shared file is
+    either the plan's before or its after, and a fragment present is one the
+    plan still had. A plan whose shared files were all untouched never
+    reached a fragment's deletion: it is dropped whole and the fragments
+    kept, so the gather that follows applies them once. One whose shared
+    files were written is finished: the untouched ones are written, then the
+    fragments recorded and unchanged are deleted. Anything else is a hand's
+    to settle, and the journal stays."""
+    if not os.path.isfile(journal_path(root)):
+        return None
+    plan = journal_read(root)
+    state = {}
+    for rel in sorted(plan["shared"]):
+        try:
+            data = read_bytes(os.path.join(root, *rel.split("/")))
+        except OSError as e:
+            raise Refused("%s: %s cannot be read (%s), so the interrupted gather cannot be "
+                          "finished; the journal is kept" % (JOURNAL, rel, e))
+        if data == plan["shared"][rel]["text"].encode("ascii"):
+            state[rel] = "written"
+        elif digest(data) == plan["shared"][rel]["before"]:
+            state[rel] = "untouched"
+        else:
+            state[rel] = "changed"
+    changed = [rel for rel in sorted(state) if state[rel] == "changed"]
+    if changed:
+        raise Refused("%s: %s changed after the interrupted gather, so it cannot be finished; "
+                      "the journal is kept for a hand to settle" % (JOURNAL, ", ".join(changed)))
+    if "written" not in state.values():
+        os.remove(journal_path(root))
+        return ("dropped the journal of an interrupted gather that had written no shared "
+                "list; its fragments are kept")
+    changed = [ent["path"] for ent in plan["fragments"]
+               if os.path.isfile(os.path.join(root, *ent["path"].split("/")))
+               and digest(read_bytes(os.path.join(root, *ent["path"].split("/")))) != ent["sha256"]]
+    if changed:
+        raise Refused("%s: %s changed after the interrupted gather, so it cannot be finished; "
+                      "the journal is kept for a hand to settle" % (JOURNAL, ", ".join(changed)))
+    for rel in sorted(state):
+        if state[rel] == "untouched":
+            write_atomic(os.path.join(root, *rel.split("/")),
+                         plan["shared"][rel]["text"].encode("ascii"))
+    removed = 0
+    for ent in plan["fragments"]:
+        p = os.path.join(root, *ent["path"].split("/"))
+        if os.path.isfile(p):
+            remove_fragment(p)
+            removed += 1
+    os.remove(journal_path(root))
+    prune_lanes(root)
+    return ("finished an interrupted gather: %d shared list(s), %d fragment(s) removed"
+            % (len(state), removed))
+
+
+def prune_lanes(root):
+    """Remove the lanes' folders a gather emptied, keeping fragments/."""
+    top = os.path.join(root, FRAGMENTS)
+    if not os.path.isdir(top):
+        return
+    for d, dirs, files in sorted(os.walk(top, topdown=False), key=lambda t: -len(t[0])):
+        if d != top and not os.listdir(d):
+            os.rmdir(d)
+
+
 # ------------------------------------------------------------ gathering
 
 GATHER = {".tsv": gather_tsv, ".json": gather_json, ".md": gather_md}
@@ -504,6 +685,9 @@ def gathered_text(path, root=None):
     if root is None or not os.path.isdir(os.path.join(root, FRAGMENTS)):
         with open(path, "rb") as f:
             return f.read().decode("ascii")
+    if os.path.isfile(journal_path(root)):
+        sys.exit("gather-fragments: %s: a gather was interrupted; run gather to finish it"
+                 % JOURNAL)
     rel = rel_of(root, path)
     by = fragments_by_target(root)[0] if rel else {}
     if not by.get(rel):
@@ -653,6 +837,10 @@ def main(argv=None):
             return 1
         try:
             base = args.base or default_base(root)
+            if os.path.isfile(journal_path(root)):
+                print("ERROR: split: %s: a gather was interrupted; run gather to finish it"
+                      % JOURNAL)
+                return 1
             by, faults = fragments_by_target(root)
             total = 0
             for f in args.files:
@@ -668,6 +856,16 @@ def main(argv=None):
     if (args.emit is None) != (args.out is None) or (args.emit and args.command != "check"):
         print("ERROR: --emit and --out go together, with check")
         return 1
+    if args.command == "gather":
+        # A journal from an interrupted gather is finished first, so the
+        # fragments it settled are never read a second time.
+        try:
+            note = recover(root)
+        except (Refused, OSError) as e:
+            print("ERROR: gather: %s" % e)
+            return 1
+        if note:
+            print("OK: %s" % note)
     texts, faults, by = gather_all(root)
     nfrag = sum(len(v) for v in by.values())
     if faults:
@@ -687,18 +885,31 @@ def main(argv=None):
                 f.write(text.encode("ascii"))
         print("OK: fragments: %d fragment(s) of %d shared list(s), each gathers" % (nfrag, len(by)))
         return 0
-    for rel in sorted(texts):
-        with open(os.path.join(root, rel), "wb") as f:
-            f.write(texts[rel].encode("ascii"))
-    for rel in sorted(by):
-        for lane, p in by[rel]:
-            os.remove(p)
-            print("gathered %s/%s/%s into %s" % (FRAGMENTS, lane, rel, rel))
-    top = os.path.join(root, FRAGMENTS)
-    if os.path.isdir(top):
-        for d, dirs, files in sorted(os.walk(top, topdown=False), key=lambda t: -len(t[0])):
-            if d != top and not os.listdir(d):
-                os.rmdir(d)
+    # The transaction: the plan on the disk before the first shared file is
+    # replaced, and removed only once every fragment is deleted, so that the
+    # next gather can finish this one (recover above).
+    planned = False
+    try:
+        if by:
+            write_atomic(journal_path(root), journal_text(journal_plan(root, texts, by)).encode("ascii"))
+            planned = True
+        for rel in sorted(texts):
+            write_atomic(os.path.join(root, rel), texts[rel].encode("ascii"))
+        for rel in sorted(by):
+            for lane, p in by[rel]:
+                if os.path.isfile(p):
+                    remove_fragment(p)
+                print("gathered %s/%s/%s into %s" % (FRAGMENTS, lane, rel, rel))
+        if by:
+            os.remove(journal_path(root))
+            prune_lanes(root)
+    except OSError as e:
+        if planned:
+            print("ERROR: gather: %s; %s is kept, and the next gather finishes it"
+                  % (e, JOURNAL))
+        else:
+            print("ERROR: gather: %s; no shared list was written" % e)
+        return 1
     print("OK: gathered %d fragment(s) into %d shared list(s); commit them" % (nfrag, len(by)))
     return 0
 
