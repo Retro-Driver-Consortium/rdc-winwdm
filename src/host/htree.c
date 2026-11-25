@@ -242,3 +242,78 @@ unsigned WhLevelAfterMark(unsigned chosen, unsigned host, int written, int flush
     *notes |= WH_NOTE_NO_MARK;
     return host;
 }
+
+/* --------------------------------------------------- WINUSB beside the host */
+
+int WhWinUsbPresent(int deviceFound, int serviceKey, WH_REG_READ start)
+{
+    if (deviceFound || serviceKey == WH_REG_UNKNOWN) return 1;
+    if (serviceKey == WH_REG_ABSENT) return 0;
+    return !(start.Kind == WH_REG_VALUE && start.Value == 4);
+}
+
+WH_U32 WhWinUsbSetting(WH_REG_READ parameters, WH_REG_READ service, int *fromService)
+{
+    *fromService = 0;
+    if (parameters.Kind == WH_REG_UNKNOWN) return WH_WINUSB_NOT_SET;
+    if (parameters.Kind == WH_REG_VALUE && parameters.Value != WH_WINUSB_NOT_SET) return parameters.Value;
+    if (service.Kind == WH_REG_UNKNOWN) return WH_WINUSB_NOT_SET;
+    if (service.Kind == WH_REG_VALUE && service.Value != WH_WINUSB_NOT_SET) {
+        *fromService = 1;
+        return service.Value;
+    }
+    return WH_WINUSB_NOT_SET;
+}
+
+int WhWinUsbLoaded(int deviceKind)
+{
+    return deviceKind != WH_REG_ABSENT;
+}
+
+/* WINUSB 1.4's tbt.c, Generation and SharedIds: Intel's Thunderbolt and
+ * USB4 host interfaces by device ID, and the three IDs a host interface
+ * shares with its own bridges, of which only the function of class 0880 is
+ * the host interface. */
+static int intelTbtId(WH_U32 device)
+{
+    static const unsigned short ids[] = {
+        0x1513, 0x1547, 0x1548, 0x1566, 0x1568, 0x157D, 0x156A, 0x156C, 0x1575, 0x1577, 0x15BF, 0x15D2,
+        0x15D9, 0x15DC, 0x15DD, 0x15DE, 0x15E8, 0x15EB, 0x1134, 0x1137, 0x8A17, 0x8A0D, 0x9A1B, 0x9A1D,
+        0x9A1F, 0x9A21, 0x463E, 0x466D, 0xA73E, 0xA76D, 0x7EB2, 0x7EC2, 0x7EC3, 0xA833, 0xA834, 0xE333,
+        0xE334, 0xE433, 0xE434, 0x4D33, 0x5781, 0x5784
+    };
+    unsigned i;
+    if (device == 0x1513 || device == 0x1547 || device == 0x1548) return 0;
+    for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+        if (ids[i] == device) return 1;
+    return 0;
+}
+
+/* As WINUSB 1.4's NT driver chooses at its start (src/nt/src/usbcore.c,
+ * UsbInit; tbt.c, TbtProbe), read from its source: a USB host controller of
+ * programming interface 00, 10, 20 or 30 whose bit of DisableControllers is
+ * clear; a Thunderbolt or USB4 host interface unless DisableTbt. Every Intel
+ * function of class 0880 counts too, beside the IDs of WINUSB's table, so
+ * that a host interface the table does not name yet goes to neither rather
+ * than to both. */
+int WhWinUsbTakes(const WH_WINUSB *w, WH_U32 vendor, WH_U32 device, WH_U32 classCode)
+{
+    WH_U32 off = w->DisableControllers == WH_WINUSB_NOT_SET ? 0 : w->DisableControllers;
+    int tbt = w->DisableTbt == WH_WINUSB_NOT_SET || w->DisableTbt == 0;
+    int usb = 0;
+    if (!w->Present) return 0;
+    if ((classCode >> 8) == 0x0c03) {
+        switch (classCode & 0xff) {
+        case 0x00: usb = !(off & 1); break;
+        case 0x10: usb = !(off & 2); break;
+        case 0x20: usb = !(off & 4); break;
+        case 0x30: usb = !(off & 8); break;
+        case 0x40: usb = tbt; break;
+        default: break;
+        }
+    }
+    /* Both scans see every function: one WINUSB takes as a controller may
+     * also be a host interface its table names, and is WINUSB's if either
+     * takes it. */
+    return usb || (tbt && vendor == 0x8086 && ((classCode >> 8) == 0x0880 || intelTbtId(device)));
+}

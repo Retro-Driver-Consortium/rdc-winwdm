@@ -226,6 +226,79 @@ static void testLevels(void)
     CHECK(WhLevelAvailable(0x100, 0, 0xff) && !WhLevelAvailable(0x120, 2, 0));
 }
 
+/* WINUSB beside the host (design record 0026). */
+static WH_REG_READ reg(int kind, WH_U32 value) { WH_REG_READ r; r.Kind = kind; r.Value = value; return r; }
+
+static void testWinUsb(void)
+{
+    static const WH_U32 kinds[4] = { 0x0c0300, 0x0c0310, 0x0c0320, 0x0c0330 };
+    WH_REG_READ absent = reg(WH_REG_ABSENT, 0), unknown = reg(WH_REG_UNKNOWN, 0);
+    WH_WINUSB w;
+    WH_U32 mask, start;
+    int from, k, bad;
+    /* Present: its device; else its service key with each Start but 4, or
+     * none; a key or a Start that cannot be read counts as present. */
+    CHECK(WhWinUsbPresent(1, WH_REG_ABSENT, absent) && WhWinUsbPresent(1, WH_REG_VALUE, reg(WH_REG_VALUE, 4)));
+    for (start = 0; start < 4; ++start) CHECK(WhWinUsbPresent(0, WH_REG_VALUE, reg(WH_REG_VALUE, start)));
+    CHECK(WhWinUsbPresent(0, WH_REG_VALUE, absent) && WhWinUsbPresent(0, WH_REG_VALUE, unknown));
+    CHECK(WhWinUsbPresent(0, WH_REG_UNKNOWN, absent) && WhWinUsbPresent(0, WH_REG_UNKNOWN, reg(WH_REG_VALUE, 4)));
+    CHECK(!WhWinUsbPresent(0, WH_REG_VALUE, reg(WH_REG_VALUE, 4)) && !WhWinUsbPresent(0, WH_REG_ABSENT, absent));
+    /* A setting: Parameters first, then the service key; all ones absent;
+     * a read neither absent nor a value stops at not set. */
+    CHECK(WhWinUsbSetting(reg(WH_REG_VALUE, 0), reg(WH_REG_VALUE, 8), &from) == 0 && !from);
+    CHECK(WhWinUsbSetting(absent, reg(WH_REG_VALUE, 8), &from) == 8 && from);
+    CHECK(WhWinUsbSetting(reg(WH_REG_VALUE, WH_WINUSB_NOT_SET), reg(WH_REG_VALUE, 8), &from) == 8 && from);
+    CHECK(WhWinUsbSetting(unknown, reg(WH_REG_VALUE, 8), &from) == WH_WINUSB_NOT_SET && !from);
+    CHECK(WhWinUsbSetting(absent, unknown, &from) == WH_WINUSB_NOT_SET && !from);
+    CHECK(WhWinUsbSetting(absent, absent, &from) == WH_WINUSB_NOT_SET && !from);
+    /* Loaded: its device found, or a lookup that failed other than by the
+     * name not being there. */
+    CHECK(WhWinUsbLoaded(WH_REG_VALUE) && WhWinUsbLoaded(WH_REG_UNKNOWN) && !WhWinUsbLoaded(WH_REG_ABSENT));
+    /* Absent: it takes nothing. */
+    w.Present = 0; w.DisableControllers = WH_WINUSB_NOT_SET; w.DisableTbt = WH_WINUSB_NOT_SET;
+    CHECK(!WhWinUsbTakes(&w, 0x1b36, 0x000d, 0x0c0330) && !WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
+    /* Each kind against every DisableControllers mask: taken exactly when
+     * its own bit is clear. */
+    w.Present = 1;
+    bad = 0;
+    for (mask = 0; mask < 16; ++mask) {
+        w.DisableControllers = mask;
+        for (k = 0; k < 4; ++k)
+            if (WhWinUsbTakes(&w, 0x1b36, 0x000d, kinds[k]) != !(mask & (1u << k))) ++bad;
+    }
+    CHECK(bad == 0);
+    w.DisableControllers = WH_WINUSB_NOT_SET;
+    for (k = 0; k < 4; ++k) CHECK(WhWinUsbTakes(&w, 0x1b36, 0x000d, kinds[k]));
+    /* Present with no settings: every USB4 host interface, every Intel 0880,
+     * every Intel ID of the table but the three shared with bridges. */
+    CHECK(WhWinUsbTakes(&w, 0x1022, 0x1668, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x1234, 0x088000));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x15e8, 0x060400) && WhWinUsbTakes(&w, 0x8086, 0x5784, 0x000000));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x1513, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x1513, 0x060400));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x1547, 0x060400) && !WhWinUsbTakes(&w, 0x8086, 0x1548, 0x060400));
+    /* Not its: a USB device controller, an unspecified interface, another
+     * vendor's 0880 or table ID, an Intel bridge outside the table. */
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x1234, 0x0c03fe) && !WhWinUsbTakes(&w, 0x8086, 0x1234, 0x0c0380));
+    CHECK(!WhWinUsbTakes(&w, 0x1022, 0x1234, 0x088000) && !WhWinUsbTakes(&w, 0x1022, 0x15bf, 0x088000));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x1234, 0x060400) && !WhWinUsbTakes(&w, 0x1b36, 0x0001, 0x00ff00));
+    /* DisableTbt: not set and 0 take, 1 leaves the host interfaces, and
+     * only those. */
+    w.DisableTbt = 0;
+    CHECK(WhWinUsbTakes(&w, 0x1022, 0x1668, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x1547, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x1547, 0x060400));
+    w.DisableTbt = 1;
+    CHECK(!WhWinUsbTakes(&w, 0x1022, 0x1668, 0x0c0340) && !WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x1547, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x1548, 0x060400));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x15e8, 0x060400) && WhWinUsbTakes(&w, 0x8086, 0x1234, 0x0c0330));
+    /* A function both scans see: a table ID of class 0C0330 is WINUSB's if
+     * either rule takes it. */
+    w.DisableControllers = 8; w.DisableTbt = 0;
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x15dc, 0x0c0330) && !WhWinUsbTakes(&w, 0x8086, 0x1234, 0x0c0330));
+    w.DisableTbt = 1;
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x15dc, 0x0c0330));
+    w.DisableControllers = 0;
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x15dc, 0x0c0330));
+}
+
 int main(void)
 {
     testIds();
@@ -234,8 +307,9 @@ int main(void)
     testPostOrder();
     testVersion();
     testLevels();
+    testWinUsb();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order, the version answer and the choice of an image's level passed.\n", checks);
+           "teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed.\n", checks);
     return 0;
 }

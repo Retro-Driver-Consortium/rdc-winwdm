@@ -589,6 +589,33 @@ static NTSTATUS giveText(PVOID buffer, ULONG length, PULONG result, PCWSTR text)
     return give(buffer, length, result, text, (ULONG)((WhWcsLen(text) + 1) * sizeof(WCHAR)));
 }
 
+/* The class name (Class) or class GUID (ClassGuid) of the INF whose
+ * settings the device got, as HOSTCTL install /inf recorded them from its
+ * [Version] section with the ID's settings; else, for a multimedia PCI
+ * function of the host's, the MEDIA class the host gave before (hpure.h,
+ * WhClassSource). */
+static NTSTATUS classProperty(WH_NODE *n, BOOLEAN guid, ULONG length, PVOID buffer, PULONG result)
+{
+    WCHAR text[64];
+    ULONG type = 0, bytes = sizeof(text) - sizeof(WCHAR);
+    BOOLEAN have = FALSE;
+    HANDLE key;
+    if (n->AddRegDriver && n->AddRegId[0] && NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, NULL, &key))) {
+        have = NT_SUCCESS(WhQueryValue(key, guid ? L"ClassGuid" : L"Class", &type, text, &bytes)) &&
+               type == REG_SZ && bytes >= 2 * sizeof(WCHAR);
+        ZwClose(key);
+    }
+    switch (WhClassSource(have, n->HostPdo && !n->HostPdo->UsbId, n->HostPdo ? n->HostPdo->Config[0x0b] : 0)) {
+    case WH_CLASS_INF:
+        text[bytes / sizeof(WCHAR)] = 0;
+        return giveText(buffer, length, result, text);
+    case WH_CLASS_MEDIA:
+        return giveText(buffer, length, result, guid ? L"{4D36E96C-E325-11CE-BFC1-08002BE10318}" : L"MEDIA");
+    default:
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+}
+
 /* The properties of a hosted driver's child PDO, from what the host asked
  * of it when it reported it (QUERY_ID, QUERY_DEVICE_TEXT,
  * QUERY_CAPABILITIES, QUERY_BUS_INFORMATION) and from its node. What the
@@ -605,6 +632,8 @@ static NTSTATUS childProperty(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULO
     case DevicePropertyCompatibleIDs:
         return n->CompatibleIds[0] ? give(buffer, length, result, n->CompatibleIds, multiBytes(n->CompatibleIds)) : STATUS_OBJECT_NAME_NOT_FOUND;
     case DevicePropertyDriverKeyName: return giveText(buffer, length, result, n->KeyPath);
+    case DevicePropertyClassName: return classProperty(n, FALSE, length, buffer, result);
+    case DevicePropertyClassGuid: return classProperty(n, TRUE, length, buffer, result);
     case DevicePropertyLocationInformation:
         return n->Location[0] ? giveText(buffer, length, result, n->Location) : STATUS_OBJECT_NAME_NOT_FOUND;
     case DevicePropertyPhysicalDeviceObjectName:
@@ -662,8 +691,8 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
     case DevicePropertyCompatibleIDs: return give(buffer, length, result, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
     case DevicePropertyBootConfiguration: return give(buffer, length, result, pdo->Raw, pdo->ResourceBytes);
     case DevicePropertyBootConfigurationTranslated: return give(buffer, length, result, pdo->Translated, pdo->ResourceBytes);
-    case DevicePropertyClassName: return giveText(buffer, length, result, L"MEDIA");
-    case DevicePropertyClassGuid: return giveText(buffer, length, result, L"{4D36E96C-E325-11CE-BFC1-08002BE10318}");
+    case DevicePropertyClassName: return classProperty(n, FALSE, length, buffer, result);
+    case DevicePropertyClassGuid: return classProperty(n, TRUE, length, buffer, result);
     case DevicePropertyDriverKeyName: return giveText(buffer, length, result, pdo->InstanceId);
     case DevicePropertyManufacturer: return giveText(buffer, length, result, L"PCI");
     case DevicePropertyLocationInformation: return giveText(buffer, length, result, pdo->Location);
@@ -1609,7 +1638,7 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
 /* ------------------------------------------------------------ the PCI scan */
 
 typedef struct {
-    BOOLEAN WinUsb;
+    WH_WINUSB WinUsb;                  /* design record 0026 */
     ULONG Found;
 } WH_SCAN;
 
@@ -1669,12 +1698,13 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     driver = pciDriver(&probe);
     if (!driver) return;
     if (claimed(bus, slot, function)) return;
-    if (scan->WinUsb && config[0x0b] == 0x0c && config[0x0a] == 0x03) {
-        /* WINUSB's NT driver drives every USB host controller it finds and
-         * claims no resources the host could see: one controller, one
-         * stack (maintainers: "Either, never both on one controller"). */
-        WhLog("host: PCI %u:%u.%u is a USB host controller and WINUSB is present: %S not started on it\n",
-              bus, slot, function, driver->Service);
+    if (WhWinUsbTakes(&scan->WinUsb, config[0] | (ULONG)config[1] << 8, config[2] | (ULONG)config[3] << 8,
+                      (ULONG)config[0x0b] << 16 | (ULONG)config[0x0a] << 8 | config[0x09])) {
+        /* WINUSB's NT driver drives this controller by its own settings and
+         * claims no resources the host could see: one controller, one stack
+         * (maintainers: "Either, never both on one controller"; record 0026). */
+        WhLog("host: PCI %u:%u.%u (class %02x%02x%02x) is WINUSB's by its settings: %S not started on it\n",
+              bus, slot, function, config[0x0b], config[0x0a], config[0x09], driver->Service);
         driver->Status = STATUS_DEVICE_BUSY;
         return;
     }
@@ -1707,7 +1737,7 @@ NTSTATUS WhPnpStartAll(void)
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");
         return STATUS_NOT_SUPPORTED;
     }
-    scan.WinUsb = WhUsbBridgePresent();
+    WhWinUsbRead(&scan.WinUsb);
     scan.Found = 0;
     for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
         ULONG id = 0;
