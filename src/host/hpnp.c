@@ -589,6 +589,33 @@ static NTSTATUS giveText(PVOID buffer, ULONG length, PULONG result, PCWSTR text)
     return give(buffer, length, result, text, (ULONG)((WhWcsLen(text) + 1) * sizeof(WCHAR)));
 }
 
+/* The class name (Class) or class GUID (ClassGuid) of the INF whose
+ * settings the device got, as HOSTCTL install /inf recorded them from its
+ * [Version] section with the ID's settings; else, for a multimedia PCI
+ * function of the host's, the MEDIA class the host gave before (hpure.h,
+ * WhClassSource). */
+static NTSTATUS classProperty(WH_NODE *n, BOOLEAN guid, ULONG length, PVOID buffer, PULONG result)
+{
+    WCHAR text[64];
+    ULONG type = 0, bytes = sizeof(text) - sizeof(WCHAR);
+    BOOLEAN have = FALSE;
+    HANDLE key;
+    if (n->AddRegDriver && n->AddRegId[0] && NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, NULL, &key))) {
+        have = NT_SUCCESS(WhQueryValue(key, guid ? L"ClassGuid" : L"Class", &type, text, &bytes)) &&
+               type == REG_SZ && bytes >= 2 * sizeof(WCHAR);
+        ZwClose(key);
+    }
+    switch (WhClassSource(have, n->HostPdo && !n->HostPdo->UsbId, n->HostPdo ? n->HostPdo->Config[0x0b] : 0)) {
+    case WH_CLASS_INF:
+        text[bytes / sizeof(WCHAR)] = 0;
+        return giveText(buffer, length, result, text);
+    case WH_CLASS_MEDIA:
+        return giveText(buffer, length, result, guid ? L"{4D36E96C-E325-11CE-BFC1-08002BE10318}" : L"MEDIA");
+    default:
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+}
+
 /* The properties of a hosted driver's child PDO, from what the host asked
  * of it when it reported it (QUERY_ID, QUERY_DEVICE_TEXT,
  * QUERY_CAPABILITIES, QUERY_BUS_INFORMATION) and from its node. What the
@@ -605,6 +632,8 @@ static NTSTATUS childProperty(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULO
     case DevicePropertyCompatibleIDs:
         return n->CompatibleIds[0] ? give(buffer, length, result, n->CompatibleIds, multiBytes(n->CompatibleIds)) : STATUS_OBJECT_NAME_NOT_FOUND;
     case DevicePropertyDriverKeyName: return giveText(buffer, length, result, n->KeyPath);
+    case DevicePropertyClassName: return classProperty(n, FALSE, length, buffer, result);
+    case DevicePropertyClassGuid: return classProperty(n, TRUE, length, buffer, result);
     case DevicePropertyLocationInformation:
         return n->Location[0] ? giveText(buffer, length, result, n->Location) : STATUS_OBJECT_NAME_NOT_FOUND;
     case DevicePropertyPhysicalDeviceObjectName:
@@ -662,8 +691,8 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
     case DevicePropertyCompatibleIDs: return give(buffer, length, result, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
     case DevicePropertyBootConfiguration: return give(buffer, length, result, pdo->Raw, pdo->ResourceBytes);
     case DevicePropertyBootConfigurationTranslated: return give(buffer, length, result, pdo->Translated, pdo->ResourceBytes);
-    case DevicePropertyClassName: return giveText(buffer, length, result, L"MEDIA");
-    case DevicePropertyClassGuid: return giveText(buffer, length, result, L"{4D36E96C-E325-11CE-BFC1-08002BE10318}");
+    case DevicePropertyClassName: return classProperty(n, FALSE, length, buffer, result);
+    case DevicePropertyClassGuid: return classProperty(n, TRUE, length, buffer, result);
     case DevicePropertyDriverKeyName: return giveText(buffer, length, result, pdo->InstanceId);
     case DevicePropertyManufacturer: return giveText(buffer, length, result, L"PCI");
     case DevicePropertyLocationInformation: return giveText(buffer, length, result, pdo->Location);

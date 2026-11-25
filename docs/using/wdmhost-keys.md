@@ -21,7 +21,7 @@ One key for each driver the host loads. `<NAME>` is the driver's name, which the
 
 The key's path is what the host gives the driver's `DriverEntry` as its registry path, so a driver's own settings that it reads from its registry path go here too.
 
-`Drivers\<NAME>\AddReg\<ID>` holds the settings an INF's install section gives a device the driver is installed for, `<ID>` the hardware ID with `\` written as `#`: a value `Function` (REG_DWORD), and subkeys `Driver`, `Hardware` and `Interfaces\<reference>` with the INF's `HKR` values. `HOSTCTL install /inf` writes them; the host copies them into the keys of each device it starts.
+`Drivers\<NAME>\AddReg\<ID>` holds the settings an INF's install section gives a device the driver is installed for, `<ID>` the hardware ID with `\` written as `#`: a value `Function` (REG_DWORD), the values `Class` and `ClassGuid` (REG_SZ) with the class and class GUID of the INF's `[Version]` section, which the host gives a driver that asks for its device's class, and subkeys `Driver`, `Hardware` and `Interfaces\<reference>` with the INF's `HKR` values. `HOSTCTL install /inf` writes them; the host copies them into the keys of each device it starts.
 
 A library (an export driver) that a hosted driver imports and the host loads for it is told its own level, never its user's: from its own key `Drivers\<NAME>`, `<NAME>` the library's file name without its extension (`WKLVLIB` for `WKLVLIB.SYS`), with a `WdmLevel` value as above, else the system-wide value, else what the host reports. `HOSTCTL level <NAME> ...` makes that key when the library is in `System32\Drivers` and has none.
 
