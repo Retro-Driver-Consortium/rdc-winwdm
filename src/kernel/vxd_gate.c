@@ -269,6 +269,14 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     KEVENT done;
     NTSTATUS status;
     PMDL mdl = NULL;
+    /* Checked again here: the device may have gone while the request waited
+     * for its thread (section 3.3). */
+    if (!alive(r->File->DeviceObject)) {
+        if (irp) WvIoFreeIrp(irp);
+        r->Status = STATUS_DEVICE_DOES_NOT_EXIST;
+        r->Information = 0;
+        return;
+    }
     if (!irp) {
         r->Status = STATUS_INSUFFICIENT_RESOURCES;
         return;
