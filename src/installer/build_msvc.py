@@ -2,18 +2,20 @@
 (design record 0028, sections 4.1 to 4.8).
 
     python build_msvc.py [--src DIR] [--out DIR] [--msvc DIR] [--w2kddk DIR]
-                         [--nt4ddk DIR] GROUP...
+                         [--nt4ddk DIR] [--nasm FILE] GROUP...
 
 GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
     class     KS.SYS and USBD.SYS, with their exports (PORTCLS.SYS waits for
               C declarations of the PortCls interfaces: the 2000 DDK's
               portcls.h declares them for C++ only)
-    selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c built as a
+    selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
+              helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
-WK_W2KDDK, WK_NT4DDK); a missing kit stops the build. --src is the
+WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
+assemble); a missing kit stops the build. --src is the
 repository's src folder (default: the folder above this script), --out the
 folder the images are written to (default: <src>/build). Every tool runs with
 a PATH, INCLUDE and LIB of this script's own and nothing else inherited. Each
@@ -39,6 +41,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pe_checksum  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
+# The groups that assemble a NASM source and so need --nasm.
+ASSEMBLING = ['selftest']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -58,6 +62,7 @@ class Build:
         self.msvc = os.path.abspath(args.msvc)
         self.w2k = os.path.abspath(args.w2kddk)
         self.nt4 = os.path.abspath(args.nt4ddk)
+        self.nasm = os.path.abspath(args.nasm) if args.nasm else None
         self.keep_going = args.keep_going
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
@@ -96,6 +101,12 @@ class Build:
                 self.failed.append(name)
                 return
             raise SystemExit('build_msvc: %s failed (exit %d), log %s' % (name, r.returncode, log))
+
+    def asm(self, name, source):
+        """A NASM source assembled as vxd.asm is (design record 0028, section 4.9)."""
+        obj = os.path.join(self.obj, name + '.obj')
+        self.run(name, [self.nasm, '-f', 'win32', '-o', obj, source.replace('/', os.sep)], True, self.src)
+        return obj
 
     def check_compiled(self):
         # With --keep-going every compile of a group runs before the first link.
@@ -229,6 +240,22 @@ class Build:
         self.run('wkcc_test-run', [exe])
         with open(os.path.join(self.logs, 'wkcc_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
+        # hmath.asm's helpers, linked with hmathc.c as the images link them;
+        # the program's C library is linked after them, so the compiler's
+        # calls of _allmul and the others resolve to hmath.asm's.
+        test = [self.asm('hmath_test-asm', 'host/hmath.asm')]
+        for name, source in (('hmath_test-c', 'host/hmathc.c'), ('hmath_test', 'qa/hmath_test.c')):
+            obj = os.path.join(self.obj, name + '.obj')
+            self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                            '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE'), '-Fo' + obj,
+                            source.replace('/', os.sep)], cwd=self.src)
+            test.append(obj)
+        exe = os.path.join(self.out, 'hmath_test.exe')
+        self.run('hmath_test-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + exe] + test +
+                 ['-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')])
+        self.run('hmath_test-run', [exe])
+        with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
+            sys.stdout.write(f.read().decode('ascii', 'replace'))
 
 
 def finish_image(path):
@@ -254,6 +281,7 @@ def main(argv):
     p.add_argument('--msvc', default=os.environ.get('WK_MSVC6'))
     p.add_argument('--w2kddk', default=os.environ.get('WK_W2KDDK'))
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK'))
+    p.add_argument('--nasm', default=os.environ.get('WK_NASM'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('groups', nargs='+', choices=['nt', 'class', 'selftest'])
     args = p.parse_args(argv)
@@ -266,6 +294,9 @@ def main(argv):
         if not root or not os.path.isfile(os.path.join(root, probe)):
             print('build_msvc: no %s under %r (%s)' % (probe, root, how))
             return 1
+    if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
+        print('build_msvc: no NASM at %r (--nasm or WK_NASM)' % args.nasm)
+        return 1
     b = Build(args)
     for g in args.groups:
         getattr(b, 'group_' + g)()

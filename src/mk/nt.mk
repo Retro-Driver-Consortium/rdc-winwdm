@@ -5,7 +5,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/hmath_test
 
 build/libwinwdm.a: build/bitmap.o build/nt_csq.o build/nt_remove_lock.o build/nt_irp.o build/nt_scsi.o build/nt_dma.o build/nt_interrupt.o
 	$(CROSS)ar rcs $@ $^
@@ -64,6 +64,12 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 
 build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The vectors of hmath.asm's test against the host's own arithmetic, and
+# hmathc.c against the vectors (design record 0028, section 8); the MSVC
+# build runs the same test against hmath.asm on the Windows build host.
+build/hmath_test: qa/hmath_test.c host/hmathc.c kernel/wkcc.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The shared services over hooks that make paged memory unreadable under the lock.
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
