@@ -15,7 +15,7 @@ What was run for design record 0030's NT translators (roadmap task 6.4; record 0
 | start-timeout | no host within the wait: the claim never tried, nothing released; a host but no adapter: the instance released at the host and the host let go; no send reaches the host |
 | queries | every OID of the supported list answered with success; for each nonempty answer, a buffer one byte short refused with `NDIS_STATUS_INVALID_LENGTH` and a length needed above 0; an OID not supported refused; the driver version in two bytes; no query reaches the host |
 | sets | the packet filter, the look-ahead and a multicast list kept, passed to the host with the bytes given and answered at once; a filter bit not supported, a look-ahead over 1500, a list of 33 addresses, a length not a multiple of six and an OID not settable each refused and not passed |
-| slots | twelve of the instance's requests out at the host: a thirteenth set answered and kept but not passed; a second completion naming a request already completed taken as nothing |
+| slots | twelve of the instance's requests out at the host: a thirteenth set answered and kept but not passed; given, with its value, as soon as one request comes back; a second completion naming a request already completed taken as nothing |
 | send-limit | sixteen sends at the host: the seventeenth and eighteenth refused with `NDIS_STATUS_RESOURCES` and not given; one completion: room told once; a frame given whole from two pieces; the counts of frames sent and failed |
 | send-final | a send the host refuses (failure, or no pool) answered with failure and never left refused; one it takes at once counted sent; completions inside the host's own call, twenty sends in a row, each answered with success |
 | receives | frames received before the system takes indications kept and given after, in order, with one end of the run (the whole order checked on the log); a transfer during an indication copying from offset 2 past the header, none after it; frames shorter than a header or longer than 1514 bytes counted as errors; a full ring dropping three frames, counted; a drain entered again from within an indication giving each frame once |
@@ -24,49 +24,55 @@ What was run for design record 0030's NT translators (roadmap task 6.4; record 0
 | withdraw-refused | the system refused for room when the adapter is withdrawn: room told, so that the system's next send is answered with failure |
 | withdraw-during-claim | a `Withdrawn` delivered inside the claim: no address came, the claim let go and made again, the adapter's address answered and sends taken; a `Withdrawn` and a `Returned` both inside the claim: the returned handle stands, sends go to it, no call on the claim's own handle |
 | slot-race | a set whose request is overtaken, between its slot's reservation and its call into the host, by a `Withdrawn` and a `Returned`: the set refused on the old handle, the replay's three requests and the five queries each in a slot of its own, no buffer the host holds given again by the sets that follow |
-| replay-race | a packet filter set by the system while the return's replay is giving the multicast list: the filter given twice, the system's new one last |
+| replay-race | a packet filter set by the system while the return's replay is giving the adapter the old filter: the filter given twice, the new one last, and kept |
+| done-inside | each set's `RequestDone` delivered before the host's `Request` returns: 36 sets in a row all given, each request free again once both are back |
+| retry-forgets | the first claim's permanent address not answered and its current one answered, the second claim's the other way round: the claim let go and made again, the second claim's current address its permanent one, nothing of the first kept |
+| refresh-pressure | nine of the instance's requests still held by the host when an adapter is given back, the adapter's link speed changed: only the three settings given at once; the five queries of the return given as requests come back, each once; the new link speed kept |
+| delayed-set | a packet filter set overtaken inside its own request by a withdrawal, a return and a newer set: the filter given to the new adapter once, with the newer value |
 | reset-race | a withdrawal while the reset's call into the host is being made, the host then refusing the old handle: the reset answered at once, and no end of it told |
 | reset | a reset passed and answered pending; a second while it runs answered at once; its end told once with the host's status, a `ResetDone` not asked ignored; a `ResetDone` inside the host's own call; a reset already in the miniport answered with success; a reset asked when the adapter is withdrawn told done; a reset of a withdrawn instance answered at once |
 | stop | the release: the instance released at the host and the host let go; nothing given after it, no send taken |
 | image | an image made in memory: its size; its base found from addresses in its first, middle and last pages, an `MZ` not at a page start passed over; its relocations applied to a copy at another address (two `HIGHLOW` sites moved, an `ABSOLUTE` entry skipped, nothing else changed; a distance that wraps); another relocation type, a site past the image, a block longer than the directory and a copy shorter than the image each refused |
 
-Run: `wkntr_test: 833 checks, 0 failures` (most of them the fake host's check of each request's buffer), and in `make check` (below).
+Run: `wkntr_test: 1803 checks, 0 failures` (most of them the fake host's check of each request's buffer), and in `make check` (below).
 
-The scenarios slot-race, replay-race and reset-race, the second case of withdraw-during-claim and withdraw-return's refreshed queries came with the fixes of the races they name (record 0030, section 3.7a). The test as it now stands, run against the shared part before those fixes (built the same way outside the tree): `wkntr_test: 640 checks, 11 failures`, in slot-race (a buffer the host held given again, and too few requests), replay-race (the old filter given last), reset-race (the end of a reset answered at once told), withdraw-during-claim (5: the claim with no address kept, the claim's handle over the returned one) and withdraw-return (2: the queries not asked again).
+The scenarios slot-race, replay-race and reset-race, the second case of withdraw-during-claim and withdraw-return's refreshed queries came with the fixes of the races they name (record 0030, section 3.7a). The test as it now stands, run against the shared part before those fixes (built the same way outside the tree): `wkntr_test: 640 checks, 11 failures`, in slot-race (a buffer the host held given again, and too few requests), replay-race (the old filter given last), reset-race (the end of a reset answered at once told), withdraw-during-claim (5: the claim with no address kept, the claim's handle over the returned one) and withdraw-return (2: the queries not asked again). The scenarios done-inside, retry-forgets, refresh-pressure and delayed-set, and the second half of replay-race and the slots scenario's kept set given when a request comes back, came with the issuer of the settings and queries (record 0030, section 3.7a): against the shared part just before it, with the test as it now stands, `wkntr_test: 1739 checks, 10 failures`, in refresh-pressure (6: queries of the return dropped), slots (2), retry-forgets (1: the first claim's current address kept) and delayed-set (1: the older filter given last); done-inside passed there.
 
 ## 2. Altered copies
 
-Each copy changes one rule of `src/ndis/wkntr.c` or `src/ndis/wknimage.c` in a copy outside the tree, builds the tree's `qa/wkntr_test.c` against it with GCC under Linux, and runs it. All 25 caught (`25 of 25 altered copies caught`):
+Each copy changes one rule of `src/ndis/wkntr.c` or `src/ndis/wknimage.c` in a copy outside the tree, builds the tree's `qa/wkntr_test.c` against it with GCC under Linux, and runs it. All 27 caught (`27 of 27 altered copies caught`):
 
 | Copy | Scenarios failing |
 |---|---|
 | the send limit never reached | send-limit, withdraw-refused |
 | no notice of room after a refusal | send-limit |
 | a host without pool leaves the send refused | send-final |
-| the instance left bound at `Withdrawn` | replay-race, reset, slot-race, withdraw-during-claim, withdraw-refused, withdraw-return |
-| no replay of the multicast list at a return | replay-race, slot-race, withdraw-return |
-| the filter replayed before the multicast list | replay-race, slot-race, withdraw-return |
-| a set during a replay given at once | replay-race |
+| the instance left bound at `Withdrawn` | delayed-set, refresh-pressure, replay-race, reset, slot-race, withdraw-during-claim, withdraw-refused, withdraw-return |
+| no replay of the multicast list at a return | slot-race, withdraw-return |
+| the filter given before the multicast list | withdraw-return |
+| two issuers at once | delayed-set, replay-race |
+| the host asked with the instance's lock held | every scenario but image and start-timeout |
+| a request's buffer freed by its call while the host holds it | delayed-set, refresh-pressure, replay-race, sets, slot-race, slots, start-pending, withdraw-return |
+| what is marked left when a request comes free | refresh-pressure, slots |
+| the answers of a claim let go kept | retry-forgets |
 | statuses passed whatever the system's version | status-by-version, withdraw-return |
-| frames given before the system takes them | receives, stop |
+| frames given before the system takes them | receives |
 | a drain entered again not held off | the run (a fault, signal 11) |
 | a reset owned before the host answers pending | reset, reset-race |
 | a reset asked not told done at `Withdrawn` | reset |
 | the returned handle overwritten by the claim's | withdraw-during-claim |
 | the instance bound only after the claim returns | withdraw-during-claim |
-| a claim kept with no address | withdraw-during-claim |
-| a request's buffer freed by its call while the host holds it | replay-race, sets, slot-race, slots, start-pending, withdraw-return |
-| the requests' buffers all freed at `Withdrawn` | slot-race |
+| a claim kept with no address | retry-forgets, withdraw-during-claim |
+| the requests' buffers all freed at `Withdrawn` | refresh-pressure |
 | a multicast list of more than 32 kept | sets |
-| the host asked with the instance's lock held | every scenario but image and start-timeout |
 | the transfer counted from the frame's start | receives |
-| the current address left empty until it answers | start-pending |
+| the current address left empty until it answers | retry-forgets, start-pending |
 | a `Returned` taken while bound | withdraw-return |
 | an `ABSOLUTE` relocation applied | image |
 | a relocation past the image applied | image |
 | the image found one page too high | image |
 
-Left out: "an answer of an earlier claim kept" (a query's answer kept after a `Withdrawn` moved the claim on) is not run: the host gives every completion of a claim before its `Withdrawn` (`src/ndis/wkndisif.h`), so no scenario that keeps the interface's promises reaches it. An earlier copy, "a completion of a free slot taken", changed nothing a test could see and was replaced by the two copies of the requests' buffers above; "the transfer counted from the frame's start" was missed while every byte of a test frame was the same, and is caught since the test's frames are made of differing bytes.
+Left out: "an answer of an earlier claim kept" (a query's answer kept after a `Withdrawn` moved the claim on) is not run: the host gives every completion of a claim before its `Withdrawn` (`src/ndis/wkndisif.h`), so no scenario that keeps the interface's promises reaches it. An earlier copy, "a completion of a free slot taken", changed nothing a test could see and was replaced by the copies of the requests' buffers above; "the transfer counted from the frame's start" was missed while every byte of a test frame was the same, and is caught since the test's frames are made of differing bytes.
 
 ## 3. The images and their imports
 
@@ -74,11 +80,11 @@ Built on the Windows build host with the kits of design record 0028 (MSVC 6.0, t
 
 `scripts/check-imports.py` on both: `ok ...WKNDIS3.SYS: 28 imports, list wkndis3.sys.allow` and `ok ...WKNDIS31.SYS: 31 imports, list wkndis31.sys.allow`. Every `NDIS.SYS` name of `WKNDIS31.SYS` is in RLTKLAN 1.1's import list of its NT 3.1 MAC (`build/ndisnt31/ndis.def`), and every one of `WKNDIS3.SYS` but `NdisWriteErrorLogEntry` in that of its NT 3.50 to 4.0 miniport (`build/ndis3/ndis.def`); their `ntoskrnl.exe` names are in RLTKLAN's lists of the same builds (`build/ndisnt31/ntos.def`, `build/ndis3/ntos.def`) but `DbgPrint`. Whether the systems export the names the lists do not hold is not read (record 0030, section 7).
 
-The image copy of `WKNDIS31.SYS` (record 0030, section 3.7a) was run on the build host against the built image, by a program outside the tree that loads the file at a page boundary (the image's file offsets equal its addresses, sections and file aligned at 1000h) and calls `src/ndis/wknimage.c`: the base found from addresses at 1234h and at the image's last byte; the relocations applied to a byte copy with the distance 12340000h given (`relocate 1`; the copy's real distance from the image is not that); every one of the image's 113 `HIGHLOW` sites, read independently of `wknimage.c`, moved by 12340000h, and 226 bytes changed, two per site. Single reading.
+The image copy of `WKNDIS31.SYS` (record 0030, section 3.7a) was run on the build host against the built image, by a program outside the tree that loads the file at a page boundary (the image's file offsets equal its addresses, sections and file aligned at 1000h) and calls `src/ndis/wknimage.c`: the base found from addresses at 1234h and at the image's last byte; the relocations applied to a byte copy with the distance 12340000h given (`relocate 1`; the copy's real distance from the image is not that); every one of the image's 114 `HIGHLOW` sites, read independently of `wknimage.c`, moved by 12340000h, and 228 bytes changed, two per site. Single reading.
 
 ## 4. `make check`
 
-`make check` (`src/Makefile`, under Linux, GCC for the host tests), exit 0: `wkntr_test: 833 checks, 0 failures`, with the tree's other tests as they stand (`PASS: wkndis_test: 818 scenario runs, 0 scenarios failing`, `ndis_pure_test: 101 checks, 0 failures`, `rt_test: 67 checks, 0 failures`).
+`make check` (`src/Makefile`, under Linux, GCC for the host tests), exit 0: `wkntr_test: 1803 checks, 0 failures`, with the tree's other tests as they stand (`PASS: wkndis_test: 818 scenario runs, 0 scenarios failing`, `ndis_pure_test: 101 checks, 0 failures`, `rt_test: 67 checks, 0 failures`).
 
 ## 5. Not run
 

@@ -119,6 +119,8 @@ typedef struct {
     unsigned char permanent[6], current[6];
     unsigned long linkSpeed, frameSize, media;
     int failCurrent;
+    int failPermanentOnTry, failCurrentOnTry; /* the claim try whose address query fails */
+    int doneInside;                      /* a set's RequestDone delivered before Request returns */
 } HOST;
 
 static HOST host;
@@ -129,8 +131,8 @@ static unsigned long answerQuery(unsigned long oid, void *buffer, unsigned long 
 {
     *done = 0;
     switch (oid) {
-    case WKT_OID_802_3_PERMANENT_ADDRESS: if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.permanent, 6); *done = 6; break;
-    case WKT_OID_802_3_CURRENT_ADDRESS: if (host.failCurrent) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.current, 6); *done = 6; break;
+    case WKT_OID_802_3_PERMANENT_ADDRESS: if (host.failPermanentOnTry == host.claimTries) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.permanent, 6); *done = 6; break;
+    case WKT_OID_802_3_CURRENT_ADDRESS: if (host.failCurrent || host.failCurrentOnTry == host.claimTries) return WKN_FAILURE; if (length < 6) return WKT_INVALID_LENGTH; memcpy(buffer, host.current, 6); *done = 6; break;
     case WKT_OID_GEN_LINK_SPEED: put(buffer, host.linkSpeed); *done = 4; break;
     case WKT_OID_GEN_MAXIMUM_FRAME_SIZE: put(buffer, host.frameSize); *done = 4; break;
     case WKT_OID_GEN_MEDIA_CONNECT_STATUS: put(buffer, host.media); *done = 4; break;
@@ -181,6 +183,10 @@ static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *b
     r = &host.req[host.reqs++];
     r->set = set; r->oid = oid; r->buffer = buffer; r->length = length; r->cookie = cookie; r->pending = 0;
     if (set && length <= sizeof(r->data)) memcpy(r->data, buffer, length);
+    if (set && host.doneInside) {
+        host.client->RequestDone(host.client->Context, cookie, WKN_SUCCESS, length, 0);
+        return WKN_PENDING;
+    }
     if (set || host.pendQueries) { r->pending = 1; return WKN_PENDING; }
     return host.answerStatus ? host.answerStatus : answerQuery(oid, buffer, length, done);
 }
@@ -435,14 +441,17 @@ static void slots(void)
     started("slots", 4, 0);
     for (i = 0; i < (int)WKT_SLOTS; ++i) CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 1) == WKN_SUCCESS);
     CHECK(host.reqs == (int)WKT_SLOTS);
-    /* every slot held by the host: the set answered and kept, not passed */
+    /* every request held by the host: the set answered and kept, not passed yet */
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 3) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS);
     CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 3);
+    /* a request free again: the kept set given at once, with its value */
     finishRequest(0, WKN_SUCCESS);
-    /* a second completion naming a slot already free is ignored: one slot free, not two */
-    host.client->RequestDone(host.client->Context, host.req[0].cookie, WKN_SUCCESS, 0, 0);
-    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
-    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 1);
+    CHECK(host.reqs == (int)WKT_SLOTS + 1 && host.req[WKT_SLOTS].data[0] == 3);
+    /* a second completion naming a request already free is ignored: one free, not two */
+    finishRequest(1, WKN_SUCCESS);
+    host.client->RequestDone(host.client->Context, host.req[1].cookie, WKN_SUCCESS, 0, 0);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 2);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 9) == WKN_SUCCESS && host.reqs == (int)WKT_SLOTS + 2);
     common();
 }
 
@@ -680,9 +689,18 @@ static void slotRace(void)
 
 /* A set the system makes while the replay of a return is giving the adapter
  * its old settings: the new one reaches the adapter last. */
+static unsigned long hookOid;
+static void setInReplay(unsigned long oid);
+/* runs setInReplay at the request for hookOid, and stays armed until then */
+static void hookAt(unsigned long oid)
+{
+    if (oid == hookOid) setInReplay(oid);
+    else host.onRequest = hookAt;
+}
+
 static void setInReplay(unsigned long oid)
 {
-    CHECK(oid == WKT_OID_802_3_MULTICAST_LIST);
+    CHECK(oid == WKT_OID_GEN_CURRENT_PACKET_FILTER);
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x2F) == WKN_SUCCESS);
 }
 
@@ -699,13 +717,108 @@ static void replayRace(void)
     host.client->Withdrawn(host.client->Context);
     host.reqs = 0;
     host.handle = (void *)0x7707;
-    host.onRequest = setInReplay;
+    host.onRequest = 0;
+    host.client->Returned(host.client->Context, host.handle);
+    /* again, the hook at the replay's filter request */
+    for (i = 0; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    host.client->Withdrawn(host.client->Context);
+    host.reqs = 0;
+    host.handle = (void *)0x7717;
+    hookOid = WKT_OID_GEN_CURRENT_PACKET_FILTER;
+    host.onRequest = hookAt;
     host.client->Returned(host.client->Context, host.handle);
     for (i = 0; i < host.reqs; ++i) if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) { last = i; ++filters; }
     CHECK(filters == 2 && last >= 0 && host.req[last].data[0] == 0x2F);
     CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 0x2F);
     /* after the replay a set goes at once again */
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x01) == WKN_SUCCESS && host.req[host.reqs - 1].data[0] == 0x01);
+    common();
+}
+
+/* RequestDone delivered before the host's Request returns: each request
+ * free again once both are back, so that sets keep passing. */
+static void doneInside(void)
+{
+    int i;
+    started("done-inside", 4, 0);
+    host.doneInside = 1;
+    for (i = 0; i < 3 * (int)WKT_SLOTS; ++i) CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, (unsigned long)(10 + i)) == WKN_SUCCESS);
+    CHECK(host.reqs == 3 * (int)WKT_SLOTS && host.req[host.reqs - 1].data[0] == (unsigned char)(10 + 3 * WKT_SLOTS - 1));
+    common();
+}
+
+/* A claim let go for want of an address forgets what it answered: the next
+ * claim's current address not answered, its permanent one stands for it. */
+static void retryForgets(void)
+{
+    unsigned char b[6];
+    unsigned long w, n;
+    fresh("retry-forgets", 4, 0);
+    host.failPermanentOnTry = 1;         /* the first claim: no permanent address, its current one answered */
+    host.failCurrentOnTry = 2;           /* the second: the permanent address, no current one */
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    CHECK(host.claimTries == 2 && host.releases == 1);
+    CHECK(WkTrQuery(tr, WKT_OID_802_3_CURRENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && !memcmp(b, host.permanent, 6));
+    common();
+}
+
+/* Every request of the instance's own still held by the host when an
+ * adapter is given back: the return's answers asked as requests come free,
+ * none dropped, the new answers kept. */
+static void refreshPressure(void)
+{
+    int i, asked[5] = { 0, 0, 0, 0, 0 }, old;
+    static const unsigned long oids[5] = { WKT_OID_802_3_PERMANENT_ADDRESS, WKT_OID_802_3_CURRENT_ADDRESS,
+        WKT_OID_GEN_LINK_SPEED, WKT_OID_GEN_MAXIMUM_FRAME_SIZE, WKT_OID_GEN_MEDIA_CONNECT_STATUS };
+    unsigned char m[6];
+    unsigned long r, n;
+    started("refresh-pressure", 4, 0);
+    host.pendQueries = 1;
+    memset(m, 3, 6);
+    for (i = 0; i < 3; ++i) {
+        CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 1) == WKN_SUCCESS);
+        CHECK(set32(WKT_OID_GEN_CURRENT_LOOKAHEAD, 64) == WKN_SUCCESS);
+        CHECK(WkTrSet(tr, WKT_OID_802_3_MULTICAST_LIST, m, 6, &r, &n) == WKN_SUCCESS);
+    }
+    old = host.reqs;
+    CHECK(old == 9);
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0x9909;
+    host.linkSpeed = 2000000;
+    host.client->Returned(host.client->Context, host.handle);
+    CHECK(host.reqs == old + 3);         /* only three requests free: the three settings */
+    for (i = 0; i < old; ++i) finishRequest(i, WKN_SUCCESS);
+    for (i = old; i < host.reqs; ++i) finishRequest(i, WKN_SUCCESS);
+    for (i = old; i < host.reqs; ++i) {
+        int k;
+        for (k = 0; k < 5; ++k) if (host.req[i].oid == oids[k]) asked[k]++;
+    }
+    for (i = 0; i < 5; ++i) CHECK(asked[i] == 1);
+    CHECK(q32(WKT_OID_GEN_LINK_SPEED) == 2000000);
+    common();
+}
+
+/* A set overtaken inside its own request by a withdrawal, a return and a
+ * newer set: the newer value is the adapter's last. */
+static void newerSet(unsigned long oid)
+{
+    (void)oid;
+    host.client->Withdrawn(host.client->Context);
+    host.handle = (void *)0xAA0A;
+    host.client->Returned(host.client->Context, host.handle);
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x02) == WKN_SUCCESS);
+}
+
+static void delayedSet(void)
+{
+    int i, filters = 0, last = -1;
+    started("delayed-set", 4, 0);
+    host.onRequest = newerSet;
+    CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x01) == WKN_SUCCESS);
+    CHECK(host.stale == 1);
+    for (i = 0; i < host.reqs; ++i) if (host.req[i].oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) { filters++; last = i; }
+    CHECK(filters == 1 && host.req[last].data[0] == 0x02);
+    CHECK(q32(WKT_OID_GEN_CURRENT_PACKET_FILTER) == 0x02);
     common();
 }
 
@@ -845,6 +958,10 @@ int main(void)
     slotRace();
     replayRace();
     resetRace();
+    doneInside();
+    retryForgets();
+    refreshPressure();
+    delayedSet();
     resets();
     stop();
     image();

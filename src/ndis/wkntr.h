@@ -147,9 +147,11 @@ typedef struct WKT {
     unsigned long Filter, Lookahead, MulticastLength;
     unsigned char Multicast[WKT_MULTICAST_MAX * 6];
     unsigned char FilterSet, LookaheadSet, MulticastSet;
-    /* the settings being given to an adapter given back; those the system
-     * sets meanwhile are marked and given after them */
-    unsigned char Replaying, Dirty;
+    /* What the instance still has to give the host, one bit each (WKT_DUE_):
+     * the three settings, then the five answers it asks; given in that
+     * order by one issuer at a time (Pumping), each with its value as it is
+     * when it is given, and kept marked while no request of its own is free. */
+    unsigned char Due, Pumping;
     /* counters, the instance's own */
     unsigned long XmitOk, XmitError, RcvOk, RcvError, RcvNoBuffer;
     /* sends */
