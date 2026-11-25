@@ -16,7 +16,7 @@ These parts were not tried in the systems named, or not tried at all, in this re
 
 ### The programs
 
-- The Setup and Uninstall of the NT 3 edition were tried on Windows NT 3.51 only; the package's other programs, Windows 95 and Windows NT 3.1, 3.50 and 4.0 were not tried.
+- The Setup and Uninstall of the NT 3 edition were tried on Windows NT 3.51 only, and so was KITCHK.EXE, whose PCI diagnostic passed in each of the six targets; the package's other programs, Windows 95 and Windows NT 3.1, 3.50 and 4.0 were not tried.
 
 ### Windows 95
 
