@@ -1,0 +1,144 @@
+The gateway's unit and the test image kitload/WINWDM.386 with MSVC 6.0 (A: the GCC build of the same tree, B: build_msvc.py).
+
+## Import rows (check-imports.py --report), A against B
+same  WINWDM.386 67 rows
+same  W100.386 67 rows
+same  W105.386 67 rows
+same  W110.386 67 rows
+same  W120.386 67 rows
+same  W130.386 67 rows
+same  fsdiag/WINWDM.386 67 rows
+same  kitload/WINWDM.386 67 rows
+same  WINWDM.SYS 30 rows
+same  W100.SYS 30 rows
+same  W105.SYS 30 rows
+same  W110.SYS 30 rows
+same  W120.SYS 30 rows
+same  W130.SYS 30 rows
+same  WKGATE.SYS 26 rows
+
+## WkVxdLoad in the link maps (build_msvc.py's kitload-check)
+WINWDM.map: 0 lines naming _WkVxdLoad
+W100.map: 0 lines naming _WkVxdLoad
+W105.map: 0 lines naming _WkVxdLoad
+W110.map: 0 lines naming _WkVxdLoad
+W120.map: 0 lines naming _WkVxdLoad
+W130.map: 0 lines naming _WkVxdLoad
+fsdiag/WINWDM.map: 0 lines naming _WkVxdLoad
+kitload/WINWDM.map: 1 lines naming _WkVxdLoad
+
+## The LE form, A against B
+== WINWDM.386
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 49
+    B 34
+objects  
+    A [(197440, 0, '0x2245', 1, 49)]
+    B [(138172, 0, '0x2245', 1, 34)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2969}
+    B {('internal', 7, 1): 2099}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 224109
+    B 156969
+== kitload/WINWDM.386
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 49
+    B 35
+objects  
+    A [(199072, 0, '0x2245', 1, 49)]
+    B [(139396, 0, '0x2245', 1, 35)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2979}
+    B {('internal', 7, 1): 2107}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 225825
+    B 158269
+
+## WKGATE.SYS, A against B
+== WKGATE.SYS  (gcc 20480 bytes, msvc 24576 bytes)
+  imports: same 26
+  exports: same []
+  subsystem        gcc 1                                        msvc 1
+  subsysver        gcc (3, 10)                                  msvc (3, 10)
+  osver            gcc (3, 10)                                  msvc (3, 10)
+  base             gcc 0x10000                                  msvc 0x10000
+  secalign         gcc 4096                                     msvc 4096
+  filealign        gcc 4096                                     msvc 4096
+  dllchars         gcc 0x0                                      msvc 0x0
+  reloc            gcc True                                     msvc True
+  stamp            gcc 0                                        msvc 0
+  checksum         gcc ok                                       msvc ok
+  uninit-section   gcc False                                    msvc False
+  characteristics  gcc 0x30e                                    msvc 0x10e   <-- differs
+  sections         gcc .text:60000020 .rdata:40000040 .idata:40000040 .reloc:42000040 msvc .text:68000020 .rdata:48000040 .data:c8000040 INIT:e2000020 .reloc:42000040   <-- differs
+
+## coff_res.py against objcopy (the %.res.o rule's options), the three new objects (vxd2_gate, kitload/vxd_loader, kitload/vxd2_gate) of the first build, whose VMM images are the same bytes as this build's
+cmpres: 3 objects, 0 differ
+
+## SHA-256 of B's images
+52665cb891253c434b541fd3937db55e197920c810862929a6a41784323a943b WINWDM.386
+08b68e2d9366b37f4f29dd89ee4f3786d5f0c5a57f3c50235ed3bffc10460344 W100.386
+569336711fb3f065c7881836d6f84ff356781a93a35000449072652a700bee29 W105.386
+c13b9529b3d8528d106a4c0b778fe707fc59da231182658649fe0ea471b851a5 W110.386
+d0be026938294eb167b01bac7fe2116de98895cedd889998cb91110b88756449 W120.386
+96f7be0f795911c325db22fe0a495fa553b35648a314a2ebcba59d19f6b436b5 W130.386
+2516442b04e945cfe43e904cff9cf75faf6a997293c9213c9abb2869297ec749 fsdiag/WINWDM.386
+c8f2620f91ed8d08b6f42d2a515a57969e437db6197d37e772d1788902bdad26 kitload/WINWDM.386
+422368f16263ed118fc092f9c89825123400b6d10512893863ac6082d6e4b1c2 WKGATE.SYS
