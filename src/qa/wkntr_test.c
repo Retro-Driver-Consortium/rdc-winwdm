@@ -263,7 +263,7 @@ static unsigned long hReset(void *adapter)
     return host.resetResult;
 }
 
-static const WKN_HOST_INTERFACE hostTable = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset };
+static const WKN_HOST_INTERFACE hostTable = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, 0 };
 
 /* ------------------------------------------------------------ helpers */
 
