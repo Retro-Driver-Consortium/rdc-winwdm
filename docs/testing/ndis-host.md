@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was run for design record 0030 (roadmap tasks 6.2 to 6.5). Host only: no guest was run, and no image of the host or of a translator is built yet. What a guest is to read is listed at the end; none of it has been read.
+What was run for design record 0030 (roadmap tasks 6.2 to 6.5). Host only: no guest was run. The host's image was built with MSVC 6.0 by `build_msvc.py`'s group `ndis`, and earlier once by the cross compiler outside the tree (section 5); no image of a translator is built yet. What a guest is to read is listed at the end; none of it has been read.
 
 ## 1. The pure parts and the layouts
 
@@ -29,6 +29,85 @@ Each copy changes one rule of `src/ndis/ndispure.c` in a copy outside the tree, 
 | a Windows 95 node's instance given an adapter back by address | 3 |
 | a held adapter answered whatever number is asked | 1 |
 
-## 3. Not run yet
+## 3. The kernel side over a test kernel
 
-The host image, the translators and their builds, the import lists, the WDM side (the driver object, start, surprise removal and removal), the receive paths through a miniport's transfer and return handlers, and every guest reading of record 0030, section 5.
+`src/qa/wkndis_test.c` builds `src/ndis/wkndis.c` itself for the build host (GCC, `-fshort-wchar`), over the test kernel `src/qa/wkndis_kern.c` and the stand-in declarations `src/qa/wkndis_host/ntddk.h`, with a fake NDIS 5.0 miniport and a fake translator (record 0030, section 5). The test kernel's processors are threads of which one runs at a time; at every kernel call the next to run is chosen from the scenario's seed, with the chance of a switch the scenario sets, so that each seed is one interleaving and runs the same each time. DPCs run on two processors of their own; timers run on a virtual clock that moves only when no processor can run; a wait past a virtual minute is a hang. IRQL and the spin locks held are tracked per processor; pool, device extensions and MDLs each get pages of their own, made unreadable when freed, so that a use after free faults. Each scenario runs in a process of its own per seed; it fails on a broken check, a fault, a deadlock or a hang.
+
+The scenarios, each with what it checks; "earlier" is the kernel side this record's work replaced (`src/ndis/wkndis.c` as it stood before the work loop), built against the same test with its own headers, outside the tree; "now" is this branch's. A scenario that looks for a race runs as many seeds as asked (`wkndis_test <seeds>`, 24 in `make check`); the others run the seeds the table gives:
+
+| Scenario | What it checks | Earlier: seeds failing | Now: seeds failing |
+|---|---|---|---|
+| basic | start, the address read, a claim, sends, a request, packet receives, a status, removal, nothing left over | 0 of 4 | 0 of 4 |
+| registration | 5.1 and 4.0 refused as a bad version; a short 5.0 and one without its halt handler as bad characteristics | 0 of 1 | 0 of 1 |
+| send-completion-race | sends pending, completed by another processor at any point; each completed once, the removal not held | 0 of 24 | 0 of 300 |
+| deserialized-resources | a deserialized miniport's resources refusal final, the next send still given | 0 of 4 | 0 of 4 |
+| serialized-handlers | a serialized miniport never in two handlers at once, timers, hang checks and resets included, from three processors; the hang check and the timer both run; a send after the load still goes | 8 of 24: the hang check or the timer never ran | 0 of 300 |
+| removal-race | removal while the miniport completes, indicates status and receives and runs its timer from other processors: no fault, one halt after the last send, no callback after `Withdrawn` | 10 of 24: callbacks after `Withdrawn`, a hang, a fault | 0 of 300 |
+| transfers | two transfers pending at once completed the other way round; a third finished by the transfer handler at once; a fourth completed inside the handler, which then answers pending; a fifth completed inside it and answered at once as well; each frame whole, its own and given once | 0 of 4 (the first two only) | 0 of 300 |
+| indications-deserialized | packet indications from two processors; each frame whole; each packet returned once, never one marked resources, the miniport reusing its buffer the moment it is returned | 0 of 24 | 0 of 300 |
+| indications-serialized | the same for a serialized miniport, its packets back by status, its return handler never called | 0 of 24 | 0 of 300 |
+| reclaim | an adapter withdrawn and one of the same address started: `Withdrawn`, then `Returned` with a working handle; the old handle refused | 4 of 4: a fault (the old handle read after its device was freed) | 0 of 4 |
+| timers | timers initialised again and again leave nothing behind | 0 of 1 | 0 of 1 |
+| packets-memory | packets marked allocated by NDIS; contiguous and noncached memory refused | 0 of 1 | 0 of 1 |
+| configuration | integer, hexadecimal, string and multistring values kept as their types, binary refused, a 300-character string read and a 350-character one written whole, the network address | 1 of 1: the 300-character string cut short | 0 of 1 |
+| anchor | the anchor and `\Device\WkNdis` answering create and close only | 0 of 1 | 0 of 1 |
+| stale-handle | sends, requests and resets on a handle racing its adapter's removal, and after it | 24 of 24: a fault | 0 of 300 |
+| resources-after-withdrawal | a serialized miniport refusing a send for resources while the withdrawal begins: the removal ends, the send completed once | 7 of 24: the removal hangs | 0 of 300 |
+| resources-wakeup | resources reported by another processor while the refusing handler runs: the send given again with no further notification | 24 of 24: the send never given again | 0 of 300 |
+| reset-reservation | resets asked from two processors and by the hang check on a deserialized miniport whose resets pend: the reset handler never entered twice, each reset asked answered once, the removal not held | 24 of 24: resets answered more or less than once, the handler entered during a pending reset | 0 of 300 |
+| reset-suspends | a send and a request a reset leaves in the miniport settled once at its completion; no request given while a reset is in the miniport | 4 of 4: the abandoned send never completed | 0 of 4 |
+| addressing-reset | after an addressing reset the multicast list and packet filter set again before the reset is reported done | 4 of 4: the filter not set again | 0 of 4 |
+| addressing-failures | a multicast list of 33 addresses refused with `NDIS_STATUS_MULTICAST_FULL` before the miniport sees it; an addressing reset whose multicast replay the miniport fails, and one with no pool for its replays, each told done with a failure; then one told done with success | not run | 0 of 4 |
+| time-outs | a miniport with no hang check: a send it holds, then a request, past two hang periods leads to a reset, each settled as aborted; with its attributes ignoring packet and request time-outs, a send and a request held 10 s lead to none | not run | 0 of 4 |
+| timer-no-record | a miniport timer initialized when the host has no pool for its record, set every millisecond, with traffic and resets from two processors: no two handlers of the serialized miniport at once | not run | 0 of 300 |
+| owner | after an instance is released, its pending send and request completing reach neither the next instance nor its buffer | 4 of 4: the next instance given the released one's completion | 0 of 4 |
+| ordering | the new adapter's address read held and answered at a point of the old adapter's withdrawal the seed chooses: `Withdrawn` before `Returned`, nothing of the old handle after | 3 of 400: `Returned` before `Withdrawn` | 0 of 400 |
+| lifecycle | a query to remove refused while held and allowed once released; a serialized refusal restarted by resources; the hang check leading to a reset; surprise removal then removal, one halt | 0 of 4 | 0 of 4 |
+| rdcutnet-shape | rdc-usb-class-drivers' CDC-ECM test miniport's shape: serialized, its time-outs ignored, every indication and send completion from its own timer set by `NdisSetTimer` at 0 ms | 0 of 24 | 0 of 300 |
+
+Where the earlier side passes, it already met that check. The scenario indications-deserialized checks that a deserialized miniport's packet is returned only after the host has finished with it, which the earlier side met; the stricter rule, a return only after the indication has returned, NDIS 5 does not promise (record 0030, section 3.5, question 224) and the redesign does not keep: an earlier form of this scenario, failing a return made while the indication was in progress, failed this branch's kernel side in some seeds and was changed (that run's log was not kept).
+
+The scenarios addressing-failures, time-outs and timer-no-record, and the fourth and fifth frames of transfers, came with questions 248 to 250 and the transfer record's hold (record 0030, sections 3.4 to 3.4b), after the record's review. Against this branch's kernel side before those changes, built the same way outside the tree with the same test: time-outs failed in 4 of 4 seeds ("a send held 10 s by a miniport with no hang check led to no reset"), addressing-failures in 4 of 4 ("a multicast list of 33 addresses answered 00000000"), timer-no-record in 8 of 24 ("two handlers of a serialized miniport at once"), transfers in 6 of 100 (a fault, signal 11).
+
+Runs: `make check` exit 0, `PASS: wkndis_test: 729 scenario runs, 0 scenarios failing` (24 seeds) and `ndis_pure_test: 101 checks, 0 failures`; `wkndis_test 300`: `PASS: wkndis_test: 4041 scenario runs, 0 scenarios failing`. The earlier kernel side, against the test of 24 scenarios as it then stood: `FAIL: wkndis_test: 677 scenario runs, 12 scenarios failing`.
+
+## 4. Altered copies of the kernel side
+
+Each copy changes one rule of `src/ndis/wkndis.c` in a copy outside the tree, and builds and runs `wkndis_test 24` against it with the tree's test, test kernel and headers; each failed it. The scenarios that failed:
+
+| Copy | Scenarios failing |
+|---|---|
+| work queued without waking the loop | basic, send-completion-race, deserialized-resources, serialized-handlers, removal-race, transfers, indications-deserialized, indications-serialized, reclaim, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, reset-suspends, addressing-reset, addressing-failures, time-outs, owner, ordering, lifecycle, rdcutnet-shape |
+| requests given during a reset | reset-suspends |
+| nothing abandoned at a reset | reset-suspends, time-outs |
+| no replay after an addressing reset | addressing-reset, addressing-failures |
+| completions to whoever holds the instance | owner |
+| returned before the withdrawal ends | ordering |
+| halt before the operations settle | removal-race, resources-after-withdrawal |
+| reset handler entered again | reset-reservation, reset-suspends, addressing-reset, addressing-failures |
+| a transfer finished in its handler never settled | transfers |
+| a pending transfer completion never settled | transfers |
+| a transfer completion queued while its handler runs | transfers |
+| the loop never marked running | serialized-handlers, transfers, stale-handle, resources-after-withdrawal, resources-wakeup, reset-reservation, timer-no-record |
+| a handle admitted without its claim generation | reclaim |
+| a timer with no record run beside the loop | timer-no-record |
+| no time-out reset without a hang check | time-outs |
+| time-outs the attributes waive still reset | time-outs |
+| a request time-out never seen | time-outs |
+| a failed replay not reported | addressing-failures |
+| a replay with no pool not reported | addressing-failures |
+| a multicast list too long for a replay accepted | addressing-failures |
+
+All 20 caught (`20 of 20 altered copies caught`).
+
+## 5. The image, its imports and the module hooks
+
+`WKNDIS.SYS` is built for the release with the MSVC images (design record 0028), by `src/installer/build_msvc.py`'s group `ndis`; `src/mk/ndis.mk` names it among the images Make takes from that build, and `make imports` holds it to its list. Built on the Windows build host from this branch's tree, `python -I -B src/installer/build_msvc.py --msvc <MSVC600> --w2kddk <the 2000 DDK> --nt4ddk <the NT 4.0 DDK's ddk folder> --nasm <nasm.exe> --out <a folder> ndis`: `build_msvc: ndis done`, no warning under `-W3 -WX`; `scripts/check-imports.py` on it: `ok ...WKNDIS.SYS: 33 imports, list wkndis.sys.allow`; `dumpbin /exports`: 63 names at ordinals 1 to 63 in the order of their names, `DllInitialize` first and `WkNdisAnchor` last, as `wkndis.def` lists them. Three things differ from the cross compiler's build, each as another image of the tree already has it: `KeInitializeSpinLock` clears the lock inline under MSVC (`src/ndis/wkndis.h`, as `src/kernel/wkddk.h` does for the other images), since the 2000 DDK imports it; the timers' 64-bit due times call `_allmul`, linked from the driver host's `host/hmath.asm` and `host/hmathc.c`, as `WKGATE.SYS` links them; and the image links the 2000 DDK's `ntoskrnl.lib` and `hal.lib`, as the test drivers do, since the NT 4.0 DDK's lacks `IoOpenDeviceRegistryKey`, `PoCallDriver` and `PoStartNextPowerIrp`. In the `.def` that `link` reads, a stdcall routine is written as its decorated symbol and the cdecl `NdisWriteErrorLogEntry` and the data `WkNdisAnchor` as their plain names, to which `link` adds the underscore.
+
+Earlier, before the changes of section 3's last paragraphs, the cross compiler built it once outside the tree, with the image flags of `src/Makefile` (`$(CC32) $(DDK_CFLAGS) $(NT_DRIVER_LDFLAGS) -Wl,--kill-at`, `ndis/wkndis.c ndis/ndispure.c ndis/wkndis.def build/ks_memory.o -lntoskrnl -lhal`): no warning under `-Wall -Wextra -Werror`; `scripts/check-imports.py` held it to `scripts/imports/wkndis.sys.allow` (`ok ...WKNDIS.SYS: 33 imports`); its export table holds 63 names, as `wkndis.def` lists, `WkNdisAnchor` among them; every `NDIS.SYS` name of the two measures of record 0030, section 2, and the 15 `ndis.sys` names rdc-usb-class-drivers' CDC-ECM test miniport imports, are among them.
+
+The `ndis.sys` entries of the module tables: `WhHostModules` (`src/host/hmodules.h`) with `WhNdisLookup` (`src/host/hload.c`), and `loaderModules` with `ndisLookup` (`src/kernel/vxd_loader.c`), which publishes `WkNdisAnchor` in the reference data of `WINWDM.386`'s descriptor once the host is loaded. Neither is built or run here: `WDMHOST.SYS` and `WINWDM.386` are built with the MSVC images.
+
+## 6. Not run yet
+
+The MSVC build of `WDMHOST.SYS` and `WINWDM.386` with the hooks, and whether the descriptor can be written where `vxd.asm` places it; the translators; every guest reading of record 0030, section 5. Nothing of `WKNDIS.SYS` has run on a system.
