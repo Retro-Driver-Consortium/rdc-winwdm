@@ -155,6 +155,11 @@ build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
 # (the client, LOADTEST.EXE, is built in mk/gui.mk).
 build/WKLOADT.SYS: qa/vmm_load_test.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
+# The test driver of the gateway's guest readings (design record 0029,
+# section 5), hosted by stage 2 on a root devnode; GATETEST.EXE is built in
+# mk/gui.mk.
+build/WKGATE.SYS: qa/gate_drv.c | build
+	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl
 # A driver with a frame of its own at FS:[0] (design record 0007).
 build/WKSEHT.SYS: qa/seh_test.c | build
 	$(CC32) $(DRIVER_CFLAGS) -I$(DDK_INCLUDE) -D_X86_=1 $(NT_DRIVER_LDFLAGS) -s -o $@ $< -lntoskrnl -lhal
