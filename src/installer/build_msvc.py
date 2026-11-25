@@ -424,6 +424,10 @@ class Build:
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
 
+    # The NDIS 5 host, WKNDIS.SYS, and its translators (design record 0030)
+    # get a group of their own here, with their names in mk/ndis.mk's
+    # MSVC_IMAGES, when their sources come in; the Makefile builds no image.
+
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
             ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
