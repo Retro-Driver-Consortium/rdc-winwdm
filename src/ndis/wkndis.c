@@ -17,6 +17,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkndis.h"
+#include "wkndisnode.h"
 
 #define TAG 0x53444E57UL                 /* "WNDS" */
 #ifndef NDISAPI
@@ -2277,12 +2278,17 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
     WKN_ADAPTER *a = device->DeviceExtension;
     PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS s;
+    if (WkNdisNodeDispatch(device, irp, &s)) return s;   /* a Windows 95 node's device (wkndisnode.c) */
     if (device == anchorDevice) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
     switch (sp->MinorFunction) {
     case IRP_MN_START_DEVICE:
         s = passDownAndWait(a, irp);
         if (NT_SUCCESS(s)) s = startAdapter(a);
+        if (NT_SUCCESS(s)) WkNdisNodeReady(a);
         return complete(irp, s);
+    case IRP_MN_QUERY_DEVICE_RELATIONS:
+        WkNdisNodeRelations(a, irp);
+        break;
     case IRP_MN_QUERY_REMOVE_DEVICE:
     case IRP_MN_QUERY_STOP_DEVICE:
         if (held(a)) return complete(irp, STATUS_UNSUCCESSFUL);
@@ -2306,13 +2312,16 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
         }
         break;
     case IRP_MN_SURPRISE_REMOVAL:
+        WkNdisNodeGone(a);
         stopAdapter(a);
         break;
     case IRP_MN_REMOVE_DEVICE:
+        WkNdisNodeGone(a);
         stopAdapter(a);
         IoSkipCurrentIrpStackLocation(irp);
         s = IoCallDriver(a->Lower, irp);
         IoDetachDevice(a->Lower);
+        WkNdisNodeParentRemoved(a);
         IoDeleteDevice(device);
         return s;
     default:
@@ -2326,6 +2335,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
 {
     WKN_ADAPTER *a = device->DeviceExtension;
+    NTSTATUS s;
+    if (WkNdisNodeDispatch(device, irp, &s)) return s;
     PoStartNextPowerIrp(irp);
     if (device == anchorDevice) return complete(irp, STATUS_SUCCESS);
     IoSkipCurrentIrpStackLocation(irp);
@@ -2335,6 +2346,8 @@ static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
 static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT device, PIRP irp)
 {
     WKN_ADAPTER *a = device->DeviceExtension;
+    NTSTATUS s;
+    if (WkNdisNodeDispatch(device, irp, &s)) return s;
     if (device == anchorDevice) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
     IoSkipCurrentIrpStackLocation(irp);
     return IoCallDriver(a->Lower, irp);
@@ -2343,6 +2356,8 @@ static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT device, PIRP irp)
 static NTSTATUS NTAPI dispatchOther(PDEVICE_OBJECT device, PIRP irp)
 {
     UCHAR major = IoGetCurrentIrpStackLocation(irp)->MajorFunction;
+    NTSTATUS s;
+    if (WkNdisNodeDispatch(device, irp, &s)) return s;
     if (device == anchorDevice && (major == IRP_MJ_CREATE || major == IRP_MJ_CLEANUP || major == IRP_MJ_CLOSE))
         return complete(irp, STATUS_SUCCESS);
     return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
@@ -2520,8 +2535,19 @@ static unsigned long hostReset(void *adapter)
     return s;
 }
 
+static unsigned long hostFind(const unsigned char address[6], unsigned *number)
+{
+    KIRQL old;
+    int slot;
+    startOnce();
+    KeAcquireSpinLock(&hostLock, &old);
+    slot = WkNdisFindAddress(&claims, address, number);
+    KeReleaseSpinLock(&hostLock, old);
+    return slot != WKN_NONE ? WKN_SUCCESS : WKN_ADAPTER_NOT_FOUND;
+}
+
 static const WKN_HOST_INTERFACE hostInterface = {
-    sizeof(WKN_HOST_INTERFACE), hostClaim, hostRelease, hostRequest, hostSend, hostReset
+    sizeof(WKN_HOST_INTERFACE), hostClaim, hostRelease, hostRequest, hostSend, hostReset, hostFind
 };
 
 /* What the Windows 95 loader publishes in WINWDM's descriptor (record 0030,

@@ -10,11 +10,13 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/ndis_pure_test build/wkndis_test
+CHECK_TESTS += build/ndis_pure_test build/wkndis_test build/wkn95_test
 
 # WKNDIS.SYS, built by build_msvc.py (group ndis); held to its import list by
 # make imports (mk/bld.mk).
 MSVC_IMAGES += build/WKNDIS.SYS
+# WKNDIS95.SYS, the translator for Windows 95, from the same group.
+MSVC_IMAGES += build/WKNDIS95.SYS
 
 build/ndis/layout.o: ndis/ndislayout.c ndis/wkndisabi.h ndis/ndispure.h | build/ndis
 	$(CC32) $(DRIVER_CFLAGS) -std=gnu11 -c $< -o $@
@@ -26,9 +28,27 @@ build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h build/
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 WKNDIS_SEEDS ?= 24
 
-build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h | build
+build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/wkndisnode.c ndis/wkndisnode.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -Iqa/wkndis_host -Indis -Iqa $(filter %.c,$^) -o $@
 
 .PHONY: wkndis-check
 wkndis-check: build/wkndis_test
 	./build/wkndis_test $(WKNDIS_SEEDS)
+
+# The Windows 95 translator's host test (design record 0030, sections 3.5 to
+# 3.9): ndis/wkn95.c over a fake NDIS.VXD, VMM, CONFIGMG and host.
+build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Indis $(filter %.c,$^) -o $@
+
+# The NT translators (design record 0030, section 3.7): the shared part
+# ndis/wkntr.c and the NT 3.1 translator's image copy ndis/wknimage.c, with
+# their host test; WKNDIS3.SYS (NT 3.50 to 4.0) and WKNDIS31.SYS (NT 3.1)
+# built by build_msvc.py (group ndis).
+CHECK_TESTS += build/wkntr_test
+MSVC_IMAGES += build/WKNDIS3.SYS build/WKNDIS31.SYS
+# Their lists, and the Windows 95 translator's: make imports checks every
+# prerequisite it is given.
+imports: build/WKNDIS95.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS
+
+build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@

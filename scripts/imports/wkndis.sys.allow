@@ -13,6 +13,7 @@ ntoskrnl.exe!IoCreateDevice
 ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!IoDetachDevice
 ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IoInvalidateDeviceRelations
 ntoskrnl.exe!IoOpenDeviceRegistryKey
 ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest
@@ -30,6 +31,7 @@ ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
 ntoskrnl.exe!MmBuildMdlForNonPagedPool
 ntoskrnl.exe!MmMapLockedPages
+ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
 ntoskrnl.exe!RtlInitUnicodeString

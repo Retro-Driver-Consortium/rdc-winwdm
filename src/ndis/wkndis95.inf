@@ -1,0 +1,51 @@
+; wkndis95.inf: WKNDIS95.SYS, the translator for Windows 95 (design record
+; 0030, section 3.8; question 271). It installs on the device node WINWDM.386
+; makes for each adapter WKNDIS.SYS hosts, of hardware id WKNDIS\ADAPTER, as
+; Windows 95's own network INFs install an NDIS 3 miniport of the NT image
+; format: NDIS.VXD as the node's loader, the image as its DeviceVxDs, NDIS
+; version 3.0A. The wording of the strings is a draft.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=Net
+Provider=%RDC%
+
+[Manufacturer]
+%RDC%=RDC
+
+[RDC]
+%WKNDIS.DeviceDesc%=WKNDIS.ndi, WKNDIS\ADAPTER
+
+[WKNDIS.ndi]
+AddReg=WKNDIS.ndi.reg
+
+[WKNDIS.ndi.reg]
+HKR,Ndi,DeviceID,,"WKNDIS\ADAPTER"
+HKR,,DevLoader,,*ndis
+HKR,,DeviceVxDs,,wkndis95.sys
+HKR,,EnumPropPages,,"netdi.dll,EnumPropPages"
+HKR,NDIS,LogDriverName,,"WKNDIS95"
+HKR,NDIS,MajorNdisVersion,1,03
+HKR,NDIS,MinorNdisVersion,1,0A
+HKR,Ndi\Interfaces,DefUpper,,"ndis3"
+HKR,Ndi\Interfaces,DefLower,,"ethernet"
+HKR,Ndi\Interfaces,UpperRange,,"ndis3"
+HKR,Ndi\Interfaces,LowerRange,,"ethernet"
+HKR,Ndi\Install,ndis3,,"WKNDIS.ndis3"
+
+[WKNDIS.ndis3]
+CopyFiles=WKNDIS.ndis3.CopyFiles
+
+[WKNDIS.ndis3.CopyFiles]
+wkndis95.sys
+
+[DestinationDirs]
+DefaultDestDir=11
+WKNDIS.ndis3.CopyFiles=11
+
+[Strings]
+RDC="Retro Driver Consortium"
+WKNDIS.DeviceDesc="WINWDM network adapter"

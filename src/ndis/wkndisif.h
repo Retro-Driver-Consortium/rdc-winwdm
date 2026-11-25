@@ -61,6 +61,11 @@ typedef struct {
     /* A reset: WKN_PENDING (ResetDone follows), WKN_RESET_IN_PROGRESS when
      * one is already in the miniport, or a final status. */
     unsigned long (*Reset)(void *adapter);
+    /* The number of the ready adapter of this permanent address, for an
+     * exact claim by a Windows 95 node named by it (record 0030, section
+     * 3.8; question 266): WKN_SUCCESS, or WKN_ADAPTER_NOT_FOUND. A table
+     * whose Size does not reach this member has none. */
+    unsigned long (*Find)(const unsigned char address[6], unsigned *number);
 } WKN_HOST_INTERFACE;
 
 typedef struct {

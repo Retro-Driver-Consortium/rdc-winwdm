@@ -27,7 +27,9 @@ GROUP is one of:
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
     ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), with
-              its exports from ndis/wkndis.def and host/hmath.asm's helpers
+              its exports from ndis/wkndis.def and host/hmath.asm's helpers;
+              WKNDIS95.SYS, its translator for Windows 95,
+              WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
     w32       HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE with Open Watcom 2
               (build_w32.py, by the rules of src/mk/gui.mk), and WKBUS.INF,
               WKFILT.INF and the RUN-*.TXT files copied from their tracked
@@ -496,6 +498,7 @@ class Build:
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'ndis'), exist_ok=True)
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
+                self.cc('ndis/wkndisnode', 'ndis/wkndisnode.c', self.ddk()),
                 self.cc('ndis/ndispure', 'ndis/ndispure.c', self.ddk()),
                 self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
                 # The timers' 64-bit due times: MSVC calls _allmul, which GCC
@@ -509,6 +512,47 @@ class Build:
         # which WINWDM provides.
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
+        self.group_ndis95()
+        self.group_ndis_nt()
+
+    def group_ndis95(self):
+        """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
+        sections 3.7 and 3.8): an NDIS 3.0 miniport of the native subsystem
+        that Windows 95's NDIS.VXD loads, src/ndis/wkn95.c with the pure parts
+        and the local fill routine, and src/ndis/wkn95vmm.asm's calls of the
+        VMM and CONFIGMG (NASM); importing NDIS.SYS alone, through the 2000
+        DDK's ndis.lib. Held to scripts/imports/wkndis95.sys.allow by make
+        imports."""
+        objs = [self.cc('ndis/wkn95', 'ndis/wkn95.c', self.driver()),
+                self.cc('ndis/ndispure95', 'ndis/ndispure.c', self.driver()),
+                os.path.join(self.obj, 'ndis', 'memory.obj')]
+        self.check_compiled()
+        objs.append(self.asm('ndis/wkn95vmm', 'ndis/wkn95vmm.asm'))
+        self.link('WKNDIS95.SYS', objs, [os.path.join(self.w2k, 'libfre', 'i386', 'ndis.lib')])
+
+    def group_ndis_nt(self):
+        """The NT translators (design record 0030, section 3.7): WKNDIS3.SYS,
+        the NDIS 3.0 miniport for NT 3.50 to 4.0, and WKNDIS31.SYS, the NDIS
+        3.0 MAC for NT 3.1 (WKT_NT31: ObDereferenceObject, which NT 3.1
+        exports, for the fastcall ObfDereferenceObject of NT 3.50 and later),
+        each with the shared part ndis/wkntr.c, the DDK flags, entry
+        DriverEntry, against the NT 4.0 DDK's ndis.lib, ntoskrnl.lib and
+        hal.lib; WKNDIS31.SYS with its zero-initialized data in .data, as
+        WDMHOST.SYS has it for NT 3.1's loader. Held to
+        scripts/imports/wkndis3.sys.allow and wkndis31.sys.allow by make
+        imports."""
+        shared = [self.cc('ndis/wkntr', 'ndis/wkntr.c', self.ddk()),
+                  os.path.join(self.obj, 'ndis', 'ndispure.obj'),
+                  os.path.join(self.obj, 'ndis', 'memory.obj')]
+        mini = [self.cc('ndis/wkn3mini', 'ndis/wkn3mini.c', self.ddk()),
+                self.cc('ndis/wkntrnt', 'ndis/wkntrnt.c', self.ddk())]
+        mac = [self.cc('ndis/wkn31mac', 'ndis/wkn31mac.c', self.ddk()),
+               self.cc('ndis/wkntrnt31', 'ndis/wkntrnt.c', self.ddk(['-DWKT_NT31'])),
+               self.cc('ndis/wknimage', 'ndis/wknimage.c', self.ddk())]
+        self.check_compiled()
+        nt4 = [os.path.join(self.nt4lib, x) for x in ('ndis.lib', 'ntoskrnl.lib', 'hal.lib')]
+        self.link('WKNDIS3.SYS', mini + shared, nt4)
+        self.link('WKNDIS31.SYS', mac + shared, nt4, ['-merge:.bss=.data'])
 
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),

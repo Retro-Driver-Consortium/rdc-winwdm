@@ -67,3 +67,4 @@ EXPORTS
     NdisMGetDeviceProperty@24
     DllInitialize@4
     WkNdisAnchor DATA
+    WkNdisNodes@0
