@@ -1,0 +1,830 @@
+/* The test kernel of WKNDIS.SYS's host test: see wkndis_kern.h.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#define _GNU_SOURCE
+#include "wkndis_kern.h"
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+/* ------------------------------------------------------------ processors */
+
+enum { T_FREE, T_RUN, T_SPIN, T_SLEEP, T_EVENT, T_DPCIDLE, T_DONE };
+static const char *const stateName[] = { "free", "running", "spinning", "sleeping", "waiting", "idle", "done" };
+#define MAXT 16
+#define LIMIT_100NS (60ULL * 10000000ULL)    /* a virtual minute: past it, a hang */
+
+typedef struct {
+    pthread_t Thread;
+    pthread_cond_t Turn;
+    int State;
+    const char *Name;
+    void (*Fn)(void *);
+    void *Arg;
+    int Daemon;
+    int Irql;
+    int Locks;
+    PKSPIN_LOCK Spin;
+    PKEVENT Event;
+    ULONGLONG Wake;
+} SIM_THREAD;
+
+static pthread_mutex_t big = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t controller = PTHREAD_COND_INITIALIZER;
+static SIM_THREAD thr[MAXT];
+static int nthr, cur = -1, finished;
+static __thread int me = -1;
+static ULONGLONG now;
+static unsigned long long rng;
+static unsigned preemptPercent, dpcCount;
+static PKTIMER timers;
+static PKDPC dpcHead, dpcTail;
+
+static unsigned rnd(unsigned n)
+{
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    return n ? (unsigned)(rng % n) : 0;
+}
+
+static void dumpThreads(void)
+{
+    int i;
+    for (i = 0; i < nthr; ++i)
+        fprintf(stderr, "  processor %d %s: %s, IRQL %d, %d locks\n", i, thr[i].Name, stateName[thr[i].State], thr[i].Irql, thr[i].Locks);
+}
+
+void kern_fail(const char *format, ...)
+{
+    va_list ap;
+    fprintf(stderr, "FAIL (processor %d %s, time %llu ms): ", me, me >= 0 ? thr[me].Name : "-", (unsigned long long)(now / 10000));
+    va_start(ap, format);
+    vfprintf(stderr, format, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    dumpThreads();
+    fflush(stderr);
+    _exit(1);
+}
+
+static int runnable(int i)
+{
+    switch (thr[i].State) {
+    case T_RUN: return 1;
+    case T_SPIN: return *thr[i].Spin == 0;
+    case T_EVENT: return thr[i].Event->Signaled;
+    case T_SLEEP: return thr[i].Wake <= now;
+    case T_DPCIDLE: return dpcHead != NULL;
+    default: return 0;
+    }
+}
+
+static void insertDpc(PKDPC dpc, PVOID a1, PVOID a2);
+
+static void fireTimers(void)
+{
+    PKTIMER *p = &timers;
+    while (*p) {
+        PKTIMER t = *p;
+        if (t->Due <= now) {
+            *p = t->Next;
+            t->Set = 0;
+            t->Next = NULL;
+            if (t->Dpc) insertDpc(t->Dpc, NULL, NULL);
+        } else {
+            p = &t->Next;
+        }
+    }
+}
+
+/* The next processor to run: one of the runnable ones, the clock moved on
+ * when none is; -1 when every spawned processor has returned. */
+static int pick(int preferOther)
+{
+    for (;;) {
+        int list[MAXT], n = 0, i, others = 0;
+        ULONGLONG next = ~0ULL;
+        for (i = 0; i < nthr; ++i) if (runnable(i)) { list[n++] = i; if (i != me) ++others; }
+        if (n) {
+            if (preferOther && others) {
+                int k = (int)rnd((unsigned)others);
+                for (i = 0; i < n; ++i) if (list[i] != me && k-- == 0) return list[i];
+            }
+            for (i = 0; i < n; ++i) if (list[i] == me) return me;
+            return list[rnd((unsigned)n)];
+        }
+        for (i = 0; i < nthr; ++i) if (!thr[i].Daemon && thr[i].State != T_DONE) break;
+        if (i == nthr) return -1;
+        for (i = 0; i < nthr; ++i) if (thr[i].State == T_SLEEP && thr[i].Wake < next) next = thr[i].Wake;
+        { PKTIMER t; for (t = timers; t; t = t->Next) if (t->Due < next) next = t->Due; }
+        if (next == ~0ULL) kern_fail("deadlock: no processor can run and nothing is due");
+        if (next > LIMIT_100NS) kern_fail("hang: nothing but waits past a virtual minute");
+        now = next;
+        fireTimers();
+    }
+}
+
+static void switchTo(int next)
+{
+    int self = me;
+    if (next == self) return;
+    cur = next;
+    if (next < 0) { finished = 1; pthread_cond_signal(&controller); }
+    else pthread_cond_signal(&thr[next].Turn);
+    while (cur != self) pthread_cond_wait(&thr[self].Turn, &big);
+}
+
+/* This processor cannot go on: someone else runs until it can. */
+static void block(void)
+{
+    int next = pick(1);
+    if (next < 0) {                      /* every spawned processor has returned: the scenario is over */
+        if (!thr[me].Daemon) kern_fail("deadlock: processor blocked with nothing left to run");
+        cur = -1;
+        finished = 1;
+        pthread_cond_signal(&controller);
+        for (;;) pthread_cond_wait(&thr[me].Turn, &big);
+    }
+    switchTo(next);
+    thr[me].State = T_RUN;
+}
+
+void kern_point(void)
+{
+    if (me < 0) return;
+    if (now > LIMIT_100NS) kern_fail("hang: past a virtual minute");
+    if (rnd(100) < preemptPercent) {
+        int next = pick(1);
+        if (next >= 0 && next != me) switchTo(next);
+    }
+}
+
+static void *entry(void *p)
+{
+    int self = (int)(ULONG_PTR)p;
+    pthread_mutex_lock(&big);
+    me = self;
+    while (cur != self) pthread_cond_wait(&thr[self].Turn, &big);
+    thr[self].Fn(thr[self].Arg);
+    if (thr[self].Locks || thr[self].Irql) kern_fail("returned at IRQL %d holding %d locks", thr[self].Irql, thr[self].Locks);
+    thr[self].State = T_DONE;
+    {
+        int next = pick(0);
+        cur = next;
+        if (next < 0) { finished = 1; pthread_cond_signal(&controller); }
+        else pthread_cond_signal(&thr[next].Turn);
+    }
+    pthread_mutex_unlock(&big);
+    return NULL;
+}
+
+static void dpcProcessor(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        PKDPC d;
+        while (!dpcHead) { thr[me].State = T_DPCIDLE; block(); }
+        d = dpcHead;
+        dpcHead = d->Next;
+        if (!dpcHead) dpcTail = NULL;
+        d->Next = NULL;
+        d->Inserted = 0;
+        thr[me].Irql = DISPATCH_LEVEL;
+        d->DeferredRoutine(d, d->DeferredContext, d->SystemArgument1, d->SystemArgument2);
+        if (thr[me].Irql != DISPATCH_LEVEL || thr[me].Locks) kern_fail("a DPC returned at IRQL %d holding %d locks", thr[me].Irql, thr[me].Locks);
+        thr[me].Irql = PASSIVE_LEVEL;
+        kern_point();
+    }
+}
+
+static int spawn(void (*fn)(void *), void *arg, const char *name, int daemon)
+{
+    int i = nthr++;
+    if (i >= MAXT) kern_fail("too many processors");
+    thr[i].State = T_RUN;
+    thr[i].Fn = fn;
+    thr[i].Arg = arg;
+    thr[i].Name = name;
+    thr[i].Daemon = daemon;
+    pthread_cond_init(&thr[i].Turn, NULL);
+    if (pthread_create(&thr[i].Thread, NULL, entry, (void *)(ULONG_PTR)i)) kern_fail("pthread_create");
+    return i;
+}
+
+/* KeNumberProcessors through its import slot, as an i386 image reads it:
+ * the processors DPCs run on. */
+static CCHAR processors = 1;
+const CCHAR * const kernNumberProcessorsSlot __asm__("__imp__KeNumberProcessors") = &processors;
+
+void kern_start(unsigned seed, unsigned preempt, unsigned dpcProcessors)
+{
+    rng = 0x9E3779B97F4A7C15ULL ^ ((unsigned long long)seed * 0x100000001B3ULL);
+    if (!rng) rng = 1;
+    preemptPercent = preempt;
+    dpcCount = dpcProcessors ? dpcProcessors : 1;
+    processors = (CCHAR)dpcCount;
+}
+
+int kern_spawn(void (*fn)(void *), void *arg, const char *name)
+{
+    int i;
+    if (me >= 0) {
+        i = spawn(fn, arg, name, 0);
+        return i;
+    }
+    pthread_mutex_lock(&big);
+    i = spawn(fn, arg, name, 0);
+    pthread_mutex_unlock(&big);
+    return i;
+}
+
+void kern_run(void)
+{
+    unsigned i;
+    pthread_mutex_lock(&big);
+    for (i = 0; i < dpcCount; ++i) spawn(dpcProcessor, NULL, "dpc", 1);
+    cur = 0;
+    pthread_cond_signal(&thr[0].Turn);
+    while (!finished) pthread_cond_wait(&controller, &big);
+    pthread_mutex_unlock(&big);
+}
+
+void kern_sleep(unsigned ms)
+{
+    LARGE_INTEGER d;
+    d.QuadPart = -(LONGLONG)ms * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &d);
+}
+
+/* The test's own wait at any IRQL (a fake miniport holding its handler):
+ * the processor runs nothing else meanwhile, as a stall at DISPATCH_LEVEL,
+ * and the virtual clock moves. */
+void kern_stall(unsigned ms)
+{
+    thr[me].Wake = now + (ULONGLONG)ms * 10000;
+    thr[me].State = T_SLEEP;
+    block();
+}
+
+void kern_quiesce(void)
+{
+    for (;;) {
+        int i, busy = dpcHead != NULL;
+        for (i = 0; i < nthr; ++i) if (thr[i].Daemon && thr[i].State != T_DPCIDLE) busy = 1;
+        if (!busy) return;
+        kern_sleep(1);
+    }
+}
+
+int kern_done(int thread) { return thr[thread].State == T_DONE; }
+ULONGLONG kern_now(void) { return now; }
+int kern_irql(void) { return thr[me].Irql; }
+int kern_locks(void) { return thr[me].Locks; }
+int kern_self(void) { return me; }
+unsigned kern_random(unsigned n) { return rnd(n); }
+
+/* ------------------------------------------------------------ IRQL, locks */
+
+VOID KeInitializeSpinLock(PKSPIN_LOCK lock) { *lock = 0; }
+
+static void take(PKSPIN_LOCK lock)
+{
+    while (*lock) {
+        if (*lock == (KSPIN_LOCK)(me + 1)) kern_fail("spin lock acquired again by its holder");
+        thr[me].State = T_SPIN;
+        thr[me].Spin = lock;
+        block();
+    }
+    *lock = (KSPIN_LOCK)(me + 1);
+    ++thr[me].Locks;
+}
+
+static void give(PKSPIN_LOCK lock)
+{
+    if (*lock != (KSPIN_LOCK)(me + 1)) kern_fail("spin lock released by a processor that does not hold it");
+    *lock = 0;
+    --thr[me].Locks;
+}
+
+VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old)
+{
+    kern_point();
+    if (thr[me].Irql > DISPATCH_LEVEL) kern_fail("spin lock above DISPATCH_LEVEL");
+    take(lock);
+    *old = (KIRQL)thr[me].Irql;
+    thr[me].Irql = DISPATCH_LEVEL;
+}
+
+VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    give(lock);
+    if (old > thr[me].Irql) kern_fail("spin lock released to a higher IRQL");
+    thr[me].Irql = old;
+    kern_point();
+}
+
+VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
+{
+    kern_point();
+    if (thr[me].Irql != DISPATCH_LEVEL) kern_fail("KeAcquireSpinLockAtDpcLevel at IRQL %d", thr[me].Irql);
+    take(lock);
+}
+
+VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { give(lock); kern_point(); }
+
+VOID KeRaiseIrql(KIRQL to, PKIRQL old)
+{
+    if (to < thr[me].Irql) kern_fail("KeRaiseIrql to a lower IRQL");
+    *old = (KIRQL)thr[me].Irql;
+    thr[me].Irql = to;
+}
+
+VOID KeLowerIrql(KIRQL to)
+{
+    if (to > thr[me].Irql) kern_fail("KeLowerIrql to a higher IRQL");
+    if (to < DISPATCH_LEVEL && thr[me].Locks) kern_fail("IRQL lowered below DISPATCH_LEVEL holding a spin lock");
+    thr[me].Irql = to;
+    kern_point();
+}
+
+LONG InterlockedIncrement(volatile LONG *p) { kern_point(); return ++*p; }
+LONG InterlockedDecrement(volatile LONG *p) { kern_point(); return --*p; }
+LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG o; kern_point(); o = *p; *p = v; return o; }
+
+/* ------------------------------------------------------------ DPCs, timers, events */
+
+VOID KeInitializeDpc(PKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context)
+{
+    dpc->DeferredRoutine = routine;
+    dpc->DeferredContext = context;
+    dpc->Next = NULL;
+    dpc->Inserted = 0;
+}
+
+static void insertDpc(PKDPC dpc, PVOID a1, PVOID a2)
+{
+    if (dpc->Inserted) return;
+    dpc->Inserted = 1;
+    dpc->SystemArgument1 = a1;
+    dpc->SystemArgument2 = a2;
+    dpc->Next = NULL;
+    if (dpcTail) dpcTail->Next = dpc; else dpcHead = dpc;
+    dpcTail = dpc;
+}
+
+BOOLEAN KeInsertQueueDpc(PKDPC dpc, PVOID a1, PVOID a2)
+{
+    BOOLEAN queued = !dpc->Inserted;
+    insertDpc(dpc, a1, a2);
+    kern_point();
+    return queued;
+}
+
+VOID KeInitializeTimer(PKTIMER timer)
+{
+    timer->Set = 0;
+    timer->Next = NULL;
+    timer->Dpc = NULL;
+}
+
+static BOOLEAN unlinkTimer(PKTIMER timer)
+{
+    PKTIMER *p;
+    if (!timer->Set) return FALSE;
+    for (p = &timers; *p; p = &(*p)->Next) if (*p == timer) { *p = timer->Next; break; }
+    timer->Set = 0;
+    timer->Next = NULL;
+    return TRUE;
+}
+
+BOOLEAN KeSetTimer(PKTIMER timer, LARGE_INTEGER due, PKDPC dpc)
+{
+    BOOLEAN was = unlinkTimer(timer);
+    timer->Due = due.QuadPart < 0 ? now + (ULONGLONG)(-due.QuadPart) : (ULONGLONG)due.QuadPart;
+    if (timer->Due <= now) timer->Due = now + 1;
+    timer->Dpc = dpc;
+    timer->Set = 1;
+    timer->Next = timers;
+    timers = timer;
+    kern_point();
+    return was;
+}
+
+BOOLEAN KeCancelTimer(PKTIMER timer)
+{
+    BOOLEAN was = unlinkTimer(timer);
+    kern_point();
+    return was;
+}
+
+VOID KeInitializeEvent(PKEVENT event, EVENT_TYPE type, BOOLEAN state)
+{
+    event->Type = type;
+    event->Signaled = state;
+}
+
+LONG KeSetEvent(PKEVENT event, LONG increment, BOOLEAN wait)
+{
+    LONG was = event->Signaled;
+    (void)increment; (void)wait;
+    event->Signaled = 1;
+    kern_point();
+    return was;
+}
+
+NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    PKEVENT e = object;
+    (void)reason; (void)mode; (void)alertable;
+    if (timeout && timeout->QuadPart == 0) return e->Signaled ? STATUS_SUCCESS : 0x102;
+    if (timeout) kern_fail("timed waits are not modelled");
+    if (thr[me].Irql >= DISPATCH_LEVEL) kern_fail("wait at IRQL %d", thr[me].Irql);
+    while (!e->Signaled) {
+        thr[me].State = T_EVENT;
+        thr[me].Event = e;
+        block();
+    }
+    if (e->Type == SynchronizationEvent) e->Signaled = 0;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
+{
+    (void)mode; (void)alertable;
+    if (thr[me].Irql >= DISPATCH_LEVEL) kern_fail("sleep at IRQL %d", thr[me].Irql);
+    thr[me].Wake = now + (ULONGLONG)(interval->QuadPart < 0 ? -interval->QuadPart : interval->QuadPart);
+    if (thr[me].Wake == now) ++thr[me].Wake;
+    thr[me].State = T_SLEEP;
+    block();
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------ memory */
+
+typedef struct { void *At, *Map; size_t Pages; int Kind, Freed; } ALLOCATION;
+#define TABLE (1u << 18)
+static ALLOCATION *table;
+static long outstanding[KM_KINDS];
+static unsigned failCountdown;
+
+static ALLOCATION *slotOf(void *p, int insert)
+{
+    size_t h = ((size_t)p >> 4) & (TABLE - 1);
+    if (!table) {
+        table = mmap(NULL, TABLE * sizeof(ALLOCATION), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (table == MAP_FAILED) kern_fail("mmap");
+    }
+    for (;;) {
+        if (table[h].At == p) return &table[h];
+        if (!table[h].At) return insert ? &table[h] : NULL;
+        h = (h + 1) & (TABLE - 1);
+    }
+}
+
+static void *allocate(size_t n, int kind)
+{
+    size_t size = n ? (n + 15) & ~(size_t)15 : 16;
+    size_t pages = (size + 4095) / 4096;
+    unsigned char *map = mmap(NULL, (pages + 1) * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char *p;
+    ALLOCATION *a;
+    if (map == MAP_FAILED) kern_fail("mmap");
+    if (mprotect(map + pages * 4096, 4096, PROT_NONE)) kern_fail("mprotect");
+    p = map + pages * 4096 - size;
+    memset(p, 0xCD, size);
+    a = slotOf(p, 1);
+    a->At = p;
+    a->Map = map;
+    a->Pages = pages;
+    a->Kind = kind;
+    a->Freed = 0;
+    ++outstanding[kind];
+    return p;
+}
+
+static void release(void *p, int kind)
+{
+    ALLOCATION *a = slotOf(p, 0);
+    if (!a || a->Freed) kern_fail("free of %p that is not allocated", p);
+    if (a->Kind != kind) kern_fail("free of %p as the wrong kind", p);
+    a->Freed = 1;
+    --outstanding[kind];
+    if (mprotect(a->Map, a->Pages * 4096, PROT_NONE)) kern_fail("mprotect");
+}
+
+long kern_outstanding(int kind) { return outstanding[kind]; }
+void kern_fail_pool_after(unsigned n) { failCountdown = n; }
+
+PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag)
+{
+    (void)type; (void)tag;
+    kern_point();
+    if (failCountdown && --failCountdown == 0) return NULL;
+    return allocate(bytes, KM_POOL);
+}
+
+VOID ExFreePool(PVOID p) { release(p, KM_POOL); kern_point(); }
+
+PMDL IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
+{
+    PMDL m;
+    (void)secondary; (void)charge; (void)irp;
+    kern_point();
+    m = allocate(sizeof(MDL), KM_MDL);
+    memset(m, 0, sizeof(*m));
+    m->StartVa = (PVOID)((ULONG_PTR)va & ~(PAGE_SIZE - 1));
+    m->ByteOffset = (ULONG)((ULONG_PTR)va & (PAGE_SIZE - 1));
+    m->ByteCount = length;
+    return m;
+}
+
+VOID IoFreeMdl(PMDL mdl) { release(mdl, KM_MDL); }
+
+VOID MmBuildMdlForNonPagedPool(PMDL mdl)
+{
+    mdl->MdlFlags |= MDL_SOURCE_IS_NONPAGED_POOL;
+    mdl->MappedSystemVa = MmGetMdlVirtualAddress(mdl);
+}
+
+PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode) { (void)mode; return MmGetMdlVirtualAddress(mdl); }
+
+/* ------------------------------------------------------------ devices, IRPs */
+
+typedef struct VALUE { struct VALUE *Next; char Name[64]; ULONG Type, Length; unsigned char Data[4096]; } VALUE;
+typedef struct { VALUE *Values; unsigned Seen[32]; } PDO_EXTENSION;
+typedef struct { PDEVICE_OBJECT Device; char Name[64]; } NAMED;
+static NAMED named[8];
+static DRIVER_OBJECT busDriver;
+static DRIVER_EXTENSION busExtension;
+
+static void narrow(char *out, size_t size, const WCHAR *in, unsigned chars)
+{
+    size_t i;
+    for (i = 0; i + 1 < size && i < chars; ++i) out[i] = (char)in[i];
+    out[i] = 0;
+}
+
+NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name, ULONG type,
+    ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
+{
+    PDEVICE_OBJECT d;
+    (void)type; (void)characteristics; (void)exclusive;
+    kern_point();
+    d = allocate(sizeof(*d), KM_DEVICE);
+    memset(d, 0, sizeof(*d));
+    d->DriverObject = driver;
+    d->DeviceExtension = extension ? allocate(extension, KM_DEVICE) : NULL;
+    if (d->DeviceExtension) memset(d->DeviceExtension, 0, extension);
+    d->StackSize = 1;
+    d->Flags = DO_DEVICE_INITIALIZING;
+    if (name) {
+        unsigned i;
+        for (i = 0; i < 8 && named[i].Device; ++i) ;
+        if (i < 8) { named[i].Device = d; narrow(named[i].Name, sizeof(named[i].Name), name->Buffer, name->Length / 2); }
+    }
+    *device = d;
+    return STATUS_SUCCESS;
+}
+
+VOID IoDeleteDevice(PDEVICE_OBJECT device)
+{
+    unsigned i;
+    kern_point();
+    for (i = 0; i < 8; ++i) if (named[i].Device == device) named[i].Device = NULL;
+    if (device->DeviceExtension) release(device->DeviceExtension, KM_DEVICE);
+    release(device, KM_DEVICE);
+}
+
+PDEVICE_OBJECT kern_named(const char *name)
+{
+    unsigned i;
+    for (i = 0; i < 8; ++i) if (named[i].Device && !strcmp(named[i].Name, name)) return named[i].Device;
+    return NULL;
+}
+
+PDEVICE_OBJECT IoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+{
+    while (target->AttachedDevice) target = target->AttachedDevice;
+    target->AttachedDevice = source;
+    source->StackSize = (CCHAR)(target->StackSize + 1);
+    kern_point();
+    return target;
+}
+
+VOID IoDetachDevice(PDEVICE_OBJECT lower) { lower->AttachedDevice = NULL; kern_point(); }
+
+NTSTATUS IofCallDriver(PDEVICE_OBJECT device, PIRP irp)
+{
+    kern_point();
+    irp->CurrentLocation--;
+    irp->Current--;
+    if (irp->CurrentLocation <= 0) kern_fail("IRP passed below its last stack location");
+    irp->Current->DeviceObject = device;
+    return device->DriverObject->MajorFunction[irp->Current->MajorFunction](device, irp);
+}
+
+VOID IofCompleteRequest(PIRP irp, CCHAR boost)
+{
+    (void)boost;
+    kern_point();
+    for (;;) {
+        PIO_STACK_LOCATION sl = irp->Current;
+        PDEVICE_OBJECT device;
+        irp->CurrentLocation++;
+        irp->Current++;
+        device = irp->CurrentLocation <= irp->StackCount ? irp->Current->DeviceObject : NULL;
+        if (sl->CompletionRoutine &&
+            ((NT_SUCCESS(irp->IoStatus.Status) && (sl->Control & SL_INVOKE_ON_SUCCESS)) ||
+             (!NT_SUCCESS(irp->IoStatus.Status) && (sl->Control & SL_INVOKE_ON_ERROR)))) {
+            if (sl->CompletionRoutine(device, irp, sl->Context) == STATUS_MORE_PROCESSING_REQUIRED) return;
+        }
+        if (irp->CurrentLocation > irp->StackCount) break;
+    }
+    irp->PendingReturned = 2;            /* completed to the top */
+}
+
+VOID PoStartNextPowerIrp(PIRP irp) { (void)irp; }
+NTSTATUS PoCallDriver(PDEVICE_OBJECT device, PIRP irp) { return IofCallDriver(device, irp); }
+
+static NTSTATUS busDispatch(PDEVICE_OBJECT device, PIRP irp)
+{
+    PDO_EXTENSION *x = device->DeviceExtension;
+    PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(irp);
+    if (sl->MajorFunction == IRP_MJ_PNP && sl->MinorFunction < 32) ++x->Seen[sl->MinorFunction];
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    IofCompleteRequest(irp, 0);
+    return STATUS_SUCCESS;
+}
+
+PDRIVER_OBJECT kern_make_driver(void)
+{
+    PDRIVER_OBJECT d = allocate(sizeof(DRIVER_OBJECT) + sizeof(DRIVER_EXTENSION), KM_KEY);
+    memset(d, 0, sizeof(DRIVER_OBJECT) + sizeof(DRIVER_EXTENSION));
+    d->DriverExtension = (PDRIVER_EXTENSION)(d + 1);
+    --outstanding[KM_KEY];               /* not counted: lives for the scenario */
+    return d;
+}
+
+PDEVICE_OBJECT kern_make_pdo(void)
+{
+    PDEVICE_OBJECT d;
+    unsigned i;
+    if (!busDriver.DriverExtension) {
+        busDriver.DriverExtension = &busExtension;
+        for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) busDriver.MajorFunction[i] = busDispatch;
+    }
+    d = calloc(1, sizeof(*d));
+    d->DriverObject = &busDriver;
+    d->DeviceExtension = calloc(1, sizeof(PDO_EXTENSION));
+    d->StackSize = 1;
+    return d;
+}
+
+unsigned kern_pdo_seen(PDEVICE_OBJECT pdo, UCHAR minor) { return ((PDO_EXTENSION *)pdo->DeviceExtension)->Seen[minor]; }
+
+NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor)
+{
+    PIRP irp = calloc(1, sizeof(IRP));
+    NTSTATUS s;
+    irp->StackCount = top->StackSize;
+    irp->CurrentLocation = (CCHAR)(irp->StackCount + 1);
+    irp->Current = &irp->Stack[(int)irp->StackCount];
+    irp->Stack[irp->StackCount - 1].MajorFunction = major;
+    irp->Stack[irp->StackCount - 1].MinorFunction = minor;
+    irp->IoStatus.Status = (NTSTATUS)0xC00000BB;
+    s = IofCallDriver(top, irp);
+    if (s == STATUS_PENDING) {
+        while (irp->PendingReturned != 2) kern_sleep(1);
+        s = irp->IoStatus.Status;
+    } else if (irp->PendingReturned != 2) {
+        kern_fail("IRP %u.%u returned %08x without being completed", major, minor, (unsigned)s);
+    }
+    return s;
+}
+
+NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor) { return kern_irp(top, IRP_MJ_PNP, minor); }
+
+/* ------------------------------------------------------------ the registry */
+
+typedef struct { PDO_EXTENSION *Pdo; } KEY;
+
+static VALUE *findValue(PDO_EXTENSION *x, const char *name)
+{
+    VALUE *v;
+    for (v = x->Values; v; v = v->Next) if (!strcmp(v->Name, name)) return v;
+    return NULL;
+}
+
+void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length)
+{
+    PDO_EXTENSION *x = pdo->DeviceExtension;
+    VALUE *v = findValue(x, name);
+    if (!v) { v = calloc(1, sizeof(*v)); snprintf(v->Name, sizeof(v->Name), "%s", name); v->Next = x->Values; x->Values = v; }
+    if (length > sizeof(v->Data)) kern_fail("test value too long");
+    v->Type = type;
+    v->Length = length;
+    memcpy(v->Data, data, length);
+}
+
+int kern_reg_get(PDEVICE_OBJECT pdo, const char *name, ULONG *type, void *data, ULONG *length)
+{
+    VALUE *v = findValue(pdo->DeviceExtension, name);
+    if (!v) return 0;
+    *type = v->Type;
+    memcpy(data, v->Data, v->Length < *length ? v->Length : *length);
+    *length = v->Length;
+    return 1;
+}
+
+NTSTATUS IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ACCESS_MASK access, PHANDLE key)
+{
+    KEY *k;
+    (void)access;
+    kern_point();
+    if (which != PLUGPLAY_REGKEY_DRIVER || pdo->DriverObject != &busDriver) return STATUS_INVALID_DEVICE_REQUEST;
+    k = allocate(sizeof(*k), KM_KEY);
+    k->Pdo = pdo->DeviceExtension;
+    *key = k;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS ZwClose(HANDLE key) { release(key, KM_KEY); return STATUS_SUCCESS; }
+
+NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS cls, PVOID info,
+    ULONG length, PULONG result)
+{
+    KEY *k = key;
+    char n[64];
+    VALUE *v;
+    PKEY_VALUE_PARTIAL_INFORMATION p = info;
+    ULONG head = (ULONG)offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data), need;
+    kern_point();
+    if (cls != KeyValuePartialInformation) kern_fail("value class %d not modelled", (int)cls);
+    narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+    v = findValue(k->Pdo, n);
+    if (!v) return STATUS_OBJECT_NAME_NOT_FOUND;
+    need = head + v->Length;
+    *result = need;
+    if (length < head) return STATUS_BUFFER_TOO_SMALL;
+    p->TitleIndex = 0;
+    p->Type = v->Type;
+    p->DataLength = v->Length;
+    memcpy(p->Data, v->Data, length - head < v->Length ? length - head : v->Length);
+    return length < need ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
+}
+
+NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG index, ULONG type, PVOID data, ULONG size)
+{
+    KEY *k = key;
+    char n[64];
+    VALUE *v;
+    (void)index;
+    kern_point();
+    narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+    if (size > sizeof(v->Data)) return STATUS_INSUFFICIENT_RESOURCES;
+    v = findValue(k->Pdo, n);
+    if (!v) { v = calloc(1, sizeof(*v)); snprintf(v->Name, sizeof(v->Name), "%s", n); v->Next = k->Pdo->Values; k->Pdo->Values = v; }
+    v->Type = type;
+    v->Length = size;
+    memcpy(v->Data, data, size);
+    return STATUS_SUCCESS;
+}
+
+VOID RtlInitUnicodeString(PUNICODE_STRING s, PCWSTR text)
+{
+    USHORT n = 0;
+    if (text) while (text[n]) ++n;
+    s->Buffer = (PWSTR)text;
+    s->Length = (USHORT)(n * 2);
+    s->MaximumLength = (USHORT)(n * 2 + 2);
+}
+
+/* ------------------------------------------------------------ the log */
+
+static char logLines[256][160];
+static unsigned logCount;
+
+ULONG DbgPrint(const char *format, ...)
+{
+    va_list ap;
+    char *line = logLines[logCount++ % 256];
+    va_start(ap, format);
+    vsnprintf(line, sizeof(logLines[0]), format, ap);
+    va_end(ap);
+    if (getenv("WKNDIS_VERBOSE")) fputs(line, stderr);
+    return 0;
+}
+
+unsigned kern_logged(const char *text)
+{
+    unsigned i, n = 0, last = logCount < 256 ? logCount : 256;
+    for (i = 0; i < last; ++i) if (strstr(logLines[i], text)) ++n;
+    return n;
+}

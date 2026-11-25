@@ -226,8 +226,11 @@ static PVOID ntpnpLookup(const char *name)
  * resolved by its own lookup (wdmmodhook.h). The kernel and the HAL are never
  * in it: they are looked up below. Any other module is a library
  * (vxd_modlib.h). */
+static PVOID ndisLookup(const char *name);
+
 static const WK_MODULE_HOOK loaderModules[] = {
     { "ntpnp.sys", (WK_MODULE_LOOKUP)ntpnpLookup },
+    { "ndis.sys", (WK_MODULE_LOOKUP)ndisLookup },
     { NULL, NULL }
 };
 
@@ -346,6 +349,35 @@ static void libLog(void *context, const char *library, const char *what)
 static const WK_LIB_CALLS libraryCalls = {
     libAllocate, libRead, libFree, libExceptions, libMap, libUnmap, libInitialize, libLog
 };
+
+static void libraryFolders(const char *name, const char *list[WK_LIB_FOLDERS + 1]);
+static void noNote(PVOID context, const char *module, const char *name) { (void)context; (void)module; (void)name; }
+
+extern UCHAR WkDescriptor[];            /* vxd.asm: this VxD's descriptor */
+#define DDB_REFERENCE_DATA 0x2C          /* VxD_Desc_Block's DDB_Reference_Data */
+
+/* ndis.sys: WKNDIS.SYS, the NDIS 5 miniport host, as a library of its own
+ * name (design record 0030, section 3.2); the names it lacks are logged as
+ * the importing image's. Once loaded, its WkNdisAnchor is published in the
+ * descriptor's reference data, where a translator loaded by NDIS.VXD finds
+ * it (section 3.5). */
+static PVOID ndisLookup(const char *name)
+{
+    LIBRARY_CONTEXT c;
+    const char *folders[WK_LIB_FOLDERS + 1];
+    WK_LIBRARY *library;
+    int forwarded;
+    c.Note = noNote;
+    c.Context = NULL;
+    libraryFolders("wkndis.sys", folders);
+    library = WkLibLoadFrom(&libraries, "wkndis.sys", folders, 0, WkSchedInThread(), &libraryCalls, &c);
+    if (!library) return NULL;
+    if (!*(PULONG)(WkDescriptor + DDB_REFERENCE_DATA)) {
+        PVOID anchor = WkLibExport(library->Base, library->Size, "WkNdisAnchor", 0, 0, &forwarded);
+        if (anchor) *(PULONG)(WkDescriptor + DDB_REFERENCE_DATA) = (ULONG)(ULONG_PTR)anchor;
+    }
+    return WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
+}
 
 /* WINWDM's own folder (record 0020, section 3.3): that of the StaticVxD value
  * of its VxD key, which the installer writes, else the Windows folder's

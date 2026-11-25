@@ -1,0 +1,63 @@
+/* The test kernel of WKNDIS.SYS's host test (qa/wkndis_test.c): the NT
+ * kernel, HAL and I/O manager services the host image calls
+ * (qa/wkndis_host/ntddk.h), over processors simulated by threads of which
+ * exactly one runs at a time. Which one runs next is decided at every
+ * service call, from a seed: the same seed gives the same interleaving.
+ * DPCs run on processors of their own, timers on a virtual clock that moves
+ * only when no processor can run, and IRQL and spin locks are tracked per
+ * processor. Pool, device extensions and MDLs are each given pages of their
+ * own, and made unreadable when freed, so that a use after free faults.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_QA_WKNDIS_KERN_H
+#define WINWDM_QA_WKNDIS_KERN_H
+#include <ntddk.h>
+
+/* A scenario: seed, the chance in percent of a switch at each service call,
+ * and the number of DPC processors (each a processor of its own). */
+void kern_start(unsigned seed, unsigned preempt, unsigned dpcProcessors);
+/* A processor running fn at PASSIVE_LEVEL; at most 12. */
+int kern_spawn(void (*fn)(void *), void *arg, const char *name);
+/* Runs every processor until each spawned one has returned. */
+void kern_run(void);
+
+/* The test's own checks: a failure ends the scenario (and the process). */
+void kern_fail(const char *format, ...) __attribute__((noreturn, format(printf, 1, 2)));
+#define KCHECK(c) do { if (!(c)) kern_fail("%s:%d: %s", __FILE__, __LINE__, #c); } while (0)
+void kern_point(void);                   /* a point where another processor may run */
+void kern_sleep(unsigned ms);            /* this processor waits, virtual time */
+void kern_stall(unsigned ms);            /* the same at any IRQL, as a stall spins while time passes */
+void kern_quiesce(void);                 /* waits until no DPC is queued or running */
+int kern_done(int thread);
+ULONGLONG kern_now(void);
+int kern_irql(void);
+int kern_locks(void);                    /* spin locks this processor holds */
+int kern_self(void);
+unsigned kern_random(unsigned n);       /* from the seed's sequence */
+
+/* Memory: what is outstanding of each kind, and a forced failure of the
+ * n-th pool allocation from now (0: none). */
+enum { KM_POOL, KM_MDL, KM_DEVICE, KM_KEY, KM_KINDS };
+long kern_outstanding(int kind);
+void kern_fail_pool_after(unsigned n);
+
+/* Devices: a physical device object of the test's bus, its counts of the
+ * Plug and Play minors that reached it, and a Plug and Play IRP sent to the
+ * top of a stack. */
+PDEVICE_OBJECT kern_make_pdo(void);
+unsigned kern_pdo_seen(PDEVICE_OBJECT pdo, UCHAR minor);
+NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor);
+NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor);
+PDEVICE_OBJECT kern_named(const char *name);
+PDRIVER_OBJECT kern_make_driver(void);
+
+/* The driver key of a physical device object. */
+void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length);
+int kern_reg_get(PDEVICE_OBJECT pdo, const char *name, ULONG *type, void *data, ULONG *length);
+
+/* What DbgPrint was given: the number of lines that contain text. */
+unsigned kern_logged(const char *text);
+
+#endif
