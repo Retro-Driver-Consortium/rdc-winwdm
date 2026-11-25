@@ -222,7 +222,15 @@ int main(void)
     ownThreads();
     moduleHooks();
     dependencies();
+    /* A device's class: the INF's whenever it names one, a USB host
+     * controller's included (it was MEDIA); MEDIA only for a multimedia
+     * function of the host's without one; else none, a child's included. */
+    CHECK(WhClassSource(1, 1, 0x0c) == WH_CLASS_INF && WhClassSource(1, 1, 0x04) == WH_CLASS_INF);
+    CHECK(WhClassSource(1, 0, 0x00) == WH_CLASS_INF);
+    CHECK(WhClassSource(0, 1, 0x04) == WH_CLASS_MEDIA);
+    CHECK(WhClassSource(0, 1, 0x0c) == WH_CLASS_NONE && WhClassSource(0, 1, 0x06) == WH_CLASS_NONE);
+    CHECK(WhClassSource(0, 0, 0x04) == WH_CLASS_NONE && WhClassSource(0, 0, 0x00) == WH_CLASS_NONE);
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, a device's class.\n", checks);
     return 0;
 }

@@ -131,4 +131,22 @@ static inline int WhDepAnswer(int fileFirst, int loaded, unsigned long status)
     if (loaded) return WH_DEP_FILE;
     return fileFirst && WhDepAbsent(status) ? WH_DEP_TABLE : WH_DEP_REFUSED;
 }
+
+/* Where a device's class name and class GUID (IoGetDeviceProperty's
+ * DevicePropertyClassName and DevicePropertyClassGuid) come from (design
+ * record 0003, section 3.4): the [Version] section of the INF that installed
+ * the device's driver, which HOSTCTL install /inf records with the ID's
+ * settings, as Windows 2000 takes them from the installed INF. Without one, a
+ * PCI function of the host's of base class 04 (multimedia) keeps the MEDIA
+ * class the host gave every PCI function before, for an audio driver whose
+ * settings an earlier HOSTCTL recorded with no class; anything else has no
+ * class, as a device no INF installed has none on Windows 2000. */
+#define WH_CLASS_NONE 0
+#define WH_CLASS_INF 1
+#define WH_CLASS_MEDIA 2
+static inline int WhClassSource(int infNamesIt, int hostPci, unsigned baseClass)
+{
+    if (infNamesIt) return WH_CLASS_INF;
+    return hostPci && baseClass == 0x04 ? WH_CLASS_MEDIA : WH_CLASS_NONE;
+}
 #endif
