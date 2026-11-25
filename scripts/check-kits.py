@@ -245,6 +245,26 @@ def self_test():
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    # files in encodings Python reads, through the scanner: each read is found, whatever the encoding
+    samples = {
+        'bom.py': b"\xef\xbb\xbfd = os.environ.get('WATCOM')\n",
+        'ident.py': b"\xc3\xa9 = os.environ.get('WATCOM')\n",
+        'latin.py': b"# -*- coding: latin-1 -*-\n\xe9 = os.environ.get('WATCOM')\n",
+    }
+    tmp = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(tmp, 'src', 'installer'))
+        os.makedirs(os.path.join(tmp, 'scripts'))
+        if os.path.isfile(here):
+            shutil.copy(here, os.path.join(tmp, 'src', 'installer', 'kits.py'))
+        for name in sorted(samples):
+            with open(os.path.join(tmp, 'scripts', name), 'wb') as f:
+                f.write(samples[name])
+        bad, n, lines = scan(tmp)
+        expect('scan of files with a BOM, a UTF-8 name and a latin-1 line', (bad, n), (3, 3))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     # helper mutations: a helper that finds nothing, and one that ignores the probe, are refused
     tmp = tempfile.mkdtemp()
     try:
