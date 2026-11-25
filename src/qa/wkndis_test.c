@@ -1462,6 +1462,8 @@ static void addressingResetOnce(RIG *r, CLIENT *c, unsigned resets, int noPool)
     KCHECK(c->Resets == resets);
     kern_fail_pool_after(0);
 }
+/* An addressing reset answered at once, its replays then given no pool. */
+static NST addressingResetNoPool(MPA *a, PBOOLEAN addressing) { (void)a; *addressing = TRUE; kern_fail_pool_after(1); return WKN_SUCCESS; }
 static void sAddressingFailures(void *x)
 {
     RIG r;
@@ -1469,7 +1471,7 @@ static void sAddressingFailures(void *x)
     ULONG filter = 0x0B;
     unsigned char multi[12] = { 1, 0, 0x5E, 0, 0, 1, 1, 0, 0x5E, 0, 0, 2 };
     static unsigned char tooMany[33 * 6];
-    unsigned before;
+    unsigned before, i;
     (void)x;
     defaults();
     conf.OnReset = addressingReset;
@@ -1496,6 +1498,22 @@ static void sAddressingFailures(void *x)
     if (c->ResetStatus != WKN_SUCCESS) kern_fail("an addressing reset answered %08lx", (unsigned long)c->ResetStatus);
     host->Release(1);
     removeAdapter(&r, 0);
+    /* One setting saved and its one replay with no pool, so that no replay
+     * is left to carry the failure: the reset completed later, then
+     * answered at once by its handler. */
+    startAdapter(&r);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(request(c, 5, 1, OID_FILTER, &filter, sizeof(filter)) && awaitDone(c, 5, 1000));
+    addressingResetOnce(&r, c, 1, 1);
+    if (c->ResetStatus == WKN_SUCCESS) kern_fail("an addressing reset completed later whose one replay had no pool reported success");
+    r.A->Conf.OnReset = addressingResetNoPool;
+    KCHECK(host->Reset(c->Handle) == WKN_PENDING);
+    for (i = 0; i < 1000 && c->Resets < 2; ++i) kern_sleep(1);
+    kern_fail_pool_after(0);
+    KCHECK(c->Resets == 2);
+    if (c->ResetStatus == WKN_SUCCESS) kern_fail("an addressing reset answered at once whose one replay had no pool reported success");
+    host->Release(1);
+    removeAdapter(&r, 0);
     noLeaks();
 }
 
@@ -1518,8 +1536,10 @@ static void sTimeouts(void *x)
     startAdapter(&r);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
     KCHECK(sendFrame(c, 1, 1));
-    for (i = 0; i < 10000 && !r.A->Resets; ++i) kern_sleep(1);
-    if (!r.A->Resets) kern_fail("a send held 10 s by a miniport with no hang check led to no reset");
+    kern_sleep(1900);
+    if (r.A->Resets) kern_fail("a send held less than two hang periods led to a reset");
+    for (i = 0; i < 1300 && !r.A->Resets; ++i) kern_sleep(1);
+    if (!r.A->Resets) kern_fail("a send held three hang periods by a miniport with no hang check led to no reset");
     KCHECK(awaitDone(c, 1, 1000) && c->Status[(ULONG_PTR)cookie(c, 1)] == WKN_REQUEST_ABORTED);
     r.A->PendingCount = 0;               /* the miniport abandons it, as a reset allows */
     host->Release(1);
@@ -1528,8 +1548,10 @@ static void sTimeouts(void *x)
     startAdapter(&r);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
     KCHECK(request(c, 2, 0, OID_TEST_SLOW, &slow, sizeof(slow)));
-    for (i = 0; i < 10000 && !r.A->Resets; ++i) kern_sleep(1);
-    if (!r.A->Resets) kern_fail("a request held 10 s by a miniport with no hang check led to no reset");
+    kern_sleep(1900);
+    if (r.A->Resets) kern_fail("a request held less than two hang periods led to a reset");
+    for (i = 0; i < 1300 && !r.A->Resets; ++i) kern_sleep(1);
+    if (!r.A->Resets) kern_fail("a request held three hang periods by a miniport with no hang check led to no reset");
     KCHECK(awaitDone(c, 2, 1000) && c->Status[(ULONG_PTR)cookie(c, 2)] == WKN_REQUEST_ABORTED);
     r.A->RequestPending = 0;
     host->Release(1);

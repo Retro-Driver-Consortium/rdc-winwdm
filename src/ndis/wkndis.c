@@ -1202,7 +1202,10 @@ static void doItem(WKN_ADAPTER *a, WKN_WORK *w)
         mine = a->ResetState == WKN_RESET_RUNNING && a->ResetCompleted;
         a->ResetCompleted = FALSE;
         status = a->ResetStatus;
-        if (mine) resetCompletedLocked(a, status, a->ResetAddressing, &done, &sends, &request);
+        if (mine) {
+            resetCompletedLocked(a, status, a->ResetAddressing, &done, &sends, &request);
+            status = a->ResetStatus;     /* a replay with no pool makes it a failure (question 250) */
+        }
         KeReleaseSpinLock(&a->Lock, old);
         if (mine) settleReset(a, done, sends, request, status);
         break;
@@ -1320,6 +1323,7 @@ static void giveReset(WKN_ADAPTER *a)
         unpostLocked(a, &a->ResetItem);
         a->ResetCompleted = FALSE;
         resetCompletedLocked(a, st, addressing, &done, &sends, &request);
+        st = a->ResetStatus;             /* a replay with no pool makes it a failure (question 250) */
         KeReleaseSpinLock(&a->Lock, old);
         settleReset(a, done, sends, request, st);
     }
