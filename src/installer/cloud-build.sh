@@ -16,7 +16,8 @@ export LD_LIBRARY_PATH="$tools_root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:
 # and the test images. In one parallel invocation the check, which has no
 # dependencies of its own, could read an image still being written or one not
 # yet made (src/mk/bld.mk).
-make -j2 package build/KITCHK.EXE imports imports-package CC32=i686-w64-mingw32-gcc-win32
+export CC32=i686-w64-mingw32-gcc-win32
+make -j2 package build/KITCHK.EXE imports imports-package
 make check tree-check
 python3 qa/check_media.py
 python3 installer/release.py
