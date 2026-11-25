@@ -18,6 +18,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ntddk.h>
+#ifdef _MSC_VER
+/* The 2000 DDK's IoSetCancelRoutine calls the kernel's InterlockedExchange,
+ * which MinGW's DDK has inline: wkcc.h's exchange, as the GCC image has it
+ * (design record 0028, section 4.4). */
+#include "../kernel/wkcc.h"
+#undef IoSetCancelRoutine
+#define IoSetCancelRoutine(irp, routine) ((PDRIVER_CANCEL)WK_XCHG_PTR(&(irp)->CancelRoutine, (routine)))
+#endif
 
 #define WKGATE_ECHO  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x8C0, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WKGATE_FILL  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x8C1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
@@ -92,7 +100,7 @@ static NTSTATUS control(PDEVICE_OBJECT device, PIRP irp)
         at = put(text, 0, sizeof(text), "WKGATE0 mode=");
         at = put(text, at, sizeof(text), irp->RequestorMode == UserMode ? "user" : "kernel");
         at = put(text, at, sizeof(text), " file=");
-        for (i = 0; i < name->Length / 2 && at + 1 < sizeof(text); ++i) text[at++] = (char)name->Buffer[i];
+        for (i = 0; i < (ULONG)name->Length / 2 && at + 1 < sizeof(text); ++i) text[at++] = (char)name->Buffer[i];
         at = put(text, at, sizeof(text), " in=");
         for (i = 0; i < in && at + 1 < sizeof(text); ++i) text[at++] = buffer[i] >= 0x20 && buffer[i] < 0x7f ? buffer[i] : '.';
         text[at++] = 0;

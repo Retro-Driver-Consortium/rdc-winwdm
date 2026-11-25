@@ -1,0 +1,231 @@
+The NT images of step 1 against the same images built after step 5 came in (record 0028, open points).
+A: build_msvc.py nt at 0f4234f (the tree of section 9's first build); B: build_msvc.py nt at e46c351.
+SHA-256 of A's images (section 4's, the same):
+49af70b6d1ce0a1fc19254e67c1438b8d9258165b0c741ef814e15d72830d413 WINWDM.SYS
+c861f2da63fe6a2b73f89e93d0c28748bc685fd87d21af138c4833b9a6c4fa69 W100.SYS
+96785f100d7cbfc9d2ea14fa3db97edec344dd3ca878605bab3efea3ee36ab0f W105.SYS
+300eeffd021ac51a33a3af7998d31ead89f520fba95d2558fc842c643c094aa3 W110.SYS
+15775c7344c2a18cafc2d901c85e4e64ccc412a147ed1ba4a213f7b0c5d82351 W120.SYS
+c1261e8eea9d13e83aeb358e2307026f6fab6a99edf79920263e2ae5457f9fc2 W130.SYS
+SHA-256 of B's images:
+fbbfed431abdab72c8f5fb9b5a45e514b1e3db79e91ae9d714d43941bce9ac9c WINWDM.SYS
+7d0307fed280f8518baf99dcb7b1430569118f2d66b3942e0e411f633cb2c2cb W100.SYS
+f604290fb7e7b2f60e131db1a64c928ea3814f4da4e508619c670003214ea2a8 W105.SYS
+0ccaf531280b5935c5bfe4ba65916c874426e87bef85160f3000182348cf38c4 W110.SYS
+a3674e345402bea4c2c9cd9281e830632da8933ec86769b68854f1df56250de3 W120.SYS
+6770a531fae3155a84087b1b1a4849e95e209571c08e973d7da771879dfc70e1 W130.SYS
+
+The objects the six images link, A against B, the COFF header's TimeDateStamp cleared:
+ntdriver.obj DIFFER (4495 vs 4492 bytes)
+nt_queue.obj DIFFER (6264 vs 6262 bytes)
+nt_csq.obj same
+nt_remove_lock.obj same
+nt_irp.obj same
+nt_worker.obj same
+nt_pci_device.obj same
+nt_pci_bus.obj same
+check.obj same
+bitmap.obj same
+memory.obj same
+target600.obj DIFFER (692 vs 686 bytes)
+target100.obj DIFFER (692 vs 686 bytes)
+target105.obj DIFFER (692 vs 686 bytes)
+target110.obj DIFFER (692 vs 686 bytes)
+target120.obj DIFFER (692 vs 686 bytes)
+target130.obj DIFFER (692 vs 686 bytes)
+
+## target600.obj, function by function (objdump -d -r, addresses taken out; A then B)
+only in A: ['_WkMatchTarget@4', '_WkTargetVersion@0']
+only in B: ['_WkMatchTarget', '_WkTargetVersion']
+same: 0 functions; differ: 0: 
+
+## ntdriver.obj, function by function (objdump -d -r, addresses taken out; A then B)
+only in A: []
+only in B: []
+same: 5 functions; differ: 2: _checkStack@4 _dispatch@8
+==== _checkStack@4 (159 -> 159 lines)
+--- 
++++ 
+@@ -8,5 +8,5 @@
+ mov    %ebx,-0x14(%ebp)
+ call   <_checkStack@4+0x13>
+-  reloc DISP32	_WkTargetVersion@0
++  reloc DISP32	_WkTargetVersion
+ cmp    $0x600,%eax
+ mov    %ebx,-0x18(%ebp)
+==== _dispatch@8 (197 -> 198 lines)
+--- 
++++ 
+@@ -47,5 +47,5 @@
+   reloc dir32	__imp__IoCompleteRequest@8
+ mov    %edi,%eax
+-jmp    <_dispatch@8+0x21e>
++jmp    <_dispatch@8+0x21f>
+ cmpl   $0x0,(%edx)
+ je     <_dispatch@8+0xf0>
+@@ -89,5 +89,5 @@
+ call   *0x0
+   reloc dir32	__imp__IoCallDriver@8
+-jmp    <_dispatch@8+0x21e>
++jmp    <_dispatch@8+0x21f>
+ mov    (%edi),%al
+ cmp    $0xf,%al
+@@ -97,18 +97,18 @@
+ mov    0xc(%esi),%eax
+ test   %eax,%eax
+-je     <_dispatch@8+0x1a6>
++je     <_dispatch@8+0x1a7>
+ push   $0x4
+ pop    %ecx
+ cmp    %ecx,0x4(%edi)
+-jb     <_dispatch@8+0x1a6>
++jb     <_dispatch@8+0x1a7>
+ movl   $0x1,(%eax)
+ mov    %ecx,0xc(%ebp)
+-jmp    <_dispatch@8+0x202>
++jmp    <_dispatch@8+0x203>
+ cmp    $0xf,%al
+-je     <_dispatch@8+0x218>
++je     <_dispatch@8+0x219>
+ cmp    $0xe,%al
+ jne    <_dispatch@8+0x13d>
+ cmpl   $0x83372004,0xc(%edi)
+-je     <_dispatch@8+0x218>
++je     <_dispatch@8+0x219>
+ cmp    $0x12,%al
+ jne    <_dispatch@8+0x149>
+@@ -117,61 +117,62 @@
+   reloc DISP32	_WkCleanupRequests@4
+ cmpb   $0xe,(%edi)
+-jne    <_dispatch@8+0x202>
++jne    <_dispatch@8+0x203>
+ mov    0xc(%edi),%eax
+ cmp    $0x83372400,%eax
+-jb     <_dispatch@8+0x180>
++jb     <_dispatch@8+0x181>
+ cmp    $0x83372418,%eax
+-jae    <_dispatch@8+0x180>
++jae    <_dispatch@8+0x181>
+ push   %eax
+ call   <_dispatch@8+0x169>
+-  reloc DISP32	_WkMatchTarget@4
++  reloc DISP32	_WkMatchTarget
+ mov    %eax,%ebx
++pop    %ecx
+ neg    %ebx
+ sbb    %ebx,%ebx
+ and    $0x3fffff45,%ebx
+ add    $0xc00000bb,%ebx
+-jmp    <_dispatch@8+0x202>
++jmp    <_dispatch@8+0x203>
+ mov    $0x83372000,%ecx
+ mov    $0x83372010,%edx
+ cmp    %ecx,%eax
+-je     <_dispatch@8+0x1a0>
++je     <_dispatch@8+0x1a1>
+ cmp    $0x8337200c,%eax
+-je     <_dispatch@8+0x1a0>
++je     <_dispatch@8+0x1a1>
+ cmp    %edx,%eax
+-je     <_dispatch@8+0x1a0>
++je     <_dispatch@8+0x1a1>
+ mov    $0xc0000010,%ebx
+-jmp    <_dispatch@8+0x202>
++jmp    <_dispatch@8+0x203>
+ cmpl   $0x4,0x4(%edi)
+-jae    <_dispatch@8+0x1ad>
++jae    <_dispatch@8+0x1ae>
+ mov    $0xc0000023,%ebx
+-jmp    <_dispatch@8+0x202>
++jmp    <_dispatch@8+0x203>
+ cmp    %edx,%eax
+-jne    <_dispatch@8+0x1c7>
++jne    <_dispatch@8+0x1c8>
+ push   0xc(%esi)
+ push   0x0
+   reloc dir32	_filterDevice
+-call   <_dispatch@8+0x1bf>
++call   <_dispatch@8+0x1c0>
+   reloc DISP32	_WkTestPci@8
+ mov    %eax,%ebx
+ test   %ebx,%ebx
+-jl     <_dispatch@8+0x202>
+-jmp    <_dispatch@8+0x1fb>
++jl     <_dispatch@8+0x203>
++jmp    <_dispatch@8+0x1fc>
+ cmp    %ecx,%eax
+-jne    <_dispatch@8+0x1e4>
+-call   <_dispatch@8+0x1d0>
++jne    <_dispatch@8+0x1e5>
++call   <_dispatch@8+0x1d1>
+   reloc DISP32	_WkCheck@0
+ test   %eax,%eax
+-je     <_dispatch@8+0x1dd>
+-call   <_dispatch@8+0x1d9>
++je     <_dispatch@8+0x1de>
++call   <_dispatch@8+0x1da>
+   reloc DISP32	_WkQueueReady@0
+ test   %al,%al
+-jne    <_dispatch@8+0x1f0>
++jne    <_dispatch@8+0x1f1>
+ mov    $0xc0000001,%ebx
+-jmp    <_dispatch@8+0x202>
++jmp    <_dispatch@8+0x203>
+ cmp    $0x8337200c,%eax
+-jne    <_dispatch@8+0x1f0>
++jne    <_dispatch@8+0x1f1>
+ push   $0x1
+ pop    %eax
+-jmp    <_dispatch@8+0x1f6>
++jmp    <_dispatch@8+0x1f7>
+ mov    0x8(%ebp),%eax
+ mov    0x4(%eax),%eax
+@@ -187,7 +188,7 @@
+   reloc dir32	__imp__IoCompleteRequest@8
+ mov    %ebx,%eax
+-jmp    <_dispatch@8+0x21e>
++jmp    <_dispatch@8+0x21f>
+ push   %esi
+-call   <_dispatch@8+0x21e>
++call   <_dispatch@8+0x21f>
+   reloc DISP32	_WkQueueRequest@4
+ pop    %edi
+
+## nt_queue.obj, function by function (objdump -d -r, addresses taken out; A then B)
+only in A: []
+only in B: []
+same: 16 functions; differ: 1: _issue@16
+==== _issue@16 (129 -> 129 lines)
+--- 
++++ 
+@@ -13,5 +13,5 @@
+ je     <_issue@16+0x18a>
+ call   <_issue@16+0x27>
+-  reloc DISP32	_WkTargetVersion@0
++  reloc DISP32	_WkTargetVersion
+ cmp    $0x600,%eax
+ jne    <_issue@16+0x38>
+
+## target600.obj in full, A then B
+Disassembly of section .text:
+00000000 <_WkTargetVersion@0>:
+   0:	mov    0x14,%eax
+			1: dir32	_?versions@?1??WkTargetVersion@@9@9
+   5:	ret
+Disassembly of section .text:
+00000000 <_WkMatchTarget@4>:
+   0:	xor    %eax,%eax
+   2:	cmpl   $0x83372414,0x4(%esp)
+   a:	sete   %al
+   d:	ret    $0x4
+Disassembly of section .text:
+00000000 <_WkTargetVersion>:
+   0:	mov    0x14,%eax
+			1: dir32	_?versions@?1??WkTargetVersion@@9@9
+   5:	ret
+Disassembly of section .text:
+00000000 <_WkMatchTarget>:
+   0:	xor    %eax,%eax
+   2:	cmpl   $0x83372414,0x4(%esp)
+   a:	sete   %al
+   d:	ret

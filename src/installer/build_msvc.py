@@ -14,9 +14,9 @@ GROUP is one of:
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
               (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS) and the import
               libraries they link, against the 2000 DDK's libraries,
-              host/hmath.asm's helpers in WKW110.SYS and WKW110V.SYS; needs
-              the nt group's
-              winwdm.lib and the class group's memory object first
+              host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
+              WKGATE.SYS; needs the nt group's winwdm.lib and the class
+              group's memory object first
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
               console program of the build host and run there
@@ -351,8 +351,9 @@ class Build:
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
-        # wdm110_test.c's 64-bit multiply and divide: MSVC calls _allmul and
-        # _alldiv, which GCC does inline; the driver host's helpers.
+        # wdm110_test.c's 64-bit multiply and divide and gate_drv.c's multiply:
+        # MSVC calls _allmul and _alldiv, which GCC does inline; the driver
+        # host's helpers.
         helpers = [self.cc('tests/hmathc', 'host/hmathc.c', self.driver())]
         self.check_compiled()
         helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
@@ -377,7 +378,8 @@ class Build:
             ('WKKS', [ks_memory], lib('ks.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKW110', helpers + w110, []), ('WKW110V', helpers + w110v, []),
             ('WKLOADT', [], lib('ntoskrnl.lib')),
-            ('WKGATE', [], lib('ntoskrnl.lib')),
+            # The timer's 64-bit due time: MSVC calls _allmul.
+            ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
