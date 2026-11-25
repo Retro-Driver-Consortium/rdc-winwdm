@@ -6,7 +6,7 @@ What was run for design record 0026 (roadmap task 4.4): which PCI functions the 
 
 ## 1. Host tests
 
-`make check imports` in `src` under WSL 2 (`gcc` 15.2.0, GNU Make 4.4.1), on a copy of the branch's `src` and `scripts`: `make` exited 0. `htree_test` printed "Driver host tree: 109 checks of driver ranks, key names, the PCI walk through bridges, BAR decoding, teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed." (73 before; the 36 added are `testWinUsb`'s, the sixty-four cases of the four controller kinds against the sixteen `DisableControllers` masks counted as one). `check-imports` printed "check-imports: 20 images, 0 failed", `WDMHOST.SYS` with 96 imports within its list: reading WINUSB's keys and the tick count needs no import the host did not have (`KeQueryTickCount` and `KeTickCount` are looked up by name, not imported).
+`make check imports` in `src` under WSL 2 (`gcc` 15.2.0, GNU Make 4.4.1), on a copy of the branch's `src` and `scripts`: `make` exited 0. `htree_test` printed "Driver host tree: 109 checks of driver ranks, key names, the PCI walk through bridges, BAR decoding, teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed." (73 before; the 36 added are `testWinUsb`'s, the sixty-four cases of the four controller kinds against the sixteen `DisableControllers` masks counted as one). `check-imports` printed "check-imports: 20 images, 0 failed", `WDMHOST.SYS` with 96 imports within its list: reading WINUSB's keys and the tick count needs no import the host did not have.
 
 ## 2. Altered copies
 
@@ -32,10 +32,11 @@ Each copy changes one rule of `src/host/htree.c` in a fresh copy of `src` and bu
 | the service key read before `Parameters` | 1 |
 | a `Parameters` that cannot be read passed over to the service key | 1 |
 | all ones in `Parameters` taken as a value | 1 |
-| settings written since the system's start trusted | 1 |
-| an unknown time trusted | 1 |
+| a device lookup that failed otherwise taken as WINUSB not started | 1 |
+| WINUSB never taken as started before the host | 1 |
+| a shared bridge ID taken whatever `DisableTbt` says | 1 |
 
 ## 3. Not read
 
 - In a guest: the readings of record 0026, section 5, on NT 4.0 with WINUSB's `winusbnt.sys`; listed for the release rounds, not taken.
-- On any NT release: `WhWinUsbRead`'s registry reads, the key's last write time against the system's start, and its log lines, which only a guest runs.
+- On any NT release: `WhWinUsbRead`'s device lookup, registry reads and log lines, which only a guest runs.

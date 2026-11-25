@@ -251,11 +251,9 @@ static void testWinUsb(void)
     CHECK(WhWinUsbSetting(unknown, reg(WH_REG_VALUE, 8), &from) == WH_WINUSB_NOT_SET && !from);
     CHECK(WhWinUsbSetting(absent, unknown, &from) == WH_WINUSB_NOT_SET && !from);
     CHECK(WhWinUsbSetting(absent, absent, &from) == WH_WINUSB_NOT_SET && !from);
-    /* Changed: only for a loaded WINUSB, at or after the system's start, or
-     * with a time unknown. */
-    CHECK(!WhWinUsbChanged(0, 0, 0, 0) && !WhWinUsbChanged(0, 1, 500, 100));
-    CHECK(WhWinUsbChanged(1, 0, 50, 100) && WhWinUsbChanged(1, 1, 100, 100) && WhWinUsbChanged(1, 1, 101, 100));
-    CHECK(!WhWinUsbChanged(1, 1, 99, 100));
+    /* Loaded: its device found, or a lookup that failed other than by the
+     * name not being there. */
+    CHECK(WhWinUsbLoaded(WH_REG_VALUE) && WhWinUsbLoaded(WH_REG_UNKNOWN) && !WhWinUsbLoaded(WH_REG_ABSENT));
     /* Absent: it takes nothing. */
     w.Present = 0; w.DisableControllers = WH_WINUSB_NOT_SET; w.DisableTbt = WH_WINUSB_NOT_SET;
     CHECK(!WhWinUsbTakes(&w, 0x1b36, 0x000d, 0x0c0330) && !WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
@@ -286,8 +284,10 @@ static void testWinUsb(void)
      * only those. */
     w.DisableTbt = 0;
     CHECK(WhWinUsbTakes(&w, 0x1022, 0x1668, 0x0c0340) && WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
+    CHECK(WhWinUsbTakes(&w, 0x8086, 0x1547, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x1547, 0x060400));
     w.DisableTbt = 1;
     CHECK(!WhWinUsbTakes(&w, 0x1022, 0x1668, 0x0c0340) && !WhWinUsbTakes(&w, 0x8086, 0x15bf, 0x088000));
+    CHECK(!WhWinUsbTakes(&w, 0x8086, 0x1547, 0x088000) && !WhWinUsbTakes(&w, 0x8086, 0x1548, 0x060400));
     CHECK(!WhWinUsbTakes(&w, 0x8086, 0x15e8, 0x060400) && WhWinUsbTakes(&w, 0x8086, 0x1234, 0x0c0330));
     /* A function both scans see: a table ID of class 0C0330 is WINUSB's if
      * either rule takes it. */

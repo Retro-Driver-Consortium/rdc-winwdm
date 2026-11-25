@@ -184,10 +184,11 @@ int WhWinUsbPresent(int deviceFound, int serviceKey, WH_REG_READ start);
  * stops there, so that a key the host cannot read never lets a value further
  * on decide. *fromService is set when the service key's value is taken. */
 WH_U32 WhWinUsbSetting(WH_REG_READ parameters, WH_REG_READ service, int *fromService);
-/* Whether a key may hold settings other than those a loaded WINUSB read: it
- * was written at or after the system's start, or either time is unknown. A
- * WINUSB not loaded yet reads the key as it is now, so nothing is changed. */
-int WhWinUsbChanged(int loaded, int haveTimes, WH_U64 written, WH_U64 systemStart);
+/* Whether WINUSB may already have started, and so read its settings before
+ * the host: its device was found (WH_REG_VALUE) or its lookup failed other
+ * than by the name not being there (WH_REG_UNKNOWN). Only a name not found
+ * (WH_REG_ABSENT) says it has not. Its settings are honoured only then. */
+int WhWinUsbLoaded(int deviceKind);
 /* Whether WINUSB drives the PCI function of this vendor, device ID and class
  * code (base class << 16 | subclass << 8 | programming interface), so that
  * no hosted driver may: a USB host controller of a kind its

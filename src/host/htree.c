@@ -265,9 +265,9 @@ WH_U32 WhWinUsbSetting(WH_REG_READ parameters, WH_REG_READ service, int *fromSer
     return WH_WINUSB_NOT_SET;
 }
 
-int WhWinUsbChanged(int loaded, int haveTimes, WH_U64 written, WH_U64 systemStart)
+int WhWinUsbLoaded(int deviceKind)
 {
-    return loaded && (!haveTimes || written >= systemStart);
+    return deviceKind != WH_REG_ABSENT;
 }
 
 /* WINUSB 1.4's tbt.c, Generation and SharedIds: Intel's Thunderbolt and
