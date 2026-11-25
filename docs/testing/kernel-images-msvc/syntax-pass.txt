@@ -1,0 +1,72 @@
+errors	file	first error codes (code x count)
+1	kernel/bitmap.c	C1083x1
+1	kernel/check.c	C1083x1
+102	kernel/control.c	C2011x90,C2084x11,C1003x1
+102	kernel/csq.c	C2011x90,C2084x11,C1003x1
+0	kernel/dma.c	
+14	kernel/interrupt.c	C2059x7,C2061x3,C2146x3,C2449x1
+102	kernel/irp.c	C2011x90,C2084x11,C1003x1
+102	kernel/ks_connect.c	C2085x29,C2146x29,C2082x14,C2059x11,C2061x11,C2054x5
+102	kernel/ks_intersection.c	C2085x29,C2146x29,C2082x14,C2059x11,C2061x11,C2054x5
+102	kernel/ks_property.c	C2085x29,C2146x29,C2082x14,C2059x11,C2061x11,C2054x5
+0	kernel/memory.c	
+102	kernel/nt_worker.c	C2011x90,C2084x11,C1003x1
+102	kernel/pci_bus.c	C2011x90,C2084x11,C1003x1
+102	kernel/pci_device.c	C2011x90,C2084x11,C1003x1
+102	kernel/portcls.c	C2011x90,C2084x11,C1003x1
+102	kernel/portcls_resources.c	C2011x90,C2084x11,C1003x1
+102	kernel/queue.c	C2011x90,C2084x11,C1003x1
+102	kernel/remove_lock.c	C2011x90,C2084x11,C1003x1
+0	kernel/resident.c	
+0	kernel/scsi.c	
+0	kernel/target.c	
+1	kernel/usbd_legacy.c	C2152x1
+0	kernel/vxd_cm95.c	
+1	kernel/vxd_dma.c	C2059x1
+2	kernel/vxd_file.c	C2152x2
+4	kernel/vxd_hio.c	C2152x4
+0	kernel/vxd_ini31.c	
+102	kernel/vxd_io.c	C2011x90,C2084x11,C1003x1
+30	kernel/vxd_irq.c	C2059x10,C2143x10,C2081x5,C2091x5
+102	kernel/vxd_loader.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+12	kernel/vxd_mem.c	C2143x6,C2061x3,C2059x3
+6	kernel/vxd_obj.c	C2632x6
+0	kernel/vxd_pci.c	
+17	kernel/vxd_plat.c	C2143x8,C2059x3,C2181x2,C2065x2,C2061x1,C2146x1
+0	kernel/vxd_plat31.c	
+15	kernel/vxd_pnp.c	C2152x10,C2106x1,C2275x1,C2109x1,C2146x1,C2065x1
+0	kernel/vxd_pnpid.c	
+0	kernel/vxd_reg.c	
+11	kernel/vxd_sched.c	C2039x6,C2632x3,C2152x2
+0	kernel/vxd_seh.c	
+0	kernel/vxd_sync.c	
+0	kernel/vxd_tree31.c	
+21	kernel/vxd_wdm.c	C2059x10,C2143x3,C2065x2,C2146x2,C2039x1,C2152x1
+3	kernel/vxd_worker.c	C2373x3
+0	kernel/wdmnotify.c	
+102	kernel/wdmrtl.c	C2059x28,C2143x24,C2081x14,C2054x12,C2061x8,C2146x7
+0	kernel/wdmsvc.c	
+102	host/hbus.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hdma.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hdriver.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hexport.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hkernel.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hkernel2.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hkernel3.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hksusb.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hload.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hlog.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hmain.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+7	host/hmathc.c	C2146x2,C2059x2,C2632x2,C2065x1
+102	host/hpnp.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hport.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+0	host/hrundown.c	
+8	host/htree.c	C2146x3,C2059x3,C2065x1,C2632x1
+102	host/husb.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/hwdm.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcadapter.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcevent.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcmidi.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcmisc.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcport.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5
+102	host/pcwavert.c	C2059x38,C2061x19,C2011x17,C2146x10,C2085x5,C2081x5

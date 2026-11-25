@@ -1,0 +1,19 @@
+self-test: 53 cases, 0 wrong
+ok   build/WINWDM.SYS: 30 imports, list winwdm.sys.allow
+ok   build/W100.SYS: 30 imports, list w100.sys.allow
+ok   build/W105.SYS: 30 imports, list w105.sys.allow
+ok   build/W110.SYS: 30 imports, list w110.sys.allow
+ok   build/W120.SYS: 30 imports, list w120.sys.allow
+ok   build/W130.SYS: 30 imports, list w130.sys.allow
+ok   build/WINWDM.386: 66 imports, list winwdm.386.allow
+ok   build/W100.386: 66 imports, list w100.386.allow
+ok   build/W105.386: 66 imports, list w105.386.allow
+ok   build/W110.386: 66 imports, list w110.386.allow
+ok   build/W120.386: 66 imports, list w120.386.allow
+ok   build/W130.386: 66 imports, list w130.386.allow
+ok   build/PORTCLS.SYS: 13 imports, list portcls.sys.allow
+ok   build/KS.SYS: 8 imports, list ks.sys.allow
+ok   build/USBD.SYS: 2 imports, list usbd.sys.allow
+ok   build/WDMHOST.SYS: 96 imports, list wdmhost.sys.allow
+check-imports: 16 images, 0 failed
+CHECK-IMPORTS-EXIT 0
