@@ -99,6 +99,8 @@ Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each syst
 - **WINUSB 1.4-pre**, the archive `WINUSB-1.4-pre-20261123b.zip` the maintainers placed (SHA-256 `85d362e9413a0ec8b0910a1dcce116162b80a3064b040764b2ee474f162d4a1a`): its `docs/SPLIT-DESIGN.md` (SHA-256 `5601cc33c403e2b66e044ad79d20727c074d82da0621e22d3bd27dcd0f72728c`) read for whether it has an NDIS host; it has none.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/network/ndis` read; every file of it says "COPYRIGHT: See COPYING in the top level directory", so it stays reading only and nothing of it is adapted.
 
+Written new here for record 0030: `src/ndis/ndispure.h`, `ndispure.c`, `wkndisabi.h`, `ndislayout.c` and `src/qa/ndis_pure_test.c`. `wkndisabi.h` declares, in its own words and names, the layouts of the DDK header above, and `ndispure.h` its status values and the sizes of its characteristics; nothing of the header is copied.
+
 ## The supplicant
 
 Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18). Nothing has come in yet.
