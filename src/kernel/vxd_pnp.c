@@ -15,6 +15,7 @@
 #include "vxd_tree.h"
 #include "wdmnotify.h"
 #include "vxd_seh.h"
+#include "wk_gate.h"
 
 #define WK_REG_SZ 1
 #define WK_NAME_CHARS 64
@@ -1856,6 +1857,131 @@ static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT pdo, PVOID notif
 }
 
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT pdo) { (void)pdo; }
+
+/* ------------------------------------------------------------------ */
+/* For the gateway (design record 0029)                                */
+/* ------------------------------------------------------------------ */
+
+/* An enabled interface whose link without its \??\ is name: found by its
+ * own entry, so that its PDO and reference string come from what the
+ * driver registered, not from the name's spelling (section 3.2). */
+NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference)
+{
+    WK_INTERFACE *entry;
+    for (entry = interfaces; entry; entry = entry->Next) {
+        ULONG chars = entry->Link.Length / sizeof(WCHAR), i;
+        if (!entry->Enabled || !entry->Pdo || chars < 4) continue;
+        for (i = 0; i + 4 < chars; ++i) {
+            WCHAR w = entry->Link.Buffer[i + 4];
+            if (!name[i] || w >= 0x80 || lower(name[i]) != lower((char)w)) break;
+        }
+        if (i + 4 == chars && !name[i]) {
+            WkObjectReference(entry->Pdo);
+            *pdo = entry->Pdo;
+            *reference = entry->Reference;
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+/* As IoGetDeviceInterfaces lists them, in ANSI, without \??\ (section 3.5). */
+NTSTATUS WkPnpGateInterfaces(const VOID *class, ULONG flags, PCHAR list, ULONG bytes, PULONG needed)
+{
+    const GUID *guid = class;
+    WK_INTERFACE *entry;
+    ULONG total = 1, at = 0, i;
+    for (entry = interfaces; entry; entry = entry->Next)
+        if (sameGuid(&entry->Class, guid) && (entry->Enabled || (flags & WK_GATE_INCLUDE_NONACTIVE)) &&
+            entry->Link.Length / sizeof(WCHAR) > 4)
+            total += entry->Link.Length / sizeof(WCHAR) - 4 + 1;
+    *needed = total;
+    if (total > bytes) return STATUS_SUCCESS;
+    for (entry = interfaces; entry; entry = entry->Next) {
+        ULONG chars = entry->Link.Length / sizeof(WCHAR);
+        if (!sameGuid(&entry->Class, guid) || !(entry->Enabled || (flags & WK_GATE_INCLUDE_NONACTIVE)) || chars <= 4)
+            continue;
+        for (i = 4; i < chars; ++i) list[at++] = entry->Link.Buffer[i] < 0x80 ? (char)entry->Link.Buffer[i] : '?';
+        list[at++] = 0;
+    }
+    list[at] = 0;
+    return STATUS_SUCCESS;
+}
+
+/* A node stage 2 hosts: not removed, and a child its bus still reports. */
+static BOOLEAN gateHosted(const WK_NODE *node)
+{
+    return node->State != NODE_REMOVED && (!node->Parent || node->Present);
+}
+
+static ULONG gateState(UCHAR state)
+{
+    switch (state) {
+    case NODE_STARTED: return WK_GATE_NODE_STARTED;
+    case NODE_STOPPED: return WK_GATE_NODE_STOPPED;
+    case NODE_FAILED: return WK_GATE_NODE_FAILED;
+    default: return WK_GATE_NODE_NOT_STARTED;
+    }
+}
+
+static VOID copyId(char *target, const char *id)
+{
+    ULONG i;
+    for (i = 0; id[i] && i + 1 < WK_GATE_ID_CHARS; ++i) target[i] = id[i];
+    target[i] = 0;
+}
+
+/* The nodes stage 2 hosts and has not removed (section 3.6). Called in the
+ * caller's thread without blocking: the list changes only in WINWDM threads
+ * and CONFIGMG's callbacks, neither of which runs meanwhile. */
+ULONG WkPnpGateNodes(PVOID list, ULONG count)
+{
+    WK_GATE_NODE *out = list;
+    WK_NODE *node;
+    ULONG n = 0;
+    for (node = nodes; node; node = node->Next) {
+        if (!gateHosted(node)) continue;
+        if (out && n < count) {
+            WK_GATE_NODE *record = &out[n];
+            ULONG i;
+            for (i = 0; i < sizeof(*record); ++i) ((PUCHAR)record)[i] = 0;
+            record->State = gateState(node->State);
+            record->Flags = node->Capabilities.Removable ? WK_GATE_NODE_REMOVABLE : 0;
+            copyId(record->DeviceId, node->DeviceId);
+            if (node->Parent && node->Parent->State != NODE_REMOVED) copyId(record->ParentId, node->Parent->DeviceId);
+        }
+        ++n;
+    }
+    return n;
+}
+
+/* CONFIGMG's query, then its removal, of a node stage 2 hosts that has a
+ * devnode, one removal at a time; no other devnode of the system's
+ * (section 3.6, question 188). CONFIGMG calls the configuration handler,
+ * which drives the passes in this thread until each step is answered. */
+#define WK_CM_REMOVE_UI_NOT_OK 1UL     /* CM_QUERY_REMOVE_UI_NOT_OK, CM_REMOVE_UI_NOT_OK (CONFIGMG.H) */
+static BOOLEAN gateRemoving;
+
+NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
+{
+    WK_NODE *node;
+    WK_DEVNODE devnode;
+    ULONG result;
+    *configRet = 0;
+    if (!deviceId[0]) return STATUS_OBJECT_NAME_NOT_FOUND;
+    for (node = nodes; node; node = node->Next)
+        if (gateHosted(node) && node->Devnode && same(node->DeviceId, deviceId)) break;
+    if (!node) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (gateRemoving) return STATUS_DEVICE_BUSY;
+    gateRemoving = TRUE;
+    devnode = node->Devnode;
+    result = WkTree->QueryRemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    if (result == WK_CR_SUCCESS) result = WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    gateRemoving = FALSE;
+    plog("%s: removal asked through the gateway, CONFIGRET %lu", deviceId, result);
+    *configRet = result;
+    return STATUS_SUCCESS;
+}
 
 const WK_EXPORT WkPnpExports[] = {
     { "IoGetDeviceProperty", (PVOID)ioGetDeviceProperty },

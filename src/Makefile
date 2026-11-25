@@ -22,7 +22,7 @@ NASM ?= nasm
 #   mk/bld.mk   the SDK, the package and the media
 #   mk/gui.mk   the Win16 and Win32 programs built with Open Watcom
 
-.PHONY: all kernel sdk check fsdiag
+.PHONY: all kernel sdk check fsdiag kitload kitload-check
 all: kernel
 TARGET_IDS = 100 105 110 120 130
 NT_IMAGES = build/WINWDM.SYS $(foreach v,$(TARGET_IDS),build/W$(v).SYS)

@@ -115,7 +115,7 @@ On Windows 95 with the USB supplement, Microsoft's `NTKERN.VXD` hosts the devnod
 
 ### 3.12 Interfaces for Win32 programs
 
-`IoRegisterDeviceInterface` gives a link name `\??\WDMIF#<class guid>#<n>`, kept with its state in stage 2's name space and listed under `HKLM\System\CurrentControlSet\Control\WinWdm\Interfaces`. A Win32 program opens `\\.\WDMKIT` and asks the VxD, through `DeviceIoControl`, to open a link or an interface by name; the VxD sends `IRP_MJ_CREATE` to the device and returns a handle of its own, through which the program's later controls become `IRP_MJ_DEVICE_CONTROL` IRPs (buffered and direct, the caller's buffers locked with `_LinPageLock` for direct I/O) and its close becomes `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE`. The caller's thread waits on a VMM semaphore while a WINWDM thread runs the IRP. A program that opens a device's link with `CreateFile` directly, as on Windows 98, needs that call changed: question 41.
+`IoRegisterDeviceInterface` gives a link name `\??\WDMIF#<class guid>#<n>`, kept with its state in stage 2's name space and listed under `HKLM\System\CurrentControlSet\Control\WinWdm\Interfaces`. A Win32 program opens `\\.\WDMKIT` and asks the VxD, through `DeviceIoControl`, to open a link or an interface by name; the VxD sends `IRP_MJ_CREATE` to the device and returns a handle of its own, through which the program's later controls become `IRP_MJ_DEVICE_CONTROL` IRPs (buffered and direct, the caller's buffers locked with `_LinPageLock` for direct I/O) and its close becomes `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE`. The caller's thread waits on a VMM semaphore while a WINWDM thread runs the IRP. A program that opens a device's link with `CreateFile` directly, as on Windows 98, needs that call changed: question 41. The gateway is designed by record 0029 (proposed), which says how each control becomes an IRP, which names a program can reach and what the program changes; where the two differ (record 0029 copies direct I/O through system buffers rather than locking the caller's pages), record 0029 holds.
 
 ### 3.13 Windows 3.0, 3.1 and Windows for Workgroups 3.11
 
@@ -158,7 +158,7 @@ Each slice is committed with its host tests; the guest readings follow the slice
 7. The Windows 95 platform: thunks (`vxd_plat.asm`) and glue (`vxd_plat.c`); interrupts through VPICD (`vxd_irq.c`); the loader joined to the new tables.
 8. The Plug and Play manager on CONFIGMG and resident loading (`vxd_pnp.c`).
 9. Shutdown and power at `System_Exit`.
-10. Interfaces for Win32 programs (3.12).
+10. Interfaces for Win32 programs (3.12): design record 0029.
 11. The guest readings (section 5).
 
 ## 7. Provenance

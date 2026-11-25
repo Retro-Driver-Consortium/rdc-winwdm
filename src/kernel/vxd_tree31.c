@@ -299,6 +299,14 @@ static WK_CONFIGRET WK_CDECL reenumerateDevNode(WK_DEVNODE devnode, unsigned lon
     return WK_CR_SUCCESS;
 }
 
+/* Windows 3.x has no Win32 program to ask for a removal (record 0029,
+ * section 3.11): refused. */
+static WK_CONFIGRET WK_CDECL queryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
+{
+    (void)devnode; (void)flags;
+    return WK_CR_FAILURE;
+}
+
 const WK_TREE WkTree31 = {
     locateDevNode,
     getDeviceID,
@@ -312,6 +320,7 @@ const WK_TREE WkTree31 = {
     getDevNodeKey,
     getDevNodeStatus,
     reenumerateDevNode,
+    queryRemoveSubTree,
 };
 
 /* --------------------------------------------- handing a node over */

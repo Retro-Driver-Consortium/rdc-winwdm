@@ -79,6 +79,7 @@ VXDJMP _WkCmGetChild,            00330004h  ; _CONFIGMG_Get_Child
 VXDJMP _WkCmGetSibling,          00330005h  ; _CONFIGMG_Get_Sibling
 VXDJMP _WkCmGetDeviceID,         00330007h  ; _CONFIGMG_Get_Device_ID
 VXDJMP _WkCmCreateDevNode,       0033000Bh  ; _CONFIGMG_Create_DevNode
+VXDJMP _WkCmQueryRemoveSubTree,  0033000Ch  ; _CONFIGMG_Query_Remove_SubTree
 VXDJMP _WkCmRemoveSubTree,       0033000Dh  ; _CONFIGMG_Remove_SubTree
 VXDJMP _WkCmRegisterDeviceDriver, 0033000Eh ; _CONFIGMG_Register_Device_Driver
 VXDJMP _WkCmRegisterEnumerator,  0033000Fh  ; _CONFIGMG_Register_Enumerator

@@ -44,7 +44,7 @@ CHECK_TESTS += build/rt_test
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE
+    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -92,7 +92,7 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32CC) -wx -we -fo=build/rt_test.obj $<
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
-W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT
+W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
@@ -156,6 +156,12 @@ build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL3
 build/LOADTEST.EXE: qa/load_client.c | build
 	$(W32CC) -fo=build/load_client.obj $<
 	$(W32_CON) name $@ option map=build/LOADTEST.map file build/load_client.obj library $(RT32)
+
+# The Win32 client of the gateway's guest readings (WKGATE.SYS, mk/v95.mk;
+# design record 0029, section 5).
+build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
+	$(W32CC) -i=include -fo=build/gate_client.obj $<
+	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
 
 build/WAVETEST.EXE: qa/wave_client.c | build
 	$(W32CC) -fo=build/wave_client.obj $<

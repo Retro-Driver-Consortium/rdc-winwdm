@@ -383,6 +383,7 @@ static void libraryFolders(const char *name, const char *list[WK_LIB_FOLDERS + 1
 
 /* ------------------------------------------------------------- loader */
 
+#ifdef WK_KIT_LOAD                     /* WK_IOCTL_LOAD: test builds only (design record 0029, section 8) */
 static void noteMissing(PVOID context, const char *module, const char *name)
 {
     WK_LOAD_REPLY *r = context;
@@ -396,6 +397,7 @@ static void noteMissing(PVOID context, const char *module, const char *name)
     while (used < sizeof(r->MissingNames) && r->MissingNames[used]) ++used;
     if (used + n + 1 < sizeof(r->MissingNames)) { copy(r->MissingNames + used, line, n); r->MissingNames[used + n] = 0; }
 }
+#endif
 
 /* Map, relocate and link an image; each name not supplied is linked to a
  * stub and reported through note. *entry is the entry point. */
@@ -512,6 +514,7 @@ bad:
     return STATUS_INVALID_IMAGE_FORMAT;
 }
 
+#ifdef WK_KIT_LOAD                     /* WK_IOCTL_LOAD: test builds only (design record 0029, section 8) */
 static NTSTATUS NTAPI captureStatus(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     (void)device; (void)context;
@@ -629,3 +632,4 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
     WkResidentFree(r);
     return 1;
 }
+#endif

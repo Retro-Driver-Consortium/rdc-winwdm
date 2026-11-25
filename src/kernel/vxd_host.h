@@ -149,6 +149,19 @@ ULONG WK_CDECL WkPlatFileCall(WK_FILE_CALL *call);
 /* The Windows folder, ending in a backslash. */
 PCSTR WkPlatWindowsDirectory(VOID);
 
+/* The gateway (design record 0029). A caller's range, in the memory
+ * context of the Win32 thread that called: TRUE with its pages locked when
+ * it lies in the Win32 arenas and every page is present and user-accessible
+ * (and writable when write); FALSE with nothing locked otherwise. A
+ * semaphore a Win32 thread blocks on: made with no token, Wait takes one,
+ * Signal leaves one without blocking or switching. */
+BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write);
+VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes);
+ULONG WkPlatSemaphoreCreate(VOID);
+VOID WkPlatSemaphoreDestroy(ULONG semaphore);
+VOID WkPlatSemaphoreWait(ULONG semaphore);
+VOID WkPlatSemaphoreSignal(ULONG semaphore);
+
 /* ------------------------------------------------------------------ */
 /* The scheduler (vxd_sched.c)                                         */
 /* ------------------------------------------------------------------ */
@@ -379,6 +392,57 @@ VOID WkImageFileClose(ULONG handle);
 /* ------------------------------------------------------------------ */
 
 VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type);
+
+/* For the gateway (record 0029, sections 3.2, 3.5, 3.6). Resolve: an
+ * enabled interface whose link without its \??\ is name (ANSI, compared
+ * without case) gives its PDO, referenced, and its reference string ("" for
+ * none, the entry's own, valid while the PDO's reference is held);
+ * STATUS_OBJECT_NAME_NOT_FOUND otherwise. Interfaces: the links of class's
+ * interfaces without \??\, as ANSI strings each ended by a NUL and the list
+ * by a second; *needed the bytes of the whole list, written only when it
+ * fits. Nodes: up to count records of the nodes stage 2 hosts and has not
+ * removed (list NULL to count); returns how many there are. Remove: the
+ * node of that device id removed through CONFIGMG's query and removal;
+ * *configRet CONFIGMG's answer. */
+NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference);
+NTSTATUS WkPnpGateInterfaces(const VOID *guid, ULONG flags, PCHAR list, ULONG bytes, PULONG needed);
+ULONG WkPnpGateNodes(PVOID list, ULONG count);
+NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet);
+
+/* ------------------------------------------------------------------ */
+/* The gateway (vxd_gate.c, design record 0029)                        */
+/* ------------------------------------------------------------------ */
+
+/* DIOCParams (the 98 SE DDK's VWIN32.H): twelve doublewords. The addresses
+ * are the caller's, in the caller's memory context. */
+typedef struct {
+    ULONG Internal1, VMHandle, Internal2, Code;
+    ULONG_PTR In; ULONG InBytes;
+    ULONG_PTR Out; ULONG OutBytes;
+    ULONG_PTR Returned, Overlapped;
+    ULONG Device, Process;             /* hDevice, tagProcess */
+} WK_DIOC;
+#define WK_DIOC_OPEN  0UL               /* DIOC_OPEN, DIOC_CLOSEHANDLE (VMM.H) */
+#define WK_DIOC_CLOSE 0xFFFFFFFFUL
+/* WkGateControl's answer when the call is the kit's, not the gateway's. */
+#define WK_GATE_PASS 0xFFFFFFFFUL
+/* A W32_DEVICEIOCONTROL call: a Win32 error (0 for success) or WK_GATE_PASS.
+ * DIOC_OPEN and DIOC_CLOSEHANDLE are seen and always passed on. */
+ULONG WkGateControl(WK_DIOC *p);
+ULONG WK_CDECL WkStage2Control(WK_DIOC *p);   /* called from vxd.asm */
+
+/* For the gateway (vxd_file.c, vxd_hio.c). OpenDevice: a file object for
+ * the top of device's stack and IRP_MJ_CREATE as a program's CreateFile
+ * makes it (access mapped, SYNCHRONIZE added, FILE_OPEN, synchronous,
+ * sharing read and write, UserMode) with that file name (NULL for none),
+ * waited for, in a WINWDM thread; its CLEANUP and CLOSE reserved; closed
+ * told once CLOSE has been sent; *granted the mask the CREATE carried.
+ * CleanupDevice: IRP_MJ_CLEANUP for it, once, waited for; IRP_MJ_CLOSE
+ * follows at its last reference. */
+NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULONG access,
+    VOID (*closed)(PVOID context), PVOID context, PVOID *file, PULONG granted);
+VOID WkFileCleanupDevice(PVOID file);   /* a FILE_OBJECT WkFileOpenDevice gave */
+BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 
 /* ------------------------------------------------------------------ */
 /* The export tables                                                   */

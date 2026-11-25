@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <ucontext.h>
 #include "vxd_pnp.h"
+#include "wk_gate.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -261,6 +262,42 @@ WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
     ++subtreesRemoved;
     terminate(devnode);
     return WK_CR_SUCCESS;
+}
+/* CONFIGMG's query of a removal (record 0029, section 3.6): CONFIG_TEST
+ * with CAN_REMOVE to the subtree, children first; a refusal is a veto,
+ * and the subtree is told CONFIG_TEST_FAILED. */
+static int queryRemoves;
+static WK_CONFIGRET queryTree(WK_DEVNODE handle)
+{
+    int i;
+    DEVNODE_ *d = dn(handle);
+    WK_CONFIGRET result;
+    for (i = 0; i < devnodeCount; ++i)
+        if (devnodes[i].Parent == handle && !devnodes[i].Removed) {
+            result = queryTree((WK_DEVNODE)(i + 1));
+            if (result != WK_CR_SUCCESS) return result;
+        }
+    if (!d->Handler) return WK_CR_SUCCESS;
+    result = d->Handler(WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE, handle, d->Ref, 0);
+    return result == WK_CR_SUCCESS ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
+}
+static void testFailed(WK_DEVNODE handle)
+{
+    int i;
+    DEVNODE_ *d = dn(handle);
+    for (i = 0; i < devnodeCount; ++i)
+        if (devnodes[i].Parent == handle && !devnodes[i].Removed) testFailed((WK_DEVNODE)(i + 1));
+    if (d->Handler) d->Handler(WK_CONFIG_TEST_FAILED, WK_CONFIG_TEST_CAN_REMOVE, handle, d->Ref, 0);
+}
+WK_CONFIGRET WkCmQueryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
+{
+    WK_CONFIGRET result;
+    (void)flags;
+    ++queryRemoves;
+    if (!dn(devnode) || dn(devnode)->Removed) return WK_CR_INVALID_DEVNODE;
+    result = queryTree(devnode);
+    if (result != WK_CR_SUCCESS) testFailed(devnode);
+    return result;
 }
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
@@ -709,6 +746,85 @@ static NTSTATUS NTAPI seenCall(PVOID structure, PVOID context)
 static int sameString(const UNICODE_STRING *a, const UNICODE_STRING *b)
 {
     return a->Length == b->Length && !memcmp(a->Buffer, b->Buffer, a->Length);
+}
+
+/* The gateway's calls (design record 0029, sections 3.2, 3.5 and 3.6): the
+ * interfaces as programs get them, an interface found by its own entry, the
+ * nodes stage 2 hosts, and a removal through CONFIGMG's query and removal. */
+static void gatewayCalls(void)
+{
+    static const GUID three = { 0x33333333, 0x2222, 0x3333, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    REGISTER_INTERFACE registerInterface = (REGISTER_INTERFACE)WkLoaderLookupTest("IoRegisterDeviceInterface");
+    SET_INTERFACE set = (SET_INTERFACE)WkLoaderLookupTest("IoSetDeviceInterfaceState");
+    static WCHAR refText[] = u"pin";
+    UNICODE_STRING ref = { 6, 8, refText }, l1, l2;
+    WK_DEVNODE root, child, foreign;
+    PDEVICE_OBJECT f[3], pdo, found = NULL;
+    PCSTR reference = NULL;
+    char list[512], name[160], rootId[200], childId[200];
+    WK_GATE_NODE nodes[16];
+    ULONG needed = 0, n, i, configRet = 99, removedBefore;
+    int sawRoot = 0, sawChild = 0;
+    startController(&root, f, 0);
+    child = childOf(root);
+    pdo = ext(f[0])->Lower;
+    strcpy(rootId, dn(root)->Id);
+    strcpy(childId, dn(child)->Id);
+    CHECK(registerInterface(pdo, &three, NULL, &l1) == STATUS_SUCCESS);
+    CHECK(registerInterface(pdo, &three, &ref, &l2) == STATUS_SUCCESS);
+    CHECK(set(&l2, TRUE) == STATUS_SUCCESS);
+    drain();
+    /* Interfaces: the enabled one, without \??\, in ANSI, the list ended by
+     * a second NUL; too short a buffer gets the length and nothing else. */
+    memset(list, '.', sizeof(list));
+    CHECK(WkPnpGateInterfaces(&three, 0, list, 4, &needed) == STATUS_SUCCESS && needed == (ULONG)(l2.Length / 2 - 4 + 2) &&
+          list[0] == '.');
+    CHECK(WkPnpGateInterfaces(&three, 0, list, sizeof(list), &needed) == STATUS_SUCCESS);
+    for (i = 0; i + 4 < l2.Length / 2u; ++i) name[i] = (char)l2.Buffer[i + 4];
+    name[i] = 0;
+    CHECK(!strcmp(list, name) && !list[strlen(name) + 1] && !strncmp(name, "WDMIF#{33333333", 15) &&
+          !strcmp(name + strlen(name) - 4, "\\pin"));
+    CHECK(WkPnpGateInterfaces(&three, WK_GATE_INCLUDE_NONACTIVE, list, sizeof(list), &needed) == STATUS_SUCCESS &&
+          needed == (ULONG)((l1.Length / 2 - 4 + 1) + (l2.Length / 2 - 4 + 1) + 1));
+    /* Resolved by its entry, without case; the disabled one not. */
+    for (i = 0; name[i]; ++i) if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + 32);
+    CHECK(WkPnpGateResolve(name, &found, &reference) == STATUS_SUCCESS && found == pdo && !strcmp(reference, "pin"));
+    if (found) WkObjectDereference(found);
+    for (i = 0; i + 4 < l1.Length / 2u; ++i) name[i] = (char)l1.Buffer[i + 4];
+    name[i] = 0;
+    CHECK(WkPnpGateResolve(name, &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(WkPnpGateResolve("WDMIF#nothing", &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* The nodes: the controller with its id, the child with its parent's. */
+    n = WkPnpGateNodes(NULL, 0);
+    CHECK(n >= 2 && n <= 16 && WkPnpGateNodes(nodes, 16) == n);
+    for (i = 0; i < n && i < 16; ++i) {
+        if (!strcmp(nodes[i].DeviceId, rootId)) sawRoot = nodes[i].State == WK_GATE_NODE_STARTED && !nodes[i].ParentId[0];
+        if (!strcmp(nodes[i].DeviceId, childId)) sawChild = nodes[i].State == WK_GATE_NODE_STARTED && !strcmp(nodes[i].ParentId, rootId);
+    }
+    CHECK(sawRoot && sawChild);
+    /* No removal of an unknown or foreign devnode. */
+    foreign = newDevnode("ROOT\\FOREIGN\\0000", 0);
+    CHECK(WkPnpGateRemove("ROOT\\FOREIGN\\0000", &configRet) == STATUS_OBJECT_NAME_NOT_FOUND && !dn(foreign)->Removed);
+    CHECK(WkPnpGateRemove("NOSUCH\\ID", &configRet) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(WkPnpGateRemove("", &configRet) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* A veto: the query refused by the stack, nothing removed. */
+    queryRemoves = 0;
+    ext(f[0])->VetoRemove = 1;
+    CHECK(WkPnpGateRemove(rootId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_REMOVE_VETOED);
+    ext(f[0])->VetoRemove = 0;
+    drain();
+    CHECK(queryRemoves == 1 && !dn(root)->Removed && WkPnpGateNodes(NULL, 0) == n);
+    /* The removal: the query, then the removal, the controller and its
+     * child gone from the nodes, the interface's name with them. */
+    removedBefore = (ULONG)subtreesRemoved;
+    CHECK(WkPnpGateRemove(rootId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_SUCCESS);
+    drain();
+    CHECK(queryRemoves == 2 && (ULONG)subtreesRemoved > removedBefore && dn(root)->Removed && dn(child)->Removed);
+    CHECK(WkPnpGateNodes(NULL, 0) == n - 2);
+    CHECK(WkPnpGateRemove(rootId, &configRet) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(WkPnpGateInterfaces(&three, 0, list, sizeof(list), &needed) == STATUS_SUCCESS && needed == 1 && !list[0]);
+    WkPoolFree(l1.Buffer);
+    WkPoolFree(l2.Buffer);
 }
 
 static void interfacesAndNotification(void)
@@ -1202,6 +1318,9 @@ int main(void)
     interfacesAndNotification();
     removals[0] = 0;
     strcpy(removals, "cr");
+    gatewayCalls();
+    removals[0] = 0;
+    strcpy(removals, "cr");
     /* The load check: an image that stores at FS:[0] is mapped and not run,
      * but where its software key allows it, at its first load (record 0007). */
     {
@@ -1251,6 +1370,6 @@ int main(void)
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
            "shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "
-           "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices.\n", checks);
+           "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices, the gateway's interfaces, nodes and removal.\n", checks);
     return 0;
 }

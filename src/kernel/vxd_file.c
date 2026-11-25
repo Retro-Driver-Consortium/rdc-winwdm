@@ -76,6 +76,9 @@ typedef struct {
     ULONG Handle;                      /* IFSMgr's */
     WK_FILE_REQUEST *Close;            /* reserved at the open (section 3.8) */
     PIRP Teardown[2];                  /* a hosted device's CLEANUP and CLOSE, reserved at the open */
+    VOID (*Closed)(PVOID context);     /* the gateway's, told once CLOSE has been sent (record 0029) */
+    PVOID ClosedContext;
+    KPROCESSOR_MODE Mode;              /* the CREATE's, given to its CLEANUP and CLOSE too */
     WORK_QUEUE_ITEM Later;             /* their sending, where the last reference cannot wait */
     char Path[WK_PATH_BYTES];
 } WK_FILE;
@@ -427,18 +430,22 @@ static BOOLEAN mayWait(VOID)
 /* ------------------------------------------------------------------ */
 
 /* A hosted device's IRP_MJ_CLEANUP and IRP_MJ_CLOSE, the IRPs reserved at
- * the open, sent and waited for; Opened cleared. */
+ * the open, sent and waited for; Opened cleared. A CLEANUP already sent
+ * (WkFileCleanupDevice) is not sent again. */
 static VOID teardown(WK_FILE *file)
 {
     static const UCHAR majors[2] = { IRP_MJ_CLEANUP, IRP_MJ_CLOSE };
     ULONG i;
     for (i = 0; i < 2; ++i) {
         PIRP irp = file->Teardown[i];
-        PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(irp);
+        PIO_STACK_LOCATION next;
+        if (!irp) continue;
+        next = IoGetNextIrpStackLocation(irp);
         file->Teardown[i] = NULL;
         next->MajorFunction = majors[i];
         next->FileObject = &file->File;
         irp->Tail.Overlay.OriginalFileObject = &file->File;
+        irp->RequestorMode = file->Mode;
         irp->IoStatus.Status = STATUS_SUCCESS;
         WkIoSendAndWait(file->File.DeviceObject, irp);
         WvIoFreeIrp(irp);
@@ -497,6 +504,7 @@ static VOID removeFile(PVOID body)
             if (file->Teardown[i]) WvIoFreeIrp(file->Teardown[i]);
         if (device) WkObjectDereference(device);
         if (file->File.RelatedFileObject) WkObjectDereference(file->File.RelatedFileObject);
+        if (file->Closed) file->Closed(file->ClosedContext);
     }
     WkPoolFree(file->Name);
 }
@@ -696,7 +704,7 @@ static PDEVICE_OBJECT resolveDevice(PCUNICODE_STRING name, UNICODE_STRING *rest)
 
 static NTSTATUS openHostedFile(PDEVICE_OBJECT device, WK_FILE *related, PCUNICODE_STRING rest, ACCESS_MASK g,
     ULONG attributes, ULONG share, ULONG disposition, ULONG options, PLARGE_INTEGER allocation,
-    ULONG_PTR *information, WK_FILE **result)
+    KPROCESSOR_MODE mode, ULONG_PTR *information, WK_FILE **result)
 {
     PDEVICE_OBJECT top = WvIoGetAttachedDevice(device);
     IO_SECURITY_CONTEXT security;
@@ -738,6 +746,7 @@ static NTSTATUS openHostedFile(PDEVICE_OBJECT device, WK_FILE *related, PCUNICOD
     next = IoGetNextIrpStackLocation(irp);
     next->MajorFunction = IRP_MJ_CREATE;
     next->FileObject = &file->File;
+    irp->RequestorMode = mode;
     next->Parameters.Create.SecurityContext = &security;
     next->Parameters.Create.Options = (disposition << 24) | (options & 0x00FFFFFF);
     next->Parameters.Create.FileAttributes = (USHORT)attributes;
@@ -832,14 +841,14 @@ static NTSTATUS create(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
         if (!related) status = STATUS_INVALID_HANDLE;
         else if (related->System) status = STATUS_INVALID_PARAMETER;
         else status = openHostedFile(related->File.DeviceObject, related, attributes->ObjectName, g, fileAttributes,
-                                     share, disposition, options, allocation, &information, &file);
+                                     share, disposition, options, allocation, KernelMode, &information, &file);
         if (related) WkObjectDereference(related);
     } else {
         UNICODE_STRING rest;
         PDEVICE_OBJECT device = resolveDevice(attributes->ObjectName, &rest);
         if (device)
             status = openHostedFile(device, NULL, &rest, g, fileAttributes, share, disposition, options, allocation,
-                                    &information, &file);
+                                    KernelMode, &information, &file);
         else
             status = openSystemFile(attributes->ObjectName, g, fileAttributes, share, disposition, options,
                                     allocation, &information, &file);
@@ -991,6 +1000,56 @@ static NTSTATUS NTAPI zwQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK ios
     iosb->Status = status;
     iosb->Information = written;
     return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* For the gateway (design record 0029)                                */
+/* ------------------------------------------------------------------ */
+
+/* A program's open of a hosted device through \\.\WDMKIT, as NT's I/O
+ * manager makes a CreateFile of a device: the access's generic rights
+ * turned into the file rights and SYNCHRONIZE added, FILE_OPEN, a
+ * synchronous non-directory open, sharing read and write, RequestorMode
+ * UserMode (section 3.2). Its CLEANUP and CLOSE are reserved here, as for
+ * every hosted file; closed is told once CLOSE has been sent. */
+NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULONG access,
+    VOID (*closed)(PVOID context), PVOID context, PVOID *result, PULONG grantedAccess)
+{
+    static const UNICODE_STRING none = { 0, 0, NULL };
+    ACCESS_MASK g = granted(access) | SYNCHRONIZE;
+    ULONG_PTR information = 0;
+    WK_FILE *file = NULL;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (WkSchedWaitObject != waitObject) WkSchedWaitObject = waitObject;
+    status = openHostedFile(device, NULL, fileName ? fileName : &none, g, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, UserMode, &information, &file);
+    if (!NT_SUCCESS(status)) return status;
+    file->Closed = closed;
+    file->Mode = UserMode;
+    file->ClosedContext = context;
+    *result = &file->File;
+    *grantedAccess = g;
+    return status;
+}
+
+/* IRP_MJ_CLEANUP when the program's handle closes, once, with the IRP
+ * reserved at the open; CLOSE follows at the last reference. */
+VOID WkFileCleanupDevice(PVOID object)
+{
+    WK_FILE *file = (WK_FILE *)object;
+    PIRP irp = file->Teardown[0];
+    PIO_STACK_LOCATION next;
+    if (!irp || !file->Opened || file->System) return;
+    file->Teardown[0] = NULL;
+    next = IoGetNextIrpStackLocation(irp);
+    next->MajorFunction = IRP_MJ_CLEANUP;
+    next->FileObject = &file->File;
+    irp->Tail.Overlay.OriginalFileObject = &file->File;
+    irp->RequestorMode = file->Mode;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    WkIoSendAndWait(file->File.DeviceObject, irp);
+    WvIoFreeIrp(irp);
 }
 
 const WK_EXPORT WkFileExports[] = {
