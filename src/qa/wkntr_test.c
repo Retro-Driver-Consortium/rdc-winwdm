@@ -60,8 +60,17 @@ static void fUnlock(void *c) { (void)c; held = 0; pthread_mutex_unlock(&mutex); 
 static void fKick(void *c) { (void)c; out(); sys.kicks++; }
 static const WKN_HOST_INTERFACE *fFind(void *c) { (void)c; out(); return ++sys.findTries > sys.findAfter ? &hostTable : 0; }
 static void fRelease(void *c) { (void)c; out(); sys.released++; }
-/* A sleep lets the timer run: what an issuer left to WkTrDrain is given. */
-static void fSleep(void *c, unsigned ms) { (void)c; out(); sys.slept += ms; if (sys.realSleep) nap(1000); if (sys.t) WkTrDrain(sys.t); }
+static void markStopWaiting(void);
+/* A sleep lets the timer run: what an issuer left to WkTrDrain is given.
+ * In stop-race a sleep is the halt's wait for the issuer, marked as such. */
+static void fSleep(void *c, unsigned ms)
+{
+    (void)c;
+    out();
+    sys.slept += ms;
+    if (sys.realSleep) { markStopWaiting(); nap(1000); }
+    if (sys.t) WkTrDrain(sys.t);
+}
 static void logf_(const char *text)
 {
     size_t n = strlen(sys.log);
@@ -175,7 +184,16 @@ static unsigned long hClaim(int instance, int hasNumber, unsigned number, int ex
     return WKN_SUCCESS;
 }
 
-static void hRelease(int instance) { out(); host.releases++; host.releasedId = instance; host.let = 1; }
+static pthread_mutex_t ev;
+static void hRelease(int instance)
+{
+    out();
+    pthread_mutex_lock(&ev);
+    host.releases++;
+    pthread_mutex_unlock(&ev);
+    host.releasedId = instance;
+    host.let = 1;
+}
 
 static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *buffer, unsigned long length,
     unsigned long *done, unsigned long *needed, void *cookie)
@@ -937,42 +955,76 @@ static void freshRound(void)
 
 /* The halt while the timer's issuer is inside the host's Request: the
  * release waits for it, and nothing reaches the host after the release. */
-static volatile int paused, resume;
+/* The events of stop-race, each set under ev and waited for with a bound. */
+static pthread_mutex_t ev = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t evc = PTHREAD_COND_INITIALIZER;
+static int entered, resumed, stopWaiting, stopDone;
+
+static void setEvent(int *flag)
+{
+    pthread_mutex_lock(&ev);
+    *flag = 1;
+    pthread_cond_broadcast(&evc);
+    pthread_mutex_unlock(&ev);
+}
+
+static void markStopWaiting(void) { setEvent(&stopWaiting); }
+
+/* Nonzero once *flag is set, 0 after ms milliseconds without it. */
+static int waitEvent(int *flag, long ms)
+{
+    struct timespec until;
+    int set;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&ev);
+    while (!*flag && pthread_cond_timedwait(&evc, &ev, &until) == 0) {}
+    set = *flag;
+    pthread_mutex_unlock(&ev);
+    return set;
+}
+
+/* The issuer held inside the host's Request until the test resumes it. */
 static void pauseHere(unsigned long oid)
 {
     (void)oid;
-    paused = 1;
-    while (!resume) nap(1000);
+    setEvent(&entered);
+    waitEvent(&resumed, 10000);
 }
 static void *drainThread(void *arg) { (void)arg; WkTrDrain(tr); return 0; }
-static void *stopThread(void *arg) { (void)arg; WkTrStop(tr); return 0; }
+static void *stopThread(void *arg) { (void)arg; WkTrStop(tr); setEvent(&stopDone); return 0; }
 
 static void stopRace(void)
 {
     pthread_t a, b;
-    int i, releasesWhilePaused;
+    int releases, done;
     started("stop-race", 4, 0);
     host.doneInside = 1;
     CHECK(set32(WKT_OID_GEN_CURRENT_PACKET_FILTER, 0x0B) == WKN_SUCCESS);
     host.client->Withdrawn(host.client->Context);
     host.handle = (void *)0xEE0E;
     host.client->Returned(host.client->Context, host.handle);   /* a share given, the rest left to the timer */
+    entered = resumed = stopWaiting = stopDone = 0;
     sys.realSleep = 1;
-    paused = resume = 0;
     host.onRequest = pauseHere;
-    pthread_create(&a, 0, drainThread, 0);
-    for (i = 0; i < 5000 && !paused; ++i) nap(1000);
-    CHECK(paused);
-    pthread_create(&b, 0, stopThread, 0);
-    nap(100000);
-    releasesWhilePaused = host.releases;
-    resume = 1;
-    pthread_join(a, 0);
-    pthread_join(b, 0);
-    CHECK(releasesWhilePaused == 0);     /* the release waited for the issuer */
+    CHECK(pthread_create(&a, 0, drainThread, 0) == 0);
+    CHECK(waitEvent(&entered, 5000));    /* the timer's issuer inside Request */
+    CHECK(pthread_create(&b, 0, stopThread, 0) == 0);
+    CHECK(waitEvent(&stopWaiting, 5000));    /* the halt waiting for the issuer */
+    pthread_mutex_lock(&ev);
+    releases = host.releases;
+    done = stopDone;
+    pthread_mutex_unlock(&ev);
+    CHECK(releases == 0 && !done);       /* not released while the issuer is in the host */
+    setEvent(&resumed);
+    CHECK(pthread_join(a, 0) == 0);
+    CHECK(waitEvent(&stopDone, 5000));
+    CHECK(pthread_join(b, 0) == 0);
+    sys.realSleep = 0;
     CHECK(host.releases == 1 && sys.released == 1);
     WkTrDrain(tr);
-    sys.realSleep = 0;
     common();
 }
 
