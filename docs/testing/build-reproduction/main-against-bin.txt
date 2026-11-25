@@ -1,24 +1,24 @@
-AUDIO/KS.SYS                58697  same bytes  263674ee5d0171b844a2c06177a3d855d95de190249145a31a79f43f836df192
-AUDIO/PORTCLS.SYS           69255  same bytes  9c5b7daf31249ea9a41bef85056fffb0141e153c92ae4c51b3fa488fc39a37ca
-DESKTOP/SETUP.EXE          442378  DIFFERS: built 473883 bytes, 342527 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x9b, 0x23f, 0x18018, 0x18019, 0x1801c ...); built d77f2c83eaedf688bc7acbb56febb94ed93d0bc20e7886430cd69baa6d5dad5a
+AUDIO/KS.SYS                58697  DIFFERS: built 58974 bytes, 2928 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0x180, 0x1a8, 0x23f, 0x1de0 ...); built 959423904d6372a4d5178f3169092d277deb5588364f27afb240b05f41792343
+AUDIO/PORTCLS.SYS           69255  DIFFERS: built 69892 bytes, 3911 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0x180, 0x1d0, 0x267, 0x20e0 ...); built 98388064d628d7cad7b5102950e0f430ae39477996978dc88f860735c7b0032f
+DESKTOP/SETUP.EXE          442378  DIFFERS: built 475190 bytes, 342570 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x9b, 0x23f, 0x18018, 0x18019, 0x1801c ...); built f2675beabf25085b8750eea25a3f03c33cedc2f8aac5e3302f83921dccc3cea1
 FEAUDIO/QEMUAUD.INF           751  same bytes  4ee8594a39721cf6f9df743a8e3405b918928d82439f126ccb0aef8fa5fd2c2d
-HOST/HOSTCTL.EXE            67584  DIFFERS: built 67584 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 4a8705c172b17ff5ccf15a4a8a995c2506f1d844abfca0c5303a7fe4bd574d33
-HOST/WAVETEST.EXE           45056  DIFFERS: built 45056 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 2c490626e6cc666cd75dfae280f04d6bb77fd65045b0a8e8b4328d5bd375ca20
-HOST/WDMHOST.SYS           184320  same bytes  0426c20b6bc05ed62103d4e901e8e09876b5bd619bf0a8fd9a7bbdcdb15e19eb
-HOST/WDMWAVE.DLL            35840  DIFFERS: built 36352 bytes, 32168 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x9d, 0xa9, 0xb1, 0xd1, 0xd8 ...); built 5bffc5d09e0ddfcd24a210359b067b027d87fcc5a7fe507db63228f8cc4d53ce
-KITCHK.EXE                  33280  DIFFERS: built 33280 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 59a6f445739f89a9d88b44c3571b84ee96a7b5f052149bdb279cf84916bf498f
-libwinwdm-vmm.a              9296  same bytes  69fc397173c5d1f7bedb010284d87bca104d882421c3021c2b739cc44bbf034b
-libwinwdm.a                 11300  same bytes  9e20e56568b07c6661315f917db6542fd8014a288cf6c225fd13a0387b5ec40c
-NT3/INFO.EXE                34304  DIFFERS: built 34304 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x8004, 0x8005, 0x8006, 0x8024, 0x8025 ...); built 85dc57bff6ec47e042508bba9404918bcd717c5a5dc01142a77c66631f7db213
-NT3/SETUP.EXE               44032  DIFFERS: built 44032 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0xa604, 0xa605, 0xa606, 0xa624, 0xa625 ...); built 968b8720386bbd91f93519b74a22c099d5ab05818f82807142297a8806ccda46
-NT3/UNINST.EXE              43520  DIFFERS: built 43520 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0xa404, 0xa405, 0xa406, 0xa424, 0xa425 ...); built d828c0a467536cb7f208615fc8916aff738f2d73f11671628712a55491e4e2c7
-NT3/W100.SYS                42504  same bytes  6ee13ee168d49366b0b679a69d64d6f2db03dd1432eb7fd8701914735b177b0d
-NT3/W105.SYS                42504  same bytes  e3292ee9ed6236ef7803ed088f34fdf24d93468503c6a85441608e6e47b02b4d
-NT3/W110.SYS                42504  same bytes  81b24e38a44efd35efa9733566ceeb0d20bbb8857775e32df0d6a125ba7d0e08
-NT3/W120.SYS                42504  same bytes  9c525cd9a6838b149b03ac6872172d3c4352620bddf09b40b1afefba1b22c3b9
-NT3/W130.SYS                42504  same bytes  9dc2eb021642ad1217016c97c8b180caea6370f4504311491d5628e27ac04e9d
-NT3/WINWDM.SYS              42504  same bytes  d8f400df936d03a7881e72900e1a87fd5155325c6861046b067927f5a3bad90c
-USB/USBD.SYS                23688  same bytes  9914656b58160a0ab1843b1d853a99acc4435cdad2ad7891ae2ead55bd731a73
+HOST/HOSTCTL.EXE            67584  DIFFERS: built 67584 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 4d415eca69257c261b2ee7805eb102d966d6c0571f96b647e6ba7870ac17ee57
+HOST/WAVETEST.EXE           45056  DIFFERS: built 45056 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 234b40f13de408ace0898a0efe9d2b1271bb8f1825c86658baf259961fd5d99a
+HOST/WDMHOST.SYS           184320  DIFFERS: built 184320 bytes, 5590 byte(s) differ in the common length (0x9b, 0xd8, 0xd9, 0x180, 0x1d0, 0x23f, 0x10b5, 0x10b8 ...); built 1c34494be0508bcc2d8399570340718b141eb9dcb12421752085c2778ac653b1
+HOST/WDMWAVE.DLL            35840  DIFFERS: built 36352 bytes, 32168 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x9d, 0xa9, 0xb1, 0xd1, 0xd8 ...); built a73187a927d1181dca9243b83f0832775aeec09778aa01fb22ff8206c4e4056c
+KITCHK.EXE                  33280  DIFFERS: built 33280 bytes, 3 byte(s) differ in the common length (0x88, 0x89, 0x8a); built 4f641f0ef30a22785513b24bc615b78b96cbd038c36131aba7427f3f2e440548
+libwinwdm-vmm.a              9296  DIFFERS: built 10016 bytes, 4393 byte(s) differ in the common length (0xb2, 0xb3, 0xb6, 0xb7, 0xba, 0xbb, 0xbe, 0xbf ...); built 8d9fe6d211c55a32fabd434e97d6e65c76f0a939f4b666e39b689915d81cd603
+libwinwdm.a                 11300  DIFFERS: built 12002 bytes, 5966 byte(s) differ in the common length (0xb2, 0xb3, 0xb6, 0xb7, 0xba, 0xbb, 0xbe, 0xbf ...); built 42301d5e03b202a3c6ed2014d4201d4ed6adab232f70d41204cb3ef38c6e7726
+NT3/INFO.EXE                34304  DIFFERS: built 34304 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0x8004, 0x8005, 0x8006, 0x8024, 0x8025 ...); built 7aaed57cf58b5f148a6cbf646889b2c9323c45323739487c80068a26bc78d9bd
+NT3/SETUP.EXE               44032  DIFFERS: built 44032 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0xa604, 0xa605, 0xa606, 0xa624, 0xa625 ...); built 1b94eb877316a0d81bc6f0ae28ba21f0f45cece166444f059e71d202ed2a43c1
+NT3/UNINST.EXE              43520  DIFFERS: built 43520 bytes, 21 byte(s) differ in the common length (0x88, 0x89, 0x8a, 0xa404, 0xa405, 0xa406, 0xa424, 0xa425 ...); built 630f2b28bcdec551b93d0a2eb2040e8d8a374ce097b711ef3539d32e80ea0f73
+NT3/W100.SYS                42504  DIFFERS: built 43753 bytes, 7826 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0xda, 0x180, 0x1a8, 0x217 ...); built 51af805f2f3d8f4a2c8a05fc6d111248c8650229afd5c39605905e718b88bce8
+NT3/W105.SYS                42504  DIFFERS: built 43753 bytes, 7826 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0xda, 0x180, 0x1a8, 0x217 ...); built f1cfa971562c3d0bc60111b89b9aeb1d25174baef36040749f500eba466bb450
+NT3/W110.SYS                42504  DIFFERS: built 43753 bytes, 7826 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0xda, 0x180, 0x1a8, 0x217 ...); built e8943f8474f23a750adeb74058a109ce76ca498c13f21ce906d68f47b0b34243
+NT3/W120.SYS                42504  DIFFERS: built 43753 bytes, 7826 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0xda, 0x180, 0x1a8, 0x217 ...); built 7db188d3aa92c9c50a809fde1b9cf0179a16b0b513744d67a8d41ad0fdff1103
+NT3/W130.SYS                42504  DIFFERS: built 43753 bytes, 7825 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0x180, 0x1a8, 0x217, 0x3f98 ...); built dd7cd0ad1cecbef64cac3da5e0ea0897459b33062182d7dc1c9d33bd07cf44e4
+NT3/WINWDM.SYS              42504  DIFFERS: built 43753 bytes, 7826 byte(s) differ in the common length (0x90, 0x9b, 0xd8, 0xd9, 0xda, 0x180, 0x1a8, 0x217 ...); built 3f7170763f4c677823a0a0eb51b9fba097ee60bda3a1d9f6dcec721807a1e0b8
+USB/USBD.SYS                23688  DIFFERS: built 28079 bytes, 2734 byte(s) differ in the common length (0x86, 0x8d, 0x90, 0x9b, 0xd1, 0xd8, 0xd9, 0xda ...); built 20137609eb5b5e7d940580e2a35b207a9929fdf928223aeb1917862d31c49ff4
 WIN3/INFO.EXE                7026  DIFFERS: built 7032 bytes, 5676 byte(s) differ in the common length (0xa0, 0xb8, 0xc0, 0xc8, 0xda, 0xe6, 0xfa, 0x13d ...); built 9e25ae49bc4dad5c53091c950c13d9f76e48f8f5fb776426c0ef95488cf18622
 WIN3/SETUP.EXE              28878  DIFFERS: built 28886 bytes, 25632 byte(s) differ in the common length (0xa0, 0xb8, 0xc0, 0xc8, 0xda, 0xe6, 0xfa, 0x149 ...); built 96c1cd9a78f2f07470692e2b3ebb532d8259e2b901861b87245253832fa173dc
 WIN3/UNINST.EXE             28498  DIFFERS: built 28506 bytes, 25411 byte(s) differ in the common length (0xa0, 0xb8, 0xc0, 0xc8, 0xda, 0xe6, 0xfa, 0x14a ...); built 761f754da1bf7d7596d09acc46620bdf9c01cab65f30b98b899b87dd26ec511f
@@ -28,4 +28,4 @@ WIN3/W110.386               19457  DIFFERS: built 26305 bytes, 18386 byte(s) dif
 WIN3/W120.386               19457  DIFFERS: built 26305 bytes, 18386 byte(s) differ in the common length (0x94, 0xac, 0xad, 0xb0, 0xb1, 0xb8, 0xd0, 0xd8 ...); built 499ef7fc284f8ef5dff2be1f6410c15b26845502399439cfdf167542d6cf206e
 WIN3/W130.386               19457  DIFFERS: built 26305 bytes, 18386 byte(s) differ in the common length (0x94, 0xac, 0xad, 0xb0, 0xb1, 0xb8, 0xd0, 0xd8 ...); built 4a2f6a0b87b15643f9ed70835f070811bf5876260234be1726688d871f5cdc7e
 WIN3/WINWDM.386             19457  DIFFERS: built 26305 bytes, 18386 byte(s) differ in the common length (0x94, 0xac, 0xad, 0xb0, 0xb1, 0xb8, 0xd0, 0xd8 ...); built 3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea
-WINWDM.IMA                1474560  DIFFERS: built 1474560 bytes, 1150133 byte(s) differ in the common length (0xa, 0x27, 0x28, 0x29, 0x2a, 0x7f2, 0x7f3, 0x807 ...); built be1bbccd6a77e28fcd9122fb4f1243d41e6aca7c9e150a2b9d8a1445308e6cca
+WINWDM.IMA                1474560  DIFFERS: built 1474560 bytes, 1156768 byte(s) differ in the common length (0xa, 0x27, 0x28, 0x29, 0x2a, 0x7f2, 0x7f3, 0x807 ...); built be338d0045f58b9861439adccf15133280375fed15d582584973b271969bc609
