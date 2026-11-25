@@ -154,6 +154,61 @@ static void moduleHooks(void)
     CHECK(linkImport(empty, "ndis.sys", "NdisMRegisterMiniport", 0) == NULL);
 }
 
+/* usbd.sys: a file before the host's own table (design record 0024). */
+static void dependencies(void)
+{
+    const unsigned long absent[] = { 0xC000000FUL, 0xC0000034UL, 0xC000003AUL };
+    const unsigned long found[] = { 0xC000007BUL /* not an image */, 0xC0000022UL /* access denied */,
+        0xC0000043UL /* sharing */, 0xC000009AUL /* no pool */, 0xC0000904UL /* too large */,
+        0xC0000011UL /* end of file */, 0xC000007AUL /* its own names unlinked */ };
+    unsigned i;
+    CHECK(WhDepFileFirst("usbd.sys") && WhDepFileFirst("USBD.SYS") && WhDepFileFirst("Usbd.Sys"));
+    CHECK(!WhDepFileFirst("usbd.sy") && !WhDepFileFirst("usbd.sys2") && !WhDepFileFirst("xusbd.sys") && !WhDepFileFirst(""));
+    CHECK(!WhDepFileFirst("portcls.sys") && !WhDepFileFirst("ks.sys") && !WhDepFileFirst("hidclass.sys"));
+    for (i = 0; i < sizeof(absent) / sizeof(absent[0]); ++i) {
+        CHECK(WhDepAbsent(absent[i]));
+        /* usbd.sys absent in the first folder: the second is tried; absent
+         * in both: the table. */
+        CHECK(WhDepTryNext(1, absent[i]) && WhDepTryNext(0, absent[i]));
+        CHECK(WhDepAnswer(1, 0, absent[i]) == WH_DEP_TABLE);
+        /* Any other library absent: refused, as before. */
+        CHECK(WhDepAnswer(0, 0, absent[i]) == WH_DEP_REFUSED);
+    }
+    for (i = 0; i < sizeof(found) / sizeof(found[0]); ++i) {
+        CHECK(!WhDepAbsent(found[i]));
+        /* A usbd.sys found and refused: not passed over, never the table. */
+        CHECK(!WhDepTryNext(1, found[i]) && WhDepTryNext(0, found[i]));
+        CHECK(WhDepAnswer(1, 0, found[i]) == WH_DEP_REFUSED && WhDepAnswer(0, 0, found[i]) == WH_DEP_REFUSED);
+    }
+    CHECK(!WhDepAbsent(0) && WhDepAnswer(1, 1, 0) == WH_DEP_FILE && WhDepAnswer(0, 1, 0) == WH_DEP_FILE);
+    CHECK(WhDepAnswer(1, 1, 0xC0000034UL) == WH_DEP_FILE);
+    /* The importing image's folder, over the whole path. */
+    {
+        static unsigned short path[400];
+        unsigned long n, cut;
+        int fits = 7;
+        for (n = 0; n < 300; ++n) path[n] = 'a';
+        path[0] = '\\';
+        path[260] = '\\';
+        /* A last backslash past the 200th character is found (it was not). */
+        cut = WhDepFolderEnd(path, 300, 8, 250, &fits);
+        CHECK(cut == 261 && !fits);
+        /* At the limit: a folder of 241 and a name of 8 fit in 250, 242 do not. */
+        path[260] = 'a';
+        path[240] = '\\';
+        CHECK(WhDepFolderEnd(path, 300, 8, 250, &fits) == 241 && fits);
+        path[240] = 'a';
+        path[241] = '\\';
+        CHECK(WhDepFolderEnd(path, 300, 8, 250, &fits) == 242 && !fits);
+        /* No backslash: no folder, the name alone. */
+        for (n = 0; n < 20; ++n) path[n] = 'b';
+        CHECK(WhDepFolderEnd(path, 20, 8, 250, &fits) == 0 && fits);
+        path[5] = '\\';
+        CHECK(WhDepFolderEnd(path, 20, 8, 250, &fits) == 6 && fits);
+        CHECK(WhDepFolderEnd(path, 0, 8, 250, &fits) == 0 && fits);
+    }
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -166,7 +221,8 @@ int main(void)
     CHECK(!WhInterfaceNumber(NULL, 20, &v) && v == 77);
     ownThreads();
     moduleHooks();
+    dependencies();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table.\n", checks);
     return 0;
 }

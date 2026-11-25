@@ -212,11 +212,22 @@ static const WK_EXPORT *const stage2Exports[] = {
     (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
 };
 
+/* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
+ * supplement registers its Plug and Play calls, imported by that supplement's
+ * USBD.SYS (IoInvalidateDeviceRelations, IoOpenDeviceRegistryKey), so that
+ * file links when it is the usbd.sys found (design record 0024, question 145):
+ * answered by the kernel's names. */
+static PVOID ntpnpLookup(const char *name)
+{
+    return WkLoaderLookup("ntoskrnl.exe", name);
+}
+
 /* Modules other than the kernel and the HAL that this backend supplies, each
- * resolved by its own lookup (wdmmodhook.h); none yet. The kernel and the HAL
- * are never in it: they are looked up below. Any other module is a library
+ * resolved by its own lookup (wdmmodhook.h). The kernel and the HAL are never
+ * in it: they are looked up below. Any other module is a library
  * (vxd_modlib.h). */
 static const WK_MODULE_HOOK loaderModules[] = {
+    { "ntpnp.sys", (WK_MODULE_LOOKUP)ntpnpLookup },
     { NULL, NULL }
 };
 
@@ -250,6 +261,7 @@ static int supplied(const char *module)
  * first, kept for the session; and WINWDM's own folder, found once. */
 static WK_LIBRARY *libraries;
 static char libraryFolder[WK_LIB_PATH_CHARS];
+static char driversFolder[WK_LIB_PATH_CHARS], systemFolder[WK_LIB_PATH_CHARS];
 static UNICODE_STRING libraryRegistryPath;
 
 typedef struct {
@@ -264,11 +276,12 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
 static void *libAllocate(void *context, unsigned long bytes) { (void)context; return WkPoolAllocate(bytes); }
 static void libFree(void *context, unsigned char *bytes) { (void)context; WkPoolFree(bytes); }
 
-static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size)
+static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size, int *found)
 {
     ULONG file = WkImageFileOpen(path), done = 0;
     PUCHAR bytes = NULL;
     (void)context;
+    *found = file != 0;
     if (!file) return NULL;
     *size = WkImageFileSize(file);
     if (*size && *size <= limit) bytes = WkPoolAllocate(*size);
@@ -353,6 +366,19 @@ static const char *folder(void)
             libraryFolder[0] = 0;
     }
     return libraryFolder;
+}
+
+/* The folders a library is looked for in, in order (record 0024): the
+ * system's SYSTEM32\DRIVERS and SYSTEM, found once, are listed for usbd.sys
+ * alone (WkLibFolders). */
+static void libraryFolders(const char *name, const char *list[WK_LIB_FOLDERS + 1])
+{
+    const char *own = folder();
+    if (!driversFolder[0] && !WkLibSystemFolder(driversFolder, sizeof(driversFolder), WkPlatWindowsDirectory(), "SYSTEM32\\DRIVERS\\"))
+        driversFolder[0] = 0;
+    if (!systemFolder[0] && !WkLibSystemFolder(systemFolder, sizeof(systemFolder), WkPlatWindowsDirectory(), "SYSTEM\\"))
+        systemFolder[0] = 0;
+    (void)WkLibFolders(name, own, driversFolder, systemFolder, list);
 }
 
 /* ------------------------------------------------------------- loader */
@@ -444,9 +470,11 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                 WK_LIBRARY *library = NULL;
                 if (!supplied(module)) {
                     LIBRARY_CONTEXT c;
+                    const char *folders[WK_LIB_FOLDERS + 1];
                     c.Note = note;
                     c.Context = context;
-                    library = WkLibLoad(&libraries, module, folder(), depth, WkSchedInThread(), &libraryCalls, &c);
+                    libraryFolders(module, folders);
+                    library = WkLibLoadFrom(&libraries, module, folders, depth, WkSchedInThread(), &libraryCalls, &c);
                 }
                 for (i = 0; names[i]; ++i) {
                     PVOID address;
