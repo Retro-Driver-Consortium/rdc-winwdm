@@ -9,9 +9,12 @@
  * its IMP_ macros and PC_IMPLEMENTATION blocks (C++ class bodies) and the blocks
  * it keeps for Windows XP and later left out, as the GCC build never reads them;
  * the WaveRT interfaces are src/host/pcwavert.h's. The method order of every
- * interface is the one WDK 7.1's inc/ddk/portcls.h gives (docs/legal-provenance.md).
+ * interface is the one WDK 7.1's inc/ddk/portcls.h gives, IPortClsVersion's
+ * aside: that header declares only its GetVersion, the IUnknown methods coming
+ * first by C++ inheritance, where C lists them (docs/legal-provenance.md).
  * DRMFORWARD and DRMRIGHTS, which mingw-w64 takes from its ddk/drmk.h and the
- * 2000 DDK does not carry, are declared below as that header declares them.
+ * 2000 DDK does not carry, are laid out below as WDK 7.1's inc/ddk/drmk.h
+ * lays them out.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -38,14 +41,16 @@
 #define NTDDI_VISTA 0x06000000
 #endif
 
-typedef struct {
+typedef struct tagDRMFORWARD {
   DWORD Flags;
   PDEVICE_OBJECT DeviceObject;
   PFILE_OBJECT FileObject;
   PVOID Context;
-} DRMFORWARD, *PDRMFORWARD, *PCDRMFORWARD;
+} DRMFORWARD, *PDRMFORWARD;
 
-typedef struct {
+typedef const DRMFORWARD *PCDRMFORWARD;
+
+typedef struct tagDRMRIGHTS {
   BOOL  CopyProtect;
   ULONG Reserved;
   BOOL  DigitalOutputDisable;
