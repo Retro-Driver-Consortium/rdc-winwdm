@@ -644,6 +644,11 @@ _WkPlatCpuInfo:
     cpuid
     mov [esi+8], edx
 .cr4:
+    ; CR4 exists where leaf 1 reports one of the features it controls (VME,
+    ; DE, PSE or PAE, EDX bits 1, 2, 3 and 6); a 486 with CPUID may have none,
+    ; and MOV from CR4 there is an invalid opcode.
+    test dword [esi], 4Eh
+    jz .done
     mov eax, cr4
     mov [esi+12], eax
 .done:

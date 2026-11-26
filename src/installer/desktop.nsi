@@ -6,6 +6,9 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+; The section's description, chosen by the system in Wdm120Option: the
+; description macro expands to an If of its own and cannot sit in one.
+Var Wdm120Text
 !include "Sections.nsh"
 !ifdef WITH_NDIS
 Var NdisStarted
@@ -313,6 +316,11 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
 SectionEnd
 
 Function Wdm120Option
+  ${If} ${IsWin95}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
+  ${Else}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+  ${EndIf}
   ${IfNot} ${IsWinNT4}
   ${AndIfNot} ${IsWin95}
     SectionSetText ${SecWdm120} ""
@@ -320,11 +328,7 @@ Function Wdm120Option
   ${EndIf}
 FunctionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  ${If} ${IsWin95}
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
-  ${Else}
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
-  ${EndIf}
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.

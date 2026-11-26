@@ -470,9 +470,15 @@ static void cpuInfo(WK_CPU_INFO *info)
         __asm { pop ebx }
         info->Extended = extended;
     }
-    __asm { mov eax, cr4 }
-    __asm { mov cr4val, eax }
-    info->Cr4 = cr4val;
+    /* CR4 exists where leaf 1 reports one of the features it controls (VME,
+     * DE, PSE or PAE); a 486 with CPUID may have none, and MOV from CR4 is
+     * then an invalid opcode. */
+    if (features & 0x4EUL) {
+        /* MOV EAX, CR4 as its bytes: MSVC 6.0's inline assembler has no CR4. */
+        __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
+        __asm { mov cr4val, eax }
+        info->Cr4 = cr4val;
+    }
 #else
     {
         unsigned long ecx = 0;
@@ -486,7 +492,7 @@ static void cpuInfo(WK_CPU_INFO *info)
         __asm__ volatile ("cpuid" : "=a"(max) : "a"(0x80000000) : "ebx", "ecx", "edx");
         if (max >= 0x80000001U)
             __asm__ volatile ("cpuid" : "=d"(info->Extended) : "a"(0x80000001), "c"(0) : "ebx");
-        __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
+        if (info->Features & 0x4EUL) __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
     }
 #endif
 }

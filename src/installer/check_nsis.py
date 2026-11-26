@@ -237,6 +237,7 @@ def approximate_source(text):
     the uninstaller's removal of that entry only under the kit key's record,
     before the key is removed."""
     faults = []
+    text = text.replace(chr(13) + chr(10), chr(10))
     section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$',
                         text, re.M | re.S)
     if not section:
