@@ -1858,8 +1858,16 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     if (configRead(bus, slot, function, config, 0, 256) < 64) return;
     if ((config[0x0e] & 0x7f) == 1 || (config[0x0e] & 0x7f) == 2) {
         /* Every bridge, whether or not a driver names it: its range reaches
-         * the buses numbered after the walk (W2, record 0037, section 3.6). */
-        if (bridgeCount < WH_MAX_BRIDGES) bridges[bridgeCount++] = locationOf(bus, slot, function);
+         * the buses numbered after the walk (W2, record 0037, section 3.6).
+         * The walk runs again at each request of the boot provider (record
+         * 0035), so a bridge already in the table is not added twice. */
+        WH_U32 location = locationOf(bus, slot, function);
+        ULONG i;
+        for (i = 0; i < bridgeCount && bridges[i] != location; ++i)
+            ;
+        if (i < bridgeCount)
+            ;
+        else if (bridgeCount < WH_MAX_BRIDGES) bridges[bridgeCount++] = location;
         else WhLog("host: PCI %u:%u.%u: more than %u bridges, its range not followed\n", bus, slot, function, WH_MAX_BRIDGES);
     }
     WhCopy(probe.Config, config, 256);
