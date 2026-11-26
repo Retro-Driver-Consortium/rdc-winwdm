@@ -151,6 +151,9 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
         if (actions & WKWPA_ACT_ARRIVAL) {
             /* Upstream reopens its Packet32 adapter on arrival. The door
              * session already survived withdrawal and must stay the same. */
+            /* Its current address may have changed while it was away, and
+             * the door holds the frames to the address it has now. */
+            WkWpaLinkRefresh(&WkWpaPortLink);
             WkWpaPortReopening = 1;
             wpa_driver_ndis_event_adapter_arrival(drv);
             WkWpaPortReopening = 0;

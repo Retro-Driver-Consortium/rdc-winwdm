@@ -552,11 +552,15 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
 
 /* ----- The miniport's handlers ----- */
 
-static void release(WKWL_ADAPTER *a)
+/* The adapter's IRPs, its lock and its record freed; with keep, the record
+ * and its lock are left allocated, for a timer given up at the halt that may
+ * still fire and read them (a test build's leak, not a fault). */
+static void release(WKWL_ADAPTER *a, BOOLEAN keep)
 {
     ULONG i;
     for (i = 0; i < WKWL_RX; ++i) if (a->Rx[i].Irp) NdisFreeMemory(a->Rx[i].Irp, IoSizeOfIrp(a->StackSize), 0);
     for (i = 0; i < WKWL_TX; ++i) if (a->Tx[i].Irp) NdisFreeMemory(a->Tx[i].Irp, IoSizeOfIrp(a->StackSize), 0);
+    if (keep) return;
     if (a->LockMade) NdisFreeSpinLock(&a->Lock);
     NdisFreeMemory(a, sizeof(*a), 0);
 }
@@ -595,14 +599,14 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
                          NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
     if (!a->Next) {
-        release(a);
+        release(a, FALSE);
         return NDIS_STATUS_FAILURE;
     }
     a->StackSize = a->Next->StackSize;
     join = autoJoin(wrapperContext);
     st = startUsb(a, mac);
     if (!NT_SUCCESS(st)) {
-        release(a);
+        release(a, FALSE);
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
     }
     for (i = 0; i < WKWL_RX + WKWL_TX; ++i) {
@@ -610,7 +614,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
         io->Adapter = a;
         if (NdisAllocateMemoryWithTag((PVOID *)&io->Irp, IoSizeOfIrp(a->StackSize), WKWL_TAG) != NDIS_STATUS_SUCCESS) {
             io->Irp = NULL;
-            release(a);
+            release(a, FALSE);
             return NDIS_STATUS_RESOURCES;
         }
     }
@@ -659,7 +663,7 @@ static void sayGoodbye(WKWL_ADAPTER *a)
 static VOID halt(NDIS_HANDLE context)
 {
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
-    BOOLEAN wait, cancelled, set, running;
+    BOOLEAN wait, cancelled, set, running, abandoned = FALSE;
     ULONG i, ms, busy, missed = 0;
     NdisAcquireSpinLock(&a->Lock);
     a->Halting = TRUE;
@@ -670,7 +674,9 @@ static VOID halt(NDIS_HANDLE context)
      * yet, so the cancel is tried again until it is neither set nor running.
      * A firing whose function a host never calls (set, not running, every
      * cancel refused) is given up after two seconds; a running one is waited
-     * for without a limit. */
+     * for without a limit. A timer given up may still fire later: it reads
+     * the adapter's lock and Halting, so the adapter's record and its lock
+     * are then left allocated (released below without them). */
     for (;;) {
         NdisAcquireSpinLock(&a->Lock);
         set = a->TimerSet;
@@ -689,6 +695,7 @@ static VOID halt(NDIS_HANDLE context)
                 NdisAcquireSpinLock(&a->Lock);
                 a->TimerSet = FALSE;
                 NdisReleaseSpinLock(&a->Lock);
+                abandoned = TRUE;
                 break;
             }
         }
@@ -715,7 +722,7 @@ static VOID halt(NDIS_HANDLE context)
     /* The last completion set the event under the lock: it has let it go. */
     NdisAcquireSpinLock(&a->Lock);
     NdisReleaseSpinLock(&a->Lock);
-    release(a);
+    release(a, abandoned);
 }
 
 static NDIS_STATUS query(NDIS_HANDLE context, NDIS_OID oid, PVOID buf, ULONG length, PULONG written, PULONG needed)

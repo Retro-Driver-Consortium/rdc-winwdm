@@ -92,6 +92,13 @@ unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
  * WKN_WPA_NO_ADAPTER and the rest), or WKN_WPA_RESOURCES. */
 unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter);
 
+/* The link's adapter's addresses read again from the door's list, for an
+ * adapter that has returned: its current address may have changed while it
+ * was withdrawn, and the door holds the session's frames to the new one.
+ * WKN_WPA_OK with Current and Permanent replaced; WKN_WPA_NO_ADAPTER when the
+ * list does not hold it, the addresses then kept; or the list's failure. */
+unsigned long WkWpaLinkRefresh(WKWPA_LINK *link);
+
 /* One OID: a Query (the answer copied into buffer, at most length bytes) or a
  * Set (length bytes of buffer). The request carries the link's epoch; the
  * reply's epoch is kept when nonzero. A WKN_WPA_RESETTING reply is retried

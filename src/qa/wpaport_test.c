@@ -568,6 +568,35 @@ static void testEpochFailures(void)
     WkWpaLinkClose(&link);
 }
 
+/* An adapter that returns with another current address: the link takes the
+ * address the door's list now gives it, and keeps its own when the list does
+ * not hold the adapter. */
+static void testRefresh(void)
+{
+    MODEL m;
+    WKWPA_LINK link;
+    static const unsigned char moved[6] = { 0x02, 0xA0, 0xB1, 0xC2, 0xD3, 0xE4 };
+
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 2) == WKN_WPA_OK);
+    CHECK(memcmp(link.Current, m.current, 6) == 0);
+    m.adapters[0].Number = 5;
+    memcpy(m.adapters[0].Current, m.current, 6);
+    m.adapters[1].Number = 2;
+    memcpy(m.adapters[1].Permanent, m.permanent, 6);
+    memcpy(m.adapters[1].Current, moved, 6);
+    m.adapterCount = 2;
+    m.adapterTotal = 2;
+    CHECK(WkWpaLinkRefresh(&link) == WKN_WPA_OK);
+    CHECK(memcmp(link.Current, moved, 6) == 0 && memcmp(link.Permanent, m.permanent, 6) == 0);
+    m.adapterCount = 1;
+    m.adapterTotal = 1;
+    memcpy(m.adapters[0].Current, m.current, 6);
+    CHECK(WkWpaLinkRefresh(&link) == WKN_WPA_NO_ADAPTER);
+    CHECK(memcmp(link.Current, moved, 6) == 0);
+    WkWpaLinkClose(&link);
+}
+
 /* The doors answer an early failure with the common header alone
  * (wkndwpa.c's answer): its result is read, so that a reset is still retried,
  * an epoch's end still begins a new epoch, and a send of the old epoch is
@@ -875,6 +904,7 @@ int main(void)
     testEpochFailures();
     testSend();
     testShortReplies();
+    testRefresh();
     testWait();
     testActions();
     eloop();

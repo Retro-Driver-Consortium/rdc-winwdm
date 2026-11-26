@@ -124,6 +124,23 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
     return WKN_WPA_OK;
 }
 
+unsigned long WkWpaLinkRefresh(WKWPA_LINK *link)
+{
+    WKN_WPA_ADAPTER list[WKN_WPA_MAX_ADAPTERS];
+    unsigned count = 0, i;
+    unsigned long result = WkWpaLinkList(link->Ops, link->Ctx, list, WKN_WPA_MAX_ADAPTERS, &count);
+
+    if (result != WKN_WPA_OK)
+        return result;
+    for (i = 0; i < count; ++i)
+        if (list[i].Number == link->Adapter) {
+            memcpy(link->Current, list[i].Current, 6);
+            memcpy(link->Permanent, list[i].Permanent, 6);
+            return WKN_WPA_OK;
+        }
+    return WKN_WPA_NO_ADAPTER;
+}
+
 /* One Query or Set, once: the request built, the reply read and applied. */
 static unsigned long oidOnce(WKWPA_LINK *link, unsigned long oid, int set, unsigned char *buffer,
                              unsigned long length, unsigned long *done, unsigned long *needed,
