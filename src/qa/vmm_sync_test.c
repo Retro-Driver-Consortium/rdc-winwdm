@@ -294,6 +294,30 @@ static VOID waitFormGated(PVOID context)
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
     held[i] = 0;
 }
+static VOID liteGated(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE);
+    held[i] = 1;
+    takenAt[i] = ++order;
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
+}
+/* An exclusive waiter notes how many of the shared waiters 4, 6 and 7 it
+ * found already in when it came in. */
+static int sharedBefore;
+static VOID exclusiveSnap(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, TRUE);
+    sharedBefore = (got[4] != 0) + (got[6] != 0) + (got[7] != 0);
+    held[i] = 1;
+    takenAt[i] = ++order;
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
+}
 static VOID exclusiveOrdered(PVOID context)
 {
     int i = (int)(ULONG_PTR)context;
@@ -733,6 +757,53 @@ int main(void)
     runPasses(2);
     CHECK(!held[4] && CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+
+    /* Several shared waiters, one of each form, and an exclusive waiter, all
+     * behind an exclusive owner outside the threads: its release lets in
+     * every shared waiter, and until each has come in no exclusive request
+     * comes in and no new WaitForExclusive owner does either. Twice: the
+     * second time the first shared owner to come in releases at once. */
+    for (i = 0; i < 2; ++i) {
+        int k;
+        for (k = 4; k < 8; ++k) { WvKeInitializeEvent(&gate[k], NotificationEvent, FALSE); got[k] = 0; held[k] = 0; takenAt[k] = 0; }
+        order = 0;
+        sharedBefore = -1;
+        CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, FALSE));
+        WkSchedCreateThread(exclusiveSnap, (PVOID)5, NULL);
+        runPasses(2);
+        WkSchedCreateThread(waitFormGated, (PVOID)4, NULL);
+        runPasses(2);
+        WkSchedCreateThread(starveTaker, (PVOID)6, NULL);
+        runPasses(2);
+        WkSchedCreateThread(liteGated, (PVOID)7, NULL);
+        runPasses(2);
+        CHECK(CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 3 && CALL(RES_COUNT, "ExGetExclusiveWaiterCount")(&res) == 1);
+        if (i) { WvKeSetEvent(&gate[4], 0, FALSE); WvKeSetEvent(&gate[6], 0, FALSE); WvKeSetEvent(&gate[7], 0, FALSE); }
+        CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+        /* Before any thread runs: three are let in; nobody new comes in. */
+        CHECK(CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0);
+        CHECK(!CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE));
+        CHECK(!CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, FALSE));
+        CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+        runFor(60);
+        CHECK(got[4] && got[6] && got[7]);
+        if (!i) {
+            CHECK(held[4] && held[6] && held[7] && !held[5]);
+            CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+            WvKeSetEvent(&gate[4], 0, FALSE);
+            runPasses(2);
+            CHECK(!held[5] && !CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+            WvKeSetEvent(&gate[6], 0, FALSE);
+            WvKeSetEvent(&gate[7], 0, FALSE);
+            runFor(60);
+        }
+        CHECK(held[5] && !held[4] && !held[6] && !held[7]);
+        CHECK(sharedBefore == 3 && takenAt[5] > takenAt[4] && takenAt[5] > takenAt[7]);
+        WvKeSetEvent(&gate[5], 0, FALSE);
+        runPasses(2);
+        CHECK(!held[5] && CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+        CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    }
 
     /* An owner pointer: thread 3 takes it exclusive, gives its hold to the
      * pointer and ends; no thread owns it, and the pointer releases it. */

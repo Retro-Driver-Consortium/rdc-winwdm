@@ -160,7 +160,8 @@ static ULONG carveZone(WK_ZONE *zone, PVOID segment, ULONG bytes)
 
 static BOOLEAN zoneSegmentFits(PVOID segment, ULONG bytes, ULONG blockSize)
 {
-    return !((ULONG_PTR)segment & 7) && !(bytes & 7) && !(blockSize & 7) && blockSize && blockSize <= bytes;
+    return !((ULONG_PTR)segment & 7) && !(bytes & 7) && !(blockSize & 7) && blockSize &&
+        bytes >= sizeof(WK_ZONE_SEGMENT) && blockSize <= bytes - sizeof(WK_ZONE_SEGMENT);
 }
 
 static NTSTATUS NTAPI wkExInitializeZone(WK_ZONE *zone, ULONG blockSize, PVOID segment, ULONG bytes)
@@ -176,7 +177,7 @@ static NTSTATUS NTAPI wkExInitializeZone(WK_ZONE *zone, ULONG blockSize, PVOID s
 
 static NTSTATUS NTAPI wkExExtendZone(WK_ZONE *zone, PVOID segment, ULONG bytes)
 {
-    if (!zoneSegmentFits(segment, bytes, zone->BlockSize)) return STATUS_INVALID_PARAMETER;
+    if (!zoneSegmentFits(segment, bytes, zone->BlockSize) || bytes > 0xFFFFFFFFUL - zone->TotalSegmentSize) return STATUS_INVALID_PARAMETER;
     zone->TotalSegmentSize += carveZone(zone, segment, bytes);
     return STATUS_SUCCESS;
 }

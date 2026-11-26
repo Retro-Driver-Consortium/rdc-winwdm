@@ -119,6 +119,18 @@ static void testZones(void)
     CHECK(init(&z, 200, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 0, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(extend(&z, (PUCHAR)two + 4, 32) == STATUS_INVALID_PARAMETER && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
+    /* A segment with no room for a block after its header, and one smaller
+     * than the header; a total that the segment would carry past 32 bits. */
+    CHECK(init(&z, 64, one, 64) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 8, one, 8) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 8, one, H) == STATUS_INVALID_PARAMETER);
+    {
+        ULONG total = z.TotalSegmentSize;
+        z.BlockSize = 24;
+        z.TotalSegmentSize = 0xFFFFFFF8UL;
+        CHECK(extend(&z, three, sizeof(three)) == STATUS_INVALID_PARAMETER && z.TotalSegmentSize == 0xFFFFFFF8UL && z.SegmentList.Next == (SINGLE *)three);
+        z.TotalSegmentSize = total;
+    }
     z.BlockSize = 64;
     CHECK(extend(&z, three, sizeof(three)) == STATUS_INVALID_PARAMETER && z.SegmentList.Next == (SINGLE *)three);
 }

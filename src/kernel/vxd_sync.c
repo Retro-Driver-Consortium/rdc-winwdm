@@ -375,7 +375,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
                 ++r->Shared;
                 return TRUE;
             }
-        } else if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !waited)) {
+        } else if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !r->Granted && !waited)) {
             s = sharerOf(r, me);
             if (s) {
                 ++s->Count;
