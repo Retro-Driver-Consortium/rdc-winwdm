@@ -25,6 +25,8 @@ This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap
 
 For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is designed but not merged yet.
 
+The target of this release is NDIS 5.1 with WDM 1.20, the level of Windows XP. A later release is planned to support higher versions; the Windows 7 level, WDM 6.0 with NDIS 6.20, is being studied.
+
 ### WDM levels
 
 | Windows | Native | Makes available | Recommended | Note |
@@ -50,18 +52,20 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
 | Windows 95 RTM | 3.1 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows 95 OSR2 | 3.1 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
+| Windows 95 OSR2 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
 | Windows NT 3.1 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
 | Windows NT 3.5 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
 | Windows NT 3.51 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows NT 4.0 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows 98 first edition | 4.0 to 5.0 | none | native | NDIS 5.1 not yet served |
+| Windows NT 4.0 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3; 5.1 planned |
+| Windows 98 first edition | 4.1 | none | native | NDIS 5.1 not yet served |
 | Windows 98 Second Edition | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
 | Windows Millennium Edition | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
 | Windows 2000 | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
 | Windows XP | 5.1 | none | 5.1 | reference only; not in scope |
 
-On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports 5.0 today; NDIS 5.1 is the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)") and is planned (design record 0043). On Windows 98 Second Edition, Millennium Edition and 2000, NDIS 5.1 is planned to sit beside the system's own NDIS 5.0 (design record 0044); Windows 98 first edition is not served yet, its NDIS read here as between 4.0 and 5.0 (Microsoft's overview of NDIS versions calls it NDIS 4.1, a source this repository does not hold).
+Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
+
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports 5.0 today; NDIS 5.1 is the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)") and is planned (design record 0043). On Windows 98 Second Edition, Millennium Edition and 2000, NDIS 5.1 is planned to sit beside the system's own NDIS 5.0 (design record 0044); Windows 98 first edition is not served yet; its native NDIS is 4.1.
 
 ## Installation
 
