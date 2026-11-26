@@ -283,3 +283,74 @@ remains missed. The other scenarios and the pure binder tests needed no
 new cases to catch these alterations.
 
 **The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 60 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 60 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (21, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 60. Single readings, host only.
+## 11. NDIS 5.1 on Windows 2000: the loader stub
+
+What was run for the Windows 2000 loader stub of design record 0044,
+section 5. Host only, single readings; not run in a guest; task 6.10-R.
+
+The lane's `make check` on the build host's Linux subsystem (`make -C src
+check`, GCC) exited 0, every test passing, including:
+
+```text
+wkn51_test: 350 checks, 0 failures
+```
+
+The same test built and run on the Windows host with MinGW-w64 GCC 16.1.0,
+`-std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST`, gave
+`wkn51_test: 350 checks, 0 failures`, exit 0. The USB variant, with
+`-DWK51_USBD` too, gave `wkn51_test: 351 checks, 0 failures`, exit 0.
+The two source files compiled were `src/qa/wkn51_test.c` and
+`src/ndis/ndis51.c`; the test includes the stub's own source.
+The fake system registers 5.0 characteristics, supplies devices and timer
+DPC routines, and checks callbacks with no driver lock held. Gates place
+a surprise removal beside a running send and a halt beside the event;
+elapsed time does not place those calls.
+
+**The MSVC build:** the lane ran `src/installer/build_msvc.py ndis` with
+MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0,
+`build_msvc: ndis done`. Its saved images were read again by
+`scripts/check-imports.py`: self-test 73 cases, 0 wrong; `WKN51.SYS`
+328 imports, `WKN51U.SYS` 361, each within its list in `scripts/imports`,
+`check-imports: 2 images, 0 failed`. Each list's `# systems:` line also
+holds every allowed import to all four Windows 2000 lists: `w2k-rtm`,
+`w2k-sp1`, `w2k-sp3` and `w2k-sp4`. This reads the built images and the
+tracked export catalogs, not a running system.
+
+**Altered copies:** the script and captured results are under
+`src/build/alter51b/` (untracked). Each row is a fresh copy of `src`, with
+one textual change, `wkn51_test` rebuilt with the Windows host's
+MinGW-w64 GCC 16.1.0 and the flags above, then run. Row 14 also copies
+`scripts/check-imports.py`, changes its systems check to skip every system,
+and runs its self-test after the rebuilt stub test passes. The failing
+checks below are from the captured output. All 14 caught; none missed.
+
+| Number | File | Change | Test run | Result | Failing check |
+|---|---|---|---|---|---|
+| 1 | `src/ndis/wkn51.c` | connection-oriented registration not refused | `wkn51_test` | caught | `Wk51Register(NULL, &c, sizeof(c)) == WK51_BAD_CHARS` |
+| 2 | `src/ndis/wkn51.c` | NULL handler slots filled with wrappers | `wkn51_test` | caught | `registered.SendHandler && !registered.SendPacketsHandler` |
+| 3 | `src/ndis/wkn51.c` | removing state calls the miniport's send | `wkn51_test` | caught | `registered.SendHandler(&contexts[0], packets[0], 0) == WK51_FAILURE` |
+| 4 | `src/ndis/wkn51.c` | serialized SendPacketsHandler failure omits each packet's status | `wkn51_test` | caught | `(ULONG)packet.Oob.Status == WK51_FAILURE` |
+| 5 | `src/ndis/wkn51.c` | surprise event told twice | `wkn51_test` | caught | `surprises == before + 1` |
+| 6 | `src/ndis/wkn51.c` | surprise event told before calls in the miniport came out | `wkn51_test` | caught | `!holdSend || releaseSend` |
+| 7 | `src/ndis/wkn51.c` | unchanged PnP slot wrapped | `wkn51_test` | caught | `object.MajorFunction[IRP_MJ_PNP] == systemDispatch && !systemPnp && !object.DriverUnload` |
+| 8 | `src/ndis/wkn51.c` | NULL unload wrapped | `wkn51_test` | caught | `!object.MajorFunction[IRP_MJ_PNP] && !systemPnp && !object.DriverUnload` |
+| 9 | `src/ndis/wkn51.c` | shutdown wrapper takes a lock | `wkn51_test` | caught | assertion `!locked && !highIrql` in `KeAcquireSpinLock` |
+| 10 | `src/ndis/wkn51.c` | power profile told after a failed initialize | `wkn51_test` | caught | `!adapters && profiles == before` |
+| 11 | `src/ndis/wkn51.c` | NdisGetVersion answers 5.1 | `wkn51_test` | caught | `partialId() && version() == 0x50000 && alignment() == 64` |
+| 12 | `src/ndis/wkn51.c` | supplement resolver moved before system table, all resolvers retained | `wkn51_test` | caught | `r[1].Table == Wk51SystemNdis && r[1].Count == Wk51SystemNdisCount` |
+| 13 | `src/ndis/wkn51.c` | timer classification ignores DPC routine | `wkn51_test` | caught | `n.Dpc.DeferredContext == &m && n.Dpc.DeferredRoutine == (PVOID)0x1111` |
+| 14 | `scripts/check-imports.py` | systems check skipped | `check-imports.py --self-test` | caught | `systems row missing from one catalog: got None, expected 'fault'` |
+
+Rows 3 and 6 printed failed checks before waiting at gates their altered
+ordering could no longer release; the harness stopped each after ten
+seconds. Row 9 printed the assertion before the same timeout. These rows
+are caught by those explicit failures, not by elapsed time alone. The
+other altered tests exited 1. No alteration was missed, and no test was
+added for these readings.
+
+**Not read:** that Windows 2000's NDIS sets `IRP_MJ_PNP` at registration
+and halts after a surprise removal; that its miniport timers share one
+DPC routine; and that the system loads `USBD.SYS` as the stub's export
+driver. Those are assumptions of design record 0044, section 5, still
+owed a guest reading in task 6.10-R. The fake system gives those behaviours
+to the stub and cannot establish them on Windows 2000.
