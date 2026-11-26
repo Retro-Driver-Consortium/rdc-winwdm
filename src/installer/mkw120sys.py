@@ -328,18 +328,19 @@ def selftest():
         else:
             return "took an Over name outside the common set"
         # The tracked native.csv: the export set holds every name the VxD's
-        # list generator (src/installer/wkw120list.py) would register on the
-        # 98 family, and the whole set is the 76 of record 0042 (every exact
-        # or partial name on some family less the five of section 4.4).
-        # wkw120list.py is not on this branch; its rule is restated here: a
-        # name under ntoskrnl.exe or hal.dll whose State 98 FE, 98 SE or ME is
-        # exact or partial.
+        # list generator (installer/wkw120list.py, read here without its
+        # further entries) registers from WKW120.SYS on the 98 family, and the
+        # whole set is the 76 of record 0042 (every exact or partial name on
+        # some family less the five of section 4.4).
         tracked = read_native(NATIVE)
         tracked_common = read_common(COMMON)
         exported = [n for n, r in exported_rows(tracked) if kind_of(n, r["Tree"]) is not None]
-        names98 = [r["Name"] for r in tracked
-                   if r["Module"].lower() in MODULES
-                   and any(r[s] in ("exact", "partial") for s in ("State 98 FE", "State 98 SE", "State ME"))]
+        sys.path.insert(0, HERE)
+        try:
+            import wkw120list
+        finally:
+            sys.path.pop(0)
+        names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
         if len(exported) != 76:
             return "the export set is %d names, not 76" % len(exported)
         if len(names98) != 75 or any(n not in exported for n in names98):
