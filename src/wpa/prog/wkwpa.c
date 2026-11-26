@@ -311,7 +311,7 @@ static char *Token(char **cursor)
 static void ReadAdapters(void)
 {
     char *line, *next, *p, *address, *wireless, *served;
-    int i, selected, wirelessCount, valid, position;
+    int i, selected, wirelessCount, valid, position, at;
     unsigned j;
     if (!Send("WKWPA_ADAPTERS")) return;
     AdapterCount=0; wirelessCount=0; selected=-1;
@@ -344,10 +344,14 @@ static void ReadAdapters(void)
     position=-1;
     for (i=0;i<AdapterCount;++i) {
         if (!Adapters[i].wireless) continue;
-        ComboMap[(int)SendMessageA(Control(C_ADAPTER),CB_ADDSTRING,0,(LPARAM)Adapters[i].description)]=i;
-        if (i==selected) position=(int)SendMessageA(Control(C_ADAPTER),CB_GETCOUNT,0,0)-1;
+        at=(int)SendMessageA(Control(C_ADAPTER),CB_ADDSTRING,0,(LPARAM)Adapters[i].description);
+        if (at>=0 && at<64) ComboMap[at]=i;
     }
     if (selected<0 && AdapterCount) selected=0;
+    for (i=0;i<64 && selected>=0;++i) {
+        if (i>=SendMessageA(Control(C_ADAPTER),CB_GETCOUNT,0,0)) break;
+        if (ComboMap[i]==selected) position=i;
+    }
     AdapterOk=selected>=0 && Adapters[selected].wireless && Adapters[selected].served;
     AdapterUnsupported=selected>=0 && !Adapters[selected].wireless;
     if (Is9x && (WkWpaInfo() & WKWPA_INFO_NO_ADAPTER)) AdapterOk=0;
@@ -636,7 +640,7 @@ static void Command(WPARAM wParam)
         EnableWindow(Control(C_FORGET),SendMessageA(Control(C_SAVED),LB_GETCURSEL,0,0)!=LB_ERR);
     else if (id==C_ADAPTER && notice==CBN_SELCHANGE) {
         index=(int)SendMessageA(Control(C_ADAPTER),CB_GETCURSEL,0,0);
-        if (index>=0 && index<AdapterCount) index=ComboMap[index];
+        if (index>=0 && index<64) index=ComboMap[index];
         if (index>=0 && index<AdapterCount) {
             sprintf(command,"WKWPA_SELECT %s",Adapters[index].permanent);
             if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
