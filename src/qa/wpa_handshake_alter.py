@@ -45,6 +45,10 @@ COPIES = [
      "rsn_supp/wpa.c",
      "if ((sm->gtk.gtk_len == (size_t) gd->gtk_len &&",
      "if (0 && (sm->gtk.gtk_len == (size_t) gd->gtk_len &&"),
+    ("m4-again-mic", "the MIC of the message 4 answering a repeated message 3 corrupted",
+     "rsn_supp/wpa.c",
+     "size_t kde_len = 0, extra_len = 0;",
+     "size_t kde_len = 0, extra_len = 0; if (ptk->installed) ptk->kck[0] ^= 1;"),
 ]
 
 SOURCES = [

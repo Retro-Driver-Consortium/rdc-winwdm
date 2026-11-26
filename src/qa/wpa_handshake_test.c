@@ -18,6 +18,7 @@
 #include "crypto/sha1.h"
 #include "rsn_supp/wpa.h"
 #include "ap/wpa_auth.h"
+#include "ap/wpa_auth_i.h"
 #include "wpa_auth_glue.h"
 
 #include <stdio.h>
@@ -387,9 +388,28 @@ int main(void)
 			rig.to_sta + sizeof(struct ieee802_1x_hdr) +
 			offsetof(struct wpa_eapol_key, replay_counter),
 			WPA_REPLAY_COUNTER_LEN) == 0);
+	/* Its MIC verified with the authenticator's own KCK, derived on that
+	 * side from the PMK, the addresses and the nonces: the authenticator,
+	 * already done, drops the frame before its own check. */
+	{
+		struct wpa_state_machine *a = rig.auth_sm;
+		u8 frame[WPA_TEST_FRAME_MAX], want[WPA_EAPOL_KEY_MIC_MAX_LEN];
+		size_t mic_len = wpa_mic_len(a->wpa_key_mgmt, a->pmk_len, a->hash_alg);
+		size_t at = sizeof(struct ieee802_1x_hdr) + sizeof(struct wpa_eapol_key);
+		u16 info;
+
+		CHECK(rig.to_auth_len <= sizeof(frame) && at + mic_len <= rig.to_auth_len);
+		os_memcpy(frame, rig.to_auth, rig.to_auth_len);
+		os_memset(frame + at, 0, mic_len);
+		info = WPA_GET_BE16(frame + sizeof(struct ieee802_1x_hdr) +
+				    offsetof(struct wpa_eapol_key, key_info));
+		CHECK(wpa_eapol_key_mic(a->PTK.kck, a->PTK.kck_len, a->wpa_key_mgmt, a->hash_alg,
+					info & WPA_KEY_INFO_TYPE_MASK, frame,
+					rig.to_auth_len, want) == 0);
+		CHECK(os_memcmp(want, rig.to_auth + at, mic_len) == 0);
+	}
 	CHECK(sta_pairwise_count(&rig) == 1);
 	run(&rig);
-	CHECK(rig.to_auth_pending == 0);
 
 	/* (d) a message 3 with a bad MIC: dropped. */
 	CHECK(wpa_auth_resend_m3(rig.auth_sm, NULL, NULL, NULL) == 0);
