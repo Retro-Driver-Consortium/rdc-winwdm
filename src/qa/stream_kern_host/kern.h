@@ -45,6 +45,7 @@ extern int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, 
 extern int K_FailThread;                /* 1: no thread made; 2: a thread made and the call fails (WINWDM.386's) */
 extern int K_MapAtPageStart;            /* MmMapLockedPages answers as before NT 4.0 SP4 */
 extern int K_FailExtensionAlloc;
+extern SIZE_T K_FailAllocBytes;         /* the first pool allocation of this many bytes fails, once; 0 is off */
 /* Preemption: at the Nth point (a spin lock let go to PASSIVE_LEVEL, an interlocked operation, an exchange of a
  * cancel routine, an event set) the running thread gives way once. K_PreemptSeen counts every point. */
 extern long K_PreemptAt, K_PreemptSeen, K_PreemptTaken;   /* points that could give way; those at which one did */
