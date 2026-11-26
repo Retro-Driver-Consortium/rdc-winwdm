@@ -173,11 +173,18 @@ lane's scratch folder; the copies are under its `mut` folder.
 read after `IoInitializeIrp`, the size given as `Size + 1`, a stack count of 0,
 the status forced to `STATUS_SUCCESS`, and the reinitialization left out.
 
-`kernel/vxd_worker.c`, eight altered copies: a wake that ignores the pending
+`kernel/vxd_worker.c`, thirteen altered copies: a wake that ignores the pending
 event, one that ignores the stopping flag, a pass that keeps the event, a stop
 that keeps it, a cancel that leaves `Cancel` clear, a cancel that picks the
-wrong device, the cancel IRQL set after the routine runs, and an acquire that
-does not mask interrupts.
+wrong device, the cancel IRQL set after the routine runs, an acquire that does
+not mask interrupts, a release that restores interrupts enabled and one that
+restores them masked, a wake and a pass that restore the state inverted, and a
+cancel that records an enabled IRQL. The test's interrupt stand-in models the
+VMM's own routine (`vxd.asm`): it returns 0 or 2 for the state it found,
+restores the state its argument names, and records a restore whose argument is
+not the state its mask found. The test takes locks nested, and enters the
+worker and cancel paths with interrupts already masked, so a path that gives
+back the wrong state fails it.
 
 `kernel/ks_property.c`, seven altered copies: an item table without its header
 counted, a count one too large, a short buffer accepted, four-byte range
