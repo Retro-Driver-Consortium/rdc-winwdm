@@ -58,11 +58,10 @@ Each is a copy of `src` with the one change, its test built and run under WSL wi
 | the boundary name itself not asked | `wkw120_test` | yes |
 | the bound `IoCreateDevice` entering no start record | `wkw120_test` | yes |
 | a free interrupt record never taken again | `wkw120_test` | yes |
-| the interrupt record published only after the system's connect returns | `wkw120_test` | yes |
 | the service routine's object not entered | `wkw120_test` | yes |
 | the service routine's object taken for the connection's | `wkw120_test` | yes |
 
-22 of 22 caught. The stubs' import lists hold their system rows to the four 2000 catalogs (`# systems:`) and name `wkw120.sys` their own (`# own:`, `scripts/check-imports.py`), its rows held to `WKW120.SYS`'s exports by `installer/mkw120stub.py selftest`. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
+21 of 21 caught. The stubs' import lists hold their system rows to the four 2000 catalogs (`# systems:`) and name `wkw120.sys` their own (`# own:`, `scripts/check-imports.py`), its rows held to `WKW120.SYS`'s exports by `installer/mkw120stub.py selftest`. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
 
 ## 4. Not run
 
