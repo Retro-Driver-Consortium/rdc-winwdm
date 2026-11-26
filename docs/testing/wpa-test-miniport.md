@@ -37,11 +37,11 @@ Not done: a host test of the miniport's own file over the host's test kernel (`s
 | `installer/build_msvc.py wkwltest` (MSVC 6.0, the Windows 2000 DDK, `-W3 -WX`) | the build host | `build_msvc: wkwltest done`, exit 0 |
 | `scripts/check-imports.py` over `WKWLTEST.SYS` | the build host | `WKWLTEST.SYS: 27 imports, list wkwltest.sys.allow`, `check-imports: 1 images, 0 failed` |
 | `qa/wkwltest/auth/build_auth.py`, MinGW-w64 `gcc` (Windows) and `gcc` 15.2.0 (WSL 2) | the build host | both built |
-| `qa/wkwltest/auth/selftest.py`, each build | the build host | `wkwlauth selftest: 10 checks, 0 failures`, each |
+| `qa/wkwltest/auth/selftest.py`, each build | the build host | `wkwlauth selftest: 13 checks, 0 failures`, each |
 
 The test covers: the start and its `HELLO` frame; every OID of the supported list answered, the set-only ones refused as queries; a short buffer answered with the size needed; the scan list parsed as `driver_ndis.c` parses it (six entries, each a multiple of 4 bytes, the SSID, privacy, the security elements, the transition network's two key managements and the WPA3 network's one); `driver_ndis.c`'s probe of the modes and `OID_802_11_CAPABILITY`; the MAC options; each network joined with the modes that fit it and not with others, the WPA3-only one never, the association frame, the connection told once, the association information and its fixed fields; a BSSID set narrowing the join; a new association and an empty SSID; keys built as `driver_ndis.c` builds them, the pairwise key's checks, the receive sequence counter, the key frames, the encryption status as keys come and go; WEP keys, and a WEP key kept over the association it joins; the infrastructure mode and the disassociation; the frames let through or held back, by association, by key, by packet filter and multicast list; the frames from the access point and their checks; the MIC failure's status buffer; the queue of eight frames; `AutoJoin` for each network; the halt's leaving.
 
-The self-test plays a station over the socket: an association to `wkwl-wpa2` answered with message 1 of the 4-way handshake from its BSSID, an association to `wkwl-wpa3` refused, a message 2 with a wrong MIC ending in a deauthentication.
+The self-test plays a station over the socket: an association to `wkwl-wpa2` answered with message 1 of the 4-way handshake from its BSSID, an association to `wkwl-wpa3` refused, a message 2 with a wrong MIC ending in a deauthentication; and the connection reset rather than closed, which ends the reading: passing when the expectations were met, failing when one was not or when a frame was cut short.
 
 ## 3. The altered copies
 
@@ -72,7 +72,7 @@ WKWLTEST: usb started 00000000
 WKWLTEST: initialized, AutoJoin 00000005
 ```
 
-The adapter started (problem 0); the guest got an address of QEMU's user network through it by DHCP and pinged `10.0.2.2`, 4 sent, 4 received; the authenticator logged `HELLO 52:54:00:57:4c:01`, `ASSOC 52:54:00:57:4c:01 wkwl-open auth 0 encr 1`, `OPEN wkwl-open`, `END reset` and `SUMMARY seen=0xc0 expected=0xc0 result=PASS`, exit 0. The authenticator's self-test passed on both builds after the change (`wkwlauth selftest: 10 checks, 0 failures`).
+The adapter started (problem 0); the guest got an address of QEMU's user network through it by DHCP and pinged `10.0.2.2`, 4 sent, 4 received; the authenticator logged `HELLO 52:54:00:57:4c:01`, `ASSOC 52:54:00:57:4c:01 wkwl-open auth 0 encr 1`, `OPEN wkwl-open`, `END reset` and `SUMMARY seen=0xc0 expected=0xc0 result=PASS`, exit 0. The authenticator's self-test passed on both builds after the change (`wkwlauth selftest: 13 checks, 0 failures`); the build before it fails its three reset checks.
 
 ## 5. Not run
 

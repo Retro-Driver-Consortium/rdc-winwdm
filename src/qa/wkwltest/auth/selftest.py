@@ -75,7 +75,11 @@ class Run:
         for line in self.proc.stdout:
             self.lines.append(line)
 
-    def finish(self):
+    def finish(self, reset=False):
+        if reset:
+            # A zero linger makes the close a reset, as QEMU's end may be.
+            time.sleep(0.3)
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         self.sock.close()
         try:
             rc = self.proc.wait(timeout=5)
@@ -178,6 +182,26 @@ def main():
         run = None
         check(rc == 0 and "DEAUTH sent" in log and "result=PASS" in log, "deauth expectation passes")
         check("PTK installed" not in log and "KEYCHECK PTK match" not in log, "wrong MIC never installs PTK")
+
+        # The connection reset rather than closed: the end of the reading,
+        # judged by the expectations and the stream as a close is.
+        hello = wire(1, STA + b"\0\0\0\1", b"\xff" * 6)
+        run = Run(exe, ["hello"])
+        send_frame(run.sock, hello)
+        rc, log = run.finish(reset=True)
+        run = None
+        check(rc == 0 and "END reset" in log and "result=PASS" in log, "reset after met expectations passes")
+        run = Run(exe, ["hello", "open"])
+        send_frame(run.sock, hello)
+        rc, log = run.finish(reset=True)
+        run = None
+        check(rc == 1 and "END reset" in log and "result=FAIL" in log, "reset with an unmet expectation fails")
+        run = Run(exe, ["hello"])
+        send_frame(run.sock, hello)
+        run.sock.sendall(struct.pack("!I", len(hello)) + hello[:8])
+        rc, log = run.finish(reset=True)
+        run = None
+        check(rc == 1 and "END reset" in log and "result=FAIL" in log, "reset inside a frame fails")
     except (OSError, EOFError, ValueError, RuntimeError) as error:
         check(False, str(error))
     finally:
