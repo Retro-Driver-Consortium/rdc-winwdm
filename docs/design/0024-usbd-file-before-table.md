@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its questions, 141 to 146 of `docs/roadmap.md` and, for section 3.6, 255 and 256, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 7), not as the maintainers' picks. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done").
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the wording of its section 3.1 (the table's log line) and section 4 (the files section 3.6 changes) was mended (`AGENTS.md`, "How work is done"). Its questions, 141 to 146 of `docs/roadmap.md` and, for section 3.6, 255 and 256, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 7), not as the maintainers' picks. Its guest readings (section 5) are not taken.
 
 ## 1. What this record is
 
@@ -32,7 +32,7 @@ In `link`, an import descriptor naming `usbd.sys` (by any case, and not a module
 
 1. **A module of that name already known** (`WhFindModule`): one the host loaded for an earlier image, or one of the system's loaded modules that the host lists at start (`hload.c`, `WhFindSystemModules`), which is the system's own `usbd.sys` where some other package installed and loaded one.
 2. **The file**, `\SystemRoot\System32\Drivers\usbd.sys`, then the file of that name in the importing image's folder (question 142), mapped and linked as any library (`WhLoadImage`; `DllInitialize` called where it has one). A folder whose file is absent (`STATUS_NO_SUCH_FILE`, `STATUS_OBJECT_NAME_NOT_FOUND`, `STATUS_OBJECT_PATH_NOT_FOUND`) passes to the next; a file that is there but cannot be read, is not an image or cannot be linked is **not** passed over (question 143).
-3. **The host's table**, `WhUsbdExports`, only where neither folder holds a file: logged once per importer, `host: <image>: no usbd.sys file; the host's own routines answer`.
+3. **The host's table**, `WhUsbdExports`, only where neither folder holds a file: logged once per `usbd.sys` import descriptor, `host: <image>: no usbd.sys file; the host's own routines answer`.
 
 Never a mix: where a file is used, every name of the descriptor is taken from its export table, and one it lacks is unresolved and refuses the importer as any missing name does. An export of any image that forwards into `usbd.sys` (`WhModuleExport`) is likewise taken from that file's export table alone where a file of it is known, and from the table only where none is; an export of the file that is itself a forwarder is not followed from there (the name is unresolved), so that no chain of forwarders through the file recurses. The importing image's folder is read up to its last backslash over its whole path; where that folder and the name do not fit the host's 250 characters, the file beside the image is not looked for under a shortened path, which would name another folder, and that attempt fails with `STATUS_NAME_TOO_LONG`, which is not an absent file. Where a file was found and refused, every name of the descriptor is logged as unresolved and the importer is refused (`host: <image>: usbd.sys found and not loaded (<status>)`). `portcls.sys` and `ks.sys` stay the host's own (question 141).
 
@@ -74,8 +74,8 @@ Both are in `src/kernel/usbd_legacy.c` under `WK_HOST`, so `USBD.SYS`, which the
 
 ## 4. What changes, what stays
 
-- **Changes:** `src/host/hpure.h` (the five pure routines of section 3.1); `src/host/hload.c` (`link`: `usbd.sys` as section 3.1, a dependency's names logged as section 3.2, the routine `unlinkedNames`; `loadDependency`: an argument choosing `System32\Drivers` first, the second folder tried as `WhDepTryNext` says); `src/kernel/vxd_modlib.h` (section 3.3); `src/kernel/vxd_loader.c` (the folders of a library, found once; `ntpnp.sys` in `loaderModules`); `src/qa/hpure_test.c` and `src/qa/vmm_modlib_test.c` (new cases; the latter's log buffer made large enough for a path); `docs/using/vmm-libraries.md` (the folders of `usbd.sys`).
-- **Stays:** every module and name the host answers today but `usbd.sys` where a file is there; `WhUsbdExports`; the build rules (both tests already run in `make check`, and both headers are already among their objects' prerequisites).
+- **Changes:** `src/host/hpure.h` (the five pure routines of section 3.1); `src/host/hload.c` (`link`: `usbd.sys` as section 3.1, a dependency's names logged as section 3.2, the routine `unlinkedNames`; `loadDependency`: an argument choosing `System32\Drivers` first, the second folder tried as `WhDepTryNext` says); `src/kernel/vxd_modlib.h` (section 3.3); `src/kernel/vxd_loader.c` (the folders of a library, found once; `ntpnp.sys` in `loaderModules`); `src/qa/hpure_test.c` and `src/qa/vmm_modlib_test.c` (new cases; the latter's log buffer made large enough for a path); `docs/using/vmm-libraries.md` (the folders of `usbd.sys`). Section 3.6 also changes `src/host/hksusb.c` and `src/kernel/usbd_legacy.c`, adds `src/qa/usbd_legacy_test.c` and `src/qa/standin_names.py`, and registers those checks in `src/mk/nt.mk` and `src/mk/ref.mk`.
+- **Stays:** every module and name the host answers today but `usbd.sys` where a file is there; the standalone `USBD.SYS`'s exports and bytes; the existing build rules of `hpure_test` and `vmm_modlib_test` (both tests already run in `make check`, and both headers are already among their objects' prerequisites).
 
 ## 5. How it is tested
 
