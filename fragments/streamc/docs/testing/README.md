@@ -1,2 +1,0 @@
-<!-- end of list in section # Test records -->
-- [stream-test-programs.md](stream-test-programs.md): design record 0033, section 8, step 6: `STREAM.SYS`'s test minidriver (`WKSTRM.SYS`, `WKSTRMU.SYS`), its NT client `STRMTEST.EXE` and its Windows 95 kernel client `WKSTRMC.SYS` built with their import lists checked, the client's KS layouts checked against the 2000 DDK's `ks.h`, the shared frame pattern's host test with altered copies; host and build host only, the guest readings listed, not taken.
