@@ -90,8 +90,10 @@ static int failures;
 #ifdef WK_WPA
 /* The WPA component's helpers (execWait and regDeleteTree) over models: the
  * subprocess is a recorded command answering execFail, or execFailUnreg for
- * an unreg alone, and the registry is a fixed Supplicant key tree that
- * regDeleteTree walks and deletes. */
+ * an unreg alone, and the registry is a Supplicant key tree (regPresent)
+ * that a reg that ran to the end makes and regDeleteTree walks and deletes.
+ * A case that needs a previous install's saved networks sets regPresent
+ * itself, before the run. */
 static int execFail, execFailUnreg, execCalls;
 static char execCommand[PATH_CAP];
 static int regPresent, regDeleteCalls, regDeleteFails;
@@ -205,7 +207,7 @@ static void reset(void)
     seedFile("C:\\KIT\\WKWPASVC.EXE");
 #ifdef WK_WPA
     execFail=0; execFailUnreg=0; execCalls=0; execCommand[0]=0;
-    regPresent=1; regDeleteCalls=0; regDeleteFails=0;
+    regPresent=0; regDeleteCalls=0; regDeleteFails=0;
 #endif
 }
 
@@ -486,6 +488,8 @@ BOOL GetExitCodeProcess(HANDLE h,DWORD *code)
 {
     (void)h;
     *code = (execFail || (execFailUnreg && strstr(execCommand,"unreg")!=0)) ? 1 : 0;
+    /* A reg that ran to the end made the Supplicant key; unreg leaves it. */
+    if (*code==0 && strstr(execCommand,"unreg")==0) regPresent=1;
     return TRUE;
 }
 
@@ -946,11 +950,28 @@ static void caseUninstallKeyFails(void)
 static void caseUninstallPlainKeepsWpa(void)
 {
     reset();
+    regPresent=1;   /* a previous install's saved networks */
     check(runInstall(TRUE,FALSE),"install succeeds without the component");
     removedCount=0; goneCount=0; messageCount=0; execCalls=0;
     check(WkUninstall(0),"uninstall succeeds");
     check(execCalls==0,"no unreg when the component was not installed");
-    check(regDeleteCalls==0,"the key is not named when the component was not installed");
+    check(regDeleteCalls==0 && regPresent==1,"a key this kit did not make is kept");
+}
+
+static void caseWpaKeyPreexists(void)
+{
+    reset();
+    regPresent=1;   /* a previous install's saved networks */
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==0,"reg was not reached, so no WPA file is written");
+    check(regPresent==1 && regDeleteCalls==0,"the existing key and its values remain");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "no WPA program is left");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(removedCount==8,"only this run's files are removed");
+    check(messageCount==1 && strstr(messages[0].path,"Supplicant")!=0,
+          "the message names the settings already there");
 }
 #endif
 
@@ -990,6 +1011,7 @@ int main(void)
 #ifdef WK_WPA
     runCase("WPA copy fails",caseWpaCopyFails);
     runCase("WPA reg fails",caseWpaRegFails);
+    runCase("WPA key already exists",caseWpaKeyPreexists);
     runCase("rollback, WPA deletes the key",caseRollbackWpaDeletesKey);
     runCase("rollback, WPA unreg fails",caseRollbackWpaUnregFails);
     runCase("install succeeds, WPA ticked",caseSucceedsWpa);

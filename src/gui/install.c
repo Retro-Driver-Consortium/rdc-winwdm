@@ -83,6 +83,17 @@ static BOOL regDeleteTree(HKEY root,const char *key)
     RegCloseKey(h);
     return RegDeleteKeyA(root,key)==ERROR_SUCCESS;
 }
+/* Whether the key exists: the standalone setup refuses a Supplicant key
+ * already there, and so must this wizard, before it writes a WPA file, so
+ * that a later failure's rollback deletes only the key this run made, not a
+ * previous install's saved networks. */
+static BOOL regKeyExists(HKEY root,const char *key)
+{
+    HKEY h;
+    LONG r=RegOpenKeyExA(root,key,0,KEY_READ,&h);
+    if (r==ERROR_SUCCESS) RegCloseKey(h);
+    return r==ERROR_SUCCESS;
+}
 #endif
 static const char marker[]="WINWDM software driver 1\r\n";
 
@@ -163,6 +174,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
     int ndisWritten=0;
     BOOL ndisMade=FALSE, hostWritten=FALSE, stagedMade=FALSE;
 #ifdef WK_WPA
+    static const char wpaKeyThere[]="Supplicant files or settings already exist. Remove them first.";
     int wpaWritten=0;
     BOOL wpaRegistered=FALSE;
 #else
@@ -237,6 +249,10 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
         hostWritten=TRUE;
 #ifdef WK_WPA
         if (wpa) {
+            /* Refuse a Supplicant key already there before any WPA file is
+             * written, so the rollback deletes only the key this run's
+             * service made, not a previous install's saved networks. */
+            if (regKeyExists(HKEY_LOCAL_MACHINE,WPA_KEY)) { why=wpaKeyThere; goto failed; }
             for (i=0;i<2;++i) {
                 strcpy(leaf+1,wpaFiles[i]);
                 wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]);
