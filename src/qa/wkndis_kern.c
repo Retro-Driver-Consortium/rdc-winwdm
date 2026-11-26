@@ -41,6 +41,7 @@ static SIM_THREAD thr[MAXT];
 static int nthr, cur = -1, finished;
 static __thread int me = -1;
 static ULONGLONG now;
+static KSYSTEM_TIME tickCount;               /* now in ticks of 100000 units */
 static unsigned long long rng;
 static unsigned preemptPercent, dpcCount;
 static PKTIMER timers;
@@ -79,7 +80,7 @@ static int runnable(int i)
     switch (thr[i].State) {
     case T_RUN: return 1;
     case T_SPIN: return *thr[i].Spin == 0;
-    case T_EVENT: return thr[i].Event->Signaled;
+    case T_EVENT: return thr[i].Event->Signaled || (thr[i].Wake && thr[i].Wake <= now);
     case T_SLEEP: return thr[i].Wake <= now;
     case T_DPCIDLE: return dpcHead != NULL;
     default: return 0;
@@ -122,11 +123,12 @@ static int pick(int preferOther)
         }
         for (i = 0; i < nthr; ++i) if (!thr[i].Daemon && thr[i].State != T_DONE) break;
         if (i == nthr) return -1;
-        for (i = 0; i < nthr; ++i) if (thr[i].State == T_SLEEP && thr[i].Wake < next) next = thr[i].Wake;
+        for (i = 0; i < nthr; ++i) if ((thr[i].State == T_SLEEP || (thr[i].State == T_EVENT && thr[i].Wake)) && thr[i].Wake < next) next = thr[i].Wake;
         { PKTIMER t; for (t = timers; t; t = t->Next) if (t->Due < next) next = t->Due; }
         if (next == ~0ULL) kern_fail("deadlock: no processor can run and nothing is due");
         if (next > LIMIT_100NS) kern_fail("hang: nothing but waits past a virtual minute");
         now = next;
+        tickCount.LowPart = (ULONG)(now / 100000);
         fireTimers();
     }
 }
@@ -444,13 +446,16 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     PKEVENT e = object;
     (void)reason; (void)mode; (void)alertable;
     if (timeout && timeout->QuadPart == 0) return e->Signaled ? STATUS_SUCCESS : 0x102;
-    if (timeout) kern_fail("timed waits are not modelled");
     if (thr[me].Irql >= DISPATCH_LEVEL) kern_fail("wait at IRQL %d", thr[me].Irql);
+    /* A timed wait: Wake is the time it gives up, 0 for one without end. */
+    thr[me].Wake = timeout ? now + (ULONGLONG)(timeout->QuadPart < 0 ? -timeout->QuadPart : timeout->QuadPart) : 0;
     while (!e->Signaled) {
+        if (thr[me].Wake && thr[me].Wake <= now) { thr[me].Wake = 0; return 0x102; }
         thr[me].State = T_EVENT;
         thr[me].Event = e;
         block();
     }
+    thr[me].Wake = 0;
     if (e->Type == SynchronizationEvent) e->Signaled = 0;
     return STATUS_SUCCESS;
 }
@@ -464,6 +469,32 @@ NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_
     thr[me].State = T_SLEEP;
     block();
     return STATUS_SUCCESS;
+}
+
+/* KeTickCount through its import slot, as an i386 image reads it, and the
+ * tick's length: 10 ms, a tick every 100000 units of the test clock. */
+const PKSYSTEM_TIME kernTickCountSlot __asm__("__imp__KeTickCount") = &tickCount;
+
+ULONG KeQueryTimeIncrement(void) { return 100000; }
+
+/* A work item runs on a processor of its own, at PASSIVE_LEVEL. */
+static void workRunner(void *arg)
+{
+    PWORK_QUEUE_ITEM item = arg;
+    item->WorkerRoutine(item->Parameter);
+}
+
+VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
+{
+    (void)type;
+    kern_spawn(workRunner, item, "work item");
+}
+
+/* The system time: a fixed base plus the test kernel's clock, in 100
+ * nanosecond units as the real call gives it. */
+VOID KeQuerySystemTime(PLARGE_INTEGER time)
+{
+    time->QuadPart = (LONGLONG)(0x01D0000000000000ULL + now);
 }
 
 /* ------------------------------------------------------------ memory */

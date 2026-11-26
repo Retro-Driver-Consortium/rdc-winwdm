@@ -44,6 +44,30 @@ void NdisSetTimer(WKN_NDIS_TIMER *t, UINT ms);
 void NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled);
 void NdisAllocatePacketPool(NST *s, PVOID *pool, UINT n, UINT reserved);
 UINT NdisSystemProcessorCount(void);
+void NdisGetCurrentSystemTime(PLARGE_INTEGER t);
+void NdisGetSystemUpTime(PULONG ms);
+void NdisMSleep(ULONG microseconds);
+ULONG NdisInterlockedIncrement(PLONG p);
+ULONG NdisInterlockedDecrement(PLONG p);
+PLIST_ENTRY NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, WKN_SPIN_LOCK *lock);
+void NdisMRegisterAdapterShutdownHandler(PVOID h, PVOID context, PVOID handler);
+void NdisMDeregisterAdapterShutdownHandler(PVOID h);
+typedef struct { KEVENT Event; } T_NDIS_EVENT;
+void NdisInitializeEvent(T_NDIS_EVENT *e);
+void NdisSetEvent(T_NDIS_EVENT *e);
+void NdisResetEvent(T_NDIS_EVENT *e);
+BOOLEAN NdisWaitEvent(T_NDIS_EVENT *e, UINT ms);
+typedef struct _T_WORK_ITEM {
+    PVOID Context;
+    void (*Routine)(struct _T_WORK_ITEM *item, PVOID context);
+    UCHAR Reserved[8 * sizeof(PVOID)];
+} T_WORK_ITEM;
+NST NdisScheduleWorkItem(T_WORK_ITEM *item);
+void NdisInitUnicodeString(PUNICODE_STRING d, PCWSTR s);
+void NdisInitializeString(PUNICODE_STRING d, PUCHAR s);
+void NdisAllocateSpinLock(WKN_SPIN_LOCK *l);
+void NdisFreeSpinLock(WKN_SPIN_LOCK *l);
+void NdisQueryBufferSafe(PMDL b, PVOID *va, UINT *length, UINT priority);
 void NdisFreePacketPool(PVOID pool);
 void NdisAllocatePacket(NST *s, WKN_PACKET **p, PVOID pool);
 void NdisFreePacket(WKN_PACKET *p);
@@ -2265,6 +2289,112 @@ static void sWin95Nodes(void *x)
     noLeaks();
 }
 
+/* The services of the usb-wdm-free and vendor Ethernet miniports beyond the
+ * first measures': NdisGetCurrentSystemTime answers the system's time in
+ * 100 nanosecond units, not zero, moving on by what a sleep gave up;
+ * NdisGetSystemUpTime counts milliseconds by the tick; the interlocked
+ * pair gives the new value; the list insert gives the former head; the
+ * shutdown handler is accepted; NDIS events wait with and without a
+ * time-out and are set by another processor; a work item runs its routine
+ * once, with its context, on a processor of its own; the strings and
+ * NdisQueryBufferSafe give what NdisQueryBuffer does. */
+static T_NDIS_EVENT workDone;
+static T_WORK_ITEM *workSeen;
+static PVOID workContext;
+static void workRoutine(T_WORK_ITEM *item, PVOID context)
+{
+    workSeen = item;
+    workContext = context;
+    NdisSetEvent(&workDone);
+}
+
+static T_NDIS_EVENT lateEvent;
+static void lateSetter(void *x)
+{
+    (void)x;
+    kern_sleep(3);
+    NdisSetEvent(&lateEvent);
+}
+
+static void sSystemTime(void *x)
+{
+    LARGE_INTEGER a, b;
+    ULONG up0, up1;
+    LONG v = 5;
+    LIST_ENTRY head, one, two;
+    WKN_SPIN_LOCK lock;
+    T_NDIS_EVENT ev;
+    T_WORK_ITEM item;
+    UNICODE_STRING us, os;
+    static const WCHAR text[] = { 'a', 'b', 'c', 0 };
+    UCHAR bytes[8];
+    PVOID pool, va = NULL;
+    PMDL mdl;
+    UINT len = 99;
+    NST s;
+    (void)x;
+    defaults();
+    loadMiniport();
+    a.QuadPart = 0;
+    NdisGetCurrentSystemTime(&a);
+    KCHECK(a.QuadPart != 0);
+    NdisGetSystemUpTime(&up0);
+    NdisMSleep(50000);
+    NdisGetCurrentSystemTime(&b);
+    NdisGetSystemUpTime(&up1);
+    KCHECK(b.QuadPart >= a.QuadPart + 50000 * 10);
+    KCHECK(up1 - up0 >= 50 && up1 - up0 < 60);
+
+    KCHECK(NdisInterlockedIncrement(&v) == 6 && v == 6);
+    KCHECK(NdisInterlockedDecrement(&v) == 5 && v == 5);
+    KCHECK(NdisInterlockedDecrement(&v) == 4 && NdisInterlockedDecrement(&v) == 3 && v == 3);
+
+    NdisAllocateSpinLock(&lock);
+    head.Flink = head.Blink = &head;
+    KCHECK(NdisInterlockedInsertHeadList(&head, &one, &lock) == NULL);
+    KCHECK(NdisInterlockedInsertHeadList(&head, &two, &lock) == &one);
+    KCHECK(head.Flink == &two && two.Flink == &one && one.Flink == &head && head.Blink == &one);
+    KCHECK(kern_irql() == PASSIVE_LEVEL && kern_locks() == 0);
+    NdisFreeSpinLock(&lock);
+
+    NdisMRegisterAdapterShutdownHandler((PVOID)1, NULL, NULL);
+    NdisMDeregisterAdapterShutdownHandler((PVOID)1);
+
+    NdisInitializeEvent(&ev);
+    KCHECK(!NdisWaitEvent(&ev, 5));
+    NdisSetEvent(&ev);
+    KCHECK(NdisWaitEvent(&ev, 5) && NdisWaitEvent(&ev, 0));
+    NdisResetEvent(&ev);
+    KCHECK(!NdisWaitEvent(&ev, 5));
+    NdisInitializeEvent(&lateEvent);
+    kern_spawn(lateSetter, NULL, "setter");
+    KCHECK(NdisWaitEvent(&lateEvent, 0));
+
+    NdisInitializeEvent(&workDone);
+    item.Context = (PVOID)&item;
+    item.Routine = workRoutine;
+    KCHECK(NdisScheduleWorkItem(&item) == WKN_SUCCESS);
+    KCHECK(NdisWaitEvent(&workDone, 1000));
+    KCHECK(workSeen == &item && workContext == (PVOID)&item);
+
+    NdisInitUnicodeString(&us, text);
+    KCHECK(us.Length == 6 && us.MaximumLength == 8 && us.Buffer == text);
+    NdisInitializeString(&os, (PUCHAR)"abc");
+    KCHECK(os.Length == 6 && os.MaximumLength == 8 && os.Buffer[0] == 'a' && os.Buffer[2] == 'c' && os.Buffer[3] == 0);
+    NdisFreeMemory(os.Buffer, os.MaximumLength, 0);
+
+    NdisAllocateBufferPool(&s, &pool, 1);
+    NdisAllocateBuffer(&s, &mdl, pool, bytes, sizeof(bytes));
+    KCHECK(s == WKN_SUCCESS);
+    NdisQueryBufferSafe(mdl, &va, &len, 16);
+    KCHECK(va == bytes && len == sizeof(bytes));
+    NdisQueryBufferSafe(mdl, NULL, &len, 16);
+    KCHECK(len == sizeof(bytes));
+    NdisFreeBuffer(mdl);
+    NdisFreeBufferPool(pool);
+    noLeaks();
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -2305,6 +2435,7 @@ static const SCENARIO scenarios[] = {
     { "stop-restart", sStopRestart, 20, 4 },
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
     { "win95-nodes", sWin95Nodes, 20, 4 },
+    { "system-time", sSystemTime, 0, 1 },
 };
 
 int main(int argc, char **argv)
