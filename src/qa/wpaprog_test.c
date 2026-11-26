@@ -89,7 +89,7 @@ static void commands(void)
     WkUiNetwork n;
     char cmds[8][WKUI_CMD_MAX], want[WKUI_CMD_MAX], key[65], bad[1100];
     int sec, hidden, automatic, count, k, i;
-    static const char * const allowed[] = { "PING", "STATUS", "SCAN", "SCAN_RESULTS", "LIST_NETWORKS", "ADD_NETWORK", "SET_NETWORK", "SELECT_NETWORK", "ENABLE_NETWORK", "DISABLE_NETWORK", "REMOVE_NETWORK", "SAVE_CONFIG", "DISCONNECT", "RECONNECT", "REASSOCIATE", "WKWPA_ADAPTERS", "WKWPA_SELECT", "EVENTS" };
+    static const char * const allowed[] = { "PING", "STATUS", "SCAN", "SCAN_RESULTS", "LIST_NETWORKS", "ADD_NETWORK", "SET_NETWORK", "SELECT_NETWORK", "ENABLE_NETWORK", "DISABLE_NETWORK", "REMOVE_NETWORK", "SAVE_CONFIG", "DISCONNECT", "RECONNECT", "REASSOCIATE", "WKWPA_ADAPTERS", "WKWPA_SELECT", "WKWPA_INFO", "EVENTS" };
     memset(key, 'a', 64); key[64] = 0;
     for (sec = 0; sec < 4; sec++) for (hidden = 0; hidden < 2; hidden++) for (automatic = 0; automatic < 2; automatic++) {
         memset(&n, 0, sizeof(n)); memcpy(n.ssid, "Test", 4); n.ssidLength = 4;
@@ -174,6 +174,11 @@ static void parsing(void)
     sprintf(reply, "x\t1\t-5\t%s\tflags\n", row);
     CHECK(WkUiParseScan(reply, scan, 64) == 1 && strlen(scan[0].flags) == 95);
     CHECK(WkUiParseScan("x\t1\t-1\t[WEP]\tabc", scan, 64) == 1);
+    CHECK(WkUiParseScan("x\t1\t-50\t[ESS]\tabc\nx\t1\tbad\t[ESS]\tabc\n", scan, 64) == 1 && scan[0].signal == -50);
+    CHECK(WkUiParseScan("x\t1\tbad\t[ESS]\tabc\nx\t1\t-60\t[ESS]\tabc\n", scan, 64) == 1 && scan[0].signal == -60);
+    CHECK(WkUiScanSecurity("[WEP2][ESS]") == 0);
+    memset(row, 'W', 130); row[130] = 0; sprintf(reply, "[%s][WPA2-PSK-CCMP]", row);
+    CHECK(WkUiScanSecurity(reply) == 3);
     CHECK(WkUiParseScan("x\t1\t-1\t[ESS]\tabc\nx\t1\t-2\t[WEP]\tabc", scan, 64) == 2);
     reply[0] = 0;
     for (i = 0; i < 70; i++) { sprintf(row, "x\t1\t-1\t[ESS]\tn%d\n", i); strcat(reply, row); }
@@ -288,9 +293,9 @@ static unsigned long sid_len(void *p) {
     if (longSid == 3) return 120;
     return p == &sysSid ? 12 : 16;
 }
-static int init_acl(void *p, unsigned long bytes, unsigned long rev) { CHECK(p != NULL && bytes == 52 && rev == 1); return hit('I'); }
+static int init_acl(void *p, unsigned long bytes, unsigned long rev) { CHECK(p != NULL && bytes == 52 && rev == 2); return hit('I'); }
 static int add_ace(void *p, unsigned long rev, unsigned long mask, void *sid) {
-    CHECK(p != NULL && rev == 1 && mask == expectedMask);
+    CHECK(p != NULL && rev == 2 && mask == expectedMask);
     CHECK(sid == (adds == 0 ? (void *)&sysSid : (void *)&admSid)); adds++;
     CHECK(adds <= 2); return hit('B');
 }

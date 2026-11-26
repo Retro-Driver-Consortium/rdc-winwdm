@@ -21,6 +21,10 @@
 
 /* ACE inheritance flags (winnt.h): CONTAINER_INHERIT_ACE, so that the keys
  * created under the registry key take the same two entries. */
+/* SECURITY_DESCRIPTOR_REVISION and ACL_REVISION of winnt.h. */
+#define WKSD_SD_REVISION       1UL
+#define WKSD_ACL_REVISION      2UL
+
 #define WKSD_INHERIT_NONE      0x00
 #define WKSD_INHERIT_CONTAINER 0x02
 
@@ -47,7 +51,7 @@ typedef struct WkWpaSd {
     void         *adminsSid;
 } WkWpaSd;
 
-/* Builds it: revision 1 (SECURITY_DESCRIPTOR_REVISION and ACL_REVISION), two
+/* Builds it: WKSD_SD_REVISION and WKSD_ACL_REVISION, two
  * ACCESS_ALLOWED entries in this order, LocalSystem then Administrators,
  * each with access mask `mask` (KEY_ALL_ACCESS 000F003Fh for the registry key,
  * GENERIC_ALL 10000000h for the pipe) and, by patching the ACE's second byte

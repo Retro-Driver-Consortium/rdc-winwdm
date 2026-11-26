@@ -121,7 +121,7 @@ int WkUiBuildNetwork(const WkUiNetwork *n, unsigned long id, char cmds[][WKUI_CM
  * the first word, case-sensitive, is one of PING STATUS SCAN SCAN_RESULTS
  * LIST_NETWORKS ADD_NETWORK SET_NETWORK SELECT_NETWORK ENABLE_NETWORK
  * DISABLE_NETWORK REMOVE_NETWORK SAVE_CONFIG DISCONNECT RECONNECT REASSOCIATE
- * WKWPA_ADAPTERS WKWPA_SELECT EVENTS; the word is followed by NUL or a space,
+ * WKWPA_ADAPTERS WKWPA_SELECT WKWPA_INFO EVENTS; the word is followed by NUL or a space,
  * the command is under WKUI_COMMAND_MAX bytes, holds no control byte but a
  * tab, and no byte of 80h or above. TERMINATE, SET, LOG_LEVEL, GET_NETWORK and
  * every other are refused. */

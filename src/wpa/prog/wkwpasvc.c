@@ -1,4 +1,8 @@
-/* wkwpasvc.c - the LocalSystem supplicant service (record 0036, section 3.6).
+/* wkwpasvc.c - WKWPASVC.EXE, the LocalSystem supplicant service of the NT
+ * family (record 0036, section 3.6): "reg" and "unreg" for the installer, and
+ * the named pipe the window reaches the supplicant by, open to LocalSystem and
+ * the Administrators group alone.
+ *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -30,14 +34,11 @@ static int sdAdmins(void **sid)
 static unsigned long sdLength(void *sid) { return GetLengthSid(sid); }
 static int sdAcl(void *acl, unsigned long bytes, unsigned long revision)
 {
-    /* The portable table uses revision 1; winnt.h requires ACL_REVISION (2). */
-    (void)revision;
-    return InitializeAcl(acl, bytes, ACL_REVISION);
+    return InitializeAcl(acl, bytes, revision);
 }
 static int sdAdd(void *acl, unsigned long revision, unsigned long mask, void *sid)
 {
-    (void)revision;
-    return AddAccessAllowedAce(acl, ACL_REVISION, mask, sid);
+    return AddAccessAllowedAce(acl, revision, mask, sid);
 }
 static int sdAce(void *acl, unsigned long index, void **ace)
 {
@@ -92,7 +93,6 @@ static int registerService(void)
     ok = 1;
 done:
     if (key) RegCloseKey(key);
-    if (!ok && keyCreated) RegDeleteKeyA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX);
     if (parent) RegCloseKey(parent);
     WkWpaFreeSd(&sdOps, &sd);
     if (!ok && created) DeleteService(service);
@@ -208,7 +208,7 @@ ready:
             bytes = 0;
             readOk = ReadFile(serverPipe, command, WKUI_COMMAND_MAX - 1, &bytes, NULL);
             error = readOk ? NO_ERROR : GetLastError();
-            command[bytes < WKUI_COMMAND_MAX ? bytes : WKUI_COMMAND_MAX - 1] = 0;
+            command[bytes] = 0;
             if (error == ERROR_MORE_DATA ||
                 (readOk && memchr(command, 0, bytes) != NULL)) strcpy(reply, "FAIL");
             else if (readOk) {
@@ -254,6 +254,9 @@ static void WINAPI serviceMain(DWORD argc, LPSTR *argv)
         goto stopped;
     }
     started = 1;
+    /* A stop that came while the supplicant started ends the start here, so
+     * that the service never reports itself running after it was told to stop. */
+    if (stopping) goto stopped;
     report(SERVICE_START_PENDING, NO_ERROR, 2, 10000);
     pipeThread = CreateThread(NULL, 0, serve, NULL, 0, &id);
     if (!pipeThread) {
@@ -265,6 +268,7 @@ static void WINAPI serviceMain(DWORD argc, LPSTR *argv)
         error = pipeError;
         goto stopped;
     }
+    if (stopping) goto stopped;
     report(SERVICE_RUNNING, NO_ERROR, 0, 0);
     WaitForSingleObject(stopEvent, INFINITE);
     report(SERVICE_STOP_PENDING, NO_ERROR, 2, 10000);

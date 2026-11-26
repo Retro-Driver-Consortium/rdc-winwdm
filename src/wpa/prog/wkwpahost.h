@@ -24,7 +24,9 @@ void WkHostStop(void);
 
 /* One command as the pipe or the 9x window brings it: one WkUiCommandAllowed
  * refuses is answered "FAIL" (result WKWPA_OK); "EVENTS <n>" is answered from
- * the ring; every other is given to WkWpaCommand. The reply is NUL-ended in
+ * the ring; "WKWPA_INFO" is answered with WkWpaInfo's bits in decimal (the
+ * window of the NT family reads them from the service); every other is given
+ * to WkWpaCommand. The reply is NUL-ended in
  * reply (capacity bytes). Returns WkWpaCommand's result for a forwarded
  * command, else WKWPA_OK. */
 int WkHostCommand(const char *command, char *reply, unsigned long capacity, unsigned long *length);
@@ -32,8 +34,9 @@ int WkHostCommand(const char *command, char *reply, unsigned long capacity, unsi
 /* The whole renewal of addresses, exposed for the host that has no join to wait
  * for: asks every interface of IPHLPAPI's GetInterfaceInfo to renew by
  * IpRenewAddress, the DLL and both functions found at run time. Returns 1
- * when it asked, 0 when the system has no such DLL or function (the ring then
- * holds the line "WKWPA-RENEW-ADVISE"). Not on a hot path: called from the
+ * when it asked, 0 when it could not (the system has no such DLL or function,
+ * in which case the ring holds the line "WKWPA-RENEW-ADVISE", or the list of
+ * interfaces could not be read). Not on a hot path: called from the
  * renewal thread only. */
 int WkHostRenew(void);
 

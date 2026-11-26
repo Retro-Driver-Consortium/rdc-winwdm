@@ -1,4 +1,7 @@
-/* wkwpahost.c - the shared program-side supplicant host (record 0036).
+/* wkwpahost.c - the shared program-side supplicant host (record 0036):
+ * the ring of events, the commands the pipe and the Windows 9x window bring,
+ * and the renewal of addresses after a join.
+ *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -9,7 +12,8 @@
 static CRITICAL_SECTION ringLock;
 static WkUiRing ring;
 static HANDLE renewEvent, stopEvent, renewThread;
-static int initialized, attempted;
+static volatile int initialized;
+static int attempted;
 
 static void push(const char *text)
 {
@@ -25,7 +29,8 @@ static void monitor(void *context, const char *ifname, int level, const char *te
     (void)level;
     if (!text) return;
     push(text);
-    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20)) SetEvent(renewEvent);
+    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20) && (!text[20] || text[20] == ' '))
+        SetEvent(renewEvent);
 }
 
 static DWORD WINAPI renewal(void *context)
@@ -70,15 +75,22 @@ int WkHostStart(void)
 
 void WkHostStop(void)
 {
+    int abandoned = 0;
     if (!initialized) return;
     WkWpaSetMonitor(NULL, NULL);
     if (stopEvent) SetEvent(stopEvent);
     if (renewThread) {
-        WaitForSingleObject(renewThread, INFINITE);
-        CloseHandle(renewThread);
-        renewThread = NULL;
+        /* IpRenewAddress waits for a whole DHCP exchange, longer than a
+         * service may take to stop: past the limit the thread is left to end
+         * with the process and the objects it still uses are kept. */
+        if (WaitForSingleObject(renewThread, 5000) == WAIT_TIMEOUT) abandoned = 1;
+        else {
+            CloseHandle(renewThread);
+            renewThread = NULL;
+        }
     }
     WkWpaStop();
+    if (abandoned) return;
     if (renewEvent) CloseHandle(renewEvent);
     if (stopEvent) CloseHandle(stopEvent);
     renewEvent = stopEvent = NULL;
@@ -123,6 +135,12 @@ int WkHostCommand(const char *command, char *reply, unsigned long capacity,
         }
         return WKWPA_OK;
     }
+    if (!strcmp(command, "WKWPA_INFO")) {
+        char text[16];
+        sprintf(text, "%lu", WkWpaInfo());
+        replyText(text, reply, capacity, length);
+        return WKWPA_OK;
+    }
     /* The library requires at least one byte, even for a caller with none. */
     result = WkWpaCommand(command, capacity ? reply : &empty,
                          capacity ? capacity : 1, length);
@@ -150,6 +168,7 @@ int WkHostRenew(void)
     WkIpInterfaceInfo *interfaces;
     ULONG size = 0, allocated;
     LONG i;
+    int asked = 0;
     dll = LoadLibraryA("iphlpapi.dll");
     info = dll ? (WkGetInterfaceInfo)GetProcAddress(dll, "GetInterfaceInfo") : NULL;
     renew = dll ? (WkIpRenewAddress)GetProcAddress(dll, "IpRenewAddress") : NULL;
@@ -171,10 +190,11 @@ int WkHostRenew(void)
                 (size - offsetof(WkIpInterfaceInfo, Adapter)) / sizeof(WkIpAdapterIndexMap)) {
                 for (i = 0; i < interfaces->NumAdapters; ++i)
                     renew(&interfaces->Adapter[i]);
+                asked = 1;
             }
             HeapFree(GetProcessHeap(), 0, interfaces);
         }
     }
     FreeLibrary(dll);
-    return 1;
+    return asked;
 }

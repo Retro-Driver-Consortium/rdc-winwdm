@@ -1,4 +1,6 @@
-/* Copyright (c) 2026 Retro Driver Consortium.
+/* wkwpaui.c - the portable part of the supplicant's programs (wkwpaui.h).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkwpaui.h"
@@ -192,7 +194,7 @@ int WkUiCommandAllowed(const char *command)
         "PING", "STATUS", "SCAN", "SCAN_RESULTS", "LIST_NETWORKS", "ADD_NETWORK",
         "SET_NETWORK", "SELECT_NETWORK", "ENABLE_NETWORK", "DISABLE_NETWORK",
         "REMOVE_NETWORK", "SAVE_CONFIG", "DISCONNECT", "RECONNECT", "REASSOCIATE",
-        "WKWPA_ADAPTERS", "WKWPA_SELECT", "EVENTS"
+        "WKWPA_ADAPTERS", "WKWPA_SELECT", "WKWPA_INFO", "EVENTS"
     };
     unsigned long n, i, word;
     if (!command) return 0;
@@ -278,6 +280,12 @@ static int signal_number(const char *s)
     if (negative && n == 2147483648UL) return -2147483647-1;
     return negative ? -(int)n : (int)n;
 }
+/* A signal that is not a number reads 0, which is above every real dBm value:
+ * it ranks lowest, so that a malformed line never replaces a good one. */
+static int signal_rank(int signal)
+{
+    return signal ? signal : -2147483647 - 1;
+}
 int WkUiParseScan(const char *reply, WkUiScanItem *items, int max)
 {
     char buf[WKUI_REPLY_MAX+1], *v[5];
@@ -297,7 +305,7 @@ int WkUiParseScan(const char *reply, WkUiScanItem *items, int max)
             if (items[i].security == item.security && items[i].ssidLength == item.ssidLength &&
                 !memcmp(items[i].ssid, item.ssid, item.ssidLength)) break;
         if (i < count) {
-            if (item.signal > items[i].signal) items[i] = item;
+            if (signal_rank(item.signal) > signal_rank(items[i].signal)) items[i] = item;
         } else if (count < max) items[count++] = item;
     }
     return count;

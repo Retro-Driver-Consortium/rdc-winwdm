@@ -1,4 +1,7 @@
-/* Copyright (c) 2026 Retro Driver Consortium.
+/* wkwpasd.c - the descriptor of the service's registry key and pipe over a
+ * table of the system's calls (wkwpasd.h).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkwpasd.h"
@@ -23,7 +26,7 @@ int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long mask, unsign
         !ops->AllocateAdminsSid || !ops->SidLength || !ops->InitializeAcl ||
         !ops->AddAccessAllowedAce || !ops->GetAce || !ops->SetSecurityDescriptorDacl ||
         !ops->FreeSid) return 0;
-    if (!ops->InitializeSecurityDescriptor(out->sd, 1) ||
+    if (!ops->InitializeSecurityDescriptor(out->sd, WKSD_SD_REVISION) ||
         !ops->AllocateSystemSid(&out->systemSid) ||
         !ops->AllocateAdminsSid(&out->adminsSid)) goto fail;
     a = ops->SidLength(out->systemSid);
@@ -32,9 +35,9 @@ int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long mask, unsign
     if (!a || !b || a > WKSD_ACL_BYTES-24 || b > WKSD_ACL_BYTES-24) goto fail;
     size = 8 + ((8+a+3) & ~3UL) + ((8+b+3) & ~3UL);
     if (size > WKSD_ACL_BYTES) goto fail;
-    if (!ops->InitializeAcl(out->acl, size, 1) ||
-        !ops->AddAccessAllowedAce(out->acl, 1, mask, out->systemSid) ||
-        !ops->AddAccessAllowedAce(out->acl, 1, mask, out->adminsSid)) goto fail;
+    if (!ops->InitializeAcl(out->acl, size, WKSD_ACL_REVISION) ||
+        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, mask, out->systemSid) ||
+        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, mask, out->adminsSid)) goto fail;
     if (!ops->GetAce(out->acl, 0, &ace) || !ace) goto fail;
     ((unsigned char *)ace)[1] = inherit;
     if (!ops->GetAce(out->acl, 1, &ace) || !ace) goto fail;

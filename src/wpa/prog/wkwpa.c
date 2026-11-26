@@ -26,7 +26,7 @@ enum {
     T_CONNECT, T_ADD, T_NAME, T_OPEN_SEC, T_WEP_SEC, T_PSK_SEC,
     T_SAVED, T_FORGET, T_OPEN, T_EXIT, T_EXIT_9X, T_BAD_PSK, T_BAD_WEP,
     T_SAVE_FAILED, T_NAME_BAD, T_SCAN_ROW, T_SAVED_ROW, T_CURRENT,
-    T_DISABLED
+    T_DISABLED, T_NO_NAME
 };
 static const char *const Text[] = {
     "WKWPA 1.0", "Wireless networks", "",
@@ -44,7 +44,8 @@ static const char *const Text[] = {
     "The key must be 5 or 13 characters, or 10 or 26 hexadecimal digits.",
     "The network could not be saved.",
     "The network name must contain 1 to 32 bytes.",
-    "%s\t%s\t%d dBm", "%s%s%s", " [connected]", " [off]"
+    "%s\t%s\t%d dBm", "%s%s%s", " [connected]", " [off]",
+    "Wireless adapter"
 };
 
 #define CLASS_NAME "WkWpaWindow"
@@ -86,7 +87,8 @@ static HFONT Font;
 static HMODULE Shell;
 static WkNotifyIcon NotifyIcon;
 static WkTrayData Tray;
-static int Is9x, Family, HostResult, HasTray, ByName, Ready, Closing;
+static int Is9x, Family, HostResult, HasTray, WantTray, ByName, Ready, Closing;
+static UINT TaskbarMessage;
 static int ScanCount, SavedCount, AdapterCount, AdapterOk, AdapterUnsupported;
 static int EventsReady, LastJoinedWep;
 static unsigned long Sequence;
@@ -95,6 +97,7 @@ static char Reply[WKUI_REPLY_MAX+1], StateText[WKUI_TEXT_MAX];
 static WkUiScanItem Scan[WKUI_SCAN_MAX];
 static WkUiSaved Saved[WKUI_SAVED_MAX];
 static Adapter Adapters[64];
+static int ComboMap[64];   /* the combobox's items: the adapters that are wireless */
 static WkUiNetwork Network;
 static char Key[65], Commands[8][WKUI_CMD_MAX];
 static unsigned char LastSsid[32];
@@ -123,12 +126,24 @@ static void SetState(const char *text)
     }
 }
 
+static int Decimal(const char *text, unsigned long *value);
+static int Send(const char *command);
+
+/* What WkWpaInfo says of the supplicant: read in this process on Windows 95,
+ * 98 and ME, where it runs here, and from the service on the NT family. */
+static unsigned long InfoBits(void)
+{
+    unsigned long bits;
+    if (Is9x) return WkWpaInfo();
+    if (!Send("WKWPA_INFO") || !Decimal(Reply,&bits)) return 0;
+    return bits;
+}
+
 static void Info(void)
 {
     char text[WKUI_TEXT_MAX];
-    if (!Is9x) return;
-    WkUiInfoText(WkWpaInfo(),Family,text,sizeof(text));
-    if (!*text && HostResult!=WKWPA_OK) Copy(text,Text[T_START],sizeof(text));
+    WkUiInfoText(InfoBits(),Family,text,sizeof(text));
+    if (!*text && Is9x && HostResult!=WKWPA_OK) Copy(text,Text[T_START],sizeof(text));
     Put(C_INFO,text);
 }
 
@@ -155,7 +170,7 @@ static int Send(const char *command)
         }
         error=GetLastError();
         SetState(Text[error==ERROR_ACCESS_DENIED ? T_DENIED :
-                      (error==ERROR_FILE_NOT_FOUND || error==ERROR_PIPE_BUSY ?
+                      (error==ERROR_FILE_NOT_FOUND || error==ERROR_PIPE_BUSY || error==ERROR_SEM_TIMEOUT ?
                        T_SERVICE : T_TRANSPORT)]);
     }
     Reply[0]=0;
@@ -296,7 +311,7 @@ static char *Token(char **cursor)
 static void ReadAdapters(void)
 {
     char *line, *next, *p, *address, *wireless, *served;
-    int i, selected, wirelessCount, valid;
+    int i, selected, wirelessCount, valid, position;
     unsigned j;
     if (!Send("WKWPA_ADAPTERS")) return;
     AdapterCount=0; wirelessCount=0; selected=-1;
@@ -313,10 +328,10 @@ static void ReadAdapters(void)
                   (address[j]>='a' && address[j]<='f') ||
                   (address[j]>='A' && address[j]<='F'))) valid=0;
         while (*p==' ') ++p;
-        if (valid && *p) {
+        if (valid) {
             i=AdapterCount++;
             Copy(Adapters[i].permanent,address,sizeof(Adapters[i].permanent));
-            Copy(Adapters[i].description,p,sizeof(Adapters[i].description));
+            Copy(Adapters[i].description,*p ? p : Text[T_NO_NAME],sizeof(Adapters[i].description));
             Adapters[i].wireless=!strcmp(wireless,"yes");
             Adapters[i].served=!strcmp(served,"served");
             if (Adapters[i].wireless) ++wirelessCount;
@@ -326,13 +341,17 @@ static void ReadAdapters(void)
         line=next;
     }
     SendMessageA(Control(C_ADAPTER),CB_RESETCONTENT,0,0);
-    for (i=0;i<AdapterCount;++i)
-        SendMessageA(Control(C_ADAPTER),CB_ADDSTRING,0,(LPARAM)Adapters[i].description);
+    position=-1;
+    for (i=0;i<AdapterCount;++i) {
+        if (!Adapters[i].wireless) continue;
+        ComboMap[(int)SendMessageA(Control(C_ADAPTER),CB_ADDSTRING,0,(LPARAM)Adapters[i].description)]=i;
+        if (i==selected) position=(int)SendMessageA(Control(C_ADAPTER),CB_GETCOUNT,0,0)-1;
+    }
     if (selected<0 && AdapterCount) selected=0;
     AdapterOk=selected>=0 && Adapters[selected].wireless && Adapters[selected].served;
     AdapterUnsupported=selected>=0 && !Adapters[selected].wireless;
     if (Is9x && (WkWpaInfo() & WKWPA_INFO_NO_ADAPTER)) AdapterOk=0;
-    if (selected>=0) SendMessageA(Control(C_ADAPTER),CB_SETCURSEL,selected,0);
+    if (position>=0) SendMessageA(Control(C_ADAPTER),CB_SETCURSEL,position,0);
     ShowWindow(Control(C_ADAPTER),wirelessCount>1 ? SW_SHOW : SW_HIDE);
     ShowWindow(Control(C_ADAPTER_TEXT),wirelessCount>1 ? SW_HIDE : SW_SHOW);
     Put(C_ADAPTER_TEXT,selected<0 ? Text[T_NO_ADAPTER] :
@@ -391,11 +410,12 @@ static void WipeJoin(void)
 
 static void Connect(void)
 {
-    int saved, count, i, success;
-    unsigned long id;
+    int saved, count, i, success, wep;
+    unsigned long id, ssidLength;
+    unsigned char ssid[32];
     char command[64];
     HCURSOR oldCursor;
-    if (!Choice()) { Put(C_FAILURE,Text[T_NAME_BAD]); WipeJoin(); return; }
+    if (!Choice()) { Put(C_FAILURE,ByName ? Text[T_NAME_BAD] : Text[T_EMPTY]); WipeJoin(); return; }
     if (!AdapterOk || Network.security>WKUI_SEC_WPA2) { WipeJoin(); return; }
     Put(C_FAILURE,Text[T_EMPTY]);
     saved=SavedMatch(Network.ssid,Network.ssidLength);
@@ -430,9 +450,9 @@ static void Connect(void)
         Put(C_FAILURE,Text[T_SAVE_FAILED]); WipeJoin(); return;
     }
     count=WkUiBuildNetwork(&Network,id,Commands,8);
-    LastJoinedWep=Network.security==WKUI_SEC_WEP;
-    LastSsidLength=Network.ssidLength;
-    memcpy(LastSsid,Network.ssid,LastSsidLength);
+    wep=Network.security==WKUI_SEC_WEP;
+    ssidLength=Network.ssidLength;
+    memcpy(ssid,Network.ssid,ssidLength);
     WkUiWipe(&Network,sizeof(Network));
     success=count>0;
     for (i=0;i<count;++i) {
@@ -449,6 +469,10 @@ static void Connect(void)
         Ok(command);
         Ok("SAVE_CONFIG");
         Put(C_FAILURE,Text[T_SAVE_FAILED]);
+    } else {
+        LastJoinedWep=wep;
+        LastSsidLength=ssidLength;
+        memcpy(LastSsid,ssid,ssidLength);
     }
     WipeJoin();
     ReadSaved(); ReadStatus();
@@ -548,11 +572,23 @@ static void TrayStart(void)
     if (!Shell) return;
     NotifyIcon=(WkNotifyIcon)GetProcAddress(Shell,"Shell_NotifyIconA");
     if (!NotifyIcon) return;
+    WantTray=1;
     memset(&Tray,0,sizeof(Tray));
     Tray.cbSize=sizeof(Tray); Tray.hWnd=Window; Tray.uID=1;
     Tray.uFlags=1|2|4; Tray.uCallbackMessage=MSG_TRAY;
     Tray.hIcon=LoadIconA(NULL,IDI_APPLICATION);
     Copy(Tray.szTip,Text[T_TITLE],sizeof(Tray.szTip));
+    TaskbarMessage=RegisterWindowMessageA("TaskbarCreated");
+    HasTray=NotifyIcon(0,&Tray)!=0;
+}
+
+/* A program started before the logon (RunServices) finds no taskbar yet, and
+ * Windows 95's first shell never says when it comes: the icon is tried again
+ * with every tick, and when the shell says it has restarted. */
+static void TrayRetry(void)
+{
+    if (!WantTray || HasTray || Closing) return;
+    Copy(Tray.szTip,StateText[0] ? StateText : Text[T_TITLE],sizeof(Tray.szTip));
     HasTray=NotifyIcon(0,&Tray)!=0;
 }
 
@@ -600,6 +636,7 @@ static void Command(WPARAM wParam)
         EnableWindow(Control(C_FORGET),SendMessageA(Control(C_SAVED),LB_GETCURSEL,0,0)!=LB_ERR);
     else if (id==C_ADAPTER && notice==CBN_SELCHANGE) {
         index=(int)SendMessageA(Control(C_ADAPTER),CB_GETCURSEL,0,0);
+        if (index>=0 && index<AdapterCount) index=ComboMap[index];
         if (index>=0 && index<AdapterCount) {
             sprintf(command,"WKWPA_SELECT %s",Adapters[index].permanent);
             if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
@@ -611,6 +648,11 @@ static void Command(WPARAM wParam)
 static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     int visible;
+    if (TaskbarMessage && message==TaskbarMessage) {
+        HasTray=0;
+        TrayRetry();
+        return 0;
+    }
     switch (message) {
     case WM_CREATE:
         Window=hwnd;
@@ -626,6 +668,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         if (Closing || !Ready) return 0;
         if (wp==ID_SCAN) { KillTimer(hwnd,ID_SCAN); ReadScan(); return 0; }
         visible=IsWindowVisible(hwnd) && !IsIconic(hwnd);
+        TrayRetry();
         if (!visible && !HasTray) return 0;
         ++Tick; Events();
         if (Tick%(visible ? 2 : 5)==0) ReadStatus();
@@ -703,8 +746,12 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
      * queue its open request even while the host is still starting. */
     HostResult=Is9x ? WkHostStart() : WKWPA_OK;
     TrayStart();
-    background=!stricmp(tail,"/background");
-    if (!background || !HasTray) { ShowWindow(Window,show); UpdateWindow(Window); }
+    background=0;
+    if (tail) {
+        while (*tail==' ') ++tail;
+        background=!strnicmp(tail,"/background",11) && (!tail[11] || tail[11]==' ');
+    }
+    if (!background || !WantTray) { ShowWindow(Window,show); UpdateWindow(Window); }
     PostMessageA(Window,MSG_INIT,0,0);
     while ((result=GetMessageA(&msg,NULL,0,0))>0) {
         if (!IsDialogMessageA(Window,&msg)) {

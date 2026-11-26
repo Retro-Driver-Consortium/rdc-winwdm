@@ -257,7 +257,9 @@ class W32:
 
     def wpa_programs(self):
         """The supplicant programs, linked against the build-only port stub."""
-        lib = self.runtime()
+        lib = os.path.join(self.out, 'rt', 'wkrt32.lib')
+        if not os.path.isfile(lib):
+            lib = self.runtime()
         flags = ['-i=include', '-i=wpa/port', '-i=wpa/prog', '-wx', '-we']
         objects = {}
         for stem in ('wkwpaui', 'wkwpasd', 'wkwpahost', 'wkwpasvc'):
