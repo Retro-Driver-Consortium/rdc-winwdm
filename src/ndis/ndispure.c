@@ -8,8 +8,8 @@
 
 unsigned long WkNdisCheckCharacteristics(unsigned major, unsigned minor, unsigned length)
 {
-    if (major != 5 || minor != 0) return WKN_BAD_VERSION;
-    if (length < WKN_CHARS50_SIZE) return WKN_BAD_CHARACTERISTICS;
+    if (major != 5 || minor > 1) return WKN_BAD_VERSION;
+    if (length < (minor ? WKN_CHARS51_SIZE : WKN_CHARS50_SIZE)) return WKN_BAD_CHARACTERISTICS;
     return WKN_SUCCESS;
 }
 

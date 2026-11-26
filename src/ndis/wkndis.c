@@ -162,6 +162,14 @@ extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
 #endif
 UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCount; }
 
+/* The NDIS version, major in the high half and minor in the low (record
+ * 0030, section 3.4e; question 361): 5.0 on every system, NT 3.1 to 4.0 and
+ * Windows 95 alike, since the host implements NDIS 5.0 and of NDIS 5.1 only
+ * its miniport characteristics and NdisGetVersion itself; a level is
+ * reported only once implemented. The maximum reported level a user may set
+ * (design record 0006) can only lower this, and nothing is below 5.0. */
+UINT NDISAPI NdisGetVersion(void) { return 0x00050000U; }
+
 /* ------------------------------------------------------------ time, events, work items, strings
  *
  * The services an NDIS 4.0 or 5.0 miniport of the Windows 98 and 2000 era
@@ -219,7 +227,10 @@ PLIST_ENTRY NDISAPI NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY 
 /* The shutdown handler of an adapter: a USB adapter has no state a system
  * shutdown must save, and the host does not register for the system's
  * shutdown notice, so the handler is accepted and never called (record
- * 0030, section 3.4). */
+ * 0030, section 3.4). A 5.1 miniport's AdapterShutdownHandler, which takes
+ * this registration's place, is kept in the host's copy of its
+ * characteristics and never called either, and its CancelSendPacketsHandler
+ * likewise, since no translator cancels a send (section 3.4e). */
 VOID NDISAPI NdisMRegisterAdapterShutdownHandler(PVOID handle, PVOID context, PVOID handler)
 {
     (void)handle; (void)context; (void)handler;
@@ -2263,6 +2274,11 @@ static void makeAnchor(PDRIVER_OBJECT driver)
     anchorDevice = device;
 }
 
+/* On x86 the host's copy is 5.1's structure (ndispure.h), its 5.0 part the
+ * 22 pointers after the version and reserved words; the host test's build
+ * is not x86. */
+typedef char wknChars51Size[sizeof(void *) != 4 || sizeof(WKN_CHARS) == WKN_CHARS51_SIZE ? 1 : -1];
+
 WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT length)
 {
     WKN_DRIVER *d = wrapper;
@@ -2279,7 +2295,13 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     if (!chars->InitializeHandler || !chars->HaltHandler || !chars->QueryInformationHandler ||
         !chars->SetInformationHandler || !chars->ResetHandler || (!chars->SendHandler && !chars->SendPacketsHandler))
         return WKN_BAD_CHARACTERISTICS;
-    copy(&d->Chars, chars, sizeof(d->Chars));
+    /* Only the version's own part is read: a 5.0 miniport's longer
+     * structure holds nothing of 5.1's handlers (question 360). */
+    zero(&d->Chars, sizeof(d->Chars));
+    copy(&d->Chars, chars, chars->MinorNdisVersion ? sizeof(d->Chars) :
+        (ULONG)((PUCHAR)&d->Chars.CancelSendPacketsHandler - (PUCHAR)&d->Chars));
+    if (chars->MinorNdisVersion)
+        DbgPrint("wkndis: NDIS 5.1 characteristics taken; NdisGetVersion answers 5.0\n");
     o = d->DriverObject;
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) o->MajorFunction[i] = dispatchOther;
     o->MajorFunction[IRP_MJ_PNP] = dispatchPnp;
@@ -2496,6 +2518,30 @@ static BOOLEAN readAddress(WKN_ADAPTER *a)
 static void waitFor(WKN_ADAPTER *a, BOOLEAN (*test)(WKN_ADAPTER *a));
 static BOOLEAN startDrained(WKN_ADAPTER *a);
 
+/* A 5.1 miniport's MiniportPnPEventNotify (record 0030, section 3.4e;
+ * question 362), called at PASSIVE_LEVEL in the thread of the Plug and Play
+ * IRP, as NDIS 5.1 calls it "synchronously at IRQL = PASSIVE_LEVEL and in
+ * the context of a system thread" (ff550487): not by the adapter's loop,
+ * which runs at DISPATCH_LEVEL, and so not ordered with the loop's calls,
+ * as NDIS's own at PASSIVE_LEVEL cannot be with a serialized miniport's
+ * handlers. The power profile is AC: these systems give the host no power
+ * source it reads, and AC leaves the miniport's NIC at full power, as a
+ * miniport told nothing keeps it; the surprise removal's buffer is NULL.
+ * Nothing for a 5.0 miniport or one without the handler. */
+#define WKN_PNP_SURPRISE_REMOVED 2       /* NdisDevicePnPEventSurpriseRemoved */
+#define WKN_PNP_POWER_PROFILE_CHANGED 5  /* NdisDevicePnPEventPowerProfileChanged */
+typedef VOID (NDISAPI *PNPEVENTNOTIFY)(PVOID context, int event, PVOID buffer, ULONG length);
+static void pnpEvent(WKN_ADAPTER *a, int event)
+{
+    ULONG profile = 1;                   /* NdisPowerProfileAcOnLine */
+    WKN_CHARS *c = &a->Driver->Chars;
+    if (!c->PnPEventNotifyHandler) return;   /* a 5.0 miniport's copy has none */
+    if (event == WKN_PNP_POWER_PROFILE_CHANGED)
+        ((PNPEVENTNOTIFY)c->PnPEventNotifyHandler)(ctxOf(a), event, &profile, sizeof(profile));
+    else
+        ((PNPEVENTNOTIFY)c->PnPEventNotifyHandler)(ctxOf(a), event, NULL, 0);
+}
+
 static NTSTATUS startAdapter(WKN_ADAPTER *a)
 {
     int medium[1] = { 0 };               /* NdisMedium802_3 */
@@ -2516,6 +2562,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
         return STATUS_UNSUCCESSFUL;
     }
     a->Block.MediaType = 0;
+    pnpEvent(a, WKN_PNP_POWER_PROFILE_CHANGED);
     WkNdisSendInit(&a->Sends, !serialized(a));
     KeInitializeDpc(&a->HangDpc, hangDpc, a);
     KeAcquireSpinLock(&a->Lock, &old);
@@ -2627,8 +2674,11 @@ static BOOLEAN finished(WKN_ADAPTER *a) { return quietLocked(a) && a->Entries ==
  * holds settled; then the instance told (Withdrawn, the last callback for
  * its handle; Returned at once after it if an adapter of the same address
  * is already back); then the halt; then the adapter out of the registry,
- * its loop and DPCs at rest and the miniport's calls into it over. */
-static void stopAdapter(WKN_ADAPTER *a)
+ * its loop and DPCs at rest and the miniport's calls into it over. At a
+ * surprise removal a 5.1 miniport is told of it once the withdrawal is
+ * queued and before the wait for its operations, so that it can cancel the
+ * IRPs those wait on (question 362). */
+static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
 {
     KIRQL old;
     int index = -1;
@@ -2666,6 +2716,7 @@ static void stopAdapter(WKN_ADAPTER *a)
         KeReleaseSpinLock(&hostLock, old);
         waitFor(a, noCalls);
         post(a, &a->WithdrawItem, WKN_W_WITHDRAW);
+        if (surprise) pnpEvent(a, WKN_PNP_SURPRISE_REMOVED);
         waitFor(a, settled);
         /* The instance: Withdrawn, then its handle dead. */
         if (index >= 0) {
@@ -2849,7 +2900,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
          * record made new, so that the start that follows (a restart, as
          * WINWDM's backends send after a stop) initializes it again
          * (question 265). */
-        stopAdapter(a);
+        stopAdapter(a, FALSE);
         {
             WKN_DRIVER *d = a->Driver;
             PDEVICE_OBJECT pdo = a->Pdo, lower = a->Lower;
@@ -2864,11 +2915,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
         break;
     case IRP_MN_SURPRISE_REMOVAL:
         WkNdisNodeGone(a);
-        stopAdapter(a);
+        stopAdapter(a, TRUE);
         break;
     case IRP_MN_REMOVE_DEVICE:
         WkNdisNodeGone(a);
-        stopAdapter(a);
+        stopAdapter(a, FALSE);
         IoSkipCurrentIrpStackLocation(irp);
         s = IoCallDriver(a->Lower, irp);
         IoDetachDevice(a->Lower);

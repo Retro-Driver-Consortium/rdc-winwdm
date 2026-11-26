@@ -38,16 +38,18 @@
 
 /* The sizes of the miniport characteristics on x86 (record 0030, section
  * 3.4): NDIS 3.0's two version bytes, a filler, a reserved UINT and 13
- * handlers; 4.0 adds 3 handlers, 5.0 adds 6. */
+ * handlers; 4.0 adds 3 handlers, 5.0 adds 6; 5.1 adds 3 handlers and 4
+ * reserved pointers (the Windows XP DDK's ndis.h; record 0030, section 3.4e). */
 #define WKN_CHARS30_SIZE 0x3CU
 #define WKN_CHARS40_SIZE 0x48U
 #define WKN_CHARS50_SIZE 0x60U
+#define WKN_CHARS51_SIZE 0x7CU
 
 /* What NdisMRegisterMiniport answers for characteristics of this version and
- * length (record 0030, section 3.4; question 204): NDIS 5.0 with at least
- * 5.0's length is taken; 5.1 and every other version are refused as a bad
- * version until implemented; 5.0 shorter than its structure is refused as
- * bad characteristics. */
+ * length (record 0030, sections 3.4 and 3.4e; questions 204 and 360): NDIS
+ * 5.0 with at least 5.0's length, and 5.1 with at least 5.1's, are taken;
+ * every other version is refused as a bad version; 5.0 or 5.1 shorter than
+ * its structure is refused as bad characteristics. */
 unsigned long WkNdisCheckCharacteristics(unsigned major, unsigned minor, unsigned length);
 
 /* ------------------------------------------------------------ the claim */

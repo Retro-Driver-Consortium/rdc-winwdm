@@ -85,11 +85,13 @@ void NdisCloseConfiguration(PVOID h);
 void NdisReadNetworkAddress(NST *s, PVOID *address, UINT *length, PVOID h);
 extern const WKN_ANCHOR WkNdisAnchor;
 void WkNdisNodes(void);
+UINT NdisGetVersion(void);
 
 /* NDIS_CONFIGURATION_PARAMETER as the host gives it on the build host. */
 typedef struct { ULONG Type; union { ULONG Integer; UNICODE_STRING String; } Data; } CPARAM;
 
-/* NDIS 5.0's characteristics, the miniport's copy. */
+/* NDIS 5.1's characteristics, the miniport's copy; a 5.0 miniport's ends
+ * at Co. */
 typedef struct {
     UCHAR MajorNdisVersion, MinorNdisVersion;
     USHORT Filler;
@@ -99,6 +101,8 @@ typedef struct {
         ReconfigureHandler, ResetHandler, SendHandler, SetInformationHandler, TransferDataHandler;
     PVOID ReturnPacketHandler, SendPacketsHandler, AllocateCompleteHandler;
     PVOID Co[6];
+    PVOID CancelSendPacketsHandler, PnPEventNotifyHandler, AdapterShutdownHandler;
+    PVOID Reserved51[4];
 } CHARS;
 
 #define OID_PERMANENT 0x01010101UL
@@ -125,6 +129,8 @@ typedef struct {
     BOOLEAN (*OnHang)(MPA *a);
     NST (*OnReset)(MPA *a, PBOOLEAN addressing);
     void (*OnInitialize)(MPA *a, PVOID config);
+    int Ndis51;                          /* registers NDIS 5.1 characteristics */
+    int Junk51;                          /* a 5.0 miniport whose longer structure holds 5.1 handlers */
 } MPCONF;
 
 struct MPA {
@@ -150,6 +156,8 @@ struct MPA {
     WKN_PACKET *Td[8];
     unsigned TdCount;
     unsigned char Payload[8][64];
+    int Events[8];                       /* MiniportPnPEventNotify's, in order */
+    unsigned EventCount, RequestsAtEvent[8], HaltsAtEvent[8];
 };
 
 static MPCONF conf;
@@ -413,10 +421,51 @@ static void mpCompleteTransfer(MPA *a, WKN_PACKET *p, unsigned bytes)
     ((void (*)(PVOID, WKN_PACKET *, NST, UINT))a->Block->TDCompleteHandler)(a->Handle, p, WKN_SUCCESS, bytes);
 }
 
+/* MiniportPnPEventNotify (record 0030, section 3.4e): at PASSIVE_LEVEL, no
+ * host lock held, never after the halt; the power profile AC in a ULONG,
+ * the surprise removal with no buffer. At the surprise removal the miniport
+ * fails the sends it holds, as one with a WDM lower edge cancels the IRPs
+ * they wait on: without the event they would never complete. */
+static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
+{
+    MPA *a = context;
+    KIRQL old;
+    if (a->Halted) kern_fail("PnP event %d after the halt", event);
+    if (kern_irql() != PASSIVE_LEVEL) kern_fail("PnP event at IRQL %d", kern_irql());
+    if (kern_locks()) kern_fail("PnP event with a host spin lock held");
+    if (a->EventCount < 8) {
+        a->RequestsAtEvent[a->EventCount] = a->Requests;
+        a->HaltsAtEvent[a->EventCount] = a->Halts;
+        a->Events[a->EventCount] = event;
+    }
+    ++a->EventCount;
+    if (event == 5) {                    /* NdisDevicePnPEventPowerProfileChanged */
+        if (!buffer || length != sizeof(ULONG) || *(ULONG *)buffer != 1) kern_fail("power profile not AC in a ULONG");
+    } else if (event == 2) {             /* NdisDevicePnPEventSurpriseRemoved */
+        if (buffer || length) kern_fail("surprise removal with a buffer");
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        while (mpCompleteSend(a, WKN_FAILURE)) ;
+        KeLowerIrql(old);
+    } else kern_fail("PnP event %d not sent by NDIS 5.1", event);
+}
+static void mpCancelNever(PVOID context, PVOID id) { (void)context; (void)id; kern_fail("CancelSendPacketsHandler called"); }
+static void mpShutdownNever(PVOID context) { (void)context; kern_fail("AdapterShutdownHandler called"); }
+static void mpPnpNever(PVOID c, int e, PVOID b, ULONG l) { (void)c; (void)e; (void)b; (void)l; kern_fail("a 5.0 miniport's PnP event called"); }
+
 static void mpCharacteristics(CHARS *c)
 {
     memset(c, 0, sizeof(*c));
     c->MajorNdisVersion = 5;
+    if (conf.Ndis51) {
+        c->MinorNdisVersion = 1;
+        c->PnPEventNotifyHandler = (PVOID)mpPnpEvent;
+        c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
+        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+    } else if (conf.Junk51) {
+        c->PnPEventNotifyHandler = (PVOID)mpPnpNever;
+        c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
+        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+    }
     if (!conf.NoHang) c->CheckForHangHandler = (PVOID)mpHang;
     c->HaltHandler = (PVOID)mpHalt;
     c->InitializeHandler = (PVOID)mpInitialize;
@@ -587,7 +636,7 @@ static void loadMiniport(void)
     NdisInitializeWrapper(&wrapper, driver, NULL, NULL);
     KCHECK(wrapper != NULL);
     mpCharacteristics(&c);
-    s = NdisMRegisterMiniport(wrapper, &c, 0x60);
+    s = NdisMRegisterMiniport(wrapper, &c, conf.Ndis51 || conf.Junk51 ? 0x7C : 0x60);
     if (s != WKN_SUCCESS) kern_fail("registration answered %08lx", s);
     KCHECK(driver->DriverExtension->AddDevice != NULL);
     host = WkNdisAnchor.Table;
@@ -699,8 +748,9 @@ static void sBasic(void *x)
     noLeaks();
 }
 
-/* Registration: 5.1 and 4.0 refused as a bad version, a short 5.0 and one
- * without its required handlers as bad characteristics. */
+/* Registration: 5.2 and 4.0 refused as a bad version, a short 5.0 or 5.1
+ * and one without its required handlers as bad characteristics; 5.1 of its
+ * length taken. */
 static void sRegistration(void *x)
 {
     CHARS c;
@@ -710,8 +760,11 @@ static void sRegistration(void *x)
     driver = kern_make_driver();
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
+    c.MinorNdisVersion = 2;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_VERSION);
     c.MinorNdisVersion = 1;
-    KCHECK(NdisMRegisterMiniport(w, &c, 0x6C) == WKN_BAD_VERSION);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x6C) == WKN_BAD_CHARACTERISTICS);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
     c.MajorNdisVersion = 4; c.MinorNdisVersion = 0;
     KCHECK(NdisMRegisterMiniport(w, &c, 0x48) == WKN_BAD_VERSION);
     c.MajorNdisVersion = 5;
@@ -721,6 +774,11 @@ static void sRegistration(void *x)
     mpCharacteristics(&c);
     c.ResetHandler = NULL;               /* required in NDIS 5 */
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
+    c.MinorNdisVersion = 1;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_CHARACTERISTICS);
+    mpCharacteristics(&c);
+    c.MinorNdisVersion = 1;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
 }
 
 /* Sends pending in the miniport, completed by another
@@ -2976,6 +3034,76 @@ static void sOtherNames(void *x)
     noLeaks();
 }
 
+/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.0; a 5.1
+ * miniport is told the power profile after its initialization and before
+ * the address read, and of a surprise removal once, at PASSIVE_LEVEL,
+ * before the host waits for the sends it holds (which only the event makes
+ * it fail) and before its halt; its cancel and shutdown handlers are never
+ * called. */
+static void sNdis51(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    int i, n = 0;
+    (void)x;
+    defaults();
+    KCHECK(NdisGetVersion() == 0x00050000U);
+    conf.Ndis51 = 1;
+    conf.OnSend = pendSend;
+    loadMiniport();
+    startAdapter(&r);
+    KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5 && r.A->RequestsAtEvent[0] == 0);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    for (i = 1; i <= 3; ++i) n += sendFrame(c, (unsigned)i, (unsigned char)i);
+    KCHECK(n == 3);
+    for (i = 0; i < 1000 && !r.A->PendingCount; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount >= 1);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_SURPRISE_REMOVAL)));
+    KCHECK(r.A->EventCount == 2 && r.A->Events[1] == 2 && r.A->HaltsAtEvent[1] == 0 && r.A->Halts == 1);
+    for (i = 1; i <= 3; ++i) KCHECK(c->Done[(ULONG_PTR)cookie(c, (unsigned)i)] == 1);
+    KCHECK(c->Withdrawn);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(r.A->EventCount == 2 && r.A->Halts == 1);
+    host->Release(1);
+    noLeaks();
+}
+
+/* NDIS 5.1 without a surprise: a stop and a start tell the profile again
+ * and nothing of a removal; an orderly removal is a halt alone. A 5.0
+ * miniport whose structure is 5.1's length, its 5.1 handlers set, is never
+ * given one of them. */
+static void sNdis51Orderly(void *x)
+{
+    RIG r;
+    MPA *first;
+    (void)x;
+    defaults();
+    conf.Ndis51 = (int)(ULONG_PTR)x == 0;
+    conf.Junk51 = !conf.Ndis51;
+    loadMiniport();
+    startAdapter(&r);
+    first = r.A;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
+    KCHECK(first->Halts == 1);
+    if (!NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))) kern_fail("the start after a stop failed");
+    r.A = adapters[1];
+    removeAdapter(&r, 0);
+    if (conf.Ndis51) {
+        KCHECK(first->EventCount == 1 && first->Events[0] == 5);
+        KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5);
+    } else {
+        KCHECK(first->EventCount == 0 && r.A->EventCount == 0);
+        /* and its surprise removal gives it nothing either */
+        startAdapter(&r);
+        removeAdapter(&r, 1);
+        KCHECK(r.A->EventCount == 0);
+    }
+    noLeaks();
+}
+static void sNdis51Orderly50(void *x) { (void)x; sNdis51Orderly((void *)1); }
+static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -3023,6 +3151,9 @@ static const SCENARIO scenarios[] = {
     { "config-subkey", sSubkey, 0, 1 },
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
+    { "ndis51", sNdis51, 35, 0 },
+    { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
+    { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
 };
 
 int main(int argc, char **argv)

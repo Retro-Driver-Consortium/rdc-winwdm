@@ -6,6 +6,10 @@ The wording is a draft for the maintainers. What the optional NDIS layer install
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
+## Which NDIS 5 drivers it takes
+
+`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged and that the computer runs on mains power. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
+
 ## Installing it
 
 Setup offers the NDIS layer on its components page, not selected by default. Tick it to install it; WDM is installed either way. `DESKTOP\SETUP.EXE /S /NDIS` installs it without the pages. It cannot be added later: remove the kit and install it again with the box ticked.
