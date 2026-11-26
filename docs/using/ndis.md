@@ -8,7 +8,7 @@ The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `
 
 ## Which NDIS 5 drivers it takes
 
-`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged and that the computer runs on mains power. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
+`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged, if the driver asks for that, and that the computer runs on mains power: it is told so on a portable computer running on its battery too, so a driver that saves power on battery does not save it here. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
 
 ## Installing it
 

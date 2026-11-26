@@ -422,17 +422,19 @@ static void mpCompleteTransfer(MPA *a, WKN_PACKET *p, unsigned bytes)
 }
 
 /* MiniportPnPEventNotify (record 0030, section 3.4e): at PASSIVE_LEVEL, no
- * host lock held, never after the halt; the power profile AC in a ULONG,
- * the surprise removal with no buffer. At the surprise removal the miniport
- * fails the sends it holds, as one with a WDM lower edge cancels the IRPs
- * they wait on: without the event they would never complete. */
+ * host lock held, never after the halt, and for this serialized miniport
+ * never beside another of its handlers; the power profile AC in a ULONG of
+ * four bytes, the surprise removal with no buffer. At the surprise removal
+ * the miniport fails the sends it holds, as one with a WDM lower edge
+ * cancels the IRPs they wait on: without the event they would never
+ * complete. */
 static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
 {
     MPA *a = context;
     KIRQL old;
-    if (a->Halted) kern_fail("PnP event %d after the halt", event);
-    if (kern_irql() != PASSIVE_LEVEL) kern_fail("PnP event at IRQL %d", kern_irql());
-    if (kern_locks()) kern_fail("PnP event with a host spin lock held");
+    int k;
+    enter(a, PASSIVE_LEVEL);
+    for (k = 0; k < 10; ++k) kern_point();   /* room for another handler to come in */
     if (a->EventCount < 8) {
         a->RequestsAtEvent[a->EventCount] = a->Requests;
         a->HaltsAtEvent[a->EventCount] = a->Halts;
@@ -440,13 +442,14 @@ static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
     }
     ++a->EventCount;
     if (event == 5) {                    /* NdisDevicePnPEventPowerProfileChanged */
-        if (!buffer || length != sizeof(ULONG) || *(ULONG *)buffer != 1) kern_fail("power profile not AC in a ULONG");
+        if (!buffer || length != 4 || *(unsigned *)buffer != 1) kern_fail("power profile not AC in four bytes");
     } else if (event == 2) {             /* NdisDevicePnPEventSurpriseRemoved */
         if (buffer || length) kern_fail("surprise removal with a buffer");
         KeRaiseIrql(DISPATCH_LEVEL, &old);
         while (mpCompleteSend(a, WKN_FAILURE)) ;
         KeLowerIrql(old);
     } else kern_fail("PnP event %d not sent by NDIS 5.1", event);
+    leave(a);
 }
 static void mpCancelNever(PVOID context, PVOID id) { (void)context; (void)id; kern_fail("CancelSendPacketsHandler called"); }
 static void mpShutdownNever(PVOID context) { (void)context; kern_fail("AdapterShutdownHandler called"); }
@@ -3036,10 +3039,18 @@ static void sOtherNames(void *x)
 
 /* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.0; a 5.1
  * miniport is told the power profile after its initialization and before
- * the address read, and of a surprise removal once, at PASSIVE_LEVEL,
- * before the host waits for the sends it holds (which only the event makes
- * it fail) and before its halt; its cancel and shutdown handlers are never
- * called. */
+ * the address read, and, its attributes saying it handles one, of a
+ * surprise removal once, at PASSIVE_LEVEL, before the host waits for the
+ * sends it holds (which only the event makes it fail), never beside its
+ * send handler, which another processor is giving sends to, and before its
+ * halt; its cancel and shutdown handlers are never called. */
+static NST slowPendSend(MPA *a, WKN_PACKET *p)
+{
+    int k;
+    (void)a; (void)p;
+    for (k = 0; k < 10; ++k) kern_point();
+    return WKN_PENDING;
+}
 static void sNdis51(void *x)
 {
     RIG r;
@@ -3049,22 +3060,38 @@ static void sNdis51(void *x)
     defaults();
     KCHECK(NdisGetVersion() == 0x00050000U);
     conf.Ndis51 = 1;
-    conf.OnSend = pendSend;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.OnSend = slowPendSend;
     loadMiniport();
     startAdapter(&r);
     KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5 && r.A->RequestsAtEvent[0] == 0);
     KCHECK(claim(c, 1) == WKN_SUCCESS);
-    for (i = 1; i <= 3; ++i) n += sendFrame(c, (unsigned)i, (unsigned char)i);
-    KCHECK(n == 3);
+    for (i = 1; i <= 8; ++i) n += sendFrame(c, (unsigned)i, (unsigned char)i);
+    KCHECK(n == 8);
     for (i = 0; i < 1000 && !r.A->PendingCount; ++i) kern_sleep(1);
     KCHECK(r.A->PendingCount >= 1);
     KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_SURPRISE_REMOVAL)));
     KCHECK(r.A->EventCount == 2 && r.A->Events[1] == 2 && r.A->HaltsAtEvent[1] == 0 && r.A->Halts == 1);
-    for (i = 1; i <= 3; ++i) KCHECK(c->Done[(ULONG_PTR)cookie(c, (unsigned)i)] == 1);
+    for (i = 1; i <= 8; ++i) KCHECK(c->Done[(ULONG_PTR)cookie(c, (unsigned)i)] == 1);
     KCHECK(c->Withdrawn);
     KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
     KCHECK(r.A->EventCount == 2 && r.A->Halts == 1);
     host->Release(1);
+    noLeaks();
+}
+
+/* A 5.1 miniport whose attributes do not say it handles a surprise removal
+ * is not told of one: halted alone, as NDIS 5.1 does. */
+static void sNdis51NoSurprise(void *x)
+{
+    RIG r;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    loadMiniport();
+    startAdapter(&r);
+    removeAdapter(&r, 1);
+    KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5);
     noLeaks();
 }
 
@@ -3080,6 +3107,7 @@ static void sNdis51Orderly(void *x)
     defaults();
     conf.Ndis51 = (int)(ULONG_PTR)x == 0;
     conf.Junk51 = !conf.Ndis51;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
     loadMiniport();
     startAdapter(&r);
     first = r.A;
@@ -3152,6 +3180,7 @@ static const SCENARIO scenarios[] = {
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
     { "ndis51", sNdis51, 35, 0 },
+    { "ndis51-no-surprise", sNdis51NoSurprise, 20, 4 },
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
     { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
 };

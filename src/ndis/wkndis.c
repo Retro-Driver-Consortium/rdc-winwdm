@@ -38,6 +38,7 @@ NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIS
 #define NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT  0x01UL
 #define NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT 0x02UL
 #define NDIS_ATTRIBUTE_DESERIALIZE    0x20UL
+#define NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK 0x80UL   /* the Windows XP DDK's ndis.h */
 
 typedef WKN_STATUS (NDISAPI *INITIALIZE)(WKN_STATUS *openError, PUINT selected, int *media, UINT count,
     PVOID handle, PVOID configuration);
@@ -2521,19 +2522,19 @@ static BOOLEAN startDrained(WKN_ADAPTER *a);
 /* A 5.1 miniport's MiniportPnPEventNotify (record 0030, section 3.4e;
  * question 362), called at PASSIVE_LEVEL in the thread of the Plug and Play
  * IRP, as NDIS 5.1 calls it "synchronously at IRQL = PASSIVE_LEVEL and in
- * the context of a system thread" (ff550487): not by the adapter's loop,
- * which runs at DISPATCH_LEVEL, and so not ordered with the loop's calls,
- * as NDIS's own at PASSIVE_LEVEL cannot be with a serialized miniport's
- * handlers. The power profile is AC: these systems give the host no power
- * source it reads, and AC leaves the miniport's NIC at full power, as a
- * miniport told nothing keeps it; the surprise removal's buffer is NULL.
- * Nothing for a 5.0 miniport or one without the handler. */
+ * the context of a system thread" (ff550487), so not by the adapter's
+ * loop, which runs at DISPATCH_LEVEL; each caller makes sure that no send,
+ * request, reset or hang check of the loop's runs beside it, only the
+ * miniport's timer functions and packet returns, as beside its halt. The
+ * power profile is AC, a fallback the host assumes: it reads no power
+ * source on any of these systems. The surprise removal's buffer is NULL.
+ * Nothing for a 5.0 miniport, whose copy has no handler. */
 #define WKN_PNP_SURPRISE_REMOVED 2       /* NdisDevicePnPEventSurpriseRemoved */
 #define WKN_PNP_POWER_PROFILE_CHANGED 5  /* NdisDevicePnPEventPowerProfileChanged */
 typedef VOID (NDISAPI *PNPEVENTNOTIFY)(PVOID context, int event, PVOID buffer, ULONG length);
 static void pnpEvent(WKN_ADAPTER *a, int event)
 {
-    ULONG profile = 1;                   /* NdisPowerProfileAcOnLine */
+    unsigned int profile = 1;            /* NdisPowerProfileAcOnLine, an x86 ULONG on every build */
     WKN_CHARS *c = &a->Driver->Chars;
     if (!c->PnPEventNotifyHandler) return;   /* a 5.0 miniport's copy has none */
     if (event == WKN_PNP_POWER_PROFILE_CHANGED)
@@ -2677,7 +2678,10 @@ static BOOLEAN finished(WKN_ADAPTER *a) { return quietLocked(a) && a->Entries ==
  * its loop and DPCs at rest and the miniport's calls into it over. At a
  * surprise removal a 5.1 miniport is told of it once the withdrawal is
  * queued and before the wait for its operations, so that it can cancel the
- * IRPs those wait on (question 362). */
+ * IRPs those wait on (question 362), if its attributes say it handles a
+ * surprise removal, and once the loop has taken the withdrawal, after which
+ * the loop gives it no send, request, reset or hang check. */
+static BOOLEAN withdrawalTaken(WKN_ADAPTER *a) { return a->Phase == WKN_PHASE_WITHDRAWN; }
 static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
 {
     KIRQL old;
@@ -2716,7 +2720,10 @@ static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
         KeReleaseSpinLock(&hostLock, old);
         waitFor(a, noCalls);
         post(a, &a->WithdrawItem, WKN_W_WITHDRAW);
-        if (surprise) pnpEvent(a, WKN_PNP_SURPRISE_REMOVED);
+        if (surprise && (a->Attributes & NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK) && a->Driver->Chars.PnPEventNotifyHandler) {
+            waitFor(a, withdrawalTaken);
+            pnpEvent(a, WKN_PNP_SURPRISE_REMOVED);
+        }
         waitFor(a, settled);
         /* The instance: Withdrawn, then its handle dead. */
         if (index >= 0) {
