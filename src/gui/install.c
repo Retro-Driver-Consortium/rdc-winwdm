@@ -194,13 +194,17 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL approximate)
     if (!registered) goto failed;
 #ifdef _WIN32
     if (approximate) {
-        if (!WkApproximateChoice(TRUE)) goto failed;
-        optionWritten=TRUE;
+        /* The ownership marker first, written whole and closed, so that
+         * Uninstall can always find it if the choice is saved and a later
+         * removal of the choice fails (Uninstall needs the marker to own
+         * the choice). */
         f=fopen(optionPath,"wb");
         if (!f) goto failed;
-        optionMarked=TRUE;
         i=(fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1);
         if (fclose(f) || !i) goto failed;
+        optionMarked=TRUE;
+        if (!WkApproximateChoice(TRUE)) goto failed;
+        optionWritten=TRUE;
     }
 #endif
     if (!WkGroup(w,dir,TRUE)) goto failed;

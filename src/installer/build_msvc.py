@@ -33,6 +33,12 @@ GROUP is one of:
               winwdm-vmm.lib: the C objects by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
+    wkw120vxd WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20
+              names beside the system's own WDM on the 98 family (design
+              records 0039, 0041 and 0042, section 4.9): its name list
+              generated from native.csv by installer/wkw120list.py, the
+              detector images by installer/mkdetect.py, the C objects laid
+              out by coff_res.py and linked by JWlink
     ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), with
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
@@ -86,7 +92,7 @@ from kits import tools_kit, tools_file  # noqa: E402
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
 ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32', 'w120']
-WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32', 'w120']
+WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'w32', 'w120']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -664,6 +670,7 @@ class Build:
         # common set does not have.
         ntddk_fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h')]
         objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt()),
+                self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
                 self.cc('W120/wkw120tab', 'build/W120/wkw120tab.c', self.nt()),
                 self.cc('W120/wdmrtl', 'kernel/wdmrtl.c', self.driver()),
                 self.cc('W120/wdmsvc', 'kernel/wdmsvc.c', self.nt()),
@@ -672,16 +679,26 @@ class Build:
                 self.cc('W120/bitmap', 'kernel/bitmap.c', self.driver()),
                 self.cc('W120/csq', 'kernel/csq.c', self.nt()),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
-                self.cc('W120/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))]
+                self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
-        objs.append(self.asm('W120/wkw120slist', 'kernel/wkw120slist.asm'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
-        self.link_exports(os.path.join('W120', 'WKW120.SYS'), objs, common_imports + w2k,
-                          os.path.join(out, 'wkw120.def'))
+        # No discardable section (record 0039, section 3.5): the import
+        # descriptors the driver link puts in INIT are merged into .rdata; the
+        # linked image's section flags are checked below (.reloc, read only
+        # while the loader relocates the image, stays discardable as in every
+        # driver).
+        path = os.path.join(self.out, 'W120', 'WKW120.SYS')
+        base = os.path.splitext(path)[0]
+        self.run(os.path.join('W120', 'WKW120.SYS'), [self.tool['link']] + LINK_DRIVER +
+                 ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
+                  '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
+                  '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
+        finish_image(path)
+        check_no_discardable(path)
         self.group_w120stub()
 
     def wkw120stub_aliases(self, usb):
@@ -783,7 +800,7 @@ class Build:
             ('vxd_wkseh', 'kernel/wkseh.c'), ('vxd_wkseh_disp', 'kernel/wkseh_disp.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
-            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx']
+            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'lookup']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -949,9 +966,43 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+    def group_wkw120vxd(self):
+        """WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names
+        (design records 0039, 0041 and 0042, section 4.9; src/mk/w120.mk):
+        its name list generated from native.csv by installer/wkw120list.py,
+        the C objects laid out by coff_res.py, the assembly by NASM, linked
+        by JWlink, and the detector images written by installer/mkdetect.py
+        for the installer to place under System\\WKW120\\ (0041, section 6)."""
+        self.vmm_tools()
+        gen = os.path.join(self.obj, 'wkw120names.c')
+        self.run('wkw120list', [sys.executable, '-I', '-B',
+                                os.path.join(self.src, 'installer', 'wkw120list.py'), gen])
+        flags = self.driver([NO_COMDAT, '-I' + os.path.join(self.src, 'kernel')])
+        names = self.cc('wkw120names', gen, flags)
+        core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
+        plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)
+        self.check_compiled()
+        for o in (names, core, plat):
+            self.res(o)
+        self.asm('wkw120vxd', 'kernel/wkw120vxd.asm')
+        lnk = os.path.join(self.obj, 'wkw120vxd.lnk')
+        with open(os.path.join(self.src, 'kernel', 'wkw120vxd.lnk'), encoding='ascii') as f:
+            text = f.read()
+        with open(lnk, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write(text)
+        path = os.path.join(self.out, 'WKW120.VXD')
+        base = os.path.splitext(path)[0]
+        self.run('WKW120.VXD', [self.jwlink, '@' + lnk, 'name', path, 'option', 'map=' + base + '.map'])
+        detect = os.path.join(self.out, 'detect')
+        self.run('mkdetect', [sys.executable, '-I', '-B',
+                              os.path.join(self.src, 'installer', 'mkdetect.py'), detect])
+        return path
+
 
 # The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
 ASSEMBLING.append('vmm')
+# The wkw120vxd group assembles wkw120vxd.asm.
+ASSEMBLING.append('wkw120vxd')
 
 
 def finish_image(path):
@@ -972,6 +1023,25 @@ def finish_image(path):
     struct.pack_into('<I', data, offset, pe_checksum.checksum(bytes(data), offset))
     with open(path, 'wb') as f:
         f.write(data)
+
+
+def check_no_discardable(path):
+    """Refuses an image with a discardable code or data section (record 0039,
+    section 3.5): the 98 family's loader must not discard any part of the
+    library that runs or is read after the load. The base relocations, read
+    only while the image is relocated, are the one exception."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        raise SystemExit('build_msvc: %s is not a PE image' % path)
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    for i in range(sections):
+        s = pe + 24 + optional + 40 * i
+        name = data[s:s + 8].rstrip(b'\0').decode('ascii', 'replace')
+        characteristics = struct.unpack_from('<I', data, s + 36)[0]
+        if name != '.reloc' and characteristics & 0x02000000:   # IMAGE_SCN_MEM_DISCARDABLE
+            raise SystemExit('build_msvc: %s section %s is discardable' % (path, name))
 
 
 def file_offset(data, pe, rva):
@@ -999,7 +1069,7 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32', 'w120'])
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'w32', 'w120'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)

@@ -1,11 +1,11 @@
 /* Host test of WKW120.SYS over a fake system (design record 0041, section
- * 10): every exported name found by WkW120Initialize, the S-list forms with a
- * system pop and a supplement push on one header and the CMPXCHG8B fallback,
- * the work item and completion context holding the device object referenced,
- * the asynchronous report's callback, KeRemoveByKeyDeviceQueueIfBusy busy and
- * idle, ZwDeleteValueKey's copy of an unterminated name, ExVerifySuite's
- * strings, MmMapLockedPagesSpecifyCache's flags, the lookup on both paths,
- * and WkW120Initialize's states.
+ * 10): every exported name found by WkW120Initialize, the S-list forms
+ * delegating to the system's Ex* forms on one header, the work item and
+ * completion context holding the device object referenced, the asynchronous
+ * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
+ * ZwDeleteValueKey's copy of an unterminated name, ExVerifySuite's strings,
+ * MmMapLockedPagesSpecifyCache's flags, the event forms, the lookup on both
+ * paths, and WkW120Initialize's states.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <malloc.h>
 #include <unistd.h>
 #include <ntddk.h>
 #include "wdmrtl.h"
@@ -35,13 +36,23 @@ static int failures, checks;
 static void bump(void *object, long n) { ((long *)object)[-1] += n; }
 static long refs(void *object) { return ((long *)object)[-1]; }
 
+static int poolPoison;                  /* fresh pool filled with a pattern */
 PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag)
 {
+    void *p;
     (void)type;
     (void)tag;
-    return calloc(1, bytes);
+    p = malloc(bytes ? bytes : 1);
+    if (p && poolPoison) memset(p, 0xa5, bytes);
+    else if (p) memset(p, 0, bytes);
+    return p;
 }
-VOID ExFreePool(PVOID block) { free(block); }
+VOID ExFreePool(PVOID block)
+{
+    /* Poisoned and never handed back, so that a read of freed pool sees the
+     * poison rather than the allocator's own reuse of the block. */
+    if (block) memset(block, 0xcc, malloc_usable_size(block));
+}
 
 static DEVICE_OBJECT *makeDevice(void)
 {
@@ -58,6 +69,7 @@ static int queuedCount;
 VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
 {
     (void)type;
+    CHECK(item->List.Flink == NULL);        /* ExInitializeWorkItem's NULL */
     queued = *item;
     ++queuedCount;
 }
@@ -66,6 +78,7 @@ VOID KeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
 {
     (void)type;
     event->Header.SignalState = state;
+    event->Header.Type = 0x5a;           /* the mark ExAcquireFastMutex checks */
 }
 LONG KeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
 {
@@ -120,9 +133,12 @@ PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key)
 
 static PVOID mappedVa = (PVOID)0x4000;
 static int mapSetsMappedBit;
+static KPROCESSOR_MODE mappedMode;
+static CSHORT mappedFlagsSeen;
 PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
 {
-    (void)mode;
+    mappedMode = mode;
+    mappedFlagsSeen = mdl->MdlFlags;
     if (mapSetsMappedBit) mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     return mappedVa;
 }
@@ -145,17 +161,24 @@ PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID base)
 }
 
 static ULONG createdType;
+static BOOLEAN createdState;
 static NTSTATUS createStatus = STATUS_SUCCESS;
 NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
     EVENT_TYPE type, BOOLEAN state)
 {
     (void)access;
     (void)attributes;
-    (void)state;
     createdType = type;
+    createdState = state;
     *handle = (HANDLE)0x77;
     return createStatus;
 }
+static POBJECT_TYPE anyObjectType;    /* the object type ExEventObjectType names */
+POBJECT_TYPE *ExEventObjectType = &anyObjectType;
+static NTSTATUS refStatus = STATUS_SUCCESS;
+static long eventObject[8];             /* [0] the count bump() keeps */
+static HANDLE lastClosedHandle;
+static int closedCount;
 NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
     KPROCESSOR_MODE mode, PVOID *object, PVOID info)
 {
@@ -164,10 +187,18 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     (void)type;
     (void)mode;
     (void)info;
-    *object = (PVOID)0x5000;
+    if (!NT_SUCCESS(refStatus))
+        return refStatus;
+    *object = (PVOID)&eventObject[1];
+    ++eventObject[0];
     return STATUS_SUCCESS;
 }
-NTSTATUS ZwClose(HANDLE handle) { (void)handle; return STATUS_SUCCESS; }
+NTSTATUS ZwClose(HANDLE handle)
+{
+    lastClosedHandle = handle;
+    ++closedCount;
+    return STATUS_SUCCESS;
+}
 
 VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
 {
@@ -179,18 +210,35 @@ VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
     irp->CancelRoutine = NULL;
 }
 
+/* The name is copied: the form frees its terminated copy after the call. */
+static WCHAR deletedCopy[16];
 static PWSTR deletedName;
 static ULONG deletedRelative;
 NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
+    int i;
+    (void)path;
     deletedRelative = relative;
-    deletedName = (PWSTR)value;
+    for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
+    deletedCopy[i] = 0;
+    deletedCopy[15] = 0;
+    deletedName = deletedCopy;
     return STATUS_SUCCESS;
 }
 
 ULONG KeQueryTimeIncrement(void) { return 100000; }
-VOID ExAcquireFastMutex(PFAST_MUTEX mutex) { (void)mutex; }
+VOID ExAcquireFastMutex(PFAST_MUTEX mutex)
+{
+    /* A fast mutex whose event KeInitializeEvent never initialized (a zero
+     * count reads free, its event reads zero) must not be entered. */
+    if (mutex->Event.Header.Type != 0x5a || mutex->Count != 1) {
+        ++failures;
+        printf("FAIL %s:%d: fast mutex used before its event was initialized\n", __FILE__, __LINE__);
+    }
+}
 VOID ExReleaseFastMutex(PFAST_MUTEX mutex) { (void)mutex; }
+static int bugChecks;                   /* counted, the call returning, when allowed */
+static int bugCheckAllowed;
 VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
 {
     (void)code;
@@ -198,6 +246,7 @@ VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d
     (void)b;
     (void)c;
     (void)d;
+    if (bugCheckAllowed) { ++bugChecks; return; }
     abort();
 }
 NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
@@ -208,10 +257,15 @@ NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_
     sched_yield();
     return STATUS_SUCCESS;
 }
+static PVOID reportSeen;
+static USHORT reportSeenSize;
+static USHORT reportSeenVersion;
 NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure)
 {
     (void)device;
-    (void)structure;
+    reportSeen = structure;
+    reportSeenSize = structure ? ((PLUGPLAY_NOTIFICATION_HEADER *)structure)->Size : 0;
+    reportSeenVersion = structure ? ((PLUGPLAY_NOTIFICATION_HEADER *)structure)->Version : 0;
     return STATUS_SUCCESS;
 }
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
@@ -223,6 +277,8 @@ NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attribute
 }
 static WCHAR suiteStrings[256];
 static ULONG suiteBytes;
+static ULONG suiteClaimed;               /* a DataLength beyond what was read */
+static ULONG queryType = REG_MULTI_SZ;
 NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATION_CLASS class,
     PVOID info, ULONG bytes, PULONG result)
 {
@@ -232,8 +288,8 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     (void)class;
     (void)bytes;
     memcpy(k->Data, suiteStrings, suiteBytes);
-    k->DataLength = suiteBytes;
-    k->Type = REG_MULTI_SZ;
+    k->DataLength = suiteClaimed ? suiteClaimed : suiteBytes;
+    k->Type = queryType;
     *result = sizeof(*k) + suiteBytes;
     return STATUS_SUCCESS;
 }
@@ -259,11 +315,12 @@ const WK_W120_IMPORT WkW120Imports[] = {
 
 extern volatile LONG WkW120State;
 extern volatile NTSTATUS WkW120InitStatus;
-extern volatile LONG WkW120Cx8;
 typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;
 extern WK_W120_TABENT WkW120Table[];
 extern const ULONG WkW120Count;
 extern PVOID W120Target[];
+void WkSdLock(void);
+void WkSdUnlock(void);
 
 static ULONG indexOf(const char *name)
 {
@@ -289,10 +346,70 @@ static void everyName(void)
         CHECK(W120Target[i] != NULL);
 }
 
+/* A name of the table that nothing implements: the initialization fails
+ * and stays failed, and no address is stored for it. */
+static void noImplementation(void)
+{
+    const char *kept = WkW120Table[0].Name;
+    ULONG form0 = WkW120Table[0].Form;
+    WkW120Table[0].Name = "WkW120NoSuchName";
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    WkW120Table[0].Form = form0 ? 0 : 1;
+    WkW120State = 0;
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    WkW120Table[0].Name = kept;
+    WkW120Table[0].Form = form0;
+    WkW120State = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+}
+
+/* The depth as the 32-bit header lays it out (Next in the low 32 bits, then
+ * Depth, then Sequence), which the host's own SLIST_HEADER does not. */
+static USHORT depthOf(const SLIST_HEADER *head)
+{
+    USHORT depth;
+    memcpy(&depth, (const unsigned char *)head + 4, sizeof(depth));
+    return depth;
+}
+
+/* The system's Ex* S-list forms, over that same packed 32-bit header. The
+ * supplement's Interlocked forms delegate to them, so both agree on one
+ * header; the entries lie below 4 GB, so their pointers fit the low 32 bits. */
+typedef struct { ULONG Next; USHORT Depth; USHORT Sequence; } PACKED_SLIST;
+
+static PKSPIN_LOCK slistLockSeen;
+PSLIST_ENTRY FASTCALL ExInterlockedPopEntrySList(PSLIST_HEADER head, PKSPIN_LOCK lock)
+{
+    PACKED_SLIST *h = (PACKED_SLIST *)head;
+    slistLockSeen = lock;
+    ULONG next = h->Next;
+    if (!next)
+        return NULL;
+    h->Next = *(ULONG *)(uintptr_t)next;
+    h->Depth = (USHORT)(h->Depth - 1);
+    h->Sequence = (USHORT)(h->Sequence + 1);
+    return (PSLIST_ENTRY)(uintptr_t)next;
+}
+
+PSLIST_ENTRY FASTCALL ExInterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry, PKSPIN_LOCK lock)
+{
+    PACKED_SLIST *h = (PACKED_SLIST *)head;
+    slistLockSeen = lock;
+    PSLIST_ENTRY first = (PSLIST_ENTRY)(uintptr_t)h->Next;
+    *(ULONG *)entry = h->Next;
+    h->Next = (ULONG)(uintptr_t)entry;
+    h->Depth = (USHORT)(h->Depth + 1);
+    h->Sequence = (USHORT)(h->Sequence + 1);
+    return first;
+}
+
 static void slist(void)
 {
-    typedef PSLIST_ENTRY (NTAPI *POP)(PSLIST_HEADER);
-    typedef PSLIST_ENTRY (NTAPI *PUSH)(PSLIST_HEADER, PSLIST_ENTRY);
+    typedef PSLIST_ENTRY (FASTCALL *POP)(PSLIST_HEADER);
+    typedef PSLIST_ENTRY (FASTCALL *PUSH)(PSLIST_HEADER, PSLIST_ENTRY);
     SLIST_HEADER head;
     /* The packed word holds the Next pointer in 32 bits, so the entries lie
      * below 4 GB; MAP_32BIT asks for that where the host has it. */
@@ -316,26 +433,54 @@ static void slist(void)
     b = entries + 1;
     c = entries + 2;
     memset(&head, 0, sizeof(head));
-    WkW120Cx8 = 0;
+    slistLockSeen = NULL;
     CHECK(pop(&head) == NULL);
+    CHECK(slistLockSeen != NULL);   /* the supplement's lock given to the system */
     CHECK(push(&head, a) == NULL);
+    CHECK(depthOf(&head) == 1);
     CHECK(push(&head, b) == a);
+    CHECK(depthOf(&head) == 2);
     CHECK(pop(&head) == b);
+    CHECK(depthOf(&head) == 1);
     CHECK(pop(&head) == a);
+    CHECK(depthOf(&head) == 0);
     CHECK(pop(&head) == NULL);
-    WkW120Cx8 = 1;
-    CHECK(push(&head, c) == NULL);
-    CHECK(push(&head, b) == c);
-    CHECK(pop(&head) == b);
-    CHECK(pop(&head) == c);
-    CHECK(pop(&head) == NULL);
-    /* A system pop and a supplement push on one header: the header left empty
-     * and its depth and sequence kept together. */
+    /* The supplement's names are the system's own, so a supplement push and a
+     * system pop, and a system push and a supplement pop, meet on one header
+     * with its depth and sequence kept together. */
     memset(&head, 0, sizeof(head));
-    CHECK(push(&head, a) == NULL && push(&head, b) == a);
-    CHECK(pop(&head) == b && pop(&head) == a);
-    WkW120Cx8 = 0;
+    CHECK(push(&head, a) == NULL);
+    CHECK(ExInterlockedPopEntrySList(&head, NULL) == a);
+    CHECK(ExInterlockedPopEntrySList(&head, NULL) == NULL);
+    CHECK(ExInterlockedPushEntrySList(&head, b, NULL) == NULL);
+    CHECK(ExInterlockedPushEntrySList(&head, c, NULL) == b);
+    CHECK(pop(&head) == c);
+    CHECK(pop(&head) == b);
+    CHECK(pop(&head) == NULL);
+    CHECK(depthOf(&head) == 0);
     munmap(entries, 4096);
+}
+
+static int workRan;
+static PDEVICE_OBJECT workRanDevice;
+static PVOID workRanContext;
+static VOID workRoutine(PDEVICE_OBJECT d, PVOID ctx)
+{
+    workRan = 1;
+    workRanDevice = d;
+    workRanContext = ctx;
+}
+
+static int workFreeRan;
+static PDEVICE_OBJECT workFreeDevice;
+static PIO_WORKITEM workFreeItem;
+static VOID workFreeRoutine(PDEVICE_OBJECT d, PVOID ctx)
+{
+    (void)ctx;
+    workFreeRan = 1;
+    workFreeDevice = d;
+    /* Free the work item before the wrapper reads anything of it again. */
+    ((VOID (NTAPI *)(PIO_WORKITEM))form("IoFreeWorkItem"))(workFreeItem);
 }
 
 static void workItem(void)
@@ -345,25 +490,30 @@ static void workItem(void)
     typedef VOID (NTAPI *QUEUE)(PIO_WORKITEM, PIO_WORKITEM_ROUTINE, WORK_QUEUE_TYPE, PVOID);
     typedef VOID (NTAPI *FREE)(PIO_WORKITEM);
     PIO_WORKITEM item;
-    static int ran;
-    static PDEVICE_OBJECT ranDevice;
-    static PVOID ranContext;
-    static VOID routine(PDEVICE_OBJECT d, PVOID ctx)
-    {
-        ran = 1;
-        ranDevice = d;
-        ranContext = ctx;
-    }
+    poolPoison = 1;                     /* the item's fields the code sets, read */
     item = ((ALLOC)form("IoAllocateWorkItem"))(device);
     CHECK(item != NULL && refs(device) == 1);
-    ran = 0;
+    workRan = 0;
     queuedCount = 0;
-    ((QUEUE)form("IoQueueWorkItem"))(item, routine, CriticalWorkQueue, (PVOID)0xaa);
+    ((QUEUE)form("IoQueueWorkItem"))(item, workRoutine, CriticalWorkQueue, (PVOID)0xaa);
     CHECK(refs(device) == 2 && queuedCount == 1);
     queued.WorkerRoutine(queued.Parameter);
-    CHECK(ran && ranDevice == device && ranContext == (PVOID)0xaa && refs(device) == 1);
+    CHECK(workRan && workRanDevice == device && workRanContext == (PVOID)0xaa && refs(device) == 1);
     ((FREE)form("IoFreeWorkItem"))(item);
     CHECK(refs(device) == 0);
+    /* A routine may free its own work item: the wrapper must release the
+     * queued reference with the device it saved, reading nothing of the work
+     * item after the call. */
+    item = ((ALLOC)form("IoAllocateWorkItem"))(device);
+    CHECK(item != NULL && refs(device) == 1);
+    workFreeItem = item;
+    workFreeRan = 0;
+    workFreeDevice = NULL;
+    ((QUEUE)form("IoQueueWorkItem"))(item, workFreeRoutine, CriticalWorkQueue, NULL);
+    CHECK(refs(device) == 2);
+    queued.WorkerRoutine(queued.Parameter);
+    CHECK(workFreeRan && workFreeDevice == device && refs(device) == 0);
+    poolPoison = 0;
     freeDevice(device);
 }
 
@@ -384,6 +534,7 @@ static void completionContext(void)
     IRP *irp = calloc(1, IoSizeOfIrp(2));
     PIO_STACK_LOCATION next;
     typedef NTSTATUS (NTAPI *SET)(PDEVICE_OBJECT, PIRP, PIO_COMPLETION_ROUTINE, PVOID, BOOLEAN, BOOLEAN, BOOLEAN);
+    irp->StackCount = 2;
     irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)((char *)irp + IoSizeOfIrp(2) - sizeof(IO_STACK_LOCATION));
     irp->CurrentLocation = 2;
     innerCalls = 0;
@@ -393,27 +544,90 @@ static void completionContext(void)
     CHECK(next->CompletionRoutine != NULL && next->Context != NULL);
     CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
     CHECK(innerCalls == 1 && innerContext == (PVOID)0x33 && refs(device) == 0);
+    /* Asked for success only, the IRP failing: the routine is not run, the
+     * context and the reference still go, the pending mark carried up. */
+    innerCalls = 0;
+    CHECK(((SET)form("IoSetCompletionRoutineEx"))(device, irp, inner, (PVOID)0x34, TRUE, FALSE, FALSE) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    next = IoGetNextIrpStackLocation(irp);
+    CHECK((next->Control & (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL)) ==
+          (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL));
+    irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+    irp->PendingReturned = TRUE;
+    irp->CurrentLocation = 2;
+    IoGetCurrentIrpStackLocation(irp)->Control = 0;
+    CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
+    CHECK(innerCalls == 0 && refs(device) == 0);
+    CHECK(IoGetCurrentIrpStackLocation(irp)->Control & SL_PENDING_RETURNED);
+    /* A canceled, failed IRP with OnCancel asked: the routine still runs. */
+    innerCalls = 0;
+    CHECK(((SET)form("IoSetCompletionRoutineEx"))(device, irp, inner, (PVOID)0x35, FALSE, FALSE, TRUE) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    next = IoGetNextIrpStackLocation(irp);
+    irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+    irp->Cancel = TRUE;
+    irp->PendingReturned = FALSE;
+    CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
+    CHECK(innerCalls == 1 && innerContext == (PVOID)0x35 && refs(device) == 0);
+    /* A canceled, failed IRP with OnError asked and OnCancel not: the error
+     * flag still selects the routine. */
+    innerCalls = 0;
+    CHECK(((SET)form("IoSetCompletionRoutineEx"))(device, irp, inner, (PVOID)0x37, FALSE, TRUE, FALSE) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    next = IoGetNextIrpStackLocation(irp);
+    irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+    irp->Cancel = TRUE;
+    irp->PendingReturned = FALSE;
+    CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
+    CHECK(innerCalls == 1 && innerContext == (PVOID)0x37 && refs(device) == 0);
+    /* No caller stack location left: a skipped routine must not mark it. */
+    innerCalls = 0;
+    irp->Cancel = FALSE;
+    irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+    irp->PendingReturned = TRUE;
+    irp->CurrentLocation = 3;            /* beyond StackCount 2 */
+    CHECK(((SET)form("IoSetCompletionRoutineEx"))(device, irp, inner, (PVOID)0x36, TRUE, FALSE, FALSE) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    next = IoGetNextIrpStackLocation(irp);
+    IoGetCurrentIrpStackLocation(irp)->Control = 0;
+    CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
+    CHECK(innerCalls == 0 && refs(device) == 0);
+    CHECK((IoGetCurrentIrpStackLocation(irp)->Control & SL_PENDING_RETURNED) == 0);
     free(irp);
     freeDevice(device);
+}
+
+static PVOID reportContext;
+static VOID reportCallback(PVOID ctx)
+{
+    reportContext = ctx;
 }
 
 static void report(void)
 {
     DEVICE_OBJECT *device = makeDevice();
     typedef NTSTATUS (NTAPI *REPORT)(PDEVICE_OBJECT, PVOID, PDEVICE_CHANGE_COMPLETE_CALLBACK, PVOID);
-    static NTSTATUS gotStatus;
-    static PDEVICE_OBJECT gotDevice;
-    static PVOID gotContext;
-    static VOID cb(PDEVICE_OBJECT d, PVOID ctx, NTSTATUS status)
-    {
-        gotDevice = d;
-        gotContext = ctx;
-        gotStatus = status;
-    }
-    CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, (PVOID)0x11, cb, (PVOID)0x22) == STATUS_SUCCESS);
+    PLUGPLAY_NOTIFICATION_HEADER notification;
+    memset(&notification, 0, sizeof(notification));
+    notification.Version = 1;
+    notification.Size = (USHORT)(sizeof(notification) + 1);
+    reportContext = NULL;
+    reportSeen = NULL;
+    reportSeenSize = 0;
+    poolPoison = 1;
+    CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, &notification, reportCallback, (PVOID)0x22) == STATUS_SUCCESS);
     CHECK(refs(device) == 1);
     queued.WorkerRoutine(queued.Parameter);
-    CHECK(gotStatus == STATUS_SUCCESS && gotDevice == device && gotContext == (PVOID)0x22 && refs(device) == 0);
+    /* The worker reported the copy, not the caller's notification. */
+    CHECK(reportContext == (PVOID)0x22 && reportSeen != &notification &&
+          reportSeenSize == notification.Size && reportSeenVersion == 1 && refs(device) == 0);
+    /* A NULL callback is skipped, the reference still released. */
+    reportContext = NULL;
+    CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, &notification, NULL, (PVOID)0x23) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    queued.WorkerRoutine(queued.Parameter);
+    CHECK(refs(device) == 0);
+    poolPoison = 0;
     freeDevice(device);
 }
 
@@ -446,62 +660,219 @@ static void deleteValue(void)
     name.Buffer = raw;
     raw[0] = 'A';
     raw[1] = 'B';
+    raw[2] = 'C';    /* past Length: the copy must stop before it */
     name.Length = 4;
     name.MaximumLength = 8;
     deletedName = NULL;
     CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, &name) == STATUS_SUCCESS);
-    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[2] == 0);
+    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[0] == 'A' && deletedName[1] == 'B' && deletedName[2] == 0);
     CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, NULL) == STATUS_INVALID_PARAMETER);
 }
+
+static const WCHAR suiteEnterprise[] = { 'E', 'n', 't', 'e', 'r', 'p', 'r', 'i', 's', 'e', 0 };
 
 static void verifySuite(void)
 {
     typedef BOOLEAN (NTAPI *SUITE)(ULONG);
     SUITE suite = (SUITE)form("ExVerifySuite");
-    WCHAR data[4];
-    data[0] = 'E';
-    data[1] = 'n';
-    data[2] = 't';
-    data[3] = 0;
-    memcpy(suiteStrings, data, sizeof(data));
-    suiteBytes = sizeof(data) + sizeof(WCHAR);
+    memcpy(suiteStrings, suiteEnterprise, sizeof(suiteEnterprise));
+    suiteBytes = sizeof(suiteEnterprise) + sizeof(WCHAR);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(NULL, 0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
-    CHECK(!suite(0x2));
+    CHECK(!suite(1));                    /* Enterprise: no ProductSuite on 98 */
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)0x1);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
-    CHECK(suite(0x2) && !suite(0x1));
+    CHECK(suite(1) && !suite(0));        /* Enterprise present, Small Business not */
+    /* A value that is not a multi-string is not read. */
+    queryType = 1;                       /* REG_SZ */
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)0x1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(!suite(1));
+    queryType = REG_MULTI_SZ;
+    /* A length past the buffer the value was read into is not read. */
+    suiteClaimed = 4096;
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)0x1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(!suite(1));
+    suiteClaimed = 0;
 }
 
 static void mapSpecifyCache(void)
 {
-    typedef PVOID (NTAPI *MAP)(PMDL, PVOID, MEMORY_CACHING_TYPE, PVOID, ULONG);
+    typedef PVOID (NTAPI *MAP)(PMDL, KPROCESSOR_MODE, MEMORY_CACHING_TYPE, PVOID, ULONG, MM_PAGE_PRIORITY);
     MAP map = (MAP)form("MmMapLockedPagesSpecifyCache");
     MDL mdl;
     memset(&mdl, 0, sizeof(mdl));
     mapSetsMappedBit = 1;
     mappedVa = (PVOID)0x4000;
-    CHECK(map(&mdl, NULL, MmCached, NULL, 0) == mappedVa);
+    mappedMode = (KPROCESSOR_MODE)0xff;
+    CHECK(map(&mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority) == mappedVa);
+    CHECK(mappedMode == KernelMode);
     CHECK((mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0 && (mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     mdl.MdlFlags = MDL_MAPPING_CAN_FAIL;
-    CHECK(map(&mdl, NULL, MmCached, NULL, 0) == mappedVa);
+    CHECK(map(&mdl, UserMode, MmCached, NULL, FALSE, NormalPagePriority) == mappedVa);
+    CHECK(mappedMode == UserMode);
     CHECK(mdl.MdlFlags & MDL_MAPPING_CAN_FAIL);
-    CHECK(map(&mdl, NULL, MmNonCached, NULL, 0) == NULL);
+    CHECK(map(&mdl, KernelMode, MmNonCached, NULL, FALSE, NormalPagePriority) == NULL);
     mdl.MdlFlags = 0;
     mappedVa = NULL;
-    CHECK(map(&mdl, NULL, MmCached, NULL, 0) == NULL);
+    CHECK(map(&mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority) == NULL);
     CHECK((mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0);
+    /* A user mapping is the system's own: the kernel mapping's bit is not
+     * touched. */
+    mdl.MdlFlags = 0;
+    CHECK(map(&mdl, UserMode, MmCached, NULL, FALSE, NormalPagePriority) == NULL);
+    CHECK((mappedFlagsSeen & MDL_MAPPING_CAN_FAIL) == 0 && (mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0);
+    /* BugCheckOnFailure with the caller's own bit set: a NULL map bug
+     * checks. */
+    mdl.MdlFlags = MDL_MAPPING_CAN_FAIL;
+    bugChecks = 0;
+    bugCheckAllowed = 1;
+    CHECK(map(&mdl, KernelMode, MmCached, NULL, TRUE, NormalPagePriority) == NULL);
+    bugCheckAllowed = 0;
+    CHECK(bugChecks == 1);
+    /* With BugCheckOnFailure the system's map is given the caller's flags,
+     * MDL_MAPPING_CAN_FAIL not added. */
+    mdl.MdlFlags = 0;
+    mappedVa = (PVOID)0x4000;
+    CHECK(map(&mdl, KernelMode, MmCached, NULL, TRUE, NormalPagePriority) == mappedVa);
+    CHECK((mappedFlagsSeen & MDL_MAPPING_CAN_FAIL) == 0);
+}
+
+static void events(void)
+{
+    typedef PKEVENT (NTAPI *CREATE)(PUNICODE_STRING, PHANDLE);
+    HANDLE handle = (HANDLE)0;
+    PKEVENT event;
+    createStatus = STATUS_SUCCESS;
+    refStatus = STATUS_SUCCESS;
+    closedCount = 0;
+    createdType = 0;
+    createdState = FALSE;
+    eventObject[0] = 0;
+    event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
+    CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
+    CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
+    CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
+    event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
+    CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
+    CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
+    /* A failed create answers NULL. */
+    createStatus = STATUS_UNSUCCESSFUL;
+    CHECK(((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle) == NULL);
+    /* A failed reference closes the handle and answers NULL. */
+    createStatus = STATUS_SUCCESS;
+    refStatus = STATUS_UNSUCCESSFUL;
+    closedCount = 0;
+    CHECK(((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle) == NULL);
+    CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
+    refStatus = STATUS_SUCCESS;
+}
+
+static void forwardSync(void)
+{
+    DEVICE_OBJECT *device = makeDevice();
+    typedef BOOLEAN (NTAPI *FORWARD)(PDEVICE_OBJECT, PIRP);
+    FORWARD forward = (FORWARD)form("IoForwardIrpSynchronously");
+    IRP *irp = calloc(1, IoSizeOfIrp(2));
+    PIO_STACK_LOCATION next;
+    irp->StackCount = 2;
+    irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)((char *)irp + IoSizeOfIrp(2) - sizeof(IO_STACK_LOCATION));
+    irp->CurrentLocation = 2;
+    irp->Tail.Overlay.CurrentStackLocation->MajorFunction = 0x21;
+    forwardStatus = STATUS_PENDING;
+    forwardedDevice = NULL;
+    forwardedIrp = NULL;
+    CHECK(forward(device, irp) == TRUE);
+    CHECK(forwardedDevice == device && forwardedIrp == irp);
+    /* The current location's parameters were copied before the call. */
+    next = IoGetNextIrpStackLocation(irp);
+    CHECK(next->CompletionRoutine != NULL && next->MajorFunction == 0x21);
+    forwardStatus = STATUS_SUCCESS;
+    CHECK(forward(device, irp) == TRUE);
+    /* An exhausted stack is refused with FALSE. */
+    irp->CurrentLocation = 1;           /* the last location: no next one */
+    CHECK(forward(device, irp) == FALSE);
+    free(irp);
+    freeDevice(device);
+}
+
+static void sdLock(void)
+{
+    /* wdmsd.c's cache lock is made ready by WkW120Initialize. */
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    WkSdLock();
+    WkSdUnlock();
+}
+
+static const WCHAR sCommon[] = { 'E', 'x', 'F', 'r', 'e', 'e', 'P', 'o', 'o', 'l', 0 };
+static const WCHAR sReg[] = { 'R', 'e', 'g', 'N', 'a', 'm', 'e', 0 };
+static const WCHAR sReg2[] = { 'A', 'n', 'o', 't', 'h', 'e', 'r', 'R', 'e', 'g', 0 };
+static const WCHAR sAbsent[] = { 'N', 'o', 't', 'T', 'h', 'e', 'r', 'e', 0 };
+
+static const WCHAR sNative[] = { 'K', 'e', 'N', 'a', 't', 'i', 'v', 'e', 0 };
+static const WCHAR sLookup[] = { 'M', 'm', 'G', 'e', 't', 'S', 'y', 's', 't', 'e', 'm',
+    'R', 'o', 'u', 't', 'i', 'n', 'e', 'A', 'd', 'd', 'r', 'e', 's', 's', 0 };
+static int systemLookups;
+static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
+{
+    ULONG i;
+    ++systemLookups;
+    for (i = 0; sNative[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sNative[i]; ++i)
+        ;
+    if (!sNative[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x8800;
+    return NULL;
+}
+
+/* The 2000 path: the system's names first, then the supplement's 2000
+ * names, an unknown name NULL, and the lookup's own name the supplement's
+ * without asking the system. */
+static void lookup2000(void)
+{
+    typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
+    LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
+    UNICODE_STRING native, absent, self;
+    ULONG i;
+    int seen = 0;
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    RtlInitUnicodeString(&native, sNative);
+    RtlInitUnicodeString(&absent, sAbsent);
+    RtlInitUnicodeString(&self, sLookup);
+    CHECK(lookup(&native) == (PVOID)0x8800);
+    CHECK(lookup(&absent) == NULL);
+    systemLookups = 0;
+    CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
+    for (i = 0; i < WkW120Count && !seen; ++i)
+        if (WkW120Table[i].In2000) {
+            WCHAR wide[64];
+            UNICODE_STRING own;
+            ULONG j;
+            for (j = 0; WkW120Table[i].Name[j] && j < 63; ++j)
+                wide[j] = (WCHAR)WkW120Table[i].Name[j];
+            wide[j] = 0;
+            RtlInitUnicodeString(&own, wide);
+            CHECK(lookup(&own) == W120Target[i] && W120Target[i] != NULL);
+            seen = 1;
+        }
+    CHECK(seen);
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
 }
 
 static void lookup(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    typedef struct { const char *Module; const char *Name; PVOID Address; } REG;
-    static REG regs[2] = {
+    static WK_W120_REGISTERED regs[2] = {
         { "ntoskrnl.exe", "RegName", (PVOID)0x7000 },
         { "hal.dll", "AnotherReg", (PVOID)0x7100 },
     };
@@ -509,40 +880,71 @@ static void lookup(void)
     UNICODE_STRING reg;
     UNICODE_STRING reg2;
     UNICODE_STRING absent;
-    RtlInitUnicodeString(&common, L"ExFreePool");
-    RtlInitUnicodeString(&reg, L"RegName");
-    RtlInitUnicodeString(&reg2, L"AnotherReg");
-    RtlInitUnicodeString(&absent, L"NotThere");
+    RtlInitUnicodeString(&common, sCommon);
+    RtlInitUnicodeString(&reg, sReg);
+    RtlInitUnicodeString(&reg2, sReg2);
+    RtlInitUnicodeString(&absent, sAbsent);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(regs, 2);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    /* A system lookup given after the initialization is not taken: the 98
+     * path stays (the address 0x1 would be called on the 2000 path). */
+    WkW120SetSystemLookup((PVOID)0x1);
+    CHECK(lookup(&common) == slotExFreePool);
+    /* Before the VxD publishes what it registered, only the common table:
+     * not the supplement's own names, which on 98 the VxD registers. */
+    CHECK(lookup(&common) == slotExFreePool);
+    CHECK(lookup(&reg) == NULL);
+    {
+        ULONG i;
+        int seen = 0;
+        for (i = 0; i < WkW120Count && !seen; ++i)
+            if (WkW120Table[i].In2000) {
+                WCHAR wide[64];
+                UNICODE_STRING own;
+                ULONG j;
+                for (j = 0; WkW120Table[i].Name[j] && j < 63; ++j)
+                    wide[j] = (WCHAR)WkW120Table[i].Name[j];
+                wide[j] = 0;
+                RtlInitUnicodeString(&own, wide);
+                CHECK(lookup(&own) == NULL);
+                seen = 1;
+            }
+        CHECK(seen);
+    }
+    /* Published after the initialization, as the VxD does; a second call
+     * changes nothing. */
+    WkW120SetRegistered(regs, 2);
+    WkW120SetRegistered(regs, 1);
     CHECK(lookup(&common) == slotExFreePool);
     CHECK(lookup(&reg) == (PVOID)0x7000);
     CHECK(lookup(&reg2) == (PVOID)0x7100);
     CHECK(lookup(&absent) == NULL);
 }
 
+static void *initCompleter(void *unused)
+{
+    (void)unused;
+    {   /* give the waiter time to see the state running */
+        int i;
+        for (i = 0; i < 1000; ++i) sched_yield();
+    }
+    WkW120InitStatus = STATUS_UNSUCCESSFUL;
+    WkW120State = 2;
+    return NULL;
+}
+
 static void initStates(void)
 {
     pthread_t t;
-    static void *completer(void *unused)
-    {
-        (void)unused;
-        usleep(10000);
-        WkW120InitStatus = STATUS_UNSUCCESSFUL;
-        WkW120State = 2;
-        return NULL;
-    }
     WkW120InitStatus = STATUS_SUCCESS;
     WkW120State = 1;
-    pthread_create(&t, NULL, completer, NULL);
+    pthread_create(&t, NULL, initCompleter, NULL);
     CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
     pthread_join(t, NULL);
     CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(NULL, 0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
@@ -550,6 +952,7 @@ int main(void)
 {
     alarm(60);
     everyName();
+    noImplementation();
     slist();
     workItem();
     completionContext();
@@ -558,7 +961,11 @@ int main(void)
     deleteValue();
     verifySuite();
     mapSpecifyCache();
+    events();
+    forwardSync();
+    sdLock();
     lookup();
+    lookup2000();
     initStates();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);

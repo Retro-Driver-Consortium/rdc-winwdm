@@ -25,6 +25,11 @@ int main(void)
     CHECK(WkFileSetClass(FileAllocationInformation, 8, FILE_WRITE_DATA, TRUE, TRUE) == STATUS_INVALID_PARAMETER);
     CHECK(WkFileSetClass(FileRenameInformation, 128, 0xffffffff, TRUE, FALSE) == STATUS_INVALID_INFO_CLASS);
     CHECK(WkFileSetClass(FileLinkInformation, 128, 0xffffffff, TRUE, FALSE) == STATUS_INVALID_INFO_CLASS);
+    CHECK(WkFilePositionValid(0, 0, 512) && WkFilePositionValid(4096, 0, 512) && WkFilePositionValid(512, FO_NO_INTERMEDIATE_BUFFERING, 512));
+    CHECK(!WkFilePositionValid(-1, 0, 512) && !WkFilePositionValid(-4096, FO_NO_INTERMEDIATE_BUFFERING, 512));
+    CHECK(!WkFilePositionValid(513, FO_NO_INTERMEDIATE_BUFFERING, 512) && !WkFilePositionValid(1, FO_NO_INTERMEDIATE_BUFFERING, 512));
+    CHECK(WkFilePositionValid(513, FO_NO_INTERMEDIATE_BUFFERING, 0) && WkFilePositionValid(513, 0, 512));
+    CHECK(WkFilePositionValid(0, FO_NO_INTERMEDIATE_BUFFERING, 512));
     CHECK(WkFileDosTime(119600064000000000LL, &date, &clock) && date == 0x21 && clock == 0);
     CHECK(WkFileDosTime(125963423980000000LL, &date, &clock) && date == 0x285d && clock == 0xbf7d);
     CHECK(!WkFileDosTime(0, &date, &clock));

@@ -792,6 +792,14 @@ static void optionCases(void)
     strcpy(failWriteName,KITDIR "\\WDM120.ID");
     check(!WkInstall(0,0,FALSE,TRUE),"option marker failure rolls back");
     check(!optionSaved,"marker failure removes choice");
+    /* The marker is written before the choice: with the marker's write
+     * failing and the choice's removal failing too, no choice is left that
+     * Uninstall could not own. */
+    reset(); optionSaved=0; optionDeleteFail=1;
+    strcpy(failWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
+    check(!optionSaved,"no choice saved before its marker");
+    optionDeleteFail=0;
     reset(); optionSaved=0; failGroup=TRUE; optionDeleteFail=1;
     check(!WkInstall(0,0,FALSE,TRUE),"choice rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed rollback retains kit marker");

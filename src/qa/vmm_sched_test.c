@@ -218,7 +218,17 @@ static ULONG firstGateway(PVOID unused)
  * and another VMM thread enters: its answer is its own entry's stack, not
  * the thread the pass left current. */
 static ucontext_t passSuspended, otherInPass;
-static ULONG inPassGateway(PVOID unused) { (void)unused; checkStack(); return 5; }
+static ULONG inPassGateway(PVOID unused)
+{
+    PVOID event = (PVOID)1;
+    (void)unused;
+    checkStack();
+    /* The pass's VMM thread is suspended in a WINWDM thread; this gateway
+     * caller is another VMM thread, so a shutdown request is refused and the
+     * suspended thread is not registered (record 0040, 3.7). */
+    CHECK(((NTSTATUS (*)(PVOID *))find("PoRequestShutdownEvent"))(&event) == STATUS_INVALID_PARAMETER && event == NULL);
+    return 5;
+}
 static VOID otherDuringPass(VOID)
 {
     vmmThread = 3;
@@ -401,7 +411,14 @@ int main(void)
     HANDLE h;
     LONG prev;
 
-    WkSchedInitialize();
+    /* Each dispatch-stack allocation's failure leaves the scheduler down. */
+    contextFail = 1;
+    CHECK(!WkSchedInitialize());
+    contextFail = 2;
+    CHECK(!WkSchedInitialize());
+    contextFail = 0;
+    CHECK(contextsOut == 0);
+    CHECK(WkSchedInitialize());
     WkSchedPass();                     /* the work thread parks */
 
     /* DPCs: order, once-only queueing, importance, removal. */

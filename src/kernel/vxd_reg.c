@@ -669,6 +669,12 @@ static VOID regClose(HANDLE handle)
     UCHAR kind; ULONG_PTR value;
     if (WkHandleRemove(handle, &kind, &value) && kind == WK_HANDLE_KEY) WkRegCloseKey(value);
 }
+#include "wdmregroot.h"
+static NTSTATUS regUserRoot(PSTR buffer, ULONG chars)
+{
+    /* Windows 95 has one user: .Default is the current user's hive. */
+    return regUserRootText(TRUE, NULL, buffer, chars);
+}
 #include "wdmregrtl.h"
 
 /* ------------------------------------------------------------ strings */

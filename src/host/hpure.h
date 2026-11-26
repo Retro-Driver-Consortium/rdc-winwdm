@@ -433,6 +433,28 @@ static __inline void WhAdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, unsigne
     for (i = 0; i < a->Pages; ++i) frames[i] = a->Frames[i];
 }
 
+/* The two spans of unmapping a mapped MDL that was advanced: the complete
+ * mapping to give the native unmap, then the advanced, unmapped span to put
+ * back. Each writes the MDL's frames for its own span, so the unmap span is
+ * applied and the native unmap called before the after span is made.
+ * WhAdvancedUnmapSpan returns 0 when the mapping was made after the advance
+ * (the current span is then the whole mapping). */
+static __inline int WhAdvancedUnmapSpan(const WH_ADVANCED *a, WH_SPAN *unmap, unsigned long *frames)
+{
+    if (!a->Mapping.MappedVa) return 0;
+    WhAdvancedRestore(a, unmap, frames);
+    WhSpanAdvance(unmap, frames, a->Original.ByteCount - a->Mapping.ByteCount, 0);
+    unmap->MappedVa = a->Mapping.MappedVa;
+    return 1;
+}
+
+static __inline void WhAdvancedAfterSpan(const WH_ADVANCED *a, WH_SPAN *after, unsigned long *frames)
+{
+    WhAdvancedRestore(a, after, frames);
+    WhSpanAdvance(after, frames, WhAdvancedBytes(a), 0);
+    after->MappedVa = NULL;
+}
+
 static __inline int WhSehImageImports(const unsigned char *base, unsigned long importRva)
 {
     const unsigned char *d;
@@ -453,21 +475,33 @@ static __inline int WhSehImageImports(const unsigned char *base, unsigned long i
 typedef struct WH_MAPPING WH_MAPPING;
 struct WH_MAPPING {
     unsigned long Tag, Bytes;
-    void *Mapping, *Mdl;
+    void *Mapping;                       /* the native base, kept for the unmap */
+    void *Mapped;                        /* the address the map gives the driver */
+    void *Mdl;
     WH_MAPPING *Next;
 };
+/* The record as MmAllocateMappingAddress makes it (hwdm.c): every field a
+ * later map, find or unmap reads is set, so pool that was not zeroed is not
+ * taken for a record already mapped. */
+static __inline void WhMappingInit(WH_MAPPING *r, unsigned long tag, unsigned long bytes)
+{
+    r->Tag = tag;
+    r->Bytes = bytes;
+    r->Mapping = r->Mapped = r->Mdl = 0;
+}
 /* Found by the handle Allocate gave (mapped 0) or by the address Map gave
  * (mapped 1); on this approximate backend the two differ. Neither is
  * dereferenced until found in the live list. */
 static __inline WH_MAPPING *WhMappingFind(WH_MAPPING *list, void *address, int mapped)
 {
     for (; list; list=list->Next)
-        if (mapped ? (list->Mapping && list->Mapping==address) : (void *)list==address) return list;
+        if (mapped ? (list->Mapped && list->Mapped==address) : (void *)list==address) return list;
     return 0;
 }
 typedef struct {
     void *(*Map)(void *mdl);
     void (*Unmap)(void *base, void *mdl);
+    unsigned long (*Offset)(void *mdl);
 } WH_MAPPING_OPS;
 
 static __inline void *WhMappingMap(WH_MAPPING *r, unsigned long tag,
@@ -477,8 +511,15 @@ static __inline void *WhMappingMap(WH_MAPPING *r, unsigned long tag,
     /* cache 1 is MmCached (NT 4.0 NTDDK.H, 9563); any other is refused. */
     if (!r || !mdl || tag != r->Tag || !bytes || bytes > r->Bytes || cache != 1 || r->Mapping) return 0;
     base = ops->Map(mdl);
-    if (base) { r->Mapping = base; r->Mdl = mdl; }
-    return base;
+    if (!base) return 0;
+    /* MmMapLockedPages on NT 4.0 SP4 and later returns the page base plus the
+     * MDL's byte offset, earlier kernels the page base alone; the driver's
+     * address is the page base plus the offset either way, and the unmap is
+     * given the native result unchanged. */
+    r->Mapping = base;               /* the native base, kept for the unmap */
+    r->Mapped = (void *)(((unsigned long)base & ~(unsigned long)0xfff) + ops->Offset(mdl));
+    r->Mdl = mdl;
+    return r->Mapped;
 }
 /* XP NTDDK.H, 14186, names the unmap's first parameter BaseAddress only.
  * On XP the reservation's address and the address the map gives lie in the
@@ -487,9 +528,9 @@ static __inline void *WhMappingMap(WH_MAPPING *r, unsigned long tag,
  * unmapped is always the mapping recorded. */
 static __inline int WhMappingUnmap(WH_MAPPING *r, unsigned long tag, void *base, void *mdl, const WH_MAPPING_OPS *ops)
 {
-    if (!r || !mdl || tag != r->Tag || !r->Mapping || (r->Mapping != base && (void *)r != base) || r->Mdl != mdl) return 0;
+    if (!r || !mdl || tag != r->Tag || !r->Mapping || (r->Mapped != base && (void *)r != base) || r->Mdl != mdl) return 0;
     ops->Unmap(r->Mapping, mdl);
-    r->Mapping = r->Mdl = 0;
+    r->Mapping = r->Mapped = r->Mdl = 0;
     return 1;
 }
 static __inline int WhMappingFreeable(const WH_MAPPING *r, unsigned long tag)

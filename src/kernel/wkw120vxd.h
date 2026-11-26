@@ -1,0 +1,106 @@
+/* WKW120.VXD: the static VxD that registers WKW120.SYS's WDM 1.20 names
+ * beside the system's own WDM on Windows 98 first edition, 98 Second
+ * Edition and Millennium Edition (design records 0039, sections 3.5 and
+ * 3.6, and 0041, sections 6 and 7). The supplement's private export
+ * WkW120SetRegistered (design record 0042, section 4.9) is called once all
+ * of its tables are registered.
+ *
+ * The table list (WKW120_ENTRY) and its names are generated from
+ * docs/testing/wdm-120-surface/native.csv by src/installer/wkw120list.py;
+ * nothing else may change them. The core, WkW120VxdRun, is written over a
+ * WKW120_LOADER of the VXD's own, so that the host test of src/qa can stand
+ * a fake loader in its place (0039, section 8; 0041, section 10).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_WKW120_VXD_H
+#define WINWDM_WKW120_VXD_H
+
+#include "wkcc.h"
+
+/* The supplement's private exports are stdcall (0041, section 7; 0042,
+ * section 4.9). The form that spells stdcall on each compiler. */
+#if defined(_MSC_VER)
+#define WKW120_STDCALL __stdcall
+#elif defined(__GNUC__) && defined(__i386__)
+#define WKW120_STDCALL __attribute__((stdcall))
+#else
+#define WKW120_STDCALL
+#endif
+
+/* One name of an entry's list. Detect is the number of its detector image,
+ * WKDnnnnn.SYS (1-based, across every entry, 0041, section 6). Wait marks
+ * a name of question 502: detected, but not registered while the reading
+ * that question owes has not been recorded. Requires is the index, within
+ * the same entry's Names, of a name that must be detected absent for this
+ * one to be registered, or -1: the one split name, IoReleaseRemoveLockAndWaitEx,
+ * which is supplied on 98 first edition alone, told apart by the detection
+ * of IoAcquireRemoveLockEx (0041, section 7). */
+typedef struct {
+    const char *Name;
+    unsigned short Detect;
+    unsigned short Wait;
+    short Requires;
+} WKW120_NAME;
+
+/* One entry of the table list (0039, section 3.5): the module the names are
+ * registered under, the library they come from, the library's initializer
+ * and the names themselves in ascending order. */
+typedef struct {
+    const char *Module;
+    const char *Library;
+    const char *Initialize;
+    const WKW120_NAME *Names;
+    unsigned short Count;
+} WKW120_ENTRY;
+
+/* The generated table list and its number of entries. */
+extern const WKW120_ENTRY WkW120Entries[];
+extern const unsigned short WkW120EntryCount;
+
+/* The private export the VxD calls once its tables are in (0042, section
+ * 4.9), in no list and never registered. */
+#define WKW120_SET_REGISTERED "WkW120SetRegistered"
+/* The supplement, whose entries must have WkW120SetRegistered. */
+#define WKW120_SUPPLEMENT "WKW120.SYS"
+
+/* A name the VxD registered, as WkW120SetRegistered takes it. */
+typedef struct {
+    const char *Module;
+    const char *Name;
+    void *Address;
+} WKW120_REGISTERED;
+
+/* The supplement's initializer and its SetRegistered (0042, section 4.9):
+ * neither is in any list, each resolved from the library by name. */
+typedef long (WKW120_STDCALL *WKW120_INITIALIZER)(void);
+typedef void (WKW120_STDCALL *WKW120_SET_REGISTERED_FN)(const WKW120_REGISTERED *names, unsigned long count);
+
+/* The platform services the core asks for. Every answer is as VXDLDR's
+ * (device 27h) and the VMM's cdecl services give it: 0 is success for the
+ * loads, the tables and the frees, a load of a detector answers 0 when its
+ * image was refused with PELDR_ERR_IMAGE_UNDEFINEDIMPORT (the name absent)
+ * and 1 when it bound (the name present), Resolve answers the address or 0,
+ * Allocate answers locked zeroed memory or NULL. */
+typedef struct {
+    void *Ctx;
+    void *(WK_CDECL *Allocate)(void *ctx, unsigned long bytes);
+    void (WK_CDECL *Free)(void *ctx, void *address);
+    long (WK_CDECL *Load)(void *ctx, const char *file, unsigned long *module);
+    void *(WK_CDECL *Resolve)(void *ctx, unsigned long module, const char *name);
+    long (WK_CDECL *Detect)(void *ctx, unsigned short number);
+    long (WK_CDECL *AddTable)(void *ctx, unsigned long *table, const char *module,
+        unsigned long functions, unsigned long names, unsigned long ordinalBase,
+        const char **nameList, const unsigned short *ordinals, void **addresses);
+    long (WK_CDECL *RemoveTable)(void *ctx, unsigned long table);
+    long (WK_CDECL *FreeLibrary)(void *ctx, unsigned long module);
+    void (WK_CDECL *Log)(void *ctx, const char *text);
+} WKW120_LOADER;
+
+/* Run the table list over the loader. Nothing is returned: the VxD's
+ * Device_Init succeeds in every case, a failure only logged (0039, section
+ * 3.5, "Rollback"). */
+void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entries, unsigned short count);
+
+#endif

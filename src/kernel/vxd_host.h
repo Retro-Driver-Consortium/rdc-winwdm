@@ -193,7 +193,7 @@ extern volatile KIRQL WkIrql;
  * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
 #define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
 
-VOID WkSchedInitialize(VOID);
+BOOLEAN WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
 VOID WkSchedPass(VOID);
 /* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */
@@ -406,7 +406,7 @@ VOID WkIoShutdown(VOID);
  * section 3.2): 1.20, the level the opt-in reports, held by the readiness
  * gate of section 3.5 (levelcheck) once every row is exact or option. */
 #define WK_WDM_IMPLEMENTED_OPTED 0x120u
-VOID WkIoSetReportedLevel(ULONG level);
+VOID WkIoSetReportedLevel(ULONG level, ULONG implemented);
 ULONG WkIoReportedLevel(VOID);
 
 /* ------------------------------------------------------------------ */
@@ -495,6 +495,9 @@ extern const WK_EXPORT WkSchedExports[];
 extern const WK_EXPORT WkObjectExports[];
 extern const WK_EXPORT WkSehExports[];     /* vxd_sehx.c: structured exceptions (record 0007) */
 extern const WK_EXPORT WkApproximateExports[]; /* vxd_approx.c: the opt-in's approximations (record 0042) */
+PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name);
+/* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
+PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkMemoryExports[];
 extern const WK_EXPORT WkPciExports[];

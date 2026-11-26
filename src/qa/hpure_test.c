@@ -681,48 +681,123 @@ static void advancedMdls(void)
     CHECK(!list);
 }
 
+/* The complete mapping and the re-advanced span of unmapping an advanced,
+ * mapped MDL (WhAdvancedUnmapSpan, then WhAdvancedAfterSpan), the frames
+ * of each written in turn. */
+static void unmapSpans(void)
+{
+    unsigned char *page0 = (unsigned char *)0x200000;
+    unsigned long frames[5] = { 10, 11, 12, 13, 14 };
+    static unsigned long store[64];
+    WH_ADVANCED *rec = (WH_ADVANCED *)store;
+    WH_SPAN original, now, unmap, after;
+    unsigned long i;
+    original.StartVa = page0; original.ByteOffset = 0x100; original.ByteCount = 0x4000; original.MappedVa = page0 + 0x100;
+    rec->Original = original;
+    rec->Pages = 5;
+    for (i = 0; i < 5; ++i) rec->Frames[i] = frames[i];
+    now = original;
+    CHECK(WhSpanAdvance(&now, frames, 0x1200, 1));       /* across a page, the mapping moved on */
+    rec->Now = now;
+    rec->Mapping = original;                             /* the mapping predates the advance */
+    CHECK(WhAdvancedBytes(rec) == 0x1200);
+    CHECK(WhAdvancedUnmapSpan(rec, &unmap, frames));
+    CHECK(unmap.StartVa == page0 && unmap.ByteOffset == 0x100 && unmap.ByteCount == 0x4000 && unmap.MappedVa == page0 + 0x100);
+    CHECK(frames[0] == 10 && frames[4] == 14);           /* the mapping's own frames for the unmap */
+    WhAdvancedAfterSpan(rec, &after, frames);
+    CHECK(after.StartVa == page0 + 0x1000 && after.ByteOffset == 0x300 && after.ByteCount == 0x2e00 && after.MappedVa == NULL);
+    CHECK(frames[0] == 11 && frames[4] == 14);
+    /* A mapping made after the advance has no separate span: the current
+     * span is the whole mapping. */
+    rec->Mapping.MappedVa = NULL;
+    CHECK(!WhAdvancedUnmapSpan(rec, &unmap, frames));
+}
 
 static int mapCalls, unmapCalls, mapFails;
-static int fakeMdl, fakeMapping;
-static void *mapHook(void *mdl) { CHECK(mdl == &fakeMdl); ++mapCalls; return mapFails ? 0 : &fakeMapping; }
-static void unmapHook(void *base, void *mdl) { CHECK(base == &fakeMapping && mdl == &fakeMdl); ++unmapCalls; }
+static int fakeMdl, fakeOffset, mapIncludesOffset;
+static unsigned char fakeMappingStorage[0x200 + 4096];
+static unsigned char *fakeMapping;
+static unsigned char *mapNative;
+static void *mapHook(void *mdl)
+{
+    CHECK(mdl == &fakeMdl);
+    ++mapCalls;
+    if (mapFails) return 0;
+    mapNative = fakeMapping + (mapIncludesOffset ? fakeOffset : 0);
+    return mapNative;
+}
+static void unmapHook(void *base, void *mdl) { CHECK(base == mapNative && mdl == &fakeMdl); ++unmapCalls; }
+static unsigned long offsetHook(void *mdl) { CHECK(mdl == &fakeMdl); return (unsigned long)fakeOffset; }
 static void reservedMappings(void)
 {
-    WH_MAPPING r = {7, 4096, 0, 0, 0};
-    WH_MAPPING_OPS ops = {mapHook, unmapHook};
-    WH_MAPPING other = {8, 1, 0, 0, 0};
-    r.Next=&other;
-    CHECK(WhMappingFind(&r,&other,0)==&other);
-    CHECK(!WhMappingFind(&r,&fakeMdl,0));
-    CHECK(!WhMappingFind(0,&r,0));
-    CHECK(!WhMappingMap(&r,7,1,1,0,&ops));
-    CHECK(!WhMappingMap(&r, 8, 4096, 1, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(&r, 7, 4097, 1, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(&r, 7, 1, 0, &fakeMdl, &ops));
-    CHECK(!WhMappingMap(&r, 7, 0, 1, &fakeMdl, &ops) && !mapCalls);
+    WH_MAPPING_OPS ops = { mapHook, unmapHook, offsetHook };
+    WH_MAPPING other = { 8, 1, 0, 0, 0, 0 };
+    unsigned char poisoned[sizeof(WH_MAPPING)];
+    WH_MAPPING *r = (WH_MAPPING *)poisoned;
+    /* The record as MmAllocateMappingAddress makes it, over pool poisoned so
+     * that a field left unset is not read as set. */
+    fakeMapping = fakeMappingStorage + (4096 - ((unsigned long long)(size_t)fakeMappingStorage & 4095)) % 4096;
+    fakeOffset = 0;
+    mapIncludesOffset = 0;
+    memset(poisoned, 0xa5, sizeof(poisoned));
+    WhMappingInit(r, 7, 4096);
+    r->Next = &other;
+    CHECK(WhMappingFind(r, &other, 0) == &other);
+    CHECK(!WhMappingFind(r, &fakeMdl, 0));
+    CHECK(!WhMappingFind(0, r, 0));
+    /* Before a map: no mapped address finds this record. */
+    CHECK(!WhMappingFind(r, fakeMapping, 1));
+    CHECK(!WhMappingMap(r, 7, 1, 1, 0, &ops));
+    CHECK(!WhMappingMap(r, 8, 4096, 1, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(r, 7, 4097, 1, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(r, 7, 1, 0, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(r, 7, 0, 1, &fakeMdl, &ops) && !mapCalls);
     mapFails = 1;
-    CHECK(!WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) && !r.Mapping && !r.Mdl);
+    CHECK(!WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) && !r->Mapping && !r->Mapped && !r->Mdl);
     mapFails = 0;
-    CHECK(WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) == &fakeMapping);
-    CHECK(WhMappingFind(&r,&fakeMapping,1)==&r);
-    CHECK(!WhMappingFind(&r,&r,1));
-    CHECK(!WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) && mapCalls == 2);
-    CHECK(!WhMappingFreeable(&r, 7));
-    CHECK(!WhMappingUnmap(&r, 8, &fakeMapping, &fakeMdl, &ops));
-    CHECK(!WhMappingUnmap(&r, 7, &other, &fakeMdl, &ops));
-    CHECK(!WhMappingUnmap(&r, 7, &fakeMapping, &r, &ops) && !unmapCalls);
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping);
+    CHECK(WhMappingFind(r, fakeMapping, 1) == r);
+    CHECK(!WhMappingFind(r, r, 1));
+    CHECK(!WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) && mapCalls == 2);
+    CHECK(!WhMappingFreeable(r, 7));
+    CHECK(!WhMappingUnmap(r, 8, fakeMapping, &fakeMdl, &ops));
+    CHECK(!WhMappingUnmap(r, 7, &other, &fakeMdl, &ops));
+    CHECK(!WhMappingUnmap(r, 7, fakeMapping, r, &ops) && !unmapCalls);
     /* By the reservation's handle: the recorded mapping is what is unmapped
      * (unmapHook checks the address), then by the address the map gave. */
-    CHECK(WhMappingUnmap(&r, 7, &r, &fakeMdl, &ops) && unmapCalls == 1 && !r.Mapping && !r.Mdl);
-    CHECK(!WhMappingUnmap(&r, 7, &r, &fakeMdl, &ops) && unmapCalls == 1);
-    CHECK(WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) == &fakeMapping && mapCalls == 3);
-    CHECK(WhMappingUnmap(&r, 7, &fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
-    CHECK(!WhMappingUnmap(&r, 7, &fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
-    CHECK(WhMappingFind(&r,&r,0)==&r);
-    CHECK(!WhMappingFind(&r,&fakeMapping,0));
-    CHECK(!WhMappingFind(&r,&fakeMapping,1));
-    CHECK(WhMappingFreeable(&r, 7) && !WhMappingFreeable(&r, 8));
+    CHECK(WhMappingUnmap(r, 7, r, &fakeMdl, &ops) && unmapCalls == 1 && !r->Mapping && !r->Mapped && !r->Mdl);
+    CHECK(!WhMappingUnmap(r, 7, r, &fakeMdl, &ops) && unmapCalls == 1);
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 3);
+    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
+    CHECK(!WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
+    CHECK(WhMappingFind(r, r, 0) == r);
+    CHECK(!WhMappingFind(r, fakeMapping, 0));
+    CHECK(!WhMappingFind(r, fakeMapping, 1));
+    CHECK(WhMappingFreeable(r, 7) && !WhMappingFreeable(r, 8));
     CHECK(!WhMappingFreeable(0, 7));
+    /* A nonzero byte offset under both conventions of the native map: an
+     * earlier kernel returns the page base, NT 4.0 SP4 and later the base
+     * plus the offset; the driver gets the page base plus the offset either
+     * way, and the unmap the native result (unmapHook checks it). */
+    fakeOffset = 0x100;
+    mapIncludesOffset = 0;
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping + 0x100 && mapCalls == 4);
+    CHECK(WhMappingFind(r, fakeMapping + 0x100, 1) == r);
+    CHECK(!WhMappingFind(r, fakeMapping, 1));
+    CHECK(WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 3);
+    CHECK(!WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 3);
+    mapIncludesOffset = 1;
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping + 0x100 && mapCalls == 5);
+    CHECK(WhMappingUnmap(r, 7, fakeMapping + 0x100, &fakeMdl, &ops) && unmapCalls == 4);
+    /* The same two conventions at offset 0: the address is the base either way. */
+    fakeOffset = 0;
+    mapIncludesOffset = 0;
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 6);
+    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 5);
+    mapIncludesOffset = 1;
+    CHECK(WhMappingMap(r, 7, 4096, 1, &fakeMdl, &ops) == fakeMapping && mapCalls == 7);
+    CHECK(WhMappingUnmap(r, 7, fakeMapping, &fakeMdl, &ops) && unmapCalls == 6);
+    mapIncludesOffset = 0;
 }
 
 int main(void)
@@ -747,6 +822,7 @@ int main(void)
     pageRanges();
     pagesForMdl();
     advancedMdls();
+    unmapSpans();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */

@@ -239,14 +239,18 @@ static VOID shutdownDereference(PVOID object) { ObDereferenceObject(object); }
 static ULONGLONG shutdownNow(VOID)
 {
     LARGE_INTEGER ticks;
+    static ULONGLONG counterBase;
     /* The tick count where the kernel exports it (it does not move back);
-     * the system time otherwise, in the same 100 ns units. */
-    if (!shutdownTick) {
-        KeQuerySystemTime(&ticks);
-        return (ULONGLONG)ticks.QuadPart;
+     * the performance counter otherwise, also monotonic. The system time is
+     * not used: it can move backwards. */
+    if (shutdownTick) {
+        shutdownTick(&ticks);
+        return WkShutdownClock(TRUE, (ULONGLONG)ticks.QuadPart, KeQueryTimeIncrement(), 0, 1, &counterBase);
     }
-    shutdownTick(&ticks);
-    return (ULONGLONG)ticks.QuadPart * KeQueryTimeIncrement();
+    {
+        LARGE_INTEGER frequency, counter = KeQueryPerformanceCounter(&frequency);
+        return WkShutdownClock(FALSE, 0, 1, (ULONGLONG)counter.QuadPart, (ULONGLONG)frequency.QuadPart, &counterBase);
+    }
 }
 static VOID shutdownSignal(VOID) { KeSetEvent(&shutdownEvent, IO_NO_INCREMENT, FALSE); }
 static VOID shutdownWait(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
@@ -278,7 +282,7 @@ static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
 VOID WhShutdownEvents(VOID)
 {
     if (shutdownSelf && shutdownWaitAll)
-        WkShutdownBegin(&shutdownState, &shutdownOps, shutdownSelf());
+        WkShutdownBegin(&shutdownState, &shutdownOps, shutdownSelf(), WK_SHUTDOWN_GROUP_MAX);
 }
 
 /* At the host's start, before any hosted driver is loaded. */
@@ -505,27 +509,21 @@ static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
  * full advance. Original retains the locked span for the eventual unlock. */
 static VOID unmapAdvanced(PMDL mdl, WH_ADVANCED *a)
 {
-    WH_SPAN s;
+    WH_SPAN unmap, after;
     KIRQL old;
-    ULONG bytes = WhAdvancedBytes(a);
-    if (!a->Mapping.MappedVa) {
+    if (!WhAdvancedUnmapSpan(a, &unmap, (unsigned long *)MmGetMdlPfnArray(mdl))) {
         /* No advance since this mapping was established. */
         MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
         return;
     }
-    WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
-    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl),
-        a->Original.ByteCount - a->Mapping.ByteCount, FALSE);
-    s.MappedVa = a->Mapping.MappedVa;
-    spanTo(mdl, &s);
+    spanTo(mdl, &unmap);
     MmUnmapLockedPages(a->Mapping.MappedVa, mdl);
-    WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
-    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
-    s.MappedVa = NULL;
-    spanTo(mdl, &s);
+    /* Only now are the frames moved on: the unmap read the mapping's own. */
+    WhAdvancedAfterSpan(a, &after, (unsigned long *)MmGetMdlPfnArray(mdl));
+    spanTo(mdl, &after);
     KeAcquireSpinLock(&mdlLock, &old);
     a->Mapping.MappedVa = NULL;
-    a->Now = s;
+    a->Now = after;
     KeReleaseSpinLock(&mdlLock, old);
 }
 
@@ -709,8 +707,20 @@ const WH_EXPORT WhKernelFallback5[] = {
  * documents for both in kernel mode (IRQL <= DISPATCH_LEVEL); the order is
  * mappingLock, then mdlLock (mmUnmapLockedPages), then the system's own. */
 static void *reservedMap(void *mdl) { return MmMapLockedPages((PMDL)mdl, KernelMode); }
-static void reservedUnmap(void *base, void *mdl) { mmUnmapLockedPages(base, (PMDL)mdl); }
-static const WH_MAPPING_OPS reservedOps = { reservedMap, reservedUnmap };
+static unsigned long reservedOffset(void *mdl) { return ((PMDL)mdl)->ByteOffset; }
+static void reservedUnmap(void *base, void *mdl)
+{
+    WH_ADVANCED *a = advancedOf((PMDL)mdl, FALSE);
+    /* The record's Mapping is the native base from the map. After an
+     * advance the MDL's span has moved on, so restore and unmap the
+     * complete mapping, then reapply the advance; without one the current
+     * span is the whole mapping. */
+    if (a && (((PMDL)mdl)->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
+        unmapAdvanced((PMDL)mdl, a);
+    else
+        mmUnmapLockedPages(base, (PMDL)mdl);
+}
+static const WH_MAPPING_OPS reservedOps = { reservedMap, reservedUnmap, reservedOffset };
 
 static KSPIN_LOCK mappingLock;
 static WH_MAPPING *mappings;
@@ -721,7 +731,7 @@ static PVOID NTAPI mmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
     if (!bytes) return NULL;
     r = ExAllocatePool(NonPagedPool, sizeof(*r));
     if (r) {
-        r->Tag = tag; r->Bytes = bytes; r->Mapping = r->Mdl = NULL;
+        WhMappingInit(r, tag, (ULONG)bytes);
         KeAcquireSpinLock(&mappingLock, &old);
         r->Next=mappings; mappings=r;
         KeReleaseSpinLock(&mappingLock, old);

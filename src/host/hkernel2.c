@@ -461,6 +461,10 @@ static void cpuInfo(WK_CPU_INFO *info)
     __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { pop ebx }
     __asm { mov max, eax }
+    /* The emitted CPUID wrote EDX and ECX unseen; a write the compiler sees
+     * keeps it from holding a variable in either across it. */
+    __asm { xor edx, edx }
+    __asm { xor ecx, ecx }
     if (max >= 0x80000001UL) {
         __asm { push ebx }
         __asm { mov eax, 0x80000001 }
@@ -468,12 +472,14 @@ static void cpuInfo(WK_CPU_INFO *info)
         __asm { _emit 0x0f } __asm { _emit 0xa2 }
         __asm { mov extended, edx }
         __asm { pop ebx }
+        __asm { xor edx, edx }
+        __asm { xor ecx, ecx }
         info->Extended = extended;
     }
     /* CR4 exists where leaf 1 reports one of the features it controls (VME,
      * DE, PSE or PAE); a 486 with CPUID may have none, and MOV from CR4 is
      * then an invalid opcode. */
-    if (features & 0x4EUL) {
+    if (info->Features & 0x4EUL) {
         /* MOV EAX, CR4 as its bytes: MSVC 6.0's inline assembler has no CR4. */
         __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
         __asm { mov cr4val, eax }
