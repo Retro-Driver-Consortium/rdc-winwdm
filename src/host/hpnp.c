@@ -1998,6 +1998,7 @@ NTSTATUS WhPnpStartAll(void)
     WhPnpLock();
     walkMadeCount = 0;
     if (!walkDone) {
+        for (i = 0; i < walk->Count; ++i) WhInvRoot(&inventory, walk->Order[i]);   /* the buses it begins from */
         functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
         walkDone = TRUE;
     } else {

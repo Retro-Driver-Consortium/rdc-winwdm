@@ -578,7 +578,7 @@ WH_U32 WhInvAdd(WH_INV *v, WH_U32 location, WH_U32 header, WH_U32 secondary)
 {
     WH_U32 i, bus = location >> 8, parent = WH_INV_ROOT;
     for (i = 0; i < v->Count; ++i) if (v->Entry[i].Location == location) return i;
-    if (v->Count >= WH_INV_MAX) return WH_INV_ROOT;
+    if (v->Count >= WH_INV_MAX) { v->Overflow = 1; return WH_INV_ROOT; }
     for (i = 0; i < v->Count; ++i)
         if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) { parent = i; break; }
     v->Entry[v->Count].Location = location;
@@ -588,13 +588,28 @@ WH_U32 WhInvAdd(WH_INV *v, WH_U32 location, WH_U32 header, WH_U32 secondary)
     return v->Count++;
 }
 
+void WhInvRoot(WH_INV *v, WH_U32 bus)
+{
+    if (bus < 256) v->Root[bus >> 3] |= (unsigned char)(1u << (bus & 7));
+}
+
+/* The inventory's bridge whose secondary bus is bus, WH_INV_ROOT for none. */
+static WH_U32 bridgeAbove(const WH_INV *v, WH_U32 bus)
+{
+    WH_U32 i;
+    for (i = 0; i < v->Count; ++i) if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) return i;
+    return WH_INV_ROOT;
+}
+
 int WhInvMayConfigure(const WH_INV *v, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context)
 {
-    WH_U32 steps;
-    if (index >= v->Count) return 0;
-    for (steps = 0, index = v->Entry[index].Parent; index != WH_INV_ROOT; index = v->Entry[index].Parent) {
-        if (index >= v->Count || ++steps > v->Count) return 0;
-        if (driven(context, v->Entry[index].Location)) return 0;
+    WH_U32 steps, bus;
+    if (index >= v->Count || v->Overflow) return 0;
+    for (steps = 0, bus = v->Entry[index].Location >> 8;; ) {
+        WH_U32 above = bridgeAbove(v, bus);
+        if (above == WH_INV_ROOT) return bus < 256 && (v->Root[bus >> 3] & (1u << (bus & 7))) != 0;
+        if (++steps > v->Count) return 0;
+        if (driven(context, v->Entry[above].Location)) return 0;
+        bus = v->Entry[above].Location >> 8;
     }
-    return 1;
 }
