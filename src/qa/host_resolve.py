@@ -89,7 +89,7 @@ def resolve(exports, names):
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
     fallback = set()
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
-                 "WkSvcExports", "WkRtlExports", "WhHalFallback"):
+                 "WkSvcExports", "WkRtlExports", "WkExtExports", "WhHalFallback"):
         fallback |= host_table(name)
     result = {}
     for system in SYSTEMS:
