@@ -126,10 +126,19 @@ def check_oemsetup(t, fail):
     raw = "\n".join(s.get("constants", []))
     constants = assignments(s.get("constants", []))
     readable = set(re.findall(r'static const WCHAR \w+\[\] = L"([A-Za-z]+)"', t["ntcfg"]))
-    m = re.search(r"^CardParameterValues\s*=\s*(\{.*?\}\})", raw.replace("+\n", ""), re.M | re.S)
-    entries = re.findall(r"\{(\w+),\$\(NoTitle\),\$\(!REG_VT_(\w+)\),\$\((\w+)\)\}", m.group(1)) if m else []
+    m = re.search(r"^CardParameterValues\s*=\s*\{(.*?\})\}\s*$", raw.replace("+\n", ""), re.M | re.S)
+    items = re.findall(r"\{([^{}]*)\}", m.group(1)) if m else []
+    if not m or re.sub(r"\{[^{}]*\}", "", m.group(1)).replace(",", "").strip():
+        fail("oemsetup.inf: CardParameterValues is not a list of entries alone")
     got = {}
-    for name, kind, symbol in entries:
+    for item in items:
+        e = re.fullmatch(r"\s*(\w+),\$\(NoTitle\),\$\(!REG_VT_(\w+)\),\$\((\w+)\)\s*", item)
+        if not e:
+            fail("oemsetup.inf: a Parameters entry not of the form name, type, constant: {%s}" % item)
+            continue
+        name, kind, symbol = e.groups()
+        if name in got:
+            fail("oemsetup.inf: %s written twice" % name)
         try:
             got[name] = (kind, int(constants.get(symbol, "x")))
         except ValueError:
@@ -251,6 +260,8 @@ ALTERED = (
     ("BusType dropped", "oemsetup", "                       {BusType,$(NoTitle),$(!REG_VT_DWORD),$(BusTypeValue)},+\r\n", ""),
     ("BusNumber misspelled", "oemsetup", "{BusNumber,$(NoTitle)", "{BusNumbr,$(NoTitle)"),
     ("an extra value", "oemsetup", "{BusNumber,$(NoTitle)", "{MediaType,$(NoTitle),$(!REG_VT_DWORD),$(BusTypeValue)},+\r\n{BusNumber,$(NoTitle)"),
+    ("an extra literal value", "oemsetup", "{BusNumber,$(NoTitle)", "{MediaType,$(NoTitle),$(!REG_VT_DWORD),1},+\r\n{BusNumber,$(NoTitle)"),
+    ("BusType written twice", "oemsetup", "{BusNumber,$(NoTitle)", "{BusType,$(NoTitle),$(!REG_VT_DWORD),$(BusTypeValue)},+\r\n{BusNumber,$(NoTitle)"),
     ("BusType 1", "oemsetup", "BusTypeValue     = 0", "BusTypeValue     = 1"),
     ("the Parameters written to the card's entry", "oemsetup", "AddValueList, $(CardParameters), $(CardParameterValues)", "AddValueList, $(CardEntry), $(CardParameterValues)"),
     ("a registry result not read", "oemsetup", "    set Called = $($ShellCode)\r\n    set Status = $($R0)\r\n    CloseRegKey $(CardEntry)", "    set Called = $($ShellCode)\r\n    CloseRegKey $(CardEntry)"),
