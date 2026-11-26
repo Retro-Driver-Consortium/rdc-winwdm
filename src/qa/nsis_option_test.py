@@ -36,6 +36,7 @@ def selftest():
     log = ('Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
            'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
            'WriteINIStr: $WINDIR\\SYSTEM.INI\\WINWDM\\WdmApproximate\\1\n'
+           'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
            'SectionEnd\n')
     off = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 0)])
     on = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 1)])
@@ -47,6 +48,7 @@ def selftest():
     assert module.approximate_option(log.replace('WdmApproximate=1', 'WdmApproximate=0'), off)
     assert module.approximate_option(log.replace('SYSTEM.INI', 'WIN.INI'), off)
     assert module.approximate_option('', off)
+    assert module.approximate_option(log.replace('WriteRegStr:', 'SectionEnd\nWriteRegStr:'), off)
     text = (src / "installer/desktop.nsi").read_text()
     assert module.approximate_source(text) == []
     assert re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$', text, re.M)
@@ -55,9 +57,11 @@ def selftest():
     section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$', text, re.M | re.S)
     assert section and write in section.group(1) and ini in section.group(1)
     assert '${If} ${IsWin95}' in section.group(1)
+    assert '${ElseIf} ${IsWin98}' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
     assert text.count(write) == 1 and text.count(ini) == 1
     assert '!insertmacro MUI_PAGE_COMPONENTS' in text
     assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
+    assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
     print("nsis_option selftest passed")
 
 

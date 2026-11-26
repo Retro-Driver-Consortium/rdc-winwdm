@@ -37,6 +37,7 @@ LOG = ("Using zlib compression.\n"
        'Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
        'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
        'WriteINIStr: $WINDIR\\SYSTEM.INI\\WINWDM\\WdmApproximate\\1\n'
+       'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
        'SectionEnd\n'
        "Install: 1 page, 1 section, 1 file\n")
 
@@ -92,12 +93,30 @@ class Approximate(unittest.TestCase):
         self.assertTrue(cn.approximate_option(LOG.replace('Uninstall\\WdmKit', 'Services\\WDMHOST'), UNSELECTED))
         self.assertTrue(cn.approximate_option(LOG.replace('SYSTEM.INI', 'WIN.INI'), UNSELECTED))
         self.assertTrue(cn.approximate_option('', UNSELECTED))
+        # The supplement's VxD key: outside the section, not StaticVxD, or
+        # not written at all (design record 0039, section 5, step 6).
+        self.assertTrue(cn.approximate_option(LOG.replace('WriteRegStr:', 'SectionEnd\nWriteRegStr:'), UNSELECTED))
+        self.assertTrue(cn.approximate_option(LOG.replace('StaticVxD=', 'Other='), UNSELECTED))
+        self.assertTrue(cn.approximate_option(LOG.replace('VxD\\WKW120', 'VxD\\OTHER'), UNSELECTED))
 
     def test_source(self):
+        supplement = ('  ${ElseIf} ${IsWin98}\n  ${OrIf} ${IsWinME}\n'
+                      '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n'
+                      '    File "../build/WKW120.VXD"\n'
+                      '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n')
         section = 'Section /o "Report WDM 1.20 (approximate)" SecWdm120\n'
-        section += '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n  ${EndIf}\n'
+        section += '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n'
+        section += supplement + '  ${EndIf}\n'
         section += '  WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1\nSectionEnd\n'
-        uninstaller = ('Section "Uninstall"\n'
+        taken = ('  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n'
+                 '  IfErrors skept\n'
+                 '  StrCmp $0 1 0 skept\n'
+                 '  DeleteRegValue HKLM "${W120VXD}" "StaticVxD"\n'
+                 '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW120.SYS"\n'
+                 '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKD*.SYS"\n'
+                 '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n'
+                 '  skept:\n')
+        uninstaller = ('Section "Uninstall"\n' + taken +
                        '  ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"\n'
                        '  IfErrors kept\n'
                        '  StrCmp $0 1 0 kept\n'
@@ -126,8 +145,8 @@ class Approximate(unittest.TestCase):
             '    WriteINIStr $WINDIR\\SYSTEM.INI', '  ${Else}\n    WriteINIStr $WINDIR\\SYSTEM.INI') + uninstaller))
         # The write outside the Windows 95 block, and a second write.
         self.assertTrue(cn.approximate_source(section.replace(
-            '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n  ${EndIf}\n',
-            '  ${If} ${IsWin95}\n  ${EndIf}\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n') + uninstaller))
+            '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n' + supplement + '  ${EndIf}\n',
+            '  ${If} ${IsWin95}\n' + supplement + '  ${EndIf}\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n') + uninstaller))
         self.assertTrue(cn.approximate_source(section + uninstaller.replace(
             'Section "Uninstall"\n', 'Section "Uninstall"\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n')))
         before_key = ('Section "Uninstall"\n'
@@ -138,6 +157,29 @@ class Approximate(unittest.TestCase):
                       '  DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"\n'
                       '  kept:\nSectionEnd\n')
         self.assertTrue(cn.approximate_source(section + before_key))
+        # The supplement (design record 0039, section 5, step 6; record 0042,
+        # section 4.7): its VxD key written outside the Windows 98 and Me
+        # block, twice, or not at all; the kit's record of it written after
+        # its files or not at all; the uninstaller taking it back without the
+        # record, leaving its folder, or after the kit's key goes.
+        self.assertTrue(cn.approximate_source(section.replace(supplement, '') + uninstaller))
+        self.assertTrue(cn.approximate_source(section.replace(
+            '  ${EndIf}\n  WriteRegDWORD HKLM "${ARP}" "WdmApproximate"',
+            '  ${EndIf}\n  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
+            '  WriteRegDWORD HKLM "${ARP}" "WdmApproximate"').replace(
+            '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n', '') + uninstaller))
+        self.assertTrue(cn.approximate_source(section.replace(
+            '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n    File "../build/WKW120.VXD"\n',
+            '    File "../build/WKW120.VXD"\n    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n') + uninstaller))
+        self.assertTrue(cn.approximate_source(section.replace(
+            '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n', '') + uninstaller))
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            '  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n', '')))
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n', '')))
+        self.assertIn("the uninstaller removes the kit's key before the supplement",
+                      cn.approximate_source(section + uninstaller.replace(
+                          'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
 
 
 class Scratch(unittest.TestCase):

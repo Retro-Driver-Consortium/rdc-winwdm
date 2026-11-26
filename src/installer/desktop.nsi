@@ -11,6 +11,8 @@ Var TargetBox
 ; The section's description, chosen by the system in Wdm120Option: the
 ; description macro expands to an If of its own and cannot sit in one.
 Var Wdm120Text
+; Whether this run placed the WDM 1.20 supplement on Windows 98 or Me.
+Var Wdm120Placed
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -40,18 +42,18 @@ SetCompressor zlib
 !insertmacro MUI_PAGE_WELCOME
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
 ; images are in the build. The approximate WDM choice is built always and
-; offered on Windows 95 and NT 4.0 only. The page's top text has room for a few lines, so the
+; offered on Windows 95, 98, Me and NT 4.0. The page's top text has room for a few lines, so the
 ; option's full text is its description, shown when it is pointed at. The
 ; option's texts are drafts for the maintainers (record 0040, 5.2).
 !ifdef WITH_NDIS
 !ifdef WITH_WPA
 ; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
 !endif
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default: point to it to read what it does."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default: point to it to read what it does."
 !endif
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
@@ -63,6 +65,9 @@ Page custom TargetPage TargetLeave
 !insertmacro MUI_LANGUAGE "English"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
 !define VXD "System\CurrentControlSet\Services\VxD\WDMKIT"
+; The WDM 1.20 supplement's static VxD on Windows 98 and Me (design record
+; 0039, section 5, step 6).
+!define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
 Function .onInit
   StrCpy $Target "6.0"
   ${GetParameters} $0
@@ -609,6 +614,7 @@ FunctionEnd
 Function .onInstFailed
   StrCmp $NdisStarted "1" 0 +2
     Call NdisCleanup
+  Call Wdm120Cleanup
 FunctionEnd
 Function NdisOption
   ; /NDIS on the command line selects the component, so that an unattended
@@ -630,15 +636,52 @@ Function NdisOption
 FunctionEnd
 !endif
 
-; Draft wording for the maintainers, record 0040 section 5.2 (NT) and record
-; 0042 section 3.6 (Windows 95). On Windows 95 the choice is a line of
-; SYSTEM.INI and a record of the kit's key, which the uninstaller reads.
+; Draft wording for the maintainers, record 0040 section 5.2 (NT), record
+; 0042 section 3.6 (Windows 95) and section 4.7 (Windows 98 and Me). On
+; Windows 95 the choice is a line of SYSTEM.INI and a record of the kit's
+; key, which the uninstaller reads. On Windows 98 and Me the choice installs
+; the WDM 1.20 supplement beside the system's own WDM (design record 0039,
+; section 5, step 6): WKW120.VXD, WKW120.SYS and the detector images under
+; System\WKW120, where the VxD loads them, the VxD a static VxD of its own
+; key; the kit's key records that this kit placed them (Wdm120Supplement),
+; written before any file, so that the uninstaller and a failed run take
+; back only what the kit placed. A supplement already there is left as
+; found and the option is not set.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
+  StrCpy $Wdm120Placed ""
   ${If} ${IsWin95}
     ClearErrors
     WriteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate" "1"
     IfErrors 0 +2
       Abort "The approximate WDM choice could not be saved."
+  ${ElseIf} ${IsWin98}
+  ${OrIf} ${IsWinME}
+    ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
+    StrCmp $0 "" 0 w120_found
+    IfFileExists "$SYSDIR\WKW120\*.*" w120_found
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1
+    IfErrors w120_failed
+    StrCpy $Wdm120Placed "1"
+    SetOutPath "$SYSDIR\WKW120"
+    IfErrors w120_failed
+    File "../build/WKW120.VXD"
+    File "../build/W120/WKW120.SYS"
+    File "../build/detect/WKD*.SYS"
+    IfErrors w120_failed
+    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
+    IfErrors w120_failed
+    SetOutPath "$INSTDIR"
+    Goto w120_placed
+    w120_found:
+      MessageBox MB_OK|MB_ICONSTOP "A WDM 1.20 supplement is already installed (System\WKW120, or the WKW120 VxD key). It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    w120_failed:
+      SetOutPath "$INSTDIR"
+      Call Wdm120Cleanup
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    w120_placed:
   ${EndIf}
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
@@ -646,14 +689,34 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Abort "The approximate WDM choice could not be saved."
 SectionEnd
 
+; Take back the supplement this run placed on Windows 98 or Me: the VxD's
+; key, the files and the folder, then the kit's record of them.
+Function Wdm120Cleanup
+  StrCmp $Wdm120Placed "1" 0 w120_clean_done
+  DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
+  DeleteRegKey /ifempty HKLM "${W120VXD}"
+  Delete "$SYSDIR\WKW120\WKW120.VXD"
+  Delete "$SYSDIR\WKW120\WKW120.SYS"
+  Delete "$SYSDIR\WKW120\WKD*.SYS"
+  RMDir "$SYSDIR\WKW120"
+  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+  StrCpy $Wdm120Placed ""
+  w120_clean_done:
+FunctionEnd
+
 Function Wdm120Option
   ${If} ${IsWin95}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
+  ${ElseIf} ${IsWin98}
+  ${OrIf} ${IsWinME}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On this system the WDM 1.20 services it lacks are added, and some of them are approximations that do less than Windows XP does. Leave this off unless a driver needs WDM 1.20."
   ${Else}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
   ${EndIf}
   ${IfNot} ${IsWinNT4}
   ${AndIfNot} ${IsWin95}
+  ${AndIfNot} ${IsWin98}
+  ${AndIfNot} ${IsWinME}
     SectionSetText ${SecWdm120} ""
     SectionSetFlags ${SecWdm120} 0
   ${EndIf}
@@ -765,6 +828,23 @@ Section "Uninstall"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
   Delete "$DESKTOP\WINWDM Info.lnk"
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+    ; The WDM 1.20 supplement is taken back only when the kit's key records
+    ; that this kit placed it, before the key goes; the VxD stays loaded
+    ; until the next start, so its files go then.
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
+    IfErrors wdm120_supplement_kept
+    StrCmp $0 1 0 wdm120_supplement_kept
+    DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
+    DeleteRegKey /ifempty HKLM "${W120VXD}"
+    Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.VXD"
+    Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKW120\WKD*.SYS"
+    RMDir /REBOOTOK "$SYSDIR\WKW120"
+    wdm120_supplement_kept:
+  ${EndIf}
   ${If} ${IsWin95}
     ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key
     ; records that it wrote it (record 0042, section 3.6), before the key goes.
