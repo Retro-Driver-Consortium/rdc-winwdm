@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 The second step of roadmap task 1.5 (WDM 1.20, release 2), after `wdm-120-trivial-names.md`: the names that `wdm-120-ndis51-gap.md` and that record class moderate, taken where the answer is pure logic or a small wrapper over what the backend already has, and a few names outside the 1.20 library that the drivers of the RDC repositories import or that WDMEX supplies (section 2). Names only, host-tested. **No host reports WDM 1.20**: a name supplied is not a level implemented (design record 0005), the VMM backend still answers 1.0 and the driver host 1.10, and nothing here touches the level a host reports. No NDIS name was touched.
 
-Nothing was run in a guest: the tests are the host tests of `make check` (`gcc` under WSL). The MSVC 6.0 build of the `nt`, `host`, `vmm` and `selftest` groups and `check-imports` on their images were run once (section 6); the batch's whole build makes the rest.
+Nothing was run in a guest: the tests are the host tests of `make check` (`gcc` under WSL). The MSVC 6.0 build of the `nt`, `host`, `vmm` and `selftest` groups and `check-imports` on their images were run on the tree with dev merged (section 6); the batch's whole build makes the rest.
 
 ## 1. The names closed
 
@@ -79,7 +79,7 @@ The hard names stay hard on both: `KeQueryRuntimeThread`, the reserved mappings 
 ## 6. How it is built, and what the build must show
 
 - No new file and no new object: the code is in files both builds already compile (`kernel/vxd_sync.c`, `vxd_sched.c`, `vxd_wdm.c`, `vxd_pnp.c`, `vxd_obj.c`, `vxd_mem.c`, `vxd_hio.c`, `vxd_reg.c`, `wdmrtl.c`, `host/hwdm.c`); `WK_DEVICE_EXTRA` (`kernel/vxd_host.h`) gains the start's flags, count and key; `WK_OBJECT_LINK` is a new object kind.
-- `scripts/imports/wdmhost.sys.allow` gains `ntoskrnl.exe!MmGetPhysicalAddress`, which the host's `MmAllocateContiguousMemorySpecifyCache` calls; NT 3.1 to 4.0 export it. The VMM backend calls no VxD service it did not call before. `src/installer/build_msvc.py nt host vmm selftest` ended "build_msvc: nt, host, vmm, selftest done" (exit 0; `wkcc_test` 15 checks, `hmath_test` 593, `sehw32` 11 and 13, 0 failures), and `scripts/check-imports.py` held its 15 images to their lists: "check-imports: 15 images, 0 failed" (`WDMHOST.SYS` 99 imports, the NT images 30 each, the VMM images 69 each). The other groups (`class`, `tests`, `ndis`, `w32`) are the batch's whole build's.
+- `scripts/imports/wdmhost.sys.allow` gains `ntoskrnl.exe!MmGetPhysicalAddress`, which the host's `MmAllocateContiguousMemorySpecifyCache` calls; NT 3.1 to 4.0 export it. The VMM backend calls no VxD service it did not call before. `src/installer/build_msvc.py nt host vmm selftest` ended "build_msvc: nt, host, vmm, selftest done" (exit 0; `wkcc_test` 15 checks, `hmath_test` 593, `sehw32` 11 and 30, 0 failures), and `scripts/check-imports.py` held its 15 images to their lists: "check-imports: 15 images, 0 failed" (`WDMHOST.SYS` 99 imports, the NT images 30 each, the VMM images 69 each). The other groups (`class`, `tests`, `ndis`, `w32`) are the batch's whole build's.
 - The driver host's `WhWdmSelfTest` resolves the two contiguous memory names too; it runs on a guest.
 
 ## 7. Tests
