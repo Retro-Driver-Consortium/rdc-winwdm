@@ -596,31 +596,48 @@ static NTSTATUS giveText(PVOID buffer, ULONG length, PULONG result, PCWSTR text)
     return give(buffer, length, result, text, (ULONG)((WhWcsLen(text) + 1) * sizeof(WCHAR)));
 }
 
-/* The class name (Class) or class GUID (ClassGuid) of the INF whose
+/* The class name (Class) and class GUID (ClassGuid) of the INF whose
  * settings the device got, as HOSTCTL install /inf recorded them from its
  * [Version] section with the ID's settings; else, for a multimedia PCI
  * function of the host's, the MEDIA class the host gave before (hpure.h,
- * WhClassSource). */
+ * WhClassSource). One read for both, so that IoGetDeviceProperty and the
+ * tree's line (WhTreeText; design record 0034, section 3.2) give the same:
+ * name and guid each get WH_CLASS_CHARS characters, empty where there is
+ * none. */
+static BOOLEAN classValue(HANDLE key, PCWSTR value, PWCHAR text)
+{
+    ULONG type = 0, bytes = (WH_CLASS_CHARS - 1) * sizeof(WCHAR);
+    text[0] = 0;
+    if (!key || !NT_SUCCESS(WhQueryValue(key, value, &type, text, &bytes)) || type != REG_SZ || bytes < 2 * sizeof(WCHAR)) {
+        text[0] = 0;
+        return FALSE;
+    }
+    text[bytes / sizeof(WCHAR)] = 0;
+    return TRUE;
+}
+
+void WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid)
+{
+    HANDLE key = NULL;
+    BOOLEAN haveName, haveGuid, hostPci = n->HostPdo && !n->HostPdo->UsbId;
+    unsigned baseClass = n->HostPdo ? n->HostPdo->Config[0x0b] : 0;
+    if (!n->AddRegDriver || !n->AddRegId[0] || !NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, NULL, &key))) key = NULL;
+    haveName = classValue(key, L"Class", name);
+    haveGuid = classValue(key, L"ClassGuid", guid);
+    if (key) ZwClose(key);
+    if (WhClassSource(haveName, hostPci, baseClass) == WH_CLASS_MEDIA) WhWcsCopy(name, L"MEDIA", WH_CLASS_CHARS);
+    else if (!haveName) name[0] = 0;
+    if (WhClassSource(haveGuid, hostPci, baseClass) == WH_CLASS_MEDIA)
+        WhWcsCopy(guid, L"{4D36E96C-E325-11CE-BFC1-08002BE10318}", WH_CLASS_CHARS);
+    else if (!haveGuid) guid[0] = 0;
+}
+
 static NTSTATUS classProperty(WH_NODE *n, BOOLEAN guid, ULONG length, PVOID buffer, PULONG result)
 {
-    WCHAR text[64];
-    ULONG type = 0, bytes = sizeof(text) - sizeof(WCHAR);
-    BOOLEAN have = FALSE;
-    HANDLE key;
-    if (n->AddRegDriver && n->AddRegId[0] && NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, NULL, &key))) {
-        have = NT_SUCCESS(WhQueryValue(key, guid ? L"ClassGuid" : L"Class", &type, text, &bytes)) &&
-               type == REG_SZ && bytes >= 2 * sizeof(WCHAR);
-        ZwClose(key);
-    }
-    switch (WhClassSource(have, n->HostPdo && !n->HostPdo->UsbId, n->HostPdo ? n->HostPdo->Config[0x0b] : 0)) {
-    case WH_CLASS_INF:
-        text[bytes / sizeof(WCHAR)] = 0;
-        return giveText(buffer, length, result, text);
-    case WH_CLASS_MEDIA:
-        return giveText(buffer, length, result, guid ? L"{4D36E96C-E325-11CE-BFC1-08002BE10318}" : L"MEDIA");
-    default:
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    }
+    WCHAR name[WH_CLASS_CHARS], id[WH_CLASS_CHARS];
+    PWCHAR text = guid ? id : name;
+    WhNodeClass(n, name, id);
+    return text[0] ? giveText(buffer, length, result, text) : STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 /* The properties of a hosted driver's child PDO, from what the host asked

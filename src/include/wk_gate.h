@@ -52,8 +52,16 @@
 #define WK_GATE_NODE_STARTED     1UL
 #define WK_GATE_NODE_STOPPED     2UL
 #define WK_GATE_NODE_FAILED      3UL
-/* WK_GATE_NODE.Flags */
+/* WK_GATE_NODE.Flags. CAPS (design record 0034, section 3.3): bits 8 to 17
+ * hold the device's capability word, the CM_DEVCAP_ bits of cfgmgr32.h
+ * (src/include/wkdevcap.h), from its stack's last answer to
+ * IRP_MN_QUERY_CAPABILITIES; clear when the stack did not answer, and from a
+ * WINWDM.386 that predates the word. */
 #define WK_GATE_NODE_REMOVABLE   0x00000001UL
+#define WK_GATE_NODE_CAPS        0x00000002UL
+#define WK_GATE_NODE_DEVCAP_SHIFT 8
+#define WK_GATE_NODE_DEVCAP_MASK 0x000003FFUL
+#define WK_GATE_NODE_DEVCAP(flags) (((flags) >> WK_GATE_NODE_DEVCAP_SHIFT) & WK_GATE_NODE_DEVCAP_MASK)
 
 typedef struct {
     unsigned long Version;                  /* WK_GATE_LEVEL */

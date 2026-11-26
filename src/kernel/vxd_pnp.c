@@ -16,6 +16,7 @@
 #include "wdmnotify.h"
 #include "vxd_seh.h"
 #include "wk_gate.h"
+#include "../include/wkdevcap.h"
 
 #define WK_REG_SZ 1
 #define WK_NAME_CHARS 64
@@ -65,6 +66,7 @@ typedef struct _WK_NODE {
     BOOLEAN PciKnown;
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
+    BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
     ULONG Number;
 } WK_NODE;
 
@@ -317,6 +319,8 @@ static PWSTR queryText(WK_NODE *node)
 static NTSTATUS queryCapabilities(WK_NODE *node)
 {
     PIRP irp = pnpIrp(node, IRP_MJ_PNP, IRP_MN_QUERY_CAPABILITIES);
+    NTSTATUS status;
+    node->HaveCaps = FALSE;
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     zero(&node->Capabilities, sizeof(node->Capabilities));
     node->Capabilities.Size = sizeof(DEVICE_CAPABILITIES);
@@ -324,7 +328,9 @@ static NTSTATUS queryCapabilities(WK_NODE *node)
     node->Capabilities.Address = 0xffffffffUL;
     node->Capabilities.UINumber = 0xffffffffUL;
     IoGetNextIrpStackLocation(irp)->Parameters.DeviceCapabilities.Capabilities = &node->Capabilities;
-    return send(node, irp, NULL);
+    status = send(node, irp, NULL);
+    node->HaveCaps = NT_SUCCESS(status);
+    return status;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2051,6 +2057,10 @@ ULONG WkPnpGateNodes(PVOID list, ULONG count)
             for (i = 0; i < sizeof(*record); ++i) ((PUCHAR)record)[i] = 0;
             record->State = gateState(node->State);
             record->Flags = node->Capabilities.Removable ? WK_GATE_NODE_REMOVABLE : 0;
+            /* The capability word only where the stack answered (design
+             * record 0034, section 3.3); REMOVABLE as it always was. */
+            if (node->HaveCaps)
+                record->Flags |= WK_GATE_NODE_CAPS | (WK_DEVCAP_WORD(&node->Capabilities) << WK_GATE_NODE_DEVCAP_SHIFT);
             copyId(record->DeviceId, node->DeviceId);
             if (node->Parent && node->Parent->State != NODE_REMOVED) copyId(record->ParentId, node->Parent->DeviceId);
         }

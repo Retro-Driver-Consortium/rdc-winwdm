@@ -9,6 +9,7 @@
 #include <string.h>
 #include "../host/hpure.h"
 #include "../kernel/wdmmodhook.h"
+#include "../include/wkdevcap.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -336,6 +337,191 @@ static void streamLock(void)
     }
 }
 
+/* The fields of a node's line of the host's tree, and the capability word
+ * both device lists carry (design record 0034, sections 3.1 and 3.2). */
+typedef struct {
+    unsigned DeviceD1:1, DeviceD2:1, LockSupported:1, EjectSupported:1, Removable:1, DockDevice:1, UniqueID:1,
+        SilentInstall:1, RawDeviceOK:1, SurpriseRemovalOK:1, WakeFromD0:1, WakeFromD1:1, WakeFromD2:1,
+        WakeFromD3:1, HardwareDisabled:1, NonDynamic:1, WarmEjectSupported:1;
+} CAPS;
+
+static const unsigned short *wide(const char *text, unsigned short *buffer)
+{
+    unsigned long n = 0;
+    if (!text) return NULL;
+    while (text[n]) { buffer[n] = (unsigned char)text[n]; ++n; }
+    buffer[n] = 0;
+    return buffer;
+}
+
+static int fields(const char *name, const char *guid, int haveCaps, unsigned long word, unsigned long room, const char *want)
+{
+    char out[256];
+    unsigned short n[96], g[96];
+    unsigned long used, i;
+    memset(out, '#', sizeof(out));
+    used = WhTreeFields(out, room, wide(name, n), wide(guid, g), haveCaps, word);
+    if (used != strlen(want) || memcmp(out, want, used)) return 0;
+    for (i = used; i < sizeof(out); ++i) if (out[i] != '#') return 0;
+    return 1;
+}
+
+/* The reader's rule of design record 0034, section 3.2, written here over a
+ * line's text: past the number, state, service, filters, the held removal and
+ * the device id, a bracketed instance id, then a PDO name (a word that begins
+ * with a backslash), then <key>:<value> words, the known keys taken and any
+ * other passed over. 0 for a line it cannot read. */
+typedef struct { char Id[128], Inst[128], Name[128], Class[128], Guid[128], Caps[128]; int Unknown; } READ_LINE;
+
+static int nextWord(const char **p, char *word, size_t size)
+{
+    size_t n = 0;
+    while (**p == ' ') ++*p;
+    while (**p && **p != ' ' && **p != '\r') { if (n + 1 < size) word[n++] = **p; ++*p; }
+    word[n] = 0;
+    return n != 0;
+}
+
+static int readLine(const char *line, READ_LINE *r)
+{
+    char w[128];
+    const char *p = line;
+    memset(r, 0, sizeof(*r));
+    if (!nextWord(&p, w, sizeof(w)) || !nextWord(&p, w, sizeof(w)) || !nextWord(&p, w, sizeof(w))) return 0;
+    for (;;) {
+        if (!nextWord(&p, w, sizeof(w))) return 0;
+        if (!strncmp(w, "lower:", 6) || !strncmp(w, "upper:", 6) || !strcmp(w, "(removal") || !strcmp(w, "held)")) continue;
+        break;
+    }
+    strcpy(r->Id, w);
+    if (!nextWord(&p, w, sizeof(w))) return 1;
+    if (w[0] == '[') {
+        strcpy(r->Inst, w);
+        if (!nextWord(&p, w, sizeof(w))) return 1;
+    }
+    if (w[0] == '\\') {
+        strcpy(r->Name, w);
+        if (!nextWord(&p, w, sizeof(w))) return 1;
+    }
+    do {
+        char *colon = strchr(w, ':');
+        if (!colon || colon == w) return 0;
+        *colon = 0;
+        if (!strcmp(w, "class")) strcpy(r->Class, colon + 1);
+        else if (!strcmp(w, "guid")) strcpy(r->Guid, colon + 1);
+        else if (!strcmp(w, "caps")) strcpy(r->Caps, colon + 1);
+        else ++r->Unknown;
+    } while (nextWord(&p, w, sizeof(w)));
+    return 1;
+}
+
+/* A line as WhTreeText writes it: the head given, then the PDO name as one
+ * word and the fields, at most room characters of the whole. */
+static unsigned long makeLine(char *out, unsigned long room, const char *head, const char *name,
+                              const char *cls, const char *guid, int haveCaps, unsigned long word)
+{
+    unsigned short n[96], c[96], g[96];
+    unsigned long used = 0;
+    for (; *head && used < room; ++head) out[used++] = *head;
+    if (name) {
+        if (used < room) out[used++] = ' ';
+        used += WhTreeWord(out + used, room - used, wide(name, n));
+    }
+    used += WhTreeFields(out + used, room - used, wide(cls, c), wide(guid, g), haveCaps, word);
+    out[used] = 0;
+    return used;
+}
+
+static void treeLines(void)
+{
+    char line[400];
+    READ_LINE r;
+    unsigned short odd[16];
+    unsigned long i, n;
+    /* The whole line: every part read back. */
+    makeLine(line, 300, "  7 started wkbus upper:wkfilt (removal held) WKBUS\\CHILD1 [1]", "\\Device\\00000001", "DiskDrive", "{G}", 1, 0x84);
+    CHECK(readLine(line, &r) && !strcmp(r.Id, "WKBUS\\CHILD1") && !strcmp(r.Inst, "[1]") && !strcmp(r.Name, "\\Device\\00000001") &&
+          !strcmp(r.Class, "DiskDrive") && !strcmp(r.Guid, "{G}") && !strcmp(r.Caps, "00000084") && !r.Unknown);
+    /* No instance id and no PDO name; no fields at all. */
+    makeLine(line, 300, "2 added - PCI\\VEN_1B36&DEV_0005", NULL, NULL, NULL, 1, 0x20);
+    CHECK(readLine(line, &r) && !strcmp(r.Id, "PCI\\VEN_1B36&DEV_0005") && !r.Inst[0] && !r.Name[0] && !strcmp(r.Caps, "00000020"));
+    makeLine(line, 300, "2 added - PCI\\X [2]", "\\Device\\WdmPdo2", NULL, NULL, 0, 0);
+    CHECK(readLine(line, &r) && !strcmp(r.Name, "\\Device\\WdmPdo2") && !r.Class[0] && !r.Guid[0] && !r.Caps[0]);
+    /* A PDO name a driver chose with a blank in it stays one word, so the
+     * field it holds is not taken for one. */
+    makeLine(line, 300, "3 started x X\\Y [0]", "\\Device\\X class:DiskDrive", NULL, NULL, 0, 0);
+    CHECK(!strcmp(line, "3 started x X\\Y [0] \\Device\\X?class:DiskDrive"));
+    CHECK(readLine(line, &r) && !strcmp(r.Name, "\\Device\\X?class:DiskDrive") && !r.Class[0]);
+    odd[0] = '\\'; odd[1] = 'D'; odd[2] = 0x20; odd[3] = 0x7f; odd[4] = 0x0101; odd[5] = 0x0d; odd[6] = '~'; odd[7] = 0;
+    memset(line, '#', sizeof(line));
+    CHECK(WhTreeWord(line, sizeof(line), odd) == 7 && !memcmp(line, "\\D????~", 7) && line[7] == '#');
+    CHECK(WhTreeWord(line, 3, odd) == 3 && WhTreeWord(line, 0, odd) == 0 && WhTreeWord(line, 10, NULL) == 0);
+    /* A field the reader does not know is passed over. */
+    strcpy(line, "4 started x X\\Y [0] \\Device\\Z class:Net later:1 caps:00000004");
+    CHECK(readLine(line, &r) && !strcmp(r.Class, "Net") && !strcmp(r.Caps, "00000004") && r.Unknown == 1);
+    /* Cut anywhere in the fields: what is there reads, nothing more. */
+    n = makeLine(line, 300, "5 started x X\\Y [0]", "\\Device\\Z", "USB", "{G}", 1, 0x84);
+    for (i = (unsigned long)strlen("5 started x X\\Y [0] \\Device\\Z"); i <= n; ++i) {
+        char cut[400];
+        makeLine(cut, i, "5 started x X\\Y [0]", "\\Device\\Z", "USB", "{G}", 1, 0x84);
+        CHECK(strlen(cut) == i && !strncmp(cut, line, i));
+        /* A cut key is no field and the line is refused; a cut value reads
+         * as the start of the value, and nothing else is read. */
+        if (readLine(cut, &r))
+            CHECK(!strncmp("USB", r.Class, strlen(r.Class)) && !strncmp("{G}", r.Guid, strlen(r.Guid)) &&
+                  !strncmp("00000084", r.Caps, strlen(r.Caps)) && !r.Unknown && !strcmp(r.Name, "\\Device\\Z"));
+    }
+    CHECK(readLine(line, &r) && !strcmp(r.Class, "USB") && !strcmp(r.Caps, "00000084"));
+}
+
+static void treeFields(void)
+{
+    static const char all[] = " class:DiskDrive guid:{4D36E967-E325-11CE-BFC1-08002BE10318} caps:00000084";
+    unsigned short odd[8];
+    char out[32];
+    CAPS c;
+    unsigned long i;
+    /* Each field alone, the three in their order, none. */
+    CHECK(fields("DiskDrive", NULL, 0, 0, 200, " class:DiskDrive"));
+    CHECK(fields(NULL, "{X}", 0, 0, 200, " guid:{X}"));
+    CHECK(fields(NULL, NULL, 1, 0x84, 200, " caps:00000084"));
+    CHECK(fields("DiskDrive", "{4D36E967-E325-11CE-BFC1-08002BE10318}", 1, 0x84, 200, all));
+    CHECK(fields(NULL, NULL, 0, 0x84, 200, "") && fields("", "", 0, 0, 200, ""));
+    /* The word: eight digits, upper case, 0 written too. */
+    CHECK(fields(NULL, NULL, 1, 0, 200, " caps:00000000") && fields(NULL, NULL, 1, 0x3fa, 200, " caps:000003FA"));
+    CHECK(fields(NULL, NULL, 1, 0xabcdef12UL, 200, " caps:ABCDEF12"));
+    /* One word each: a blank, a control character and one above 7Eh as '?'. */
+    odd[0] = 'A'; odd[1] = ' '; odd[2] = 0x09; odd[3] = 0x7f; odd[4] = 0x00e9; odd[5] = '~'; odd[6] = '!'; odd[7] = 0;
+    memset(out, '#', sizeof(out));
+    CHECK(WhTreeFields(out, sizeof(out), odd, NULL, 0, 0) == 14 && !memcmp(out, " class:A????~!", 14) && out[14] == '#');
+    /* A buffer that ends anywhere: what fits, nothing past it. */
+    for (i = 0; i <= sizeof(all) - 1; ++i) {
+        char cut[sizeof(all)];
+        memcpy(cut, all, i);
+        cut[i] = 0;
+        CHECK(fields("DiskDrive", "{4D36E967-E325-11CE-BFC1-08002BE10318}", 1, 0x84, i, cut));
+    }
+    /* The capability word: each field alone its bit, the fields with no bit
+     * none, all ten together 3FFh. */
+    memset(&c, 0, sizeof(c));
+    CHECK(WK_DEVCAP_WORD(&c) == 0);
+    c.LockSupported = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_LOCKSUPPORTED && WK_DEVCAP_LOCKSUPPORTED == 0x1); c.LockSupported = 0;
+    c.EjectSupported = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_EJECTSUPPORTED && WK_DEVCAP_EJECTSUPPORTED == 0x2); c.EjectSupported = 0;
+    c.Removable = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_REMOVABLE && WK_DEVCAP_REMOVABLE == 0x4); c.Removable = 0;
+    c.DockDevice = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_DOCKDEVICE && WK_DEVCAP_DOCKDEVICE == 0x8); c.DockDevice = 0;
+    c.UniqueID = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_UNIQUEID && WK_DEVCAP_UNIQUEID == 0x10); c.UniqueID = 0;
+    c.SilentInstall = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_SILENTINSTALL && WK_DEVCAP_SILENTINSTALL == 0x20); c.SilentInstall = 0;
+    c.RawDeviceOK = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_RAWDEVICEOK && WK_DEVCAP_RAWDEVICEOK == 0x40); c.RawDeviceOK = 0;
+    c.SurpriseRemovalOK = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_SURPRISEREMOVALOK && WK_DEVCAP_SURPRISEREMOVALOK == 0x80); c.SurpriseRemovalOK = 0;
+    c.HardwareDisabled = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_HARDWAREDISABLED && WK_DEVCAP_HARDWAREDISABLED == 0x100); c.HardwareDisabled = 0;
+    c.NonDynamic = 1; CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_NONDYNAMIC && WK_DEVCAP_NONDYNAMIC == 0x200); c.NonDynamic = 0;
+    c.DeviceD1 = c.DeviceD2 = c.WakeFromD0 = c.WakeFromD1 = c.WakeFromD2 = c.WakeFromD3 = c.WarmEjectSupported = 1;
+    CHECK(WK_DEVCAP_WORD(&c) == 0);
+    c.LockSupported = c.EjectSupported = c.Removable = c.DockDevice = c.UniqueID = c.SilentInstall = 1;
+    c.RawDeviceOK = c.SurpriseRemovalOK = c.HardwareDisabled = c.NonDynamic = 1;
+    CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_ALL && WK_DEVCAP_ALL == 0x3ff);
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -351,6 +537,8 @@ int main(void)
     dependencies();
     sehImages();
     streamLock();
+    treeFields();
+    treeLines();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */
@@ -374,6 +562,6 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the tree line's class and capability fields.\n", checks);
     return 0;
 }
