@@ -37,6 +37,8 @@ vxd-0001!00a8   _Allocate_Global_V86_Data_Area
 vxd-0001!00b3   Get_Profile_String
 vxd-0001!00b4   Get_Next_Profile_String
 vxd-0001!00b7   Get_Config_Directory
+vxd-0001!00ef   Install_Exception_Handler: ESI the Exception_Handler_Struc (record 0007, section 4, step 7)
+vxd-0001!00f0   Remove_Exception_Handler: ESI the Exception_Handler_Struc
 vxd-0001!011d   _PageReserve(page, count, flags)
 vxd-0001!011f   _PageDecommit(page, count, flags)
 vxd-0001!0128   _PageCommitPhys(page, count, physical page, flags)

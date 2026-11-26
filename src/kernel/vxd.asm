@@ -3,7 +3,7 @@ bits 32
 section .text align=4
 ; The switch of FS at the edges (design record 0007, section 4, step 3).
 %include "kernel/vxd_seh.inc"
-global _WkDescriptor
+global _WkDescriptor, _WkCodeStart
 extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
@@ -19,6 +19,10 @@ global _WkGetSystemPages, _WkReturnSystemPages
 global _WkMaskInterrupts, _WkRestoreInterrupts, _WkScheduleEvent, _WkCancelEvent
 global @InterlockedExchange@8
 
+; The start of WINWDM's code, the first of its .text (vxd.lnk links this
+; object first); kernel/vxd_end.asm's _WkCodeEnd is its end (record 0007,
+; section 4, step 7: the range whose faults the VMM gives WINWDM).
+_WkCodeStart:
 _WkDescriptor:
     dd 0
     dw 0300h, 07bd1h

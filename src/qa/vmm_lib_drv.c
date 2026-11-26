@@ -4,7 +4,9 @@
  *   WK_LIB_LIBRARY   WKLIBT.SYS, a library: its DllInitialize counts its
  *                    calls and notes whether the registry path it was given
  *                    has the 9x form (no \Registry prefix); WkltValue gives
- *                    both
+ *                    both; WkltPoke stores a value where it is told, so that
+ *                    WKSEHV.SYS (src/qa/sehc_test.c) can fault in an image
+ *                    with no structured exceptions of its own
  *   WK_LIB_USER 1    WKLIBU.SYS, a driver that imports WkltValue
  *   WK_LIB_USER 2    WKLIBV.SYS, the same, and WkltAbsent of WKLIBX.SYS, a
  *                    library that is not installed, so it is not started
@@ -43,6 +45,11 @@ WK_EXPORT NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
 WK_EXPORT ULONG __cdecl WkltValue(VOID)
 {
     return initializations * 0x100 + nineX + 0x10;
+}
+
+WK_EXPORT VOID __cdecl WkltPoke(volatile LONG *at, LONG value)
+{
+    *at = value;
 }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)

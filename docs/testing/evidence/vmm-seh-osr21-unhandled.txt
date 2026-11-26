@@ -1,0 +1,35 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: structured exceptions: selector 110, base c1eb3000, limit fff, access 4092, head ffffffff
+WINWDM: structured exceptions: WINWDM's code c0042240-c005f87c covered
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM PnP: Init_Complete: 0 devnode(s) owned
+WINWDM: the file worker made
+WINWDM loader: image mapped
+WKSEHU: __try compiled by the compiler, _except_handler3 imported
+WKSEHU: ok   raise, execute handler: tfhe (expected tfhe)
+WKSEHU: ok   continue execution: fc (expected fc)
+WKSEHU: ok   levels: inner search, finally, outer handler: ioFh (expected ioFh)
+WKSEHU: ok   callee's finally by the global unwind: cfFh (expected cfFh)
+WKSEHU: ok   finally on the normal path: tn (expected tn)
+WKSEHU: ok   return out of a __try: tF (expected tF)
+WKSEHU: ok   raise inside a filter: fnoFh (expected fnoFh)
+WKSEHU: ok   raise inside a finally run by an unwind: a1abh (expected a1abh)
+WKSEHU: ok   an exception taken inside a finally run by an unwind: a1ij2h (expected a1ij2h)
+WKSEHU: ok   raise at DISPATCH_LEVEL: tfh (expected tfh)
+WKSEHU: ok   the handler ran at IRQL 2
+WKSEHU: ok   ProbeForRead of no bytes: 0 (expected 0)
+WKSEHU: ok   ProbeForRead not aligned: 80000002 (expected 80000002)
+WKSEHU: ok   ProbeForRead at C0000000h: c0000005 (expected c0000005)
+WKSEHU: ok   ProbeForRead of a user range: 0 (expected 0)
+WKSEHU: ok   fault in the body: tfh (expected tfh)
+WKSEHU: ok   fault in a callee: cfFh (expected cfFh)
+WKSEHU: ok   fault inside a handler: fhog (expected fhog)
+WKSEHU: ok   fault at DISPATCH_LEVEL: tfh (expected tfh)
+WKSEHU: ok   fault inside WINWDM's ProbeForWrite: tfh (expected tfh)
+WKSEHU: ok   a fault's record is not continuable (flags 1)
+WKSEHU: 21 checks, 0 failed
+WKSEHU: a fault no handler takes
+WINWDM: a fault in a hosted image c692e000-c6934000 no handler took: eax 7ff00000 ebx 660000 ecx c691dcc0 edx c69100e9 esi c6931470 edi c693108c ebp c691de20 esp c691dde4; stack c1ea6000 c1ea5000 c0045f97 c1ea6000 c691de04 c0042254
+WINWDM: KeBugCheckEx 0000001E C0000005 00000000 00000000 00000000
