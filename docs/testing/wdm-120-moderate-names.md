@@ -99,7 +99,7 @@ The hard names stay hard on both: `KeQueryRuntimeThread`, the reserved mappings 
 
 ## 8. The altered copies
 
-Each copy is the tree's `src` with one change, its one test built under WSL and run with a bound of 60 seconds; a copy is caught when the run fails. 39 copies, 39 caught: 34 by a failed check, four by the test not ending within the bound (an outside caller waiting for a hold that the change left with another owner: marked "bound" below) and one by the test crashing (marked "crash").
+Each copy is the tree's `src` with one change, its one test built under WSL and run with a bound of 60 seconds; a copy is caught when the run fails. 41 copies, 41 caught: 36 by a failed check, four by the test not ending within the bound (an outside caller waiting for a hold that the change left with another owner: marked "bound" below) and one by the test crashing (marked "crash").
 
 | Test | The change | Caught |
 |---|---|---|
@@ -109,6 +109,7 @@ Each copy is the tree's `src` with one change, its one test built under WSL and 
 | `vmm_sync_test` | an owner pointer not taking an exclusive hold | bound |
 | `vmm_sync_test` | an owner pointer not taking a shared hold | check |
 | `vmm_sync_test` | the owner outside the threads not `PsGetCurrentThread`'s value | bound |
+| `vmm_sync_test` | a WaitForExclusive waiter overtaking the exclusive waiter it waited behind | check |
 | `hpure_test` | the contiguous block's lowest address not kept | check |
 | `hpure_test` | its boundary not kept | check |
 | `hpure_test` | a boundary not a power of two taken | check |
@@ -121,6 +122,7 @@ Each copy is the tree's `src` with one change, its one test built under WSL and 
 | `vmm_wdm_test` | a non-cancelable start by `IoStartPacket` keeping its cancel routine | check |
 | `vmm_wdm_test` | a non-cancelable start cleared where the start was not cancelable | check |
 | `vmm_wdm_test` | the start attributes cleared by a later call | check |
+| `vmm_wdm_test` | a StartIo entered from `IoStartPacket` not counted as running | check |
 | `vmm_pnplife_test` | the asynchronous report told at once | check |
 | `vmm_pnplife_test` | its structure not copied | check |
 | `vmm_pnplife_test` | its routine not called | check |
@@ -134,8 +136,8 @@ Each copy is the tree's `src` with one change, its one test built under WSL and 
 | `vmm_obj_test` | `ObGetObjectSecurity` leaving the allocated flag | check |
 | `vmm_obj_test` | `IoRaiseInformationalHardError` saying it was queued | check |
 | `vmm_obj_test` | `KeQueryActiveProcessors` naming two processors | check |
-| `vmm_sched_test` | the local time a minute off | check |
-| `vmm_reg_test` | `RtlUpcaseUnicodeString` not folding | check |
+| `vmm_reg_test` | `RtlUpcaseUnicodeString` refusing the longest counted string | check |
+| `vmm_reg_test` | it not folding | check |
 | `vmm_reg_test` | it writing past a short target | check |
 | `vmm_hio_test` | `IoAttachDeviceToDeviceStackSafe` not storing the device below | check |
 | `wdmrtl_test` | the SACL counted where it is not present | check |
