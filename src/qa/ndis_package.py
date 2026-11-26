@@ -31,8 +31,8 @@ Run from src/, as make check runs it. The checks:
    section packs. On Windows 2000 the adoption named by /NDIS51=SERVICE and
    its record are one transaction (a failed record undoes the adoption), the
    uninstaller releases the recorded miniport and stops when that release
-   fails, and the stubs are deleted only when a scan finds no adopted
-   service left.
+   fails, and the stubs are deleted only when HOSTCTL ndis51 inuse finds no
+   adopted service left.
 
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
@@ -209,44 +209,6 @@ def nsi_block(text, start, end):
     return text[i:j] if i >= 0 and j >= 0 else ""
 
 
-def scan_flow(scan):
-    """The scan's branches, read from its own labels and jumps: for each
-    decision, the label it leads to, or None where the decision is missing.
-    A branch rerouted to the wrong label is caught, not just a dropped line.
-    EnumRegKey sets its error flag only when the key cannot be opened, so the
-    scan stops on the error flag and ends only on an empty name (clean end)."""
-    def branches(anchor):
-        i = scan.find(anchor)
-        if i < 0:
-            return None
-        out = []
-        for line in scan[i + len(anchor):].split("\r\n"):
-            s = line.strip()
-            if not s or s.startswith(";"):
-                continue
-            if s.endswith(":"):
-                break
-            parts = s.split()
-            if parts:
-                out.append((parts[0], parts[-1]))
-        return out
-
-    def target(anchor, op, index=0):
-        found = [t for o, t in (branches(anchor) or []) if o == op]
-        return found[index] if len(found) > index else None
-
-    return {
-        "services_error": target('EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', "IfErrors"),
-        "services_end": target('EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', "StrCmp"),
-        "service_error": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "IfErrors"),
-        "service_parameters": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "StrCmp", 0),
-        "service_end": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "StrCmp", 1),
-        "parameters_error": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" 0', "IfErrors"),
-        "value_absent": target('ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"', "StrCmp"),
-        "value_found": target('ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"', "Goto"),
-    }
-
-
 def packed(block):
     names = set()
     for m in re.finditer(r'^\s*File\s+(?:/oname=(\S+)\s+)?"([^"]+)"', block, re.M):
@@ -311,44 +273,31 @@ def check_installers(t, fail):
         fail("desktop.nsi: an already released miniport is not taken as released")
     if 'Abort' not in release:
         fail("desktop.nsi: a failed release does not stop the uninstall before it deletes the kit")
-    # The stubs are shared by adopted miniports the install may not have made;
-    # the uninstaller scans every service for WkNdis51Image, the mark adopt
-    # writes under Parameters and release removes, and stops while an adopted
-    # miniport is left, before the entry, HOSTCTL.EXE and the uninstaller are
-    # deleted, so the user can release the rest and remove the kit again. The
-    # scan's branches are read, not just its lines: a service or the Services
-    # key that cannot be read stops the scan, the scan finishes only on a
-    # clean end of the Services enumeration, a found WkNdis51Image stops it,
-    # and an empty Parameters key is free.
-    scan = nsi_block(uninstall_all, "ndis51_scan_loop:", "ndis51_scan_done:")
-    if not scan:
-        fail("desktop.nsi: the uninstaller does not scan for adopted services")
-    flow = scan_flow(scan)
-    if flow["services_error"] != "ndis51_scan_keep":
-        fail("desktop.nsi: the Services key that cannot be read does not stop the scan")
-    if flow["services_end"] != "ndis51_scan_clear":
-        fail("desktop.nsi: the scan does not finish on a clean end of the Services")
-    if flow["service_error"] != "ndis51_scan_keep":
-        fail("desktop.nsi: a service whose key cannot be read does not stop the scan")
-    if flow["service_parameters"] != "ndis51_scan_values":
-        fail("desktop.nsi: a found Parameters key does not lead to the value read")
-    if flow["service_end"] != "ndis51_scan_next":
-        fail("desktop.nsi: a service with no Parameters key is not free")
-    if flow["parameters_error"] != "ndis51_scan_keep":
-        fail("desktop.nsi: a Parameters key that cannot be read does not stop the scan")
-    if flow["value_absent"] != "ndis51_scan_next":
-        fail("desktop.nsi: an empty Parameters key is not free")
-    if flow["value_found"] != "ndis51_scan_keep":
-        fail("desktop.nsi: a found WkNdis51Image does not stop the scan")
+    # The stubs are shared by adopted miniports the install may not have made,
+    # and an adoption made by hand is not recorded in the entry, so the
+    # uninstaller asks HOSTCTL ndis51 inuse to walk the services for
+    # WkNdis51Image (adopt writes it, release removes it) before anything is
+    # deleted: RegEnumKey and RegQueryValueEx tell a clean end and an absent
+    # value from a failure, which NSIS's EnumRegKey cannot. Exit 0 alone lets
+    # the stubs and the kit go; any other exit, or HOSTCTL failing to start,
+    # stops the uninstall before the entry, HOSTCTL.EXE and the stubs are
+    # deleted, so the user can release the rest and remove the kit again.
+    inuse = 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" ndis51 inuse\' $1'
+    if inuse not in uninstall_all:
+        fail("desktop.nsi: the uninstaller does not ask HOSTCTL ndis51 inuse")
+    if 'StrCmp $1 0 ndis51_scan_done' not in uninstall_all:
+        fail("desktop.nsi: an exit code other than 0 does not stop the uninstall")
+    if 'IfErrors ndis51_scan_keep' not in uninstall_all:
+        fail("desktop.nsi: HOSTCTL ndis51 inuse failing to start does not stop the uninstall")
     keep = nsi_block(uninstall_all, "ndis51_scan_keep:", "ndis51_scan_done:")
     if 'Abort' not in keep:
         fail("desktop.nsi: an adopted miniport left does not stop the uninstall before it deletes the kit")
-    # The release and the scan run before the entry is deleted, so a stop
-    # there leaves the kit able to recover.
+    # The inuse scan runs before the entry is deleted, so a stop there leaves
+    # the kit able to recover.
     entry = uninstall_all.find('DeleteRegKey HKLM "${ARP}"')
-    scan_done = uninstall_all.find("ndis51_scan_done:")
-    if scan_done < 0 or entry < 0 or scan_done > entry:
-        fail("desktop.nsi: the scan does not run before the uninstall entry is deleted")
+    inuse_at = uninstall_all.find(inuse)
+    if inuse_at < 0 or entry < 0 or inuse_at > entry:
+        fail("desktop.nsi: the inuse scan does not run before the uninstall entry is deleted")
     # The stubs are deleted only where the Ndis51 mark says this kit placed
     # them, after the scan above found no adopted service left.
     stubs = nsi_block(uninstall, '${If} $Ndis51Installed == 1', "${EndIf}")
@@ -425,13 +374,9 @@ ALTERED = (
     ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),
     ("a failed release no longer stops the uninstall", "nsi", '        Abort\r\n    ndis51_check:', '    ndis51_check:'),
     ("an already released miniport taken as stuck", "nsi", 'StrCmp $2 "" ndis51_check', ""),
-    ("the stubs deleted without the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', ""),
-    ("a service skipped without scanning", "nsi", 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_keep', 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            Goto ndis51_scan_next'),
-    ("a found adoption skipped", "nsi", 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next\r\n            Goto ndis51_scan_keep', 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next\r\n            Goto ndis51_scan_next'),
-    ("an empty Parameters key kept", "nsi", 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next', 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_keep'),
-    ("a service that cannot be read skipped", "nsi", 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_keep', 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_next'),
-    ("the Services key that cannot be read finishes the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1\r\n          IfErrors ndis51_scan_keep', 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1\r\n          IfErrors ndis51_scan_clear'),
-    ("an adopted miniport left does not stop the uninstall", "nsi", '            Abort\r\n          ndis51_scan_done:', '          ndis51_scan_done:'),
+    ("a nonzero exit taken as clear", "nsi", "StrCmp $1 0 ndis51_scan_done", "StrCmp $1 1 ndis51_scan_done"),
+    ("a failed start not stopped", "nsi", "IfErrors ndis51_scan_keep\r\n", ""),
+    ("an adopted miniport left does not stop the uninstall", "nsi", '          Abort\r\n        ndis51_scan_done:', '        ndis51_scan_done:'),
     ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n'),
 )
 
@@ -447,6 +392,15 @@ def selftest():
         caught = run(alter(t, key, old, new))
         print("  altered copy %-40s %s" % (name, "caught" if caught else "NOT CAUGHT"))
         ok = ok and bool(caught)
+    # The inuse scan moved after the stubs are deleted: it then runs too late
+    # to keep them. Built by two replacements (one replace cannot move a line),
+    # and held to the same failure as the altered copies.
+    inuse = 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" ndis51 inuse\' $1'
+    stub = 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"'
+    moved = alter(alter(t, "nsi", inuse, ""), "nsi", stub, stub + "\r\n      " + inuse)
+    caught = run(moved)
+    print("  altered copy %-40s %s" % ("the scan moved after the stub deletion", "caught" if caught else "NOT CAUGHT"))
+    ok = ok and bool(caught)
     print("ndis_package selftest %s" % ("passed" if ok else "FAILED"))
     return ok
 

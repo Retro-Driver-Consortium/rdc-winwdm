@@ -400,48 +400,23 @@ Section "Uninstall"
         Abort
     ndis51_check:
       ${If} $Ndis51Installed == 1
-        StrCpy $1 0
-        ndis51_scan_loop:
-          ClearErrors
-          EnumRegKey $0 HKLM "System\CurrentControlSet\Services" $1
-          IfErrors ndis51_scan_keep
-          StrCmp $0 "" ndis51_scan_clear
-          ; WkNdis51Image lives under a service's Parameters key (adopt writes
-          ; it, release removes it). A service with no Parameters key is free;
-          ; a service or Parameters key that cannot be read and a found
-          ; WkNdis51Image all stop the scan and keep the kit, so the stubs are
-          ; never deleted from under a miniport the scan could not see.
-          StrCpy $3 0
-          ndis51_scan_params:
-            ClearErrors
-            EnumRegKey $2 HKLM "System\CurrentControlSet\Services\$0" $3
-            IfErrors ndis51_scan_keep
-            StrCmp $2 "Parameters" ndis51_scan_values
-            StrCmp $2 "" ndis51_scan_next
-            IntOp $3 $3 + 1
-            Goto ndis51_scan_params
-          ndis51_scan_values:
-            ; EnumRegKey sets its error flag only when the key cannot be
-            ; opened; the end of the subkeys gives an empty name with no
-            ; error. WkNdis51Image is read only from a Parameters key proved
-            ; readable, so an empty key is free but an unreadable one stops
-            ; the scan.
-            ClearErrors
-            EnumRegKey $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" 0
-            IfErrors ndis51_scan_keep
-            ClearErrors
-            ReadRegStr $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" "WkNdis51Image"
-            StrCmp $2 "" ndis51_scan_next
-            Goto ndis51_scan_keep
-          ndis51_scan_next:
-            IntOp $1 $1 + 1
-            Goto ndis51_scan_loop
-          ndis51_scan_clear:
-            Goto ndis51_scan_done
-          ndis51_scan_keep:
-            MessageBox MB_OK|MB_ICONSTOP "A miniport is still adopted through the NDIS 5.1 loader stubs, so the kit and its stubs were kept. Release each adopted miniport with HOSTCTL ndis51 release SERVICE, then remove the kit again." /SD IDOK
-            Abort
-          ndis51_scan_done:
+        ; The stubs are shared by every adopted miniport, and an adoption made
+        ; by hand after the install is not recorded in the entry. Ask HOSTCTL
+        ; to walk the services for one whose Parameters holds WkNdis51Image
+        ; (adopt writes it, release removes it): RegEnumKey and RegQueryValueEx
+        ; tell a clean end and an absent value from a failure, which NSIS's
+        ; EnumRegKey cannot, so an unreadable key or value keeps the kit,
+        ; never a silent pass. Exit 0 alone lets the stubs and the kit go;
+        ; any other exit, or HOSTCTL failing to start, stops the uninstall
+        ; before anything is deleted (record 0044, section 3.4; question 466).
+        ClearErrors
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 inuse' $1
+        IfErrors ndis51_scan_keep
+        StrCmp $1 0 ndis51_scan_done
+        ndis51_scan_keep:
+          MessageBox MB_OK|MB_ICONSTOP "A miniport is still adopted through the NDIS 5.1 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted miniport with HOSTCTL ndis51 release SERVICE, then remove the kit again." /SD IDOK
+          Abort
+        ndis51_scan_done:
       ${EndIf}
   ${EndIf}
 !endif
