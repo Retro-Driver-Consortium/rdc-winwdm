@@ -44,6 +44,7 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 - The stream class, STREAM.SYS with the WKSTRM.SYS test minidriver read by STRMTEST.EXE, was not tried on Windows NT 3.51 (task 5.3; record 0033, section 8, step 6, JOB 2; `ww-strm-nt351`).
 - The stream class with WKSTRM.SYS and WKSTRMU.SYS (the build with no synchronization) was not tried on Windows NT 4.0, and neither was the driver host's locking routine reached by a program's bad buffer from two threads at once (task 5.3; record 0033, section 8, steps 5 and 6; `ww-strm-nt40`, `streamb-nt40-badbuf`).
 - The maximum reported level (`WdmMaxLevel`, `NdisMaxLevel` and `HOSTCTL maxlevel`) was not read in a guest: not the NT host with the setting, not the platform reading `[WINWDM]` of `SYSTEM.INI` on Windows 95 and Windows 3.x, and not `WKNDIS.SYS` reading `NdisMaxLevel` on any system (task 1.6; record 0006, section 13; `docs/testing/maximum-level.md`).
+- PCI functions published to the driver host by rdc-usb-windows' `rdcucm.sys` behind a tunnel (an xHCI placed, published, started and withdrawn), and a hosted driver's configuration calls on a bus numbered after the host's start, were not tried on Windows NT 3.1, 3.50, 3.51 or 4.0; nor was the walk's change that starts every stack after the walk (design record 0037; task 4.7). Only on one processor where the HAL does not handle the tunnel's buses, and only for memory BARs below 4 GB placed inside the window the firmware left on the port.
 
 ### NDIS
 

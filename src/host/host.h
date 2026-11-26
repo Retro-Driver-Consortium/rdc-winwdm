@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <limits.h>
 #include "../kernel/wkpe.h"
+#include "htree.h"
 
 #if defined(_MSC_VER)
 /* Two kernel exports the 2000 DDK does not declare, as WDK 7.1 declares
@@ -98,6 +99,10 @@ typedef struct WH_PDO {
     ULONG UsbId;                       /* a USB device of WINUSB (husb.c), 0: a PCI function */
     PVOID Usb;                         /* husb.c's state of that device */
     struct WH_NODE *Node;              /* its node in the host's device tree (hbus.c) */
+    /* A function a bridge's filter published (design record 0037): its
+     * publication and its bridge, under hpnp.c's publication lock. */
+    WH_PUB_ENTRY Pub;
+    struct WH_PDO *Bridge;
 } WH_PDO;
 
 /* A node of the host's device tree (hbus.c, design record 0003): one for
@@ -256,6 +261,15 @@ ULONG NTAPI WhHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buf
 ULONG NTAPI WhHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length);
 ULONG NTAPI WhHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length);
 ULONG NTAPI WhHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length);
+/* Published PCI functions (design record 0037): a bridge PDO's requests
+ * (from WhPdoDispatch, PASSIVE_LEVEL; completes nothing, returns the status);
+ * whether any is queued for the PnP work (any IRQL, no lock); the queued
+ * ones run by the PnP work (the PnP lock held); a node's last release
+ * (up to DISPATCH_LEVEL). */
+NTSTATUS WhPubRequest(WH_PDO *bridge, PIO_STACK_LOCATION s);
+BOOLEAN WhPubPending(void);
+void WhPubRun(void);
+void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node);
 
 /* hbus.c: the device tree, bus relations, removal, restart and shutdown */
 NTSTATUS WhBusInit(void);
@@ -270,6 +284,8 @@ void WhPnpLock(void);
 void WhPnpUnlock(void);
 void WhPnpRun(void);                   /* asks every pending bus relations; caller holds the PnP lock */
 void WhQueueEnumeration(WH_NODE *node);
+void WhPnpKick(void);                  /* asks for the PnP work, up to DISPATCH_LEVEL */
+void WhNodeDepart(WH_NODE *node);      /* as a child no longer reported; caller holds the PnP lock */
 VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE type);
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);

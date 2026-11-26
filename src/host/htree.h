@@ -213,4 +213,121 @@ int WhWinUsbLoaded(int deviceKind);
  * names but for the three it shares with their bridges. */
 int WhWinUsbTakes(const WH_WINUSB *winusb, WH_U32 vendor, WH_U32 device, WH_U32 classCode);
 
+/* ------------------------------------------- published PCI functions */
+
+/* A function a bridge's filter publishes to the host (design record 0037;
+ * src/include/wkpcipub.h for the request, its states and reasons). */
+
+/* Whether a request's buffer is one the host takes: its length and Size the
+ * structure's, Version 1, the location within bus 255, device 31, function
+ * 7. 0 or WK_PCIPUB_WHY_LAYOUT. */
+struct WK_PCI_PUBLICATION;
+WH_U32 WhPubLayout(const struct WK_PCI_PUBLICATION *request, WH_U32 length);
+
+/* Whether a bridge on bridgeBus whose secondary and subordinate bus numbers
+ * read as given forwards bus: secondary not 0, above the bridge's own bus,
+ * not above subordinate, and bus between them, both ends included. */
+int WhPubRangeHas(WH_U32 bridgeBus, WH_U32 secondary, WH_U32 subordinate, WH_U32 bus);
+
+/* What the host read before a publication writes anything (section 3.3,
+ * checks 1 to 7). */
+typedef struct {
+    int BridgeStarted;
+    WH_U32 BridgeBus, Secondary, Subordinate;   /* the bridge's, as read now */
+    int Busy;                          /* a node or a queued request at the location */
+    WH_U32 Dword0;                     /* the function's configuration dword 0, read now */
+    WH_U32 Header;                     /* its header type byte (0Eh) */
+    WH_U32 Command;                    /* its Command register */
+    int HaveDriver;                    /* a hosted driver's INF names one of its IDs */
+    int WinUsbTakes;                   /* WINUSB's NT driver takes it by its settings */
+} WH_PUB_FACTS;
+/* The first check that fails, in the record's order, as a WK_PCIPUB_WHY_
+ * reason; 0 where all pass. */
+WH_U32 WhPubCheck(const WH_PUB_FACTS *facts, WH_U32 bus, WH_U32 identity);
+
+/* The configuration space of the function being published, one dword at a
+ * time; the caller masks interrupts around WhPubBars, as the walk's sizing
+ * does. */
+typedef struct {
+    int (*Read)(void *context, WH_U32 offset, WH_U32 *value);    /* 0: the access did not complete */
+    int (*Write)(void *context, WH_U32 offset, WH_U32 value);
+    void *Context;
+} WH_PUB_CONFIG;
+typedef struct {
+    WH_U32 Index;                      /* the BAR's register, 0 to 5 */
+    WH_U32 Base, Length;               /* below 4 GB (WhBarUsable) */
+    WH_U32 Prefetchable;
+} WH_PUB_BAR;
+/* The memory BARs of a type 0 header (section 3.3, check 8): each sized
+ * (all ones written, read, the value written back) and read back again; an
+ * I/O BAR is neither written nor carried, an unimplemented register passed
+ * over. 0 with the BARs in out (at most 6) and their count, or the reason
+ * with the register's index in bits 16 to 23 (WK_PCIPUB_WHY_CONFIG where an
+ * access did not complete), each register sized so far written back. */
+WH_U32 WhPubBars(const WH_PUB_CONFIG *config, WH_PUB_BAR *out, WH_U32 *count);
+
+/* A published PDO's publication (design record 0037, section 3.1), changed
+ * only by WhPubStep, which the host calls under its publication lock. Queue
+ * is one of WH_PUB_QUEUE_; Published: a publication was committed there once
+ * (0 for the walk's PDOs); HaveNode: its node pointer is set (from the
+ * install to the node's last release); Cancel: a withdrawal came while the
+ * work had it in flight; Withdrawn: a withdrawal was accepted for its node. */
+#define WH_PUB_QUEUE_NONE 0u
+#define WH_PUB_QUEUE_PUBLISH 1u        /* committed, for the PnP work to take */
+#define WH_PUB_QUEUE_WITHDRAW 2u       /* accepted, for the PnP work to take */
+#define WH_PUB_QUEUE_PREPARING 3u      /* reserved by a publication being prepared in its request */
+#define WH_PUB_QUEUE_INFLIGHT 4u       /* taken by the PnP work, its node not installed yet */
+typedef struct {
+    WH_U32 Queue;
+    int Published, HaveNode, Cancel, Withdrawn;
+} WH_PUB_ENTRY;
+/* The steps: a request's reservation, commit and cancellation (section
+ * 3.1, (i) to (iii)); the work's take of a publication, its install of the
+ * node, its drop of one whose bridge is not started, its take of a
+ * withdrawal; a withdrawal request; the node's last release. */
+enum { WH_PUB_RESERVE, WH_PUB_COMMIT, WH_PUB_CANCEL, WH_PUB_TAKE, WH_PUB_INSTALL, WH_PUB_DROP,
+       WH_PUB_TAKE_WITHDRAW, WH_PUB_WITHDRAW, WH_PUB_RELEASED };
+/* One step; *queued counts the entries queued to publish or withdraw (what
+ * the PnP work is found by). 0 where the step is taken; a refusal's reason
+ * (WK_PCIPUB_WHY_BUSY: reserved, queued, in flight, or with a node, for a
+ * reservation; being prepared, for a withdrawal; WK_PCIPUB_WHY_NOT_PUBLISHED:
+ * a withdrawal with nothing published to withdraw); WK_PCIPUB_WHY_LAYOUT for
+ * a step its state does not allow, which changes nothing. */
+WH_U32 WhPubStep(WH_PUB_ENTRY *entry, unsigned event, WH_U32 *queued);
+/* The state a query answers for an entry (NULL: no PDO at the location). */
+WH_U32 WhPubState(const WH_PUB_ENTRY *entry);
+
+/* The NTSTATUS a refusal is answered with (the Windows 2000 DDK's
+ * ntstatus.h values), 0 for reason 0. */
+WH_U32 WhPubStatus(WH_U32 reason);
+
+/* A published function's instance ID and key name, Pci.<bus>.<device>.
+ * <function> in decimal; returns the characters written (12 at most). */
+WH_U32 WhPubKeyName(WH_U32 bus, WH_U32 device, WH_U32 function, WH_WCHAR *out, WH_U32 capacity);
+
+/* W2 (section 3.6): whether bus lies inside the range of one of the bridges
+ * the walk found (each packed bus << 8 | device << 3 | function), read now
+ * through read at offset 18h. */
+int WhPubBusForwarded(const WH_U32 *bridges, WH_U32 count, WH_PCI_READ read, void *context, WH_U32 bus);
+
+/* How a configuration access to a bus is made (section 3.6): by the HAL, by
+ * mechanism 1, or not at all (WH_ROUTE_NONE: the HAL is asked, as for any
+ * bus it does not know, and answers nothing). walked: the walk reached the
+ * bus; forwarded: a walked bridge forwards it now (asked only where the bus
+ * is not walked); hal: the HAL has a handler for it; hidden: the HAL shows
+ * the function as empty and mechanism 1 found it; legacyConfig: the HAL has
+ * no PCI handler at all; mech1: mechanism 1 is in use (one processor, and it
+ * reads as the HAL does). The hosted drivers' four calls are served by the
+ * host exactly where the answer is WH_ROUTE_MECH1. */
+#define WH_ROUTE_NONE 0u
+#define WH_ROUTE_HAL 1u
+#define WH_ROUTE_MECH1 2u
+WH_U32 WhPciRoute(WH_U32 bus, int walked, int forwarded, int hal, int hidden, int legacyConfig, int mech1);
+
+/* The count of held removals (hbus.c's surpriseWaiting): a node's hold set
+ * to hold (the WH_WAIT_ values of host.h) counts once, whatever hold it had
+ * before; its release uncounts it once. Each returns the node's new hold. */
+WH_U32 WhWaitHold(WH_U32 wait, WH_U32 hold, WH_U32 *count);
+WH_U32 WhWaitRelease(WH_U32 wait, WH_U32 *count);
+
 #endif
