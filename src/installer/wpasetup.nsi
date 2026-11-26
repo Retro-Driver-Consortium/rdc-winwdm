@@ -1,7 +1,8 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Messages are drafts. Protocol doors for 98, ME and 2000 belong to a later
-; installer; no bound protocol may be removed by this setup.
+; Messages are drafts. On 98, ME and 2000 the protocol door and its INF are
+; placed in the kit's NDIS folder for the user to add and bind through the
+; network settings; this setup never removes a door the system has installed.
 Unicode false
 !include "LogicLib.nsh"
 !include "WinVer.nsh"
@@ -16,11 +17,14 @@ UninstPage instfiles
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKitWpa"
 !define SAVED "SOFTWARE\WINWDM\Supplicant"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\RunServices"
+!define NETTRANS "SYSTEM\CurrentControlSet\Control\Class\{4D36E975-E325-11CE-BFC1-08002BE10318}"
 Var Started
 Var Registered
+Var Door
 
 Function .onInit
   ; Refuse before writing anything, including on an unattended run.
+  StrCpy $Door ""
   ${If} ${IsNT}
     ReadRegStr $0 HKLM "Software\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
     StrCmp $0 "3.1" nt3
@@ -29,16 +33,26 @@ Function .onInit
     StrCmp $0 "3.50" nt3
     StrCmp $0 "3.51" nt3
     StrCmp $0 "4.0" supported
+    StrCmp $0 "5.0" door_2000
     MessageBox MB_OK|MB_ICONSTOP \
-      "This setup needs NT 4.0. Windows 2000 and XP need another setup." /SD IDOK
+      "Windows XP and later have their own wireless settings." /SD IDOK
     Goto refuse
+  door_2000:
+    StrCpy $Door "WKNWPAP"
+    Goto supported
   nt3:
     MessageBox MB_OK|MB_ICONSTOP \
-      "The NT 3.x wizard's supplicant component is a later step." /SD IDOK
+      "On NT 3.1 to 3.51 the NT 3.x wizard's supplicant component installs the supplicant." /SD IDOK
     Goto refuse
-  ${ElseIfNot} ${IsWin95}
+  ${ElseIf} ${IsWin95}
+    Goto supported
+  ${ElseIf} ${IsWin98}
+  ${OrIf} ${IsWinME}
+    StrCpy $Door "WKNWPA"
+    Goto supported
+  ${Else}
     MessageBox MB_OK|MB_ICONSTOP \
-      "Windows 98 and ME need a protocol door and a later installer." /SD IDOK
+      "This setup needs Windows 95, 98, ME, NT 4.0 or 2000." /SD IDOK
     Goto refuse
   ${EndIf}
   supported:
@@ -56,9 +70,16 @@ Function .onInit
   ReadRegStr $0 HKLM "${KIT}" "InstallLocation"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
-  ${If} ${IsNT}
+  ; The kit's NDIS layer carries the door only on Windows 95 and NT 4.0; on
+  ; 98, ME and 2000 the door is its own file in the kit's NDIS folder, so a
+  ; kit with no NDIS layer installed still holds what this setup needs.
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto ready
+  ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" ready
-  ${Else}
+  ${ElseIf} ${IsWin95}
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" ready
   ${EndIf}
   MessageBox MB_OK|MB_ICONSTOP "Install the kit's NDIS layer first." /SD IDOK
@@ -67,6 +88,8 @@ Function .onInit
   ; Do not take ownership of another install or its saved keys on rollback.
   IfFileExists "$INSTDIR\NDIS\WKWPA.EXE" in_use
   IfFileExists "$INSTDIR\NDIS\WKWPASVC.EXE" in_use
+  IfFileExists "$INSTDIR\NDIS\WKNWPAP.SYS" in_use
+  IfFileExists "$INSTDIR\NDIS\WKNWPA.VXD" in_use
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" in_use
   IfFileExists "$DESKTOP\Wireless networks.lnk" in_use
   StrCpy $0 0
@@ -119,6 +142,18 @@ Section "Supplicant"
     WriteRegStr HKLM "${RUN}" "WINWDM WPA" '"$INSTDIR\NDIS\WKWPA.EXE" /background'
     IfErrors failed
   ${EndIf}
+  ; The protocol door and its INF in the kit's NDIS folder, for the user to
+  ; add and bind through the network settings (question 490); never bound by
+  ; this setup itself.
+  ${If} $Door == "WKNWPAP"
+    File "../build/WKNWPAP.SYS"
+    File /oname=WKNWPAP.INF "../ndis/wknwpap.inf"
+    IfErrors failed
+  ${ElseIf} $Door == "WKNWPA"
+    File "../build/WKNWPA.VXD"
+    File /oname=WKNWPA.INF "../ndis/wknwpa.inf"
+    IfErrors failed
+  ${EndIf}
   CreateShortcut "$DESKTOP\Wireless networks.lnk" "$INSTDIR\NDIS\WKWPA.EXE"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM WPA supplicant"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\WPA\UNINST.EXE"'
@@ -165,6 +200,10 @@ Function ${prefix}Cleanup
   Delete "$DESKTOP\Wireless networks.lnk"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKWPA.EXE"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKWPASVC.EXE"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPAP.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPAP.INF"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPA.VXD"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPA.INF"
   DeleteRegKey HKLM "${SAVED}"
   DeleteRegKey HKLM "${ARP}"
   SetOutPath "$INSTDIR"
@@ -193,6 +232,34 @@ Function un.onInit
   StrCmp $0 "" 0 +2
     StrCpy $0 "$WINDIR\WINWDM"
   StrCpy $INSTDIR $0
+  ; On 98, ME and 2000 the door is removed in the network settings first, so
+  ; that no file is deleted under a bound protocol (question 484): a door the
+  ; system installed refuses the removal. On 2000 that is the protocol's
+  ; registration, an instance of the NetTrans class whose ComponentId is
+  ; WKNWPAP, which the network settings delete with the protocol; its file
+  ; may stay in System32\Drivers until the system restarts. A class key that
+  ; cannot be read refuses as well.
+  ${If} ${IsWin2000}
+    StrCpy $1 0
+    door_loop:
+      ClearErrors
+      EnumRegKey $2 HKLM "${NETTRANS}" $1
+      IfErrors door_installed
+      StrCmp $2 "" door_clear
+      ReadRegStr $3 HKLM "${NETTRANS}\$2" "ComponentId"
+      StrCmp $3 "WKNWPAP" door_installed
+      IntOp $1 $1 + 1
+      Goto door_loop
+  ${ElseIf} ${IsWin98}
+  ${OrIf} ${IsWinME}
+    IfFileExists "$SYSDIR\WKNWPA.VXD" door_installed
+  ${EndIf}
+  Goto door_clear
+  door_installed:
+    MessageBox MB_OK|MB_ICONSTOP \
+      "Remove the WINWDM WPA supplicant door in the network settings before removing the supplicant." /SD IDOK
+    Abort
+  door_clear:
 FunctionEnd
 Section "Uninstall"
   StrCpy $Registered 1

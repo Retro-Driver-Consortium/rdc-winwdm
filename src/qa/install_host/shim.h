@@ -123,8 +123,30 @@ UINT WinExec(const char *command, UINT show);
 int lstrcmpi(const char *a, const char *b);
 int stricmp(const char *a, const char *b);
 
+/* The registry and process-wait names install.c's WPA component calls (the
+ * values are the test's own, enough to compile; the fakes ignore them). */
+typedef void *HKEY;
+typedef long LONG;
+typedef struct { DWORD lo, hi; } FILETIME;
+#define HKEY_LOCAL_MACHINE ((HKEY)0x80000002UL)
+#define KEY_READ 0x20019UL
+#define KEY_ENUMERATE_SUB_KEYS 0x0008UL
+#define DELETE 0x00010000UL
+#define ERROR_SUCCESS 0L
+#define ERROR_FILE_NOT_FOUND 2L
+#define ERROR_NO_MORE_ITEMS 259L
+#define ERROR_ACCESS_DENIED 5L
+#define INFINITE 0xFFFFFFFFUL
+LONG RegOpenKeyExA(HKEY root, const char *key, DWORD reserved, DWORD access, HKEY *out);
+LONG RegEnumKeyExA(HKEY h, DWORD index, char *name, DWORD *n, DWORD *res, DWORD *cls,
+                   DWORD *sub, FILETIME *t);
+LONG RegDeleteKeyA(HKEY root, const char *key);
+LONG RegCloseKey(HKEY h);
+DWORD WaitForSingleObject(HANDLE h, DWORD ms);
+BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
+
 /* The driver and Program Manager registration install.c calls. */
-BOOL WkGroup(HWND w, const char *dir, BOOL install);
+BOOL WkGroup(HWND w, const char *dir, BOOL install, BOOL wpa);
 BOOL WkService(const char *path, BOOL install);
 BOOL WkEditVxd(const char *path, BOOL install);
 

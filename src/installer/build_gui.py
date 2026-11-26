@@ -31,12 +31,20 @@ def run(*args, cwd=root, env=None):
 # Windows 3.x NDIS host is not in release 1 (question 298). With it, the files
 # the component copies are staged beside NT3's SETUP.EXE, which copies them
 # from its own folder (section 3.5; question 294).
-ndis="--ndis" in sys.argv
+ndis="--ndis" in sys.argv or "--wpa" in sys.argv
+wpa="--wpa" in sys.argv
 NDIS_STAGED=(("WKNDIS.SYS",out/"WKNDIS.SYS"),("WKNDIS3.SYS",out/"WKNDIS3.SYS"),
              ("WKNDIS31.SYS",out/"WKNDIS31.SYS"),("OEMSETUP.INF",root/"ndis"/"oemsetup.inf"))
+# The supplicant programs (record 0036, section 3.13), staged beside NT3's
+# SETUP.EXE with --wpa, which the wizard's component copies into the NDIS
+# folder and registers.
+WPA_STAGED=(("WKWPA.EXE",out/"WKWPA.EXE"),("WKWPASVC.EXE",out/"WKWPASVC.EXE"))
 if ndis:
     missing=[str(path) for name,path in NDIS_STAGED if not path.is_file()]
     if missing: sys.exit("build_gui: --ndis: not built: "+", ".join(missing))
+if wpa:
+    missing=[str(path) for name,path in WPA_STAGED if not path.is_file()]
+    if missing: sys.exit("build_gui: --wpa: not built: "+", ".join(missing))
 
 for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
     win16=platform=="WIN3"
@@ -49,7 +57,8 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         if role in ("SETUP","UNINST"): sources+=["install","dde","ini" if win16 else "service"]
         if role=="NTSVC": sources=["service_tool","service","probe","target"]
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
-        defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else [])
+        defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else []) + \
+            (["-dWK_WPA"] if wpa and not win16 else [])
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
@@ -77,9 +86,12 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         image=stem+Path(driver).suffix
         shutil.copy2(out/image,dest/image)
     if not win16:
-        # The NDIS files beside NT3's SETUP.EXE with --ndis; a plain build
-        # takes away any a previous --ndis build left, so that what is staged
-        # is what the wizard offers.
+        # The NDIS and WPA files beside NT3's SETUP.EXE with --ndis and --wpa;
+        # a plain build takes away any a previous build left, so that what is
+        # staged is what the wizard offers.
         for name,path in NDIS_STAGED:
             if ndis: shutil.copy2(path,dest/name)
+            elif (dest/name).exists(): (dest/name).unlink()
+        for name,path in WPA_STAGED:
+            if wpa: shutil.copy2(path,dest/name)
             elif (dest/name).exists(): (dest/name).unlink()

@@ -274,7 +274,14 @@ SectionEnd
 ; later installer, not this desktop installer's NDIS component.
 Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   ; NDIS failure already reports its cause; do not report a WPA failure too.
-  ${If} ${IsNT}
+  ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
+  ; and 2000 the door is its own file, so the supplicant is offered there
+  ; over a kit with no NDIS layer installed.
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto wpa_ready
+  ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" wpa_ready
   ${ElseIf} ${IsWin95}
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" wpa_ready
@@ -305,9 +312,15 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onSelChange
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto keep
+  ${EndIf}
   ${IfNot} ${SectionIsSelected} ${SecNdis}
     !insertmacro UnselectSection ${SecWpa}
   ${EndIf}
+  keep:
 FunctionEnd
 
 Function WpaOption
@@ -319,7 +332,11 @@ Function WpaOption
     ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
     StrCmp $2 "" 0 +2
       StrCpy $2 "$WINDIR\WINWDM"
-    ${If} ${IsNT}
+    ${If} ${IsWin98}
+    ${OrIf} ${IsWinME}
+    ${OrIf} ${IsWin2000}
+      Goto select
+    ${ElseIf} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
     ${ElseIf} ${IsWin95}
       IfFileExists "$2\NDIS\WKNDIS95.INF" select

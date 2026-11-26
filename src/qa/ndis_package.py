@@ -27,6 +27,13 @@ Run from src/, as make check runs it. The checks:
    Windows 95;
    its uninstaller and its NdisCleanup delete by name every file its NDIS
    section packs.
+4. The supplicant's NDIS-layer requirement: wpasetup.nsi's setup and
+   desktop.nsi's WPA component, /WPA option and selection callback require
+   the kit's NDIS layer only on Windows 95 and NT 4.0, where the protocol
+   door is in WKNDIS.SYS; on 98, ME and 2000, whose door is its own file in
+   the kit's NDIS folder, they require only the kit, so each gate skips the
+   NDIS-layer check there and keeps it under ElseIf for NT and Windows 95,
+   never a bare IsNT or Else.
 
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
@@ -49,6 +56,8 @@ FILES = {
     "node": "ndis/wkndisnode.c",
     "install": "gui/install.c",
     "nsi": "installer/desktop.nsi",
+    "wpasetup": "installer/wpasetup.nsi",
+    "wknwpap": "ndis/wknwpap.inf",
     "gui": "installer/build_gui.py",
 }
 OPTIONS = ("WKNDIS3", "WKNDIS31")
@@ -215,6 +224,64 @@ def deleted(block):
             for m in re.finditer(r'^\s*Delete\s+(?:/REBOOTOK\s+)?"([^"]+)"', block, re.M)}
 
 
+def has(text, *tokens):
+    """Whether text holds the tokens in order, only whitespace between them."""
+    return re.search(r"\s+".join(re.escape(t) for t in tokens), text) is not None
+
+
+def check_supplicant_gates(t, fail):
+    # The protocol door is in WKNDIS.SYS on Windows 95 and NT 4.0, so the
+    # kit's NDIS layer is required only there; on 98, ME and 2000 the door is
+    # its own file in the kit's NDIS folder and only the kit is required. The
+    # standalone setup's gate, the desktop component's gate and the desktop's
+    # /WPA option must skip the NDIS-layer check on 98, ME and 2000 and keep
+    # it under ElseIf for NT and Windows 95, never a bare IsNT (which takes
+    # 2000) or a bare Else (which takes 98 and ME); the selection callback
+    # clears WPA only where the NDIS layer is required.
+    wpa = nsi_block(t["wpasetup"], "kit_found:", "ready:")
+    nsi = nsi_block(t["nsi"], 'Section /o "WPA and WPA2', "wpa_ready:")
+    option = nsi_block(t["nsi"], "Function WpaOption", "FunctionEnd")
+    for name, gate, jump in (("wpasetup.nsi", wpa, "Goto ready"),
+                             ("desktop.nsi", nsi, "Goto wpa_ready"),
+                             ("desktop.nsi WpaOption", option, "Goto select")):
+        if not has(gate, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
+                   "${OrIf}", "${IsWin2000}", jump):
+            fail("%s: 98, ME and 2000 do not skip the NDIS-layer check" % name)
+        if not has(gate, "${ElseIf}", "${IsNT}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsNT" % name)
+        if not has(gate, "${ElseIf}", "${IsWin95}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsWin95" % name)
+        if has(gate, "${If}", "${IsNT}"):
+            fail("%s: the NDIS layer is required on 2000 (bare IsNT)" % name)
+        if has(gate, "${Else}", "IfFileExists"):
+            fail("%s: the NDIS layer is required on 98 and ME (bare Else)" % name)
+    change = nsi_block(t["nsi"], "Function .onSelChange", "FunctionEnd")
+    if not has(change, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
+               "${OrIf}", "${IsWin2000}", "Goto"):
+        fail("desktop.nsi .onSelChange: 98, ME and 2000 clear WPA when NDIS is unticked")
+    # On 2000 the standalone's removal refuses while the protocol door is
+    # registered, an instance of the NetTrans class whose ComponentId is
+    # WKNWPAP, never by its file, which may outlive the protocol until the
+    # system restarts; an unreadable class key refuses; the door's INF removes
+    # its service and file with the protocol.
+    door = nsi_block(t["wpasetup"], "${If} ${IsWin2000}", "${ElseIf} ${IsWin98}")
+    door = door[:door.find("${ElseIf}")] if "${ElseIf}" in door else door
+    if "WKNWPAP.SYS" in door:
+        fail("wpasetup.nsi: the 2000 door's removal guard reads its file")
+    if not has(door, "EnumRegKey", "$2", "HKLM", '"${NETTRANS}"', "$1", "IfErrors", "door_installed",
+               "StrCmp", "$2", '""', "door_clear"):
+        fail("wpasetup.nsi: the 2000 door's guard does not walk the NetTrans class to its end")
+    if not has(door, "ReadRegStr", "$3", "HKLM", '"${NETTRANS}\\$2"', '"ComponentId"',
+               "StrCmp", "$3", '"WKNWPAP"', "door_installed"):
+        fail("wpasetup.nsi: the 2000 door's guard does not match its ComponentId")
+    if "{4D36E975-E325-11CE-BFC1-08002BE10318}" not in nsi_block(t["wpasetup"], "!define NETTRANS", "\n"):
+        fail("wpasetup.nsi: NETTRANS is not the NetTrans class key")
+    if not has(t["wknwpap"], "[WKNWPAP.ndi.Remove]", "DelFiles", "=", "WKNWPAP.CopyFiles"):
+        fail("wknwpap.inf: the removal does not delete the door's file")
+    if not has(t["wknwpap"], "[WKNWPAP.ndi.Remove.Services]", "DelService", "=", "WKNWPAP"):
+        fail("wknwpap.inf: the removal does not delete the door's service")
+
+
 def check_installers(t, fail):
     m = re.search(r"ndisFiles\[\]=\{([^}]*)\}", t["install"])
     wizard = {x.strip().strip('"').upper() for x in m.group(1).split(",")} if m else set()
@@ -252,7 +319,8 @@ def check_installers(t, fail):
 
 def run(t):
     problems = []
-    for check in (check_oemsetup, check_wkndis95, check_installers):
+    for check in (check_oemsetup, check_wkndis95, check_installers,
+                  check_supplicant_gates):
         check(t, problems.append)
     return problems
 
@@ -295,6 +363,21 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
+    ("the standalone's 2000 skip dropped", "wpasetup", '  ${OrIf} ${IsWin2000}\r\n    Goto ready\r\n', "\r\n"),
+    ("the standalone's NT check under bare IsNT", "wpasetup", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n'),
+    ("the standalone's 95 check under bare Else", "wpasetup", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n'),
+    ("the desktop's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n', "\r\n"),
+    ("the desktop's NT check under bare IsNT", "nsi", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n'),
+    ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
+    ("the desktop WpaOption's 2000 skip dropped", "nsi", '    ${OrIf} ${IsWin2000}\r\n      Goto select\r\n', "\r\n"),
+    ("the desktop WpaOption's NT check under bare IsNT", "nsi", '    ${ElseIf} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n', '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
+    ("the desktop WpaOption's 95 check under bare Else", "nsi", '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n', '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
+    ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\drivers\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
+    ("the 2000 door's class read error taken as clear", "wpasetup", '      IfErrors door_installed\r\n      StrCmp $2 "" door_clear', '      IfErrors door_clear\r\n      StrCmp $2 "" door_clear'),
+    ("the 2000 door's ComponentId not matched", "wpasetup", 'StrCmp $3 "WKNWPAP" door_installed', 'StrCmp $3 "WKNWPAP" door_clear'),
+    ("the 2000 door's INF keeps its file", "wknwpap", "[WKNWPAP.ndi.Remove]\r\nDelFiles = WKNWPAP.CopyFiles\r\n", "[WKNWPAP.ndi.Remove]\r\n"),
+    ("the 2000 door's INF keeps its service", "wknwpap", "DelService = WKNWPAP\r\n", ""),
+    ("the desktop onSelChange's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto keep\r\n', "\r\n"),
 )
 
 

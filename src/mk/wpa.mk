@@ -82,9 +82,16 @@ build/WPADET.EXE: wpa/wpadet_main.c wpa/wpadet.c wpa/wpadet.h $(RT32) $(RT_CON32
 
 rt-check: build/WPADET.EXE
 
-# Optional until the supplicant programs are supplied by their own build.
+# The supplicant programs WKWPASVC.EXE (the LocalSystem service of the NT
+# family) and WKWPA.EXE (the Wireless networks window), record 0036, sections
+# 3.6 and 3.7, are built by build_w32.py (build_msvc.py's w32 group) with
+# Open Watcom as gui.mk's programs are, linked with the port's library
+# build/wpa/libwkwpa.a (mk/wpaport.mk), and read from the build folder here as
+# the package's other images are.
+
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
-build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE
+build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE \
+    build/WKNWPAP.SYS build/WKNWPA.VXD ndis/wknwpap.inf ndis/wknwpa.inf
 	mkdir -p build/DESKTOP/WPA
 	makensis installer/wpasetup.nsi
