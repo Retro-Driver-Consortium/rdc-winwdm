@@ -1,5 +1,9 @@
 /* Host test of WKW120.SYS over a fake system (design record 0041, section
- * 10): every exported name found by WkW120Initialize, the S-list forms
+ * 10; design record 0042, section 4.8): every exported name found by
+ * WkW120Initialize on both families, each thunk's target chosen by family
+ * and option, IoIsWdmVersionAvailable's static and looked-up answers
+ * together with and without the option on a complete and an incomplete
+ * system, the option names answered on 2000 only with the option, the S-list forms
  * delegating to the system's Ex* forms on one header, the work item and
  * completion context holding the device object referenced, the asynchronous
  * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
@@ -17,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <malloc.h>
 #include <unistd.h>
 #include <ntddk.h>
@@ -293,19 +298,45 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     *result = sizeof(*k) + suiteBytes;
     return STATUS_SUCCESS;
 }
+/* The system's own level: 1.0 on 98 first edition, as the fake is set. */
+static USHORT systemMinor;
 BOOLEAN IoIsWdmVersionAvailable(USHORT major, USHORT minor)
 {
-    (void)minor;
-    return major == 1;
+    return major == 1 && minor <= systemMinor;
 }
+
+/* What kernel/wkw120opt.c calls, enough for its initialization; its own
+ * host test (qa/wkw120opt_test.c) drives each approximation. */
+BOOLEAN ExAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait) { (void)resource; return wait; }
+VOID ExReleaseResourceLite(PERESOURCE resource) { (void)resource; }
+KIRQL KeGetCurrentIrql(void) { return irql; }
+PKTHREAD KeGetCurrentThread(void) { return (PKTHREAD)0x10; }
+static int biasReads;
+NTSTATUS RtlQueryRegistryValues(ULONG relative, PCWSTR path, PRTL_QUERY_REGISTRY_TABLE table,
+    PVOID context, PVOID environment)
+{
+    (void)relative;
+    (void)path;
+    (void)table;
+    (void)context;
+    (void)environment;
+    ++biasReads;
+    return STATUS_SUCCESS;
+}
+ULONG DbgPrint(PCSTR format, ...) { (void)format; return 0; }
+VOID MmUnmapLockedPages(PVOID base, PMDL mdl) { (void)base; (void)mdl; }
+unsigned long WkW120HostSaveDisable(void) { return 0x200; }
+void WkW120HostEnable(void) { }
 VOID IoReleaseCancelSpinLock(KIRQL to) { irql = to; }
 
 typedef struct { const char *Name; ULONG Module; PVOID *Slot; } WK_W120_IMPORT;
 static PVOID slotExFreePool = (PVOID)0x1000;
 static PVOID slotKeFlush = (PVOID)0x2000;
+static PVOID slotLevel = (PVOID)0x3000;
 const WK_W120_IMPORT WkW120Imports[] = {
     { "ExFreePool", 0, &slotExFreePool },
     { "KeFlushWriteBuffer", 1, &slotKeFlush },
+    { "IoIsWdmVersionAvailable", 0, &slotLevel },
     { 0, 0, 0 }
 };
 
@@ -315,9 +346,11 @@ const WK_W120_IMPORT WkW120Imports[] = {
 
 extern volatile LONG WkW120State;
 extern volatile NTSTATUS WkW120InitStatus;
-typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;
+typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; } WK_W120_TABENT;
 extern WK_W120_TABENT WkW120Table[];
 extern const ULONG WkW120Count;
+extern ULONG WkW120Complete2000;
+extern const WK_RTL_EXPORT WkW120ApproxForms[];
 extern PVOID W120Target[];
 void WkSdLock(void);
 void WkSdUnlock(void);
@@ -332,6 +365,24 @@ static ULONG indexOf(const char *name)
     return 0;
 }
 static PVOID form(const char *name) { return W120Target[indexOf(name)]; }
+static PVOID approxForm(const char *name)
+{
+    const WK_RTL_EXPORT *e;
+    for (e = WkW120ApproxForms; e->Name; ++e)
+        if (!strcmp(e->Name, name))
+            return e->Address;
+    CHECK(!"name in the approximations");
+    return NULL;
+}
+static PVOID portableForm(const char *name)
+{
+    const WK_RTL_EXPORT *e;
+    for (e = WkSvcExports; e->Name; ++e)
+        if (!strcmp(e->Name, name))
+            return e->Address;
+    CHECK(!"name in wdmsvc.c's table");
+    return NULL;
+}
 
 /* ------------------------------------------------------------------ */
 /* The checks                                                          */
@@ -344,6 +395,179 @@ static void everyName(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
+    /* The level name is exported, and every approximation the table marks
+     * is one of wkw120opt.c's (record 0042, sections 4.2 and 4.3). */
+    CHECK(form("IoIsWdmVersionAvailable") != NULL);
+    for (i = 0; i < WkW120Count; ++i)
+        if (WkW120Table[i].Approx & 1)
+            CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));
+    /* On 2000 too, the stub's lookup given. */
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)0x1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    for (i = 0; i < WkW120Count; ++i)
+        CHECK(W120Target[i] != NULL);
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+}
+
+/* ------------------------------------------------------------------ */
+/* The option (record 0042, sections 4.2, 4.3 and 4.8)               */
+/* ------------------------------------------------------------------ */
+
+typedef BOOLEAN (NTAPI *LEVEL)(UCHAR, UCHAR);
+typedef PVOID (NTAPI *LOOKUP_FN)(PUNICODE_STRING);
+static const WCHAR sLevel[] = { 'I', 'o', 'I', 's', 'W', 'd', 'm', 'V', 'e', 'r', 's', 'i', 'o', 'n',
+    'A', 'v', 'a', 'i', 'l', 'a', 'b', 'l', 'e', 0 };
+static const WCHAR sCm[] = { 'C', 'm', 'R', 'e', 'g', 'i', 's', 't', 'e', 'r', 'C', 'a', 'l', 'l',
+    'b', 'a', 'c', 'k', 0 };
+
+/* One start of the 98 family, in a child process of its own so that its
+ * one publication is fresh: the option as given, the VxD's registration of
+ * the level name done or not, and the static answer and the lookup's
+ * answer compared. Exits with the number of failed checks. */
+static int start98(ULONG options, int registerLevel, int setAfter)
+{
+    static WK_W120_REGISTERED regs[2];
+    UNICODE_STRING level;
+    LEVEL staticLevel;
+    LOOKUP_FN lookup;
+    PVOID looked;
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    WkW120SetOptions(setAfter ? 0 : options);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    if (setAfter)
+        WkW120SetOptions(options);          /* after the initialization: ignored */
+    staticLevel = (LEVEL)form("IoIsWdmVersionAvailable");
+    lookup = (LOOKUP_FN)form("MmGetSystemRoutineAddress");
+    RtlInitUnicodeString(&level, sLevel);
+    /* Before any publication the lookup answers the system's level. */
+    CHECK(lookup(&level) == slotLevel);
+    regs[0].Module = "ntoskrnl.exe";
+    regs[0].Name = "CmRegisterCallback";
+    regs[0].Address = form("CmRegisterCallback");
+    regs[1].Module = "ntoskrnl.exe";
+    regs[1].Name = "IoIsWdmVersionAvailable";
+    regs[1].Address = (PVOID)staticLevel;
+    if (registerLevel >= 0)
+        WkW120SetRegistered(regs, registerLevel ? 2 : 1);
+    looked = lookup(&level);
+    if (registerLevel > 0) {
+        CHECK(looked == (PVOID)staticLevel);
+    } else {
+        CHECK(looked == slotLevel);
+    }
+    return failures;
+}
+
+static void child(int (*run)(ULONG, int, int), ULONG options, int registerLevel, int setAfter,
+    int expect120)
+{
+    pid_t pid = fork();
+    int status = 0;
+    if (pid == 0) {
+        LEVEL staticLevel;
+        failures = 0;
+        run(options, registerLevel, setAfter);
+        staticLevel = (LEVEL)form("IoIsWdmVersionAvailable");
+        /* The static answer: 1.20 only with the option and a complete set;
+         * 1.0 always (the system's); above 1.20 and another major the
+         * system's. */
+        CHECK(staticLevel(1, 0x20) == (expect120 ? TRUE : FALSE));
+        CHECK(staticLevel(1, 0x10) == (expect120 ? TRUE : FALSE));
+        CHECK(staticLevel(1, 0x00) == TRUE);
+        CHECK(staticLevel(1, 0x30) == FALSE);
+        CHECK(staticLevel(2, 0x00) == FALSE);
+        _exit(failures > 255 ? 255 : failures);
+    }
+    ++checks;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        ++failures;
+        printf("FAIL %s:%d: the start with options %lu, level %d, set after %d\n", __FILE__, __LINE__,
+               (unsigned long)options, registerLevel, setAfter);
+    }
+}
+
+static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
+
+/* The 2000 path: the stub's lookup given, the option as given, the 2000
+ * set complete or not. */
+static int start2000(ULONG options, int complete, int setAfter)
+{
+    UNICODE_STRING level, cm;
+    LOOKUP_FN lookup;
+    LEVEL looked;
+    WkW120Complete2000 = (ULONG)complete;
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    WkW120SetOptions(setAfter ? 0 : options);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    if (setAfter)
+        WkW120SetOptions(options);
+    lookup = (LOOKUP_FN)form("MmGetSystemRoutineAddress");
+    RtlInitUnicodeString(&level, sLevel);
+    RtlInitUnicodeString(&cm, sCm);
+    /* The level name is the supplement's on 2000 (the stub's override), its
+     * answer the static one. */
+    looked = (LEVEL)lookup(&level);
+    CHECK(looked == (LEVEL)form("IoIsWdmVersionAvailable"));
+    /* An option name: answered only with the option in force for this load,
+     * its target the approximation. */
+    if ((options & 1) && !setAfter)
+        CHECK(lookup(&cm) == form("CmRegisterCallback") && form("CmRegisterCallback") == approxForm("CmRegisterCallback"));
+    else
+        CHECK(lookup(&cm) == NULL);
+    return failures;
+}
+
+static void option(void)
+{
+    systemMinor = 0x00;                     /* 98 first edition's 1.0 */
+    child(start98, 0, 1, 0, 0);             /* no option, the level registered by hand: the system's */
+    child(start98, 1, 1, 0, 1);             /* the option and a complete set: 1.20 */
+    child(start98, 1, 0, 0, 0);             /* the option, the set not complete: not registered */
+    child(start98, 1, -1, 0, 0);            /* the registration failed, nothing published */
+    child(start98, 1, 1, 1, 0);             /* the option set after the initialization: ignored */
+    child(start2000, 0, 1, 0, 0);           /* 2000, no option */
+    child(start2000, 1, 1, 0, 1);           /* 2000, the option and a complete set */
+    child(start2000, 1, 0, 0, 0);           /* 2000, the option, the set not complete */
+    child(start2000, 1, 1, 1, 0);           /* 2000, the option set after the initialization */
+    WkW120Complete2000 = 0;
+}
+
+/* Each thunk's target by family (record 0042, section 4.3): on the 98
+ * family a name the family lacks is the approximation, a name the family
+ * has exactly (the verifier's) the portable form; on 2000 the verifier's
+ * name is an option name and so the approximation, and a name of the 98
+ * family alone keeps a target that is never bound there. */
+static void targets(void)
+{
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    WkW120SetOptions(1);
+    biasReads = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(biasReads == 1);                  /* the bias read once, with the option on 98 */
+    CHECK(form("KeAcquireInterruptSpinLock") == approxForm("KeAcquireInterruptSpinLock"));
+    CHECK(form("MmAddVerifierThunks") == portableForm("MmAddVerifierThunks"));
+    CHECK(form("WmiTraceMessage") == portableForm("WmiTraceMessage"));
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    WkW120SetOptions(1);
+    biasReads = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(biasReads == 0);                  /* 2000 has the conversions of its own */
+    CHECK(form("MmAddVerifierThunks") == approxForm("MmAddVerifierThunks"));
+    CHECK(form("WmiTraceMessage") == approxForm("WmiTraceMessage"));
+    CHECK(form("ZwDeleteValueKey") != NULL);
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    WkW120SetOptions(0);
+    biasReads = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(biasReads == 0);                  /* no option: no bias read */
 }
 
 /* A name of the table that nothing implements: the initialization fails
@@ -959,6 +1183,8 @@ int main(void)
     events();
     forwardSync();
     sdLock();
+    option();
+    targets();
     lookup();
     lookup2000();
     initStates();

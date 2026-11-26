@@ -15,10 +15,17 @@ writes, into build/W120/:
                   private exports WkW120Initialize, WkW120SetOptions,
                   WkW120SetRegistered and WkW120SetSystemLookup by their
                   decorated names
-  wkw120tab.c     _W120Target, the table of (name, Form) that
-                  WkW120Initialize fills _W120Target from (Form 1 a form of
-                  wkw120.c, Form 0 a name looked up in the portable export
-                  tables), and the count
+  wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx)
+                  that WkW120Initialize fills _W120Target from (Form 1 a form
+                  of wkw120.c, Form 0 a name looked up in the portable export
+                  tables, Form 2 no form but the approximation; Approx bit 1
+                  the approximation of wkw120opt.c serving the 98 family, bit
+                  2 an option name on 2000), the count, and whether the 2000
+                  opted-in set is complete
+  wkw120-sets.txt the binding sets of design record 0042, section 4.6: per
+                  system, each name bound by default and with the option,
+                  and its implementation, and whether the opted-in set is
+                  complete
   wkw120-exports.txt  one exported name a line, the list the VxD's list
                   generator checks against
   wkw120imp.asm   extern __imp__<Name> for every common pair and the table
@@ -27,15 +34,31 @@ writes, into build/W120/:
   ntoskrnl.def, hal.def   import-library .def files, LIBRARY and EXPORTS the
                   undecorated names, for build_msvc.py's lib_def
 
-The names the 2000 override groups of design record 0041, section 4.4, give
-on 2000 alone are not of this step and are refused if they would be exported.
+The names recorded none on a system with an approximation (native.csv's
+Approx, src/kernel/wkw120opt.c) are exported too (design record 0042,
+section 4.3), and so is the level name IoIsWdmVersionAvailable (section
+4.2). The names the 2000 override groups of design record 0041, section
+4.4, give on 2000 alone have no 2000 form in this step: they are exported
+for their 98-family approximation only, not marked In2000.
 Every Over name of an exported name must be in the common set.
+
+The binding sets are checked as they are written: every name of every set
+exported, the default bindings kept unchanged by the option, no held name
+(question 502) bound on a 98-family system, and a set marked complete only
+where every absent name is bound.
 
 The self-test runs over a synthetic native.csv and common set and checks the
 written files, and each refusal.
 
+The linked image is held to the list (design record 0042, section 4.6):
+--check-image reads the export directory of the WKW120.SYS the build
+linked and refuses it unless its names are exactly wkw120-exports.txt's and
+the four private exports, so that a name a binding set needs cannot be
+missing from the image while the generated table has it.
+
 Usage, from src/:
   python3 installer/mkw120sys.py [--native CSV] [--common FILE] [--out DIR]
+  python3 installer/mkw120sys.py --check-image IMAGE [--out DIR]
   python3 installer/mkw120sys.py selftest      (or --self-test)
 
 Copyright (c) 2026 Retro Driver Consortium.
@@ -44,6 +67,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import argparse
 import csv
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,10 +77,25 @@ COMMON = os.path.join(SRC, "kernel", "wkw120.common")
 OUT = os.path.join(SRC, "build", "W120")
 
 STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
+SYSTEMS = ("98 FE", "98 SE", "ME", "2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
+SUPPLIED = ("exact", "partial")
+
+# The approximation's file (design record 0042, section 4.6) and the level
+# name, which native.csv does not carry (section 4.2).
+APPROX_FILE = "kernel/wkw120opt.c"
+LEVEL = "IoIsWdmVersionAvailable"
+
+# The names of question 502, held on the 98 family until their readings
+# (design record 0042, section 4.3); kept beside installer/wkw120list.py's
+# WAIT_READING, which the self-test holds this to.
+HELD98 = frozenset(("KeReadStateEvent", "KeRemoveByKeyDeviceQueueIfBusy", "IoReuseIrp",
+                    "IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
+                    "ZwDeleteValueKey"))
 
 # The names of the 2000 override groups (design record 0041, section 4.4),
-# supplied on 2000 alone by the stub, not exported in this step.
+# supplied on 2000 alone by the stub, whose 2000 forms are not of this step:
+# exported only for their 98-family approximation.
 SECTION44 = frozenset(("IoFreeErrorLogEntry", "IoSetStartIoAttributes",
                        "KeAcquireInterruptSpinLock", "KeReleaseInterruptSpinLock", "MmAdvanceMdl"))
 
@@ -89,6 +128,9 @@ def read_native(path):
     for r in rows:
         if None in r or None in r.values():
             raise GenError("native: %s %s has not one field per column" % (r["Module"], r["Name"]))
+        r.setdefault("Approx", "-")
+        if r["Approx"] not in ("-", APPROX_FILE):
+            raise GenError("native: %s has Approx %r" % (r["Name"], r["Approx"]))
     return rows
 
 
@@ -107,10 +149,11 @@ def read_common(path):
 
 
 def kind_of(name, tree):
-    """1 for a form of wkw120.c, 0 for a portable export-table lookup, None
-    for a name not of this step (the section 4.4 groups)."""
-    if name in SECTION44:
-        return None
+    """1 for a form of wkw120.c, 0 for a portable export-table lookup, 2 for
+    a name with no form of this step, served by its approximation alone
+    (the section 4.4 groups, and a name with no tree)."""
+    if name in SECTION44 or tree == "-":
+        return 2
     if tree == "kernel/wdmrtl.c":
         if name in ("InterlockedPopEntrySList", "InterlockedPushEntrySList"):
             return 1
@@ -122,17 +165,81 @@ def kind_of(name, tree):
     raise GenError("native: %s has tree %r" % (name, tree))
 
 
+def approximated(r):
+    return r.get("Approx", "-") == APPROX_FILE
+
+
 def exports(rows):
-    """The exported names, ascending: every row exact or partial on some
-    family, under ntoskrnl.exe or hal.dll, that this step supplies."""
+    """The exported names of native.csv, ascending: every row exact or
+    partial on some family, or approximated, under ntoskrnl.exe or
+    hal.dll."""
     names = []
     for r in rows:
         if r["Module"].lower() not in MODULES:
             continue
-        if not any(r[s] in ("exact", "partial") for s in STATES):
+        if not (any(r[s] in SUPPLIED for s in STATES) or approximated(r)):
             continue
         names.append(r["Name"])
     return sorted(names)
+
+
+def approx_bits(r):
+    """Bit 1: the approximation serves the 98 family (recorded none there
+    and supplied on none of the three); bit 2: an option name on 2000."""
+    bits = 0
+    if approximated(r):
+        if any(r[s] == "none" for s in STATES[:3]) and not any(r[s] in SUPPLIED for s in STATES[:3]):
+            bits |= 1
+        if r["State 2000"] == "none":
+            bits |= 2
+    return bits
+
+
+def in2000(name, r):
+    """A name the supplement answers on 2000 by default: supplied there, and
+    with a form of this step (the section 4.4 groups have none yet)."""
+    return 1 if r["State 2000"] in SUPPLIED and name not in SECTION44 else 0
+
+
+def binding_sets(rows, names):
+    """The binding sets of design record 0042, section 4.6, per system:
+    {system: (default, opted, complete)}, each set {name: implementation},
+    checked against the exported names."""
+    exported = set(names)
+    out = {}
+    for system, state in zip(SYSTEMS, STATES):
+        default, opted = {}, {}
+        complete = True
+        for r in rows:
+            if r["Module"].lower() not in MODULES:
+                continue
+            name, s = r["Name"], r[state]
+            if s == "-":
+                continue                    # present on the system: its own
+            held = system != "2000" and name in HELD98
+            if s in SUPPLIED and not held and not (system == "2000" and not in2000(name, r)):
+                default[name] = r["Tree"]
+                opted[name] = r["Tree"]
+            elif s == "none" and approximated(r) and not held:
+                opted[name] = APPROX_FILE
+            else:
+                complete = False            # absent and not bound: held, or not yet supplied
+        for name in list(default) + list(opted):
+            if name not in exported:
+                raise GenError("%s: %s is in a binding set but not exported" % (system, name))
+        for name, impl in default.items():
+            if opted.get(name) != impl:
+                raise GenError("%s: the option changes the default binding of %s" % (system, name))
+        if system != "2000":
+            for name in HELD98:
+                if name in opted:
+                    raise GenError("%s: the held name %s is bound" % (system, name))
+        if complete:
+            for r in rows:
+                if r["Module"].lower() in MODULES and r[state] != "-" and r["Name"] not in opted:
+                    raise GenError("%s: marked complete with %s absent" % (system, r["Name"]))
+        out[system] = (default, opted, complete)
+    return out
 
 
 def exported_rows(rows):
@@ -155,11 +262,15 @@ def write_file(path, text):
 
 def gen(rows, common, out):
     common_set = set(common)
-    # The names this step supplies: exact or partial on some family, under
-    # ntoskrnl.exe or hal.dll, but not the 2000 override groups (section 4.4).
-    pairs = [(name, r) for name, r in exported_rows(rows) if kind_of(name, r["Tree"]) is not None]
-    names = [name for name, r in pairs]
-    kinds = [kind_of(name, r["Tree"]) for name, r in pairs]
+    # The names this step supplies: exact, partial or approximated on some
+    # family, under ntoskrnl.exe or hal.dll, then the level name.
+    pairs = exported_rows(rows)
+    names = [name for name, r in pairs] + [LEVEL]
+    kinds = [kind_of(name, r["Tree"]) for name, r in pairs] + [1]
+    for name, r in pairs:
+        if kind_of(name, r["Tree"]) == 2 and not approx_bits(r):
+            raise GenError("%s: no form and no approximation serving it" % name)
+    sets = binding_sets(rows, names)
     for name, r in pairs:
         for t in r["Over"].split():
             if t == "-":
@@ -196,23 +307,39 @@ def gen(rows, common, out):
     write_file(os.path.join(out, "wkw120.def"), "\n".join(lines) + "\n")
 
     # The table WkW120Initialize fills _W120Target from; In2000 marks the names
-    # the supplement answers on 2000 (their State 2000 exact or partial), read
-    # by W120_MmGetSystemRoutineAddress on its 2000 path.
+    # the supplement answers on 2000 by default, read by
+    # W120_MmGetSystemRoutineAddress on its 2000 path, and Approx the names
+    # wkw120opt.c's approximations serve (design record 0042, section 4.3).
     lines = ["/* WKW120.SYS's export table, generated from native.csv by",
              " * src/installer/mkw120sys.py (design record 0041, section 10). Form 1",
              " * is a form of wkw120.c, Form 0 a name looked up in the portable",
-             " * export tables by WkW120Initialize; In2000 marks a name supplied on",
-             " * 2000.", " */",
+             " * export tables by WkW120Initialize, Form 2 a name with no form but",
+             " * its approximation; In2000 marks a name supplied on 2000; Approx bit 1",
+             " * the approximation serving the 98 family, bit 2 an option name on",
+             " * 2000 (design record 0042, section 4.3).", " */",
              "#include <ntddk.h>", "",
-             "typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;", "",
+             "typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; } WK_W120_TABENT;", "",
              "PVOID W120Target[%d];" % len(names), "",
              "WK_W120_TABENT WkW120Table[] = {"]
-    for name, kind, r in zip(names, kinds, [r for n, r in pairs]):
-        in2000 = 1 if r["State 2000"] in ("exact", "partial") else 0
-        lines.append("    { \"%s\", %d, %d }," % (name, kind, in2000))
+    for name, kind, r in zip(names, kinds, [r for n, r in pairs] + [None]):
+        if r is None:
+            lines.append("    { \"%s\", %d, 0, 0 }," % (name, kind))
+            continue
+        lines.append("    { \"%s\", %d, %d, %d }," % (name, kind, in2000(name, r), approx_bits(r)))
     lines.append("};")
     lines.append("const ULONG WkW120Count = %d;" % len(names))
+    lines.append("/* The 2000 opted-in set complete (design record 0042, section 4.6). */")
+    lines.append("ULONG WkW120Complete2000 = %d;" % (1 if sets["2000"][2] else 0))
     write_file(os.path.join(out, "wkw120tab.c"), "\n".join(lines) + "\n")
+
+    # The binding sets, for the reader of the build.
+    lines = []
+    for system in SYSTEMS:
+        default, opted, complete = sets[system]
+        lines.append("[%s] complete=%d" % (system, 1 if complete else 0))
+        for name in sorted(opted):
+            lines.append("%s %s %s" % ("default" if name in default else "option", name, opted[name]))
+    write_file(os.path.join(out, "wkw120-sets.txt"), "".join(line + "\r\n" for line in lines))
 
     # The plain export list the VxD's list generator checks against, named so
     # that LINK's own WKW120.exp (the -implib export object) never overwrites
@@ -255,29 +382,128 @@ def gen(rows, common, out):
 
 
 # ---------------------------------------------------------------------------
+# The linked image's export directory
+# ---------------------------------------------------------------------------
+
+def image_exports(data):
+    """The names of a PE32 image's export directory (the PE/COFF
+    specification: the export directory's NumberOfNames at 24 and
+    AddressOfNamePointers at 32), each name pointer an RVA mapped through
+    the section table."""
+    def u16(o):
+        return struct.unpack_from("<H", data, o)[0]
+
+    def u32(o):
+        return struct.unpack_from("<I", data, o)[0]
+    try:
+        if data[:2] != b"MZ":
+            raise GenError("image: no MZ header")
+        pe = u32(0x3C)
+        if data[pe:pe + 4] != b"PE\0\0":
+            raise GenError("image: no PE signature")
+        sections, optional = u16(pe + 6), u16(pe + 20)
+        opt = pe + 24
+        if u16(opt) != 0x10B:
+            raise GenError("image: not PE32")
+        export_rva = u32(opt + 96)
+        table = opt + optional
+        spans = []
+        for k in range(sections):
+            e = table + 40 * k
+            vsize, va, rawsize, rawptr = u32(e + 8), u32(e + 12), u32(e + 16), u32(e + 20)
+            spans.append((va, max(vsize, rawsize), rawptr))
+
+        def offset(rva):
+            for va, size, raw in spans:
+                if va <= rva < va + size:
+                    return raw + rva - va
+            raise GenError("image: RVA %#x in no section" % rva)
+        if not export_rva:
+            return []
+        d = offset(export_rva)
+        count, names = u32(d + 24), offset(u32(d + 32))
+        out = []
+        for k in range(count):
+            at = offset(u32(names + 4 * k))
+            end = data.index(b"\0", at)
+            out.append(data[at:end].decode("ascii"))
+        return out
+    except (struct.error, ValueError, UnicodeDecodeError) as e:
+        raise GenError("image: malformed (%s)" % e)
+
+
+def check_image(data, listed):
+    """None when the image exports exactly the listed names and the private
+    exports, else what differs."""
+    want = set(listed) | set(name for name, _ in PRIVATE)
+    got = image_exports(data)
+    if len(got) != len(set(got)):
+        return "a name exported twice"
+    missing, extra = sorted(want - set(got)), sorted(set(got) - want)
+    if missing or extra:
+        return "missing %s, not listed %s" % (", ".join(missing) or "none", ", ".join(extra) or "none")
+    return None
+
+
+def synthetic_image(names):
+    """A PE32 image of one section holding an export directory of NAMES, for
+    the self-test."""
+    va, raw = 0x1000, 0x200
+    strings = b""
+    rvas = []
+    base = 40 + 4 * len(names)
+    for n in names:
+        rvas.append(va + base + len(strings))
+        strings += n.encode("ascii") + b"\0"
+    section = bytearray(40) + b"".join(struct.pack("<I", r) for r in rvas) + strings
+    struct.pack_into("<I", section, 24, len(names))
+    struct.pack_into("<I", section, 32, va + 40)
+    size = (len(section) + 0x1FF) & ~0x1FF
+    section += bytes(size - len(section))
+    head = bytearray(raw)
+    head[0:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, 0x40)
+    head[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HH", head, 0x44, 0x14C, 1)
+    struct.pack_into("<H", head, 0x54, 224)
+    struct.pack_into("<H", head, 0x58, 0x10B)
+    struct.pack_into("<I", head, 0x58 + 96, va)
+    e = 0x58 + 224
+    struct.pack_into("<IIII", head, e + 8, size, va, size, raw)
+    return bytes(head) + bytes(section)
+
+
+# ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
 
 def selftest():
     import tempfile
+    head = ("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,"
+            "State 98 FE,State 98 SE,State ME,State 2000,Why,Approx\r\n")
+
+    def native_of(t, body):
+        path = os.path.join(t, "native.csv")
+        with open(path, "w", newline="") as f:
+            f.write(head + body)
+        return read_native(path)
+
     with tempfile.TemporaryDirectory() as t:
-        native = os.path.join(t, "native.csv")
-        with open(native, "w", newline="") as f:
-            f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
-                    "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,portable,KeX,kernel/wkw120.c,exact,-,-,-,a\r\n"
-                    "NTOSKRNL.EXE,IoTable,absent,present,present,present,present,present,present,portable,KeX,kernel/wdmrtl.c,exact,-,-,-,b\r\n"
-                    "HAL.DLL,HalForm,absent,present,present,present,present,present,present,portable,hal:KfX,kernel/wkw120.c,exact,-,-,-,c\r\n"
-                    "NTOSKRNL.EXE,IoLock,absent,present,present,present,present,present,present,portable,KeX,kernel/remove_lock.c,exact,-,-,-,d\r\n"
-                    "NTOSKRNL.EXE,IoAbsent,absent,absent,absent,absent,absent,absent,absent,system-object,-,-,none,none,none,none,g\r\n")
+        good = ("NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,portable,KeX,kernel/wkw120.c,exact,-,-,-,a,-\r\n"
+                "NTOSKRNL.EXE,IoTable,absent,present,present,present,present,present,present,portable,KeX,kernel/wdmrtl.c,exact,-,-,-,b,-\r\n"
+                "HAL.DLL,HalForm,absent,present,present,present,present,present,present,portable,hal:KfX,kernel/wkw120.c,exact,-,-,-,c,-\r\n"
+                "NTOSKRNL.EXE,IoLock,absent,present,present,present,present,present,present,portable,KeX,kernel/remove_lock.c,exact,-,-,-,d,-\r\n"
+                "NTOSKRNL.EXE,IoApprox,absent,absent,absent,absent,absent,absent,absent,system-object,-,-,none,none,none,none,g,kernel/wkw120opt.c\r\n"
+                "NTOSKRNL.EXE,MmVerify,absent,absent,absent,absent,absent,absent,absent,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,h,kernel/wkw120opt.c\r\n")
         common = os.path.join(t, "common.txt")
         with open(common, "w", newline="") as f:
             f.write("ntoskrnl.exe KeX\r\nhal.dll KfX\r\n")
         out = os.path.join(t, "out")
         os.makedirs(out)
-        rows = read_native(native)
+        rows = native_of(t, good)
         common_rows = read_common(common)
         got = gen(rows, common_rows, out)
-        if got != (4, 2):
+        if got != (7, 2):
             return "counts %r" % (got,)
 
         def text(name):
@@ -286,19 +512,30 @@ def selftest():
 
         with open(os.path.join(out, "wkw120-exports.txt"), "rb") as f:
             exp = f.read()
-        if exp != b"HalForm\r\nIoForm\r\nIoLock\r\nIoTable\r\n":
+        if exp != b"HalForm\r\nIoApprox\r\nIoForm\r\nIoLock\r\nIoTable\r\nMmVerify\r\nIoIsWdmVersionAvailable\r\n":
             return "export list %r" % exp
         if "HalForm=W120X_HalForm @1" not in text("wkw120.def") or \
-           "IoTable=W120X_IoTable @4" not in text("wkw120.def") or \
-           "WkW120Initialize=_WkW120Initialize@0 @5" not in text("wkw120.def"):
+           "IoTable=W120X_IoTable @5" not in text("wkw120.def") or \
+           "IoIsWdmVersionAvailable=W120X_IoIsWdmVersionAvailable @7" not in text("wkw120.def") or \
+           "WkW120Initialize=_WkW120Initialize@0 @8" not in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
-           "jmp     dword [_W120Target + 4*3]" not in text("wkw120x.asm"):
+           "jmp     dword [_W120Target + 4*6]" not in text("wkw120x.asm"):
             return "thunks"
-        if '    { "HalForm", 1, 0 },' not in text("wkw120tab.c") or \
-           '    { "IoTable", 0, 0 },' not in text("wkw120tab.c") or \
-           "PVOID W120Target[4];" not in text("wkw120tab.c"):
+        tab = text("wkw120tab.c")
+        if '    { "HalForm", 1, 0, 0 },' not in tab or \
+           '    { "IoTable", 0, 0, 0 },' not in tab or \
+           '    { "IoApprox", 2, 0, 3 },' not in tab or \
+           '    { "MmVerify", 0, 0, 2 },' not in tab or \
+           '    { "IoIsWdmVersionAvailable", 1, 0, 0 },' not in tab or \
+           "PVOID W120Target[7];" not in tab:
             return "table"
+        if "ULONG WkW120Complete2000 = 1;" not in tab:
+            return "the 2000 set not marked complete"
+        sets = text("wkw120-sets.txt")
+        if "[98 FE] complete=1\r\n" not in sets or "option IoApprox kernel/wkw120opt.c\r\n" not in sets or \
+           "default MmVerify kernel/wdmsvc.c\r\n" not in sets or "option MmVerify kernel/wkw120opt.c\r\n" not in sets:
+            return "sets %r" % sets
         if "__imp__KeX" not in text("wkw120imp.asm") or \
            "dd      1" not in text("wkw120imp.asm") or \
            "_WkW120Imports:" not in text("wkw120imp.asm"):
@@ -306,52 +543,96 @@ def selftest():
         if "LIBRARY ntoskrnl.exe" not in text("ntoskrnl.def") or \
            "LIBRARY hal.dll" not in text("hal.def"):
             return "import defs"
-        # The section 4.4 name is not of this step: an export set that would
-        # hold it alone writes no export.
-        with open(native, "w", newline="") as f:
-            f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
-                    "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,system-object,-,kernel/wkw120.c,exact,exact,exact,exact,e\r\n")
-        if gen(read_native(native), common_rows, out) != (0, 2):
-            return "exported a section 4.4 name"
+        # A section 4.4 name is exported for its 98-family approximation, not
+        # marked In2000, and leaves the 2000 set incomplete.
+        rows = native_of(t, "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,"
+                            "system-object,-,kernel/wkw120.c,none,none,none,exact,e,kernel/wkw120opt.c\r\n")
+        if gen(rows, common_rows, out) != (2, 2):
+            return "did not export a section 4.4 name"
+        if '    { "IoFreeErrorLogEntry", 2, 0, 1 },' not in text("wkw120tab.c") or \
+           "ULONG WkW120Complete2000 = 0;" not in text("wkw120tab.c"):
+            return "the section 4.4 name's row %r" % text("wkw120tab.c")
+        # A name with no form and no approximation is refused.
+        rows = native_of(t, "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,"
+                            "system-object,-,kernel/wkw120.c,exact,exact,exact,exact,e,-\r\n")
+        if not _refused(gen, rows, common_rows, out):
+            return "took a section 4.4 name with no approximation"
+        # A held name is bound on no 98-family system and leaves its set
+        # incomplete.
+        rows = native_of(t, "NTOSKRNL.EXE,KeReadStateEvent,absent,absent,absent,present,present,present,present,"
+                            "system-object,-,kernel/wkw120.c,exact,exact,exact,-,r,-\r\n")
+        gen(rows, common_rows, out)
+        if "[98 FE] complete=0\r\n" not in text("wkw120-sets.txt") or \
+           "KeReadStateEvent" in text("wkw120-sets.txt"):
+            return "a held name bound or its set complete"
         # The wdmcpu.c name is a form of wkw120.c and is exported.
-        with open(native, "w", newline="") as f:
-            f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
-                    "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f\r\n")
-        if gen(read_native(native), common_rows, out) != (1, 2):
+        rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
+                            "portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f,-\r\n")
+        if gen(rows, common_rows, out) != (2, 2):
             return "did not export a wdmcpu.c name"
         # An Over name outside the common set is refused.
-        with open(native, "w", newline="") as f:
-            f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
-                    "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,portable,KeMissing,kernel/wkw120.c,exact,-,-,-,a\r\n")
-        try:
-            gen(read_native(native), common_rows, out)
-        except GenError:
-            pass
-        else:
+        rows = native_of(t, "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,"
+                            "portable,KeMissing,kernel/wkw120.c,exact,-,-,-,a,-\r\n")
+        if not _refused(gen, rows, common_rows, out):
             return "took an Over name outside the common set"
-        # The tracked native.csv: the export set holds every name the VxD's
-        # list generator (installer/wkw120list.py, read here without its
-        # further entries) registers from WKW120.SYS on the 98 family, and the
-        # whole set is the 76 of record 0042 (every exact or partial name on
-        # some family less the five of section 4.4).
-        tracked = read_native(NATIVE)
-        tracked_common = read_common(COMMON)
-        exported = [n for n, r in exported_rows(tracked) if kind_of(n, r["Tree"]) is not None]
-        sys.path.insert(0, HERE)
-        try:
-            import wkw120list
-        finally:
-            sys.path.pop(0)
-        # The default names; the option names and IoIsWdmVersionAvailable's
-        # level entry are record 0042's step 2, not exported yet.
-        names98 = [e["name"] for e in wkw120list.names(NATIVE, None)
-                   if not e["flags"] & (wkw120list.W120_OPTION | wkw120list.W120_LEVEL)]
-        if len(exported) != 76:
-            return "the export set is %d names, not 76" % len(exported)
-        if len(names98) != 75 or any(n not in exported for n in names98):
-            return "the 98-family names are not all exported"
-        gen(tracked, tracked_common, out)
+        # A set name the export list lacks is refused.
+        rows = native_of(t, good)
+        names = [n for n, r in exported_rows(rows)] + [LEVEL]
+        if not _refused(binding_sets, rows, [n for n in names if n != "IoApprox"]):
+            return "took a set name not exported"
+    # The tracked native.csv: the export set holds every name the VxD's
+    # list generator (installer/wkw120list.py, read here without its further
+    # entries) registers from WKW120.SYS on the 98 family, the option names
+    # and the level entry among them, and the whole set is the 126 names of
+    # native.csv (each exact, partial or approximated on some family) and the
+    # level name (record 0042, sections 4.2 and 4.3). No system is complete:
+    # the held names keep the 98 family's sets open, and the section 4.4
+    # names, with no 2000 form in this step, the 2000 set.
+    tracked = read_native(NATIVE)
+    tracked_common = read_common(COMMON)
+    exported = [n for n, r in exported_rows(tracked)] + [LEVEL]
+    sys.path.insert(0, HERE)
+    try:
+        import wkw120list
+    finally:
+        sys.path.pop(0)
+    if set(wkw120list.WAIT_READING) != HELD98:
+        return "the held names differ from installer/wkw120list.py's"
+    names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
+    if len(exported) != 127:
+        return "the export set is %d names, not 127" % len(exported)
+    if len(names98) != 126 or any(n not in exported for n in names98):
+        return "the 98-family names are not all exported"
+    sets = binding_sets(tracked, exported)
+    if any(sets[s][2] for s in SYSTEMS):
+        return "a system marked complete while a held or unsupplied name is absent there"
+    if len([n for n in sets["2000"][1] if sets["2000"][1][n] == APPROX_FILE]) != 26:
+        return "the 2000 option names are not 26"
+    # The linked image's check: an image exporting the list and the private
+    # exports taken; one missing a listed name, one with a name not listed,
+    # and one with no export directory refused.
+    private = [name for name, _ in PRIVATE]
+    if check_image(synthetic_image(exported + private), exported) is not None:
+        return "an image exporting the list refused"
+    if image_exports(synthetic_image(["A", "Bc"])) != ["A", "Bc"]:
+        return "the export directory misread"
+    if check_image(synthetic_image([n for n in exported if n != "CmRegisterCallback"] + private), exported) is None:
+        return "an image missing a listed name taken"
+    if check_image(synthetic_image(exported + private + ["Extra"]), exported) is None:
+        return "an image with a name not listed taken"
+    if check_image(synthetic_image([]), exported) is None:
+        return "an image with no export taken"
+    with tempfile.TemporaryDirectory() as t:
+        gen(tracked, tracked_common, t)
     return None
+
+
+def _refused(fn, *args):
+    try:
+        fn(*args)
+    except GenError:
+        return True
+    return False
 
 
 def main(argv):
@@ -366,7 +647,21 @@ def main(argv):
     ap.add_argument("--native", default=NATIVE)
     ap.add_argument("--common", default=COMMON)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--check-image")
     a = ap.parse_args(argv[1:])
+    if a.check_image:
+        try:
+            with open(os.path.join(a.out, "wkw120-exports.txt"), encoding="ascii") as f:
+                listed = [line.strip() for line in f if line.strip()]
+            with open(a.check_image, "rb") as f:
+                failed = check_image(f.read(), listed)
+        except (OSError, GenError) as e:
+            failed = str(e)
+        if failed:
+            print("mkw120sys: %s does not export the list: %s" % (a.check_image, failed))
+            return 1
+        print("mkw120sys: %s exports the %d listed names and the private exports" % (a.check_image, len(listed)))
+        return 0
     try:
         os.makedirs(a.out, exist_ok=True)
         names, imports = gen(read_native(a.native), read_common(a.common), a.out)
