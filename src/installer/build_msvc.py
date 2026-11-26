@@ -920,6 +920,7 @@ class Build:
         self.kitload_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
+
     def group_wkwltest(self):
         """WKWLTEST.SYS, the test miniport of the supplicant's emulator
         readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
