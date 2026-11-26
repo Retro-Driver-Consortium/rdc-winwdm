@@ -250,9 +250,32 @@ def check_installers(t, fail):
         fail("desktop.nsi: NdisCleanup does not delete %s" % name)
 
 
+def check_host(t, fail):
+    """desktop.nsi's host service: the NT install registers WDMHOST, marks a
+    service it made in the ARP key, and both the rollback and the uninstaller
+    unregister it only when the mark is set (a service already there is left
+    as found and not marked)."""
+    nsi = t["nsi"]
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0' not in nsi:
+        fail("desktop.nsi: the NT install does not register the host service")
+    if 'StrCmp $0 1 host_service_kept' not in nsi:
+        fail("desktop.nsi: a host service already there is not left unmarked")
+    if 'WriteRegStr HKLM "${ARP}" "HostService" "1"' not in nsi:
+        fail("desktop.nsi: a host service this kit made is not marked in the ARP key")
+    rollback = nsi_block(nsi, "  rollback:", "  failed:")
+    uninstall = nsi_block(nsi, 'Section "Uninstall"', "SectionEnd")
+    for where, block in (("rollback", rollback), ("uninstaller", uninstall)):
+        if 'ReadRegStr $9 HKLM "${ARP}" "HostService"' not in block:
+            fail("desktop.nsi: the %s does not read the host-service mark" % where)
+        if 'StrCmp $9 "1" 0' not in block:
+            fail("desktop.nsi: the %s does not unregister the host only when marked" % where)
+        if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in block:
+            fail("desktop.nsi: the %s does not unregister the host service" % where)
+
+
 def run(t):
     problems = []
-    for check in (check_oemsetup, check_wkndis95, check_installers):
+    for check in (check_oemsetup, check_wkndis95, check_installers, check_host):
         check(t, problems.append)
     return problems
 
@@ -295,6 +318,10 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
+    ("the host register call dropped", "nsi", '    ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0\r\n', ""),
+    ("the created host service not marked", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"', 'WriteRegStr HKLM "${ARP}" "HostService" "0"'),
+    ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $9 "1" 0 rollback_host_kept', 'StrCmp $9 "0" 0 rollback_host_kept'),
+    ("the uninstaller unregisters the host unmarked", "nsi", 'StrCmp $9 "1" 0 host_removed', 'StrCmp $9 "0" 0 host_removed'),
 )
 
 

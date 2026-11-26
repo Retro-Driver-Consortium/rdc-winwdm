@@ -151,6 +151,19 @@ Section "WDM software driver and WINWDM Info"
     File "../build/STREAM.SYS"
     SetOutPath "$INSTDIR"
     IfErrors failed
+    ; The host's service, so that a package that needs Services\WDMHOST (as
+    ; rdc-usb-windows does) can install over this kit. A service this kit
+    ; made is marked in the ARP key, so only it is removed on rollback or
+    ; uninstall; a service already there is left as found and not marked.
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register' $0
+    IfErrors failed
+    StrCmp $0 0 host_service_made
+    StrCmp $0 1 host_service_kept
+      Goto failed
+  host_service_made:
+    WriteRegStr HKLM "${ARP}" "HostService" "1"
+    IfErrors failed
+  host_service_kept:
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
     IfErrors failed
     StrCmp $0 0 +2
@@ -181,6 +194,16 @@ Section "WDM software driver and WINWDM Info"
   Goto finished
   rollback:
     Delete "$DESKTOP\WINWDM Info.lnk"
+    ${If} ${IsNT}
+      ClearErrors
+      ReadRegStr $9 HKLM "${ARP}" "HostService"
+      IfErrors rollback_host_kept
+      StrCmp $9 "1" 0 rollback_host_kept
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+      StrCmp $0 0 rollback_host_kept
+        Abort "The host service could not be removed. Driver files were retained."
+      rollback_host_kept:
+    ${EndIf}
     DeleteRegKey HKLM "${ARP}"
     ${If} ${IsNT}
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
@@ -532,6 +555,19 @@ Section "Uninstall"
     StrCmp $1 $0 info_closed close_info
   info_closed:
   ${If} ${IsNT}
+    ; Remove the host service this kit marked as its own, before its files
+    ; go. A service another install made is left, as is the file beside it.
+    ClearErrors
+    ReadRegStr $9 HKLM "${ARP}" "HostService"
+    IfErrors host_removed
+    StrCmp $9 "1" 0 host_removed
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+    IfErrors host_keep
+    StrCmp $0 0 host_removed
+    host_keep:
+      Abort "The host service could not be removed. The kit was retained."
+    host_removed:
     ClearErrors
     ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
     IfErrors keep
