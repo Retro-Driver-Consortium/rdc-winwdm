@@ -96,3 +96,22 @@ The image copy of `WKNDIS31.SYS` (record 0030, section 3.7a) was run on the buil
 ## 5. Not run
 
 Any guest reading: on NT 3.50, 3.51 and 4.0 `WKNDIS3.SYS` loaded by the system's NDIS, claiming an adapter `WKNDIS.SYS` hosts and passing traffic; on NT 3.1 `WKNDIS31.SYS` running from its copy and doing the same (record 0030, section 5; task 6.7). The translators' INFs are not written (task 7.4), so neither can be installed by a system's network setup yet. The translators' fronts (`wkn3mini.c`, `wkn31mac.c`, `wkntrnt.c`) are compiled and linked only; no host test runs them.
+
+## 6. A media change on a full ring, and the start without the timer (questions 286 and 287)
+
+Record 0030, section 3.7a, after its independent review: a media connect or disconnect that finds the ring full is kept late and put into the ring at the first room (`mediaLocked` and `mediaLateLocked` in `src/ndis/wkntr.c`), and `WkTrStart` gives what the issuer left past its share itself while it waits for the claim's answers, instead of waiting for the translator's timer.
+
+Scenarios added to `src/qa/wkntr_test.c`: start-no-timer (the fake system's sleep runs no timer; the start succeeds with the five queries given and no sleep; a minute of sleeps with no timer marks the run stuck and fails it), media-full-ring (sixteen frames, then a withdrawal: the disconnect given after the sixteen and once; the return's connect; the ring filled again with a status last, the disconnect given after it, then a connect). start-wait now reads five sleeps for the claim and none for the fifth query (`5 * 250` ms; before, `5 * 250 + 10`).
+
+Run: `wkntr_test: 2172 checks, 0 failures`.
+
+Altered copies of `src/ndis/wkntr.c`, each outside the tree, built with the tree's test (GCC, `-Wall -Wextra`) and run:
+
+| Copy | Caught by |
+|---|---|
+| a media change on a full ring not kept late | media-full-ring (7 failures) |
+| the late state never put into the ring | media-full-ring (7 failures) |
+| the start waiting for the timer for what the issuer left | start-wait, start-no-timer (2 failures) |
+| the rest of a share never given (the earlier copy of section 2, read again) | withdraw-return, and stop-race, where the run ended |
+
+Not read: whether the systems' NDIS runs a serialized miniport's timer during its initialization; the start no longer rests on it.

@@ -51,6 +51,8 @@ typedef struct {
     WKN_CLIENT Client;
     WKN_MINIPORT_TIMER Timer;
     int TimerArmed;
+    int TimerRunning;                    /* its function between entry and return */
+    int Halted;                          /* a firing after the halt returns at once */
     volatile int Withdrawn;
     /* Sends, oldest first: a ring of SendCount from SendHead. */
     W95SEND Send[W95_SENDS];
@@ -266,23 +268,31 @@ static void finishRequest(W95A *a, W95STATUS status, unsigned long done, unsigne
 }
 
 /* Takes what the host's callbacks queued, in order, and gives it to the
- * system's NDIS. */
-static void drain(W95A *a)
+ * system's NDIS. The timer's pass (timer set) stops giving anything once the
+ * halt has run, also when the halt came from inside one of its own calls
+ * into the system: the halt's own pass has then given the rest, and the
+ * system's block may be gone when the halt returns. */
+static void drain(W95A *a, int timer)
 {
     int received = 0;
     void *filter;
     for (;;) {
         W95EVENT e;
         int statusDone = 0, resources = 0;
-        unsigned long flags = Wkn95Lock();
+        unsigned long flags;
+        if (timer && a->Halted) return;
+        flags = Wkn95Lock();
         if (!a->EventCount) {
             statusDone = a->StatusDone;
             a->StatusDone = 0;
             if (a->Starved && a->SendCount < W95_SENDS) { a->Starved = 0; resources = 1; }
             Wkn95Unlock(flags);
+            if (timer && a->Halted) return;
             if (received && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
                 EthFilterDprIndicateReceiveComplete(filter);
+            if (timer && a->Halted) return;
             if (statusDone) NdisMIndicateStatusComplete(a->Handle);
+            if (timer && a->Halted) return;
             if (resources) NdisMSendResourcesAvailable(a->Handle);
             return;
         }
@@ -341,10 +351,17 @@ static void W95API timerFunction(void *system1, void *context, void *system2, vo
 {
     W95A *a = context;
     unsigned long flags = Wkn95Lock();
+    int halted;
     (void)system1; (void)system2; (void)system3;
     a->TimerArmed = 0;                   /* what is queued from here on sets it again */
+    halted = a->Halted;
+    if (!halted) a->TimerRunning = 1;
     Wkn95Unlock(flags);
-    drain(a);
+    if (halted) return;                  /* a firing the halt's cancel did not stop: its record kept, nothing given */
+    drain(a, 1);
+    flags = Wkn95Lock();
+    a->TimerRunning = 0;
+    Wkn95Unlock(flags);
 }
 
 /* ------------------------------------------------------------ finding the host and the node */
@@ -514,12 +531,25 @@ static void W95API mpHalt(void *context)
     W95A *a = context;
     W95BOOL cancelled = 0;
     unsigned long flags;
+    int keep;
     /* No callback after this; the completions of what is still in the
      * host are dropped there and given to the system here, failed
      * (question 270). */
     a->Host->Release(a->Instance);
+    flags = Wkn95Lock();
+    a->Halted = 1;
+    Wkn95Unlock(flags);
     NdisMCancelTimer(&a->Timer, &cancelled);
-    drain(a);
+    /* The timer's function running now (whatever the cancel stopped, a
+     * firing set again meanwhile among it), or a firing set that the cancel
+     * did not stop, still reaches the record: it is then kept, not freed,
+     * as the NT translators keep theirs (record 0030, sections 3.7 and
+     * 3.7a; question 285). None running, and the firing set stopped or
+     * none set: freed. */
+    flags = Wkn95Lock();
+    keep = a->TimerRunning || (!cancelled && a->TimerArmed);
+    Wkn95Unlock(flags);
+    drain(a, 0);
     flags = Wkn95Lock();
     {
         unsigned i;
@@ -532,7 +562,7 @@ static void W95API mpHalt(void *context)
     completeSendsInOrder(a);
     if (a->RequestPending) finishRequest(a, WKN_FAILURE, 0, 0);
     if (a->ResetPending) { a->ResetPending = 0; NdisMResetComplete(a->Handle, WKN_FAILURE, 0); }
-    NdisFreeMemory(a, sizeof(*a), 0);
+    if (!keep) NdisFreeMemory(a, sizeof(*a), 0);
 }
 
 static W95STATUS W95API mpSend(void *context, WKN_PACKET *packet, unsigned flags)

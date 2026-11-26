@@ -165,6 +165,9 @@ typedef struct WKT {
     WKT_ENTRY Ring[WKT_RING];
     unsigned RingHead, RingCount;
     unsigned char ResourcesDue, ResetDue, ResetOwned, Draining, DrainAgain;
+    /* a change of the media state that found the ring full: the state as it
+     * then is given once the ring has room, never dropped (question 286) */
+    unsigned char MediaLate;
     /* a reset whose call to the host has not returned, and a ResetDone or
      * withdrawal that came meanwhile, taken only if the call answers pending */
     unsigned char ResetIssuing, ResetEarly;
