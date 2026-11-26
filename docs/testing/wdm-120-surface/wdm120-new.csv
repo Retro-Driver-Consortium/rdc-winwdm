@@ -1,0 +1,113 @@
+Module,Name,WINWDM.386 stage 2,VMM class,NT 3.1,NT 3.5,NT 3.51,NT 4.0,Host class,Why
+NTOSKRNL.EXE,CmRegisterCallback,missing,moderate,missing,missing,missing,missing,hard,the VMM backend serves its own registry; the NT kernel has no Cm callback list
+NTOSKRNL.EXE,CmUnRegisterCallback,missing,moderate,missing,missing,missing,missing,hard,as CmRegisterCallback
+NTOSKRNL.EXE,ExAcquireResourceExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExAcquireResourceSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExAcquireSharedStarveExclusive,missing,moderate,host,host,system,system,supplied,an executive-resource acquire form over the VMM's resource
+NTOSKRNL.EXE,ExAcquireSharedWaitForExclusive,missing,moderate,host,system,system,system,supplied,as ExAcquireSharedStarveExclusive
+NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,missing,trivial,missing,missing,missing,missing,trivial,a tagged pool allocation; priority only weighs under low memory
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,missing,trivial,host,system,system,system,supplied,a state change on the VMM's resource
+NTOSKRNL.EXE,ExDeleteResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExFreePoolWithTag,yes,supplied,host,host,host,host,supplied,supplied by both
+NTOSKRNL.EXE,ExGetExclusiveWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExGetSharedWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExInitializeResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExIsProcessorFeaturePresent,missing,trivial,host,host,host,system,supplied,a feature query; a constant answer
+NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExLocalTimeToSystemTime,missing,moderate,system,system,system,system,supplied,pure time-zone arithmetic with the DST rule
+NTOSKRNL.EXE,ExReinitializeResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExReleaseResourceForThreadLite,missing,moderate,host,system,system,system,supplied,release on behalf of a thread over the VMM's resource
+NTOSKRNL.EXE,ExReleaseResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExSetResourceOwnerPointer,missing,trivial,host,host,host,system,supplied,a field of the VMM's resource
+NTOSKRNL.EXE,ExSystemTimeToLocalTime,missing,moderate,system,system,system,system,supplied,as ExLocalTimeToSystemTime
+NTOSKRNL.EXE,ExVerifySuite,missing,trivial,missing,missing,missing,missing,trivial,no suite is verified on these systems; a fixed answer
+NTOSKRNL.EXE,InterlockedPopEntrySList,missing,trivial,host,host,host,host,supplied,one processor; the run time already has interlocked lists
+NTOSKRNL.EXE,InterlockedPushEntrySList,missing,trivial,host,host,host,host,supplied,as InterlockedPopEntrySList
+NTOSKRNL.EXE,IoCreateSynchronizationEvent,missing,trivial,system,system,system,system,supplied,the notification event's code with another initial state
+NTOSKRNL.EXE,IoCsqInitialize,missing,trivial,missing,missing,missing,missing,trivial,kernel/csq.c exists and is host-tested; table or link entry
+NTOSKRNL.EXE,IoCsqInsertIrp,missing,trivial,missing,missing,missing,missing,trivial,as IoCsqInitialize
+NTOSKRNL.EXE,IoCsqRemoveIrp,missing,trivial,missing,missing,missing,missing,trivial,as IoCsqInitialize
+NTOSKRNL.EXE,IoCsqRemoveNextIrp,missing,trivial,missing,missing,missing,missing,trivial,as IoCsqInitialize
+NTOSKRNL.EXE,IoForwardIrpSynchronously,missing,trivial,host,host,host,host,supplied,"an event, a completion routine and a wait"
+NTOSKRNL.EXE,IoFreeErrorLogEntry,missing,trivial,missing,missing,missing,missing,trivial,the VMM allocates error-log entries; the host's log is a line
+NTOSKRNL.EXE,IoGetInitialStack,missing,trivial,host,system,system,system,supplied,the current stack's base
+NTOSKRNL.EXE,IoGetStackLimits,missing,trivial,host,host,host,system,supplied,the current thread's stack bounds
+NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,missing,moderate,host,host,host,host,supplied,the notice queue and PnP thread winwdm already has
+NTOSKRNL.EXE,IoReuseIrp,yes,supplied,missing,missing,missing,missing,trivial,kernel/irp.c exists; link and table entry
+NTOSKRNL.EXE,IoSetCompletionRoutineEx,missing,trivial,host,host,host,host,supplied,no unload on the VMM; a wrapper over the completion routine
+NTOSKRNL.EXE,IoSetStartIoAttributes,missing,trivial,missing,missing,missing,missing,trivial,bits in the device object's flags
+NTOSKRNL.EXE,IoWMIDeviceObjectToInstanceName,missing,trivial,missing,missing,missing,missing,trivial,nothing collects WMI here; a failing or naming stub
+NTOSKRNL.EXE,IoWMIExecuteMethod,missing,trivial,missing,missing,missing,missing,trivial,"a failing stub, as record 0005's WMI design"
+NTOSKRNL.EXE,IoWMIHandleToInstanceName,missing,trivial,missing,missing,missing,missing,trivial,a failing or naming stub
+NTOSKRNL.EXE,IoWMIOpenBlock,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMIQueryAllData,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMIQueryAllDataMultiple,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMIQuerySingleInstance,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMIQuerySingleInstanceMultiple,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMISetNotificationCallback,missing,trivial,missing,missing,missing,missing,trivial,a stub
+NTOSKRNL.EXE,IoWMISetSingleInstance,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,IoWMISetSingleItem,missing,trivial,missing,missing,missing,missing,trivial,a failing stub
+NTOSKRNL.EXE,KeAcquireInterruptSpinLock,yes,supplied,missing,missing,missing,missing,moderate,the interrupt object's lock at its DIRQL
+NTOSKRNL.EXE,KeAreApcsDisabled,missing,trivial,missing,missing,missing,missing,trivial,a query of the current thread's APC state
+NTOSKRNL.EXE,KeDeregisterBugCheckCallback,missing,moderate,host,system,system,system,supplied,a list kept for the backend's fatal path
+NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,missing,trivial,missing,missing,missing,missing,trivial,a constant
+NTOSKRNL.EXE,KeQueryRuntimeThread,missing,hard,missing,missing,missing,missing,hard,needs per-thread runtime accounting no kernel here keeps
+NTOSKRNL.EXE,KeReadStateEvent,yes,supplied,system,system,system,system,supplied,supplied by the system and the VMM backend
+NTOSKRNL.EXE,KeRegisterBugCheckCallback,missing,moderate,host,system,system,system,supplied,as KeDeregisterBugCheckCallback
+NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,missing,missing,missing,missing,moderate,as KeAcquireInterruptSpinLock
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,missing,trivial,missing,missing,missing,missing,trivial,the device queue the backend already has
+NTOSKRNL.EXE,MmAddVerifierThunks,missing,trivial,missing,missing,missing,missing,trivial,no verifier; a stub
+NTOSKRNL.EXE,MmAdvanceMdl,missing,moderate,missing,missing,missing,missing,moderate,"MDL byte offset and length, page arithmetic"
+NTOSKRNL.EXE,MmAllocateMappingAddress,missing,hard,missing,missing,missing,missing,hard,reserved system address space neither kernel exposes
+NTOSKRNL.EXE,MmAllocatePagesForMdl,missing,hard,missing,missing,missing,missing,hard,physical pages for an MDL; no such kernel service
+NTOSKRNL.EXE,MmFreeMappingAddress,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
+NTOSKRNL.EXE,MmFreePagesFromMdl,missing,hard,missing,missing,missing,missing,hard,as MmAllocatePagesForMdl
+NTOSKRNL.EXE,MmIsDriverVerifying,missing,trivial,missing,missing,missing,missing,trivial,no verifier; FALSE
+NTOSKRNL.EXE,MmIsVerifierEnabled,missing,trivial,missing,missing,missing,missing,trivial,no verifier; FALSE
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,missing,hard,missing,missing,missing,missing,hard,needs the reserved mapping address space
+NTOSKRNL.EXE,MmProtectMdlSystemAddress,missing,trivial,missing,missing,missing,missing,trivial,a stub: no page protection to change
+NTOSKRNL.EXE,MmUnmapReservedMapping,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
+NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,missing,trivial,missing,missing,missing,missing,trivial,no security on these systems; a stub
+NTOSKRNL.EXE,ObGetObjectSecurity,missing,moderate,missing,missing,missing,system,moderate,object security is absent below NT 4.0; a null answer
+NTOSKRNL.EXE,ObLogSecurityDescriptor,missing,trivial,missing,missing,missing,missing,trivial,no security; a stub
+NTOSKRNL.EXE,ObReferenceSecurityDescriptor,missing,trivial,missing,missing,missing,missing,trivial,no security; a stub
+NTOSKRNL.EXE,ObReleaseObjectSecurity,missing,moderate,missing,missing,missing,system,moderate,as ObGetObjectSecurity
+NTOSKRNL.EXE,PoRequestShutdownEvent,missing,moderate,missing,missing,missing,missing,moderate,the shutdown notification the backends already have
+NTOSKRNL.EXE,RtlAreBitsClear,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c exists and is host-tested
+NTOSKRNL.EXE,RtlAreBitsSet,missing,trivial,system,system,system,system,supplied,as RtlAreBitsClear
+NTOSKRNL.EXE,RtlClearAllBits,missing,trivial,system,system,system,system,supplied,as RtlAreBitsClear
+NTOSKRNL.EXE,RtlClearBit,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlClearBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlCreateSecurityDescriptor,missing,moderate,system,system,system,system,supplied,a pure security-descriptor builder
+NTOSKRNL.EXE,RtlFindClearBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlFindClearBitsAndSet,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlFindClearRuns,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlFindFirstRunClear,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlFindLastBackwardRunClear,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlFindLeastSignificantBit,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlFindLongestRunClear,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlFindSetBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlFindSetBitsAndClear,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlHashUnicodeString,missing,trivial,host,host,host,host,supplied,a string hash
+NTOSKRNL.EXE,RtlInitializeBitMap,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlInt64ToUnicodeString,missing,trivial,host,host,host,host,supplied,the run time's formatter
+NTOSKRNL.EXE,RtlLengthSecurityDescriptor,missing,moderate,system,system,system,system,supplied,a pure walk of a security descriptor
+NTOSKRNL.EXE,RtlNumberOfClearBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlNumberOfSetBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlPrefetchMemoryNonTemporal,missing,trivial,missing,missing,missing,missing,trivial,"a prefetch, or nothing"
+NTOSKRNL.EXE,RtlSetAllBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlSetBit,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlSetBits,missing,trivial,system,system,system,system,supplied,kernel/bitmap.c
+NTOSKRNL.EXE,RtlSetDaclSecurityDescriptor,missing,moderate,system,system,system,system,supplied,a pure security-descriptor edit
+NTOSKRNL.EXE,RtlTestBit,missing,trivial,missing,missing,missing,missing,trivial,kernel/bitmap.c; table or link entry
+NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,a pure validation walk
+NTOSKRNL.EXE,RtlValidSecurityDescriptor,missing,moderate,system,system,system,system,supplied,a pure validation walk
+NTOSKRNL.EXE,WmiQueryTraceInformation,missing,trivial,missing,missing,missing,missing,trivial,no trace session; a stub
+NTOSKRNL.EXE,WmiTraceMessage,missing,trivial,missing,missing,missing,missing,trivial,a debug line
+NTOSKRNL.EXE,WmiTraceMessageVa,missing,trivial,missing,missing,missing,missing,trivial,a debug line
+NTOSKRNL.EXE,ZwDeleteValueKey,yes,supplied,system,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ZwFlushKey,missing,trivial,system,system,system,system,supplied,no hive to flush; a no-op
+NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,missing,moderate,system,system,system,system,supplied,symbolic links in the VMM's flat namespace
+NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,missing,moderate,system,system,system,system,supplied,as ZwOpenSymbolicLinkObject
+NTOSKRNL.EXE,ZwSetInformationFile,missing,moderate,missing,system,system,system,hard,the VMM's file worker can take a subset; NT 3.1 lacks the service
