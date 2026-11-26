@@ -12,7 +12,7 @@ The first check compiled the script after the Windows 95 `PORTCLS.SYS` was place
 |---|---|---|---|---|---|---|
 | First | 22 dummy files | Plain | 0 | 57,909 bytes | 4 | 1 (1 required) |
 | First | 22 dummy files | `/DWITH_NDIS` | 0 | 60,560 bytes | 5 | 2 (1 required) |
-| Second | 22 dummy files at the `build/` paths, the two INFs of `src/ndis` | Plain | 0 | 57,914 bytes | 4 | 1 (1 required) |
+| Second | 24 dummy files at the `build/` paths, the two INFs of `src/ndis` | Plain | 0 | 57,914 bytes | 4 | 1 (1 required) |
 | Second | as above | `/DWITH_NDIS` | 0 | 66,034 bytes | 5 | 2 (1 required) |
 
 The extra page and section of each NDIS build are the components page and the NDIS section, which is marked off by default (`/o`, script line 193); the installer was not shown, so the page itself was not seen. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.

@@ -50,7 +50,13 @@ def fail(message):
 
 def link(src, dst):
     if os.name == "nt":
-        p = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src],
+        # cmd reads & ^ and % in an unquoted path as its own syntax: quote
+        # both paths, and refuse the two characters quoting does not cover.
+        for path in (src, dst):
+            if '"' in path or "%" in path:
+                fail("cannot link %s to %s: a path holds a quote or a percent sign" % (dst, src))
+        p = subprocess.run('cmd /s /c "mklink /J "%s" "%s""'
+                           % (os.path.normpath(dst), os.path.normpath(src)),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode:
             fail("cannot link %s to %s: %s" % (dst, src, p.stdout.decode("latin-1").strip()))
