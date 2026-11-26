@@ -70,9 +70,9 @@ Record 0030, section 3.7, after its independent review: the halt marks the insta
 
 Cases added to `src/qa/wkn95_test.c`, `halting`, the fake `NdisMCancelTimer` able to miss a firing (it answers `FALSE` and leaves the firing set): nothing set and the cancel stopping nothing, the record freed; a send's completion queued and the cancel missing the firing, the record kept, the completion given by the halt, and the late firing giving nothing; the halt made from inside the timer's function (from the fake `NdisMIndicateStatus`) with the cancel missing nothing set, the record kept for the function still running; the same with a status posted first, so that the timer is set again while its function runs and the cancel stops that firing, the record still kept.
 
-The halt made from inside a status the timer's function gives after a frame, with a status completion still queued: once the halt returns, the function gives the system nothing more (no completion of the frame's batch, no status completion; the timer's pass of `drain` checks the halt after each call into the system). The test records what the system had been given when the halt returned and requires it unchanged at the end.
+The halt made from inside a status the timer's function gives after a frame, with a status completion still queued: once the halt returns, the function gives the system nothing more (no completion of the frame's batch, no status completion; the timer's pass of `drain` checks the halt after each call into the system); and the halt inside the completion of the frames' batch, with a status completion still to give, which is not given. The halt inside the status completion, with the send resources still to announce, has the same check and no case of its own. The test records what the system had been given when the halt returned and requires it unchanged at the end.
 
-Run: `wkn95_test: 1754 checks, 0 failures`.
+Run: `wkn95_test: 1795 checks, 0 failures`.
 
 Altered copies of `src/ndis/wkn95.c`, each outside the tree, built with the tree's test (GCC, `-Wall -Wextra`) and run:
 

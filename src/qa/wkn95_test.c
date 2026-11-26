@@ -142,7 +142,17 @@ void NdisMIndicateStatus(W95HANDLE h, W95STATUS s, void *b, unsigned l)
         inNdis = 1;
     }
 }
-void NdisMIndicateStatusComplete(W95HANDLE h) { CHECK(h == &block); give(G_STATUSDONE, 0, 0, 0, 0); }
+static int haltInDone;                   /* the halt comes inside the completion of a batch the timer's function gives: 1 receive, 2 status */
+static void haltFrom(int which)
+{
+    if (haltInDone != which) return;
+    haltInDone = 0;
+    inNdis = 0;
+    halt();
+    givenAtHalt = givenCount;
+    inNdis = 1;
+}
+void NdisMIndicateStatusComplete(W95HANDLE h) { CHECK(h == &block); give(G_STATUSDONE, 0, 0, 0, 0); haltFrom(2); }
 
 /* A fake NDIS_BUFFER: Next first, as both NT's MDL and Windows 95's buffer
  * have it. */
@@ -176,7 +186,7 @@ void EthFilterDprIndicateReceive(void *f, W95HANDLE ctx, char *address, void *he
         transferCount = done;
     }
 }
-void EthFilterDprIndicateReceiveComplete(void *f) { CHECK(f == &filter); give(G_RXDONE, 0, 0, 0, 0); }
+void EthFilterDprIndicateReceiveComplete(void *f) { CHECK(f == &filter); give(G_RXDONE, 0, 0, 0, 0); haltFrom(1); }
 void NdisWriteErrorLogEntry(W95HANDLE h, unsigned long code, unsigned long count, ...)
 {
     va_list v;
@@ -746,6 +756,26 @@ static void halting(void)
     givenAtHalt = 0;
     fire();
     CHECK(released && !haltInStatus && allocations == before + 1);
+    CHECK(givenAtHalt >= 2 && givenCount == givenAtHalt);
+    CHECK(!ndisOutside);
+
+    /* The halt inside the completion of the frames' batch, a status
+     * completion still to give: it is not given. */
+    freshWorld();
+    before = allocations;
+    CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
+    {
+        unsigned char frame[60];
+        memset(frame, 0, sizeof(frame));
+        transferBytes = 0;
+        client.Receive(client.Context, frame, sizeof(frame));
+    }
+    client.StatusComplete(client.Context);
+    cancelMisses = 1;
+    haltInDone = 1;
+    givenAtHalt = 0;
+    fire();
+    CHECK(released && !haltInDone && allocations == before + 1);
     CHECK(givenAtHalt >= 2 && givenCount == givenAtHalt);
     CHECK(!ndisOutside);
 }

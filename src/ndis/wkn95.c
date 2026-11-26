@@ -290,7 +290,9 @@ static void drain(W95A *a, int timer)
             if (timer && a->Halted) return;
             if (received && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
                 EthFilterDprIndicateReceiveComplete(filter);
+            if (timer && a->Halted) return;
             if (statusDone) NdisMIndicateStatusComplete(a->Handle);
+            if (timer && a->Halted) return;
             if (resources) NdisMSendResourcesAvailable(a->Handle);
             return;
         }
