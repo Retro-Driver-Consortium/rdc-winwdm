@@ -56,7 +56,7 @@ build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kerne
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
-build/vmm_reg_test: kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
+build/vmm_reg_test: kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
 build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@

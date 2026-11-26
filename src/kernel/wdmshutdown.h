@@ -27,7 +27,24 @@ typedef struct {
     VOID (*Log)(PVOID);
 } WK_SHUTDOWN_OPS;
 
-static NTSTATUS WkShutdownRequest(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops,
+#define WK_SHUTDOWN_GROUP_MAX 64
+
+/* The shutdown clock, pure for the test: the tick count in 100 ns where it
+ * is given, else the performance counter from its base converted to 100 ns
+ * (whole seconds and the remainder apart, so the 10^7 scale cannot overflow
+ * 64 bits). The system time is not used: it can move backwards. */
+static __inline ULONGLONG WkShutdownClock(BOOLEAN haveTick, ULONGLONG tick, ULONGLONG increment,
+    ULONGLONG counter, ULONGLONG frequency, ULONGLONG *base)
+{
+    ULONGLONG whole, rem;
+    if (haveTick) return tick * increment;
+    if (!*base) *base = counter;
+    whole = (counter - *base) / frequency;
+    rem = (counter - *base) % frequency;
+    return whole * (ULONGLONG)10000000 + (rem * (ULONGLONG)10000000) / frequency;
+}
+
+static __inline NTSTATUS WkShutdownRequest(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops,
     PVOID thread)
 {
     WK_SHUTDOWN_THREAD *entry;
@@ -49,10 +66,10 @@ static NTSTATUS WkShutdownRequest(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops
     return STATUS_SUCCESS;
 }
 
-static VOID WkShutdownBegin(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops, PVOID self)
+static __inline VOID WkShutdownBegin(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops, PVOID self, ULONG capacity)
 {
     WK_SHUTDOWN_THREAD *head, *entry;
-    PVOID group[64];
+    PVOID group[WK_SHUTDOWN_GROUP_MAX];
     ULONG count = 0, token = ops->Lock();
     ULONGLONG deadline, now;
     LARGE_INTEGER remaining;
@@ -71,7 +88,7 @@ static VOID WkShutdownBegin(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *ops, PVOI
         if (entry->Thread == self || ops->Ended(entry->Thread)) continue;
         for (i = 0; i < count && group[i] != entry->Thread; ++i) ;
         if (i == count) group[count++] = entry->Thread;
-        if (count != 64 && entry->Next) continue;
+        if (count != capacity && entry->Next) continue;
         now = ops->Now();
         if (now < deadline) {
             remaining.QuadPart = -(LONGLONG)(deadline - now);

@@ -31,7 +31,7 @@ MSVC_IMAGES += build/WKW110.SYS build/WKW110V.SYS
 
 # Shared registry notification lifetime and set-file class rules (0040, 3.4-3.5, 4.6).
 CHECK_TESTS += build/regcb_test build/fileclass_test
-build/regcb_test: qa/regcb_test.c kernel/wdmregcb.h kernel/wdmregabi.h kernel/wkcc.h qa/vmm_reg_host/ntddk.h | build
+build/regcb_test: qa/regcb_test.c kernel/wdmregcb.h kernel/wdmregabi.h kernel/wkcc.h kernel/wdmregstr.h qa/vmm_reg_host/ntddk.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -Ikernel -Iqa/vmm_reg_host $< -o $@
 build/fileclass_test: qa/fileclass_test.c kernel/wdmfile.h qa/vmm_file_host/ntddk.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel -Iqa/vmm_file_host $< -o $@

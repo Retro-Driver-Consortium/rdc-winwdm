@@ -148,9 +148,27 @@ Answer 1 also changes record 0006, section 13's decision that the installer give
 
 **The readiness gate on the host.** Each host row is `exact`, `partial` or `missing` as before, never raised to `exact` by the option. A host row `partial`, and the four reserved-mapping rows (`missing` without the option, `partial` with it), carry `option` in `approved`. The gate has two host constants: `WH_WDM_MINOR` (0x10, the default) and `WH_WDM_MINOR_OPTED` (what `WhLevelImplemented` gives with the opt-in, 0x10 until step 12 raises it to 0x20). `levelcheck` passes `WH_WDM_MINOR` at 0x20 only if every host row is `exact`, and `WH_WDM_MINOR_OPTED` at 0x20 only if the surface check passes over the opted-in export set (the host's tables with `WhApproximateExports`, which `host_names` reads for that check alone, or the systems' exports by the CSV) and every host row is `exact` or carries `option`. Any other `partial` or `missing` row blocks both.
 
-**Setup.** Off by default on both installers, the wording a draft for the maintainers:
-- the Explorer installer (`src/installer/desktop.nsi`, record 0031), on NT 4.0 only: an unselected section, `Report WDM 1.20 (approximate)`, beside the NDIS section, on the components page that the build then always shows, whose text gains a line; when ticked, `WriteRegDWORD HKLM "System\CurrentControlSet\Services\WDMHOST" "WdmApproximate" 1` after the service is installed; the uninstaller's removal of the service takes the key with it;
-- the NT 3.x wizard (`src/gui/install.c`, `gui.c`): a check box on the components page, which the wizard then shows in every NT 3.x build, not only in a `WK_NDIS` one; `WkInstall` writes the value after the service, and its rollback removes it with the service.
+**Setup.** Off by default on both installers, the wording a draft for the
+maintainers. Neither installer creates the `WDMHOST` service: the kit's own
+driver is the `WdmKit` service, and the host is installed by `HOSTCTL
+install`. So both installers keep the choice in the kit's own settings,
+REG_DWORD `WdmApproximate` = 1 in
+`HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`, and
+`HOSTCTL install` copies a valid choice into the `WDMHOST` key when it
+creates that service; a copy that fails is reported with `HOSTCTL wdm120 on`
+to make it, the service kept, and an existing service's value left alone.
+- the Explorer installer (`src/installer/desktop.nsi`, record 0031), on NT
+  4.0 only: an unselected section, `Report WDM 1.20 (approximate)`, beside
+  the NDIS section, on the components page that the build then always shows,
+  whose text gains a line; the uninstaller's removal of the kit's key takes
+  the value;
+- the NT 3.x wizard (`src/gui/install.c`, `gui.c`): a check box on the
+  components page, which the wizard then shows in every NT 3.x build, not
+  only in a `WK_NDIS` one; `WkInstall` stores the choice after the driver's
+  service by `WkApproximateChoice` (`src/gui/service.c`), which refuses a
+  value already there, and writes a `WDM120.ID` ownership marker beside
+  `KIT.ID`; rollback and `WkUninstall` remove the value only with that
+  marker, a removal that fails keeping the kit for Uninstall to retry.
 
 Draft text of the box and section: "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
 

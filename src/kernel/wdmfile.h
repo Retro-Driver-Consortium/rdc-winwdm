@@ -23,6 +23,18 @@ static NTSTATUS WkFileSetClass(FILE_INFORMATION_CLASS kind, ULONG length, ACCESS
     return STATUS_SUCCESS;
 }
 
+/* Whether a FilePositionInformation set is stored: NT refuses a negative
+ * position, and a file opened with FO_NO_INTERMEDIATE_BUFFERING takes only
+ * positions that are a whole number of the device's sector size (the file
+ * object's flags; NT 4.0 NTDDK.H). The file object keeps its old offset on
+ * a refusal. */
+static __inline BOOLEAN WkFilePositionValid(LONGLONG position, ULONG flags, ULONG sectorSize)
+{
+    if (position < 0) return FALSE;
+    if ((flags & FO_NO_INTERMEDIATE_BUFFERING) && sectorSize && (position % (LONGLONG)sectorSize)) return FALSE;
+    return TRUE;
+}
+
 /* Local NT time to the packed DOS date/time accepted by ring-0 attributes.
  * The caller applies the backend's current local-time bias first. */
 #ifndef WK_FILE_NO_DOS_TIME

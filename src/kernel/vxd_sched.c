@@ -1041,9 +1041,9 @@ static PLIST_ENTRY FASTCALL exfInterlockedRemoveHeadList(PLIST_ENTRY head, PKSPI
 /* The pass                                                            */
 /* ------------------------------------------------------------------ */
 
-VOID WkSchedInitialize(VOID)
+BOOLEAN WkSchedInitialize(VOID)
 {
-    if (initialized) return;
+    if (initialized) return TRUE;
     listInit(&dpcQueue);
     listInit(&timerList);
     listInit(&readyQueue);
@@ -1057,13 +1057,15 @@ VOID WkSchedInitialize(VOID)
     if (!passCaller || !passContext) {
         WkPlatFreeContext(passCaller);
         WkPlatFreeContext(passContext);
+        passCaller = passContext = NULL;
         WkPlatDebug("WINWDM: no dispatch stack\r\n");
-        return;
+        return FALSE;
     }
     initialized = TRUE;
     WvKeInitializeEvent(&workEvent, SynchronizationEvent, FALSE);
     WkSchedCreateThread(workThread, NULL, NULL);
     updateTickCount();
+    return TRUE;
 }
 
 static VOID passBody(VOID)
@@ -1285,16 +1287,21 @@ static const WK_SHUTDOWN_OPS shutdownOps = {
 static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
 {
     NTSTATUS status;
+    WK_THREAD *caller;
     ULONG token;
     if (event) *event = NULL;
-    if (!current) return STATUS_INVALID_PARAMETER;
     token = WkPlatDisable();
-    if (!shutdownEventReady) {
+    /* Only a WINWDM thread running in the pass may register. A gateway
+     * caller arriving while the pass's VMM thread is blocked on a semaphore
+     * must not register the suspended thread (record 0040, 3.7). */
+    caller = (inPass && passThread == WkPlatCurrentThread()) ? current : NULL;
+    if (caller && !shutdownEventReady) {
         WvKeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
         shutdownEventReady = TRUE;
     }
     WkPlatRestore(token);
-    status = WkShutdownRequest(&shutdownState, &shutdownOps, current);
+    if (!caller) return STATUS_INVALID_PARAMETER;
+    status = WkShutdownRequest(&shutdownState, &shutdownOps, caller);
     if (NT_SUCCESS(status) && event) *event = &shutdownEvent;
     return status;
 }
@@ -1304,7 +1311,7 @@ VOID WkSchedShutdown(VOID)
         WvKeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
         shutdownEventReady = TRUE;
     }
-    WkShutdownBegin(&shutdownState, &shutdownOps, current);
+    WkShutdownBegin(&shutdownState, &shutdownOps, current, WK_WAIT_INLINE);
 }
 
 /* ------------------------------------------------------------------ */

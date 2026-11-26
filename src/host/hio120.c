@@ -201,6 +201,16 @@ const WH_EXPORT WhIo120Override[] = {
  * no import of it is put into the host image. NT 4.0 keeps its native pair. */
 typedef NTSTATUS (NTAPI *OPEN_OBJECT)(PVOID, ULONG, PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PHANDLE);
 typedef NTSTATUS (NTAPI *QUERY_SECURITY)(HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, ULONG, PULONG);
+static int securityInSystem(void)
+{
+    /* ObOpenObjectByPointer opens in the current process. Pre-2000 kernels
+     * have no OBJ_KERNEL_HANDLE, so the open, query and close must run in the
+     * System process; an attach to it when already there would bug check or
+     * leave the caller attached, so the work runs directly when this is the
+     * System process and on a system worker thread otherwise (record 0040,
+     * 4.5). */
+    return IoGetCurrentProcess() == PsInitialSystemProcess;
+}
 static long securityOpen(void *object, void **handle)
 {
     OPEN_OBJECT open = (OPEN_OBJECT)WhSystemRoutine("ObOpenObjectByPointer");
@@ -215,7 +225,47 @@ static long securityQuery(void *handle, void *buffer, unsigned long bytes, unsig
                  DACL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION, buffer, bytes, needed);
 }
 static void securityClose(void *handle) { ZwClose(handle); }
-static const WH_SECURITY_OPS securityOps = { securityOpen, securityQuery, securityClose, ioAllocate, ioFree };
+/* The worker record the pure routine owns is laid first, so its address is
+ * the context the Queue and Wait hooks take; the work item, the event and
+ * the routine to run are the host's own, after it. */
+typedef struct {
+    WH_SECURITY_WORKER Pure;
+    void (*Routine)(void *);
+    WORK_QUEUE_ITEM Item;
+    KEVENT Done;
+} SECURITY_WORKER;
+static VOID NTAPI securityWorker(PVOID context)
+{
+    SECURITY_WORKER *w = context;
+    w->Routine(w);
+    KeSetEvent(&w->Done, IO_NO_INCREMENT, FALSE);
+}
+static void *securityAllocate(unsigned long bytes)
+{
+    (void)bytes;
+    return ioAllocate(sizeof(SECURITY_WORKER));
+}
+static void securityQueue(void *context, void (*routine)(void *))
+{
+    SECURITY_WORKER *w = context;
+    w->Routine = routine;
+    KeInitializeEvent(&w->Done, NotificationEvent, FALSE);
+    ExInitializeWorkItem(&w->Item, securityWorker, w);
+    ExQueueWorkItem(&w->Item, DelayedWorkQueue);
+}
+static void securityWait(void *context)
+{
+    SECURITY_WORKER *w = context;
+    KeWaitForSingleObject(&w->Done, Executive, KernelMode, FALSE, NULL);
+}
+static const WH_SECURITY_WORKER_OPS securityWorkerOps = {
+    securityAllocate, ioFree, ioReference, ioDereference, securityQueue, securityWait
+};
+static long securityRunInSystem(WH_SECURITY_WORK *work)
+{
+    return WhSecurityRunWorker(&securityWorkerOps, work);
+}
+static const WH_SECURITY_OPS securityOps = { securityInSystem, securityRunInSystem, securityOpen, securityQuery, securityClose, ioAllocate, ioFree };
 static NTSTATUS NTAPI obGetObjectSecurity(PVOID object, PSECURITY_DESCRIPTOR *descriptor, PBOOLEAN allocated)
 { return WhSecurityGet(&securityOps, object, (void **)descriptor, allocated); }
 static VOID NTAPI obReleaseObjectSecurity(PSECURITY_DESCRIPTOR descriptor, BOOLEAN allocated)

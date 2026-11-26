@@ -193,7 +193,7 @@ extern volatile KIRQL WkIrql;
  * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
 #define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
 
-VOID WkSchedInitialize(VOID);
+BOOLEAN WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
 VOID WkSchedPass(VOID);
 /* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */

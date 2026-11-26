@@ -604,7 +604,13 @@ int WK_CDECL WkStage2Init(void)
     started = TRUE;
     /* Windows 95 only: on VMM 3.x the steps of record 0007 stay idle. */
     if (WkPlatKind() != WK_PLATFORM_3X) sehStart();
-    WkSchedInitialize();
+    if (!WkSchedInitialize()) {
+        /* No dispatch stack: leave stage 2 down, undoing what this attempt
+         * set up, so a later entry can retry from the start. */
+        started = FALSE;
+        if (WkPlatKind() != WK_PLATFORM_3X) sehStop();
+        return 0;
+    }
     WkObjectCallbacks();
     tickTimeOut = WkVmmSetTimeOut(10, 1);
     WkPnpInitialize();

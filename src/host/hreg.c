@@ -109,6 +109,64 @@ static NTSTATUS NTAPI regZwClose(HANDLE handle)
     return ZwClose(handle);
 }
 static VOID regClose(HANDLE handle) { regZwClose(handle); }
+#include "../kernel/wdmregroot.h"
+/* RTL_REGISTRY_USER's root: the current user's hive, .Default only for the
+ * system process. A logged-on user's SID is read from the process's token
+ * the way the native Rtl names read it; on a kernel that does not give the
+ * SID, .Default is used with the log's line (the names stay partial under
+ * the option, record 0040, 4.6). The token path is the pure routine in
+ * wdmregroot.h; the hooks below bind the system names. */
+/* ntifs.h's declarations, which the DDK's ntddk.h does not carry:
+ * TOKEN_USER is one SID_AND_ATTRIBUTES, TokenUser is 1 of
+ * TOKEN_INFORMATION_CLASS. The token PsReferencePrimaryToken gave is
+ * released with ObDereferenceObject: NT 3.1 to 4.0 do not export
+ * PsDereferencePrimaryToken (a macro over ObDereferenceObject there). */
+typedef struct { PVOID Sid; ULONG Attributes; } WH_TOKEN_USER;
+typedef PACCESS_TOKEN (NTAPI *REF_PRIMARY)(PEPROCESS);
+typedef NTSTATUS (NTAPI *QUERY_TOKEN)(PACCESS_TOKEN, ULONG, PVOID *);
+typedef NTSTATUS (NTAPI *SID_TEXT)(PUNICODE_STRING, PVOID, BOOLEAN);
+typedef VOID (NTAPI *FREE_TEXT)(PUNICODE_STRING);
+static BOOLEAN regIsSystem(VOID) { return IoGetCurrentProcess() == PsInitialSystemProcess; }
+static PVOID regReferenceToken(VOID)
+{
+    REF_PRIMARY reference = (REF_PRIMARY)WhSystemRoutine("PsReferencePrimaryToken");
+    return reference ? reference(IoGetCurrentProcess()) : NULL;
+}
+static NTSTATUS regQueryToken(PVOID token, PVOID *user)
+{
+    QUERY_TOKEN query = (QUERY_TOKEN)WhSystemRoutine("SeQueryInformationToken");
+    return query ? query(token, 1, user) : STATUS_PROCEDURE_NOT_FOUND;
+}
+static NTSTATUS regConvertSid(PUNICODE_STRING text, PVOID sid)
+{
+    SID_TEXT convert = (SID_TEXT)WhSystemRoutine("RtlConvertSidToUnicodeString");
+    return convert ? convert(text, sid, TRUE) : STATUS_PROCEDURE_NOT_FOUND;
+}
+static PVOID regUserSid(PVOID user) { return ((WH_TOKEN_USER *)user)->Sid; }
+static VOID regFreeUser(PVOID user) { ExFreePool(user); }
+static VOID regReleaseToken(PVOID token) { ObDereferenceObject(token); }
+static VOID regFreeText(PUNICODE_STRING text)
+{
+    FREE_TEXT freeText = (FREE_TEXT)WhSystemRoutine("RtlFreeUnicodeString");
+    if (freeText) freeText(text);
+}
+static VOID regLog(const char *text) { WhLog(text); }
+static NTSTATUS regUserRoot(PSTR buffer, ULONG chars)
+{
+    WK_USER_ROOT_OPS ops;
+    ops.IsSystem = regIsSystem;
+    ops.Reference = regReferenceToken;
+    ops.Query = NULL;
+    ops.Convert = NULL;
+    if (WhSystemRoutine("SeQueryInformationToken")) ops.Query = regQueryToken;
+    if (WhSystemRoutine("RtlConvertSidToUnicodeString")) ops.Convert = regConvertSid;
+    ops.UserSid = regUserSid;
+    ops.FreeUser = regFreeUser;
+    ops.Release = regReleaseToken;
+    ops.FreeText = regFreeText;
+    ops.Log = regLog;
+    return regUserRootResolve(&ops, buffer, chars);
+}
 #include "../kernel/wdmregrtl.h"
 
 /* With no routine registered the system's own Rtl names serve, with their

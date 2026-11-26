@@ -3,19 +3,24 @@
  */
 /* The bound Rtl registry names use the same notified Zw path on both
  * backends. The table walk and data delivery retain the VMM rules. */
+#include "wdmregroot.h"
 static VOID regCopy(PVOID target, const VOID *source, ULONG bytes)
 {
     PUCHAR d = target; const UCHAR *s = source;
     while (bytes--) *d++ = *s++;
 }
-static ULONG regLength(PCWSTR text) { ULONG n = 0; if (text) while (text[n]) ++n; return n; }
-static UNICODE_STRING regString(PCWSTR text)
+/* Bounded, and narrowed only after the bound: a name too long for a
+ * UNICODE_STRING is refused, not wrapped to a short length that would name
+ * the default value. */
+static ULONG regLength(PCWSTR text) { ULONG n = 0; if (text) while (n < 0x8000 && text[n]) ++n; return n; }
+static NTSTATUS regString(PCWSTR text, PUNICODE_STRING out)
 {
-    UNICODE_STRING s;
-    s.Buffer = (PWSTR)text;
-    s.Length = (USHORT)(regLength(text) * sizeof(WCHAR));
-    s.MaximumLength = s.Length;
-    return s;
+    ULONG n = regLength(text);
+    if (n > 0x7fff) return STATUS_NAME_TOO_LONG;
+    out->Buffer = (PWSTR)text;
+    out->Length = (USHORT)(n * sizeof(WCHAR));
+    out->MaximumLength = out->Length;
+    return STATUS_SUCCESS;
 }
 static NTSTATUS regOpenRelative(ULONG relative, PCWSTR path, BOOLEAN create, PHANDLE result)
 {
@@ -23,9 +28,11 @@ static NTSTATUS regOpenRelative(ULONG relative, PCWSTR path, BOOLEAN create, PHA
         "", "\\Registry\\Machine\\System\\CurrentControlSet\\Services",
         "\\Registry\\Machine\\System\\CurrentControlSet\\Control",
         "\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion",
-        "\\Registry\\Machine\\Hardware\\DeviceMap", "\\Registry\\User\\.Default"
+        "\\Registry\\Machine\\Hardware\\DeviceMap"
     };
+    char userRoot[128];
     ULONG base = relative & ~(RTL_REGISTRY_OPTIONAL | RTL_REGISTRY_HANDLE), n = 0, i;
+    const char *prefix;
     WCHAR *buffer;
     UNICODE_STRING name;
     OBJECT_ATTRIBUTES attributes;
@@ -37,15 +44,24 @@ static NTSTATUS regOpenRelative(ULONG relative, PCWSTR path, BOOLEAN create, PHA
         *result = (HANDLE)path;
         return STATUS_SUCCESS;
     }
-    if (base >= sizeof(roots) / sizeof(roots[0])) return STATUS_INVALID_PARAMETER;
+    if (base == RTL_REGISTRY_USER) {
+        status = regUserRoot(userRoot, sizeof(userRoot));
+        if (!NT_SUCCESS(status)) return status;
+        prefix = userRoot;
+    } else if (base < sizeof(roots) / sizeof(roots[0])) {
+        prefix = roots[base];
+    } else {
+        return STATUS_INVALID_PARAMETER;
+    }
     if (regLength(path) > 0x7f00) return STATUS_NAME_TOO_LONG;
     buffer = regAlloc((regLength(path) + 128) * sizeof(WCHAR));
     if (!buffer) return STATUS_INSUFFICIENT_RESOURCES;
-    for (i = 0; roots[base][i]; ++i) buffer[n++] = (UCHAR)roots[base][i];
+    for (i = 0; prefix[i]; ++i) buffer[n++] = (UCHAR)prefix[i];
     if (base && path && *path && *path != '\\') buffer[n++] = '\\';
     if (path) for (i = 0; path[i]; ++i) buffer[n++] = path[i];
     buffer[n] = 0;
-    name = regString(buffer);
+    status = regString(buffer, &name);
+    if (!NT_SUCCESS(status)) { regFree(buffer); return status; }
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (create) status = regZwCreateKey(result, KEY_ALL_ACCESS, &attributes, 0, NULL, 0, NULL);
     else status = regZwOpenKey(result, KEY_READ, &attributes);
@@ -56,8 +72,10 @@ static NTSTATUS NTAPI wvRtlWriteRegistryValue(ULONG relative, PCWSTR path, PCWST
     ULONG type, PVOID data, ULONG bytes)
 {
     HANDLE key;
-    UNICODE_STRING name = regString(value);
-    NTSTATUS status = regOpenRelative(relative, path, TRUE, &key);
+    UNICODE_STRING name;
+    NTSTATUS status = regString(value, &name);
+    if (!NT_SUCCESS(status)) return status;
+    status = regOpenRelative(relative, path, TRUE, &key);
     if (NT_SUCCESS(status)) {
         status = regZwSetValueKey(key, &name, 0, type, data, bytes);
         if (!(relative & RTL_REGISTRY_HANDLE)) regClose(key);
@@ -67,8 +85,10 @@ static NTSTATUS NTAPI wvRtlWriteRegistryValue(ULONG relative, PCWSTR path, PCWST
 static NTSTATUS NTAPI wvRtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
     HANDLE key;
-    UNICODE_STRING name = regString(value);
-    NTSTATUS status = regOpenRelative(relative, path, FALSE, &key);
+    UNICODE_STRING name;
+    NTSTATUS status = regString(value, &name);
+    if (!NT_SUCCESS(status)) return status;
+    status = regOpenRelative(relative, path, FALSE, &key);
     if (NT_SUCCESS(status)) {
         status = regZwDeleteValueKey(key, &name);
         if (!(relative & RTL_REGISTRY_HANDLE)) regClose(key);
@@ -84,11 +104,7 @@ static NTSTATUS regCheckOrCreate(ULONG relative, PWSTR path, BOOLEAN create)
 }
 static NTSTATUS NTAPI wvRtlCheckRegistryKey(ULONG relative, PWSTR path) { return regCheckOrCreate(relative, path, FALSE); }
 static NTSTATUS NTAPI wvRtlCreateRegistryKey(ULONG relative, PWSTR path) { return regCheckOrCreate(relative, path, TRUE); }
-#define WK_REG_NONE 0
-#define WK_REG_SZ 1
-#define WK_REG_EXPAND_SZ 2
-#define WK_REG_MULTI_SZ 7
-static BOOLEAN regIsString(ULONG type) { return type == 1 || type == 2 || type == 7; }
+#include "wdmregstr.h"
 /* One value handed to a table entry: its DIRECT target or its routine. */
 static NTSTATUS hand(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG type,
     PVOID data, ULONG bytes, PVOID context)
@@ -147,20 +163,28 @@ static NTSTATUS hand(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG type,
 
 static NTSTATUS queryOne(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, BOOLEAN haveKey, PVOID context)
 {
-    UNICODE_STRING name = regString(entry->Name);
+    UNICODE_STRING name;
     PWSTR wideName = (PWSTR)entry->Name;
     ULONG type = 0, bytes = 0, needed = 0;
     PVOID data = NULL, allocated = NULL;
-    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+    NTSTATUS status = regString(entry->Name, &name);
+    if (!NT_SUCCESS(status)) return status;
+    status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (haveKey) {
         status = regZwQueryValueKey(key, &name, KeyValuePartialInformation, NULL, 0, &needed);
         if (status == STATUS_BUFFER_TOO_SMALL || status == STATUS_BUFFER_OVERFLOW) {
-            KEY_VALUE_PARTIAL_INFORMATION *value = regAlloc(needed);
+            /* Room for the terminators a string may lack (regNormalize). */
+            KEY_VALUE_PARTIAL_INFORMATION *value = regAlloc(needed + 2 * sizeof(WCHAR));
             if (!value) return STATUS_INSUFFICIENT_RESOURCES;
             allocated = value;
             status = regZwQueryValueKey(key, &name, KeyValuePartialInformation, value, needed, &needed);
-            if (NT_SUCCESS(status)) { type = value->Type; bytes = value->DataLength; data = value->Data; }
-            else { regFree(allocated); allocated = NULL; }
+            if (NT_SUCCESS(status)) {
+                type = value->Type;
+                bytes = value->DataLength;
+                data = value->Data;
+                status = regNormalize(type, (PWSTR)data, bytes, &bytes);
+                if (!NT_SUCCESS(status)) { regFree(allocated); allocated = NULL; }
+            } else { regFree(allocated); allocated = NULL; }
         }
     }
     if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
@@ -234,14 +258,23 @@ static NTSTATUS NTAPI wvRtlQueryRegistryValues(ULONG relative, PCWSTR path,
             current = base;
             haveCurrent = haveBase;
             if ((table->Flags & RTL_QUERY_REGISTRY_SUBKEY) && table->Name) {
-                UNICODE_STRING name = regString(table->Name);
+                UNICODE_STRING name;
                 OBJECT_ATTRIBUTES attributes;
+                status = regString(table->Name, &name);
+                if (!NT_SUCCESS(status)) break;
                 InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, base, NULL);
                 status = haveBase ? regZwOpenKey(&current, KEY_READ, &attributes) : STATUS_OBJECT_NAME_NOT_FOUND;
                 haveCurrent = owned = NT_SUCCESS(status);
                 if (!haveCurrent && (table->Flags & RTL_QUERY_REGISTRY_REQUIRED)) break;
-                if (!haveCurrent) status = STATUS_SUCCESS;
+                /* A missing non-required subkey is the one open failure the
+                 * walk continues past; a callback veto or another error ends
+                 * the operation with that status. */
+                if (!haveCurrent &&
+                    (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND)) status = STATUS_SUCCESS;
             }
+            /* A callback veto or another open error ends the operation with
+             * that status; no routine runs. */
+            if (!NT_SUCCESS(status)) break;
             if (table->QueryRoutine) status = queryAll(table, current, haveCurrent, context);
         } else if (!table->Name) {
             if (table->QueryRoutine) status = queryAll(table, current, haveCurrent, context);

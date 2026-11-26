@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <pthread.h>
 #include <ntddk.h>
+#include "wdmregstr.h"
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static int entered, releaseCallback, waiting, removed, failures, checks;
@@ -66,6 +67,25 @@ int main(void)
     CHECK(WkRegNameJoin(&parent, &tail, buffer, 2, &joined) == STATUS_BUFFER_TOO_SMALL);
     tail.Length = 1;
     CHECK(WkRegNameJoin(&parent, &tail, buffer, sizeof(buffer), &joined) == STATUS_INVALID_PARAMETER);
+    {
+        WCHAR m[8];
+        ULONG out;
+        CHECK(regIsString(WK_REG_SZ) && regIsString(WK_REG_EXPAND_SZ) && regIsString(WK_REG_MULTI_SZ));
+        CHECK(!regIsString(WK_REG_NONE));
+        out = 0; CHECK(regNormalize(WK_REG_NONE, m, 5, &out) == STATUS_SUCCESS && out == 5);
+        m[0] = 'A'; m[1] = 0; out = 0;
+        CHECK(regNormalize(WK_REG_SZ, m, 4, &out) == STATUS_SUCCESS && out == 4 && m[0] == 'A');
+        m[0] = 'B'; out = 0;
+        CHECK(regNormalize(WK_REG_SZ, m, 2, &out) == STATUS_SUCCESS && out == 4 && m[1] == 0);
+        out = 0; CHECK(regNormalize(WK_REG_SZ, m, 0, &out) == STATUS_SUCCESS && out == 2 && m[0] == 0);
+        out = 0; CHECK(regNormalize(WK_REG_SZ, m, 3, &out) == STATUS_INVALID_BUFFER_SIZE);
+        m[0] = 'C'; m[1] = 0; m[2] = 0; out = 0;
+        CHECK(regNormalize(WK_REG_MULTI_SZ, m, 6, &out) == STATUS_SUCCESS && out == 6 && m[2] == 0);
+        m[0] = 'D'; m[1] = 0; out = 0;
+        CHECK(regNormalize(WK_REG_MULTI_SZ, m, 4, &out) == STATUS_SUCCESS && out == 6 && m[2] == 0);
+        m[0] = 'F'; m[1] = 'G'; out = 0;
+        CHECK(regNormalize(WK_REG_MULTI_SZ, m, 4, &out) == STATUS_SUCCESS && out == 8 && m[2] == 0 && m[3] == 0);
+    }
     CHECK(!regWatched());
     CHECK(regRegister(callback, NULL, &cookie) == STATUS_SUCCESS && regWatched());
     CHECK(pthread_create(&caller, NULL, notify, NULL) == 0);
