@@ -697,28 +697,32 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     IfErrors w2k_failed
     StrCpy $Wdm120Placed "2"
     StrCpy $Wdm120Moved "0"
+    ; The count is claimed in the record before each move, so that the
+    ; record never names fewer files than the kit may have placed.
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 0
+    IfErrors w2k_failed
     SetOutPath "$INSTDIR"
     File /oname=WKW120.TMP "../build/W120/WKW120.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 1
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120.TMP" "$SYSDIR\drivers\WKW120.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "1"
-    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 1
-    IfErrors w2k_failed
     File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 2
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120L.TMP" "$SYSDIR\drivers\WKW120L.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "2"
-    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 2
-    IfErrors w2k_failed
     File /oname=WKW120U.TMP "../build/W120/WKW120U.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 3
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "3"
-    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 3
-    IfErrors w2k_failed
     MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
     Goto w2k_placed
     w2k_failed:
@@ -771,10 +775,17 @@ Function Wdm120Cleanup
   StrCpy $Wdm120Placed ""
   Goto w120_clean_done
   w120_clean_kept:
-    ; The record kept must name every file the run still owns: the count is
-    ; written again, since the write after the last move may be what failed.
-    StrCmp $Wdm120Placed "2" 0 +2
-      WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
+    ; The record kept names the files the run still owns: the count is set
+    ; to the files actually moved, the claim of a move that failed taken
+    ; back. If that write fails too, the record may claim one more file than
+    ; was moved, never fewer, and the files are named for the user.
+    StrCmp $Wdm120Placed "2" 0 w120_clean_kept_note
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
+    IfErrors 0 w120_clean_kept_note
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
+      Goto w120_clean_done
+    w120_clean_kept_note:
     MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
   w120_clean_done:
 FunctionEnd
@@ -827,6 +838,15 @@ Section "Uninstall"
     ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
     IfErrors wdm120_scan_done
     StrCmp $0 2 0 wdm120_scan_done
+    ; Which stubs the kit placed is its record's count; without it the kit
+    ; cannot tell its files from another's, so everything is kept.
+    ClearErrors
+    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"
+    IfErrors 0 wdm120_count_read
+      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, if no driver is adopted through them, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_count_read:
     ClearErrors
     ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
     IfErrors wdm120_scan_keep

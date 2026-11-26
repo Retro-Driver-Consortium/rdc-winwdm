@@ -382,7 +382,7 @@ def supplement2000_source(text):
     ok = False
     if lines.count(scan) == 1:
         i = lines.index(scan)
-        guard = lines[max(0, i - 5):i]
+        guard = lines[max(0, i - 12):i]
         m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
         m_ok = re.fullmatch(r'StrCmp \$1 0 (\w+)', lines[i + 2]) if i + 2 < len(lines) else None
         if ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
