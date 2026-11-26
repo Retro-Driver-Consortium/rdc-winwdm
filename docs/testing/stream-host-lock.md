@@ -16,7 +16,7 @@ Eight altered copies of `hpure.h`, each shown to fail it: the name not read (9 c
 
 Eight altered copies of `hstrlock.asm`, each shown to fail it: the chain not put back (4 checks fail), no unwind (1), an unwinding record not passed on and a nested record not passed on (each ended by the system, exit `C0000029h`, an invalid unwind target), EBX not restored (7), the catch not marked (8), the code not kept (8), EBP not taken back from the frame (8).
 
-`WDMHOST.SYS` built by the `host` group links it, 97 imports, `ntoskrnl.exe!RtlUnwind` new among them; `scripts/check-imports.py` passes it against `scripts/imports/wdmhost.sys.allow`. `RtlUnwind` is exported by every NT release from 3.1 to 4.0 (design record 0007, section 2).
+`WDMHOST.SYS` built by the `host` group links it, 97 imports, `ntoskrnl.exe!RtlUnwind` new among them; `scripts/check-imports.py` passes it against `scripts/imports/wdmhost.sys.allow`. `RtlUnwind` is the kernel's on every NT release from 3.1 to 4.0: `WKW110.SYS` imports it and unwinds a frame of its own chain at FS:[0] with it on all four (`docs/testing/wdm-110-surface.md`, section 4.5; `src/qa/wdm110_test.c`'s checks of structured exceptions).
 
 ## 3. Not read
 

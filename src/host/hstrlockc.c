@@ -11,9 +11,10 @@
 
 VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code)
 {
-    /* The kernel sets MDL_PAGES_LOCKED only once every page is locked, and
-     * undoes what it had locked before it raises; the class sees the flag
-     * clear and fails the request (STATUS_INVALID_USER_BUFFER). */
+    /* For a freshly allocated MDL, a failed probe releases what it had
+     * locked before the exception reaches the frame; the class sees
+     * MDL_PAGES_LOCKED clear and fails the request with
+     * STATUS_INVALID_USER_BUFFER, then frees the MDL without unlocking it. */
     WhLog("host: stream.sys: a buffer at %p of %u bytes did not lock (%x); returned not locked%s\n",
           MmGetMdlVirtualAddress(mdl), (ULONG)MmGetMdlByteCount(mdl), (ULONG)code,
           (mdl->MdlFlags & MDL_PAGES_LOCKED) ? ", but the MDL says locked" : "");
