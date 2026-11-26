@@ -1232,7 +1232,47 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 /* CONFIGMG's side                                                     */
 /* ------------------------------------------------------------------ */
 
+/* CONFIGMG calls the two handlers below straight into C: each is an entry of
+ * the VMM's, which takes WINWDM's FS and a chain of its own for what it runs
+ * and puts the caller's back (design record 0007, section 4, step 3). */
+#ifdef WK_HOST_TEST
+#define sehEnter(save) ((void)(save))
+#define sehLeave(save) ((void)(save))
+#else
+void WK_CDECL WkSehEnter(ULONG *save);
+void WK_CDECL WkSehLeave(const ULONG *save);
+#define sehEnter(save) WkSehEnter(save)
+#define sehLeave(save) WkSehLeave(save)
+#endif
+
+static WK_CONFIGRET configHandlerIn(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags);
+static WK_CONFIGRET enumHandlerIn(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags);
+
 static WK_CONFIGRET __cdecl configHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+{
+    ULONG save[3];
+    WK_CONFIGRET r;
+    sehEnter(save);
+    r = configHandlerIn(function, subFunction, devnode, refData, flags);
+    sehLeave(save);
+    return r;
+}
+
+static WK_CONFIGRET __cdecl enumHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags)
+{
+    ULONG save[3];
+    WK_CONFIGRET r;
+    sehEnter(save);
+    r = enumHandlerIn(function, subFunction, child, parent, flags);
+    sehLeave(save);
+    return r;
+}
+
+static WK_CONFIGRET configHandlerIn(unsigned long function, unsigned long subFunction,
     WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
 {
     WK_NODE *node = (WK_NODE *)refData;
@@ -1276,7 +1316,7 @@ static WK_CONFIGRET __cdecl configHandler(unsigned long function, unsigned long 
 /* CONFIG_ENUMERATE on a hosted parent: a devnode for each child PDO the
  * driver reported, with the ids it gave written where the device installer
  * reads them; CONFIGMG then installs and starts each the usual way. */
-static WK_CONFIGRET __cdecl enumHandler(unsigned long function, unsigned long subFunction,
+static WK_CONFIGRET enumHandlerIn(unsigned long function, unsigned long subFunction,
     WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags)
 {
     WK_NODE *owner, *node;

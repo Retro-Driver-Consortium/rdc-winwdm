@@ -407,6 +407,7 @@ class Build:
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
         o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
+        o['WKSEHS'] = [d('wksehs', 'qa/sehs_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
@@ -442,6 +443,7 @@ class Build:
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHS', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
         ]
