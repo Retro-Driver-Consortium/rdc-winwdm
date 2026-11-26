@@ -1,0 +1,120 @@
+/* Stand-in WDM declarations for the host tests of the small units
+ * kernel/irp.c, kernel/vxd_worker.c and kernel/ks_property.c. Only the names
+ * those modules use are declared, with the DDK's field names; sizes are the
+ * host's, which the logic under test does not depend on. Written in C90 so
+ * that the suites also build under a strict C90 host compiler.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_QA_UNITS_NTDDK_H
+#define WINWDM_QA_UNITS_NTDDK_H
+#include <string.h>
+
+#define NTAPI
+#define FASTCALL
+#define NTKERNELAPI
+#define NTHALAPI
+#define NTSYSAPI
+#define DECLSPEC_IMPORT
+#define IN
+#define OUT
+#define OPTIONAL
+
+typedef void VOID;
+typedef void *PVOID;
+typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL, *PKIRQL;
+typedef char CHAR, CCHAR;
+typedef const char *PCSTR;
+typedef short CSHORT;
+typedef unsigned short USHORT, *PUSHORT, WCHAR, *PWSTR, *PWCH;
+typedef unsigned int ULONG, *PULONG;
+typedef int LONG, *PLONG, NTSTATUS;
+typedef unsigned long ULONG_PTR;
+typedef long LONG_PTR;
+typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
+typedef ULONG_PTR SIZE_T, *PSIZE_T;
+typedef PVOID HANDLE, *PHANDLE;
+typedef CCHAR KPROCESSOR_MODE;
+
+typedef struct { ULONG LowPart; LONG HighPart; } LARGE_INTEGER, *PLARGE_INTEGER;
+typedef struct { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
+
+struct _DEVICE_OBJECT;
+struct _DRIVER_OBJECT;
+struct _FILE_OBJECT;
+struct _IRP;
+typedef struct _DEVICE_OBJECT DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct _DRIVER_OBJECT DRIVER_OBJECT, *PDRIVER_OBJECT;
+typedef struct _FILE_OBJECT FILE_OBJECT, *PFILE_OBJECT;
+typedef struct _IRP IRP, *PIRP;
+typedef VOID (*PDRIVER_CANCEL)(PDEVICE_OBJECT device, PIRP irp);
+
+/* The parts of the stack location the three units read. */
+typedef struct _IO_STACK_LOCATION {
+    UCHAR MajorFunction;
+    UCHAR MinorFunction;
+    UCHAR Flags;
+    UCHAR Control;
+    union {
+        struct {
+            ULONG OutputBufferLength;
+            ULONG InputBufferLength;
+            ULONG IoControlCode;
+            PVOID Type3InputBuffer;
+        } DeviceIoControl;
+    } Parameters;
+    PDEVICE_OBJECT DeviceObject;
+    PFILE_OBJECT FileObject;
+} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+
+/* The parts of the packet the three units read or write. */
+struct _IRP {
+    CSHORT Type;
+    USHORT Size;
+    IO_STATUS_BLOCK IoStatus;
+    UCHAR PendingReturned;
+    CCHAR StackCount;
+    CCHAR CurrentLocation;
+    BOOLEAN Cancel;
+    KIRQL CancelIrql;
+    UCHAR AllocationFlags;
+    volatile PDRIVER_CANCEL CancelRoutine;
+    struct {
+        struct {
+            PIO_STACK_LOCATION CurrentStackLocation;
+        } Overlay;
+    } Tail;
+};
+
+#define STATUS_SUCCESS ((NTSTATUS)0x00000000)
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120L)
+#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
+#define NT_SUCCESS(status) ((NTSTATUS)(status) >= 0)
+#define MAXULONG 0xFFFFFFFFUL
+#define TRUE 1
+#define FALSE 0
+
+#define RtlCopyMemory(destination, source, bytes) memcpy((destination), (source), (bytes))
+#define RtlZeroMemory(destination, bytes) memset((destination), 0, (bytes))
+#define IoGetCurrentIrpStackLocation(irp) ((irp)->Tail.Overlay.CurrentStackLocation)
+
+#if defined(__GNUC__)
+#define WK_QA_UNUSED __attribute__((unused))
+#else
+#define WK_QA_UNUSED
+#endif
+static WK_QA_UNUSED PDRIVER_CANCEL WkQaSetCancelRoutine(PIRP irp, PDRIVER_CANCEL routine)
+{
+    PDRIVER_CANCEL old = irp->CancelRoutine;
+    irp->CancelRoutine = routine;
+    return old;
+}
+#define IoSetCancelRoutine(irp, routine) WkQaSetCancelRoutine((irp), (routine))
+
+/* kernel/irp.c reinitializes the packet through this routine; the NT kernel
+ * and the VMM adapter (kernel/vxd_io.c) supply the real one, and the test
+ * supplies its own. */
+VOID NTAPI IoInitializeIrp(PIRP irp, USHORT size, CCHAR count);
+
+#endif
