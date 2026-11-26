@@ -789,6 +789,42 @@ const WH_EXPORT WhExactInterlocked[] = {
 /* Always used, even when the kernel exports the name. */
 VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);
 
+/* The compiler's handlers for drivers built with __try (kernel/wkseh.c and
+ * wkseh.asm; design record 0007, section 4a): no release before Windows 2000
+ * exports _except_handler3, so the host gives it, and to an image that
+ * imports it gives the three that work with it as one set, in place of a
+ * kernel's own: _abnormal_termination knows only the unwind registration of
+ * its own _local_unwind2. An image that does not import it (one built for
+ * _except_handler2) keeps the kernel's set, through the tables below. */
+int __cdecl _except_handler3(void *record, void *registration, void *context, void *dispatcher);
+void __cdecl _local_unwind2(void *registration, long stop);
+void __cdecl _global_unwind2(void *registration);
+int __cdecl _abnormal_termination(void);
+
+const WH_EXPORT WhSehSet[] = {
+    E("_except_handler3", _except_handler3),
+    E("_local_unwind2", _local_unwind2),
+    E("_global_unwind2", _global_unwind2),
+    E("_abnormal_termination", _abnormal_termination),
+    { NULL, NULL }
+};
+
+PVOID WhSehRoutine(const char *name)
+{
+    const WH_EXPORT *e;
+    for (e = WhSehSet; e->Name; ++e)
+        if (!crtStrcmp(e->Name, name)) return e->Address;
+    return NULL;
+}
+
+BOOLEAN WhSehImports(PUCHAR base, PULONG lookup)
+{
+    for (; *lookup; ++lookup)
+        if (!(*lookup & IMAGE_ORDINAL_FLAG32) && !crtStrcmp((const char *)(base + *lookup + 2), "_except_handler3"))
+            return TRUE;
+    return FALSE;
+}
+
 const WH_EXPORT WhKernelOverride[] = {
     E("IoCreateDevice", WhIoCreateDevice),
     E("IoDeleteDevice", WhIoDeleteDevice),

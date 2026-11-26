@@ -87,6 +87,11 @@ def resolve(exports, names):
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
+    # An image that imports _except_handler3 is given the host's whole set of
+    # the compiler's handlers, in place of the kernel's (hload.c; design record
+    # 0007, section 4a); any other image resolves those names as any other.
+    seh = host_table("WhSehSet")
+    seh3 = "ntoskrnl.exe!_except_handler3" in [full.lower() for full in names]
     fallback = set()
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
                  "WkSvcExports", "WkRtlExports", "WhHalFallback"):
@@ -98,7 +103,9 @@ def resolve(exports, names):
         where = result[system] = {}
         for full in names:
             name = full.split("!", 1)[-1]
-            if name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
+            if seh3 and name in seh and full.lower().startswith("ntoskrnl.exe!"):
+                where[full] = "host"
+            elif name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
                 where[full] = "host"
             elif name in own:
                 where[full] = "system"

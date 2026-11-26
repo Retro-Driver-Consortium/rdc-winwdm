@@ -564,6 +564,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
                                 !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
                                 WhHookedModule(dll) != NULL;
+        BOOLEAN seh3;
         if (fileFirst) {
             /* usbd.sys (design record 0024): a module of that name already
              * there, the system's or one loaded for an earlier image, else
@@ -599,8 +600,17 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                     WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
             }
         }
+        /* An image built for _except_handler3 is given the host's whole set
+         * of the compiler's handlers; any other keeps the kernel's own
+         * (design record 0007, section 4a). */
+        seh3 = !target && !WhStrICmp(dll, "ntoskrnl.exe") && WhSehImports(base, lookup);
         for (; *lookup; ++lookup, ++iat) {
             PVOID address;
+            if (seh3 && !(*lookup & IMAGE_ORDINAL_FLAG32) &&
+                (address = WhSehRoutine((const char *)(base + *lookup + 2))) != NULL) {
+                *iat = (ULONG)(ULONG_PTR)address;
+                continue;
+            }
             if (*lookup & IMAGE_ORDINAL_FLAG32) {
                 USHORT ordinal = (USHORT)(*lookup & 0xffff);
                 address = target ? WhModuleExport(target, NULL, ordinal, TRUE) : NULL;

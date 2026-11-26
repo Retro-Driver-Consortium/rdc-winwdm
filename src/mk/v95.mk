@@ -18,7 +18,7 @@
 # by stage 2 on a root devnode; GATETEST.EXE in mk/gui.mk), a driver with a
 # frame of its own at FS:[0] (design record 0007), and a library and two
 # drivers that import it (design record 0020, section 5).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKSEHT.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
 # kitload-check reads the link maps build_msvc.py writes beside the images: no

@@ -44,6 +44,23 @@ The machine and the set-up of section 2, with a work-in-progress `WINWDM.386` of
 
 What it says for record 0007, section 4: in these readings, WINWDM's hardware-interrupt, event and tick thunks were entered with FS not DS (the time-out had no entry with FS not DS in these two readings). The handler of WINWDM's that VPICD calls was entered with FS not DS at all 20 interrupts, and the hosted handler it calls had 28h, the FS of the code interrupted, at each; nothing between the thunk's entry and the hosted handler loads FS (`vxd_plat.asm`, `vxd_irq.c`). The six services read left a selector in FS as they found it. That a handler of another VxD's is entered the same way is inferred, not read: none was run. Which way record 0007 goes on from step 1 is for the maintainers; it is not decided here.
 
-## 4. Not read
+## 4. The compiler's handlers (record 0007, sections 4.1 and 4a)
+
+Built with MSVC 6.0 by `src/installer/build_msvc.py` on the Windows build host, groups `nt`, `class`, `host`, `tests` and `selftest`, from the source of the commit that adds this section:
+
+| File | SHA-256 |
+|---|---|
+| `WDMHOST.SYS` | `dea4e96810402f3c8c0d228784a977146d7e15f52a69104d268f8b87a0385e05` |
+| `WKSEHC.SYS` | `897446825bd1e514b71405982180195e9b1474b7e0ea8c285b51eda379c532a7` |
+| `WKSEHF.SYS` | `ff0ee08ed0cb23903c1fb888037d44ca8f80cc8dcb78eac3db57518f14988aea` |
+| `sehcrt.exe` | `cbcaa3ec0f4d4503a59c90c08d743881d776264ddfa37d17e11caf6086bebdf8` |
+| `sehw32.exe` | `145f389e6e53f347372313f05d8a77a12608ed9ed8e8b4cfd73150b7ea621de5` |
+
+- **`sehw32`, on the build host** (a Win32 console program, group `selftest`; host-only, not a guest reading): `sehcrt.exe`, with the compiler's own handlers, "11 checks, 0 failed"; `sehw32.exe`, with `kernel/wkseh.c`'s and `kernel/wkseh.asm`'s and no C library, "13 checks, 0 failed", the two more being that kernel32 exports `RtlUnwind` and that a `__try` routine's registration names this `_except_handler3`. The eleven orders printed are the same in both: `tfhe` (a raise taken), `tfh` (a fault taken), `fc` (continue execution), `ioFh` (inner level searches on, its `__finally` runs abnormally, outer taken), `cfFh` (a callee's `__finally` by the global unwind), `tn` (a `__finally` on the normal path), `tF` (a `return` out of a `__try`), `fnoFh` (a raise inside a filter: the filter asked again with `EXCEPTION_NESTED_CALL`), `a1abh` (a raise inside a `__finally` run by an unwind, taken outside: the routine's outer `__finally` is not run, under the compiler's handlers as under these), `a1ij2h` (an exception taken inside such a `__finally`: the unwind goes on), and the record and context `GetExceptionInformation` gives. The system's dispatcher and `RtlUnwind` are those of the build host's Windows.
+- **`wkseh_test`** (in `make check`, which passed under WSL 2): 35 checks, 0 failures, over registrations and scope tables made in the test with `wkseh.asm`'s part stubbed. Nine altered copies of `kernel/wkseh.c` (no global unwind; the local unwind to -1 at an execute; the level not set to the enclosing one; zero taken for continue; termination handlers called for `__except` levels; a level left after its handler runs; the collided answer naming the routine; an exit unwind not recognised; the routine's EBP off by four), each built with the test: all nine fail it.
+- **Imports:** `check-imports.py` holds `WDMHOST.SYS` to `scripts/imports/wdmhost.sys.allow`, `ntoskrnl.exe!RtlUnwind` added: 97 imports, passed. `WKSEHF.SYS` imports `_except_handler3`, `_local_unwind2` and `_abnormal_termination` from `ntoskrnl.exe`, as the drivers of record 0007, section 1, do (`check-imports.py --report`). `host_resolve.py` over a list of the ten names of record 0007, section 2: none missing on NT 3.1, 3.5, 3.51 and 4.0; over a list naming `_except_handler2` and not `_except_handler3`: `_global_unwind2` and `_abnormal_termination` missing on NT 3.1, as before.
+- **Not yet read:** `WKSEHF.SYS` under the host on NT 4.0 and NT 3.1 in QEMU (record 0007, section 4a).
+
+## 5. Not read
 
 Windows 95's first release; any machine; a driver compiled with `__try`; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.

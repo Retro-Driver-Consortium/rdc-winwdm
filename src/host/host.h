@@ -185,6 +185,11 @@ void WhLevelEnd(void);
 ULONG WhLevelText(PCHAR buffer, ULONG capacity);
 /* hkernel.c: IoIsWdmVersionAvailable at a level; the system-wide answer. */
 PVOID WhLevelRoutine(unsigned level);
+/* The compiler's handlers for __try (hkernel.c; design record 0007, section
+ * 4a): whether an import list names _except_handler3, and the host's routine
+ * of that set by name. */
+BOOLEAN WhSehImports(PUCHAR base, PULONG lookup);
+PVOID WhSehRoutine(const char *name);
 extern unsigned WhSystemLevel;
 
 /* hport.c */
