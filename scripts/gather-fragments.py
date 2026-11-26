@@ -716,24 +716,30 @@ def routed_roadmaps(root, by):
                 texts[rel] = read_text(os.path.join(root, rel), rel)
             except Refused as e:
                 faults.append(str(e))
-    for rel in (ROADMAP, ROADMAP2):
+    keyed = {}
+    for n, rel in enumerate((ROADMAP, ROADMAP2)):
         if not by.get(rel) or rel not in texts:
             continue
-        try:
-            frags = [(lane, read_text(p, "%s/%s/%s" % (FRAGMENTS, lane, rel))) for lane, p in by[rel]]
-            blocks = parse_md_fragments(rel, frags)
-        except Refused as e:
-            faults.append(str(e))
-            continue
-        for b in blocks:
-            to = rel
-            if b[1] == "tnote":
-                rx = task_rx(b[2])
-                here = [l for l in texts[rel] if rx.match(l)]
-                there = [l for l in texts.get(OTHER[rel], []) if rx.match(l)]
-                if not here and len(there) == 1:
-                    to = OTHER[rel]
-            out.setdefault(to, []).append(b)
+        for lane, p in by[rel]:
+            try:
+                blocks = parse_md_fragments(
+                    rel, [(lane, read_text(p, "%s/%s/%s" % (FRAGMENTS, lane, rel)))])
+            except Refused as e:
+                faults.append(str(e))
+                continue
+            for seq, b in enumerate(blocks):
+                to = rel
+                if b[1] == "tnote":
+                    rx = task_rx(b[2])
+                    here = [l for l in texts[rel] if rx.match(l)]
+                    there = [l for l in texts.get(OTHER[rel], []) if rx.match(l)]
+                    if not here and len(there) == 1:
+                        to = OTHER[rel]
+                # Lane order first, as every gather has it, whichever roadmap
+                # the lane wrote its fragment for; then the file, then as written.
+                keyed.setdefault(to, []).append(((lane, n, seq), b))
+    for to in keyed:
+        out[to] = [b for _, b in sorted(keyed[to], key=lambda kb: kb[0])]
     return out, faults
 
 

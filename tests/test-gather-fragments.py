@@ -171,6 +171,14 @@ class Gather(unittest.TestCase):
         self.assertNotIn("docs/roadmap-release-2.md", texts)
         self.assertIn("- [x] 1.2 Two." + CR + "  two.", texts["docs/roadmap.md"])
 
+    def test_routed_notes_keep_the_lane_order_whichever_roadmap_a_lane_wrote(self):
+        self.two()
+        self.t.write("fragments/b/docs/roadmap.md", crlf("<!-- note to task 6.8 -->", "  from b."))
+        self.t.write("fragments/a/docs/roadmap-release-2.md", crlf("<!-- note to task 6.8 -->", "  from a."))
+        lines = self.ok()["docs/roadmap-release-2.md"].split(CR)
+        i = lines.index("- [ ] 6.8 Eight.")
+        self.assertEqual(lines[i + 1:i + 4], ["  more of 6.8.", "  from a.", "  from b."])
+
     def test_a_note_to_a_task_in_neither_roadmap_refused(self):
         self.two()
         self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- note to task 9.9 -->", "  x."))
