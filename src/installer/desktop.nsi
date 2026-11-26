@@ -402,33 +402,37 @@ Section "Uninstall"
       ${If} $Ndis51Installed == 1
         StrCpy $1 0
         ndis51_scan_loop:
+          ClearErrors
           EnumRegKey $0 HKLM "System\CurrentControlSet\Services" $1
+          IfErrors ndis51_scan_keep
           StrCmp $0 "" ndis51_scan_clear
           ; WkNdis51Image lives under a service's Parameters key (adopt writes
           ; it, release removes it). A service with no Parameters key is free;
-          ; a Parameters key whose values cannot be read is kept for, as a
-          ; found adoption is, so the stubs are never deleted from under a
-          ; miniport the scan could not see.
+          ; a service or Parameters key that cannot be read and a found
+          ; WkNdis51Image all stop the scan and keep the kit, so the stubs are
+          ; never deleted from under a miniport the scan could not see.
           StrCpy $3 0
           ndis51_scan_params:
             ClearErrors
             EnumRegKey $2 HKLM "System\CurrentControlSet\Services\$0" $3
-            IfErrors ndis51_scan_next
+            IfErrors ndis51_scan_keep
             StrCmp $2 "Parameters" ndis51_scan_values
+            StrCmp $2 "" ndis51_scan_next
             IntOp $3 $3 + 1
             Goto ndis51_scan_params
           ndis51_scan_values:
-            StrCpy $3 0
-            ndis51_scan_value:
-              ClearErrors
-              EnumRegValue $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" $3
-              IfErrors ndis51_scan_value_end
-              StrCmp $2 "WkNdis51Image" ndis51_scan_keep
-              IntOp $3 $3 + 1
-              Goto ndis51_scan_value
-            ndis51_scan_value_end:
-              IntCmp $3 0 ndis51_scan_keep
-              Goto ndis51_scan_next
+            ; EnumRegKey sets its error flag only when the key cannot be
+            ; opened; the end of the subkeys gives an empty name with no
+            ; error. WkNdis51Image is read only from a Parameters key proved
+            ; readable, so an empty key is free but an unreadable one stops
+            ; the scan.
+            ClearErrors
+            EnumRegKey $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" 0
+            IfErrors ndis51_scan_keep
+            ClearErrors
+            ReadRegStr $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" "WkNdis51Image"
+            StrCmp $2 "" ndis51_scan_next
+            Goto ndis51_scan_keep
           ndis51_scan_next:
             IntOp $1 $1 + 1
             Goto ndis51_scan_loop
