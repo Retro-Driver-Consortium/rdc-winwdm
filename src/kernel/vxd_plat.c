@@ -502,6 +502,10 @@ ULONG WK_CDECL WkSehDescribe(ULONG selector, PULONG limit, PULONG access, PULONG
 ULONG WkSehSelector = 0;
 volatile ULONG *WkSehBlock = 0;     /* declared above too, for WkPlatSwitch */
 static ULONG sehPage;
+/* WINWDM's own code range installed (step 7); vxd_sehx.c's. */
+extern BOOLEAN WkSehOwnCovered;
+BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
+extern UCHAR WkCodeStart[], WkCodeEnd[];
 
 
 static VOID sehStart(VOID)
@@ -530,6 +534,12 @@ static VOID sehStart(VOID)
             selector, (ULONG)block, limit, (access >> 8) & 0xffffUL, head);
     else
         format(line, sizeof(line), "WINWDM: structured exceptions: selector %lx not readable\r\n", selector);
+    WkPlatDebug(line);
+    /* WINWDM's own code, whose faults (a hosted routine's __try round a
+     * call of WINWDM's) the VMM is to give the chain (step 7). */
+    WkSehOwnCovered = WkSehCover((ULONG)WkCodeStart, (ULONG)WkCodeEnd - (ULONG)WkCodeStart, 0, "WINWDM");
+    format(line, sizeof(line), "WINWDM: structured exceptions: WINWDM's code %lx-%lx %s\r\n", (ULONG)WkCodeStart,
+        (ULONG)WkCodeEnd, WkSehOwnCovered ? "covered" : "not covered: Install_Exception_Handler refused");
     WkPlatDebug(line);
 }
 

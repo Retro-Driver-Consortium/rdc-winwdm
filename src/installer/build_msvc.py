@@ -407,6 +407,9 @@ class Build:
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
         o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
+        # The VMM backend's faults (step 7): one more each, and one no handler takes.
+        o['WKSEHV'] = [d('wksehv', 'qa/sehc_test.c', '-DWK_SEHC_VMM')]
+        o['WKSEHU'] = [d('wksehu', 'qa/sehc_test.c', '-DWK_SEHC_UNHANDLED')]
         o['WKSEHS'] = [d('wksehs', 'qa/sehs_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
@@ -419,7 +422,7 @@ class Build:
         helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
         # The import libraries of src/mk's dlltool rules and the libraries' links.
         wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
-        wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue'])
+        wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
         w110v = [self.lib_def('wdm110v-' + m, os.path.join(self.src, 'qa', 'wdm110v_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -443,6 +446,9 @@ class Build:
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            # WKLIBT's WkltPoke: a fault in another hosted image.
+            ('WKSEHV', [wklibt], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHU', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHS', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
@@ -455,7 +461,7 @@ class Build:
         # underscore to a plain (cdecl) one.
         self.link_def('WKLVLIB.SYS', o['WKLVLIB'], lib('ntoskrnl.lib'), [('WkLevelAsk@0', '_WkLevelAsk@0')])
         self.link_def('WKLIBT.SYS', o['WKLIBT'], lib('ntoskrnl.lib'),
-                      [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue')])
+                      [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue'), ('WkltPoke', 'WkltPoke')])
 
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
@@ -718,6 +724,7 @@ class Build:
         self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
         self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')
         self.asm('vxd_wksehasm', 'kernel/wkseh.asm')
+        self.asm('vxd_end', 'kernel/vxd_end.asm')
         self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
         self.asm_def(os.path.join('kitload', 'vxd'), 'kernel/vxd.asm', 'WK_KIT_LOAD')
         hmath = os.path.join(self.obj, 'host', 'hmath.obj')

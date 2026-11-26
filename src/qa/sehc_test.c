@@ -9,7 +9,11 @@
  * probes' own raises (ProbeForRead, no access made); WKSEHF.SYS
  * (WK_SEHC_FAULTS) adds faults: a write to address 0 in a routine's body, in
  * a callee and inside a handler (on NT a fault at DISPATCH_LEVEL is a bug
- * check, not an exception, so none is taken there).
+ * check, not an exception, so none is taken there). WKSEHV.SYS (WK_SEHC_VMM,
+ * the VMM backend's, record 0007, section 4, step 7) adds a fault at
+ * DISPATCH_LEVEL, whose IRQL is WINWDM's own there, and one inside WINWDM
+ * (ProbeForWrite on a page not there); WKSEHU.SYS (WK_SEHC_UNHANDLED) ends
+ * with a fault no handler takes, the system's end.
  * Where the system's RtlRaiseException cannot raise a continuable exception
  * (the driver host's on NT 3.1, which has only ExRaiseStatus to raise with),
  * the continue case finds STATUS_NONCONTINUABLE_EXCEPTION instead, which an
@@ -21,7 +25,11 @@
 #include <ntddk.h>
 #include "../kernel/wkddk.h"
 
-#ifdef WK_SEHC_FAULTS
+#if defined(WK_SEHC_UNHANDLED)
+#define NAME "WKSEHU"
+#elif defined(WK_SEHC_VMM)
+#define NAME "WKSEHV"
+#elif defined(WK_SEHC_FAULTS)
 #define NAME "WKSEHF"
 #else
 #define NAME "WKSEHC"
@@ -272,7 +280,7 @@ static void caughtInFinally(void)
     expect("an exception taken inside a finally run by an unwind", "a1ij2h");
 }
 
-#ifdef WK_SEHC_FAULTS
+#if defined(WK_SEHC_FAULTS) || defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
 static volatile LONG *volatile nowhere;
 
 static void faulted(void)
@@ -367,6 +375,67 @@ static void probes(void)
     probeOne("of a user range", (PVOID)0x00010000UL, 16, 4, STATUS_SUCCESS);
 }
 
+#if defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
+static void faultAtDispatchVmm(void)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    __try {
+        step('t');
+        *nowhere = 5;
+    } __except (filterOf(GetExceptionCode(), STATUS_ACCESS_VIOLATION, EXCEPTION_EXECUTE_HANDLER, 'f')) {
+        step('h');
+    }
+    KeLowerIrql(old);
+    expect("fault at DISPATCH_LEVEL", "tfh");
+}
+
+/* A user address with no page behind it in the system's context. */
+#define NOT_THERE ((PVOID)0x7ff00000UL)
+static void faultInWinwdm(void)
+{
+    __try {
+        step('t');
+        ProbeForWrite(NOT_THERE, 16, 4);
+        step('X');
+    } __except (filterOf(GetExceptionCode(), STATUS_ACCESS_VIOLATION, EXCEPTION_EXECUTE_HANDLER, 'f')) {
+        step('h');
+    }
+    expect("fault inside WINWDM's ProbeForWrite", "tfh");
+}
+
+#ifdef WK_SEHC_VMM
+/* WKLIBT.SYS's: a store where it is told, in an image with no structured
+ * exceptions of its own; its fault is taken by its own range and reaches
+ * this routine's __try. */
+__declspec(dllimport) VOID __cdecl WkltPoke(volatile LONG *at, LONG value);
+static void faultInLibrary(void)
+{
+    __try {
+        step('t');
+        WkltPoke(nowhere, 9);
+        step('X');
+    } __except (filterOf(GetExceptionCode(), STATUS_ACCESS_VIOLATION, EXCEPTION_EXECUTE_HANDLER, 'f')) {
+        step('h');
+    }
+    expect("fault in another hosted image", "tfh");
+}
+#endif
+
+static void faultWithFlags(void)
+{
+    ULONG flags = 0;
+    __try {
+        *nowhere = 6;
+    } __except (flags = ((EXCEPTION_POINTERS *)GetExceptionInformation())->ExceptionRecord->ExceptionFlags,
+                EXCEPTION_EXECUTE_HANDLER) {
+    }
+    ++checks;
+    if (!(flags & 1)) ++failed;
+    DbgPrint(NAME ": %s a fault's record is not continuable (flags %x)\n", flags & 1 ? "ok  " : "FAIL", flags);
+}
+#endif
+
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (void)driver; (void)pdo; return STATUS_SUCCESS; }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
@@ -389,11 +458,23 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     caughtInFinally();
     raiseAtDispatch();
     probes();
-#ifdef WK_SEHC_FAULTS
+#if defined(WK_SEHC_FAULTS) || defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
     faulted();
     faultInCallee();
     faultInHandler();
 #endif
+#if defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
+    faultAtDispatchVmm();
+    faultInWinwdm();
+    faultWithFlags();
+#endif
+#ifdef WK_SEHC_VMM
+    faultInLibrary();
+#endif
     DbgPrint(NAME ": %d checks, %d failed\n", checks, failed);
+#ifdef WK_SEHC_UNHANDLED
+    DbgPrint(NAME ": a fault no handler takes\n");
+    *nowhere = 7;
+#endif
     return STATUS_SUCCESS;
 }

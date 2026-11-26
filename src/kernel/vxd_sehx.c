@@ -10,6 +10,8 @@
 #include "wkseh.h"
 #include "wkseh_disp.h"
 
+struct WK_SEH_RANGE;
+static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c, PULONG top);
 
 extern ULONG WkSehSelector;
 extern volatile ULONG *WkSehBlock;
@@ -52,6 +54,102 @@ void WkSehUnhandled(WK_SEH_RECORD *record)
     for (;;) ;
 }
 
+/* ------------------------------------------------ faults (step 7) */
+
+/* One range of code whose faults the VMM gives WINWDM: an
+ * Exception_Handler_Struc first, as Install_Exception_Handler keeps it by
+ * address; its handler the stub below, which pushes the range and jumps to
+ * WkSehFaultEntry (vxd_plat.asm), so that the fault's range is known. */
+typedef struct WK_SEH_RANGE {
+    ULONG Reserved, Start, End, Handler;
+    UCHAR Stub[12];
+    struct WK_SEH_RANGE *Next;
+    ULONG Handle;
+    char Name[16];
+} WK_SEH_RANGE;
+
+VOID WK_CDECL WkSehFaultEntry(VOID);
+ULONG WK_CDECL WkVmmInstallExceptionHandler(PVOID structure);
+ULONG WK_CDECL WkVmmRemoveExceptionHandler(PVOID structure);
+
+static WK_SEH_RANGE *ranges;
+BOOLEAN WkSehOwnCovered = FALSE;       /* WINWDM's own range installed (vxd_plat.c) */
+
+static VOID copyName(char *to, const char *from, ULONG size)
+{
+    ULONG i;
+    for (i = 0; i + 1 < size && from && from[i]; ++i) to[i] = from[i];
+    to[i] = 0;
+}
+
+/* Covers [start, start + bytes) for the image of page handle handle (0 for
+ * WINWDM's own code); FALSE when there is no segment or the VMM refuses. */
+BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name)
+{
+    WK_SEH_RANGE *r;
+    ULONG token;
+    if (!WkSehBlock || !bytes) return FALSE;
+    r = WkPlatAllocate(sizeof(*r));
+    if (!r) return FALSE;
+    r->Reserved = 0;
+    r->Start = start;
+    r->End = start + bytes;
+    r->Handler = (ULONG)r->Stub;
+    r->Stub[0] = 0x68;                 /* push imm32: the range */
+    *(ULONG *)(r->Stub + 1) = (ULONG)r;
+    r->Stub[5] = 0xe9;                 /* jmp rel32 */
+    *(ULONG *)(r->Stub + 6) = (ULONG)WkSehFaultEntry - ((ULONG)r->Stub + 10);
+    r->Handle = handle;
+    copyName(r->Name, name, sizeof(r->Name));
+    if (!WkVmmInstallExceptionHandler(r)) {
+        WkPlatFree(r);
+        WkPlatDebug("WINWDM: structured exceptions: Install_Exception_Handler refused a range\r\n");
+        return FALSE;
+    }
+    token = WkPlatDisable();
+    r->Next = ranges;
+    ranges = r;
+    WkPlatRestore(token);
+    return TRUE;
+}
+
+/* Before an image's pages are freed: its range taken back. */
+VOID WkSehUncover(ULONG handle)
+{
+    WK_SEH_RANGE **at, *r = NULL;
+    ULONG token = WkPlatDisable();
+    for (at = &ranges; *at; at = &(*at)->Next)
+        if ((*at)->Handle == handle && handle) {
+            r = *at;
+            *at = r->Next;
+            break;
+        }
+    WkPlatRestore(token);
+    if (!r) return;
+    WkVmmRemoveExceptionHandler(r);
+    WkPlatFree(r);
+}
+
+/* A fault in a covered range, the context made by WkSehFaultEntry: with
+ * WINWDM's chain in FS holding a registration, dispatched as the degraded
+ * record of record 0007, section 4, step 7; a handler that takes it does
+ * not come back here. Otherwise, or with none taking it, the bug check,
+ * after a line naming the range, the registers and the top of the stack. */
+void __cdecl WkSehFaultCore(void *context, WK_SEH_RANGE *range)
+{
+    WK_SEH_RECORD record;
+    PULONG c = (PULONG)context, top;
+    char line[200];
+    WkSehZero(&record, sizeof(record));
+    record.Code = 0xC0000005UL;        /* STATUS_ACCESS_VIOLATION */
+    record.Flags = WK_SEH_NONCONTINUABLE;
+    if (WkSehActive() && WkSehHead() != WK_SEH_END) WkSehDispatch(&record, context);
+    top = (PULONG)c[0xc4 / 4];
+    WkFormatLine(line, sizeof(line), range, c, top);
+    WkPlatDebug(line);
+    WkSehUnhandled(&record);
+}
+
 const WK_EXPORT WkSehExports[] = {
     { "RtlRaiseException", (PVOID)WkRtlRaiseException },
     { "RtlUnwind", (PVOID)WkRtlUnwind },
@@ -64,3 +162,19 @@ const WK_EXPORT WkSehExports[] = {
     { "_abnormal_termination", (PVOID)_abnormal_termination },
     { NULL, NULL }
 };
+
+static VOID say(char *line, ULONG size, PCSTR text, ...)
+{
+    va_list arguments;
+    va_start(arguments, text);
+    WkFormat(line, size, text, arguments);
+    va_end(arguments);
+}
+
+static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c, PULONG top)
+{
+    say(line, size, "WINWDM: a fault in %s %lx-%lx no handler took: eax %lx ebx %lx ecx %lx edx %lx esi %lx edi %lx "
+        "ebp %lx esp %lx; stack %lx %lx %lx %lx %lx %lx\r\n", range ? range->Name : "?", range ? range->Start : 0,
+        range ? range->End : 0, c[0xb0 / 4], c[0xa4 / 4], c[0xac / 4], c[0xa8 / 4], c[0xa0 / 4], c[0x9c / 4],
+        c[0xb4 / 4], (ULONG)top, top[0], top[1], top[2], top[3], top[4], top[5]);
+}

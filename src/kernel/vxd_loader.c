@@ -321,7 +321,17 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
     return status;
 }
 
-static void libUnmap(void *context, unsigned long pages) { (void)context; WkReturnSystemPages(pages); }
+/* An image's pages given back: its range of record 0007, step 7, taken
+ * back first. */
+VOID WkSehUncover(ULONG handle);
+BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
+static void returnImage(ULONG handle)
+{
+    WkSehUncover(handle);
+    WkReturnSystemPages(handle);
+}
+
+static void libUnmap(void *context, unsigned long pages) { (void)context; returnImage(pages); }
 
 typedef NTSTATUS (NTAPI *DLL_INITIALIZE)(PUNICODE_STRING);
 
@@ -546,6 +556,9 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
     *mappedSize = imageSize;
     *entry = image + nt->OptionalHeader.AddressOfEntryPoint;
     *base = image;
+    /* Its faults given to the chain (record 0007, section 4, step 7); a
+     * refusal is logged there. */
+    (void)WkSehCover((ULONG)image, imageSize, *pageHandle, "a hosted image");
     return STATUS_SUCCESS;
 bad:
     WkReturnSystemPages(*pageHandle);
@@ -662,7 +675,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
     }
     /* A driver that kept devices cannot have its image freed. */
     if (image && (!driver || !driver->Object.DeviceObject)) {
-        WkReturnSystemPages(handle);
+        returnImage(handle);
         if (driver) WkResidentFree(driver);
     }
     for (i = 0; i < sizeof(*r); ++i) ((PUCHAR)p->Out)[i] = ((PUCHAR)r)[i];
