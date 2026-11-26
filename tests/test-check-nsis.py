@@ -199,6 +199,21 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_2000_kept\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
+        # The error going on, the keep block not stopping, a stub deleted
+        # before the scan, the scan after another component's removal, and a
+        # delete not bounded by the kit's count.
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IfErrors wdm120_scan_keep\n', '    IfErrors wdm120_scan_done\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '      SetErrorLevel 2\n      Abort\n    wdm120_scan_done:', '      SetErrorLevel 2\n    wdm120_scan_done:')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            'Section "Uninstall"\n', 'Section "Uninstall"\n  Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120L.SYS"\n')))
+        scan_block = text[text.index('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed'):
+                          text.index('    wdm120_scan_done:\n  ${EndIf}\n') + len('    wdm120_scan_done:\n  ${EndIf}\n')]
+        late = text.replace(scan_block, '').replace('  info_closed:\n', '  info_closed:\n' + scan_block)
+        self.assertTrue(cn.supplement2000_source(late))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"\n', '')))
 
 
 class Scratch(unittest.TestCase):

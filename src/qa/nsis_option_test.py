@@ -64,6 +64,18 @@ def selftest():
     assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
     assert '${AndIfNot} ${IsWin2000}' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
     assert 'File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"' in section.group(1)
+    # The failed install's cleanup on 2000 deletes only the files the run
+    # moved, each behind its count, and keeps the record while one of them
+    # is still there.
+    at = text.index('Function Wdm120Cleanup')
+    cleanup = text[at:text.index('FunctionEnd', at)].replace('\r\n', '\n')
+    for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+        assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)) in cleanup
+        assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    IfFileExists "$SYSDIR\\drivers\\%s" w120_clean_kept\n'
+                % (count, name)) in cleanup
+    assert cleanup.index('w120_clean_kept\n') < cleanup.index('  w120_clean_record:')
+    assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1
+    assert cleanup.index('  w120_clean_record:') < cleanup.index('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"')
     # A failed install takes back the supplement in every build: the
     # failure callback outside every conditional block, its call of the
     # cleanup outside its own.

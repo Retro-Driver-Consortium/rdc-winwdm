@@ -13,6 +13,9 @@ Var TargetBox
 Var Wdm120Text
 ; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
+; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS and WKW120U.SYS, in
+; that order, this run moved into System32\Drivers.
+Var Wdm120Moved
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -693,18 +696,28 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2
     IfErrors w2k_failed
     StrCpy $Wdm120Placed "2"
+    StrCpy $Wdm120Moved "0"
     SetOutPath "$INSTDIR"
     File /oname=WKW120.TMP "../build/W120/WKW120.SYS"
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120.TMP" "$SYSDIR\drivers\WKW120.SYS"
     IfErrors w2k_failed
+    StrCpy $Wdm120Moved "1"
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 1
+    IfErrors w2k_failed
     File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120L.TMP" "$SYSDIR\drivers\WKW120L.SYS"
     IfErrors w2k_failed
+    StrCpy $Wdm120Moved "2"
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 2
+    IfErrors w2k_failed
     File /oname=WKW120U.TMP "../build/W120/WKW120U.SYS"
     IfErrors w2k_failed
     Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "3"
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 3
     IfErrors w2k_failed
     MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
     Goto w2k_placed
@@ -721,20 +734,28 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
 SectionEnd
 
 ; Take back the supplement this run placed: on Windows 98 or Me the VxD's
-; key, the files and the folder, on Windows 2000 the supplement and the
-; stubs (none was there before the record, so each found is this run's),
-; then the kit's record of them.
+; key, the files and the folder, on Windows 2000 the files this run moved
+; into System32\Drivers alone; then the kit's record of them, kept while
+; anything the run placed is still there, so that the uninstaller can take
+; it back later.
 Function Wdm120Cleanup
   StrCmp $Wdm120Placed "2" 0 w120_clean_9x
   Delete "$INSTDIR\WKW120.TMP"
   Delete "$INSTDIR\WKW120L.TMP"
   Delete "$INSTDIR\WKW120U.TMP"
-  Delete "$SYSDIR\drivers\WKW120U.SYS"
-  Delete "$SYSDIR\drivers\WKW120L.SYS"
-  Delete "$SYSDIR\drivers\WKW120.SYS"
-  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
-  StrCpy $Wdm120Placed ""
-  Goto w120_clean_done
+  IntCmp $Wdm120Moved 3 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120U.SYS"
+  IntCmp $Wdm120Moved 2 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120L.SYS"
+  IntCmp $Wdm120Moved 1 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120.SYS"
+  IntCmp $Wdm120Moved 3 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120U.SYS" w120_clean_kept
+  IntCmp $Wdm120Moved 2 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120L.SYS" w120_clean_kept
+  IntCmp $Wdm120Moved 1 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120.SYS" w120_clean_kept
+  Goto w120_clean_record
   w120_clean_9x:
   StrCmp $Wdm120Placed "1" 0 w120_clean_done
   DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
@@ -743,8 +764,14 @@ Function Wdm120Cleanup
   Delete "$SYSDIR\WKW120\WKW120.SYS"
   Delete "$SYSDIR\WKW120\WKD*.SYS"
   RMDir "$SYSDIR\WKW120"
+  IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept
+  w120_clean_record:
   DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
   StrCpy $Wdm120Placed ""
+  Goto w120_clean_done
+  w120_clean_kept:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
   w120_clean_done:
 FunctionEnd
 ; A failed install takes back the NDIS files of the run, when the NDIS
@@ -784,6 +811,28 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
+  ${If} ${IsWin2000}
+    ; The WDM 1.20 stubs this kit placed are shared by every driver adopted
+    ; through them, by hand after the install. Before anything is deleted,
+    ; before any component is removed, HOSTCTL walks the services for one
+    ; still adopted (its Parameters' WkW120Image, or its ImagePath naming a
+    ; stub); exit 0 alone lets the stubs and the kit go, any other exit or
+    ; HOSTCTL failing to start keeps everything (design record 0039, section
+    ; 3.2).
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
+    IfErrors wdm120_scan_done
+    StrCmp $0 2 0 wdm120_scan_done
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
+    IfErrors wdm120_scan_keep
+    StrCmp $1 0 wdm120_scan_done
+    wdm120_scan_keep:
+      MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_scan_done:
+  ${EndIf}
 !ifdef WITH_WPA
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
     ClearErrors
@@ -806,27 +855,6 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
-  ${If} ${IsWin2000}
-    ; The WDM 1.20 stubs this kit placed are shared by every driver adopted
-    ; through them, by hand after the install. Before anything is deleted,
-    ; HOSTCTL walks the services for one still adopted (its Parameters'
-    ; WkW120Image, or its ImagePath naming a stub); exit 0 alone lets the
-    ; stubs and the kit go, any other exit or HOSTCTL failing to start keeps
-    ; them (design record 0039, section 3.2).
-    ClearErrors
-    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
-    IfErrors wdm120_scan_done
-    StrCmp $0 2 0 wdm120_scan_done
-    ClearErrors
-    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
-    IfErrors wdm120_scan_keep
-    StrCmp $1 0 wdm120_scan_done
-    wdm120_scan_keep:
-      MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
-      SetErrorLevel 2
-      Abort
-    wdm120_scan_done:
-  ${EndIf}
 !ifdef WITH_NDIS
   ${If} ${IsNT}
     ; Release an NDIS 5.1 miniport the install adopted, and find any miniport
@@ -927,9 +955,14 @@ Section "Uninstall"
     ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
     IfErrors wdm120_2000_kept
     StrCmp $0 2 0 wdm120_2000_kept
-    Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
-    Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
-    Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
+    ; Only the files the kit moved there (Wdm120Moved, in order).
+    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"
+    IntCmp $2 3 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
+    IntCmp $2 2 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
+    IntCmp $2 1 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
     wdm120_2000_kept:
   ${EndIf}
   ${If} ${IsWin95}

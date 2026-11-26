@@ -383,20 +383,36 @@ def supplement2000_source(text):
     if lines.count(scan) == 1:
         i = lines.index(scan)
         guard = lines[max(0, i - 5):i]
-        ok = ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
-              any(re.fullmatch(r'StrCmp \$0 2 0 \w+', g) for g in guard) and
-              i + 2 < len(lines) and re.fullmatch(r'IfErrors \w+', lines[i + 1]) and
-              re.fullmatch(r'StrCmp \$1 0 \w+', lines[i + 2]))
+        m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
+        m_ok = re.fullmatch(r'StrCmp \$1 0 (\w+)', lines[i + 2]) if i + 2 < len(lines) else None
+        if ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
+                any(re.fullmatch(r'StrCmp \$0 2 0 \w+', g) for g in guard) and m_err and m_ok and
+                m_err.group(1) != m_ok.group(1)):
+            # The error and any other exit fall into the keep block, which
+            # stops the uninstall, before the label that goes on.
+            keep, done = m_err.group(1) + ':', m_ok.group(1) + ':'
+            if keep in lines and done in lines and i + 2 < lines.index(keep) < lines.index(done):
+                block = lines[lines.index(keep):lines.index(done)]
+                ok = lines.index(keep) == i + 3 and any(b == 'Abort' or b.startswith('Abort ') for b in block)
     if not ok:
-        faults.append("the uninstaller's scan for an adopted driver is not under the 2000 record")
-    delete = body.find('Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120.SYS"')
-    if delete < 0 or body.find(scan) < 0 or body.find(scan) > delete:
-        faults.append("the uninstaller deletes the 2000 supplement before its scan")
-    else:
+        faults.append("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record")
+    # The scan before any component is removed: before the first Delete or
+    # RMDir and before another component's uninstaller is run.
+    at = body.find(scan)
+    firsts = [body.find(x) for x in ('Delete ', 'RMDir ', '\\UNINST.EXE"')]
+    firsts = [x for x in firsts if x >= 0]
+    if at < 0 or (firsts and at > min(firsts)):
+        faults.append("the uninstaller removes something before its scan for an adopted driver")
+    for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS"):
+        delete = body.find('Delete /REBOOTOK "$SYSDIR\\drivers\\%s"' % name)
+        if delete < 0 or at < 0 or at > delete:
+            faults.append("the uninstaller deletes %s before its scan" % name)
+            continue
         before = body[:delete]
         read = before.rfind('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"')
-        if read < body.find(scan) or not re.search(r'StrCmp \$0 2 0 \w+', before[read:]):
-            faults.append("the uninstaller deletes the 2000 supplement without its record")
+        if read < at or not re.search(r'StrCmp \$0 2 0 \w+', before[read:]) or \
+                'ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"' not in before[read:]:
+            faults.append("the uninstaller deletes %s without its record" % name)
     return faults
 
 
