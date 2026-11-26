@@ -63,6 +63,9 @@ typedef struct {
     unsigned sendNext;
     unsigned long sendStatus;
     unsigned long sendReplyEpoch;
+    unsigned long epochResult;           /* 0 answers WKN_WPA_OK */
+    unsigned long lastSleep;
+    unsigned long waitCut;               /* WAIT: bytes of the payload not returned */
     unsigned char sendData[WKN_WPA_MAX_FRAME];
     unsigned long sendDataLength;
 
@@ -122,7 +125,7 @@ static void modelClose(void *ctx, void *handle)
 static void modelSleep(void *ctx, unsigned long ms)
 {
     MODEL *m = ctx;
-    (void)ms;
+    m->lastSleep = ms;
     ++m->sleepCount;
 }
 
@@ -273,7 +276,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
         m->epoch = (m->epoch + 1) & 0xFFFFFFFFUL;
         if (!m->epoch)
             m->epoch = 1;
-        r.Result = WKN_WPA_OK;
+        r.Result = m->epochResult ? m->epochResult : WKN_WPA_OK;
         r.Epoch = m->epoch;
         memcpy(out, &r, sizeof r);
         *outLength = sizeof r;
@@ -295,6 +298,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
         n = e->Length;
         if (n > outCapacity - sizeof(WKN_WPA_EVENT))
             n = outCapacity - sizeof(WKN_WPA_EVENT);
+        n = n > m->waitCut ? n - m->waitCut : 0;
         memcpy(out, e, sizeof(WKN_WPA_EVENT));
         if (n)
             memcpy((unsigned char *)out + sizeof(WKN_WPA_EVENT), m->eventData[m->eventNext], n);
@@ -595,6 +599,47 @@ static void testSend(void)
         }
     CHECK(sends == 2 && last == 2);
 
+    /* EPOCH_ENDED twice: resent once only. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    m.sendScript[0] = WKN_WPA_EPOCH_ENDED;
+    m.sendScript[1] = WKN_WPA_EPOCH_ENDED;
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_EPOCH_ENDED);
+    sends = 0;
+    for (i = 0; i < m.logCount; ++i)
+        if (m.logCode[i] == WKN_WPA_SEND)
+            ++sends;
+    CHECK(sends == 2 && m.epochCalls == 1);
+
+    /* EPOCH_ENDED and the Epoch control refused: not sent again. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    m.sendScript[0] = WKN_WPA_EPOCH_ENDED;
+    m.sendScript[1] = WKN_WPA_OK;
+    m.epochResult = WKN_WPA_RESETTING;
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_RESETTING);
+    sends = 0;
+    for (i = 0; i < m.logCount; ++i)
+        if (m.logCode[i] == WKN_WPA_SEND)
+            ++sends;
+    CHECK(sends == 1);
+
+    /* RESETTING on a send: retried after 200 ms, the reply's epoch kept. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    m.sendScript[0] = WKN_WPA_RESETTING;
+    m.sendScript[1] = WKN_WPA_OK;
+    m.sendReplyEpoch = 7;
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_OK);
+    CHECK(m.sleepCount == 1 && m.lastSleep == 200 && link.Epoch == 7);
+
+    /* A frame over the largest is refused before the door. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    sends = m.logCount;
+    CHECK(WkWpaLinkSend(&link, frame, WKN_WPA_MAX_FRAME + 1) == WKN_WPA_BAD_REQUEST);
+    CHECK(m.logCount == sends);
+
     WkWpaLinkClose(&link);
 }
 
@@ -628,6 +673,18 @@ static void testWait(void)
     CHECK(ev.Kind == WKN_WPA_EVENT_STATE && ev.State == WKN_WPA_STATE_ASSOC_LOST && ev.LostFrames == 1);
 
     CHECK(WkWpaLinkWait(&link, &ev, data, sizeof data) == WKN_WPA_NONE);
+
+    /* A payload over the caller's capacity, or not all returned: not given,
+     * the caller's buffer untouched past its capacity. */
+    scriptFrame(&m, frame, sizeof frame);
+    memset(data, 0x5A, sizeof data);
+    CHECK(WkWpaLinkWait(&link, &ev, data, 8) == WKN_WPA_RESOURCES);
+    CHECK(ev.Kind == 0 && ev.Length == 0 && data[0] == 0x5A && data[8] == 0x5A);
+    scriptFrame(&m, frame, sizeof frame);
+    m.waitCut = 4;
+    CHECK(WkWpaLinkWait(&link, &ev, data, sizeof data) == WKN_WPA_RESOURCES);
+    CHECK(ev.Kind == 0 && ev.Length == 0);
+    m.waitCut = 0;
 
     WkWpaLinkClose(&link);
 }

@@ -234,7 +234,11 @@ unsigned long WkWpaLinkSend(WKWPA_LINK *link, const unsigned char *frame, unsign
 {
     unsigned long result = sendOnce(link, frame, length);
     if (result == WKN_WPA_EPOCH_ENDED) {
-        WkWpaLinkEpoch(link);                 /* a send of the old epoch: once more in the new */
+        /* a send of the old epoch: once more in the new, and only once a new
+         * epoch has been begun */
+        unsigned long begun = WkWpaLinkEpoch(link);
+        if (begun != WKN_WPA_OK)
+            return begun;
         result = sendOnce(link, frame, length);
     }
     return result;
@@ -264,10 +268,11 @@ unsigned long WkWpaLinkWait(WKWPA_LINK *link, WKN_WPA_EVENT *event, unsigned cha
         return WKN_WPA_RESOURCES;
     memcpy(event, buf, sizeof(WKN_WPA_EVENT));
     n = event->Length;
-    if (n > capacity)
-        n = capacity;
-    if (n > outLength - sizeof(WKN_WPA_EVENT))
-        n = outLength - sizeof(WKN_WPA_EVENT);
+    if (n > capacity || n > outLength - sizeof(WKN_WPA_EVENT)) {
+        /* an event whose bytes did not all arrive, or do not fit, is not given */
+        memset(event, 0, sizeof(WKN_WPA_EVENT));
+        return WKN_WPA_RESOURCES;
+    }
     if (n)
         memcpy(data, buf + sizeof(WKN_WPA_EVENT), n);
     return event->Reply.Result;

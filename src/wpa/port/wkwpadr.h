@@ -118,7 +118,8 @@ unsigned long WkWpaLinkEpoch(WKWPA_LINK *link);
  * capacity) into data. The reader thread only; touches nothing of the link
  * but the event handle and the operations. Answers the reply's result
  * (WKN_WPA_OK, WKN_WPA_NONE, WKN_WPA_ENDED and the rest), WKN_WPA_RESOURCES
- * when the call fails or the reply is short. */
+ * when the call fails or the reply is short, or when the event's bytes did not
+ * all arrive or exceed capacity (the event then cleared, nothing given). */
 unsigned long WkWpaLinkWait(WKWPA_LINK *link, WKN_WPA_EVENT *event, unsigned char *data, unsigned long capacity);
 
 /* Ends the session: the control handle first (that ends the session and wakes

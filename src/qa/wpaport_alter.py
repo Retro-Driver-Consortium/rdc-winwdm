@@ -25,6 +25,14 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("send-after-failed-epoch", "a send is resent though its new epoch was refused",
+     "        if (begun != WKN_WPA_OK)\n            return begun;",
+     "        (void)begun;"),
+    ("wait-partial-given", "an event whose bytes did not all arrive is given",
+     "    if (n > capacity || n > outLength - sizeof(WKN_WPA_EVENT)) {",
+     "    if (n > outLength - sizeof(WKN_WPA_EVENT) + capacity * 0 + 0x10000UL) {"),
+    ("reset-sleep-short", "the reset retry sleeps 100 ms",
+     "#define RESET_SLEEP_MS 200", "#define RESET_SLEEP_MS 100"),
     ("connect-with-new-epoch", "a connect is taken with a new epoch",
      "    if (actions & WKWPA_ACT_NEW_EPOCH)\n        actions &= ~WKWPA_ACT_CONNECT;",
      "    if (0)\n        actions &= ~WKWPA_ACT_CONNECT;"),
