@@ -35,6 +35,7 @@ static ULONG nextNumber;
 static KEVENT pnpMutex;                /* a synchronisation event: signalled while free */
 static WORK_QUEUE_ITEM pnpWork;
 static BOOLEAN workQueued;
+static ULONG pnpRunning;              /* WhPnpRun at work (design record 0035, section 4) */
 /* Surprise-removed subtrees whose REMOVE waits for their open handles to
  * close: looked at again every second (surpriseTimer) until none is left. */
 static ULONG surpriseWaiting;         /* nodes with a held removal (Wait) */
@@ -75,9 +76,19 @@ NTSTATUS WhBusInit(void)
 
 /* ------------------------------------------------------------ the PnP lock */
 
+/* The thread holding the PnP lock, so that a boot provider's request sent
+ * from inside PnP work is refused rather than waited for (record 0035). */
+static PKTHREAD pnpOwner;
+
 void WhPnpLock(void)
 {
     KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, NULL);
+    pnpOwner = KeGetCurrentThread();
+}
+
+BOOLEAN WhPnpHeldByMe(void)
+{
+    return (BOOLEAN)(pnpOwner == KeGetCurrentThread());
 }
 
 static BOOLEAN anyPending(void)
@@ -102,6 +113,7 @@ static void queueWorker(void)
  * the holder may have checked for them before they came. */
 void WhPnpUnlock(void)
 {
+    pnpOwner = NULL;
     KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
     queueWorker();
 }
@@ -120,6 +132,7 @@ static VOID NTAPI pnpWorker(PVOID context)
     KeReleaseSpinLock(&treeLock, old);
     zero.QuadPart = 0;
     if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
+    pnpOwner = KeGetCurrentThread();
     WhPnpRun();
     WhPnpUnlock();
 }
@@ -411,6 +424,17 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo)
     return n;
 }
 
+ULONG WhNodesMade(BOOLEAN *pending)
+{
+    KIRQL old;
+    ULONG n;
+    KeAcquireSpinLock(&treeLock, &old);
+    n = nextNumber;
+    *pending = (BOOLEAN)(workQueued || pnpRunning || anyPending());
+    KeReleaseSpinLock(&treeLock, old);
+    return n;
+}
+
 /* Takes a node out of the tree and drops the tree's reference; its children
  * must be gone. A lookup still holding it frees it at its release. */
 static void nodeDelete(WH_NODE *n)
@@ -626,7 +650,7 @@ static ULONG readFilters(WH_NODE *n, PCWSTR value, WH_DRIVER **out, ULONG max)
             for (p = list; *p && p < list + 126; p += WhWcsLen(p) + 1) {
                 WH_DRIVER *d = WhDriverByService(p);
                 ULONG i;
-                if (!d) { WhLog("host: node %u %S names %S, which is not hosted\n", n->Number, value, p); continue; }
+                if (!d || !d->Ready) { WhLog("host: node %u %S names %S, which is not hosted\n", n->Number, value, p); continue; }
                 if (d == n->Function) continue;
                 for (i = 0; i < count && out[i] != d; ++i) ;
                 if (i < count || count >= max) continue;
@@ -977,6 +1001,7 @@ void WhPnpRun(void)
     KIRQL old;
     BOOLEAN retry;
     KeAcquireSpinLock(&treeLock, &old);
+    ++pnpRunning;
     retry = surpriseRetry;
     surpriseRetry = FALSE;
     KeReleaseSpinLock(&treeLock, old);
@@ -1004,6 +1029,30 @@ void WhPnpRun(void)
         if (c->Callback) ((VOID (NTAPI *)(PVOID))c->Callback)(c->Context);
         WhFree(c);
     }
+    KeAcquireSpinLock(&treeLock, &old);
+    --pnpRunning;
+    KeReleaseSpinLock(&treeLock, old);
+}
+
+/* After drivers were added (design record 0035, section 3): every node
+ * left with no hosted driver is matched again and, where one now serves
+ * it, started. The caller holds the PnP lock, so no node leaves the tree
+ * meanwhile; nodes are taken by number, so one added by a start is seen. */
+ULONG WhNodeRetryNoDriver(void)
+{
+    ULONG started = 0, number = 0;
+    for (;;) {
+        WH_NODE *n;
+        KIRQL old;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (n = allNodes; n && !(n->State == WH_NODE_NODRIVER && n->Number >= number); n = n->NextAll) ;
+        KeReleaseSpinLock(&treeLock, old);
+        if (!n) break;
+        number = n->Number + 1;
+        WhNodeChooseDrivers(n);
+        if (NT_SUCCESS(WhNodeStart(n, NULL, NULL))) ++started;
+    }
+    return started;
 }
 
 /* IoReportTargetDeviceChangeAsynchronous's queue, up to DISPATCH_LEVEL: the

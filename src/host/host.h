@@ -63,6 +63,7 @@ typedef struct WH_DRIVER {
     PWCHAR HardwareIds;                /* REG_MULTI_SZ, upper case */
     ULONG Devices;
     NTSTATUS Status;                   /* written to HostStatus once every stack is started */
+    BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
 } WH_DRIVER;
 
@@ -255,6 +256,13 @@ NTSTATUS WhBusInit(void);
 WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);   /* any device of a stack; referenced */
 void WhNodeRelease(WH_NODE *node);
 WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo);
+/* How many nodes the tree has made so far, and whether PnP work is pending
+ * (design record 0035, section 4). Any IRQL up to DISPATCH_LEVEL. */
+ULONG WhNodesMade(BOOLEAN *pending);
+/* Nodes with no hosted driver matched again and started; PnP lock held. */
+ULONG WhNodeRetryNoDriver(void);
+/* Whether the calling thread holds the PnP lock. */
+BOOLEAN WhPnpHeldByMe(void);
 NTSTATUS WhNodeStart(WH_NODE *node, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated);
 void WhNodeChooseDrivers(WH_NODE *node);
 WH_DRIVER *WhDriverByService(PCWSTR service);

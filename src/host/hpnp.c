@@ -1738,7 +1738,8 @@ NTSTATUS WhPnpStartAll(void)
     ULONG bus, functions;
     BOOLEAN any = FALSE;
     probeConfig();
-    for (d = WhDrivers; d; d = d->Next) { d->Status = STATUS_SUCCESS; if (d->HardwareIds) any = TRUE; }
+    /* A driver whose entry point failed keeps its status (record 0035). */
+    for (d = WhDrivers; d; d = d->Next) { if (d->Ready) d->Status = STATUS_SUCCESS; if (d->HardwareIds) any = TRUE; }
     if (!any) return STATUS_SUCCESS;
     if (legacyConfig && *processorCount != 1) {
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");
