@@ -26,7 +26,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | agreed | 1.4 |
 | [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed; NT implementation and readings in section 12 | 1.6 |
-| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | agreed | 1.4 |
+| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | sections 1 to 3 agreed; sections 4 and 4a carried on for the first release, proposed | 1.4 |
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
 | [0009](0009-vmm-windows-3x.md) | The VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11 | agreed (its merge condition the maintainers', question 107) | 2.2, 2.3 |
 | [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |
