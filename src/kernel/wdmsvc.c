@@ -135,6 +135,8 @@ static ULONG NTAPI exSetTimerResolution(ULONG desired, BOOLEAN set)
 
 static PVOID NTAPI mmLockPagableDataSection(PVOID address) { return address; }
 static VOID NTAPI mmUnlockPagableImageSection(PVOID section) { (void)section; }
+/* NT 4.0 and later lock a section again by the handle its lock gave; none is paged out here. */
+static VOID NTAPI mmLockPagableSectionByHandle(PVOID section) { (void)section; }
 static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
 /* Physical addresses above 4 GB are not used. wdm.h declares it extern
@@ -164,6 +166,7 @@ const WK_RTL_EXPORT WkSvcExports[] = {
     { "ExSetTimerResolution", (void *)exSetTimerResolution },
     { "MmLockPagableDataSection", (void *)mmLockPagableDataSection },
     { "MmUnlockPagableImageSection", (void *)mmUnlockPagableImageSection },
+    { "MmLockPagableSectionByHandle", (void *)mmLockPagableSectionByHandle },
     { "MmPageEntireDriver", (void *)mmPageEntireDriver },
     { "MmResetDriverPaging", (void *)mmResetDriverPaging },
     { "Mm64BitPhysicalAddress", (void *)&mm64BitPhysicalAddress },

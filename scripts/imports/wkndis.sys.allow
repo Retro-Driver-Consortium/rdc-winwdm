@@ -7,6 +7,8 @@ hal.dll!KfReleaseSpinLock
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedInsertHeadList
+ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
 ntoskrnl.exe!IoCreateDevice
@@ -18,14 +20,18 @@ ntoskrnl.exe!IoOpenDeviceRegistryKey
 ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest
 ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeClearEvent
 ntoskrnl.exe!KeDelayExecutionThread
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeNumberProcessors
+ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeTickCount
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
@@ -34,6 +40,8 @@ ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlAnsiStringToUnicodeString
+ntoskrnl.exe!RtlInitAnsiString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwQueryValueKey
