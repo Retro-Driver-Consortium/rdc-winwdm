@@ -153,3 +153,7 @@ What the figures say for the release question, not as a decision (it is the main
 - `NdisDeregisterTdiCallBack` is counted trivial because the host registers no TDI callback; `NdisRegisterTdiCallBack`, a 5.0 name `WKNDIS.SYS` also lacks, would be owed by a host that served the pair, and that 5.0 gap is not sized here. No driver read imports either.
 - The nonfree images are third-party; the demand is theirs, and whether they load under WINWDM is not read. The usb-wdm-free NDIS 5.1 lists are x64 declarations; no x86 5.1 list or image was read, because the package's x86 images are the 5.0 builds.
 - Nothing was built and no guest was run. The behaviour of any newly supplied name, and the readings task 1.5 and NDIS 5.1 would need, are owed.
+
+## 9. Update: the trivial names closed
+
+`docs/testing/wdm-120-trivial-names.md` closes the trivial names on both backends, names only and host-tested: 63 of the 67 on `WINWDM.386` and 38 of the 40 on `WDMHOST.SYS`, the nine names third-party images import among them (section 6), and none of the NDIS names. `IoSetStartIoAttributes` (both), `IoGetStackLimits`, `IoGetInitialStack` and `ExSetResourceOwnerPointer` (the VMM backend) and `IoFreeErrorLogEntry` (the host) are reclassed moderate there, for the reasons the record gives (roadmap question 316). The three lists beside this note were updated in place: the classes of the closed names read `supplied`, and their "Why" says by what. The measurement above (sections 3, 4 and 7) is the reading before that work and is kept as it was. No host reports WDM 1.20.
