@@ -532,12 +532,14 @@ static void W95API mpHalt(void *context)
     a->Halted = 1;
     Wkn95Unlock(flags);
     NdisMCancelTimer(&a->Timer, &cancelled);
-    /* A firing the cancel did not stop, set and not yet run or running
-     * now, still reaches the record: it is then kept, not freed, as the
-     * NT translators keep theirs (record 0030, sections 3.7 and 3.7a;
-     * question 285). Nothing set and nothing running: freed. */
+    /* The timer's function running now (whatever the cancel stopped, a
+     * firing set again meanwhile among it), or a firing set that the cancel
+     * did not stop, still reaches the record: it is then kept, not freed,
+     * as the NT translators keep theirs (record 0030, sections 3.7 and
+     * 3.7a; question 285). None running, and the firing set stopped or
+     * none set: freed. */
     flags = Wkn95Lock();
-    keep = !cancelled && (a->TimerArmed || a->TimerRunning);
+    keep = a->TimerRunning || (!cancelled && a->TimerArmed);
     Wkn95Unlock(flags);
     drain(a);
     flags = Wkn95Lock();

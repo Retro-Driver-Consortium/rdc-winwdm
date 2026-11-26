@@ -126,12 +126,19 @@ void NdisMSendResourcesAvailable(W95HANDLE h) { CHECK(h == &block); give(G_RESOU
 void NdisMQueryInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_QUERY, 0, s, 0, 0); }
 void NdisMSetInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_SET, 0, s, 0, 0); }
 void NdisMResetComplete(W95HANDLE h, W95STATUS s, W95BOOL addressing) { CHECK(h == &block && !addressing); give(G_RESET, 0, s, 0, 0); }
-static int haltInStatus;                 /* the halt comes while the timer's function gives a status */
+static int haltInStatus;                 /* the halt comes while the timer's function gives a status; 2: a status posted first, setting the timer again */
 static void halt(void);
+static void postAgain(void);
 void NdisMIndicateStatus(W95HANDLE h, W95STATUS s, void *b, unsigned l)
 {
     (void)b; CHECK(h == &block); give(G_STATUS, 0, s, l, 0);
-    if (haltInStatus) { haltInStatus = 0; halt(); inNdis = 1; }
+    if (haltInStatus) {
+        int again = haltInStatus == 2;
+        haltInStatus = 0;
+        if (again) { inNdis = 0; postAgain(); }
+        halt();
+        inNdis = 1;
+    }
 }
 void NdisMIndicateStatusComplete(W95HANDLE h) { CHECK(h == &block); give(G_STATUSDONE, 0, 0, 0, 0); }
 
@@ -240,6 +247,7 @@ unsigned long Wkn95CmReadValue(W95DEVNODE dn, const char *sub, const char *name,
 
 static unsigned char nodeAddress[2][6] = { { 0x02, 0x00, 0x4C, 0x4F, 0x4F, 0x50 }, { 0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF } };
 static WKN_CLIENT client;
+static void postAgain(void) { client.Status(client.Context, WKN_RESET_START, 0, 0); }
 static int claimed, claimInstance, claimExact, claimHasNumber, released;
 static unsigned claimNumber, findCalls;
 static unsigned long findAnswer = WKN_SUCCESS, claimAnswer = WKN_SUCCESS;
@@ -701,6 +709,19 @@ static void halting(void)
     haltInStatus = 1;
     fire();
     CHECK(released && !haltInStatus && allocations == before + 1);
+    CHECK(!ndisOutside);
+
+    /* The same, the timer set again while its function runs and that
+     * firing stopped by the cancel: the record still kept for the function
+     * still in it (question 285). */
+    freshWorld();
+    before = allocations;
+    CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
+    client.Status(client.Context, WKN_RESET_START, 0, 0);
+    CHECK(timerArmed);
+    haltInStatus = 2;
+    fire();
+    CHECK(released && !haltInStatus && !timerArmed && allocations == before + 1);
     CHECK(!ndisOutside);
 }
 

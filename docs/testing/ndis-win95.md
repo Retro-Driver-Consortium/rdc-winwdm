@@ -66,19 +66,20 @@ No guest: the translator, the device nodes and the INF are not read on Windows 9
 
 ## 6. The record at the halt (question 285)
 
-Record 0030, section 3.7, after its independent review: the halt marks the instance halted before it cancels its timer, and frees the record only when the cancel stopped a firing or none is set and none is running (`mpHalt` and `timerFunction` in `src/ndis/wkn95.c`); otherwise the record is kept and the late firing returns at once.
+Record 0030, section 3.7, after its independent review: the halt marks the instance halted before it cancels its timer, and frees the record only when the timer's function is not running and either the cancel stopped the firing set or none is set (`mpHalt` and `timerFunction` in `src/ndis/wkn95.c`); otherwise the record is kept and the late firing returns at once.
 
-Cases added to `src/qa/wkn95_test.c`, `halting`, the fake `NdisMCancelTimer` able to miss a firing (it answers `FALSE` and leaves the firing set): nothing set and the cancel stopping nothing, the record freed; a send's completion queued and the cancel missing the firing, the record kept, the completion given by the halt, and the late firing giving nothing; the halt made from inside the timer's function (from the fake `NdisMIndicateStatus`) with the cancel missing nothing set, the record kept for the function still running.
+Cases added to `src/qa/wkn95_test.c`, `halting`, the fake `NdisMCancelTimer` able to miss a firing (it answers `FALSE` and leaves the firing set): nothing set and the cancel stopping nothing, the record freed; a send's completion queued and the cancel missing the firing, the record kept, the completion given by the halt, and the late firing giving nothing; the halt made from inside the timer's function (from the fake `NdisMIndicateStatus`) with the cancel missing nothing set, the record kept for the function still running; the same with a status posted first, so that the timer is set again while its function runs and the cancel stops that firing, the record still kept.
 
-Run: `wkn95_test: 1662 checks, 0 failures`.
+Run: `wkn95_test: 1709 checks, 0 failures`.
 
 Altered copies of `src/ndis/wkn95.c`, each outside the tree, built with the tree's test (GCC, `-Wall -Wextra`) and run:
 
 | Copy | Result |
 |---|---|
-| the record always freed at the halt | 2 failures |
+| the record always freed at the halt | 3 failures |
 | the record never freed | 3 failures |
-| the record kept only for a firing set, not for one running | 1 failure |
+| the record kept only for a firing set, not for one running | 2 failures |
+| a cancel that stopped a firing freeing the record while the function runs | 1 failure |
 | a firing after the halt draining as any other | 0 failures: equivalent; after the claim's release no callback comes, so the halt's own drain leaves nothing for a late firing to give |
 
 Not read: what `NDIS.VXD`'s `NdisMCancelTimer` answers for a firing it did not stop (record 0030, section 7).
