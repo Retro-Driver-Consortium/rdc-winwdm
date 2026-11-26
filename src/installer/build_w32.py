@@ -24,6 +24,7 @@ Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     STRMTEST.EXE                            built here
     KITCHK.EXE WAVETEST.EXE WDMWAVE.DLL     built here
+    WKWPASVC.EXE WKWPA.EXE                  built against the stub until the port library is merged
     W16CHECK.EXE                            built here (Win16)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
     QAAGENT RTTEST                          (gui.mk's other Win32 programs)
@@ -242,7 +243,7 @@ class W32:
 
     def all(self):
         """Every program, in the order of the whole build."""
-        return self.programs() + self.win16() + self.gui()
+        return self.programs() + self.win16() + self.gui() + self.wpa_programs()
 
     def copies(self):
         root = os.path.dirname(self.src)
@@ -252,6 +253,35 @@ class W32:
             shutil.copyfile(os.path.join(root, *rel.split('/')), dest)
             made.append(dest)
         return made
+
+
+    def wpa_programs(self):
+        """The supplicant programs, linked against the build-only port stub."""
+        lib = self.runtime()
+        flags = ['-i=include', '-i=wpa/port', '-i=wpa/prog', '-wx', '-we']
+        objects = {}
+        for stem in ('wkwpaui', 'wkwpasd', 'wkwpahost', 'wkwpasvc'):
+            obj = os.path.join(self.out, stem + '.obj')
+            self.cc(stem, os.path.join('wpa', 'prog', stem + '.c'), obj, flags)
+            objects[stem] = obj
+        stub = os.path.join(self.out, 'wpaprog_stub.obj')
+        # Always the stub until the port library is merged; never a release input.
+        self.cc('wpaprog_stub', os.path.join('qa', 'wpaprog_stub.c'), stub, flags)
+        common = [objects['wkwpaui'], objects['wkwpahost'], stub]
+        exe = os.path.join(self.out, 'WKWPASVC.EXE')
+        self.link_con('WKWPASVC', exe, [objects['wkwpasvc'], objects['wkwpasd']] + common,
+                      [lib, 'advapi32'])
+        built = [exe]
+        source = os.path.join('wpa', 'prog', 'wkwpa.c')
+        if os.path.isfile(os.path.join(self.src, source)):
+            obj = os.path.join(self.out, 'wkwpa.obj')
+            self.cc('wkwpa', source, obj, flags)
+            exe = os.path.join(self.out, 'WKWPA.EXE')
+            self.link_win('WKWPA', exe, [obj] + common, [lib, 'advapi32', 'user32'])
+            built.append(exe)
+        else:
+            print('build_w32: WKWPA.EXE not built, wpa/prog/wkwpa.c is not present')
+        return built
 
 
 def main(argv):

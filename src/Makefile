@@ -80,7 +80,7 @@ build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_b
 WK_CC_HEADERS = kernel/wkcc.h kernel/wkddk.h
 build/remove_test build/vmm_remove_test: $(WK_CC_HEADERS)
 
-include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk mk/wpa.mk
+include mk/ref.mk mk/nt.mk mk/v95.mk mk/w3x.mk mk/w120.mk mk/ndis.mk mk/bld.mk mk/gui.mk mk/wpa.mk mk/wpaprog.mk
 
 # The images build_msvc.py writes: none is made here. A missing one stops the
 # build; its file is not touched, so that a stale image is never taken.
