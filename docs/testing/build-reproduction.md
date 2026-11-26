@@ -102,3 +102,57 @@ Question 133, the maintainers' answer: no distribution floppy ([design record 00
 Design record 0028 moves the kernel images and the test drivers from the MinGW-w64 cross compiler to MSVC 6.0 and the DDKs (maintainers: "MSVC now"). From its step 5 on, every one of them is built on a Windows build host by `src/installer/build_msvc.py`, with the kits of that record's section 2: MSVC 6.0 (`cl` 12.00.8804), the Windows 2000 DDK 5.00.2195 for the headers and the test drivers' import libraries, the Windows NT 4.0 DDK 4.00.1381 for the release images' import libraries, NASM 3.02 for Windows, and JWlink 1.9beta 13 built for Windows from source; their files' hashes are in `docs/references/README.md`, "The kernel images' kits", and each step's readings in `docs/testing/kernel-images-msvc.md`. `make` takes the images from `src/build`, where the script writes them, and keeps the host tests, the programs, the package and the media; the order is `build_msvc.py` first, then `make package`.
 
 Sections 1 to 5 stay as the record of the builds they describe: the MinGW-w64 toolchain of section 1 and the binutils of section 5 built the images those sections compare with `bin/`, and they are history for the kernel images. The MinGW-w64 GCC of section 1 still compiles `mk/ndis.mk`'s check of the NDIS layouts, which builds no image.
+
+## 11. The Win16 programs, the VMM images and `WDMWAVE.DLL` built on the Windows host
+
+The outputs task 0.7 had not built: the three Win16 programs of `build/WIN3`, the six VMM images and `WDMWAVE.DLL`. They were built from this branch's sources with the recorded toolchain on the Windows build host, by one command, and each is compared with `releases/1.1-pre.md`. Single build, exit 0; no guest was run.
+
+### 11.1 The command and the tools
+
+In the repository's root:
+
+```
+python src/installer/build_msvc.py --out <build folder> --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt vmm w32
+```
+
+The `nt` group builds the six `.SYS` images that `build_gui.py` copies beside the programs; `vmm` builds the six `.386` images, `fsdiag/WINWDM.386`, `kitload/WINWDM.386` and `libwinwdm-vmm.a`; `w32` runs `build_w32.py`, which builds `WDMWAVE.DLL` and then runs `build_gui.py` for `build/WIN3` and `build/NT3`. The run printed `build_msvc: kitload-check: no release VMM image holds WkVxdLoad; kitload/WINWDM.386 does` and ended `build_msvc: nt, vmm, w32 done`, exit 0.
+
+| Tool | Version | Recorded |
+|---|---|---|
+| MSVC 6.0 (`cl`) | 12.00.8804 | section 10; file hashes in `docs/references/README.md` |
+| Windows 2000 DDK | 5.00.2195 | the same |
+| Windows NT 4.0 DDK | 4.00.1381 | the same |
+| NASM | 3.02 for Windows, SHA-256 `04ec2385879f7e1c45dbe76c4020970555de48eeb97c23f59620ede061328f51` | the same |
+| JWlink | 1.9beta 13, 306176 bytes, SHA-256 `0e6fbcb520744ae2c41f5dc1da5bb2b6b7f18c5edfdb687beb1aafa13bde0c0f` | the same; built from https://github.com/JWasm/JWlink, commit `0613199039ec83adab3a9422523eabb991b7131b` |
+| Open Watcom 2 | 2.0 (its `readme.txt`), its `binnt64` tools | https://github.com/open-watcom/open-watcom-v2; section 1 records the snapshot used there, commit `7fc05beace33da698a26e252e02c639c6e470620` |
+
+The binutils 2.45.90 of section 5 build none of these outputs; their difference is in the MinGW-w64 images only.
+
+The commands inside the script, by the rules of `src/mk/gui.mk`:
+
+- `WDMWAVE.DLL`: `wcc386 -zq -bt=nt -3r -zl -s -i=rt -bd -ox -wx -we -fo=<object> mmdrv/wdmwave.c`; `wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=<map> name <DLL> file rt/dll32.obj,<object> library rt/wkrt32.lib` (`wdmwave.lnk`: `system nt_dll initinstance terminstance`, `option start='_WkStartDll@12'`, `runtime windows=3.10`, and the three exports); then `python installer/pe_checksum.py <DLL>`.
+- The Win16 programs (`build_gui.py`): each source with `wcc -zq -bt=windows -ml -zw -2 -zl -s -i=rt -i=include -i=gui -d<WK_SETUP or WK_INFO or WK_REMOVE> -fo=<object>`, linked by `wlink` with `system windows`, `option quiet,nodefaultlibs,stack=16000`, `name <program>.EXE`, `option map=<map>`, `option version=3.0`, the start-up `rt/gui16.obj` and the objects against `rt/wkrt16.lib`; the resources by `wrc -q -bt=windows -d<define> -fo=gui.res resources/gui.rc` and `wrc -q -bt=windows -30 gui.res <program>.EXE`.
+- The VMM images: the C objects by `cl` with the VMM flags of `build_msvc.py`'s `vmm()`, the assembly by `nasm -f win32`, and the link by `jwlink @<object folder>/vxd-msvc.lnk name <image> option map=<map> file <target object>`, as `src/mk/v95.mk` and `src/mk/w3x.mk` have them (design record 0028, sections 4.6 and 7).
+
+### 11.2 The comparison with `releases/1.1-pre.md`
+
+| Output | Built size | Built SHA-256 | Placed size | Placed SHA-256 |
+|---|---|---|---|---|
+| `WIN3/WINWDM.386` | 157373 | `9ad6337eb6bf2146a18bf3a82d5860b9456e49b42810f5238326b0d43bd95506` | 19457 | `ac712e49369798c71ec03f79ed58eaef917e78755bdfe66ad693d001ed19e722` |
+| `WIN3/W100.386` | 157373 | `3c0806bec9726ff44babd1a1f6d484f31dad5a5a5a83028b8be46739c9109362` | 19457 | `f4e71150db222e69669d091f2d0fb40800b52dfcb8902bd3d795d3e887adb937` |
+| `WIN3/W105.386` | 157373 | `4a5c637a6e67254640362bc30b209635df4fe1e4d51147bc9a1df7d99536464b` | 19457 | `27c1e81678cd63d85173c569ca74309266bbda0af8fef5be4d6c5daa4f29070a` |
+| `WIN3/W110.386` | 157373 | `db18a570ce3d121718bcd4a94555aaa1b88eff807cc5c9ff9f298a7cfa83d3b0` | 19457 | `232b7a27c16c8d4cb908afae31b6914dd9741a9eeab90248041eeb9f86a92ab3` |
+| `WIN3/W120.386` | 157373 | `4fcd27e0e445440dbea9eac24e19607f0b3953e168f8c9cd708613441d5155fb` | 19457 | `6e7b7b24abe2b4550a6346f1c3e4d4295d12b15ab9d8375cb088ba405b24f905` |
+| `WIN3/W130.386` | 157373 | `1bd4c8a26d69f18c1f4446dd80768215279884defc621927efebfd9eedb11109` | 19457 | `4542c6bfbafb92544f885506b8424366d817f7d483b0d5894fe032ee39984e14` |
+| `WIN3/SETUP.EXE` | 15988 | `d3c99ad8d3344c71063dbfc8b3e05e7294d94c556674e16041d73f76db42b263` | 28878 | `95c1d8f72980d42dfe6fde7d99748308a274a7aeb6ee420a872dbaa954bb0e6d` |
+| `WIN3/INFO.EXE` | 5956 | `a8471fce4a044496cfbc7b1b0dda64071cd74e5860c4eba7e60d264c8b1ef006` | 7026 | `d99e8c3e7d08940585c7d7ae1bea5422650fffc6558a4551af0b4a1f8916125d` |
+| `WIN3/UNINST.EXE` | 15606 | `ff51654c9c751c0fe8232847fe5bdc5e9419f6c5b791654a5ad014fd10d282a2` | 28498 | `ba9eb46b77a1faeac8aea6c0d409981737a6d1de1b71c4abcea7ae08fd8b253f` |
+| `WDMWAVE.DLL` | 15360 | `c16bdfac31b609a4193393a4d84637e16fff754658c1da33c2f51869ebc07738` | 35840 | `e8ea0e5b83016c20192bd37cf8f2c74dc43396f5c7743a474f8c94ba0a9e9917` |
+
+None of the ten reproduces the placed bytes; each difference has a recorded cause:
+
+- **The Win16 programs** link the run time of `src/rt` in place of Open Watcom's library since roadmap task 0.10 and design record 0023 ([programs-runtime.md](programs-runtime.md), section 3, whose earlier build gives 15974, 5958 and 15600 bytes against `bin/WIN3`'s 28878, 7026 and 28498). The placed programs carry Open Watcom's run time. No kit is missing: the recorded Open Watcom 2 builds them, and it also built `main` as placed, whose Win16 programs came out 6 to 8 bytes longer than `bin/`'s, differing through the code (section 7).
+- **The six VMM images** differ by source. `bin/WIN3`'s 19457-byte images were built before the VMM backend's PE loader was added and carry none of its strings ([vmm-stage-2.md](vmm-stage-2.md), section 1; `releases/1.1-pre.md`, section 3). This build's images carry the loader and the services added since. No kit is missing: the recorded MSVC 6.0, NASM and JWlink build them; the earlier build of `main` with the GCC, NASM and JWlink toolchain gave 26305-byte images, also not `bin/`'s (section 7).
+- **`WDMWAVE.DLL`** differs in toolchain and in source. This build uses Open Watcom 2 and the run time of `src/rt` (the `w32` rule); the placed 35840-byte file was not reproduced by the MinGW-w64 build of section 7 either (36352 bytes built from `main` as placed), nor by the rebuild of `dev`'s file with that toolchain (36352 bytes, section 4).
+
+So the ten outputs are built with the recorded toolchains and compared, and none of them reproduces `bin/`'s bytes; roadmap task 0.7 stays open. The Explorer installer and the release archive, which hold these files, are not built here; the installer's compile check, with dummy inputs, is [installer-compile-check.md](installer-compile-check.md).
