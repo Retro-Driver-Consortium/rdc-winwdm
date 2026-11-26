@@ -168,9 +168,27 @@ static void testOptIn(void)
     CHECK(WkVerCapOptInText("OFF") == -1 && WkVerCapOptInText(" on") == -1);
 }
 
+static void testOptInIni(void)
+{
+    unsigned n;
+    /* Missing is the default, no note; the digits alone opt in or keep it off. */
+    CHECK(!WkVerCapOptInIni(0, &n) && !n);
+    CHECK(WkVerCapOptInIni("1", &n) == 1 && !n);
+    CHECK(!WkVerCapOptInIni("0", &n) && !n);
+    /* Any other text is 0, said so: HOSTCTL's words are not the profile's forms. */
+    CHECK(!WkVerCapOptInIni("", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("2", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("10", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("on", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("off", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni(" 1", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("1 ", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+}
+
 int main(void)
 {
     testOptIn();
+    testOptInIni();
     testLevels();
     testText();
     testApply();

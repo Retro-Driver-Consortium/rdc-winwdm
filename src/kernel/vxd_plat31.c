@@ -84,9 +84,22 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
 static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
 static ULONG ndisCap;
 static BOOLEAN capsPublished;
+static BOOLEAN wdmOptedIn;
 
 ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
 ULONG WkPlat31NdisCap(VOID) { return ndisCap; }
+
+ULONG WkPlat31WdmImplemented(BOOLEAN optedIn)
+{
+    return optedIn ? WK_WDM_IMPLEMENTED_OPTED : WK_WDM_IMPLEMENTED;
+}
+
+BOOLEAN WkPlat31WdmOptedIn(VOID) { return wdmOptedIn; }
+
+const WK_EXPORT *WkPlat31ApproximateTable(BOOLEAN optedIn, const WK_EXPORT *table)
+{
+    return optedIn ? table : NULL;
+}
 
 VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
 {
@@ -94,15 +107,31 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     unsigned long value;
     PCSTR text;
     wdmLevel = WK_WDM_IMPLEMENTED;
+    wdmOptedIn = FALSE;
     ndisCap = 0;
+    /* The opt-in first, so that WdmMaxLevel is judged against what the
+     * option implements (record 0042, sections 3.1 and 3.2). */
+    text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_OPTIN_KEY);
+    wdmOptedIn = (BOOLEAN)WkVerCapOptInIni(text, &notes);
+    if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
+        WkPlatDebug("WINWDM: [WINWDM] WdmApproximate is not 0 or 1, ignored: ");
+        WkPlatDebug(text);
+        WkPlatDebug("\r\n");
+    } else if (wdmOptedIn && win3x()) {
+        /* Windows 3.x's WDM 1.20 is release 2 (record 0042, section 3.1). */
+        wdmOptedIn = FALSE;
+        WkPlatDebug("WINWDM: [WINWDM] WdmApproximate is ignored on Windows 3.x\r\n");
+    }
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_CAP_KEY);
-    wdmLevel = WkVerCapFromText(WKVC_WDM, WK_WDM_IMPLEMENTED, text, &notes);
+    wdmLevel = WkVerCapFromText(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn), text, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
         WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.10 or 1.20, ignored: ");
         WkPlatDebug(text);
         WkPlatDebug("\r\n");
     } else if (notes & WKVC_NOTE_ABOVE) {
-        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is above the level reported here (1.0), ignored\r\n");
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is above the level reported here (");
+        WkPlatDebug(WkVerCapName(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn)));
+        WkPlatDebug("), ignored\r\n");
     } else if (notes & WKVC_NOTE_LOWERED) {
         WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel lowers the reported WDM level\r\n");
     }
@@ -183,7 +212,7 @@ VOID WkPlat31Exit(VOID)
 VOID WkPlat31TestReset(VOID)
 {
     platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
-    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE;
+    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOptedIn = FALSE;
 }
 #endif
 

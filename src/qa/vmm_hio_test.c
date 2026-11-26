@@ -618,17 +618,17 @@ int main(void)
         WDM_VERSION v = (WDM_VERSION)find("IoIsWdmVersionAvailable");
         CHECK(v(1, 0) && v(0, 5) && !v(1, 0x10) && !v(6, 0) && !v(1, 5));
         CHECK(WkIoReportedLevel() == 0x100 && WK_WDM_IMPLEMENTED == 0x100);
-        /* The maximum reported level (record 0006, section 13): the setting may
-         * only lower what is implemented here, and nothing is below 1.0, so
-         * every setting leaves the answer as it is; one above is not taken. */
+        /* The maximum reported level (record 0006, section 13): the ceiling is
+         * what the opt-in implements (record 0042, section 3.2), so the answer
+         * follows the level it is given up to WK_WDM_IMPLEMENTED_OPTED. */
         WkIoSetReportedLevel(0x100);
         CHECK(v(1, 0) && !v(1, 0x10));
         WkIoSetReportedLevel(0x110);
-        CHECK(WkIoReportedLevel() == 0x100 && v(1, 0) && !v(1, 0x10) && !v(1, 5));
+        CHECK(WkIoReportedLevel() == 0x110 && v(1, 0) && v(1, 0x10) && !v(1, 0x20));
         WkIoSetReportedLevel(0x120);
-        CHECK(WkIoReportedLevel() == 0x100 && !v(1, 0x10) && !v(1, 0x20));
+        CHECK(WkIoReportedLevel() == 0x120 && v(1, 0x20) && !v(1, 0x30));
         WkIoSetReportedLevel(0xFFFFFFFFUL);
-        CHECK(WkIoReportedLevel() == 0x100 && !v(2, 0) && !v(6, 0));
+        CHECK(WkIoReportedLevel() == WK_WDM_IMPLEMENTED_OPTED && !v(2, 0) && !v(6, 0));
         /* The routine follows the level it is given, so that a backend that implements more
          * gets the setting with no change (no setting gives a level below 1.0 here). */
         WkIoSetReportedLevel(0x0F0);
