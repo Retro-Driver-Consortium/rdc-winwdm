@@ -119,7 +119,7 @@ Every NE program and LE VMM image the build makes has a list: the FS readings' i
 
 Roadmap task 0.4, the `imports-package` half. The check the target's recipe runs was read over a package built from source at commit `82071bd`, whose tree this tree's base holds unchanged: the ten images of `build/NT3`, the nine of `build/WIN3` and the Explorer installer `build/DESKTOP/SETUP.EXE`. The package is the build of `src/installer/build_msvc.py` (MSVC 6.0 and the DDKs for the kernel images, NASM and JWlink for the VMM images, Open Watcom 2 for the programs), `installer/build_gui.py --ndis` and NSIS 3.11's `makensis -DWITH_NDIS installer/desktop.nsi` with the stock Windows stubs and plugins, not the patched i386 stub `README.md` describes.
 
-The target itself was not run: the Windows host has no GNU make, and `src/installer/cloud-build.sh` is a POSIX shell script for the provisioned Linux workspace, whose `/workspace/.wdm-tools` toolchain and NSIS the host does not have. Its check was run by hand over the same 20 images, `python -I -B scripts/check-imports.py`, with Python 3.14.4; the reader's cases came first in each run: "self-test: 53 cases, 0 wrong".
+The target itself was not run: the Windows host has no GNU make, and `src/installer/cloud-build.sh` is a POSIX shell script for the provisioned Linux workspace, whose `/workspace/.wdm-tools` toolchain and NSIS the host does not have. Its check was run by hand over the same 20 images, `python scripts/check-imports.py`, without the recipe's `-I -B`, with Python 3.14.4; the reader's cases came first in each run: "self-test: 53 cases, 0 wrong".
 
 | Images | Read | Result |
 |---|---|---|
