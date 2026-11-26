@@ -21,6 +21,12 @@ These parts were not tried in the systems named, or not tried at all, in this re
 - The gateway that lets a Windows program reach a hosted driver was not tried on Windows 95.
 - The class module that stands in where a system has no PORTCLS of its own was not tried on Windows 95.
 
+### Windows 3.1 and Windows for Workgroups 3.11 (experimental)
+
+- The driver host on Windows 3.1 and Windows for Workgroups 3.11 is experimental. It was tried in an emulator only, where test drivers and the package's USB controller driver started and the controller driver found a USB device. No driver for a USB device was tried, and nothing in this release makes a USB device usable by Windows 3.x or its programs.
+- The devices a driver is given are named by lines added to `SYSTEM.INI` by hand; Setup does not write them.
+- The standard Windows 3.11 was not tried. Windows 3.0 ended by itself after its drivers had started, and is not part of this release.
+
 ### Windows NT 3.1 to 4.0
 
 - The driver host with the package's audio driver was not tried on Windows NT 3.50 or 3.51.
