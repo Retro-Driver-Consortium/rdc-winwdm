@@ -6,12 +6,15 @@
 # supplicant's library built with the i686 MinGW-w64 GCC freestanding (roadmap
 # question 496), which Open Watcom 2's linker links into the programs.
 
-CHECK_TESTS += build/wpaport_test
+CHECK_TESTS += build/wpaport_test build/wpaev_test
 build/wpaport_test: qa/wpaport_test.c wpa/port/wkwpadr.c wpa/port/wkwpadr.h include/wknwpaif.h mk/wpaport.mk | build
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wpaport_test.c wpa/port/wkwpadr.c -o $@
 
-# The door client's altered copies (qa/wpaport_alter.py), each shown to fail
-# the test above; run by hand or by the batch, as the other altered copies are.
+build/wpaev_test: qa/wpaev_test.c wpa/port/wkwpaevq.c wpa/port/wkwpaevq.h wpa/port/wkwpadr.h include/wknwpaif.h mk/wpaport.mk | build
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wpaev_test.c wpa/port/wkwpaevq.c -o $@
+
+# The door client and event queue's altered copies (qa/wpaport_alter.py),
+# each required to fail its named test; run by hand or by the batch.
 .PHONY: wpaport-alter
 wpaport-alter:
 	python3 qa/wpaport_alter.py
@@ -21,7 +24,7 @@ wpaport-alter:
 # the port and the upstream files call. wkwpacfg.h is force-included in all,
 # wkwpaws.h additionally in upstream src/utils/eloop_win.c alone.
 WPA_PORT_SRC = wpa/port/wkwpadr.c wpa/port/wkwpa.c wpa/port/wkwpapk.c \
-               wpa/port/wkwpaev.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
+               wpa/port/wkwpaev.c wpa/port/wkwpaevq.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
                wpa/port/wkwpaws.c wpa/port/wkwpactl.c wpa/port/wkwpaw32.c \
                wpa/port/wkwpahelp.c
 WPA_UPSTREAM = \

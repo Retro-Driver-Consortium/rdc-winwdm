@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Altered copies of the supplicant port's door client, each shown to fail
-src/qa/wpaport_test.c (design record 0036, step 4, sections 3.3 and 3.6).
+"""Altered copies of the supplicant port's door client and event queue, held by
+src/qa/wpaport_test.c and src/qa/wpaev_test.c (design record 0036, step 4,
+sections 3.3 and 3.6).
 
-Each copy changes one rule of src/wpa/port/wkwpadr.c in a copy of that folder
-outside the tree and builds the test against it; the unaltered files are built
-first and must pass. A copy the test does not fail is a survivor, and the run
+Each copy names its source and the test that holds it, changes one rule in
+a scratch copy of that folder and builds that test against it. The unaltered
+files are built first and must pass. A copy the test does not fail is a survivor, and the run
 fails. Run it on the build host (Linux), from src:
 
     python3 qa/wpaport_alter.py [--cc gcc] [name ...]
@@ -80,13 +81,31 @@ COPIES = [
 ]
 
 
-def build_and_run(cc, port, work):
-    exe = os.path.join(work, "wpaport_test")
+# Each altered copy names the test that must catch it and the source to alter.
+COPIES = [(name, what, "wpaport_test", "wkwpadr.c", text, repl)
+          for name, what, text, repl in COPIES]
+COPIES += [
+    ("evq-full-not-lost", "a full queue does not set lost", "wpaev_test", "wkwpaevq.c",
+     "        q->lost = 1;", "        q->lost = event->Length > WKN_WPA_MAX_FRAME;"),
+    ("evq-backlog-kept", "loss keeps the old backlog", "wpaev_test", "wkwpaevq.c",
+     "        q->head = q->count = 0;", "        /* Keep the backlog. */"),
+    ("evq-state-stale", "the epoch fence drops state events", "wpaev_test", "wkwpaevq.c",
+     "    return event->Kind != WKN_WPA_EVENT_STATE && event->Reply.Epoch &&",
+     "    return event->Reply.Epoch &&"),
+    ("evq-ending-handed", "an ending reader is handed the records", "wpaev_test", "wkwpaevq.c",
+     "        return WKWPA_EVQ_JOIN;", "        return WKWPA_EVQ_HANDED;"),
+    ("evq-orphan-not-owned", "the orphaned reader does not free", "wpaev_test", "wkwpaevq.c",
+     "    return q->orphaned;", "    return 0;"),
+]
+
+SOURCES = {"wpaport_test": "wkwpadr.c", "wpaev_test": "wkwpaevq.c"}
+
+
+def build_and_run(cc, port, work, test):
+    exe = os.path.join(work, test)
     cmd = [cc, "-std=gnu99", "-O2", "-Wall", "-Wextra", "-Werror",
-           "-I" + port,
-           os.path.join(HERE, "wpaport_test.c"),
-           os.path.join(port, "wkwpadr.c"),
-           "-o", exe]
+           os.path.join(work, "qa", test + ".c"),
+           os.path.join(port, SOURCES[test]), "-o", exe]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         return None, r.stderr
@@ -105,39 +124,47 @@ def main(argv):
             continue
         names.append(argv[i])
         i += 1
-    with tempfile.TemporaryDirectory() as work:
+    scratch = os.path.join(PORT, ".scratch")
+    os.makedirs(scratch, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
         # wkwpadr.h includes ../../include/wknwpaif.h, resolved from the copy.
         shutil.copytree(os.path.join(SRC, "include"), os.path.join(work, "include"))
         port = os.path.join(work, "wpa", "port")
         os.makedirs(port)
-        shutil.copy(os.path.join(PORT, "wkwpadr.h"), os.path.join(port, "wkwpadr.h"))
-        shutil.copy(os.path.join(PORT, "wkwpadr.c"), os.path.join(port, "wkwpadr.c"))
-        rc, out = build_and_run(cc, port, work)
-        if rc != 0:
-            print("the unaltered files do not pass:\n" + str(out))
-            return 1
+        files = ("wkwpadr.h", "wkwpadr.c", "wkwpaevq.h", "wkwpaevq.c")
+        for file in files:
+            shutil.copy(os.path.join(PORT, file), os.path.join(port, file))
+        os.makedirs(os.path.join(work, "qa"))
+        for test in SOURCES:
+            shutil.copy(os.path.join(HERE, test + ".c"),
+                        os.path.join(work, "qa", test + ".c"))
+            rc, out = build_and_run(cc, port, work, test)
+            if rc != 0:
+                print("the unaltered %s does not pass:\n%s" % (test, out))
+                return 1
         survivors = 0
         run = 0
-        for name, what, text, repl in COPIES:
+        for name, what, test, source, text, repl in COPIES:
             if names and name not in names:
                 continue
-            shutil.copy(os.path.join(PORT, "wkwpadr.c"), os.path.join(port, "wkwpadr.c"))
-            path = os.path.join(port, "wkwpadr.c")
+            for file in files:
+                shutil.copy(os.path.join(PORT, file), os.path.join(port, file))
+            path = os.path.join(port, source)
             s = open(path, "rb").read().decode("ascii").replace("\r\n", "\n")
             if s.count(text) != 1:
-                print("%s: the text to alter is not in wkwpadr.c once" % name)
+                print("%s: the text to alter is not in %s once" % (name, source))
                 return 1
             open(path, "wb").write(s.replace(text, repl).encode("ascii"))
-            rc, out = build_and_run(cc, port, work)
+            rc, out = build_and_run(cc, port, work, test)
             run += 1
             if rc is None:
                 print("%s: does not build: %s" % (name, out))
                 return 1
             if rc == 0:
                 survivors += 1
-                print("SURVIVED %s (%s)" % (name, what))
+                print("SURVIVED %s held by build/%s (%s)" % (name, test, what))
             else:
-                print("caught %s (%s)" % (name, what))
+                print("caught %s held by build/%s (%s)" % (name, test, what))
         print("wpaport_alter: %d altered copies, %d caught, %d survived" % (run, run - survivors, survivors))
         return 1 if survivors else 0
 

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkwpaint.h"
+#include "wkwpaevq.h"
 #ifdef __GNUC__
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -12,20 +13,12 @@
 #pragma GCC diagnostic pop
 #endif
 
-#define EVENT_QUEUE 64
-struct port_event {
-    WKN_WPA_EVENT event;
-    unsigned char data[WKN_WPA_MAX_FRAME];
-};
 struct ndis_events_data {
     WKWPA_LINK link; /* Only Wait uses this snapshot; a later session cannot replace it. */
     HANDLE available, thread;
     CRITICAL_SECTION lock;
     LONG stop;
-    int exiting, orphaned;      /* under lock: the reader's end, and deinit's leaving it */
-    unsigned head, count;
-    int lost;
-    struct port_event queue[EVENT_QUEUE];
+    WKWPA_EVQ queue;
 };
 void wpa_driver_ndis_event_connect(struct wpa_driver_ndis_data *drv);
 void wpa_driver_ndis_event_disconnect(struct wpa_driver_ndis_data *drv);
@@ -51,18 +44,12 @@ static DWORD WINAPI read_events(void *arg)
             continue;
         }
         EnterCriticalSection(&p->lock);
-        if (entry.event.Length > sizeof(entry.data) || p->count == EVENT_QUEUE)
-            p->lost = 1;
-        else {
-            p->queue[(p->head + p->count) % EVENT_QUEUE] = entry;
-            ++p->count;
-        }
+        WkWpaEvqPut(&p->queue, &entry.event, entry.data);
         SetEvent(p->available);
         LeaveCriticalSection(&p->lock);
     }
     EnterCriticalSection(&p->lock);
-    p->exiting = 1;
-    orphaned = p->orphaned;
+    orphaned = WkWpaEvqReaderEnds(&p->queue);
     LeaveCriticalSection(&p->lock);
     if (orphaned) {
         /* deinit gave up waiting and left the records to this thread, the
@@ -120,9 +107,8 @@ void ndis_events_deinit(struct ndis_events_data *p)
          * nothing of p is touched once it is handed over. One already
          * ending is waited for here. */
         EnterCriticalSection(&p->lock);
-        if (!p->exiting) {
+        if (WkWpaEvqHandOver(&p->queue) == WKWPA_EVQ_HANDED) {
             WkWpaPortLink.Event = 0;
-            p->orphaned = 1;
             LeaveCriticalSection(&p->lock);
             CloseHandle(thread);
             return;
@@ -146,18 +132,7 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
     ResetEvent(p->available);
     for (;;) {
         EnterCriticalSection(&p->lock);
-        if (p->lost) {
-            /* Discard the stale local backlog with the association it belongs to. */
-            p->lost = 0;
-            p->head = p->count = 0;
-            os_memset(&entry, 0, sizeof(entry));
-            entry.event.Kind = WKN_WPA_EVENT_STATE;
-            entry.event.State = WKN_WPA_STATE_ASSOC_LOST;
-        } else if (p->count) {
-            entry = p->queue[p->head];
-            p->head = (p->head + 1) % EVENT_QUEUE;
-            --p->count;
-        } else {
+        if (!WkWpaEvqTake(&p->queue, &entry)) {
             LeaveCriticalSection(&p->lock);
             break;
         }
@@ -165,8 +140,7 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
         actions = WkWpaLinkActions(&entry.event);
         /* Epoch also discards the door's backlog. Apply that fence to the
          * local copies of frames and statuses already read by this thread. */
-        if (entry.event.Kind != WKN_WPA_EVENT_STATE && entry.event.Reply.Epoch &&
-            entry.event.Reply.Epoch != WkWpaPortLink.Epoch)
+        if (WkWpaEvqStale(&entry.event, WkWpaPortLink.Epoch))
             continue;
         if (actions & WKWPA_ACT_NEW_EPOCH)
             WkWpaLinkEpoch(&WkWpaPortLink);
