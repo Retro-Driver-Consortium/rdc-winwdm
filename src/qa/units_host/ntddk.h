@@ -44,10 +44,12 @@ struct _DEVICE_OBJECT;
 struct _DRIVER_OBJECT;
 struct _FILE_OBJECT;
 struct _IRP;
+struct _IO_REMOVE_LOCK;
 typedef struct _DEVICE_OBJECT DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct _DRIVER_OBJECT DRIVER_OBJECT, *PDRIVER_OBJECT;
 typedef struct _FILE_OBJECT FILE_OBJECT, *PFILE_OBJECT;
 typedef struct _IRP IRP, *PIRP;
+typedef struct _IO_REMOVE_LOCK IO_REMOVE_LOCK, *PIO_REMOVE_LOCK;
 typedef VOID (*PDRIVER_CANCEL)(PDEVICE_OBJECT device, PIRP irp);
 
 /* The parts of the stack location the three units read. */
@@ -116,5 +118,13 @@ static WK_QA_UNUSED PDRIVER_CANCEL WkQaSetCancelRoutine(PIRP irp, PDRIVER_CANCEL
  * and the VMM adapter (kernel/vxd_io.c) supply the real one, and the test
  * supplies its own. */
 VOID NTAPI IoInitializeIrp(PIRP irp, USHORT size, CCHAR count);
+
+/* The kernel and half routines kernel/vxd_worker.c implements for the VMM. */
+VOID NTAPI KeInitializeSpinLock(PKSPIN_LOCK lock);
+KIRQL FASTCALL KfAcquireSpinLock(PKSPIN_LOCK lock);
+VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL oldIrql);
+VOID NTAPI IoAcquireCancelSpinLock(PKIRQL oldIrql);
+VOID NTAPI IoReleaseCancelSpinLock(KIRQL oldIrql);
+BOOLEAN NTAPI IoCancelIrp(PIRP irp);
 
 #endif

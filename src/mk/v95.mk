@@ -36,6 +36,11 @@ CHECK_TESTS += $(VMM2_TESTS)
 CHECK_SELFTESTS += installer/coff_res.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
+# The worker's event, cancel and lock glue (kernel/vxd_worker.c), over the
+# platform services the stage-2 host tests stand in for and this test's own.
+CHECK_TESTS += build/vxd_worker_test
+build/vxd_worker_test: qa/vxd_worker_test.c kernel/vxd_worker.c kernel/queue.h kernel/wkcc.h qa/units_host/ntddk.h | build
+	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host $(filter %.c,$^) -o $@
 build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
