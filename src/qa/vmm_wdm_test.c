@@ -497,6 +497,7 @@ static void others(void)
     CHECK(CALL(ULONG (*)(ULONG, BOOLEAN), "ExSetTimerResolution")(1000, TRUE) == 100000);
     CHECK(CALL(NTSTATUS (*)(PVOID), "KeSaveFloatingPointState")(longs) == (NTSTATUS)0xc000014a);
     CHECK(CALL(PVOID (*)(PVOID), "MmLockPagableDataSection")(longs) == longs && CALL(PVOID (*)(PVOID), "MmPageEntireDriver")(longs) == longs);
+    CALL(VOID (*)(PVOID), "MmLockPagableSectionByHandle")(longs);
     CHECK(!*(BOOLEAN *)find("Mm64BitPhysicalAddress") && *(BOOLEAN *)find("KdDebuggerNotPresent") && !*(BOOLEAN *)find("NlsMbCodePageTag"));
     CHECK((p = CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(NULL, 1)) != NULL && CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(p, 2) == p);
     CALL(VOID (*)(PVOID), "PoUnregisterSystemState")(p);

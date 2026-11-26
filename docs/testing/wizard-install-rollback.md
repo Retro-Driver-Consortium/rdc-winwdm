@@ -68,7 +68,7 @@ The test's fake disk now has room for 24 files (16 before), seeds `OEMSETUP.INF`
 
 Observed, under WSL with the host's GCC, as section 1 builds it (`-std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin`), 64- and 32-bit: the Win32 `WK_NDIS` build passed 19 cases, the plain Win32 and the plain Win16 builds 7 each, every run exit 0. `make check` (section 1's own flags) ran the three builds with the same results.
 
-Seven altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test and run, each failed it (exit 1):
+Eight altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test and run, each failed it (exit 1):
 
 | Altered | Cases failing |
 |---|---|
@@ -79,5 +79,6 @@ Seven altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test
 | no message after an install with the component | install succeeds, NDIS ticked |
 | the staged copy left on a failure | host appears before the move; host move fails |
 | the group removed before the NDIS files | uninstall, host in use, then retry |
+| the rollback goes on after the host's removal fails (the early return dropped) | rollback, host in use |
 
 Single runs, host only: nothing was installed or uninstalled in a guest, and section 5's limits stand; the fake disk also has no `DRIVERS` folder of a system's own, no read-only system folder, and no move across volumes.
