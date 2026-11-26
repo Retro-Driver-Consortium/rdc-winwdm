@@ -807,6 +807,8 @@ typedef struct WK_W120_IRQ {
     KSPIN_LOCK OwnLock;
     volatile LONG Busy;                /* held by a connect or a disconnect */
     KIRQL SynchronizeIrql;
+    PKSERVICE_ROUTINE Routine;         /* the driver's, called by WkW120Isr */
+    PVOID Context;
 } WK_W120_IRQ;
 WK_W120_IRQ *WkW120Irqs;               /* the head, read interlocked */
 static KSPIN_LOCK WkW120IrqLock;
@@ -859,6 +861,22 @@ static void WkW120IrqFreeDead(void)
     while (list) { e = list; list = e->Next; ExFreePool(e); (void)WK_ADD_FETCH(&WkW120IrqCount, -1); }
 }
 
+/* The service routine given to the system: the record published before the
+ * driver's routine first runs. The system may run the routine before its
+ * IoConnectInterrupt returns and gives the object (ReactOS 0.4.16,
+ * ntoskrnl/io/iomgr/irq.c, stores the object after KeConnectInterrupt), and
+ * the routine may queue a DPC that takes the interrupt's spin lock by the
+ * object it was called with, so the record must answer that object by then.
+ * The store is of one aligned pointer, so it may be made at the interrupt's
+ * level. */
+static BOOLEAN NTAPI WkW120Isr(PKINTERRUPT interrupt, PVOID context)
+{
+    WK_W120_IRQ *entry = (WK_W120_IRQ *)context;
+    if ((PKINTERRUPT)WK_LOAD_PTR(&entry->Interrupt) != interrupt)
+        (void)WK_XCHG_PTR(&entry->Interrupt, interrupt);
+    return entry->Routine(interrupt, entry->Context);
+}
+
 static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine,
     PVOID context, PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize,
     KINTERRUPT_MODE mode, BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
@@ -890,11 +908,14 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
     entry->OwnLock = 0;
     entry->SynchronizeIrql = synchronize;
     entry->Lock = lock ? lock : &entry->OwnLock;
-    status = IoConnectInterrupt(object, routine, context, entry->Lock, vector, irql,
+    entry->Routine = routine;
+    entry->Context = context;
+    status = IoConnectInterrupt(object, (PKSERVICE_ROUTINE)WkW120Isr, entry, entry->Lock, vector, irql,
                                 synchronize, mode, share, mask, floating);
     old = KfAcquireSpinLock(&WkW120IrqLock);
-    if (NT_SUCCESS(status))
-        (void)WK_XCHG_PTR(&entry->Interrupt, *object);
+    /* On a failure the system has disconnected what it connected: the
+     * record is free, whatever the service routine published meanwhile. */
+    (void)WK_XCHG_PTR(&entry->Interrupt, NT_SUCCESS(status) ? (PVOID)*object : NULL);
     WK_STORE(&entry->Busy, 0);
     KfReleaseSpinLock(&WkW120IrqLock, old);
     if (!NT_SUCCESS(status))

@@ -306,17 +306,22 @@ VOID IoReleaseCancelSpinLock(KIRQL to) { irql = to; }
 VOID IoAcquireCancelSpinLock(PKIRQL to) { *to = irql; }
 KIRQL KeGetCurrentIrql(void) { return irql; }
 
-/* Interrupt connection: one distinct object per call. */
+/* Interrupt connection: one distinct object per call. With interruptEarly
+ * set, the service routine runs once inside the call before the object is
+ * given back, as the system may run it once the interrupt is connected. */
 static KINTERRUPT fakeInterrupts[8];
 static int fakeInterruptNext;
 static NTSTATUS connectStatus = STATUS_SUCCESS;
+static int interruptEarly;
 NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOID context,
     PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize, KINTERRUPT_MODE mode,
     BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
 {
-    (void)routine; (void)context; (void)lock; (void)vector; (void)irql; (void)synchronize;
+    PKINTERRUPT made = &fakeInterrupts[fakeInterruptNext++ & 7];
+    (void)lock; (void)vector; (void)irql; (void)synchronize;
     (void)mode; (void)share; (void)mask; (void)floating;
-    *object = &fakeInterrupts[fakeInterruptNext++ & 7];
+    if (interruptEarly) (void)routine(made, context);
+    *object = made;
     return connectStatus;
 }
 /* The system's disconnect, which the test can hold inside the call for one
@@ -1116,6 +1121,25 @@ static void *irqFreeFn(void *unused)
     return NULL;
 }
 
+/* A service routine that takes the interrupt's spin lock by the object it
+ * is called with, as a DPC it queued would, and notes the level reached. */
+static KIRQL isrLevel;
+static PVOID isrContext;
+static int isrCalls;
+static BOOLEAN isrTakesLock(PKINTERRUPT interrupt, PVOID context)
+{
+    typedef KIRQL (NTAPI *ACQUIRE)(PKINTERRUPT);
+    typedef VOID (NTAPI *RELEASE)(PKINTERRUPT, KIRQL);
+    KIRQL old;
+    ++isrCalls;
+    isrContext = context;
+    irql = 0;
+    old = ((ACQUIRE)form("KeAcquireInterruptSpinLock"))(interrupt);
+    isrLevel = irql;
+    ((RELEASE)form("KeReleaseInterruptSpinLock"))(interrupt, old);
+    return TRUE;
+}
+
 static void interruptTable(void)
 {
     typedef NTSTATUS (NTAPI *CONNECT)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID, PKSPIN_LOCK,
@@ -1219,6 +1243,22 @@ static void interruptTable(void)
         disconnect(a);
         CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
     }
+
+    /* The service routine run inside the system's connect, before the
+     * object is given back: the driver's routine gets its own context, and
+     * the lock it takes by its object raises to the recorded level. */
+    a = NULL;
+    isrCalls = 0;
+    isrLevel = 0;
+    interruptEarly = 1;
+    CHECK(connect(&a, isrTakesLock, (PVOID)0x5150, NULL, 0, 0, 7, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    interruptEarly = 0;
+    CHECK(isrCalls == 1 && isrContext == (PVOID)0x5150 && isrLevel == 7);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 7);
+    disconnect(a);
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
 }
 
 static void mdlAdvance(void)
