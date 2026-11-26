@@ -31,6 +31,7 @@ static WKV_PROTOCOL proto;
 static int registrations, due, refuse_timer, heap_live, packet_live, buffer_live;
 static int request_mode, send_mode, open_pending, close_pending, wireless = 1;
 static unsigned long refuse_set;   /* a set of this OID answered NOT_SUPPORTED */
+static int fail_current;           /* OID_802_3_CURRENT_ADDRESS answered with a failure */
 static int pool_fail, pools_live;  /* pool_fail 1: the packet pool refused, 2: the buffer pool, 3: the registration */
 static int req_count, send_count, close_count, bind_count, unbind_count;
 static WKV_STATUS bind_status, unbind_status;
@@ -224,12 +225,16 @@ static WKV_STATUS answer(WKV_REQUEST *r)
         r->BytesDone = r->InformationBufferLength; return 0;
     }
     if (r->Oid == WKN_OID_802_3_PERMANENT_ADDRESS) bytes = permanent;
-    else if (r->Oid == WKN_OID_802_3_CURRENT_ADDRESS) bytes = current;
+    else if (r->Oid == WKN_OID_802_3_CURRENT_ADDRESS) {
+        if (fail_current) { r->BytesDone = 0; return WKN_FAILURE; }
+        bytes = current;
+    }
     else if (r->Oid == WKN_OID_GEN_VENDOR_DESCRIPTION) { bytes = "model radio"; n = 12; }
     else if (r->Oid == WKN_OID_802_11_BSSID || r->Oid == WKN_OID_802_11_SSID) {
         if (!wireless) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
         if (wireless == 2 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_FAILURE; }
         if (wireless == 3 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
+        if (wireless == 4) { r->BytesDone = 0; return WKN_RESOURCES; }   /* neither says */
         if (r->Oid == WKN_OID_802_11_SSID) { memset(r->InformationBuffer, 0x39, 36); r->BytesDone = 36; return 0; }
     }
     if (n > r->InformationBufferLength) n = r->InformationBufferLength;
@@ -598,6 +603,49 @@ static void reset_before_give(void)
         close_handle(1); close_handle(2); unbind(&binds[nbinds - 1]); clean();
     }
 }
+/* A session given back to a new binding that a reset began on, or failed
+ * on, while it bound: the new binding's reset admission holds for it. */
+static void return_in_reset(void)
+{
+    int k;
+    CHECK(WkvInit());
+    for (k = 0; k < 2; ++k) {
+        CALL c, w; BIND *b; WKV_STATUS st; WKV_STRING name = {5, 6, "radio"};
+        unsigned long failure = WKN_FAILURE, e; int before;
+        b = bind_adapter(0); attach(2, open_session(1, (unsigned long)(2 * k), 0), 0);
+        before = unbind_count; unbind(b); CHECK(unbind_count == before + 1);
+        /* The new binding's steps held, a reset begun meanwhile. */
+        request_mode = 1; before = bind_count;
+        proto.BindAdapter(&st, (void *)3, &name, NULL, NULL); CHECK(st == WKN_PENDING); events();
+        proto.Status(binds[nbinds - 1].context, WKN_RESET_START, NULL, 0);
+        if (k) proto.Status(binds[nbinds - 1].context, WKN_RESET_END, &failure, 4);
+        while (bind_count == before) {
+            int i, any = 0;
+            for (i = npending - 1; i >= 0; --i) if (pending[i].live) { complete(i, 0); any = 1; break; }
+            if (!any) break;
+        }
+        request_mode = 0; CHECK(bind_count == before + 1 && bind_status == 0);
+        wait_call(&w, 2); start(&w); join(&w);
+        CHECK(((WKN_WPA_EVENT *)w.out)->State & WKN_WPA_STATE_RETURNED);
+        CHECK(((WKN_WPA_EVENT *)w.out)->State & WKN_WPA_STATE_RESET_BEGUN);
+        if (k) CHECK(((WKN_WPA_EVENT *)w.out)->State & WKN_WPA_STATE_RESET_FAILED);
+        e = epoch(); before = req_count;
+        query(&c, 1, e, 0); invoke(&c); CHECK(result(&c) == WKN_WPA_RESETTING && req_count == before);
+        close_handle(1); close_handle(2); unbind(&binds[nbinds - 1]); clean();
+    }
+}
+/* What a binding could not tell while it bound is asked again: a current
+ * address that failed, an 802.11 answer that was neither yes nor no. */
+static void reprobe_test(void)
+{
+    CALL c; WKN_WPA_LIST_REPLY *r = (void *)c.out; WKN_WPA_ADAPTER *a = (void *)(r + 1);
+    CHECK(WkvInit()); fail_current = 1; wireless = 4; bind_adapter(0); CHECK(bind_status == 0);
+    list(&c, 8); CHECK(r->Total == 1 && a->Wireless == WKN_WPA_UNKNOWN);
+    open_session(1, 0, WKN_WPA_NDIS);
+    fail_current = 0; wireless = 1;
+    list(&c, 8); CHECK(r->Total == 1 && a->Wireless == WKN_WPA_YES && !memcmp(a->Current, current, 6));
+    attach(2, open_session(1, 0, 0), 0); finish_session();
+}
 /* A start that fails part way gives back what it took. */
 static void init_failure(void)
 {
@@ -789,7 +837,7 @@ static const SCENARIO scenarios[] = {
     {"unbind-with-work-out", unbind_work}, {"deserialized", deserialized}, {"list-order", list_order},
     {"abandoned-held-set", abandoned}, {"unbind-during-bind", unbind_early},
     {"abandoned-before-resume", abandoned_late}, {"reset-before-give", reset_before_give},
-    {"init-failure", init_failure}
+    {"init-failure", init_failure}, {"return-in-reset", return_in_reset}, {"reprobe", reprobe_test}
 };
 int main(void)
 {

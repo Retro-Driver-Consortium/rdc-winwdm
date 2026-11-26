@@ -76,9 +76,9 @@ typedef struct _WAITER {
 } WAITER;
 
 /* One operation: a query or a set of a session (held in it, waiting to be
- * given, or with NDIS), a send, or a request of the binding's own while it
- * binds. */
-enum { OP_QUERY, OP_SET, OP_SEND, OP_OWN };
+ * given, or with NDIS), a send, a request of the binding's own while it
+ * binds, or a probe a control asks again later. */
+enum { OP_QUERY, OP_SET, OP_SEND, OP_OWN, OP_PROBE };
 typedef struct _OP {
     WKN_WPA_REQ Req;                     /* first: a held request is its operation */
     struct _OP *Next;                    /* in its binding's list of those with NDIS */
@@ -267,6 +267,10 @@ static void requestSettledLocked(OP *op, WKV_STATUS status)
     op->Needed = op->Request.BytesNeeded;
     if (op->Kind == OP_OWN) {
         ownDoneLocked(&bindings[op->Binding], op);
+        finishLocked(op, WKN_WPA_NDIS);
+        return;
+    }
+    if (op->Kind == OP_PROBE) {
         finishLocked(op, WKN_WPA_NDIS);
         return;
     }
@@ -474,6 +478,10 @@ static void bindStep(int index)
                 s->Binding = index;
                 b->Session = i + 1;
                 WkWpaReturned(s->Pure, 0);
+                /* The new binding's reset admission holds for it, as for a
+                 * session opened on it. */
+                if (b->InReset || b->ResetDead) WkWpaResetBegun(s->Pure);
+                if (b->ResetDead) WkWpaResetEnded(s->Pure, 0);
                 wakeWaitLocked(s);
                 break;
             }
@@ -887,6 +895,90 @@ static unsigned long reply(void *out, unsigned long result, unsigned long ndis, 
     return length;
 }
 
+static unsigned long settledOf(WAITER *w, OP *op, int *mine);
+
+/* One query of the door's own on a live binding, from a control's thread,
+ * blocking as a session's does: the status, the answer into data (length
+ * bytes at most) and *done; WKN_FAILURE when it could not be asked or its
+ * time ran out. */
+static WKV_STATUS probe(int index, unsigned long number, unsigned long oid, void *data, unsigned long length,
+    unsigned long *done)
+{
+    WAITER w;
+    OP *op = newOp(OP_PROBE, length);
+    WKV_STATUS st = WKN_FAILURE;
+    unsigned long flags;
+    int mine, given = 0;
+    *done = 0;
+    if (!op) return WKN_RESOURCES;
+    if (!newWaiter(&w)) {
+        WkvHeapFree(op, 0);
+        return WKN_RESOURCES;
+    }
+    fillRequest(op, 0, oid);
+    flags = WkvLock();
+    if (bindings[index].State == B_LIVE && bindings[index].Number == number && !bindings[index].InReset &&
+        !bindings[index].ResetDead) {
+        op->Binding = index;
+        op->Waiter = &w;
+        ++bindings[index].Calls;
+        outAddLocked(&bindings[index], op);
+        given = 1;
+    }
+    WkvUnlock(flags);
+    if (!given) {
+        WkvDestroySemaphore(w.Semaphore);
+        WkvHeapFree(op, 0);
+        return WKN_FAILURE;
+    }
+    issueRequest(index, op);
+    block(&w, WKN_WPA_VXD_TIMEOUT_MS);
+    WkvDestroySemaphore(w.Semaphore);
+    settledOf(&w, op, &mine);
+    if (!mine) return WKN_FAILURE;
+    st = op->Status;
+    *done = op->Done < length ? op->Done : length;
+    copy(data, op->Data, *done);
+    freeOp(op);
+    return st;
+}
+
+/* What a binding could not tell while it bound, its current address and
+ * whether it is an 802.11 adapter, asked again (section 3.3, "List": unknown
+ * is asked again later). */
+static void reprobe(void)
+{
+    int i;
+    for (i = 0; i < BINDINGS; ++i) {
+        unsigned char answer[36];
+        unsigned long flags = WkvLock(), number = bindings[i].Number, done, w = WKN_WPA_YES;
+        int live = bindings[i].State == B_LIVE, current = live && !bindings[i].CurrentKnown;
+        int wireless = live && bindings[i].Wireless == WKN_WPA_UNKNOWN;
+        WkvUnlock(flags);
+        if (current && probe(i, number, WKN_OID_802_3_CURRENT_ADDRESS, answer, 6, &done) == WKN_SUCCESS && done == 6) {
+            flags = WkvLock();
+            if (bindings[i].State == B_LIVE && bindings[i].Number == number) {
+                copy(bindings[i].Current, answer, 6);
+                bindings[i].CurrentKnown = 1;
+            }
+            WkvUnlock(flags);
+        }
+        if (wireless) {
+            WKV_STATUS st = probe(i, number, WKN_OID_802_11_BSSID, answer, 6, &done);
+            w = WkWpaWireless(WKN_OID_802_11_BSSID, st, done);
+            if (w != WKN_WPA_YES) {
+                unsigned long first = w;
+                st = probe(i, number, WKN_OID_802_11_SSID, answer, 36, &done);
+                w = WkWpaWireless(WKN_OID_802_11_SSID, st, done);
+                if (w == WKN_WPA_NO && first != WKN_WPA_NO) w = WKN_WPA_UNKNOWN;
+            }
+            flags = WkvLock();
+            if (bindings[i].State == B_LIVE && bindings[i].Number == number) bindings[i].Wireless = w;
+            WkvUnlock(flags);
+        }
+    }
+}
+
 static unsigned long doList(const WKV_DIOC *p, void *out, unsigned long room)
 {
     WKN_WPA_LIST_REPLY *r = out;
@@ -894,6 +986,7 @@ static unsigned long doList(const WKV_DIOC *p, void *out, unsigned long room)
     unsigned long fit = (room - sizeof(*r)) / sizeof(*e), total = 0, count = 0, number, flags;
     int i, pick;
     (void)p;
+    reprobe();
     flags = WkvLock();
     /* In the order of their numbers. */
     for (number = 0;; number = bindings[pick].Number + 1) {
@@ -927,9 +1020,11 @@ static unsigned long doOpen(const WKV_DIOC *p, const void *in, void *out)
 {
     unsigned long adapter = ((const WKN_WPA_OPEN_REQUEST *)in)->Adapter, result = WKN_WPA_OK, flags;
     WKN_WPA_OPEN_REPLY *r = out;
-    WKN_WPA_SESSION *pure = WkvHeapAllocate(sizeof(*pure), WKV_HEAPZEROINIT);
+    WKN_WPA_SESSION *pure;
     HANDLE_RECORD *h;
     int i, index = -1, slot = -1;
+    reprobe();
+    pure = WkvHeapAllocate(sizeof(*pure), WKV_HEAPZEROINIT);
     flags = WkvLock();
     if (handleOfLocked(p)) result = WKN_WPA_WRONG_HANDLE;
     else {
