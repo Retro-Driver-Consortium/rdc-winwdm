@@ -92,6 +92,10 @@ build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vx
 	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter-out kernel/devqueue.c,$(filter %.c,$^)) -o $@
 build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c kernel/wdmsd.c host/hmathc.c kernel/wdmrtl.h kernel/wdmsd.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+# The shared processor-feature core (record 0042, section 3.4).
+CHECK_TESTS += build/wdmcpu_test
+build/wdmcpu_test: qa/wdmcpu_test.c kernel/wdmcpu.c kernel/wdmcpu.h | build
+	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 

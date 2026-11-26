@@ -185,6 +185,7 @@ SHARED = {
     "kernel/wdmsd.c": ("vmm", "host"),
     "kernel/wdmsvc.c": ("vmm", "host"),
     "kernel/wdmext.c": ("vmm", "host"),
+    "kernel/wdmcpu.c": ("vmm", "host"),
 }
 # The function of build_msvc.py that compiles each backend's objects.
 BUILDERS = {"vmm": "group_vmm", "host": "group_host"}
@@ -195,9 +196,15 @@ def shared_files(backend, src=SRC, shared=None):
     return [Path(src) / path for path, backends in sorted(shared.items()) if backend in backends]
 
 
-def vmm_names(src=SRC, shared=None):
+# The approximations the VMM opt-in binds (record 0042, section 3.5): read
+# only for the opted-in level, never for the default one, as the host's.
+VMM_APPROXIMATE = ("WkApproximateExports",)
+
+
+def vmm_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "kernel").glob("vxd_*.c"))
-    return table_names(files + shared_files("vmm", src, shared), VMM_KINDS)
+    skip = () if opted else VMM_APPROXIMATE
+    return table_names(files + shared_files("vmm", src, shared), VMM_KINDS, skip)
 
 
 # The host's tables that are not resolution tables for ntoskrnl.exe or
