@@ -3134,7 +3134,8 @@ static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
 
 /* Design record 0006, section 13: NdisMaxLevel, the maximum reported level, read
  * at DllInitialize from the key the host gives the library. It can only
- * lower what WKNDIS.SYS implements (5.0 now, so nothing here is lowered yet);
+ * lower what WKNDIS.SYS implements (NdisGetVersion's 5.0, so only what a
+ * registration takes, 5.1, is lowered here);
  * a value that is no NDIS level, is above what is implemented or is not a
  * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
  * starts from what is implemented. */
@@ -3159,14 +3160,19 @@ static void sMaxLevel(void *x)
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
           WkNdisAccepted() == WKN_NDIS_ACCEPTED);
     KCHECK(kern_logged("NdisMaxLevel") == 0);
-    /* 5.0: the level implemented, so nothing to lower and nothing said. */
+    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050000U);
+    /* 5.0: the level reported is already that, so NdisGetVersion keeps its answer; what a
+     * registration takes is lowered from 5.1 to 5.0, and said. */
     v = 0x500;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("NdisMaxLevel") == 0);
-    /* 5.1 is above what is implemented: ignored, logged. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x500 &&
+          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level 5.0") == 1);
+    /* 5.1 is what a registration takes, and above what NdisGetVersion reports (5.0): the report is
+     * not raised, nothing is lowered. */
     v = 0x501;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("above the NDIS level implemented") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x501 &&
+          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level") == 1);
     /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));

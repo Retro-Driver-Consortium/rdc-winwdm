@@ -230,9 +230,11 @@ UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCoun
  * 0030, section 3.4e; question 361): 5.0 on every system, NT 3.1 to 4.0 and
  * Windows 95 alike, since the host implements NDIS 5.0 and of NDIS 5.1 only
  * its miniport characteristics and NdisGetVersion itself; a level is
- * reported only once implemented. The maximum reported level a user may set
- * (design record 0006) can only lower this, and nothing is below 5.0. */
-UINT NDISAPI NdisGetVersion(void) { return 0x00050000U; }
+ * reported only once implemented: WkNdisReported, WKN_NDIS_IMPLEMENTED
+ * (0x500) as the maximum reported level (design record 0006) leaves it, in
+ * the form NdisGetVersion answers (WkVerCapNdisApi). That setting can only
+ * lower it, and nothing is below 5.0. */
+UINT NDISAPI NdisGetVersion(void) { return (UINT)WkVerCapNdisApi(WkNdisReported()); }
 
 /* ------------------------------------------------------------ time, events, work items, strings
  *
