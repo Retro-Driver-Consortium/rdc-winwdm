@@ -26,6 +26,21 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("oid-short-reply-dropped", "a Query's or Set's reply of the common header alone is taken as a failed control",
+     "    if (outLength < sizeof reply.Reply)\n        return WKN_WPA_RESOURCES;\n    memset(&reply, 0, sizeof reply);",
+     "    if (outLength < sizeof reply)\n        return WKN_WPA_RESOURCES;\n    memset(&reply, 0, sizeof reply);"),
+    ("send-short-reply-dropped", "a Send's reply of the common header alone is taken as a failed control",
+     "        if (outLength < sizeof reply.Reply)\n            return WKN_WPA_RESOURCES;\n        if (reply.Reply.Epoch)",
+     "        if (outLength < sizeof reply)\n            return WKN_WPA_RESOURCES;\n        if (reply.Reply.Epoch)"),
+    ("ndis-status-ignored", "a miniport's completion is a success whatever its status",
+     "    return result == WKN_WPA_OK || (result == WKN_WPA_NDIS && ndisStatus == 0);",
+     "    return result == WKN_WPA_OK || (result == WKN_WPA_NDIS && ndisStatus != 1UL);"),
+    ("ndis-not-success", "a miniport's completion is never a success",
+     "    return result == WKN_WPA_OK || (result == WKN_WPA_NDIS && ndisStatus == 0);",
+     "    return result == WKN_WPA_OK || (ndisStatus == 0 && 0);"),
+    ("set-status-dropped", "a Set's NDIS status is not given back",
+     "    return oidControl(link, oid, 1, (unsigned char *)buffer, length, 0, 0, ndisStatus);",
+     "    (void)ndisStatus;\n    return oidControl(link, oid, 1, (unsigned char *)buffer, length, 0, 0, 0);"),
     ("send-after-failed-epoch", "a send is resent though its new epoch was refused",
      "        if (begun != WKN_WPA_OK)\n            return begun;",
      "        (void)begun;"),

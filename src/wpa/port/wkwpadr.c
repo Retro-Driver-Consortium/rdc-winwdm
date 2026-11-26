@@ -137,9 +137,14 @@ static unsigned long oidOnce(WKWPA_LINK *link, unsigned long oid, int set, unsig
                             link->Scratch, sizeof req + (set ? length : 0),
                             link->Scratch, sizeof(link->Scratch), &outLength))
         return WKN_WPA_RESOURCES;
-    if (outLength < sizeof reply)
+    /* An early failure is answered with the common header alone
+     * (WKN_WPA_REPLY): its result is read, its Done and Needed taken as 0. */
+    if (outLength < sizeof reply.Reply)
         return WKN_WPA_RESOURCES;
-    memcpy(&reply, link->Scratch, sizeof reply);
+    memset(&reply, 0, sizeof reply);
+    memcpy(&reply, link->Scratch, outLength < sizeof reply ? sizeof reply.Reply : sizeof reply);
+    if (outLength < sizeof reply)
+        outLength = sizeof reply;            /* no answer's bytes follow */
     if (reply.Reply.Epoch)
         link->Epoch = reply.Reply.Epoch;      /* the epoch as the door answered it */
     if (ndisStatus)
@@ -195,6 +200,17 @@ unsigned long WkWpaLinkSet(WKWPA_LINK *link, unsigned long oid, const unsigned c
     return oidControl(link, oid, 1, (unsigned char *)buffer, length, 0, 0, 0);
 }
 
+unsigned long WkWpaLinkSetStatus(WKWPA_LINK *link, unsigned long oid, const unsigned char *buffer,
+                                 unsigned long length, unsigned long *ndisStatus)
+{
+    return oidControl(link, oid, 1, (unsigned char *)buffer, length, 0, 0, ndisStatus);
+}
+
+int WkWpaLinkSucceeded(unsigned long result, unsigned long ndisStatus)
+{
+    return result == WKN_WPA_OK || (result == WKN_WPA_NDIS && ndisStatus == 0);
+}
+
 /* One Send with the reset retries. */
 static unsigned long sendOnce(WKWPA_LINK *link, const unsigned char *frame, unsigned long length)
 {
@@ -217,7 +233,8 @@ static unsigned long sendOnce(WKWPA_LINK *link, const unsigned char *frame, unsi
                                 link->Scratch, sizeof req + length,
                                 &reply, sizeof reply, &outLength))
             return WKN_WPA_RESOURCES;
-        if (outLength < sizeof reply)
+        /* An early failure is the common header alone, as for an OID. */
+        if (outLength < sizeof reply.Reply)
             return WKN_WPA_RESOURCES;
         if (reply.Reply.Epoch)
             link->Epoch = reply.Reply.Epoch;  /* a send's reply carries the epoch too */

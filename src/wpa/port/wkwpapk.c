@@ -73,18 +73,18 @@ void PacketCloseAdapter(LPADAPTER adapter)
 
 BOOLEAN PacketRequest(LPADAPTER adapter, BOOLEAN set, PPACKET_OID_DATA oid)
 {
-    unsigned long result, done = 0;
+    unsigned long result, done = 0, ndisStatus = 0;
     WKWPA_LINK *link = (WKWPA_LINK *) adapter;
     if (!link || !link->Open || !oid)
         return FALSE;
     if (set && oid->Oid == OID_802_3_MULTICAST_LIST)
         return TRUE;
     if (set)
-        result = WkWpaLinkSet(link, oid->Oid, oid->Data, oid->Length);
+        result = WkWpaLinkSetStatus(link, oid->Oid, oid->Data, oid->Length, &ndisStatus);
     else {
         result = WkWpaLinkQuery(link, oid->Oid, oid->Data, oid->Length,
-                                &done, NULL, NULL);
+                                &done, NULL, &ndisStatus);
         oid->Length = done;
     }
-    return result == WKN_WPA_OK;
+    return WkWpaLinkSucceeded(result, ndisStatus) ? TRUE : FALSE;
 }

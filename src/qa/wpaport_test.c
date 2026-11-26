@@ -52,6 +52,7 @@ typedef struct {
     unsigned long attachResult;          /* 0 answers WKN_WPA_OK */
     int resettingLeft;                   /* answer RESETTING this many times, then oidResult */
     unsigned long oidResult;
+    int shortReply;                      /* QUERY, SET and SEND: the common header alone, as a door's early failure */
     unsigned long oidStatus;
     unsigned long oidDone;
     unsigned long oidNeeded;
@@ -230,7 +231,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
             r.Reply.Result = WKN_WPA_RESETTING;
             r.Reply.Epoch = m->epoch;
             memcpy(out, &r, sizeof r);
-            *outLength = sizeof r;
+            *outLength = m->shortReply ? sizeof r.Reply : sizeof r;
             return 1;
         }
         r.Reply.Result = m->oidResult;
@@ -245,7 +246,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
             memcpy((unsigned char *)out + sizeof r, m->oidAnswer, n);
         }
         memcpy(out, &r, sizeof r);
-        *outLength = sizeof r + n;
+        *outLength = m->shortReply ? sizeof r.Reply : sizeof r + n;
         return 1;
     }
     case WKN_WPA_SEND: {
@@ -266,7 +267,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
         r.Reply.Epoch = m->sendReplyEpoch ? m->sendReplyEpoch : m->epoch;
         r.Sequence = 1;
         memcpy(out, &r, sizeof r);
-        *outLength = sizeof r;
+        *outLength = m->shortReply ? sizeof r.Reply : sizeof r;
         return 1;
     }
     case WKN_WPA_EPOCH: {
@@ -562,6 +563,63 @@ static void testEpochFailures(void)
     WkWpaLinkClose(&link);
 }
 
+/* The doors answer an early failure with the common header alone
+ * (wkndwpa.c's answer): its result is read, so that a reset is still retried,
+ * an epoch's end still begins a new epoch, and a send of the old epoch is
+ * still sent once more. And a miniport's completion is WKN_WPA_NDIS with its
+ * status, success only with NDIS_STATUS_SUCCESS. */
+static void testShortReplies(void)
+{
+    MODEL m;
+    WKWPA_LINK link;
+    unsigned char b[4], frame[60];
+    unsigned long done, needed, ndisStatus;
+    unsigned i, calls;
+
+    memset(b, 0, sizeof b);
+    memset(frame, 0xAB, sizeof frame);
+
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    m.shortReply = 1;
+    m.resettingLeft = 2;
+    m.oidResult = WKN_WPA_WITHDRAWN;
+    CHECK(WkWpaLinkSet(&link, 0x0D010101UL, b, 4) == WKN_WPA_WITHDRAWN);
+    calls = 0;
+    for (i = 0; i < m.logCount; ++i)
+        if (m.logCode[i] == WKN_WPA_SET)
+            ++calls;
+    CHECK(calls == 3 && m.sleepCount == 2);
+
+    m.oidResult = WKN_WPA_EPOCH_ENDED;
+    done = needed = 99;
+    CHECK(WkWpaLinkQuery(&link, 0x0D010101UL, b, 4, &done, &needed, &ndisStatus) == WKN_WPA_EPOCH_ENDED);
+    CHECK(m.epochCalls == 1 && done == 0 && needed == 0);
+
+    m.sendScript[0] = WKN_WPA_EPOCH_ENDED;
+    m.sendScript[1] = WKN_WPA_OK;
+    CHECK(WkWpaLinkSend(&link, frame, sizeof frame) == WKN_WPA_OK);
+    CHECK(m.epochCalls == 2);
+    WkWpaLinkClose(&link);
+
+    /* The answer of a completed Set and Query, read as Packet32's success. */
+    modelReset(&m);
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 0) == WKN_WPA_OK);
+    m.oidResult = WKN_WPA_NDIS;
+    m.oidStatus = 0xC0010017UL;          /* NDIS_STATUS_INVALID_LENGTH */
+    ndisStatus = 0;
+    CHECK(WkWpaLinkSetStatus(&link, 0x0D010101UL, b, 4, &ndisStatus) == WKN_WPA_NDIS);
+    CHECK(ndisStatus == 0xC0010017UL);
+    CHECK(!WkWpaLinkSucceeded(WKN_WPA_NDIS, ndisStatus));
+    m.oidStatus = 0;
+    CHECK(WkWpaLinkSetStatus(&link, 0x0D010101UL, b, 4, &ndisStatus) == WKN_WPA_NDIS);
+    CHECK(ndisStatus == 0 && WkWpaLinkSucceeded(WKN_WPA_NDIS, ndisStatus));
+    CHECK(WkWpaLinkSucceeded(WKN_WPA_OK, 0));
+    CHECK(!WkWpaLinkSucceeded(WKN_WPA_RESETTING, 0));
+    CHECK(!WkWpaLinkSucceeded(WKN_WPA_REFUSED, 0));
+    WkWpaLinkClose(&link);
+}
+
 static void testSend(void)
 {
     MODEL m;
@@ -811,6 +869,7 @@ int main(void)
     testReset();
     testEpochFailures();
     testSend();
+    testShortReplies();
     testWait();
     testActions();
     eloop();

@@ -104,6 +104,14 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
 unsigned long WkWpaLinkQuery(WKWPA_LINK *link, unsigned long oid, unsigned char *buffer, unsigned long length,
                              unsigned long *done, unsigned long *needed, unsigned long *ndisStatus);
 unsigned long WkWpaLinkSet(WKWPA_LINK *link, unsigned long oid, const unsigned char *buffer, unsigned long length);
+/* A Set as WkWpaLinkSet, *ndisStatus the reply's NdisStatus when the result
+ * is WKN_WPA_NDIS. */
+unsigned long WkWpaLinkSetStatus(WKWPA_LINK *link, unsigned long oid, const unsigned char *buffer,
+                                 unsigned long length, unsigned long *ndisStatus);
+/* Whether a Query's or a Set's answer is the miniport's success: a door
+ * answers an OID the miniport completed with WKN_WPA_NDIS and its status,
+ * NDIS_STATUS_SUCCESS (0) when it succeeded. */
+int WkWpaLinkSucceeded(unsigned long result, unsigned long ndisStatus);
 
 /* One EAPOL frame: WKN_WPA_SEND_REQUEST and the frame, the link's epoch. A
  * WKN_WPA_RESETTING reply is retried as a Query is; WKN_WPA_EPOCH_ENDED begins
