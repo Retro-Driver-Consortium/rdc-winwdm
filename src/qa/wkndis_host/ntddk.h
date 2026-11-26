@@ -86,7 +86,7 @@ typedef struct _KTIMER {
     ULONGLONG Due;
     PKDPC Dpc;
     struct _KTIMER *Next;
-    int Set;
+    int Set, Signaled;
 } KTIMER, *PKTIMER;
 
 typedef struct { int Signaled, Type; } KEVENT, *PKEVENT;
@@ -298,5 +298,46 @@ typedef const char *PCSZ;
 VOID RtlInitAnsiString(PANSI_STRING s, PCSZ text);
 NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s, BOOLEAN allocate);
 ULONG DbgPrint(const char *format, ...);
+
+/* ---------------------------------------------------------- files, keys, links (record 0030, section 3.4d) */
+
+typedef struct {
+    ULONG Length;
+    HANDLE RootDirectory;
+    PUNICODE_STRING ObjectName;
+    ULONG Attributes;
+    PVOID SecurityDescriptor, SecurityQualityOfService;
+} OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;
+#define OBJ_CASE_INSENSITIVE 0x00000040L
+#define InitializeObjectAttributes(p, n, a, r, s) do { \
+    (p)->Length = sizeof(OBJECT_ATTRIBUTES); (p)->RootDirectory = (r); (p)->Attributes = (a); \
+    (p)->ObjectName = (n); (p)->SecurityDescriptor = (s); (p)->SecurityQualityOfService = NULL; } while (0)
+typedef IO_STATUS_BLOCK *PIO_STATUS_BLOCK;
+typedef VOID (*PIO_APC_ROUTINE)(PVOID context, PIO_STATUS_BLOCK iosb, ULONG reserved);
+typedef struct {
+    LARGE_INTEGER AllocationSize, EndOfFile;
+    ULONG NumberOfLinks;
+    BOOLEAN DeletePending, Directory;
+} FILE_STANDARD_INFORMATION;
+typedef enum { FileDirectoryInformation = 1, FileStandardInformation = 5 } FILE_INFORMATION_CLASS;
+#define FILE_READ_DATA 0x0001
+#define FILE_READ_ATTRIBUTES 0x0080
+#define SYNCHRONIZE 0x00100000L
+#define FILE_ATTRIBUTE_NORMAL 0x00000080
+#define FILE_SHARE_READ 0x00000001
+#define FILE_OPEN 0x00000001
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020
+#define STATUS_END_OF_FILE ((NTSTATUS)0xC0000011)
+#define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035)
+NTSTATUS ZwCreateFile(PHANDLE file, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb,
+    PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition, ULONG options, PVOID ea, ULONG eaLength);
+NTSTATUS ZwReadFile(HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, PVOID apcContext, PIO_STATUS_BLOCK iosb,
+    PVOID buffer, ULONG length, PLARGE_INTEGER offset, PULONG key);
+NTSTATUS ZwQueryInformationFile(HANDLE file, PIO_STATUS_BLOCK iosb, PVOID info, ULONG length, FILE_INFORMATION_CLASS cls);
+NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device);
+NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
+BOOLEAN KeReadStateTimer(PKTIMER timer);
+PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address);
 
 #endif

@@ -554,7 +554,13 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
     PIMAGE_IMPORT_DESCRIPTOR d;
     PUCHAR base = module->Base;
     ULONG missing = 0;
+    /* An image built for _except_handler3, in any descriptor of the
+     * kernel's, is given the host's whole set of the compiler's handlers in
+     * every one; any other keeps the kernel's own (design record 0007,
+     * section 4a; hpure.h). */
+    BOOLEAN imageSeh3;
     if (!dir->VirtualAddress || !dir->Size) return STATUS_SUCCESS;
+    imageSeh3 = WhSehImageImports(base, dir->VirtualAddress) != 0;
     for (d = (PIMAGE_IMPORT_DESCRIPTOR)(base + dir->VirtualAddress); d->Name; ++d) {
         const char *dll = (const char *)(base + d->Name);
         PULONG lookup = (PULONG)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
@@ -564,6 +570,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
                                 !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
                                 WhHookedModule(dll) != NULL;
+        BOOLEAN seh3;
         if (fileFirst) {
             /* usbd.sys (design record 0024): a module of that name already
              * there, the system's or one loaded for an earlier image, else
@@ -599,8 +606,14 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                     WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
             }
         }
+        seh3 = imageSeh3 && !target && !WhStrICmp(dll, "ntoskrnl.exe");
         for (; *lookup; ++lookup, ++iat) {
             PVOID address;
+            if (seh3 && !(*lookup & IMAGE_ORDINAL_FLAG32) &&
+                (address = WhSehRoutine((const char *)(base + *lookup + 2))) != NULL) {
+                *iat = (ULONG)(ULONG_PTR)address;
+                continue;
+            }
             if (*lookup & IMAGE_ORDINAL_FLAG32) {
                 USHORT ordinal = (USHORT)(*lookup & 0xffff);
                 address = target ? WhModuleExport(target, NULL, ordinal, TRUE) : NULL;

@@ -67,6 +67,24 @@ long kern_references(PVOID object);
 void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length);
 int kern_reg_get(PDEVICE_OBJECT pdo, const char *name, ULONG *type, void *data, ULONG *length);
 
+/* A subkey of the driver key that ZwOpenKey finds ("Sub", "Sub\\Deeper"); its
+ * values are set by kern_reg_set with the path before the name. */
+void kern_reg_subkey(PDEVICE_OBJECT pdo, const char *path);
+
+/* Files the host may open by path: their bytes, the size the system reports
+ * for them (more than the bytes: a file that ends early) and a read that
+ * fails; the most a read gives at once (0: all asked); files open now. */
+void kern_file_set(const char *path, const void *data, ULONG length, ULONG reported, int failRead);
+void kern_file_chunk(ULONG bytes);
+unsigned kern_files_open(void);
+/* Symbolic links: the target of one, NULL when none; one made by the test. */
+const char *kern_link(const char *link);
+void kern_link_set(const char *link, const char *target);
+/* The next IoCreateDevice fails. */
+void kern_fail_device(void);
+/* A timer expires now, its DPC not queued: the test runs it itself. */
+void kern_expire_timer(PKTIMER timer);
+
 /* What DbgPrint was given: the number of lines that contain text. */
 unsigned kern_logged(const char *text);
 

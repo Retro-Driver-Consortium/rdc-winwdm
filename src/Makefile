@@ -41,7 +41,7 @@ build:
 MSVC_IMAGES = $(NT_IMAGES) $(VMM_IMAGES)
 
 # The host tests of the libraries the parts share, run first by check.
-CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test
+CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/wkseh_test
 # The scripts whose own cases check runs, each as "python3 <script> selftest".
 CHECK_SELFTESTS =
 
@@ -57,6 +57,11 @@ build/resident_test: qa/resident_test.c kernel/resident.c kernel/target.c includ
 
 build/csq_test: qa/csq_test.c kernel/csq.c include/wdm_csq.h qa/csq_host/wdm.h | build
 	$(CC) -Iqa/csq_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
+
+# The compiler's handlers for __try, which WDMHOST.SYS and WINWDM.386 share
+# (design record 0007, section 5); wkseh.asm's part stubbed by the test.
+build/wkseh_test: qa/wkseh_test.c kernel/wkseh.c kernel/wkseh.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_bitmap.h | build
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

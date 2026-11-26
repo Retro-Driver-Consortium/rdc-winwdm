@@ -39,6 +39,7 @@ void NdisMSetAttributesEx(PVOID h, PVOID ctx, UINT hang, ULONG attributes, ULONG
 void NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID h, PVOID fn, PVOID ctx);
 void NdisMSetTimer(WKN_MINIPORT_TIMER *t, UINT ms);
 void NdisMCancelTimer(WKN_MINIPORT_TIMER *t, PBOOLEAN cancelled);
+void NdisMSetPeriodicTimer(WKN_MINIPORT_TIMER *t, UINT ms);
 void NdisInitializeTimer(WKN_NDIS_TIMER *t, PVOID fn, PVOID ctx);
 void NdisSetTimer(WKN_NDIS_TIMER *t, UINT ms);
 void NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled);
@@ -2448,6 +2449,533 @@ static void sSystemTime(void *x)
     noLeaks();
 }
 
+/* ------------------------------------------------------------ the names of record 0030, section 3.4d */
+
+/* A timer function that counts its runs and keeps the time of the last;
+ * it runs as one of the miniport's handlers. stallOnce makes its next run
+ * stall (inside set while it does), selfSets its next run set it again. */
+typedef struct {
+    MPA *A;
+    WKN_MINIPORT_TIMER *Timer;
+    volatile unsigned Runs;
+    ULONGLONG Last;
+    volatile int Inside, StallOnce, SelfSets, SelfCancels, Hold;
+} TTIMER;
+
+static void countTimer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
+{
+    TTIMER *t = context;
+    (void)s1; (void)s2; (void)s3;
+    enter(t->A, DISPATCH_LEVEL);
+    ++t->Runs;
+    t->Last = kern_now();
+    if (t->StallOnce) { t->StallOnce = 0; t->Inside = 1; kern_stall(10); t->Inside = 0; }
+    if (t->Hold) { t->Inside = 1; while (t->Hold) kern_point(); t->Inside = 0; }
+    if (t->SelfSets) { --t->SelfSets; NdisMSetTimer(t->Timer, 5); }
+    if (t->SelfCancels) { BOOLEAN c; t->SelfCancels = 0; NdisMCancelTimer(t->Timer, &c); }
+    leave(t->A);
+}
+
+/* The timer's DPC run by the test, at DISPATCH_LEVEL, as the kernel would
+ * run it after an expiry. */
+static void runTimerDpc(WKN_MINIPORT_TIMER *t)
+{
+    KIRQL old;
+    PKDPC d = (PKDPC)&t->Dpc;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    d->DeferredRoutine(d, d->DeferredContext, NULL, NULL);
+    KeLowerIrql(old);
+}
+
+#define MS 10000ULL                      /* the virtual clock's 100 ns units in a millisecond */
+
+static void timerDpcBody(void *x) { runTimerDpc(x); }
+
+static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
+{
+    BOOLEAN c;
+    ULONGLONG at;
+    unsigned n;
+
+    /* periodic: about every period, again after a set with another period */
+    t->Runs = 0;
+    NdisMSetPeriodicTimer(mt, 10);
+    kern_sleep(105);
+    KCHECK(t->Runs >= 9 && t->Runs <= 11);
+    NdisMSetPeriodicTimer(mt, 30);
+    t->Runs = 0;
+    kern_sleep(95);
+    KCHECK(t->Runs >= 2 && t->Runs <= 4);
+    /* a set after a periodic one fires once */
+    NdisMCancelTimer(mt, &c);
+    kern_sleep(1);
+    NdisMSetTimer(mt, 5);
+    t->Runs = 0;
+    kern_sleep(60);
+    KCHECK(t->Runs == 1);
+    /* the same without the cancel: the one-shot replaces the period */
+    NdisMSetPeriodicTimer(mt, 10);
+    kern_sleep(25);
+    t->Runs = 0;
+    NdisMSetTimer(mt, 5);
+    kern_sleep(60);
+    KCHECK(t->Runs >= 1 && t->Runs <= 2);   /* the one-shot, and at most a firing already queued */
+    n = t->Runs;
+    kern_sleep(60);
+    KCHECK(t->Runs == n);
+    /* a cancel of a periodic timer: none after */
+    NdisMSetPeriodicTimer(mt, 10);
+    kern_sleep(25);
+    NdisMCancelTimer(mt, &c);
+    KCHECK(c);
+    kern_sleep(1);
+    t->Runs = 0;
+    kern_sleep(60);
+    KCHECK(t->Runs == 0);
+    /* the period's field holds at most 7FFFFFFFh */
+    NdisMSetPeriodicTimer(mt, 0x80000001u);
+    KCHECK(((ULONG_PTR)mt->NextTimer >> 1) == 0x7FFFFFFFu);
+    KCHECK(((PKTIMER)&mt->Timer)->Due == kern_now() + 0x7FFFFFFFULL * MS);   /* the first deadline too */
+    NdisMCancelTimer(mt, &c);
+    KCHECK(c);
+
+    /* an expiry, a cancel, then its DPC: nothing given */
+    NdisMSetTimer(mt, 1000);
+    kern_expire_timer((PKTIMER)&mt->Timer);
+    NdisMCancelTimer(mt, &c);
+    KCHECK(c);                           /* an arm was owed */
+    t->Runs = 0;
+    runTimerDpc(mt);
+    kern_sleep(20);
+    KCHECK(t->Runs == 0);
+
+    /* an expiry, a newer set, then the stale DPC: nothing from it, the
+     * newer deadline kept */
+    NdisMSetTimer(mt, 1000);
+    kern_expire_timer((PKTIMER)&mt->Timer);
+    at = kern_now();
+    NdisMSetTimer(mt, 50);
+    t->Runs = 0;
+    runTimerDpc(mt);
+    kern_sleep(20);
+    KCHECK(t->Runs == 0);
+    kern_sleep(60);
+    KCHECK(t->Runs == 1 && t->Last >= at + 50 * MS);
+
+    /* an expiry, a newer set and its expiry before the stale DPC runs: one
+     * firing, the newer DPC giving nothing; a second run of a DPC while a
+     * one-shot timer is still signalled gives nothing either */
+    NdisMSetTimer(mt, 1000);
+    kern_expire_timer((PKTIMER)&mt->Timer);
+    NdisMSetTimer(mt, 1000);
+    kern_expire_timer((PKTIMER)&mt->Timer);
+    t->Runs = 0;
+    runTimerDpc(mt);
+    runTimerDpc(mt);
+    kern_sleep(20);
+    KCHECK(t->Runs == 1);
+
+    /* a cancel after the loop took a firing: that firing runs, none after;
+     * the next expiry's firing, queued to the loop (a timer with a record)
+     * or its DPC waiting for the loop's mark (one with none), is stopped */
+    t->Runs = 0;
+    if (!bare) {
+        t->StallOnce = 1;
+        NdisMSetPeriodicTimer(mt, 5);
+        while (!t->Inside) kern_sleep(1);
+        kern_sleep(6);                   /* past the next expiry, while the function stalls */
+        KCHECK(t->Inside);
+        NdisMCancelTimer(mt, &c);
+        KCHECK(c);
+        while (t->Inside) kern_sleep(1);
+    } else {
+        /* the virtual clock stands while a DPC waits for the mark, so the
+         * expiries are the test's and the function holds by a flag */
+        int d1, d2;
+        unsigned i;
+        t->Hold = 1;
+        NdisMSetPeriodicTimer(mt, 1000);
+        kern_expire_timer((PKTIMER)&mt->Timer);
+        d1 = kern_spawn(timerDpcBody, mt, "dpc-first");
+        while (!t->Inside) kern_point();          /* no sleep: the clock stands while a processor spins */
+        kern_expire_timer((PKTIMER)&mt->Timer);   /* the next expiry, its DPC run while the first holds the mark */
+        d2 = kern_spawn(timerDpcBody, mt, "dpc-second");
+        for (i = 0; i < 2000; ++i) kern_point();
+        NdisMCancelTimer(mt, &c);
+        KCHECK(c);
+        t->Hold = 0;
+        while (!kern_done(d1) || !kern_done(d2)) kern_sleep(1);
+    }
+    kern_sleep(40);
+    KCHECK(t->Runs == 1);
+
+    /* a function that sets its own timer again, then cancels it */
+    t->Runs = 0;
+    t->SelfSets = 2;
+    NdisMSetTimer(mt, 5);
+    kern_sleep(40);
+    KCHECK(t->Runs == 3);
+    t->SelfCancels = 1;
+    NdisMSetPeriodicTimer(mt, 5);
+    kern_sleep(40);
+    KCHECK(t->Runs == 4);
+    (void)r;
+}
+
+static WKN_MINIPORT_TIMER periodicTimer, bareTimer;
+static TTIMER periodicCount, bareCount;
+static void sPeriodicTimer(void *x)
+{
+    RIG r;
+    unsigned i, before;
+    (void)x;
+    defaults();
+    loadMiniport();
+    startAdapter(&r);
+    periodicCount.A = r.A;
+    periodicCount.Timer = &periodicTimer;
+    NdisMInitializeTimer(&periodicTimer, r.A->Handle, (PVOID)countTimer, &periodicCount);
+    timerOrders(&r, &periodicTimer, &periodicCount, 0);
+    /* the same with a timer the host has no record for: the DPC runs it */
+    for (i = 0; i < HOST_TIMERS_INLINE; ++i) NdisMInitializeTimer(&spareTimers[i], r.A->Handle, (PVOID)spareTimer, r.A);
+    bareCount.A = r.A;
+    bareCount.Timer = &bareTimer;
+    kern_fail_pool_after(1);
+    NdisMInitializeTimer(&bareTimer, r.A->Handle, (PVOID)countTimer, &bareCount);
+    kern_fail_pool_after(0);
+    KCHECK(kern_logged("no record for a miniport timer") >= 1);
+    timerOrders(&r, &bareTimer, &bareCount, 1);
+    /* none after the halt */
+    NdisMSetPeriodicTimer(&periodicTimer, 5);
+    NdisMSetPeriodicTimer(&bareTimer, 5);
+    removeAdapter(&r, 0);
+    before = periodicCount.Runs + bareCount.Runs;
+    kern_sleep(50);
+    KCHECK(periodicCount.Runs + bareCount.Runs == before);
+}
+
+/* Sets and cancels of a periodic timer from two processors, racing its
+ * firings: still periodic after the last periodic set, nothing after the
+ * last cancel but a firing already taken. */
+static WKN_MINIPORT_TIMER raceTimer;
+static TTIMER raceCount;
+static void timerRacer(void *x)
+{
+    unsigned i;
+    BOOLEAN c;
+    for (i = 0; i < 40; ++i) {
+        switch (kern_random(3)) {
+        case 0: NdisMSetPeriodicTimer(&raceTimer, 1 + kern_random(4)); break;
+        case 1: NdisMSetTimer(&raceTimer, kern_random(3)); break;
+        default: NdisMCancelTimer(&raceTimer, &c); break;
+        }
+        kern_sleep(kern_random(3));
+    }
+    (void)x;
+}
+static void sPeriodicRace(void *x)
+{
+    RIG r;
+    int t1, t2;
+    BOOLEAN c;
+    unsigned n;
+    (void)x;
+    defaults();
+    loadMiniport();
+    startAdapter(&r);
+    raceCount.A = r.A;
+    raceCount.Timer = &raceTimer;
+    NdisMInitializeTimer(&raceTimer, r.A->Handle, (PVOID)countTimer, &raceCount);
+    t1 = kern_spawn(timerRacer, NULL, "racer1");
+    t2 = kern_spawn(timerRacer, NULL, "racer2");
+    while (!kern_done(t1) || !kern_done(t2)) kern_sleep(1);
+    NdisMSetPeriodicTimer(&raceTimer, 5);
+    kern_sleep(2);
+    n = raceCount.Runs;
+    kern_sleep(52);
+    KCHECK(raceCount.Runs >= n + 9);
+    NdisMCancelTimer(&raceTimer, &c);
+    kern_sleep(2);
+    n = raceCount.Runs;
+    kern_sleep(50);
+    KCHECK(raceCount.Runs == n);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Files: read whole at the open from the driver folder, in pieces; mapped
+ * once at a time; the failures, and nothing left over. */
+void NdisOpenFile(NST *s, PVOID *h, UINT *length, PUNICODE_STRING name, PHYSICAL_ADDRESS highest);
+void NdisMapFile(NST *s, PVOID *buffer, PVOID h);
+void NdisUnmapFile(PVOID h);
+void NdisCloseFile(PVOID h);
+#define T_FILE_NOT_FOUND 0xC001001BUL
+#define T_ERROR_READING 0xC001001CUL
+#define T_ALREADY_MAPPED 0xC001001DUL
+
+static NST openFile(const WCHAR *name, PVOID *h, UINT *length, LONGLONG highest)
+{
+    UNICODE_STRING n;
+    PHYSICAL_ADDRESS hi;
+    NST s;
+    RtlInitUnicodeString(&n, name);
+    hi.QuadPart = highest;
+    *h = (PVOID)1;
+    *length = 99;
+    NdisOpenFile(&s, h, length, &n, hi);
+    KCHECK(kern_files_open() == 0);
+    if (s != WKN_SUCCESS) KCHECK(*h == NULL && *length == 0);
+    return s;
+}
+
+static void sFiles(void *x)
+{
+    static unsigned char data[5000];
+    static const WCHAR fw[] = { 'f', 'w', '\\', 'a', '.', 'b', 'i', 'n', 0 };
+    static const WCHAR empty[] = { 'e', '.', 'b', 'i', 'n', 0 };
+    static const WCHAR missing[] = { 'n', 'o', '.', 'b', 'i', 'n', 0 };
+    static const WCHAR bad[] = { 'b', 'a', 'd', 0 };
+    static const WCHAR shortf[] = { 's', 'h', 'o', 'r', 't', 0 };
+    PVOID h, b, b2;
+    UINT n;
+    NST s;
+    unsigned i;
+    (void)x;
+    defaults();
+    loadMiniport();
+    for (i = 0; i < sizeof(data); ++i) data[i] = (unsigned char)(i * 7);
+    kern_file_set("\\SystemRoot\\System32\\Drivers\\fw\\a.bin", data, sizeof(data), sizeof(data), 0);
+    kern_file_set("\\SystemRoot\\System32\\Drivers\\e.bin", data, 0, 0, 0);
+    kern_file_set("\\SystemRoot\\System32\\Drivers\\bad", data, 64, 64, 1);
+    kern_file_set("\\SystemRoot\\System32\\Drivers\\short", data, 100, 200, 0);
+    kern_file_set("fw\\a.bin", data, 1, 1, 0);    /* not where the host looks */
+    kern_file_chunk(1000);
+
+    KCHECK(openFile(fw, &h, &n, -1) == WKN_SUCCESS && h && n == sizeof(data));
+    NdisMapFile(&s, &b, h);
+    KCHECK(s == WKN_SUCCESS && b && !memcmp(b, data, sizeof(data)));
+    NdisMapFile(&s, &b2, h);
+    KCHECK(s == T_ALREADY_MAPPED && b2 == NULL);
+    NdisUnmapFile(h);
+    NdisMapFile(&s, &b2, h);
+    KCHECK(s == WKN_SUCCESS && b2 == b);
+    NdisUnmapFile(h);
+    NdisCloseFile(h);
+
+    KCHECK(openFile(empty, &h, &n, -1) == WKN_SUCCESS && h && n == 0);
+    NdisMapFile(&s, &b, h);
+    KCHECK(s == WKN_SUCCESS && b);
+    NdisUnmapFile(h);
+    NdisCloseFile(h);
+
+    KCHECK(openFile(missing, &h, &n, -1) == T_FILE_NOT_FOUND);
+    KCHECK(openFile(bad, &h, &n, -1) == T_ERROR_READING);
+    KCHECK(openFile(shortf, &h, &n, -1) == T_ERROR_READING);
+    KCHECK(openFile(fw, &h, &n, 0x1000) == WKN_RESOURCES);     /* the copy lies above the address given */
+    kern_fail_pool_after(1);                                    /* the path */
+    KCHECK(openFile(fw, &h, &n, -1) == WKN_RESOURCES);
+    kern_fail_pool_after(2);                                    /* the copy */
+    KCHECK(openFile(fw, &h, &n, -1) == WKN_RESOURCES);
+    kern_fail_pool_after(0);
+    kern_file_chunk(0);
+    noLeaks();
+}
+
+/* A subkey opened, read, a subkey of it opened and read after its parent
+ * is closed; one that is not there not made. */
+void NdisOpenConfigurationKeyByName(NST *s, PVOID h, PUNICODE_STRING name, PVOID *subkey);
+static void subkeyInit(MPA *a, PVOID config)
+{
+    NST s;
+    PVOID h, sub, deep;
+    UNICODE_STRING k;
+    CPARAM *p;
+    (void)a;
+    NdisOpenConfiguration(&s, &h, config);
+    KCHECK(s == WKN_SUCCESS);
+    RtlInitUnicodeString(&k, L"Sub");
+    NdisOpenConfigurationKeyByName(&s, h, &k, &sub);
+    KCHECK(s == WKN_SUCCESS && sub);
+    RtlInitUnicodeString(&k, L"Val");
+    NdisReadConfiguration(&s, (PVOID *)&p, sub, &k, 0);
+    KCHECK(s == WKN_SUCCESS && p->Data.Integer == 7);
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 0);
+    KCHECK(s != WKN_SUCCESS);            /* a value of the subkey is not the key's */
+    RtlInitUnicodeString(&k, L"Deep");
+    NdisOpenConfigurationKeyByName(&s, sub, &k, &deep);
+    KCHECK(s == WKN_SUCCESS && deep);
+    NdisCloseConfiguration(sub);
+    RtlInitUnicodeString(&k, L"V2");
+    NdisReadConfiguration(&s, (PVOID *)&p, deep, &k, 0);
+    KCHECK(s == WKN_SUCCESS && p->Data.Integer == 9);
+    NdisCloseConfiguration(deep);
+    RtlInitUnicodeString(&k, L"Absent");
+    sub = (PVOID)1;
+    NdisOpenConfigurationKeyByName(&s, h, &k, &sub);
+    KCHECK(s == WKN_FAILURE && sub == NULL);
+    NdisCloseConfiguration(h);
+}
+static void sSubkey(void *x)
+{
+    RIG r;
+    ULONG seven = 7, nine = 9;
+    (void)x;
+    defaults();
+    conf.OnInitialize = subkeyInit;
+    loadMiniport();
+    r.Pdo = kern_make_pdo();
+    kern_reg_subkey(r.Pdo, "Sub");
+    kern_reg_subkey(r.Pdo, "Sub\\Deep");
+    kern_reg_set(r.Pdo, "Sub\\Val", REG_DWORD, &seven, sizeof(ULONG));
+    kern_reg_set(r.Pdo, "Sub\\Deep\\V2", REG_DWORD, &nine, sizeof(ULONG));
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo)));
+    r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE)));
+    r.A = adapters[adapterCount - 1];
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* A control device: its IRPs to the miniport's routines but Plug and Play
+ * and power; an empty entry refused; its link; the failures; the anchor's
+ * and the adapters' IRPs still theirs. */
+NST NdisMRegisterDevice(PVOID wrapper, PUNICODE_STRING name, PUNICODE_STRING link, PDRIVER_DISPATCH *major,
+    PDEVICE_OBJECT *device, PVOID *handle);
+NST NdisMDeregisterDevice(PVOID handle);
+static unsigned ctlCreates, ctlControls;
+static NTSTATUS ctlDone(PIRP irp, NTSTATUS s) { irp->IoStatus.Status = s; IofCompleteRequest(irp, 0); return s; }
+static NTSTATUS ctlCreate(PDEVICE_OBJECT d, PIRP irp) { (void)d; ++ctlCreates; return ctlDone(irp, STATUS_SUCCESS); }
+static NTSTATUS ctlControl(PDEVICE_OBJECT d, PIRP irp) { (void)d; ++ctlControls; return ctlDone(irp, STATUS_SUCCESS); }
+static NTSTATUS ctlNever(PDEVICE_OBJECT d, PIRP irp) { (void)d; (void)irp; kern_fail("a Plug and Play or power IRP given to a control device's table"); }
+
+static NST regDevice(PVOID w, const WCHAR *name, const WCHAR *link, PDEVICE_OBJECT *d, PVOID *h)
+{
+    static PDRIVER_DISPATCH table[IRP_MJ_MAXIMUM_FUNCTION + 1];
+    UNICODE_STRING n, l;
+    memset(table, 0, sizeof(table));
+    table[IRP_MJ_CREATE] = ctlCreate;
+    table[IRP_MJ_DEVICE_CONTROL] = ctlControl;
+    table[IRP_MJ_PNP] = ctlNever;
+    table[IRP_MJ_POWER] = ctlNever;
+    RtlInitUnicodeString(&n, name);
+    RtlInitUnicodeString(&l, link);
+    *d = (PDEVICE_OBJECT)1;
+    *h = (PVOID)1;
+    return NdisMRegisterDevice(w, &n, link ? &l : NULL, table, d, h);
+}
+
+static void sControlDevice(void *x)
+{
+    PVOID early, h;
+    PDEVICE_OBJECT d;
+    RIG r;
+    NST s;
+    (void)x;
+    defaults();
+    /* before the miniport's registration: made, then let go */
+    NdisInitializeWrapper(&early, kern_make_driver(), NULL, NULL);
+    KCHECK(regDevice(early, L"\\Device\\Early", L"\\DosDevices\\Early", &d, &h) == WKN_SUCCESS && d && h == d);
+    KCHECK(NdisMDeregisterDevice(h) == WKN_SUCCESS && !kern_named("\\Device\\Early") && !kern_link("\\DosDevices\\Early"));
+    loadMiniport();
+
+    KCHECK(regDevice(wrapper, L"\\Device\\Ctl0", L"\\DosDevices\\Ctl0", &d, &h) == WKN_SUCCESS);
+    KCHECK(d == kern_named("\\Device\\Ctl0") && h == d && !(d->Flags & DO_DEVICE_INITIALIZING));
+    KCHECK(kern_link("\\DosDevices\\Ctl0") && !strcmp(kern_link("\\DosDevices\\Ctl0"), "\\Device\\Ctl0"));
+    KCHECK(kern_irp(d, IRP_MJ_CREATE, 0) == STATUS_SUCCESS && ctlCreates == 1);
+    KCHECK(kern_irp(d, IRP_MJ_DEVICE_CONTROL, 0) == STATUS_SUCCESS && ctlControls == 1);
+    KCHECK(kern_irp(d, IRP_MJ_CLOSE, 0) == STATUS_INVALID_DEVICE_REQUEST);
+    KCHECK(kern_irp(d, IRP_MJ_PNP, IRP_MN_QUERY_CAPABILITIES) == (NTSTATUS)0xC00000BB);   /* completed as it came */
+    KCHECK(kern_irp(d, IRP_MJ_POWER, IRP_MN_QUERY_POWER) == STATUS_SUCCESS);
+    /* the anchor's and an adapter's IRPs stay theirs */
+    KCHECK(kern_irp(kern_named("\\Device\\WkNdis"), IRP_MJ_CREATE, 0) == STATUS_SUCCESS && ctlCreates == 1);
+    startAdapter(&r);
+    removeAdapter(&r, 0);
+    KCHECK(NdisMDeregisterDevice(h) == WKN_SUCCESS);
+    KCHECK(!kern_named("\\Device\\Ctl0") && !kern_link("\\DosDevices\\Ctl0"));
+    KCHECK(NdisMDeregisterDevice(NULL) == WKN_FAILURE);
+
+    /* a device that cannot be made */
+    kern_fail_device();
+    s = regDevice(wrapper, L"\\Device\\Ctl1", L"\\DosDevices\\Ctl1", &d, &h);
+    KCHECK(s != WKN_SUCCESS && d == NULL && h == NULL && !kern_link("\\DosDevices\\Ctl1"));
+    /* a link already there: the device goes, the link stays as it was */
+    kern_link_set("\\DosDevices\\Taken", "\\Device\\Other");
+    s = regDevice(wrapper, L"\\Device\\Ctl2", L"\\DosDevices\\Taken", &d, &h);
+    KCHECK(s != WKN_SUCCESS && d == NULL && h == NULL && !kern_named("\\Device\\Ctl2"));
+    KCHECK(!strcmp(kern_link("\\DosDevices\\Taken"), "\\Device\\Other"));
+    /* the same name twice; and no link at all */
+    KCHECK(regDevice(wrapper, L"\\Device\\Ctl3", NULL, &d, &h) == WKN_SUCCESS);
+    {
+        PDEVICE_OBJECT d2;
+        PVOID h2;
+        KCHECK(regDevice(wrapper, L"\\Device\\Ctl3", NULL, &d2, &h2) != WKN_SUCCESS && d2 == NULL && h2 == NULL);
+    }
+    KCHECK(NdisMDeregisterDevice(h) == WKN_SUCCESS);
+    noLeaks();
+}
+
+/* The rest: the buffer unchained at the back, the PCI slot, the interrupt
+ * synchronization, the physical mapping, the unload handler and a removal
+ * on the miniport's word. */
+void NdisUnchainBufferAtBack(WKN_PACKET *p, PMDL *b);
+ULONG NdisReadPciSlotInformation(PVOID h, ULONG slot, ULONG offset, PVOID buffer, ULONG length);
+ULONG NdisWritePciSlotInformation(PVOID h, ULONG slot, ULONG offset, PVOID buffer, ULONG length);
+BOOLEAN NdisMSynchronizeWithInterrupt(PVOID interrupt, PVOID function, PVOID context);
+void NdisMCompleteBufferPhysicalMapping(PVOID h, PMDL b, ULONG reg);
+void NdisMRegisterUnloadHandler(PVOID wrapper, PVOID handler);
+NST NdisMRemoveMiniport(PVOID h);
+static PVOID syncSeen;
+static BOOLEAN syncFunction(PVOID context) { syncSeen = context; return TRUE; }
+static void unloadNever(PDRIVER_OBJECT d) { (void)d; kern_fail("the unload handler was called"); }
+
+static void sOtherNames(void *x)
+{
+    PVOID pool, bpool;
+    WKN_PACKET *p;
+    PMDL b[3], got;
+    UCHAR bytes[3][8], cfg[4] = { 1, 2, 3, 4 };
+    NST s;
+    unsigned i;
+    RIG r;
+    (void)x;
+    defaults();
+    loadMiniport();
+    NdisAllocatePacketPool(&s, &pool, 1, 8);
+    NdisAllocatePacket(&s, &p, pool);
+    NdisAllocateBufferPool(&s, &bpool, 3);
+    for (i = 0; i < 3; ++i) NdisAllocateBuffer(&s, &b[i], bpool, bytes[i], sizeof(bytes[i]));
+    got = (PMDL)1;
+    NdisUnchainBufferAtBack(p, &got);
+    KCHECK(got == NULL);                 /* an empty chain */
+    b[0]->Next = b[1];
+    b[1]->Next = b[2];
+    b[2]->Next = NULL;
+    p->Private.Head = b[0];
+    p->Private.Tail = b[2];
+    p->Private.ValidCounts = TRUE;
+    NdisUnchainBufferAtBack(p, &got);
+    KCHECK(got == b[2] && !got->Next && p->Private.Tail == b[1] && !b[1]->Next && p->Private.Head == b[0]);
+    KCHECK(!p->Private.ValidCounts);
+    NdisUnchainBufferAtBack(p, &got);
+    KCHECK(got == b[1] && p->Private.Tail == b[0] && !b[0]->Next);
+    NdisUnchainBufferAtBack(p, &got);
+    KCHECK(got == b[0] && !p->Private.Head && !p->Private.Tail);
+    for (i = 0; i < 3; ++i) NdisFreeBuffer(b[i]);
+    NdisFreeBufferPool(bpool);
+    NdisFreePacket(p);
+    NdisFreePacketPool(pool);
+
+    startAdapter(&r);
+    KCHECK(NdisReadPciSlotInformation(r.A->Handle, 0, 0, cfg, sizeof(cfg)) == 0);
+    KCHECK(NdisWritePciSlotInformation(r.A->Handle, 0, 0, cfg, sizeof(cfg)) == 0);
+    KCHECK(NdisMSynchronizeWithInterrupt(NULL, (PVOID)syncFunction, cfg) == TRUE && syncSeen == cfg);
+    NdisMCompleteBufferPhysicalMapping(r.A->Handle, NULL, 0);
+    NdisMRegisterUnloadHandler(wrapper, (PVOID)unloadNever);
+    KCHECK(NdisMRemoveMiniport(r.A->Handle) == WKN_FAILURE && kern_logged("NdisMRemoveMiniport refused") == 1);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -2489,6 +3017,12 @@ static const SCENARIO scenarios[] = {
     { "rdcutnet-shape", sUtnetShape, 30, 0 },
     { "win95-nodes", sWin95Nodes, 20, 4 },
     { "system-time", sSystemTime, 0, 1 },
+    { "periodic-timer", sPeriodicTimer, 20, 4 },
+    { "periodic-race", sPeriodicRace, 35, 0 },
+    { "files", sFiles, 0, 1 },
+    { "config-subkey", sSubkey, 0, 1 },
+    { "control-device", sControlDevice, 0, 1 },
+    { "other-names", sOtherNames, 0, 1 },
 };
 
 int main(int argc, char **argv)

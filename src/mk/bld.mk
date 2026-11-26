@@ -19,6 +19,16 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 	mkdir -p build/DESKTOP
 	makensis -V2 -DWITH_NDIS installer/desktop.nsi
 
+# The Explorer installer compiled from the package's images, plain and with
+# the NDIS component, and every file it packs held to the build's by size and
+# SHA-256 (task 7.4; docs/testing/installer-compile-check.md). makensis on
+# Windows refuses the script's forward-slash File paths, which the Linux build
+# reads (question 239), so there the check compiles a scratch copy with
+# backslashes; on Linux it compiles the script as it stands. It needs the
+# images build_msvc.py writes.
+nsis-check:
+	python3 -I -B installer/check_nsis.py
+
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
 # tree-check: the text rule, the roadmap's lists and the kits' tools folder
 # fallback (check-kits.py), over the git tree, so it
@@ -33,7 +43,7 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 # makes none, so it must not run in the same parallel invocation as an image
 # producer: src/installer/cloud-build.sh builds first and runs check in a
 # second invocation.
-.PHONY: tree-check imports imports-package check-imports
+.PHONY: tree-check imports imports-package check-imports nsis-check
 tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py

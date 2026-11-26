@@ -2,40 +2,103 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 7.4. A compile check of `src/installer/desktop.nsi` after the Windows 95 `PORTCLS.SYS` was placed in the kit (the sizes below are of that last compile; the earlier compile of the NDIS component is design record 0031, section 4). It is not a release build and not a run of the installer: every file the script packs was a small dummy file, so the output installers contain no driver, and nothing was installed or uninstalled in a guest.
+Roadmap task 7.4. Three readings of `src/installer/desktop.nsi` by NSIS 3.11 on a Windows build host: two early compile checks whose input files were dummies (section 1), and the installer built from the images the whole build made (section 3), with the script that repeats the last one (section 4). The last is the task's build: every file it packs is a built file, and each one is read back from the installer and held to the build's file by SHA-256. None of the three is a run of the installer: nothing was installed or uninstalled in a guest, and neither the components page nor the NDIS section's steps were seen (section 5).
 
-## 1. What was run
+## 1. The early checks over dummy inputs
 
-NSIS 3.11 (the version `README.md` names), the stock stubs and plugins, not the patched i386 build `README.md` describes, on a Windows build host, from a scratch tree holding a copy of the script, the icons and the wizard bitmap, and 22 dummy input files at the paths the script reads, the Windows 95 `PORTCLS.SYS` among them. `makensis` was run twice: on the script as it stands, and with `/DWITH_NDIS`. The logs and the summary `RESULT.txt` of the run are kept in the lane's scratch folder, not tracked. The page and section counts below are those the logs print.
+The first check compiled the script after the Windows 95 `PORTCLS.SYS` was placed in the kit; the second, after design record 0031's section 3.5, when the NDIS section placed each file where its loader looks. In both, every file the script packs was a small dummy file at the path the script reads, so the output installers held no driver. The build host ran NSIS 3.11, the stock stubs and plugins, not the patched i386 build `README.md` describes, and its logs and a `RESULT.txt` were kept in the lane's scratch folders, not tracked.
 
-Because makensis on Windows was reported to refuse the script's forward-slash `File` paths (`../resources/wizard.bmp -> no files found`; that diagnostic is from the run's notes and is not in the logs of the two successful compiles), the scratch copy had its `../` paths rewritten to backslashes first; the script in the repository was not changed for the check. See section 3.
+| Check | Inputs | Build | `makensis` exit | `SETUP.EXE` | Pages | Sections |
+|---|---|---|---|---|---|---|
+| First | 22 dummy files | Plain | 0 | 57,909 bytes | 4 | 1 (1 required) |
+| First | 22 dummy files | `/DWITH_NDIS` | 0 | 60,560 bytes | 5 | 2 (1 required) |
+| Second | 24 dummy files at the `build/` paths, the two INFs of `src/ndis` | Plain | 0 | 57,914 bytes | 4 | 1 (1 required) |
+| Second | as above | `/DWITH_NDIS` | 0 | 66,034 bytes | 5 | 2 (1 required) |
 
-## 2. Observed
+The extra page and section of each NDIS build are the components page and the NDIS section, which is marked off by default (`/o`, script line 193); the installer was not shown, so the page itself was not seen. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
 
-| Build | makensis exit | `SETUP.EXE` | The installer's own summary |
+## 2. The forward-slash paths and the Windows check
+
+The script's quoted relative paths use forward slashes, which the Linux `makensis` of `README.md`'s build reads. The Windows `makensis` does not: given the script as it stands with `-DWITH_NDIS`, it stopped with exit 1 at the welcome page's bitmap (`File: "../resources/wizard.bmp" -> no files found`, from the macro `MUI_WELCOMEPAGE_GUIINIT`, script line 25). The script keeps its paths (question 239's decision (a): the Linux build was not read, and a change that breaks it would be made blind), so a Windows check compiles a scratch copy whose quoted `../` paths are rewritten to backslashes. The repository's script was not changed for any check here, and the check of section 4 retains the forward-slash script's text.
+
+## 3. The installer built from the build's images
+
+### 3.1 What was run
+
+The images were those the whole build (`src/installer/build_msvc.py`, `README.md`, "Build on Linux") made: the six NT images (`WINWDM.SYS` and the five `W1xx.SYS`), the six VMM images (`WINWDM.386` and the five `W1xx.386`), `WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE`, `WIN95/PORTCLS.SYS`, `NT3/INFO.EXE`, `NT3/NTSVC.EXE`, `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`, and the two INFs `src/ndis/oemsetup.inf` and `src/ndis/wkndis95.inf`. They were staged in `src/build`, and the scratch tree the compiler ran in held a copy of the script with backslash paths (section 2), `src/resources` and `src/ndis`, and a link to `src/build`, so every file it packed was the build's own file.
+
+| Build | Command | Exit |
+|---|---|---|
+| Plain | `makensis -V4 installer\desktop.nsi` | 0 |
+| `/DWITH_NDIS` | `makensis -V4 -DWITH_NDIS installer\desktop.nsi` | 0 |
+
+| Build | `SETUP.EXE` | Pages | Sections |
 |---|---|---|---|
-| Plain | 0 | 57,909 bytes | 4 pages, 1 section (1 required) |
-| `/DWITH_NDIS` | 0 | 60,560 bytes | 5 pages, 2 sections (1 required) |
+| Plain | 772,904 bytes | 4 | 1 (1 required) |
+| `/DWITH_NDIS` | 816,864 bytes | 5 | 2 (1 required) |
 
-The extra page and section of the second build are, by the script (lines 26 to 29 and 178 to 200), the components page and the NDIS section, which is marked off by default (`/o`); the installer was not shown, so the page itself was not seen. The plain build has no components page: its page count is four, the same pages the script had before this task, the welcome, the version choice, the file copy and the finish page. The Windows 95 `PORTCLS.SYS` `File` and the uninstaller's delete by name grow the two installers by 30 and 31 bytes over the previous compile and leave the page and section counts unchanged. Both builds gave one warning, number 9000, that the name `SETUP.EXE` is an insecure file name because Windows loads compatibility shims into such a process; it is NSIS's general advice and the name is unchanged.
+Both gave warning 9000 of section 1. The component's page and section appear in the second build as in section 1; the components page's NDIS box and the section's steps were not seen. The sizes are of these two outputs.
 
-## 3. Open
+### 3.2 What was packed
 
-- The forward-slash paths: the Windows check compiled a scratch copy with the quoted relative paths normalised to backslashes. Neither the script as it stands on Linux, where `README.md` builds it, nor the backslash form on Linux was checked, so the script is left as it is and the difference is open.
-- Not read: the installer's behaviour in a guest, the NDIS section's off-by-default state on the components page, the error path of the NDIS section and `.onInstFailed`, the uninstaller; the real inputs; the patched i386 stubs.
-- The run's string search for the components page text found nothing in either installer, and a search for "WINWDM", which both contain, found nothing either: the script sets `SetCompressor zlib`, and these raw searches cannot establish whether the page is present or absent. The result does not say the page is absent and does not show that it is present; the page and section counts above are the evidence that a fifth page and a second section exist, and that the page is the components page and what it shows were not seen (design record 0031, section 4).
+The plain build packs 19 files; the NDIS build packs those 19 and six more, naming `WKNDIS.SYS` twice (26 `File` lines). Each row's SHA-256 is of the payload read back from that installer, and equals the SHA-256 of the build's file of that name. The NDIS build writes `File` for `WKNDIS.SYS` in both its NT and its Windows 95 branch; the second is the same data, which the compiler reports as `0/49152 bytes` and packs once.
 
-## 4. After the NDIS component placed each file where its loader looks
-
-A later compile, of `desktop.nsi` after design record 0031's section 3.5 (questions 293 to 300): the NDIS section packs the host and the translators from `build/` and the two INFs from `src/ndis`, by system, writes the host under a staged name and moves it with `Rename`, and the switch `/NDIS` selects it. The same NSIS 3.11 build, stock stubs and plugins, on a Windows build host, from a scratch tree as in section 1: `src/installer` and `src/resources` copied, `src/ndis/oemsetup.inf` and `src/ndis/wkndis95.inf` copied, 24 dummy files at the `../build/` paths the script reads, and the script's quoted `../` paths rewritten to backslashes in a copy. `makensis` was run on that copy, with `-DWITH_NDIS` and without; the logs `with-ndis.log` and `plain.log` are kept in the lane's scratch folder, not tracked.
-
-| Build | makensis exit | `SETUP.EXE` | The installer's own summary |
+| File | Installed as | Bytes | SHA-256 |
 |---|---|---|---|
-| Plain | 0 | 57,914 bytes | 4 pages, 1 section (1 required) |
-| `/DWITH_NDIS` | 0 | 66,034 bytes | 5 pages, 2 sections (1 required) |
+| `build/NT3/INFO.EXE` | `INFO.EXE` | 15,872 | `6b470e98805bd56ca9af89e1c2022f36617db77f3d7dd12d815dd2d83a45cca6` |
+| `build/NT3/W100.SYS` | `WINWDM.SYS` | 28,672 | `7d0307fed280f8518baf99dcb7b1430569118f2d66b3942e0e411f633cb2c2cb` |
+| `build/NT3/W105.SYS` | `WINWDM.SYS` | 28,672 | `f604290fb7e7b2f60e131db1a64c928ea3814f4da4e508619c670003214ea2a8` |
+| `build/NT3/W110.SYS` | `WINWDM.SYS` | 28,672 | `0ccaf531280b5935c5bfe4ba65916c874426e87bef85160f3000182348cf38c4` |
+| `build/NT3/W120.SYS` | `WINWDM.SYS` | 28,672 | `a3674e345402bea4c2c9cd9281e830632da8933ec86769b68854f1df56250de3` |
+| `build/NT3/W130.SYS` | `WINWDM.SYS` | 28,672 | `6770a531fae3155a84087b1b1a4849e95e209571c08e973d7da771879dfc70e1` |
+| `build/NT3/WINWDM.SYS` | `WINWDM.SYS` | 28,672 | `fbbfed431abdab72c8f5fb9b5a45e514b1e3db79e91ae9d714d43941bce9ac9c` |
+| `build/NT3/NTSVC.EXE` | `NTSVC.EXE` | 4,608 | `8250c822e4b187771e453cf79e9cd74c698016c5164d4108bd333fb6176d9d34` |
+| `build/WDMHOST.SYS` | `WDMHOST.SYS` | 172,032 | `d4f27b18c60965eaa679ff9c081d3bec5141e298da8fa9cc7b20603595fd235f` |
+| `build/HOSTCTL.EXE` | `HOSTCTL.EXE` | 37,376 | `c415b8081f2d0fe67f554bf4b7e3e7acf82a98cb628b814dea28c1af226b6a40` |
+| `build/WDMWAVE.DLL` | `WDMWAVE.DLL` | 15,360 | `bd7256dfbb34c04ce410ae5d683cea2ee80d72d54d25f2739c6e4604ea428f04` |
+| `build/WAVETEST.EXE` | `WAVETEST.EXE` | 13,824 | `431f775769a502122800b088910604781099f10d39d3810cec99dfad44a53f67` |
+| `build/WIN3/W100.386` | `WINWDM.386` | 157,373 | `3c0806bec9726ff44babd1a1f6d484f31dad5a5a5a83028b8be46739c9109362` |
+| `build/WIN3/W105.386` | `WINWDM.386` | 157,373 | `4a5c637a6e67254640362bc30b209635df4fe1e4d51147bc9a1df7d99536464b` |
+| `build/WIN3/W110.386` | `WINWDM.386` | 157,373 | `db18a570ce3d121718bcd4a94555aaa1b88eff807cc5c9ff9f298a7cfa83d3b0` |
+| `build/WIN3/W120.386` | `WINWDM.386` | 157,373 | `4fcd27e0e445440dbea9eac24e19607f0b3953e168f8c9cd708613441d5155fb` |
+| `build/WIN3/W130.386` | `WINWDM.386` | 157,373 | `1bd4c8a26d69f18c1f4446dd80768215279884defc621927efebfd9eedb11109` |
+| `build/WIN3/WINWDM.386` | `WINWDM.386` | 157,373 | `9ad6337eb6bf2146a18bf3a82d5860b9456e49b42810f5238326b0d43bd95506` |
+| `build/WIN95/PORTCLS.SYS` | `PORTCLS.SYS` | 57,344 | `88b8adea37b784d8bf48fa5657591461bf04aac2b0721920abc3db40be24e36f` |
 
-Both gave the one warning 9000 of section 2. The build with the define grew by 5,474 bytes over section 2's, the two INFs and the larger section; its page and section counts are as before. The plain build's summary is section 2's but for its size, 5 bytes more.
+The NDIS build packs these as well:
 
-The script as it stands, with its forward-slash paths, was also given to the same `makensis` with `-DWITH_NDIS`: it stopped with exit 1 at the welcome page's bitmap (`File: "../resources/wizard.bmp" -> no files found.`, from the macro `MUI_WELCOMEPAGE_GUIINIT`, script line 25), the refusal section 1 reports from an earlier run's notes, here read in the run's own output. Neither form was compiled on Linux.
+| File | Installed as | Bytes | SHA-256 |
+|---|---|---|---|
+| `src/ndis/oemsetup.inf` | `NDIS\OEMSETUP.INF` | 15,837 | `b48940cf2762492166b5d609225e0ce141843e2f722c8f71fca2d6ba6872b7f0` |
+| `build/WKNDIS3.SYS` | `NDIS\WKNDIS3.SYS` | 28,672 | `16f56bf825410328f7a6c79aa2cf699c5eae29750f8b74603b21860bf1752b41` |
+| `build/WKNDIS31.SYS` | `NDIS\WKNDIS31.SYS` | 32,768 | `5ebf1b88ecf7ab0368a9204d009b89fb6100d594bccb8f5fb2d8ca3e42e10149` |
+| `build/WKNDIS.SYS` | `WKNDIS.TMP` | 49,152 | `484166b9067bf586de80e10d5c2ae79548dcf5735d84149585a89716870f7bc2` |
+| `src/ndis/wkndis95.inf` | `NDIS\WKNDIS95.INF` | 1,906 | `97f010567d775a47d838fba7356ca30ddbbc843116827cbc4b310553685985d4` |
+| `build/WKNDIS95.SYS` | `NDIS\WKNDIS95.SYS` | 28,672 | `cc3d028aa06cd401ddc7c7cf9ca1b7c15692de622a33fc3bd6318a40c7997112` |
 
-Not read, besides section 3's list: `/NDIS`, the section's branches for NT, Windows 95 and the other systems, the host's check in `System32\Drivers`, and the messages, all of which need the installer run in a guest.
+The six `W1xx` images and the six `W1xx.386` images are packed each under the target driver's name; the installer copies the one the user chooses (script lines 90 to 104). The NDIS section's `File` lines are script lines 214 to 232; its deletes are `NdisCleanup`'s (lines 249 to 268) and the uninstaller's (lines 325 to 344).
+
+## 4. The check
+
+`src/installer/check_nsis.py` builds and reads the two installers:
+
+```
+python src/installer/check_nsis.py --makensis <makensis.exe> [--build DIR] [--scratch DIR] [--keep]
+```
+
+It refuses a tracked script whose quoted `../` paths hold a backslash, since the Linux build needs them; on Windows it then writes the scratch copy with backslashes, and on Linux it compiles the script as it stands. The scratch folder is always one the check makes for itself: a uniquely named child of `--scratch` when that is given (or of the system's temporary folder otherwise), so files the caller keeps in `--scratch` are never removed; `--keep` leaves the child for reading, and without it the child is removed on the way out, whether the check passed or failed. It links `src/build`, `src/resources` and `src/ndis` into the scratch folder, runs `makensis -V4` on the script plain and with `/DWITH_NDIS`, writes each log to `plain.log` or `ndis.log` in the scratch folder, inflates the output's data blocks, and holds every `File` the log lists to an input of the build tree or `src/ndis` by name, size and SHA-256. A compile that fails, a packed file that does not match, or a data block it cannot read is a failure; the last line is `check_nsis: passed` and the exit 0 only then. `make nsis-check` runs it from `src`.
+
+The run recorded here printed `plain: ... exit 0` and `ndis: ... exit 0`, `19 files, 19 matched the build` and `26 files, 26 matched the build` (the second `WKNDIS.SYS` line counted with the first copy's data), and `check_nsis: passed`, exit 0. Its logs are kept in the lane's scratch folder, not tracked.
+
+`tests/test-check-nsis.py` is the script's host test, with the compiler stubbed: the check given a `--scratch` folder makes a uniquely named child of it, a file already in that folder survives a passing check, a failing check and `--keep`, and `cleanup` refuses a folder the check did not make:
+
+```
+python tests/test-check-nsis.py
+```
+
+## 5. Open
+
+- The Linux build was not read: neither the script as it stands under the Linux `makensis`, nor the check's branch for Linux, was run. Question 239's decision (a) leaves the paths as they are until that reading is made; the Windows check rewrites only a scratch copy.
+- The patched i386 NSIS build `README.md` describes was not used (stock stubs and plugins, as in section 1).
+- Not read: any run of the installer or the uninstaller in a guest; the components page as shown and the NDIS box's off-by-default state; `/NDIS`; the NDIS section's branches for NT and Windows 95 and its messages; `.onInstFailed` and the rollback; the uninstaller; what the systems' network setup does with the INFs.
+- The WPA supplicant component (task 6.9) is not in either build; under the maintainers' scope it is release 2, and the installer is to offer it only with the NDIS component when it lands.
