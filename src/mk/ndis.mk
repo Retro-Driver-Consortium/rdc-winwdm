@@ -50,5 +50,10 @@ MSVC_IMAGES += build/WKNDIS3.SYS build/WKNDIS31.SYS
 # prerequisite it is given.
 imports: build/WKNDIS95.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS
 
+# The NDIS component's package files (design record 0031, section 3.5): the
+# NT translators' OEMSETUP.INF, the Windows 95 INF and what the installers
+# carry, checked against each other and the translators' sources.
+CHECK_SELFTESTS += qa/ndis_package.py
+
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
