@@ -29,6 +29,61 @@ static BOOL ndisHostPath(char *path)
     return TRUE;
 }
 #endif
+#ifdef WK_WPA
+#ifndef _WIN32
+#error The WPA component is offered on NT 3.x only; Windows 3.x has no supplicant before release 2 (record 0036, section 3.14).
+#endif
+/* The optional WPA supplicant component on NT 3.1 to 3.51 (record 0036,
+ * section 3.13; question 482): the programs WKWPA.EXE and WKWPASVC.EXE in
+ * the kit's NDIS folder, the service created stopped by WKWPASVC.EXE's "reg",
+ * which also makes the Supplicant key with its security descriptor (section
+ * 3.8). */
+static const char *wpaFiles[]={"WKWPA.EXE","WKWPASVC.EXE"};
+#define WPA_KEY "SOFTWARE\\WINWDM\\Supplicant"
+
+/* Runs "<dir>\<name>" <arg> and waits for it, answering its exit code, or -1
+ * when it could not be started. The command line quotes the path, so a space
+ * in the folder does not split it. */
+static int execWait(const char *dir,const char *name,const char *arg)
+{
+    char command[PATH_CAP+16];
+    char image[PATH_CAP];
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION child;
+    DWORD code;
+    wsprintf(image,"%s\\%s",dir,name);
+    wsprintf(command,"\"%s\" %s",image,arg);
+    memset(&startup,0,sizeof(startup));
+    startup.cb=sizeof(startup);
+    if (!CreateProcessA(image,command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) return -1;
+    CloseHandle(child.hThread);
+    WaitForSingleObject(child.hProcess,INFINITE);
+    if (!GetExitCodeProcess(child.hProcess,&code)) code=(DWORD)-1;
+    CloseHandle(child.hProcess);
+    return (int)code;
+}
+
+/* Deletes the key and everything under it: RegDeleteKeyA removes only an
+ * empty key, so the subkeys go first, the deepest last. A key that is not
+ * there is already gone. */
+static BOOL regDeleteTree(HKEY root,const char *key)
+{
+    HKEY h;
+    char name[PATH_CAP];
+    DWORD n;
+    LONG r;
+    r=RegOpenKeyExA(root,key,0,KEY_READ|KEY_ENUMERATE_SUB_KEYS|DELETE,&h);
+    if (r!=ERROR_SUCCESS) return r==ERROR_FILE_NOT_FOUND;
+    for (;;) {
+        n=sizeof(name);
+        r=RegEnumKeyExA(h,0,name,&n,NULL,NULL,NULL,NULL);
+        if (r!=ERROR_SUCCESS) break;
+        if (!regDeleteTree(h,name)) { RegCloseKey(h); return FALSE; }
+    }
+    RegCloseKey(h);
+    return RegDeleteKeyA(root,key)==ERROR_SUCCESS;
+}
+#endif
 static const char marker[]="WINWDM software driver 1\r\n";
 
 static BOOL error(HWND w,const char *msg)
@@ -94,7 +149,7 @@ static BOOL driverChange(const char *driver,BOOL install)
     return WkEditVxd(driver,install);
 #endif
 }
-BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
+BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
 #ifdef WK_NDIS
@@ -107,9 +162,16 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
 #ifdef WK_NDIS
     int ndisWritten=0;
     BOOL ndisMade=FALSE, hostWritten=FALSE, stagedMade=FALSE;
+#ifdef WK_WPA
+    int wpaWritten=0;
+    BOOL wpaRegistered=FALSE;
 #else
-    /* The component's choice is not offered in this build. */
+    (void)wpa;
+#endif
+#else
+    /* The components' choice is not offered in this build. */
     (void)ndis;
+    (void)wpa;
 #endif
     if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
@@ -173,6 +235,18 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
         }
         stagedMade=FALSE;
         hostWritten=TRUE;
+#ifdef WK_WPA
+        if (wpa) {
+            for (i=0;i<2;++i) {
+                strcpy(leaf+1,wpaFiles[i]);
+                wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]);
+                if (!copy(source,to)) goto failed;
+                ++wpaWritten;
+            }
+            if (execWait(ndisdir,"WKWPASVC.EXE","reg")!=0) goto failed;
+            wpaRegistered=TRUE;
+        }
+#endif
     }
 #endif
     registered=driverChange(driver,TRUE);
@@ -202,6 +276,12 @@ failed:
      * unticked, must not name it at all. */
     if (stagedMade) remove(staged);
     if (ndisMade) {
+#ifdef WK_WPA
+        /* The supplicant, if its registration was reached, unregistered and
+         * its programs taken back with the NDIS files. */
+        if (wpaRegistered) execWait(ndisdir,"WKWPASVC.EXE","unreg");
+        for (i=0;i<wpaWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]); remove(to); }
+#endif
         for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
         rmdir(ndisdir);
     }
@@ -218,6 +298,25 @@ BOOL WkUninstall(HWND w)
         return error(w,"Cannot verify the installed kit.");
     if (!driverChange(driver,FALSE)) return error(w,"Could not unregister the driver. Close WINWDM Info and retry.");
 #ifdef WK_NDIS
+#ifdef WK_WPA
+    /* The supplicant, when it was installed, removed before the NDIS files:
+     * its service unregistered (whose own unreg leaves the Supplicant key,
+     * so this removal deletes the key, question 484), then its programs. A
+     * file in use keeps the kit for a retry, as the NDIS files do. */
+    wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[1]);
+    if (access(to,0)==0) {
+        char ndis[PATH_CAP];
+        wsprintf(ndis,"%s\\NDIS",dir);
+        if (execWait(ndis,"WKWPASVC.EXE","unreg")!=0)
+            return error(w,"The supplicant service could not be removed. Close the window and retry.");
+        if (!regDeleteTree(HKEY_LOCAL_MACHINE,WPA_KEY))
+            return error(w,"The saved wireless networks could not be removed. Retry the removal.");
+        for (i=0;i<2;++i) {
+            wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[i]);
+            if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+        }
+    }
+#endif
     /* The optional NDIS component, when it was installed, removed before the
      * group and UNINST.EXE, so that a file in use leaves the kit able to
      * retry; a file that is not there is not an error, as desktop.nsi's
