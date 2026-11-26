@@ -649,6 +649,55 @@ class Build:
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
         self.group_ndis95()
         self.group_ndis_nt()
+        self.group_ndis51()
+
+    def ndis51_aliases(self, usb):
+        # Import spellings include a variadic NDIS name and USB names: raw
+        # cdecl symbols and decorated export names. COFF weak aliases
+        # connect the generated C identifiers to the DDK library's exact
+        # __imp_ symbols and function thunks (address-taking can use either),
+        # without a newer linker's /alternatename option.
+        with open(os.path.join(self.src, 'ndis', 'wkn51sys.c'), encoding='ascii') as f:
+            aliases = re.findall(r'/\* import-alias: (\S+) (\S+) \*/', f.read())
+        strings = bytearray(b'\0\0\0\0')
+        symbols = bytearray()
+        def symbol(name, storage, aux):
+            offset = len(strings)
+            strings.extend(name.encode('ascii') + b'\0')
+            return struct.pack('<IIIhHBB', 0, offset, 0, 0, 0, storage, aux)
+        for local, target in aliases:
+            if not usb and 'USBD_' in target:
+                continue
+            index = len(symbols) // 18
+            symbols.extend(symbol(local, 105, 1))
+            symbols.extend(struct.pack('<II10x', index + 2, 3))
+            symbols.extend(symbol(target, 2, 0))
+        struct.pack_into('<I', strings, 0, len(strings))
+        header = struct.pack('<HHIIIHH', 0x14c, 0, 0, 20, len(symbols) // 18, 0, 0)
+        path = os.path.join(self.obj, 'ndis', 'wkn51aliases' + ('u' if usb else '') + '.obj')
+        with open(path, 'wb') as f:
+            f.write(header + symbols + strings)
+        return path
+
+    def group_ndis51(self):
+        """Windows 2000 loader stubs (design record 0044, section 3.4).
+
+        The generated system tables are tracked; the build never regenerates
+        them. Only the USB form acquires a dependency on usbd.sys.
+        """
+        shared = [self.cc('ndis/pebind51', 'kernel/pebind.c', self.ddk()),
+                  self.cc('ndis/pure51', 'ndis/ndis51.c', self.ddk()),
+                  os.path.join(self.obj, 'ndis', 'memory.obj')]
+        for suffix, flags in (('', []), ('u', ['-DWK51_USBD'])):
+            objs = [self.cc('ndis/wkn51' + suffix, 'ndis/wkn51.c', self.ddk(flags)),
+                    self.cc('ndis/wkn51sys' + suffix, 'ndis/wkn51sys.c', self.ddk(flags))]
+            names = ['ndis.lib', 'ntoskrnl.lib', 'hal.lib']
+            if suffix:
+                names.append('usbd.lib')
+            objs.append(self.ndis51_aliases(bool(suffix)))
+            libs = [os.path.join(self.w2k, 'libfre', 'i386', n) for n in names]
+            self.check_compiled()
+            self.link('WKN51' + suffix.upper() + '.SYS', objs + shared, libs)
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,

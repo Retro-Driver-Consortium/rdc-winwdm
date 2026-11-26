@@ -66,3 +66,11 @@ build/ndis51_test: qa/ndis51_test.c ndis/ndis51.c ndis/ndis51.h | build
 
 build/pebind_test: qa/pebind_test.c kernel/pebind.c kernel/pebind.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The Windows 2000 loader stubs and their concurrent fake-system reading.
+MSVC_IMAGES += build/WKN51.SYS build/WKN51U.SYS
+imports: build/WKN51.SYS build/WKN51U.SYS
+CHECK_TESTS += build/wkn51_test
+
+build/wkn51_test: qa/wkn51_test.c qa/wkn51_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
