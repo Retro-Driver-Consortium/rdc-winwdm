@@ -261,11 +261,11 @@ NTOSKRNL.EXE,memset,exact,0005,,exact,0005,
 NTOSKRNL.EXE,Mm64BitPhysicalAddress,exact,0005,,exact,0005,
 NTOSKRNL.EXE,MmAddVerifierThunks,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,MmAdvanceMdl,exact,wdm-120-s3.md,,partial,wdm-120-s3.md,option
-NTOSKRNL.EXE,MmAllocateMappingAddress,exact,wdm-120-s3.md,,missing,"0040, 4.4, 5.2",option
+NTOSKRNL.EXE,MmAllocateMappingAddress,exact,wdm-120-s3.md,,partial,wdm-120-s7.md,option
 NTOSKRNL.EXE,MmAllocatePagesForMdl,exact,wdm-120-s3.md,,exact,wdm-120-s3.md,
 NTOSKRNL.EXE,MmBuildMdlForNonPagedPool,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmCreateMdl,exact,0005,,exact,"wdm120-surface.csv, the systems'",
-NTOSKRNL.EXE,MmFreeMappingAddress,exact,wdm-120-s3.md,,missing,"0040, 4.4, 5.2",option
+NTOSKRNL.EXE,MmFreeMappingAddress,exact,wdm-120-s3.md,,partial,wdm-120-s7.md,option
 NTOSKRNL.EXE,MmFreePagesFromMdl,exact,wdm-120-s3.md,,exact,wdm-120-s3.md,
 NTOSKRNL.EXE,MmGetSystemRoutineAddress,exact,0005,,exact,0005,
 NTOSKRNL.EXE,MmIsDriverVerifying,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
@@ -274,7 +274,7 @@ NTOSKRNL.EXE,MmLockPagableDataSection,exact,0005,,exact,0005,
 NTOSKRNL.EXE,MmMapIoSpace,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmMapLockedPages,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,exact,0005,,exact,0005,
-NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,exact,wdm-120-s3.md,,missing,"0040, 4.4, 5.2",option
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,exact,wdm-120-s3.md,,partial,wdm-120-s7.md,option
 NTOSKRNL.EXE,MmPageEntireDriver,exact,0005,,exact,0005,
 NTOSKRNL.EXE,MmProbeAndLockPages,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmProbeAndLockProcessPages,exact,0005,,exact,0005,
@@ -286,7 +286,7 @@ NTOSKRNL.EXE,MmUnlockPagableImageSection,exact,0005,,exact,0005,
 NTOSKRNL.EXE,MmUnlockPages,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmUnmapIoSpace,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,MmUnmapLockedPages,exact,0005,,exact,"wdm120-surface.csv, the systems'",
-NTOSKRNL.EXE,MmUnmapReservedMapping,exact,wdm-120-s3.md,,missing,"0040, 4.4, 5.2",option
+NTOSKRNL.EXE,MmUnmapReservedMapping,exact,wdm-120-s3.md,,partial,wdm-120-s7.md,option
 NTOSKRNL.EXE,NlsMbCodePageTag,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,NtClose,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,exact,wdm-120-s3.md,,exact,wdm-120-s3.md,

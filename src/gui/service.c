@@ -50,3 +50,29 @@ BOOL WkService(const char *path, BOOL install)
     CloseServiceHandle(manager);
     return ok;
 }
+
+/* Setup's choice, not the driver's service. Draft UI: record 0040, 5.2.
+ * Refuse an existing value, so rollback never removes someone else's value. */
+BOOL WkApproximateChoice(BOOL install)
+{
+    HKEY key;
+    DWORD one=1, type, bytes=4, value;
+    LONG result;
+    const char *path="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
+    if (!install) {
+        result=RegOpenKeyA(HKEY_LOCAL_MACHINE,path,&key);
+        if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    } else result=RegCreateKeyA(HKEY_LOCAL_MACHINE,path,&key);
+    if (result!=ERROR_SUCCESS) return FALSE;
+    if (install) {
+        result=RegQueryValueExA(key,"WdmApproximate",NULL,&type,(BYTE *)&value,&bytes);
+        if (result==ERROR_FILE_NOT_FOUND)
+            result=RegSetValueExA(key,"WdmApproximate",0,REG_DWORD,(BYTE *)&one,4);
+        else result=ERROR_ALREADY_EXISTS;
+    } else {
+        result=RegDeleteValueA(key,"WdmApproximate");
+        if (result==ERROR_FILE_NOT_FOUND) result=ERROR_SUCCESS;
+    }
+    RegCloseKey(key);
+    return result==ERROR_SUCCESS;
+}

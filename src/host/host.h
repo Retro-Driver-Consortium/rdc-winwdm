@@ -182,6 +182,7 @@ NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
  * linked, take the mark away once the drivers are loaded and their devices
  * started; the text HOSTCTL level shows. */
 void WhLevelBegin(HANDLE hostKey);
+extern BOOLEAN WhApproximate;
 void WhLevelForImage(HANDLE entry, PCWSTR name);
 void WhLevelEnd(void);
 ULONG WhLevelText(PCHAR buffer, ULONG capacity);

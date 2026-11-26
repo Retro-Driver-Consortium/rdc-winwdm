@@ -6,8 +6,8 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
-!ifdef WITH_NDIS
 !include "Sections.nsh"
+!ifdef WITH_NDIS
 Var NdisStarted
 Var NdisHostWritten
 !endif
@@ -24,11 +24,16 @@ SetCompressor zlib
 !define MUI_WELCOMEPAGE_TEXT "Install the WDM software driver with bitmap, filter and cancel-safe queue support.$\r$\n$\r$\nOpen WINWDM Info from the desktop. Use Add/Remove Programs to remove the kit."
 !insertmacro MUI_PAGE_WELCOME
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
-; images are in the build. Without it the installer offers WDM alone.
+; images are in the build. The approximate WDM choice is built always and
+; offered on NT 4.0 only. The page's top text has room for a few lines, so the
+; option's full text is its description, shown when it is pointed at. The
+; option's texts are drafts for the maintainers (record 0040, 5.2).
 !ifdef WITH_NDIS
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters."
-!insertmacro MUI_PAGE_COMPONENTS
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows NT 4.0, is off by default."
+!else
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows NT 4.0, is off by default: point to it to read what it does."
 !endif
+!insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "Open WINWDM Info from the desktop to check the driver. Windows 95 and 98 need a restart to load the VxD."
@@ -56,6 +61,7 @@ Function .onInit
   valid:
     StrCpy $Target $1
   done:
+  Call Wdm120Option
 !ifdef WITH_NDIS
   Call NdisOption
 !endif
@@ -289,6 +295,26 @@ Function NdisOption
   ${EndIf}
 FunctionEnd
 !endif
+
+; Draft wording for the maintainers, record 0040 section 5.2.
+Section /o "Report WDM 1.20 (approximate)" SecWdm120
+  ${If} ${IsWinNT4}
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+    IfErrors 0 +2
+      Abort "The approximate WDM choice could not be saved."
+  ${EndIf}
+SectionEnd
+
+Function Wdm120Option
+  ${IfNot} ${IsWinNT4}
+    SectionSetText ${SecWdm120} ""
+    SectionSetFlags ${SecWdm120} 0
+  ${EndIf}
+FunctionEnd
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
   close_info:

@@ -448,4 +448,53 @@ static __inline int WhSehImageImports(const unsigned char *base, unsigned long i
     }
     return 0;
 }
+/* Approximate reservations: a pool record, never reserved address space.
+ * Mapping is deferred to the system and can fail (record 0040, 5.2). */
+typedef struct WH_MAPPING WH_MAPPING;
+struct WH_MAPPING {
+    unsigned long Tag, Bytes;
+    void *Mapping, *Mdl;
+    WH_MAPPING *Next;
+};
+/* Found by the handle Allocate gave (mapped 0) or by the address Map gave
+ * (mapped 1); on this approximate backend the two differ. Neither is
+ * dereferenced until found in the live list. */
+static __inline WH_MAPPING *WhMappingFind(WH_MAPPING *list, void *address, int mapped)
+{
+    for (; list; list=list->Next)
+        if (mapped ? (list->Mapping && list->Mapping==address) : (void *)list==address) return list;
+    return 0;
+}
+typedef struct {
+    void *(*Map)(void *mdl);
+    void (*Unmap)(void *base, void *mdl);
+} WH_MAPPING_OPS;
+
+static __inline void *WhMappingMap(WH_MAPPING *r, unsigned long tag,
+    unsigned long bytes, int cache, void *mdl, const WH_MAPPING_OPS *ops)
+{
+    void *base;
+    /* cache 1 is MmCached (NT 4.0 NTDDK.H, 9563); any other is refused. */
+    if (!r || !mdl || tag != r->Tag || !bytes || bytes > r->Bytes || cache != 1 || r->Mapping) return 0;
+    base = ops->Map(mdl);
+    if (base) { r->Mapping = base; r->Mdl = mdl; }
+    return base;
+}
+/* XP NTDDK.H, 14186, names the unmap's first parameter BaseAddress only.
+ * On XP the reservation's address and the address the map gives lie in the
+ * same pages, so a driver may pass either; here the two differ, so either
+ * is taken: the handle Allocate gave or the address Map gave. What is
+ * unmapped is always the mapping recorded. */
+static __inline int WhMappingUnmap(WH_MAPPING *r, unsigned long tag, void *base, void *mdl, const WH_MAPPING_OPS *ops)
+{
+    if (!r || !mdl || tag != r->Tag || !r->Mapping || (r->Mapping != base && (void *)r != base) || r->Mdl != mdl) return 0;
+    ops->Unmap(r->Mapping, mdl);
+    r->Mapping = r->Mdl = 0;
+    return 1;
+}
+static __inline int WhMappingFreeable(const WH_MAPPING *r, unsigned long tag)
+{
+    return r && r->Tag == tag && !r->Mapping;
+}
+
 #endif

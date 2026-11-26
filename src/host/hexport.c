@@ -4,11 +4,12 @@
 #include "../kernel/wdmext.h"
 #include "../kernel/wdmsd.h"
 #include "hmodules.h"
+#include "htree.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
-extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[];
+extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExports[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 
@@ -59,6 +60,7 @@ static PVOID real(const char *module, const char *name)
 PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
+    const WH_EXPORT *approximate = (const WH_EXPORT *)WhLevelApproximateTable(WhApproximate, WhApproximateExports);
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if (!WhStrICmp(name, "KeQueryRuntimeThread") && !WhRuntimeAvailable()) return NULL;
         if (listed(WhApcExports, name)) return WhApcRoutine();
@@ -78,6 +80,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhSecurityFallback, name)) &&
             WhSystemRoutine("ObOpenObjectByPointer") && WhSystemRoutine("ZwQuerySecurityObject")) return p;
         if ((p = lookup(WhFileFallback, name))) return p;
+        if (approximate && (p = lookup(approximate, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;
         if ((p = lookup(WhKernelFallback3, name))) return p;

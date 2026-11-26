@@ -151,8 +151,26 @@ static void testAllows(void)
     CHECK(!WkVerCapAllows(1, 0x20, 0x110) && WkVerCapAllows(0, 0xff, 0x100));
 }
 
+
+static void testOptIn(void)
+{
+    unsigned n;
+    CHECK(!WkVerCapOptIn(0, 0, 0, 1, &n) && !n);
+    CHECK(!WkVerCapOptIn(1, 4, 4, 0, &n) && !n);
+    CHECK(WkVerCapOptIn(1, 4, 4, 1, &n) && !n);
+    CHECK(!WkVerCapOptIn(1, 4, 4, 2, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 1, 4, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 4, 3, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 4, 8, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WkVerCapOptInText("on") == 1 && WkVerCapOptInText("off") == 0);
+    CHECK(WkVerCapOptInText(0) == -1 && WkVerCapOptInText("") == -1);
+    CHECK(WkVerCapOptInText("1") == -1 && WkVerCapOptInText("onward") == -1);
+    CHECK(WkVerCapOptInText("OFF") == -1 && WkVerCapOptInText(" on") == -1);
+}
+
 int main(void)
 {
+    testOptIn();
     testLevels();
     testText();
     testApply();

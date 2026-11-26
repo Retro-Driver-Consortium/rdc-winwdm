@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. Setup gives no choice of which WDM or NDIS version WINWDM reports. Each part reports by default the highest version it fully supports, and a setting, the maximum reported level, lets you lower it, for a driver that misbehaves when it is told the newer version. It never raises a version above what WINWDM supports. The design is design record 0006, section 13.
+The wording is a draft for the maintainers. Setup offers an approximate WDM option on NT; the maximum settings below only lower a level. Each part reports by default the highest version it fully supports, and a setting, the maximum reported level, lets you lower it, for a driver that misbehaves when it is told the newer version. It never raises a version above what WINWDM supports. The design is design record 0006, section 13.
 
 ## What is reported by default
 
@@ -12,7 +12,7 @@ The wording is a draft for the maintainers. Setup gives no choice of which WDM o
 | `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0 | `IoIsWdmVersionAvailable` |
 | The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
 
-A part reports a version only once it supports it. WDM 1.20 and NDIS 5.1 are not reported by any part of this release.
+A part reports a version only once it supports it. WDM 1.20 and NDIS 5.1 are not reported by any part of this release, on NT not even with the approximate option ("The approximate WDM option on NT" below).
 
 ## The setting
 
@@ -65,3 +65,18 @@ The layer reports NDIS 5.0 and, by default, takes the characteristics of a drive
 ## What it does not change
 
 The setting limits the WDM and NDIS versions reported and the NDIS version accepted when a miniport registers, and nothing else. What a driver imports is still supplied; `PsGetVersion` still says the system's version; `USBD_GetUSBDIVersion` still says the USB driver interface supplied; a driver built for a version keeps what it was built with.
+
+## The approximate WDM option on NT
+
+The wording is a draft for the maintainers (design record 0040, section 5.2). On Windows NT 3.1 to 4.0 the driver host has one more setting, `WdmApproximate` in its key, made by setup's **Report WDM 1.20 (approximate)** or by `HOSTCTL wdm120 on|off` ([install.md](install.md)). It is the one setting that raises what the host implements, and only to what the host has with its approximations; `WdmMaxLevel` stays a ceiling that only lowers.
+
+The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping`, as approximations: no address range is reserved, so a mapping is made only when the driver maps, at another address than the one `MmAllocateMappingAddress` gave, and it can fail for want of address space, which a real reservation rules out; only cached mappings are made. Without the option a driver that imports one of them is not loaded. The names the host supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
+
+| Host start | WDM level the host implements | `WdmMaxLevel` 1.0 or 1.10 | `WdmMaxLevel` 1.20 |
+|---|---|---|---|
+| without the option (the default) | 1.10 | lowers to it | above what is implemented: ignored, and logged |
+| with the option | 1.20 once every name is exact or covered by the option; 1.10 in this release | lowers to it | 1.20: changes nothing; in this release ignored, and logged, as above |
+| with the option, not in force: `IgnoreLevels`, a `LevelsPending` mark found, or the mark not written | 1.10, the four names not supplied | ignored, with every level setting | ignored |
+
+- **The mark.** At every start with the option the host writes `LevelsPending` and makes sure it is on the disk before it tells any driver the level or binds the four names, and takes it away once its drivers are loaded and their devices started. Found at the next start, it means that start did not finish, and the option and the other level settings are ignored once. If the mark cannot be written, the option is not in force for that start.
+- **`HOSTCTL maxlevel wdm 1.20`** is written only while the option is on and the host implements 1.20 with it. `HOSTCTL level` and `HOSTCTL maxlevel` show the level implemented for the running start and whether the option is in force, off or ignored.

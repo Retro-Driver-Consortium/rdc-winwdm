@@ -681,6 +681,50 @@ static void advancedMdls(void)
     CHECK(!list);
 }
 
+
+static int mapCalls, unmapCalls, mapFails;
+static int fakeMdl, fakeMapping;
+static void *mapHook(void *mdl) { CHECK(mdl == &fakeMdl); ++mapCalls; return mapFails ? 0 : &fakeMapping; }
+static void unmapHook(void *base, void *mdl) { CHECK(base == &fakeMapping && mdl == &fakeMdl); ++unmapCalls; }
+static void reservedMappings(void)
+{
+    WH_MAPPING r = {7, 4096, 0, 0, 0};
+    WH_MAPPING_OPS ops = {mapHook, unmapHook};
+    WH_MAPPING other = {8, 1, 0, 0, 0};
+    r.Next=&other;
+    CHECK(WhMappingFind(&r,&other,0)==&other);
+    CHECK(!WhMappingFind(&r,&fakeMdl,0));
+    CHECK(!WhMappingFind(0,&r,0));
+    CHECK(!WhMappingMap(&r,7,1,1,0,&ops));
+    CHECK(!WhMappingMap(&r, 8, 4096, 1, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(&r, 7, 4097, 1, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(&r, 7, 1, 0, &fakeMdl, &ops));
+    CHECK(!WhMappingMap(&r, 7, 0, 1, &fakeMdl, &ops) && !mapCalls);
+    mapFails = 1;
+    CHECK(!WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) && !r.Mapping && !r.Mdl);
+    mapFails = 0;
+    CHECK(WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) == &fakeMapping);
+    CHECK(WhMappingFind(&r,&fakeMapping,1)==&r);
+    CHECK(!WhMappingFind(&r,&r,1));
+    CHECK(!WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) && mapCalls == 2);
+    CHECK(!WhMappingFreeable(&r, 7));
+    CHECK(!WhMappingUnmap(&r, 8, &fakeMapping, &fakeMdl, &ops));
+    CHECK(!WhMappingUnmap(&r, 7, &other, &fakeMdl, &ops));
+    CHECK(!WhMappingUnmap(&r, 7, &fakeMapping, &r, &ops) && !unmapCalls);
+    /* By the reservation's handle: the recorded mapping is what is unmapped
+     * (unmapHook checks the address), then by the address the map gave. */
+    CHECK(WhMappingUnmap(&r, 7, &r, &fakeMdl, &ops) && unmapCalls == 1 && !r.Mapping && !r.Mdl);
+    CHECK(!WhMappingUnmap(&r, 7, &r, &fakeMdl, &ops) && unmapCalls == 1);
+    CHECK(WhMappingMap(&r, 7, 4096, 1, &fakeMdl, &ops) == &fakeMapping && mapCalls == 3);
+    CHECK(WhMappingUnmap(&r, 7, &fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
+    CHECK(!WhMappingUnmap(&r, 7, &fakeMapping, &fakeMdl, &ops) && unmapCalls == 2);
+    CHECK(WhMappingFind(&r,&r,0)==&r);
+    CHECK(!WhMappingFind(&r,&fakeMapping,0));
+    CHECK(!WhMappingFind(&r,&fakeMapping,1));
+    CHECK(WhMappingFreeable(&r, 7) && !WhMappingFreeable(&r, 8));
+    CHECK(!WhMappingFreeable(0, 7));
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -692,6 +736,7 @@ int main(void)
     CHECK(!number("\\DosDevices\\WDMIF", &v) && !number("\\DosDevices\\OTHER00", &v) && !number("\\DosDevices\\WDMIF1x", &v));
     CHECK(!number("\\DosDevices\\WDMIF1\\ref", &v) && !number("\\DosDevices\\WDMIF1234567890", &v) && !number("\\DosDevices\\WDM", &v));
     CHECK(!WhInterfaceNumber(NULL, 20, &v) && v == 77);
+    reservedMappings();
     ownThreads();
     moduleHooks();
     dependencies();

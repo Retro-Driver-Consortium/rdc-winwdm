@@ -158,6 +158,70 @@ def digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+APPROXIMATE = "Report WDM 1.20 (approximate)"
+SF_SELECTED = 1
+
+
+def section_flags(header):
+    """The sections of an inflated NSIS 3 header (the installer's first data
+    block, ANSI), as {name: flags}: the header's flags, then eight block
+    headers (offset, count), the sections the second and the strings the
+    fourth; each section is six ints, its name's string offset the first and
+    its flags the third, and the rest of its fixed size, which the distance
+    to the third block gives, a name buffer."""
+    try:
+        heads = [struct.unpack_from("<ii", header, 4 + 8 * k) for k in range(8)]
+        (soff, snum), entries, strings = heads[1], heads[2][0], heads[3][0]
+        if snum <= 0 or entries <= soff:
+            return {}
+        size = (entries - soff) // snum
+        if size < 24:
+            return {}
+        out = {}
+        for k in range(snum):
+            name, _, flags = struct.unpack_from("<3i", header, soff + k * size)
+            if name < 0 or strings + name >= len(header):
+                continue
+            end = header.index(b"\0", strings + name)
+            out[header[strings + name:end].decode("latin-1")] = flags
+        return out
+    except (struct.error, ValueError):
+        return {}
+
+
+def approximate_option(log, header):
+    """Hold the compiled option to its section and default, not just the
+    source: the compile log for the write's place and value (it does not show
+    whether a section is selected), the compiled header for the default."""
+    faults = []
+    section = None
+    found = 0
+    writes = 0
+    for line in log.splitlines():
+        if line.startswith("Section:"):
+            section = line
+            if '"%s"' % APPROXIMATE in line:
+                found += 1
+        elif line.startswith("SectionEnd"):
+            section = None
+        if line.startswith("WriteRegDWORD:") and "WdmApproximate" in line:
+            writes += 1
+            if not section or '"%s"' % APPROXIMATE not in section:
+                faults.append("WdmApproximate written outside its option section")
+            if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
+                faults.append("WdmApproximate is not 1 in the kit settings key")
+    if found != 1:
+        faults.append("compiled installer needs one approximate WDM section")
+    if writes != 1:
+        faults.append("compiled installer needs one WdmApproximate write")
+    flags = section_flags(header)
+    if APPROXIMATE not in flags:
+        faults.append("the compiled header has no approximate WDM section")
+    elif flags[APPROXIMATE] & SF_SELECTED:
+        faults.append("approximate WDM section is selected by default")
+    return faults
+
+
 def check(makensis, build, scratch):
     prepare(scratch, build)
     roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
@@ -200,6 +264,9 @@ def check(makensis, build, scratch):
             faults += 1
             continue
         data = blocks(saved)
+        for fault in approximate_option(log, data[0] if data else b""):
+            print("  FAIL " + fault)
+            faults += 1
         # The first File line's block: the first one that holds its built file.
         start = None
         first_name, first_size = os.path.basename(files[0][0]).lower(), int(files[0][3])

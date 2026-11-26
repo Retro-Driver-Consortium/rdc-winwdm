@@ -16,11 +16,12 @@ int WkActiveTarget(void);
 #endif
 BOOL WkKernelReady(void);
 BOOL WkPciCheck(void);
-BOOL WkInstall(HWND owner, unsigned selection, BOOL ndis);
+BOOL WkInstall(HWND owner, unsigned selection, BOOL ndis, BOOL approximate);
 BOOL WkUninstall(HWND owner);
 LRESULT WkDdeMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp);
 BOOL WkEditVxd(const char *driverPath, BOOL install);
 BOOL WkNtHost(void);
+BOOL WkApproximateChoice(BOOL install);
 BOOL WkService(const char *path, BOOL install);
 #if defined(_WIN32) && defined(WK_INFO)
 DWORD WkVendorCommand(const char *command);

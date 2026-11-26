@@ -59,15 +59,15 @@ NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,host,host,host,host,supplie
 NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
 NTOSKRNL.EXE,MmAddVerifierThunks,yes,supplied,host,host,host,host,supplied,no verifier; a stub; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmAdvanceMdl,yes,supplied,host,host,host,host,partial,"MDL byte offset and length, page arithmetic; the VMM unlocks the whole pages passed at once, the host keeps them locked to the final unlock (question 433); closed on wt/wdm120: both"
-NTOSKRNL.EXE,MmAllocateMappingAddress,yes,supplied,missing,missing,missing,missing,hard,reserved system address space neither NT kernel exposes; the VMM over _PageReserve; closed on wt/wdm120: VMM
+NTOSKRNL.EXE,MmAllocateMappingAddress,yes,supplied,missing,missing,missing,missing,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
 NTOSKRNL.EXE,MmAllocatePagesForMdl,yes,supplied,host,host,host,host,supplied,"physical pages for an MDL, a page at a time: _PageAllocate on the VMM, MmAllocateContiguousMemory on the host; closed on wt/wdm120: both"
-NTOSKRNL.EXE,MmFreeMappingAddress,yes,supplied,missing,missing,missing,missing,hard,as MmAllocateMappingAddress; closed on wt/wdm120: VMM
+NTOSKRNL.EXE,MmFreeMappingAddress,yes,supplied,missing,missing,missing,missing,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
 NTOSKRNL.EXE,MmFreePagesFromMdl,yes,supplied,host,host,host,host,supplied,as MmAllocatePagesForMdl; closed on wt/wdm120: both
 NTOSKRNL.EXE,MmIsDriverVerifying,yes,supplied,host,host,host,host,supplied,no verifier; FALSE; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; STATUS_NOT_SUPPORTED and flags 0; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,yes,supplied,missing,missing,missing,missing,hard,needs the reserved mapping address space; the VMM by _PageCommitPhys; closed on wt/wdm120: VMM
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,yes,supplied,missing,missing,missing,missing,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,MmUnmapReservedMapping,yes,supplied,missing,missing,missing,missing,hard,as MmAllocateMappingAddress; closed on wt/wdm120: VMM
+NTOSKRNL.EXE,MmUnmapReservedMapping,yes,supplied,missing,missing,missing,missing,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
 NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,as ObLogSecurityDescriptor; closed on wt/wdm120: both
 NTOSKRNL.EXE,ObGetObjectSecurity,yes,supplied,missing,missing,host,system,moderate,Partial on the host: the handle-query fallback on NT 3.51; NT 3.1 and 3.5 lack ZwQuerySecurityObject; NT 4.0 native; wdm-120-s4.md
 NTOSKRNL.EXE,ObLogSecurityDescriptor,yes,supplied,host,host,host,host,supplied,"the portable descriptor cache (kernel/wdmsd.c, question 435); closed on wt/wdm120: both"

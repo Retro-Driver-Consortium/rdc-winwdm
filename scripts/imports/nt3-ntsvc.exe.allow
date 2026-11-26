@@ -25,3 +25,10 @@ kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!Sleep
 kernel32.dll!lstrcatA
 kernel32.dll!lstrcmpiA
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyA
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegOpenKeyA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA

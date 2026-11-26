@@ -34,6 +34,9 @@ SENTINEL = "keep-me.txt"
 CALLER = b"the caller's file\n"
 LOG = ("Using zlib compression.\n"
        'File: "../build/TEST.BIN" [compress] %d/%d bytes\n'
+       'Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
+       'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
+       'SectionEnd\n'
        "Install: 1 page, 1 section, 1 file\n")
 
 
@@ -49,6 +52,42 @@ def installer(blocks):
         z = deflate(raw)
         data += struct.pack("<I", 0x80000000 | len(z)) + z
     return data
+
+
+def header(sections):
+    """An inflated NSIS 3 header as section_flags() reads it: the flags, eight
+    block headers, the sections (six ints and a 1024-byte name buffer each),
+    then the strings."""
+    strings, offsets = b"\0", []
+    for name, _ in sections:
+        offsets.append(len(strings))
+        strings += name.encode("latin-1") + b"\0"
+    soff = 4 + 64
+    entries = soff + 1048 * len(sections)
+    heads = [(0, 0), (soff, len(sections)), (entries, 0), (entries, 0)] + [(0, 0)] * 4
+    h = struct.pack("<i", 0) + b"".join(struct.pack("<ii", *x) for x in heads)
+    for (name, flags), off in zip(sections, offsets):
+        h += struct.pack("<6i", off, 0, flags, 0, 0, 0) + b"\0" * 1024
+    return h + strings
+
+
+UNSELECTED = header([("WDM software driver and WINWDM Info", 0x11), (cn.APPROXIMATE, 0)])
+
+
+class Approximate(unittest.TestCase):
+    def test_compiled_option(self):
+        self.assertEqual(cn.section_flags(UNSELECTED), {"WDM software driver and WINWDM Info": 0x11, cn.APPROXIMATE: 0})
+        self.assertEqual(cn.section_flags(b"ABCD"), {})
+        self.assertEqual(cn.approximate_option(LOG, UNSELECTED), [])
+        self.assertEqual(cn.approximate_option(LOG, header([(cn.APPROXIMATE, 1)])),
+                         ["approximate WDM section is selected by default"])
+        self.assertEqual(cn.approximate_option(LOG, header([("other", 0)])),
+                         ["the compiled header has no approximate WDM section"])
+        self.assertTrue(cn.approximate_option(LOG.replace(
+            'WriteRegDWORD:', 'SectionEnd\nWriteRegDWORD:'), UNSELECTED))
+        self.assertTrue(cn.approximate_option(LOG.replace('WdmApproximate=1', 'WdmApproximate=0'), UNSELECTED))
+        self.assertTrue(cn.approximate_option(LOG.replace('Uninstall\\WdmKit', 'Services\\WDMHOST'), UNSELECTED))
+        self.assertTrue(cn.approximate_option('', UNSELECTED))
 
 
 class Scratch(unittest.TestCase):
@@ -82,7 +121,7 @@ class Scratch(unittest.TestCase):
 
     def test_a_passing_check_keeps_the_callers_files(self):
         def compile_(makensis, scratch, define):
-            data = installer([b"ABCD", b"uninstaller"])
+            data = installer([UNSELECTED, b"ABCD", b"uninstaller"])
             with open(os.path.join(self.build, "DESKTOP", "SETUP.EXE"), "wb") as f:
                 f.write(data)
             return 0, LOG % (len(deflate(b"ABCD")), 4)

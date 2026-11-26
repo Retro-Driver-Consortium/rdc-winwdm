@@ -463,7 +463,11 @@ def levelcheck(src=SRC, surface_csv=SURFACE_CSV, state_csv=STATE_CSV, floor10_cs
         if key not in row_of:
             continue
         surface_row = row_of[key]
-        for side, state, present in (("VMM", vstate, on_vmm(surface_row)), ("Host", hstate, on_host(surface_row))):
+        # A partial option row describes the opted-in implementation. Its
+        # name can remain absent from the default table; only the opted-in
+        # level's gate may count it, and the default gate still needs exact.
+        host_present = on_host(surface_row, opted) if hstate == "partial" and happroved == "option" else on_host(surface_row)
+        for side, state, present in (("VMM", vstate, on_vmm(surface_row)), ("Host", hstate, host_present)):
             if state in STATES and (state != "missing") != present:
                 failures.append("%s: %s: %s %s, but the surface check finds it %s"
                                 % (tl, name, side, state, "there" if present else "missing"))
@@ -795,9 +799,16 @@ def selftest():
         t.levels["WH_WDM_MINOR_OPTED"] = "0x20u"
         t.write_tree()
         assert t.check() == [], t.check()
+        t.state_rows(IoFour=["exact", "0040", "", "partial", "0040, 5.2", "option"])
+        assert t.check() == [], t.check()
+        t.levels["WH_WDM_MINOR"] = "0x20u"
+        t.write_tree()
+        _expect(t.check(), "WH_WDM_MINOR states 1.20, with rows not ready: IoFour")
+        t.levels["WH_WDM_MINOR"] = "0x10u"
         t.approximate[:] = []
         t.write_tree()
         _expect(t.check(), "WH_WDM_MINOR_OPTED states 1.20, whose names are not all there: IoFour")
+        _expect(t.check(), "IoFour: Host partial, but the surface check finds it missing")
         t.approximate[:] = ["IoFour"]
         t.write_tree()
         t.state_rows(IoFour=["exact", "0040", "", "missing", "0040, 5.2", ""])
