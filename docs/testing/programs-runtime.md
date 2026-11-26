@@ -63,3 +63,7 @@ The same cycle run first on NT 4.0, without `pci-testdev`, ended "Target selecti
 ## 8. Not read
 
 The other guest readings. The readings task 0.10 asks for (design record 0023, section 8.3) are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1 and 4.0, and its Info on NT 3.51 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.
+
+## 9. The windowed start-up's command tail (design record 0023, section 11)
+
+`build/rt_test` built as `make check` builds it (the host's C compiler, 32-bit, under WSL 2) and run from a scratch folder: 75 checks, 0 failures, the 67 of section 5 and eight of `WkCmdTail`. `make check` in `src`: exit 0, its `rt_test` line "rt_test: 75 checks, 0 failures". Three altered copies of `rtargs.c`, each built into the same test and run the same way, each failed it: `WkCmdTail` with the old rule of `rtstart.c` (the name ended at the first closing quote), 2 failures of 75, exit 2 (a name with a quoted part first, and one with a quoted part in the middle); the name ended at the first blank with no quotes read, 4 failures, exit 4; the blanks after the name kept, 5 failures, exit 5. Host-only; the windowed programs are not rebuilt with Open Watcom in this change and not read in a guest.

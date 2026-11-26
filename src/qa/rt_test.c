@@ -139,6 +139,34 @@ static void arguments(void)
     CHECK(WkSplitArgs("", NULL, NULL) == 0 && WkSplitArgs("  ", NULL, NULL) == 0);
 }
 
+static int tail(const char *line, const char *want)
+{
+    char copy[128];
+    char *got;
+    strcpy(copy, line);
+    got = WkCmdTail(copy);
+    if (strcmp(got, want)) {
+        printf("  tail <%s>: <%s>, want <%s>\n", line, got, want);
+        return 0;
+    }
+    return 1;
+}
+
+/* The windowed start-up's tail (rtargs.c, WkCmdTail): the program's name
+ * ends where WkSplitArgs ends argv[0], quoted parts anywhere in it; the
+ * tail is given untouched, its own quotes and backslashes kept. */
+static void tails(void)
+{
+    CHECK(tail("A.EXE", ""));
+    CHECK(tail("A.EXE install", "install"));
+    CHECK(tail("\"C:\\X Y\\NTSVC.EXE\"  install", "install"));
+    CHECK(tail("\"kit folder\"\\NTSVC.EXE install", "install"));
+    CHECK(tail("C:\\\"X Y\"\\A.EXE\t\"a b\" c\\\"d", "\"a b\" c\\\"d"));
+    CHECK(tail("  A.EXE remove ", "remove "));
+    CHECK(tail("\"C:\\X Y\\A.EXE", ""));
+    CHECK(tail("", ""));
+}
+
 static void streams(void)
 {
     FILE *f;
@@ -224,6 +252,7 @@ int main(int argc, char **argv)
     strings();
     formatter();
     arguments();
+    tails();
     helpers();
     streams();
 #ifndef WK_RT_HOST

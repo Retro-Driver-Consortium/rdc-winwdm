@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 157 to 159 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the wording of its section 3.1 (WINUSB present when the lookup of its device fails otherwise than by the name not found) was mended (`AGENTS.md`, "How work is done"). A later change is agreed once an independent review agrees it. Questions 157 to 159 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
 
 ## 1. What this record is
 
@@ -22,7 +22,7 @@ Roadmap task 4.4: the WINUSB bridge kept beside hosted host controller drivers, 
 
 ### 3.1 Whether WINUSB is there
 
-The host reads it once, before its PCI walk (`src/host/husb.c`, `WhWinUsbRead`), opening WINUSB's keys for reading only: WINUSB is present when `\Device\WinUsbDev` exists, as before; or when its service key `Services\winusbnt` exists with a `Start` other than 4 (disabled), or with none; or when that key or its `Start` cannot be read for certain (a failure other than the key or value not being there, or a `Start` that is not a REG_DWORD) (`src/host/htree.c`, `WhWinUsbPresent`). The second and third parts are new: a WINUSB installed to start after the host, or by hand, would otherwise find the host on its controllers. Whether its settings are honoured is section 3.3's. Question 158.
+The host reads it once, before its PCI walk (`src/host/husb.c`, `WhWinUsbRead`), opening WINUSB's keys for reading only: WINUSB is present when `\Device\WinUsbDev` exists, as before, or its lookup fails with a status other than `STATUS_OBJECT_NAME_NOT_FOUND`; or when its service key `Services\winusbnt` exists with a `Start` other than 4 (disabled), or with none; or when that key or its `Start` cannot be read for certain (a failure other than the key or value not being there, or a `Start` that is not a REG_DWORD) (`src/host/htree.c`, `WhWinUsbPresent`). The second and third parts are new: a WINUSB installed to start after the host, or by hand, would otherwise find the host on its controllers. Whether its settings are honoured is section 3.3's. Question 158.
 
 ### 3.2 Which controllers are WINUSB's
 
