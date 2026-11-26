@@ -38,7 +38,8 @@ static NTSTATUS NTAPI setInformation(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID
     status = WkFileSetClass(kind, length, (ACCESS_MASK)~0UL, (BOOLEAN)((file->Flags & FO_SYNCHRONOUS_IO) != 0), FALSE);
     if (NT_SUCCESS(status) && kind == FilePositionInformation) {
         LARGE_INTEGER position = ((FILE_POSITION_INFORMATION *)information)->CurrentByteOffset;
-        if (position.QuadPart < 0) status = STATUS_INVALID_PARAMETER;
+        if (!WkFilePositionValid(position.QuadPart, file->Flags, file->DeviceObject->SectorSize))
+            status = STATUS_INVALID_PARAMETER;
         else file->CurrentByteOffset = position;
     } else if (NT_SUCCESS(status)) {
         /* NT 4.0 NTDDK.H 13355, 13812: allocate for the related device's

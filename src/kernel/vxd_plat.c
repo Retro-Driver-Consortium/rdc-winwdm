@@ -598,13 +598,19 @@ int WK_CDECL WkStage2Init(void)
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
-    WkIoSetReportedLevel(WkPlat31WdmLevel());
+    WkIoSetReportedLevel(WkPlat31WdmLevel(), WkPlat31WdmImplemented(WkPlat31WdmOptedIn()));
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
     /* Windows 95 only: on VMM 3.x the steps of record 0007 stay idle. */
     if (WkPlatKind() != WK_PLATFORM_3X) sehStart();
-    WkSchedInitialize();
+    if (!WkSchedInitialize()) {
+        /* No dispatch stack: leave stage 2 down, undoing what this attempt
+         * set up, so a later entry can retry from the start. */
+        started = FALSE;
+        if (WkPlatKind() != WK_PLATFORM_3X) sehStop();
+        return 0;
+    }
     WkObjectCallbacks();
     tickTimeOut = WkVmmSetTimeOut(10, 1);
     WkPnpInitialize();

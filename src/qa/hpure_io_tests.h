@@ -110,20 +110,110 @@ static void ioApcAdjust(int delta)
 }
 static void ioEnter(void) { ioApcAdjust(-1); }
 static void ioLeave(void) { ioApcAdjust(1); }
-static int ioSecurityMode, ioSecurityCalls, ioSecurityCloses;
+/* The system worker path (WhSecurityRunWorker): a fake Queue defers the
+ * routine and runs it inside Wait, so the reference, queue, routine run,
+ * dereference and free order is observable; the worker block is calloc'd
+ * apart from the descriptor pool (ioBlocks). */
+static int wkAllocCount, wkFreeCount, wkRefCount, wkDerefCount, wkQueueCount, wkWaitCount;
+static int wkOrder[128], wkOrderAt;
+static int wkFailAlloc;
+static void *wkRunContext, *wkWorkerBlock;
+static void (*wkRunRoutine)(void *);
+static void wkNote(int step) { if (wkOrderAt < 128) wkOrder[wkOrderAt++] = step; }
+static void *wkAllocate(unsigned long bytes)
+{
+    if (wkFailAlloc) return NULL;
+    ++wkAllocCount;
+    wkNote(1);
+    wkWorkerBlock = calloc(1, bytes);
+    return wkWorkerBlock;
+}
+static void wkFree(void *p)
+{
+    ++wkFreeCount;
+    wkNote(6);
+    free(p);
+    wkWorkerBlock = NULL;
+}
+static void wkReference(void *object) { ++wkRefCount; wkNote(2); CHECK(object == &ioObject); }
+static void wkDereference(void *object) { ++wkDerefCount; wkNote(5); CHECK(object == &ioObject); }
+static void wkQueue(void *context, void (*routine)(void *))
+{
+    ++wkQueueCount;
+    wkNote(3);
+    CHECK(context == wkWorkerBlock);
+    wkRunRoutine = routine;
+    wkRunContext = context;
+}
+static void wkWait(void *context)
+{
+    ++wkWaitCount;
+    wkNote(4);
+    CHECK(context == wkWorkerBlock);
+    wkRunRoutine(wkRunContext);
+    wkRunRoutine = NULL;
+    wkRunContext = NULL;
+}
+static const WH_SECURITY_WORKER_OPS wkWorkerOps = { wkAllocate, wkFree, wkReference, wkDereference, wkQueue, wkWait };
+
+/* The descriptor hooks the worker's WhSecurityWork reads; counted apart from
+ * the System-process fake so a direct WhSecurityRunWorker call can observe
+ * the open, query and close without the inside-System checks. */
+static int wkOpenCalls, wkQueryCalls, wkCloseCalls, wkOpenFails;
+static int wkInSystem(void) { return 0; }
+static long wkOpen(void *object, void **handle)
+{
+    ++wkOpenCalls;
+    if (wkOpenFails) return -1;
+    *handle = object;
+    return 0;
+}
+static long wkQuery(void *handle, void *buffer, unsigned long bytes, unsigned long *needed)
+{
+    (void)handle;
+    ++wkQueryCalls;
+    *needed = 16;
+    if (bytes < 16) return WH_SECURITY_SMALL;
+    memset(buffer, 0x7e, bytes);
+    return 0;
+}
+static void wkClose(void *handle) { (void)handle; ++wkCloseCalls; }
+static const WH_SECURITY_OPS wkSecurityOps = { wkInSystem, NULL, wkOpen, wkQuery, wkClose, ioAlloc, ioFreeBlock };
+static int ioSecurityMode, ioSecurityCalls, ioSecurityCloses, ioSecurityRunCalls, ioSecurityInside, ioSecurityInSystemFlag;
+static int ioSecurityInSystem(void) { return ioSecurityInSystemFlag; }
+static long ioSecurityRun(WH_SECURITY_WORK *work)
+{
+    long status;
+    ++ioSecurityRunCalls;
+    ioSecurityInside = 1;
+    status = WhSecurityRunWorker(&wkWorkerOps, work);
+    ioSecurityInside = 0;
+    return status;
+}
 static long ioOpenSecurity(void *object, void **handle)
-{ CHECK(object == &ioObject); if (ioSecurityMode == 1) return -1; *handle = object; return 0; }
+{
+    /* Directly when in the System process, inside RunInSystem otherwise. */
+    CHECK(ioSecurityInside == !ioSecurityInSystemFlag && object == &ioObject);
+    if (ioSecurityMode == 1) return -1;
+    *handle = object;
+    return 0;
+}
 static long ioQuerySecurity(void *handle, void *buffer, unsigned long bytes, unsigned long *needed)
 {
-    CHECK(handle == &ioObject); ++ioSecurityCalls;
+    CHECK(ioSecurityInside == !ioSecurityInSystemFlag && handle == &ioObject);
+    ++ioSecurityCalls;
     if (ioSecurityMode == 5) return 0;
     if (ioSecurityMode == 2 || (ioSecurityMode == 4 && buffer)) return -2;
     *needed = ioSecurityMode == 3 && ioSecurityCalls > 1 ? 64 : 32;
     if (bytes < *needed) return WH_SECURITY_SMALL;
     memset(buffer, 0x7e, bytes); return 0;
 }
-static void ioCloseSecurity(void *handle) { CHECK(handle == &ioObject); ++ioSecurityCloses; }
-static const WH_SECURITY_OPS ioSecurityOps = { ioOpenSecurity, ioQuerySecurity, ioCloseSecurity, ioAlloc, ioFreeBlock };
+static void ioCloseSecurity(void *handle)
+{
+    CHECK(ioSecurityInside == !ioSecurityInSystemFlag && handle == &ioObject);
+    ++ioSecurityCloses;
+}
+static const WH_SECURITY_OPS ioSecurityOps = { ioSecurityInSystem, ioSecurityRun, ioOpenSecurity, ioQuerySecurity, ioCloseSecurity, ioAlloc, ioFreeBlock };
 static void ioPureTests(void)
 {
     unsigned char *packet, old;
@@ -226,26 +316,97 @@ static void ioPureTests(void)
     CHECK(!WhApcIdentity(ids, 2, 10, 21));
     CHECK(!WhApcIdentity(ids, 2, 11, 20));
     CHECK(!WhApcVerify(NULL, ioThread, ioEnter, ioLeave));
-    for (ioSecurityMode = 0; ioSecurityMode < 6; ++ioSecurityMode) {
-        long status;
-        ioSecurityCalls = ioSecurityCloses = 0;
-        status = WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated);
-        CHECK(ioSecurityCloses == (ioSecurityMode != 1));
-        if (ioSecurityMode == 1 || ioSecurityMode == 2 || ioSecurityMode == 4) CHECK(status < 0 && !descriptor && !allocated);
-        else if (ioSecurityMode == 5) CHECK(status == 0 && !descriptor && !allocated);
-        else {
-            CHECK(status == 0 && descriptor && allocated && ((unsigned char *)descriptor)[0] == 0x7e);
-            CHECK(ioSecurityCalls == (ioSecurityMode == 3 ? 3 : 2));
-            WhSecurityRelease(&ioSecurityOps, descriptor, 0); CHECK(ioBlocks == 1);
-            WhSecurityRelease(&ioSecurityOps, descriptor, allocated);
+    for (ioSecurityInSystemFlag = 1; ioSecurityInSystemFlag >= 0; --ioSecurityInSystemFlag) {
+        /* In the System process the work runs directly and RunInSystem is
+         * not called; elsewhere RunInSystem is called once and the open,
+         * query and close all run inside it (the hooks check). */
+        for (ioSecurityMode = 0; ioSecurityMode < 6; ++ioSecurityMode) {
+            long status;
+            ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0;
+            status = WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated);
+            CHECK(ioSecurityRunCalls == (ioSecurityInSystemFlag ? 0 : 1));
+            CHECK(ioSecurityCloses == (ioSecurityMode != 1));
+            if (ioSecurityMode == 1 || ioSecurityMode == 2 || ioSecurityMode == 4) CHECK(status < 0 && !descriptor && !allocated);
+            else if (ioSecurityMode == 5) CHECK(status == 0 && !descriptor && !allocated);
+            else {
+                CHECK(status == 0 && descriptor && allocated && ((unsigned char *)descriptor)[0] == 0x7e);
+                CHECK(ioSecurityCalls == (ioSecurityMode == 3 ? 3 : 2));
+                WhSecurityRelease(&ioSecurityOps, descriptor, 0); CHECK(ioBlocks == 1);
+                WhSecurityRelease(&ioSecurityOps, descriptor, allocated);
+            }
+            CHECK(ioBlocks == 0);
         }
-        CHECK(ioBlocks == 0);
+        /* An open failure inside the worker leaves nothing: no handle, no
+         * query, no descriptor, no block. */
+        ioSecurityMode = 1; ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0;
+        CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) < 0);
+        CHECK(ioSecurityRunCalls == (ioSecurityInSystemFlag ? 0 : 1));
+        CHECK(ioSecurityCalls == 0 && ioSecurityCloses == 0 && !descriptor && !allocated && ioBlocks == 0);
     }
-    ioSecurityMode = 3; ioSecurityCalls = ioSecurityCloses = 0; ioAllocLimit = 1;
+    ioSecurityInSystemFlag = 0;
+    ioSecurityMode = 3; ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0; ioAllocLimit = 1;
     CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) < 0);
-    CHECK(ioSecurityCloses == 1 && ioSecurityCalls == 2 && !descriptor && !allocated && ioBlocks == 0);
+    CHECK(ioSecurityRunCalls == 1 && ioSecurityCloses == 1 && ioSecurityCalls == 2 && !descriptor && !allocated && ioBlocks == 0);
     ioAllocLimit = -1;
-    ioSecurityMode = 0; ioSecurityCloses = 0; ioFailAlloc = 1;
+    ioSecurityMode = 0; ioSecurityCloses = 0; ioSecurityRunCalls = 0; ioFailAlloc = 1;
     CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) < 0);
-    CHECK(ioSecurityCloses == 1 && !descriptor && !allocated && ioBlocks == 0); ioFailAlloc = 0;
+    CHECK(ioSecurityRunCalls == 1 && ioSecurityCloses == 1 && !descriptor && !allocated && ioBlocks == 0);
+    ioFailAlloc = 0;
+    /* WhSecurityGet with InSystem false runs the work through the worker
+     * fakes: the Queue and Wait hooks are each taken once. */
+    ioSecurityInSystemFlag = 0;
+    ioSecurityMode = 0; ioSecurityCalls = ioSecurityCloses = ioSecurityRunCalls = 0;
+    wkQueueCount = wkWaitCount = wkRefCount = wkDerefCount = 0;
+    descriptor = NULL; allocated = 0;
+    CHECK(WhSecurityGet(&ioSecurityOps, &ioObject, &descriptor, &allocated) == 0);
+    CHECK(ioSecurityRunCalls == 1 && wkQueueCount == 1 && wkWaitCount == 1 && wkRefCount == 1 && wkDerefCount == 1);
+    CHECK(descriptor && allocated && ioBlocks == 1);
+    WhSecurityRelease(&ioSecurityOps, descriptor, allocated); CHECK(ioBlocks == 0);
+    /* WhSecurityRunWorker directly: the order, the exactly-once cleanup, the
+     * status and descriptor propagated, an allocation failure and an open
+     * failure inside the worker. */
+    {
+        WH_SECURITY_WORK work;
+        work.Ops = &wkSecurityOps;
+        work.Object = &ioObject;
+        work.Descriptor = &descriptor;
+        work.Allocated = &allocated;
+        wkOrderAt = 0;
+        wkAllocCount = wkFreeCount = wkRefCount = wkDerefCount = wkQueueCount = wkWaitCount = 0;
+        wkOpenCalls = wkQueryCalls = wkCloseCalls = 0;
+        wkOpenFails = 0; wkFailAlloc = 0;
+        wkRunRoutine = NULL; wkRunContext = NULL; wkWorkerBlock = NULL;
+        descriptor = NULL; allocated = 0;
+        CHECK(WhSecurityRunWorker(&wkWorkerOps, &work) == 0);
+        CHECK(descriptor && allocated && ((unsigned char *)descriptor)[0] == 0x7e);
+        CHECK(wkOpenCalls == 1 && wkQueryCalls == 2 && wkCloseCalls == 1);
+        CHECK(wkAllocCount == 1 && wkRefCount == 1 && wkDerefCount == 1 && wkFreeCount == 1 &&
+              wkQueueCount == 1 && wkWaitCount == 1);
+        CHECK(wkOrderAt == 6 && wkOrder[0] == 1 && wkOrder[1] == 2 && wkOrder[2] == 3 &&
+              wkOrder[3] == 4 && wkOrder[4] == 5 && wkOrder[5] == 6);
+        CHECK(!wkRunRoutine && !wkRunContext && !wkWorkerBlock);
+        CHECK(ioBlocks == 1);
+        WhSecurityRelease(&wkSecurityOps, descriptor, 0); CHECK(ioBlocks == 1);
+        WhSecurityRelease(&wkSecurityOps, descriptor, allocated); CHECK(ioBlocks == 0);
+        /* The open failing inside the worker: no descriptor, no query, no
+         * close, the worker block still referenced and freed exactly once. */
+        wkOrderAt = 0;
+        wkAllocCount = wkFreeCount = wkRefCount = wkDerefCount = wkQueueCount = wkWaitCount = 0;
+        wkOpenCalls = wkQueryCalls = wkCloseCalls = 0;
+        wkOpenFails = 1;
+        descriptor = NULL; allocated = 0;
+        CHECK(WhSecurityRunWorker(&wkWorkerOps, &work) < 0);
+        CHECK(!descriptor && !allocated && wkOpenCalls == 1 && wkQueryCalls == 0 && wkCloseCalls == 0);
+        CHECK(wkAllocCount == 1 && wkRefCount == 1 && wkDerefCount == 1 && wkFreeCount == 1 && ioBlocks == 0);
+        wkOpenFails = 0;
+        /* The allocation failure: nothing referenced, nothing queued. */
+        wkAllocCount = wkFreeCount = wkRefCount = wkDerefCount = wkQueueCount = wkWaitCount = 0;
+        wkOpenCalls = wkQueryCalls = wkCloseCalls = 0;
+        wkFailAlloc = 1;
+        CHECK(WhSecurityRunWorker(&wkWorkerOps, &work) == -1073741670L);
+        CHECK(wkAllocCount == 0 && wkRefCount == 0 && wkDerefCount == 0 && wkFreeCount == 0 &&
+              wkQueueCount == 0 && wkWaitCount == 0);
+        CHECK(wkOpenCalls == 0 && wkQueryCalls == 0 && wkCloseCalls == 0);
+        wkFailAlloc = 0;
+    }
 }

@@ -113,6 +113,23 @@ class Approximate(unittest.TestCase):
             'ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"\n', '')))
         self.assertTrue(cn.approximate_source(section + uninstaller.replace(
             'StrCmp $0 1 0 kept\n', '')))
+        # Each branch must skip the delete: a comparison falling through on
+        # both outcomes, no error test, a jump to another label.
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            'StrCmp $0 1 0 kept\n', 'StrCmp $0 1 0 0\n')))
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            '  IfErrors kept\n', '')))
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            'IfErrors kept\n', 'IfErrors elsewhere\n')))
+        # The write in the Else arm of the Windows 95 test.
+        self.assertTrue(cn.approximate_source(section.replace(
+            '    WriteINIStr $WINDIR\\SYSTEM.INI', '  ${Else}\n    WriteINIStr $WINDIR\\SYSTEM.INI') + uninstaller))
+        # The write outside the Windows 95 block, and a second write.
+        self.assertTrue(cn.approximate_source(section.replace(
+            '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n  ${EndIf}\n',
+            '  ${If} ${IsWin95}\n  ${EndIf}\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n') + uninstaller))
+        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+            'Section "Uninstall"\n', 'Section "Uninstall"\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n')))
         before_key = ('Section "Uninstall"\n'
                       '  ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"\n'
                       '  IfErrors kept\n'

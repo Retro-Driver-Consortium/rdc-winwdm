@@ -34,7 +34,7 @@ NTOSKRNL.EXE,ExAllocatePool,exact,0005,,exact,"wdm120-surface.csv, the systems'"
 NTOSKRNL.EXE,ExAllocatePoolWithQuota,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,ExAllocatePoolWithQuotaTag,exact,0005,,exact,0005,
 NTOSKRNL.EXE,ExAllocatePoolWithTag,exact,0005,,exact,0005,
-NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,partial,wdm-120-trivial-names.md,option,exact,wdm-120-trivial-names.md,
+NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,partial,wdm-120-trivial-names.md,option,partial,wdm-120-trivial-names.md,option
 NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,exact,wdm-120-s2.md,,exact,wdm-120-ndis51-gap.md,
 NTOSKRNL.EXE,ExCreateCallback,exact,0005,,exact,0005,
 NTOSKRNL.EXE,ExDeleteNPagedLookasideList,exact,0005,,exact,0005,
@@ -341,7 +341,7 @@ NTOSKRNL.EXE,RtlConvertUlongToLargeInteger,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlCopyMemory,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlCopyUnicodeString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlCreateSecurityDescriptor,exact,wdm-120-moderate-names.md,,exact,wdm-120-moderate-names.md,
-NTOSKRNL.EXE,RtlDeleteRegistryValue,exact,0005,,exact,"wdm120-surface.csv, the systems'",
+NTOSKRNL.EXE,RtlDeleteRegistryValue,exact,0005,,partial,wdm-120-s5.md,option
 NTOSKRNL.EXE,RtlEqualUnicodeString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlExtendedIntegerMultiply,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlExtendedLargeIntegerDivide,exact,0005,,exact,0005,
@@ -359,7 +359,7 @@ NTOSKRNL.EXE,RtlFindSetBitsAndClear,exact,wdm-120-trivial-names.md,,exact,wdm-12
 NTOSKRNL.EXE,RtlFreeAnsiString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlFreeUnicodeString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlGUIDFromString,exact,0005,,exact,0005,
-NTOSKRNL.EXE,RtlHashUnicodeString,partial,wdm-120-trivial-names.md,option,exact,wdm-120-trivial-names.md,
+NTOSKRNL.EXE,RtlHashUnicodeString,partial,wdm-120-trivial-names.md,option,partial,wdm-120-trivial-names.md,option
 NTOSKRNL.EXE,RtlInitAnsiString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlInitializeBitMap,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,RtlInitString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
@@ -389,7 +389,7 @@ NTOSKRNL.EXE,RtlUnwind,exact,0007,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlUshortByteSwap,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,partial,wdm-120-s3.md,option,partial,wdm-120-s3.md,option
 NTOSKRNL.EXE,RtlValidSecurityDescriptor,partial,wdm-120-s3.md,option,exact,"wdm120-surface.csv, the systems'",
-NTOSKRNL.EXE,RtlWriteRegistryValue,exact,0005,,exact,"wdm120-surface.csv, the systems'",
+NTOSKRNL.EXE,RtlWriteRegistryValue,exact,0005,,partial,wdm-120-s5.md,option
 NTOSKRNL.EXE,RtlxAnsiStringToUnicodeSize,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlxUnicodeStringToAnsiSize,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlZeroMemory,exact,0005,,exact,"wdm120-surface.csv, the systems'",

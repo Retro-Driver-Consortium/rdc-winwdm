@@ -201,9 +201,22 @@ static __inline int WhApcVerify(const WH_APC_ID *id, volatile unsigned char *thr
     leave(); ok = ok && WhApcValue(thread, id) == 0;
     return ok;
 }
-/* Query a complete descriptor through a kernel handle. A sizing race can
- * enlarge it; every unsuccessful attempt gives its buffer back. */
-typedef struct {
+/* Query a complete descriptor through a handle opened, read and closed in
+ * the System process, so that on a kernel with no OBJ_KERNEL_HANDLE the
+ * handle is not left in a caller's process: the work runs directly when the
+ * caller is the System process, on a system worker thread otherwise
+ * (RunInSystem). A sizing race can enlarge it; every unsuccessful attempt
+ * gives its buffer back. */
+struct WH_SECURITY_OPS;
+typedef struct WH_SECURITY_WORK {
+    const struct WH_SECURITY_OPS *Ops;
+    void *Object;
+    void **Descriptor;
+    unsigned char *Allocated;
+} WH_SECURITY_WORK;
+typedef struct WH_SECURITY_OPS {
+    int (*InSystem)(void);
+    long (*RunInSystem)(WH_SECURITY_WORK *work);
     long (*Open)(void *object, void **handle);
     long (*Query)(void *handle, void *buffer, unsigned long bytes, unsigned long *needed);
     void (*Close)(void *handle);
@@ -211,29 +224,77 @@ typedef struct {
     void (*Free)(void *buffer);
 } WH_SECURITY_OPS;
 #define WH_SECURITY_SMALL (-1073741789L) /* STATUS_BUFFER_TOO_SMALL */
-static __inline long WhSecurityGet(const WH_SECURITY_OPS *ops, void *object, void **descriptor, unsigned char *allocated)
+static __inline long WhSecurityWork(WH_SECURITY_WORK *work)
 {
     void *handle, *buffer = 0;
     unsigned long bytes = 0, needed = 0;
     long status;
-    *descriptor = 0;
-    *allocated = 0;
-    status = ops->Open(object, &handle);
+    *work->Descriptor = 0;
+    *work->Allocated = 0;
+    status = work->Ops->Open(work->Object, &handle);
     if (status < 0) return status;
     for (;;) {
-        status = ops->Query(handle, buffer, bytes, &needed);
+        status = work->Ops->Query(handle, buffer, bytes, &needed);
         if (status != WH_SECURITY_SMALL || needed <= bytes) break;
-        if (buffer) ops->Free(buffer);
-        buffer = ops->Allocate(needed);
+        if (buffer) work->Ops->Free(buffer);
+        buffer = work->Ops->Allocate(needed);
         if (!buffer) { status = -1073741670L; break; }
         bytes = needed;
     }
-    ops->Close(handle);
+    work->Ops->Close(handle);
     if (status >= 0) {
-        *descriptor = buffer;
-        *allocated = buffer != 0;
-    } else if (buffer) ops->Free(buffer);
+        *work->Descriptor = buffer;
+        *work->Allocated = buffer != 0;
+    } else if (buffer) work->Ops->Free(buffer);
     return status;
+}
+/* The open, query and close carried on a system worker thread: the object is
+ * referenced before the queue and dereferenced after the wait, so it stays
+ * alive until the worker is done; the results come back over the caller's
+ * pointers, which the caller waits on. The record below is the part the
+ * routine owns; the KEVENT and WORK_QUEUE_ITEM stay with the caller, which
+ * lays them after it and passes its address as the context. */
+typedef struct WH_SECURITY_WORKER {
+    WH_SECURITY_WORK Work;
+    long Status;
+} WH_SECURITY_WORKER;
+typedef struct {
+    void *(*Allocate)(unsigned long bytes);
+    void (*Free)(void *p);
+    void (*Reference)(void *object);
+    void (*Dereference)(void *object);
+    void (*Queue)(void *context, void (*routine)(void *));
+    void (*Wait)(void *context);
+} WH_SECURITY_WORKER_OPS;
+static void WhSecurityRunRoutine(void *context)
+{
+    WH_SECURITY_WORKER *w = context;
+    w->Status = WhSecurityWork(&w->Work);
+}
+static __inline long WhSecurityRunWorker(const WH_SECURITY_WORKER_OPS *ops, WH_SECURITY_WORK *work)
+{
+    WH_SECURITY_WORKER *w = ops->Allocate(sizeof(*w));
+    long status;
+    if (!w) return -1073741670L;    /* STATUS_INSUFFICIENT_RESOURCES */
+    w->Work = *work;
+    w->Status = 0;
+    ops->Reference(w->Work.Object);
+    ops->Queue(w, WhSecurityRunRoutine);
+    ops->Wait(w);
+    status = w->Status;
+    ops->Dereference(w->Work.Object);
+    ops->Free(w);
+    return status;
+}
+static __inline long WhSecurityGet(const WH_SECURITY_OPS *ops, void *object, void **descriptor, unsigned char *allocated)
+{
+    WH_SECURITY_WORK work;
+    work.Ops = ops;
+    work.Object = object;
+    work.Descriptor = descriptor;
+    work.Allocated = allocated;
+    if (ops->InSystem()) return WhSecurityWork(&work);
+    return ops->RunInSystem(&work);
 }
 static __inline void WhSecurityRelease(const WH_SECURITY_OPS *ops, void *descriptor, unsigned char allocated)
 { if (allocated && descriptor) ops->Free(descriptor); }
