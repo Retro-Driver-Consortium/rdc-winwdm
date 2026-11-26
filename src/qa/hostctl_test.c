@@ -489,7 +489,9 @@ static void source(const char *path)
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
     CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
-    CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* install shares the host registration */
+    CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
+    CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
+    CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
 }
 
 /* ------------------------------------------------------- adoption values */
@@ -643,7 +645,7 @@ static void adoption(void)
 
 typedef struct {
     int copies, copyFail;
-    int removed;
+    int removed, removeFail;
     int opened, openFail;
     int created, createResult;   /* 1 made, 0 present, -1 failed */
     int stopped;
@@ -665,7 +667,7 @@ static int hostRemove(void *c, const char *path)
     Host *h = (Host *)c;
     (void)path;
     ++h->removed;
-    return 1;
+    return h->removeFail ? 0 : 1;
 }
 
 static int hostOpen(void *c, void **out)
@@ -715,38 +717,54 @@ static void hostRegistration(void)
 
     ops.context = &h;
 
-    /* Created: the image is copied and the service made. */
+    /* The command's exit codes: 0 made, 1 already there, 2 failed. */
+    CHECK(HcHostExit(HC_HOST_CREATED) == 0);
+    CHECK(HcHostExit(HC_HOST_PRESENT) == 1);
+    CHECK(HcHostExit(HC_HOST_FAILED) == 2);
+
+    /* Created: the service is made and the image copied. */
     memset(&h, 0, sizeof(h));
     h.createResult = 1;
     CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_CREATED);
     CHECK(h.copies == 1 && h.opened == 1 && h.created == 1);
     CHECK(!strcmp(h.from, HERE "\\WDMHOST.SYS") && !strcmp(h.dest, DRIVERS "\\WDMHOST.SYS"));
 
-    /* Already there: reported, the service left as found. */
+    /* Already there: reported, the image and the service left as found. */
     memset(&h, 0, sizeof(h));
     h.createResult = 0;
     CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_PRESENT);
-    CHECK(h.copies == 1 && h.created == 1);
+    CHECK(h.copies == 0 && h.created == 1 && h.deleted == 0);
 
-    /* The manager could not make the service: failed. */
+    /* The manager could not make the service: failed, nothing copied. */
     memset(&h, 0, sizeof(h));
     h.createResult = -1;
     CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
-    CHECK(h.created == 1);
+    CHECK(h.created == 1 && h.copies == 0);
 
-    /* The copy failed: the manager is never reached. */
+    /* The copy failed after the service was made: the service is taken back. */
     memset(&h, 0, sizeof(h));
     h.copyFail = 1;
     h.createResult = 1;
     CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
-    CHECK(h.copies == 1 && h.created == 0);
+    CHECK(h.copies == 1 && h.created == 1 && h.deleted == 1);
 
-    /* The manager could not be opened: failed. */
+    /* The manager could not be opened: failed, nothing touched. */
     memset(&h, 0, sizeof(h));
     h.openFail = 1;
     h.createResult = 1;
     CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
-    CHECK(h.created == 0);
+    CHECK(h.created == 0 && h.copies == 0);
+
+    /* Install refreshes the image and makes the service even when a service
+     * of the name is already there. */
+    memset(&h, 0, sizeof(h));
+    h.createResult = 0;
+    CHECK(HcHostInstall(&ops, DRIVERS, HERE) == HC_HOST_PRESENT);
+    CHECK(h.copies == 1 && h.created == 1);
+    memset(&h, 0, sizeof(h));
+    h.createResult = 1;
+    CHECK(HcHostInstall(&ops, DRIVERS, HERE) == HC_HOST_CREATED);
+    CHECK(h.copies == 1 && h.created == 1);
 
     /* Unregistered: stopped, deleted, the image removed. */
     memset(&h, 0, sizeof(h));
@@ -759,6 +777,13 @@ static void hostRegistration(void)
     h.deleteResult = 0;
     CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
     CHECK(h.stopped == 1 && h.deleted == 1 && h.removed == 0);
+
+    /* Refused: the service is gone but the image cannot be removed. */
+    memset(&h, 0, sizeof(h));
+    h.deleteResult = 1;
+    h.removeFail = 1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
+    CHECK(h.deleted == 1 && h.removed == 1);
 
     /* Refused: the manager cannot be opened, nothing is touched. */
     memset(&h, 0, sizeof(h));

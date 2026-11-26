@@ -9,12 +9,14 @@
  *                            several /inf options may be given; the hardware
  *                            IDs of all of them are recorded
  *   HOSTCTL remove NAME
- *   HOSTCTL host register    register the host's service alone, copying
- *                            WDMHOST.SYS to System32\Drivers; exit 0 made the
- *                            service, 1 found it already there (left as found)
+ *   HOSTCTL host register    register the host's service alone, the service
+ *                            made or found first and WDMHOST.SYS copied to
+ *                            System32\Drivers only when made; exit 0 made the
+ *                            service, 1 found it already there (left as found),
+ *                            2 failed
  *   HOSTCTL host unregister  stop the host if it can, delete the service and
- *                            WDMHOST.SYS; nonzero when the service cannot be
- *                            deleted, nothing removed then
+ *                            WDMHOST.SYS; nonzero when the service or the image
+ *                            cannot be removed, what was not removed stays
  *   HOSTCTL start            start the host service (demand start)
  *   HOSTCTL boot [auto]      start the host with the system (system start),
  *                            or with "auto" from the Service Control Manager;
@@ -144,6 +146,14 @@ static int fail(const char *what)
 {
     printf("%s failed, error %lu\n", what, GetLastError());
     return 1;
+}
+
+/* host register's failure: exit 2, never the 1 that means a service of the
+ * name is already there, so the installer does not take a failure for it. */
+static int failRegister(const char *what)
+{
+    printf("%s failed, error %lu\n", what, GetLastError());
+    return 2;
 }
 
 /* the next PCI\VEN_, USB\VID_ or USB\CLASS_ ID in an upper-cased line */
@@ -763,15 +773,15 @@ static int install(int argc, char **argv)
     int i;
     DWORD start = 3, quirks = 0;
     if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF ...] [/quirks N] [HWID ...]\n"); return 2; }
-    /* Register the driver host alone, the registration "host register"
-     * makes: the image beside HOSTCTL.EXE into System32\Drivers and the
-     * WDMHOST service through the Service Control Manager. */
+    /* The driver host's image and service, as install always made them: the
+     * image beside HOSTCTL.EXE is refreshed in System32\Drivers and the
+     * WDMHOST service is made through the Service Control Manager. */
     if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
         return fail("GetModuleFileName");
     *strrchr(sourceDir, '\\') = 0;
     if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
     strcat(drivers, "\\drivers");
-    if (HcHostRegister(&hostOps, drivers, sourceDir) == HC_HOST_FAILED) return fail("register WDMHOST");
+    if (HcHostInstall(&hostOps, drivers, sourceDir) == HC_HOST_FAILED) return fail("register WDMHOST");
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -832,19 +842,19 @@ static int hostRegister(int argc, char **argv)
     int result;
     if (argc != 3) { printf("usage: HOSTCTL host register\n"); return 2; }
     if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
-        return fail("GetModuleFileName");
+        return failRegister("GetModuleFileName");
     *strrchr(sourceDir, '\\') = 0;
-    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return failRegister("GetSystemDirectory");
     strcat(drivers, "\\drivers");
     result = HcHostRegister(&hostOps, drivers, sourceDir);
-    if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return 0; }
-    if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return 1; }
-    return fail("register WDMHOST");
+    if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return HcHostExit(result); }
+    if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return HcHostExit(result); }
+    return failRegister("register WDMHOST");
 }
 
 /* HOSTCTL host unregister: stops the host if it can, deletes the service
- * and the image. Exit 0 when the service was deleted, nonzero when it
- * could not be, nothing of the image removed then. */
+ * and the image. Exit 0 when both were removed, nonzero when either could
+ * not be; what was not removed stays. */
 static int hostUnregister(int argc, char **argv)
 {
     char drivers[MAX_PATH];
@@ -854,7 +864,7 @@ static int hostUnregister(int argc, char **argv)
     strcat(drivers, "\\drivers");
     result = HcHostUnregister(&hostOps, drivers);
     if (result == HC_HOST_REMOVED) { printf("removed the WDMHOST service\n"); return 0; }
-    printf("the WDMHOST service could not be removed\n");
+    printf("the WDMHOST service or its image could not be removed\n");
     return 1;
 }
 
