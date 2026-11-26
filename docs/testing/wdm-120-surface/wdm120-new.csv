@@ -12,7 +12,7 @@ NTOSKRNL.EXE,ExFreePoolWithTag,yes,supplied,host,host,host,host,supplied,supplie
 NTOSKRNL.EXE,ExGetExclusiveWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExGetSharedWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExInitializeResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
-NTOSKRNL.EXE,ExIsProcessorFeaturePresent,yes,supplied,host,host,host,system,supplied,a feature query; a constant answer; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,ExIsProcessorFeaturePresent,missing,moderate,host,host,host,system,supplied,"a feature query; a constant answer; deferred on the VMM backend: some features are errata and an emulated FPU, which a constant FALSE would deny, so the answer is the processor's; reclassed moderate there"
 NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExLocalTimeToSystemTime,missing,moderate,system,system,system,system,supplied,pure time-zone arithmetic with the DST rule
@@ -107,7 +107,7 @@ NTOSKRNL.EXE,WmiQueryTraceInformation,yes,supplied,host,host,host,host,supplied,
 NTOSKRNL.EXE,WmiTraceMessage,yes,supplied,host,host,host,host,supplied,a debug line; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,WmiTraceMessageVa,yes,supplied,host,host,host,host,supplied,a debug line; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,ZwDeleteValueKey,yes,supplied,system,system,system,system,supplied,supplied by both
-NTOSKRNL.EXE,ZwFlushKey,yes,supplied,system,system,system,system,supplied,no hive to flush; a no-op; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,ZwFlushKey,missing,moderate,system,system,system,system,supplied,"no hive to flush; a no-op; deferred on the VMM backend: the platform has no registry flush to call (a write on Windows 3.x stays in memory, and Windows 95 is not asked to commit), so success would be false; reclassed moderate there"
 NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,missing,moderate,system,system,system,system,supplied,symbolic links in the VMM's flat namespace
 NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,missing,moderate,system,system,system,system,supplied,as ZwOpenSymbolicLinkObject
 NTOSKRNL.EXE,ZwSetInformationFile,missing,moderate,missing,system,system,system,hard,the VMM's file worker can take a subset; NT 3.1 lacks the service

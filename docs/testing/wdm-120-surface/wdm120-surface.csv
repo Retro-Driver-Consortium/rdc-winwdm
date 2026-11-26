@@ -62,7 +62,7 @@ NTOSKRNL.EXE,ExInterlockedAddLargeStatistic,yes,yes,yes,host,system,system,syste
 NTOSKRNL.EXE,ExInterlockedCompareExchange64,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExInterlockedPopEntrySList,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExInterlockedPushEntrySList,yes,yes,yes,host,host,host,system
-NTOSKRNL.EXE,ExIsProcessorFeaturePresent,,yes,yes,host,host,host,system
+NTOSKRNL.EXE,ExIsProcessorFeaturePresent,,,yes,host,host,host,system
 NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExLocalTimeToSystemTime,,,,system,system,system,system
@@ -449,7 +449,7 @@ NTOSKRNL.EXE,ZwDeleteKey,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ZwDeleteValueKey,,yes,,system,system,system,system
 NTOSKRNL.EXE,ZwEnumerateKey,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ZwEnumerateValueKey,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,ZwFlushKey,,yes,,system,system,system,system
+NTOSKRNL.EXE,ZwFlushKey,,,,system,system,system,system
 NTOSKRNL.EXE,ZwMakeTemporaryObject,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ZwMapViewOfSection,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ZwOpenKey,yes,yes,,system,system,system,system

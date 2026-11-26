@@ -338,7 +338,7 @@ static void wdm120(void)
     CHECK(((TRACE)find("WmiTraceMessage"))(1, 2, NULL, 3, 4, 5) == STATUS_INVALID_HANDLE);
     CHECK(((TRACE_VA)find("WmiTraceMessageVa"))(1, 2, NULL, 3, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CALL5)find("WmiQueryTraceInformation"))(NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);
-    CHECK(!((BOOLEAN (*)(ULONG))find("ExVerifySuite"))(4) && !((BOOLEAN (*)(ULONG))find("ExIsProcessorFeaturePresent"))(3));
+    CHECK(!((BOOLEAN (*)(ULONG))find("ExVerifySuite"))(4));
     CHECK(((ULONG (*)(PVOID))find("MmIsDriverVerifying"))(NULL) == 0);
     CHECK(((NTSTATUS (*)(PULONG))find("MmIsVerifierEnabled"))(&flags) == STATUS_NOT_SUPPORTED && flags == 0);
     CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmAddVerifierThunks"))(NULL, 0) == STATUS_NOT_SUPPORTED);

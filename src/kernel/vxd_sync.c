@@ -183,7 +183,8 @@ typedef struct {
     ULONG Recursion;                   /* its count, shared requests it made included */
     ULONG Shared;                      /* shared holds of every owner */
     ULONG ExclusiveWaiters, SharedWaiters;
-    ULONG SharedGrants;                /* sharers that waited for the owner a conversion has let in, though an exclusive waiter waits */
+    ULONG SharedGrants;                /* sharers that waited at a conversion and are let in though an exclusive taker waits */
+    ULONG Conversions;                 /* conversions so far: a sharer that began waiting before the last one holds a grant */
     WK_SHARER *Sharers;                /* in pool */
     ULONG Slots;
     KEVENT Wake;                       /* notification: set and cleared at a release */
@@ -229,7 +230,7 @@ static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
     ULONG i;
     if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
     r->Owner = NULL;
-    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->SharedGrants = 0;
+    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->SharedGrants = r->Conversions = 0;
     for (i = 0; i < r->Slots; ++i) {
         r->Sharers[i].Owner = NULL;
         r->Sharers[i].Count = 0;
@@ -331,6 +332,8 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
 {
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
+    ULONG since = 0;
+    BOOLEAN waited = FALSE;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
@@ -346,11 +349,12 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
         }
         /* A new shared owner comes in only with no exclusive owner or
          * waiter; one the table cannot take waits as if it had found one. */
-        if (!r->Owner && (!r->ExclusiveWaiters || r->SharedGrants) && (s = freeSharer(r)) != NULL) {
+        if (!r->Owner && (!r->ExclusiveWaiters || (waited && since != r->Conversions && r->SharedGrants)) &&
+            (s = freeSharer(r)) != NULL) {
             s->Owner = me;
             s->Count = 1;
             ++r->Shared;
-            if (r->SharedGrants) --r->SharedGrants;
+            if (waited && since != r->Conversions && r->SharedGrants) --r->SharedGrants;
             return TRUE;
         }
         if (!wait) return FALSE;
@@ -358,6 +362,8 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
             WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
             return FALSE;
         }
+        if (!waited) since = r->Conversions;
+        waited = TRUE;
         ++r->SharedWaiters;
         waitForRelease(r);
         --r->SharedWaiters;
@@ -412,6 +418,7 @@ static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
     r->Recursion = 0;
     /* The sharers that waited for the owner come in now whoever else waits,
      * as they do on NT: the owner may be waiting for one of them. */
+    ++r->Conversions;
     r->SharedGrants = r->SharedWaiters;
     if (r->SharedWaiters) {
         WvKeSetEvent(&r->Wake, 0, FALSE);

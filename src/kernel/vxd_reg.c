@@ -479,15 +479,6 @@ static NTSTATUS NTAPI wvZwDeleteValueKey(HANDLE handle, PUNICODE_STRING valueNam
     return fromWin32(WkPlatRegDeleteValue(key, name));
 }
 
-/* A write of this backend reaches the system's registry at once (the
- * platform's registry services have no buffer of their own to flush), so a
- * flush has nothing to do but check the key. */
-static NTSTATUS NTAPI wvZwFlushKey(HANDLE handle)
-{
-    WK_HKEY key;
-    return keyOfHandle(handle, &key) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
-}
-
 static NTSTATUS valueNameAt(WK_HKEY key, ULONG index, PSTR name);
 
 /* The counts and the longest of key's subkeys and values, in NT's lengths;
@@ -1066,7 +1057,6 @@ const WK_EXPORT WkRegistryExports[] = {
     { "ZwQueryValueKey", (PVOID)wvZwQueryValueKey },
     { "ZwSetValueKey", (PVOID)wvZwSetValueKey },
     { "ZwDeleteValueKey", (PVOID)wvZwDeleteValueKey },
-    { "ZwFlushKey", (PVOID)wvZwFlushKey },
     { "ZwQueryKey", (PVOID)wvZwQueryKey },
     { "ZwDeleteKey", (PVOID)wvZwDeleteKey },
     { "ZwEnumerateKey", (PVOID)wvZwEnumerateKey },

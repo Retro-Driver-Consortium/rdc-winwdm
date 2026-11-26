@@ -442,17 +442,22 @@ int main(void)
     CHECK(!held[5] && !held[6] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1 &&
           CALL(RES_COUNT, "ExGetExclusiveWaiterCount")(&res) == 1);
     CALL(RES_RELEASE, "ExConvertExclusiveToSharedLite")(&res);
+    WkSchedCreateThread(sharedTaker, (PVOID)4, NULL);                 /* arrives after it: no grant */
     runPasses(2);
-    CHECK(held[5] && !held[6] && got[5] == 1);
+    CHECK(held[5] && !held[6] && !held[4] && got[5] == 1);
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);                 /* the converted hold */
     runPasses(2);
     CHECK(held[5] && !held[6]);
     WvKeSetEvent(&gate[5], 0, FALSE);
     runPasses(2);
-    CHECK(!held[5] && held[6] && got[6] == 1);
+    CHECK(!held[5] && held[6] && got[6] == 1 && !held[4]);
     WvKeSetEvent(&gate[6], 0, FALSE);
     runPasses(2);
-    CHECK(!held[6] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0);
+    CHECK(!held[6] && held[4] && got[4] == 1);                        /* after the exclusive taker */
+    WvKeSetEvent(&gate[4], 0, FALSE);
+    runPasses(2);
+    CHECK(!held[4] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0);
+    WvKeClearEvent(&gate[4]);
     WvKeClearEvent(&gate[5]);
     WvKeClearEvent(&gate[6]);
 

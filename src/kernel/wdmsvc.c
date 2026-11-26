@@ -169,12 +169,12 @@ static NTSTATUS NTAPI wmiQueryTraceInformation(ULONG information, PVOID buffer, 
 /* Constant answers: the checked build, the verifier, the suites       */
 /* ------------------------------------------------------------------ */
 
-/* No driver verifier and no product suite, and no processor feature: a
- * driver that asks for one does without, and takes its plain path. (No
- * answer is given for the APCs: on a system whose critical regions are its
- * own the answer is the system's, so each backend gives it.) */
+/* No driver verifier and no product suite: a driver that asks for one does
+ * without. (No answer is given for the APCs, whose answer on a system with
+ * critical regions of its own is the system's, nor for the processor's
+ * features, some of which are errata and an emulated FPU that FALSE would
+ * deny: each backend gives them.) */
 static BOOLEAN NTAPI exVerifySuite(ULONG suite) { (void)suite; return FALSE; }
-static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature) { (void)feature; return FALSE; }
 static ULONG NTAPI mmIsDriverVerifying(PDRIVER_OBJECT driver) { (void)driver; return 0; }
 static NTSTATUS NTAPI mmIsVerifierEnabled(PULONG flags)
 {
@@ -199,7 +199,11 @@ static VOID FASTCALL rtlPrefetchMemoryNonTemporal(PVOID source, ULONG bytes) { (
 
 /* The pool, by the type's low bit (the DDK's paged types are the odd ones);
  * the tag and the priority are not kept, and a low-priority request is not
- * refused early. WkSvcFree and each backend's ExFreePool free what this gives. */
+ * refused early. A failed allocation gives NULL whatever the flags
+ * (POOL_RAISE_IF_ALLOCATION_FAILURE, 16, included): a hosted driver cannot be
+ * raised a status on either backend (the VMM has no raise), as
+ * ExAllocatePoolWithQuota of the VMM backend does not. WkSvcFree and each
+ * backend's ExFreePool free what this gives. */
 static PVOID NTAPI exAllocatePoolWithTagPriority(ULONG type, ULONG bytes, ULONG tag, ULONG priority)
 {
     (void)tag; (void)priority;
@@ -269,7 +273,6 @@ const WK_RTL_EXPORT WkSvcExports[] = {
     { "WmiTraceMessageVa", (void *)wmiTraceMessageVa },
     { "WmiQueryTraceInformation", (void *)wmiQueryTraceInformation },
     { "ExVerifySuite", (void *)exVerifySuite },
-    { "ExIsProcessorFeaturePresent", (void *)exIsProcessorFeaturePresent },
     { "MmIsDriverVerifying", (void *)mmIsDriverVerifying },
     { "MmIsVerifierEnabled", (void *)mmIsVerifierEnabled },
     { "MmAddVerifierThunks", (void *)mmAddVerifierThunks },
