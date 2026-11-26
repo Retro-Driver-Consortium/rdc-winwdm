@@ -69,11 +69,10 @@ NTSTATUS NTAPI ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBU
 #define WK_W120_RUNNING   1
 #define WK_W120_DONE      2
 
-/* The state, the kept status and the CX8 bit are not static: the host test
- * drives them to exercise the three initialization states and the fallback. */
+/* The state and the kept status are not static: the host test drives them to
+ * exercise the three initialization states. */
 volatile LONG WkW120State;
 volatile NTSTATUS WkW120InitStatus;
-volatile LONG WkW120Cx8;                /* 1: the processor has CMPXCHG8B */
 static PVOID WkW120SystemLookup;        /* the 2000 stub's MmGetSystemRoutineAddress */
 static ULONG WkW120Options;             /* WkW120SetOptions's value, kept only */
 /* The registered names and count, published to the lookup as one snapshot
@@ -84,14 +83,7 @@ static void *volatile WkW120RegisteredPtr;
 static ULONG WkW120Suites;              /* the 2000 ProductSuite bits */
 static KSPIN_LOCK WkW120SvcLock;        /* wdmsvc.c's spin lock */
 static FAST_MUTEX WkW120SdMutex;        /* wdmsd.c's fast mutex */
-
-/* The S-list header's packed first word (design record 0041, section 4.1):
- * the Next pointer in bits 0-31, the depth in bits 32-47, the sequence in
- * bits 48-63, as the x86 lock-free SLIST_HEADER packs them. */
-typedef union _WKW120_SLIST {
-    WK_U64 Word;
-    struct { ULONG Next; USHORT Depth; USHORT Sequence; } x;
-} WKW120_SLIST;
+static KSPIN_LOCK WkW120SlistLock;      /* the lock the system's S-list names take */
 
 /* Interrupts masked where the build gives a way; no-op on a host without it. */
 static ULONG WkW120Disable(void)
@@ -109,98 +101,6 @@ static void WkW120Restore(ULONG flags)
     WkCcRestore(flags);
 #else
     (void)flags;
-#endif
-}
-
-#if defined(_MSC_VER)
-extern PSLIST_ENTRY NTAPI WkW120SlistPop(PSLIST_HEADER head);
-extern PSLIST_ENTRY NTAPI WkW120SlistPush(PSLIST_HEADER head, PSLIST_ENTRY entry);
-#elif defined(__GNUC__)
-static WK_U64 WkW120Cmpxchg8b(volatile WK_U64 *target, WK_U64 exchange, WK_U64 comparand)
-{
-    return (WK_U64)__sync_val_compare_and_swap(target, comparand, exchange);
-}
-static PSLIST_ENTRY WkW120SlistPop(PSLIST_HEADER head)
-{
-    WKW120_SLIST *h = (WKW120_SLIST *)head;
-    for (;;) {
-        WK_U64 word = h->Word;
-        WKW120_SLIST first, next;
-        first.Word = word;
-        if (!first.x.Next)
-            return NULL;
-        next.x.Next = *(ULONG *)(ULONG_PTR)first.x.Next;
-        next.x.Depth = (USHORT)(first.x.Depth - 1);
-        next.x.Sequence = (USHORT)(first.x.Sequence + 1);
-        if (WkW120Cmpxchg8b(&h->Word, next.Word, word) == word)
-            return (PSLIST_ENTRY)(ULONG_PTR)first.x.Next;
-    }
-}
-static PSLIST_ENTRY WkW120SlistPush(PSLIST_HEADER head, PSLIST_ENTRY entry)
-{
-    WKW120_SLIST *h = (WKW120_SLIST *)head;
-    for (;;) {
-        WK_U64 word = h->Word;
-        WKW120_SLIST first, next;
-        first.Word = word;
-        *(ULONG *)entry = first.x.Next;
-        next.x.Next = (ULONG)(ULONG_PTR)entry;
-        next.x.Depth = (USHORT)(first.x.Depth + 1);
-        next.x.Sequence = (USHORT)(first.x.Sequence + 1);
-        if (WkW120Cmpxchg8b(&h->Word, next.Word, word) == word)
-            return (PSLIST_ENTRY)(ULONG_PTR)first.x.Next;
-    }
-}
-#else
-static PSLIST_ENTRY WkW120SlistPop(PSLIST_HEADER head) { (void)head; return NULL; }
-static PSLIST_ENTRY WkW120SlistPush(PSLIST_HEADER head, PSLIST_ENTRY entry)
-{ (void)head; (void)entry; return NULL; }
-#endif
-
-static PSLIST_ENTRY WkW120SlistPopMasked(PSLIST_HEADER head)
-{
-    WKW120_SLIST *h = (WKW120_SLIST *)head;
-    ULONG f = WkW120Disable();
-    PSLIST_ENTRY first = (PSLIST_ENTRY)(ULONG_PTR)h->x.Next;
-    if (first) {
-        h->x.Next = *(ULONG *)first;
-        --h->x.Depth;
-        ++h->x.Sequence;
-    }
-    WkW120Restore(f);
-    return first;
-}
-
-static PSLIST_ENTRY WkW120SlistPushMasked(PSLIST_HEADER head, PSLIST_ENTRY entry)
-{
-    WKW120_SLIST *h = (WKW120_SLIST *)head;
-    ULONG f = WkW120Disable();
-    PSLIST_ENTRY first = (PSLIST_ENTRY)(ULONG_PTR)h->x.Next;
-    *(ULONG *)entry = (ULONG)(ULONG_PTR)first;
-    h->x.Next = (ULONG)(ULONG_PTR)entry;
-    ++h->x.Depth;
-    ++h->x.Sequence;
-    WkW120Restore(f);
-    return first;
-}
-
-/* The processor's CMPXCHG8B bit, once, by CPUID leaf 1 (EDX bit 8). */
-static void WkW120DetectCx8(void)
-{
-#if defined(_MSC_VER)
-    ULONG features = 0;
-    __asm {
-        mov     eax, 1
-        cpuid
-        mov     features, edx
-    }
-    WK_STORE(&WkW120Cx8, (features >> 8) & 1);
-#elif defined(__GNUC__) && defined(__i386__)
-    ULONG a = 1, b = 0, c = 0, d = 0;
-    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(a));
-    WK_STORE(&WkW120Cx8, (d >> 8) & 1);
-#else
-    WK_STORE(&WkW120Cx8, 0);
 #endif
 }
 
@@ -310,26 +210,27 @@ static VOID NTAPI W120_ExFreePoolWithTag(PVOID block, ULONG tag)
 }
 
 /* 4.7: on the 98 family no product suite, FALSE; on 2000 the ProductSuite
- * bits read at initialization. */
+ * bits read at initialization, each suite's ordinal its bit (XP wdm.h). */
 static BOOLEAN NTAPI W120_ExVerifySuite(ULONG suite)
 {
-    return (WkW120Suites & suite) != 0;
+    if (suite >= 16)                     /* SmallBusiness 0 .. WHServer 15 */
+        return FALSE;
+    return (WkW120Suites & (1UL << suite)) != 0;
 }
 
-/* 4.1: lock-free over the kit's SLIST_HEADER by CMPXCHG8B; a processor
- * without the instruction is served with interrupts masked, one processor. */
-static PSLIST_ENTRY NTAPI W120_InterlockedPopEntrySList(PSLIST_HEADER head)
+/* 4.1: the system's own lock-free forms, which these names agree with on one
+ * header (design record 0041, section 4.1): a lookaside list the system made
+ * is popped by the driver's names and pushed by the system's, so the
+ * supplement delegates instead of writing a second form over the same
+ * header. */
+static PSLIST_ENTRY FASTCALL W120_InterlockedPopEntrySList(PSLIST_HEADER head)
 {
-    if (WK_LOAD(&WkW120Cx8))
-        return WkW120SlistPop(head);
-    return WkW120SlistPopMasked(head);
+    return ExInterlockedPopEntrySList(head, &WkW120SlistLock);
 }
 
-static PSLIST_ENTRY NTAPI W120_InterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry)
+static PSLIST_ENTRY FASTCALL W120_InterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry)
 {
-    if (WK_LOAD(&WkW120Cx8))
-        return WkW120SlistPush(head, entry);
-    return WkW120SlistPushMasked(head, entry);
+    return ExInterlockedPushEntrySList(head, entry, &WkW120SlistLock);
 }
 
 /* 4.1: the work items over ExQueueWorkItem, the device object referenced
@@ -344,8 +245,12 @@ typedef struct {
 static void WkW120Work(PVOID parameter)
 {
     WK_W120_WORK *work = parameter;
-    work->Routine(work->Device, work->Context);
-    ObfDereferenceObject(work->Device);      /* the reference taken by the queue */
+    PDEVICE_OBJECT device = work->Device;
+    PIO_WORKITEM_ROUTINE routine = work->Routine;
+    PVOID context = work->Context;
+    /* The routine may free its own work item, so nothing of it is read after. */
+    routine(device, context);
+    ObfDereferenceObject(device);            /* the reference taken by the queue */
 }
 
 static PIO_WORKITEM NTAPI W120_IoAllocateWorkItem(PDEVICE_OBJECT device)
@@ -388,16 +293,20 @@ static NTSTATUS WkW120ForwardCompletion(PDEVICE_OBJECT device, PIRP irp, PVOID c
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-static NTSTATUS NTAPI W120_IoForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
+static BOOLEAN NTAPI W120_IoForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
 {
     KEVENT event;
     NTSTATUS status;
+    /* The next location is CurrentLocation - 1, which must be at least 1. */
+    if (irp->CurrentLocation <= 1)
+        return FALSE;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
+    IoCopyCurrentIrpStackLocationToNext(irp);
     IoSetCompletionRoutine(irp, WkW120ForwardCompletion, &event, TRUE, TRUE, TRUE);
     status = IofCallDriver(device, irp);
     if (status == STATUS_PENDING)
         KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-    return status;
+    return TRUE;
 }
 
 /* 4.1: a context holding the device object referenced until the routine
@@ -418,15 +327,13 @@ static NTSTATUS WkW120Completion(PDEVICE_OBJECT device, PIRP irp, PVOID context)
     WK_W120_COMPLETION *completion = context;
     NTSTATUS status = STATUS_SUCCESS;
     BOOLEAN run;
-    if (irp->Cancel)
-        run = completion->OnCancel;
-    else if (NT_SUCCESS(irp->IoStatus.Status))
-        run = completion->OnSuccess;
-    else
-        run = completion->OnError;
+    /* The I/O manager runs a routine when the status-selected flag or the
+     * cancellation flag matches, not when one of the two replaces the other. */
+    run = (NT_SUCCESS(irp->IoStatus.Status) ? completion->OnSuccess : completion->OnError)
+        || (irp->Cancel && completion->OnCancel);
     if (run)
         status = completion->Routine(device, irp, completion->Context);
-    else if (irp->PendingReturned)
+    else if (irp->PendingReturned && irp->CurrentLocation <= irp->StackCount)
         IoMarkIrpPending(irp);
     ObfDereferenceObject(completion->Device);
     ExFreePool(completion);
@@ -456,11 +363,11 @@ static NTSTATUS NTAPI W120_IoSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP 
 }
 
 /* 4.1: the system's synchronous report made on a work item, then the
- * callback. */
+ * callback; the notification is the caller's, so its declared bytes are
+ * copied into the report's own nonpaged block before the queue returns. */
 typedef struct {
     WORK_QUEUE_ITEM Item;
     PDEVICE_OBJECT Device;
-    PVOID Structure;
     PDEVICE_CHANGE_COMPLETE_CALLBACK Callback;
     PVOID Context;
 } WK_W120_REPORT;
@@ -468,8 +375,11 @@ typedef struct {
 static void WkW120Report(PVOID parameter)
 {
     WK_W120_REPORT *report = parameter;
-    (void)IoReportTargetDeviceChange(report->Device, report->Structure);
-    report->Callback(report->Context);
+    PDEVICE_CHANGE_COMPLETE_CALLBACK callback = report->Callback;
+    PVOID context = report->Context;
+    (void)IoReportTargetDeviceChange(report->Device, (PVOID)(report + 1));
+    if (callback)
+        callback(context);
     ObfDereferenceObject(report->Device);
     ExFreePool(report);
 }
@@ -477,15 +387,28 @@ static void WkW120Report(PVOID parameter)
 static NTSTATUS NTAPI W120_IoReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT device,
     PVOID structure, PDEVICE_CHANGE_COMPLETE_CALLBACK callback, PVOID context)
 {
-    WK_W120_REPORT *report = ExAllocatePoolWithTag(NonPagedPool, sizeof(*report), WK_W120_TAG);
+    WK_W120_REPORT *report;
+    ULONG size;
+    if (!structure)
+        return STATUS_INVALID_PARAMETER;
+    size = ((PLUGPLAY_NOTIFICATION_HEADER *)structure)->Size;
+    if (size < sizeof(PLUGPLAY_NOTIFICATION_HEADER))
+        return STATUS_INVALID_PARAMETER;
+    report = ExAllocatePoolWithTag(NonPagedPool, sizeof(*report) + size, WK_W120_TAG);
     if (!report)
         return STATUS_INSUFFICIENT_RESOURCES;
     report->Item.WorkerRoutine = WkW120Report;
     report->Item.Parameter = report;
     report->Device = device;
-    report->Structure = structure;
     report->Callback = callback;
     report->Context = context;
+    {
+        UCHAR *to = (UCHAR *)(report + 1);
+        const UCHAR *from = (const UCHAR *)structure;
+        ULONG i;
+        for (i = 0; i < size; ++i)
+            to[i] = from[i];
+    }
     ObfReferenceObject(device);
     ExQueueWorkItem(&report->Item, CriticalWorkQueue);
     return STATUS_SUCCESS;
@@ -546,51 +469,64 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
     irp->IoStatus.Status = status;
 }
 
-/* 4.2: ZwCreateEvent with OBJ_OPENIF, ObReferenceObjectByHandle for
- * ExEventObjectType, ZwClose. */
-static NTSTATUS WkW120CreateEvent(PUNICODE_STRING name, PRKEVENT event, BOOLEAN notification)
+/* 4.2: ZwCreateEvent with OBJ_OPENIF and ObReferenceObjectByHandle for
+ * ExEventObjectType, the event created signaled; the handle is the caller's
+ * to close and the object pointer the caller's to dereference, the handle
+ * closed only when the reference fails. */
+static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
     OBJECT_ATTRIBUTES attributes;
-    HANDLE handle;
+    PKEVENT event;
     NTSTATUS status;
     InitializeObjectAttributes(&attributes, name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, NULL, NULL);
-    status = ZwCreateEvent(&handle, EVENT_ALL_ACCESS, &attributes,
-        notification ? NotificationEvent : SynchronizationEvent, FALSE);
+    status = ZwCreateEvent(handle, EVENT_ALL_ACCESS, &attributes,
+        notification ? NotificationEvent : SynchronizationEvent, TRUE);
     if (!NT_SUCCESS(status))
-        return status;
-    status = ObReferenceObjectByHandle(handle, EVENT_ALL_ACCESS, *ExEventObjectType,
-        KernelMode, (PVOID *)event, NULL);
-    ZwClose(handle);
-    return status;
+        return NULL;
+    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, *ExEventObjectType,
+        KernelMode, (PVOID *)&event, NULL);
+    if (!NT_SUCCESS(status)) {
+        ZwClose(*handle);
+        return NULL;
+    }
+    return event;
 }
 
-static NTSTATUS NTAPI W120_IoCreateNotificationEvent(PUNICODE_STRING name, PRKEVENT event)
+static PKEVENT NTAPI W120_IoCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
 {
-    return WkW120CreateEvent(name, event, TRUE);
+    return WkW120CreateEvent(name, handle, TRUE);
 }
 
-static NTSTATUS NTAPI W120_IoCreateSynchronizationEvent(PUNICODE_STRING name, PRKEVENT event)
+static PKEVENT NTAPI W120_IoCreateSynchronizationEvent(PUNICODE_STRING name, PHANDLE handle)
 {
-    return WkW120CreateEvent(name, event, FALSE);
+    return WkW120CreateEvent(name, handle, FALSE);
 }
 
 /* 4.7: MmCached by MmMapLockedPages with MDL_MAPPING_CAN_FAIL set around the
  * call only where the caller's flags lack it, cleared after it only then,
- * every other flag the mapper changed kept; another cache type NULL. */
-static PVOID NTAPI W120_MmMapLockedPagesSpecifyCache(PMDL mdl, PVOID address,
-    MEMORY_CACHING_TYPE cache, PVOID base, ULONG access)
+ * every other flag the mapper changed kept; another cache type or a failed
+ * map NULL where BugCheckOnFailure allows it, a bug check where it does not
+ * (design record 0041, section 4.7). */
+static PVOID NTAPI W120_MmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode,
+    MEMORY_CACHING_TYPE cache, PVOID base, ULONG bugcheck, MM_PAGE_PRIORITY priority)
 {
     BOOLEAN setBit;
     PVOID mapped;
-    (void)address;
     (void)base;
-    (void)access;
-    if (cache != MmCached)
+    (void)priority;
+    if (cache != MmCached) {
+        if (bugcheck)
+            KeBugCheckEx(0x3F, 0, 0, 0, 0);     /* NO_MORE_SYSTEM_PTES, as a failed map */
         return NULL;
+    }
+    /* With BugCheckOnFailure the system's own map bug checks on failure:
+     * the caller's flags are left as they are. */
+    if (bugcheck)
+        return MmMapLockedPages(mdl, mode);
     setBit = (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL) == 0;
     if (setBit)
         mdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
-    mapped = MmMapLockedPages(mdl, KernelMode);
+    mapped = MmMapLockedPages(mdl, mode);
     if (setBit)
         mdl->MdlFlags &= ~MDL_MAPPING_CAN_FAIL;
     return mapped;
@@ -627,6 +563,9 @@ static PMDL NTAPI W120_MmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDR
         if (record) ExFreePool(record);
         return NULL;
     }
+    /* The whole MDL header and its frame array: Next, StartVa, MappedSystemVa
+     * and ByteOffset must read as no address, not as pool contents. */
+    (void)memset(mdl, 0, sizeof(MDL) + want * sizeof(PFN_NUMBER));
     while (taken < want && WkPageRangesNext(&ranges)) {
         while (taken < want) {
             PHYSICAL_ADDRESS highest;
@@ -871,13 +810,16 @@ static const WK_W120_SUITE WkW120SuiteMap[] = {
     { 0, 0 }
 };
 
-static ULONG WkW120SuiteBit(PWSTR text)
+static ULONG WkW120SuiteBit(PWSTR text, PWSTR end)
 {
     const WK_W120_SUITE *s;
+    ULONG chars = (ULONG)(end - text);
     for (s = WkW120SuiteMap; s->Text; ++s) {
         ULONG i;
-        for (i = 0; text[i] && text[i] == (WCHAR)(unsigned char)s->Text[i]; ++i) ;
-        if (!text[i] && !s->Text[i])
+        for (i = 0; i < chars && text[i] && s->Text[i] &&
+                    text[i] == (WCHAR)(unsigned char)s->Text[i]; ++i)
+            ;
+        if (!s->Text[i] && i < chars && !text[i])
             return s->Bit;
     }
     return 0;
@@ -901,7 +843,9 @@ static void WkW120ReadProductSuite(void)
     UCHAR buffer[16 + 512];
     KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
     ULONG bytes = sizeof(buffer);
+    ULONG available;
     PWSTR p, end;
+    WkW120Suites = 0;
     RtlInitUnicodeString(&path, WkW120ProductOptionsPath);
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = ZwOpenKey(&key, KEY_READ, &attributes);
@@ -912,11 +856,19 @@ static void WkW120ReadProductSuite(void)
     ZwClose(key);
     if (!NT_SUCCESS(status))
         return;
-    WkW120Suites = 0;
+    /* The registry's answer is trusted only within the buffer it was read
+     * into: a multi-string of whole WCHARs, none of its strings overrunning. */
+    if (info->Type != REG_MULTI_SZ)
+        return;
+    if (info->DataLength & 1)
+        return;
+    available = sizeof(buffer) - (ULONG)(info->Data - buffer);
+    if (info->DataLength > available)
+        return;
     p = (PWSTR)info->Data;
     end = p + info->DataLength / sizeof(WCHAR);
     while (p < end && *p) {
-        WkW120Suites |= WkW120SuiteBit(p);
+        WkW120Suites |= WkW120SuiteBit(p, end);
         while (p < end && *p) ++p;
         ++p;
     }
@@ -926,16 +878,37 @@ static void WkW120ReadProductSuite(void)
 /* The private interfaces (design record 0042, section 4.9)            */
 /* ------------------------------------------------------------------ */
 
+/* One guard word over the two settings and the state's 0-to-1 move, taken by
+ * an interlocked compare-exchange and spun on by a 1 ms delay (record 0042,
+ * section 4.9): a setter either stores before the move, taken whole into the
+ * initialization's copy, or sees the state moved and changes nothing. */
+static volatile LONG WkW120Guard;
+
+static void WkW120TakeGuard(void)
+{
+    LARGE_INTEGER delay;
+    for (;;) {
+        if (WK_CMPXCHG(&WkW120Guard, 1, 0) == 0)
+            return;
+        delay.QuadPart = -10000;                    /* 1 ms */
+        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    }
+}
+
 VOID NTAPI WkW120SetSystemLookup(PVOID routine)
 {
+    WkW120TakeGuard();
     if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN)
         WkW120SystemLookup = routine;
+    WK_STORE(&WkW120Guard, 0);
 }
 
 VOID NTAPI WkW120SetOptions(ULONG options)
 {
+    WkW120TakeGuard();
     if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN)
         WkW120Options = options;
+    WK_STORE(&WkW120Guard, 0);
 }
 
 /* The VxD calls it once, after the library's tables are in and so after
@@ -955,29 +928,43 @@ VOID NTAPI WkW120SetRegistered(const WK_W120_REGISTERED *names, ULONG count)
 
 /* Serialized and idempotent: the first caller runs, a caller seeing RUNNING
  * waits for the first's status, a later call returns the kept status, a
- * failure is never retried (record 0039, section 3.5). */
+ * failure is never retried (record 0039, section 3.5). The two settings are
+ * copied under the guard before the state is moved, and DONE is published by
+ * an interlocked exchange (record 0042, section 4.9). */
 NTSTATUS NTAPI WkW120Initialize(void)
 {
     NTSTATUS status;
+    PVOID systemLookup = NULL;
+    ULONG options = 0;
     LARGE_INTEGER delay;
     for (;;) {
         LONG state = WK_LOAD(&WkW120State);
-        if (state == WK_W120_NOT_BEGUN) {
-            LONG before = WK_CMPXCHG(&WkW120State, WK_W120_RUNNING, WK_W120_NOT_BEGUN);
-            if (before == WK_W120_NOT_BEGUN)
-                break;
-            continue;
-        }
         if (state == WK_W120_DONE)
             return WkW120InitStatus;
+        if (state == WK_W120_NOT_BEGUN) {
+            WkW120TakeGuard();
+            state = WK_LOAD(&WkW120State);
+            if (state == WK_W120_DONE) {
+                WK_STORE(&WkW120Guard, 0);
+                return WkW120InitStatus;
+            }
+            if (state == WK_W120_NOT_BEGUN) {
+                systemLookup = WkW120SystemLookup;
+                options = WkW120Options;
+                WK_STORE(&WkW120State, WK_W120_RUNNING);
+                WK_STORE(&WkW120Guard, 0);
+                break;
+            }
+            WK_STORE(&WkW120Guard, 0);
+        }
         /* RUNNING: wait on one processor by yielding. */
         delay.QuadPart = -10000;                    /* 1 ms */
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
 
+    (void)options;
     status = STATUS_UNSUCCESSFUL;
-    WkW120DetectCx8();
-    if (WkW120SystemLookup)
+    if (systemLookup)
         WkW120ReadProductSuite();
     {
         ULONG i;
@@ -986,7 +973,7 @@ NTSTATUS NTAPI WkW120Initialize(void)
                                                 : WkW120LookupTable(WkW120Table[i].Name);
             if (!address) {
                 WkW120InitStatus = status;
-                WK_STORE(&WkW120State, WK_W120_DONE);
+                (void)WK_XCHG(&WkW120State, WK_W120_DONE);
                 return status;
             }
         }
@@ -994,9 +981,15 @@ NTSTATUS NTAPI WkW120Initialize(void)
             W120Target[i] = WkW120Table[i].Form ? WkW120LookupForm(WkW120Table[i].Name)
                                                 : WkW120LookupTable(WkW120Table[i].Name);
     }
+    KeInitializeSpinLock(&WkW120SlistLock);
+    /* wdmsd.c's cache lock, made ready before any name that uses it can run. */
+    WkW120SdMutex.Count = 1;
+    WkW120SdMutex.Owner = NULL;
+    WkW120SdMutex.Contention = 0;
+    KeInitializeEvent(&WkW120SdMutex.Event, SynchronizationEvent, FALSE);
     status = STATUS_SUCCESS;
     WkW120InitStatus = status;
-    WK_STORE(&WkW120State, WK_W120_DONE);
+    (void)WK_XCHG(&WkW120State, WK_W120_DONE);
     return status;
 }
 

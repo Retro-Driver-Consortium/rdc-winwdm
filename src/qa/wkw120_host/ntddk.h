@@ -85,6 +85,7 @@ typedef enum { Executive } KWAIT_REASON;
 typedef enum { KernelMode, UserMode } MODE;
 typedef enum { DelayedWorkQueue, CriticalWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { MmCached, MmNonCached } MEMORY_CACHING_TYPE;
+typedef enum { LowPagePriority, NormalPagePriority, HighPagePriority } MM_PAGE_PRIORITY;
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 
 typedef struct {
@@ -154,6 +155,8 @@ typedef VOID (*PDEVICE_CHANGE_COMPLETE_CALLBACK)(PVOID);
 typedef PVOID POBJECT_TYPE;
 typedef intptr_t LONG_PTR;
 typedef struct _GUID { ULONG Data1; USHORT Data2; USHORT Data3; UCHAR Data4[8]; } GUID;
+typedef struct _PLUGPLAY_NOTIFICATION_HEADER { USHORT Version; USHORT Size; GUID Event; }
+    PLUGPLAY_NOTIFICATION_HEADER, *PPLUGPLAY_NOTIFICATION_HEADER;
 
 #define IRP_MJ_MAXIMUM_FUNCTION 0x1b
 #define SL_PENDING_RETURNED 0x01
@@ -326,6 +329,9 @@ extern KIRQL FASTCALL KfAcquireSpinLock(PKSPIN_LOCK lock);
 extern VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL irql);
 extern PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key);
 extern PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
+#define KeInitializeSpinLock(lock) (*(lock) = 0)
+extern PSLIST_ENTRY FASTCALL ExInterlockedPopEntrySList(PSLIST_HEADER head, PKSPIN_LOCK lock);
+extern PSLIST_ENTRY FASTCALL ExInterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry, PKSPIN_LOCK lock);
 extern PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
 extern VOID MmFreeContiguousMemory(PVOID base);
 extern PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID base);

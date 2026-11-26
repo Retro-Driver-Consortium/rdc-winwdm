@@ -19,7 +19,7 @@ writes, into build/W120/:
                   WkW120Initialize fills _W120Target from (Form 1 a form of
                   wkw120.c, Form 0 a name looked up in the portable export
                   tables), and the count
-  WKW120.EXP      one exported name a line, the list the VxD's list
+  wkw120-exports.txt  one exported name a line, the list the VxD's list
                   generator checks against
   wkw120imp.asm   extern __imp__<Name> for every common pair and the table
                   of { name string, module index, the import slot } the
@@ -214,8 +214,10 @@ def gen(rows, common, out):
     lines.append("const ULONG WkW120Count = %d;" % len(names))
     write_file(os.path.join(out, "wkw120tab.c"), "\n".join(lines) + "\n")
 
-    # The plain export list the VxD's list generator checks against.
-    write_file(os.path.join(out, "WKW120.EXP"), "".join(n + "\r\n" for n in names))
+    # The plain export list the VxD's list generator checks against, named so
+    # that LINK's own WKW120.exp (the -implib export object) never overwrites
+    # it on a case-insensitive build host.
+    write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names))
 
     # The import table over the common set.
     lines = ["; WKW120.SYS's common import set, generated from wkw120.common by",
@@ -282,7 +284,7 @@ def selftest():
             with open(os.path.join(out, name), newline="") as f:
                 return f.read()
 
-        with open(os.path.join(out, "WKW120.EXP"), "rb") as f:
+        with open(os.path.join(out, "wkw120-exports.txt"), "rb") as f:
             exp = f.read()
         if exp != b"HalForm\r\nIoForm\r\nIoLock\r\nIoTable\r\n":
             return "export list %r" % exp

@@ -683,18 +683,22 @@ class Build:
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
-        objs.append(self.asm('W120/wkw120slist', 'kernel/wkw120slist.asm'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
         # No discardable section (record 0039, section 3.5): the import
-        # descriptors the driver link puts in INIT are merged into .rdata.
+        # descriptors the driver link puts in INIT are merged into .rdata; the
+        # linked image's section flags are checked below (.reloc, read only
+        # while the loader relocates the image, stays discardable as in every
+        # driver).
         path = os.path.join(self.out, 'W120', 'WKW120.SYS')
         base = os.path.splitext(path)[0]
         self.run(os.path.join('W120', 'WKW120.SYS'), [self.tool['link']] + LINK_DRIVER +
-                 ['-merge:.idata=.rdata', '-merge:INIT=.rdata', '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
+                 ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
+                  '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
                   '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
         finish_image(path)
+        check_no_discardable(path)
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -971,6 +975,25 @@ def finish_image(path):
     struct.pack_into('<I', data, offset, pe_checksum.checksum(bytes(data), offset))
     with open(path, 'wb') as f:
         f.write(data)
+
+
+def check_no_discardable(path):
+    """Refuses an image with a discardable code or data section (record 0039,
+    section 3.5): the 98 family's loader must not discard any part of the
+    library that runs or is read after the load. The base relocations, read
+    only while the image is relocated, are the one exception."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    pe = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[pe:pe + 4] != b'PE\0\0':
+        raise SystemExit('build_msvc: %s is not a PE image' % path)
+    sections, optional = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    for i in range(sections):
+        s = pe + 24 + optional + 40 * i
+        name = data[s:s + 8].rstrip(b'\0').decode('ascii', 'replace')
+        characteristics = struct.unpack_from('<I', data, s + 36)[0]
+        if name != '.reloc' and characteristics & 0x02000000:   # IMAGE_SCN_MEM_DISCARDABLE
+            raise SystemExit('build_msvc: %s section %s is discardable' % (path, name))
 
 
 def file_offset(data, pe, rva):
