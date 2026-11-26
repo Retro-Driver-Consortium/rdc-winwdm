@@ -67,11 +67,12 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-/* Allocation number poolFailAt from here fails, or every one with -1. */
-static int poolFailAt;
+/* Allocation number poolFailAt from here fails, or every one with -1;
+ * poolFails counts the failures. */
+static int poolFailAt, poolFails;
 PVOID WkPoolAllocate(SIZE_T n)
 {
-    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) return NULL;
+    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) { ++poolFails; return NULL; }
     ++blocksOut;
     return calloc(1, n);
 }
@@ -1317,7 +1318,7 @@ static void apmCases(void)
          * its working state. */
         int i, missing = 0;
         debugText[0] = 0;
-        poolFailAt = 4;                /* runSync's, then the first working state's */
+        poolFailAt = 3;                /* runSync's two, then the first working state's IRP */
         CHECK(apm(c, WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS);
         poolFailAt = 0;
         autoTick = 1;
@@ -1373,12 +1374,17 @@ static void apmCases(void)
     debugText[0] = 0;
     poolFailAt = -1;                   /* the late completion takes no memory, */
     releasePower(k);
-    autoTick = 1;                      /* and its working state, with none, is tried again: past 500 tries */
     {
+        /* and its working state, with none, is tried again every 20 ms:
+         * well past 500 tries, each failing at its IRP. */
         int i;
-        for (i = 0; i < 40; ++i) drain();
+        poolFails = 0;
+        for (i = 0; i < 2000 && poolFails <= 600; ++i) {
+            clockMs += 25;
+            WkSchedPass();
+        }
+        CHECK(poolFails > 600);
     }
-    autoTick = 0;
     CHECK(k->Workings == w && strstr(debugText, "late power IRP completed") == NULL);
     poolFailAt = 0;
     autoTick = 1;
