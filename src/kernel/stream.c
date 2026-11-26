@@ -74,7 +74,7 @@ typedef struct STRM_FDOEXT {
     struct STRM_DEV *Dev;
     LONG Active;                    /* creates, controls and cleanups in progress */
     LONG Gone;                      /* set by an interlocked exchange */
-    LONG PowerActive;               /* power dispatches in progress */
+    LONG PowerActive;               /* power and system-control dispatches in progress */
     LONG PowerClosed;               /* set by the removal, by an interlocked exchange */
 } STRM_FDOEXT;
 
@@ -145,6 +145,10 @@ typedef struct STRM_PIN {
     WKS_STREAM *Stream;
     STRM_PLATCB *PlatCb;
     PKSDATAFORMAT Format;
+    /* A synchronization event: the format's reads and its replacement, with
+     * the minidriver's SRB_SET_DATA_FORMAT, one at a time (record 0033,
+     * section 3.6). */
+    KEVENT FormatLock;
     ULONG PinId;
     BOOLEAN Closing, Dead;
     ULONG LastState;
@@ -389,9 +393,9 @@ static BOOLEAN isGone(STRM_DEV *d) { return d->FdoExt->Gone != 0; }
  * flag. */
 static VOID markGone(STRM_DEV *d) { (void)InterlockedExchange(&d->FdoExt->Gone, 1); }
 
-/* Power dispatches are admitted the same way, by a gate of their own that
- * only the removal closes: after a surprise removal the device is still
- * attached and its power requests are still passed down (section 3.3). */
+/* Power and system-control dispatches are admitted the same way, by a
+ * gate of their own that only the removal closes: after a surprise removal the device is still
+ * attached and these requests are still passed down (section 3.3). */
 static BOOLEAN enterPower(STRM_FDOEXT *x)
 {
     InterlockedIncrement(&x->PowerActive);
@@ -619,8 +623,8 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static STRM_FDOEXT *extOf(PDEVICE_OBJECT fdo) { return fdo->DeviceExtension; }
 /* For a request that cannot outlive the record: Plug and Play, which the
- * system does not send once the removal is done, power once admitted
- * (enterPower), and requests on
+ * system does not send once the removal is done, power and system control
+ * once admitted (enterPower), and requests on
  * a file object of the device, which holds a reference to the record. */
 static STRM_DEV *devOf(PDEVICE_OBJECT fdo) { return extOf(fdo)->Dev; }
 
@@ -658,7 +662,19 @@ static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information)
     return status;
 }
 
-static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp) { return passDown(devOf(fdo), irp); }
+/* IRP_MJ_SYSTEM_CONTROL, passed down: admitted as a power request is, the
+ * record read only once admitted and the gate left once the driver below has
+ * returned, so that the removal does not free the record or detach under it;
+ * refused with STATUS_DELETE_PENDING once the removal has closed the gate. */
+static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp)
+{
+    STRM_FDOEXT *x = extOf(fdo);
+    NTSTATUS status;
+    if (!enterPower(x)) return complete(irp, STATUS_DELETE_PENDING, 0);
+    status = passDown(x->Dev, irp);
+    leavePower(x);
+    return status;
+}
 
 /* ------------------------------------------------------------- the description */
 
@@ -832,6 +848,8 @@ static VOID filterFinish(STRM_FILTER *f);
 
 static VOID teardownEnter(STRM_DEV *d) { KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL); }
 static VOID teardownLeave(STRM_DEV *d) { KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE); }
+static VOID formatEnter(STRM_PIN *pin) { KeWaitForSingleObject(&pin->FormatLock, Executive, KernelMode, FALSE, NULL); }
+static VOID formatLeave(STRM_PIN *pin) { KeSetEvent(&pin->FormatLock, IO_NO_INCREMENT, FALSE); }
 
 /* Under Teardown: the stream's last SRBs back, SRB_CLOSE_STREAM, its holder drained. */
 static VOID closeStream(STRM_PIN *pin)
@@ -1058,9 +1076,10 @@ static VOID powerRundown(STRM_DEV *d)
  * request from a completion routine), and on Windows 95 it comes in the one
  * thread that runs every work item, in which a minidriver's Low routine would
  * then never run. So it is marked pending and carried out by the device's own
- * thread, at PASSIVE_LEVEL, which also completes it there, as Windows 98
+ * thread, at PASSIVE_LEVEL: a power-up it completes there, as Windows 98
  * asks ("Windows 98/Me drivers must not complete power IRPs at IRQL
- * DISPATCH_LEVEL"). The system sends one such request per device at a time.
+ * DISPATCH_LEVEL"); a power-down it passes down from there, for the driver
+ * below to complete. The system sends one such request per device at a time.
  * Every power dispatch is admitted before it reads the device record and
  * leaves only once it has listed or passed down its request; one that comes
  * once the removal has closed the gate touches nothing of the device and is
@@ -1204,6 +1223,7 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     pin->Filter = f;
     pin->PinId = connect->PinId;
     pin->LastState = KSSTATE_STOP;
+    KeInitializeEvent(&pin->FormatLock, SynchronizationEvent, TRUE);
     pin->PlatCb = (STRM_PLATCB *)((PUCHAR)pin->Stream + round8(sizeof(WKS_STREAM)));
     pin->Stream->Object.SizeOfThisPacket = sizeof(WKS_STREAM_OBJECT);
     pin->Stream->Object.StreamNumber = connect->PinId;
@@ -1561,12 +1581,17 @@ static NTSTATUS pinProperty(STRM_DEV *d, STRM_PIN *pin, PROP *r)
             if (NT_SUCCESS(status)) pin->LastState = *(PKSSTATE)r->Output;
             return status;
         case KSPROPERTY_CONNECTION_DATAFORMAT:
+            /* A get and a set on two threads: the set's free of the format
+             * it replaces never under the get's copy, and two sets in the
+             * order the minidriver saw them. */
+            formatEnter(pin);
             if (get) {
                 r->Information = pin->Format->FormatSize;
-                if (!r->OutputLength) return STATUS_BUFFER_OVERFLOW;
-                if (r->OutputLength < pin->Format->FormatSize) return STATUS_BUFFER_TOO_SMALL;
-                RtlCopyMemory(r->Output, pin->Format, pin->Format->FormatSize);
-                return STATUS_SUCCESS;
+                if (!r->OutputLength) status = STATUS_BUFFER_OVERFLOW;
+                else if (r->OutputLength < pin->Format->FormatSize) status = STATUS_BUFFER_TOO_SMALL;
+                else { RtlCopyMemory(r->Output, pin->Format, pin->Format->FormatSize); status = STATUS_SUCCESS; }
+                formatLeave(pin);
+                return status;
             }
             status = checkFormat(d, pin, r->Output, r->OutputLength);
             if (NT_SUCCESS(status)) status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
@@ -1578,6 +1603,7 @@ static NTSTATUS pinProperty(STRM_DEV *d, STRM_PIN *pin, PROP *r)
                     pin->Format = copy;
                 }
             }
+            formatLeave(pin);
             r->Information = 0;
             return status;
         case KSPROPERTY_CONNECTION_PROPOSEDATAFORMAT:

@@ -146,7 +146,20 @@ static VOID WKS_STREAMAPI cancel(WKS_SRB *s)
     cancelled[cancels++] = s; cancelLock = lockDepth; cancelRaised = raised;
     if (cancelCompletes) { s->Status = STATUS_CANCELLED; WksCompleteAndReady(s); }
 }
-static VOID WKS_STREAMAPI timeout(WKS_SRB *s) { timedOut[timeouts++] = s; timeoutLock = lockDepth; }
+/* timeoutCompletes: the handler gives the SRB back from within, as a minidriver's other thread may while it runs,
+ * and timeoutStream is then read for its count of requests before the handler returns. */
+static int timeoutCompletes;
+static WKS_STREAM *timeoutStream;
+static ULONG requestsInTimeout;
+static VOID WKS_STREAMAPI timeout(WKS_SRB *s)
+{
+    timedOut[timeouts++] = s; timeoutLock = lockDepth;
+    if (timeoutCompletes) {
+        s->Status = STATUS_SUCCESS;
+        WksCompleteAndReady(s);
+        requestsInTimeout = WksStreamRequests(timeoutStream);
+    }
+}
 
 /* The requests the test sends. */
 typedef struct { WKS_REQ Req; int Done; NTSTATUS Status; int LockAtDone; int RoutineAtDone; } TREQ;
@@ -492,6 +505,28 @@ static void syncOffCallbacks(void)
     CHECK(refs == 0);
 }
 
+/* With synchronization off, a stream's SRB given back while its time-out handler runs: it stays counted as the
+ * stream's until the handler has returned, so that a close waiting for the stream's requests does not go on, and free
+ * what the handler may still use, under it. */
+static void syncOffTimeoutCount(void)
+{
+    TREQ x;
+    WKS_STREAM s;
+    int i;
+    reset(FALSE);
+    openStream(&s);
+    sendStream(&x, &s, WKS_Q_DATA, WKS_SRB_READ_DATA, 1);
+    CHECK(nGot == 1 && WksStreamRequests(&s) == 1);
+    timeoutCompletes = 1; timeoutStream = &s; requestsInTimeout = 99;
+    for (i = 0; i < WKS_TIMEOUT_SECONDS; ++i) WksTick(&dev);
+    timeoutCompletes = 0;
+    CHECK(timeouts == 1 && timeoutLock == 0);
+    CHECK(requestsInTimeout == 1);          /* given back, but its handler still running */
+    CHECK(x.Done == 1 && x.RoutineAtDone == 0 && WksStreamRequests(&s) == 0);
+    CHECK(refs == 0);
+    WksStreamRemove(&s);
+}
+
 static void uninitAndReset(void)
 {
     TREQ a, b;
@@ -554,6 +589,7 @@ int main(void)
     cancels_();
     syncOffCallbacks();
     syncOffTimer();
+    syncOffTimeoutCount();
     uninitAndReset();
     lookups();
     CHECK(lockDepth == 0 && refs == 0);

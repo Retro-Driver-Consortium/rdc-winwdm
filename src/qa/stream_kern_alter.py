@@ -148,6 +148,17 @@ COPIES = [
        "    return TRUE;")]),
     ("power-dispatch-not-waited", "removal does not wait for the power dispatches admitted",
      [("    while (d->FdoExt->PowerActive) pPause(d);\n", "")]),
+    ("system-control-not-admitted", "a system control passed down with no admission, the record read at once",
+     [("""    if (!enterPower(x)) return complete(irp, STATUS_DELETE_PENDING, 0);
+    status = passDown(x->Dev, irp);
+    leavePower(x);
+    return status;""", """    (void)status;
+    return passDown(x->Dev, irp);""")]),
+    ("format-unlocked", "a pin's data format got and set with no lock between them",
+     [("static VOID formatEnter(STRM_PIN *pin) { KeWaitForSingleObject(&pin->FormatLock, Executive, KernelMode, FALSE, NULL); }",
+       "static VOID formatEnter(STRM_PIN *pin) { (void)pin; }"),
+      ("static VOID formatLeave(STRM_PIN *pin) { KeSetEvent(&pin->FormatLock, IO_NO_INCREMENT, FALSE); }",
+       "static VOID formatLeave(STRM_PIN *pin) { (void)pin; }")]),
     ("power-skip-after-pending", "a power request marked pending passed down by skipping its stack location",
      [("""static VOID passPending(STRM_DEV *d, PIRP irp)
 {
@@ -212,6 +223,8 @@ CATCH = {
     "removal-ignores-power": "powerVsRemoval",
     "power-gate-open": "powerVsRemoval",
     "power-dispatch-not-waited": "powerDispatchVsRemoval",
+    "system-control-not-admitted": "powerDispatchVsRemoval",
+    "format-unlocked": "formatRace",
     "power-skip-after-pending": "power",
     "power-down-order": "power",
     "power-up-failure-told": "lowerDriver",
@@ -221,9 +234,25 @@ CATCH = {
 }
 
 
+# Altered copies of src/kernel/stream_core.c, each built into the core's own test (src/qa/stream_test.c), which has no
+# cases by name: the whole test must fail it.
+CORE_COPIES = [
+    ("core-count-out-while-busy", "a stream's request counted out when it is given back, though a time-out or cancel routine still runs with it",
+     [("""    if (r->Busy) { r->DonePending = TRUE; return; }
+    handBack(r);""", """    if (r->Stream && r->Stream->Requests) --r->Stream->Requests;
+    if (r->Busy) { r->DonePending = TRUE; return; }
+    listTail(&r->Device->Done, &r->Link);""")]),
+]
+
+
 def build(cc, source, out):
     cmd = cc + ["-DSTREAM_C=\"%s\"" % source, "-Iqa/stream_kern_host", "-Ikernel", "-std=c11", "-fshort-wchar", "-w", "-O1",
                 "qa/stream_kern_test.c", "qa/stream_kern.c", "kernel/stream_core.c", "-o", out]
+    return subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
+
+
+def build_core(cc, core, out):
+    cmd = cc + ["-DWK_HOST_TEST", "-Iqa/stream_host", "-Ikernel", "-std=c11", "-w", "-O1", "qa/stream_test.c", core, "-o", out]
     return subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
 
 
@@ -284,7 +313,37 @@ def main(argv):
                 print("%-34s SURVIVED  (%s)%s" % (name, what, "" if code == 0 else ", but not its case " + CATCH[name]))
             else:
                 print("%-34s fails     %-18s %s" % (name, CATCH[name], cline[:80]))
-    print("%d altered copies, %d survived" % (len([c for c in COPIES if not names or c[0] in names]), survivors))
+        core = open(os.path.join(SRC, "kernel", "stream_core.c"), encoding="ascii", newline=None).read()
+        out = os.path.join(tmp, "core-control")
+        r = build_core(cc, os.path.join(SRC, "kernel", "stream_core.c"), out)
+        code, line = (2, r.stderr) if r.returncode else run(out)
+        if code:
+            print("the unaltered core does not pass its test: " + line[:2000])
+            return 2
+        for name, what, edits in CORE_COPIES:
+            if names and name not in names:
+                continue
+            text = core
+            for old, new in edits:
+                if text.count(old) != 1:
+                    print("%s: the text to alter occurs %d times: %r" % (name, text.count(old), old[:60]))
+                    return 2
+                text = text.replace(old, new)
+            source = os.path.join(tmp, name + "-core.c")
+            with open(source, "w", encoding="ascii", newline="\n") as f:
+                f.write(text)
+            r = build_core(cc, source, os.path.join(tmp, name))
+            if r.returncode:
+                print("%s: does not build:\n%s" % (name, r.stderr[:2000]))
+                return 2
+            code, line = run(os.path.join(tmp, name))
+            if code == 0:
+                survivors += 1
+                print("%-34s SURVIVED  (%s)" % (name, what))
+            else:
+                print("%-34s fails     %-18s %s" % (name, "stream_test", line[:80]))
+    total = len([c for c in COPIES + CORE_COPIES if not names or c[0] in names])
+    print("%d altered copies, %d survived" % (total, survivors))
     return 1 if survivors else 0
 
 

@@ -97,6 +97,8 @@ static struct {
     int OpenFailsAfterSet;              /* OPEN_STREAM sets its routines and fails */
     int PowerFromLow;                   /* SRB_CHANGE_POWER_STATE answered from a Low routine */
     int HoldPower;                      /* SRB_CHANGE_POWER_STATE kept for the test */
+    int HoldFormat;                     /* SRB_SET_DATA_FORMAT kept for the test */
+    WKS_SRB *HeldFormat;
     WKS_SRB *HeldPower;
     ULONG FailCommand;                  /* this command answered with FailStatus */
     NTSTATUS FailStatus;
@@ -263,6 +265,10 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
         else if (mini.PowerFromLow) StreamClassCallAtNewPriority(NULL, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
         else srbDone(s, STATUS_SUCCESS);
         break;
+    case WKS_SRB_SET_DATA_FORMAT:
+        if (mini.HoldFormat) mini.HeldFormat = s;
+        else srbDone(s, STATUS_SUCCESS);
+        break;
     case WKS_SRB_CLOSE_STREAM:
         if (mini.CloseStreamMode == 1) mini.HeldClose = s;
         else if (mini.CloseStreamMode == 2) StreamClassCallAtNewPriority(s->StreamObject, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
@@ -367,8 +373,9 @@ static NTSTATUS pdoDispatch(PDEVICE_OBJECT device, PIRP irp)
         K_Spawn("bus", busBody, irp);
         return STATUS_PENDING;
     }
-    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER) {
-        /* HoldPower: a power request kept inside this dispatch until the test sets PowerGo. */
+    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER ||
+        IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_SYSTEM_CONTROL) {
+        /* HoldPower: a power or system-control request kept inside this dispatch until the test sets PowerGo. */
         if (lower.HoldPower) { lower.InPower = 1; KeWaitForSingleObject(&lower.PowerGo, Executive, KernelMode, FALSE, NULL); lower.InPower = 0; }
         lowerPowerSeq = ++K_Seq;
     }
@@ -1944,8 +1951,19 @@ static void powerVsRemoval(void)
 /* A power dispatch kept at each point where it can give way while a removal runs as far as it can, then let go:
  * one kept before it is admitted finds the gate closed and is refused with STATUS_DELETE_PENDING, touching nothing of
  * the device (whose record the removal may have freed); one kept after holds the removal before its teardown until
- * it has listed or passed down its request. A device state of the started device and a system state, each in turn. */
+ * it has listed or passed down its request. A device state of the started device, a system state, and a system
+ * control (IRP_MJ_SYSTEM_CONTROL, passed down through the same gate), each in turn. */
 static void asyncPowerSend(void *p) { ASYNC *a = p; a->Status = K_Send(a->X->Fdo, a->Irp); a->Done = 1; }
+
+static const char *const passKinds[3] = { "device state", "system state", "system control" };
+static PIRP passIrp(int kind)
+{
+    PIRP irp;
+    if (kind == 2) return newIrp(IRP_MJ_SYSTEM_CONTROL, 0, NULL);
+    irp = powerIrp(PowerDeviceD3);
+    if (kind) irp->Stack[1].Parameters.Power.Type = SystemPowerState;
+    return irp;
+}
 
 static int powerDispatchCase(long at, int system)
 {
@@ -1958,8 +1976,7 @@ static int powerDispatchCase(long at, int system)
     CHECK(startDev(&x) == STATUS_SUCCESS);
     memset(&ps, 0, sizeof(ps)); memset(&rem, 0, sizeof(rem));
     ps.X = &x; rem.X = &x;
-    ps.Irp = powerIrp(PowerDeviceD3);
-    if (system) ps.Irp->Stack[1].Parameters.Power.Type = SystemPowerState;
+    ps.Irp = passIrp(system);
     sender = K_Spawn("power", asyncPowerSend, &ps);
     K_PreemptThread = sender; K_PreemptAt = at; K_PreemptSuspend = 1; K_PreemptSeen = 0;
     K_Settle();
@@ -1979,25 +1996,25 @@ static int powerDispatchCase(long at, int system)
     CHECK(ps.Irp->IoStatus.Status == STATUS_SUCCESS || ps.Irp->IoStatus.Status == STATUS_DELETE_PENDING);
     if (ps.Irp->IoStatus.Status == STATUS_DELETE_PENDING) CHECK(ps.Status == STATUS_DELETE_PENDING && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 0);
     else if (!system) CHECK(posOf(WKS_SRB_CHANGE_POWER_STATE, 0) >= 0 && posOf(WKS_SRB_CHANGE_POWER_STATE, 0) < posOf(WKS_SRB_UNINITIALIZE_DEVICE, 0));
-    CHECK(K_PoStartNext == 1 && mini.AfterUninit == 0);
+    CHECK(K_PoStartNext == (system == 2 ? 0 : 1) && mini.AfterUninit == 0);
     K_FreeIrp(ps.Irp);
-    finish(&x, system ? "power dispatch against removal: system state" : "power dispatch against removal: device state");
+    finish(&x, system == 2 ? "dispatch against removal: system control" : system ? "power dispatch against removal: system state" : "power dispatch against removal: device state");
     return kept;
 }
 
 static void powerDispatchVsRemoval(void)
 {
     int system;
-    for (system = 0; system < 2; ++system) {
+    for (system = 0; system < 3; ++system) {
         long at, kept = 0;
         for (at = 1; at < 40; ++at) { if (!powerDispatchCase(at, system)) break; ++kept; }
         CHECK(kept >= 2);
-        printf("power dispatch against removal (%s): kept at %ld points\n", system ? "system state" : "device state", kept);
+        printf("dispatch against removal (%s): kept at %ld points\n", passKinds[system], kept);
     }
 
-    /* A system state kept inside the driver below: the removal waits for its dispatch to leave before it tears
-     * down and detaches. */
-    {
+    /* A system state, and a system control, kept inside the driver below: the removal waits for its dispatch to
+     * leave before it tears down and detaches. */
+    for (system = 1; system < 3; ++system) {
         DEV x;
         ASYNC ps, rem;
         int i;
@@ -2006,8 +2023,7 @@ static void powerDispatchVsRemoval(void)
         CHECK(startDev(&x) == STATUS_SUCCESS);
         memset(&ps, 0, sizeof(ps)); memset(&rem, 0, sizeof(rem));
         ps.X = &x; rem.X = &x;
-        ps.Irp = powerIrp(PowerDeviceD3);
-        ps.Irp->Stack[1].Parameters.Power.Type = SystemPowerState;
+        ps.Irp = passIrp(system);
         lower.HoldPower = 1;
         K_Spawn("power", asyncPowerSend, &ps);
         K_Settle();
@@ -2021,8 +2037,69 @@ static void powerDispatchVsRemoval(void)
         CHECK(ps.Done && ps.Status == STATUS_SUCCESS && ps.Irp->Completed == 1);
         CHECK(rem.Done && rem.Status == STATUS_SUCCESS && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
         K_FreeIrp(ps.Irp);
-        finish(&x, "power dispatch against removal: inside the driver below");
+        finish(&x, system == 2 ? "dispatch against removal: system control inside the driver below" : "power dispatch against removal: inside the driver below");
     }
+}
+
+/* A pin's data format got and set on two threads: a get that comes while a set waits for the minidriver's
+ * SRB_SET_DATA_FORMAT waits for the set, so that the set never frees the format it replaces under the get's copy, and
+ * it gives the format the set made; a second set waits for the first (record 0033, section 3.6). */
+static PIRP sendPinFormat(PFILE_OBJECT pin, ULONG flags, KSPROPERTY *prop, KSDATAFORMAT *buffer)
+{
+    PIRP irp = newIrp(IRP_MJ_DEVICE_CONTROL, 0, pin);
+    PIO_STACK_LOCATION s = &irp->Stack[1];
+    static const GUID connection = { STATIC_KSPROPSETID_Connection };
+    memset(prop, 0, sizeof(*prop));
+    prop->Set = connection;
+    prop->Id = KSPROPERTY_CONNECTION_DATAFORMAT;
+    prop->Flags = flags;
+    s->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_PROPERTY;
+    s->Parameters.DeviceIoControl.InputBufferLength = sizeof(*prop);
+    s->Parameters.DeviceIoControl.Type3InputBuffer = prop;
+    s->Parameters.DeviceIoControl.OutputBufferLength = sizeof(*buffer);
+    irp->UserBuffer = buffer;
+    return irp;
+}
+
+static void formatRace(void)
+{
+    RIG r;
+    ASYNC set1, set2, get;
+    KSPROPERTY p1, p2, p3;
+    KSDATAFORMAT f1, f2, g;
+    WKS_SRB *s;
+    rigUp(&r, 1, 0);
+    memset(&f1, 0, sizeof(f1)); f1.FormatSize = sizeof(f1); f1.SampleSize = 77;
+    memset(&f2, 0, sizeof(f2)); f2.FormatSize = sizeof(f2); f2.SampleSize = 88;
+    memset(&g, 0, sizeof(g));
+    memset(&set1, 0, sizeof(set1)); memset(&set2, 0, sizeof(set2)); memset(&get, 0, sizeof(get));
+    set1.X = set2.X = get.X = &r.X;
+    set1.Irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_SET, &p1, &f1);
+    get.Irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_GET, &p2, &g);
+    set2.Irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_SET, &p3, &f2);
+    mini.HoldFormat = 1;
+    K_Spawn("set-1", asyncSend, &set1);
+    K_Settle();
+    CHECK(!set1.Done && mini.HeldFormat && countCmd(WKS_SRB_SET_DATA_FORMAT) == 1);
+    K_Spawn("get", asyncSend, &get);
+    K_Spawn("set-2", asyncSend, &set2);
+    K_Settle();
+    CHECK(!get.Done && !set2.Done && countCmd(WKS_SRB_SET_DATA_FORMAT) == 1);
+    s = mini.HeldFormat; mini.HeldFormat = NULL;
+    srbDone(s, STATUS_SUCCESS);
+    K_Settle();
+    CHECK(set1.Done && set1.Status == STATUS_SUCCESS && get.Done && get.Status == STATUS_SUCCESS);
+    CHECK(g.SampleSize == 77 && g.FormatSize == sizeof(g));
+    CHECK(!set2.Done && countCmd(WKS_SRB_SET_DATA_FORMAT) == 2 && mini.HeldFormat);
+    s = mini.HeldFormat; mini.HeldFormat = NULL; mini.HoldFormat = 0;
+    srbDone(s, STATUS_SUCCESS);
+    K_Settle();
+    CHECK(set2.Done && set2.Status == STATUS_SUCCESS && pinOf(r.Pin)->Format->SampleSize == 88);
+    K_FreeIrp(set1.Irp); K_FreeIrp(get.Irp); K_FreeIrp(set2.Irp);
+    cleanupAndClose(&r.X, r.Pin);
+    closeFile(&r.X, r.Filter);
+    removeDev(&r.X);
+    finish(&r.X, "format: get and set on two threads");
 }
 
 /* Reads and writes: their checks, the MDL chain, the mapping, the copies. */
@@ -2238,7 +2315,7 @@ static const CASE cases[] = {
     { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
     { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
     { "createVsRemoval", createVsRemoval }, { "powerVsRemoval", powerVsRemoval },
-    { "powerDispatchVsRemoval", powerDispatchVsRemoval },
+    { "powerDispatchVsRemoval", powerDispatchVsRemoval }, { "formatRace", formatRace },
 };
 
 int main(int argc, char **argv)
