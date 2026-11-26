@@ -178,6 +178,7 @@ BOOLEAN KeReadStateTimer(PKTIMER timer);
 
 LONG InterlockedIncrement(volatile LONG *v);
 LONG InterlockedDecrement(volatile LONG *v);
+LONG InterlockedExchange(volatile LONG *v, LONG value);
 
 PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag);
 void ExFreePool(PVOID p);
@@ -211,6 +212,7 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 #define FILE_DEVICE_KS 0x2f
 #define DO_DIRECT_IO 0x10
 #define DO_DEVICE_INITIALIZING 0x80
+#define DO_POWER_PAGABLE 0x2000
 #define IO_NO_INCREMENT 0
 #define MDL_MAPPED_TO_SYSTEM_VA 0x01
 #define MDL_PAGES_LOCKED 0x02
@@ -304,6 +306,7 @@ typedef struct _IRP {
     struct {
         struct {
             PVOID DriverContext[4];
+            LIST_ENTRY ListEntry;
             PIO_STACK_LOCATION CurrentStackLocation;
         } Overlay;
     } Tail;

@@ -418,6 +418,15 @@ LONG InterlockedDecrement(volatile LONG *v)
     if (inFreed(v)) K_Violation("an interlocked decrement of freed memory");
     return --*v;
 }
+LONG InterlockedExchange(volatile LONG *v, LONG value)
+{
+    LONG old;
+    preemptPoint();
+    if (inFreed(v)) K_Violation("an interlocked exchange of freed memory");
+    old = *v;
+    *v = value;
+    return old;
+}
 
 /* ------------------------------------------------------------- DPC objects, timers */
 
@@ -860,8 +869,19 @@ void K_CancelIrp(PIRP irp)
     }
 }
 
-void PoStartNextPowerIrp(PIRP irp) { (void)irp; }
-void PoSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state) { (void)device; (void)type; (void)state; }
+int K_PoStartNext, K_PoSetState;
+KT *K_PoSetStateBy;
+void PoStartNextPowerIrp(PIRP irp)
+{
+    if (irp->Completed) K_Violation("PoStartNextPowerIrp for IRP %d after its completion", irp->Id);
+    ++K_PoStartNext;
+}
+void PoSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state)
+{
+    (void)device; (void)type; (void)state;
+    ++K_PoSetState;
+    K_PoSetStateBy = current;
+}
 
 /* ------------------------------------------------------------- work items */
 
@@ -976,6 +996,7 @@ void K_Init(void)
     K_FailAllocAt = K_FailCreateDeviceAt = K_FailAttach = K_FailWorkItemAt = K_FailLockAt = K_FailRegisterInterfaceAt = 0;
     K_FailThread = K_MapAtPageStart = K_FailExtensionAlloc = 0;
     K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptTaken = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
+    K_PoStartNext = 0; K_PoSetState = 0; K_PoSetStateBy = NULL;
     K_DbgPrints = 0; K_DbgLast[0] = 0;
     K_OnTopComplete = NULL;
     K_BeforeDpc = NULL;

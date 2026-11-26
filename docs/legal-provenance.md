@@ -114,7 +114,7 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 
 - **The Windows 2000 DDK**, of the kit `docs/references/README.md` records: `inc/ddk/wdm/strmini.h`, `inc/ks.h` and `libfre/i386/stream.lib`, each with its SHA-256 in `docs/references/README.md`, "The stream class".
 - **The Windows 98 DDK**: `inc/win98/STRMINI.H`, the same interface; its `src/videocap/usbcamd` sources read for the names of the stream class routines they call, nothing else.
-- **The Windows XP DDK** (2600.1106), identified by the hashes of its archive and disc image in `docs/references/README.md`, "The stream class": `help/stream.chm`, the stream class's documentation, quoted for what the class does.
+- **The Windows XP DDK** (2600.1106), identified by the hashes of its archive and disc image in `docs/references/README.md`, "The stream class": `help/stream.chm`, the stream class's documentation, quoted for what the class does; `help/kmarch.chm`, the kernel-mode architecture, quoted for the rules of device power requests.
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: the import tables of its images and the sources of `src/video/uvc98` named in record 0033, section 2, read for how its minidrivers use the class; nothing of it is adapted.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/wdm/audio/legacy/stream`, whose files say "COPYRIGHT: See COPYING in the top level directory", stays reading only; only its `stream.spec` (the exported names and their conventions) was read, and nothing of it is adapted.
 

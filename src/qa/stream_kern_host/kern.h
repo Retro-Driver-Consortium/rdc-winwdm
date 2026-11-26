@@ -68,6 +68,9 @@ NTSTATUS K_Send(PDEVICE_OBJECT device, PIRP irp);
 /* The I/O manager's cancel of an IRP: Cancel set, the cancel routine taken and called with the cancel lock held. */
 void K_CancelIrp(PIRP irp);
 extern void (*K_OnTopComplete)(PIRP irp);
+/* Power: the calls of PoStartNextPowerIrp and PoSetPowerState, and the thread of the last PoSetPowerState. */
+extern int K_PoStartNext, K_PoSetState;
+extern KT *K_PoSetStateBy;
 
 /* What the image has not given back. */
 long K_PoolLive(void);

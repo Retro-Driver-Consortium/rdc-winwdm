@@ -85,14 +85,14 @@ COPIES = [
     ("cancel-lock-kept", "the cancel routine does not let go of the cancel lock",
      [("    IoReleaseCancelSpinLock(irp->CancelIrql);\n", "")]),
     ("admission-checked-first", "a create or control checks the device is not gone before it is counted in",
-     [("""    InterlockedIncrement(&d->Active);
-    if (!d->Gone) return TRUE;
-    InterlockedDecrement(&d->Active);
-    return FALSE;""", """    if (d->Gone) return FALSE;
-    InterlockedIncrement(&d->Active);
+     [("""    InterlockedIncrement(&x->Active);
+    if (!x->Gone) return TRUE;
+    InterlockedDecrement(&x->Active);
+    return FALSE;""", """    if (x->Gone) return FALSE;
+    InterlockedIncrement(&x->Active);
     return TRUE;""")]),
     ("removal-no-rundown", "removal does not wait for the creates and controls in progress",
-     [("while (d->Active) pPause(d);", "(void)0;")]),
+     [("while (d->FdoExt->Active) pPause(d);", "(void)0;")]),
     ("stale-dpc-run", "a timer's DPC that was queued before the timer was set again is taken for the new expiry",
      [("if (!KeReadStateTimer(&p->Timer)) generation ^= 0x80000000UL;", "(void)0;")]),
     ("cancelled-timer-dpc-left", "a timer cancelled after it fired leaves its DPC queued",
@@ -123,6 +123,30 @@ COPIES = [
        "if (d->PinOpen[connect->PinId] > info->NumberOfPossibleInstances) status = STATUS_TOO_MANY_NODES;")]),
     ("registration-null-receive", "a registration with no receive routine is accepted",
      [("    if (!data->HwReceivePacket) return STATUS_INVALID_PARAMETER;\n", "")]),
+    ("create-touches-record-first", "a create takes a reference to the device record before it is counted in",
+     [("""    if (!enterActive(x)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
+    d = x->Dev;""", """    d = x->Dev;
+    devRef(d);
+    devRelease(d);
+    if (!enterActive(x)) return complete(irp, STATUS_DEVICE_REMOVED, 0);""")]),
+    ("power-waited-in-dispatch", "a device power request carried out in its dispatch, at the IRQL it came at",
+     [("        if (!d->CompleteExit) {\n            InsertTailList(&d->PowerList", "        if (0) {\n            InsertTailList(&d->PowerList"),
+      ("""            PoStartNextPowerIrp(irp);
+            IoSkipCurrentIrpStackLocation(irp);
+            (void)PoCallDriver(d->Lower, irp);
+        }
+        return STATUS_PENDING;""", """            powerJob(d, irp);
+        }
+        return STATUS_PENDING;""")]),
+    ("power-up-failure-told", "a power-up the driver below failed is told to the minidriver and the power manager",
+     [("        if (NT_SUCCESS(irp->IoStatus.Status)) {\n            changePower(", "        if (1) {\n            changePower(")]),
+    ("power-flag-not-copied", "the FDO does not take DO_POWER_PAGABLE from the device below",
+     [("    fdo->Flags |= d->Lower->Flags & DO_POWER_PAGABLE;\n", "")]),
+    ("open-refused-not-closed", "a stream the minidriver opened and the class refuses is not closed again",
+     [("if (opened) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM", "if (0) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM")]),
+    ("open-failure-closed", "a stream whose open the minidriver failed is closed when it set its routines",
+     [("if (opened) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM",
+       "if (opened || pin->Stream->Object.ReceiveDataPacket) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM")]),
 ]
 
 
@@ -159,6 +183,12 @@ CATCH = {
     "direction-not-checked": "dataPath",
     "instances-off-by-one": "filterAndPins",
     "registration-null-receive": "registration",
+    "create-touches-record-first": "createVsRemoval",
+    "power-waited-in-dispatch": "power",
+    "power-up-failure-told": "lowerDriver",
+    "power-flag-not-copied": "power",
+    "open-refused-not-closed": "filterAndPins",
+    "open-failure-closed": "filterAndPins",
 }
 
 

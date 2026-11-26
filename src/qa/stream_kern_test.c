@@ -17,7 +17,11 @@
  * a thread that waits for it); the three shares of a read's IRP (completion,
  * cancel routine, dispatch) in every order and under preemption at every
  * point; cancel before, during and after; admission of creates and controls
- * and the rundown at removal; surprise removal; the timer's stale DPC.
+ * and the rundown at removal, a create counted in on the FDO's extension
+ * after the removal freed the record; surprise removal; the timer's stale
+ * DPC; device power requests at PASSIVE_LEVEL and DISPATCH_LEVEL and from a
+ * work item, carried out by the device's thread, a power-up the driver below
+ * fails; a stream's open refused by the class closed again.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -88,6 +92,8 @@ static struct {
     int HoldSetState;                   /* SRB_SET_STREAM_STATE kept for the test */
     int NoReceiveRoutines;              /* OPEN_STREAM leaves ReceiveDataPacket null */
     int OpenDma;                        /* OPEN_STREAM sets Dma */
+    int OpenFailsAfterSet;              /* OPEN_STREAM sets its routines and fails */
+    int PowerFromLow;                   /* SRB_CHANGE_POWER_STATE answered from a Low routine */
     ULONG FailCommand;                  /* this command answered with FailStatus */
     NTSTATUS FailStatus;
     int HaveFail;
@@ -245,7 +251,11 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
             s->StreamObject->ReceiveControlPacket = miniReceive;
         }
         if (mini.OpenDma) s->StreamObject->Dma = TRUE;
-        srbDone(s, STATUS_SUCCESS);
+        srbDone(s, mini.OpenFailsAfterSet ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS);
+        break;
+    case WKS_SRB_CHANGE_POWER_STATE:
+        if (mini.PowerFromLow) StreamClassCallAtNewPriority(NULL, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
+        else srbDone(s, STATUS_SUCCESS);
         break;
     case WKS_SRB_CLOSE_STREAM:
         if (mini.CloseStreamMode == 1) mini.HeldClose = s;
@@ -630,7 +640,7 @@ static void addDevice_(void)
     CHECK(x.Fdo->AttachedTo == x.Pdo);
     CHECK(x.D->Refs == 2);
     CHECK(completionThread && !K_Ended(completionThread));
-    CHECK(!x.D->Started && !x.D->Gone);
+    CHECK(!x.D->Started && !x.D->FdoExt->Gone);
     pdo = x.Pdo;
     removeDev(&x);
     CHECK(pdo->AttachedDevice == NULL);
@@ -948,18 +958,28 @@ static void filterAndPins(void)
         K_FreeIrp(irp);
         free(g);
     }
+    /* An open the minidriver fails gets no close; one it answers with success and the class refuses is closed
+     * again, with no receive routines set as with a stream the class does not serve (record 0033, section 3.6). */
     mini.HaveFail = 1; mini.FailCommand = WKS_SRB_OPEN_STREAM; mini.FailStatus = STATUS_UNSUCCESSFUL;
     bad = tOpenPin(&x, f, 0, &st);
     CHECK(bad == NULL && st == STATUS_UNSUCCESSFUL && x.D->PinOpen[0] == 0 && x.D->Refs == 4);
+    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 0);
     mini.HaveFail = 0;
+    mini.OpenFailsAfterSet = 1;                                         /* its routines set, and the open failed */
+    bad = tOpenPin(&x, f, 0, &st);
+    CHECK(bad == NULL && st == STATUS_UNSUCCESSFUL && x.D->PinOpen[0] == 0);
+    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 0);
+    mini.OpenFailsAfterSet = 0;
     mini.NoReceiveRoutines = 1;
     bad = tOpenPin(&x, f, 0, &st);
     CHECK(bad == NULL && st == STATUS_INVALID_DEVICE_REQUEST && x.D->PinOpen[0] == 0);
+    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 1);
+    CHECK(mlog[posOf(WKS_SRB_CLOSE_STREAM, 0)].Stream == 0 && posOf(WKS_SRB_CLOSE_STREAM, 0) == posOf(WKS_SRB_OPEN_STREAM, 3) + 1);
     mini.NoReceiveRoutines = 0;
     mini.OpenDma = 1;
     bad = tOpenPin(&x, f, 0, &st);
     CHECK(bad == NULL && st == STATUS_NOT_SUPPORTED && x.D->PinOpen[0] == 0);
-    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 1);                         /* the one with a stream to close */
+    CHECK(countCmd(WKS_SRB_CLOSE_STREAM) == 2);
     mini.OpenDma = 0;
     CHECK(IsListEmpty(&x.D->PinList) == 0 && x.D->Refs == 4);           /* only the one pin of the stream 1 */
     cleanupAndClose(&x, p1);
@@ -1454,7 +1474,7 @@ static void teardown(void)
     K_Settle();
     K_Spawn("remove", asyncRemove, &rem);
     K_Settle();
-    CHECK(!rem.Done && r.X.D->Gone && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && countCmd(WKS_SRB_CLOSE_DEVICE_INSTANCE) == 0);
+    CHECK(!rem.Done && r.X.D->FdoExt->Gone && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && countCmd(WKS_SRB_CLOSE_DEVICE_INSTANCE) == 0);
     s = mini.HeldClose; mini.HeldClose = NULL;
     srbDone(s, STATUS_SUCCESS);
     K_Settle();
@@ -1555,20 +1575,20 @@ static void admission(void)
     rem.X = &r.X;
     K_Spawn("control", asyncSend, &c);
     K_Settle();
-    CHECK(!c.Done && r.X.D->Active == 1 && mini.HeldState);
+    CHECK(!c.Done && r.X.D->FdoExt->Active == 1 && mini.HeldState);
     K_Spawn("remove", asyncRemove, &rem);
     K_Settle();
-    CHECK(r.X.D->Gone && !rem.Done && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && countCmd(WKS_SRB_CLOSE_STREAM) == 0);
+    CHECK(r.X.D->FdoExt->Gone && !rem.Done && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && countCmd(WKS_SRB_CLOSE_STREAM) == 0);
     CHECK(r.X.D->Teardown.State == 1);              /* the removal is still before the mutex: it waits for the control */
     nf = tOpenFilter(&r.X, &st);                    /* refused, and the count of those in progress left as it was */
-    CHECK(nf == NULL && st == STATUS_DEVICE_REMOVED && r.X.D->Active == 1);
+    CHECK(nf == NULL && st == STATUS_DEVICE_REMOVED && r.X.D->FdoExt->Active == 1);
     late = sendRead(&r.X, r.Pin, &more, 64, &st);
-    CHECK(st == STATUS_DEVICE_REMOVED && r.X.D->Active == 1);
+    CHECK(st == STATUS_DEVICE_REMOVED && r.X.D->FdoExt->Active == 1);
     K_FreeIrp(late);
     s = mini.HeldState; mini.HeldState = NULL; mini.HoldSetState = 0;
     srbDone(s, STATUS_SUCCESS);
     K_Settle();
-    CHECK(c.Done && c.Status == STATUS_SUCCESS && sirp->IoStatus.Status == STATUS_SUCCESS && r.X.D->Active == 0);
+    CHECK(c.Done && c.Status == STATUS_SUCCESS && sirp->IoStatus.Status == STATUS_SUCCESS && r.X.D->FdoExt->Active == 0);
     CHECK(!rem.Done);                               /* asleep until its next look */
     K_Advance(50000);
     CHECK(rem.Done && countCmd(WKS_SRB_CLOSE_STREAM) == 1 && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
@@ -1591,7 +1611,7 @@ static void admission(void)
         irp[1] = sendRead(&r.X, r.Pin, &rd[1], 64, &st);
         CHECK(sendNow(r.X.Fdo, sr) == STATUS_SUCCESS);
         K_FreeIrp(sr);
-        CHECK(r.X.D->Gone && K_InterfacesOn() == 0 && K_InterfacesLive() == 2 && countCmd(WKS_SRB_SURPRISE_REMOVAL) == 1);
+        CHECK(r.X.D->FdoExt->Gone && K_InterfacesOn() == 0 && K_InterfacesLive() == 2 && countCmd(WKS_SRB_SURPRISE_REMOVAL) == 1);
         K_Settle();
         completedChecks(irp[1], STATUS_DEVICE_REMOVED);
         CHECK(irp[0]->Completed == 0 && mini.Cancels == 0);
@@ -1752,32 +1772,115 @@ static void staleTimer(void)
     finish(&x, "timer");
 }
 
+/* A device power request, its location filled in. */
+static PIRP powerIrp(DEVICE_POWER_STATE state)
+{
+    PIRP irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
+    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
+    irp->Stack[1].Parameters.Power.State.DeviceState = state;
+    return irp;
+}
+
+/* Sent at the IRQL given, as a power manager or a policy owner's completion routine may send it. */
+static NTSTATUS sendPowerAt(DEV *x, PIRP irp, KIRQL irql)
+{
+    NTSTATUS st;
+    KIRQL o;
+    KeRaiseIrql(irql, &o);
+    st = K_Send(x->Fdo, irp);
+    KeLowerIrql(o);
+    if (st == STATUS_PENDING) CHECK(irp->MarkedPending);
+    return st;
+}
+
+typedef struct { DEV *X; PIRP Irp; NTSTATUS Status; int Done; } POWERSEND;
+static void powerFromWork(PDEVICE_OBJECT device, PVOID context)
+{
+    POWERSEND *p = context;
+    (void)device;
+    p->Status = K_Send(p->X->Fdo, p->Irp);
+    p->Done = 1;
+}
+
+/* A started device's device power request: marked pending at any IRQL and carried out by the device's thread at
+ * PASSIVE_LEVEL, never waited for in the dispatch (record 0033, section 3.3). */
 static void power(void)
 {
     DEV x;
     PIRP irp;
+    int i;
+    static const KIRQL irqls[2] = { PASSIVE_LEVEL, DISPATCH_LEVEL };
+
     begin(&x, 1, 0);
     CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(!(x.Fdo->Flags & DO_POWER_PAGABLE));          /* as the device below has it */
+    /* Before the start: passed down at once, nothing sent to the minidriver. */
+    irp = powerIrp(PowerDeviceD3);
+    CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
+    K_FreeIrp(irp);
+    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 0 && K_PoStartNext == 1);
     CHECK(startDev(&x) == STATUS_SUCCESS);
-    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
-    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
-    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD3;
-    CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
-    K_FreeIrp(irp);
-    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
-    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
-    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
-    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD0;
-    CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
-    K_FreeIrp(irp);
-    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 2);
+    for (i = 0; i < 2; ++i) {
+        int n = countCmd(WKS_SRB_CHANGE_POWER_STATE), sets = K_PoSetState, starts = K_PoStartNext;
+        /* Down: the minidriver first, then the power manager, then passed down. */
+        irp = powerIrp(PowerDeviceD3);
+        CHECK(sendPowerAt(&x, irp, irqls[i]) == STATUS_PENDING);
+        CHECK(irp->Completed == 0 && countCmd(WKS_SRB_CHANGE_POWER_STATE) == n);   /* nothing waited for in the dispatch */
+        K_Settle();
+        CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS && irp->CompletedBy == completionThread);
+        CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == n + 1);
+        CHECK(mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n)].Srb && mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n)].Irql == DISPATCH_LEVEL);
+        CHECK(K_PoSetState == sets + 1 && K_PoSetStateBy == completionThread && K_PoStartNext == starts + 1);
+        K_FreeIrp(irp);
+        /* Up: passed down and waited for, then the minidriver and the power manager. */
+        irp = powerIrp(PowerDeviceD0);
+        CHECK(sendPowerAt(&x, irp, irqls[i]) == STATUS_PENDING);
+        CHECK(irp->Completed == 0);
+        K_Settle();
+        CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS && irp->CompletedBy == completionThread);
+        CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == n + 2);
+        CHECK(K_PoSetState == sets + 2 && K_PoStartNext == starts + 2);
+        K_FreeIrp(irp);
+    }
+    /* A system state is passed down at once. */
     irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
     irp->Stack[1].Parameters.Power.Type = SystemPowerState;
     CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
     K_FreeIrp(irp);
-    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 2);
+    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 4);
     removeDev(&x);
     finish(&x, "power");
+
+    /* Sent from a work item, as WINWDM.386 sends it, to a minidriver that answers from a Low routine, which runs
+     * in the same one thread: the work item returns at once and the Low routine runs. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    mini.PowerFromLow = 1;
+    {
+        POWERSEND p;
+        PIO_WORKITEM item = IoAllocateWorkItem(x.Fdo);
+        memset(&p, 0, sizeof(p));
+        p.X = &x;
+        p.Irp = powerIrp(PowerDeviceD3);
+        IoQueueWorkItem(item, powerFromWork, DelayedWorkQueue, &p);
+        K_Settle();
+        CHECK(p.Done && p.Status == STATUS_PENDING);
+        CHECK(p.Irp->Completed == 1 && p.Irp->IoStatus.Status == STATUS_SUCCESS && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+        IoFreeWorkItem(item);
+        K_FreeIrp(p.Irp);
+    }
+    mini.PowerFromLow = 0;
+    removeDev(&x);
+    finish(&x, "power: from a work item");
+
+    /* A device below with DO_POWER_PAGABLE: the FDO has it too. */
+    begin(&x, 1, 0);
+    x.Pdo->Flags |= DO_POWER_PAGABLE;
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(x.Fdo->Flags & DO_POWER_PAGABLE);
+    removeDev(&x);
+    finish(&x, "power: pagable");
 }
 
 /* Reads and writes: their checks, the MDL chain, the mapping, the copies. */
@@ -1901,21 +2004,41 @@ static void lowerDriver(void)
 {
     DEV x;
     PIRP irp;
+    int pass;
     /* The start passed down: the driver below answers later, the class waits for it. */
     begin(&x, 1, 0);
     CHECK(addDev(&x) == STATUS_SUCCESS);
     lower.Mode = 1;
     CHECK(startDev(&x) == STATUS_SUCCESS && x.D->Started);
     /* The power-up passed down first and waited for, then the SRB. */
-    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
-    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
-    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD0;
-    CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
+    irp = powerIrp(PowerDeviceD0);
+    CHECK(sendNow(x.Fdo, irp) == STATUS_PENDING);
+    K_Settle();
+    CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS);
     K_FreeIrp(irp);
-    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1 && K_PoSetState == 1);
     lower.Mode = 0;
     removeDev(&x);
     finish(&x, "lower driver: pending");
+
+    /* A power-up the driver below fails, at once and later: completed with its status, and neither the minidriver
+     * nor the power manager is told of a power state the device did not reach. */
+    for (pass = 0; pass < 2; ++pass) {
+        begin(&x, 1, 0);
+        CHECK(addDev(&x) == STATUS_SUCCESS);
+        CHECK(startDev(&x) == STATUS_SUCCESS);
+        lower.Mode = pass ? 1 : 2; lower.Status = STATUS_UNSUCCESSFUL;
+        irp = powerIrp(PowerDeviceD0);
+        CHECK(sendNow(x.Fdo, irp) == STATUS_PENDING);
+        K_Settle();
+        lower.Mode = 0; lower.Status = STATUS_SUCCESS;
+        CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_UNSUCCESSFUL && irp->CompletedBy == completionThread);
+        CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 0);
+        CHECK(K_PoSetState == 0 && K_PoStartNext == 1);
+        K_FreeIrp(irp);
+        removeDev(&x);
+        finish(&x, pass ? "lower driver: power-up fails later" : "lower driver: power-up fails");
+    }
 
     /* The driver below refuses the start: nothing is sent to the minidriver. */
     begin(&x, 1, 0);
@@ -1928,18 +2051,14 @@ static void lowerDriver(void)
     finish(&x, "lower driver: refuses");
 }
 
-/* What the test shows of the image that is not yet put right: run only by name, "known". Each is reported as reproduced or not. */
-static void knownIssues(void)
+/* A create that has the FDO and has not yet been counted in, kept there while a removal runs to its end and the
+ * device's record is freed: it is counted in on the FDO's extension, which the device object keeps, finds the device
+ * gone and is refused, never touching the record (record 0033, section 3.11). */
+static void createVsRemoval(void)
 {
     DEV x;
     ASYNC cr;
     KT *creator;
-    PIRP irp;
-    unsigned before;
-    int reproduced;
-
-    /* A create has the device record from the FDO's extension, and is counted in only by its first interlocked
-     * operation: a removal that runs to its end in between frees the record under it. */
     begin(&x, 1, 0);
     CHECK(addDev(&x) == STATUS_SUCCESS);
     CHECK(startDev(&x) == STATUS_SUCCESS);
@@ -1949,53 +2068,15 @@ static void knownIssues(void)
     K_PreemptThread = creator; K_PreemptAt = 1; K_PreemptSuspend = 1; K_PreemptSeen = 0;
     K_Settle();
     K_PreemptAt = 0; K_PreemptThread = NULL;
+    CHECK(K_Suspended == creator && !cr.Done);
     removeDev(&x);
     K_Settle();
-    before = K_Violations;
+    CHECK(K_Ended(completionThread) && K_PoolLive() == 1);  /* the record freed; the driver's extension is left */
     K_Resume(creator);
     K_Settle();
-    reproduced = K_Violations > before;
-    printf("known issue 1, a create counted in after the removal freed the device record: %s\n", reproduced ? "reproduced" : "not reproduced");
-    K_Violations = violationsAtStart;
-    if (cr.File) closeFile(&x, cr.File);
-    finish(&x, "known 1");
-
-    /* A device power request can come at DISPATCH_LEVEL; the class waits for the minidriver's SRB in it. */
-    begin(&x, 1, 0);
-    CHECK(addDev(&x) == STATUS_SUCCESS);
-    CHECK(startDev(&x) == STATUS_SUCCESS);
-    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
-    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
-    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD3;
-    before = K_Violations;
-    {
-        KIRQL o;
-        KeRaiseIrql(DISPATCH_LEVEL, &o);
-        K_Send(x.Fdo, irp);
-        KeLowerIrql(o);
-    }
-    reproduced = K_Violations > before;
-    printf("known issue 2, a device power request at DISPATCH_LEVEL waits for an SRB: %s\n", reproduced ? "reproduced" : "not reproduced");
-    K_Violations = violationsAtStart;
-    K_FreeIrp(irp);
-    removeDev(&x);
-    finish(&x, "known 2");
-
-    /* A power-up the driver below fails is still told to the minidriver as a power-up. */
-    begin(&x, 1, 0);
-    CHECK(addDev(&x) == STATUS_SUCCESS);
-    CHECK(startDev(&x) == STATUS_SUCCESS);
-    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
-    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
-    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD0;
-    lower.Mode = 2; lower.Status = STATUS_UNSUCCESSFUL;
-    K_Send(x.Fdo, irp);
-    lower.Mode = 0;
-    reproduced = countCmd(WKS_SRB_CHANGE_POWER_STATE) != 0;
-    printf("known issue 3, a power-up the driver below failed is sent to the minidriver: %s\n", reproduced ? "reproduced" : "not reproduced");
-    K_FreeIrp(irp);
-    removeDev(&x);
-    finish(&x, "known 3");
+    CHECK(cr.Done && cr.Status == STATUS_DEVICE_REMOVED && cr.File == NULL);
+    CHECK(x.Fdo->Deleted && extOf(x.Fdo)->Active == 0);
+    finish(&x, "create against removal");
 }
 
 static void lateCreates(void)
@@ -2013,6 +2094,7 @@ static const CASE cases[] = {
     { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },
     { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
     { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
+    { "createVsRemoval", createVsRemoval },
 };
 
 int main(int argc, char **argv)
@@ -2022,7 +2104,6 @@ int main(int argc, char **argv)
     if (argc > 1) {
         for (a = 1; a < argc; ++a) {
             int found = 0;
-            if (!strcmp(argv[a], "known")) { knownIssues(); continue; }
             for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
                 if (!strcmp(argv[a], cases[i].Name)) { cases[i].Run(); found = 1; }
             if (!found) { printf("no case %s\n", argv[a]); return 2; }
