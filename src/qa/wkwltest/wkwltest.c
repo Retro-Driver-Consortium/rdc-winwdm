@@ -165,7 +165,7 @@ static NTSTATUS getDescriptor(WKWL_ADAPTER *a, UCHAR type, UCHAR index, USHORT l
  * (class 0Ah) that has a bulk IN and a bulk OUT endpoint; the string index of
  * its MAC address (the Ethernet networking functional descriptor, 24h 0Fh). */
 typedef struct {
-    UCHAR Control, ControlEndpoints, Data, DataSetting, MacString;
+    UCHAR Control, ControlEndpoints, Data, DataIdleEndpoints, DataSetting, MacString;
 } WKWL_CDC;
 
 static int findCdc(const UCHAR *c, ULONG length, WKWL_CDC *f)
@@ -189,6 +189,10 @@ static int findCdc(const UCHAR *c, ULONG length, WKWL_CDC *f)
                 haveControl = 1;
                 f->Control = number;
                 f->ControlEndpoints = d[4];
+            } else if (d[5] == 0x0A && d[3] == 0) {
+                /* The data interface's idle alternate setting (no bulk
+                 * pipes), selected with the configuration first. */
+                f->DataIdleEndpoints = d[4];
             } else if (d[5] == 0x0A && d[4] == 2) {
                 inData = 1;
                 bulkIn = bulkOut = 0;
@@ -234,16 +238,23 @@ static int readMac(WKWL_ADAPTER *a, UCHAR index, UCHAR mac[6])
     return 1;
 }
 
+/* The configuration with the control interface and the data interface's
+ * idle alternate setting, then the data interface's alternate setting with
+ * the bulk pipes, as the rdcutnet shape selects them (record 0039, section
+ * 7.2): a SELECT_INTERFACE, not the configuration request alone, is what
+ * reliably gives the bulk pipes of a composite device. */
 static NTSTATUS selectCdc(WKWL_ADAPTER *a, PUSB_CONFIGURATION_DESCRIPTOR cd, const WKWL_CDC *f)
 {
     ULONG controlSize = GET_USBD_INTERFACE_SIZE(f->ControlEndpoints);
-    ULONG dataSize = GET_USBD_INTERFACE_SIZE(2);
-    ULONG size = sizeof(struct _URB_SELECT_CONFIGURATION) - sizeof(USBD_INTERFACE_INFORMATION) + controlSize + dataSize;
+    ULONG idleSize = GET_USBD_INTERFACE_SIZE(f->DataIdleEndpoints);
+    ULONG size;
+    USBD_CONFIGURATION_HANDLE config;
     PURB urb = NULL;
     PUSBD_INTERFACE_INFORMATION in;
     NTSTATUS st;
     ULONG i;
     if (f->ControlEndpoints > 2) return STATUS_NOT_SUPPORTED;
+    size = sizeof(struct _URB_SELECT_CONFIGURATION) - sizeof(USBD_INTERFACE_INFORMATION) + controlSize + idleSize;
     if (NdisAllocateMemoryWithTag((PVOID *)&urb, size, WKWL_TAG) != NDIS_STATUS_SUCCESS)
         return STATUS_INSUFFICIENT_RESOURCES;
     zero(urb, size);
@@ -255,9 +266,24 @@ static NTSTATUS selectCdc(WKWL_ADAPTER *a, PUSB_CONFIGURATION_DESCRIPTOR cd, con
     in->NumberOfPipes = f->ControlEndpoints;
     for (i = 0; i < in->NumberOfPipes; ++i) in->Pipes[i].MaximumTransferSize = WKWL_PIPE_MAX;
     in = (PUSBD_INTERFACE_INFORMATION)((PUCHAR)in + controlSize);
-    in->Length = (USHORT)dataSize;
+    in->Length = (USHORT)idleSize;
     in->InterfaceNumber = f->Data;
-    in->AlternateSetting = f->DataSetting;
+    in->AlternateSetting = 0;
+    in->NumberOfPipes = f->DataIdleEndpoints;
+    for (i = 0; i < in->NumberOfPipes; ++i) in->Pipes[i].MaximumTransferSize = WKWL_PIPE_MAX;
+    st = callUsb(a, urb);
+    config = urb->UrbSelectConfiguration.ConfigurationHandle;
+    NdisFreeMemory(urb, size, 0);
+    if (!NT_SUCCESS(st) || f->DataSetting == 0) {
+        return NT_SUCCESS(st) ? STATUS_DEVICE_CONFIGURATION_ERROR : st;
+    }
+    size = sizeof(struct _URB_SELECT_INTERFACE) - sizeof(USBD_INTERFACE_INFORMATION) + GET_USBD_INTERFACE_SIZE(2);
+    urb = NULL;
+    if (NdisAllocateMemoryWithTag((PVOID *)&urb, size, WKWL_TAG) != NDIS_STATUS_SUCCESS)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    zero(urb, size);
+    UsbBuildSelectInterfaceRequest(urb, (USHORT)size, config, f->Data, f->DataSetting);
+    in = &urb->UrbSelectInterface.Interface;
     in->NumberOfPipes = 2;
     for (i = 0; i < 2; ++i) in->Pipes[i].MaximumTransferSize = WKWL_PIPE_MAX;
     st = callUsb(a, urb);
