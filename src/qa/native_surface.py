@@ -349,15 +349,17 @@ def read_common(path):
     return rows
 
 
-def verify_common(path):
-    """The tracked common file: its form, its order and its counts."""
+def verify_common(path, wanted=None):
+    """The tracked common file: its form, its order and its counts (by
+    default those of COMMON_COUNTS; the self-test gives its own)."""
+    wanted = COMMON_COUNTS if wanted is None else wanted
     rows = read_common(path)
     if rows != sorted(rows):
         raise TableError("%s: not ascending" % path)
     counts = {m: sum(1 for r in rows if r[0] == m) for m in COMMON_MODULES}
     for m in COMMON_MODULES:
-        if counts[m] != COMMON_COUNTS[m]:
-            raise TableError("%s: %d %s rows, wanted %d" % (path, counts[m], m, COMMON_COUNTS[m]))
+        if counts[m] != wanted[m]:
+            raise TableError("%s: %d %s rows, wanted %d" % (path, counts[m], m, wanted[m]))
     return len(rows)
 
 
@@ -503,14 +505,17 @@ def selftest_common(t):
         return "read_common took %s" % what
     with open(out, "w", newline="") as f:
         f.write("ntoskrnl.exe IoA\r\nhal.dll KfA\r\n")      # not ascending
+    one_each = {"ntoskrnl.exe": 1, "hal.dll": 1}
     try:
-        verify_common(out)
+        verify_common(out, one_each)
     except TableError:
         pass
     else:
         return "verifycommon took a file not ascending"
     with open(out, "w", newline="") as f:
         f.write("hal.dll KfA\r\nntoskrnl.exe IoA\r\n")      # ascending, wrong counts
+    if verify_common(out, one_each) != 2:
+        return "verifycommon refused an ascending file of the counts given"
     try:
         verify_common(out)
     except TableError:

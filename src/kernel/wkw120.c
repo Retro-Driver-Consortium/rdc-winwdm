@@ -406,12 +406,28 @@ typedef struct {
     PIO_COMPLETION_ROUTINE Routine;
     PVOID Context;
     PDEVICE_OBJECT Device;
+    BOOLEAN OnSuccess, OnError, OnCancel;
 } WK_W120_COMPLETION;
 
+/* Installed for every outcome, so that the context and the device's
+ * reference are always given back; the driver's routine runs only for the
+ * outcomes it asked for, and for the others the wrapper does what the I/O
+ * manager does when it skips a routine: the pending mark carried up. */
 static NTSTATUS WkW120Completion(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     WK_W120_COMPLETION *completion = context;
-    NTSTATUS status = completion->Routine(device, irp, completion->Context);
+    NTSTATUS status = STATUS_SUCCESS;
+    BOOLEAN run;
+    if (irp->Cancel)
+        run = completion->OnCancel;
+    else if (NT_SUCCESS(irp->IoStatus.Status))
+        run = completion->OnSuccess;
+    else
+        run = completion->OnError;
+    if (run)
+        status = completion->Routine(device, irp, completion->Context);
+    else if (irp->PendingReturned)
+        IoMarkIrpPending(irp);
     ObfDereferenceObject(completion->Device);
     ExFreePool(completion);
     return status;
@@ -431,8 +447,11 @@ static NTSTATUS NTAPI W120_IoSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP 
     completion->Routine = routine;
     completion->Context = context;
     completion->Device = device;
+    completion->OnSuccess = success;
+    completion->OnError = error;
+    completion->OnCancel = cancel;
     ObfReferenceObject(device);
-    IoSetCompletionRoutine(irp, WkW120Completion, completion, success, error, cancel);
+    IoSetCompletionRoutine(irp, WkW120Completion, completion, TRUE, TRUE, TRUE);
     return STATUS_SUCCESS;
 }
 
@@ -919,13 +938,19 @@ VOID NTAPI WkW120SetOptions(ULONG options)
         WkW120Options = options;
 }
 
+/* The VxD calls it once, after the library's tables are in and so after
+ * WkW120Initialize (record 0042, section 4.9): it is not frozen by the
+ * initialization as the two setters are. The first call publishes; the
+ * snapshot is filled before its address is stored by one interlocked
+ * operation, which a second call finds taken and leaves alone. */
+static LONG WkW120RegisteredTaken;
 VOID NTAPI WkW120SetRegistered(const WK_W120_REGISTERED *names, ULONG count)
 {
-    if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN) {
-        WkW120Registered.Names = names;
-        WkW120Registered.Count = count;
-        (void)WK_XCHG_PTR(&WkW120RegisteredPtr, &WkW120Registered);
-    }
+    if (WK_CMPXCHG(&WkW120RegisteredTaken, 1, 0) != 0)
+        return;
+    WkW120Registered.Names = names;
+    WkW120Registered.Count = count;
+    (void)WK_XCHG_PTR(&WkW120RegisteredPtr, &WkW120Registered);
 }
 
 /* Serialized and idempotent: the first caller runs, a caller seeing RUNNING

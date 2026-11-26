@@ -298,6 +298,35 @@ static void everyName(void)
         CHECK(W120Target[i] != NULL);
 }
 
+/* A name of the table that nothing implements: the initialization fails
+ * and stays failed, and no address is stored for it. */
+static void noImplementation(void)
+{
+    const char *kept = WkW120Table[0].Name;
+    ULONG form0 = WkW120Table[0].Form;
+    WkW120Table[0].Name = "WkW120NoSuchName";
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    WkW120Table[0].Form = form0 ? 0 : 1;
+    WkW120State = 0;
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    WkW120Table[0].Name = kept;
+    WkW120Table[0].Form = form0;
+    WkW120State = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+}
+
+/* The depth as the 32-bit header lays it out (Next in the low 32 bits, then
+ * Depth, then Sequence), which the host's own SLIST_HEADER does not. */
+static USHORT depthOf(const SLIST_HEADER *head)
+{
+    USHORT depth;
+    memcpy(&depth, (const unsigned char *)head + 4, sizeof(depth));
+    return depth;
+}
+
 static void slist(void)
 {
     typedef PSLIST_ENTRY (NTAPI *POP)(PSLIST_HEADER);
@@ -328,13 +357,19 @@ static void slist(void)
     WkW120Cx8 = 0;
     CHECK(pop(&head) == NULL);
     CHECK(push(&head, a) == NULL);
+    CHECK(depthOf(&head) == 1);
     CHECK(push(&head, b) == a);
+    CHECK(depthOf(&head) == 2);
     CHECK(pop(&head) == b);
+    CHECK(depthOf(&head) == 1);
     CHECK(pop(&head) == a);
+    CHECK(depthOf(&head) == 0);
     CHECK(pop(&head) == NULL);
     WkW120Cx8 = 1;
     CHECK(push(&head, c) == NULL);
+    CHECK(depthOf(&head) == 1);
     CHECK(push(&head, b) == c);
+    CHECK(depthOf(&head) == 2);
     CHECK(pop(&head) == b);
     CHECK(pop(&head) == c);
     CHECK(pop(&head) == NULL);
@@ -403,6 +438,20 @@ static void completionContext(void)
     CHECK(next->CompletionRoutine != NULL && next->Context != NULL);
     CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
     CHECK(innerCalls == 1 && innerContext == (PVOID)0x33 && refs(device) == 0);
+    /* Asked for success only, the IRP failing: the routine is not run, the
+     * context and the reference still go, the pending mark carried up. */
+    innerCalls = 0;
+    CHECK(((SET)form("IoSetCompletionRoutineEx"))(device, irp, inner, (PVOID)0x34, TRUE, FALSE, FALSE) == STATUS_SUCCESS);
+    CHECK(refs(device) == 1);
+    next = IoGetNextIrpStackLocation(irp);
+    CHECK((next->Control & (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL)) ==
+          (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL));
+    irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
+    irp->PendingReturned = TRUE;
+    IoGetCurrentIrpStackLocation(irp)->Control = 0;
+    CHECK(next->CompletionRoutine(device, irp, next->Context) == STATUS_SUCCESS);
+    CHECK(innerCalls == 0 && refs(device) == 0);
+    CHECK(IoGetCurrentIrpStackLocation(irp)->Control & SL_PENDING_RETURNED);
     free(irp);
     freeDevice(device);
 }
@@ -468,7 +517,6 @@ static void verifySuite(void)
     suiteBytes = sizeof(suiteEnterprise) + sizeof(WCHAR);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(NULL, 0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(0x2));
     WkW120State = 0;
@@ -520,8 +568,32 @@ static void lookup(void)
     RtlInitUnicodeString(&absent, sAbsent);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(regs, 2);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    /* Before the VxD publishes what it registered, only the common table:
+     * not the supplement's own names, which on 98 the VxD registers. */
+    CHECK(lookup(&common) == slotExFreePool);
+    CHECK(lookup(&reg) == NULL);
+    {
+        ULONG i;
+        int seen = 0;
+        for (i = 0; i < WkW120Count && !seen; ++i)
+            if (WkW120Table[i].In2000) {
+                WCHAR wide[64];
+                UNICODE_STRING own;
+                ULONG j;
+                for (j = 0; WkW120Table[i].Name[j] && j < 63; ++j)
+                    wide[j] = (WCHAR)WkW120Table[i].Name[j];
+                wide[j] = 0;
+                RtlInitUnicodeString(&own, wide);
+                CHECK(lookup(&own) == NULL);
+                seen = 1;
+            }
+        CHECK(seen);
+    }
+    /* Published after the initialization, as the VxD does; a second call
+     * changes nothing. */
+    WkW120SetRegistered(regs, 2);
+    WkW120SetRegistered(regs, 1);
     CHECK(lookup(&common) == slotExFreePool);
     CHECK(lookup(&reg) == (PVOID)0x7000);
     CHECK(lookup(&reg2) == (PVOID)0x7100);
@@ -551,7 +623,6 @@ static void initStates(void)
     CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
-    WkW120SetRegistered(NULL, 0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
@@ -559,6 +630,7 @@ int main(void)
 {
     alarm(60);
     everyName();
+    noImplementation();
     slist();
     workItem();
     completionContext();
