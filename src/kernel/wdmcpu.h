@@ -1,7 +1,7 @@
 /* What ExIsProcessorFeaturePresent answers from (design record 0040, section
  * 3.3; record 0042, section 3.4): the CPUID leaves and CR4 gathered once by
  * each backend's own hook, and the pure test over them, shared by both
- * backends (WDMHOST.SYS and WINWDM.386) and host-tested once.
+ * backends (WDMHOST.SYS and WINWDM.386) and host-tested once (wdmcpu_test).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
