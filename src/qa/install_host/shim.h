@@ -146,7 +146,7 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
 
 /* The driver and Program Manager registration install.c calls. */
-BOOL WkGroup(HWND w, const char *dir, BOOL install);
+BOOL WkGroup(HWND w, const char *dir, BOOL install, BOOL wpa);
 BOOL WkService(const char *path, BOOL install);
 BOOL WkEditVxd(const char *path, BOOL install);
 

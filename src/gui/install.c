@@ -2,7 +2,7 @@
 #include "wkrt.h"
 #include <string.h>
 
-extern BOOL WkGroup(HWND,const char *,BOOL);
+extern BOOL WkGroup(HWND,const char *,BOOL,BOOL);
 #ifdef _WIN32
 #define KERNEL_FILE "WINWDM.SYS"
 #else
@@ -266,7 +266,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
     }
 #endif
     registered=driverChange(driver,TRUE);
-    if (!registered || !WkGroup(w,dir,TRUE)) goto failed;
+    if (!registered || !WkGroup(w,dir,TRUE,wpa)) goto failed;
 #ifdef WK_NDIS
     if (ndis) {
         /* The translators are installed by the system's network setup from
@@ -278,7 +278,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
 #endif
     return TRUE;
 failed:
-    if (registered) { WkGroup(w,dir,FALSE); if (!driverChange(driver,FALSE))
+    if (registered) { WkGroup(w,dir,FALSE,FALSE); if (!driverChange(driver,FALSE))
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
 #ifdef WK_NDIS
     /* The host goes first and its failure keeps the marker, the INF and the
@@ -365,7 +365,7 @@ BOOL WkUninstall(HWND w)
     wsprintf(to,"%s\\NDIS",dir);
     rmdir(to);
 #endif
-    if (!WkGroup(w,dir,FALSE)) return error(w,"Program Manager could not remove the kit group.");
+    if (!WkGroup(w,dir,FALSE,FALSE)) return error(w,"Program Manager could not remove the kit group.");
     for (i=0;i<3;++i) {
         wsprintf(to,"%s\\%s",dir,files[i]);
         if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");

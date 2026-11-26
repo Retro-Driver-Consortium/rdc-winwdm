@@ -87,6 +87,12 @@ static char appearWhen[PATH_CAP];
 static char appearFile[PATH_CAP];
 static int driverCalls, groupCalls;
 static int failures;
+/* The group items WkGroup's mock was asked for: INFO and Uninstall always,
+ * the Wireless networks window only with the WPA component, and the whole
+ * group's deletion on removal. */
+#define GROUP_ITEMS 8
+static char groupItems[GROUP_ITEMS][PATH_CAP];
+static int groupItemCount;
 #ifdef WK_WPA
 /* The WPA component's helpers (execWait and regDeleteTree) over models: the
  * subprocess is a recorded command answering execFail, or execFailUnreg for
@@ -124,6 +130,14 @@ static int startsWithFold(const char *text,const char *prefix)
         ++text; ++prefix;
     }
     return 1;
+}
+
+/* Whether a group item was asked for in this run. */
+static int groupAsked(const char *item)
+{
+    int i;
+    for (i=0;i<groupItemCount;++i) if (samePath(groupItems[i],item)) return 1;
+    return 0;
 }
 
 #ifdef WK_NDIS
@@ -192,7 +206,7 @@ static void reset(void)
     failWriteName[0]=0; failMkdirName[0]=0;
     failRemoveName[0]=0; failMoveName[0]=0;
     appearWhen[0]=0; appearFile[0]=0;
-    driverCalls=0; groupCalls=0;
+    driverCalls=0; groupCalls=0; groupItemCount=0;
     for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
     seedFile("C:\\KIT\\SETUP.EXE");
     seedFile("C:\\KIT\\WINWDM.SYS");
@@ -570,10 +584,15 @@ BOOL WkEditVxd(const char *path,BOOL install)
     return failService ? FALSE : TRUE;
 }
 
-BOOL WkGroup(HWND w,const char *dir,BOOL install)
+BOOL WkGroup(HWND w,const char *dir,BOOL install,BOOL wpa)
 {
     (void)w; (void)dir;
     ++groupCalls;
+    if (install) {
+        logPath(groupItems[groupItemCount++],"WINWDM Info");
+        logPath(groupItems[groupItemCount++],"Uninstall WINWDM");
+        if (wpa) logPath(groupItems[groupItemCount++],"Wireless networks");
+    } else logPath(groupItems[groupItemCount++],"DeleteGroup(WINWDM)");
     return (install && failGroup) ? FALSE : TRUE;
 }
 
@@ -650,6 +669,7 @@ static void caseSucceeds(void)
     check(goneCount==0,"nothing is removed");
     check(kitFilesExist(),"the kit files and marker are in place");
     check(!findDir(NDISDIR),"no NDIS folder is made");
+    check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
 }
 
 #ifdef WK_NDIS
@@ -825,6 +845,7 @@ static void caseSucceedsNdis(void)
     check(findFile(HOSTFILE)!=0,"the host is in the DRIVERS folder");
     check(messageCount==1 && strstr(messages[0].path,"Network")!=0,
           "one message says how to add the adapter");
+    check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
 }
 #else
 static void caseNdisFlagIgnoredFails(void)
@@ -878,6 +899,8 @@ static void caseRollbackWpaDeletesKey(void)
     check(regDeleteCalls==2 && regPresent==0,"the Supplicant key and its subkey are deleted");
     check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
           "the WPA programs are taken back");
+    check(groupAsked("Wireless networks"),"the Wireless networks item was asked for with the component");
+    check(groupAsked("DeleteGroup(WINWDM)"),"the group is removed on rollback");
     check(!findFile(KITDIR "\\KIT.ID"),"the marker is removed");
 }
 
@@ -903,6 +926,7 @@ static void caseSucceedsWpa(void)
     check(execCalls==1,"reg ran once");
     check(findFile(NDISDIR "\\WKWPA.EXE") && findFile(NDISDIR "\\WKWPASVC.EXE"),
           "the WPA programs are in the NDIS folder");
+    check(groupAsked("Wireless networks"),"the Wireless networks item is in the group");
 }
 
 static void caseUninstallWpa(void)
