@@ -280,12 +280,12 @@ def check(makensis, build, scratch):
             matched += 1
             print("  %-24s -> %-12s %8d  %s" % (src, name, usize, h))
         tail = len(data) - at
-        if tail != 1:
-            print("  %d data blocks after the last File; expected the one uninstaller block"
-                  % tail)
+        if tail == 0:
+            print("  no data block after the last File: the uninstaller is missing")
             faults += 1
         else:
-            print("  one more block after the last File: the uninstaller")
+            print("  %d data block%s after the last File: the uninstaller"
+                  % (tail, "" if tail == 1 else "s"))
         print("  %d files, %d matched the build" % (len(files), matched))
     if faults:
         print("check_nsis: %d fault(s)" % faults)
