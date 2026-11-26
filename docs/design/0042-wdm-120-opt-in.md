@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Questions 512 to 519.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its settings, approximations, gates, interfaces and readings were mended. Questions 512 to 519 are decided by the recommended option under the maintainers' standing instruction.
 
 **Roadmap:** task 1.5 (WDM 1.20).
 
