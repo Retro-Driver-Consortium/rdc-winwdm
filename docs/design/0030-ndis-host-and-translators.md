@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 203 to 214, and 223 to 230, 248 to 250, 261, 262 and 265 of the host's work loop (sections 3.3, 3.4, 3.4a to 3.4c, 3.9), and 266 to 272 of the Windows 95 translator (sections 3.5, 3.7 and 3.8), and 274 to 281 of the NT translators (section 3.7a), and 285 to 290 (sections 3.7, 3.7a, 3.8 and 3.9), are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the gaps it found were mended in the code and the record and questions 285 to 290 added (`AGENTS.md`, "How work is done"). Questions 203 to 214, and 223 to 230, 248 to 250, 261, 262 and 265 of the host's work loop (sections 3.3, 3.4, 3.4a to 3.4c, 3.9), and 266 to 272 of the Windows 95 translator (sections 3.5, 3.7 and 3.8), and 274 to 281 of the NT translators (section 3.7a), and 285 to 290 (sections 3.7, 3.7a, 3.8 and 3.9), are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
 
 ## 1. What this record is
 
