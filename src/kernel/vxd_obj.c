@@ -852,7 +852,95 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
     WkPlatDebug(text);
 }
 
-/* NT stops here; so does the VxD, with the code on the debug port. */
+/* Bug check callbacks (WDM 1.20's KeRegisterBugCheckCallback and its
+ * removal; NT 3.5 and later export them): a list of the drivers' records,
+ * walked by KeBugCheckEx after its line, before it stops. The record is the
+ * DDK's KBUGCHECK_CALLBACK_RECORD (ntddk.h of the Windows 2000 DDK: facts
+ * only), in the driver's memory; its checksum, the sum of the routine, the
+ * buffer, the length and the component, is checked before a call, so that a
+ * record overwritten since is passed over, and a list whose links are broken
+ * is left there. */
+typedef VOID (NTAPI *WK_BUGCHECK_ROUTINE)(PVOID buffer, ULONG length);
+typedef struct {
+    LIST_ENTRY Entry;
+    WK_BUGCHECK_ROUTINE CallbackRoutine;
+    PVOID Buffer;
+    ULONG Length;
+    PUCHAR Component;
+    ULONG_PTR Checksum;
+    UCHAR State;
+} WK_BUGCHECK_RECORD;
+#define WK_BUFFER_EMPTY    0
+#define WK_BUFFER_INSERTED 1
+#define WK_BUFFER_STARTED  2
+#define WK_BUFFER_FINISHED 3
+
+static LIST_ENTRY bugCheckRecords = { &bugCheckRecords, &bugCheckRecords };
+
+static ULONG_PTR bugCheckSum(const WK_BUGCHECK_RECORD *record)
+{
+    return (ULONG_PTR)record->CallbackRoutine + (ULONG_PTR)record->Buffer + (ULONG_PTR)record->Length +
+           (ULONG_PTR)record->Component;
+}
+
+static BOOLEAN NTAPI keRegisterBugCheckCallback(WK_BUGCHECK_RECORD *record, WK_BUGCHECK_ROUTINE routine,
+    PVOID buffer, ULONG length, PUCHAR component)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN done = FALSE;
+    /* KeInitializeCallbackRecord leaves it empty; one inserted already is not
+     * inserted twice. */
+    if (record->State == WK_BUFFER_EMPTY) {
+        record->CallbackRoutine = routine;
+        record->Buffer = buffer;
+        record->Length = length;
+        record->Component = component;
+        record->Checksum = bugCheckSum(record);
+        record->State = WK_BUFFER_INSERTED;
+        record->Entry.Flink = &bugCheckRecords;
+        record->Entry.Blink = bugCheckRecords.Blink;
+        bugCheckRecords.Blink->Flink = &record->Entry;
+        bugCheckRecords.Blink = &record->Entry;
+        done = TRUE;
+    }
+    WkPlatRestore(token);
+    return done;
+}
+
+static BOOLEAN NTAPI keDeregisterBugCheckCallback(WK_BUGCHECK_RECORD *record)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN done = FALSE;
+    if (record->State == WK_BUFFER_INSERTED) {
+        record->Entry.Blink->Flink = record->Entry.Flink;
+        record->Entry.Flink->Blink = record->Entry.Blink;
+        record->State = WK_BUFFER_EMPTY;
+        done = TRUE;
+    }
+    WkPlatRestore(token);
+    return done;
+}
+
+/* With interrupts masked, as HIGH_LEVEL is on NT. A routine that faults is
+ * not caught here: its record stays started, and the machine stops in it. */
+static VOID bugCheckCallbacks(VOID)
+{
+    PLIST_ENTRY at = bugCheckRecords.Flink, last = &bugCheckRecords;
+    while (at != &bugCheckRecords) {
+        WK_BUGCHECK_RECORD *record = (WK_BUGCHECK_RECORD *)at;    /* Entry is first */
+        if (record->Entry.Blink != last) return;
+        if (record->State == WK_BUFFER_INSERTED && record->Checksum == bugCheckSum(record)) {
+            record->State = WK_BUFFER_STARTED;
+            record->CallbackRoutine(record->Buffer, record->Length);
+            record->State = WK_BUFFER_FINISHED;
+        }
+        last = at;
+        at = at->Flink;
+    }
+}
+
+/* NT stops here; so does the VxD, with the code on the debug port, after the
+ * drivers' bug check callbacks. */
 static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4)
 {
     char line[96];
@@ -867,9 +955,14 @@ static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR
     put(&out, '\r'); put(&out, '\n');
     line[out.Used] = 0;
     WkPlatDebug(line);
+    {
+        ULONG token = WkPlatDisable();
+        bugCheckCallbacks();
 #ifndef WK_HOST_TEST
-    for (;;) ;
+        for (;;) ;
 #endif
+        WkPlatRestore(token);
+    }
 }
 
 static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
@@ -896,6 +989,8 @@ const WK_EXPORT WkObjectExports[] = {
     { "RtlAssert", (PVOID)rtlAssert },
     { "KeBugCheckEx", (PVOID)keBugCheckEx },
     { "KeBugCheck", (PVOID)keBugCheck },
+    { "KeRegisterBugCheckCallback", (PVOID)keRegisterBugCheckCallback },
+    { "KeDeregisterBugCheckCallback", (PVOID)keDeregisterBugCheckCallback },
     { "KeNumberProcessors", (PVOID)&numberProcessors },
     { NULL, NULL }
 };

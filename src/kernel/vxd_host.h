@@ -359,6 +359,9 @@ typedef struct {
     ULONG SystemPowerState;
     BOOLEAN Deleted;
     BOOLEAN ShutdownNotify;
+    UCHAR StartIoFlags;                /* IoSetStartIoAttributes's, and a deferred start's (vxd_wdm.c) */
+    LONG StartIoCount;                 /* starts running for a deferred StartIo */
+    ULONG StartIoKey;                  /* the key of a deferred start */
 } WK_DEVICE_EXTRA;
 WK_DEVICE_EXTRA *WkIoExtra(PDEVICE_OBJECT device);   /* NULL when stage 2 did not make it */
 PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's stack */

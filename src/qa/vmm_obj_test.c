@@ -48,6 +48,27 @@ static int notified;
 static PVOID lastContext, lastA1;
 static VOID onNotify(PVOID context, PVOID a1, PVOID a2) { (void)a2; ++notified; lastContext = context; lastA1 = a1; }
 
+/* KBUGCHECK_CALLBACK_RECORD as the DDK lays it out. */
+typedef struct {
+    LIST_ENTRY Entry;
+    VOID (*CallbackRoutine)(PVOID, ULONG);
+    PVOID Buffer;
+    ULONG Length;
+    PUCHAR Component;
+    ULONG_PTR Checksum;
+    UCHAR State;
+} BUGCHECK_RECORD;
+typedef BOOLEAN (*REGISTER_BUGCHECK)(BUGCHECK_RECORD *, VOID (*)(PVOID, ULONG), PVOID, ULONG, PUCHAR);
+typedef BOOLEAN (*DEREGISTER_BUGCHECK)(BUGCHECK_RECORD *);
+static int bugCalls[3];
+static ULONG bugLength[3];
+static VOID onBugCheck(PVOID buffer, ULONG length)
+{
+    int i = *(int *)buffer;
+    ++bugCalls[i];
+    bugLength[i] = length;
+}
+
 static void format(char *out, size_t size, const char *fmt, ...)
 {
     va_list a;
@@ -248,12 +269,39 @@ int main(void)
         blocksOut -= 6 * 4;            /* NT's own six stay too */
     }
 
+    /* Bug check callbacks: registered once each, removed once, called by
+     * KeBugCheckEx in the order registered after its line (the host build
+     * returns where the VxD stops), a record overwritten since passed over. */
+    {
+        static int ids[3] = { 0, 1, 2 };
+        static UCHAR component[] = "WKTEST";
+        REGISTER_BUGCHECK reg = (REGISTER_BUGCHECK)find("KeRegisterBugCheckCallback");
+        DEREGISTER_BUGCHECK dereg = (DEREGISTER_BUGCHECK)find("KeDeregisterBugCheckCallback");
+        BUGCHECK_RECORD r[3];
+        memset(r, 0, sizeof(r));
+        CHECK(reg(&r[0], onBugCheck, &ids[0], 10, component) && r[0].State == 1);
+        CHECK(!reg(&r[0], onBugCheck, &ids[0], 10, component));
+        CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component) && reg(&r[2], onBugCheck, &ids[2], 12, component));
+        CHECK(dereg(&r[1]) && r[1].State == 0 && !dereg(&r[1]));
+        r[2].Length = 99;              /* overwritten: its checksum no longer agrees */
+        debugText[0] = 0;
+        ((VOID (*)(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR))find("KeBugCheckEx"))(0x7f, 1, 2, 3, 4);
+        CHECK(strstr(debugText, "KeBugCheckEx 0000007F") != NULL);
+        CHECK(bugCalls[0] == 1 && bugLength[0] == 10 && r[0].State == 3);
+        CHECK(!bugCalls[1] && !bugCalls[2] && r[2].State == 1);
+        CHECK(!dereg(&r[0]) && dereg(&r[2]));     /* finished is no longer inserted */
+        CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component));
+        ((VOID (*)(ULONG))find("KeBugCheck"))(0x80);
+        CHECK(bugCalls[0] == 1 && bugCalls[1] == 1 && bugLength[1] == 11 && r[1].State == 3);
+    }
+
     CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */
     if (failures) {
         printf("FAIL: %d of %d object checks\n", failures, checks);
         return 1;
     }
     printf("PASS: %d object checks: references and removal, handles of both kinds and their table's limit, "
-           "names and links with both DOS prefixes, directories, callback objects, DbgPrint formats.\n", checks);
+           "names and links with both DOS prefixes, directories, callback objects, DbgPrint formats, bug check "
+           "callbacks.\n", checks);
     return 0;
 }
