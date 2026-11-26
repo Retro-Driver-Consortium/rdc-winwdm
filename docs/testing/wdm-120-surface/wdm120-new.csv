@@ -64,7 +64,7 @@ NTOSKRNL.EXE,MmAllocatePagesForMdl,missing,hard,missing,missing,missing,missing,
 NTOSKRNL.EXE,MmFreeMappingAddress,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
 NTOSKRNL.EXE,MmFreePagesFromMdl,missing,hard,missing,missing,missing,missing,hard,as MmAllocatePagesForMdl
 NTOSKRNL.EXE,MmIsDriverVerifying,yes,supplied,host,host,host,host,supplied,no verifier; FALSE; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; STATUS_NOT_SUPPORTED, flags 0; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; STATUS_NOT_SUPPORTED and flags 0; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,missing,hard,missing,missing,missing,missing,hard,needs the reserved mapping address space
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmUnmapReservedMapping,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
