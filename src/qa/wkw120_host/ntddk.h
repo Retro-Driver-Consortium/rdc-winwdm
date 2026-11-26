@@ -253,31 +253,8 @@ typedef enum { KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
 #define REG_MULTI_SZ 7
 #define RTL_REGISTRY_HANDLE 1
 
-typedef struct _IO_CSQ IO_CSQ, *PIO_CSQ;
-#define IO_TYPE_CSQ_IRP_CONTEXT 1
-#define IO_TYPE_CSQ 2
-#define IO_TYPE_CSQ_EX 3
-typedef struct _IO_CSQ_IRP_CONTEXT {
-    ULONG Type;
-    PIRP Irp;
-    PIO_CSQ Csq;
-} IO_CSQ_IRP_CONTEXT, *PIO_CSQ_IRP_CONTEXT;
-typedef VOID (NTAPI *PIO_CSQ_INSERT_IRP)(IO_CSQ *, PIRP);
-typedef VOID (NTAPI *PIO_CSQ_REMOVE_IRP)(PIO_CSQ *, PIRP);
-typedef PIRP (NTAPI *PIO_CSQ_PEEK_NEXT_IRP)(PIO_CSQ *, PIRP, PVOID);
-typedef VOID (NTAPI *PIO_CSQ_ACQUIRE_LOCK)(PIO_CSQ *, PKIRQL);
-typedef VOID (NTAPI *PIO_CSQ_RELEASE_LOCK)(PIO_CSQ *, KIRQL);
-typedef VOID (NTAPI *PIO_CSQ_COMPLETE_CANCELED_IRP)(PIO_CSQ *, PIRP);
-struct _IO_CSQ {
-    ULONG Type;
-    PIO_CSQ_INSERT_IRP CsqInsertIrp;
-    PIO_CSQ_REMOVE_IRP CsqRemoveIrp;
-    PIO_CSQ_PEEK_NEXT_IRP CsqPeekNextIrp;
-    PIO_CSQ_ACQUIRE_LOCK CsqAcquireLock;
-    PIO_CSQ_RELEASE_LOCK CsqReleaseLock;
-    PIO_CSQ_COMPLETE_CANCELED_IRP CsqCompleteCanceledIrp;
-    PVOID ReservePointer;
-};
+/* The cancel-safe queue's types come from include/wdm_csq.h, as for the
+ * Windows 2000 DDK, which declares none. */
 
 static inline PIO_STACK_LOCATION IoGetCurrentIrpStackLocation(PIRP irp) { return irp->Tail.Overlay.CurrentStackLocation; }
 static inline PIO_STACK_LOCATION IoGetNextIrpStackLocation(PIRP irp) { return irp->Tail.Overlay.CurrentStackLocation - 1; }

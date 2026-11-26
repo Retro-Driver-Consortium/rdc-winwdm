@@ -181,13 +181,19 @@ VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
     irp->CancelRoutine = NULL;
 }
 
+/* The name is copied: the form frees its terminated copy after the call. */
+static WCHAR deletedCopy[16];
 static PWSTR deletedName;
 static ULONG deletedRelative;
 NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
+    int i;
     (void)path;
     deletedRelative = relative;
-    deletedName = (PWSTR)value;
+    for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
+    deletedCopy[i] = 0;
+    deletedCopy[15] = 0;
+    deletedName = deletedCopy;
     return STATUS_SUCCESS;
 }
 
@@ -443,11 +449,12 @@ static void deleteValue(void)
     name.Buffer = raw;
     raw[0] = 'A';
     raw[1] = 'B';
+    raw[2] = 'C';    /* past Length: the copy must stop before it */
     name.Length = 4;
     name.MaximumLength = 8;
     deletedName = NULL;
     CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, &name) == STATUS_SUCCESS);
-    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[2] == 0);
+    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[0] == 'A' && deletedName[1] == 'B' && deletedName[2] == 0);
     CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, NULL) == STATUS_INVALID_PARAMETER);
 }
 
@@ -524,7 +531,10 @@ static void lookup(void)
 static void *initCompleter(void *unused)
 {
     (void)unused;
-    usleep(10000);
+    {   /* give the waiter time to see the state running */
+        int i;
+        for (i = 0; i < 1000; ++i) sched_yield();
+    }
     WkW120InitStatus = STATUS_UNSUCCESSFUL;
     WkW120State = 2;
     return NULL;

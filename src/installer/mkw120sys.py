@@ -176,6 +176,7 @@ def gen(rows, common, out):
              "        bits    32", "        section .text", "",
              "        extern  _W120Target", ""]
     for i, name in enumerate(names):
+        lines.append("        global  _W120X_%s" % name)
         lines.append("_W120X_%s:" % name)
         lines.append("        jmp     dword [_W120Target + 4*%d]" % i)
         lines.append("")

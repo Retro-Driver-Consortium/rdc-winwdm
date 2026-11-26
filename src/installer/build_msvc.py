@@ -673,7 +673,7 @@ class Build:
                 self.cc('W120/bitmap', 'kernel/bitmap.c', self.driver()),
                 self.cc('W120/csq', 'kernel/csq.c', self.nt()),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
-                self.cc('W120/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))]
+                self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
@@ -681,8 +681,14 @@ class Build:
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
-        self.link_exports(os.path.join('W120', 'WKW120.SYS'), objs, common_imports + w2k,
-                          os.path.join(out, 'wkw120.def'))
+        # No discardable section (record 0039, section 3.5): the import
+        # descriptors the driver link puts in INIT are merged into .rdata.
+        path = os.path.join(self.out, 'W120', 'WKW120.SYS')
+        base = os.path.splitext(path)[0]
+        self.run(os.path.join('W120', 'WKW120.SYS'), [self.tool['link']] + LINK_DRIVER +
+                 ['-merge:.idata=.rdata', '-merge:INIT=.rdata', '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
+                  '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
+        finish_image(path)
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,

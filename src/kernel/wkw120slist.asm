@@ -32,7 +32,7 @@ _WkW120SlistPop@4:
         mov     ecx, edx
         sub     cx, 1                   ; depth - 1
         add     ecx, 10000h             ; sequence + 1
-        lock cmpxchg8b qword ptr [esi]
+        lock cmpxchg8b qword [esi]
         jnz     .retry
 .done:
         pop     esi
@@ -52,7 +52,7 @@ _WkW120SlistPush@8:
         mov     ecx, edx
         add     cx, 1                   ; depth + 1
         add     ecx, 10000h             ; sequence + 1
-        lock cmpxchg8b qword ptr [esi]
+        lock cmpxchg8b qword [esi]
         jnz     .retry
         pop     esi
         ret     8
