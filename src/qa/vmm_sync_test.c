@@ -413,6 +413,25 @@ int main(void)
     CHECK(!CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&res));
     CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 0);
 
+    /* Exclusive twice, converted: the holds are shared holds now, a thread
+     * of another owner may share it and none may have it exclusive, and
+     * the same count of releases frees it. */
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, TRUE));
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExConvertExclusiveToSharedLite")(&res);
+    CHECK(!CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&res));
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 2);
+    CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 1);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 0);
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    debugLines = 0;
+    CALL(RES_RELEASE, "ExConvertExclusiveToSharedLite")(&res);       /* holds nothing: refused */
+    CHECK(debugLines == 1 && !CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&res));
+
     /* A release by a caller that holds nothing changes nothing. */
     debugLines = 0;
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);

@@ -468,6 +468,33 @@ int main(void)
         WvIoFreeIrp(irp);
     }
 
+    /* IoForwardIrpSynchronously: the caller's location is copied to the next,
+     * the IRP comes back when the lower stack has finished, and the caller
+     * completes it; at DISPATCH_LEVEL nothing is sent and the answer is FALSE. */
+    {
+        typedef BOOLEAN (*FORWARD)(PDEVICE_OBJECT, PIRP);
+        ULONG value = 0;
+        PIO_STACK_LOCATION c;
+        KIRQL old;
+        trace[0] = 0;
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        --irp->CurrentLocation;
+        --irp->Tail.Overlay.CurrentStackLocation;
+        c = IoGetCurrentIrpStackLocation(irp);
+        c->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        c->Parameters.DeviceIoControl.IoControlCode = CODE_DPC;
+        irp->AssociatedIrp.SystemBuffer = &value;
+        CHECK(((FORWARD)find("IoForwardIrpSynchronously"))(a, irp) && irp->IoStatus.Status == STATUS_SUCCESS &&
+              value == 0xc0ffee && !strcmp(trace, "D"));
+        old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        trace[0] = 0;
+        CHECK(!((FORWARD)find("IoForwardIrpSynchronously"))(a, irp) && trace[0] == 0);
+        WvKfLowerIrql(old);
+        ++irp->CurrentLocation;
+        ++irp->Tail.Overlay.CurrentStackLocation;
+        WvIoFreeIrp(irp);
+    }
+
     /* Where no wait is possible the IRP is not sent at all: at
      * DISPATCH_LEVEL, and from a DPC inside the pass. */
     {

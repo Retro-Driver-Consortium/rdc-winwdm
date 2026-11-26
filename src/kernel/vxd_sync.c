@@ -387,6 +387,32 @@ static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource)
     }
 }
 
+/* The exclusive owner keeps what it holds (its recursion, shared requests
+ * included) as shared holds, and waiting shared owners may come in. When the
+ * table of owners cannot take the entry the caller keeps the exclusive hold,
+ * which is the stronger. */
+static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    WK_SHARER *s;
+    if (!r) return;
+    if (r->Owner != owner()) {
+        WkPlatDebug("WINWDM: executive resource converted by a caller that does not own it exclusively\r\n");
+        return;
+    }
+    s = freeSharer(r);
+    if (!s) return;
+    s->Owner = r->Owner;
+    s->Count = r->Recursion;
+    r->Shared += r->Recursion;
+    r->Owner = NULL;
+    r->Recursion = 0;
+    if (r->SharedWaiters && !r->ExclusiveWaiters) {
+        WvKeSetEvent(&r->Wake, 0, FALSE);
+        WvKeClearEvent(&r->Wake);
+    }
+}
+
 static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
@@ -435,6 +461,7 @@ const WK_EXPORT WkSyncExports[] = {
     { "ExAcquireResourceSharedLite", (PVOID)exAcquireResourceSharedLite },
     { "ExTryToAcquireResourceExclusiveLite", (PVOID)exTryToAcquireResourceExclusiveLite },
     { "ExReleaseResourceLite", (PVOID)exReleaseResourceLite },
+    { "ExConvertExclusiveToSharedLite", (PVOID)exConvertExclusiveToSharedLite },
     { "ExIsResourceAcquiredExclusiveLite", (PVOID)exIsResourceAcquiredExclusiveLite },
     { "ExIsResourceAcquiredSharedLite", (PVOID)exIsResourceAcquiredSharedLite },
     { "ExGetExclusiveWaiterCount", (PVOID)exGetExclusiveWaiterCount },

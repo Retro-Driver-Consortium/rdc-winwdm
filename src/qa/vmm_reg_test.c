@@ -380,6 +380,8 @@ static void testZw(void)
     CHECK(zwEnumKey(key, 1, KeyBasicInformation, buffer, sizeof(buffer), &result) == STATUS_NO_MORE_ENTRIES);
     CHECK(zwEnumKey(key, 0, KeyBasicInformation, buffer, 2, &result) == STATUS_BUFFER_TOO_SMALL);
 
+    CHECK(((NTSTATUS (*)(HANDLE))service("ZwFlushKey"))(key) == STATUS_SUCCESS);
+    CHECK(((NTSTATUS (*)(HANDLE))service("ZwFlushKey"))(NULL) == STATUS_INVALID_HANDLE);
     v = us(u"Bare");
     CHECK(zwDelete(key, &v) == STATUS_SUCCESS);
     CHECK(zwDelete(key, &v) == STATUS_OBJECT_NAME_NOT_FOUND);
