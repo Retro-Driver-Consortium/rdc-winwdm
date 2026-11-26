@@ -416,6 +416,9 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
             WhLog("host: the mark LevelsPending could not be %s: level settings ignored for this start\n",
                   written ? "flushed" : "written");
             levelsIgnored = TRUE;
+            /* The answer MmGetSystemRoutineAddress gives goes back to the host's level too: no
+             * lowered level is kept without a mark on the disk. */
+            WhSystemLevel = WH_LEVEL_HOST;
         }
     }
     if (linkWhy == WH_WHY_AUTOMATIC && !linkNotes) return;
