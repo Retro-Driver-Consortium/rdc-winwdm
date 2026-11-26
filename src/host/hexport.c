@@ -8,6 +8,7 @@
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
+extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[];
 PVOID WhApcRoutine(VOID);
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
@@ -60,6 +61,7 @@ PVOID WhResolveImport(const char *module, const char *name)
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if (listed(WhApcExports, name)) return WhApcRoutine();
         if ((p = lookup(WhIo120Override, name))) return p;
+        if ((p = lookup(WhRegistryOverride, name))) return p;
         if ((p = lookup(WhKernelOverride, name))) return p;
         if ((p = lookup(WhMdlOverride, name))) return p;      /* hwdm.c: advanced MDLs put back */
         /* The cache's three names are the host's always, never mixed with a
@@ -73,6 +75,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if ((p = lookup(WhSecurityFallback, name)) &&
             WhSystemRoutine("ObOpenObjectByPointer") && WhSystemRoutine("ZwQuerySecurityObject")) return p;
+        if ((p = lookup(WhFileFallback, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;
         if ((p = lookup(WhKernelFallback3, name))) return p;

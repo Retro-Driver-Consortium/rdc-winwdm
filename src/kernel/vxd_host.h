@@ -131,6 +131,8 @@ typedef ULONG WK_HKEY;
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
 LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
 LONG WkPlatRegCloseKey(WK_HKEY key);
+LONG WkPlatRegFlushKey(WK_HKEY key);
+/* Cm callbacks cover only registry calls through this backend. */
 /* data may be NULL to ask for the size; *bytes is in and out. */
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes);
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes);

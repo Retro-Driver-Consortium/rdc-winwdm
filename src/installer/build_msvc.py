@@ -344,8 +344,8 @@ class Build:
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
-                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'husb', 'hksusb', 'hport', 'pcadapter',
-                    'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
+                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
+                    'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'csq', 'irp']
 

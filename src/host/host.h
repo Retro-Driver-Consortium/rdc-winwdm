@@ -34,6 +34,8 @@ NTKERNELAPI VOID NTAPI KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock);
 #define WH_TAG_CONTROL 0x4c43484bUL    /* 'KHCL' */
 #define WH_MAX_NAME 64
 
+/* Cm callbacks observe only hosted images calling the bound Zw/Rtl
+ * registry names, not system-wide registry activity (0040, 4.6). */
 typedef struct {
     const char *Name;
     PVOID Address;

@@ -13,6 +13,7 @@
  */
 #include <ntddk.h>
 #include "vxd_host.h"
+#include "vxd_plat31.h"
 
 /* WK_ASCII: Windows 95 keeps registry strings in the system's ANSI code
  * page, and the VMM gives a VxD no conversion of its own (record 0004,
@@ -92,15 +93,6 @@ BOOLEAN WkAnsiToUnicode(PCSTR source, PWSTR target, ULONG bytes, PUSHORT lengthB
 
 /* ------------------------------------------------------------- paths */
 
-static const char *const relativeRoots[] = {
-    "",
-    "\\Registry\\Machine\\System\\CurrentControlSet\\Services",
-    "\\Registry\\Machine\\System\\CurrentControlSet\\Control",
-    "\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion",
-    "\\Registry\\Machine\\Hardware\\DeviceMap",
-    "\\Registry\\User\\.Default",
-};
-
 /* How many characters of s the prefix covers, when it ends at a separator. */
 static ULONG matchRoot(PCSTR s, PCSTR prefix)
 {
@@ -132,16 +124,6 @@ static NTSTATUS splitAbsolute(PSTR buffer, WK_HKEY *root)
     return STATUS_SUCCESS;
 }
 
-static BOOLEAN appendA(PSTR buffer, ULONG *used, PCSTR text)
-{
-    while (*text) {
-        if (*used + 1 >= WK_PATH_BYTES) return FALSE;
-        buffer[(*used)++] = *text++;
-    }
-    buffer[*used] = 0;
-    return TRUE;
-}
-
 static BOOLEAN appendW(PSTR buffer, ULONG *used, PCWSTR text, ULONG chars)
 {
     ULONG i;
@@ -161,9 +143,23 @@ typedef struct _WK_KEY {
     struct _WK_KEY *Next;
     WK_HKEY Key, Root;
     BOOLEAN Deleted;
+    ULONG References;
+    BOOLEAN Closing;
     char Path[1];                      /* under Root, "" for the root itself */
 } WK_KEY;
 static WK_KEY *openKeys;
+
+static PVOID regAlloc(SIZE_T bytes) { return WkPoolAllocate(bytes); }
+static VOID regFree(PVOID block) { WkPoolFree(block); }
+static ULONG regLock(VOID) { return WkPlatDisable(); }
+static VOID regUnlock(ULONG token) { WkPlatRestore(token); }
+static VOID regPause(VOID)
+{
+    KEVENT event; LARGE_INTEGER delay; delay.QuadPart = -10000;
+    WvKeInitializeEvent(&event, NotificationEvent, FALSE);
+    WvKeWaitForSingleObject(&event, Executive, 0, FALSE, &delay);
+}
+#include "wdmregcb.h"
 
 static WK_KEY *recordOfHandle(HANDLE handle)
 {
@@ -192,6 +188,8 @@ static NTSTATUS handleOf(WK_HKEY key, WK_HKEY root, PCSTR parent, PCSTR path, PH
         record->Key = key;
         record->Root = root;
         record->Deleted = FALSE;
+        record->References = 0;
+        record->Closing = FALSE;
         for (i = 0; i < p; ++i) record->Path[i] = parent[i];
         if (p && n) record->Path[p++] = '\\';
         for (i = 0; i < n; ++i) record->Path[p + i] = path[i];
@@ -216,27 +214,12 @@ VOID WkRegCloseKey(ULONG_PTR value)
     for (link = &openKeys; *link && *link != record; link = &(*link)->Next) ;
     if (!*link) return;
     *link = record->Next;
-    if (!record->Deleted) WkPlatRegCloseKey(record->Key);
-    WkPoolFree(record);
-}
-
-/* RtlXxxRegistry's RelativeTo and Path: a root and, in buffer, the subkey. */
-static NTSTATUS locate(ULONG relativeTo, PCWSTR path, PSTR buffer, WK_HKEY *root)
-{
-    ULONG used = 0, base = relativeTo & ~(RTL_REGISTRY_OPTIONAL | RTL_REGISTRY_HANDLE);
-    buffer[0] = 0;
-    if (relativeTo & RTL_REGISTRY_HANDLE)
-        return keyOfHandle((HANDLE)path, root) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
-    if (base >= sizeof(relativeRoots) / sizeof(relativeRoots[0])) return STATUS_INVALID_PARAMETER;
-    if (!appendA(buffer, &used, relativeRoots[base])) return STATUS_NAME_TOO_LONG;
-    if (path && path[0]) {
-        if (base != RTL_REGISTRY_ABSOLUTE) {
-            while (*path == '\\') ++path;
-            if (!appendA(buffer, &used, "\\")) return STATUS_NAME_TOO_LONG;
-        }
-        if (!appendW(buffer, &used, path, wideLength(path))) return STATUS_NAME_TOO_LONG;
+    { WK_REG_OBJECT information = { record }; regNotify(14, &information); }
+    record->Closing = TRUE;
+    if (!record->References) {
+        if (!record->Deleted) WkPlatRegCloseKey(record->Key);
+        WkPoolFree(record);
     }
-    return splitAbsolute(buffer, root);
 }
 
 /* OBJECT_ATTRIBUTES: a name relative to RootDirectory, or absolute. */
@@ -260,16 +243,6 @@ static NTSTATUS locateAttributes(POBJECT_ATTRIBUTES attributes, PSTR buffer, WK_
     if (!name || !name->Buffer) return STATUS_OBJECT_NAME_INVALID;
     if (!appendW(buffer, &used, name->Buffer, name->Length / sizeof(WCHAR))) return STATUS_NAME_TOO_LONG;
     return splitAbsolute(buffer, root);
-}
-
-/* The key at root\sub; owned tells the caller to close it. */
-static NTSTATUS openAt(WK_HKEY root, PCSTR sub, BOOLEAN create, WK_HKEY *key, BOOLEAN *owned)
-{
-    LONG error;
-    if (!sub[0]) { *key = root; *owned = FALSE; return STATUS_SUCCESS; }
-    error = create ? WkPlatRegCreateKey(root, sub, key) : WkPlatRegOpenKey(root, sub, key);
-    *owned = error == WK_ERROR_SUCCESS;
-    return fromWin32(error);
 }
 
 static PSTR pathBuffer(void) { return WkPoolAllocate(WK_PATH_BYTES); }
@@ -369,13 +342,13 @@ static NTSTATUS openKey(PHANDLE result, POBJECT_ATTRIBUTES attributes, BOOLEAN c
     return status;
 }
 
-static NTSTATUS NTAPI wvZwOpenKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+static NTSTATUS NTAPI rawZwOpenKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
     (void)access;
     return openKey(result, attributes, FALSE, NULL);
 }
 
-static NTSTATUS NTAPI wvZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+static NTSTATUS NTAPI rawZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
     ULONG titleIndex, PUNICODE_STRING className, ULONG options, PULONG disposition)
 {
     (void)access; (void)titleIndex; (void)className; (void)options;
@@ -442,7 +415,7 @@ static NTSTATUS describeValue(PCSTR name, ULONG type, const UCHAR *data, ULONG b
     }
 }
 
-static NTSTATUS NTAPI wvZwQueryValueKey(HANDLE handle, PUNICODE_STRING valueName,
+static NTSTATUS NTAPI rawZwQueryValueKey(HANDLE handle, PUNICODE_STRING valueName,
     KEY_VALUE_INFORMATION_CLASS kind, PVOID buffer, ULONG length, PULONG resultLength)
 {
     char name[WK_NAME_CHARS];
@@ -459,7 +432,7 @@ static NTSTATUS NTAPI wvZwQueryValueKey(HANDLE handle, PUNICODE_STRING valueName
     return status;
 }
 
-static NTSTATUS NTAPI wvZwSetValueKey(HANDLE handle, PUNICODE_STRING valueName, ULONG titleIndex,
+static NTSTATUS NTAPI rawZwSetValueKey(HANDLE handle, PUNICODE_STRING valueName, ULONG titleIndex,
     ULONG type, PVOID data, ULONG bytes)
 {
     char name[WK_NAME_CHARS];
@@ -470,7 +443,7 @@ static NTSTATUS NTAPI wvZwSetValueKey(HANDLE handle, PUNICODE_STRING valueName, 
     return writeValue(key, name, type, data, bytes);
 }
 
-static NTSTATUS NTAPI wvZwDeleteValueKey(HANDLE handle, PUNICODE_STRING valueName)
+static NTSTATUS NTAPI rawZwDeleteValueKey(HANDLE handle, PUNICODE_STRING valueName)
 {
     char name[WK_NAME_CHARS];
     WK_HKEY key;
@@ -539,7 +512,7 @@ static NTSTATUS describeKey(WK_HKEY key, PCSTR name, KEY_INFORMATION_CLASS kind,
     }
 }
 
-static NTSTATUS NTAPI wvZwEnumerateKey(HANDLE handle, ULONG index, KEY_INFORMATION_CLASS kind,
+static NTSTATUS NTAPI rawZwEnumerateKey(HANDLE handle, ULONG index, KEY_INFORMATION_CLASS kind,
     PVOID buffer, ULONG length, PULONG resultLength)
 {
     char name[WK_NAME_CHARS];
@@ -557,7 +530,7 @@ static NTSTATUS NTAPI wvZwEnumerateKey(HANDLE handle, ULONG index, KEY_INFORMATI
     return status;
 }
 
-static NTSTATUS NTAPI wvZwQueryKey(HANDLE handle, KEY_INFORMATION_CLASS kind,
+static NTSTATUS NTAPI rawZwQueryKey(HANDLE handle, KEY_INFORMATION_CLASS kind,
     PVOID buffer, ULONG length, PULONG resultLength)
 {
     WK_KEY *record = recordOfHandle(handle);
@@ -578,7 +551,7 @@ static BOOLEAN samePath(PCSTR a, PCSTR b)
 /* NT refuses a key that has subkeys; the platform would take them with it.
  * Every handle to the key is invalid from here on (the 98 SE DDK's
  * documentation of ZwDeleteKey). */
-static NTSTATUS NTAPI wvZwDeleteKey(HANDLE handle)
+static NTSTATUS NTAPI rawZwDeleteKey(HANDLE handle)
 {
     WK_KEY *record = recordOfHandle(handle), *other;
     char name[WK_NAME_CHARS];
@@ -603,7 +576,7 @@ static NTSTATUS valueNameAt(WK_HKEY key, ULONG index, PSTR name)
     return fromWin32(WkPlatRegEnumValue(key, index, name, &chars, &type, NULL, &bytes));
 }
 
-static NTSTATUS NTAPI wvZwEnumerateValueKey(HANDLE handle, ULONG index, KEY_VALUE_INFORMATION_CLASS kind,
+static NTSTATUS NTAPI rawZwEnumerateValueKey(HANDLE handle, ULONG index, KEY_VALUE_INFORMATION_CLASS kind,
     PVOID buffer, ULONG length, PULONG resultLength)
 {
     char name[WK_NAME_CHARS];
@@ -633,247 +606,70 @@ NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handl
     return handleOf(key, root, "", subkey ? subkey : "", handle);
 }
 
-/* ---------------------------------------------- the RtlXxx registry */
-
-static NTSTATUS NTAPI wvRtlWriteRegistryValue(ULONG relativeTo, PCWSTR path, PCWSTR valueName,
-    ULONG type, PVOID data, ULONG bytes)
+static PVOID regObject(HANDLE handle)
 {
-    char name[WK_NAME_CHARS];
-    PSTR sub = pathBuffer();
-    WK_HKEY root, key;
-    BOOLEAN owned = FALSE;
+    WK_KEY *key = recordOfHandle(handle);
+    if (key) ++key->References;
+    return key;
+}
+static VOID regRelease(PVOID object)
+{
+    WK_KEY *key = object;
+    if (!--key->References && key->Closing) {
+        if (!key->Deleted) WkPlatRegCloseKey(key->Key);
+        WkPoolFree(key);
+    }
+}
+static NTSTATUS regName(POBJECT_ATTRIBUTES attributes, PUNICODE_STRING name)
+{
+    PSTR path = pathBuffer();
+    WK_HKEY root;
+    WK_KEY *parent;
+    const char *prefix;
+    ULONG n = 0, i;
     NTSTATUS status;
-    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
-    status = locate(relativeTo, path, sub, &root);
-    name[0] = 0;
-    if (NT_SUCCESS(status) && valueName && !wideToAnsiZ(valueName, wideLength(valueName), name, sizeof(name)))
-        status = STATUS_NAME_TOO_LONG;
-    if (NT_SUCCESS(status)) status = openAt(root, sub, TRUE, &key, &owned);
-    if (NT_SUCCESS(status)) status = writeValue(key, name, type, data, bytes);
-    if (owned) WkPlatRegCloseKey(key);
-    WkPoolFree(sub);
-    return status;
-}
-
-static NTSTATUS NTAPI wvRtlDeleteRegistryValue(ULONG relativeTo, PCWSTR path, PCWSTR valueName)
-{
-    char name[WK_NAME_CHARS];
-    PSTR sub = pathBuffer();
-    WK_HKEY root, key;
-    BOOLEAN owned = FALSE;
-    NTSTATUS status;
-    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
-    status = locate(relativeTo, path, sub, &root);
-    name[0] = 0;
-    if (NT_SUCCESS(status) && valueName && !wideToAnsiZ(valueName, wideLength(valueName), name, sizeof(name)))
-        status = STATUS_NAME_TOO_LONG;
-    if (NT_SUCCESS(status)) status = openAt(root, sub, FALSE, &key, &owned);
-    if (NT_SUCCESS(status)) status = fromWin32(WkPlatRegDeleteValue(key, name));
-    if (owned) WkPlatRegCloseKey(key);
-    WkPoolFree(sub);
-    return status;
-}
-
-static NTSTATUS checkOrCreate(ULONG relativeTo, PCWSTR path, BOOLEAN create)
-{
-    PSTR sub = pathBuffer();
-    WK_HKEY root, key;
-    BOOLEAN owned = FALSE;
-    NTSTATUS status;
-    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
-    status = locate(relativeTo, path, sub, &root);
-    if (NT_SUCCESS(status)) status = openAt(root, sub, create, &key, &owned);
-    if (owned) WkPlatRegCloseKey(key);
-    WkPoolFree(sub);
-    return status;
-}
-
-static NTSTATUS NTAPI wvRtlCheckRegistryKey(ULONG relativeTo, PWSTR path)
-{
-    return checkOrCreate(relativeTo, path, FALSE);
-}
-
-static NTSTATUS NTAPI wvRtlCreateRegistryKey(ULONG relativeTo, PWSTR path)
-{
-    return checkOrCreate(relativeTo, path, TRUE);
-}
-
-/* One value handed to a table entry: its DIRECT target or its routine. */
-static NTSTATUS hand(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG type,
-    PVOID data, ULONG bytes, PVOID context)
-{
-    if (entry->Flags & RTL_QUERY_REGISTRY_DIRECT) {
-        if (isString(type)) {
-            PUNICODE_STRING target = entry->EntryContext;
-            ULONG keep = bytes >= sizeof(WCHAR) ? bytes - sizeof(WCHAR) : 0;
-            if (bytes > 0xfffe) return STATUS_BUFFER_TOO_SMALL;
-            if (!target->Buffer) {
-                target->Buffer = WkPoolAllocate(bytes ? bytes : sizeof(WCHAR));
-                if (!target->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
-                target->MaximumLength = (USHORT)(bytes ? bytes : sizeof(WCHAR));
-            } else if (bytes > target->MaximumLength) {
-                return STATUS_BUFFER_TOO_SMALL;
-            }
-            copy(target->Buffer, data, bytes);
-            target->Length = (USHORT)keep;
-        } else if (bytes <= sizeof(ULONG)) {
-            copy(entry->EntryContext, data, bytes);
-        } else {
-            /* NT's form: a leading signed size; negative means data only,
-             * positive means length, type, then data. */
-            LONG size = *(PLONG)entry->EntryContext;
-            if (size < 0) {
-                if ((ULONG)-size < bytes) return STATUS_BUFFER_TOO_SMALL;
-                copy(entry->EntryContext, data, bytes);
-            } else {
-                PULONG header = entry->EntryContext;
-                if ((ULONG)size < bytes + 2 * sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
-                header[0] = bytes;
-                header[1] = type;
-                copy(header + 2, data, bytes);
-            }
-        }
-        return STATUS_SUCCESS;
+    if (!path) return STATUS_INSUFFICIENT_RESOURCES;
+    status = locateAttributes(attributes, path, &root, &parent);
+    if (!NT_SUCCESS(status)) { WkPoolFree(path); return status; }
+    prefix = (parent ? parent->Root : root) == WK_HKEY_USERS ? "\\Registry\\User" : "\\Registry\\Machine";
+    /* The prefix, the parent's path (a chain of relative opens has no
+     * bound but the counted name's) and the name below WK_PATH_BYTES. */
+    if (parent) while (parent->Path[n]) ++n;
+    if (n + WK_PATH_BYTES + 32 > 0x7fff) { WkPoolFree(path); return STATUS_NAME_TOO_LONG; }
+    name->Buffer = regAlloc((n + WK_PATH_BYTES + 32) * sizeof(WCHAR));
+    n = 0;
+    if (!name->Buffer) { WkPoolFree(path); return STATUS_INSUFFICIENT_RESOURCES; }
+    for (i = 0; prefix[i]; ++i) name->Buffer[n++] = (UCHAR)prefix[i];
+    if (parent && parent->Path[0]) {
+        name->Buffer[n++] = '\\';
+        for (i = 0; parent->Path[i]; ++i) name->Buffer[n++] = (UCHAR)parent->Path[i];
     }
-    if (!entry->QueryRoutine) return STATUS_SUCCESS;
-    if (type == WK_REG_MULTI_SZ && !(entry->Flags & RTL_QUERY_REGISTRY_NOEXPAND)) {
-        PWSTR item = data, end = (PWSTR)((PUCHAR)data + bytes);
-        while (item < end && *item) {
-            ULONG chars = 0;
-            NTSTATUS status;
-            while (item + chars < end && item[chars]) ++chars;
-            status = entry->QueryRoutine(name, WK_REG_SZ, item, (chars + 1) * sizeof(WCHAR),
-                context, entry->EntryContext);
-            if (!NT_SUCCESS(status)) return status;
-            item += chars + 1;
-        }
-        return STATUS_SUCCESS;
+    if (path[0]) {
+        name->Buffer[n++] = '\\';
+        for (i = 0; path[i]; ++i) name->Buffer[n++] = (UCHAR)path[i];
     }
-    /* No environment to expand against: an expandable string is itself. */
-    if (type == WK_REG_EXPAND_SZ && !(entry->Flags & RTL_QUERY_REGISTRY_NOEXPAND)) type = WK_REG_SZ;
-    return entry->QueryRoutine(name, type, data, bytes, context, entry->EntryContext);
+    name->Buffer[n] = 0;
+    name->Length = (USHORT)(n * sizeof(WCHAR));
+    name->MaximumLength = name->Length + sizeof(WCHAR);
+    WkPoolFree(path);
+    return STATUS_SUCCESS;
+}
+#include "wdmregwrap.h"
+
+static NTSTATUS NTAPI regZwFlushKey(HANDLE handle)
+{
+    WK_HKEY key;
+    if (!keyOfHandle(handle, &key)) return STATUS_INVALID_HANDLE;
+    if (WkPlatKind() == WK_PLATFORM_3X) return STATUS_NOT_IMPLEMENTED;
+    return fromWin32(WkPlatRegFlushKey(key));
 }
 
-/* Reads one named value of key (or none, key 0 meaning no key) for entry,
- * the default standing in for a missing value. */
-static NTSTATUS queryOne(PRTL_QUERY_REGISTRY_TABLE entry, WK_HKEY key, BOOLEAN haveKey, PVOID context)
+static VOID regClose(HANDLE handle)
 {
-    char name[WK_NAME_CHARS];
-    PWSTR wideName;
-    ULONG type, bytes, chars = wideLength(entry->Name);
-    PUCHAR data = NULL;
-    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
-    if (!wideToAnsiZ(entry->Name, chars, name, sizeof(name))) return STATUS_NAME_TOO_LONG;
-    wideName = (PWSTR)entry->Name;
-    if (haveKey) status = readValue(key, name, &type, &data, &bytes);
-    if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
-        if (entry->Flags & RTL_QUERY_REGISTRY_REQUIRED) return status;
-        if (entry->DefaultType == WK_REG_NONE) return STATUS_SUCCESS;
-        type = entry->DefaultType;
-        bytes = entry->DefaultLength;
-        if (!bytes && entry->DefaultData) {
-            if (type == WK_REG_SZ || type == WK_REG_EXPAND_SZ)
-                bytes = (wideLength(entry->DefaultData) + 1) * sizeof(WCHAR);
-            else if (type == WK_REG_MULTI_SZ) {
-                PCWSTR p = entry->DefaultData;
-                while (*p) p += wideLength(p) + 1;
-                bytes = (ULONG)((p - (PCWSTR)entry->DefaultData) + 1) * sizeof(WCHAR);
-            }
-        }
-        return hand(entry, wideName, type, entry->DefaultData, bytes, context);
-    }
-    if (!NT_SUCCESS(status)) return status;
-    status = hand(entry, wideName, type, data, bytes, context);
-    WkPoolFree(data);
-    if (NT_SUCCESS(status) && (entry->Flags & RTL_QUERY_REGISTRY_DELETE)) WkPlatRegDeleteValue(key, name);
-    return status;
+    UCHAR kind; ULONG_PTR value;
+    if (WkHandleRemove(handle, &kind, &value) && kind == WK_HANDLE_KEY) WkRegCloseKey(value);
 }
-
-/* Every value of key to entry's routine, in the platform's order. */
-static NTSTATUS queryAll(PRTL_QUERY_REGISTRY_TABLE entry, WK_HKEY key, BOOLEAN haveKey, PVOID context)
-{
-    char name[WK_NAME_CHARS];
-    WCHAR *wideName;
-    ULONG index = 0;
-    NTSTATUS status = STATUS_SUCCESS;
-    if (entry->Flags & RTL_QUERY_REGISTRY_NOVALUE)
-        return entry->QueryRoutine(NULL, WK_REG_NONE, NULL, 0, context, entry->EntryContext);
-    if (!haveKey) return STATUS_SUCCESS;
-    wideName = WkPoolAllocate(WK_NAME_CHARS * sizeof(WCHAR));
-    if (!wideName) return STATUS_INSUFFICIENT_RESOURCES;
-    for (;;) {
-        ULONG type, bytes, i;
-        PUCHAR data;
-        status = valueNameAt(key, index, name);
-        if (status == STATUS_NO_MORE_ENTRIES) { status = STATUS_SUCCESS; break; }
-        if (!NT_SUCCESS(status)) break;
-        status = readValue(key, name, &type, &data, &bytes);
-        if (!NT_SUCCESS(status)) break;
-        for (i = 0; name[i]; ++i) wideName[i] = (UCHAR)name[i];
-        wideName[i] = 0;
-        status = hand(entry, wideName, type, data, bytes, context);
-        WkPoolFree(data);
-        if (!NT_SUCCESS(status)) break;
-        if (entry->Flags & RTL_QUERY_REGISTRY_DELETE) WkPlatRegDeleteValue(key, name);
-        else ++index;
-    }
-    WkPoolFree(wideName);
-    return status;
-}
-
-static NTSTATUS NTAPI wvRtlQueryRegistryValues(ULONG relativeTo, PCWSTR path,
-    PRTL_QUERY_REGISTRY_TABLE table, PVOID context, PVOID environment)
-{
-    PSTR sub = pathBuffer();
-    WK_HKEY root, base = 0, current = 0;
-    BOOLEAN baseOwned = FALSE, haveBase = FALSE, haveCurrent, currentOwned = FALSE;
-    NTSTATUS status;
-    (void)environment;
-    if (!sub) return STATUS_INSUFFICIENT_RESOURCES;
-    if (!table) { WkPoolFree(sub); return STATUS_INVALID_PARAMETER; }
-    status = locate(relativeTo, path, sub, &root);
-    if (NT_SUCCESS(status)) {
-        status = openAt(root, sub, FALSE, &base, &baseOwned);
-        haveBase = NT_SUCCESS(status);
-        /* An optional key that is absent reads as a key with no values. */
-        if (!haveBase && (relativeTo & RTL_REGISTRY_OPTIONAL)) status = STATUS_SUCCESS;
-    }
-    current = base;
-    haveCurrent = haveBase;
-    for (; NT_SUCCESS(status) && (table->QueryRoutine || table->Name); ++table) {
-        if (table->Flags & (RTL_QUERY_REGISTRY_TOPKEY | RTL_QUERY_REGISTRY_SUBKEY)) {
-            if (currentOwned) WkPlatRegCloseKey(current);
-            currentOwned = FALSE;
-            current = base;
-            haveCurrent = haveBase;
-            if ((table->Flags & RTL_QUERY_REGISTRY_SUBKEY) && table->Name) {
-                char name[WK_NAME_CHARS];
-                LONG error = WK_ERROR_FILE_NOT_FOUND;
-                if (!wideToAnsiZ(table->Name, wideLength(table->Name), name, sizeof(name))) {
-                    status = STATUS_NAME_TOO_LONG;
-                    break;
-                }
-                if (haveBase) error = WkPlatRegOpenKey(base, name, &current);
-                haveCurrent = currentOwned = error == WK_ERROR_SUCCESS;
-                if (!haveCurrent && (table->Flags & RTL_QUERY_REGISTRY_REQUIRED)) {
-                    status = fromWin32(error);
-                    break;
-                }
-            }
-            if (table->QueryRoutine) status = queryAll(table, current, haveCurrent, context);
-            continue;
-        }
-        if (!table->Name) {
-            if (table->QueryRoutine) status = queryAll(table, current, haveCurrent, context);
-            continue;
-        }
-        status = queryOne(table, current, haveCurrent, context);
-    }
-    if (currentOwned) WkPlatRegCloseKey(current);
-    if (baseOwned) WkPlatRegCloseKey(base);
-    WkPoolFree(sub);
-    return status;
-}
+#include "wdmregrtl.h"
 
 /* ------------------------------------------------------------ strings */
 
@@ -1069,20 +865,23 @@ static BOOLEAN NTAPI wvRtlEqualUnicodeString(PCUNICODE_STRING a, PCUNICODE_STRIN
 }
 
 const WK_EXPORT WkRegistryExports[] = {
+    { "ZwFlushKey", (PVOID)regZwFlushKey },
+    { "CmRegisterCallback", (PVOID)regRegister },
+    { "CmUnRegisterCallback", (PVOID)regUnregister },
     { "RtlQueryRegistryValues", (PVOID)wvRtlQueryRegistryValues },
     { "RtlWriteRegistryValue", (PVOID)wvRtlWriteRegistryValue },
     { "RtlDeleteRegistryValue", (PVOID)wvRtlDeleteRegistryValue },
     { "RtlCheckRegistryKey", (PVOID)wvRtlCheckRegistryKey },
     { "RtlCreateRegistryKey", (PVOID)wvRtlCreateRegistryKey },
-    { "ZwOpenKey", (PVOID)wvZwOpenKey },
-    { "ZwCreateKey", (PVOID)wvZwCreateKey },
-    { "ZwQueryValueKey", (PVOID)wvZwQueryValueKey },
-    { "ZwSetValueKey", (PVOID)wvZwSetValueKey },
-    { "ZwDeleteValueKey", (PVOID)wvZwDeleteValueKey },
-    { "ZwQueryKey", (PVOID)wvZwQueryKey },
-    { "ZwDeleteKey", (PVOID)wvZwDeleteKey },
-    { "ZwEnumerateKey", (PVOID)wvZwEnumerateKey },
-    { "ZwEnumerateValueKey", (PVOID)wvZwEnumerateValueKey },
+    { "ZwOpenKey", (PVOID)regZwOpenKey },
+    { "ZwCreateKey", (PVOID)regZwCreateKey },
+    { "ZwQueryValueKey", (PVOID)regZwQueryValueKey },
+    { "ZwSetValueKey", (PVOID)regZwSetValueKey },
+    { "ZwDeleteValueKey", (PVOID)regZwDeleteValueKey },
+    { "ZwQueryKey", (PVOID)regZwQueryKey },
+    { "ZwDeleteKey", (PVOID)regZwDeleteKey },
+    { "ZwEnumerateKey", (PVOID)regZwEnumerateKey },
+    { "ZwEnumerateValueKey", (PVOID)regZwEnumerateValueKey },
     { "RtlInitString", (PVOID)wvRtlInitString },
     { "RtlCopyUnicodeString", (PVOID)wvRtlCopyUnicodeString },
     { "RtlAppendUnicodeToString", (PVOID)wvRtlAppendUnicodeToString },

@@ -94,7 +94,7 @@ def read_list(path):
 def resolve(exports, names):
     """{system: {name: "host", "system" or None}} for names given as "module!name"."""
     first = (host_table("WhKernelOverride") | host_table("halBusData") | host_table("WhIo120Override") |
-             host_table("WhMdlOverride") | host_table("WkSdExports"))
+             host_table("WhRegistryOverride") | host_table("WhMdlOverride") | host_table("WkSdExports"))
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
@@ -105,7 +105,7 @@ def resolve(exports, names):
     seh3 = "ntoskrnl.exe!_except_handler3" in [full.lower() for full in names]
     fallback = set()
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
-                 "WkSvcExports", "WkRtlExports", "WkExtExports", "WhHalFallback"):
+                 "WhFileFallback", "WkSvcExports", "WkRtlExports", "WkExtExports", "WhHalFallback"):
         fallback |= host_table(name)
     security = host_table("WhSecurityFallback")
     apc_path = os.path.join(HOST, "hio120.c")
