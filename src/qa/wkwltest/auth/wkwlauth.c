@@ -13,6 +13,7 @@
 #include <sys/select.h>
 #include <unistd.h>
 #include <signal.h>
+#include <errno.h>
 #define close_socket close
 #endif
 #include "utils/includes.h"
@@ -118,6 +119,16 @@ static int send_all(const u8 *p, size_t n)
     while (n) { int k = send(peer, (const char *)p, (int)n, 0);
         if (k <= 0) { failed = 1; return -1; } p += k; n -= k; }
     return 0;
+}
+/* QEMU, switched off with the guest, may end the connection with a reset
+ * rather than a close; either is the end of the reading, not a failure. */
+static int peer_reset(void)
+{
+#ifdef _WIN32
+    return WSAGetLastError() == WSAECONNRESET;
+#else
+    return errno == ECONNRESET;
+#endif
 }
 static int ethernet(struct bss *b, const u8 *dst, unsigned type, const u8 *p, size_t n)
 {
@@ -400,8 +411,8 @@ int main(int argc, char **argv)
         if (!r) continue;
         if (!connected) { peer = accept(listener, NULL, NULL); if (peer == BAD_SOCKET) { failed = 1; break; } connected = 1; continue; }
         r = recv(peer, (char *)input + used, (int)(sizeof(input) - used), 0);
-        if (!r) break;
-        if (r < 0) { failed = 1; break; }
+        if (!r) { log_event("END closed"); break; }
+        if (r < 0) { if (peer_reset()) { log_event("END reset"); break; } failed = 1; break; }
         used += r;
         while (used >= 4) {
             size_t n = WPA_GET_BE32(input);
