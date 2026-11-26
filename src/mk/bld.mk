@@ -49,9 +49,9 @@ tree-check:
 	python3 -I -B ../scripts/check-lists.py
 	python3 -I -B ../scripts/check-kits.py
 NE_LE_IMAGES = build/W16CHECK.EXE build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
-    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 \
+    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
-IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/W16CHECK.EXE \
+IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/W16CHECK.EXE \
     build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)

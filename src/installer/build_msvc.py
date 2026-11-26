@@ -27,7 +27,10 @@ GROUP is one of:
               console program of the build host and run there
     vmm       WINWDM.386, W100.386 to W130.386, fsdiag/WINWDM.386, the test
               image kitload/WINWDM.386 (WK_KIT_LOAD, with kitload-check over
-              the link maps) and the SDK's winwdm-vmm.lib: the C objects by
+              the link maps), the probe image pldrprobe/WINWDM.386
+              (WK_PELDR_PROBE, design record 0039, step 0, with
+              pldrprobe-check over the link maps) and the SDK's
+              winwdm-vmm.lib: the C objects by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
     ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), with
@@ -716,10 +719,23 @@ class Build:
             raise SystemExit('build_msvc: kitload-check: kitload/WINWDM.386 does not hold WkVxdLoad')
         print('build_msvc: kitload-check: no release VMM image holds WkVxdLoad; kitload/WINWDM.386 does')
 
-    def vmm_lnk(self, name, replace=()):
+    def pldrprobe_check(self, images):
+        """src/mk/v95.mk's pldrprobe-check over JWlink's maps: no release VMM
+        image holds WkPeldrProbe, the probe image pldrprobe/WINWDM.386 does."""
+        def holds(image):
+            with open(os.path.join(self.out, os.path.splitext(image)[0] + '.map'), 'rb') as f:
+                return re.search(br'\b_WkPeldrProbe\b', f.read()) is not None
+        found = [image for image in images if holds(image)]
+        if found:
+            raise SystemExit('build_msvc: pldrprobe-check: %s holds WkPeldrProbe' % ' '.join(found))
+        if not holds(os.path.join('pldrprobe', 'WINWDM.386')):
+            raise SystemExit('build_msvc: pldrprobe-check: pldrprobe/WINWDM.386 does not hold WkPeldrProbe')
+        print('build_msvc: pldrprobe-check: no release VMM image holds WkPeldrProbe; pldrprobe/WINWDM.386 does')
+
+    def vmm_lnk(self, name, replace=(), extra=()):
         """kernel/vxd.lnk, its objects named relative to the object folder,
-        with those of a test build (fsdiag, kitload) put in place of the
-        release build's."""
+        with those of a test build (fsdiag, kitload, pldrprobe) put in place
+        of the release build's and a test build's own objects added."""
         with open(os.path.join(self.src, 'kernel', 'vxd.lnk'), encoding='ascii') as f:
             text = f.read()
         lines = []
@@ -731,7 +747,7 @@ class Build:
                 # so that _WkCodeEnd follows all of WINWDM's code (design
                 # record 0007, section 4, step 7).
                 objs = [dict(replace).get(o, o).replace('/', os.sep) for o in line[5:].split(',')
-                        if o != 'vxd_end.obj']
+                        if o != 'vxd_end.obj'] + [o.replace('/', os.sep) for o in extra]
                 line = 'file ' + ','.join(objs)
             lines.append(line)
         path = os.path.join(self.obj, name)
@@ -748,11 +764,12 @@ class Build:
         return path
 
     def group_vmm(self):
-        """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386 and the SDK's
+        """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
+        images build/kitload/WINWDM.386 and build/pldrprobe/WINWDM.386 and the SDK's
         winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host', 'kitload'):
+            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -776,6 +793,9 @@ class Build:
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
         kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
                for n, s in (('vxd_loader', 'kernel/vxd_loader.c'), ('vxd2_gate', 'kernel/vxd_gate.c'))]
+        # The probe of design record 0039, step 0, only in the probe image
+        # pldrprobe/WINWDM.386 (src/mk/v95.mk, pldrprobe).
+        probe = self.cc(os.path.join('pldrprobe', 'pldrprobe'), 'qa/pldrprobe.c', drv())
         plain = [self.cc('check', 'kernel/check.c', vmm('-DWK_NATIVE_TYPES')),
                  self.cc('bitmap', 'kernel/bitmap.c', drv()),
                  self.cc('memory', 'kernel/memory.c', drv())]
@@ -783,7 +803,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat] + kit:
+        for o in res + [fs_plat, probe] + kit:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -796,6 +816,7 @@ class Build:
         self.asm('vxd_end', 'kernel/vxd_end.asm')
         self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
         self.asm_def(os.path.join('kitload', 'vxd'), 'kernel/vxd.asm', 'WK_KIT_LOAD')
+        self.asm_def(os.path.join('pldrprobe', 'vxd'), 'kernel/vxd.asm', 'WK_PELDR_PROBE')
         hmath = os.path.join(self.obj, 'host', 'hmath.obj')
         if not os.path.isfile(os.path.join(self.src, 'host', 'hmath.asm')):
             raise SystemExit('build_msvc: no host/hmath.asm (design record 0028, section 4.9)')
@@ -816,6 +837,10 @@ class Build:
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])
+        pl = self.vmm_lnk('vxd-msvc-pldrprobe.lnk', [('vxd.obj', 'pldrprobe/vxd.obj')],
+                          ['pldrprobe/pldrprobe.res.obj'])
+        self.jwlink_vxd('pldrprobe/WINWDM.386', pl, targets['600'])
+        self.pldrprobe_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 

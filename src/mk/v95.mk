@@ -17,10 +17,14 @@
 # loader's (its Win32 client LOADTEST.EXE in mk/gui.mk), the gateway's (hosted
 # by stage 2 on a root devnode; GATETEST.EXE in mk/gui.mk), a driver with a
 # frame of its own at FS:[0] (design record 0007), and a library and two
-# drivers that import it (design record 0020, section 5).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+# drivers that import it (design record 0020, section 5). The probe image of
+# design record 0039, step 0: WINWDM.386 with qa/pldrprobe.c, which asks
+# VXDLDR's PE loader at Device_Init and Init_Complete how it looks names up
+# and registers export tables (option WK_PELDR_PROBE; test builds only).
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
+pldrprobe: build/pldrprobe/WINWDM.386
 # kitload-check reads the link maps build_msvc.py writes beside the images: no
 # release VMM image holds WkVxdLoad, the test image does (build_msvc.py reads
 # them the same way after its link).
@@ -28,6 +32,11 @@ kitload-check: $(VMM_IMAGES) build/kitload/WINWDM.386
 	for m in $(VMM_IMAGES:.386=.map); do if grep -qw _WkVxdLoad $$m; then echo "$$m holds WkVxdLoad"; exit 1; fi; done
 	grep -qw _WkVxdLoad build/kitload/WINWDM.map
 	@echo "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does"
+# pldrprobe-check: the same for the probe of design record 0039, step 0.
+pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
+	for m in $(VMM_IMAGES:.386=.map); do if grep -qw _WkPeldrProbe $$m; then echo "$$m holds WkPeldrProbe"; exit 1; fi; done
+	grep -qw _WkPeldrProbe build/pldrprobe/WINWDM.map
+	@echo "pldrprobe-check: no release VMM image holds WkPeldrProbe; build/pldrprobe/WINWDM.386 does"
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
