@@ -90,7 +90,7 @@ No name is classed not possible. The WMI group is the nearest: the systems colle
 
 ## 5. NDIS 5.1
 
-The WDK 7.1 XP-target `ndis.lib` has 276 `NDIS.SYS` names; the 5.0 library has 310. Twenty-two names are added and 56 dropped. The 22 are all missing from `WKNDIS.SYS`, whose 64 exports are 61 of the 276 names and three of the host's own (`DllInitialize`, `WkNdisAnchor`, `WkNdisNodes`). The 22, by class:
+The WDK 7.1 XP-target `ndis.lib` has 276 `NDIS.SYS` names; the 5.0 library has 310. Twenty-two names are added and 56 dropped. The 22 are all missing from `WKNDIS.SYS`, whose 79 exports are 76 of the 276 names and three of the host's own (`DllInitialize`, `WkNdisAnchor`, `WkNdisNodes`); the 15 added to the 64 first measured are `NdisGetCurrentSystemTime`, `NdisGetSystemUpTime`, `NdisInterlockedIncrement`, `NdisInterlockedDecrement`, `NdisInterlockedInsertHeadList`, `NdisMRegisterAdapterShutdownHandler`, `NdisMDeregisterAdapterShutdownHandler`, `NdisInitializeEvent`, `NdisSetEvent`, `NdisResetEvent`, `NdisWaitEvent`, `NdisScheduleWorkItem`, `NdisInitUnicodeString`, `NdisInitializeString` and `NdisQueryBufferSafe`, each in the 276 (record 0030, section 3.4), and none of the 22. The 22, by class:
 
 | Class | Names |
 |---|---|

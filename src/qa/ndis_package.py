@@ -157,6 +157,20 @@ def check_oemsetup(t, fail):
     checked = len(re.findall(r"set Called = \$\(\$ShellCode\)\s*\n\s*set Status = \$\(\$R0\)", body))
     if calls != checked:
         fail("oemsetup.inf: %d AddValueList calls, %d with their results read" % (calls, checked))
+    # A result that is read must be tested the right way round: every test
+    # of Status is "!= NO_ERROR" and leads (past the keys it closes) to
+    # registry_failed, and there is one for each result read.
+    tests = re.findall(r"ifstr\(i\)\s*\$\(Status\)[^\n]*", body)
+    for test in tests:
+        if not re.fullmatch(r"ifstr\(i\)\s*\$\(Status\)\s*!=\s*NO_ERROR\s*", test):
+            fail("oemsetup.inf: a registry result tested as {%s}, not != NO_ERROR" % test.strip())
+    parts = re.split(r"set Status\s*=\s*\$\(\$R0\)", body)[1:]
+    for part in parts:
+        if not re.search(r"ifstr\(i\)\s*\$\(Status\)", part):
+            fail("oemsetup.inf: a registry result is read and not tested before the next")
+    leads = len(re.findall(r"ifstr\(i\)\s*\$\(Status\)\s*!=\s*NO_ERROR\s*\n(?:\s*CloseRegKey[^\n]*\n)*\s*goto registry_failed", body))
+    if leads != len(tests):
+        fail("oemsetup.inf: %d registry-result tests, %d of them going to registry_failed" % (len(tests), leads))
     media = " ".join(s.get("source media descriptions", []))
     if not re.search(r"TAGFILE\s*=\s*OEMSETUP\.INF", media, re.I):
         fail("oemsetup.inf: the tag file is not OEMSETUP.INF")
@@ -265,6 +279,13 @@ ALTERED = (
     ("BusType 1", "oemsetup", "BusTypeValue     = 0", "BusTypeValue     = 1"),
     ("the Parameters written to the card's entry", "oemsetup", "AddValueList, $(CardParameters), $(CardParameterValues)", "AddValueList, $(CardEntry), $(CardParameterValues)"),
     ("a registry result not read", "oemsetup", "    set Called = $($ShellCode)\r\n    set Status = $($R0)\r\n    CloseRegKey $(CardEntry)", "    set Called = $($ShellCode)\r\n    CloseRegKey $(CardEntry)"),
+    ("a registry result tested the wrong way round", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        goto registry_failed\r\n    endif\r\n    goto done", "    ifstr(i) $(Status) == NO_ERROR\r\n        goto registry_failed\r\n    endif\r\n    goto done"),
+    ("a registry result's test dropped", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        goto registry_failed\r\n    endif\r\n    goto done", "    goto done"),
+    ("a failed registry result goes on", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        goto registry_failed\r\n    endif\r\n    goto done", "    ifstr(i) $(Status) != NO_ERROR\r\n        goto done\r\n    endif\r\n    goto done"),
+    ("the driver's registry result tested the wrong way round", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        CloseRegKey $(DriverProduct)", "    ifstr(i) $(Status) == NO_ERROR\r\n        CloseRegKey $(DriverProduct)"),
+    ("the driver's registry result not tested", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        CloseRegKey $(DriverProduct)\r\n        CloseRegKey $(DriverRules)\r\n        goto registry_failed\r\n    endif\r\n", ""),
+    ("the card's registry result tested the wrong way round", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        CloseRegKey $(CardEntry)\r\n        CloseRegKey $(CardRules)", "    ifstr(i) $(Status) == NO_ERROR\r\n        CloseRegKey $(CardEntry)\r\n        CloseRegKey $(CardRules)"),
+    ("the card's registry result not tested", "oemsetup", "    ifstr(i) $(Status) != NO_ERROR\r\n        CloseRegKey $(CardEntry)\r\n        CloseRegKey $(CardRules)\r\n        CloseRegKey $(CardParameters)\r\n        goto registry_failed\r\n    endif\r\n", ""),
     ("the MAC's file list", "oemsetup", "1,WKNDIS31.SYS", "1,WKNDIS3.SYS"),
     ("the MAC's name", "mac", 'L"WKNDIS31"', 'L"WKNDIS1"'),
     ("the Windows 95 id", "wkndis95", "WKNDIS.ndi, WKNDIS\\ADAPTER", "WKNDIS.ndi, WKNDIS\\ADAPTR"),
