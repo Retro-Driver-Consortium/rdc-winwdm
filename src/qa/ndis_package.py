@@ -372,7 +372,7 @@ ALTERED = (
     ("the desktop WpaOption's 2000 skip dropped", "nsi", '    ${OrIf} ${IsWin2000}\r\n      Goto select\r\n', "\r\n"),
     ("the desktop WpaOption's NT check under bare IsNT", "nsi", '    ${ElseIf} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n', '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
     ("the desktop WpaOption's 95 check under bare Else", "nsi", '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n', '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
-    ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\drivers\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
+    ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\\drivers\\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
     ("the 2000 door's class read error taken as clear", "wpasetup", '      IfErrors door_installed\r\n      StrCmp $2 "" door_clear', '      IfErrors door_clear\r\n      StrCmp $2 "" door_clear'),
     ("the 2000 door's ComponentId not matched", "wpasetup", 'StrCmp $3 "WKNWPAP" door_installed', 'StrCmp $3 "WKNWPAP" door_clear'),
     ("the 2000 door's INF keeps its file", "wknwpap", "[WKNWPAP.ndi.Remove]\r\nDelFiles = WKNWPAP.CopyFiles\r\n", "[WKNWPAP.ndi.Remove]\r\n"),
