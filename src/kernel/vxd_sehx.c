@@ -127,8 +127,7 @@ BOOLEAN WkSehUncover(ULONG handle)
     WkPlatRestore(token);
     if (!r) return TRUE;
     if (!WkVmmRemoveExceptionHandler(r)) {
-        WkPlatDebug("WINWDM: structured exceptions: Remove_Exception_Handler refused a range; its image is kept
-");
+        WkPlatDebug("WINWDM: structured exceptions: Remove_Exception_Handler refused a range; its image is kept\r\n");
         return FALSE;
     }
     {
