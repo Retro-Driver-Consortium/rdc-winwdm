@@ -575,6 +575,11 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
+    /* wdm120 on 2000: only a kit key that is not there reads as off; any
+     * other failure to open it is reported, before the off answer. */
+    CHECK(strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open %s, error %ld\\n\", key, result); return 1; }") != NULL &&
+          strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open") <
+          strstr(text, "printf(\"WdmApproximate is off.\\n\");"));
 }
 
 /* ------------------------------------------------------- adoption values */
@@ -892,11 +897,24 @@ static void wdm120Adoption(void)
     value(&a.values[5], "vendor.sys", 1);
     CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
 
-    /* Start 0 (boot start) is refused. */
+    /* Start other than system (1) or demand (3) is refused: boot (0),
+     * automatic (2), disabled (4) and a value out of range. */
+    {
+        static const unsigned char refusedStarts[] = { 0, 2, 4, 7 };
+        unsigned k;
+        for (k = 0; k < sizeof(refusedStarts); ++k) {
+            wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+            memset(a.values[3].data, 0, 4);
+            a.values[3].data[0] = refusedStarts[k];
+            CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+            CHECK(!strcmp(why, "service Start is not system (1) or demand (3)"));
+        }
+    }
+    /* System start (1) is adopted, as demand start (3) is above. */
     wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
     memset(a.values[3].data, 0, 4);
-    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
-    CHECK(!strcmp(why, "service Start is 0 (boot start)"));
+    a.values[3].data[0] = 1;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
 
     /* Start absent, not a REG_DWORD, or unreadable: refused. */
     wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);

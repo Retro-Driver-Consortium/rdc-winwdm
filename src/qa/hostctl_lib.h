@@ -431,8 +431,10 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
             int r = ops->read(ops->context, 3, &start);
             *why = "service Start cannot be read as a REG_DWORD";
             if (r < 0 || !r || start.type != 4 || start.size != 4) return 0;
-            *why = "service Start is 0 (boot start)";
-            if (hcU32(start.data) == 0) return 0;
+            /* System (1) and demand (3) start only; boot start (0) and
+             * every other value are refused (record 0039, section 3.2). */
+            *why = "service Start is not system (1) or demand (3)";
+            if (hcU32(start.data) != 1 && hcU32(start.data) != 3) return 0;
         }
         *why = "driver image cannot be read as PE32";
         if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;

@@ -1231,6 +1231,9 @@ static int wdm120(int argc, char **argv)
     result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
     if (result != ERROR_SUCCESS) {
         if (hostIoctl) return fail("open WDMHOST key");
+        /* Only a key that is not there is the option off already; any other
+         * failure leaves the value unknown and is reported. */
+        if (result != ERROR_FILE_NOT_FOUND) { printf("wdm120: cannot open %s, error %ld\n", key, result); return 1; }
         if (choice) { printf("wdm120: %s is not there; the WDM 1.20 kit is not installed\n", key); return 1; }
         printf("WdmApproximate is off.\n");
         return 0;
