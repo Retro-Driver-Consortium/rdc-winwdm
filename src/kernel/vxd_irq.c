@@ -73,12 +73,20 @@ int WK_CDECL WkIrqDispatchByHandle(unsigned long handle)
     return 0;
 }
 
+/* The gate of design record 0038, section 3.5: closed by WkStage2Exit
+ * before it gives anything up, after which no hosted routine is called and
+ * nothing is claimed, so VPICD offers each interrupt to the line's next
+ * owner; the scheduler's queues are left as the last pass left them. */
+static volatile BOOLEAN stopped;
+VOID WkIrqStop(VOID) { stopped = TRUE; }
+
 int WK_CDECL WkIrqDispatch(unsigned long reference)
 {
     WK_IRQ *line = (WK_IRQ *)reference;
     WK_INTERRUPT *i;
     KIRQL old = WkIrql;
     BOOLEAN claimed = FALSE;
+    if (stopped) return 0;
     WkIrql = highestIrql(line);
     for (i = line->First; i && !claimed; i = i->Next)
         claimed = i->Routine((PKINTERRUPT)i, i->Context);

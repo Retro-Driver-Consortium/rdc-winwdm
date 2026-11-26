@@ -23,7 +23,7 @@ MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS
 build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
-build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h | build
+build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h include/wkpcipub.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build

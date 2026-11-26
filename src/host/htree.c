@@ -5,6 +5,7 @@
  */
 #include "htree.h"
 #include "../include/wkvercap.h"
+#include "../include/wkpcipub.h"
 
 #ifndef NULL
 #define NULL ((void *)0)
@@ -337,4 +338,278 @@ int WhWinUsbTakes(const WH_WINUSB *w, WH_U32 vendor, WH_U32 device, WH_U32 class
      * also be a host interface its table names, and is WINUSB's if either
      * takes it. */
     return usb || (tbt && vendor == 0x8086 && ((classCode >> 8) == 0x0880 || intelTbtId(device)));
+}
+
+/* ------------------------------------------- published PCI functions */
+
+WH_U32 WhPubLayout(const struct WK_PCI_PUBLICATION *request, WH_U32 length)
+{
+    if (!request || length != sizeof(WK_PCI_PUBLICATION) || request->Size != sizeof(WK_PCI_PUBLICATION) ||
+        request->Version != WK_PCIPUB_VERSION || request->Bus > 255 || request->Device > 31 || request->Function > 7)
+        return WK_PCIPUB_WHY_LAYOUT;
+    return 0;
+}
+
+int WhPubRangeHas(WH_U32 bridgeBus, WH_U32 secondary, WH_U32 subordinate, WH_U32 bus)
+{
+    return secondary && secondary > bridgeBus && secondary <= subordinate && bus >= secondary && bus <= subordinate;
+}
+
+WH_U32 WhPubCheckBridge(const WH_PUB_FACTS *f, WH_U32 bus)
+{
+    if (!f->BridgeStarted) return WK_PCIPUB_WHY_BRIDGE;
+    if (!WhPubRangeHas(f->BridgeBus, f->Secondary, f->Subordinate, bus)) return WK_PCIPUB_WHY_RANGE;
+    return 0;
+}
+
+WH_U32 WhPubCheck(const WH_PUB_FACTS *f, WH_U32 bus, WH_U32 identity)
+{
+    WH_U32 why = WhPubCheckBridge(f, bus);
+    if (why) return why;
+    if (f->Busy) return WK_PCIPUB_WHY_BUSY;
+    if ((f->Dword0 & 0xffff) == 0xffff || !(f->Dword0 & 0xffff) || f->Dword0 != identity) return WK_PCIPUB_WHY_IDENTITY;
+    if (f->Header & 0x7f) return WK_PCIPUB_WHY_HEADER;
+    if (f->Command & 7) return WK_PCIPUB_WHY_DECODING;
+    if (!f->HaveDriver) return WK_PCIPUB_WHY_NODRIVER;
+    if (f->WinUsbTakes) return WK_PCIPUB_WHY_WINUSB;
+    return 0;
+}
+
+/* One register sized: all ones written, read, the value written back and read
+ * back again. 0, or the reason. */
+static WH_U32 sizeOne(const WH_PUB_CONFIG *c, WH_U32 offset, WH_U32 value, WH_U32 *sized)
+{
+    WH_U32 back;
+    /* Once the sizing write is issued the value is written back, whatever
+     * the write answered: a write that failed may have changed part of it. */
+    if (!c->Write(c->Context, offset, 0xffffffffu)) { c->Write(c->Context, offset, value); return WK_PCIPUB_WHY_CONFIG; }
+    if (!c->Read(c->Context, offset, sized)) { c->Write(c->Context, offset, value); return WK_PCIPUB_WHY_CONFIG; }
+    if (!c->Write(c->Context, offset, value) || !c->Read(c->Context, offset, &back)) return WK_PCIPUB_WHY_CONFIG;
+    return back == value ? 0 : WK_PCIPUB_WHY_BAR_READBACK;
+}
+
+WH_U32 WhPubBars(const WH_PUB_CONFIG *c, WH_PUB_BAR *out, WH_U32 *count)
+{
+    WH_U32 i, n = 0;
+    *count = 0;
+    for (i = 0; i < 6; ++i) {
+        WH_U32 offset = 0x10 + 4 * i, value, sized, high = 0, sizedHigh = 0, used, why;
+        int wide;
+        WH_BAR bar;
+        if (!c->Read(c->Context, offset, &value)) return WK_PCIPUB_WHY_CONFIG | i << 16;
+        if (value & 1) continue;               /* I/O: the handle places none; left as it is */
+        wide = ((value >> 1) & 3) == 2 && i < 5;
+        if (wide && !c->Read(c->Context, offset + 4, &high)) return WK_PCIPUB_WHY_CONFIG | i << 16;
+        if ((why = sizeOne(c, offset, value, &sized)) != 0) return why | i << 16;
+        if (wide && (why = sizeOne(c, offset + 4, high, &sizedHigh)) != 0) return why | i << 16;
+        used = WhBarDecode(value, sized, high, sizedHigh, &bar);
+        if (bar.Kind == WH_BAR_NONE) { i += used - 1; continue; }   /* no bit sticks: not implemented */
+        if (sized == value && (!wide || sizedHigh == high)) return WK_PCIPUB_WHY_BAR_SIZE | i << 16;
+        if (!bar.Base) return WK_PCIPUB_WHY_BAR_UNPLACED | i << 16;   /* decoded, both halves */
+        if (!WhBarUsable(&bar)) return WK_PCIPUB_WHY_BAR_ABOVE_4G | i << 16;
+        out[n].Index = i;
+        out[n].Base = (WH_U32)bar.Base;
+        out[n].Length = (WH_U32)bar.Length;
+        out[n].Prefetchable = bar.Prefetchable;
+        ++n;
+        i += used - 1;
+    }
+    *count = n;
+    return 0;
+}
+
+WH_U32 WhPubStep(WH_PUB_ENTRY *e, unsigned event, WH_U32 *queued)
+{
+    switch (event) {
+    case WH_PUB_RESERVE:
+        if (e->HaveNode || e->Queue != WH_PUB_QUEUE_NONE) return WK_PCIPUB_WHY_BUSY;
+        e->Queue = WH_PUB_QUEUE_PREPARING;
+        return 0;
+    case WH_PUB_COMMIT:
+        if (e->Queue != WH_PUB_QUEUE_PREPARING) return WK_PCIPUB_WHY_LAYOUT;
+        e->Queue = WH_PUB_QUEUE_PUBLISH;
+        e->Published = 1;
+        e->Withdrawn = e->Cancel = 0;
+        ++*queued;
+        return 0;
+    case WH_PUB_CANCEL:
+        if (e->Queue != WH_PUB_QUEUE_PREPARING) return WK_PCIPUB_WHY_LAYOUT;
+        e->Queue = WH_PUB_QUEUE_NONE;
+        return 0;
+    case WH_PUB_TAKE:
+        if (e->Queue != WH_PUB_QUEUE_PUBLISH) return WK_PCIPUB_WHY_LAYOUT;
+        e->Queue = WH_PUB_QUEUE_INFLIGHT;
+        --*queued;
+        return 0;
+    case WH_PUB_INSTALL:
+        if (e->Queue != WH_PUB_QUEUE_INFLIGHT) return WK_PCIPUB_WHY_LAYOUT;
+        e->HaveNode = 1;
+        if (e->Cancel) {
+            /* A withdrawal came while it was in flight: departed, not started. */
+            e->Cancel = 0;
+            e->Withdrawn = 1;
+            e->Queue = WH_PUB_QUEUE_WITHDRAW;
+            ++*queued;
+        } else e->Queue = WH_PUB_QUEUE_NONE;
+        return 0;
+    case WH_PUB_DROP:
+        if (e->Queue != WH_PUB_QUEUE_INFLIGHT) return WK_PCIPUB_WHY_LAYOUT;
+        e->Queue = WH_PUB_QUEUE_NONE;
+        e->Cancel = 0;
+        return 0;
+    case WH_PUB_TAKE_WITHDRAW:
+        if (e->Queue != WH_PUB_QUEUE_WITHDRAW) return WK_PCIPUB_WHY_LAYOUT;
+        e->Queue = WH_PUB_QUEUE_NONE;
+        --*queued;
+        return 0;
+    case WH_PUB_WITHDRAW:
+        if (e->Queue == WH_PUB_QUEUE_PREPARING) return WK_PCIPUB_WHY_BUSY;
+        if (!e->Published) return WK_PCIPUB_WHY_NOT_PUBLISHED;
+        if (e->Queue == WH_PUB_QUEUE_PUBLISH) {
+            /* Not taken yet: dropped, no node ever made. */
+            e->Queue = WH_PUB_QUEUE_NONE;
+            --*queued;
+            return 0;
+        }
+        if (e->Queue == WH_PUB_QUEUE_INFLIGHT) { e->Cancel = 1; return 0; }
+        if (!e->HaveNode) return WK_PCIPUB_WHY_NOT_PUBLISHED;
+        if (e->Withdrawn || e->Queue == WH_PUB_QUEUE_WITHDRAW) return 0;   /* already */
+        e->Withdrawn = 1;
+        e->Queue = WH_PUB_QUEUE_WITHDRAW;
+        ++*queued;
+        return 0;
+    case WH_PUB_RELEASED:
+        if (!e->HaveNode) return WK_PCIPUB_WHY_LAYOUT;
+        e->HaveNode = 0;
+        e->Withdrawn = 0;
+        return 0;
+    default:
+        return WK_PCIPUB_WHY_LAYOUT;
+    }
+}
+
+WH_U32 WhPubState(const WH_PUB_ENTRY *e)
+{
+    if (!e) return WK_PCIPUB_NONE;
+    switch (e->Queue) {
+    case WH_PUB_QUEUE_PREPARING: case WH_PUB_QUEUE_PUBLISH: return WK_PCIPUB_QUEUED;
+    case WH_PUB_QUEUE_INFLIGHT: return e->Cancel ? WK_PCIPUB_WITHDRAWING : WK_PCIPUB_QUEUED;
+    case WH_PUB_QUEUE_WITHDRAW: return WK_PCIPUB_WITHDRAWING;
+    default: break;
+    }
+    if (e->HaveNode) return e->Withdrawn ? WK_PCIPUB_WITHDRAWING : WK_PCIPUB_PRESENT;
+    return e->Published ? WK_PCIPUB_GONE : WK_PCIPUB_NONE;
+}
+
+WH_U32 WhPubStatus(WH_U32 reason)
+{
+    switch (WK_PCIPUB_WHY_OF(reason)) {
+    case 0: return 0;
+    case WK_PCIPUB_WHY_LAYOUT: return 0xC000000Du;            /* STATUS_INVALID_PARAMETER */
+    case WK_PCIPUB_WHY_BRIDGE: case WK_PCIPUB_WHY_RANGE: case WK_PCIPUB_WHY_DECODING:
+        return 0xC0000184u;                                   /* STATUS_INVALID_DEVICE_STATE */
+    case WK_PCIPUB_WHY_BUSY: case WK_PCIPUB_WHY_WINUSB: return 0x80000011u;   /* STATUS_DEVICE_BUSY */
+    case WK_PCIPUB_WHY_IDENTITY: case WK_PCIPUB_WHY_NODRIVER: case WK_PCIPUB_WHY_NOT_PUBLISHED:
+        return 0xC000000Eu;                                   /* STATUS_NO_SUCH_DEVICE */
+    case WK_PCIPUB_WHY_NO_PDO: return 0xC000009Au;            /* STATUS_INSUFFICIENT_RESOURCES */
+    default: return 0xC0000182u;                              /* STATUS_DEVICE_CONFIGURATION_ERROR */
+    }
+}
+
+static WH_U32 putDecimal(WH_WCHAR *out, WH_U32 at, WH_U32 capacity, WH_U32 value)
+{
+    WH_WCHAR digits[10];
+    WH_U32 n = 0;
+    do { digits[n++] = (WH_WCHAR)('0' + value % 10); value /= 10; } while (value && n < 10);
+    while (n && at + 1 < capacity) out[at++] = digits[--n];
+    return at;
+}
+
+WH_U32 WhPubKeyName(WH_U32 bus, WH_U32 device, WH_U32 function, WH_WCHAR *out, WH_U32 capacity)
+{
+    static const char prefix[] = "Pci.";
+    WH_U32 at = 0, i;
+    if (!capacity) return 0;
+    for (i = 0; prefix[i] && at + 1 < capacity; ++i) out[at++] = (WH_WCHAR)prefix[i];
+    at = putDecimal(out, at, capacity, bus);
+    if (at + 1 < capacity) out[at++] = '.';
+    at = putDecimal(out, at, capacity, device);
+    if (at + 1 < capacity) out[at++] = '.';
+    at = putDecimal(out, at, capacity, function);
+    out[at] = 0;
+    return at;
+}
+
+int WhPubBusForwarded(const WH_U32 *bridges, WH_U32 count, WH_PCI_READ read, void *context, WH_U32 bus)
+{
+    WH_U32 i;
+    for (i = 0; i < count; ++i) {
+        WH_U32 b = bridges[i] >> 8, slot = (bridges[i] >> 3) & 31, function = bridges[i] & 7;
+        WH_U32 numbers = read(context, b, slot, function, 0x18);
+        if (numbers == 0xffffffffu) continue;   /* the bridge does not answer */
+        if (WhPubRangeHas(b, (numbers >> 8) & 0xff, (numbers >> 16) & 0xff, bus)) return 1;
+    }
+    return 0;
+}
+
+WH_U32 WhPciRoute(WH_U32 bus, int walked, int forwarded, int hal, int hidden, int legacyConfig, int mech1)
+{
+    if (bus > 255 || (!walked && !forwarded)) return WH_ROUTE_NONE;
+    if (!walked) return mech1 ? WH_ROUTE_MECH1 : WH_ROUTE_NONE;   /* behind a walked bridge: no HAL handler */
+    if (legacyConfig) return mech1 ? WH_ROUTE_MECH1 : WH_ROUTE_NONE;
+    if (hidden) return WH_ROUTE_MECH1;         /* mechanism 1 found it, so it works */
+    if (hal) return WH_ROUTE_HAL;
+    return mech1 ? WH_ROUTE_MECH1 : WH_ROUTE_HAL;
+}
+
+WH_U32 WhWaitHold(WH_U32 wait, WH_U32 hold, WH_U32 *count)
+{
+    if (!wait && hold) ++*count;
+    return hold;
+}
+
+WH_U32 WhWaitRelease(WH_U32 wait, WH_U32 *count)
+{
+    if (wait) --*count;
+    return 0;
+}
+
+WH_U32 WhInvAdd(WH_INV *v, WH_U32 location, WH_U32 header, WH_U32 secondary)
+{
+    WH_U32 i, bus = location >> 8, parent = WH_INV_ROOT;
+    for (i = 0; i < v->Count; ++i) if (v->Entry[i].Location == location) return i;
+    if (v->Count >= WH_INV_MAX) { v->Overflow = 1; return WH_INV_ROOT; }
+    for (i = 0; i < v->Count; ++i)
+        if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) { parent = i; break; }
+    v->Entry[v->Count].Location = location;
+    v->Entry[v->Count].Parent = parent;
+    v->Entry[v->Count].Secondary =
+        ((header & 0x7f) == 1 || (header & 0x7f) == 2) && secondary && secondary != bus ? secondary & 0xff : 0;
+    return v->Count++;
+}
+
+void WhInvRoot(WH_INV *v, WH_U32 bus)
+{
+    if (bus < 256) v->Root[bus >> 3] |= (unsigned char)(1u << (bus & 7));
+}
+
+/* The inventory's bridge whose secondary bus is bus, WH_INV_ROOT for none. */
+static WH_U32 bridgeAbove(const WH_INV *v, WH_U32 bus)
+{
+    WH_U32 i;
+    for (i = 0; i < v->Count; ++i) if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) return i;
+    return WH_INV_ROOT;
+}
+
+int WhInvMayConfigure(const WH_INV *v, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context)
+{
+    WH_U32 steps, bus;
+    if (index >= v->Count || v->Overflow) return 0;
+    for (steps = 0, bus = v->Entry[index].Location >> 8;; ) {
+        WH_U32 above = bridgeAbove(v, bus);
+        if (above == WH_INV_ROOT) return bus < 256 && (v->Root[bus >> 3] & (1u << (bus & 7))) != 0;
+        if (++steps > v->Count) return 0;
+        if (driven(context, v->Entry[above].Location)) return 0;
+        bus = v->Entry[above].Location >> 8;
+    }
 }

@@ -37,6 +37,7 @@ static ULONG nextNumber;
 static KEVENT pnpMutex;                /* a synchronisation event: signalled while free */
 static WORK_QUEUE_ITEM pnpWork;
 static BOOLEAN workQueued;
+static ULONG pnpRunning;              /* WhPnpRun at work (design record 0035, section 4) */
 /* Surprise-removed subtrees whose REMOVE waits for their open handles to
  * close: looked at again every second (surpriseTimer) until none is left. */
 static ULONG surpriseWaiting;         /* nodes with a held removal (Wait) */
@@ -77,15 +78,25 @@ NTSTATUS WhBusInit(void)
 
 /* ------------------------------------------------------------ the PnP lock */
 
+/* The thread holding the PnP lock, so that a boot provider's request sent
+ * from inside PnP work is refused rather than waited for (record 0035). */
+static PKTHREAD pnpOwner;
+
 void WhPnpLock(void)
 {
     KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, NULL);
+    pnpOwner = KeGetCurrentThread();
+}
+
+BOOLEAN WhPnpHeldByMe(void)
+{
+    return (BOOLEAN)(pnpOwner == KeGetCurrentThread());
 }
 
 static BOOLEAN anyPending(void)
 {
     WH_NODE *n;
-    if (customFirst) return TRUE;
+    if (customFirst || WhPubPending()) return TRUE;
     for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
     return FALSE;
 }
@@ -100,10 +111,16 @@ static void queueWorker(void)
     if (queue) ExQueueWorkItem(&pnpWork, DelayedWorkQueue);
 }
 
+void WhPnpKick(void)
+{
+    queueWorker();
+}
+
 /* Requests that came while the lock was held are run by the next worker:
  * the holder may have checked for them before they came. */
 void WhPnpUnlock(void)
 {
+    pnpOwner = NULL;
     KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
     queueWorker();
 }
@@ -122,6 +139,7 @@ static VOID NTAPI pnpWorker(PVOID context)
     KeReleaseSpinLock(&treeLock, old);
     zero.QuadPart = 0;
     if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
+    pnpOwner = KeGetCurrentThread();
     WhPnpRun();
     WhPnpUnlock();
 }
@@ -347,6 +365,9 @@ void WhNodeRelease(WH_NODE *n)
     left = --n->Refs;
     KeReleaseSpinLock(&treeLock, old);
     if (left) return;
+    /* A published function's PDO may be taken again only once no reader of
+     * its node is left (design record 0037, section 3.1). */
+    if (n->HostPdo) WhPubNodeFreed(n->HostPdo, n);
     WkNoticeDrop(n);
     WhFree(n);
 }
@@ -409,6 +430,17 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo)
     }
     if (lastNode) lastNode->NextAll = n; else allNodes = n;
     lastNode = n;
+    KeReleaseSpinLock(&treeLock, old);
+    return n;
+}
+
+ULONG WhNodesMade(BOOLEAN *pending)
+{
+    KIRQL old;
+    ULONG n;
+    KeAcquireSpinLock(&treeLock, &old);
+    n = nextNumber;
+    *pending = (BOOLEAN)(workQueued || pnpRunning || anyPending());
     KeReleaseSpinLock(&treeLock, old);
     return n;
 }
@@ -505,7 +537,7 @@ static WH_DRIVER *functionFor(WH_NODE *n, PWCHAR matched, ULONG capacity)
     for (l = 0; l < 2; ++l)
         for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
             for (d = WhDrivers; d; d = d->Next)
-                if (d->Object->DriverExtension->AddDevice && multiHas(d->HardwareIds, id) && WhDriverIsFunction(d, id)) {
+                if (d->Ready && d->Object->DriverExtension->AddDevice && multiHas(d->HardwareIds, id) && WhDriverIsFunction(d, id)) {
                     WhWcsCopy(matched, id, capacity);
                     return d;
                 }
@@ -628,7 +660,7 @@ static ULONG readFilters(WH_NODE *n, PCWSTR value, WH_DRIVER **out, ULONG max)
             for (p = list; *p && p < list + 126; p += WhWcsLen(p) + 1) {
                 WH_DRIVER *d = WhDriverByService(p);
                 ULONG i;
-                if (!d) { WhLog("host: node %u %S names %S, which is not hosted\n", n->Number, value, p); continue; }
+                if (!d || !d->Ready) { WhLog("host: node %u %S names %S, which is not hosted\n", n->Number, value, p); continue; }
                 if (d == n->Function) continue;
                 for (i = 0; i < count && out[i] != d; ++i) ;
                 if (i < count || count >= max) continue;
@@ -679,7 +711,7 @@ void WhNodeChooseDrivers(WH_NODE *n)
     n->Function = functionFor(n, id, 96);
     for (d = WhDrivers; d; d = d->Next) {
         WCHAR filterId[96];
-        if (d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
+        if (!d->Ready || d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
         WhApplyAddReg(d, n, filterId);
     }
     if (n->Function) WhApplyAddReg(n->Function, n, id);
@@ -906,13 +938,25 @@ static void depart(WH_NODE *root)
     surpriseAll(root, TRUE);
     open = subtreeOpen(root);
     if (open) {
+        WH_U32 waiting = (WH_U32)surpriseWaiting;
         WhLog("host: node %u: %u open handle(s), removal waits for them\n", root->Number, open);
-        root->Wait = WH_WAIT_SUBTREE;
-        ++surpriseWaiting;
+        /* Counted once: a removal HOSTCTL eject already held (WH_WAIT_BELOW)
+         * is taken over, not counted again (design record 0037, section 3.5). */
+        root->Wait = (UCHAR)WhWaitHold(root->Wait, WH_WAIT_SUBTREE, &waiting);
+        surpriseWaiting = waiting;
         armSurprise();
         return;
     }
     removeAll(root, TRUE);
+}
+
+/* A published function withdrawn (design record 0037, section 3.5): departed
+ * as a child its bus driver no longer reports; one already departing is
+ * left as it is. */
+void WhNodeDepart(WH_NODE *n)
+{
+    if (n->Wait == WH_WAIT_SUBTREE) return;
+    depart(n);
 }
 
 static void finishWaits(void)
@@ -968,7 +1012,9 @@ static void enumerate(WH_NODE *n)
     if (relations) ExFreePool(relations);
     for (c = n->Child; c; c = next) {
         next = c->Sibling;
-        if (!c->Reported && !c->Wait) depart(c);
+        /* A host PDO's node (a published function, record 0037) is not one
+         * of the stack's bus relations: only its withdrawal departs it. */
+        if (!c->Reported && !c->Wait && !c->HostPdo) depart(c);
     }
     for (c = n->Child; c; c = c->Sibling)
         if (c->State == WH_NODE_ADDED && !hasStack(c)) setupChild(c);
@@ -979,10 +1025,12 @@ void WhPnpRun(void)
     KIRQL old;
     BOOLEAN retry;
     KeAcquireSpinLock(&treeLock, &old);
+    ++pnpRunning;
     retry = surpriseRetry;
     surpriseRetry = FALSE;
     KeReleaseSpinLock(&treeLock, old);
     if (retry) finishWaits();
+    WhPubRun();
     for (;;) {
         WH_NODE *n;
         KIRQL old;
@@ -1006,6 +1054,30 @@ void WhPnpRun(void)
         if (c->Callback) ((VOID (NTAPI *)(PVOID))c->Callback)(c->Context);
         WhFree(c);
     }
+    KeAcquireSpinLock(&treeLock, &old);
+    --pnpRunning;
+    KeReleaseSpinLock(&treeLock, old);
+}
+
+/* After drivers were added (design record 0035, section 3): every node
+ * left with no hosted driver is matched again and, where one now serves
+ * it, started. The caller holds the PnP lock, so no node leaves the tree
+ * meanwhile; nodes are taken by number, so one added by a start is seen. */
+ULONG WhNodeRetryNoDriver(void)
+{
+    ULONG started = 0, number = 0;
+    for (;;) {
+        WH_NODE *n;
+        KIRQL old;
+        KeAcquireSpinLock(&treeLock, &old);
+        for (n = allNodes; n && !(n->State == WH_NODE_NODRIVER && n->Number >= number); n = n->NextAll) ;
+        KeReleaseSpinLock(&treeLock, old);
+        if (!n) break;
+        number = n->Number + 1;
+        WhNodeChooseDrivers(n);
+        if (NT_SUCCESS(WhNodeStart(n, NULL, NULL))) ++started;
+    }
+    return started;
 }
 
 /* IoReportTargetDeviceChangeAsynchronous's queue, up to DISPATCH_LEVEL: the
