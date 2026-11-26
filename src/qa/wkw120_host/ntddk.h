@@ -63,6 +63,7 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
 #define STATUS_PENDING ((NTSTATUS)0x00000103)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xc000000dL)
+#define STATUS_INVALID_PARAMETER_2 ((NTSTATUS)0xc00000f0L)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xc000009aL)
 #define STATUS_INVALID_HANDLE ((NTSTATUS)0xc0000008L)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xc0000002L)
@@ -137,7 +138,12 @@ typedef struct _MDL {
 } MDL, *PMDL;
 #define MDL_MAPPED_TO_SYSTEM_VA 0x0001
 #define MDL_PAGES_LOCKED 0x0002
+#define MDL_SOURCE_IS_NONPAGED_POOL 0x0004
+#define MDL_PARTIAL 0x0010
+#define MDL_PARENT_MAPPED_SYSTEM_VA 0x0100
 #define MDL_MAPPING_CAN_FAIL 0x0040
+
+static inline PPFN_NUMBER MmGetMdlPfnArray(PMDL mdl) { return (PPFN_NUMBER)(mdl + 1); }
 
 typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
 
@@ -157,6 +163,31 @@ typedef intptr_t LONG_PTR;
 typedef struct _GUID { ULONG Data1; USHORT Data2; USHORT Data3; UCHAR Data4[8]; } GUID;
 typedef struct _PLUGPLAY_NOTIFICATION_HEADER { USHORT Version; USHORT Size; GUID Event; }
     PLUGPLAY_NOTIFICATION_HEADER, *PPLUGPLAY_NOTIFICATION_HEADER;
+
+typedef struct _KINTERRUPT { UCHAR Reserved[32]; } KINTERRUPT, *PKINTERRUPT;
+typedef BOOLEAN (*PKSERVICE_ROUTINE)(struct _KINTERRUPT *Interrupt, PVOID ServiceContext);
+typedef enum { LevelSensitive, Latched } KINTERRUPT_MODE;
+typedef ULONG_PTR KAFFINITY;
+
+typedef struct _IO_ERROR_LOG_PACKET {
+    UCHAR MajorFunctionCode;
+    UCHAR RetryCount;
+    USHORT DumpDataSize;
+    USHORT NumberOfStrings;
+    USHORT StringOffset;
+    USHORT EventCategory;
+    NTSTATUS ErrorCode;
+    ULONG UniqueErrorValue;
+    NTSTATUS FinalStatus;
+    ULONG SequenceNumber;
+    ULONG IoControlCode;
+    LARGE_INTEGER DeviceOffset;
+    ULONG DumpData[1];
+} IO_ERROR_LOG_PACKET;
+#define ERROR_LOG_MAXIMUM_SIZE 0x98
+
+#define CONTAINING_RECORD(address, type, field) \
+    ((type *)((char *)(address) - (uintptr_t)(&((type *)0)->field)))
 
 #define IRP_MJ_MAXIMUM_FUNCTION 0x1b
 #define SL_PENDING_RETURNED 0x01
@@ -353,6 +384,18 @@ extern NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INF
     PVOID info, ULONG bytes, PULONG result);
 extern BOOLEAN IoIsWdmVersionAvailable(USHORT major, USHORT minor);
 extern VOID IoReleaseCancelSpinLock(KIRQL irql);
+extern VOID IoAcquireCancelSpinLock(PKIRQL irql);
+extern KIRQL KeGetCurrentIrql(void);
+extern NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOID context,
+    PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize, KINTERRUPT_MODE mode,
+    BOOLEAN share, KAFFINITY mask, BOOLEAN floating);
+extern VOID IoDisconnectInterrupt(PKINTERRUPT object);
+extern VOID IoDeleteDevice(PDEVICE_OBJECT device);
+extern PVOID IoAllocateErrorLogEntry(PVOID object, UCHAR size);
+extern VOID IoWriteErrorLogEntry(PVOID packet);
+extern VOID MmUnlockPages(PMDL mdl);
+extern VOID MmUnmapLockedPages(PVOID base, PMDL mdl);
+extern VOID IoFreeMdl(PMDL mdl);
 
 #define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
 #define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)

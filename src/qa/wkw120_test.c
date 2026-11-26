@@ -299,6 +299,38 @@ BOOLEAN IoIsWdmVersionAvailable(USHORT major, USHORT minor)
     return major == 1;
 }
 VOID IoReleaseCancelSpinLock(KIRQL to) { irql = to; }
+VOID IoAcquireCancelSpinLock(PKIRQL to) { *to = irql; }
+KIRQL KeGetCurrentIrql(void) { return irql; }
+
+/* Interrupt connection: one distinct object per call. */
+static KINTERRUPT fakeInterrupts[8];
+static int fakeInterruptNext;
+static NTSTATUS connectStatus = STATUS_SUCCESS;
+NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOID context,
+    PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize, KINTERRUPT_MODE mode,
+    BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
+{
+    (void)routine; (void)context; (void)lock; (void)vector; (void)irql; (void)synchronize;
+    (void)mode; (void)share; (void)mask; (void)floating;
+    *object = &fakeInterrupts[fakeInterruptNext++ & 7];
+    return connectStatus;
+}
+VOID IoDisconnectInterrupt(PKINTERRUPT object) { (void)object; }
+VOID IoDeleteDevice(PDEVICE_OBJECT device) { (void)device; }
+
+/* The error log: the system's packet, cut to what the forms call. */
+PVOID IoAllocateErrorLogEntry(PVOID object, UCHAR size)
+{
+    (void)object;
+    return malloc(size);
+}
+VOID IoWriteErrorLogEntry(PVOID packet) { (void)packet; }
+
+/* The MDL names: what the wrappers call the system with. */
+static int unlockCalls;
+VOID MmUnlockPages(PMDL mdl) { (void)mdl; ++unlockCalls; }
+VOID MmUnmapLockedPages(PVOID base, PMDL mdl) { (void)base; (void)mdl; }
+VOID IoFreeMdl(PMDL mdl) { (void)mdl; }
 
 typedef struct { const char *Name; ULONG Module; PVOID *Slot; } WK_W120_IMPORT;
 static PVOID slotExFreePool = (PVOID)0x1000;
@@ -315,10 +347,15 @@ const WK_W120_IMPORT WkW120Imports[] = {
 
 extern volatile LONG WkW120State;
 extern volatile NTSTATUS WkW120InitStatus;
-typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;
+typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Override; } WK_W120_TABENT;
 extern WK_W120_TABENT WkW120Table[];
 extern const ULONG WkW120Count;
 extern PVOID W120Target[];
+/* The interrupt and MDL tables, exposed for their host checks. */
+extern volatile LONG WkW120IrqReaders;
+extern ULONG WkW120IrqCount;
+extern void *WkW120Irqs;
+extern ULONG WkW120AdvancedCount;
 void WkSdLock(void);
 void WkSdUnlock(void);
 
@@ -817,6 +854,7 @@ static const WCHAR sReg2[] = { 'A', 'n', 'o', 't', 'h', 'e', 'r', 'R', 'e', 'g',
 static const WCHAR sAbsent[] = { 'N', 'o', 't', 'T', 'h', 'e', 'r', 'e', 0 };
 
 static const WCHAR sNative[] = { 'K', 'e', 'N', 'a', 't', 'i', 'v', 'e', 0 };
+static const WCHAR sOverride[] = { 'I', 'o', 'S', 't', 'a', 'r', 't', 'P', 'a', 'c', 'k', 'e', 't', 0 };
 static const WCHAR sLookup[] = { 'M', 'm', 'G', 'e', 't', 'S', 'y', 's', 't', 'e', 'm',
     'R', 'o', 'u', 't', 'i', 'n', 'e', 'A', 'd', 'd', 'r', 'e', 's', 's', 0 };
 static int systemLookups;
@@ -828,6 +866,10 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
         ;
     if (!sNative[i] && i == name->Length / sizeof(WCHAR))
         return (PVOID)0x8800;
+    for (i = 0; sOverride[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sOverride[i]; ++i)
+        ;
+    if (!sOverride[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x9900;
     return NULL;
 }
 
@@ -838,7 +880,7 @@ static void lookup2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    UNICODE_STRING native, absent, self;
+    UNICODE_STRING native, absent, self, override;
     ULONG i;
     int seen = 0;
     WkW120State = 0;
@@ -847,8 +889,12 @@ static void lookup2000(void)
     RtlInitUnicodeString(&native, sNative);
     RtlInitUnicodeString(&absent, sAbsent);
     RtlInitUnicodeString(&self, sLookup);
+    RtlInitUnicodeString(&override, sOverride);
     CHECK(lookup(&native) == (PVOID)0x8800);
     CHECK(lookup(&absent) == NULL);
+    /* An override name answers the supplement's form before the system's. */
+    CHECK(lookup(&override) == W120Target[indexOf("IoStartPacket")]);
+    CHECK(lookup(&override) != (PVOID)0x9900);
     systemLookups = 0;
     CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
     for (i = 0; i < WkW120Count && !seen; ++i)
@@ -948,6 +994,116 @@ static void initStates(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
+static PKINTERRUPT lastIrq;
+static volatile int irqFreeDone;
+static void *irqFreeFn(void *unused)
+{
+    (void)unused;
+    irqFreeDone = 0;
+    ((VOID (NTAPI *)(PKINTERRUPT))form("IoDisconnectInterrupt"))(lastIrq);
+    irqFreeDone = 1;
+    return NULL;
+}
+
+static void interruptTable(void)
+{
+    typedef NTSTATUS (NTAPI *CONNECT)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID, PKSPIN_LOCK,
+        ULONG, KIRQL, KIRQL, KINTERRUPT_MODE, BOOLEAN, KAFFINITY, BOOLEAN);
+    typedef VOID (NTAPI *DISCONNECT)(PKINTERRUPT);
+    typedef KIRQL (NTAPI *ACQUIRE)(PKINTERRUPT);
+    CONNECT connect = (CONNECT)form("IoConnectInterrupt");
+    DISCONNECT disconnect = (DISCONNECT)form("IoDisconnectInterrupt");
+    ACQUIRE acquire = (ACQUIRE)form("KeAcquireInterruptSpinLock");
+    PKINTERRUPT a = NULL, b = NULL;
+    pthread_t t;
+
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    /* A connect adds a record, found by its interrupt object. */
+    CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 1 && WkW120Irqs != NULL);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* raised to the recorded level */
+    /* A second interrupt, its own record. */
+    CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 2);
+
+    /* A disconnect while another record is read: b's record is marked free
+     * but not freed while a is live. */
+    disconnect(b);
+    CHECK(WkW120IrqCount == 2 && WkW120Irqs != NULL);
+    irql = 0;
+    (void)acquire(b);
+    CHECK(irql == 0);                          /* b no longer answers */
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* a still answers */
+
+    /* No free while a reader is in flight: the last disconnect unlinks the
+     * table, waits for the reader count, then frees. */
+    WK_STORE(&WkW120IrqReaders, 1);
+    lastIrq = a;
+    irqFreeDone = 0;
+    pthread_create(&t, NULL, irqFreeFn, NULL);
+    while (WK_LOAD_PTR(&WkW120Irqs) != NULL) sched_yield();
+    CHECK(WkW120IrqCount == 2 && irqFreeDone == 0);   /* unlinked, not yet freed */
+    WK_STORE(&WkW120IrqReaders, 0);
+    pthread_join(t, NULL);
+    CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
+}
+
+static void mdlAdvance(void)
+{
+    typedef NTSTATUS (NTAPI *ADVANCE)(PMDL, ULONG);
+    typedef VOID (NTAPI *UNLOCK)(PMDL);
+    ADVANCE advance = (ADVANCE)form("MmAdvanceMdl");
+    UNLOCK unlock = (UNLOCK)form("MmUnlockPages");
+    PMDL mdl;
+    PFN_NUMBER *frames;
+
+    /* A probed MDL of three pages, advanced by one: the record keeps the
+     * original span and frames and the first frame after the advance. */
+    mdl = calloc(1, sizeof(MDL) + 3 * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->StartVa = (PVOID)0x4000;
+    mdl->ByteCount = 3 * PAGE_SIZE;
+    frames = (PFN_NUMBER *)(mdl + 1);
+    frames[0] = 0x1000; frames[1] = 0x1001; frames[2] = 0x1002;
+    CHECK(WkW120AdvancedCount == 0);
+    CHECK(advance(mdl, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(WkW120AdvancedCount == 1);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteCount == 2 * PAGE_SIZE);
+    CHECK(frames[0] == 0x1001);
+    /* The unlock wrapper restores and unlocks the whole MDL. */
+    unlockCalls = 0;
+    unlock(mdl);
+    CHECK(unlockCalls == 1 && WkW120AdvancedCount == 0);
+    CHECK(mdl->StartVa == (PVOID)0x4000 && mdl->ByteCount == 3 * PAGE_SIZE);
+    CHECK(frames[0] == 0x1000 && frames[1] == 0x1001 && frames[2] == 0x1002);
+    free(mdl);
+
+    /* A stale record with a reused MDL pointer and a different span is not
+     * restored: the record is dropped and the system unlocks the MDL as it
+     * is. */
+    mdl = calloc(1, sizeof(MDL) + 2 * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->StartVa = (PVOID)0x4000;
+    mdl->ByteCount = 2 * PAGE_SIZE;
+    frames = (PFN_NUMBER *)(mdl + 1);
+    frames[0] = 0x1000; frames[1] = 0x1001;
+    CHECK(advance(mdl, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(WkW120AdvancedCount == 1);
+    mdl->StartVa = (PVOID)0x9000;               /* the pointer reused, another span */
+    mdl->ByteCount = 2 * PAGE_SIZE;
+    frames[0] = 0xAAAA; frames[1] = 0xBBBB;
+    unlockCalls = 0;
+    unlock(mdl);
+    CHECK(unlockCalls == 1 && WkW120AdvancedCount == 0);
+    CHECK(mdl->StartVa == (PVOID)0x9000 && mdl->ByteCount == 2 * PAGE_SIZE);
+    CHECK(frames[0] == 0xAAAA && frames[1] == 0xBBBB);
+    free(mdl);
+}
+
 int main(void)
 {
     alarm(60);
@@ -966,6 +1122,8 @@ int main(void)
     sdLock();
     lookup();
     lookup2000();
+    interruptTable();
+    mdlAdvance();
     initStates();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
