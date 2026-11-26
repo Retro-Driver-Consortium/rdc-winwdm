@@ -121,6 +121,8 @@ typedef WK_CONFIGRET (__cdecl *WK_CMCONFIGHANDLER)(unsigned long function, unsig
     WK_DEVNODE devnode, unsigned long refData, unsigned long flags);
 typedef WK_CONFIGRET (__cdecl *WK_CMENUMHANDLER)(unsigned long function, unsigned long subFunction,
     WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags);
+/* CMAPPYCALLBACKHANDLER (CONFIGMG.H). */
+typedef VOID (__cdecl *WK_CMAPPYHANDLER)(unsigned long refData);
 
 /* The CONFIGMG services, by their DDK names without the _CONFIGMG_ part;
  * the arguments in the DDK's order. */
@@ -132,6 +134,7 @@ WK_CONFIGRET WK_CDECL WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned
 WK_CONFIGRET WK_CDECL WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmQueryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmCallAtAppyTime(WK_CMAPPYHANDLER handler, unsigned long refData, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags);

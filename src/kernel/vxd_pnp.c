@@ -2609,13 +2609,81 @@ ULONG WkPnpGateNodes(PVOID list, ULONG count)
 /* CONFIGMG's query, then its removal, of a node stage 2 hosts that has a
  * devnode, one removal at a time; no other devnode of the system's
  * (section 3.6, question 188). CONFIGMG calls the configuration handler,
- * which drives the passes in this thread until each step is answered. */
+ * which drives the passes in the thread of the two calls until each step
+ * is answered. */
 #define WK_CM_REMOVE_UI_NOT_OK 1UL     /* CM_QUERY_REMOVE_UI_NOT_OK, CM_REMOVE_UI_NOT_OK (CONFIGMG.H) */
 static BOOLEAN gateRemoving;
 
+/* The two calls broadcast the removal to programs (WM_DEVICECHANGE), which
+ * the Windows 95 DDK allows only at appy time (PNP.DOC, "Processing System
+ * Broadcasts from a VxD"); made in a Win32 program's thread, Windows 95
+ * retail's broadcast ran MSGSRV32's code in that thread, which faulted.
+ * So they are made at appy time, CONFIGMG's own (Call_At_Appy_Time), the
+ * gateway's caller blocked until they are done. On its stack. */
+typedef struct {
+    WK_NODE *Node;
+    WK_DEVNODE Devnode;
+    ULONG Result;
+    ULONG Semaphore;
+    volatile LONG Done;
+} WK_GATE_REMOVAL;
+
+static ULONG removeSubtree(WK_NODE *node, WK_DEVNODE devnode)
+{
+    ULONG result;
+    /* The node may have gone while the call waited for appy time. */
+    if (node->State == NODE_REMOVED || node->Devnode != devnode) return WK_CR_INVALID_DEVNODE;
+    result = WkTree->QueryRemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    if (result == WK_CR_SUCCESS) result = WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    return result;
+}
+
+VOID __cdecl WkPnpAppyRemove(unsigned long refData)
+{
+    WK_GATE_REMOVAL *r = (WK_GATE_REMOVAL *)(ULONG_PTR)refData;
+    r->Result = removeSubtree(r->Node, r->Devnode);
+    r->Done = 1;
+    WkPlatSemaphoreSignal(r->Semaphore);
+}
+
+#ifdef WK_HOST_TEST
+#define appyRemove WkPnpAppyRemove
+#else
+VOID __cdecl WkSehAppyThunk(unsigned long refData);
+#define appyRemove WkSehAppyThunk
+#endif
+
+/* The removal at appy time where the tree has it, else in this thread; a
+ * CONFIGRET, or WK_CR_OUT_OF_MEMORY with no semaphore. */
+static ULONG removeAtAppyTime(WK_NODE *node, WK_DEVNODE devnode)
+{
+    WK_GATE_REMOVAL r;
+    ULONG result;
+    if (!WkTree->CallAtAppyTime) return removeSubtree(node, devnode);
+    zero(&r, sizeof(r));
+    r.Node = node;
+    r.Devnode = devnode;
+    r.Semaphore = WkPlatSemaphoreCreate();
+    if (!r.Semaphore) return WK_CR_OUT_OF_MEMORY;
+    result = WkTree->CallAtAppyTime(appyRemove, (unsigned long)(ULONG_PTR)&r, 0);
+    if (result == WK_CR_SUCCESS) {
+        while (!r.Done) WkPlatSemaphoreWait(r.Semaphore);
+        result = r.Result;
+    }
+    WkPlatSemaphoreDestroy(r.Semaphore);
+    return result;
+}
+
+/* node is top or below it in stage 2's tree. */
+static BOOLEAN within(const WK_NODE *node, const WK_NODE *top)
+{
+    for (; node; node = node->Parent) if (node == top) return TRUE;
+    return FALSE;
+}
+
 NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
 {
-    WK_NODE *node;
+    WK_NODE *node, *other;
     WK_DEVNODE devnode;
     ULONG result;
     *configRet = 0;
@@ -2626,8 +2694,18 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
     if (gateRemoving) return STATUS_DEVICE_BUSY;
     gateRemoving = TRUE;
     devnode = node->Devnode;
-    result = WkTree->QueryRemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
-    if (result == WK_CR_SUCCESS) result = WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    result = removeAtAppyTime(node, devnode);
+    if (result == WK_CR_SUCCESS) {
+        /* Every devnode of the subtree is gone. A child no driver was
+         * installed for has no handler of stage 2's on its devnode, so
+         * CONFIGMG removed it without CONFIG_REMOVE: its node is removed
+         * here as CONFIG_REMOVE removes one (the PDO sent REMOVE_DEVICE),
+         * the devnodes CONFIGMG let go forgotten first. */
+        for (other = nodes; other; other = other->Next)
+            if (other->State != NODE_REMOVED && within(other, node)) other->Devnode = 0;
+        if (node->State != NODE_REMOVED)
+            plog("%s: removed with no handler of its own, %08lx", deviceId, runSync(REQUEST_REMOVE, node, 0));
+    }
     gateRemoving = FALSE;
     plog("%s: removal asked through the gateway, CONFIGRET %lu", deviceId, result);
     *configRet = result;
