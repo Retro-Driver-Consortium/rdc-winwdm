@@ -16,9 +16,10 @@
         global  _WkW120SlistPush@8
 
 ; PSLIST_ENTRY __stdcall WkW120SlistPop(PSLIST_HEADER head);
-; EDX:EAX the packed word read; ECX:EBX the new word, ECX the next pointer,
-; EBX the depth and sequence. On failure CMPXCHG8B reloads EDX:EAX from the
-; header, so the loop reads the word again.
+; CMPXCHG8B compares EDX:EAX with the header and writes ECX:EBX to it: the low
+; 32 bits are the Next pointer, the high 32 the depth and sequence. On
+; failure it reloads EDX:EAX from the header, so the loop reads the word
+; again.
 _WkW120SlistPop@4:
         push    esi
         mov     esi, [esp+8]            ; head
@@ -27,10 +28,10 @@ _WkW120SlistPop@4:
 .retry:
         test    eax, eax
         jz      .done
-        mov     ecx, [eax]              ; the new Next, first's
-        mov     ebx, edx
-        sub     bx, 1                   ; depth - 1
-        add     ebx, 10000h             ; sequence + 1
+        mov     ebx, [eax]              ; the new Next, first's
+        mov     ecx, edx
+        sub     cx, 1                   ; depth - 1
+        add     ecx, 10000h             ; sequence + 1
         lock cmpxchg8b qword ptr [esi]
         jnz     .retry
 .done:
@@ -38,19 +39,19 @@ _WkW120SlistPop@4:
         ret     4
 
 ; PSLIST_ENTRY __stdcall WkW120SlistPush(PSLIST_HEADER head, PSLIST_ENTRY entry);
-; ECX stays the entry (the new Next), so a retry writes the new old head into
+; EBX stays the entry (the new Next), so a retry writes the new old head into
 ; the entry again.
 _WkW120SlistPush@8:
         push    esi
         mov     esi, [esp+8]            ; head
-        mov     ecx, [esp+12]           ; entry
         mov     edx, [esi+4]
         mov     eax, [esi]
+        mov     ebx, [esp+12]           ; entry
 .retry:
-        mov     [ecx], eax              ; entry->Next = old head
-        mov     ebx, edx
-        add     bx, 1                   ; depth + 1
-        add     ebx, 10000h             ; sequence + 1
+        mov     [ebx], eax              ; entry->Next = old head
+        mov     ecx, edx
+        add     cx, 1                   ; depth + 1
+        add     ecx, 10000h             ; sequence + 1
         lock cmpxchg8b qword ptr [esi]
         jnz     .retry
         pop     esi
