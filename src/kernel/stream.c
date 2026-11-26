@@ -99,6 +99,7 @@ typedef struct STRM_DEV {
      * CompleteExit under StateLock. */
     KEVENT CompleteEvent;
     BOOLEAN CompleteExit;
+    LONG CompletePending;           /* reads and writes sent whose IRP is not yet listed */
     LIST_ENTRY Deferred;
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
@@ -1496,7 +1497,8 @@ static VOID NTAPI completeThread(PVOID context)
             STRM_REQ *r;
             KeAcquireSpinLock(&d->StateLock, &old);
             if (IsListEmpty(&d->Deferred)) {
-                exit = d->CompleteExit;
+                /* Ends only once no IRP is left to come to it. */
+                exit = d->CompleteExit && !d->CompletePending;
                 KeReleaseSpinLock(&d->StateLock, old);
                 break;
             }
@@ -1525,7 +1527,11 @@ static BOOLEAN startCompleteThread(STRM_DEV *d)
     HANDLE thread;
     devRef(d);
     if (!NT_SUCCESS(PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, completeThread, d))) {
-        devRelease(d);
+        /* A failure may still leave a thread running (WINWDM.386 makes the
+         * thread runnable before its handle): it is told to end, and its
+         * reference is not dropped here, so that it never runs on a freed
+         * record; where no thread runs the record is kept for the session. */
+        stopCompleteThread(d);
         return FALSE;
     }
     ZwClose(thread);
@@ -1539,7 +1545,9 @@ static VOID finishIrp(STRM_REQ *r)
     if (InterlockedDecrement(&r->IrpRefs)) return;
     KeAcquireSpinLock(&d->StateLock, &old);
     InsertTailList(&d->Deferred, &r->DeferLink);
+    --d->CompletePending;
     KeReleaseSpinLock(&d->StateLock, old);
+    /* The request keeps the device until the thread has completed it. */
     KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
 }
 
@@ -1659,6 +1667,12 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
     irp->Tail.Overlay.DriverContext[0] = r;
     IoMarkIrpPending(irp);
     r->IrpRefs = 3;                             /* the completion's, the cancel routine's and the dispatch's */
+    {
+        KIRQL k;
+        KeAcquireSpinLock(&d->StateLock, &k);
+        ++d->CompletePending;                   /* the thread waits for it before it may end */
+        KeReleaseSpinLock(&d->StateLock, k);
+    }
     IoSetCancelRoutine(irp, cancelStream);
     if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) {
         /* Cancelled before the routine was set: it will not run. The request
