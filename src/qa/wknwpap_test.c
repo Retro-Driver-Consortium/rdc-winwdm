@@ -753,10 +753,15 @@ static void sUnbind(void *x)
     KCHECK(!kern_ioctl_done(qirp));
     t = kern_spawn(unbinderBody, NULL, "unbind");
     kern_sleep(5);
-    KCHECK(!kern_done(t));
+    KCHECK(!kern_done(t) && modelCloses == 0);
     modelCompleteSend(NDIS_STATUS_SUCCESS);
+    kern_sleep(5);
+    KCHECK(!kern_done(t) && modelCloses == 0);   /* the request is still out: not closed yet */
     modelCompleteRequest();
     while (!kern_done(t)) kern_sleep(1);
+    /* Closed once, after both, and nothing of the binding left in the model. */
+    KCHECK(modelCloses == 1 && openContext == NULL && modelReqOut == 0);
+    KCHECK(!preqHead && !preqTail && !psendHead && !psendTail);
     KCHECK(dqueryEnd(qirp, &qr) == WKN_WPA_NDIS);
     KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE && (e.H.State & WKN_WPA_STATE_WITHDRAWN));
     dclose(events);

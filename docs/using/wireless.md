@@ -18,15 +18,17 @@ The supplicant works through the NDIS layer on Windows 95 and Windows NT 3.1 to 
 | Windows 98 and ME | the protocol `WKNWPA.VXD`, added by hand to the system's network settings from the kit's `NDIS` folder |
 | Windows 2000 | the protocol `WKNWPAP.SYS`, added the same way |
 
-On Windows 98 and ME add the protocol in Control Panel: Network, Add, Protocol, then Have Disk, and give the kit's `NDIS` folder, inside the folder the kit was installed to. On Windows 2000 open the Local Area Connection Properties, choose Install, Protocol, then Have Disk, and give the same folder. An installer that adds the protocol for these systems is a later step.
+The installer that places the protocol for Windows 98, ME and 2000 is a later step. Once it has placed it, the protocol is added on Windows 98 and ME in Control Panel: Network, Add, Protocol, then Have Disk, giving the kit's `NDIS` folder, inside the folder the kit was installed to; on Windows 2000 in the Local Area Connection Properties: Install, Protocol, then Have Disk, giving the same folder.
 
 ## Installing it
+
+This part is for Windows 95 and NT 4.0. On NT 3.1 to 3.51 the NT 3.x wizard's component, and on Windows 98, ME and 2000 their installer, are later steps.
 
 Setup offers it on its components page as a box "WPA and WPA2 for Wi-Fi (optional)" under the NDIS layer, never ticked for you; tick it to install it, which can be done only while the NDIS layer is ticked or already installed. `/WPA` selects it for an unattended install, and is refused where the NDIS layer is neither installed nor selected, that run doing nothing else.
 
 To add it to a kit already installed, run `WPA\SETUP.EXE` in the kit folder; it does the same as the box and is refused where the NDIS layer is not installed.
 
-Remove it alone from Control Panel, Add/Remove Programs, where its entry is "WINWDM WPA supplicant". On Windows 98, ME and 2000 that first stops and says to remove the protocol from the network settings first, where it is still there, and to restart where the system asks, before it runs again. Removing the NDIS layer or the kit removes the supplicant first.
+Remove it alone from Control Panel, Add/Remove Programs, where its entry is "WINWDM WPA supplicant". Removing the NDIS layer or the kit removes the supplicant first.
 
 ## Using the window
 
@@ -46,7 +48,7 @@ On a system that does not ask for an address again when the link comes up, renew
 
 ## Where the keys are kept
 
-What is kept for a network is its PMK as 64 hexadecimal digits, never the passphrase, so a passphrase used for other things is not left on the disk. It is written, one key per network with the network's SSID and security, under `HKEY_LOCAL_MACHINE\SOFTWARE\WINWDM\Supplicant`.
+For a WPA or WPA2 network, what is kept is its PMK as 64 hexadecimal digits, never the passphrase, so a passphrase used for other things is not left on the disk. It is written, one key per network with the network's SSID and security, under `HKEY_LOCAL_MACHINE\SOFTWARE\WINWDM\Supplicant`. WEP keys are kept as entered.
 
 On the NT family only LocalSystem and the Administrators group can read the keys, and anyone who can read the system's hive from outside the running system. On Windows 95, 98 and ME there is no such protection: any program, or anyone with the disk, can read them. "Forget" deletes a network's key, and removing the supplicant deletes them all.
 

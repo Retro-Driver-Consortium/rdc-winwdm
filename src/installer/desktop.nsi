@@ -419,7 +419,7 @@ Function WpaDetect
         StrCpy $2 "$1.sys"
       StrCpy $3 $2 1
       StrCmp $3 '"' 0 +2
-        StrCpy $2 $2 -2 1
+        StrCpy $2 $2 -1 1
       ${GetFileName} "$2" $1
       StrCpy $2 $1 4 -4
       StrCmp $2 ".sys" 0 registry
