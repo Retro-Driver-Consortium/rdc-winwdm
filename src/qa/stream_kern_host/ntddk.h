@@ -351,7 +351,7 @@ typedef VOID (*PIO_WORKITEM_ROUTINE)(PDEVICE_OBJECT device, PVOID context);
     do { PIO_STACK_LOCATION k_s = IoGetNextIrpStackLocation(irp); k_s->CompletionRoutine = (routine); k_s->Context = (context); (void)(ok); (void)(err); (void)(cancel); } while (0)
 #define IoCopyCurrentIrpStackLocationToNext(irp) \
     do { PIO_STACK_LOCATION k_c = IoGetCurrentIrpStackLocation(irp), k_n = IoGetNextIrpStackLocation(irp); \
-         *k_n = *k_c; k_n->CompletionRoutine = NULL; k_n->Context = NULL; } while (0)
+         *k_n = *k_c; k_n->CompletionRoutine = NULL; k_n->Context = NULL; k_n->Control = 0; } while (0)
 #define IoCompleteRequest(irp, boost) IofCompleteRequest((irp), (CCHAR)(boost))
 #define IoCallDriver(device, irp) IofCallDriver((device), (irp))
 #define PoCallDriver(device, irp) IofCallDriver((device), (irp))

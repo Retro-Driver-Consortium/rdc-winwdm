@@ -793,6 +793,8 @@ NTSTATUS IofCallDriver(PDEVICE_OBJECT device, PIRP irp)
     if (current->Irql > DISPATCH_LEVEL) K_Violation("IoCallDriver above DISPATCH_LEVEL");
     loc = ++irp->Tail.Overlay.CurrentStackLocation;
     if (loc >= irp->Stack + K_IRP_STACK) { K_Violation("an IRP sent deeper than its stack"); return STATUS_UNSUCCESSFUL; }
+    /* A location the caller marked pending and then skipped: the pending mark goes to the driver below. */
+    if (loc->Control & 1) K_Violation("IRP %d passed down in a stack location already marked pending", irp->Id);
     loc->DeviceObject = device;
     f = device->DriverObject->MajorFunction[loc->MajorFunction];
     if (!f) {

@@ -115,6 +115,8 @@ typedef struct STRM_DEV {
      * CompleteExit under StateLock. */
     KEVENT CompleteEvent;
     BOOLEAN CompleteExit;
+    BOOLEAN PowerShut;              /* the removal takes no more power requests to the thread */
+    LONG PowerPending;              /* power requests listed and not yet done with, under StateLock */
     LONG CompletePending;           /* reads and writes sent whose IRP is not yet listed */
     LIST_ENTRY Deferred;
     LIST_ENTRY PowerList;           /* power IRPs, by Tail.Overlay.ListEntry */
@@ -452,6 +454,7 @@ static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo);
 static BOOLEAN startCompleteThread(struct STRM_DEV *d);
 static VOID stopCompleteThread(struct STRM_DEV *d);
+static VOID powerRundown(struct STRM_DEV *d);
 
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
@@ -939,8 +942,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         return passDown(d, irp);
     case IRP_MN_REMOVE_DEVICE:
         markGone(d);
-        /* Every create, control and cleanup already admitted ends first. */
+        /* Every create, control and cleanup already admitted ends first, and
+         * every power request handed to the thread, which may be sending the
+         * minidriver an SRB or the driver below the request. */
         while (d->FdoExt->Active) pPause(d);
+        powerRundown(d);
         teardownEnter(d);
         if (d->Started) closeEverything(d);
         stopDevice(d);
@@ -970,6 +976,15 @@ static VOID changePower(STRM_DEV *d, DEVICE_POWER_STATE state)
  * minidriver and to the power manager; one it failed is completed with its
  * status and nothing else. To a lower state: the minidriver first, then the
  * power manager, then passed down. */
+/* A request this dispatch marked pending is passed down in a stack location
+ * of its own: one shared by skipping would carry the pending mark to the
+ * driver below (the DDK's page of IoSkipCurrentIrpStackLocation). */
+static VOID passPending(STRM_DEV *d, PIRP irp)
+{
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    (void)PoCallDriver(d->Lower, irp);
+}
+
 static VOID powerJob(STRM_DEV *d, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -992,8 +1007,34 @@ static VOID powerJob(STRM_DEV *d, PIRP irp)
     changePower(d, state.DeviceState);
     PoSetPowerState(d->Fdo, DevicePowerState, state);
     PoStartNextPowerIrp(irp);
-    IoSkipCurrentIrpStackLocation(irp);
-    (void)PoCallDriver(d->Lower, irp);
+    passPending(d, irp);
+}
+
+/* Done with a listed power request: the removal may go on. */
+static VOID powerDone(STRM_DEV *d)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&d->StateLock, &old);
+    --d->PowerPending;
+    KeReleaseSpinLock(&d->StateLock, old);
+}
+
+/* At removal: no power request is listed from here, and those listed are
+ * waited out before the device is uninitialized and detached. */
+static VOID powerRundown(STRM_DEV *d)
+{
+    KIRQL old;
+    LONG left;
+    KeAcquireSpinLock(&d->StateLock, &old);
+    d->PowerShut = TRUE;
+    KeReleaseSpinLock(&d->StateLock, old);
+    for (;;) {
+        KeAcquireSpinLock(&d->StateLock, &old);
+        left = d->PowerPending;
+        KeReleaseSpinLock(&d->StateLock, old);
+        if (!left) break;
+        pPause(d);
+    }
 }
 
 /* A device set-power request of a started device waits for the minidriver's
@@ -1014,7 +1055,8 @@ static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT fdo, PIRP irp)
         BOOLEAN listed = FALSE;
         IoMarkIrpPending(irp);
         KeAcquireSpinLock(&d->StateLock, &old);
-        if (!d->CompleteExit) {
+        if (!d->PowerShut && !d->CompleteExit) {
+            ++d->PowerPending;
             InsertTailList(&d->PowerList, &irp->Tail.Overlay.ListEntry);
             /* Signalled under the lock, as finishIrp signals (section 3.11). */
             KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
@@ -1022,11 +1064,9 @@ static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT fdo, PIRP irp)
         }
         KeReleaseSpinLock(&d->StateLock, old);
         if (!listed) {
-            /* The device's thread has been asked to end: the removal is done
-             * and nothing is sent to the minidriver. */
+            /* The removal has begun: nothing is sent to the minidriver. */
             PoStartNextPowerIrp(irp);
-            IoSkipCurrentIrpStackLocation(irp);
-            (void)PoCallDriver(d->Lower, irp);
+            passPending(d, irp);
         }
         return STATUS_PENDING;
     }
@@ -1597,6 +1637,7 @@ static VOID NTAPI completeThread(PVOID context)
                 e = RemoveHeadList(&d->PowerList);
                 KeReleaseSpinLock(&d->StateLock, old);
                 powerJob(d, CONTAINING_RECORD(e, IRP, Tail.Overlay.ListEntry));
+                powerDone(d);
             } else {
                 /* Ends only once no IRP is left to come to it. */
                 exit = d->CompleteExit && !d->CompletePending;
