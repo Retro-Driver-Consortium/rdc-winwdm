@@ -1681,7 +1681,7 @@ static WH_DRIVER *pciDriver(WH_PDO *probe)
         for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
             for (d = WhDrivers; d; d = d->Next) {
                 PCWSTR p;
-                if (!d->HardwareIds) continue;
+                if (!d->Ready || !d->HardwareIds) continue;
                 for (p = d->HardwareIds; *p; p += WhWcsLen(p) + 1)
                     if (WhIdEqual((const WH_WCHAR *)p, (const WH_WCHAR *)id)) break;
                 if (!*p) continue;
@@ -1739,7 +1739,7 @@ NTSTATUS WhPnpStartAll(void)
     BOOLEAN any = FALSE;
     probeConfig();
     /* A driver whose entry point failed keeps its status (record 0035). */
-    for (d = WhDrivers; d; d = d->Next) { if (d->Ready) d->Status = STATUS_SUCCESS; if (d->HardwareIds) any = TRUE; }
+    for (d = WhDrivers; d; d = d->Next) { if (d->Ready) d->Status = STATUS_SUCCESS; if (d->Ready && d->HardwareIds) any = TRUE; }
     if (!any) return STATUS_SUCCESS;
     if (legacyConfig && *processorCount != 1) {
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");

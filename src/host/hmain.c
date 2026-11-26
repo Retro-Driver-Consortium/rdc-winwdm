@@ -377,14 +377,19 @@ static ULONG bootValue(HANDLE root, PCWSTR name)
  * all. A bounded heuristic: a device its controller has not reported yet
  * is not seen. Both values read at each wait; either absent or 0, no wait.
  * Elapsed time from the performance counter, which the system's clock
- * being set does not move; each step at most 50 ms and never past the
- * total. */
+ * being set does not move; each requested step at most 50 ms and no more
+ * than what is left of the total (the system may return from it later). */
 static ULONG elapsedMs(LARGE_INTEGER began, LARGE_INTEGER frequency)
 {
     LARGE_INTEGER now = KeQueryPerformanceCounter(NULL);
-    LONGLONG ms;
+    LONGLONG delta, ms;
     if (frequency.QuadPart <= 0 || now.QuadPart <= began.QuadPart) return 0;
-    ms = (now.QuadPart - began.QuadPart) / (frequency.QuadPart / 1000 ? frequency.QuadPart / 1000 : 1);
+    /* Whole milliseconds, floor(delta * 1000 / frequency), without the
+     * product overflowing: the quotient and the remainder apart. */
+    delta = now.QuadPart - began.QuadPart;
+    ms = delta / frequency.QuadPart;
+    if (ms >= (LONGLONG)0xFFFFFFFFUL / 1000) return 0xFFFFFFFFUL;
+    ms = ms * 1000 + delta % frequency.QuadPart * 1000 / frequency.QuadPart;
     return ms >= (LONGLONG)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (ULONG)ms;
 }
 

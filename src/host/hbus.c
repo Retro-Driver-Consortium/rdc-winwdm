@@ -527,7 +527,7 @@ static WH_DRIVER *functionFor(WH_NODE *n, PWCHAR matched, ULONG capacity)
     for (l = 0; l < 2; ++l)
         for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
             for (d = WhDrivers; d; d = d->Next)
-                if (d->Object->DriverExtension->AddDevice && multiHas(d->HardwareIds, id) && WhDriverIsFunction(d, id)) {
+                if (d->Ready && d->Object->DriverExtension->AddDevice && multiHas(d->HardwareIds, id) && WhDriverIsFunction(d, id)) {
                     WhWcsCopy(matched, id, capacity);
                     return d;
                 }
@@ -701,7 +701,7 @@ void WhNodeChooseDrivers(WH_NODE *n)
     n->Function = functionFor(n, id, 96);
     for (d = WhDrivers; d; d = d->Next) {
         WCHAR filterId[96];
-        if (d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
+        if (!d->Ready || d == n->Function || !firstId(d, n, filterId, 96) || WhDriverIsFunction(d, filterId)) continue;
         WhApplyAddReg(d, n, filterId);
     }
     if (n->Function) WhApplyAddReg(n->Function, n, id);
