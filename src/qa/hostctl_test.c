@@ -298,23 +298,47 @@ static void adoptStep(World *w, int who)
     }
 }
 
-static void wdm120Orders(int adopting)
+/* A release of an adopted driver: take the mark (stop if not made), its
+ * first writes (the driver no longer adopted), a later write that may fail
+ * and roll them back (adopted again), take the mark away. */
+static void releaseStep(World *w, int who, int fails)
 {
-    unsigned order, orders = 1u << 7;
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: w->adopted = 0; return;
+    case 2: if (fails) w->adopted = 1; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+/* The second party: 0 an uninstaller, 1 an adoption, 2 a release that
+ * succeeds, 3 a release that fails and is rolled back. */
+static void otherStep(World *w, int kind)
+{
+    if (kind == 0) uninstallStep(w, 1);
+    else if (kind == 1) adoptStep(w, 1);
+    else releaseStep(w, 1, kind == 3);
+}
+
+static void wdm120Orders(int kind)
+{
+    unsigned order, orders = 1u << 8;
     for (order = 0; order < orders; ++order) {
         World w;
         int i;
         memset(&w, 0, sizeof(w));
         w.stubs = 1;
-        for (i = 0; i < 7 && !(w.done[0] && w.done[1]); ++i) {
+        w.adopted = kind >= 2;
+        for (i = 0; i < 8 && !(w.done[0] && w.done[1]); ++i) {
             int who = (order >> i) & 1;
             if (w.done[who]) who = !who;
             if (who == 0) uninstallStep(&w, 0);
-            else if (adopting) adoptStep(&w, 1);
-            else uninstallStep(&w, 1);
+            else otherStep(&w, kind);
         }
         while (!w.done[0]) uninstallStep(&w, 0);
-        while (!w.done[1]) { if (adopting) adoptStep(&w, 1); else uninstallStep(&w, 1); }
+        while (!w.done[1]) otherStep(&w, kind);
         CHECK(!(w.adopted && !w.stubs));
         CHECK(w.mark == 0);
     }
@@ -322,8 +346,8 @@ static void wdm120Orders(int adopting)
 
 static void wdm120Interleave(void)
 {
-    wdm120Orders(1);
-    wdm120Orders(0);
+    int kind;
+    for (kind = 0; kind <= 3; ++kind) wdm120Orders(kind);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,
@@ -688,10 +712,13 @@ static void source(const char *path)
     {
         const char *take = strstr(text, "    held = wdm120Take(&r);");
         const char *refuse = strstr(text, "    if (held != HC_MARK_MADE) {");
-        const char *apply = strstr(text, "    result = wdm120Apply(argv[3], 0);");
+        const char *apply = strstr(text, "    result = wdm120Apply(argv[3], release);");
         const char *away = strstr(text, "    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);");
         CHECK(take != NULL && refuse != NULL && apply != NULL && away != NULL &&
               take < refuse && refuse < apply && apply < away);
+        /* The one call of the change, for adopt and release alike. */
+        CHECK(apply != NULL && strstr(apply + 14, "wdm120Apply(argv[3]") == NULL &&
+              strstr(text, "wdm120Apply(argv[3]") == apply + 13);
     }
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */

@@ -376,6 +376,37 @@ def supplement2000_source(text):
     files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS")]
     if block_at < 0 or not (block_at < mark) or min(files) < 0 or not all(mark < f for f in files):
         faults.append("the kit's record of the 2000 supplement is not written in its block before its files")
+    # Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
+    # alone going on) from before the record until the option's end, where
+    # it gives it back and only then tells the user to adopt; its cleanup
+    # gives it back after the files.
+    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Busy"'
+    take = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0"
+    setup = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
+    held = False
+    if take in setup and 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2' in setup:
+        i = setup.index(take)
+        m_err = re.fullmatch(r'IfErrors (\w+)', setup[i + 1]) if i + 2 < len(setup) else None
+        m_ok = re.fullmatch(r'StrCmp \$0 0 (\w+)', setup[i + 2]) if i + 2 < len(setup) else None
+        if (m_err and m_ok and setup[i + 3:i + 4] == [m_err.group(1) + ':'] and
+                (m_ok.group(1) + ':') in setup):
+            stop = setup[i + 3:setup.index(m_ok.group(1) + ':')]
+            ok_at = setup.index(m_ok.group(1) + ':')
+            held = ('Return' in stop and unmark not in stop and block_at < body.find(take) and
+                    setup[ok_at + 1:ok_at + 2] == ['StrCpy $Wdm120Held "1"'] and
+                    ok_at < setup.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2'))
+    if not held:
+        faults.append("setup does not hold the kit's mark before it places the 2000 stubs")
+    adopt = [k for k, l in enumerate(setup) if l.startswith('MessageBox') and 'wdm120 adopt SERVICE' in l]
+    saved = [k for k, l in enumerate(setup) if l == 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1']
+    gone = [k for k, l in enumerate(setup) if l == unmark]
+    if not (adopt and saved and gone and saved[-1] < gone[0] and all(gone[0] < k for k in adopt)):
+        faults.append("setup tells the user to adopt before it gives back the kit's mark")
+    cleanup = re.search(r'^Function Wdm120Cleanup$(.*?)^FunctionEnd$', text, re.M | re.S)
+    tail = cleanup.group(1) if cleanup else ''
+    done_at = tail.find('w120_clean_done:')
+    if done_at < 0 or unmark not in tail[done_at:] or 'StrCmp $Wdm120Held "1"' not in tail[done_at:]:
+        faults.append("setup's cleanup does not give back the kit's mark after the files")
     body = uninstaller.group(1)
     lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"

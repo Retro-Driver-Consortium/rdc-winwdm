@@ -983,7 +983,7 @@ static int wdm120Mark(void)
     LONG r;
     int result = wdm120Take(&r);
     if (result == HC_MARK_MADE) printf("wdm120 mark: made\n");
-    else if (result == HC_MARK_TAKEN) printf("wdm120 mark: a removal or an adoption holds it\n");
+    else if (result == HC_MARK_TAKEN) printf("wdm120 mark: setup, a removal, an adoption or a release holds it\n");
     else printf("wdm120 mark: cannot be made, error %ld\n", r);
     return result;
 }
@@ -1008,20 +1008,21 @@ static int wdm120Stubs(int argc, char **argv)
     if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
         printf("wdm120: invalid service name\n"); return 1;
     }
-    if (release) return wdm120Apply(argv[3], 1);
-    /* An adoption holds the kit's mark through its checks and its write, as
-     * the uninstaller holds it through its scan and deletes: an adoption
+    /* An adoption or a release holds the kit's mark through its checks,
+     * its writes and their rollback, as setup holds it while it places the
+     * stubs and the uninstaller through its scan and deletes: an adoption
      * either ends before the uninstaller's scan, which then finds it, or
-     * starts after the stubs are deleted, and HcWdm120 refuses it. */
+     * starts after the stubs are deleted, and HcWdm120 refuses it; and no
+     * release's rollback lands between the scan and the deletes. */
     held = wdm120Take(&r);
     if (held != HC_MARK_MADE) {
         if (held == HC_MARK_TAKEN)
-            printf("wdm120 %s: the kit is being removed, or another adoption is under way; not adopted\n", argv[3]);
+            printf("wdm120 %s: the kit is being installed or removed, or another adoption or release is under way; nothing changed\n", argv[3]);
         else
-            printf("wdm120 %s: cannot make the kit's mark, error %ld; not adopted\n", argv[3], r);
+            printf("wdm120 %s: cannot make the kit's mark, error %ld; nothing changed\n", argv[3], r);
         return 1;
     }
-    result = wdm120Apply(argv[3], 0);
+    result = wdm120Apply(argv[3], release);
     r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);
     if (r != ERROR_SUCCESS) {
         printf("wdm120: cannot take away the kit's mark, error %ld; delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor\n",

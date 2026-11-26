@@ -20,6 +20,8 @@ Var Wdm120Moved
 ; before anything is removed, and used for every later step.
 Var Wdm120Record
 Var Wdm120Count
+; On Windows 2000, 1 while this run holds the kit's mark for the stubs.
+Var Wdm120Held
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -696,6 +698,19 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS or WKW120U.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
       Return
     ${EndIf}
+    ; Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
+    ; when this run made it) from before the first file until it ends or
+    ; its cleanup has run, so that no adoption is made through stubs a
+    ; failed setup then takes back.
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $0
+    IfErrors w2k_unmarked
+    StrCmp $0 0 w2k_marked
+    w2k_unmarked:
+      MessageBox MB_OK|MB_ICONSTOP "A removal of the kit or an adoption through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs, so they were not installed and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    w2k_marked:
+    StrCpy $Wdm120Held "1"
     ClearErrors
     WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2
     IfErrors w2k_failed
@@ -727,7 +742,6 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "3"
-    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
     Goto w2k_placed
     w2k_failed:
       Call Wdm120Cleanup
@@ -739,6 +753,13 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
   IfErrors 0 +2
     Abort "The approximate WDM choice could not be saved."
+  ; Nothing of the option's left to fail: the mark goes, and only then is
+  ; the user told to adopt.
+  StrCmp $Wdm120Held "1" 0 w120_done
+    DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+    StrCpy $Wdm120Held ""
+    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
+  w120_done:
 SectionEnd
 
 ; Take back the supplement this run placed: on Windows 98 or Me the VxD's
@@ -792,6 +813,11 @@ Function Wdm120Cleanup
     w120_clean_kept_note:
     MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
   w120_clean_done:
+  ; The mark setup took before its first file, given back once the files
+  ; are taken back.
+  StrCmp $Wdm120Held "1" 0 +3
+    DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+    StrCpy $Wdm120Held ""
 FunctionEnd
 ; A failed install takes back the NDIS files of the run, when the NDIS
 ; component is built, and the supplement of the run, in every build.

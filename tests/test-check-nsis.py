@@ -240,6 +240,18 @@ class Supplement2000(unittest.TestCase):
         # an abort; a stub's deletion not confirmed.
         self.assertIn("the uninstaller does not mark the removal before its scan", cn.supplement2000_source(
             text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5\n", '')))
+        # Setup's hold of the mark: not taken, going on when another holds
+        # it, the adoption told before it is given back, the cleanup keeping it.
+        self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
+            text.replace('    StrCmp $0 0 w2k_marked\n', '    Goto w2k_marked\n')))
+        self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
+            text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0\n", '')))
+        told = ('    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed.')
+        moved = text.replace('    StrCpy $Wdm120Moved "3"\n    Goto w2k_placed\n',
+                             '    StrCpy $Wdm120Moved "3"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
+        self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
+        self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
+            text.replace('  StrCmp $Wdm120Held "1" 0 +3\n    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n', '  StrCmp $Wdm120Held "1" 0 +3\n')))
         # Another removal's mark: an exit other than 0 going on, or its stop
         # taking the mark away.
         self.assertIn("the uninstaller does not stop when it cannot own the removal's mark", cn.supplement2000_source(
