@@ -6,7 +6,7 @@ What was run for design record 0036, sections 3.9 and 5 (roadmap task 6.9; quest
 
 ## 1. What is tested
 
-The internal crypto of wpa_supplicant 2.11 as it arrived in `src/wpa/upstream` (`docs/legal-provenance.md`, "The supplicant"): SHA-1, HMAC-SHA1, PBKDF2-HMAC-SHA1, the SHA-1 PRF of IEEE 802.11, MD5, HMAC-MD5, RC4 with its skip, AES and AES key unwrap.
+The internal crypto of wpa_supplicant 2.12 as it arrived in `src/wpa/upstream` (`docs/legal-provenance.md`, "The supplicant"): SHA-1, HMAC-SHA1, PBKDF2-HMAC-SHA1, the SHA-1 PRF of IEEE 802.11, MD5, HMAC-MD5, RC4 with its skip, AES and AES key unwrap.
 
 `src/qa/wpa_crypto_test.c` (built by `src/mk/wpa.mk`, run by `make check`) holds:
 

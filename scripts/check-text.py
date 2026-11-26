@@ -73,28 +73,31 @@ EXCEPTIONS = {
     "src/qa/w9x_boot.py": (LF, "has a #! line; a Linux host may run it directly"),
     "licenses/MinGW-w64.txt": (NON_ASCII, "a third-party notice; its contributors' "
                                           "names are written in UTF-8"),
-    "src/wpa/upstream/src/crypto/crypto.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
+    "src/wpa/upstream/src/crypto/crypto.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
                                                      "arrived (design record 0036, question 396); "
                                                      "three comments write an en dash in UTF-8"),
-    "src/wpa/upstream/src/ap/ap_config.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
+    "src/wpa/upstream/src/ap/ap_config.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
                                                     "arrived (question 396); a comment writes an "
                                                     "apostrophe in UTF-8"),
-    "src/wpa/upstream/src/common/qca-vendor.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
-                                                         "arrived (question 396); a comment writes "
-                                                         "an apostrophe in UTF-8"),
-    "src/wpa/upstream/src/common/wpa_common.c": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
-                                                         "arrived (question 396); a comment writes "
+    "src/wpa/upstream/src/common/ieee802_11_defs.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as "
+                                                              "it arrived (question 396); a comment "
+                                                              "writes a dash in UTF-8"),
+    "src/wpa/upstream/src/common/qca-vendor.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
+                                                         "arrived (question 396); comments write "
+                                                         "apostrophes and quotation marks in UTF-8"),
+    "src/wpa/upstream/src/common/wpa_common.c": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
+                                                         "arrived (question 396); comments write "
                                                          "quotation marks in UTF-8"),
-    "src/wpa/upstream/src/crypto/sha384-internal.c": (NON_ASCII, "wpa_supplicant 2.11's file, kept as "
+    "src/wpa/upstream/src/crypto/sha384-internal.c": (NON_ASCII, "wpa_supplicant 2.12's file, kept as "
                                                               "it arrived (question 396); a copyright "
                                                               "line's name is written in UTF-8"),
-    "src/wpa/upstream/src/crypto/sha384_i.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
+    "src/wpa/upstream/src/crypto/sha384_i.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
                                                        "arrived (question 396); a copyright line's "
                                                        "name is written in UTF-8"),
-    "src/wpa/upstream/src/crypto/sha512-internal.c": (NON_ASCII, "wpa_supplicant 2.11's file, kept as "
+    "src/wpa/upstream/src/crypto/sha512-internal.c": (NON_ASCII, "wpa_supplicant 2.12's file, kept as "
                                                               "it arrived (question 396); a copyright "
                                                               "line's name is written in UTF-8"),
-    "src/wpa/upstream/src/crypto/sha512_i.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
+    "src/wpa/upstream/src/crypto/sha512_i.h": (NON_ASCII, "wpa_supplicant 2.12's file, kept as it "
                                                        "arrived (question 396); a copyright line's "
                                                        "name is written in UTF-8"),
 }

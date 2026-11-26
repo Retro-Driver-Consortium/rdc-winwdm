@@ -1,5 +1,5 @@
 /* wkwpa.h - the supplicant library that WKWPASVC.EXE and WKWPA.EXE link
- * (design record 0036, sections 3.6, 3.8 and 3.10): wpa_supplicant 2.11's
+ * (design record 0036, sections 3.6, 3.8 and 3.10): wpa_supplicant 2.12's
  * PSK build over the door of wknwpaif.h, run on a thread of its own, and
  * reached by the programs through the functions below alone.
  *

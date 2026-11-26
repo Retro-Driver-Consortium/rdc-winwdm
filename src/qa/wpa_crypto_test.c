@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * wpa_crypto_test.c - known-answer tests of the supplicant's crypto, the
- * internal crypto of wpa_supplicant 2.11 as it arrived in src/wpa/upstream
+ * internal crypto of wpa_supplicant 2.12 as it arrived in src/wpa/upstream
  * (design record 0036, sections 3.9 and 5; roadmap question 393).
  *
  * Published vectors: HMAC-MD5 and HMAC-SHA1 (RFC 2202, cases 1 to 3),
