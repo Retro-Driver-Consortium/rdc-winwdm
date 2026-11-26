@@ -450,7 +450,11 @@ typedef struct {
     int Queries, QuerySeq, Workings, WorkingSeq, Sleeps, SleepSeq;
     SYSTEM_POWER_STATE QueryState, SleepState;
     ULONG SleepAction;
-    int PowerVeto, PowerFail, PowerHold, PowerLaterMs, PowerD3Hold;
+    int PowerVeto, PowerFail, PowerHold, PowerLaterMs, PowerD3Hold, PowerHoldQuery;
+    int StartLaterMs, ShutdownLaterMs, ShutdownMajorDone;
+    PIRP HeldStart, HeldShutdown;
+    KTIMER StartTimer, ShutdownTimer;
+    KDPC StartDpc, ShutdownDpc;
     PIRP HeldPower;
     PDEVICE_OBJECT HeldPowerDevice;
     KTIMER PowerTimer;
@@ -530,6 +534,8 @@ static PDEVICE_OBJECT makeChild(PDEVICE_OBJECT fdo)
     return pdo;
 }
 
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+
 static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
@@ -577,6 +583,16 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MN_START_DEVICE: {
         PCM_RESOURCE_LIST raw = stack->Parameters.StartDevice.AllocatedResources;
         e->RawMemory = raw ? raw->List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart : 0;
+        if (e->StartLaterMs) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)e->StartLaterMs * 10000;
+            IoMarkIrpPending(irp);
+            e->HeldStart = irp;
+            ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->StartTimer);
+            WvKeInitializeDpc(&e->StartDpc, startLaterDpc, device);
+            ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->StartTimer, due, &e->StartDpc);
+            return STATUS_PENDING;
+        }
         return down(device, irp);
     }
     case IRP_MN_QUERY_STOP_DEVICE:
@@ -653,6 +669,7 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
  * shows. */
 static int powerSeq;
 static VOID NTAPI powerLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
 
 static void notePower(EXT *e, PIO_STACK_LOCATION stack)
 {
@@ -694,7 +711,7 @@ static NTSTATUS modelFdoPower(PDEVICE_OBJECT device, PIRP irp)
         e->HeldPowerDevice = device;
         return STATUS_PENDING;
     }
-    if (system && e->PowerHold) {
+    if (system && (e->PowerHold || (e->PowerHoldQuery && stack->MinorFunction == IRP_MN_QUERY_POWER))) {
         IoMarkIrpPending(irp);
         e->HeldPower = irp;
         e->HeldPowerDevice = device;
@@ -735,6 +752,46 @@ static NTSTATUS NTAPI modelPower(PDEVICE_OBJECT device, PIRP irp)
     return modelFdoPower(device, irp);
 }
 
+/* What the next FDO made is given: a start passed down after a timer, a
+ * failing shutdown (design record 0038's cases). */
+static int nextStartLaterMs, nextPowerFail;
+
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    PIRP irp = ext(device)->HeldStart;
+    (void)dpc; (void)a1; (void)a2;
+    ext(device)->HeldStart = NULL;
+    if (irp) down(device, irp);
+}
+
+/* IRP_MJ_SHUTDOWN, completed after a timer when asked. */
+static VOID NTAPI shutdownLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    PIRP irp = ext(device)->HeldShutdown;
+    (void)dpc; (void)a1; (void)a2;
+    ext(device)->HeldShutdown = NULL;
+    ext(device)->ShutdownMajorDone = 1;
+    if (irp) complete(irp, STATUS_SUCCESS, 0);
+}
+static NTSTATUS NTAPI modelShutdown(PDEVICE_OBJECT device, PIRP irp)
+{
+    EXT *e = ext(device);
+    if (e->ShutdownLaterMs) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)e->ShutdownLaterMs * 10000;
+        IoMarkIrpPending(irp);
+        e->HeldShutdown = irp;
+        ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->ShutdownTimer);
+        WvKeInitializeDpc(&e->ShutdownDpc, shutdownLaterDpc, device);
+        ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->ShutdownTimer, due, &e->ShutdownDpc);
+        return STATUS_PENDING;
+    }
+    e->ShutdownMajorDone = 1;
+    return complete(irp, STATUS_SUCCESS, 0);
+}
+
 static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 {
     PDEVICE_OBJECT fdo;
@@ -747,6 +804,9 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         ext(fdo)->Grow = 1;
         growNextChild = 0;
     }
+    ext(fdo)->StartLaterMs = nextStartLaterMs;
+    ext(fdo)->PowerFail = nextPowerFail;
+    nextStartLaterMs = nextPowerFail = 0;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     if (fdoCount < 64) fdos[fdoCount++] = fdo;
     return STATUS_SUCCESS;
@@ -762,6 +822,7 @@ static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     driver->DriverExtension->AddDevice = modelAddDevice;
     driver->MajorFunction[IRP_MJ_PNP] = modelPnp;
     driver->MajorFunction[IRP_MJ_POWER] = modelPower;
+    driver->MajorFunction[IRP_MJ_SHUTDOWN] = modelShutdown;
     return STATUS_SUCCESS;
 }
 
@@ -1285,9 +1346,27 @@ static void apmCases(void)
     k->PowerHold = 0;
     w = k->Workings;
     q = r->Queries;
+    poolFailAt = -1;                   /* the late completion takes no memory */
     releasePower(k);
+    poolFailAt = 0;
     drain();
     CHECK(k->Workings == w + 1 && r->Queries == q);
+    /* A late query come back and owed, then a second one held before the
+     * first is reconciled: the first owed working state is sent before the
+     * second query, and the second, given up and come back, owed its own. */
+    k->PowerHoldQuery = 1;
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED);
+    autoTick = 0;
+    w = k->Workings;
+    releasePower(k);                   /* owed; not yet reconciled: no pass run */
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED && k->Workings == w + 1);
+    autoTick = 0;
+    k->PowerHoldQuery = 0;
+    releasePower(k);
+    drain();
+    CHECK(k->Workings == w + 2);
     /* Two stacks of 6 s each, past runSync's 10 s: waited for to the end once
      * committed, and agreed. */
     r->PowerLaterMs = k->PowerLaterMs = 6000;
@@ -1454,6 +1533,38 @@ static void shutdownAtCheckpoint(void)
     CHECK(!contained[deviceOf(sT)] && !contained[deviceOf(sA)]);
 }
 
+/* A start in service when the shutdown begins, which finishes within the
+ * drain and then fails its shutdown: contained. */
+static void shutdownStartDuring(void)
+{
+    WK_DEVNODE u = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1D&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(u, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    nextStartLaterMs = 3000;
+    nextPowerFail = 1;
+    CHECK(config_(u, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    WkSchedPass();
+    WkSchedPass();
+    CHECK(ext(fdos[fdoCount - 1])->HeldStart != NULL);
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fdos[fdoCount - 1])->Shutdowns == 1 && ext(fA[0])->Shutdowns == 1);
+    WkPnpContain();
+    CHECK(contained[0x1D] && !contained[deviceOf(sA)]);
+}
+
+/* A registered IRP_MJ_SHUTDOWN given up on at 10 s and answered at 25 s:
+ * the callers wait for it, within the whole bound. */
+static void shutdownMajorLateCase(void)
+{
+    CHECK(((NTSTATUS (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoRegisterShutdownNotification"))(fA[0]) == STATUS_SUCCESS);
+    ext(fA[0])->ShutdownLaterMs = 25000;
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->ShutdownMajorDone == 1 && ext(fA[0])->Shutdowns == 1);
+}
+
 static void shutdownCases(void)
 {
     startController(&sA, fA, 0);
@@ -1468,6 +1579,8 @@ static void shutdownCases(void)
     inChild(shutdownTelling, "of a notification callback that waits");
     inChild(shutdownDuringApm, "begun while an APM query waits");
     inChild(shutdownAtCheckpoint, "begun while an APM query is answered, at its checkpoint");
+    inChild(shutdownStartDuring, "with a start finishing during the drain");
+    inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
 }
 
 int main(void)

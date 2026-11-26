@@ -446,8 +446,20 @@ typedef struct {
     PVOID LateContext;
     NTSTATUS Refusal;
     BOOLEAN Refused, GivenUp;
+    BOOLEAN Told;                      /* the IRP let go and lateDone called */
     LONG Owners;
 } WK_TIMED_SEND;
+
+/* A given-up IRP has come back (its completion ran, or the driver refused
+ * it without completing): it is let go and the caller told, once, at that
+ * moment, whatever the dispatching thread still does. */
+static VOID timedLate(WK_TIMED_SEND *t, NTSTATUS status)
+{
+    if (t->Told) return;
+    t->Told = TRUE;
+    WvIoFreeIrp(t->Irp);
+    if (t->LateDone) t->LateDone(t->LateContext, status);
+}
 
 static VOID timedRelease(WK_TIMED_SEND *t, LONG shares)
 {
@@ -455,12 +467,7 @@ static VOID timedRelease(WK_TIMED_SEND *t, LONG shares)
     LONG left = t->Owners -= shares;
     WkPlatRestore(token);
     if (left) return;
-    if (t->GivenUp) {
-        /* The waiter gave up: the IRP was the stack's, and is let go now. */
-        NTSTATUS status = t->Refused ? t->Refusal : t->Irp->IoStatus.Status;
-        WvIoFreeIrp(t->Irp);
-        if (t->LateDone) t->LateDone(t->LateContext, status);
-    }
+    if (t->GivenUp && !t->Told) timedLate(t, t->Refused ? t->Refusal : t->Irp->IoStatus.Status);
     WkObjectDereference(t->Target);
     WkPoolFree(t);
 }
@@ -468,8 +475,9 @@ static VOID timedRelease(WK_TIMED_SEND *t, LONG shares)
 static NTSTATUS NTAPI timedDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     WK_TIMED_SEND *t = context;
-    (void)device; (void)irp;
+    (void)device;
     WvKeSetEvent(&t->Done, 0, FALSE);
+    if (t->GivenUp) timedLate(t, irp->IoStatus.Status);
     timedRelease(t, 1);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
@@ -491,7 +499,7 @@ static VOID NTAPI timedDispatch(PVOID context)
 }
 
 static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
-    WK_LATE_DONE lateDone, PVOID lateContext, PBOOLEAN givenUp)
+    WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp)
 {
     PIO_STACK_LOCATION next = irp->Tail.Overlay.CurrentStackLocation - 1;
     WK_TIMED_SEND *t;
@@ -542,7 +550,7 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
 }
 
 NTSTATUS WkIoSendAndWaitTimed(PDEVICE_OBJECT device, PIRP irp, ULONG milliseconds,
-    WK_LATE_DONE lateDone, PVOID lateContext, PBOOLEAN givenUp)
+    WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp)
 {
     return timedTo(WvIoGetAttachedDevice(device), irp, milliseconds, lateDone, lateContext, givenUp);
 }
@@ -877,23 +885,26 @@ static VOID NTAPI ioUnregisterShutdownNotification(PDEVICE_OBJECT device)
 /* IRP_MJ_SHUTDOWN with a bound (design record 0038, section 3.3): a
  * driver that does not answer in 10 s is passed over and its IRP left to
  * its completion, which frees it. */
-static VOID sendMajorTimed(PDEVICE_OBJECT device, UCHAR major)
+static BOOLEAN sendMajorTimed(PDEVICE_OBJECT device, UCHAR major, WK_LATE_DONE lateDone, PVOID context)
 {
     PIRP irp = majorIrp(device, major, NULL);
     BOOLEAN givenUp;
-    if (!irp) return;
-    (void)timedTo(device, irp, WK_SHUTDOWN_WAIT_MS, NULL, NULL, &givenUp);
+    if (!irp) return FALSE;
+    (void)timedTo(device, irp, WK_SHUTDOWN_WAIT_MS, lateDone, context, &givenUp);
     if (givenUp) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN not answered in 10 s, passed over\r\n");
     else WvIoFreeIrp(irp);
+    return givenUp;
 }
 
 /* NT sends IRP_MJ_SHUTDOWN to the registered device itself, not the top
  * of its stack. Each entry is taken off before its IRP goes, so a driver
  * that unregisters from its dispatch routine finds nothing left to undo.
  * A device leave() names is taken off and sent nothing (design record
- * 0038, section 3.3: a stack left out of the shutdown). */
-VOID WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device))
+ * 0038, section 3.3: a stack left out of the shutdown). The count of those
+ * given up on is returned; lateDone is called as each comes back. */
+ULONG WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDone, PVOID context)
 {
+    ULONG givenUp = 0;
     while (shutdownList) {
         WK_SHUTDOWN_ENTRY *entry = shutdownList;
         PDEVICE_OBJECT device = entry->Device;
@@ -902,9 +913,10 @@ VOID WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device))
         WkPoolFree(entry);
         if (extra) extra->ShutdownNotify = FALSE;
         if (leave && leave(device)) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN left out with its stack\r\n");
-        else sendMajorTimed(device, IRP_MJ_SHUTDOWN);
+        else if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context)) ++givenUp;
         WkObjectDereference(device);
     }
+    return givenUp;
 }
 
 ULONG WkIoShutdownCount(VOID)

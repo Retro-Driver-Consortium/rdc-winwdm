@@ -74,7 +74,8 @@ typedef struct _WK_NODE {
     BOOLEAN Asleep;                    /* put to sleep at the APM sleep */
     volatile BOOLEAN PowerOut;         /* a power IRP given up on and not yet completed */
     volatile UCHAR Late;               /* what that IRP was: LATE_* */
-    volatile BOOLEAN LateAgreed;       /* it completed with success */
+    volatile UCHAR Owed;               /* a late IRP of that kind came back: reconciliation owed */
+    volatile BOOLEAN LateAgreed;       /* it came back with success */
     volatile BOOLEAN ShutdownOpen;     /* its shutdown not completed with success: contained at the exit */
     volatile BOOLEAN DeviceOff;        /* its own PDO sent D1 to D3 by its stack since the shutdown began */
     BOOLEAN LeftOut;                   /* left out of the shutdown with what the PnP thread was doing */
@@ -1194,7 +1195,7 @@ static ULONG shutdownDeadline;          /* the whole bound, from the beginning, 
 static BOOLEAN containedDone;
 
 enum { LATE_NONE, LATE_QUERY, LATE_SLEEP, LATE_WORKING, LATE_SHUTDOWN };
-enum { REQUEST_RECONCILE = 21 };
+static volatile BOOLEAN reconcileDue;   /* a node owes reconciliation: the PnP thread looks, no memory taken */
 
 static VOID settle(VOID)
 {
@@ -1209,18 +1210,33 @@ static VOID powerLate(PVOID context, NTSTATUS status)
 {
     WK_NODE *node = context;
     ULONG token = WkPlatDisable();
+    UCHAR kind = node->Late;
+    node->Late = LATE_NONE;
     node->PowerOut = FALSE;
-    if (node->Late == LATE_SHUTDOWN) {
-        node->Late = LATE_NONE;
+    if (kind == LATE_SHUTDOWN) {
         node->ShutdownOpen = !NT_SUCCESS(status);
         --shutdownsOut;
         WkPlatRestore(token);
         settle();
         return;
     }
+    node->Owed = kind;
     node->LateAgreed = NT_SUCCESS(status);
     WkPlatRestore(token);
-    if (!shutdownBegun) queueWithResult(REQUEST_RECONCILE, node, 0, NULL);
+    if (!shutdownBegun) {
+        reconcileDue = TRUE;
+        WvKeSetEvent(&requestEvent, 0, FALSE);
+    }
+}
+
+/* A registered IRP_MJ_SHUTDOWN given up on has come back. */
+static VOID shutdownMajorLate(PVOID context, NTSTATUS status)
+{
+    ULONG token = WkPlatDisable();
+    (void)context; (void)status;
+    --shutdownsOut;
+    WkPlatRestore(token);
+    settle();
 }
 
 /* A power IRP for node's stack with the bound of section 3.6. *givenUp:
@@ -1317,16 +1333,18 @@ static VOID toWorking(VOID)
     }
 }
 
-/* REQUEST_RECONCILE: a late query or sleep has completed (section 3.1).
- * Awake, the stack is sent the working state; with a query or a sleep
- * outstanding it is counted with those, so the next working state reaches
- * it. */
+/* A late query or sleep has come back (section 3.1), seen by the PnP
+ * thread from reconcileDue or before an APM request. Awake, the stack is
+ * sent the working state; with a query or a sleep outstanding it is counted
+ * with those, so the next working state reaches it. A node with another
+ * power IRP out keeps what it owes until that one comes back too. */
 static VOID reconcile(WK_NODE *node)
 {
-    UCHAR late = node->Late;
+    UCHAR late = node->Owed;
     BOOLEAN givenUp;
-    node->Late = LATE_NONE;
-    if (node->PowerOut || node->State != NODE_STARTED) return;
+    if (node->PowerOut) return;
+    node->Owed = LATE_NONE;
+    if (node->State != NODE_STARTED) return;
     if (late != LATE_QUERY && late != LATE_SLEEP) return;
     if (late == LATE_QUERY && !node->LateAgreed) return;   /* refused late: nothing to undo */
     if (apmPhase == APM_AWAKE)
@@ -1393,6 +1411,14 @@ static VOID resumeCheck(VOID)
     }
 }
 
+static VOID reconcileAll(VOID)
+{
+    WK_NODE *node;
+    reconcileDue = FALSE;
+    for (node = nodes; node && !apmStopped(); node = node->Next)
+        if (node->Owed) reconcile(node);
+}
+
 static NTSTATUS apmServe(ULONG subFunction)
 {
     NTSTATUS status = STATUS_SUCCESS;
@@ -1404,6 +1430,7 @@ static NTSTATUS apmServe(ULONG subFunction)
         WkPlatRestore(token);
         if (withdrawn) return STATUS_CANCELLED;
     }
+    reconcileAll();
     if (apmResync) {
         /* A notification was withdrawn: every stack that agreed or slept
          * gets the working state, and the phase is awake. */
@@ -1482,7 +1509,12 @@ static VOID shutdownAll(VOID)
             node->LeftOut = TRUE;
             node->ShutdownOpen = TRUE;
         }
-    WkIoShutdown(leftOutDevice);
+    {
+        ULONG out = WkIoShutdown(leftOutDevice, shutdownMajorLate, NULL);
+        ULONG token = WkPlatDisable();
+        shutdownsOut += (LONG)out;     /* the late ones that already came back took theirs off */
+        WkPlatRestore(token);
+    }
     /* Newest first: a child is always made after its parent. */
     for (node = nodes; node; node = node->Next) {
         BOOLEAN late;
@@ -1524,11 +1556,12 @@ static VOID beginShutdown(VOID)
     WK_NODE *node;
     ULONG started = 0, bound;
     if (shutdownBegun) return;
-    for (node = nodes; node; node = node->Next)
-        if (node->State == NODE_STARTED) {
-            node->ShutdownOpen = TRUE;
-            ++started;
-        }
+    /* Every node is open until its own shutdown completes with success: a
+     * start that finishes during the drain is held to it too (section 3.4). */
+    for (node = nodes; node; node = node->Next) {
+        node->ShutdownOpen = node->State != NODE_REMOVED;
+        if (node->State == NODE_STARTED) ++started;
+    }
     bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
     shutdownDeadline = WkPlatMilliseconds() + bound;
     shutdownBegun = 1;
@@ -1565,7 +1598,7 @@ VOID WkPnpContain(VOID)
     containedDone = TRUE;
     for (node = nodes; node; node = node->Next) {
         USHORT command = 0, check = 0;
-        if (node->Parent || !node->ShutdownOpen) continue;
+        if (node->Parent || !node->ShutdownOpen || node->State == NODE_REMOVED) continue;
         if (node->DeviceOff) {
             plog("%s: shutdown not completed, but its device sent to a low power state: not contained", node->DeviceId);
             continue;
@@ -1601,7 +1634,6 @@ static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument)
     case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
     case REQUEST_PREREMOVE: return preremove(node);
     case REQUEST_APM: return apmServe(argument);
-    case REQUEST_RECONCILE: reconcile(node); return STATUS_SUCCESS;
     default: return STATUS_INVALID_PARAMETER;
     }
 }
@@ -1634,6 +1666,11 @@ static VOID NTAPI pnpThread(PVOID context)
             telling = TRUE;
             untold = !WkNoticeTell();
             telling = FALSE;
+        }
+        if (reconcileDue && !shutdownBegun) {
+            servingAny = TRUE;
+            reconcileAll();
+            servingAny = FALSE;
             if (untold) noticesDue = TRUE;       /* no memory: the requests first, then again */
         }
         token = WkPlatDisable();

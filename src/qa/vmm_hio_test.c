@@ -134,6 +134,7 @@ static void name(UNICODE_STRING *s, const char *text, WCHAR *buffer)
 #define CODE_HOLD   CTL_CODE(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, 0)
 #define CODE_TIMEOUTSTATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, 0)
 #define CODE_WAITFIRST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x808, METHOD_BUFFERED, 0)
+#define CODE_HOLDWAIT CTL_CODE(FILE_DEVICE_UNKNOWN, 0x809, METHOD_BUFFERED, 0)
 
 static PIRP heldIrp;                    /* CODE_HOLD's, until the test completes it */
 static int holdShutdown;                /* IRP_MJ_SHUTDOWN held as heldIrp */
@@ -260,6 +261,14 @@ static NTSTATUS lowerDispatch(PDEVICE_OBJECT device, PIRP irp)
             laterIrp = irp;
             WvKeInitializeDpc(&laterDpc, laterDpcRoutine, NULL);
             WvKeInsertQueueDpc(&laterDpc, NULL, NULL);
+            return STATUS_PENDING;
+        case CODE_HOLDWAIT:
+            /* Held for the test to complete, then the dispatch waits on. */
+            IoMarkIrpPending(irp);
+            heldIrp = irp;
+            waitingFirst = 1;
+            WvKeWaitForSingleObject(&waitFirst, Executive, KernelMode, FALSE, NULL);
+            waitingFirst = 2;
             return STATUS_PENDING;
         case CODE_WAITFIRST:
             waitingFirst = 1;
@@ -683,14 +692,14 @@ int main(void)
         CHECK(WkIoExtra(a2)->ShutdownNotify && WkIoShutdownCount() == 3);
         ((UNREG_SHUTDOWN)find("IoUnregisterShutdownNotification"))(filter);
         CHECK(WkIoShutdownCount() == 2);
-        WkIoShutdown(NULL);
+        WkIoShutdown(NULL, NULL, NULL);
         CHECK(!strcmp(trace, "BA") && !WkIoExtra(a)->ShutdownNotify && WkIoShutdownCount() == 0);
-        WkIoShutdown(NULL);
+        WkIoShutdown(NULL, NULL, NULL);
         CHECK(!strcmp(trace, "BA"));
         trace[0] = 0;
         CHECK(reg(a) == STATUS_SUCCESS && reg(a2) == STATUS_SUCCESS);
         leaveDevice = a2;
-        WkIoShutdown(leaveRule);
+        WkIoShutdown(leaveRule, NULL, NULL);
         leaveDevice = NULL;
         CHECK(!strcmp(trace, "A") && !WkIoExtra(a2)->ShutdownNotify && WkIoShutdownCount() == 0);
     }
@@ -767,6 +776,26 @@ int main(void)
         WkSchedPass();
         WkSchedPass();
         CHECK(waitingFirst == 2 && value == 0xc0ffee && lateCalls == 2 && blocksOut == before);
+        /* Given up on, then completed by the test while its dispatch still
+         * waits: told at once, the IRP freed then; the thread let go later. */
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        n = IoGetNextIrpStackLocation(irp);
+        n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        n->Parameters.DeviceIoControl.IoControlCode = CODE_HOLDWAIT;
+        irp->AssociatedIrp.SystemBuffer = &value;
+        WvKeInitializeEvent(&waitFirst, NotificationEvent, FALSE);
+        heldIrp = NULL;
+        autoTick = 1;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_IO_TIMEOUT && givenUp &&
+              waitingFirst == 1 && heldIrp);
+        autoTick = 0;
+        completeLater(heldIrp);
+        heldIrp = NULL;
+        CHECK(lateCalls == 3 && lateStatus == STATUS_SUCCESS && waitingFirst == 1);
+        WvKeSetEvent(&waitFirst, 0, FALSE);
+        WkSchedPass();
+        WkSchedPass();
+        CHECK(waitingFirst == 2 && lateCalls == 3 && blocksOut == before);
         /* No thread for the dispatch: nothing sent, the IRP the caller's. */
         waitingFirst = 0;
         irp2(filter);
@@ -775,13 +804,13 @@ int main(void)
               !givenUp && waitingFirst == 0);
         poolFailAt = 0;
         WvIoFreeIrp(lastIrp2);
-        CHECK(blocksOut == before && lateCalls == 2);
+        CHECK(blocksOut == before && lateCalls == 3);
         trace[0] = 0;
         CHECK(((REG_SHUTDOWN)find("IoRegisterShutdownNotification"))(a2) == STATUS_SUCCESS);
         holdShutdown = 1;
         autoTick = 1;
         startMs = clockMs;
-        WkIoShutdown(NULL);
+        WkIoShutdown(NULL, NULL, NULL);
         autoTick = 0;
         holdShutdown = 0;
         CHECK(!strcmp(trace, "B") && heldIrp && clockMs - startMs >= 10000 && clockMs - startMs < 10100);

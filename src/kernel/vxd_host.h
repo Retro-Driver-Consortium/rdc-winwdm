@@ -356,7 +356,7 @@ NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp);
  * that ran. */
 typedef VOID (*WK_LATE_DONE)(PVOID context, NTSTATUS status);
 NTSTATUS WkIoSendAndWaitTimed(PDEVICE_OBJECT device, PIRP irp, ULONG milliseconds,
-    WK_LATE_DONE lateDone, PVOID lateContext, PBOOLEAN givenUp);
+    WK_LATE_DONE lateDone, PVOID lateContext, BOOLEAN *givenUp);
 #ifndef STATUS_IO_TIMEOUT
 #define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5L)   /* the DDK's ntstatus.h; not in every host test's header */
 #endif
@@ -388,9 +388,10 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's s
 PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
 /* IRP_MJ_SHUTDOWN to every device registered for it, last registered first,
  * each waited for up to WK_SHUTDOWN_WAIT_MS; a device leave (if not NULL)
- * names is taken off and sent nothing. WkIoShutdownCount: how many are
- * registered. */
-VOID WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device));
+ * names is taken off and sent nothing. Returns how many were given up on;
+ * lateDone(context, status), if given, is called as each comes back.
+ * WkIoShutdownCount: how many are registered. */
+ULONG WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDone, PVOID context);
 ULONG WkIoShutdownCount(VOID);
 
 /* The WDM level IoIsWdmVersionAvailable answers: WK_WDM_IMPLEMENTED, Windows
