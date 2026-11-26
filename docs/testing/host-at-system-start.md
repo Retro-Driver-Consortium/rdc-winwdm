@@ -19,7 +19,7 @@ Altered copies of `host/hpure.h`, each built and run against the same test:
 
 ## The image
 
-The build and import check of commit `6b5c9912`'s source are pending: `WDMHOST.SYS` is to be built by `installer/build_msvc.py host` with MSVC 6.0, the Windows 2000 DDK's headers and the NT 4.0 DDK's libraries, and its imports held to `scripts/imports/wdmhost.sys.allow` by `scripts/check-imports.py`. An earlier build, from a working state of this branch that no commit holds (before the drivers' readiness and the wait's timing were fixed), linked with 101 imports, held to that list (1 image, 0 failed), every one exported by `NTOSKRNL.EXE` or `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 (read with rdc-usb-windows's `scripts/gap/pe.py`); it is not the branch's image.
+`WDMHOST.SYS` built from commit `7059dc53`'s source (a clean export of that commit, whose code is `6b5c9912`'s) by `installer/build_msvc.py host` with MSVC 6.0, the Windows 2000 DDK's headers and the NT 4.0 DDK's libraries: `build_msvc: host done`, 184,320 bytes, SHA-256 `82759c417440fb113504e0d07f0e5f60f3aafb0441798db275a974c76bbfd68f`. `scripts/check-imports.py` holds its imports to `scripts/imports/wdmhost.sys.allow`: 101 imports, 1 image, 0 failed; the list has 101 rows, so the image imports every row and nothing else. Each row was read as exported by `NTOSKRNL.EXE` or `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 (rdc-usb-windows's `scripts/gap/pe.py`) against an earlier build of this branch, from a working state no commit holds, which imported the same 101; that reading was not repeated for this image. `make check` in the same tree, with this image in `src/build`, ended with exit 0 (`hpure_test` 134 checks, 0 failures, among its suites).
 
 ## Not covered
 
