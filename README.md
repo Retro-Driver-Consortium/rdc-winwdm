@@ -17,7 +17,7 @@ Supported:
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
-This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 3.x, Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows. This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
+This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
 **Contents:** [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
 
