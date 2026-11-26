@@ -578,7 +578,7 @@ WH_U32 WhInvAdd(WH_INV *v, WH_U32 location, WH_U32 header, WH_U32 secondary)
 {
     WH_U32 i, bus = location >> 8, parent = WH_INV_ROOT;
     for (i = 0; i < v->Count; ++i) if (v->Entry[i].Location == location) return i;
-    if (v->Count >= WH_INV_MAX) return WH_INV_ROOT;
+    if (v->Count >= WH_INV_MAX) { v->Overflow = 1; return WH_INV_ROOT; }
     for (i = 0; i < v->Count; ++i)
         if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) { parent = i; break; }
     v->Entry[v->Count].Location = location;
@@ -604,7 +604,7 @@ static WH_U32 bridgeAbove(const WH_INV *v, WH_U32 bus)
 int WhInvMayConfigure(const WH_INV *v, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context)
 {
     WH_U32 steps, bus;
-    if (index >= v->Count) return 0;
+    if (index >= v->Count || v->Overflow) return 0;
     for (steps = 0, bus = v->Entry[index].Location >> 8;; ) {
         WH_U32 above = bridgeAbove(v, bus);
         if (above == WH_INV_ROOT) return bus < 256 && (v->Root[bus >> 3] & (1u << (bus & 7))) != 0;

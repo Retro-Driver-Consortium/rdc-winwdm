@@ -737,7 +737,11 @@ static void testInventory(void)
     z = WhInvAdd(&v, 3u << 8, 1, 3);
     CHECK(v.Entry[z].Secondary == 0 && WhInvAdd(&v, 4u << 8, 0, 9) != WH_INV_ROOT && v.Entry[v.Count - 1].Secondary == 0);
     while (v.Count < WH_INV_MAX) WhInvAdd(&v, 0x10000u + v.Count, 0, 0);
-    CHECK(WhInvAdd(&v, 0x20000u, 0, 0) == WH_INV_ROOT && v.Count == WH_INV_MAX);
+    drivenCount = 0;
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && !v.Overflow);   /* full, nothing left out yet */
+    CHECK(WhInvAdd(&v, 0x20000u, 0, 0) == WH_INV_ROOT && v.Count == WH_INV_MAX && v.Overflow);
+    /* A function left out: any bridge may be the one, so nothing is configured again. */
+    CHECK(!WhInvMayConfigure(&v, root, drivenTest, NULL) && !WhInvMayConfigure(&v, x, drivenTest, NULL));
     CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x);
     {
         /* The walk's real order with a HAL root bus behind a bridge: buses 0

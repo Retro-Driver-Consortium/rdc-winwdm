@@ -353,6 +353,7 @@ typedef struct {
     WH_INV_ENTRY Entry[WH_INV_MAX];
     WH_U32 Count;
     unsigned char Root[32];            /* one bit per bus the walk began from */
+    int Overflow;                      /* a function was left out of a full inventory */
 } WH_INV;
 /* Marks a bus the walk began from (bus 0, a bus the HAL has a handler for). */
 void WhInvRoot(WH_INV *inventory, WH_U32 bus);
@@ -367,9 +368,10 @@ WH_U32 WhInvAdd(WH_INV *inventory, WH_U32 location, WH_U32 header, WH_U32 second
  * location), since that driver may own what is below it (record 0037,
  * section 3.7). Each bridge above is found over the whole inventory, as the
  * bridge whose secondary bus is the bus below it; a bus with no such bridge
- * that is not a bus the walk began from (its bridge not in a full
- * inventory) is refused, and so is a chain longer than the inventory (a
- * cycle). */
+ * that is not a bus the walk began from is refused, and so is a chain
+ * longer than the inventory (a cycle). Once a function was left out of a
+ * full inventory, a bridge above any function may be the one left out, so
+ * every function is refused. */
 int WhInvMayConfigure(const WH_INV *inventory, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context);
 
 #endif
