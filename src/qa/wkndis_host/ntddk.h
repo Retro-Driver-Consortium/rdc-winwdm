@@ -208,6 +208,7 @@ typedef struct _IRP {
     BOOLEAN Cancel;
     KIRQL CancelIrql;
     PDRIVER_CANCEL CancelRoutine;
+    struct { struct { PVOID DriverContext[4]; } Overlay; } Tail;
     int MarkedPending;
     IO_STACK_LOCATION Stack[8];
 } IRP, *PIRP;

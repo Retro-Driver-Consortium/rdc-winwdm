@@ -378,7 +378,8 @@ void WkWpaWithdrawn(WKN_WPA_SESSION *s)
         return;
     s->Admission = WKN_WPA_GONE;
     s->State &= ~WKN_WPA_STATE_CONNECTED;
-    latch(s, WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_ASSOC_LOST);
+    s->State |= WKN_WPA_STATE_WITHDRAWN;
+    latch(s, WKN_WPA_STATE_WAS_WITHDRAWN | WKN_WPA_STATE_ASSOC_LOST);
 }
 
 void WkWpaReturned(WKN_WPA_SESSION *s, int connected)
@@ -444,8 +445,6 @@ unsigned long WkWpaTakeEvent(WKN_WPA_SESSION *s, WKN_WPA_EVENT *out, unsigned ch
         out->LostFrames = s->LostFrames;
         out->LostStatuses = s->LostStatuses;
         s->State &= ~WKN_WPA_STATE_LATCHED;
-        if (s->Admission == WKN_WPA_GONE)
-            s->State |= WKN_WPA_STATE_WITHDRAWN;   /* withdrawn now, not latched */
         s->LostFrames = s->LostStatuses = 0;
         s->Changed = 0;
         return WKN_WPA_OK;
@@ -463,4 +462,15 @@ unsigned long WkWpaTakeEvent(WKN_WPA_SESSION *s, WKN_WPA_EVENT *out, unsigned ch
     out->Truncated = e->Truncated;
     copyBytes(data, e->Data, e->Length);
     return WKN_WPA_OK;
+}
+
+void WkWpaLost(WKN_WPA_SESSION *s, int frame)
+{
+    if (!s->Open)
+        return;
+    if (frame)
+        ++s->LostFrames;
+    else
+        ++s->LostStatuses;
+    latch(s, WKN_WPA_STATE_ASSOC_LOST);
 }

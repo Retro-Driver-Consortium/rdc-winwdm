@@ -492,3 +492,33 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     }
     return STATUS_SUCCESS;
 }
+
+ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, ULONG max)
+{
+    BINDING *b = (BINDING *)a;
+    POP **q, *p, *taken = NULL;
+    ULONG n = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&b->Lock, &old);
+    b->Tail = NULL;
+    for (q = &b->Head; *q; ) {
+        p = *q;
+        if (n < max && p->Kind == P_REQUEST && p->Generation == generation) {
+            *q = p->Next;
+            p->Next = taken;
+            taken = p;
+            cookies[n++] = p->Cookie;
+            --b->Outstanding;
+        } else {
+            b->Tail = p;
+            q = &p->Next;
+        }
+    }
+    KeReleaseSpinLock(&b->Lock, old);
+    while (taken) {
+        p = taken->Next;
+        ExFreePool(taken);
+        taken = p;
+    }
+    return n;
+}

@@ -150,8 +150,9 @@ typedef struct {
 #define WKN_WPA_EVENT_FRAME   2UL
 #define WKN_WPA_EVENT_STATUS  3UL
 
-/* WKN_WPA_EVENT.State: Connected is the media's state now; the others are
- * latched since the last state event (section 3.3, question 488). */
+/* WKN_WPA_EVENT.State: Connected and Withdrawn are the state now; the
+ * others are latched since the last state event (section 3.3, question 488),
+ * so that a withdrawal and a return between two Waits are both told. */
 #define WKN_WPA_STATE_CONNECTED   0x00000001UL
 #define WKN_WPA_STATE_WITHDRAWN   0x00000002UL /* withdrawn now */
 #define WKN_WPA_STATE_RETURNED    0x00000004UL
@@ -160,7 +161,8 @@ typedef struct {
 #define WKN_WPA_STATE_RESET_FAILED 0x00000020UL
 #define WKN_WPA_STATE_ASSOC_LOST  0x00000040UL
 #define WKN_WPA_STATE_MEDIA_CHANGED 0x00000080UL
-#define WKN_WPA_STATE_LATCHED     0x000000FEUL
+#define WKN_WPA_STATE_WAS_WITHDRAWN 0x00000100UL
+#define WKN_WPA_STATE_LATCHED     0x000001FCUL
 
 typedef struct {
     WKN_WPA_REPLY Reply;

@@ -326,11 +326,32 @@ static void latched(void)
     /* Withdrawn, then given back. */
     WkWpaWithdrawn(&session);
     st = takeState();
-    CHECK((st & WKN_WPA_STATE_WITHDRAWN) && (st & WKN_WPA_STATE_ASSOC_LOST) && !(st & WKN_WPA_STATE_CONNECTED));
+    CHECK((st & WKN_WPA_STATE_WITHDRAWN) && (st & WKN_WPA_STATE_WAS_WITHDRAWN) && (st & WKN_WPA_STATE_ASSOC_LOST) &&
+          !(st & WKN_WPA_STATE_CONNECTED));
     CHECK(WkWpaTakeEvent(&session, &ev, data) == WKN_WPA_NONE);
     WkWpaReturned(&session, 0);
     st = takeState();
-    CHECK((st & WKN_WPA_STATE_RETURNED) && !(st & WKN_WPA_STATE_WITHDRAWN));
+    CHECK((st & WKN_WPA_STATE_RETURNED) && !(st & WKN_WPA_STATE_WITHDRAWN) && !(st & WKN_WPA_STATE_WAS_WITHDRAWN));
+    /* A withdrawal and a return between two waits: both told. */
+    WkWpaWithdrawn(&session);
+    WkWpaReturned(&session, 1);
+    st = takeState();
+    CHECK((st & WKN_WPA_STATE_WAS_WITHDRAWN) && (st & WKN_WPA_STATE_RETURNED) && !(st & WKN_WPA_STATE_WITHDRAWN));
+    CHECK(st & WKN_WPA_STATE_CONNECTED);
+    /* A withdrawn state stays while it lasts, the transition once. */
+    WkWpaWithdrawn(&session);
+    st = takeState();
+    WkWpaStatus(&session, WKN_MEDIA_DISCONNECT, 0, 0);
+    st = takeState();
+    CHECK((st & WKN_WPA_STATE_WITHDRAWN) && !(st & WKN_WPA_STATE_WAS_WITHDRAWN));
+    WkWpaReturned(&session, 0);
+    takeState();
+    /* Losses before the queue: counted and latched. */
+    WkWpaLost(&session, 1);
+    WkWpaLost(&session, 0);
+    WkWpaLost(&session, 0);
+    st = takeState();
+    CHECK((st & WKN_WPA_STATE_ASSOC_LOST) && ev.LostFrames == 1 && ev.LostStatuses == 2);
     /* A failed reset: told by its end's status, as a protocol is. */
     {
         static const unsigned char failed[4] = { 0x01, 0x00, 0x00, 0xC0 };   /* NDIS_STATUS_FAILURE */

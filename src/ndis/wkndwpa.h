@@ -41,6 +41,9 @@ void WkNdisDoorRequestDone(PVOID cookie, ULONG generation, ULONG status, const V
  * gives one, and settles one that is not as aborted instead (section 3.3,
  * "The send fence"). */
 BOOLEAN WkNdisDoorCurrent(PVOID cookie, ULONG generation);
+/* A frame (frame nonzero) or a status the host had no memory to keep: the
+ * session counts it lost (any IRQL up to DISPATCH_LEVEL, no lock held). */
+void WkNdisDoorLost(struct _WKN_ADAPTER *a, BOOLEAN frame);
 
 /* wkndis.c's, called by the door with its own lock held and an adapter it
  * was told is ready and not yet withdrawn: WKN_PENDING (the completion above
@@ -50,5 +53,8 @@ BOOLEAN WkNdisDoorCurrent(PVOID cookie, ULONG generation);
 ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, ULONG oid, const VOID *data,
     ULONG length, PVOID cookie);
 ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *frame, ULONG length, PVOID cookie);
+/* The session's requests queued and not yet given, taken back (up to max,
+ * their cookies in cookies): at a new epoch and at the session's end. */
+ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, ULONG max);
 
 #endif

@@ -3268,7 +3268,7 @@ typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds
 static const unsigned char wifiAp[6] = { 0x00, 0x0C, 0x41, 0x11, 0x22, 0x33 };
 static char wifiLog[256];                /* 'F' a frame given, 'K' a key set given */
 static unsigned wifiLogged;
-static int wifiPend, wifiPendSets, wifiNotWireless;
+static int wifiPend, wifiPendSets, wifiNotWireless, wifiAddressBusy;
 static ULONG wifiAuth;
 
 static void wifiNote(char c) { if (wifiLogged < sizeof(wifiLog) - 1) wifiLog[wifiLogged++] = c; }
@@ -3284,6 +3284,10 @@ static NST wifiRequest(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, P
 {
     static const char name[] = "Test 802.11 adapter";
     if (!set) {
+        if (oid == T_OID_CURRENT && wifiAddressBusy) {
+            --wifiAddressBusy;
+            return WKN_RESOURCES;
+        }
         if (oid == OID_PERMANENT || oid == T_OID_CURRENT) {
             if (length < 6) return WKN_FAILURE;
             memcpy(buffer, a->Conf.Mac, 6);
@@ -3319,7 +3323,7 @@ static void wifiDefaults(void)
     conf.OnRequest = wifiRequest;
     wifiLogged = 0;
     memset(wifiLog, 0, sizeof(wifiLog));
-    wifiPend = wifiPendSets = wifiNotWireless = 0;
+    wifiPend = wifiPendSets = wifiNotWireless = wifiAddressBusy = 0;
     wifiAuth = 0;
 }
 
@@ -4002,6 +4006,76 @@ static void sDoorNotWireless(void *x)
     noLeaks();
 }
 
+/* Recovery and loss: the current address not answered at first, an Open
+ * then failing and the next one asking again and taking it; an EAPOL frame
+ * the host has no pool for, counted lost and the association taken as lost;
+ * a status the host has no pool for given to the session all the same; and a
+ * key set queued in the host behind another when the epoch ends, failed at
+ * once, not when the miniport reaches it (question 491). */
+static void sDoorRecover(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY orp;
+    WKN_WPA_ATTACH_REQUEST at;
+    WKN_WPA_REPLY ar;
+    WKN_WPA_OID_REPLY sr;
+    DEVENT e;
+    PIRP key, queued;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    wifiAddressBusy = 1;
+    control = dopen();
+    o.Adapter = 0;
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_NDIS);
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_OK);
+    KCHECK(!memcmp(orp.Current, conf.Mac, 6));
+    events = dopen();
+    at.Token = orp.Token;
+    KCHECK(dctl(events, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_OK);
+    /* A frame with no pool. */
+    kern_fail_pool_after(1);
+    wifiIndicate(r.A, T_EAPOL, 0x71);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_ASSOC_LOST) && e.H.LostFrames == 1);
+    /* A status with no pool. */
+    {
+        unsigned char b[4] = { 9, 0, 0, 0 };
+        kern_fail_pool_after(1);
+        wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
+        KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.Data[0] == 9);
+    }
+    /* A set queued in the host when the epoch ends. */
+    wifiPendSets = 1;
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x41);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2);
+    queued = dsetStart(control, 1, T_OID_AUTH, 0);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(queued));
+    KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &ar, sizeof(ar)) == WKN_WPA_OK && ar.Epoch == 2);
+    KCHECK(kern_ioctl_done(queued) && dsetEnd(queued, &sr) == WKN_WPA_EPOCH_ENDED);
+    KCHECK(r.A->RequestPending == 2 && !kern_ioctl_done(key));
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+        KeLowerIrql(old);
+    }
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EPOCH_ENDED);
+    wifiPendSets = 0;
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_AUTH, 0), &sr) == WKN_WPA_NDIS);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static const SCENARIO scenarios[] = {
     { "basic", sBasic, 20, 4 },
     { "registration", sRegistration, 0, 1 },
@@ -4060,6 +4134,7 @@ static const SCENARIO scenarios[] = {
     { "door-return", sDoorReturn, 35, 0 },
     { "door-reset", sDoorReset, 20, 4 },
     { "door-not-wireless", sDoorNotWireless, 0, 1 },
+    { "door-recover", sDoorRecover, 0, 1 },
 };
 
 int main(int argc, char **argv)

@@ -2135,6 +2135,9 @@ static void postStatus(PVOID handle, UCHAR kind, WKN_STATUS status, PVOID buffer
         post(a, &st->Item, kind);
     } else {
         DbgPrint("wkndis: status %08lx dropped, no pool\n", status);
+        /* The door keeps its own copy, with no pool: given it now, out of
+         * the loop's order, rather than lost (record 0036, question 488). */
+        if (kind == WKN_W_STATUS && a->Phase == WKN_PHASE_READY) WkNdisDoorStatus(a, status, buffer, length);
     }
     exitMiniport(a);
 }
@@ -2188,6 +2191,10 @@ static VOID NDISAPI packetIndicate(PVOID handle, WKN_PACKET **packets, UINT coun
             ++received;
         } else if (rx) {
             ExFreePool(rx);
+        } else if (p->Private.Head && MmGetMdlByteCount((PMDL)p->Private.Head) >= 14) {
+            /* No pool for the frame: an EAPOL one is told to the door as lost. */
+            const UCHAR *f = mdlAddress((PMDL)p->Private.Head);
+            if (f[12] == 0x88 && f[13] == 0x8E) WkNdisDoorLost(a, TRUE);
         }
         if ((WKN_STATUS)oob->Status == WKN_RESOURCES) continue;
         if (serialized(a) || !a->Driver->Chars.ReturnPacketHandler) {
@@ -2231,8 +2238,14 @@ static VOID NDISAPI ethIndicate(PVOID filter, PVOID receiveContext, PCHAR addres
     KIRQL old;
     (void)address;
     if (!a) return;
-    if (headerSize > WKN_FRAME_MAX || packetSize > WKN_FRAME_MAX - headerSize || lookaheadSize > packetSize ||
-        !(rx = newRx())) {
+    if (headerSize > WKN_FRAME_MAX || packetSize > WKN_FRAME_MAX - headerSize || lookaheadSize > packetSize) {
+        exitMiniport(a);
+        return;
+    }
+    if (!(rx = newRx())) {
+        /* No pool for the frame: an EAPOL one is told to the door as lost. */
+        if (headerSize >= 14 && ((const UCHAR *)header)[12] == 0x88 && ((const UCHAR *)header)[13] == 0x8E)
+            WkNdisDoorLost(a, TRUE);
         exitMiniport(a);
         return;
     }
@@ -3331,4 +3344,39 @@ ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *fram
     KeReleaseSpinLock(&a->Lock, old);
     if (!taken) { freeSend(s); return WKN_ADAPTER_REMOVED; }
     return WKN_PENDING;
+}
+
+/* The door's queued requests of a session, taken out of the adapter's queue
+ * before the miniport sees them: at a new epoch, so that its old sets fail at
+ * once (question 491), and at the session's end. Their cookies, up to max, in
+ * cookies; the host's records freed. The door's lock is held, as for
+ * WkNdisDoorRequest. */
+ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, ULONG max)
+{
+    WKN_REQUEST **p, *r, *taken = NULL;
+    ULONG n = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&a->Lock, &old);
+    a->RequestTail = NULL;
+    for (p = &a->RequestHead; *p; ) {
+        r = *p;
+        if (n < max && r->Kind == WKN_RQ_TRANSLATOR && r->Owner.Instance == WKN_OWNER_DOOR &&
+            r->Owner.Generation == generation) {
+            *p = r->Next;
+            r->Next = taken;
+            taken = r;
+            cookies[n++] = r->Cookie;
+            --a->OpsOpen;
+        } else {
+            a->RequestTail = r;
+            p = &r->Next;
+        }
+    }
+    KeReleaseSpinLock(&a->Lock, old);
+    while (taken) {
+        r = taken->Next;
+        freeRequest(taken);
+        taken = r;
+    }
+    return n;
 }

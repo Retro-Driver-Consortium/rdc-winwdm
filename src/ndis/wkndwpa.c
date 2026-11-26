@@ -65,6 +65,8 @@ typedef struct {
     UCHAR Permanent[6];
     PFILE_OBJECT Control, Events;
     PIRP Wait;
+    ULONG WaitSerial;                    /* moves with each Wait, kept in its IRP's DriverContext[0] */
+    LONGLONG WaitDue;                    /* the system time its second ends */
     KTIMER Timer;
     KDPC Dpc;
     WKN_WPA_SESSION *Pure;
@@ -233,6 +235,23 @@ static void releaseHeldLocked(SESSION *s, OP **finish)
     }
 }
 
+/* The session's requests the host holds queued, taken back and answered
+ * with result; the door's lock held. */
+static void purgeLocked(SESSION *s, OP **finish, ULONG result)
+{
+    PVOID cookies[16];
+    ULONG n, i;
+    if (s->Door < 0) return;
+    do {
+        n = WkNdisDoorPurge(doors[s->Door].Adapter, s->Generation, cookies, 16);
+        for (i = 0; i < n; ++i) {
+            OP *op = cookies[i];
+            WkWpaRequestSettled(s->Pure, &op->Req);
+            push(finish, op, result);
+        }
+    } while (n == 16);
+}
+
 /* ------------------------------------------------------------ waits */
 
 /* The session's Wait, taken out of it when an event is ready, the session
@@ -274,14 +293,16 @@ static VOID NTAPI cancelWait(PDEVICE_OBJECT device, PIRP irp)
 {
     HANDLE_RECORD *h = IoGetCurrentIrpStackLocation(irp)->FileObject->FsContext;
     int index = h ? h->Session : -1;
+    ULONG serial = (ULONG)(ULONG_PTR)irp->Tail.Overlay.DriverContext[0];
     KIRQL old;
     BOOLEAN mine = FALSE;
     (void)device;
     /* Read before the cancel spin lock goes: after it, the IRP may be
-     * another's to complete, and is only compared, never read. */
+     * another's to complete, and is only compared, never read; its serial
+     * tells it from a later Wait that may have the same address. */
     IoReleaseCancelSpinLock(irp->CancelIrql);
     KeAcquireSpinLock(&doorLock, &old);
-    if (index >= 0 && index < SESSIONS && sessions[index].Wait == irp) {
+    if (index >= 0 && index < SESSIONS && sessions[index].Wait == irp && sessions[index].WaitSerial == serial) {
         sessions[index].Wait = NULL;
         KeCancelTimer(&sessions[index].Timer);
         mine = TRUE;
@@ -294,10 +315,21 @@ static VOID NTAPI cancelWait(PDEVICE_OBJECT device, PIRP irp)
 static VOID NTAPI waitTimeout(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     SESSION *s = context;
-    PIRP irp;
+    PIRP irp = NULL;
+    LARGE_INTEGER now;
     (void)dpc; (void)a1; (void)a2;
+    KeQuerySystemTime(&now);
     KeAcquireSpinLockAtDpcLevel(&doorLock);
-    irp = takeWaitLocked(s, TRUE);
+    /* A firing whose DPC was already queued when its Wait ended may come for
+     * a later Wait of the slot: that one is answered only once its own
+     * second is over, the timer set again for what is left of it. */
+    if (s->Wait && now.QuadPart >= s->WaitDue) {
+        irp = takeWaitLocked(s, TRUE);
+    } else if (s->Wait) {
+        LARGE_INTEGER due;
+        due.QuadPart = now.QuadPart - s->WaitDue;   /* negative: relative */
+        KeSetTimer(&s->Timer, due, &s->Dpc);
+    }
     KeReleaseSpinLockFromDpcLevel(&doorLock);
     completeWait(irp);
 }
@@ -340,12 +372,13 @@ static void probeDoor(int door)
 {
     KIRQL old;
     ULONG serial, st, done, wireless = WKN_WPA_UNKNOWN;
-    BOOLEAN probed, known;
+    BOOLEAN probed, known, currentKnown;
     char description[WKN_WPA_DESCRIPTION];
     UCHAR current[6], answer[36];
     KeAcquireSpinLock(&doorLock, &old);
     serial = doors[door].Serial;
     probed = doors[door].Probed;
+    currentKnown = doors[door].CurrentKnown;
     known = doors[door].Adapter && doors[door].Wireless != WKN_WPA_UNKNOWN;
     KeReleaseSpinLock(&doorLock, old);
     if (!probed) {
@@ -353,15 +386,21 @@ static void probeDoor(int door)
         st = probe(door, serial, WKN_OID_GEN_VENDOR_DESCRIPTION, description, sizeof(description) - 1, &done);
         if (st != WKN_SUCCESS) zero(description, sizeof(description));
         description[sizeof(description) - 1] = 0;
-        st = probe(door, serial, WKN_OID_802_3_CURRENT_ADDRESS, current, 6, &done);
         KeAcquireSpinLock(&doorLock, &old);
         if (doors[door].Adapter && doors[door].Serial == serial) {
             copy(doors[door].Description, description, sizeof(description));
-            if (st == WKN_SUCCESS && done == 6) {
-                copy(doors[door].Current, current, 6);
-                doors[door].CurrentKnown = TRUE;
-            }
             doors[door].Probed = TRUE;
+        }
+        KeReleaseSpinLock(&doorLock, old);
+    }
+    /* The current address, asked again on each probe until it is answered:
+     * a session cannot be opened without it. */
+    if (!currentKnown) {
+        st = probe(door, serial, WKN_OID_802_3_CURRENT_ADDRESS, current, 6, &done);
+        KeAcquireSpinLock(&doorLock, &old);
+        if (doors[door].Adapter && doors[door].Serial == serial && st == WKN_SUCCESS && done == 6) {
+            copy(doors[door].Current, current, 6);
+            doors[door].CurrentKnown = TRUE;
         }
         KeReleaseSpinLock(&doorLock, old);
     }
@@ -552,7 +591,7 @@ static NTSTATUS doList(PIRP irp)
     for (i = 0; i < DOORS; ++i) {
         BOOLEAN ask;
         KeAcquireSpinLock(&doorLock, &old);
-        ask = doors[i].Adapter && (!doors[i].Probed || doors[i].Wireless == WKN_WPA_UNKNOWN);
+        ask = doors[i].Adapter && (!doors[i].Probed || !doors[i].CurrentKnown || doors[i].Wireless == WKN_WPA_UNKNOWN);
         KeReleaseSpinLock(&doorLock, old);
         if (ask) probeDoor(i);
     }
@@ -768,6 +807,9 @@ static NTSTATUS doEpoch(PIRP irp, HANDLE_RECORD *h)
         failed = failed->Next;
         push(&finish, op, WKN_WPA_EPOCH_ENDED);
     }
+    /* In the same hold: the old epoch's requests queued in the host and not
+     * yet given fail now too (question 491), each settled as given. */
+    if (s) purgeLocked(s, &finish, WKN_WPA_EPOCH_ENDED);
     KeReleaseSpinLock(&doorLock, old);
     finishOps(finish);
     return answer(irp, result, epoch);
@@ -791,11 +833,16 @@ static NTSTATUS doWait(PIRP irp, HANDLE_RECORD *h)
     else if (s->Wait) result = WKN_WPA_NONE;             /* one Wait at a time */
     else {
         LARGE_INTEGER due;
+        LARGE_INTEGER t;
         s->Wait = irp;
+        ++s->WaitSerial;
+        irp->Tail.Overlay.DriverContext[0] = (PVOID)(ULONG_PTR)s->WaitSerial;
         IoMarkIrpPending(irp);
         irp->CancelRoutine = cancelWait;
         now = takeWaitLocked(s, FALSE);
         if (!now) {
+            KeQuerySystemTime(&t);
+            s->WaitDue = t.QuadPart + (LONGLONG)WKN_WPA_WAIT_MS * 10000;
             due.QuadPart = -(LONGLONG)WKN_WPA_WAIT_MS * 10000;
             KeSetTimer(&s->Timer, due, &s->Dpc);
         }
@@ -832,6 +879,7 @@ static void endSession(HANDLE_RECORD *h)
             held = held->Next;
             push(&finish, op, WKN_WPA_ENDED);
         }
+        purgeLocked(s, &finish, WKN_WPA_ENDED);
         wait = takeWaitLocked(s, TRUE);   /* the session ended: Result "ended" */
         if (s->Door >= 0) doors[s->Door].Session = 0;
         pure = s->Pure;
@@ -1005,3 +1053,17 @@ void WkNdisDoorMake(PVOID wrapper)
         DbgPrint("wkndis: the supplicant's door not made\n");
 }
 #endif
+
+void WkNdisDoorLost(struct _WKN_ADAPTER *a, BOOLEAN frame)
+{
+    KIRQL old;
+    SESSION *s;
+    PIRP wait = NULL;
+    KeAcquireSpinLock(&doorLock, &old);
+    if ((s = sessionOfAdapterLocked(a)) != NULL) {
+        WkWpaLost(s->Pure, frame);
+        wait = takeWaitLocked(s, FALSE);
+    }
+    KeReleaseSpinLock(&doorLock, old);
+    completeWait(wait);
+}

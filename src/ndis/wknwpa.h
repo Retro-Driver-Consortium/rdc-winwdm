@@ -179,6 +179,10 @@ void WkWpaStatus(WKN_WPA_SESSION *s, unsigned long status, const void *buffer, u
 void WkWpaWithdrawn(WKN_WPA_SESSION *s);
 void WkWpaReturned(WKN_WPA_SESSION *s, int connected);
 void WkWpaResetBegun(WKN_WPA_SESSION *s);
+/* A frame (frame nonzero) or a status the host could not keep before it
+ * reached the session (no memory for it): counted and the association taken
+ * as lost, as a queue overflow is (question 488). */
+void WkWpaLost(WKN_WPA_SESSION *s, int frame);
 /* ok zero for a failed reset, which keeps the admission closed (a protocol
  * door's binding) until WkWpaReturned. */
 void WkWpaResetEnded(WKN_WPA_SESSION *s, int ok);
