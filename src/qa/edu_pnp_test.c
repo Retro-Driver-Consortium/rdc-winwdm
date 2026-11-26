@@ -27,10 +27,10 @@ static int failures, checks;
 /* ------------------------------------------------------------ the model */
 
 enum { FAIL_NONE, FAIL_MAP, FAIL_ID, FAIL_MISMATCH, FAIL_DMA_STUCK, FAIL_ALLOC, FAIL_HIGH, FAIL_CONNECT,
-       FAIL_SILENT, FAIL_WRONG_CAUSE, FAIL_MASTER, FAIL_LATE_CONNECT, FAIL_NO_MASTER_DMA };
+       FAIL_SILENT, FAIL_WRONG_CAUSE, FAIL_MASTER, FAIL_LATE_CONNECT, FAIL_NO_MASTER_DMA, FAIL_MASTER_OFF };
 
 #define RAM_BASE 0x40000UL
-#define RAM_SIZE 0x2000UL
+#define RAM_SIZE 0x1000UL          /* QEMU's edu: one page of RAM behind 0x40000 */
 #define BUS_ADDRESS 0x01234000UL
 
 typedef struct {
@@ -145,6 +145,7 @@ static NTSTATUS opMaster(PVOID c, BOOLEAN enable)
         m.mastered = 1;
     } else {
         ++m.masterOff;
+        if (m.fail == FAIL_MASTER_OFF) return STATUS_DEVICE_CONFIGURATION_ERROR;
         m.mastered = 0;
     }
     return STATUS_SUCCESS;
@@ -364,6 +365,28 @@ int main(void)
         CHECK(m.mapStart.QuadPart == 0xfebc0000LL && m.vector == 11);
     }
 
+    /* A device-specific descriptor with data in the first full descriptor: the second one is found after the data. */
+    {
+        PCM_RESOURCE_LIST two = (PCM_RESOURCE_LIST)&store;
+        CM_FULL_RESOURCE_DESCRIPTOR *full;
+        unsigned char *data;
+        memset(&store, 0, sizeof(store));
+        two->Count = 2;
+        two->List[0].PartialResourceList.Count = 1;
+        descriptor(at(two, 0), CmResourceTypeDeviceSpecific);
+        at(two, 0)->u.DeviceSpecificData.DataSize = 24;
+        data = (unsigned char *)at(two, 1);
+        memset(data, 0xee, 24);                 /* the data: no full descriptor */
+        full = (CM_FULL_RESOURCE_DESCRIPTOR *)(data + 24);
+        full->InterfaceType = PCIBus;
+        full->PartialResourceList.Count = 2;
+        descriptor(&full->PartialResourceList.PartialDescriptors[0], CmResourceTypeMemory);
+        descriptor((CM_PARTIAL_RESOURCE_DESCRIPTOR *)((char *)full->PartialResourceList.PartialDescriptors +
+            sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR)), CmResourceTypeInterrupt);
+        CHECK(run(FAIL_NONE, two) == STATUS_SUCCESS);
+        CHECK(m.mapStart.QuadPart == 0xfebc0000LL && m.vector == 11);
+    }
+
     /* No list, no memory, no interrupt: refused before anything is touched. */
     CHECK(run(FAIL_NONE, NULL) == STATUS_DEVICE_CONFIGURATION_ERROR);
     CHECK(m.mapCalls == 0 && m.master == 0 && m.connectCalls == 0);
@@ -401,6 +424,10 @@ int main(void)
     CHECK(m.allocated == 1 && m.freed == 1 && m.connectCalls == 0);
     balanced();
 
+    /* Mastering not shown off after a good transfer: the buffer is kept, nothing connected. */
+    CHECK(run(FAIL_MASTER_OFF, list) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    CHECK(m.allocated == 1 && m.freed == 0 && m.connectCalls == 0 && m.unmapped == 1);
+
     /* A readback that differs; a DMA that never ends keeps its buffer and ends mastering. */
     CHECK(run(FAIL_MISMATCH, list) == STATUS_DEVICE_DATA_ERROR);
     CHECK(m.freed == 1 && m.masterOff == 1 && m.connectCalls == 0);
@@ -429,7 +456,7 @@ int main(void)
     CHECK(run(FAIL_NONE, list) == STATUS_SUCCESS);
     CHECK(m.spurious == 2 && m.spuriousTaken == 0);
 
-    /* Started again on the same resources, as a restart does. */
+    /* Two successive runs on the same resources (each starts a fresh model: the driver's own state is not modelled). */
     CHECK(run(FAIL_NONE, list) == STATUS_SUCCESS);
     CHECK(run(FAIL_NONE, list) == STATUS_SUCCESS);
 

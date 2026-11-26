@@ -4,7 +4,9 @@
  * the bus or reading the firmware's tables, as the EDU probe WKEDUIRQ.SYS
  * does (edu_dma.c, edu_interrupt.c). The device and its registers are
  * QEMU's edu (hw/misc/edu.c): 0x00 identification, 0x24 interrupt status,
- * 0x60 raise, 0x64 acknowledge, 0x80 DMA source, 0x88 destination, 0x90
+ * 0x60 raise (the two causes the test uses are raised by software through it,
+ * masks 1 and 2; they are not the device's factorial and DMA-completion causes),
+ * 0x64 acknowledge, 0x80 DMA source, 0x88 destination, 0x90
  * count, 0x98 command (bit 0 run, bit 1 direction, bit 2 interrupt at the
  * end); the device's own RAM at 0x40000, its DMA reach 28 bits.
  *
@@ -119,11 +121,15 @@ static NTSTATUS roundTrip(const WK_EDUPNP_OPS *ops, PVOID regs)
     ops->Report(ops->Context, "EDU to RAM bytes ", BLOCK_SIZE);
     ops->Report(ops->Context, "readback FNV-1a ", checksum);
     ops->Report(ops->Context, "mismatched bytes ", differences);
-    ops->Master(ops->Context, FALSE);
+    if (!NT_SUCCESS(ops->Master(ops->Context, FALSE))) {
+        /* Mastering is not shown to be off: the buffer is kept, as after a timeout. */
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
     ops->Free(ops->Context);
     return differences ? STATUS_DEVICE_DATA_ERROR : STATUS_SUCCESS;
 timeout:
-    /* Bus mastering off, the buffer kept: the device may still write to it. */
+    /* Bus mastering off, the buffer kept: the device may still write to it. The
+     * owner frees it by Free once mastering is off (the driver does at removal). */
     ops->Master(ops->Context, FALSE);
     return STATUS_IO_TIMEOUT;
 }
@@ -185,7 +191,15 @@ static NTSTATUS take(PCM_RESOURCE_LIST list, const CM_PARTIAL_RESOURCE_DESCRIPTO
             if (d->Type == CmResourceTypeMemory && !*memory) *memory = d;
             else if (d->Type == CmResourceTypeInterrupt && !*line) *line = d;
         }
-        full = (CM_FULL_RESOURCE_DESCRIPTOR *)&partial->PartialDescriptors[partial->Count];
+        /* A device-specific descriptor is followed by its data, which the next full
+         * descriptor comes after. */
+        {
+            PUCHAR next = (PUCHAR)&partial->PartialDescriptors[partial->Count];
+            for (j = 0; j < partial->Count; ++j)
+                if (partial->PartialDescriptors[j].Type == CmResourceTypeDeviceSpecific)
+                    next += partial->PartialDescriptors[j].u.DeviceSpecificData.DataSize;
+            full = (CM_FULL_RESOURCE_DESCRIPTOR *)next;
+        }
     }
     return *memory && *line ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
 }

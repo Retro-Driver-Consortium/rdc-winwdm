@@ -26,8 +26,6 @@ typedef struct {
     PVOID Buffer;
     PHYSICAL_ADDRESS Logical;
     ULONG BufferLength;
-    USHORT Command;
-    BOOLEAN CommandKept;
 } EXT;
 
 static NTSTATUS finish(PIRP irp, NTSTATUS status)
@@ -88,21 +86,29 @@ static NTSTATUS opMaster(PVOID context, BOOLEAN enable)
     if (!NT_SUCCESS(status)) return status;
     if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) != 2)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    if (enable) {
-        if (!e->CommandKept) {
-            e->Command = command;
-            e->CommandKept = TRUE;
-        }
-        command |= PCI_ENABLE_BUS_MASTER;
-    } else if (e->CommandKept)
-        command = e->Command;
+    if (enable) command |= PCI_ENABLE_BUS_MASTER;
+    else command &= (USHORT)~PCI_ENABLE_BUS_MASTER;
     HalSetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2);
-    if (enable) {
-        if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) != 2 ||
-            !(command & PCI_ENABLE_BUS_MASTER))
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
+    /* Read back: the bit is shown set, or shown clear. */
+    if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) != 2 ||
+        ((command & PCI_ENABLE_BUS_MASTER) != 0) != (enable != FALSE)) {
+        if (enable) {
+            command &= (USHORT)~PCI_ENABLE_BUS_MASTER;
+            HalSetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2);
+        }
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     return STATUS_SUCCESS;
+}
+
+static VOID opFree(PVOID context)
+{
+    EXT *e = context;
+    if (e->Buffer)
+        e->Adapter->DmaOperations->FreeCommonBuffer(e->Adapter, e->BufferLength, e->Logical, e->Buffer, FALSE);
+    e->Buffer = NULL;
+    if (e->Adapter) e->Adapter->DmaOperations->PutDmaAdapter(e->Adapter);
+    e->Adapter = NULL;
 }
 
 static NTSTATUS opAllocate(PVOID context, ULONG length, PVOID *address, ULONG *bus)
@@ -110,6 +116,9 @@ static NTSTATUS opAllocate(PVOID context, ULONG length, PVOID *address, ULONG *b
     EXT *e = context;
     DEVICE_DESCRIPTION description;
     ULONG mapRegisters = 0;
+    /* A buffer kept after a DMA that did not finish is given back first: mastering
+     * was turned off when it was kept. */
+    if (e->Buffer) opFree(e);
     RtlZeroMemory(&description, sizeof(description));
     description.Version = DEVICE_DESCRIPTION_VERSION;
     description.Master = TRUE;
@@ -130,16 +139,6 @@ static NTSTATUS opAllocate(PVOID context, ULONG length, PVOID *address, ULONG *b
     *address = e->Buffer;
     *bus = e->Logical.LowPart;
     return STATUS_SUCCESS;
-}
-
-static VOID opFree(PVOID context)
-{
-    EXT *e = context;
-    if (e->Buffer)
-        e->Adapter->DmaOperations->FreeCommonBuffer(e->Adapter, e->BufferLength, e->Logical, e->Buffer, FALSE);
-    e->Buffer = NULL;
-    if (e->Adapter) e->Adapter->DmaOperations->PutDmaAdapter(e->Adapter);
-    e->Adapter = NULL;
 }
 
 static NTSTATUS opConnect(PVOID context, ULONG vector, ULONG level, KAFFINITY affinity, BOOLEAN shared,
@@ -218,6 +217,11 @@ static NTSTATUS NTAPI pnp(PDEVICE_OBJECT device, PIRP irp)
         return finish(irp, status);
     }
     case IRP_MN_REMOVE_DEVICE:
+        /* A buffer kept after a DMA that did not finish: mastering off, then freed. */
+        if (e->Buffer) {
+            if (NT_SUCCESS(opMaster(e, FALSE))) opFree(e);
+            else DbgPrint("WKEDUPNP: bus mastering not shown off, the buffer is kept\n");
+        }
         IoSkipCurrentIrpStackLocation(irp);
         status = IoCallDriver(e->Lower, irp);
         IoDetachDevice(e->Lower);

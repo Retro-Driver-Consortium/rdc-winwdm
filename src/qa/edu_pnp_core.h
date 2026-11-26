@@ -22,7 +22,8 @@ typedef struct _WK_EDUPNP_OPS {
     VOID (*Unmap)(PVOID context, PVOID registers, ULONG length);
     ULONG (*Read)(PVOID context, PVOID registers, ULONG offset);
     VOID (*Write)(PVOID context, PVOID registers, ULONG offset, ULONG value);
-    /* PCI bus mastering on, or the command register as it was. */
+    /* PCI bus mastering on (read back, off again if it did not take), or off: the
+     * command register with its bus master bit clear. Off reports whether it is. */
     NTSTATUS (*Master)(PVOID context, BOOLEAN enable);
     /* A common buffer of the adapter, its address as the device sees it. */
     NTSTATUS (*Allocate)(PVOID context, ULONG length, PVOID *address, ULONG *bus);
@@ -40,7 +41,7 @@ typedef struct _WK_EDUPNP_OPS {
  * list, runs a DMA round trip and the device's two interrupt causes, and
  * returns STATUS_SUCCESS when each passed. Everything it took is given back
  * but a common buffer the device may still write (after a DMA that did not
- * finish). */
+ * finish, or when mastering was not shown off): Free gives it back. */
 NTSTATUS WkEduPnpRun(const WK_EDUPNP_OPS *ops, PCM_RESOURCE_LIST translated);
 
 #endif

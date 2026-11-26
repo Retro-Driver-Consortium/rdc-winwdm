@@ -160,6 +160,7 @@ typedef ULONG_PTR KAFFINITY;
 #define CmResourceTypeInterrupt 2
 #define CmResourceTypeMemory 3
 #define CmResourceTypeDma 4
+#define CmResourceTypeDeviceSpecific 5
 #define CmResourceShareDeviceExclusive 1
 #define CmResourceShareShared 3
 #define CM_RESOURCE_PORT_IO 0x0001
@@ -176,6 +177,7 @@ typedef struct {
         struct { ULONG Level; ULONG Vector; KAFFINITY Affinity; } Interrupt;
         struct { PHYSICAL_ADDRESS Start; ULONG Length; } Memory;
         struct { ULONG Channel; ULONG Port; ULONG Reserved1; } Dma;
+        struct { ULONG DataSize; ULONG Reserved1; ULONG Reserved2; } DeviceSpecificData;
     } u;
 } CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
 typedef struct { USHORT Version; USHORT Revision; ULONG Count; CM_PARTIAL_RESOURCE_DESCRIPTOR PartialDescriptors[1]; }
