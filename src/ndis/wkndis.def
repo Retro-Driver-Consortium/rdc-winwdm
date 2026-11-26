@@ -21,6 +21,21 @@ EXPORTS
     NdisMCancelTimer@8
     NdisCancelTimer@8
     NdisMSleep@4
+    NdisGetCurrentSystemTime@4
+    NdisGetSystemUpTime@4
+    NdisInterlockedIncrement@4
+    NdisInterlockedDecrement@4
+    NdisInterlockedInsertHeadList@12
+    NdisMRegisterAdapterShutdownHandler@12
+    NdisMDeregisterAdapterShutdownHandler@4
+    NdisInitializeEvent@4
+    NdisSetEvent@4
+    NdisResetEvent@4
+    NdisWaitEvent@8
+    NdisScheduleWorkItem@4
+    NdisInitUnicodeString@8
+    NdisInitializeString@8
+    NdisQueryBufferSafe@16
     NdisAllocatePacketPoolEx@20
     NdisAllocatePacketPool@16
     NdisFreePacketPool@4

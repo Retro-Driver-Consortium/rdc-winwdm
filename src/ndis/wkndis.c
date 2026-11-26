@@ -154,6 +154,154 @@ extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
 #endif
 UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCount; }
 
+/* ------------------------------------------------------------ time, events, work items, strings
+ *
+ * The services an NDIS 4.0 or 5.0 miniport of the Windows 98 and 2000 era
+ * imports besides the ones the first measures held (record 0030, section
+ * 3.4, "The services"): each over the kernel names every host provides. */
+
+/* The system time in 100 nanosecond units since 1601, as NDIS 4.0 and later
+ * give it; the Windows 2000 DDK declares KeQuerySystemTime as the kernel's
+ * exported function, which NT 3.1 to 4.0 and WINWDM's VMM image all provide. */
+VOID NDISAPI NdisGetCurrentSystemTime(PLARGE_INTEGER time)
+{
+    KeQuerySystemTime(time);
+}
+
+/* Milliseconds since the system started, as the tick count and the tick's
+ * length give them (KeTickCount is exported by NT 3.1 to 4.0 and supplied
+ * by WINWDM on every host). */
+VOID NDISAPI NdisGetSystemUpTime(PULONG milliseconds)
+{
+    LARGE_INTEGER ticks;
+    KeQueryTickCount(&ticks);
+    *milliseconds = (ULONG)((ULONGLONG)ticks.QuadPart * KeQueryTimeIncrement() / 10000);
+}
+
+/* The interlocked pair: the Windows 98 binary-compatible NDIS exports them,
+ * and they return the new value, as InterlockedIncrement does. A locked add
+ * on the variable itself, so that it stays atomic beside a miniport's own
+ * interlocked operations on it. */
+static LONG atomicAdd(PLONG p, LONG v)
+{
+#ifdef _MSC_VER
+    LONG r;
+    __asm { mov ecx, p }
+    __asm { mov eax, v }
+    __asm { lock xadd dword ptr [ecx], eax }
+    __asm { mov r, eax }
+    return r + v;
+#else
+    return __sync_add_and_fetch(p, v);
+#endif
+}
+
+ULONG NDISAPI NdisInterlockedIncrement(PLONG addend) { return (ULONG)atomicAdd(addend, 1); }
+ULONG NDISAPI NdisInterlockedDecrement(PLONG addend) { return (ULONG)atomicAdd(addend, -1); }
+
+/* The entry put at the head of the list under the NDIS spin lock, the one
+ * that was first given back (NULL when the list was empty), as
+ * ExInterlockedInsertHeadList gives it. */
+PLIST_ENTRY NDISAPI NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, WKN_SPIN_LOCK *lock)
+{
+    PLIST_ENTRY first = NULL;
+    NdisAcquireSpinLock(lock);
+    if (!IsListEmpty(head)) first = head->Flink;
+    InsertHeadList(head, entry);
+    NdisReleaseSpinLock(lock);
+    return first;
+}
+
+/* The shutdown handler of an adapter: a USB adapter has no state a system
+ * shutdown must save, and the host does not register for the system's
+ * shutdown notice, so the handler is accepted and never called (record
+ * 0030, section 3.4). */
+VOID NDISAPI NdisMRegisterAdapterShutdownHandler(PVOID handle, PVOID context, PVOID handler)
+{
+    (void)handle; (void)context; (void)handler;
+}
+
+VOID NDISAPI NdisMDeregisterAdapterShutdownHandler(PVOID handle)
+{
+    (void)handle;
+}
+
+/* NDIS_EVENT is a notification event: set stays set until reset. A wait of
+ * zero milliseconds is a wait without end, as NDIS has it. */
+typedef struct { KEVENT Event; } WKN_NDIS_EVENT;
+
+VOID NDISAPI NdisInitializeEvent(WKN_NDIS_EVENT *e) { KeInitializeEvent(&e->Event, NotificationEvent, FALSE); }
+VOID NDISAPI NdisSetEvent(WKN_NDIS_EVENT *e) { KeSetEvent(&e->Event, 0, FALSE); }
+VOID NDISAPI NdisResetEvent(WKN_NDIS_EVENT *e) { KeClearEvent(&e->Event); }
+
+BOOLEAN NDISAPI NdisWaitEvent(WKN_NDIS_EVENT *e, UINT milliseconds)
+{
+    LARGE_INTEGER due;
+    NTSTATUS status;
+    if (milliseconds) {
+        due.QuadPart = -(LONGLONG)milliseconds * 10000;
+        status = KeWaitForSingleObject(&e->Event, Executive, KernelMode, FALSE, &due);
+    } else {
+        status = KeWaitForSingleObject(&e->Event, Executive, KernelMode, FALSE, NULL);
+    }
+    return status == STATUS_SUCCESS;
+}
+
+/* NDIS_WORK_ITEM: the miniport's routine, run once at PASSIVE_LEVEL on a
+ * system worker thread, the kernel's work item kept in the item's reserved
+ * bytes. Nothing of the item is touched after the routine is called, so the
+ * routine may free it. */
+typedef struct _WKN_NDIS_WORK_ITEM {
+    PVOID Context;
+    VOID (NDISAPI *Routine)(struct _WKN_NDIS_WORK_ITEM *item, PVOID context);
+    UCHAR Reserved[8 * sizeof(PVOID)];
+} WKN_NDIS_WORK_ITEM;
+
+static VOID NTAPI workItemThunk(PVOID parameter)
+{
+    WKN_NDIS_WORK_ITEM *item = parameter;
+    VOID (NDISAPI *routine)(struct _WKN_NDIS_WORK_ITEM *, PVOID) = item->Routine;
+    PVOID context = item->Context;
+    routine(item, context);
+}
+
+WKN_STATUS NDISAPI NdisScheduleWorkItem(WKN_NDIS_WORK_ITEM *item)
+{
+    PWORK_QUEUE_ITEM queued = (PWORK_QUEUE_ITEM)item->Reserved;
+    ExInitializeWorkItem(queued, workItemThunk, item);
+    ExQueueWorkItem(queued, DelayedWorkQueue);
+    return WKN_SUCCESS;
+}
+
+VOID NDISAPI NdisInitUnicodeString(PUNICODE_STRING destination, PCWSTR source)
+{
+    RtlInitUnicodeString(destination, source);
+}
+
+/* A string of the caller's 8-bit text made wide by the system's own
+ * conversion (its ANSI character set on NT; the 7-bit range on WINWDM's VMM
+ * image, which has no other), in non-paged memory that NdisFreeString
+ * (NdisFreeMemory) frees; empty when the memory is not given or the text is
+ * too long for a string. */
+VOID NDISAPI NdisInitializeString(PUNICODE_STRING destination, PUCHAR source)
+{
+    ANSI_STRING ansi;
+    ULONG bytes;
+    destination->Length = destination->MaximumLength = 0;
+    destination->Buffer = NULL;
+    RtlInitAnsiString(&ansi, (PCSZ)source);
+    bytes = (ULONG)ansi.Length * sizeof(WCHAR) + sizeof(WCHAR);
+    if (bytes > 0xFFFE) return;
+    destination->Buffer = ExAllocatePoolWithTag(NonPagedPool, bytes, TAG);
+    if (!destination->Buffer) return;
+    destination->MaximumLength = (USHORT)bytes;
+    if (!NT_SUCCESS(RtlAnsiStringToUnicodeString(destination, &ansi, FALSE))) {
+        ExFreePool(destination->Buffer);
+        destination->Buffer = NULL;
+        destination->Length = destination->MaximumLength = 0;
+    }
+}
+
 VOID NDISAPI NdisMSleep(ULONG microseconds)
 {
     LARGE_INTEGER d;
@@ -612,6 +760,37 @@ VOID NDISAPI NdisQueryBuffer(PMDL buffer, PVOID *address, PUINT length)
 {
     if (address) *address = mdlAddress(buffer);
     *length = MmGetMdlByteCount(buffer);
+}
+
+/* The address of the buffer, NULL (and a length of zero) when it cannot be
+ * mapped: as the DDK's way for a driver of WDM 1.0, which has no safe
+ * mapping call, the MDL's flag that lets a mapping fail is set around the
+ * call, under a lock so that two callers do not clear it for each other, and
+ * left set if the caller had set it. NT
+ * 3.1 to 4.0 take no notice of the flag, and there a mapping that fails
+ * stops the system as it does for NdisQueryBuffer. The priority is not
+ * used. */
+#ifndef MDL_MAPPING_CAN_FAIL
+#define MDL_MAPPING_CAN_FAIL 0x2000
+#endif
+VOID NDISAPI NdisQueryBufferSafe(PMDL buffer, PVOID *address, PUINT length, UINT priority)
+{
+    PVOID va;
+    (void)priority;
+    if (buffer->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) {
+        va = buffer->MappedSystemVa;
+    } else {
+        KIRQL old;
+        BOOLEAN had;
+        KeAcquireSpinLock(&hostLock, &old);
+        had = (buffer->MdlFlags & MDL_MAPPING_CAN_FAIL) != 0;
+        buffer->MdlFlags |= MDL_MAPPING_CAN_FAIL;
+        va = MmMapLockedPages(buffer, KernelMode);
+        if (!had) buffer->MdlFlags &= (CSHORT)~MDL_MAPPING_CAN_FAIL;
+        KeReleaseSpinLock(&hostLock, old);
+    }
+    if (address) *address = va;
+    *length = va ? MmGetMdlByteCount(buffer) : 0;
 }
 
 VOID NDISAPI NdisQueryBufferOffset(PMDL buffer, PUINT offset, PUINT length)
