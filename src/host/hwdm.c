@@ -350,7 +350,8 @@ ULONG WhWdmSelfTest(void)
         "RtlCopyMemory", "ExInterlockedCompareExchange64",
         "IoCsqInitialize", "IoCsqInsertIrp", "IoCsqRemoveIrp", "IoCsqRemoveNextIrp", "RtlInitializeBitMap", "RtlSetBit", "RtlTestBit",
         "RtlFindClearRuns", "IoWMIOpenBlock", "IoWMIQueryAllData", "ExAllocatePoolWithTagPriority", "IoReuseIrp",
-        "MmIsVerifierEnabled", "RtlPrefetchMemoryNonTemporal", NULL
+        "MmIsVerifierEnabled", "RtlPrefetchMemoryNonTemporal", "MmAllocateContiguousMemorySpecifyCache",
+        "MmFreeContiguousMemorySpecifyCache", NULL
     };
     ULONG failures = 0, i, value = 5, first = 9, second = 9;
     KSPIN_LOCK lock = 0;
