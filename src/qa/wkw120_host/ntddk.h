@@ -1,0 +1,372 @@
+/* Stand-in WDM declarations for the host test of WKW120.SYS
+ * (src/kernel/wkw120.c and the portable files it links). Only what those
+ * files use is declared, with the DDK's field names; sizes are the 64-bit
+ * host's, which the logic under test does not depend on.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_QA_WKW120_NTDDK_H
+#define WINWDM_QA_WKW120_NTDDK_H
+#include <stddef.h>
+#include <stdint.h>
+#include <stdarg.h>
+
+#define NTAPI
+#define FASTCALL
+#define __cdecl
+#define IN
+#define OUT
+#define OPTIONAL
+
+typedef void VOID;
+typedef void *PVOID;
+typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL, *PKIRQL;
+typedef char CHAR, CCHAR, *PCHAR, *PSTR;
+typedef const char *PCSTR;
+typedef int16_t SHORT, CSHORT;
+typedef uint16_t USHORT, *PUSHORT, WCHAR, *PWSTR;
+typedef const uint16_t *PCWSTR;
+typedef uint32_t ULONG, *PULONG, ACCESS_MASK, PFN_NUMBER, *PPFN_NUMBER;
+typedef int32_t LONG, *PLONG, NTSTATUS, KPRIORITY;
+typedef uint64_t ULONGLONG;
+typedef int64_t LONGLONG;
+typedef uintptr_t ULONG_PTR, SIZE_T, *PSIZE_T, KSPIN_LOCK, *PKSPIN_LOCK;
+typedef PVOID HANDLE, *PHANDLE;
+typedef CCHAR KPROCESSOR_MODE;
+
+typedef union {
+    struct { ULONG LowPart; LONG HighPart; } u;
+    struct { ULONG LowPart; LONG HighPart; };
+    LONGLONG QuadPart;
+} LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS;
+typedef union {
+    struct { ULONG LowPart; ULONG HighPart; };
+    ULONGLONG QuadPart;
+} ULARGE_INTEGER;
+
+typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
+typedef const UNICODE_STRING *PCUNICODE_STRING;
+typedef struct { USHORT Length, MaximumLength; PCHAR Buffer; } ANSI_STRING, *PANSI_STRING;
+typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName; ULONG Attributes;
+    PVOID SecurityDescriptor, SecurityQualityOfService; } OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;
+
+#define TRUE 1
+#define FALSE 0
+#define PASSIVE_LEVEL 0
+#define APC_LEVEL 1
+#define DISPATCH_LEVEL 2
+
+#define STATUS_SUCCESS ((NTSTATUS)0x00000000)
+#define STATUS_WAIT_0 ((NTSTATUS)0x00000000)
+#define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
+#define STATUS_PENDING ((NTSTATUS)0x00000103)
+#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xc000000dL)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xc000009aL)
+#define STATUS_INVALID_HANDLE ((NTSTATUS)0xc0000008L)
+#define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xc0000002L)
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xc0000001L)
+#define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xc0000016L)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
+#define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
+
+#define OBJ_CASE_INSENSITIVE 0x00000040L
+#define OBJ_OPENIF 0x00000080L
+#define EVENT_ALL_ACCESS 0x1f0003
+#define KEY_READ 0x20019
+#define IO_NO_INCREMENT 0
+#define PAGE_SIZE 4096
+
+typedef enum { NotificationEvent, SynchronizationEvent } EVENT_TYPE;
+typedef enum { Executive } KWAIT_REASON;
+typedef enum { KernelMode, UserMode } MODE;
+typedef enum { DelayedWorkQueue, CriticalWorkQueue } WORK_QUEUE_TYPE;
+typedef enum { MmCached, MmNonCached } MEMORY_CACHING_TYPE;
+typedef enum { LowPagePriority, NormalPagePriority, HighPagePriority } MM_PAGE_PRIORITY;
+typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
+
+typedef struct {
+    UCHAR Type;
+    UCHAR Absolute;
+    UCHAR Size;
+    UCHAR Inserted;
+    LONG SignalState;
+    LIST_ENTRY WaitListHead;
+} DISPATCHER_HEADER;
+typedef struct _KEVENT { DISPATCHER_HEADER Header; } KEVENT, *PKEVENT, *PRKEVENT;
+typedef struct _FAST_MUTEX {
+    volatile LONG Count;
+    PVOID Owner;
+    ULONG Contention;
+    KEVENT Event;
+    ULONG OldIrql;
+} FAST_MUTEX, *PFAST_MUTEX;
+typedef struct _SINGLE_LIST_ENTRY { struct _SINGLE_LIST_ENTRY *Next; } SINGLE_LIST_ENTRY, *PSINGLE_LIST_ENTRY, *PSLIST_ENTRY;
+typedef SINGLE_LIST_ENTRY SLIST_ENTRY;
+typedef union _SLIST_HEADER {
+    ULONGLONG Alignment;
+    struct { SINGLE_LIST_ENTRY Next; USHORT Depth; USHORT Sequence; };
+} SLIST_HEADER, *PSLIST_HEADER;
+typedef VOID (*PWORKER_THREAD_ROUTINE)(PVOID);
+typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; }
+    WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
+typedef struct _IO_WORKITEM *PIO_WORKITEM;
+struct _DEVICE_OBJECT;
+struct _IRP;
+struct _DRIVER_OBJECT;
+struct _FILE_OBJECT;
+typedef VOID (*PIO_WORKITEM_ROUTINE)(struct _DEVICE_OBJECT *, PVOID);
+
+typedef struct _KDEVICE_QUEUE { CSHORT Type; CSHORT Size; LIST_ENTRY DeviceListHead; KSPIN_LOCK Lock; BOOLEAN Busy; }
+    KDEVICE_QUEUE, *PKDEVICE_QUEUE;
+typedef struct _KDEVICE_QUEUE_ENTRY { LIST_ENTRY DeviceListEntry; ULONG SortKey; BOOLEAN Inserted; }
+    KDEVICE_QUEUE_ENTRY, *PKDEVICE_QUEUE_ENTRY;
+typedef struct { struct { BOOLEAN Removed; LONG IoCount; KEVENT RemoveEvent; } Common; } IO_REMOVE_LOCK, *PIO_REMOVE_LOCK;
+
+typedef struct _MDL {
+    struct _MDL *Next;
+    CSHORT Size;
+    CSHORT MdlFlags;
+    PVOID MappedSystemVa;
+    PVOID StartVa;
+    ULONG ByteCount;
+    ULONG ByteOffset;
+} MDL, *PMDL;
+#define MDL_MAPPED_TO_SYSTEM_VA 0x0001
+#define MDL_PAGES_LOCKED 0x0002
+#define MDL_MAPPING_CAN_FAIL 0x0040
+
+typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
+
+struct _IRP;
+struct _DEVICE_OBJECT;
+struct _DRIVER_OBJECT;
+struct _FILE_OBJECT;
+
+typedef NTSTATUS (*PDRIVER_DISPATCH)(struct _DEVICE_OBJECT *, struct _IRP *);
+typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *, struct _IRP *);
+typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *, struct _IRP *, PVOID);
+typedef VOID (*PDRIVER_STARTIO)(struct _DEVICE_OBJECT *, struct _IRP *);
+typedef VOID (*PDRIVER_UNLOAD)(struct _DRIVER_OBJECT *);
+typedef VOID (*PDEVICE_CHANGE_COMPLETE_CALLBACK)(PVOID);
+typedef PVOID POBJECT_TYPE;
+typedef intptr_t LONG_PTR;
+typedef struct _GUID { ULONG Data1; USHORT Data2; USHORT Data3; UCHAR Data4[8]; } GUID;
+typedef struct _PLUGPLAY_NOTIFICATION_HEADER { USHORT Version; USHORT Size; GUID Event; }
+    PLUGPLAY_NOTIFICATION_HEADER, *PPLUGPLAY_NOTIFICATION_HEADER;
+
+#define IRP_MJ_MAXIMUM_FUNCTION 0x1b
+#define SL_PENDING_RETURNED 0x01
+#define SL_INVOKE_ON_CANCEL 0x20
+#define SL_INVOKE_ON_SUCCESS 0x40
+#define SL_INVOKE_ON_ERROR 0x80
+
+typedef struct _IO_STACK_LOCATION {
+    UCHAR MajorFunction;
+    UCHAR MinorFunction;
+    UCHAR Flags;
+    UCHAR Control;
+    union { struct { PVOID Argument1, Argument2, Argument3, Argument4; } Others; } Parameters;
+    struct _DEVICE_OBJECT *DeviceObject;
+    struct _FILE_OBJECT *FileObject;
+    PIO_COMPLETION_ROUTINE CompletionRoutine;
+    PVOID Context;
+} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
+
+typedef struct _IRP {
+    CSHORT Type;
+    USHORT Size;
+    PMDL MdlAddress;
+    ULONG Flags;
+    union { struct _IRP *MasterIrp; LONG IrpCount; PVOID SystemBuffer; } AssociatedIrp;
+    LIST_ENTRY ThreadListEntry;
+    IO_STATUS_BLOCK IoStatus;
+    KPROCESSOR_MODE RequestorMode;
+    BOOLEAN PendingReturned;
+    CHAR StackCount;
+    CHAR CurrentLocation;
+    BOOLEAN Cancel;
+    KIRQL CancelIrql;
+    CCHAR ApcEnvironment;
+    UCHAR AllocationFlags;
+    PIO_STATUS_BLOCK UserIosb;
+    PKEVENT UserEvent;
+    volatile PDRIVER_CANCEL CancelRoutine;
+    PVOID UserBuffer;
+    union {
+        struct {
+            union { KDEVICE_QUEUE_ENTRY DeviceQueueEntry; PVOID DriverContext[4]; };
+            PVOID Thread;
+            PCHAR AuxiliaryBuffer;
+            struct { LIST_ENTRY ListEntry; struct _IO_STACK_LOCATION *CurrentStackLocation; };
+        } Overlay;
+    } Tail;
+} IRP, *PIRP;
+
+typedef struct _DEVICE_OBJECT {
+    CSHORT Type;
+    USHORT Size;
+    LONG ReferenceCount;
+    struct _DRIVER_OBJECT *DriverObject;
+    struct _DEVICE_OBJECT *NextDevice;
+    struct _DEVICE_OBJECT *AttachedDevice;
+    struct _IRP *CurrentIrp;
+    ULONG Flags;
+    ULONG Characteristics;
+    PVOID DeviceExtension;
+    ULONG DeviceType;
+    CCHAR StackSize;
+    ULONG AlignmentRequirement;
+    KDEVICE_QUEUE DeviceQueue;
+    KEVENT DeviceLock;
+    USHORT SectorSize;
+    PVOID DeviceObjectExtension;
+} DEVICE_OBJECT, *PDEVICE_OBJECT;
+
+typedef struct _DRIVER_OBJECT {
+    CSHORT Type;
+    CSHORT Size;
+    PDEVICE_OBJECT DeviceObject;
+    ULONG Flags;
+    PVOID DriverStart;
+    ULONG DriverSize;
+    PVOID DriverExtension;
+    UNICODE_STRING DriverName;
+    PDRIVER_STARTIO DriverStartIo;
+    PDRIVER_UNLOAD DriverUnload;
+    PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
+} DRIVER_OBJECT, *PDRIVER_OBJECT;
+
+typedef struct _FILE_OBJECT {
+    CSHORT Type;
+    CSHORT Size;
+    PDEVICE_OBJECT DeviceObject;
+} FILE_OBJECT, *PFILE_OBJECT;
+
+typedef struct _KEY_VALUE_PARTIAL_INFORMATION {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataLength;
+    UCHAR Data[1];
+} KEY_VALUE_PARTIAL_INFORMATION;
+typedef enum { KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
+#define REG_MULTI_SZ 7
+#define RTL_REGISTRY_HANDLE 1
+
+/* The cancel-safe queue's types come from include/wdm_csq.h, as for the
+ * Windows 2000 DDK, which declares none. */
+
+static inline PIO_STACK_LOCATION IoGetCurrentIrpStackLocation(PIRP irp) { return irp->Tail.Overlay.CurrentStackLocation; }
+static inline PIO_STACK_LOCATION IoGetNextIrpStackLocation(PIRP irp) { return irp->Tail.Overlay.CurrentStackLocation - 1; }
+static inline VOID IoSetNextIrpStackLocation(PIRP irp) { irp->CurrentLocation--; irp->Tail.Overlay.CurrentStackLocation--; }
+static inline VOID IoSkipCurrentIrpStackLocation(PIRP irp) { irp->CurrentLocation++; irp->Tail.Overlay.CurrentStackLocation++; }
+static inline VOID IoCopyCurrentIrpStackLocationToNext(PIRP irp)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp), n = IoGetNextIrpStackLocation(irp);
+    *n = *s;
+    n->CompletionRoutine = NULL;
+    n->Context = NULL;
+    n->Control = 0;
+}
+static inline VOID IoSetCompletionRoutine(PIRP irp, PIO_COMPLETION_ROUTINE routine, PVOID context,
+    BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
+{
+    PIO_STACK_LOCATION n = IoGetNextIrpStackLocation(irp);
+    n->CompletionRoutine = routine;
+    n->Context = context;
+    n->Control = 0;
+    if (success) n->Control |= SL_INVOKE_ON_SUCCESS;
+    if (error) n->Control |= SL_INVOKE_ON_ERROR;
+    if (cancel) n->Control |= SL_INVOKE_ON_CANCEL;
+}
+static inline VOID IoMarkIrpPending(PIRP irp) { IoGetCurrentIrpStackLocation(irp)->Control |= SL_PENDING_RETURNED; }
+static inline PDRIVER_CANCEL IoSetCancelRoutine(PIRP irp, PDRIVER_CANCEL routine)
+{
+    PDRIVER_CANCEL old = irp->CancelRoutine;
+    irp->CancelRoutine = routine;
+    return old;
+}
+#define IoSizeOfIrp(n) ((USHORT)(sizeof(IRP) + (n) * sizeof(IO_STACK_LOCATION)))
+
+static inline VOID RtlInitUnicodeString(PUNICODE_STRING s, PCWSTR source)
+{
+    ULONG n = 0;
+    while (source && source[n]) ++n;
+    s->Buffer = (PWSTR)source;
+    s->Length = (USHORT)(n * sizeof(WCHAR));
+    s->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
+}
+static inline VOID InitializeObjectAttributes(POBJECT_ATTRIBUTES a, PUNICODE_STRING n, ULONG flags,
+    HANDLE root, PVOID security)
+{
+    a->Length = sizeof(*a);
+    a->RootDirectory = root;
+    a->ObjectName = n;
+    a->Attributes = flags;
+    a->SecurityDescriptor = security;
+    a->SecurityQualityOfService = NULL;
+}
+
+/* The system names the supplement calls, defined by the test. */
+extern PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag);
+extern VOID ExFreePool(PVOID block);
+extern VOID ObfReferenceObject(PVOID object);
+extern VOID ObfDereferenceObject(PVOID object);
+extern VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
+extern VOID KeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state);
+extern LONG KeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait);
+extern NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
+    BOOLEAN alertable, PLARGE_INTEGER timeout);
+extern NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT device, PIRP irp);
+extern VOID FASTCALL KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock);
+extern VOID FASTCALL KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock);
+extern KIRQL FASTCALL KfRaiseIrql(KIRQL irql);
+extern VOID FASTCALL KfLowerIrql(KIRQL irql);
+extern KIRQL FASTCALL KfAcquireSpinLock(PKSPIN_LOCK lock);
+extern VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL irql);
+extern PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key);
+extern PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
+#define KeInitializeSpinLock(lock) (*(lock) = 0)
+extern PSLIST_ENTRY FASTCALL ExInterlockedPopEntrySList(PSLIST_HEADER head, PKSPIN_LOCK lock);
+extern PSLIST_ENTRY FASTCALL ExInterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry, PKSPIN_LOCK lock);
+extern PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
+extern VOID MmFreeContiguousMemory(PVOID base);
+extern PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID base);
+extern NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    EVENT_TYPE type, BOOLEAN state);
+extern NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
+    KPROCESSOR_MODE mode, PVOID *object, PVOID info);
+extern NTSTATUS ZwClose(HANDLE handle);
+extern VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack);
+extern NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value);
+extern ULONG KeQueryTimeIncrement(void);
+extern VOID ExAcquireFastMutex(PFAST_MUTEX mutex);
+extern VOID ExReleaseFastMutex(PFAST_MUTEX mutex);
+extern VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d);
+extern NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval);
+extern NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure);
+extern NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+extern NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATION_CLASS class,
+    PVOID info, ULONG bytes, PULONG result);
+extern BOOLEAN IoIsWdmVersionAvailable(USHORT major, USHORT minor);
+extern VOID IoReleaseCancelSpinLock(KIRQL irql);
+
+#define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
+#define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)
+
+/* The object type WKW120.SYS dereferences for ObReferenceObjectByHandle
+ * (design record 0041, section 4.2); the test defines the variable. */
+extern POBJECT_TYPE *ExEventObjectType;
+
+/* WKW120.SYS's private interfaces (design record 0042, section 4.9). */
+#define WK_W120_REGISTERED_DECLARED 1
+typedef struct { const char *Module; const char *Name; PVOID Address; } WK_W120_REGISTERED;
+extern NTSTATUS NTAPI WkW120Initialize(void);
+extern VOID NTAPI WkW120SetOptions(ULONG options);
+extern VOID NTAPI WkW120SetSystemLookup(PVOID routine);
+extern VOID NTAPI WkW120SetRegistered(const WK_W120_REGISTERED *names, ULONG count);
+
+#endif
