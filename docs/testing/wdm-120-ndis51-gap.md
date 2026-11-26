@@ -137,6 +137,8 @@ The figures below are the counts above times three stated rates, not a plan and 
 
 To these names-only figures must be added what a name list does not show: for WDM 1.20, the level a host reports and the behaviour of every name it would newly supply (record 0005's rule that a name supplied is not a level implemented), and, for a host to report 1.20, every name of the level on every host including Windows 3.x; for NDIS 5.1, the version gate and the 5.1 handlers; and, for both, the guest readings. Those are not sized here. Closing every WDM 1.20 name, about 90 lane-days, is not the same as implementing the level; closing the 9 WDM names real drivers import, about 3, would not make any host report 1.20 and would serve only third-party images, not an RDC driver.
 
+What the figures say for the release question, not as a decision (it is the maintainers'): WDM 1.20 as a level is not affordable in the first release on its names alone, about 90 lane-days with the level's behaviour and readings on top, and no image or list of the RDC repositories read needs a 1.20-only name; the 9 names third-party images do import are about 3 lane-days, and a host would not report 1.20 for them. NDIS 5.1's full set of 21 names is about 20 lane-days, with the version gate and the 5.1 handlers on top; its one name with real demand, `NdisGetVersion`, is trivial. The roadmap already places WDM 1.20 in release 2 (question 246) and NDIS 5.0 first with 5.1 the target (Phase 6's levels); this note changes neither.
+
 ## 8. Open points
 
 - The level of WDM 1.20 is the XP DDK's header; the WDK 7.1's own `wdm.h` is WDM 6.0, and its `wxp` library is the cross-check. The two `wxp` libraries' names agree exactly; the two `wxp` `ndis.lib`s differ by `NdisDeregisterTdiCallBack`.
