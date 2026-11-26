@@ -283,9 +283,12 @@ int main(int argc, char **argv)
             printf("nodes: error %lu\n", GetLastError());
             return 1;
         }
-        for (i = 0; i < reply->Count; ++i)
+        for (i = 0; i < reply->Count; ++i) {
             printf("node: %s, %s%s, parent %s\n", node[i].DeviceId, node[i].State < 4 ? states[node[i].State] : "?",
                 (node[i].Flags & WK_GATE_NODE_REMOVABLE) ? ", removable" : "", node[i].ParentId[0] ? node[i].ParentId : "-");
+            /* the capability word where the gateway gives one (design record 0034) */
+            if (node[i].Flags & WK_GATE_NODE_CAPS) printf("node: %s, caps %08lX\n", node[i].DeviceId, WK_GATE_NODE_DEVCAP(node[i].Flags));
+        }
         printf("nodes: %lu\n", reply->Count);
         CloseHandle(h);
         return 0;

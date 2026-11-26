@@ -87,6 +87,8 @@ unsigned _dos_findclose(struct find_t *item);
 
 /* The console start-up's argument vector (rtargs.c). */
 int WkSplitArgs(const char *line, char **argv, char *text);
+/* The windowed start-up's command tail, after the program's name (rtargs.c). */
+char *WkCmdTail(char *line);
 
 /* The platform's file handle under the streams (rtw32.c, rtw16.c). */
 long WkOsOpen(const char *path, int write);

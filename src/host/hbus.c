@@ -23,9 +23,11 @@
  */
 #include "host.h"
 #include "htree.h"
+#include "hpure.h"
 #include "hrundown.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
+#include "../include/wkdevcap.h"
 
 NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByPointer(PVOID object, ACCESS_MASK access, POBJECT_TYPE type, KPROCESSOR_MODE mode);
 
@@ -1241,6 +1243,7 @@ ULONG WhTreeText(PCHAR buffer, ULONG capacity)
     TEXT t;
     WH_NODE *n;
     ULONG i;
+    WCHAR name[WH_CLASS_CHARS], guid[WH_CLASS_CHARS];
     t.Out = buffer; t.Used = 0; t.Capacity = capacity;
     WhPnpLock();
     for (n = allNodes; n; n = n->NextAll) {
@@ -1258,7 +1261,13 @@ ULONG WhTreeText(PCHAR buffer, ULONG capacity)
                 if (m->Wait) put(&t, " (removal held)");
                 put(&t, " "); putWide(&t, m->DeviceId);
                 if (m->InstanceId[0]) { put(&t, " ["); putWide(&t, m->InstanceId); put(&t, "]"); }
-                if (m->Name[0]) { put(&t, " "); putWide(&t, m->Name); }
+                /* The PDO name as one word, then the class and the
+                 * capability word (design record 0034, section 3.2), after
+                 * everything a reader of the older lines takes. */
+                if (m->Name[0]) { put(&t, " "); t.Used += WhTreeWord(t.Out + t.Used, t.Capacity - t.Used, m->Name); }
+                WhNodeClass(m, name, guid);
+                t.Used += WhTreeFields(t.Out + t.Used, t.Capacity - t.Used, name, guid, m->HaveCaps,
+                                       WK_DEVCAP_WORD(&m->Caps));
                 put(&t, "\r\n");
                 if (m->Child) m = m->Child;
                 else {

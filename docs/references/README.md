@@ -157,6 +157,15 @@ Design record 0033 takes facts from these files; nothing is tracked or copied.
 
 The Windows XP DDK is the archive `Microsoft Windows XP DDK (5.1.2600.1106).7z`, SHA-256 `32ff9a3936911f5ba6a2edc77eb7dc2ccf01b09eb79c86ab6a72ee6fbd438bee`, holding the disc image `winxp_ddk.2600.1106.iso`, volume `WINXP_SP1_DDK`, SHA-256 `3df627416b71d62a987e86fa2ec625f76383a860706b84a454feb37cb10d33b4`. The Internet Archive item `microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english` (https://archive.org/details/microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english) holds `en_winxp_sp1_ddk.exe`, by its name the same kit; it has not been checked against these hashes, against which any copy of the kit can be checked.
 
+## The device lists' class and capabilities (design record 0034)
+
+Design record 0034 takes the capability word from these files; nothing is tracked or copied.
+
+| File | Kit | SHA-256 | Taken from it |
+|---|---|---|---|
+| `inc/cfgmgr32.h` | the Windows 2000 DDK, 5.00.2195 | `330d29a76fb3891923120020ed57e464179e9ce0d86568b3d0ed9d2546e690c6` | `CM_DRP_CAPABILITIES` and the ten `CM_DEVCAP_` values its comment gives for it |
+| `inc/wdm.h` | the same | `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85` | the fields of `DEVICE_CAPABILITIES` |
+
 ## The kernel images' kits (design record 0028)
 
 The kernel images and the test drivers are built with these kits by `src/installer/build_msvc.py` on a Windows build host (`docs/build.md`, "Build on Linux"). None is tracked; the files below are the ones whose hashes the record reads, each in the kit as rdc-usb-windows records it (file, version, SHA-256 and source in its `docs/build-and-test.md`).
