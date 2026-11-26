@@ -90,11 +90,13 @@ typedef struct STRM_DEV {
      * (a synchronization event used as a mutex), so that none of them works
      * on a pin or filter another is freeing or has not finished closing. */
     KEVENT Teardown;
-    /* While Teardown is held, a read's or write's IRP whose completion comes
-     * is put here and completed once it is let go, so that no completion
-     * routine above the class runs under it (it may close a handle of this
-     * device, whose close waits for Teardown). Under StateLock. */
-    BOOLEAN InTeardown;
+    /* Every read's and write's IRP is completed by this work item, never in
+     * the thread whose notification answered it: a completion routine above
+     * the class may close a handle of this device, whose close waits for
+     * Teardown, and the thread may be one Teardown's holder waits for (a Low
+     * routine, the removal itself). Under StateLock. */
+    PIO_WORKITEM CompleteWork;
+    BOOLEAN CompleteQueued;
     LIST_ENTRY Deferred;
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
@@ -189,6 +191,7 @@ static VOID devRelease(STRM_DEV *d)
     if (InterlockedDecrement(&d->Refs)) return;
     freeDescription(d);
     if (d->DevCb.Work) IoFreeWorkItem(d->DevCb.Work);
+    if (d->CompleteWork) IoFreeWorkItem(d->CompleteWork);
     release(d->Links);
     release(d);
 }
@@ -550,7 +553,8 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     d->ExtHeader->Magic = WKS_DEVICE_MAGIC;
     d->Ext = d->ExtHeader + 1;
     WksDeviceInit(&d->Core, &platform, d, &drv->Init, d->Ext);
-    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
+    d->CompleteWork = IoAllocateWorkItem(fdo);
+    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d) || !d->CompleteWork) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
     *(STRM_DEV **)fdo->DeviceExtension = d;
     d->Lower = IoAttachDeviceToDeviceStack(fdo, pdo);
     if (!d->Lower) { devRelease(d); IoDeleteDevice(fdo); return STATUS_NO_SUCH_DEVICE; }
@@ -767,43 +771,8 @@ static VOID stopDevice(STRM_DEV *d)
 
 static VOID filterFinish(STRM_FILTER *f);
 
-static VOID teardownEnter(STRM_DEV *d)
-{
-    KIRQL old;
-    KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL);
-    KeAcquireSpinLock(&d->StateLock, &old);
-    d->InTeardown = TRUE;
-    KeReleaseSpinLock(&d->StateLock, old);
-}
-
-static VOID reqRelease(struct STRM_REQ *r);
-
-/* Teardown let go, then the IRPs whose completion came under it completed. */
-static VOID teardownLeave(STRM_DEV *d)
-{
-    LIST_ENTRY list;
-    KIRQL old;
-    InitializeListHead(&list);
-    KeAcquireSpinLock(&d->StateLock, &old);
-    d->InTeardown = FALSE;
-    while (!IsListEmpty(&d->Deferred)) {
-        PLIST_ENTRY e;
-        e = RemoveHeadList(&d->Deferred);
-        InsertTailList(&list, e);
-    }
-    KeReleaseSpinLock(&d->StateLock, old);
-    devRef(d);
-    KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE);
-    while (!IsListEmpty(&list)) {
-        PLIST_ENTRY e;
-        STRM_REQ *r;
-        e = RemoveHeadList(&list);
-        r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
-        IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
-        reqRelease(r);
-    }
-    devRelease(d);
-}
+static VOID teardownEnter(STRM_DEV *d) { KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL); }
+static VOID teardownLeave(STRM_DEV *d) { KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE); }
 
 /* Under Teardown: the stream's last SRBs back, SRB_CLOSE_STREAM, its holder drained. */
 static VOID closeStream(STRM_PIN *pin)
@@ -1507,20 +1476,48 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
 /* ------------------------------------------------------------- reads and writes */
 
 /* The last of the request's completion and its cancel routine completes the IRP. */
+/* The device's completion work item: every IRP handed to it completed, in
+ * order, until there is none. The device's reference it was queued with is
+ * dropped last (the work item may be freed then, from its own routine, as
+ * IoFreeWorkItem allows). */
+static VOID NTAPI completeWork(PDEVICE_OBJECT device, PVOID context)
+{
+    STRM_DEV *d = context;
+    KIRQL old;
+    (void)device;
+    for (;;) {
+        PLIST_ENTRY e;
+        STRM_REQ *r;
+        KeAcquireSpinLock(&d->StateLock, &old);
+        if (IsListEmpty(&d->Deferred)) {
+            d->CompleteQueued = FALSE;
+            KeReleaseSpinLock(&d->StateLock, old);
+            break;
+        }
+        e = RemoveHeadList(&d->Deferred);
+        KeReleaseSpinLock(&d->StateLock, old);
+        r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
+        IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+        reqRelease(r);
+    }
+    devRelease(d);
+}
+
 static VOID finishIrp(STRM_REQ *r)
 {
     STRM_DEV *d = r->Dev;
     KIRQL old;
+    BOOLEAN queue;
     if (InterlockedDecrement(&r->IrpRefs)) return;
     KeAcquireSpinLock(&d->StateLock, &old);
-    if (d->InTeardown) {
-        InsertTailList(&d->Deferred, &r->DeferLink);    /* completed by teardownLeave */
-        KeReleaseSpinLock(&d->StateLock, old);
-        return;
-    }
+    InsertTailList(&d->Deferred, &r->DeferLink);
+    queue = !d->CompleteQueued;
+    d->CompleteQueued = TRUE;
     KeReleaseSpinLock(&d->StateLock, old);
-    IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
-    reqRelease(r);
+    if (queue) {
+        devRef(d);
+        IoQueueWorkItem(d->CompleteWork, completeWork, DelayedWorkQueue, d);
+    }
 }
 
 static VOID streamDone(WKS_REQ *core)
