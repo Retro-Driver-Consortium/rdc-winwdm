@@ -9,7 +9,8 @@
  * loadImage and freed at the close; a child reported, started from a
  * preloaded image, and removed with its parent; the hardware and software
  * keys as Windows 95 relates them; twenty images and each allocation of the
- * start refused in turn.
+ * start refused in turn; usbd.sys, named by Preload, found through the
+ * loader's folders for it (vxd_modlib.h; design record 0024).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -20,6 +21,7 @@
 #include <ctype.h>
 #include "vxd_tree31.h"
 #include "vxd_ini31.h"
+#include "vxd_modlib.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -124,6 +126,7 @@ static const FILEON disk[] = {
     { "C:\\WINDOWS\\SYSTEM\\WKAUD.SYS", 300 },
     { "C:\\WINDOWS\\SYSTEM\\WKCHILD.SYS", 1200 },
     { "C:\\WINDOWS\\SYSTEM\\BAD.SYS", 100 },
+    { "C:\\WINDOWS\\SYSTEM\\USBD.SYS", 6144 },
 };
 static char readsDone[8][64];
 static int readCount, readsAtFirstNew = -1;
@@ -452,6 +455,43 @@ int main(void)
     WkIni31Reset();
     CHECK(outstanding == 0);
 
+    /* usbd.sys on Windows 3.x (design record 0024; docs/using/win3x-driver-
+     * host.md): no file is read after the start, so a library is there only
+     * when a Preload key names it and it is in SYSTEM. The folders the loader
+     * lists for an import of usbd.sys (vxd_modlib.h, by the import's own
+     * case) then find it in SYSTEM, SYSTEM32\DRIVERS opening nothing; one no
+     * Preload key names is found in no folder. */
+    {
+        char drivers[WK_LIB_PATH_CHARS], system[WK_LIB_PATH_CHARS], path[WK_LIB_PATH_CHARS];
+        const char *folders[WK_LIB_FOLDERS + 1];
+        ULONG h;
+        CHECK(WkLibSystemFolder(drivers, sizeof(drivers), WkWindowsDirectory(), "SYSTEM32\\DRIVERS\\") != 0);
+        CHECK(WkLibSystemFolder(system, sizeof(system), WkWindowsDirectory(), "SYSTEM\\") != 0);
+        CHECK(WkLibFolders("usbd.sys", "C:\\WINDOWS\\WINWDM\\", drivers, system, folders) == 3);
+        readCount = 0; mcount = 0; readsAtFirstNew = -1;
+        WkTree31Start(readFile);
+        CHECK(readOf("USBD.SYS") == 0);
+        for (i = 0; folders[i]; ++i) {
+            snprintf(path, sizeof(path), "%susbd.sys", folders[i]);
+            CHECK(WkTree31ImageOpen(path) == 0);
+        }
+        WkTree31Reset();
+        CHECK(WkIni31AddLine("Preload\\0\\NTMPDriver=sz:USBD.SYS"));
+        readCount = 0; mcount = 0; readsAtFirstNew = -1;
+        WkTree31Start(readFile);
+        CHECK(readOf("USBD.SYS") == 1 && readCount == 1);
+        snprintf(path, sizeof(path), "%susbd.sys", folders[0]);
+        CHECK(WkTree31ImageOpen(path) == 0);
+        snprintf(path, sizeof(path), "%susbd.sys", folders[1]);
+        h = WkTree31ImageOpen(path);
+        CHECK(h != 0 && WkTree31ImageSize(h) == 6144);
+        WkTree31ImageClose(h);
+        CHECK(WkTree31ImageOpen(path) == 0);
+        WkTree31Reset();
+        WkIni31Reset();
+        CHECK(outstanding == 0);
+    }
+
     if (failures) { printf("%d of %d tree checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x device tree: a model configuration space of two buses behind "
            "bridges walked, nodes only for the named hardware IDs, BARs and the command register as they were "
@@ -459,6 +499,7 @@ int main(void)
            "once before the first start and none after, the images served to loadImage's reads and freed, a child "
            "started from a preloaded image and removed with its subtree, the hardware and software keys as "
            "Windows 95 relates them, twenty images of Preload each read once and served, each allocation of the start "
-           "refused in turn with nothing left after the reset.\n", checks);
+           "refused in turn with nothing left after the reset, usbd.sys named by Preload found in SYSTEM through the "
+           "loader's folders for it and, unnamed, in none.\n", checks);
     return 0;
 }

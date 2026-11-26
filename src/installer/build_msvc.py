@@ -13,7 +13,7 @@ GROUP is one of:
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS) and the import
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS) and the import
               libraries they link, against the 2000 DDK's libraries,
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
@@ -319,7 +319,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'husb', 'hksusb', 'hport', 'pcadapter',
                     'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl']
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'csq', 'irp']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -329,6 +329,8 @@ class Build:
         objs = [self.cc('host/' + n, 'host/%s.c' % n, host) for n in self.HOST_SOURCES]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
         objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
+        # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
         objs.append(self.asm('host/hmath', 'host/hmath.asm'))
         objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
         self.check_compiled()
@@ -401,6 +403,7 @@ class Build:
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
+        o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
@@ -434,6 +437,7 @@ class Build:
             ('WKLOADT', [], lib('ntoskrnl.lib')),
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
+            ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
@@ -654,6 +658,7 @@ class Build:
         res += [self.cc('vxd2_' + m, 'kernel/vxd_%s.c' % m, vmm()) for m in self.VMM2]
         res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
         res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
+        res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).

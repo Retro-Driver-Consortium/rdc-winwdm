@@ -47,6 +47,8 @@ VOID NTAPI WkIoInitializeRemoveLockEx(PVOID lock, ULONG tag, ULONG minutes, ULON
 NTSTATUS NTAPI WkIoAcquireRemoveLockEx(PVOID lock, PVOID tag, PCSTR file, ULONG line, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockEx(PVOID lock, PVOID tag, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PVOID lock, PVOID tag, ULONG size);
+/* kernel/irp.c, under the name a driver imports; no NT release exports it. */
+VOID NTAPI WkIoReuseIrp(PIRP irp, NTSTATUS status);
 
 /* ------------------------------------------------------------------ */
 /* The current thread                                                  */
@@ -276,6 +278,7 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("IoAcquireRemoveLockEx", WkIoAcquireRemoveLockEx),
     E("IoReleaseRemoveLockEx", WkIoReleaseRemoveLockEx),
     E("IoReleaseRemoveLockAndWaitEx", WkIoReleaseRemoveLockAndWaitEx),
+    E("IoReuseIrp", WkIoReuseIrp),
     E("ExGetPreviousMode", exGetPreviousMode),
     E("KeQueryPriorityThread", keQueryPriorityThread),
     E("RtlRaiseException", rtlRaiseException),
@@ -312,7 +315,10 @@ ULONG WhWdmSelfTest(void)
         "ExfInterlockedInsertTailList", "KeSaveFloatingPointState", "MmLockPagableDataSection", "RtlRaiseException",
         "MmProbeAndLockProcessPages", "ExGetPreviousMode", "ExEventObjectType", "ExSetTimerResolution", "PoSetSystemState",
         "Mm64BitPhysicalAddress", "IoOpenDeviceInterfaceRegistryKey", "IoWMISuggestInstanceName", "ZwPowerInformation",
-        "RtlCopyMemory", "ExInterlockedCompareExchange64", NULL
+        "RtlCopyMemory", "ExInterlockedCompareExchange64",
+        "IoCsqInitialize", "IoCsqInsertIrp", "IoCsqRemoveIrp", "IoCsqRemoveNextIrp", "RtlInitializeBitMap", "RtlSetBit", "RtlTestBit",
+        "RtlFindClearRuns", "IoWMIOpenBlock", "IoWMIQueryAllData", "ExAllocatePoolWithTagPriority", "IoReuseIrp",
+        "MmIsVerifierEnabled", "RtlPrefetchMemoryNonTemporal", NULL
     };
     ULONG failures = 0, i, value = 5, first = 9, second = 9;
     KSPIN_LOCK lock = 0;

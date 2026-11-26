@@ -1,0 +1,44 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: the Windows 3.x platform, settings from [WINWDM]
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread
+WINWDM: no file worker; hosted drivers' files of the system's are refused
+WINWDM tree: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: named, driver WDMQA\0000
+WINWDM tree: C:\WINDOWS\SYSTEM\WKEDUPNP.SYS: read
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: WKEDUPNP.SYS, PCI, Register_Device_Driver 0
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM\WKEDUPNP.SYS
+WINWDM PnP: WKEDUPNP.SYS: map status 00000000, 24576 bytes at 807D1000, 25 imports, 0 missing
+WINWDM PnP: WKEDUPNP.SYS: DriverEntry with System\CurrentControlSet\Services\Class\WDMQA\0000
+WINWDM PnP: WKEDUPNP.SYS: DriverEntry returned 00000000
+WKEDUPNP: device added
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: FILTER_RESOURCE_REQUIREMENTS c00000bb
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: memory fea00000 length 00100000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: IRQ 10 attributes 03
+WKEDUPNP: memory start fea00000
+WKEDUPNP: memory length 00100000
+WKEDUPNP: interrupt vector 0000000a
+WKEDUPNP: interrupt level 00000011
+WKEDUPNP: interrupt affinity 00000001
+WKEDUPNP: device ID 010000ed
+WKEDUPNP: map registers 00000003
+WKEDUPNP: buffer length 00002000
+WKEDUPNP: PCI bus 0 device 5 function 0 from the PDO
+WKEDUPNP: RAM to EDU bytes 00001000
+WKEDUPNP: EDU to RAM bytes 00001000
+WKEDUPNP: readback FNV-1a 103909c5
+WKEDUPNP: mismatched bytes 00000000
+WINWDM: hosted interrupt claimed
+WKEDUPNP: ISR acknowledged mask 00000001
+WKEDUPNP: ISR acknowledged mask 00000002
+WKEDUPNP: handled interrupts 00000002
+WKEDUPNP: result 00000000
+WKEDUPNP: started 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: START_DEVICE 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: QUERY_CAPABILITIES 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: QUERY_PNP_DEVICE_STATE 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: system power S0 00000000
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: BusRelations c00000bb, 0 device(s)
+WINWDM PnP: PCI\VEN_1234&DEV_11E8\BUS_00&DEV_05&FUNC_00: system power shutdown 00000000
