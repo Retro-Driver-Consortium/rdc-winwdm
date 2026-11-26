@@ -1,6 +1,7 @@
 /* Host test of the driver host's log formatter, src/host/hlog.c (WhLogV,
  * which DbgPrint and the host's own log lines go through): built 32-bit, as
- * the host is, so that long is the 32-bit ULONG of the targets. host.h is
+ * the host is, so that long is the 32-bit ULONG of the targets and a 64-bit
+ * argument takes two stack slots as it does there. host.h is
  * replaced by the few declarations hlog.c takes from it; the debug port and
  * the interrupt mask are no-ops, and the ring is read back with WhLogCopy.
  *
@@ -17,6 +18,7 @@ typedef long LONG;
 typedef short SHORT;
 typedef unsigned short USHORT;
 typedef unsigned long long ULONGLONG;
+typedef long long LONGLONG;
 typedef unsigned char BOOLEAN;
 typedef char *PCHAR;
 typedef void *PVOID;
@@ -79,8 +81,13 @@ int main(void)
     expect("ejects 3 of 4000000000, 0x1F", "ejects %u of %lu, 0x%lX", 3UL, big, 0x1FUL);
     expect("a=1 b=2 c=3", "a=%lu b=%u c=%ld", 1UL, 2UL, 3L);
     expect("-1 65535", "%hd %hu", 0xFFFFUL, 0xFFFFFFFFUL);
-    expect("? 9", "%llu %u", 5ULL, 9UL);
-    expect("? 9", "%I64x %u", 5ULL, 9UL);
+    expect("5 9", "%llu %u", 5ULL, 9UL);
+    expect("18446744073709551615", "%llu", 18446744073709551615ULL);
+    expect("-9223372036854775808", "%lld", -9223372036854775807LL - 1);
+    expect("-3 9", "%I64d %u", -3LL, 9UL);
+    expect("123456789ABCDEF0 9", "%I64X %u", 0x123456789ABCDEF0ULL, 9UL);
+    expect("0000000100000000", "%016llx", 0x100000000ULL);
+    expect("4294967296 x", "%llu %c", 4294967296ULL, 'x');
     expect("x=%", "x=%%");
     expect("?", "%q");
     expect("end?", "end%");

@@ -18,15 +18,18 @@ static void emitText(const char *text)
     while (*text) emit(*text++);
 }
 
-static void emitDigits(ULONG value, unsigned base, int width, char pad, BOOLEAN negative, BOOLEAN upper)
+/* A 64-bit value is divided by host/hmath.asm's helpers; a 32-bit one, the
+ * common case and the one interrupt service routines log, by the CPU's. */
+static void emitDigits(ULONGLONG value, unsigned base, int width, char pad, BOOLEAN negative, BOOLEAN upper)
 {
-    char digits[16];
+    char digits[24];
     int count = 0;
     do {
-        unsigned d = value % base;
+        unsigned d;
+        if (value >> 32) { d = (unsigned)(value % base); value /= base; }
+        else { ULONG v = (ULONG)value; d = v % base; value = v / base; }
         digits[count++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
-        value /= base;
-    } while (value && count < 16);
+    } while (value && count < 24);
     if (negative) emit('-');
     while (width-- > count) emit(pad);
     while (count) emit(digits[--count]);
@@ -52,17 +55,18 @@ void WhLogV(const char *format, va_list args)
         while (*format >= '0' && *format <= '9') width = width * 10 + *format++ - '0';
         /* Length modifiers, as DbgPrint takes them: l is the 32-bit long, the
          * size of int on these targets, so %lu reads as %u; h takes the short
-         * the argument was promoted from; ll and I64 take a 64-bit argument,
-         * which this formatter does not print, so it is read past and shown as
-         * '?' to keep the later arguments in step. */
+         * the argument was promoted from; ll and I64 take a 64-bit argument. */
         if (*format == 'l' && format[1] == 'l') { format += 2; size = 64; }
         else if (*format == 'I' && format[1] == '6' && format[2] == '4') { format += 3; size = 64; }
         else if (*format == 'l') ++format;
         else if (*format == 'h') { ++format; size = 16; }
-        if (size == 64 && *format) {
-            if (*format == 'd' || *format == 'i' || *format == 'u' || *format == 'x' || *format == 'X')
-                (void)va_arg(args, ULONGLONG);
-            emit('?');
+        if (size == 64 && (*format == 'd' || *format == 'i')) {
+            LONGLONG v = va_arg(args, LONGLONG);
+            emitDigits(v < 0 ? 0u - (ULONGLONG)v : (ULONGLONG)v, 10, width, pad, (BOOLEAN)(v < 0), FALSE);
+            continue;
+        }
+        if (size == 64 && (*format == 'u' || *format == 'x' || *format == 'X')) {
+            emitDigits(va_arg(args, ULONGLONG), *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
             continue;
         }
         switch (*format) {
