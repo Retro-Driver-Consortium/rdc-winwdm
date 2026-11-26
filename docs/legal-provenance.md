@@ -122,7 +122,7 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 
 ## The supplicant
 
-Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18). Nothing has come in yet.
+Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18). Nothing has come in yet. Design record 0036 read wpa_supplicant 2.11's release archive (`wpa_supplicant-2.11.tar.gz`, https://w1.fi/releases/, SHA-256 `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a`; its `README` states the BSD licence of three clauses) for facts only, and proposes which of its files come in and how (its questions 393 and 396).
 
 ## The programs without Open Watcom's runtime
 
