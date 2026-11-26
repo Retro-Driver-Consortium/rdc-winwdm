@@ -22,6 +22,7 @@ long WK_CALL WkIoCsqInitialize(void *, void *, void *, void *, void *, void *, v
 void WK_CALL WkIoCsqInsertIrp(void *, void *, void *);
 void *WK_CALL WkIoCsqRemoveIrp(void *, void *);
 void *WK_CALL WkIoCsqRemoveNextIrp(void *, void *);
+unsigned char WK_CALL WkSeSinglePrivilegeCheck(unsigned long, long, char);
 
 const WK_RTL_EXPORT WkExtExports[] = {
     { "RtlInitializeBitMap", (void *)WkRtlInitializeBitMap },
@@ -49,5 +50,21 @@ const WK_RTL_EXPORT WkExtExports[] = {
     { "IoCsqInsertIrp", (void *)WkIoCsqInsertIrp },
     { "IoCsqRemoveIrp", (void *)WkIoCsqRemoveIrp },
     { "IoCsqRemoveNextIrp", (void *)WkIoCsqRemoveNextIrp },
+    { "SeSinglePrivilegeCheck", (void *)WkSeSinglePrivilegeCheck },
     { 0, 0 }
 };
+
+/* SeSinglePrivilegeCheck, for the supplicant's door in WKNDIS.SYS (design
+ * record 0036, section 3.3; question 388). Windows 95 and 3.x have no rights
+ * between programs, so every privilege is held there: TRUE. On NT 3.1 to 4.0
+ * the kernel exports its own (NTOSKRNL.EXE of each, its export table read),
+ * which WDMHOST.SYS binds ahead of this table, so this one is not used there.
+ * The LUID (LowPart, HighPart) is passed by value, as ntddk.h declares it,
+ * then the KPROCESSOR_MODE: 12 bytes of arguments, removed by the routine. */
+unsigned char WK_CALL WkSeSinglePrivilegeCheck(unsigned long lowPart, long highPart, char mode)
+{
+    (void)lowPart;
+    (void)highPart;
+    (void)mode;
+    return 1;
+}

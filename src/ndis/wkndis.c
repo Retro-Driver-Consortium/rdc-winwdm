@@ -18,6 +18,7 @@
  */
 #include "wkndis.h"
 #include "wkndisnode.h"
+#include "wkndwpa.h"
 #include "../include/wkvercap.h"
 
 /* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
@@ -1385,7 +1386,9 @@ static void unlinkInMiniportLocked(WKN_ADAPTER *a, WKN_SEND *s)
 static void finishSend(WKN_ADAPTER *a, WKN_SEND *s, WKN_STATUS status)
 {
     WKN_CLIENT c;
-    if (beginCallback(s->Owner, TRUE, &c)) {
+    if (s->Owner.Instance == WKN_OWNER_DOOR) {
+        WkNdisDoorSendDone(s->Cookie, s->Owner.Generation, status);   /* the supplicant's door (wkndwpa.c) */
+    } else if (beginCallback(s->Owner, TRUE, &c)) {
         if (c.SendDone) c.SendDone(c.Context, s->Cookie, status);
         endCallback(s->Owner);
     }
@@ -1405,7 +1408,9 @@ static void finishRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
         KeSetEvent(r->Event, 0, FALSE);
         return;                          /* the waiter frees it */
     }
-    if (r->Kind == WKN_RQ_TRANSLATOR && beginCallback(r->Owner, TRUE, &c)) {
+    if (r->Kind == WKN_RQ_TRANSLATOR && r->Owner.Instance == WKN_OWNER_DOOR) {
+        WkNdisDoorRequestDone(r->Cookie, r->Owner.Generation, r->Status, r->Data, r->Done, r->Needed);
+    } else if (r->Kind == WKN_RQ_TRANSLATOR && beginCallback(r->Owner, TRUE, &c)) {
         if (!r->Set && r->UserBuffer) copy(r->UserBuffer, r->Data, r->Done < r->Length ? r->Done : r->Length);
         if (c.RequestDone) c.RequestDone(c.Context, r->Cookie, r->Status, r->Done, r->Needed);
         endCallback(r->Owner);
@@ -1543,7 +1548,9 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
          * naming its packet or the halt, so that the miniport's late
          * completion of it is recognised. */
         WKN_CLIENT c;
-        if (beginCallback(sends->Owner, TRUE, &c)) {
+        if (sends->Owner.Instance == WKN_OWNER_DOOR) {
+            WkNdisDoorSendDone(sends->Cookie, sends->Owner.Generation, WKN_REQUEST_ABORTED);
+        } else if (beginCallback(sends->Owner, TRUE, &c)) {
             if (c.SendDone) c.SendDone(c.Context, sends->Cookie, WKN_REQUEST_ABORTED);
             endCallback(sends->Owner);
         }
@@ -1556,6 +1563,7 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
     }
     if (request) finishRequest(a, request);
     if (done) finishReset(a, done, status);
+    WkNdisDoorStatus(a, WKN_RESET_END, &status, sizeof(status));   /* the reset's end, to the door's session */
 }
 
 /* ------------------------------------------------------------ the loop's work */
@@ -1569,6 +1577,7 @@ static void doReceive(WKN_ADAPTER *a, WKN_RX *rx)
         if (c.Receive) c.Receive(c.Context, rx->Frame, rx->Length);
         endCallback(o);
     }
+    if (a->Phase == WKN_PHASE_READY) WkNdisDoorReceive(a, rx->Frame, rx->Length);   /* its EAPOL frames */
     if (rx->Mdl) IoFreeMdl(rx->Mdl);
     if (rx->Packet) ExFreePool(rx->Packet);
     ExFreePool(rx);
@@ -1586,6 +1595,8 @@ static void doStatus(WKN_ADAPTER *a, WKN_STATUS_ITEM *st)
         else if (c.StatusComplete) c.StatusComplete(c.Context);
         endCallback(o);
     }
+    /* Every status to the door's session, before any system's filter (record 0036, section 3.3). */
+    if (a->Phase == WKN_PHASE_READY && st->Item.Kind == WKN_W_STATUS) WkNdisDoorStatus(a, st->Status, st->Data, st->Length);
     ExFreePool(st);
 }
 
@@ -1889,6 +1900,7 @@ static void giveReset(WKN_ADAPTER *a)
     a->ResetWaiters = NULL;
     a->ResetCompleted = FALSE;
     KeReleaseSpinLock(&a->Lock, old);
+    WkNdisDoorStatus(a, WKN_RESET_START, NULL, 0);   /* the reset's start, to the door's session */
     st = ((RESET)a->Driver->Chars.ResetHandler)(&addressing, ctxOf(a));
     if (st != WKN_PENDING) {
         WKN_RESET_WAITER *done;
@@ -1912,6 +1924,13 @@ static void giveRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
     BOOLEAN finish = FALSE;
     WKN_RESET_WAITER *done = NULL;
     KIRQL old;
+    if (r->Owner.Instance == WKN_OWNER_DOOR && !WkNdisDoorCurrent(r->Cookie, r->Owner.Generation)) {
+        /* A door's request of an ended epoch, not given (record 0036, section 3.3). */
+        r->Status = WKN_REQUEST_ABORTED;
+        r->State = WKN_OP_DONE;
+        finishRequest(a, r);
+        return;
+    }
     KeAcquireSpinLock(&a->Lock, &old);
     r->State = WKN_OP_IN_MINIPORT;
     r->ResetGeneration = a->ResetGeneration;
@@ -1943,6 +1962,15 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
     WKN_STATUS st;
     BOOLEAN finish = FALSE;
     KIRQL old;
+    if (s->Owner.Instance == WKN_OWNER_DOOR && !WkNdisDoorCurrent(s->Cookie, s->Owner.Generation)) {
+        /* A door's frame of an ended epoch, discarded before the miniport sees it. */
+        KeAcquireSpinLock(&a->Lock, &old);
+        WkNdisSendResult(&a->Sends, &s->Node, WKN_FAILURE);
+        s->State = WKN_OP_DONE;
+        KeReleaseSpinLock(&a->Lock, old);
+        finishSend(a, s, WKN_REQUEST_ABORTED);
+        return;
+    }
     KeAcquireSpinLock(&a->Lock, &old);
     s->State = WKN_OP_IN_HANDLER;
     s->ResetGeneration = a->ResetGeneration;
@@ -2376,6 +2404,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     o->DriverExtension->AddDevice = addDevice;
     d->Registered = TRUE;
     makeAnchor(o);
+    WkNdisDoorMake(d);                   /* \Device\WkNdisWpa, once (record 0036, section 3.3) */
     return WKN_SUCCESS;
 }
 
@@ -2694,6 +2723,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     }
     KeReleaseSpinLock(&hostLock, old);
     DbgPrint("wkndis: adapter ready, number %d\n", slot == WKN_NONE ? -1 : (int)claims.Adapter[slot].Number);
+    if (slot != WKN_NONE) WkNdisDoorReady(a, claims.Adapter[slot].Number, a->Address);
     return STATUS_SUCCESS;
 }
 
@@ -2784,6 +2814,7 @@ static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
         }
         for (i = 0; i < WKN_MAX_INSTANCES; ++i) if (instances[i].PendingReturn == a) instances[i].PendingReturn = NULL;
         KeReleaseSpinLock(&hostLock, old);
+        WkNdisDoorWithdrawn(a);          /* the door gives it nothing more (wkndwpa.c) */
         waitFor(a, noCalls);
         post(a, &a->WithdrawItem, WKN_W_WITHDRAW);
         if (surprise && (a->Attributes & NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK) && a->Driver->Chars.PnPEventNotifyHandler) {
@@ -3231,3 +3262,70 @@ static const WKN_HOST_INTERFACE hostInterface = {
 /* What the Windows 95 loader publishes in WINWDM's descriptor (record 0030,
  * section 3.5; vxd_loader.c, ndisLookup), exported by name. */
 const WKN_ANCHOR WkNdisAnchor = { WKN_SIGNATURE, WKN_VERSION, &hostInterface };
+
+/* ------------------------------------------------------------ the supplicant's door (record 0036, section 3.3) */
+
+/* A request of the door's (wkndwpa.h): as a translator's, but owned by the
+ * door, WKN_OWNER_DOOR and the session's generation, so that its completion
+ * goes to WkNdisDoorRequestDone; queued behind the translators' in the
+ * adapter's one request queue. The door's lock is held and the adapter is
+ * one the door was told is ready and not withdrawn, so it is live. */
+ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, ULONG oid, const VOID *data,
+    ULONG length, PVOID cookie)
+{
+    WKN_REQUEST *r = newRequest(length);
+    KIRQL old;
+    BOOLEAN taken = FALSE;
+    if (!r) return WKN_RESOURCES;
+    r->Kind = WKN_RQ_TRANSLATOR;
+    r->Set = set;
+    r->Oid = oid;
+    r->Owner.Instance = WKN_OWNER_DOOR;
+    r->Owner.Generation = generation;
+    r->Cookie = cookie;
+    if (set && length) copy(r->Data, data, length);
+    KeAcquireSpinLock(&a->Lock, &old);
+    if (a->Phase == WKN_PHASE_READY && a->Admit) {
+        if (a->RequestTail) a->RequestTail->Next = r; else a->RequestHead = r;
+        a->RequestTail = r;
+        ++a->OpsOpen;
+        wakeLocked(a);
+        taken = TRUE;
+    }
+    KeReleaseSpinLock(&a->Lock, old);
+    if (!taken) { freeRequest(r); return WKN_ADAPTER_REMOVED; }
+    return WKN_PENDING;
+}
+
+/* A frame of the door's: as a translator's send, owned by the door. */
+ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *frame, ULONG length, PVOID cookie)
+{
+    WKN_PIECE piece;
+    WKN_SEND *s;
+    KIRQL old;
+    int taken;
+    if (!length || length > WKN_FRAME_MAX) return WKN_FAILURE;
+    s = ExAllocatePoolWithTag(NonPagedPool, sizeof(*s), TAG);
+    if (!s) return WKN_RESOURCES;
+    zero(s, FIELD_OFFSET(WKN_SEND, Frame));
+    piece.Data = frame;
+    piece.Length = length;
+    WkNdisCopyFrame(s->Frame, WKN_FRAME_MAX, &piece, 1);
+    s->Cookie = cookie;
+    s->Owner.Instance = WKN_OWNER_DOOR;
+    s->Owner.Generation = generation;
+    s->Packet = newPacket(NULL, 0);
+    s->Mdl = IoAllocateMdl(s->Frame, length, FALSE, FALSE, NULL);
+    if (!s->Packet || !s->Mdl) { freeSend(s); return WKN_RESOURCES; }
+    MmBuildMdlForNonPagedPool(s->Mdl);
+    s->Packet->Private.Head = s->Packet->Private.Tail = s->Mdl;
+    s->Packet->Private.Count = 1;
+    s->Packet->Private.PhysicalCount = NDIS_BUFFER_TO_SPAN_PAGES(s->Mdl);
+    s->Packet->Private.TotalLength = length;
+    KeAcquireSpinLock(&a->Lock, &old);
+    taken = a->Phase == WKN_PHASE_READY && a->Admit && WkNdisSendPut(&a->Sends, &s->Node);
+    if (taken) { ++a->OpsOpen; wakeLocked(a); }
+    KeReleaseSpinLock(&a->Lock, old);
+    if (!taken) { freeSend(s); return WKN_ADAPTER_REMOVED; }
+    return WKN_PENDING;
+}

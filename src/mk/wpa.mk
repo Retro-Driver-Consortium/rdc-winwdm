@@ -34,3 +34,19 @@ build/wpa_crypto_test: qa/wpa_crypto_test.c $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WP
 .PHONY: wpa-alter
 wpa-alter:
 	python3 qa/wpa_crypto_alter.py
+
+# The pure part of the supplicant's door (record 0036, section 3.3), shared by
+# WKNDIS.SYS, WKNWPAP.SYS and WKNWPA.VXD.
+CHECK_TESTS += build/wknwpa_test
+build/wknwpa_test: qa/wknwpa_test.c ndis/wknwpa.c ndis/wknwpa.h ndis/ndispure.h include/wknwpaif.h mk/wpa.mk | build
+	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror qa/wknwpa_test.c ndis/wknwpa.c -o $@
+
+# The door in WKNDIS.SYS (wkndwpa.c), read by the host's own test over its
+# test kernel: these join that test's prerequisites, and so its sources.
+build/wkndis_test: ndis/wkndwpa.c ndis/wkndwpa.h ndis/wknwpa.c ndis/wknwpa.h include/wknwpaif.h
+
+# The door's altered copies (qa/wpa_door_alter.py), each shown to fail the
+# door's tests above; run by hand or by the batch.
+.PHONY: wpa-door-alter
+wpa-door-alter:
+	python3 qa/wpa_door_alter.py

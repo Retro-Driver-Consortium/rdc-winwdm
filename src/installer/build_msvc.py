@@ -610,6 +610,9 @@ class Build:
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
                 self.cc('ndis/wkndisnode', 'ndis/wkndisnode.c', self.ddk()),
                 self.cc('ndis/ndispure', 'ndis/ndispure.c', self.ddk()),
+                # The supplicant's door (design record 0036, section 3.3).
+                self.cc('ndis/wkndwpa', 'ndis/wkndwpa.c', self.ddk()),
+                self.cc('ndis/wknwpa', 'ndis/wknwpa.c', self.ddk()),
                 self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
                 # The timers' 64-bit due times: MSVC calls _allmul, which GCC
                 # does inline; the driver host's helpers, as WKGATE.SYS links.
