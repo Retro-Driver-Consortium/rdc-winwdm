@@ -22,6 +22,7 @@ struct ndis_events_data {
     HANDLE available, thread;
     CRITICAL_SECTION lock;
     LONG stop;
+    int exiting, orphaned;      /* under lock: the reader's end, and deinit's leaving it */
     unsigned head, count;
     int lost;
     struct port_event queue[EVENT_QUEUE];
@@ -38,6 +39,7 @@ static DWORD WINAPI read_events(void *arg)
     struct ndis_events_data *p = arg;
     struct port_event entry;
     unsigned long result;
+    int orphaned;
     while (!InterlockedExchange(&p->stop, 0)) {
         result = WkWpaLinkWait(&p->link, &entry.event, entry.data, sizeof(entry.data));
         if (result == WKN_WPA_ENDED)
@@ -57,6 +59,16 @@ static DWORD WINAPI read_events(void *arg)
         }
         SetEvent(p->available);
         LeaveCriticalSection(&p->lock);
+    }
+    EnterCriticalSection(&p->lock);
+    p->exiting = 1;
+    orphaned = p->orphaned;
+    LeaveCriticalSection(&p->lock);
+    if (orphaned) {
+        /* deinit gave up waiting and left the records to this thread */
+        CloseHandle(p->available);
+        DeleteCriticalSection(&p->lock);
+        os_free(p);
     }
     return 0;
 }
@@ -96,9 +108,18 @@ void ndis_events_deinit(struct ndis_events_data *p)
         return;
     InterlockedExchange(&p->stop, 1);
     if (WaitForSingleObject(p->thread, 3 * WKN_WPA_WAIT_MS) != WAIT_OBJECT_0) {
-        /* A stuck reader retains its queue and event. Closing the session
-         * ends its Wait; no storage it can still use is freed here. */
-        return;
+        /* A reader still in its Wait: it ends at the session's close, which
+         * comes after this, and frees the records itself; one already
+         * ending is waited for here. */
+        EnterCriticalSection(&p->lock);
+        if (!p->exiting) {
+            p->orphaned = 1;
+            LeaveCriticalSection(&p->lock);
+            CloseHandle(p->thread);
+            return;
+        }
+        LeaveCriticalSection(&p->lock);
+        WaitForSingleObject(p->thread, INFINITE);
     }
     CloseHandle(p->thread);
     CloseHandle(p->available);

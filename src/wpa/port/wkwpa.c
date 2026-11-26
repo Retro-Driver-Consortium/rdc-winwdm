@@ -15,7 +15,7 @@ struct command {
     size_t length;
     HANDLE done;
     unsigned owners;
-    int taken, finished, abandoned, result;
+    int taken, finished, result;
 };
 static CRITICAL_SECTION lifecycle, queue_lock, monitor_lock;
 static volatile LONG locks_ready;
@@ -71,7 +71,8 @@ void WkWpaPortMessage(void *ctx, int level, enum wpa_msg_type type,
             os_memcpy(copy, text, length);
             copy[length] = 0;
             monitor_callback(monitor_context,
-                !ctx || type == WPA_MSG_ONLY_GLOBAL ? NULL : WKWPA_IFNAME, level, copy);
+                !ctx || type == WPA_MSG_GLOBAL || type == WPA_MSG_ONLY_GLOBAL ?
+                    NULL : WKWPA_IFNAME, level, copy);
             os_free(copy);
         }
     }
@@ -180,7 +181,7 @@ static void choose_adapter(void)
         return;
     WkWpaPortChosen = 0;
     if (WkWpaLinkList(&WkWpaWin32Ops, NULL, adapters, WKN_WPA_MAX_ADAPTERS, &count) != WKN_WPA_OK)
-        goto absent;
+        return;                               /* no door: WKWPA_INFO_NO_DOOR says so */
     if (!saved_address(address)) {
         for (i = 0; i < count; ++i)
             if (!os_memcmp(address, adapters[i].Permanent, 6)) {
@@ -285,8 +286,10 @@ static char *process_command(char *text, size_t *length)
     if (!served)
         return literal_reply("FAIL\n", length);
     answer = wpa_supplicant_ctrl_iface_process(served, text, length);
-    if (!answer && (*length == 1 || *length == 2))
-        answer = literal_reply(*length == 1 ? "FAIL\n" : "OK\n", length);
+    /* NULL with length 1 is the processor's own allocation failing: no reply,
+     * WKWPA_ERR_FAILED; with length 2 it means "OK" (ctrl_iface_named_pipe.c) */
+    if (!answer && *length == 2)
+        answer = literal_reply("OK\n", length);
     return answer;
 }
 /* Both owners release under queue_lock. Nothing points into a caller's
@@ -414,12 +417,16 @@ int WKWPA_CALL WkWpaStart(const char *name, const char *path)
         result = WKWPA_ERR_RESOURCES;
         goto failed;
     }
-    if (create_configuration())
+    if (create_configuration()) {
+        result = WKWPA_ERR_RESOURCES;
         goto failed;
+    }
     initialized = CreateEventA(NULL, TRUE, FALSE, NULL);
     commands = CreateEventA(NULL, FALSE, FALSE, NULL);
-    if (!initialized || !commands)
+    if (!initialized || !commands) {
+        result = WKWPA_ERR_RESOURCES;
         goto failed;
+    }
     worker = CreateThread(NULL, 0, supplicant_thread, NULL, 0, &worker_id);
     if (!worker)
         goto failed;
@@ -494,8 +501,9 @@ int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacit
                 if (last == p) last = prev;
                 release_request(p);
             }
-        } else
-            p->abandoned = 1;
+        }
+        /* a command being run keeps the supplicant's owner and is freed
+         * by it when it ends */
         result = WKWPA_ERR_BUSY;
     } else {
         result = p->result;

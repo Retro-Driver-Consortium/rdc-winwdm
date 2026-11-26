@@ -3,6 +3,24 @@
  */
 #include "wkwpaint.h"
 #include "ntddndis.h"
+#include <stddef.h>
+
+/* driver_ndis.c builds NDIS_802_11_KEY itself (its own declaration, from
+ * WDK 7.1's inc/api/ntddndis.h) and sets Length to 32 plus the key's length,
+ * so the miniport reads KeyRSC at offset 24 and KeyMaterial at 32 only if this
+ * compiler lays the structure out as the DDK's compilers do: a ULONGLONG
+ * aligned to 8 inside a structure. The same member types, checked here, fail
+ * the library's build where that is not so. */
+typedef struct {
+    ULONG Length;
+    ULONG KeyIndex;
+    ULONG KeyLength;
+    UCHAR BSSID[6];
+    ULONGLONG KeyRSC;
+    UCHAR KeyMaterial[1];
+} WKWPA_KEY_LAYOUT;
+typedef char WkWpaKeyRscAt24[offsetof(WKWPA_KEY_LAYOUT, KeyRSC) == 24 ? 1 : -1];
+typedef char WkWpaKeyMaterialAt32[offsetof(WKWPA_KEY_LAYOUT, KeyMaterial) == 32 ? 1 : -1];
 
 char *PacketGetVersion(void) { return "WINWDM"; }
 

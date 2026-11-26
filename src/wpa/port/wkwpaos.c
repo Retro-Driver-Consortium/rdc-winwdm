@@ -233,13 +233,19 @@ int os_get_random(unsigned char *buf, size_t len)
             }
         }
     }
-    if (provider && generate(provider, (DWORD) len, buf))
+    if (provider && generate(provider, (DWORD) len, buf)) {
         result = 0;
-    else {
+        WkWpaPortInfo(0, WKWPA_INFO_NO_RANDOM);
+    } else {
         if (provider) {
             release(provider, 0);
             provider = 0;
         }
+        if (module) {
+            FreeLibrary(module);
+            module = NULL;
+        }
+        tried = 0;                      /* asked afresh at the next call; never another source */
         WkWpaPortInfo(WKWPA_INFO_NO_RANDOM, 0);
     }
     InterlockedExchange(&lock, 0);

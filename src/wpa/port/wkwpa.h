@@ -31,6 +31,8 @@
  *                    saves the choice as the value "adapter" and serves that
  *                    adapter from then on (the interface taken down and added
  *                    again); "OK" or "FAIL"
+ * Every reply line, these included, ends with a newline, as the control
+ * interface's own replies do ("OK\n", "FAIL\n").
  * WkWpaCommand carries a command to the supplicant's thread and its reply
  * back: the service serves it on its named pipe, the window of Windows 95,
  * 98 and ME calls it directly (section 3.6). The library opens no pipe.
@@ -140,8 +142,8 @@ void WKWPA_CALL WkWpaStop(void);
 /* The PMK of a passphrase (section 3.8): PBKDF2 with HMAC-SHA1, 4096
  * rounds, salted with the SSID, 32 bytes (pbkdf2_sha1). The passphrase is 8
  * to 63 characters of 20h to 7Eh; the SSID up to 32 bytes. Runs on the
- * caller's thread; the library need not be started. WKWPA_OK or
- * WKWPA_ERR_BAD_KEY. */
+ * caller's thread; the library need not be started. WKWPA_OK,
+ * WKWPA_ERR_BAD_KEY, or WKWPA_ERR_FAILED should the hash itself fail. */
 int WKWPA_CALL WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
              unsigned char pmk[32]);
 
