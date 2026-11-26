@@ -62,6 +62,8 @@ def selftest():
     assert '!insertmacro MUI_PAGE_COMPONENTS' in text
     assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
     assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
+    assert '${AndIfNot} ${IsWin2000}' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
+    assert 'File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"' in section.group(1)
     # A failed install takes back the supplement in every build: the
     # failure callback outside every conditional block, its call of the
     # cleanup outside its own.

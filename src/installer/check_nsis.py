@@ -356,6 +356,50 @@ def supplement_source(text, section, uninstaller):
     return faults
 
 
+def supplement2000_source(text):
+    """The supplement on Windows 2000 (design record 0039, section 3.2;
+    record 0042, section 4.7): the kit's record (Wdm120Supplement 2) written
+    in the option section's Windows 2000 block before any of the three files
+    is placed; the uninstaller's scan for an adopted driver (HOSTCTL wdm120
+    inuse, exit 0 alone going on) under that record, before the files are
+    deleted, and the deletes under the record too."""
+    faults = []
+    text = text.replace(chr(13) + chr(10), chr(10))
+    section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$',
+                        text, re.M | re.S)
+    uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
+    if not section or not uninstaller:
+        return ["no option section or no Uninstall section in the source"]
+    body = section.group(1)
+    block_at = body.find('${ElseIf} ${IsWin2000}')
+    mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2')
+    files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS")]
+    if block_at < 0 or not (block_at < mark) or min(files) < 0 or not all(mark < f for f in files):
+        faults.append("the kit's record of the 2000 supplement is not written in its block before its files")
+    body = uninstaller.group(1)
+    lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
+    scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"
+    ok = False
+    if lines.count(scan) == 1:
+        i = lines.index(scan)
+        guard = lines[max(0, i - 5):i]
+        ok = ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
+              any(re.fullmatch(r'StrCmp \$0 2 0 \w+', g) for g in guard) and
+              i + 2 < len(lines) and re.fullmatch(r'IfErrors \w+', lines[i + 1]) and
+              re.fullmatch(r'StrCmp \$1 0 \w+', lines[i + 2]))
+    if not ok:
+        faults.append("the uninstaller's scan for an adopted driver is not under the 2000 record")
+    delete = body.find('Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120.SYS"')
+    if delete < 0 or body.find(scan) < 0 or body.find(scan) > delete:
+        faults.append("the uninstaller deletes the 2000 supplement before its scan")
+    else:
+        before = body[:delete]
+        read = before.rfind('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"')
+        if read < body.find(scan) or not re.search(r'StrCmp \$0 2 0 \w+', before[read:]):
+            faults.append("the uninstaller deletes the 2000 supplement without its record")
+    return faults
+
+
 def check(makensis, build, scratch):
     prepare(scratch, build)
     roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
@@ -363,7 +407,7 @@ def check(makensis, build, scratch):
     hashes = {}
     faults = 0
     source = open(os.path.join(HERE, "desktop.nsi"), "rb").read().decode("latin-1")
-    for fault in approximate_source(source):
+    for fault in approximate_source(source) + supplement2000_source(source):
         print("  FAIL " + fault)
         faults += 1
     for label, defines, script in BUILDS:

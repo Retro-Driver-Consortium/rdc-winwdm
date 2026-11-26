@@ -11,7 +11,7 @@ Var TargetBox
 ; The section's description, chosen by the system in Wdm120Option: the
 ; description macro expands to an If of its own and cannot sit in one.
 Var Wdm120Text
-; Whether this run placed the WDM 1.20 supplement on Windows 98 or Me.
+; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
 Var HostMade
 !include "Sections.nsh"
@@ -42,18 +42,18 @@ SetCompressor zlib
 !insertmacro MUI_PAGE_WELCOME
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
 ; images are in the build. The approximate WDM choice is built always and
-; offered on Windows 95, 98, Me and NT 4.0. The page's top text has room for a few lines, so the
+; offered on Windows 95, 98, Me, NT 4.0 and 2000. The page's top text has room for a few lines, so the
 ; option's full text is its description, shown when it is pointed at. The
 ; option's texts are drafts for the maintainers (record 0040, 5.2).
 !ifdef WITH_NDIS
 !ifdef WITH_WPA
 ; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !endif
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default: point to it to read what it does."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default: point to it to read what it does."
 !endif
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
@@ -641,7 +641,12 @@ FunctionEnd
 ; key; the kit's key records that this kit placed them (Wdm120Supplement),
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
-; found and the option is not set.
+; found and the option is not set. On Windows 2000 the choice places the
+; supplement and the loader stubs WKW120L.SYS and WKW120U.SYS in
+; System32\Drivers (design record 0039, section 3.2), never over a file
+; already there, each first written whole under a name of this run's in the
+; kit's folder and then moved, under the same record; a driver is adopted
+; afterwards with HOSTCTL wdm120 adopt SERVICE.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
   StrCpy $Wdm120Placed ""
   ${If} ${IsWin95}
@@ -677,6 +682,37 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
       Return
     w120_placed:
+  ${ElseIf} ${IsWin2000}
+    ${If} ${FileExists} "$SYSDIR\drivers\WKW120.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120L.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120U.SYS"
+      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS or WKW120U.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    ${EndIf}
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2
+    IfErrors w2k_failed
+    StrCpy $Wdm120Placed "2"
+    SetOutPath "$INSTDIR"
+    File /oname=WKW120.TMP "../build/W120/WKW120.SYS"
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120.TMP" "$SYSDIR\drivers\WKW120.SYS"
+    IfErrors w2k_failed
+    File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120L.TMP" "$SYSDIR\drivers\WKW120L.SYS"
+    IfErrors w2k_failed
+    File /oname=WKW120U.TMP "../build/W120/WKW120U.SYS"
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
+    IfErrors w2k_failed
+    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
+    Goto w2k_placed
+    w2k_failed:
+      Call Wdm120Cleanup
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    w2k_placed:
   ${EndIf}
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
@@ -684,9 +720,22 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Abort "The approximate WDM choice could not be saved."
 SectionEnd
 
-; Take back the supplement this run placed on Windows 98 or Me: the VxD's
-; key, the files and the folder, then the kit's record of them.
+; Take back the supplement this run placed: on Windows 98 or Me the VxD's
+; key, the files and the folder, on Windows 2000 the supplement and the
+; stubs (none was there before the record, so each found is this run's),
+; then the kit's record of them.
 Function Wdm120Cleanup
+  StrCmp $Wdm120Placed "2" 0 w120_clean_9x
+  Delete "$INSTDIR\WKW120.TMP"
+  Delete "$INSTDIR\WKW120L.TMP"
+  Delete "$INSTDIR\WKW120U.TMP"
+  Delete "$SYSDIR\drivers\WKW120U.SYS"
+  Delete "$SYSDIR\drivers\WKW120L.SYS"
+  Delete "$SYSDIR\drivers\WKW120.SYS"
+  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+  StrCpy $Wdm120Placed ""
+  Goto w120_clean_done
+  w120_clean_9x:
   StrCmp $Wdm120Placed "1" 0 w120_clean_done
   DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
   DeleteRegKey /ifempty HKLM "${W120VXD}"
@@ -713,6 +762,7 @@ Function Wdm120Option
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
   ${ElseIf} ${IsWin98}
   ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On this system the WDM 1.20 services it lacks are added, and some of them are approximations that do less than Windows XP does. Leave this off unless a driver needs WDM 1.20."
   ${Else}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
@@ -721,6 +771,7 @@ Function Wdm120Option
   ${AndIfNot} ${IsWin95}
   ${AndIfNot} ${IsWin98}
   ${AndIfNot} ${IsWinME}
+  ${AndIfNot} ${IsWin2000}
     SectionSetText ${SecWdm120} ""
     SectionSetFlags ${SecWdm120} 0
   ${EndIf}
@@ -755,6 +806,27 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
+  ${If} ${IsWin2000}
+    ; The WDM 1.20 stubs this kit placed are shared by every driver adopted
+    ; through them, by hand after the install. Before anything is deleted,
+    ; HOSTCTL walks the services for one still adopted (its Parameters'
+    ; WkW120Image, or its ImagePath naming a stub); exit 0 alone lets the
+    ; stubs and the kit go, any other exit or HOSTCTL failing to start keeps
+    ; them (design record 0039, section 3.2).
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
+    IfErrors wdm120_scan_done
+    StrCmp $0 2 0 wdm120_scan_done
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
+    IfErrors wdm120_scan_keep
+    StrCmp $1 0 wdm120_scan_done
+    wdm120_scan_keep:
+      MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_scan_done:
+  ${EndIf}
 !ifdef WITH_NDIS
   ${If} ${IsNT}
     ; Release an NDIS 5.1 miniport the install adopted, and find any miniport
@@ -848,6 +920,17 @@ Section "Uninstall"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:
+  ${ElseIf} ${IsWin2000}
+    ; The supplement and the stubs, placed by this kit (its record), and the
+    ; scan above found no driver adopted through them.
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
+    IfErrors wdm120_2000_kept
+    StrCmp $0 2 0 wdm120_2000_kept
+    Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
+    Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
+    Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
+    wdm120_2000_kept:
   ${EndIf}
   ${If} ${IsWin95}
     ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key

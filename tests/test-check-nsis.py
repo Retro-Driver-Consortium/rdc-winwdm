@@ -182,6 +182,25 @@ class Approximate(unittest.TestCase):
                           'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
 
 
+class Supplement2000(unittest.TestCase):
+    def test_tracked_script(self):
+        with open(os.path.join(ROOT, "src", "installer", "desktop.nsi"), encoding="ascii", newline="") as f:
+            text = f.read()
+        self.assertEqual(cn.supplement2000_source(text), [])
+        text = text.replace("\r\n", "\n")
+        # The record after the files; the scan not under the record; the
+        # deletes before the scan; the deletes without the record.
+        moved = text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n', '', 1).replace(
+            '    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs',
+            '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs')
+        self.assertTrue(cn.supplement2000_source(moved))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_scan_done\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_done\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_2000_kept\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="nsis-parent-")

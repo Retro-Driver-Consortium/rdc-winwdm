@@ -61,3 +61,19 @@ Windows 98, 98 Second Edition and Millennium Edition have a WDM of their own. `D
 Ticked, setup installs the WDM 1.20 supplement beside the system's own WDM (design records 0039 and 0042): `WKW120.VXD`, `WKW120.SYS` and the detector images `WKD00001.SYS` and on, all in `SYSTEM\WKW120` under the Windows folder, the VxD loaded at every start from a key of its own, `StaticVxD` of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WKW120`. It records that it placed them, the REG_DWORD `Wdm120Supplement` = 1, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. A supplement already there (the folder or the VxD's key) is left as found, and the option is not set. Removing the kit takes back the supplement it placed: the VxD's key at once, the files at the next start, since the VxD is loaded until then.
 
 At every start the VxD adds the WDM 1.20 names the running system lacks, each found absent by its detector image and never in place of a name of the system's; with `WdmApproximate` = 1 it adds the approximations too. Afterwards the choice is changed with the registry editor: set the REG_DWORD `WdmApproximate` of that key to 1, or delete it to turn the option off; any other value or type is ignored. A change takes effect at the next start. What the option supplies, which systems report WDM 1.20 with it, and what happens after a start that fails, is in [maximum-level.md](maximum-level.md).
+
+## The approximate WDM option on Windows 2000
+
+The wording of this section and of the option is a draft for the maintainers (design record 0042, section 4.7; design record 0039, section 3.2).
+
+`DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on Windows 2000 too, off by default, with the text of Windows 98 and Me above. Ticked, setup places the WDM 1.20 supplement `WKW120.SYS` and its two loader stubs, `WKW120L.SYS` and `WKW120U.SYS`, in `System32\Drivers`, never over a file of those names already there (such a file is left as found, and the option is not set), records that it placed them, the REG_DWORD `Wdm120Supplement` = 2, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`.
+
+Windows 2000 keeps its own WDM for every driver; only a driver you adopt is loaded through a stub, which binds the names the system lacks to the supplement's. After installing such a driver, adopt it by its service name:
+
+```
+HOSTCTL wdm120 adopt SERVICE
+```
+
+`HOSTCTL` is in the kit's `HOST` folder. It points the service at `WKW120U.SYS` if the driver imports `usbd.sys`, else at `WKW120L.SYS`, keeping the service's own `ImagePath` in its `Parameters` key (`WkW120OriginalImagePath`) and the driver's file name beside it (`WkW120Image`); the driver's file stays as it is. A boot-start service, a service already adopted (by these stubs or the NDIS 5.1 ones), and a driver that imports another module than `ntoskrnl.exe`, `hal.dll` and `usbd.sys` are refused, naming why. `HOSTCTL wdm120 release SERVICE` puts the service back; `HOSTCTL wdm120 inuse` names the services still adopted.
+
+Afterwards `HOSTCTL wdm120 on` and `HOSTCTL wdm120 off` set and remove `WdmApproximate` in the kit's settings, and `HOSTCTL wdm120` shows it; a change takes effect when the supplement is next loaded, at the latest at the next start. Removing the kit first asks `HOSTCTL wdm120 inuse`: while a driver is still adopted, the kit and its stubs are kept, so release each adopted driver first; then the supplement and the stubs placed by the kit are deleted.
