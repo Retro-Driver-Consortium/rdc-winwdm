@@ -60,16 +60,23 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
     (void)key; (void)reserved;
     ++regQueries;
     if (regQueryRc) return regQueryRc;
+    /* As the VMM's service: *bytes is the buffer's size on the way in; a
+     * value longer than it answers ERROR_MORE_DATA (234) with its length,
+     * nothing copied. */
     if (!strcmp(name, "WdmApproximate")) {
         if (!haveApproximate) return 2;
-        *type = approximateType; *bytes = approximateSize;
-        if (data && approximateSize >= 4) memcpy(data, &approximateData, 4);
+        *type = approximateType;
+        if (*bytes < approximateSize) { *bytes = approximateSize; return 234; }
+        *bytes = approximateSize;
+        if (data) memcpy(data, &approximateData, approximateSize < 4 ? approximateSize : 4);
         return 0;
     }
     if (!strcmp(name, "LevelsPending")) {
         if (!haveLevels) return 2;
-        *type = levelsType; *bytes = levelsSize;
-        if (data && levelsSize >= 4) memcpy(data, &levelsData, 4);
+        *type = levelsType;
+        if (*bytes < levelsSize) { *bytes = levelsSize; return 234; }
+        *bytes = levelsSize;
+        if (data) memcpy(data, &levelsData, levelsSize < 4 ? levelsSize : 4);
         return 0;
     }
     return 2;

@@ -58,6 +58,14 @@ static const WKW120_NAME ntOptNames[] = {
 static const WKW120_NAME levelName[] = {
     { "IoIsWdmVersionAvailable", 0, WKW120_FLAG_LEVEL, -1 },
 };
+/* The default names and the level entry, no option name: without the
+ * option the set may be complete, and the level entry is still not
+ * registered. */
+static const WKW120_ENTRY entriesLevel[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
+    { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", levelName, 1 },
+};
 static const WKW120_ENTRY entriesOpt[] = {
     { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntOptNames, 7 },
     { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
@@ -89,7 +97,7 @@ typedef struct {
     int Loads, Frees, Detects, Adds, Removes, Inits, SetRegistered, DetectsAtFirstAdd;
     const char *MissingName;
     int NoSetter, NoSetOptions, FailAllocAt, Allocs, Outstanding;
-    int Option, ReadOptions, SetOptions;
+    int Option, ReadOptions, SetOptions, InitsAtSetOptions;
     unsigned long SetOptionValue;
     char AddModule[4][16];
     const char *AddNames[4][8];
@@ -138,6 +146,7 @@ static void WKW120_STDCALL tSetOptions(unsigned long options)
 {
     ++world.SetOptions;
     world.SetOptionValue = options;
+    world.InitsAtSetOptions = world.Inits;
 }
 static long tReadOption(void *c)
 {
@@ -430,9 +439,23 @@ static void testOptionOff(void)
     world.Present[8] = 0;      /* NameOpt: not detected without the option */
     WkW120VxdRun(&loader, entriesOpt, 3);
     CHECK(world.ReadOptions == 1 && world.SetOptions == 1 && world.SetOptionValue == 0);
+    CHECK(world.InitsAtSetOptions == 0 && world.Inits == 1);   /* before the initializer */
     CHECK(world.Detects == 7); /* NameOpt (8) not detected */
     CHECK(world.Adds == 2);    /* no level entry */
     CHECK(addedIs(0, "ntoskrnl.exe", ntKept4, 4));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+    /* No option name listed, every default name kept: the set is complete,
+     * and without the option the level entry is still not registered. */
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[3] = 1;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    WkW120VxdRun(&loader, entriesLevel, 3);
+    CHECK(world.Adds == 2);
     CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
 }
 
@@ -452,6 +475,7 @@ static void testOptionOnComplete(void)
     world.Present[8] = 0;
     WkW120VxdRun(&loader, entriesOpt, 3);
     CHECK(world.ReadOptions == 1 && world.SetOptions == 1 && world.SetOptionValue == 1);
+    CHECK(world.InitsAtSetOptions == 0 && world.Inits == 1);
     CHECK(world.Detects == 8);
     CHECK(world.Adds == 3);
     CHECK(addedIs(0, "ntoskrnl.exe", ntKept5, 5));

@@ -44,6 +44,7 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 #define WKW120_OPTION_VALUE "WdmApproximate"
 #define WKW120_MARK_VALUE "LevelsPending"
 #define WKW120_REG_DWORD 4UL    /* the registry's DWORD type (0042, section 4.1) */
+#define WKW120_ERROR_MORE_DATA 234L   /* WINERROR.H: the value is longer than the buffer */
 
 /* The mark to delete at Kernel32_Initialized, remembered when ReadOption
  * found it or wrote it (0042, section 4.5). */
@@ -204,17 +205,20 @@ static long WK_CDECL wkReadOption(void *ctx)
     (void)ctx;
     rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY, &key);
     if (rc != 0 || !key) return 0;
+    /* The size is the buffer's on the way in: a value longer than a DWORD
+     * answers ERROR_MORE_DATA with its length, found but not understood. */
+    size = sizeof(data);
     rc = WkW120RegQueryValueEx(key, WKW120_OPTION_VALUE, 0, &type, &data, &size);
-    if (rc == 0) {
+    if (rc == 0 || rc == WKW120_ERROR_MORE_DATA) {
         unsigned notes = 0;
-        option = WkVerCapOptIn(1, type, size, data, &notes);
+        option = WkVerCapOptIn(1, type, size, rc == 0 ? data : 0UL, &notes);
         if (notes)
             WkW120Debug("WKW120: WdmApproximate not understood; the option is off\r\n");
     }
     if (option) {
-        type = 0; data = 0; size = 0;
+        type = 0; data = 0; size = sizeof(data);
         rc = WkW120RegQueryValueEx(key, WKW120_MARK_VALUE, 0, &type, &data, &size);
-        if (rc == 0) {
+        if (rc == 0 || rc == WKW120_ERROR_MORE_DATA) {
             WkW120Debug("WKW120: LevelsPending found; the option is off for this start\r\n");
             option = 0;
             wkMarkDelete = 1;
