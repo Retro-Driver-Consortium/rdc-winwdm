@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Host tests of src/installer/collect_rc.py, on a fabricated build folder: the
+files it takes and leaves out, the refusal of a build that lacks a file the
+readings need (each one named), the manifest's lines and their hashes, the
+folder made again each run, a medium copied in with its hash and refused when
+its name is one the build makes, and the refusal of an --out that holds the
+build.
+
+    python tests/test-collect-rc.py
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import os
+import shutil
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, ".."))
+spec = importlib.util.spec_from_file_location("collect_rc",
+                                              os.path.join(ROOT, "src", "installer", "collect_rc.py"))
+cr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cr)
+
+LEFT_OUT = ["hostctl.obj", "WKNDIS.exp", "WKNDIS.lib", "HOSTCTL.map", "hmath_test.exe", "wkcc_test.exe",
+            "msvc-logs/x.log", "NT3/W100.map", "WIN95/PORTCLS.lib", "kitload/WINWDM.386"]
+
+
+def write(root, rel, data):
+    p = os.path.join(root, *rel.split("/"))
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(data)
+
+
+class CollectRc(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="collect-rc-")
+        self.build = os.path.join(self.tmp, "build")
+        for r in cr.REQUIRED:
+            write(self.build, r, ("bytes of " + r).encode())
+        write(self.build, "WDMWAVE.DLL", b"dll")
+        write(self.build, "NT3/WINWDM.SYS", b"nt3 image")
+        write(self.build, "WIN95/PORTCLS.SYS", b"w95 portcls")
+        for r in LEFT_OUT:
+            write(self.build, r, b"left out")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_main(self, *args):
+        err = io.StringIO()
+        out = io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = cr.main(list(args))
+            except SystemExit as e:
+                if isinstance(e.code, int):
+                    code = e.code
+                else:
+                    code = 1
+                    err.write(str(e.code) + "\n")
+        return code, out.getvalue(), err.getvalue()
+
+    def names(self, out):
+        found = []
+        for d, _, fs in os.walk(out):
+            for f in fs:
+                found.append(os.path.relpath(os.path.join(d, f), out).replace(os.sep, "/"))
+        return sorted(found)
+
+    def test_takes_and_leaves_out(self):
+        out = os.path.join(self.tmp, "rc")
+        code, so, se = self.run_main("--build", self.build, "--out", out)
+        self.assertEqual(code, 0, se)
+        got = self.names(out)
+        for r in cr.REQUIRED:
+            self.assertIn(r, got)
+        for r in ("WDMWAVE.DLL", "NT3/WINWDM.SYS", "WIN95/PORTCLS.SYS", "MANIFEST.TXT"):
+            self.assertIn(r, got)
+        for r in LEFT_OUT:
+            self.assertNotIn(r, got)
+        self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1)
+
+    def test_manifest(self):
+        out = os.path.join(self.tmp, "rc")
+        self.assertEqual(self.run_main("--build", self.build, "--out", out)[0], 0)
+        with open(os.path.join(out, "MANIFEST.TXT"), "rb") as f:
+            raw = f.read()
+        self.assertTrue(raw.endswith(b"\r\n"))
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
+        lines = raw.decode("ascii").split("\r\n")[:-1]
+        self.assertEqual(lines[0], "rc manifest: name, size, SHA-256")
+        rows = lines[2:]
+        self.assertEqual(lines[1], "files: %d" % len(rows))
+        self.assertEqual([r.split("\t")[0] for r in rows], sorted(r.split("\t")[0] for r in rows))
+        for r in rows:
+            name, size, h = r.split("\t")
+            with open(os.path.join(out, *name.split("/")), "rb") as f:
+                data = f.read()
+            self.assertEqual(int(size), len(data))
+            self.assertEqual(h, hashlib.sha256(data).hexdigest())
+
+    def test_missing_is_named(self):
+        for r in ("HOSTCTL.EXE", "NT3/OEMSETUP.INF", "RUN-NOTIFY31.TXT", "WKNDIS95.SYS"):
+            p = os.path.join(self.build, *r.split("/"))
+            os.rename(p, p + ".gone")
+            out = os.path.join(self.tmp, "rc")
+            code, so, se = self.run_main("--build", self.build, "--out", out)
+            self.assertEqual(code, 1)
+            self.assertIn(r, se)
+            self.assertFalse(os.path.exists(out))
+            os.rename(p + ".gone", p)
+
+    def test_made_again(self):
+        out = os.path.join(self.tmp, "rc")
+        write(out, "STALE.SYS", b"x")
+        self.assertEqual(self.run_main("--build", self.build, "--out", out)[0], 0)
+        self.assertNotIn("STALE.SYS", self.names(out))
+
+    def test_default_out_is_under_build(self):
+        self.assertEqual(self.run_main("--build", self.build)[0], 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.build, "rc", "MANIFEST.TXT")))
+        # A second run does not take the first run's folder for build output.
+        self.assertEqual(self.run_main("--build", self.build)[0], 0)
+        self.assertNotIn("rc/HOSTCTL.EXE", self.names(os.path.join(self.build, "rc")))
+
+    def test_medium(self):
+        img = os.path.join(self.tmp, "Boot-1.44M.img")
+        with open(img, "wb") as f:
+            f.write(b"\xeb" * 1000)
+        out = os.path.join(self.tmp, "rc")
+        code, so, se = self.run_main("--build", self.build, "--out", out, "--medium", "BOOT98SE.IMG=" + img)
+        self.assertEqual(code, 0, se)
+        with open(os.path.join(out, "BOOT98SE.IMG"), "rb") as f:
+            self.assertEqual(f.read(), b"\xeb" * 1000)
+        with open(os.path.join(out, "MANIFEST.TXT"), newline="") as f:
+            row = [r for r in f.read().split("\r\n") if r.startswith("BOOT98SE.IMG")]
+        self.assertEqual(row, ["BOOT98SE.IMG\t1000\t" + hashlib.sha256(b"\xeb" * 1000).hexdigest()])
+
+    def test_medium_refusals(self):
+        img = os.path.join(self.tmp, "m.img")
+        with open(img, "wb") as f:
+            f.write(b"x")
+        out = os.path.join(self.tmp, "rc")
+        for arg in ("HOSTCTL.EXE=" + img, "WKBUS.INF=" + img, "BOOT98SE.IMG=" + img + ".none", "NOEQUALS",
+                    "a/b.img=" + img):
+            code, so, se = self.run_main("--build", self.build, "--out", out, "--medium", arg)
+            self.assertEqual(code, 1, arg)
+            self.assertFalse(os.path.exists(out), arg)
+
+    def test_out_holds_build(self):
+        code, so, se = self.run_main("--build", self.build, "--out", self.tmp)
+        self.assertEqual(code, 1)
+        code, so, se = self.run_main("--build", self.build, "--out", self.build)
+        self.assertEqual(code, 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.build, "HOSTCTL.EXE")))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
