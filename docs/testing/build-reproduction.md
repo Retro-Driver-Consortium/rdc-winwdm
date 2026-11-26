@@ -109,10 +109,10 @@ The outputs task 0.7 had not built: the three Win16 programs of `build/WIN3`, th
 
 ### 11.1 The command and the tools
 
-In the repository's root:
+With the script and each kit given by its absolute path, from a folder of the build's own, and the build written to a folder outside the tree (the form `README.md`, "Build on Linux", gives, with three groups):
 
 ```
-python src/installer/build_msvc.py --out <build folder> --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt vmm w32
+python <repository>/src/installer/build_msvc.py --out <build folder> --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt vmm w32
 ```
 
 The `nt` group builds the six `.SYS` images that `build_gui.py` copies beside the programs; `vmm` builds the six `.386` images, `fsdiag/WINWDM.386`, `kitload/WINWDM.386` and `libwinwdm-vmm.a`; `w32` runs `build_w32.py`, which builds `WDMWAVE.DLL` and then runs `build_gui.py` for `build/WIN3` and `build/NT3`. The run printed `build_msvc: kitload-check: no release VMM image holds WkVxdLoad; kitload/WINWDM.386 does` and ended `build_msvc: nt, vmm, w32 done`, exit 0.
