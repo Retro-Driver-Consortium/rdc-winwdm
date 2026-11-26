@@ -299,4 +299,92 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
     return rollback ? 0 : -1;
 }
 
+/* The in-use scan (record 0044, section 3.4; question 466): whether any
+ * service under System\CurrentControlSet\Services is still adopted through
+ * the NDIS 5.1 loader stubs, read from each service's Parameters value
+ * WkNdis51Image, which adopt writes and release removes. The operations map
+ * one registry call each; next maps the enumeration's ERROR_NO_MORE_ITEMS
+ * to a clean end and any other failure to -1, and openParameters and
+ * readImage map ERROR_FILE_NOT_FOUND (no Parameters key, no value) to
+ * absent and any other failure to -1, so the scan never takes a key or
+ * value it could not read for free, as NSIS's EnumRegKey could. */
+#define HC_INUSE_NONE 0
+#define HC_INUSE_FOUND 1
+#define HC_INUSE_UNREADABLE 2
+
+typedef struct {
+    void *context;
+    /* The next service name: 1 with NAME (CAPACITY bytes), 0 at the clean
+     * end, -1 unreadable. */
+    int (*next)(void *context, unsigned index, char *name, int capacity);
+    /* Open service NAME: 1 opened, -1 unreadable. */
+    int (*openService)(void *context, const char *name);
+    /* Open Parameters under the service opened by openService: 1 opened,
+     * 0 no Parameters key, -1 unreadable. */
+    int (*openParameters)(void *context);
+    /* WkNdis51Image of that Parameters key: 1 present (VALUE filled), 0 no
+     * value, -1 unreadable. */
+    int (*readImage)(void *context, char *value, int capacity);
+    /* Close what openService and openParameters opened. */
+    void (*closeKeys)(void *context);
+} HcInuse;
+
+/* Appends TEXT to OUT as far as CAPACITY holds, leaving OUT whole when it
+ * does not fit. */
+static void hcAppend(char *out, int capacity, const char *text)
+{
+    size_t a = strlen(out), b = strlen(text);
+    if (a + b + 1 > (size_t)capacity) return;
+    memcpy(out + a, text, b + 1);
+}
+
+/* Walks the services for an adopted miniport. NAMES receives the adopted
+ * services' names, space-separated, as far as they fit; WHAT receives the
+ * first unreadable key or value, or stays empty. The result is
+ * HC_INUSE_NONE when none is left, HC_INUSE_FOUND when one or more remain,
+ * HC_INUSE_UNREADABLE when a key or value could not be read. */
+static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
+                         char *what, int whatCapacity)
+{
+    unsigned index = 0;
+    int found = 0;
+    names[0] = what[0] = 0;
+    for (;;) {
+        char name[256], value[HC_VALUE_CAP];
+        int r = ops->next(ops->context, index, name, sizeof(name));
+        if (r < 0) {
+            hcAppend(what, whatCapacity, "cannot enumerate the services");
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 0) return found ? HC_INUSE_FOUND : HC_INUSE_NONE;
+        r = ops->openService(ops->context, name);
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot open the service key");
+            return HC_INUSE_UNREADABLE;
+        }
+        r = ops->openParameters(ops->context);
+        if (r == 0) { ops->closeKeys(ops->context); ++index; continue; }
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot open Parameters");
+            ops->closeKeys(ops->context);
+            return HC_INUSE_UNREADABLE;
+        }
+        r = ops->readImage(ops->context, value, sizeof(value));
+        ops->closeKeys(ops->context);
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot read WkNdis51Image");
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 1) {
+            if (found) hcAppend(names, namesCapacity, " ");
+            hcAppend(names, namesCapacity, name);
+            found = 1;
+        }
+        ++index;
+    }
+}
+
 #endif

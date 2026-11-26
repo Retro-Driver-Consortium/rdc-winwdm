@@ -4,6 +4,10 @@
  *
  *   HOSTCTL ndis51 adopt SERVICE
  *   HOSTCTL ndis51 release SERVICE
+ *   HOSTCTL ndis51 inuse       print the miniports still adopted through the
+ *                            loader stubs; exit 0 when none is left, 1 when
+ *                            some remain (each named), 2 when a key or value
+ *                            could not be read
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -617,6 +621,85 @@ static int adoptionStubExists(void *context, const char *path)
     return attributes != 0xFFFFFFFF && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+/* The registry operations of hostctl_lib.h's in-use scan on the real
+ * registry. next maps RegEnumKey's ERROR_NO_MORE_ITEMS to the clean end and
+ * any other failure to unreadable; openParameters and readImage map
+ * ERROR_FILE_NOT_FOUND (no Parameters key, no value) to absent and any other
+ * failure to unreadable, so the scan never takes a key or value it could not
+ * read for free, as NSIS's EnumRegKey could. */
+typedef struct { HKEY services, service, parameters; } InuseKeys;
+
+static int inuseNext(void *context, unsigned index, char *name, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    LONG r = RegEnumKey(k->services, index, name, capacity);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_NO_MORE_ITEMS ? 0 : -1;
+}
+
+static int inuseOpenService(void *context, const char *name)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    k->service = NULL;
+    return RegOpenKey(k->services, name, &k->service) == ERROR_SUCCESS ? 1 : -1;
+}
+
+static int inuseOpenParameters(void *context)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    LONG r;
+    k->parameters = NULL;
+    r = RegOpenKey(k->service, "Parameters", &k->parameters);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int inuseReadImage(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->parameters, "WkNdis51Image", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static void inuseCloseKeys(void *context)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    if (k->parameters) { RegCloseKey(k->parameters); k->parameters = NULL; }
+    if (k->service) { RegCloseKey(k->service); k->service = NULL; }
+}
+
+/* HOSTCTL ndis51 inuse: whether any service under System\CurrentControlSet\
+ * Services is still adopted through the NDIS 5.1 loader stubs (record 0044,
+ * section 3.4; question 466). Exit 0 when none is left, 1 when one or more
+ * remain (each name printed), 2 when a key or value could not be read. The
+ * uninstaller runs it before deleting the stubs, since NSIS's EnumRegKey
+ * cannot tell a clean end of the services from a failure. */
+static int ndis51InUse(void)
+{
+    InuseKeys keys;
+    HcInuse ops;
+    char names[4096], what[512];
+    LONG r;
+    int result;
+    memset(&keys, 0, sizeof(keys));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.services);
+    if (r != ERROR_SUCCESS) {
+        printf("ndis51 inuse: cannot open the Services key, error %ld\n", r);
+        return 2;
+    }
+    ops.context = &keys;
+    ops.next = inuseNext;
+    ops.openService = inuseOpenService;
+    ops.openParameters = inuseOpenParameters;
+    ops.readImage = inuseReadImage;
+    ops.closeKeys = inuseCloseKeys;
+    result = HcNdis51InUse(&ops, names, sizeof(names), what, sizeof(what));
+    RegCloseKey(keys.services);
+    if (result == HC_INUSE_FOUND) printf("ndis51 inuse: adopted miniport(s): %s\n", names);
+    else if (result == HC_INUSE_UNREADABLE) printf("ndis51 inuse: %s\n", what);
+    else printf("ndis51 inuse: no adopted miniport remains\n");
+    return result;
+}
+
 static int ndis51(int argc, char **argv)
 {
     AdoptionKeys keys;
@@ -626,8 +709,9 @@ static int ndis51(int argc, char **argv)
     LONG r;
     UINT length;
     int release, result;
+    if (argc == 3 && !stricmp(argv[2], "inuse")) return ndis51InUse();
     if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
-        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n");
+        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n       HOSTCTL ndis51 inuse\n");
         return 2;
     }
     release = !stricmp(argv[2], "release");
@@ -1793,6 +1877,7 @@ static int usage(void)
 {
     printf("HOSTCTL ndis51 adopt SERVICE\n"
            "HOSTCTL ndis51 release SERVICE\n"
+           "HOSTCTL ndis51 inuse\n"
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
