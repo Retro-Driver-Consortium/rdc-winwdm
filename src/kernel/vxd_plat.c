@@ -103,6 +103,15 @@ static VOID readBootTime(VOID)
 
 /* ------------------------------------------------- the pass and timers */
 
+static VOID format(char *line, ULONG size, PCSTR text, ...)
+{
+    va_list arguments;
+    va_start(arguments, text);
+    WkFormat(line, size, text, arguments);
+    va_end(arguments);
+}
+
+
 VOID WkPlatRequestPass(VOID)
 {
     ULONG token = WkPlatDisable();
@@ -117,13 +126,6 @@ VOID WkPlatRequestPass(VOID)
  * means that it was not entered. Each line is read with interrupts masked. */
 extern volatile ULONG WkFsEntries[4], WkFsOther[4], WkFsLast[4];
 static ULONG fsToldOther[4], fsToldEntries[4];
-static VOID format(char *line, ULONG size, PCSTR text, ...)
-{
-    va_list arguments;
-    va_start(arguments, text);
-    WkFormat(line, size, text, arguments);
-    va_end(arguments);
-}
 static VOID tellFs(VOID)
 {
     static const char *const names[4] = { "event", "time-out", "tick", "interrupt" };
@@ -466,6 +468,71 @@ VOID WkPlatFileWorkerWake(VOID)
     if (fileSemaphore) WkVmmSignalSemaphoreNoSwitch(fileSemaphore);
 }
 
+/* ------------------------------ the segment of the chain (record 0007) */
+
+ULONG WK_CDECL WkVmmAllocateGdtSelector(ULONG high, ULONG low, ULONG flags);
+ULONG WK_CDECL WkVmmFreeGdtSelector(ULONG selector, ULONG flags);
+ULONG WK_CDECL WkSehDescribe(ULONG selector, PULONG limit, PULONG access, PULONG head);
+
+/* The selector WINWDM puts in FS while its and hosted code runs, and the
+ * locked page it maps: the chain's head, the stack's base and its lower
+ * limit, NT's TIB's first three doublewords (design record 0007, section 4,
+ * step 2). Zero where no segment is made: on VMM 3.x, or when a service
+ * refuses; the steps that use it are idle then. Read by vxd_plat.asm. */
+ULONG WkSehSelector = 0;
+volatile ULONG *WkSehBlock = 0;
+static ULONG sehPage;
+
+#define WK_SEH_BLOCK_LIMIT 0xfffUL     /* 4 KB less 1, byte granular */
+#define WK_SEH_ACCESS 0x92UL           /* present, ring 0, data, read and write */
+#define WK_SEH_BIG 0x4UL               /* D/B: 32-bit */
+
+/* One data descriptor (the two doublewords _Allocate_GDT_Selector takes,
+ * the high one first), in the processor's layout. */
+static ULONG descriptorHigh(ULONG base)
+{
+    return (base & 0xff000000UL) | (WK_SEH_BIG << 20) | (WK_SEH_ACCESS << 8) | ((base >> 16) & 0xffUL);
+}
+static ULONG descriptorLow(ULONG base) { return (base << 16) | WK_SEH_BLOCK_LIMIT; }
+
+static VOID sehStart(VOID)
+{
+    ULONG handle = 0, physical = 0, selector, limit = 0, access = 0, head = 0;
+    char line[128];
+    volatile ULONG *block = WkVmmPageAllocate(1, PG_SYS, 0, 0, 0, 0, &physical, PAGEFIXED | PAGEZEROINIT, &handle);
+    if (!block) {
+        WkPlatDebug("WINWDM: structured exceptions: no page for the segment\r\n");
+        return;
+    }
+    block[0] = 0xffffffffUL;           /* the chain's end */
+    block[1] = 0;                      /* the stack's base: set at each entry (step 3) */
+    block[2] = 0;                      /* its lower limit: none readable */
+    selector = WkVmmAllocateGdtSelector(descriptorHigh((ULONG)block), descriptorLow((ULONG)block), 0) & 0xffffUL;
+    if (!selector) {
+        WkPlatDebug("WINWDM: structured exceptions: _Allocate_GDT_Selector refused\r\n");
+        WkVmmPageFree(handle, 0);
+        return;
+    }
+    sehPage = handle;
+    WkSehBlock = block;
+    WkSehSelector = selector;
+    if (WkSehDescribe(selector, &limit, &access, &head))
+        format(line, sizeof(line), "WINWDM: structured exceptions: selector %lx, base %lx, limit %lx, access %lx, head %lx\r\n",
+            selector, (ULONG)block, limit, (access >> 8) & 0xffffUL, head);
+    else
+        format(line, sizeof(line), "WINWDM: structured exceptions: selector %lx not readable\r\n", selector);
+    WkPlatDebug(line);
+}
+
+static VOID sehStop(VOID)
+{
+    if (WkSehSelector) WkVmmFreeGdtSelector(WkSehSelector, 0);
+    if (sehPage) WkVmmPageFree(sehPage, 0);
+    WkSehSelector = 0;
+    WkSehBlock = NULL;
+    sehPage = 0;
+}
+
 /* --------------------------------------------- stage 2's entry points */
 
 int WK_CDECL WkStage2Init(void)
@@ -477,6 +544,8 @@ int WK_CDECL WkStage2Init(void)
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
+    /* Windows 95 only: on VMM 3.x the steps of record 0007 stay idle. */
+    if (WkPlatKind() != WK_PLATFORM_3X) sehStart();
     WkSchedInitialize();
     WkObjectCallbacks();
     tickTimeOut = WkVmmSetTimeOut(10, 1);
@@ -530,6 +599,7 @@ void WK_CDECL WkStage2Exit(void)
     tickTimeOut = passTimeOut = passEvent = 0;
     started = FALSE;
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Reset();
+    sehStop();
     WkPlat31Exit();
     WkPlatRestore(token);
 }
