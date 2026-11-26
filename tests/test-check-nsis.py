@@ -121,6 +121,9 @@ class Approximate(unittest.TestCase):
             '  IfErrors kept\n', '')))
         self.assertTrue(cn.approximate_source(section + uninstaller.replace(
             'IfErrors kept\n', 'IfErrors elsewhere\n')))
+        # The write in the Else arm of the Windows 95 test.
+        self.assertTrue(cn.approximate_source(section.replace(
+            '    WriteINIStr $WINDIR\\SYSTEM.INI', '  ${Else}\n    WriteINIStr $WINDIR\\SYSTEM.INI') + uninstaller))
         # The write outside the Windows 95 block, and a second write.
         self.assertTrue(cn.approximate_source(section.replace(
             '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n  ${EndIf}\n',

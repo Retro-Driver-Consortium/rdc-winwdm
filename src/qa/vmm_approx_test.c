@@ -25,6 +25,10 @@ VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info)
     info->Cr4 = 0x200u;                             /* OSFXSR */
 }
 
+static VOID NTAPI stage2Name(VOID) { }
+static const WK_EXPORT stage2[] = { { "KeStageTwo", (PVOID)stage2Name }, { NULL, NULL } };
+static const WK_EXPORT *const tables[] = { stage2, NULL };
+
 typedef VOID (NTAPI *CONVERT)(PLARGE_INTEGER, PLARGE_INTEGER);
 typedef BOOLEAN (NTAPI *FEATURE)(ULONG);
 
@@ -37,9 +41,16 @@ int main(void)
     CHECK(WkApproximateLookup(FALSE, "ExIsProcessorFeaturePresent") == NULL);
     CHECK(WkApproximateLookup(TRUE, "ExSystemTimeToLocalTimeX") == NULL);
     CHECK(WkApproximateLookup(TRUE, "ExSystemTime") == NULL);
-    toLocal = (CONVERT)WkApproximateLookup(TRUE, "ExSystemTimeToLocalTime");
-    toSystem = (CONVERT)WkApproximateLookup(TRUE, "ExLocalTimeToSystemTime");
-    feature = (FEATURE)WkApproximateLookup(TRUE, "ExIsProcessorFeaturePresent");
+    /* The loader's lookup (vxd_lookup.c): the stage-2 names either way, the
+     * three approximations only with the option. */
+    CHECK(WkLoaderLookupTables(tables, FALSE, "KeStageTwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeStageTwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "ExSystemTimeToLocalTime") == NULL);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "ExIsProcessorFeaturePresent") == NULL);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeNone") == NULL);
+    toLocal = (CONVERT)WkLoaderLookupTables(tables, TRUE, "ExSystemTimeToLocalTime");
+    toSystem = (CONVERT)WkLoaderLookupTables(tables, TRUE, "ExLocalTimeToSystemTime");
+    feature = (FEATURE)WkLoaderLookupTables(tables, TRUE, "ExIsProcessorFeaturePresent");
     CHECK(toLocal && toSystem && feature);
     if (toLocal && toSystem && feature) {
         a.QuadPart = 0x01D2345678ABCDEFLL; b.QuadPart = 0;

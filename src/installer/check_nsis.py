@@ -252,7 +252,9 @@ def approximate_source(text):
             # no EndIf between, and the block's EndIf after it.
             at = body.find(write)
             guard = body.rfind('${If} ${IsWin95}', 0, at)
-            if guard < 0 or '${EndIf}' in body[guard:at] or '${EndIf}' not in body[at:]:
+            between = body[guard:at] if guard >= 0 else ''
+            if guard < 0 or '${EndIf}' in between or '${Else}' in between or '${ElseIf}' in between \
+                    or '${EndIf}' not in body[at:]:
                 faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:

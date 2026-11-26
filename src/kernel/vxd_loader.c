@@ -241,19 +241,12 @@ static const WK_MODULE_HOOK loaderModules[] = {
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
-    ULONG t;
     if (!same(module, "ntoskrnl.exe") && !same(module, "hal.dll")) {
         const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(loaderModules) ? WkModuleHookFind(loaderModules, module, same) : NULL;
         return hook ? hook->Lookup(name) : NULL;
     }
-    for (t = 0; stage2Exports[t]; ++t) {
-        const WK_EXPORT *x;
-        for (x = stage2Exports[t]; x->Name; ++x) if (same(x->Name, name)) return x->Address;
-    }
-    /* The opt-in's approximations, after the stage-2 tables and with the
-     * option alone (record 0042, section 3.4). */
     {
-        PVOID a = WkApproximateLookup(WkPlat31WdmOptedIn(), name);
+        PVOID a = WkLoaderLookupTables(stage2Exports, WkPlat31WdmOptedIn(), name);
         if (a) return a;
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
