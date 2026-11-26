@@ -30,7 +30,13 @@
  *    a second new name, under each module; the new names and the duplicate
  *    looked up again (the test table's address, the system's, or none);
  *    _PELDR_RemoveExportTable of each table, and the names looked up once
- *    more.
+ *    more;
+ *  - the Init_Order of WINWDM's own descriptor, as the image holds it;
+ *  - _PELDR_GetModuleHandle of the WDM drivers the three bases carry in
+ *    SYSTEM32\DRIVERS (the USB stack's, PCI.SYS where one exists, the HID,
+ *    streaming, audio and WMI ones) and of ndis.sys, with one ndis.sys name
+ *    (NdisAllocateMemory) looked up: whether drivers NTKERN.VXD loads are
+ *    loaded yet at each point.
  *
  * The services are cdecl with their arguments on the stack (Windows 98
  * DDK, inc/win98/VXDLDR.H: service numbers 8, 0Bh, 0Ch and 0Dh of device
@@ -51,6 +57,11 @@ long WK_CDECL WkPeldrAddExportTable(ULONG *table, const char *module, ULONG func
     ULONG ordinalBase, const char **nameList, const USHORT *ordinals, void **addresses, ULONG list);
 long WK_CDECL WkPeldrRemoveExportTable(ULONG table, ULONG list);
 void WK_CDECL WkPeldrProbe(ULONG phase);
+/* vxd.asm's descriptor (VxD_Desc_Block, Windows 98 DDK VMM.H): DDB_Init_Order
+ * at offset 14h, after DDB_Next, the SDK version, the device number, the
+ * version bytes, the flags and the eight-byte name. */
+extern unsigned char WkDescriptor[];
+#define DDB_INIT_ORDER 0x14
 
 #define COM1 0x3f8
 
@@ -250,12 +261,34 @@ static void registration(const char *moduleName, const char *newName, const char
     }
 }
 
+/* The WDM drivers the 98 first edition, Second Edition and Millennium
+ * Edition bases carry in SYSTEM32\DRIVERS (each base's listing read from
+ * its disk; the USB ones on Millennium Edition alone), and PCI.SYS. */
+static const char *const drivers[] = {
+    "USBD.SYS", "UHCD.SYS", "OPENHCI.SYS", "USBHUB.SYS", "USBCCGP.SYS", "PCI.SYS", "WINACPCI.SYS",
+    "HIDCLASS.SYS", "HIDPARSE.SYS", "HIDUSB.SYS", "SWENUM.SYS", "GAMEENUM.SYS", "UPDATE.SYS", "WDMFS.SYS",
+    "WMIDRV.SYS", "WMILIB.SYS", "KS.SYS", "STREAM.SYS", "PORTCLS.SYS", "KMIXER.SYS", "SYSAUDIO.SYS",
+    "WDMAUD.SYS", "REDBOOK.SYS", "1394BUS.SYS", "OHCI1394.SYS", "TDI.SYS", "TCPIP.SYS"
+};
+
+static void loaded(void)
+{
+    ULONG i, ndis;
+    for (i = 0; i < sizeof(drivers) / sizeof(drivers[0]); ++i) module(drivers[i]);
+    ndis = module("ndis.sys");
+    lookup(ndis, "ndis.sys", "NdisAllocateMemory", "ndis");
+}
+
 void WK_CDECL WkPeldrProbe(ULONG phase)
 {
     ULONG nt, ntUpper, hal;
     phaseName = phase == 1 ? "device-init" : "init-complete";
     head();
     text("start");
+    eol();
+    head();
+    text("WINWDM Init_Order = ");
+    hex(*(ULONG *)(WkDescriptor + DDB_INIT_ORDER));
     eol();
     nt = module("ntoskrnl.exe");
     ntUpper = module("NTOSKRNL.EXE");
@@ -273,6 +306,9 @@ void WK_CDECL WkPeldrProbe(ULONG phase)
         ntForward);
     registration("hal.dll", "KeFlushWriteBuffer", "KeQueryPerformanceCounter", "WkProbeHalName", halRoutine,
         &newMarks[2], halForward);
+    loaded();
+    module("ntoskrnl.exe");
+    module("hal.dll");
     head();
     text("done");
     eol();
