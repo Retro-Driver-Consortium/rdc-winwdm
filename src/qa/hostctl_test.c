@@ -175,6 +175,21 @@ static void imports(void)
     put32(im.bytes + 0x178 + 16, 0x50);
     CHECK(HcImportsModule(im.bytes, 0x250, "stream.sys") == 0);      /* the raw data ends first: a whole file */
 
+    /* Bounds on the work: more sections than a Windows image has, a name with no end, addresses
+     * that would wrap past 32 bits. */
+    build(&im, two, 2);
+    put16(im.bytes + 0x86, 97);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x98 + 104, 0xFFFFFFF0UL);              /* a descriptor that would wrap */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x200 + 12, 0xFFFFFFFCUL);              /* a name that would wrap */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    memset(im.bytes + 0x249, 'a', 300);                      /* a long name: no match, and the compare stops at the shorter name */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+
     build(&im, two, 2);                      /* a table with no terminator stops */
     {
         int i;

@@ -75,6 +75,7 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
     pe = hcU32(image + 0x3C);
     if (pe > size || size - pe < 24 || memcmp(image + pe, "PE\0\0", 4)) return -1;
     count = hcU16(image + pe + 6);
+    if (count > 96) return -1;                              /* the most a Windows image has; bounds the scan */
     optSize = hcU16(image + pe + 20);
     opt = pe + 24;
     if (optSize < 112 || size - opt < optSize || hcU16(image + opt) != 0x10B) return -1;
@@ -87,7 +88,7 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
         unsigned long nameRva = 0, i;
         unsigned c, k;
         int same = 1;
-        if (n >= 1024 || dir + n * 20 < dir) return -1;
+        if (n >= 1024 || dir > 0xFFFFFFFFUL - 20 - n * 20) return -1;
         for (k = 0; k < 20; ++k) {                           /* the whole descriptor must be mapped */
             if (!hcByte(image, size, sections, count, dir + n * 20 + k, &c)) return -1;
             if (k >= 12 && k < 16) nameRva |= (unsigned long)c << ((k - 12) * 8);
@@ -95,7 +96,7 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
         if (!nameRva) return 0;                              /* the terminating descriptor */
         for (i = 0; ; ++i) {
             int a, b;
-            if (i > 0xFFFF || !hcByte(image, size, sections, count, nameRva + i, &c)) return -1;
+            if (i > 255 || nameRva > 0xFFFFFFFFUL - i || !hcByte(image, size, sections, count, nameRva + i, &c)) return -1;
             a = hcLower((int)c);
             b = hcLower((unsigned char)name[i]);
             if (a != b) same = 0;
