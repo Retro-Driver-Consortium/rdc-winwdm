@@ -10,6 +10,7 @@
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
 #include "vxd_tree31.h"
+#include "vxd_seh.h"
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PG_SYS 1
@@ -483,17 +484,6 @@ ULONG WkSehSelector = 0;
 volatile ULONG *WkSehBlock = 0;
 static ULONG sehPage;
 
-#define WK_SEH_BLOCK_LIMIT 0xfffUL     /* 4 KB less 1, byte granular */
-#define WK_SEH_ACCESS 0x92UL           /* present, ring 0, data, read and write */
-#define WK_SEH_BIG 0x4UL               /* D/B: 32-bit */
-
-/* One data descriptor (the two doublewords _Allocate_GDT_Selector takes,
- * the high one first), in the processor's layout. */
-static ULONG descriptorHigh(ULONG base)
-{
-    return (base & 0xff000000UL) | (WK_SEH_BIG << 20) | (WK_SEH_ACCESS << 8) | ((base >> 16) & 0xffUL);
-}
-static ULONG descriptorLow(ULONG base) { return (base << 16) | WK_SEH_BLOCK_LIMIT; }
 
 static VOID sehStart(VOID)
 {
@@ -507,7 +497,7 @@ static VOID sehStart(VOID)
     block[0] = 0xffffffffUL;           /* the chain's end */
     block[1] = 0;                      /* the stack's base: set at each entry (step 3) */
     block[2] = 0;                      /* its lower limit: none readable */
-    selector = WkVmmAllocateGdtSelector(descriptorHigh((ULONG)block), descriptorLow((ULONG)block), 0) & 0xffffUL;
+    selector = WkVmmAllocateGdtSelector(WkSehDescriptorHigh((ULONG)block), WkSehDescriptorLow((ULONG)block), 0) & 0xffffUL;
     if (!selector) {
         WkPlatDebug("WINWDM: structured exceptions: _Allocate_GDT_Selector refused\r\n");
         WkVmmPageFree(handle, 0);

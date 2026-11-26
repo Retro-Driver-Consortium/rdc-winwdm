@@ -140,8 +140,24 @@ int main(void)
     CHECK(scan(&where) == WK_SEH_BAD_IMAGE);
     put32(0x3c, 0xfffffff0);
     CHECK(scan(&where) == WK_SEH_BAD_IMAGE);
+    /* The chain's segment's descriptor (record 0007, step 2): each field
+     * taken back out of the two doublewords as the processor reads them. */
+    {
+        static const unsigned long bases[] = { 0x12345678UL, 0xc13fa000UL, 0x00000000UL, 0xffffffffUL, 0x80ff00a5UL };
+        unsigned i;
+        for (i = 0; i < sizeof(bases) / sizeof(bases[0]); ++i) {
+            unsigned long hi = WkSehDescriptorHigh(bases[i]), lo = WkSehDescriptorLow(bases[i]);
+            unsigned long base = ((lo >> 16) & 0xffffUL) | ((hi & 0xffUL) << 16) | (hi & 0xff000000UL);
+            unsigned long limit = (lo & 0xffffUL) | (hi & 0x000f0000UL);
+            CHECK(base == bases[i]);
+            CHECK(limit == 0xfffUL);
+            CHECK(((hi >> 8) & 0xffUL) == 0x92UL);
+            CHECK(((hi >> 20) & 0xfUL) == 0x4UL);              /* D/B set, G, L and AVL clear */
+            CHECK(hi <= 0xffffffffUL && lo <= 0xffffffffUL);
+        }
+    }
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the load check for structured exceptions: stores at FS:[0] of both address sizes, what is none, "
-           "handler tables, cut images.\n", checks);
+           "handler tables, cut images, the chain's segment's descriptor.\n", checks);
     return 0;
 }
