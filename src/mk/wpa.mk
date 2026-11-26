@@ -65,3 +65,26 @@ build/wknwpap_test: qa/wknwpap_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wknwp
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -DWKN_DOOR_PROTOCOL \
 		-Iqa/wknwpap_host -Iqa/wkndis_host -Indis -Iqa \
 		qa/wknwpap_test.c qa/wkndis_kern.c ndis/wknwpap.c ndis/wkndwpa.c ndis/wknwpa.c -o $@
+
+CHECK_TESTS += build/wpadet_test
+build/wpadet_test: qa/wpadet_test.c wpa/wpadet.c wpa/wpadet.h mk/wpa.mk | build
+	$(CC) -Iwpa -std=c99 -O2 -Wall -Wextra -Werror qa/wpadet_test.c wpa/wpadet.c -o $@
+
+.PHONY: wpadet-alter
+wpadet-alter:
+	python3 qa/wpadet_alter.py
+
+RT_PROGRAMS += build/WPADET.EXE
+build/WPADET.EXE: wpa/wpadet_main.c wpa/wpadet.c wpa/wpadet.h $(RT32) $(RT_CON32) | build
+	$(W32CC) -wx -we -fo=build/wpadet_main.obj wpa/wpadet_main.c
+	$(W32CC) -wx -we -fo=build/wpadet.obj wpa/wpadet.c
+	$(W32_CON) name $@ option map=build/WPADET.map file build/wpadet_main.obj,build/wpadet.obj library $(RT32)
+
+rt-check: build/WPADET.EXE
+
+# Optional until the supplicant programs are supplied by their own build.
+.PHONY: wpa-setup
+wpa-setup: build/DESKTOP/WPA/SETUP.EXE
+build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE
+	mkdir -p build/DESKTOP/WPA
+	makensis installer/wpasetup.nsi

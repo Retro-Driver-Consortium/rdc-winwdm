@@ -1,3 +1,5 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
 Unicode false
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -10,6 +12,11 @@ Var TargetBox
 !include "Sections.nsh"
 Var NdisStarted
 Var NdisHostWritten
+!ifdef WITH_WPA
+Var WpaDescription
+Var WpaFound
+Var WpaFolder
+!endif
 !endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
@@ -26,7 +33,12 @@ SetCompressor zlib
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
 ; images are in the build. Without it the installer offers WDM alone.
 !ifdef WITH_NDIS
+!ifdef WITH_WPA
+; Draft wording, as are the WPA section and its descriptions.
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS."
+!else
 !define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters."
+!endif
 !insertmacro MUI_PAGE_COMPONENTS
 !endif
 Page custom TargetPage TargetLeave
@@ -58,6 +70,10 @@ Function .onInit
   done:
 !ifdef WITH_NDIS
   Call NdisOption
+!ifdef WITH_WPA
+  Call WpaOption
+  Call WpaDetect
+!endif
 !endif
 FunctionEnd
 
@@ -157,6 +173,7 @@ Section "WDM software driver and WINWDM Info"
   ClearErrors
   WriteUninstaller "$INSTDIR\UNINST.EXE"
   CreateShortcut "$DESKTOP\WINWDM Info.lnk" "$INSTDIR\INFO.EXE" "" "$INSTDIR\INFO.EXE" 0
+  WriteRegStr HKLM "${ARP}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\UNINST.EXE"'
   WriteRegStr HKLM "${ARP}" "DisplayIcon" "$INSTDIR\UNINST.EXE,0"
@@ -195,8 +212,7 @@ SectionEnd
 ; to the kit's NDIS folder, for the system's network setup (question 296). On
 ; Windows 95 the host goes beside WINWDM.386, where WINWDM.386 loads it, and
 ; the translator with its INF to the kit's NDIS folder, for the new hardware
-; wizard. Other systems carry an NDIS 5 of their own. The WPA supplicant
-; component (task 6.9) is added under it when that task lands.
+; wizard. Other systems carry an NDIS 5 of their own.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
@@ -253,10 +269,204 @@ Section /o "NDIS layer (optional)" SecNdis
     MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
   ndis_done:
 SectionEnd
+!ifdef WITH_WPA
+; Always off by default. The 98, ME and 2000 protocol doors belong to a
+; later installer, not this desktop installer's NDIS component.
+Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
+  ClearErrors
+  SetOutPath "$INSTDIR\WPA"
+  File "../build/DESKTOP/WPA/SETUP.EXE"
+  IfErrors wpa_failed
+  ExecWait '"$INSTDIR\WPA\SETUP.EXE" /S' $0
+  IfErrors wpa_failed
+  StrCmp $0 0 wpa_done
+  wpa_failed:
+    SetOutPath "$INSTDIR"
+    Delete /REBOOTOK "$INSTDIR\WPA\SETUP.EXE"
+    RMDir /REBOOTOK "$INSTDIR\WPA"
+    MessageBox MB_OK|MB_ICONSTOP \
+      "WPA setup failed. WDM and the installed NDIS layer were kept." /SD IDOK
+    SetErrorLevel 2
+  wpa_done:
+  SetOutPath "$INSTDIR"
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+Function .onSelChange
+  ${IfNot} ${SectionIsSelected} ${SecNdis}
+    !insertmacro UnselectSection ${SecWpa}
+  ${EndIf}
+FunctionEnd
+
+Function WpaOption
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/WPA" $1
+  IfErrors done
+  ${IfNot} ${SectionIsSelected} ${SecNdis}
+    ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
+    StrCmp $2 "" 0 +2
+      StrCpy $2 "$WINDIR\WINWDM"
+    ${If} ${IsNT}
+      IfFileExists "$2\NDIS\OEMSETUP.INF" select
+    ${ElseIf} ${IsWin95}
+      IfFileExists "$2\NDIS\WKNDIS95.INF" select
+    ${EndIf}
+    MessageBox MB_OK|MB_ICONSTOP \
+      "/WPA needs /NDIS or an installed NDIS layer. Nothing was installed." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  select:
+    !insertmacro SelectSection ${SecWpa}
+  done:
+FunctionEnd
+
+; Each probe is a separate file: OIDs in different images cannot combine.
+; Missing or unreadable drivers merely leave the advisory description alone.
+Function WpaProbe
+  Push $0
+  Push $1
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\WPADET.EXE" "$WpaFolder"' $0
+  ${IfNot} ${Errors}
+    ${If} $0 == 0
+      StrCpy $WpaFound 1
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Windows 95 network class keys name their driver in values such as
+; DriverName and DeviceVxDs, sometimes under Ndi. Inspect string values
+; cheaply, splitting file lists, without opening or loading a driver.
+Function WpaClassValues
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $0 0
+  values:
+    ClearErrors
+    EnumRegValue $1 HKLM "$6" $0
+    IfErrors done
+    IntOp $0 $0 + 1
+    ReadRegStr $2 HKLM "$6" "$1"
+    StrCpy $3 ""
+    StrCpy $4 0
+  chars:
+    StrCpy $5 $2 1 $4
+    IntOp $4 $4 + 1
+    StrCmp $5 "" token
+    StrCmp $5 "," token
+    StrCmp $5 ";" token
+    StrCmp $5 '"' token
+    StrCmp $5 " " token
+    StrCpy $3 "$3$5"
+    Goto chars
+  token:
+    StrCpy $1 $3 4 -4
+    StrCmp $1 ".sys" 0 next
+    ${GetFileName} "$3" $1
+    StrCpy $WpaFolder "$SYSDIR\drivers\$1"
+    Call WpaProbe
+    StrCpy $WpaFolder "$SYSDIR\$1"
+    Call WpaProbe
+  next:
+    StrCpy $3 ""
+    StrCmp $5 "" values chars
+  done:
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+Function WpaDetect
+  StrCpy $WpaFound 0
+  StrCpy $WpaDescription "No wireless adapter that can use WPA was found. Tick this to install it for an adapter added later."
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "../build/WPADET.EXE"
+  StrCpy $0 0
+  registry:
+    ${If} ${IsNT}
+      EnumRegKey $1 HKLM "SYSTEM\CurrentControlSet\Services" $0
+      StrCmp $1 "" kit
+      IntOp $0 $0 + 1
+      ReadRegStr $2 HKLM "SYSTEM\CurrentControlSet\Services\$1" "Group"
+      StrCmp $2 "NDIS" 0 registry
+      ReadRegStr $2 HKLM "SYSTEM\CurrentControlSet\Services\$1" "ImagePath"
+      ; A missing ImagePath means the service name with the .SYS suffix.
+      StrCmp $2 "" 0 +2
+        StrCpy $2 "$1.sys"
+      StrCpy $3 $2 1
+      StrCmp $3 '"' 0 +2
+        StrCpy $2 $2 -1 1
+      ${GetFileName} "$2" $1
+      StrCpy $2 $1 4 -4
+      StrCmp $2 ".sys" 0 registry
+      StrCpy $WpaFolder "$SYSDIR\drivers\$1"
+      Call WpaProbe
+    ${ElseIf} ${IsWin95}
+      EnumRegKey $1 HKLM "System\CurrentControlSet\Services\Class\Net" $0
+      StrCmp $1 "" kit
+      IntOp $0 $0 + 1
+      StrCpy $6 "System\CurrentControlSet\Services\Class\Net\$1"
+      Call WpaClassValues
+      StrCpy $6 "$6\Ndi"
+      Call WpaClassValues
+    ${Else}
+      Goto kit
+    ${EndIf}
+    Goto registry
+  kit:
+    ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
+    StrCmp $2 "" 0 +2
+      StrCpy $2 "$WINDIR\WINWDM"
+    FindFirst $0 $1 "$2\NDIS\*.*"
+  files:
+    StrCmp $1 "" finished
+    StrCmp $1 "WKWPA.EXE" next_file
+    StrCmp $1 "WKWPASVC.EXE" next_file
+    StrCpy $WpaFolder "$2\NDIS\$1"
+    Call WpaProbe
+  next_file:
+    FindNext $0 $1
+    Goto files
+  finished:
+    FindClose $0
+    ${If} $WpaFound == 1
+      StrCpy $WpaDescription "A wireless adapter driver that may use WPA was found."
+    ${EndIf}
+FunctionEnd
+!endif
+
 Function NdisCleanup
   ; Take back only the NDIS files; the WDM component stays as installed. The
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
+!ifdef WITH_WPA
+  IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
+    ClearErrors
+    ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
+    IfErrors wpa_keep
+    StrCmp $0 0 wpa_removed
+    wpa_keep:
+      Abort "The supplicant could not be removed. NDIS files were retained."
+  wpa_removed:
+  Delete "$INSTDIR\WPA\UNINST.EXE"
+  Delete "$INSTDIR\WPA\SETUP.EXE"
+  RMDir "$INSTDIR\WPA"
+!endif
   ${If} $NdisHostWritten == "1"
     ${If} ${IsNT}
       Delete "$SYSDIR\drivers\WKNDIS.SYS"
@@ -290,6 +500,20 @@ Function NdisOption
 FunctionEnd
 !endif
 Section "Uninstall"
+!ifdef WITH_WPA
+  IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
+    ClearErrors
+    ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
+    IfErrors wpa_keep
+    StrCmp $0 0 wpa_removed
+    wpa_keep:
+      SetErrorLevel 2
+      Abort "The supplicant could not be removed. The kit was retained."
+  wpa_removed:
+  Delete "$INSTDIR\WPA\UNINST.EXE"
+  Delete "$INSTDIR\WPA\SETUP.EXE"
+  RMDir "$INSTDIR\WPA"
+!endif
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
   close_info:
     FindWindow $0 "WINWDM Info" "WINWDM Info"
