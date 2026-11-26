@@ -100,6 +100,7 @@ The option supplies three names that Windows 95 does not have, as approximations
 The names `WINWDM.386` supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
 
 - **Recovery.** Windows 95 has no level mark. If a start with the option fails, take the line out: start the machine to the start menu's "Command prompt only", edit `SYSTEM.INI`, and remove the `WdmApproximate=1` line, then start Windows again.
+- **`WdmMaxLevel`:** with the option in force, `1.10` and `1.0` lower the reported level; without it, `1.20` and `1.10` are above what is reported and are ignored.
 
 ## The approximate WDM option on Windows 98 and Me
 
@@ -117,4 +118,3 @@ What the option supplies on these systems, each an approximation that does less 
 - **Interrupt lock:** `KeAcquireInterruptSpinLock` masks every interrupt instead of raising to the device's level, and gives back a token for `KeReleaseInterruptSpinLock` rather than the old IRQL alone.
 - **Memory descriptor lists:** `MmAdvanceMdl` refuses an MDL mapped to a system address, and keeps the pages it passes locked until the next start; `MmProtectMdlSystemAddress` protects nothing; the reserved mappings (`MmAllocateMappingAddress` and its three partners) are made only when the driver maps, at another address, and can fail.
 - **Constant answers:** `IoFreeErrorLogEntry` frees nothing (a little pool lost per call); `IoSetStartIoAttributes` is ignored; `IoRequestDeviceEject` (98 first edition) ejects nothing; `PoRegisterSystemState`, `PoUnregisterSystemState` (98 first edition) and `PoSetSystemState` do not tell the power policy; `PoRequestShutdownEvent` gives an event that is never set; `KeRegisterBugCheckCallback` and `CmRegisterCallback` take the routine and never call it; `ZwFlushKey` answers success; `ZwOpenSymbolicLinkObject` finds no link; `ZwSetInformationFile` is not supported; `ObGetObjectSecurity` gives no descriptor; the `IoWMI` names find no data block.
-- **`WdmMaxLevel`:** with the option in force, `1.10` and `1.0` lower the reported level; without it, `1.20` and `1.10` are above what is reported and are ignored.

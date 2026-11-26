@@ -62,6 +62,20 @@ def selftest():
     assert '!insertmacro MUI_PAGE_COMPONENTS' in text
     assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
     assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
+    # A failed install takes back the supplement in every build: the
+    # failure callback outside every conditional block, its call of the
+    # cleanup outside its own.
+    at = text.index('Function .onInstFailed')
+    depth = 0
+    for line in text[:at].splitlines():
+        line = line.strip()
+        if line.startswith('!ifdef') or line.startswith('!ifndef'):
+            depth += 1
+        elif line.startswith('!endif'):
+            depth -= 1
+    assert depth == 0
+    body = text[at:text.index('FunctionEnd', at)]
+    assert 'Call Wdm120Cleanup' in body and body.rfind('!endif') < body.index('Call Wdm120Cleanup')
     print("nsis_option selftest passed")
 
 

@@ -13,7 +13,7 @@ The user documents (`docs/using/install.md`, `docs/using/maximum-level.md`) and 
 - `installer/check_nsis.py`, over the tracked script: the supplement's `StaticVxD` write once, in the option's section, inside its Windows 98 and Me block; the kit's record written in that block before the first of the supplement's files; the uninstaller's removal of the VxD's key, the library, the detectors and the folder under the record's read (absent or not 1 jumping past it) and before the kit's key is removed.
 - `installer/check_nsis.py`, over each compiled installer's `-V4` log: the VxD key written once, in the option's section, as `StaticVxD` naming `WKW120.VXD`; with the option's other checks (the section not selected by default, its one `WdmApproximate` write and its one Windows 95 INI write).
 - `tests/test-check-nsis.py`: the source and log checks above over synthetic inputs, each refusal: the key written outside the block, twice or not at all, the record after the files or missing, the uninstaller's removal without the record, without the folder, or after the key goes; the log's key write outside the section, under another name, or missing. `--dummy` gives a stand-in for each detector image the wildcard `File` line packs.
-- `qa/nsis_option_test.py` (`make check`): the tracked script's section with its Windows 98 and Me block and the library's `File` line, and the option shown on Windows 98 and Me.
+- `qa/nsis_option_test.py` (`make check`): the tracked script's section with its Windows 98 and Me block and the library's `File` line, the option shown on Windows 98 and Me, and the failure callback, which calls the supplement's cleanup, outside every conditional block, so that every build takes the supplement back after a failed install.
 
 ## Altered copies
 
@@ -30,8 +30,9 @@ Each copy is the tree with one change, its check run under a bound of 120 second
 | `desktop.nsi`: the record written after the files | nsis_option_test | yes |
 | `desktop.nsi`: the uninstaller taking the supplement back unrecorded | nsis_option_test | yes |
 | `desktop.nsi`: the option not offered on Me | nsis_option_test | yes |
+| `desktop.nsi`: the supplement's cleanup on failure only in the NDIS build | nsis_option_test | yes |
 
-9 of 9 caught.
+10 of 10 caught.
 
 ## Not run
 

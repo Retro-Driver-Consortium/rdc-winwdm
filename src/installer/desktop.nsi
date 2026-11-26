@@ -611,11 +611,6 @@ Function NdisCleanup
   Delete "$INSTDIR\NDIS\WKNDIS95.SYS"
   RMDir "$INSTDIR\NDIS"
 FunctionEnd
-Function .onInstFailed
-  StrCmp $NdisStarted "1" 0 +2
-    Call NdisCleanup
-  Call Wdm120Cleanup
-FunctionEnd
 Function NdisOption
   ; /NDIS on the command line selects the component, so that an unattended
   ; install (/S) can take it (question 293); without it the component stays
@@ -702,6 +697,15 @@ Function Wdm120Cleanup
   DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
   StrCpy $Wdm120Placed ""
   w120_clean_done:
+FunctionEnd
+; A failed install takes back the NDIS files of the run, when the NDIS
+; component is built, and the supplement of the run, in every build.
+Function .onInstFailed
+!ifdef WITH_NDIS
+  StrCmp $NdisStarted "1" 0 +2
+    Call NdisCleanup
+!endif
+  Call Wdm120Cleanup
 FunctionEnd
 
 Function Wdm120Option
