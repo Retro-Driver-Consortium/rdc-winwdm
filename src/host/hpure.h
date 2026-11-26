@@ -149,4 +149,39 @@ static __inline int WhClassSource(int infNamesIt, int hostPci, unsigned baseClas
     if (infNamesIt) return WH_CLASS_INF;
     return hostPci && baseClass == 0x04 ? WH_CLASS_MEDIA : WH_CLASS_NONE;
 }
+
+/* Whether a mapped image imports ntoskrnl.exe!_except_handler3 by name, in
+ * any of its descriptors of that module, the module's name in any case:
+ * such an image is given the host's whole set of the compiler's handlers in
+ * every descriptor (hload.c; design record 0007, section 4a). importRva is
+ * the import directory's; the image's own bytes are trusted as the loader
+ * trusts them. */
+static __inline unsigned long WhPeU32(const unsigned char *p)
+{
+    return (unsigned long)p[0] | (unsigned long)p[1] << 8 | (unsigned long)p[2] << 16 | (unsigned long)p[3] << 24;
+}
+static __inline int WhPeNameIs(const unsigned char *name, const char *want, int anyCase)
+{
+    for (;; ++name, ++want) {
+        unsigned char a = *name, b = (unsigned char)*want;
+        if (anyCase && a >= 'A' && a <= 'Z') a = (unsigned char)(a + 32);
+        if (a != b) return 0;
+        if (!a) return 1;
+    }
+}
+static __inline int WhSehImageImports(const unsigned char *base, unsigned long importRva)
+{
+    const unsigned char *d;
+    if (!importRva) return 0;
+    for (d = base + importRva; WhPeU32(d + 12); d += 20) {
+        const unsigned char *lookup;
+        unsigned long first = WhPeU32(d) ? WhPeU32(d) : WhPeU32(d + 16);
+        if (!WhPeNameIs(base + WhPeU32(d + 12), "ntoskrnl.exe", 1)) continue;
+        for (lookup = base + first; WhPeU32(lookup); lookup += 4) {
+            unsigned long entry = WhPeU32(lookup);
+            if (!(entry & 0x80000000UL) && WhPeNameIs(base + entry + 2, "_except_handler3", 0)) return 1;
+        }
+    }
+    return 0;
+}
 #endif

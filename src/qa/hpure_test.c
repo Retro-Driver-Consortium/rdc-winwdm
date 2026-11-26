@@ -155,6 +155,73 @@ static void moduleHooks(void)
 }
 
 /* usbd.sys: a file before the host's own table (design record 0024). */
+/* Which images get the host's set of the compiler's handlers (record 0007,
+ * section 4a): an image laid out here, its import directory at 100h, each
+ * descriptor's names after it. */
+static unsigned char image[4096];
+static unsigned long imageAt;
+
+static void put32(unsigned long at, unsigned long v)
+{
+    image[at] = (unsigned char)v; image[at + 1] = (unsigned char)(v >> 8);
+    image[at + 2] = (unsigned char)(v >> 16); image[at + 3] = (unsigned char)(v >> 24);
+}
+
+static unsigned long putText(const char *s)
+{
+    unsigned long at = imageAt;
+    strcpy((char *)image + at, s);
+    imageAt += (unsigned long)strlen(s) + 1;
+    return at;
+}
+
+/* A descriptor of module, naming each of names (a name "#5" is ordinal 5),
+ * its lookup table in OriginalFirstThunk or, with iatOnly, in FirstThunk. */
+static void descriptor(int index, const char *module, const char *const *names, int iatOnly)
+{
+    unsigned long d = 0x100 + 20 * (unsigned long)index, table, i, n = 0;
+    while (names[n]) ++n;
+    table = imageAt;
+    imageAt += 4 * (n + 1);
+    for (i = 0; i < n; ++i) {
+        unsigned long entry;
+        if (names[i][0] == '#') entry = 0x80000000UL | (unsigned long)(names[i][1] - '0');
+        else { entry = imageAt; imageAt += 2; putText(names[i]); }
+        put32(table + 4 * i, entry);
+    }
+    put32(table + 4 * n, 0);
+    put32(d, iatOnly ? 0 : table);
+    put32(d + 12, putText(module));
+    put32(d + 16, table);
+    put32(d + 32, 0);                                   /* the next one's Name, cleared */
+}
+
+static void layout(void) { memset(image, 0, sizeof(image)); imageAt = 0x400; }
+
+static void sehImages(void)
+{
+    static const char *const handler[] = { "_except_handler3", 0 };
+    static const char *const helpers[] = { "_local_unwind2", "_abnormal_termination", 0 };
+    static const char *const both[] = { "DbgPrint", "_except_handler3", "_local_unwind2", 0 };
+    static const char *const old[] = { "_except_handler2", "_local_unwind2", "_abnormal_termination", 0 };
+    static const char *const ordinal[] = { "#3", "DbgPrint", 0 };
+    static const char *const hal[] = { "_except_handler3", 0 };
+    layout(); descriptor(0, "ntoskrnl.exe", both, 0);
+    CHECK(WhSehImageImports(image, 0x100));
+    layout(); descriptor(0, "ntoskrnl.exe", handler, 0); descriptor(1, "NTOSKRNL.EXE", helpers, 0);
+    CHECK(WhSehImageImports(image, 0x100));
+    layout(); descriptor(0, "ntoskrnl.exe", helpers, 0); descriptor(1, "ntoskrnl.exe", handler, 1);
+    CHECK(WhSehImageImports(image, 0x100));
+    layout(); descriptor(0, "hal.dll", helpers, 0); descriptor(1, "NtosKrnl.Exe", handler, 0);
+    CHECK(WhSehImageImports(image, 0x100));
+    layout(); descriptor(0, "ntoskrnl.exe", old, 0);
+    CHECK(!WhSehImageImports(image, 0x100));
+    layout(); descriptor(0, "ntoskrnl.exe", ordinal, 0); descriptor(1, "hal.dll", hal, 0);
+    CHECK(!WhSehImageImports(image, 0x100));
+    layout();
+    CHECK(!WhSehImageImports(image, 0x100) && !WhSehImageImports(image, 0));
+}
+
 static void dependencies(void)
 {
     const unsigned long absent[] = { 0xC000000FUL, 0xC0000034UL, 0xC000003AUL };
@@ -222,6 +289,7 @@ int main(void)
     ownThreads();
     moduleHooks();
     dependencies();
+    sehImages();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */
@@ -231,6 +299,6 @@ int main(void)
     CHECK(WhClassSource(0, 1, 0x0c) == WH_CLASS_NONE && WhClassSource(0, 1, 0x06) == WH_CLASS_NONE);
     CHECK(WhClassSource(0, 0, 0x04) == WH_CLASS_NONE && WhClassSource(0, 0, 0x00) == WH_CLASS_NONE);
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, a device's class.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, a device's class, the images given the compiler's handlers.\n", checks);
     return 0;
 }

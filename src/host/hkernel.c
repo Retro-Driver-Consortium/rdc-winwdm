@@ -817,14 +817,6 @@ PVOID WhSehRoutine(const char *name)
     return NULL;
 }
 
-BOOLEAN WhSehImports(PUCHAR base, PULONG lookup)
-{
-    for (; *lookup; ++lookup)
-        if (!(*lookup & IMAGE_ORDINAL_FLAG32) && !crtStrcmp((const char *)(base + *lookup + 2), "_except_handler3"))
-            return TRUE;
-    return FALSE;
-}
-
 const WH_EXPORT WhKernelOverride[] = {
     E("IoCreateDevice", WhIoCreateDevice),
     E("IoDeleteDevice", WhIoDeleteDevice),

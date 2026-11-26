@@ -238,31 +238,40 @@ static void testLocalStop(void)
     check(!strcmp(trail, "db"), "local unwind at -1: nothing more");
 }
 
-/* A termination handler that looks at the chain while it runs. */
-static WK_SEH_REG *headInFinally;
-static long finLook(unsigned long ebp) { (void)ebp; headInFinally = head; step('L'); return 0; }
+/* A termination handler that looks at the chain while it runs, the local
+ * unwind's registration live: what it finds is kept here and checked after. */
+static FRAME *lookFrame;
+static int liveShape, liveSearch, liveUnwind, liveExit;
+static long finLook(unsigned long ebp)
+{
+    WK_SEH_LOCAL *local = (WK_SEH_LOCAL *)head;
+    RECORD search = { 1, 0 }, unwinding = { 1, WK_SEH_UNWINDING }, exiting = { 1, WK_SEH_EXIT_UNWIND };
+    void *dispatcher = NULL;
+    (void)ebp;
+    liveShape = local != NULL && local->Reg.Handler == (void *)WkSehLocalUnwindHandler && local->Unwound == &lookFrame->Reg &&
+                local->Reg.Next == &lookFrame->Reg.Reg;
+    liveSearch = WkSehLocalUnwindHandler(&search, local, NULL, &dispatcher) == WK_SEH_CONTINUE_SEARCH && dispatcher == NULL;
+    liveUnwind = WkSehLocalUnwindHandler(&unwinding, local, NULL, &dispatcher) == WK_SEH_COLLIDED && dispatcher == local;
+    dispatcher = NULL;
+    liveExit = WkSehLocalUnwindHandler(&exiting, local, NULL, &dispatcher) == WK_SEH_COLLIDED && dispatcher == local;
+    step('L');
+    return 0;
+}
 
 static void testLocalFrame(void)
 {
     static WK_SEH_SCOPE one[1];
     FRAME f;
-    WK_SEH_LOCAL *local;
-    RECORD search = { 1, 0 }, unwinding = { 1, WK_SEH_UNWINDING };
-    void *dispatcher = NULL;
     one[0].Previous = -1; one[0].Filter = NULL; one[0].Handler = (void *)finLook;
     setUp(&f, one, 0);
+    lookFrame = &f;
+    liveShape = liveSearch = liveUnwind = liveExit = 0;
     _local_unwind2(&f.Reg, -1);
-    local = (WK_SEH_LOCAL *)headInFinally;
-    check(local != NULL && local->Reg.Handler == (void *)WkSehLocalUnwindHandler && local->Unwound == &f.Reg &&
-          local->Reg.Next == &f.Reg.Reg, "a finally run by the local unwind sees its registration at the head, naming the routine");
-    check(WkSehLocalUnwindHandler(&search, local, NULL, &dispatcher) == WK_SEH_CONTINUE_SEARCH && dispatcher == NULL,
-          "the local unwind's registration: a dispatch searches on");
-    check(WkSehLocalUnwindHandler(&unwinding, local, NULL, &dispatcher) == WK_SEH_COLLIDED && dispatcher == local,
-          "the local unwind's registration: an unwind collides, given that registration");
-    unwinding.Flags = WK_SEH_EXIT_UNWIND;
-    dispatcher = NULL;
-    check(WkSehLocalUnwindHandler(&unwinding, local, NULL, &dispatcher) == WK_SEH_COLLIDED && dispatcher == local,
-          "the local unwind's registration: an exit unwind collides too");
+    check(!strcmp(trail, "L"), "the finally ran");
+    check(liveShape, "a finally run by the local unwind sees its registration at the head, naming the routine");
+    check(liveSearch, "the local unwind's registration: a dispatch searches on");
+    check(liveUnwind, "the local unwind's registration: an unwind collides, given that registration");
+    check(liveExit, "the local unwind's registration: an exit unwind collides too");
 }
 
 int main(void)

@@ -5,9 +5,14 @@
  * line, the order of what ran against the order the compiler's own handlers
  * give under the system's own dispatcher (src/qa/sehw32.c, sehcrt.exe), then
  * "WKSEHC: N checks, M failed". WKSEHC.SYS raises only (ExRaiseStatus and
- * RtlRaiseException); WKSEHF.SYS (WK_SEHC_FAULTS) adds faults: a write to
- * address 0 in a routine's body, in a callee, inside a handler and at
- * DISPATCH_LEVEL.
+ * RtlRaiseException), one raise at DISPATCH_LEVEL among them; WKSEHF.SYS
+ * (WK_SEHC_FAULTS) adds faults: a write to address 0 in a routine's body, in
+ * a callee and inside a handler (on NT a fault at DISPATCH_LEVEL is a bug
+ * check, not an exception, so none is taken there).
+ * Where the system's RtlRaiseException cannot raise a continuable exception
+ * (the driver host's on NT 3.1, which has only ExRaiseStatus to raise with),
+ * the continue case finds STATUS_NONCONTINUABLE_EXCEPTION instead, which an
+ * outer handler here takes; the line says so and it is not counted.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -80,13 +85,27 @@ static void raised(void)
     expect("raise, execute handler", "tfhe");
 }
 
-static void continued(void)
+static void continuedInside(void)
 {
     __try {
         raiseContinuable(CODE_A);
         step('c');
     } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_CONTINUE_EXECUTION, 'f')) {
         step('X');
+    }
+}
+
+static void continued(void)
+{
+    __try {
+        continuedInside();
+    } __except (filterOf(GetExceptionCode(), STATUS_NONCONTINUABLE_EXCEPTION, EXCEPTION_EXECUTE_HANDLER, 'N')) {
+    }
+    if (same(trail, "ffN")) {
+        DbgPrint(NAME ": note continue execution: the raise was not continuable on this system (ffN: the filter asked again for STATUS_NONCONTINUABLE_EXCEPTION, which it passes on); not counted\n");
+        trailAt = 0;
+        trail[0] = 0;
+        return;
     }
     expect("continue execution", "fc");
 }
@@ -302,24 +321,25 @@ static void faultInHandler(void)
     expect("fault inside a handler", "fhog");
 }
 
-static void faultAtDispatch(void)
+#endif
+
+static void raiseAtDispatch(void)
 {
     KIRQL old, seen = PASSIVE_LEVEL;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     __try {
         step('t');
-        *nowhere = 4;
-    } __except (filterOf(GetExceptionCode(), STATUS_ACCESS_VIOLATION, EXCEPTION_EXECUTE_HANDLER, 'f')) {
+        ExRaiseStatus(CODE_A);
+    } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_EXECUTE_HANDLER, 'f')) {
         seen = KeGetCurrentIrql();
         step('h');
     }
     KeLowerIrql(old);
-    expect("fault at DISPATCH_LEVEL", "tfh");
+    expect("raise at DISPATCH_LEVEL", "tfh");
     ++checks;
     if (seen != DISPATCH_LEVEL) ++failed;
     DbgPrint(NAME ": %s the handler ran at IRQL %u\n", seen == DISPATCH_LEVEL ? "ok  " : "FAIL", (unsigned)seen);
 }
-#endif
 
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (void)driver; (void)pdo; return STATUS_SUCCESS; }
 
@@ -341,11 +361,11 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     nested();
     collided();
     caughtInFinally();
+    raiseAtDispatch();
 #ifdef WK_SEHC_FAULTS
     faulted();
     faultInCallee();
     faultInHandler();
-    faultAtDispatch();
 #endif
     DbgPrint(NAME ": %d checks, %d failed\n", checks, failed);
     return STATUS_SUCCESS;
