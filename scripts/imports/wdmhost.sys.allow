@@ -30,6 +30,7 @@ ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAllocateAdapterChannel
 ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoAllocateMdl
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
 ntoskrnl.exe!IoCallDriver
 ntoskrnl.exe!IoCompleteRequest
 ntoskrnl.exe!IoConnectInterrupt
@@ -51,6 +52,7 @@ ntoskrnl.exe!IoReportResourceUsage
 ntoskrnl.exe!KeAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KeBugCheckEx
 ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeGetCurrentThread
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeSemaphore
