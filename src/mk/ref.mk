@@ -12,7 +12,7 @@ CHECK_TESTS += build/portcls_dispatch_test
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
 
-MSVC_IMAGES += build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
+MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
 
 build/USB/USBD.SYS: build/USBD.SYS
 	mkdir -p build/USB
