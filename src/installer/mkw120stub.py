@@ -150,14 +150,14 @@ def generate(native, usbd_exp, usbd, out):
 
     overrides = list(OVERRIDE_NAMES)
     for name in overrides:
-        lines.append("__declspec(dllimport) void %s(void);" % name)
+        lines.append("__declspec(dllimport) void __cdecl %s(void);" % name)
     lines += ["", "const WKPB_ENTRY Wk120Overrides[] = {"]
     lines += ['    { "%s", (void *)&%s },' % (n, n) for n in overrides]
     lines += ["};", "const unsigned long Wk120OverrideCount = sizeof(Wk120Overrides) / sizeof(Wk120Overrides[0]);", ""]
 
     supplement = supplement_names(native)
     for name in supplement:
-        lines.append("__declspec(dllimport) void %s(void);" % name)
+        lines.append("__declspec(dllimport) void __cdecl %s(void);" % name)
     lines += ["", "const WKPB_ENTRY Wk120Supplement[] = {"]
     lines += ['    { "%s", (void *)&%s },' % (n, n) for n in supplement]
     lines += ["};", "const unsigned long Wk120SupplementCount = sizeof(Wk120Supplement) / sizeof(Wk120Supplement[0]);", ""]

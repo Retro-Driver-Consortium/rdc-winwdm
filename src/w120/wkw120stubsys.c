@@ -10,31 +10,31 @@
  */
 #include "../kernel/pebind.h"
 
-__declspec(dllimport) void IoIsWdmVersionAvailable(void);
-__declspec(dllimport) void MmGetSystemRoutineAddress(void);
-__declspec(dllimport) void IoConnectInterrupt(void);
-__declspec(dllimport) void IoDisconnectInterrupt(void);
-__declspec(dllimport) void KeAcquireInterruptSpinLock(void);
-__declspec(dllimport) void KeReleaseInterruptSpinLock(void);
-__declspec(dllimport) void IoStartPacket(void);
-__declspec(dllimport) void IoStartNextPacket(void);
-__declspec(dllimport) void IoStartNextPacketByKey(void);
-__declspec(dllimport) void KeInitializeDeviceQueue(void);
-__declspec(dllimport) void KeInsertDeviceQueue(void);
-__declspec(dllimport) void KeInsertByKeyDeviceQueue(void);
-__declspec(dllimport) void KeRemoveDeviceQueue(void);
-__declspec(dllimport) void KeRemoveByKeyDeviceQueue(void);
-__declspec(dllimport) void KeRemoveEntryDeviceQueue(void);
-__declspec(dllimport) void KeRemoveByKeyDeviceQueueIfBusy(void);
-__declspec(dllimport) void IoSetStartIoAttributes(void);
-__declspec(dllimport) void IoDeleteDevice(void);
-__declspec(dllimport) void IoAllocateErrorLogEntry(void);
-__declspec(dllimport) void IoWriteErrorLogEntry(void);
-__declspec(dllimport) void IoFreeErrorLogEntry(void);
-__declspec(dllimport) void MmUnlockPages(void);
-__declspec(dllimport) void MmUnmapLockedPages(void);
-__declspec(dllimport) void IoFreeMdl(void);
-__declspec(dllimport) void MmAdvanceMdl(void);
+__declspec(dllimport) void __cdecl IoIsWdmVersionAvailable(void);
+__declspec(dllimport) void __cdecl MmGetSystemRoutineAddress(void);
+__declspec(dllimport) void __cdecl IoConnectInterrupt(void);
+__declspec(dllimport) void __cdecl IoDisconnectInterrupt(void);
+__declspec(dllimport) void __cdecl KeAcquireInterruptSpinLock(void);
+__declspec(dllimport) void __cdecl KeReleaseInterruptSpinLock(void);
+__declspec(dllimport) void __cdecl IoStartPacket(void);
+__declspec(dllimport) void __cdecl IoStartNextPacket(void);
+__declspec(dllimport) void __cdecl IoStartNextPacketByKey(void);
+__declspec(dllimport) void __cdecl KeInitializeDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeInsertDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeInsertByKeyDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeRemoveDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeRemoveByKeyDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeRemoveEntryDeviceQueue(void);
+__declspec(dllimport) void __cdecl KeRemoveByKeyDeviceQueueIfBusy(void);
+__declspec(dllimport) void __cdecl IoSetStartIoAttributes(void);
+__declspec(dllimport) void __cdecl IoDeleteDevice(void);
+__declspec(dllimport) void __cdecl IoAllocateErrorLogEntry(void);
+__declspec(dllimport) void __cdecl IoWriteErrorLogEntry(void);
+__declspec(dllimport) void __cdecl IoFreeErrorLogEntry(void);
+__declspec(dllimport) void __cdecl MmUnlockPages(void);
+__declspec(dllimport) void __cdecl MmUnmapLockedPages(void);
+__declspec(dllimport) void __cdecl IoFreeMdl(void);
+__declspec(dllimport) void __cdecl MmAdvanceMdl(void);
 
 const WKPB_ENTRY Wk120Overrides[] = {
     { "IoIsWdmVersionAvailable", (void *)&IoIsWdmVersionAvailable },
@@ -65,26 +65,26 @@ const WKPB_ENTRY Wk120Overrides[] = {
 };
 const unsigned long Wk120OverrideCount = sizeof(Wk120Overrides) / sizeof(Wk120Overrides[0]);
 
-__declspec(dllimport) void ExVerifySuite(void);
-__declspec(dllimport) void InterlockedPopEntrySList(void);
-__declspec(dllimport) void InterlockedPushEntrySList(void);
-__declspec(dllimport) void IoCsqInitialize(void);
-__declspec(dllimport) void IoCsqInsertIrp(void);
-__declspec(dllimport) void IoCsqRemoveIrp(void);
-__declspec(dllimport) void IoCsqRemoveNextIrp(void);
-__declspec(dllimport) void IoForwardIrpSynchronously(void);
-__declspec(dllimport) void IoSetCompletionRoutineEx(void);
-__declspec(dllimport) void KeGetRecommendedSharedDataAlignment(void);
-__declspec(dllimport) void ObDereferenceSecurityDescriptor(void);
-__declspec(dllimport) void ObLogSecurityDescriptor(void);
-__declspec(dllimport) void ObReferenceSecurityDescriptor(void);
-__declspec(dllimport) void RtlClearBit(void);
-__declspec(dllimport) void RtlCopyMemory(void);
-__declspec(dllimport) void RtlHashUnicodeString(void);
-__declspec(dllimport) void RtlInt64ToUnicodeString(void);
-__declspec(dllimport) void RtlPrefetchMemoryNonTemporal(void);
-__declspec(dllimport) void RtlSetBit(void);
-__declspec(dllimport) void RtlTestBit(void);
+__declspec(dllimport) void __cdecl ExVerifySuite(void);
+__declspec(dllimport) void __cdecl InterlockedPopEntrySList(void);
+__declspec(dllimport) void __cdecl InterlockedPushEntrySList(void);
+__declspec(dllimport) void __cdecl IoCsqInitialize(void);
+__declspec(dllimport) void __cdecl IoCsqInsertIrp(void);
+__declspec(dllimport) void __cdecl IoCsqRemoveIrp(void);
+__declspec(dllimport) void __cdecl IoCsqRemoveNextIrp(void);
+__declspec(dllimport) void __cdecl IoForwardIrpSynchronously(void);
+__declspec(dllimport) void __cdecl IoSetCompletionRoutineEx(void);
+__declspec(dllimport) void __cdecl KeGetRecommendedSharedDataAlignment(void);
+__declspec(dllimport) void __cdecl ObDereferenceSecurityDescriptor(void);
+__declspec(dllimport) void __cdecl ObLogSecurityDescriptor(void);
+__declspec(dllimport) void __cdecl ObReferenceSecurityDescriptor(void);
+__declspec(dllimport) void __cdecl RtlClearBit(void);
+__declspec(dllimport) void __cdecl RtlCopyMemory(void);
+__declspec(dllimport) void __cdecl RtlHashUnicodeString(void);
+__declspec(dllimport) void __cdecl RtlInt64ToUnicodeString(void);
+__declspec(dllimport) void __cdecl RtlPrefetchMemoryNonTemporal(void);
+__declspec(dllimport) void __cdecl RtlSetBit(void);
+__declspec(dllimport) void __cdecl RtlTestBit(void);
 
 const WKPB_ENTRY Wk120Supplement[] = {
     { "ExVerifySuite", (void *)&ExVerifySuite },

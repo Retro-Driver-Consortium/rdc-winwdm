@@ -739,7 +739,7 @@ class Build:
         for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD'])):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
-            objs.append(self.wkw120stub_aliases(bool(suffix)))
+            objs.append(self.wkw120stub_aliases(suffix == 'u'))
             libs = [os.path.join(self.out, 'W120', 'WKW120.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'hal.lib')]
