@@ -65,38 +65,111 @@ void random_mark_pool_ready(void)
 
 /* ------------------------------------------------------------------- eloop */
 
-/* The handshake is driven synchronously here; no timer is ever due. */
+/* Deferred state-machine work uses zero-delay timers even on a lossless
+ * wire. Keep delayed timers too, so cancellation has the normal semantics;
+ * pumping never sleeps or advances time to force a retransmission. */
+#define TEST_TIMEOUTS_MAX 128
+static struct test_timeout {
+	eloop_timeout_handler handler;
+	void *eloop_data;
+	void *user_data;
+	struct os_reltime due;
+} test_timeouts[TEST_TIMEOUTS_MAX];
+
 int eloop_register_timeout(unsigned int secs, unsigned int usecs,
 			   eloop_timeout_handler handler, void *eloop_data,
 			   void *user_data)
 {
-	(void) secs;
-	(void) usecs;
-	(void) handler;
-	(void) eloop_data;
-	(void) user_data;
-	return 0;
+	int i;
+
+	for (i = 0; i < TEST_TIMEOUTS_MAX; i++) {
+		struct test_timeout *t = &test_timeouts[i];
+
+		if (t->handler)
+			continue;
+		if (os_get_reltime(&t->due) < 0)
+			return -1;
+		t->due.sec += secs + usecs / 1000000;
+		t->due.usec += usecs % 1000000;
+		if (t->due.usec >= 1000000) {
+			t->due.sec++;
+			t->due.usec -= 1000000;
+		}
+		t->handler = handler;
+		t->eloop_data = eloop_data;
+		t->user_data = user_data;
+		return 0;
+	}
+	return -1;
 }
 
 int eloop_cancel_timeout(eloop_timeout_handler handler, void *eloop_data,
 			 void *user_data)
 {
-	(void) handler;
-	(void) eloop_data;
-	(void) user_data;
-	return 0;
+	int i, n = 0;
+
+	for (i = 0; i < TEST_TIMEOUTS_MAX; i++) {
+		struct test_timeout *t = &test_timeouts[i];
+
+		if (t->handler == handler &&
+		    (eloop_data == ELOOP_ALL_CTX || t->eloop_data == eloop_data) &&
+		    (user_data == ELOOP_ALL_CTX || t->user_data == user_data)) {
+			t->handler = NULL;
+			n++;
+		}
+	}
+	return n;
 }
 
 int eloop_deplete_timeout(unsigned int secs, unsigned int usecs,
 			   eloop_timeout_handler handler, void *eloop_data,
 			   void *user_data)
 {
-	(void) secs;
-	(void) usecs;
-	(void) handler;
-	(void) eloop_data;
-	(void) user_data;
+	struct os_reltime now, due;
+	int i;
+
+	if (os_get_reltime(&now) < 0)
+		return -1;
+	due = now;
+	due.sec += secs + usecs / 1000000;
+	due.usec += usecs % 1000000;
+	if (due.usec >= 1000000) {
+		due.sec++;
+		due.usec -= 1000000;
+	}
+	for (i = 0; i < TEST_TIMEOUTS_MAX; i++) {
+		struct test_timeout *t = &test_timeouts[i];
+
+		if (t->handler == handler && t->eloop_data == eloop_data &&
+		    t->user_data == user_data) {
+			if (!os_reltime_before(&due, &t->due))
+				return 0;
+			t->due = due;
+			return 1;
+		}
+	}
 	return -1;
+}
+
+static int run_timeout(void)
+{
+	struct os_reltime now;
+	struct test_timeout t;
+	int i, first = -1;
+
+	if (os_get_reltime(&now) < 0)
+		return 0;
+	for (i = 0; i < TEST_TIMEOUTS_MAX; i++)
+		if (test_timeouts[i].handler &&
+		    (first < 0 || os_reltime_before(&test_timeouts[i].due,
+						  &test_timeouts[first].due)))
+			first = i;
+	if (first < 0 || os_reltime_before(&now, &test_timeouts[first].due))
+		return 0;
+	t = test_timeouts[first];
+	test_timeouts[first].handler = NULL;
+	t.handler(t.eloop_data, t.user_data);
+	return 1;
 }
 
 /* ----------------------------------------------------------- PMKSA cache */
@@ -273,7 +346,8 @@ static void record_auth_key(struct wpa_test_rig *rig, enum wpa_alg alg,
 		os_memcpy(k->addr, addr, ETH_ALEN);
 	k->key_idx = idx;
 	k->set_tx = 0;
-	os_memcpy(k->key, key, key_len);
+	if (key_len)
+		os_memcpy(k->key, key, key_len);
 	k->key_len = key_len;
 	k->key_flag = key_flag;
 	k->vlan_id = vlan_id;
@@ -294,7 +368,8 @@ static void record_sta_key(struct wpa_test_rig *rig, enum wpa_alg alg,
 		os_memcpy(k->addr, addr, ETH_ALEN);
 	k->key_idx = key_idx;
 	k->set_tx = set_tx;
-	os_memcpy(k->key, key, key_len);
+	if (key_len)
+		os_memcpy(k->key, key, key_len);
 	k->key_len = key_len;
 	k->key_flag = key_flag;
 	k->vlan_id = 0;
@@ -389,8 +464,9 @@ static int auth_get_seqnum(void *ctx, const u8 *addr, int idx, u8 *seq)
 	(void) ctx;
 	(void) addr;
 	(void) idx;
-	(void) seq;
-	return -1;
+	/* No data frames have been sent on the in-memory wire. */
+	os_memset(seq, 0, WPA_KEY_RSC_LEN);
+	return 0;
 }
 
 static int auth_send_eapol(void *ctx, const u8 *addr, const u8 *data,
@@ -585,8 +661,9 @@ static int sta_set_key(void *ctx, int link_id, enum wpa_alg alg,
 
 static void *sta_get_network_ctx(void *ctx)
 {
-	(void) ctx;
-	return NULL;
+	/* A NULL network makes upstream discard message 1 as missing SSID
+	 * configuration. The rig is the identity of this one PSK network. */
+	return ctx;
 }
 
 static int sta_get_bssid(void *ctx, u8 *bssid)
@@ -840,6 +917,10 @@ int wpa_test_rig_start(struct wpa_test_rig *rig)
 
 void wpa_test_rig_deinit(struct wpa_test_rig *rig)
 {
+	if (rig->auth_sm) {
+		wpa_auth_sta_deinit(rig->auth_sm);
+		rig->auth_sm = NULL;
+	}
 	if (rig->sta) {
 		wpa_sm_deinit(rig->sta);
 		rig->sta = NULL;
@@ -871,6 +952,8 @@ int wpa_test_rig_pump(struct wpa_test_rig *rig, int steps)
 					rig->to_sta_len, FRAME_NOT_ENCRYPTED);
 			did = 1;
 		}
+		if (!did)
+			did = run_timeout();
 		if (!did)
 			break;
 		n++;

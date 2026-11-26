@@ -108,8 +108,8 @@ int wpa_test_rig_start(struct wpa_test_rig *rig);
 /* Tear the rig down. */
 void wpa_test_rig_deinit(struct wpa_test_rig *rig);
 
-/* Deliver pending frames back and forth until neither side has one; at most
- * steps frames are delivered. Returns the number delivered. */
+/* Pump pending frames and due timers until idle, without waiting for future
+ * timers. At most steps iterations run; return the number of active ones. */
 int wpa_test_rig_pump(struct wpa_test_rig *rig, int steps);
 
 /* Force the supplicant's SNonce, for the recorded exchanges' replay. */

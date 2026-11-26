@@ -25,7 +25,8 @@ SRC = os.path.dirname(HERE)
 UP = os.path.join(SRC, "wpa", "upstream", "src")
 
 # (name, what it alters, file under src/, text, its replacement); each text
-# occurs once in the file.
+# occurs once in the file. The MIC copy keeps the initial TPTK validation
+# and promotion, then bypasses validation of an established PTK's frames.
 COPIES = [
     ("m3-replay-counter", "the supplicant's message 3 replay counter check removed",
      "rsn_supp/wpa.c",
@@ -35,7 +36,8 @@ COPIES = [
      "if (sm->ptk.installed ||", "if (0 ||"),
     ("m3-mic", "the MIC check of message 3 removed",
      "rsn_supp/wpa.c",
-     "int ok = 0;", "int ok = 0; return 0;"),
+     "int ok = 0;",
+     "int ok = 0; if (sm->ptk_set && !sm->tptk_set) return 0;"),
     ("gtk-install-skip", "the GTK install skipped",
      "rsn_supp/wpa.c",
      "const u8 *_gtk = gd->gtk;", "const u8 *_gtk = gd->gtk; return 0;"),
@@ -52,12 +54,13 @@ SOURCES = [
     "crypto/sha1.c", "crypto/sha1-internal.c", "crypto/sha1-pbkdf2.c",
     "crypto/sha1-prf.c", "crypto/md5.c", "crypto/md5-internal.c",
     "crypto/rc4.c", "crypto/aes-internal.c", "crypto/aes-internal-dec.c",
-    "crypto/aes-unwrap.c", "crypto/aes-omac1.c", "crypto/sha256.c",
+    "crypto/aes-unwrap.c", "crypto/aes-omac1.c", "crypto/aes-wrap.c",
+    "crypto/aes-internal-enc.c", "crypto/sha256.c",
     "crypto/sha256-internal.c", "crypto/sha256-prf.c",
     "utils/common.c", "utils/wpa_debug.c", "utils/os_unix.c", "utils/wpabuf.c",
 ]
 DEFS = ["-DCONFIG_CRYPTO_INTERNAL", "-DINTERNAL_SHA1", "-DINTERNAL_MD5",
-        "-DINTERNAL_AES"]
+        "-DINTERNAL_AES", "-DCONFIG_TESTING_OPTIONS"]
 
 
 def build_and_run(cc, up, work):
@@ -72,7 +75,8 @@ def build_and_run(cc, up, work):
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         return None, r.stderr
-    r = subprocess.run([exe], capture_output=True, text=True)
+    r = subprocess.run([exe], cwd=SRC, capture_output=True, text=True,
+                       timeout=60)
     return r.returncode, r.stdout
 
 

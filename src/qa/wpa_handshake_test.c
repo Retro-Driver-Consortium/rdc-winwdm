@@ -12,6 +12,7 @@
  */
 #include "utils/includes.h"
 #include "utils/common.h"
+#include "utils/wpa_debug.h"
 #include "common/wpa_common.h"
 #include "common/eapol_common.h"
 #include "crypto/sha1.h"
@@ -44,7 +45,9 @@ static const struct wpa_test_key *find_key(const struct wpa_test_key *keys,
 	int i;
 
 	for (i = n - 1; i >= 0; i--)
-		if ((keys[i].key_flag & flag) == flag)
+		/* Upstream also calls set_key with ALG_NONE to delete a key. */
+		if (keys[i].alg != WPA_ALG_NONE && keys[i].key_len &&
+		    (keys[i].key_flag & flag) == flag)
 			return &keys[i];
 	return NULL;
 }
@@ -93,15 +96,28 @@ static int sta_group_count(const struct wpa_test_rig *rig)
 	return n;
 }
 
-/* The two sides' temporal keys (the part each sets) are the same bytes. */
+/* Upstream swaps the station's TKIP Michael TX/RX keys for the driver's
+ * direction, in both the PTK and the GTK; compare the corresponding keys. */
+static int temporal_equal(const struct wpa_test_key *a,
+			  const struct wpa_test_key *s)
+{
+	if (!a || !s || a->alg != s->alg || a->key_len != s->key_len)
+		return 0;
+	if (a->alg != WPA_ALG_TKIP)
+		return os_memcmp(a->key, s->key, a->key_len) == 0;
+	return a->key_len == 32 &&
+		os_memcmp(a->key, s->key, 16) == 0 &&
+		os_memcmp(a->key + 16, s->key + 24, 8) == 0 &&
+		os_memcmp(a->key + 24, s->key + 16, 8) == 0;
+}
+
+/* The two sides' temporal keys (the part each sets) agree. */
 static int pairwise_equal(const struct wpa_test_rig *rig)
 {
 	const struct wpa_test_key *a = auth_pairwise(rig);
 	const struct wpa_test_key *s = sta_pairwise(rig);
 
-	if (!a || !s || a->key_len != s->key_len)
-		return 0;
-	return os_memcmp(a->key, s->key, a->key_len) == 0;
+	return temporal_equal(a, s);
 }
 
 /* The group keys are the same bytes, the supplicant's TKIP MIC keys being
@@ -210,7 +226,7 @@ static int read_record(u8 frames[4][WPA_TEST_FRAME_MAX], size_t lens[4])
 /* A supplicant alone, set up as the CCMP handshake's station, its SNonce
  * taken from the recorded message 2 so its PTK matches the recording. */
 static void setup_replay(struct wpa_test_rig *rig, const u8 *pmk,
-			 const u8 *msg2)
+			 const u8 *msg2, const u8 *ap_ie, size_t ap_ie_len)
 {
 	const u8 *snonce;
 	size_t ie_len;
@@ -239,11 +255,11 @@ static void setup_replay(struct wpa_test_rig *rig, const u8 *pmk,
 	wpa_sm_set_own_addr(rig->sta, rig->sta_addr);
 	wpa_sm_set_pmk(rig->sta, rig->sta_pmk, rig->sta_pmk_len, NULL, NULL);
 
-	/* The station's own RSN IE stands in for the access point's; they hold
-	 * the same cipher and AKM suites, which is what message 3 is held to. */
+	/* Use the live AP's IE, including its RSN capabilities. */
 	ie_len = sizeof(rig->sta_ie);
-	wpa_sm_set_assoc_wpa_ie_default(rig->sta, rig->sta_ie, &ie_len);
-	wpa_sm_set_ap_rsn_ie(rig->sta, rig->sta_ie, ie_len);
+	CHECK(wpa_sm_set_assoc_wpa_ie_default(rig->sta, rig->sta_ie,
+					    &ie_len) == 0);
+	CHECK(wpa_sm_set_ap_rsn_ie(rig->sta, ap_ie, ap_ie_len) == 0);
 
 	wpa_sm_notify_assoc(rig->sta, rig->ap_addr);
 
@@ -263,12 +279,16 @@ int main(void)
 	struct wpa_test_rig replay;
 	u8 frames[4][WPA_TEST_FRAME_MAX];
 	size_t lens[4];
+	u8 ap_ie[256];
+	size_t ap_ie_len;
+	struct wpa_test_key recorded_ptk, recorded_gtk, old_gtk;
 	int i;
 
 	alarm(60);
+	wpa_debug_level = MSG_ERROR;
 	wpa_test_random_reset();
-	wpa_test_pmk(WPA_TEST_PASSPHRASE, pmk);
-	wpa_test_pmk("wrong-passphrase", wrong_pmk);
+	CHECK(wpa_test_pmk(WPA_TEST_PASSPHRASE, pmk) == 0);
+	CHECK(wpa_test_pmk("wrong-passphrase", wrong_pmk) == 0);
 
 	/* (a) WPA2-PSK CCMP, and its four frames recorded. */
 	wpa_test_rig_init(&rig, WPA_PROTO_RSN, WPA_CIPHER_CCMP, WPA_CIPHER_CCMP,
@@ -279,6 +299,14 @@ int main(void)
 	CHECK(pairwise_equal(&rig));
 	CHECK(group_equal(&rig, 0));
 	CHECK(rig.n_cap == 4);
+	if (rig.n_cap != 4 || !sta_pairwise(&rig) || !sta_group(&rig)) {
+		wpa_test_rig_deinit(&rig);
+		return 1;
+	}
+	recorded_ptk = *sta_pairwise(&rig);
+	recorded_gtk = *sta_group(&rig);
+	ap_ie_len = rig.ap_ie_len;
+	os_memcpy(ap_ie, rig.ap_ie, ap_ie_len);
 	for (i = 0; i < 4; i++) {
 		os_memcpy(frames[i], rig.cap[i], rig.cap_len[i]);
 		lens[i] = rig.cap_len[i];
@@ -288,7 +316,7 @@ int main(void)
 	/* (f) replay the recorded frames against the supplicant alone. */
 	write_record(frames, lens);
 	CHECK(read_record(frames, lens) == 0);
-	setup_replay(&replay, pmk, frames[1]);
+	setup_replay(&replay, pmk, frames[1], ap_ie, ap_ie_len);
 	CHECK(wpa_sm_rx_eapol(replay.sta, replay.ap_addr, frames[0], lens[0],
 			      FRAME_NOT_ENCRYPTED) >= 0);
 	CHECK(replay.to_auth_pending == 1);
@@ -301,9 +329,9 @@ int main(void)
 	CHECK(replay.to_auth_len == lens[3]);
 	CHECK(os_memcmp(replay.to_auth, frames[3], lens[3]) == 0);
 	CHECK(replay.sta_state == WPA_COMPLETED);
-	CHECK(sta_pairwise(&replay) != NULL);
-	CHECK(sta_group(&replay) != NULL);
-	wpa_sm_deinit(replay.sta);
+	CHECK(temporal_equal(&recorded_ptk, sta_pairwise(&replay)));
+	CHECK(temporal_equal(&recorded_gtk, sta_group(&replay)));
+	wpa_test_rig_deinit(&replay);
 
 	/* (b) WPA-PSK TKIP. */
 	wpa_test_rig_init(&rig, WPA_PROTO_WPA, WPA_CIPHER_TKIP, WPA_CIPHER_TKIP,
@@ -319,6 +347,9 @@ int main(void)
 	CHECK(rig.sta_state != WPA_COMPLETED);
 	CHECK(auth_pairwise(&rig) == NULL);
 	CHECK(sta_pairwise(&rig) == NULL);
+	CHECK(rig.n_cap == 2);
+	CHECK(rig.n_key_sta == 0);
+	CHECK(sta_group(&rig) == NULL);
 	wpa_test_rig_deinit(&rig);
 
 	/* (d) message 3 sent again. */
@@ -329,8 +360,8 @@ int main(void)
 	CHECK(rig.sta_state == WPA_COMPLETED);
 	CHECK(sta_pairwise_count(&rig) == 1);
 
-	/* (d) the recorded message 3, same replay counter: dropped. */
-	wpa_sm_rx_eapol(rig.sta, rig.ap_addr, frames[2], lens[2],
+	/* (d) This association's message 3, same replay counter: dropped. */
+	wpa_sm_rx_eapol(rig.sta, rig.ap_addr, rig.cap[2], rig.cap_len[2],
 			FRAME_NOT_ENCRYPTED);
 	CHECK(rig.to_auth_pending == 0);
 	CHECK(sta_pairwise_count(&rig) == 1);
@@ -339,14 +370,31 @@ int main(void)
 	 * key not installed twice. */
 	CHECK(wpa_auth_resend_m3(rig.auth_sm, NULL, NULL, NULL) == 0);
 	CHECK(rig.to_sta_pending == 1);
-	run(&rig);
+	/* Inspect message 4 before the pump delivers it to the authenticator. */
+	rig.to_sta_pending = 0;
+	CHECK(wpa_sm_rx_eapol(rig.sta, rig.ap_addr, rig.to_sta,
+			      rig.to_sta_len, FRAME_NOT_ENCRYPTED) == 1);
 	CHECK(rig.to_auth_pending == 1);
+	CHECK(rig.to_auth_len == rig.cap_len[3]);
+	/* Message 4 has the original reply's flags and the new message 3's
+	 * replay counter. Its MIC is recalculated for that counter. */
+	CHECK(os_memcmp(rig.to_auth + sizeof(struct ieee802_1x_hdr) +
+			offsetof(struct wpa_eapol_key, key_info),
+			rig.cap[3] + sizeof(struct ieee802_1x_hdr) +
+			offsetof(struct wpa_eapol_key, key_info), 2) == 0);
+	CHECK(os_memcmp(rig.to_auth + sizeof(struct ieee802_1x_hdr) +
+			offsetof(struct wpa_eapol_key, replay_counter),
+			rig.to_sta + sizeof(struct ieee802_1x_hdr) +
+			offsetof(struct wpa_eapol_key, replay_counter),
+			WPA_REPLAY_COUNTER_LEN) == 0);
 	CHECK(sta_pairwise_count(&rig) == 1);
-	rig.to_auth_pending = 0;
+	run(&rig);
+	CHECK(rig.to_auth_pending == 0);
 
 	/* (d) a message 3 with a bad MIC: dropped. */
 	CHECK(wpa_auth_resend_m3(rig.auth_sm, NULL, NULL, NULL) == 0);
 	CHECK(rig.to_sta_pending == 1);
+	/* In 2.12 the variable-length MIC follows the key structure. */
 	rig.to_sta[sizeof(struct ieee802_1x_hdr) +
 		   sizeof(struct wpa_eapol_key)] ^= 0x01;
 	wpa_sm_rx_eapol(rig.sta, rig.ap_addr, rig.to_sta, rig.to_sta_len,
@@ -363,18 +411,27 @@ int main(void)
 	CHECK(wpa_test_rig_start(&rig) == 0);
 	run(&rig);
 	CHECK(sta_group_count(&rig) == 1);
-	wpa_gtk_rekey(rig.auth);
+	os_memset(&old_gtk, 0, sizeof(old_gtk));
+	if (sta_group(&rig))
+		old_gtk = *sta_group(&rig);
+	/* Unlike the testing-only wpa_gtk_rekey, this schedules the real
+	 * group state machine, including message 1 and message 2. */
+	CHECK(wpa_auth_rekey_gtk(rig.auth) == 0);
+	run(&rig);
+	CHECK(rig.n_cap == 6);
+	CHECK(rig.to_sta_pending == 0 && rig.to_auth_pending == 0);
+	CHECK(rig.sta_state == WPA_COMPLETED);
+	CHECK(sta_group_count(&rig) == 2);
+	CHECK(!temporal_equal(&old_gtk, sta_group(&rig)));
+	CHECK(group_equal(&rig, 0));
 	CHECK(wpa_auth_resend_group_m1(rig.auth_sm, NULL, NULL, NULL) == 0);
 	CHECK(rig.to_sta_pending == 1);
 	run(&rig);
+	CHECK(rig.n_cap == 8);
 	CHECK(sta_group_count(&rig) == 2);
 	CHECK(group_equal(&rig, 0));
-	wpa_auth_resend_group_m1(rig.auth_sm, NULL, NULL, NULL);
-	CHECK(rig.to_sta_pending == 1);
-	run(&rig);
-	CHECK(sta_group_count(&rig) == 2);
 	wpa_test_rig_deinit(&rig);
 
-	printf("PASS: %d WPA handshake checks\n", checks);
+	printf("%s: %d WPA handshake checks\n", failures ? "FAIL" : "PASS", checks);
 	return failures ? 1 : 0;
 }
