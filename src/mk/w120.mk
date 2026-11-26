@@ -19,6 +19,8 @@ CHECK_SELFTESTS += qa/vxd_export_tables.py
 CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).
 CHECK_SELFTESTS += installer/mkw120sys.py
+# The generator of the 2000 stub's import tables (design record 0039, section 3.2).
+CHECK_SELFTESTS += installer/mkw120stub.py
 # The per-name native table of design record 0041: the tracked native.csv
 # held to the kinds table it was generated from (no catalog is read here).
 .PHONY: nativecheck
@@ -50,3 +52,16 @@ build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wdmrtl.c kernel/wdmsv
 	python3 -I -B installer/mkw120sys.py --out build/W120
 	$(CC) -D_NTDDK_ -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
 	    qa/wkw120_test.c kernel/wkw120.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c -o $@
+
+# The Windows 2000 loader stubs (design record 0039, sections 3.2 and 3.4),
+# built by installer/build_msvc.py (group w120); held to their import lists by
+# make imports (mk/bld.mk).
+MSVC_IMAGES += build/W120/WKW120L.SYS build/W120/WKW120U.SYS
+imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS
+
+# The stub over a fake 2000 (design record 0039, section 8): the Safe Mode
+# rule, the option, the supplement's private interfaces, the resolver order,
+# the target's DriverEntry, the unload wrap and two driver objects' state.
+CHECK_TESTS += build/wkw120stub_test
+build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h include/wkvercap.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST qa/wkw120stub_test.c -o $@
