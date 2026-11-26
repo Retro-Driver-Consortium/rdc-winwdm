@@ -35,8 +35,13 @@ unit and are not counted either.
 
 **The totals.** 109 C files are compiled into the shipped images. 47 of them are
 compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.
+These are the counts before the three suites below; with them the runner has 48
+rows, 50 units are covered and 59 are not.
 
 ## The units without a host suite
+
+The tables give the state before the three suites below. The three units they
+added are marked with an asterisk.
 
 ### The NT and VMM kernel images
 
@@ -44,7 +49,7 @@ compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.
 |---|---|
 | `kernel/control.c` | `WINWDM.SYS`, `W1xx.SYS`, `WINWDM.386`, `W1xx.386` |
 | `kernel/interrupt.c` | `winwdm.lib` |
-| `kernel/irp.c` | `WINWDM.SYS`, `W1xx.SYS`, `WDMHOST.SYS`, `WINWDM.386`, `W1xx.386` |
+| `kernel/irp.c` * | `WINWDM.SYS`, `W1xx.SYS`, `WDMHOST.SYS`, `WINWDM.386`, `W1xx.386` |
 | `kernel/memory.c` | `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, the Windows 95 `PORTCLS.SYS`, `WDMHOST.SYS`, `WINWDM.SYS`, `W1xx.SYS`, `WINWDM.386`, `W1xx.386`, `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` |
 | `kernel/nt_worker.c` | `WINWDM.SYS`, `W1xx.SYS` |
 | `kernel/pci_bus.c` | `WINWDM.SYS`, `W1xx.SYS`, `WINWDM.386`, `W1xx.386` |
@@ -54,7 +59,7 @@ compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.
 | `kernel/vxd_io.c` | `WINWDM.386`, `W1xx.386` |
 | `kernel/vxd_loader.c` | `WINWDM.386`, `W1xx.386` |
 | `kernel/vxd_plat.c` | `WINWDM.386`, `W1xx.386` |
-| `kernel/vxd_worker.c` | `WINWDM.386`, `W1xx.386` |
+| `kernel/vxd_worker.c` * | `WINWDM.386`, `W1xx.386` |
 
 ### The class modules
 
@@ -62,7 +67,7 @@ compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.
 |---|---|
 | `kernel/ks_connect.c` | `KS.SYS`, the Windows 95 `PORTCLS.SYS`, `WDMHOST.SYS` |
 | `kernel/ks_intersection.c` | `KS.SYS`, the Windows 95 `PORTCLS.SYS`, `WDMHOST.SYS` |
-| `kernel/ks_property.c` | `KS.SYS`, the Windows 95 `PORTCLS.SYS`, `WDMHOST.SYS` |
+| `kernel/ks_property.c` * | `KS.SYS`, the Windows 95 `PORTCLS.SYS`, `WDMHOST.SYS` |
 | `kernel/portcls.c` | `PORTCLS.SYS`, `WDMHOST.SYS` |
 | `kernel/portcls_resources.c` | `PORTCLS.SYS`, `WDMHOST.SYS` |
 | `kernel/portcls_wdm.c` | the Windows 95 `PORTCLS.SYS` |
@@ -180,4 +185,5 @@ alignment, the padding left in place, a missing value reported as
 `STATUS_INVALID_PARAMETER` instead of `STATUS_NOT_FOUND`, and the GET flag
 ignored.
 
-The suites are in `make check`; the runner's rows and the build passed.
+The suites are in `make check`; all 48 host tests and the self-test scripts
+passed (exit 0).
