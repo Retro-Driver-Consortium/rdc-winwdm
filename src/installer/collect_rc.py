@@ -1,31 +1,39 @@
 """Collects what the guest readings take from this repository's whole build into
 one folder with a manifest, as rdc-usb-windows's scripts/build-rc.ps1 does for
 its own packages. Run it after build_msvc.py has made every group (the w32
-group makes the programs and the INFs), and build_gui.py with --ndis for
-NT3's NDIS files:
+group makes the programs and the INFs) and after build_gui.py --ndis has
+staged NT3's NDIS files (w32 runs build_gui.py without --ndis, which removes
+them):
 
-    python collect_rc.py [--build DIR] [--out DIR] [--medium NAME=FILE ...]
+    python collect_rc.py [--src DIR] [--build DIR] [--out DIR] [--medium NAME=FILE ...]
 
-The build's own output is only read. --build is the folder build_msvc.py wrote
-to (default: <src>/build); --out is made again each run (default:
-<build>/rc, which is not tracked) and must not be the build folder.
+The build's own output is only read. --src is the repository's src folder
+(default: the folder above this script), --build the folder build_msvc.py
+wrote to (default: <src>/build); --out is made again each run (default:
+<build>/rc, which is not tracked), and must not be, hold or lie inside what is
+collected.
 
 What it takes: each upper-case-named .SYS, .386, .EXE, .DLL, .INF and .TXT file
-of the build folder, and of its NT3, WIN3 and WIN95 folders (the compiler's
-intermediate files, the link maps and the host tests, which have lower-case
-names, are left out), written flat for the top folder and by folder name for
-the others, so that a name is looked up by file name in either.
+of the build folder, and of its NT3, WIN3, WIN95, kitload and fsdiag folders
+(the compiler's intermediate files, the link maps and the host tests, which
+have lower-case names, are left out), written flat for the top folder and by
+folder name for the others, so that a name is looked up by file name in
+either; and <src>/ndis/wkndis95.inf as WKNDIS95.INF, the Windows 95 NDIS INF,
+which no build group copies.
 
-It stops with exit 1 when a file the readings need is not in the build:
-WDMHOST.SYS, WINWDM.SYS and WINWDM.386; HOSTCTL.EXE, LOADTEST.EXE and
-GATETEST.EXE; WKNDIS.SYS, WKNDIS3.SYS, WKNDIS31.SYS and WKNDIS95.SYS with
-NT3/OEMSETUP.INF; WKBUS.INF, WKFILT.INF and WKSTRM.INF, and RUN-LEVEL.TXT,
-RUN-NOTIFY.TXT and RUN-NOTIFY31.TXT. A file is never a stand-in for another.
+It stops with exit 1, before it writes anything, when a file of this list is not
+there: WDMHOST.SYS, WINWDM.SYS and WINWDM.386; kitload/WINWDM.386 and
+fsdiag/WINWDM.386; HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE; WKNDIS.SYS,
+WKNDIS3.SYS, WKNDIS31.SYS and WKNDIS95.SYS with NT3/OEMSETUP.INF; WKBUS.INF,
+WKFILT.INF and WKSTRM.INF, and RUN-LEVEL.TXT, RUN-NOTIFY.TXT and
+RUN-NOTIFY31.TXT. A file is never a stand-in for another. Every other file
+taken is whatever the build made.
 
 --medium NAME=FILE copies a file of the user's own that a rig reads as a medium
 (for example BOOT98SE.IMG, the MS-DOS 7.1 boot floppy of the Windows 95 set-up
-start) into the folder under NAME, its size and SHA-256 in the manifest. Such a
-file is not made here and not tracked.
+start) into the folder under NAME, a plain file name of letters, digits, dot,
+dash and underscore, its size and SHA-256 in the manifest. Such a file is not
+made here and not tracked.
 
 MANIFEST.TXT lists every file, its size and SHA-256, one per line (name, tab,
 size, tab, hash), sorted by name, after the line "rc manifest: name, size,
@@ -39,20 +47,25 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import sys
 
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.inf', '.txt')
-FOLDERS = ('NT3', 'WIN3', 'WIN95')
+FOLDERS = ('NT3', 'WIN3', 'WIN95', 'kitload', 'fsdiag')
+MANIFEST = 'MANIFEST.TXT'
+MEDIUM_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$')
 
 # Path in the build folder, with '/' separators.
 REQUIRED = [
-    'WDMHOST.SYS', 'WINWDM.SYS', 'WINWDM.386',
+    'WDMHOST.SYS', 'WINWDM.SYS', 'WINWDM.386', 'kitload/WINWDM.386', 'fsdiag/WINWDM.386',
     'HOSTCTL.EXE', 'LOADTEST.EXE', 'GATETEST.EXE',
     'WKNDIS.SYS', 'WKNDIS3.SYS', 'WKNDIS31.SYS', 'WKNDIS95.SYS', 'NT3/OEMSETUP.INF',
     'WKBUS.INF', 'WKFILT.INF', 'WKSTRM.INF',
     'RUN-LEVEL.TXT', 'RUN-NOTIFY.TXT', 'RUN-NOTIFY31.TXT',
 ]
+# A tracked source copied under another name: (name in the folder, path under src).
+FROM_SRC = [('WKNDIS95.INF', 'ndis/wkndis95.inf')]
 
 
 def taken(name):
@@ -69,8 +82,20 @@ def sha256(path):
     return h.hexdigest()
 
 
+def canon(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def within(parent, child):
+    """True when child is parent or lies below it (both canonical)."""
+    try:
+        return os.path.commonpath([parent, child]) == parent
+    except ValueError:  # another drive
+        return False
+
+
 def plan(build):
-    """The (relative name, source path) pairs to collect, sorted by name."""
+    """The (name in the folder, source path) pairs taken from the build, sorted."""
     out = []
     for name in sorted(os.listdir(build)):
         p = os.path.join(build, name)
@@ -87,41 +112,57 @@ def plan(build):
     return out
 
 
-def missing(build):
-    return [r for r in REQUIRED if not os.path.isfile(os.path.join(build, *r.split('/')))]
+def missing(build, src):
+    lack = [r for r in REQUIRED if not os.path.isfile(os.path.join(build, *r.split('/')))]
+    lack += [n for n, r in FROM_SRC if not os.path.isfile(os.path.join(src, *r.split('/')))]
+    return lack
 
 
-def collect(build, out, media):
+def collect(src, build, out, media):
+    src = os.path.abspath(src)
     build = os.path.abspath(build)
     out = os.path.abspath(out)
-    if out == build or build.startswith(out + os.sep):
-        raise SystemExit('collect_rc: --out %s holds or is the build folder' % out)
-    lack = missing(build)
+    lack = missing(build, src)
     if lack:
         raise SystemExit('collect_rc: not built: ' + ', '.join(lack))
     pairs = plan(build)
-    for name, src in media:
-        if not name or '/' in name or chr(92) in name:
-            raise SystemExit('collect_rc: a medium name is a file name: %s' % name)
-        if not os.path.isfile(src):
-            raise SystemExit('collect_rc: medium %s: %s is not a file' % (name, src))
-        if any(n.lower() == name.lower() for n, _ in pairs):
-            raise SystemExit('collect_rc: medium %s is a name the build makes' % name)
-        pairs.append((name, src))
+    pairs += [(n, os.path.join(src, *r.split('/'))) for n, r in FROM_SRC]
+    # A medium may not take the name of a file, of a folder of files, or of the manifest.
+    taken_names = set(n.lower() for n, _ in pairs) | set([MANIFEST.lower()])
+    taken_names |= set(n.split('/')[0].lower() for n, _ in pairs)
+    for name, path in media:
+        if not MEDIUM_NAME.match(name):
+            raise SystemExit('collect_rc: a medium name is a plain file name: %s' % name)
+        if name.lower() in taken_names:
+            raise SystemExit('collect_rc: medium %s is a name the folder holds already' % name)
+        if not os.path.isfile(path):
+            raise SystemExit('collect_rc: medium %s: %s is not a file' % (name, path))
+        taken_names.add(name.lower())
+        pairs.append((name, path))
+    # The folder is removed and made again: it must not be, hold or lie inside
+    # the build, and must hold no file collected from.
+    cout = canon(out)
+    if within(cout, canon(build)):
+        raise SystemExit('collect_rc: --out %s is or holds the build folder' % out)
+    if os.path.exists(out) and not os.path.isdir(out):
+        raise SystemExit('collect_rc: --out %s is a file' % out)
+    for name, path in pairs:
+        if within(cout, canon(path)):
+            raise SystemExit('collect_rc: --out %s holds %s, which is collected' % (out, path))
     if os.path.isdir(out):
         shutil.rmtree(out)
     lines = []
-    for name, src in pairs:
+    for name, path in pairs:
         dst = os.path.join(out, *name.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(src, dst)
+        shutil.copyfile(path, dst)
         h = sha256(dst)
-        if h != sha256(src):
+        if h != sha256(path):
             raise SystemExit('collect_rc: %s differs after the copy' % name)
         lines.append('%s\t%d\t%s' % (name, os.path.getsize(dst), h))
     lines.sort(key=lambda s: s.split('\t')[0])
     text = '\r\n'.join(['rc manifest: name, size, SHA-256', 'files: %d' % len(lines)] + lines) + '\r\n'
-    with open(os.path.join(out, 'MANIFEST.TXT'), 'wb') as f:
+    with open(os.path.join(out, MANIFEST), 'wb') as f:
         f.write(text.encode('ascii'))
     return len(lines)
 
@@ -129,19 +170,21 @@ def collect(build, out, media):
 def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--build', default=os.path.join(os.path.dirname(here), 'build'))
+    ap.add_argument('--src', default=os.path.dirname(here))
+    ap.add_argument('--build')
     ap.add_argument('--out')
     ap.add_argument('--medium', action='append', default=[], metavar='NAME=FILE')
     a = ap.parse_args(argv)
-    out = a.out or os.path.join(a.build, 'rc')
+    build = a.build or os.path.join(a.src, 'build')
+    out = a.out or os.path.join(build, 'rc')
     media = []
     for m in a.medium:
         name, sep, path = m.partition('=')
         if not sep:
             raise SystemExit('collect_rc: --medium wants NAME=FILE: %s' % m)
         media.append((name, path))
-    n = collect(a.build, out, media)
-    print('collect_rc: %s holds %d files; manifest %s' % (out, n, os.path.join(out, 'MANIFEST.TXT')))
+    n = collect(a.src, build, out, media)
+    print('collect_rc: %s holds %d files; manifest %s' % (out, n, os.path.join(out, MANIFEST)))
     return 0
 
 

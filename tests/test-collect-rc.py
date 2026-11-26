@@ -28,7 +28,8 @@ cr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cr)
 
 LEFT_OUT = ["hostctl.obj", "WKNDIS.exp", "WKNDIS.lib", "HOSTCTL.map", "hmath_test.exe", "wkcc_test.exe",
-            "msvc-logs/x.log", "NT3/W100.map", "WIN95/PORTCLS.lib", "kitload/WINWDM.386"]
+            "msvc-logs/x.log", "NT3/W100.map", "WIN95/PORTCLS.lib", "kitload/WINWDM.map", "fsdiag/WINWDM.map",
+            "msvc-obj/A.SYS"]
 
 
 def write(root, rel, data):
@@ -41,7 +42,9 @@ def write(root, rel, data):
 class CollectRc(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="collect-rc-")
-        self.build = os.path.join(self.tmp, "build")
+        self.src = os.path.join(self.tmp, "src")
+        self.build = os.path.join(self.src, "build")
+        write(self.src, "ndis/wkndis95.inf", b"the 95 inf")
         for r in cr.REQUIRED:
             write(self.build, r, ("bytes of " + r).encode())
         write(self.build, "WDMWAVE.DLL", b"dll")
@@ -54,6 +57,7 @@ class CollectRc(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def run_main(self, *args):
+        args = ("--src", self.src) + args
         err = io.StringIO()
         out = io.StringIO()
         code = 0
@@ -86,7 +90,8 @@ class CollectRc(unittest.TestCase):
             self.assertIn(r, got)
         for r in LEFT_OUT:
             self.assertNotIn(r, got)
-        self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1)
+        self.assertIn("WKNDIS95.INF", got)
+        self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1 + 1)
 
     def test_manifest(self):
         out = os.path.join(self.tmp, "rc")
@@ -108,7 +113,8 @@ class CollectRc(unittest.TestCase):
             self.assertEqual(h, hashlib.sha256(data).hexdigest())
 
     def test_missing_is_named(self):
-        for r in ("HOSTCTL.EXE", "NT3/OEMSETUP.INF", "RUN-NOTIFY31.TXT", "WKNDIS95.SYS"):
+        for r in ("HOSTCTL.EXE", "NT3/OEMSETUP.INF", "RUN-NOTIFY31.TXT", "WKNDIS95.SYS", "kitload/WINWDM.386",
+                  "fsdiag/WINWDM.386"):
             p = os.path.join(self.build, *r.split("/"))
             os.rename(p, p + ".gone")
             out = os.path.join(self.tmp, "rc")
@@ -117,6 +123,12 @@ class CollectRc(unittest.TestCase):
             self.assertIn(r, se)
             self.assertFalse(os.path.exists(out))
             os.rename(p + ".gone", p)
+
+    def test_src_inf_missing_is_named(self):
+        os.remove(os.path.join(self.src, "ndis", "wkndis95.inf"))
+        code, so, se = self.run_main("--build", self.build, "--out", os.path.join(self.tmp, "rc"))
+        self.assertEqual(code, 1)
+        self.assertIn("WKNDIS95.INF", se)
 
     def test_made_again(self):
         out = os.path.join(self.tmp, "rc")
@@ -150,13 +162,55 @@ class CollectRc(unittest.TestCase):
             f.write(b"x")
         out = os.path.join(self.tmp, "rc")
         for arg in ("HOSTCTL.EXE=" + img, "WKBUS.INF=" + img, "BOOT98SE.IMG=" + img + ".none", "NOEQUALS",
-                    "a/b.img=" + img):
+                    "a/b.img=" + img, "MANIFEST.TXT=" + img, "manifest.txt=" + img, "C:x.img=" + img,
+                    "bad name.img=" + img, "WKNDIS95.INF=" + img, "NT3=" + img):
             code, so, se = self.run_main("--build", self.build, "--out", out, "--medium", arg)
             self.assertEqual(code, 1, arg)
             self.assertFalse(os.path.exists(out), arg)
 
+    def test_two_media_one_name(self):
+        img = os.path.join(self.tmp, "m.img")
+        with open(img, "wb") as f:
+            f.write(b"x")
+        out = os.path.join(self.tmp, "rc")
+        code, so, se = self.run_main("--build", self.build, "--out", out, "--medium", "A.IMG=" + img,
+                                     "--medium", "a.img=" + img)
+        self.assertEqual(code, 1)
+
+    def test_out_inside_a_collected_folder(self):
+        for sub in ("NT3", "kitload"):
+            before = self.names(self.build)
+            code, so, se = self.run_main("--build", self.build, "--out", os.path.join(self.build, sub))
+            self.assertEqual(code, 1, sub)
+            self.assertEqual(self.names(self.build), before, sub)
+        # inside the build but holding nothing collected: allowed
+        self.assertEqual(self.run_main("--build", self.build, "--out", os.path.join(self.build, "NT3", "rc"))[0], 0)
+
+    def test_out_holds_a_medium(self):
+        folder = os.path.join(self.tmp, "media")
+        write(folder, "m.img", b"x")
+        code, so, se = self.run_main("--build", self.build, "--out", folder,
+                                     "--medium", "M.IMG=" + os.path.join(folder, "m.img"))
+        self.assertEqual(code, 1)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "m.img")))
+
+    def test_out_is_a_file(self):
+        p = os.path.join(self.tmp, "afile")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        self.assertEqual(self.run_main("--build", self.build, "--out", p)[0], 1)
+        self.assertTrue(os.path.isfile(p))
+
+    def test_out_other_casing_and_root(self):
+        before = self.names(self.build)
+        for out in (self.build.upper(), self.build.lower(), os.path.join(self.build, ".."),
+                    os.path.splitdrive(self.build)[0] + os.sep):
+            code, so, se = self.run_main("--build", self.build, "--out", out)
+            self.assertEqual(code, 1, out)
+        self.assertEqual(self.names(self.build), before)
+
     def test_out_holds_build(self):
-        code, so, se = self.run_main("--build", self.build, "--out", self.tmp)
+        code, so, se = self.run_main("--build", self.build, "--out", self.src)
         self.assertEqual(code, 1)
         code, so, se = self.run_main("--build", self.build, "--out", self.build)
         self.assertEqual(code, 1)
