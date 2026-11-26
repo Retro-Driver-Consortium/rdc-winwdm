@@ -932,6 +932,38 @@ typedef struct DQ_START {
 static DQ_START *WkW120Starts;
 static KSPIN_LOCK WkW120StartsLock;
 
+/* Records kept in the image for a device whose record nonpaged pool cannot
+ * give: a lost record would lose the attributes IoSetStartIoAttributes set,
+ * and a later start would enter StartIo again from within
+ * IoStartNextPacket, the recursion the deferred attribute is asked to stop.
+ * Only when the reserve is used up as well does a device go without a
+ * record. The marks are taken and given under WkW120StartsLock. */
+#define WK_W120_START_RESERVE 16
+static DQ_START WkW120StartReserve[WK_W120_START_RESERVE];
+static UCHAR WkW120StartReserveUsed[WK_W120_START_RESERVE];
+
+static DQ_START *WkW120StartTake(void)
+{
+    DQ_START *p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
+    ULONG i;
+    if (p) return p;
+    for (i = 0; i < WK_W120_START_RESERVE; ++i)
+        if (!WkW120StartReserveUsed[i]) {
+            WkW120StartReserveUsed[i] = 1;
+            return &WkW120StartReserve[i];
+        }
+    return NULL;
+}
+
+static BOOLEAN WkW120StartGive(DQ_START *p)
+{
+    if (p >= WkW120StartReserve && p < WkW120StartReserve + WK_W120_START_RESERVE) {
+        WkW120StartReserveUsed[p - WkW120StartReserve] = 0;
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void WkW120StartInsert(DQ_START **list, PDEVICE_OBJECT device, DQ_START *record)
 { record->Device = device; record->Next = *list; *list = record; }
 static DQ_START *WkW120StartFind(DQ_START *list, PDEVICE_OBJECT device)
@@ -944,7 +976,7 @@ static DQ_START *dqExtra(PDEVICE_OBJECT device)
     old = KfAcquireSpinLock(&WkW120StartsLock);
     p = WkW120StartFind(WkW120Starts, device);
     if (!p) {
-        p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
+        p = WkW120StartTake();
         if (p) { (void)memset(p, 0, sizeof(*p)); WkW120StartInsert(&WkW120Starts, device, p); }
     }
     KfReleaseSpinLock(&WkW120StartsLock, old);
@@ -978,6 +1010,7 @@ static VOID NTAPI W120_IoDeleteDevice(PDEVICE_OBJECT device)
     old = KfAcquireSpinLock(&WkW120StartsLock);
     for (link = &WkW120Starts; *link; link = &(*link)->Next)
         if ((*link)->Device == device) { p = *link; *link = p->Next; break; }
+    if (p && WkW120StartGive(p)) p = NULL;
     KfReleaseSpinLock(&WkW120StartsLock, old);
     if (p) ExFreePool(p);
     IoDeleteDevice(device);

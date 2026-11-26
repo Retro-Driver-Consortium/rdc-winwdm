@@ -31,7 +31,7 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 - Two driver objects sharing the stub's unload, each with its own extension and mapping, unloading one leaving the other's.
 - A reload mapping afresh after the driver object is destroyed.
 
-`build/wkw120_test`, over a fake system, also checks the supplement's 2000 groups: the lookup answering an override name with the supplement's form before the system's, and, over a system lookup faking 2000's fault, `CmRegisterCallback` and a name cut short answered NULL without asking, `DbgPrint` and `ExAcquireFastMutex` asked, no fault; the interrupt table marking a disconnected record free without freeing it while another is read and freeing only after the reader count reaches zero, and, with one disconnect held inside the system's `IoDisconnectInterrupt`, another disconnect freeing nothing and the held record still answering until the system's call returns; `MmAdvanceMdl` moving a probed MDL's span and frames by a page and by part of one, refusing an advance past the end and an MDL mapped to a system address unchanged, moving a nonpaged pool MDL's system address, and `MmUnlockPages`, `MmUnmapLockedPages` and `IoFreeMdl` not among the supplement's names.
+`build/wkw120_test`, over a fake system, also checks the supplement's 2000 groups: the lookup answering an override name with the supplement's form before the system's, and, over a system lookup faking 2000's fault, `CmRegisterCallback` and a name cut short answered NULL without asking, `DbgPrint` and `ExAcquireFastMutex` asked, no fault; the interrupt table marking a disconnected record free without freeing it while another is read and freeing only after the reader count reaches zero, and, with one disconnect held inside the system's `IoDisconnectInterrupt`, another disconnect freeing nothing and the held record still answering until the system's call returns; with nonpaged pool failing, `IoSetStartIoAttributes` on 17 devices, the first keeping its deferred attribute from a record of the reserve (three packets run, StartIo never entered from within itself), and, after the bound `IoDeleteDevice` of all 17, the reserve serving again; `MmAdvanceMdl` moving a probed MDL's span and frames by a page and by part of one, refusing an advance past the end and an MDL mapped to a system address unchanged, moving a nonpaged pool MDL's system address, and `MmUnlockPages`, `MmUnmapLockedPages` and `IoFreeMdl` not among the supplement's names.
 
 ## 3. Altered copies
 
@@ -56,8 +56,10 @@ Each is a copy of `src` with the one change, its test built and run under WSL wi
 | the stub asking the system for any name | `wkw120stub_test` | yes |
 | the names below the boundary asked without the table | `wkw120stub_test` | yes |
 | the boundary name itself not asked | `wkw120_test` | yes |
+| the start record's reserve not taken | `wkw120_test` | yes |
+| the start record's reserve not given back | `wkw120_test` | yes |
 
-17 of 17 caught. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
+19 of 19 caught. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
 
 ## 4. Not run
 

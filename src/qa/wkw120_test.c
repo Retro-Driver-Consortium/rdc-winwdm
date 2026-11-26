@@ -37,11 +37,14 @@ static void bump(void *object, long n) { ((long *)object)[-1] += n; }
 static long refs(void *object) { return ((long *)object)[-1]; }
 
 static int poolPoison;                  /* fresh pool filled with a pattern */
+static int poolFails;                   /* every allocation answering NULL */
 PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag)
 {
     void *p;
     (void)type;
     (void)tag;
+    if (poolFails)
+        return NULL;
     p = malloc(bytes ? bytes : 1);
     if (p && poolPoison) memset(p, 0xa5, bytes);
     else if (p) memset(p, 0, bytes);
@@ -693,6 +696,66 @@ static void busyQueue(void)
     CHECK(entry.Inserted == FALSE && queue.DeviceListHead.Flink == &queue.DeviceListHead);
 }
 
+/* IoSetStartIoAttributes with no pool: the record comes from the reserve,
+ * so the deferred attribute survives to the starts, and the bound
+ * IoDeleteDevice gives it back for the next device. */
+static int startIoRuns, startIoDepth, startIoDeepest;
+static IRP startIrps[3];
+static VOID NTAPI startIoNext(PDEVICE_OBJECT device, PIRP irp)
+{
+    typedef VOID (NTAPI *NEXT)(PDEVICE_OBJECT, BOOLEAN);
+    typedef VOID (NTAPI *START)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL);
+    (void)irp;
+    ++startIoRuns;
+    if (++startIoDepth > startIoDeepest) startIoDeepest = startIoDepth;
+    if (startIoRuns == 1) {             /* two more queued behind the first */
+        ((START)form("IoStartPacket"))(device, &startIrps[1], NULL, NULL);
+        ((START)form("IoStartPacket"))(device, &startIrps[2], NULL, NULL);
+    }
+    if (startIoRuns < 5) ((NEXT)form("IoStartNextPacket"))(device, FALSE);
+    --startIoDepth;
+}
+
+static void startReserve(void)
+{
+    typedef VOID (NTAPI *ATTRS)(PDEVICE_OBJECT, BOOLEAN, BOOLEAN);
+    typedef VOID (NTAPI *START)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL);
+    typedef VOID (NTAPI *DELETE)(PDEVICE_OBJECT);
+    typedef VOID (NTAPI *QINIT)(PKDEVICE_QUEUE);
+    ATTRS attrs = (ATTRS)form("IoSetStartIoAttributes");
+    START start = (START)form("IoStartPacket");
+    DELETE del = (DELETE)form("IoDeleteDevice");
+    QINIT qinit = (QINIT)form("KeInitializeDeviceQueue");
+    DEVICE_OBJECT *devices[17];
+    DRIVER_OBJECT driver;
+    int i, round;
+    memset(&driver, 0, sizeof(driver));
+    driver.DriverStartIo = startIoNext;
+    for (round = 0; round < 2; ++round) {
+        /* Round 0: 17 devices, the 16 of the reserve and one without a
+         * record. Round 1: the reserve given back by the bound IoDeleteDevice
+         * serves again. */
+        poolFails = 1;
+        for (i = 0; i < 17; ++i) {
+            devices[i] = makeDevice();
+            devices[i]->DriverObject = &driver;
+            qinit(&devices[i]->DeviceQueue);
+            attrs(devices[i], TRUE, FALSE);
+        }
+        poolFails = 0;
+        /* The first device's deferred attribute held: StartIo is not entered
+         * again from within itself, and all three packets run. */
+        memset(startIrps, 0, sizeof(startIrps));
+        startIoRuns = startIoDepth = startIoDeepest = 0;
+        start(devices[0], &startIrps[0], NULL, NULL);
+        CHECK(startIoRuns == 3 && startIoDeepest == 1);
+        for (i = 0; i < 17; ++i) {
+            del(devices[i]);
+            freeDevice(devices[i]);
+        }
+    }
+}
+
 static void deleteValue(void)
 {
     typedef NTSTATUS (NTAPI *DEL)(HANDLE, PUNICODE_STRING);
@@ -1190,6 +1253,7 @@ int main(void)
     completionContext();
     report();
     busyQueue();
+    startReserve();
     deleteValue();
     verifySuite();
     mapSpecifyCache();
