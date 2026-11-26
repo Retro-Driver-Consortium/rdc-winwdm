@@ -17,7 +17,7 @@ What was run for design record 0034: the class name, class GUID and capability w
 
 ## 2. Altered copies
 
-Each copy changes one line of the scratch copy of `src`, rebuilds the suite named and runs it, and puts the line back; each made it fail. 18 were run, 18 caught (two of them, a key or a word written past the room, ended the suite without its count line; the other 16 by failed checks, 1 to 97 of the suite's):
+Each copy changes one line of a copy of the branch's `src`, rebuilds the suite named (a copy that does not build is counted as not caught, its build output kept) and runs it, and puts the line back. 18 were run; each built, and each made its suite fail, by 1 to 97 of the suite's checks:
 
 | Copy | Suite |
 |---|---|
@@ -25,7 +25,7 @@ Each copy changes one line of the scratch copy of `src`, rebuilds the suite name
 | the word in lower case; seven digits | `hpure_test` |
 | `caps:` written without an answer | `hpure_test` |
 | the keys of the class and the GUID swapped | `hpure_test` |
-| a key, or a word, written past the room | `hpure_test` |
+| a key, or a word, written one character past the room | `hpure_test` |
 | `SurpriseRemovalOK` on the wrong bit; `NonDynamic` not carried; `DeviceD1` taken for `LockSupported` | `hpure_test` |
 | a bit set that no field gave | `vmm_pnplife_test` |
 | the word given without an answer (`HaveCaps` not tested) | `vmm_pnplife_test` |
