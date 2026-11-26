@@ -211,11 +211,6 @@ add_card = +
         endif
         set SrcDir = $($R1)
     endif
-    install "Copy-Image"
-    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
-        set Error = $(NoCopyText)
-        goto failed
-    endif
     Shell $(UtilityInf), AddSoftwareComponent, $(Manufacturer), $(Driver), $(Driver), +
         $(DriverTitle), $(STF_CONTEXTINFNAME), $(Image), "kernel", "NDIS", {}, "", $(EventFile)
     ifint $($ShellCode) != $(!SHELL_CODE_OK)
@@ -233,6 +228,15 @@ add_card = +
         CloseRegKey $(DriverProduct)
         CloseRegKey $(DriverRules)
         goto registry_failed
+    endif
+    ; The image is copied only once the entry that a failure takes back
+    ; exists, so that no failure leaves an image with no entry.
+    install "Copy-Image"
+    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        set Error = $(NoCopyText)
+        goto failed
     endif
     Shell $(UtilityInf), AddValueList, $(DriverProduct), +
         {{SoftwareType,$(NoTitle),$(!REG_VT_SZ),"driver"},+

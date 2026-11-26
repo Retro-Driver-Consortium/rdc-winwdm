@@ -50,7 +50,7 @@ The copy is `src/gui/install.c` as the previous commit had it, before the guard:
 
 What changed in `src/gui/install.c`: with `WK_NDIS`, the Win32 branch copies `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` into the kit's `NDIS` folder, then the host: it refuses a `WKNDIS.SYS` already in the Windows folder's `SYSTEM32\DRIVERS` (the install then fails and rolls back, its message naming the file), writes the host whole as `WKNDIS.TMP` in the `NDIS` folder, and moves it into `DRIVERS` with `MoveFileExA` and no flag, which does not replace a file that is there, so that a host that appears after the check is refused too. The rollback deletes the staged copy, and the host only where the run moved it. After a successful install with the component it shows one message saying how to add the adapter. The uninstaller removes the NDIS files before the Program Manager group and `UNINST.EXE`, the host first and only when the kit's `NDIS` folder holds `OEMSETUP.INF`, the INF after it, so that a file in use leaves the kit able to run its uninstaller again. The Win16 branch no longer takes `WK_NDIS`: a compile given it stops with an `#error` (question 298), so `src/mk/gui.mk` builds three configurations, not four.
 
-The test's fake disk now has room for 24 files (16 before), seeds `OEMSETUP.INF` beside the setup program, moves a file as `MoveFileExA` does (never over a file there unless asked to replace it), and can fail a removal, fail a move, or make a file appear when another is opened for writing. The host's path is `C:\WINDOWS\SYSTEM32\DRIVERS\WKNDIS.SYS`. The cases changed or added, in the `WK_NDIS` Win32 build:
+The test's fake disk now has room for 24 files (16 before), seeds `OEMSETUP.INF` beside the setup program, moves a file as `MoveFileExA` does (never over a file there unless asked to replace it), and can fail a removal, fail a move, or make a file appear when another is opened for writing. The host's path, under the test's fake Windows folder, is `SYSTEM32\DRIVERS\WKNDIS.SYS`. The cases changed or added, in the `WK_NDIS` Win32 build:
 
 | Case | Injected failure | Read |
 |---|---|---|
@@ -61,11 +61,12 @@ The test's fake disk now has room for 24 files (16 before), seeds `OEMSETUP.INF`
 | host copy fails (new) | writing `WKNDIS.TMP` | no host and no staged copy left, none removed; 7 files removed; both folders named |
 | host appears before the move (new) | a `WKNDIS.SYS` appears in `DRIVERS` when `WKNDIS.TMP` is opened | the install fails; that host kept and not removed; the staged copy removed (8 files removed); the message names the host already there |
 | host move fails (new) | the move into `DRIVERS` fails | no host left and none removed; the staged copy removed; the general message |
+| rollback, host in use (new) | registration fails and removing the host fails | the install fails with the host, `KIT.ID`, `UNINST.EXE` and `OEMSETUP.INF` kept; `WkUninstall` then removes the host and both folders |
 | uninstall with NDIS (new) | none: install with NDIS, then `WkUninstall` | the host removed from `DRIVERS`, the three NDIS files removed, the `NDIS` and kit folders gone |
 | uninstall keeps a foreign host (new) | install without NDIS, a `WKNDIS.SYS` then seeded in `DRIVERS` | uninstall succeeds and keeps the host it did not place |
 | uninstall, host in use, then retry (new) | removing the host fails once | the first uninstall fails with `UNINST.EXE`, `KIT.ID` and `OEMSETUP.INF` kept and the group not removed; the retry succeeds, removes the host, and both folders go |
 
-Observed, under WSL with the host's GCC, as section 1 builds it (`-std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin`), 64- and 32-bit: the Win32 `WK_NDIS` build passed 18 cases, the plain Win32 and the plain Win16 builds 7 each, every run exit 0. `make check` (section 1's own flags) ran the three builds with the same results.
+Observed, under WSL with the host's GCC, as section 1 builds it (`-std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin`), 64- and 32-bit: the Win32 `WK_NDIS` build passed 19 cases, the plain Win32 and the plain Win16 builds 7 each, every run exit 0. `make check` (section 1's own flags) ran the three builds with the same results.
 
 Seven altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test and run, each failed it (exit 1):
 

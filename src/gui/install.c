@@ -190,11 +190,16 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
 failed:
     if (registered) { WkGroup(w,dir,FALSE); if (!driverChange(driver,FALSE))
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
+#ifdef WK_NDIS
+    /* The host goes first and its failure keeps the marker, the INF and the
+     * uninstaller, so that Uninstall can still prove the host is the kit's. */
+    if (hostWritten && remove(ndishost))
+        return error(w,"A kit file is still in use. The kit files were retained. Close it and run Uninstall to retry.");
+#endif
     remove(manifest);
 #ifdef WK_NDIS
     /* A failure before the NDIS folder was reached, or with the component
      * unticked, must not name it at all. */
-    if (hostWritten) remove(ndishost);
     if (stagedMade) remove(staged);
     if (ndisMade) {
         for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }

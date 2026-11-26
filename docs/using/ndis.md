@@ -23,7 +23,7 @@ On NT, Setup does not install the NDIS layer if a `WKNDIS.SYS` is already in `Sy
 Do this once for each NDIS 5 adapter you will use, after the NDIS 5 driver for it is installed. One added adapter stands for one hosted adapter; it waits for one to appear when the system starts, since a USB adapter appears only after its bus is enumerated.
 
 1. Windows NT 4.0: Control Panel, Network, the Adapters tab, Add, then Have Disk. Windows NT 3.1, 3.50 and 3.51: Control Panel, Network, Add Adapter, then `<Other> Requires disk from manufacturer` at the end of the list.
-2. Give the kit's `NDIS` folder, for example `C:\WINNT\WINWDM\NDIS`.
+2. Give the kit's `NDIS` folder, the `NDIS` folder inside the folder the kit was installed to.
 3. Choose the entry for your system: "WINWDM network adapter (Windows NT 3.50, 3.51 and 4.0)" or "WINWDM network adapter (Windows NT 3.1)".
 4. Let the network settings bind TCP/IP and the other protocols to it, set its address or DHCP as for any adapter, and restart.
 
@@ -31,7 +31,7 @@ The network settings copy the driver (`WKNDIS3.SYS` or `WKNDIS31.SYS`) into `Sys
 
 ## Adding a network adapter on Windows 95
 
-When the NDIS 5 driver's adapter is running, Windows finds a new device, "WINWDM network adapter". When the new hardware wizard asks for its driver, give the kit's `NDIS` folder, for example `C:\WINDOWS\WINWDM\NDIS` (Other Locations, or Have Disk). The wizard copies `WKNDIS95.SYS` into the system folder and installs the adapter; Windows then binds its protocols to it as to any network adapter. The device's instance identifier is made from the adapter's permanent hardware address.
+When the NDIS 5 driver's adapter is running, Windows finds a new device, "WINWDM network adapter". When the new hardware wizard asks for its driver, give the kit's `NDIS` folder, inside the folder the kit was installed to (Other Locations, or Have Disk). The wizard copies `WKNDIS95.SYS` into the system folder and installs the adapter; Windows then binds its protocols to it as to any network adapter. The device's instance identifier is made from the adapter's permanent hardware address.
 
 ## The values the NT adapter reads
 

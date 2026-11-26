@@ -596,6 +596,22 @@ static void caseRegistrationFailsNdisOn(void)
     check(!findFile(HOSTFILE) && removedHost(),"the host this run placed is removed");
 }
 
+static void caseRollbackHostInUse(void)
+{
+    reset();
+    failService=TRUE;
+    strcpy(failRemoveName,HOSTFILE);
+    check(!runInstall(TRUE),"install reports failure");
+    check(findFile(HOSTFILE)!=0,"the host that could not be removed stays");
+    check(findFile(KITDIR "\\KIT.ID") && findFile(KITDIR "\\UNINST.EXE"),
+          "the marker and the uninstaller stay for Uninstall");
+    check(findFile(NDISDIR "\\OEMSETUP.INF")!=0,"the INF, the host's mark, stays");
+    failRemoveName[0]=0;
+    failService=FALSE;
+    check(WkUninstall(0),"Uninstall then removes the host");
+    check(!findFile(HOSTFILE) && !findDir(NDISDIR) && !findDir(KITDIR),"nothing is left");
+}
+
 static void caseNdisCopyFails(void)
 {
     reset();
@@ -756,6 +772,7 @@ int main(void)
     runCase("kit copy fails, NDIS ticked",caseKitCopyFailsNdis);
     runCase("marker fails, NDIS ticked",caseMarkerFailsNdis);
     runCase("registration fails, NDIS ticked",caseRegistrationFailsNdisOn);
+    runCase("rollback, host in use",caseRollbackHostInUse);
     runCase("NDIS copy fails",caseNdisCopyFails);
     runCase("NDIS folder fails",caseNdisFolderFails);
     runCase("install succeeds, NDIS ticked",caseSucceedsNdis);

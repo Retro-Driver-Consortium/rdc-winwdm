@@ -33,8 +33,10 @@ The names were read from the libraries themselves with `src/qa/wdm_level_surface
 The drivers' imports were read from three repositories, read only:
 
 - **usb-wdm-free:** every `imports*.txt` list under `src/` (28 files) and every x86 image under `free/` (37 of its 52 `.sys` files).
-- **usb-wdm-nonfree:** every x86 image under `non-free/` (102 of its 174 `.sys` files), each one's PE import table read by a reader written for this note.
+- **usb-wdm-nonfree:** every x86 image under `non-free/` (102 of its 174 `.sys` files), each one's PE import table read by a reader written for this note and not tracked.
 - **rdc-usb-class-drivers:** its 16 `scripts/imports/*.imports` lists and `scripts/imports/usbndis5.measure`; the repository builds no image.
+
+The three repositories' commits and the hashes of the files read were not recorded when the readings were taken, and the reader is not tracked, so the demand figures are single readings that this note does not let a fresh clone reproduce exactly. For a re-reading, the heads of the three repositories when this note was merged were `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b` (usb-wdm-free), `fad7ca543eb8d5f08ac51d28b06dd05c59ce240d` (usb-wdm-nonfree) and `c7a00876e3f2b8d2aa63e71a71b19cfcaec472fe` (rdc-usb-class-drivers); whether the lane read those heads is not recorded.
 
 **Not read, and not measured:** no guest; no behaviour of any name a backend would add, and none of the system's own routines that the host already resolves; nothing on Windows 3.0, 3.1 or Windows for Workgroups 3.11; no build, and no check that a driver would load. The demand from nonfree images is third-party binaries' imports; whether those images would run under WINWDM is not read. The usb-wdm-free NDIS 5.1 lists are x64 declarations; the x86 lists and images were read instead.
 
