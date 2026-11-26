@@ -681,6 +681,64 @@ static void testPublished(void)
     CHECK(WhPciRoute(256, 1, 1, 1, 0, 0, 1) == WH_ROUTE_NONE);
 }
 
+/* ------------------------------------------- the first walk's inventory */
+
+static WH_U32 drivenAt[4];
+static WH_U32 drivenCount;
+static int drivenTest(void *context, WH_U32 location)
+{
+    WH_U32 i;
+    (void)context;
+    for (i = 0; i < drivenCount; ++i) if (drivenAt[i] == location) return 1;
+    return 0;
+}
+
+static void testInventory(void)
+{
+    static WH_INV v;
+    WH_U32 root, a, b, x, y, z, i;
+    memset(&v, 0, sizeof(v));
+    /* bus 0: a function and bridge A (to bus 1); bus 1: bridge B (to bus 2)
+     * and a function; bus 2: a function; the walk's order. */
+    root = WhInvAdd(&v, 0u << 8 | 2u << 3, 0, 0);
+    a = WhInvAdd(&v, 0u << 8 | 1u << 3, 1, 1);
+    y = WhInvAdd(&v, 1u << 8 | 3u << 3, 0, 0);
+    b = WhInvAdd(&v, 1u << 8 | 0u << 3, 0x81, 2);
+    x = WhInvAdd(&v, 2u << 8 | 0u << 3, 0, 0);
+    CHECK(v.Count == 5 && v.Entry[root].Parent == WH_INV_ROOT && v.Entry[a].Parent == WH_INV_ROOT);
+    CHECK(v.Entry[y].Parent == a && v.Entry[b].Parent == a && v.Entry[x].Parent == b);
+    CHECK(v.Entry[a].Secondary == 1 && v.Entry[b].Secondary == 2 && v.Entry[x].Secondary == 0);
+    /* The walk again: the same entries, nothing added. */
+    CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x && WhInvAdd(&v, 0u << 8 | 1u << 3, 1, 1) == a && v.Count == 5);
+    /* No bridge driven: every function may be configured. */
+    drivenCount = 0;
+    for (i = 0; i < v.Count; ++i) CHECK(WhInvMayConfigure(&v, i, drivenTest, NULL));
+    /* A rerun with a running bridge driver on B: what lies behind B is left
+     * to it; B itself, on bus 1, and the rest are not. */
+    drivenAt[0] = v.Entry[b].Location; drivenCount = 1;
+    CHECK(!WhInvMayConfigure(&v, x, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, b, drivenTest, NULL) && WhInvMayConfigure(&v, y, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && WhInvMayConfigure(&v, a, drivenTest, NULL));
+    /* A driver on A: everything below it, however deep. */
+    drivenAt[0] = v.Entry[a].Location;
+    CHECK(!WhInvMayConfigure(&v, y, drivenTest, NULL) && !WhInvMayConfigure(&v, b, drivenTest, NULL) &&
+          !WhInvMayConfigure(&v, x, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && WhInvMayConfigure(&v, a, drivenTest, NULL));
+    /* An index outside, and a cycle, refused. */
+    drivenCount = 0;
+    CHECK(!WhInvMayConfigure(&v, 5, drivenTest, NULL));
+    v.Entry[a].Parent = b;
+    CHECK(!WhInvMayConfigure(&v, x, drivenTest, NULL));
+    v.Entry[a].Parent = WH_INV_ROOT;
+    /* A bridge naming its own bus, and a function that is not a bridge,
+     * forward nothing; a full inventory takes no more. */
+    z = WhInvAdd(&v, 3u << 8, 1, 3);
+    CHECK(v.Entry[z].Secondary == 0 && WhInvAdd(&v, 4u << 8, 0, 9) != WH_INV_ROOT && v.Entry[v.Count - 1].Secondary == 0);
+    while (v.Count < WH_INV_MAX) WhInvAdd(&v, 0x10000u + v.Count, 0, 0);
+    CHECK(WhInvAdd(&v, 0x20000u, 0, 0) == WH_INV_ROOT && v.Count == WH_INV_MAX);
+    CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x);
+}
+
 int main(void)
 {
     testIds();
@@ -692,8 +750,9 @@ int main(void)
     testCap();
     testWinUsb();
     testPublished();
+    testInventory();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order, the version answer, the choice of an image's level, the maximum reported level, WINUSB's controllers and published PCI functions passed.\n", checks);
+           "teardown order, the version answer, the choice of an image's level, the maximum reported level, WINUSB's controllers, published PCI functions and the first walk's inventory passed.\n", checks);
     return 0;
 }

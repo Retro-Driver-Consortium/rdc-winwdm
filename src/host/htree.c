@@ -573,3 +573,28 @@ WH_U32 WhWaitRelease(WH_U32 wait, WH_U32 *count)
     if (wait) --*count;
     return 0;
 }
+
+WH_U32 WhInvAdd(WH_INV *v, WH_U32 location, WH_U32 header, WH_U32 secondary)
+{
+    WH_U32 i, bus = location >> 8, parent = WH_INV_ROOT;
+    for (i = 0; i < v->Count; ++i) if (v->Entry[i].Location == location) return i;
+    if (v->Count >= WH_INV_MAX) return WH_INV_ROOT;
+    for (i = 0; i < v->Count; ++i)
+        if (v->Entry[i].Secondary && v->Entry[i].Secondary == bus) { parent = i; break; }
+    v->Entry[v->Count].Location = location;
+    v->Entry[v->Count].Parent = parent;
+    v->Entry[v->Count].Secondary =
+        ((header & 0x7f) == 1 || (header & 0x7f) == 2) && secondary && secondary != bus ? secondary & 0xff : 0;
+    return v->Count++;
+}
+
+int WhInvMayConfigure(const WH_INV *v, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context)
+{
+    WH_U32 steps;
+    if (index >= v->Count) return 0;
+    for (steps = 0, index = v->Entry[index].Parent; index != WH_INV_ROOT; index = v->Entry[index].Parent) {
+        if (index >= v->Count || ++steps > v->Count) return 0;
+        if (driven(context, v->Entry[index].Location)) return 0;
+    }
+    return 1;
+}

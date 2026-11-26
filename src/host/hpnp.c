@@ -1846,16 +1846,23 @@ static WH_DRIVER *pciDriver(WH_PDO *probe)
  * section 3.7). */
 static WH_PDO *walkMade[WH_MAX_PDOS];
 static ULONG walkMadeCount;
+/* The first walk's inventory, each entry's first 64 bytes of configuration
+ * as the walk read them (its IDs); later starts match new drivers against it
+ * and walk nothing (record 0037, section 3.7). */
+static WH_INV inventory;
+static UCHAR inventoryConfig[WH_INV_MAX][64];
+static BOOLEAN walkDone;
+
+static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function, PUCHAR config);
 
 static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
 {
-    WH_SCAN *scan = context;
     UCHAR config[256];
-    WH_PDO probe;
-    WH_DRIVER *driver;
-    PDEVICE_OBJECT device;
-    NTSTATUS status;
+    WH_U32 entry;
     if (configRead(bus, slot, function, config, 0, 256) < 64) return;
+    entry = WhInvAdd(&inventory, locationOf(bus, slot, function), config[0x0e], config[0x19]);
+    if (entry == WH_INV_ROOT) WhLog("host: PCI %u:%u.%u: the inventory is full, not matched again later\n", bus, slot, function);
+    else WhCopy(inventoryConfig[entry], config, 64);
     if ((config[0x0e] & 0x7f) == 1 || (config[0x0e] & 0x7f) == 2) {
         /* Every bridge, whether or not a driver names it: its range reaches
          * the buses numbered after the walk (W2, record 0037, section 3.6).
@@ -1870,6 +1877,17 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
         else if (bridgeCount < WH_MAX_BRIDGES) bridges[bridgeCount++] = location;
         else WhLog("host: PCI %u:%u.%u: more than %u bridges, its range not followed\n", bus, slot, function, WH_MAX_BRIDGES);
     }
+    takeFunction(context, bus, slot, function, config);
+}
+
+/* A function the walk found, or the inventory holds: its driver chosen,
+ * its PDO, node and resources made, its start left to the caller. */
+static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function, PUCHAR config)
+{
+    WH_PDO probe;
+    WH_DRIVER *driver;
+    PDEVICE_OBJECT device;
+    NTSTATUS status;
     WhCopy(probe.Config, config, 256);
     buildIds(&probe);
     driver = pciDriver(&probe);
@@ -1900,6 +1918,56 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     if (!NT_SUCCESS(status) && NT_SUCCESS(driver->Status)) driver->Status = status;
 }
 
+/* Whether a bridge of the inventory has a hosted driver running on it: its
+ * host PDO with a stack attached. */
+static int bridgeDriven(void *context, WH_U32 location)
+{
+    BOOLEAN isReservation;
+    LONG index;
+    KIRQL old;
+    int driven = 0;
+    (void)context;
+    KeAcquireSpinLock(&publicationLock, &old);
+    index = entryAt(location, &isReservation);
+    if (index >= 0 && !isReservation) driven = pdos[index]->AttachedDevice != NULL;
+    KeReleaseSpinLock(&publicationLock, old);
+    return driven;
+}
+
+/* A later start (the boot provider's request, record 0035): the new
+ * drivers matched against the first walk's inventory by the IDs read then;
+ * no bus is walked again, and nothing below a bridge with a hosted driver
+ * running on it is read, sized or assigned (record 0037, section 3.7). */
+static void matchInventory(WH_SCAN *scan)
+{
+    WH_U32 i;
+    for (i = 0; i < inventory.Count; ++i) {
+        WH_U32 location = inventory.Entry[i].Location, bus = location >> 8, slot = (location >> 3) & 31, function = location & 7;
+        UCHAR config[256];
+        WH_PDO *probe;
+        WH_DRIVER *driver;
+        if (claimed(bus, slot, function)) continue;
+        probe = WhAlloc(NonPagedPool, sizeof(*probe));
+        if (!probe) { WhLog("host: PCI %u:%u.%u: no memory to match it\n", bus, slot, function); continue; }
+        WhZero(probe, sizeof(*probe));
+        WhCopy(probe->Config, inventoryConfig[i], 64);
+        buildIds(probe);
+        driver = pciDriver(probe);
+        WhFree(probe);
+        if (!driver) continue;
+        if (!WhInvMayConfigure(&inventory, i, bridgeDriven, NULL)) {
+            WhLog("host: PCI %u:%u.%u: %S names it, but it lies behind a bridge with a driver running: left to that driver\n",
+                  bus, slot, function, driver->Service);
+            continue;
+        }
+        if (configRead(bus, slot, function, config, 0, 256) < 64 || RtlCompareMemory(config, inventoryConfig[i], 4) != 4) {
+            WhLog("host: PCI %u:%u.%u: not the function the walk found there\n", bus, slot, function);
+            continue;
+        }
+        takeFunction(scan, bus, slot, function, config);
+    }
+}
+
 /* Every bus the HAL has a handler for is a root of the walk, and every bus
  * a bridge on a walked bus names behind it is walked too, however deep; the
  * old scan stopped at bus 3 and lost controllers behind deeper bridges (all
@@ -1922,13 +1990,21 @@ NTSTATUS WhPnpStartAll(void)
     WhWinUsbRead(&scan.WinUsb);
     walkWinUsb = scan.WinUsb;
     scan.Found = 0;
-    for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
-        ULONG id = 0;
-        if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
-    }
+    if (!walkDone)
+        for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
+            ULONG id = 0;
+            if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
+        }
     WhPnpLock();
     walkMadeCount = 0;
-    functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
+    if (!walkDone) {
+        functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
+        walkDone = TRUE;
+    } else {
+        /* After the first walk the host walks no more (record 0037). */
+        functions = inventory.Count;
+        matchInventory(&scan);
+    }
     /* The starts, in the walk's order, once nothing more is walked. */
     for (i = 0; i < walkMadeCount; ++i) {
         WH_PDO *pdo = walkMade[i];
