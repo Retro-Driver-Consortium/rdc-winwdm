@@ -68,7 +68,7 @@ NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExLocalTimeToSystemTime,,,,system,system,system,system
 NTOSKRNL.EXE,ExNotifyCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExQueueWorkItem,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,ExRaiseStatus,yes,,,system,system,system,system
+NTOSKRNL.EXE,ExRaiseStatus,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ExRegisterCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExReinitializeResourceLite,,yes,yes,host,host,system,system
 HAL.DLL,ExReleaseFastMutex,yes,yes,yes,host,system,system,system
@@ -307,8 +307,8 @@ NTOSKRNL.EXE,PoSetPowerState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoSetSystemState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoStartNextPowerIrp,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoUnregisterSystemState,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,ProbeForRead,yes,,yes,system,host,host,host
-NTOSKRNL.EXE,ProbeForWrite,yes,,,system,system,system,system
+NTOSKRNL.EXE,ProbeForRead,yes,yes,yes,system,host,host,host
+NTOSKRNL.EXE,ProbeForWrite,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,PsCreateSystemThread,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,PsTerminateSystemThread,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,qsort,yes,yes,yes,host,system,system,system
@@ -372,7 +372,7 @@ NTOSKRNL.EXE,RtlNumberOfClearBits,,yes,yes,system,system,system,system
 NTOSKRNL.EXE,RtlNumberOfSetBits,,yes,yes,system,system,system,system
 NTOSKRNL.EXE,RtlPrefetchMemoryNonTemporal,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,RtlQueryRegistryValues,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,RtlRaiseException,yes,,yes,host,host,host,system
+NTOSKRNL.EXE,RtlRaiseException,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,RtlSetAllBits,,yes,yes,system,system,system,system
 NTOSKRNL.EXE,RtlSetBit,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,RtlSetBits,,yes,yes,system,system,system,system
@@ -385,7 +385,7 @@ NTOSKRNL.EXE,RtlUlongByteSwap,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,RtlUlonglongByteSwap,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,RtlUnicodeStringToAnsiString,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,RtlUnicodeStringToInteger,yes,yes,yes,host,host,system,system
-NTOSKRNL.EXE,RtlUnwind,yes,,,system,system,system,system
+NTOSKRNL.EXE,RtlUnwind,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,RtlUshortByteSwap,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,,,,missing,missing,missing,missing
 NTOSKRNL.EXE,RtlValidSecurityDescriptor,,,,system,system,system,system
