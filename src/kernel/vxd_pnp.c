@@ -2738,17 +2738,18 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
          * the devnodes CONFIGMG let go forgotten first. */
         for (other = nodes; other; other = other->Next)
             if (other->State != NODE_REMOVED && within(other, node)) other->Devnode = 0;
-        if (node->State != NODE_REMOVED) {
-            NTSTATUS status = runSync(REQUEST_REMOVE, node, 0);
-            plog("%s: removed with no handler of its own, %08lx", deviceId, status);
-            /* Not served (no memory, or not within 10 s): owed, for the
-             * PnP thread to serve, since no later removal could name it
-             * now; a flag, so that no memory is needed for it. */
-            if (!NT_SUCCESS(status) && node->State != NODE_REMOVED && !shutdownBegun) {
-                node->RemoveOwed = TRUE;
-                removalsOwed = TRUE;
-                WvKeSetEvent(&requestEvent, 0, FALSE);
-            }
+        if (node->State != NODE_REMOVED && !shutdownBegun) {
+            /* Owed, for the PnP thread to serve: a flag, which takes no
+             * memory, since no later removal could name the node now; it
+             * takes the REMOVE_DEVICE before the removal, or stays owed.
+             * The node is not listed from here; the passes are driven
+             * for up to 10 s so that the removal is mostly done on return. */
+            ULONGLONG deadline = WkSchedInterruptTime() + 10000ULL * 10000;
+            node->RemoveOwed = TRUE;
+            removalsOwed = TRUE;
+            WvKeSetEvent(&requestEvent, 0, FALSE);
+            while (node->RemoveOwed && WkSchedInterruptTime() < deadline) WkSchedPass();
+            plog("%s: removed with no handler of its own%s", deviceId, node->RemoveOwed ? ", still owed" : "");
         }
     }
     gateRemoving = FALSE;

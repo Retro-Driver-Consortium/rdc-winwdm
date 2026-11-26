@@ -1162,8 +1162,13 @@ static void gatewayDriverless(int failFirst)
     /* The two calls made at appy time, the caller waiting meanwhile. */
     appyScheduled = appyServed = 0;
     poolFails = 0;
-    if (failFirst) poolFailAt = -1;
+    if (failFirst) {
+        poolFailAt = -1;
+        autoTick = 1;                  /* the call's 10 s of passes can pass */
+    }
     CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_SUCCESS);
+    autoTick = 0;
+    if (!failFirst) CHECK(ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);   /* served within the call */
     if (failFirst) {
         /* Still no memory when the PnP thread first looks: kept owed. */
         drain();
