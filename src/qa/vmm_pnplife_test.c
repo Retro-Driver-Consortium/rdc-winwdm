@@ -1346,10 +1346,14 @@ static void apmCases(void)
     k->PowerHold = 0;
     w = k->Workings;
     q = r->Queries;
-    poolFailAt = -1;                   /* the late completion takes no memory */
+    poolFailAt = -1;                   /* the late completion takes no memory, */
     releasePower(k);
+    drain();                           /* and its working state, with none, is tried again */
+    CHECK(k->Workings == w && strstr(debugText, "late power IRP completed") == NULL);
     poolFailAt = 0;
+    autoTick = 1;
     drain();
+    autoTick = 0;
     CHECK(k->Workings == w + 1 && r->Queries == q);
     /* A late query come back and owed, then a second one held before the
      * first is reconciled: the first owed working state is sent before the
