@@ -132,10 +132,13 @@ unsigned long WkWpaLinkRefresh(WKWPA_LINK *link)
 
     if (result != WKN_WPA_OK)
         return result;
+    /* A door numbers an adapter afresh at each binding and gives the session
+     * back to the adapter of the same permanent address: that address names
+     * it, and its number is taken again with its current address. */
     for (i = 0; i < count; ++i)
-        if (list[i].Number == link->Adapter) {
+        if (!memcmp(list[i].Permanent, link->Permanent, 6)) {
+            link->Adapter = list[i].Number;
             memcpy(link->Current, list[i].Current, 6);
-            memcpy(link->Permanent, list[i].Permanent, 6);
             return WKN_WPA_OK;
         }
     return WKN_WPA_NO_ADAPTER;

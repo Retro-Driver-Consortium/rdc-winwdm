@@ -26,6 +26,12 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("refresh-by-number", "a returned adapter is found by its old number",
+     "        if (!memcmp(list[i].Permanent, link->Permanent, 6)) {",
+     "        if (list[i].Number == link->Adapter) {"),
+    ("refresh-number-kept", "a returned adapter's new number is not taken",
+     "            link->Adapter = list[i].Number;",
+     "            (void)0;"),
     ("refresh-current-kept", "a returned adapter's current address is not taken from the list",
      "            memcpy(link->Current, list[i].Current, 6);",
      "            (void)0;"),
@@ -106,6 +112,10 @@ COPIES = [
 COPIES = [(name, what, "wpaport_test", "wkwpadr.c", text, repl)
           for name, what, text, repl in COPIES]
 COPIES += [
+    ("evq-loss-forgets-dropped-state", "a loss forgets the state events it could not queue", "wpaev_test", "wkwpaevq.c",
+     "        latched |= q->lostLatched;", "        (void)q->lostLatched;"),
+    ("evq-loss-forgets-backlog-state", "a loss forgets the state events of its backlog", "wpaev_test", "wkwpaevq.c",
+     "                latched |= e->State & WKN_WPA_STATE_LATCHED;", "                (void)0;"),
     ("evq-full-not-lost", "a full queue does not set lost", "wpaev_test", "wkwpaevq.c",
      "        q->lost = 1;", "        q->lost = event->Length > WKN_WPA_MAX_FRAME;"),
     ("evq-backlog-kept", "loss keeps the old backlog", "wpaev_test", "wkwpaevq.c",

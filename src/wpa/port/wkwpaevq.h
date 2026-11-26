@@ -16,6 +16,10 @@ typedef struct WKWPA_EVQ {
     int exiting, orphaned;
     unsigned head, count;
     int lost;
+    /* The state events not queued since the loss: their latched bits
+     * together, and the state now of the last of them (lostHasNow). */
+    unsigned long lostLatched, lostNow;
+    int lostHasNow;
     struct port_event queue[EVENT_QUEUE];
 } WKWPA_EVQ;
 
@@ -28,8 +32,11 @@ typedef struct WKWPA_EVQ {
 void WkWpaEvqPut(WKWPA_EVQ *q, const WKN_WPA_EVENT *event,
                  const unsigned char *data);
 /* Lost takes precedence: clear it and discard the whole backlog, returning a
- * zeroed entry with only Kind STATE and State ASSOC_LOST set. Otherwise take
- * the oldest entry. Return one for an entry, zero when empty. */
+ * zeroed entry with Kind STATE and State ASSOC_LOST, together with what the
+ * state events discarded or not queued told: their latched bits (a withdrawal
+ * and a return among them) and the state now of the last of them, so that no
+ * withdrawal or return is lost with the backlog. Otherwise take the oldest
+ * entry. Return one for an entry, zero when empty. */
 int WkWpaEvqTake(WKWPA_EVQ *q, struct port_event *out);
 /* Drop a non-state event only when its nonzero epoch differs from the link's.
  * State events and epoch zero always pass, including across a new epoch. */

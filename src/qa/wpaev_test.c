@@ -90,6 +90,55 @@ static void queue_test(void)
     CHECK(WkWpaEvqTake(&q, &out) == 0);
 }
 
+static void put_state(WKWPA_EVQ *q, unsigned long state)
+{
+    WKN_WPA_EVENT event;
+    memset(&event, 0, sizeof event);
+    event.Kind = WKN_WPA_EVENT_STATE;
+    event.State = state;
+    WkWpaEvqPut(q, &event, NULL);
+}
+
+/* A loss keeps the withdrawals and returns of the state events it discards
+ * and of those it could not queue, and the state now of the last of them. */
+static void loss_state_test(void)
+{
+    WKWPA_EVQ q;
+    struct port_event out;
+    unsigned i;
+
+    /* A withdrawal queued, the queue then full, the return not queued. */
+    memset(&q, 0, sizeof q);
+    put_state(&q, WKN_WPA_STATE_WITHDRAWN);
+    for (i = 1; i < EVENT_QUEUE; ++i)
+        put(&q, i);
+    put_state(&q, WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_WAS_WITHDRAWN | WKN_WPA_STATE_CONNECTED);
+    CHECK(q.lost == 1);
+    CHECK(WkWpaEvqTake(&q, &out) == 1);
+    CHECK(out.event.Kind == WKN_WPA_EVENT_STATE);
+    CHECK(out.event.State == (WKN_WPA_STATE_ASSOC_LOST | WKN_WPA_STATE_RETURNED |
+                              WKN_WPA_STATE_WAS_WITHDRAWN | WKN_WPA_STATE_CONNECTED));
+    CHECK(WkWpaEvqTake(&q, &out) == 0 && q.lostLatched == 0 && !q.lostHasNow);
+
+    /* A withdrawal in the backlog discarded by the loss: told, withdrawn now. */
+    memset(&q, 0, sizeof q);
+    for (i = 0; i < EVENT_QUEUE - 1; ++i)
+        put(&q, i);
+    put_state(&q, WKN_WPA_STATE_WITHDRAWN);
+    put(&q, 99);
+    CHECK(WkWpaEvqTake(&q, &out) == 1);
+    CHECK(out.event.State == (WKN_WPA_STATE_ASSOC_LOST | WKN_WPA_STATE_WITHDRAWN));
+
+    /* A return in the backlog discarded by the loss: still told. */
+    memset(&q, 0, sizeof q);
+    put_state(&q, WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_WAS_WITHDRAWN);
+    for (i = 1; i < EVENT_QUEUE; ++i)
+        put(&q, i);
+    put(&q, 99);
+    CHECK(WkWpaEvqTake(&q, &out) == 1);
+    CHECK(out.event.State == (WKN_WPA_STATE_ASSOC_LOST | WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_WAS_WITHDRAWN));
+}
+
 static void stale_test(void)
 {
     WKN_WPA_EVENT event;
@@ -235,6 +284,7 @@ int main(void)
 {
     queue_test();
     stale_test();
+    loss_state_test();
     end_test(0);
     end_test(1);
     end_test(2);

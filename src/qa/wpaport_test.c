@@ -582,18 +582,21 @@ static void testRefresh(void)
     CHECK(memcmp(link.Current, m.current, 6) == 0);
     m.adapters[0].Number = 5;
     memcpy(m.adapters[0].Current, m.current, 6);
-    m.adapters[1].Number = 2;
+    m.adapters[0].Permanent[0] = 0x0A;    /* another adapter */
+    /* Bound again under a new number, its permanent address the same. */
+    m.adapters[1].Number = 7;
     memcpy(m.adapters[1].Permanent, m.permanent, 6);
     memcpy(m.adapters[1].Current, moved, 6);
     m.adapterCount = 2;
     m.adapterTotal = 2;
     CHECK(WkWpaLinkRefresh(&link) == WKN_WPA_OK);
     CHECK(memcmp(link.Current, moved, 6) == 0 && memcmp(link.Permanent, m.permanent, 6) == 0);
+    CHECK(link.Adapter == 7);
     m.adapterCount = 1;
     m.adapterTotal = 1;
     memcpy(m.adapters[0].Current, m.current, 6);
     CHECK(WkWpaLinkRefresh(&link) == WKN_WPA_NO_ADAPTER);
-    CHECK(memcmp(link.Current, moved, 6) == 0);
+    CHECK(memcmp(link.Current, moved, 6) == 0 && link.Adapter == 7);
     WkWpaLinkClose(&link);
 }
 
