@@ -2486,6 +2486,7 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
 {
     BOOLEAN c;
     ULONGLONG at;
+    unsigned n;
 
     /* periodic: about every period, again after a set with another period */
     t->Runs = 0;
@@ -2503,6 +2504,16 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     t->Runs = 0;
     kern_sleep(60);
     KCHECK(t->Runs == 1);
+    /* the same without the cancel: the one-shot replaces the period */
+    NdisMSetPeriodicTimer(mt, 10);
+    kern_sleep(25);
+    t->Runs = 0;
+    NdisMSetTimer(mt, 5);
+    kern_sleep(60);
+    KCHECK(t->Runs >= 1 && t->Runs <= 2);   /* the one-shot, and at most a firing already queued */
+    n = t->Runs;
+    kern_sleep(60);
+    KCHECK(t->Runs == n);
     /* a cancel of a periodic timer: none after */
     NdisMSetPeriodicTimer(mt, 10);
     kern_sleep(25);
@@ -2515,6 +2526,7 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     /* the period's field holds at most 7FFFFFFFh */
     NdisMSetPeriodicTimer(mt, 0x80000001u);
     KCHECK(((ULONG_PTR)mt->NextTimer >> 1) == 0x7FFFFFFFu);
+    KCHECK(((PKTIMER)&mt->Timer)->Due == kern_now() + 0x7FFFFFFFULL * MS);   /* the first deadline too */
     NdisMCancelTimer(mt, &c);
     KCHECK(c);
 
@@ -2523,8 +2535,8 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     kern_expire_timer((PKTIMER)&mt->Timer);
     NdisMCancelTimer(mt, &c);
     KCHECK(c);                           /* an arm was owed */
-    runTimerDpc(mt);
     t->Runs = 0;
+    runTimerDpc(mt);
     kern_sleep(20);
     KCHECK(t->Runs == 0);
 
@@ -2534,8 +2546,8 @@ static void timerOrders(RIG *r, WKN_MINIPORT_TIMER *mt, TTIMER *t, int bare)
     kern_expire_timer((PKTIMER)&mt->Timer);
     at = kern_now();
     NdisMSetTimer(mt, 50);
-    runTimerDpc(mt);
     t->Runs = 0;
+    runTimerDpc(mt);
     kern_sleep(20);
     KCHECK(t->Runs == 0);
     kern_sleep(60);

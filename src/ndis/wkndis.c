@@ -663,8 +663,8 @@ static void setMiniportTimer(WKN_MINIPORT_TIMER *t, UINT ms, UINT period)
     WKN_ADAPTER *a = enterMiniport(t->Miniport);
     KIRQL old;
     /* The period shares its field with the arm: up to 7FFFFFFFh ms, about
-     * 24 days, a longer one taken as that. */
-    if (period > 0x7FFFFFFFu) period = 0x7FFFFFFFu;
+     * 24 days, a longer one taken as that, its first deadline as well. */
+    if (period > 0x7FFFFFFFu) period = ms = 0x7FFFFFFFu;
     if (!a) {                            /* no live adapter: its DPC gives nothing */
         setTimerState(t, ((ULONG_PTR)period << 1) | TIMER_ARMED);
         armTimer(t, ms);
