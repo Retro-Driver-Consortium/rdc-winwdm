@@ -1546,9 +1546,10 @@ static VOID finishIrp(STRM_REQ *r)
     KeAcquireSpinLock(&d->StateLock, &old);
     InsertTailList(&d->Deferred, &r->DeferLink);
     --d->CompletePending;
-    KeReleaseSpinLock(&d->StateLock, old);
-    /* The request keeps the device until the thread has completed it. */
+    /* Signalled under the lock: once it is let go the thread may complete
+     * this request, end and free the device. */
     KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&d->StateLock, old);
 }
 
 static VOID streamDone(WKS_REQ *core)
