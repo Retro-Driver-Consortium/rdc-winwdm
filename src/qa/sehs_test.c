@@ -42,9 +42,11 @@ static ULONG fsAt(ULONG at)
 static void setHead(ULONG v) { __asm { mov eax, v } __asm { mov fs:[0], eax } }
 
 static ULONG ours;                     /* the FS DriverEntry found */
-/* Set when a callback or thread was not seen to end: DriverEntry then makes
- * a device object, so that the loader keeps the image, its code and its
- * static objects, for what may still run. */
+/* Set when a callback or thread was not seen to end. DriverEntry makes a
+ * device object before it starts any work and deletes it only when every
+ * callback and thread was seen to end; otherwise the device stays, so that
+ * the loader keeps the image, its code and its static objects, for what may
+ * still run. */
 static int keepImage;
 static int checks, failed, checks4, failed4;
 
@@ -326,8 +328,13 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (vo
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     ULONG here = (ULONG)&driver, ok;
+    PDEVICE_OBJECT keeper;
     (void)registry;
     driver->DriverExtension->AddDevice = addDevice;
+    if (!NT_SUCCESS(IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &keeper))) {
+        DbgPrint("WKSEHS: FAIL no device object to keep the image: nothing started\n");
+        return STATUS_UNSUCCESSFUL;
+    }
     ours = getFs();
     DbgPrint("WKSEHS: FS %x (DS %x), FS:[0] %x, FS:[4] %x, FS:[8] %x, DriverEntry's ESP about %x\n", ours, getDs(),
         fsAt(0), fsAt(4), fsAt(8), here);
@@ -343,10 +350,9 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     interrupts();
     perThread();
     DbgPrint("WKSEHS: %d checks, %d failed; step 4: %d checks, %d failed\n", checks, failed, checks4, failed4);
-    if (keepImage) {
-        PDEVICE_OBJECT device;
-        if (NT_SUCCESS(IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device)))
-            DbgPrint("WKSEHS: work not seen to end: the image kept by a device object\n");
-    }
+    if (keepImage)
+        DbgPrint("WKSEHS: work not seen to end: the image kept by a device object\n");
+    else
+        IoDeleteDevice(keeper);
     return STATUS_SUCCESS;
 }
