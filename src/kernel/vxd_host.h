@@ -346,6 +346,22 @@ PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVIC
  * a completion routine stops it before IofCompleteRequest would free or
  * copy anything, and the caller frees it. Returns IoStatus.Status. */
 NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp);
+/* The same with a bound (design record 0038, section 3.6), the IRP
+ * dispatched from a thread made for the send. *givenUp says who owns the
+ * IRP: FALSE, answered in time, refused by the driver without completing,
+ * or refused before anything was sent, and the IRP stays the caller's as
+ * above; TRUE, not answered in the given time (STATUS_IO_TIMEOUT), and the
+ * IRP is no longer the caller's: it is freed when the stack lets it go, and
+ * lateDone(lateContext, its status), if given, is called then, from where
+ * that ran. */
+typedef VOID (*WK_LATE_DONE)(PVOID context, NTSTATUS status);
+NTSTATUS WkIoSendAndWaitTimed(PDEVICE_OBJECT device, PIRP irp, ULONG milliseconds,
+    WK_LATE_DONE lateDone, PVOID lateContext, PBOOLEAN givenUp);
+#ifndef STATUS_IO_TIMEOUT
+#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5L)   /* the DDK's ntstatus.h; not in every host test's header */
+#endif
+/* What each stack is given at the shutdown and at an APM transition. */
+#define WK_SHUTDOWN_WAIT_MS 10000UL
 
 /* What stage 2 keeps beside each device object it makes: the
  * DEVICE_OBJECT's DeviceObjectExtension points here. Its first fields are
@@ -370,8 +386,12 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's s
 /* A driver object for an image or for stage 2's own devices: named
  * name (\Driver\...), with its DRIVER_EXTENSION, referenced. */
 PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
-/* IRP_MJ_SHUTDOWN to every device registered for it, last registered first. */
-VOID WkIoShutdown(VOID);
+/* IRP_MJ_SHUTDOWN to every device registered for it, last registered first,
+ * each waited for up to WK_SHUTDOWN_WAIT_MS; a device leave (if not NULL)
+ * names is taken off and sent nothing. WkIoShutdownCount: how many are
+ * registered. */
+VOID WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device));
+ULONG WkIoShutdownCount(VOID);
 
 /* The WDM level IoIsWdmVersionAvailable answers: WK_WDM_IMPLEMENTED, Windows
  * 98's 1.0 (record 0006, section 8), lowered by the maximum reported level

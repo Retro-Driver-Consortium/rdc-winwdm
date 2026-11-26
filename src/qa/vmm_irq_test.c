@@ -225,6 +225,20 @@ int main(void)
         CHECK(!translate(MicroChannel, 0, bus, &space, &out));
         CHECK(!translate(PCIBus, 0, bus, NULL, &out) && !translate(PCIBus, 0, bus, &space, NULL));
     }
+    /* The gate closed at System_Exit (design record 0038, section 3.5):
+     * nothing is called or claimed after it. */
+    {
+        PKINTERRUPT g = NULL;
+        unsigned long ref;
+        CHECK(connect(&g, isr, (PVOID)1, NULL, 12, 16, 16, LevelSensitive, TRUE, 1, FALSE) == STATUS_SUCCESS);
+        ref = lastDescriptor.VID_Hw_Int_Ref;
+        claim[1] = 1;
+        calls[1] = 0;
+        CHECK(WkIrqDispatch(ref) == 1 && calls[1] == 1);
+        WkIrqStop();
+        CHECK(WkIrqDispatch(ref) == 0 && calls[1] == 1 && WkIrql == PASSIVE_LEVEL);
+        disconnect(g);
+    }
     disconnect(d);
     CHECK(maskedIrq[5] == 1);
     CHECK(blocksOut == 0);
@@ -234,6 +248,6 @@ int main(void)
     }
     printf("PASS: %d interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order "
            "until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock "
-           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, HalGetInterruptVector\'s vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing leaked.\n", checks);
+           "masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x\'s descriptor and its line found by handle, HalGetInterruptVector\'s vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing called or claimed after the gate closes at the exit (design record 0038), nothing leaked.\n", checks);
     return 0;
 }

@@ -21,7 +21,8 @@ static int failures, checks;
 static ULONG clockMs = 1000;
 static long blocksOut;
 
-ULONG WkPlatMilliseconds(VOID) { return clockMs; }
+static int autoTick;                    /* each reading advances 1 ms: a bounded wait can pass */
+ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
@@ -48,7 +49,8 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+static int poolFailAt;                  /* the allocation of this number from now fails */
+PVOID WkPoolAllocate(SIZE_T n) { if (poolFailAt && !--poolFailAt) return NULL; ++blocksOut; return calloc(1, n); }
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 /* MDLs as vxd_mem.c makes them, reduced to what the I/O manager relies on. */
@@ -129,6 +131,29 @@ static void name(UNICODE_STRING *s, const char *text, WCHAR *buffer)
 #define CODE_DPC    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, 0)
 #define CODE_WORK   CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, 0)
 #define CODE_CANCEL CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, 0)
+#define CODE_HOLD   CTL_CODE(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, 0)
+#define CODE_TIMEOUTSTATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, 0)
+#define CODE_WAITFIRST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x808, METHOD_BUFFERED, 0)
+
+static PIRP heldIrp;                    /* CODE_HOLD's, until the test completes it */
+static int holdShutdown;                /* IRP_MJ_SHUTDOWN held as heldIrp */
+static KEVENT waitFirst;                /* CODE_WAITFIRST's dispatch waits for it */
+static int waitingFirst;                /* 1 waiting, 2 done */
+static int lateCalls, lateContext;
+static PIRP lastIrp2;
+static PIRP irp2(PDEVICE_OBJECT top)
+{
+    PIO_STACK_LOCATION n;
+    lastIrp2 = WvIoAllocateIrp(top->StackSize, FALSE);
+    n = IoGetNextIrpStackLocation(lastIrp2);
+    n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    n->Parameters.DeviceIoControl.IoControlCode = CODE_WAITFIRST;
+    return lastIrp2;
+}
+static NTSTATUS lateStatus;
+static VOID lateDone(PVOID context, NTSTATUS status) { if (context == &lateContext) ++lateCalls; lateStatus = status; }
+static PDEVICE_OBJECT leaveDevice;
+static BOOLEAN leaveRule(PDEVICE_OBJECT device) { return device == leaveDevice; }
 
 static char trace[256];
 static void note(const char *s) { strncat(trace, s, sizeof(trace) - strlen(trace) - 1); }
@@ -195,7 +220,14 @@ static NTSTATUS lowerDispatch(PDEVICE_OBJECT device, PIRP irp)
         return complete(irp, STATUS_SUCCESS, 0);
     case IRP_MJ_CLEANUP: note("U"); return complete(irp, STATUS_SUCCESS, 0);
     case IRP_MJ_CLOSE: note("X"); return complete(irp, STATUS_SUCCESS, 0);
-    case IRP_MJ_SHUTDOWN: note(device->DeviceExtension ? (char *)device->DeviceExtension : "?"); return complete(irp, STATUS_SUCCESS, 0);
+    case IRP_MJ_SHUTDOWN:
+        if (holdShutdown) {
+            note(device->DeviceExtension ? (char *)device->DeviceExtension : "?");
+            IoMarkIrpPending(irp);
+            heldIrp = irp;
+            return STATUS_PENDING;
+        }
+        note(device->DeviceExtension ? (char *)device->DeviceExtension : "?"); return complete(irp, STATUS_SUCCESS, 0);
     case IRP_MJ_READ:
         if (irp->AssociatedIrp.SystemBuffer && (irp->Flags & IRP_BUFFERED_IO)) memset(irp->AssociatedIrp.SystemBuffer, 'r', s->Parameters.Read.Length);
         else if (irp->MdlAddress) memset(irp->MdlAddress->MappedSystemVa, 'd', s->Parameters.Read.Length);
@@ -228,6 +260,18 @@ static NTSTATUS lowerDispatch(PDEVICE_OBJECT device, PIRP irp)
             laterIrp = irp;
             WvKeInitializeDpc(&laterDpc, laterDpcRoutine, NULL);
             WvKeInsertQueueDpc(&laterDpc, NULL, NULL);
+            return STATUS_PENDING;
+        case CODE_WAITFIRST:
+            waitingFirst = 1;
+            WvKeWaitForSingleObject(&waitFirst, Executive, KernelMode, FALSE, NULL);
+            waitingFirst = 2;
+            completeLater(irp);
+            return STATUS_SUCCESS;
+        case CODE_TIMEOUTSTATUS:
+            return complete(irp, STATUS_IO_TIMEOUT, 0);
+        case CODE_HOLD:
+            IoMarkIrpPending(irp);
+            heldIrp = irp;
             return STATUS_PENDING;
         case CODE_WORK:
             IoMarkIrpPending(irp);
@@ -630,17 +674,121 @@ int main(void)
         CHECK(v(1, 0) && !v(1, 1));
     }
 
-    /* Shutdown notifications, last registered first. */
+    /* Shutdown notifications, last registered first; one left out by the
+     * caller's rule is taken off and sent nothing. */
     {
         REG_SHUTDOWN reg = (REG_SHUTDOWN)find("IoRegisterShutdownNotification");
         trace[0] = 0;
         CHECK(reg(a) == STATUS_SUCCESS && reg(a2) == STATUS_SUCCESS && reg(filter) == STATUS_SUCCESS);
-        CHECK(WkIoExtra(a2)->ShutdownNotify);
+        CHECK(WkIoExtra(a2)->ShutdownNotify && WkIoShutdownCount() == 3);
         ((UNREG_SHUTDOWN)find("IoUnregisterShutdownNotification"))(filter);
-        WkIoShutdown();
-        CHECK(!strcmp(trace, "BA") && !WkIoExtra(a)->ShutdownNotify);
-        WkIoShutdown();
+        CHECK(WkIoShutdownCount() == 2);
+        WkIoShutdown(NULL);
+        CHECK(!strcmp(trace, "BA") && !WkIoExtra(a)->ShutdownNotify && WkIoShutdownCount() == 0);
+        WkIoShutdown(NULL);
         CHECK(!strcmp(trace, "BA"));
+        trace[0] = 0;
+        CHECK(reg(a) == STATUS_SUCCESS && reg(a2) == STATUS_SUCCESS);
+        leaveDevice = a2;
+        WkIoShutdown(leaveRule);
+        leaveDevice = NULL;
+        CHECK(!strcmp(trace, "A") && !WkIoExtra(a2)->ShutdownNotify && WkIoShutdownCount() == 0);
+    }
+
+    /* The send with a bound (design record 0038, section 3.6): answered in
+     * time the IRP is the caller's; not answered, STATUS_IO_TIMEOUT after
+     * the bound with givenUp set, the caller's count up by one, and the late
+     * completion frees the IRP and the record and takes the count down; a
+     * stack that completes with STATUS_IO_TIMEOUT itself is answered, the
+     * IRP the caller's; at DISPATCH_LEVEL nothing is sent. IRP_MJ_SHUTDOWN
+     * to a registered device that holds it is passed over after its bound. */
+    {
+        ULONG value = 0;
+        long before = blocksOut;
+        ULONG startMs;
+        BOOLEAN givenUp = TRUE;
+        PIO_STACK_LOCATION n;
+        KIRQL old;
+        trace[0] = 0;
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        n = IoGetNextIrpStackLocation(irp);
+        n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        n->Parameters.DeviceIoControl.IoControlCode = CODE_DPC;
+        irp->AssociatedIrp.SystemBuffer = &value;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_SUCCESS && !givenUp &&
+              value == 0xc0ffee && !strcmp(trace, "DF") && lateCalls == 0);
+        WvIoFreeIrp(irp);
+        CHECK(blocksOut == before);
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        n = IoGetNextIrpStackLocation(irp);
+        n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        n->Parameters.DeviceIoControl.IoControlCode = CODE_TIMEOUTSTATUS;
+        givenUp = TRUE;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_IO_TIMEOUT && !givenUp && lateCalls == 0);
+        WvIoFreeIrp(irp);
+        CHECK(blocksOut == before);
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        n = IoGetNextIrpStackLocation(irp);
+        n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        n->Parameters.DeviceIoControl.IoControlCode = CODE_HOLD;
+        irp->AssociatedIrp.SystemBuffer = &value;
+        old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        givenUp = TRUE;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_INVALID_DEVICE_STATE && !givenUp && !heldIrp);
+        WvKfLowerIrql(old);
+        heldIrp = NULL;
+        autoTick = 1;
+        startMs = clockMs;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_IO_TIMEOUT && givenUp && heldIrp && lateCalls == 0);
+        autoTick = 0;
+        CHECK(clockMs - startMs >= 10000 && clockMs - startMs < 10100);
+        CHECK(blocksOut == before + 2);      /* the IRP and the record, the stack's now; the thread has ended */
+        value = 0;
+        completeLater(heldIrp);
+        heldIrp = NULL;
+        CHECK(blocksOut == before && value == 0xc0ffee && lateCalls == 1 && lateStatus == STATUS_SUCCESS);
+        /* A dispatch routine that waits before it returns: its own thread
+         * waits, the waiter gives up at the bound, and once the dispatch
+         * goes on and completes, the IRP is freed and lateDone called. */
+        irp = WvIoAllocateIrp(filter->StackSize, FALSE);
+        n = IoGetNextIrpStackLocation(irp);
+        n->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        n->Parameters.DeviceIoControl.IoControlCode = CODE_WAITFIRST;
+        irp->AssociatedIrp.SystemBuffer = &value;
+        WvKeInitializeEvent(&waitFirst, NotificationEvent, FALSE);
+        autoTick = 1;
+        startMs = clockMs;
+        CHECK(WkIoSendAndWaitTimed(a, irp, 10000, lateDone, &lateContext, &givenUp) == STATUS_IO_TIMEOUT && givenUp &&
+              waitingFirst == 1);
+        autoTick = 0;
+        CHECK(clockMs - startMs >= 10000 && clockMs - startMs < 10100 && lateCalls == 1);
+        value = 0;
+        WvKeSetEvent(&waitFirst, 0, FALSE);
+        WkSchedPass();
+        WkSchedPass();
+        CHECK(waitingFirst == 2 && value == 0xc0ffee && lateCalls == 2 && blocksOut == before);
+        /* No thread for the dispatch: nothing sent, the IRP the caller's. */
+        waitingFirst = 0;
+        irp2(filter);
+        poolFailAt = 2;                  /* the record, then the thread */
+        CHECK(WkIoSendAndWaitTimed(a, lastIrp2, 10000, lateDone, &lateContext, &givenUp) == STATUS_INSUFFICIENT_RESOURCES &&
+              !givenUp && waitingFirst == 0);
+        poolFailAt = 0;
+        WvIoFreeIrp(lastIrp2);
+        CHECK(blocksOut == before && lateCalls == 2);
+        trace[0] = 0;
+        CHECK(((REG_SHUTDOWN)find("IoRegisterShutdownNotification"))(a2) == STATUS_SUCCESS);
+        holdShutdown = 1;
+        autoTick = 1;
+        startMs = clockMs;
+        WkIoShutdown(NULL);
+        autoTick = 0;
+        holdShutdown = 0;
+        CHECK(!strcmp(trace, "B") && heldIrp && clockMs - startMs >= 10000 && clockMs - startMs < 10100);
+        heldIrp->IoStatus.Status = STATUS_SUCCESS;
+        WvIofCompleteRequest(heldIrp, IO_NO_INCREMENT);
+        heldIrp = NULL;
+        CHECK(blocksOut == before);
     }
 
     /* Driver object extensions. */
