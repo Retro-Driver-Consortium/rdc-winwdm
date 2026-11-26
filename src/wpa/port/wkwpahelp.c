@@ -8,8 +8,9 @@
  */
 
 /* The shift-and-subtract 64-bit division, one bit at a time, so that it uses
- * only 32-bit operations and shifts and never calls itself. A zero divisor
- * yields quotient all ones and the dividend as remainder, as libgcc does. */
+ * only 32-bit operations and shifts and never calls itself. The result for
+ * a zero divisor is not specified by C; this loop yields quotient all ones
+ * and the dividend as remainder. */
 unsigned long long WkWpaUdivmod(unsigned long long n, unsigned long long d,
                                 unsigned long long *rem)
 {

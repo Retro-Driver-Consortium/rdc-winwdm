@@ -84,7 +84,10 @@ WPA_RT = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtw32.c rt/rtwpa.c rt/
 WPA_CC = i686-w64-mingw32-gcc
 WPA_AR = i686-w64-mingw32-ar
 WPA_NM = i686-w64-mingw32-nm
+# The Open Watcom programs, Win32's thread start and its callbacks give a
+# 4-byte-aligned stack; GCC then realigns where it needs more.
 WPA_CFLAGS = -std=gnu99 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
+	-mincoming-stack-boundary=2 \
 	-fno-asynchronous-unwind-tables -fno-ident -include wpa/port/wkwpacfg.h \
 	-Iwpa/port -Iwpa/upstream/src -Iwpa/upstream/src/utils \
 	-Iwpa/upstream/wpa_supplicant -Irt
@@ -105,16 +108,25 @@ $(WPA_LIB): $(WPA_UPSTREAM) $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
 	    o=build/wpa/obj/$$(echo $$s | tr / _).o; \
 	    $(WPA_CC) -c $(WPA_CFLAGS) -Wall -Wextra -Werror -o $$o $$s || exit 1; \
 	done
-	rm -f $@
-	$(WPA_AR) rcs $@ build/wpa/obj/*.o
-	$(WPA_NM) -A -u $@ | awk '{print $$NF}' | sort -u > build/wpa/undef.txt
-	$(WPA_NM) -A --defined-only $@ | awk '{print $$NF}' | sort -u > build/wpa/def.txt
-	@bad=`comm -23 build/wpa/undef.txt build/wpa/def.txt | grep -v '^__imp__.*@[0-9][0-9]*$$' || true`; \
-	if [ -n "$$bad" ]; then \
+	@set -e; \
+	trap 'rm -f $@.tmp $@.tmp.*' 0; \
+	trap 'exit 1' 1 2 3 15; \
+	rm -f $@.tmp; \
+	$(WPA_AR) rcs $@.tmp build/wpa/obj/*.o; \
+	$(WPA_NM) -A -u $@.tmp > $@.tmp.undef.raw || exit 1; \
+	$(WPA_NM) -A -g --defined-only $@.tmp > $@.tmp.def.raw || exit 1; \
+	awk '{print $$NF}' $@.tmp.undef.raw > $@.tmp.undef; \
+	sort -u -o $@.tmp.undef $@.tmp.undef; \
+	awk '{print $$NF}' $@.tmp.def.raw > $@.tmp.def; \
+	sort -u -o $@.tmp.def $@.tmp.def; \
+	comm -23 $@.tmp.undef $@.tmp.def > $@.tmp.remaining; \
+	awk '!/^__imp__[^@[:space:]]+@[0-9]+$$/' $@.tmp.remaining > $@.tmp.bad; \
+	if [ -s $@.tmp.bad ]; then \
 	    echo "libwkwpa.a: names undefined in the library and not Win32 imports:"; \
-	    echo "$$bad"; \
+	    cat $@.tmp.bad; \
 	    exit 1; \
-	fi
+	fi; \
+	mv -f $@.tmp $@
 	@echo "libwkwpa.a: undefined names check passed"
 
 # The run time's host test of the supplicant's additions, qa/rt_wpa_test.c:

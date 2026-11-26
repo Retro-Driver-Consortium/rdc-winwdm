@@ -86,7 +86,7 @@ def main(argv):
     rel = lambda path: os.path.relpath(path, a.src).replace(os.sep, "/")
     b.run("WPACHECK-link", [b.tool("wlink"), "system", "nt", "option",
                             "quiet,nodefaultlibs,dosseg", "runtime", "console=3.10",
-                            "option", "start=_cstart_", "file", "build/rt/con32.obj",
+                            "option", "start=_cstart_", "file", rel(os.path.join(a.out, "rt", "con32.obj")),
                             "name", rel(exe), "option", "map=" + rel(os.path.splitext(exe)[0]) + ".map",
                             "file", rel(obj), "library",
                             ",".join([rel(rt), rel(archive), "advapi32"])])

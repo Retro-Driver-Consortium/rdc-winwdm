@@ -39,6 +39,12 @@ static void formatting(void)
     CHECK(snprintf(NULL, 0, "%d", -123) == 4);
     CHECK(snprintf(b, 4, "%04d", 12) == 4 && !strcmp(b, "001"));
     CHECK(fmt("-12 +12  12", "%d %+i % d", -12, 12, 12));
+    CHECK(fmt("+12", "%+ d", 12));
+    CHECK(fmt("+12", "% +d", 12));
+    CHECK(fmt(" 12", "%  d", 12));
+    CHECK(fmt("+12", "%++d", 12));
+    CHECK(fmt("+12  ", "%-+5d", 12));
+    CHECK(fmt("12   ", "%0-5d", 12));
     CHECK(fmt("12    00012", "%-5d %05d", 12, 12));
     CHECK(fmt("  0012", "%6.4d", 12));
     CHECK(fmt("-0012", "%05d", -12));

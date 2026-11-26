@@ -57,7 +57,7 @@ static void wkformat(WKSINK *k, const char *f, va_list a)
             if (*f == '-') left = 1;
             else if (*f == '0') zero = 1;
             else if (*f == '+') sign = '+';
-            else if (*f == ' ' && sign != '+') sign = ' ';
+            else if (*f == ' ') { if (sign != '+') sign = ' '; }
             else if (*f == '#') alt = 1;
             else break;
             ++f;

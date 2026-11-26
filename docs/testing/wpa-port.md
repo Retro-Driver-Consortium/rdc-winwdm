@@ -22,7 +22,7 @@ The build runs a check: `i686-w64-mingw32-nm -u` over the archive, minus every n
 
 - `build/rt_wpa_test` (the run time's additions, `qa/rt_wpa_test.c`): `vsnprintf`'s truncation and return value and each conversion and length used, the classifications over all 256 values, `strtol`'s bases and limits, `qsort`, `rand`, `sscanf`, and `wkwpahelp.c`'s division against the host's 64-bit arithmetic over edge and random values: 7387 checks, 0 failures.
 - `build/wpaport_test` (the door client, `qa/wpaport_test.c`): 110 checks, 0 failures; its altered copies `qa/wpaport_alter.py`: 18 altered copies, 18 caught, 0 survived.
-- `build/rt_test` (the run time's earlier formatter, unchanged by the port's fuller one): 75 checks, 0 failures.
+- `build/rt_test` (the run time's existing tests against the replacement formatter: `WK_RT_HOST` selects `rtfmt32.h`): 75 checks, 0 failures.
 
 ## 4. WPACHECK.EXE: the link and its checks
 
@@ -83,11 +83,66 @@ Every row of `wpacheck.exe.allow` is read against the export tables of Windows N
 | `kernel32.dll!WaitForSingleObject` | yes | yes |
 | `kernel32.dll!WriteFile` | yes | yes |
 
-The DLLs read, each by its media file and SHA-256: NT 3.1's `KERNEL32.DLL` (351300 bytes, from `I386\KERNEL32.DL_` of `winnt31-wks-3.10.511.1.iso`, expanded), SHA-256 `640af46e83aafb1d75f6cd5de9a603fd1a9ac878e51f65586a706f6036ba156f`; NT 3.1's `ADVAPI32.DLL` (257156 bytes, from `I386\ADVAPI32.DL_`), `143285c00de713b9b95dbd8a59db8eb5cb780088e7ed79584a0cffaafc992ebc`; NT 3.1's `USER32.DLL` (257396 bytes, from `I386\USER32.DL_`), `a2908597e1cb49c8fb5a18d24206bd5c740f0b50e83d825d56e74d8ef62c27fe`; Windows 95 RTM's `KERNEL32.DLL` (411136 bytes, from the `WIN95_*.CAB` of `win95-rtm-oem.iso`), `fb1a1fd3964711aced753c6fb921023066579c792be42ec3b30da4d20f372888`; Windows 95 RTM's `ADVAPI32.DLL` (13824 bytes), `3f5fa2a030f5c6d4f047658efded2bb5db83d433116f642e1ab00ef85d4a7acd`; Windows 95 RTM's `USER32.DLL` (44544 bytes), `3ae9886657bc4ab0f761ee5554645202fbf9806d27b22c2f4edb2c8621f235f2`.
+The media for both R2 and R7 are in the build host's media folder:
+
+| Medium | File in the media folder | SHA-256 |
+|---|---|---|
+| NT 3.1 Workstation | `usb-dev/winnt3x-4/winnt31-wks-3.10.511.1.iso` | `ee2a27153c0942b6b82f9b15145f3b7eaa34b331add1d077cc6f8d69b9223c0b` |
+| Windows 95 RTM OEM | `usb-dev/win9x/win95-rtm-oem.iso` | `4cf4dc217b52338482d4a50997ac107abe63156bfe00bc65998124d265bcbace` |
+
+Both medium hashes were recomputed with `certutil -hashfile <iso> SHA256`.
+The DLLs were extracted again, their hashes recomputed, and their export
+names read again: all 48 imports are present on both systems, and neither
+ADVAPI32 exports either random-source name. The extracted files are:
+
+| System | Member in the medium | Expanded DLL | Bytes | SHA-256 of the DLL |
+|---|---|---|---|---|
+| NT 3.1 | `I386\KERNEL32.DL_` | `KERNEL32.DLL` | 351300 | `640af46e83aafb1d75f6cd5de9a603fd1a9ac878e51f65586a706f6036ba156f` |
+| NT 3.1 | `I386\ADVAPI32.DL_` | `ADVAPI32.DLL` | 257156 | `143285c00de713b9b95dbd8a59db8eb5cb780088e7ed79584a0cffaafc992ebc` |
+| NT 3.1 | `I386\USER32.DL_` | `USER32.DLL` | 257396 | `a2908597e1cb49c8fb5a18d24206bd5c740f0b50e83d825d56e74d8ef62c27fe` |
+| 95 RTM | `WIN95\WIN95_11.CAB`, member `kernel32.dll` | `kernel32.dll` | 411136 | `fb1a1fd3964711aced753c6fb921023066579c792be42ec3b30da4d20f372888` |
+| 95 RTM | `WIN95\WIN95_11.CAB`, member `advapi32.dll` | `advapi32.dll` | 13824 | `3f5fa2a030f5c6d4f047658efded2bb5db83d433116f642e1ab00ef85d4a7acd` |
+| 95 RTM | `WIN95\WIN95_11.CAB`, member `user32.dll` | `user32.dll` | 44544 | `3ae9886657bc4ab0f761ee5554645202fbf9806d27b22c2f4edb2c8621f235f2` |
+
+Commands used, with `<nt31-iso>` and `<w95-iso>` standing for the media files
+above and the directory placeholders for untracked extraction folders:
+
+```text
+certutil -hashfile <nt31-iso> SHA256
+certutil -hashfile <w95-iso> SHA256
+7z e <nt31-iso> I386/KERNEL32.DL_ I386/ADVAPI32.DL_ I386/USER32.DL_ -o<nt31-dir> -y
+7z e <w95-iso> WIN95/*.CAB -o<cab-dir> -y
+7z e <cab-dir>/WIN95_11.CAB kernel32.dll advapi32.dll user32.dll -o<w95-dir> -y
+```
+
+All CABs are kept together so the extractor can follow the cabinet set,
+including `PRECOPY2.CAB`. The CFFILE entries in `WIN95_11.CAB` name all
+three DLLs. From `<nt31-dir>`, the compressed NT members are expanded with:
+
+```text
+expand KERNEL32.DL_ KERNEL32.DLL
+expand ADVAPI32.DL_ ADVAPI32.DLL
+expand USER32.DL_ USER32.DLL
+```
+
+The original reading used the untracked helpers `pe_exports.py` and
+`r2_check.py`; both were read for this record. The PE reader checks the MZ
+and PE signatures, i386 machine and PE32 optional header, locates the export
+directory through the first data directory, maps RVAs through the section
+table's virtual addresses and raw offsets, and prints each ASCII name from
+the export name pointer table. It does not load or execute a DLL. Its command
+form is `python -B <export-reader> <dll>`, once for each of the six expanded
+DLLs in the table. The R2 helper applies that same reader to each DLL and
+compares every `module!name` row in `scripts/imports/wpacheck.exe.allow`
+against the named module's exports on each system; for R7 it checks
+`CryptAcquireContextA` and `CryptGenRandom` in each ADVAPI32 table. The
+repeated reading used the same PE reader and comparisons on the fresh
+extractions. Neither helper records the original extraction commands; the
+commands above are the repeated extraction, not a recovered command log.
 
 ## 6. R7: the random source, from the export tables
 
-Neither system's ADVAPI32 exports `CryptAcquireContextA` nor `CryptGenRandom`: NT 3.1's ADVAPI32 has 279 exported names and Windows 95 RTM's 200, and neither holds a name with "Crypt" in it. So on these two systems the supplicant's run-time lookup finds no random service, `WKWPA_INFO_NO_RANDOM` is set, and no WPA or WPA2 network is joined; open and WEP networks still are, as section 3.10 has it. This is the export tables alone; whether a later update adds the service is not read.
+Neither system's ADVAPI32 exports `CryptAcquireContextA` nor `CryptGenRandom`: NT 3.1's ADVAPI32 has 279 exported names and Windows 95 RTM's 200, and neither holds a name with "Crypt" in it. So on these two systems the supplicant's run-time lookup finds no random service, `WKWPA_INFO_NO_RANDOM` is set, and no WPA or WPA2 network is joined; open and WEP networks still are, as section 3.10 has it. This is an export-table reading only; the R7 guest reading is still owed, and whether a later update adds the service is not read.
 
 ## 7. Not read
 
