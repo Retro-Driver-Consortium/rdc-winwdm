@@ -6,7 +6,7 @@ Moved from README.md: the sections "Source interface", "Native NT SCSI miniports
 
 ## Source interface
 
-The same PCI function-driver source builds for NT and VMM. It shows device-start and power requests, a removal lock and I/O against an assigned resource. In the Makefile, `build/nt_pci_device.o` and `build/vxd_pci_device.o` compile this file with the appropriate declarations. The NT output is a native SYS. Enhanced-mode Windows uses the VxD output. [PCI function-driver example](../../src/kernel/pci_device.c) - [Build rules](../../src/Makefile)
+The same PCI function-driver source builds for NT and VMM. It shows device-start and power requests, a removal lock and I/O against an assigned resource. `src/installer/build_msvc.py` compiles this file into the NT images and, with the VMM rules of `src/mk/v95.mk` and `src/mk/w3x.mk`, into the VMM images, with the appropriate declarations. The NT output is a native SYS. Enhanced-mode Windows uses the VxD output. [PCI function-driver example](../../src/kernel/pci_device.c) - [Build rules](../../src/installer/build_msvc.py)
 
 `src/include/wdm_bitmap.h` maps the following WDM names to the kit's statically linked symbols. Define `WK_NATIVE_TYPES` before including the header in a WDM driver to use the DDK's type declarations. Link the x86 COFF archive for your backend, or compile `src/kernel/bitmap.c` into the driver. Keep the bitmap buffer DWORD-aligned and supply in-range indices to the update and count operations.
 

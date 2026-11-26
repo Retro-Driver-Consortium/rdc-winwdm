@@ -43,7 +43,7 @@ Settings the host and the Windows 3.x host read are documented in [docs/using/wd
 
 ## The source interface
 
-The same PCI function-driver source builds for NT and VMM (`src/kernel/pci_device.c`, rules in `src/Makefile`). The headers of the SDK, in `src/include`:
+The same PCI function-driver source builds for NT and VMM (`src/kernel/pci_device.c`, compiled into the NT and VMM images by `src/installer/build_msvc.py` with the rules of `src/mk`). The headers of the SDK, in `src/include`:
 
 - `wdm_bitmap.h`: the 26 RTL bitmap routines; link the x86 COFF archive for your backend or compile `src/kernel/bitmap.c` into the driver
 - `wdm_csq.h`: the six cancel-safe queue routines (`IoCsqInitialize`, `IoCsqInitializeEx`, `IoCsqInsertIrp`, `IoCsqInsertIrpEx`, `IoCsqRemoveIrp`, `IoCsqRemoveNextIrp`); link `bin/winwdm.lib` for a native NT driver or `bin/winwdm-vmm.lib` for the VMM backend
@@ -69,13 +69,13 @@ HOSTCTL boot
 
 - Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
-- Hosted PortCls drivers on Windows 95/98 and 3.1 still need PortCls/KS, DPCs, timers, events, PCI resources, VPICD interrupts, DMA adapters and a WinMM client on the VMM backend; Windows 3.1 has no client for the loader yet.
+- Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; DPCs, timers, events, PCI resources, VPICD interrupts, DMA adapters and a WinMM client are still needed there, and Windows 3.1 has no client for the loader yet.
 - The NDIS 5.1 level, the WPA and WPA2 supplicant and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 are planned.
 - Known issues and field reports are in [docs/issues/](docs/issues/README.md); the parts not tried in release 1 are in [docs/testing/untested-release-1.md](docs/testing/untested-release-1.md); the release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
 
-The kernel images and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script (`python src/installer/build_msvc.py`, with `--msvc`, `--w2kddk`, `--nt4ddk`, `--nasm`, `--jwlink` and `--watcom`, or the matching `WK_*` environment variables or `tools/`); the Win16 and Win32 programs are built with Open Watcom 2. The rest builds on Linux from the WINWDM directory in a provisioned cloud workspace:
+The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, and the Windows 95 class library `WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script (`python src/installer/build_msvc.py`, with `--msvc`, `--w2kddk`, `--nt4ddk`, `--nasm`, `--jwlink` and `--watcom`, or the matching `WK_*` environment variables or `tools/`); the Win16 and Win32 programs are built with Open Watcom 2. The rest builds on Linux from the WINWDM directory in a provisioned cloud workspace:
 
 ```sh
 sh src/installer/cloud-build.sh
