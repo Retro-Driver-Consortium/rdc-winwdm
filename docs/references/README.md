@@ -142,6 +142,7 @@ Design record 0033 takes facts from these files; nothing is tracked or copied.
 | `libfre/i386/stream.lib` | the same | `df3db4b00ec77928ed8553e06144fc4183f4b0290868b9b17621b0886b1f2967` | its 19 `StreamClass` names, read as text |
 | `inc/win98/STRMINI.H` | the Windows 98 DDK | `7e8d328362884c2938ffcdea3ba0cdaa0433ae115a576810bb1bf6db74507fda` | the same interface, compared |
 | `help/stream.chm` | the Windows XP DDK, 2600.1106 (below) | `a5208cd2579440824f36804dda428c0b88e3e3a2783ec980da6034668797498f` | the stream class's documentation: synchronization, initialization, the routines, the structures and the SRBs record 0033 cites |
+| `help/kmarch.chm` | the same | `6dd16102ab74adfc47aea45d700c5a20d056c77001a5919adc96b5bffb8bf32c` | the kernel-mode architecture: "Setting Device Object Flags for Power Management" and "IRP_MN_SET_POWER", for record 0033's device power requests (its section 3.3) |
 
 The Windows XP DDK is the archive `Microsoft Windows XP DDK (5.1.2600.1106).7z`, SHA-256 `32ff9a3936911f5ba6a2edc77eb7dc2ccf01b09eb79c86ab6a72ee6fbd438bee`, holding the disc image `winxp_ddk.2600.1106.iso`, volume `WINXP_SP1_DDK`, SHA-256 `3df627416b71d62a987e86fa2ec625f76383a860706b84a454feb37cb10d33b4`. The Internet Archive item `microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english` (https://archive.org/details/microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english) holds `en_winxp_sp1_ddk.exe`, by its name the same kit; it has not been checked against these hashes, against which any copy of the kit can be checked.
 
