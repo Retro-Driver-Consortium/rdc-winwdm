@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its questions are roadmap questions 400 to 408.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `d6ec18e` left it, and with each of its questions, roadmap questions 400 to 408, decided under the maintainers' standing instruction by its recommended option; its guest readings (section 4) are owed.
 
 **Roadmap:** task 4.7 (new): the driver host's two changes that rdc-usb-windows' design record 0066 asks of rdc-winwdm, W1 and W2 (its section 5.6 and question 1672), so that `rdcucm.sys` can hand the host the PCI functions it places behind a tunnel on NT 3.1 to 4.0 (rdc-usb-windows task 18.5, in release 1).
 
