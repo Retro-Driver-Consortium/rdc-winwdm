@@ -42,6 +42,10 @@ static ULONG fsAt(ULONG at)
 static void setHead(ULONG v) { __asm { mov eax, v } __asm { mov fs:[0], eax } }
 
 static ULONG ours;                     /* the FS DriverEntry found */
+/* Set when a callback or thread was not seen to end: DriverEntry then makes
+ * a device object, so that the loader keeps the image, its code and its
+ * static objects, for what may still run. */
+static int keepImage;
 static int checks, failed, checks4, failed4;
 
 static void check(int ok, const char *what, ULONG fs, ULONG head)
@@ -99,6 +103,7 @@ static void waitDone(const char *what)
     timeout.QuadPart = -50000000;
     if (KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) {
         ++checks; ++failed;
+        keepImage = 1;
         DbgPrint("WKSEHS: FAIL %s: not run in 5 s\n", what);
         return;
     }
@@ -121,6 +126,7 @@ static void contexts(void)
         timeout.QuadPart = -50000000;
         if (KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) {
             ++checks; ++failed;
+            keepImage = 1;
             DbgPrint("WKSEHS: FAIL the system thread did not end in 5 s\n");
         }
         ZwClose(thread);
@@ -136,6 +142,7 @@ static void contexts(void)
     KeSetTimer(&timer, due, &dpc);
     waitDone("in a timer's DPC");
     KeCancelTimer(&timer);
+    KeRemoveQueueDpc(&dpc);
 }
 
 static void services(void)
@@ -291,6 +298,8 @@ static void perThread(void)
     if (!NT_SUCCESS(PsCreateSystemThread(&a, 0, NULL, NULL, NULL, threadA, NULL))) {
         check4(0, "the first thread not made", 0, 0);
         KeSetEvent(&turnB, 0, FALSE);   /* the second runs out its bounded waits */
+        timeout.QuadPart = -200000000;
+        if (KeWaitForSingleObject(&endB, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) keepImage = 1;
         ZwClose(b);
         return;
     }
@@ -299,6 +308,7 @@ static void perThread(void)
     timeout.QuadPart = -200000000;      /* longer than the threads' own bounded waits */
     if (KeWaitForMultipleObjects(2, both, WaitAll, Executive, KernelMode, FALSE, &timeout, NULL) != STATUS_SUCCESS) {
         check4(0, "the two threads did not end in 20 s", 0, 0);
+        keepImage = 1;
         ZwClose(a);
         ZwClose(b);
         return;
@@ -333,5 +343,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     interrupts();
     perThread();
     DbgPrint("WKSEHS: %d checks, %d failed; step 4: %d checks, %d failed\n", checks, failed, checks4, failed4);
+    if (keepImage) {
+        PDEVICE_OBJECT device;
+        if (NT_SUCCESS(IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device)))
+            DbgPrint("WKSEHS: work not seen to end: the image kept by a device object\n");
+    }
     return STATUS_SUCCESS;
 }
