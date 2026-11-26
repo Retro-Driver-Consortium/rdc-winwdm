@@ -55,6 +55,15 @@
 #define WKWPA_CONFIG          "default"
 #define WKWPA_IFNAME          "WKNWPA"
 
+/* The calling convention of every function below: the C one (__cdecl),
+ * so that the library and the programs agree whichever compiler builds each
+ * (Open Watcom's own default passes arguments in registers). */
+#ifdef __WATCOMC__
+#define WKWPA_CALL __cdecl
+#else
+#define WKWPA_CALL
+#endif
+
 /* Results */
 #define WKWPA_OK              0
 #define WKWPA_ERR_STATE       1   /* WkWpaStart a second time; a command before it, or once WkWpaStop has begun */
@@ -89,7 +98,7 @@
  * key, WKWPA_CONFIG when NULL. logPath: a file for wpa_supplicant's debug log
  * at its debug level, NULL for none; keys are never written to it
  * (wpa_debug_show_keys stays 0, section 3.8). Both strings are copied. */
-int WkWpaStart(const char *configName, const char *logPath);
+int WKWPA_CALL WkWpaStart(const char *configName, const char *logPath);
 
 /* Runs one command (above) on the supplicant's thread and copies its reply,
  * NUL-ended, into reply (capacity bytes, at least 1); *length, when length
@@ -100,7 +109,7 @@ int WkWpaStart(const char *configName, const char *logPath);
  * WKWPA_ERR_BUSY: the command may still run, its reply then dropped.
  * WKWPA_ERR_STATE: not started, or WkWpaStop has begun (a command waiting
  * then is answered so). */
-int WkWpaCommand(const char *command, char *reply, unsigned long capacity, unsigned long *length);
+int WKWPA_CALL WkWpaCommand(const char *command, char *reply, unsigned long capacity, unsigned long *length);
 
 /* A monitor: each message wpa_supplicant gives its control interface's
  * monitors (wpa_msg's: "CTRL-EVENT-CONNECTED" and the rest, unprefixed), with
@@ -114,11 +123,11 @@ int WkWpaCommand(const char *command, char *reply, unsigned long capacity, unsig
  * once no call of the one before is in progress, so that its context may be
  * freed then; from any thread but the supplicant's own, before or after
  * WkWpaStart. */
-typedef void (*WkWpaMonitor)(void *context, const char *ifname, int level, const char *text);
-void WkWpaSetMonitor(WkWpaMonitor monitor, void *context);
+typedef void (WKWPA_CALL *WkWpaMonitor)(void *context, const char *ifname, int level, const char *text);
+void WKWPA_CALL WkWpaSetMonitor(WkWpaMonitor monitor, void *context);
 
 /* WKWPA_INFO_ bits. From any thread. */
-unsigned long WkWpaInfo(void);
+unsigned long WKWPA_CALL WkWpaInfo(void);
 
 /* Ends the supplicant: new commands are refused and those waiting answered
  * WKWPA_ERR_STATE; its loop ends; the interface is taken down (the
@@ -126,14 +135,14 @@ unsigned long WkWpaInfo(void);
  * the thread is waited for. From any thread but the supplicant's own and a
  * monitor; calls at once are taken one at a time, and a call when it is not
  * running returns at once. */
-void WkWpaStop(void);
+void WKWPA_CALL WkWpaStop(void);
 
 /* The PMK of a passphrase (section 3.8): PBKDF2 with HMAC-SHA1, 4096
  * rounds, salted with the SSID, 32 bytes (pbkdf2_sha1). The passphrase is 8
  * to 63 characters of 20h to 7Eh; the SSID up to 32 bytes. Runs on the
  * caller's thread; the library need not be started. WKWPA_OK or
  * WKWPA_ERR_BAD_KEY. */
-int WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
+int WKWPA_CALL WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
              unsigned char pmk[32]);
 
 #endif

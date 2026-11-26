@@ -50,8 +50,8 @@ void WkWpaPortInfo(unsigned long set, unsigned long clear)
     InterlockedExchange(&info_bits, (LONG) (((unsigned long) info_bits & ~clear) | set));
     InterlockedExchange(&info_spin, 0);
 }
-unsigned long WkWpaInfo(void) { return (unsigned long) info_bits; }
-void WkWpaSetMonitor(WkWpaMonitor callback, void *context)
+unsigned long WKWPA_CALL WkWpaInfo(void) { return (unsigned long) info_bits; }
+void WKWPA_CALL WkWpaSetMonitor(WkWpaMonitor callback, void *context)
 {
     ensure_locks();
     EnterCriticalSection(&monitor_lock);
@@ -398,7 +398,7 @@ failed:
     SetEvent(initialized);
     return 0;
 }
-int WkWpaStart(const char *name, const char *path)
+int WKWPA_CALL WkWpaStart(const char *name, const char *path)
 {
     int result = WKWPA_ERR_INIT;
     ensure_locks();
@@ -444,7 +444,7 @@ failed:
     LeaveCriticalSection(&lifecycle);
     return result;
 }
-int WkWpaCommand(const char *text, char *reply, unsigned long capacity, unsigned long *length)
+int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacity, unsigned long *length)
 {
     struct command *p, *prev, *cur;
     int result;
@@ -515,7 +515,7 @@ int WkWpaCommand(const char *text, char *reply, unsigned long capacity, unsigned
     LeaveCriticalSection(&queue_lock);
     return result;
 }
-void WkWpaStop(void)
+void WKWPA_CALL WkWpaStop(void)
 {
     ensure_locks();
     EnterCriticalSection(&lifecycle);
@@ -540,7 +540,7 @@ void WkWpaStop(void)
     }
     LeaveCriticalSection(&lifecycle);
 }
-int WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
+int WKWPA_CALL WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
               unsigned char pmk[32])
 {
     size_t i, n;
