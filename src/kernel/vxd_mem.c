@@ -417,9 +417,10 @@ static WK_ADVANCED_MAP *advancedMaps;
  * the MDL mapped into it with the pages committed, 0 while none is; */
 typedef struct WK_RESERVATION {
     struct WK_RESERVATION *Next;
-    PUCHAR Base;
+    PUCHAR Base, Mapping;
     ULONG Pages, Tag, Mapped;
     PMDL Mdl;
+    ULONG Frames[1];
 } WK_RESERVATION;
 static WK_RESERVATION *reservations;
 
@@ -757,7 +758,7 @@ static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
     if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE)
         return NULL;
     pages = spanPages(0, bytes);
-    r = WkPoolAllocate(sizeof(WK_RESERVATION));
+    r = WkPoolAllocate(sizeof(WK_RESERVATION) + pages * sizeof(ULONG));
     if (!r)
         return NULL;
     base = WkPlatReserve(pages);
@@ -766,6 +767,7 @@ static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
         return NULL;
     }
     r->Base = base;
+    r->Mapping = NULL;
     r->Pages = pages;
     r->Tag = tag;
     token = WkPlatDisable();
@@ -806,7 +808,7 @@ static VOID NTAPI wkMmFreeMappingAddress(PVOID base, ULONG tag)
 static PVOID NTAPI wkMmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl, MEMORY_CACHING_TYPE cache)
 {
     WK_RESERVATION *r = findReservation(base, NULL);
-    ULONG pages, i, *frames;
+    ULONG pages, i;
     BOOLEAN committed;
     if (!r || r->Tag != tag) {
         WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused: not a reservation of that tag\r\n");
@@ -825,18 +827,17 @@ static PVOID NTAPI wkMmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, 
     pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
     if (!pages || pages > r->Pages)
         return NULL;
-    frames = WkPoolAllocate(pages * sizeof(ULONG));
-    if (!frames)
-        return NULL;
+    /* Conversion storage belongs to the reservation: mapping must not
+     * require a fresh pool allocation to make forward progress. */
     for (i = 0; i < pages; ++i)
-        frames[i] = (ULONG)mdlFrames(mdl)[i];
-    committed = WkPlatCommitFrames(r->Base, frames, pages);
-    WkPoolFree(frames);
+        r->Frames[i] = (ULONG)mdlFrames(mdl)[i];
+    committed = WkPlatCommitFrames(r->Base, r->Frames, pages);
     if (!committed)
         return NULL;
     r->Mapped = pages;
     r->Mdl = mdl;
-    mdl->MappedSystemVa = r->Base + mdl->ByteOffset;
+    r->Mapping = r->Base + mdl->ByteOffset;
+    mdl->MappedSystemVa = r->Mapping;
     mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     if (mdl->MdlFlags & MDL_PARTIAL)
         mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
@@ -845,13 +846,16 @@ static PVOID NTAPI wkMmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, 
 
 static VOID NTAPI wkMmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
 {
-    WK_RESERVATION *r = findReservation(base, NULL);
-    if (!r || r->Tag != tag || !r->Mapped || r->Mdl != mdl) {
+    WK_RESERVATION *r = findReservation(NULL, mdl);
+    /* The address the map returned, or the reservation's base: both name
+     * the reservation's first page, as NT finds it by the page. */
+    if (!r || ((ULONG_PTR)base & ~(ULONG_PTR)WK_PAGE_MASK) != (ULONG_PTR)r->Base || r->Tag != tag || !r->Mapped || r->Mdl != mdl) {
         WkPlatDebug("WINWDM: MmUnmapReservedMapping refused: not that tag's reservation with that MDL mapped\r\n");
         return;
     }
     WkPlatDecommit(r->Base, r->Mapped);
     r->Mapped = 0;
+    r->Mapping = NULL;
     r->Mdl = NULL;
     WkPoolFree(takeAdvancedMap(mdl));
     mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);

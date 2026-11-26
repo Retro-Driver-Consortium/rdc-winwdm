@@ -510,7 +510,9 @@ static void testReserved(void)
     CHECK(base && liveReserved == 1);
     m = WvIoAllocateMdl(va, 0x1000, FALSE, FALSE, NULL);  /* two pages */
     probe(m, 0, IoWriteAccess);
+    failPool = 100;   /* reserve and MDL already exist; no mapping allocation allowed */
     p = map(base, tag, m, MmCached);
+    failPool = 0;
     CHECK(p == base + 0x100 && m->MappedSystemVa == p && (m->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     CHECK(lastCommitCount == 2 && liveCommitted == 2 && liveMapped == 0);
     for (i = 0; i < 2; ++i) CHECK(lastCommitFrames[i] == (ULONG)((PPFN_NUMBER)(m + 1))[i]);
@@ -519,11 +521,13 @@ static void testReserved(void)
     before = debugCount;
     CHECK(map(base, tag, other, MmCached) == NULL && debugCount == before + 1);   /* mapped already */
     CHECK(map(base, wrong, other, MmCached) == NULL && debugCount == before + 2);
-    unmap(base, wrong, m);                                /* not its tag: refused */
+    unmap(p, wrong, m);                                /* not its tag: refused */
     CHECK(liveCommitted == 2 && debugCount == before + 3);
     release(base, tag);                                   /* still mapped: refused */
     CHECK(liveReserved == 1 && debugCount == before + 4);
-    unmap(base, tag, m);
+    unmap(p + 0x1000, tag, m);                            /* another page: refused */
+    CHECK(liveCommitted == 2);
+    unmap(p, tag, m);
     CHECK(liveCommitted == 0 && !(m->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && m->MappedSystemVa == NULL);
     CHECK(map(base, tag, other, MmNonCached) == NULL && liveCommitted == 0);   /* MmCached alone */
     CHECK(map(base, wrong, other, MmCached) == NULL && liveCommitted == 0);    /* not its tag, unmapped */
@@ -536,9 +540,10 @@ static void testReserved(void)
     CHECK(map(base, tag, other, MmCached) == NULL && !(other->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     commitFails = 0;
     /* Advanced while mapped, then unmapped: its committed pages taken out. */
-    CHECK(map(base, tag, m, MmCached) == base + 0x100);
+    p = map(base, tag, m, MmCached);
+    CHECK(p == base + 0x100);
     CHECK(advance(m, 0x1000) == STATUS_SUCCESS && m->MappedSystemVa == base + 0x1100);
-    unmap(base, tag, m);
+    unmap(base, tag, m);                                  /* by the reservation's base too */
     CHECK(liveCommitted == 0 && liveReserved == 1);
     /* An unlock of an MDL still mapped there: the pages taken out, the
      * range kept for its owner. */
