@@ -30,6 +30,11 @@ typedef struct {
     int Daemon;
     int Irql;
     int Locks;
+    int InterruptsDisabled;
+    PKSPIN_LOCK InterruptLock;
+    void (*Interrupt)(void *);
+    void *InterruptArg;
+    int InterruptPending;
     PKSPIN_LOCK Spin;
     PKEVENT Event;
     ULONGLONG Wake;
@@ -161,6 +166,41 @@ static void block(void)
     thr[me].State = T_RUN;
 }
 
+static void deliverInterrupt(void)
+{
+    SIM_THREAD *t = &thr[me];
+    if (t->InterruptPending && !t->InterruptsDisabled) {
+        int old = t->Irql;
+        void (*fn)(void *) = t->Interrupt;
+        t->InterruptPending = 0;
+        t->Interrupt = NULL;
+        t->Irql = 10;
+        fn(t->InterruptArg);
+        KCHECK(t->Irql == 10);
+        t->Irql = old;
+    }
+}
+
+void kern_interrupt_on_lock(PKSPIN_LOCK lock, void (*fn)(void *), void *arg)
+{
+    KCHECK(!thr[me].Interrupt && !thr[me].InterruptPending);
+    thr[me].InterruptLock = lock;
+    thr[me].Interrupt = fn;
+    thr[me].InterruptArg = arg;
+}
+int kern_interrupts_enabled(void) { return !thr[me].InterruptsDisabled; }
+ULONG WknTestSaveFlags(VOID)
+{
+    ULONG flags = thr[me].InterruptsDisabled ? 0 : 0x200;
+    thr[me].InterruptsDisabled = 1;
+    return flags;
+}
+VOID WknTestRestoreFlags(ULONG flags)
+{
+    thr[me].InterruptsDisabled = !(flags & 0x200);
+    deliverInterrupt();
+}
+
 void kern_point(void)
 {
     if (me < 0) return;
@@ -178,6 +218,7 @@ static void *entry(void *p)
     me = self;
     while (cur != self) pthread_cond_wait(&thr[self].Turn, &big);
     thr[self].Fn(thr[self].Arg);
+    KCHECK(!thr[self].InterruptsDisabled && !thr[self].Interrupt && !thr[self].InterruptPending);
     if (thr[self].Locks || thr[self].Irql) kern_fail("returned at IRQL %d holding %d locks", thr[self].Irql, thr[self].Locks);
     thr[self].State = T_DONE;
     {
@@ -293,6 +334,7 @@ int kern_map_flags(void) { return mapFlags; }
 void kern_fail_mapping(int on) { failMap = on; }
 ULONGLONG kern_now(void) { return now; }
 int kern_irql(void) { return thr[me].Irql; }
+KIRQL KeGetCurrentIrql(VOID) { return (KIRQL)thr[me].Irql; }
 int kern_locks(void) { return thr[me].Locks; }
 int kern_self(void) { return me; }
 unsigned kern_random(unsigned n) { return rnd(n); }
@@ -311,6 +353,11 @@ static void take(PKSPIN_LOCK lock)
     }
     *lock = (KSPIN_LOCK)(me + 1);
     ++thr[me].Locks;
+    if (thr[me].Interrupt && thr[me].InterruptLock == lock) {
+        thr[me].InterruptLock = NULL;
+        thr[me].InterruptPending = 1;
+        deliverInterrupt();
+    }
 }
 
 static void give(PKSPIN_LOCK lock)
@@ -340,7 +387,8 @@ VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
     kern_point();
-    if (thr[me].Irql != DISPATCH_LEVEL) kern_fail("KeAcquireSpinLockAtDpcLevel at IRQL %d", thr[me].Irql);
+    if (thr[me].Irql < DISPATCH_LEVEL)
+        kern_fail("KeAcquireSpinLockAtDpcLevel without DISPATCH_LEVEL");
     take(lock);
 }
 
@@ -357,6 +405,24 @@ PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKS
     InsertHeadList(head, entry);
     give(lock);
     return first;
+}
+
+ULONG ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock)
+{
+    ULONG flags = WknTestSaveFlags(), previous;
+    kern_point(); take(lock);
+    previous = *value; *value += increment;
+    give(lock); WknTestRestoreFlags(flags);
+    return previous;
+}
+LARGE_INTEGER ExInterlockedAddLargeInteger(PLARGE_INTEGER value, LARGE_INTEGER increment, PKSPIN_LOCK lock)
+{
+    ULONG flags = WknTestSaveFlags();
+    LARGE_INTEGER previous;
+    kern_point(); take(lock);
+    previous = *value; value->QuadPart += increment.QuadPart;
+    give(lock); WknTestRestoreFlags(flags);
+    return previous;
 }
 
 VOID KeRaiseIrql(KIRQL to, PKIRQL old)
@@ -838,6 +904,26 @@ VOID IoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE typ
     kern_point();
     if (device->DriverObject != &busDriver) kern_fail("IoInvalidateDeviceRelations on a device not of the bus");
     if (type == BusRelations) ++((PDO_EXTENSION *)device->DeviceExtension)->Invalidated;
+}
+
+/* A system-power IRP with the real union fields filled, rather than the
+ * query-parameter convenience of kern_irp_info. */
+NTSTATUS kern_power(PDEVICE_OBJECT top, SYSTEM_POWER_STATE state)
+{
+    PIRP irp = calloc(1, sizeof(IRP));
+    PIO_STACK_LOCATION stack;
+    NTSTATUS s;
+    irp->StackCount = top->StackSize;
+    irp->CurrentLocation = (CCHAR)(irp->StackCount + 1);
+    irp->Current = &irp->Stack[(int)irp->StackCount];
+    stack = &irp->Stack[irp->StackCount - 1];
+    stack->MajorFunction = IRP_MJ_POWER; stack->MinorFunction = IRP_MN_SET_POWER;
+    stack->Parameters.Power.Type = SystemPowerState;
+    stack->Parameters.Power.State.SystemState = state;
+    s = IofCallDriver(top, irp);
+    if (s == STATUS_PENDING) { while (irp->PendingReturned != 2) kern_sleep(1); s = irp->IoStatus.Status; }
+    else if (irp->PendingReturned != 2) kern_fail("power IRP not completed");
+    return s;
 }
 
 unsigned kern_pdo_invalidated(PDEVICE_OBJECT pdo) { return ((PDO_EXTENSION *)pdo->DeviceExtension)->Invalidated; }
@@ -1364,4 +1450,77 @@ NTSTATUS kern_ioctl(PDEVICE_OBJECT device, PFILE_OBJECT file, ULONG code, const 
     void *out, ULONG outLength, ULONG_PTR *information)
 {
     return kern_ioctl_end(kern_ioctl_start(device, file, code, in, inLength, outLength), out, outLength, information);
+}
+
+/* Record 0043, section 3.1: the same scheduler-visible locks as the
+ * existing executive insert, including callers above DISPATCH_LEVEL. */
+PLIST_ENTRY ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, PKSPIN_LOCK l)
+{
+    PLIST_ENTRY prev;
+    kern_point(); take(l);
+    prev = IsListEmpty(h) ? NULL : h->Blink;
+    e->Flink = h; e->Blink = h->Blink; h->Blink->Flink = e; h->Blink = e;
+    give(l); return prev;
+}
+PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY h, PKSPIN_LOCK l)
+{
+    PLIST_ENTRY e;
+    kern_point(); take(l);
+    e = IsListEmpty(h) ? NULL : h->Flink;
+    if (e) { e->Flink->Blink = h; h->Flink = e->Flink; }
+    give(l); return e;
+}
+ULONG KeGetRecommendedSharedDataAlignment(void) { kern_point(); return 64; }
+NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING d, PUNICODE_STRING s, BOOLEAN allocate)
+{
+    unsigned i, n = s->Length / sizeof(WCHAR);
+    if (allocate) kern_fail("unexpected allocated conversion");
+    if (n + 1 > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < n; ++i) d->Buffer[i] = s->Buffer[i] == 0x20AC ? (char)0x80 : (char)s->Buffer[i];
+    d->Buffer[n] = 0; d->Length = (USHORT)n; return STATUS_SUCCESS;
+}
+static WCHAR upperWide(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 'a' + 'A') : c; }
+NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s, BOOLEAN allocate)
+{
+    unsigned i, n = s->Length / sizeof(WCHAR);
+    if (allocate) kern_fail("unexpected allocated uppercase");
+    if (s->Length > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < n; ++i) d->Buffer[i] = upperWide(s->Buffer[i]);
+    d->Length = s->Length; return STATUS_SUCCESS;
+}
+LONG RtlCompareUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{
+    unsigned i, n = (a->Length < b->Length ? a->Length : b->Length) / sizeof(WCHAR);
+    for (i = 0; i < n; ++i) {
+        WCHAR x = a->Buffer[i], y = b->Buffer[i];
+        if (insensitive) { x = upperWide(x); y = upperWide(y); }
+        if (x != y) return (LONG)x - y;
+    }
+    return (LONG)a->Length - b->Length;
+}
+BOOLEAN RtlEqualUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{ return a->Length == b->Length && !RtlCompareUnicodeString(a, b, insensitive); }
+NTSTATUS ZwEnumerateKey(HANDLE key, ULONG index, KEY_INFORMATION_CLASS cls, PVOID info, ULONG length, PULONG result)
+{
+    KEY *k = keyOf(key);
+    unsigned i, found = 0;
+    size_t prefix = strlen(k->Prefix);
+    PKEY_BASIC_INFORMATION out = info;
+    (void)cls; kern_point();
+    if (kern_irql() != PASSIVE_LEVEL) kern_fail("enumerate key above PASSIVE_LEVEL");
+    for (i = 0; i < 8; ++i) {
+        const char *s = k->Pdo->Subkeys[i];
+        unsigned j, n;
+        if (!s[0] || strncmp(s, k->Prefix, prefix)) continue;
+        s += prefix;
+        if (!s[0] || strchr(s, '\\')) continue;
+        if (found++ != index) continue;
+        n = (unsigned)strlen(s);
+        *result = (ULONG)offsetof(KEY_BASIC_INFORMATION, Name) + n * sizeof(WCHAR);
+        if (length < *result) return STATUS_BUFFER_TOO_SMALL;
+        memset(out, 0, *result); out->NameLength = n * sizeof(WCHAR);
+        for (j = 0; j < n; ++j) out->Name[j] = (WCHAR)(UCHAR)s[j];
+        return STATUS_SUCCESS;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }

@@ -1,0 +1,50 @@
+# The name lists of Windows 98, Me and 2000 for the NDIS 5.1 layer
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+What design record 0044 rests on for what each system gives an NT-format image (its section 2), and what `scripts/check-imports.py` holds the layer's images to (its section 3.6). A reading of the systems' own files on their installation media, on the build host; nothing was run on a system or a guest. The lists are under `scripts/imports/systems/<system>/`, one name a line, sorted.
+
+## 1. What was read
+
+| System | Medium (SHA-256 of the image) | File, where in the medium | SHA-256 of the file as read |
+|---|---|---|---|
+| `w98fe` | Windows 98 first edition, retail (`d8cc13d94cc749bb2ea55df9e612c4fa989cc132b9873293f498760c8ddbc69b`) | `NDIS.VXD`, in `WIN98\NET9.CAB`; `NTKERN.VXD`, in `WIN98\WIN98_48.CAB` | `01167350e00b94834137b9f3ca9782603516aa8b912b6f637f5dc9d23a5f9bd6`; `2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60` |
+| `w98se` | Windows 98 second edition, 4.10.2222 (`c048c31e414e3fe4fec1cdbba42c62452f7df5e9f3afd62464823de4def7f584`) | `NDIS.VXD`, in `WIN98\NET9.CAB`; `NTKERN.VXD`, in `WIN98\WIN98_54.CAB` | `71c52bc6aedd76aed7b6e3d87b413689c3c711a1d896da9fa36435ba1363ff94`; `fc635ee394f3bde5823c6b900e5ca4739a3f326b8fa611beb9122a0fc54e672e` |
+| `me` | Windows Me, 4.90.3000 OEM (`aa7b36e0249e3fe4f100a976a98d2e06f94635cbd6b247610001a4f37ccb67c4`) | `NDIS.VXD` and `NTKERN.VXD`, in `WIN9X\WIN_20.CAB` | `9e0f9ada90bdc93985858d14a451ab706584ffc4e6f49ba69f48c00c7a332db2`; `ab2d01dd05f9dbd3c09970c4b69702826701c166684a53b72f221ee19a66b950` |
+| `w2k-rtm` | Windows 2000 Professional 5.00.2195 (`0d901b135b29826e34588e3a9facd33dbed299be38a773fe36c75a13ea2740c1`) | `I386\NDIS.SY_`, `NTOSKRNL.EX_`, `HAL.DL_`, `USBD.SY_`, expanded | `273cfc323cec064e1168209ac4a3ec17fa947c57271f39613eaca70cba764c58`, `a89254608f243574e99210afc103d0e3f272d91a1277f8e4599e47343a042769`, `ad863d1b51d6d1f67c1b8150a097d4ee26aa2ae13e14c6121bbdb1e634df1501`, `3b32bb259b8906fa2b7ce532bdbb3adc4dcaf5031975c4b0f670de468e28dcb0` |
+| `w2k-sp1` | Windows 2000 Professional with SP1, 5.00.2195.1620, OEM (`eb949ee8f03eb23c311a80e59792cba79c2944d1f74fde4dec2c56f7f5fc20ba`) | the same four | `584d219dee3f720ea04573fc711e0e65d953e80efeb80c8cbcce499a85c8db18`, `d08f9404507b439ddf29311a276608dffa152bcd7b896435dfcca4dc24310f21`, `ad863d1b51d6d1f67c1b8150a097d4ee26aa2ae13e14c6121bbdb1e634df1501`, `3b32bb259b8906fa2b7ce532bdbb3adc4dcaf5031975c4b0f670de468e28dcb0` |
+| `w2k-sp3` | Windows 2000 Professional with SP3, OEM (`f6d880e6447933d224061897503055f5a6345ca3507f3b9f4c7ba2f6aa6fc2a5`) | the same four | `18d3ce579432568cdcb8d8ed527ab42c7326fc6609fbcba1f3ced40f55cc4f6d`, `5ea6eeda1732c4a1ad633d6442fbbc80c5fdce9357953a0c6d85a5deed13660a`, `741ebb68013e733807bd3b63afde6f9d265f1b34f3961721051b12510d029d50`, `70424f23296c171149f4eba714b22b07edbb3cf6b30aba7034d5fbe165bcfc61` |
+| `w2k-sp4` | Windows 2000 Professional with SP4 (`e3816f6e80b66ff686ead03eeafffe9daf020a5e4717b8bd4736b7c51733ba22`) | the same four | `4e530757985dfdbe62519b6127e65eb2a8d760965e2a4e142a2c21c52fee9577`, `80a8ccf2aa9dfb05408ac35d97fdb227c29f81cb329417eb1c43451f33b6271e`, `7c040e3792dbbbccab173e845da9a86bb8e753f2de07f007efba625a18be0d1a`, `45ee7c3d552e31bd21512e7c1d0190512492a8adc9ee67b4a84d4a5d8eeb8927` |
+
+The 2000 `HAL.DLL` is the uniprocessor HAL of `HAL.DL_`; the media carry six others (`HALAACPI`, `HALACPI`, `HALAPIC`, `HALMACPI`, `HALMPS`, `HALSP`), not read. The cabinets were opened with 7-Zip; no file of a medium is tracked.
+
+## 2. How each list was read
+
+- **Windows 2000:** the named exports of each file's PE export directory, by a reader written for this reading and not tracked, of the form of `src/qa/check_nt_imports.py`'s `exports`. A forwarded export is listed by its name; `NDIS.SYS` has six (`NdisCompareAnsiString`, `NdisCompareUnicodeString`, `NdisEqualString`, `NdisInitAnsiString`, `NdisInitUnicodeString`, `NdisInterlockedAddLargeInterger`, to `NTOSKRNL`). Exports by ordinal only are not listed.
+- **Windows 98 and Me: inferred, not read from an export directory.** `NDIS.VXD` and `NTKERN.VXD` are LE VxDs, which have none. Each file holds one run of names separated by NUL bytes; the list is that run, as record 0030 read Windows 95's (its section 3.7). `NDIS.VXD`'s run starts at `NdisAcquireSpinLock` (file offsets 246BCh, 26508h and 24418h on first edition, second edition and Me); four names of TCP/IP's registration that end the run on 98 (`IPAddInterface`, `IPDelInterface`, `IPRegisterARP`, `IPDeregisterARP`) are left out. `NTKERN.VXD`'s run, from `DbgBreakPoint` to `IoUnregisterPlugPlayNotification`, holds `ntoskrnl.exe` and `hal.dll` names and C run-time helpers together and is followed by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`; the four names prefixed `WMIDRV.` (the same names unprefixed are kept) and the module name `VPRINTF.VXD` are left out. A name in a run shows that the table holds it, not that the system's loader answers it; the order and the ordinals of the tables were not decoded.
+- **The VxD loader's calls:** each `NDIS.VXD` and `NTKERN.VXD` was scanned for `int 20h` followed by a dword of device 0027h, the VxD loader, the service taken by the order of the Windows 98 DDK's `inc/win98/VXDLDR.H` (design record 0044, section 2). The scan reads bytes; it does not read the images' fixups as `scripts/check-imports.py` does, and is single.
+
+## 2a. To read them again
+
+From a fresh clone, with each medium of section 1 and 7-Zip:
+
+- **Windows 2000:** `7z e <medium> I386/NDIS.SY_` (and `NTOSKRNL.EX_`, `HAL.DL_`, `USBD.SY_`), then `7z e NDIS.SY_` for the expanded `NDIS.SYS`; check its SHA-256 against section 1; then list its named exports with the tree's own reader: `python3 -I -c "import sys; sys.path.insert(0, 'src/qa'); from pathlib import Path; import check_nt_imports as c; print('\n'.join(sorted(n for n in c.exports(Path(sys.argv[1])) if not n.startswith('#'))))" NDIS.SYS`. Its output is the folder's file, but for the line endings.
+- **Windows 98 and Me:** `7z x` of the whole set of the medium's cabinets (`WIN98\*.CAB`, `WIN9X\*.CAB`), which are multi-volume, then for `NDIS.VXD`: find the first offset of the bytes `NdisAcquireSpinLock` followed by a NUL; from there take each string up to its NUL, skipping the NULs between strings, while the string is made only of letters, digits, `_`, `.` and `@`; the run ends at the first string that is not; leave out every string with a `.` in it and `IPAddInterface`, `IPDelInterface`, `IPRegisterARP` and `IPDeregisterARP`. For `NTKERN.VXD` the same from `DbgBreakPoint`, leaving out every string with a `.` in it. Sort and drop repeats. The procedure, not a tracked reader, is the record: the lists were first read by a reader written for this reading, and the procedure as written here, carried out again by a second one, gave all six 9x lists exactly.
+
+## 3. What they hold
+
+| System | `ndis.exp` | `ntoskrnl.exp` | `hal.exp` | `usbd.exp` | `ntkern.exp` |
+|---|---|---|---|---|---|
+| `w98fe` | 261 | | | | 394 |
+| `w98se` | 277 | | | | 409 |
+| `me` | 272 | | | | 415 |
+| `w2k-rtm` | 310 | 1209 | 95 | 33 | |
+| `w2k-sp1` | 310 | 1217 | 95 | 33 | |
+| `w2k-sp3` | 312 | 1222 | 95 | 33 | |
+| `w2k-sp4` | 312 | 1224 | 95 | 33 | |
+
+Second edition's `NDIS.VXD` adds 16 names to first edition's and drops none: the three reader-writer lock names, `NdisSetProtocolFilter`, `NdisCoAssignInstanceName`, `NdisBufferLength`, `NdisGetReceivedPacket`, `NdisCompletePnPEvent`, `NdisIMAssociateMiniport`, `NdisMInitializeScatterGatherDma`, `NdisReEnumerateProtocolBindings`, `NdisMRegisterDevice`, `NdisMDeregisterDevice`, `NdisMPromoteMiniport`, `NdisMSetMiniportSecondary` and `NdisMRemoveMiniport`. Me's drops 22 of second edition's (the 18 FDDI filter names, the two ARCnet ones, `NdisIMRegisterDevice` and `NdisIMDeregisterDevice`) and adds 17, among them `NdisMSetTimer`, `NdisQueryBufferSafe` and `NdisMRegisterUnloadHandler`. 2000 SP3 adds `NdisGetVersion` and `NdisGetRoutineAddress` to RTM's and SP1's `NDIS.SYS`; SP4's is SP3's. Of the 22 names NDIS 5.1 adds (`docs/testing/wdm-120-ndis51-gap.md`, section 5), no 98 or Me list has any, and the 2000 lists those two from SP3 on. `MmGetSystemRoutineAddress` is in each 2000 `ntoskrnl.exp` and in no `ntkern.exp`.
+
+## 4. Not read
+
+No list was read on a running system; whether the systems answer each name is not read. The 2000 HALs other than the uniprocessor one, exports by ordinal only, and the meaning of each table's order are not read.

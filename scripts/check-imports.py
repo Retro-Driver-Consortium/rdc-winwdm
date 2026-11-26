@@ -39,8 +39,7 @@ forms are read too (docs/roadmap.md, question 123):
   names an imported module fails, since its fixups to it are not read.
 
 The check fails closed: an LX image, an amd64 image, an image it cannot
-parse, and a list it cannot parse are failures. What the systems themselves export is not read here: that is
-src/qa/check_nt_imports.py's, against export catalogs that are not tracked.
+parse, and a list it cannot parse are failures. Lists naming systems are also checked against their tracked export catalogs.
 
 Before any image is read, the reader and the comparison run on cases in
 memory, each with the result it must give; if one does not, nothing is
@@ -66,6 +65,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 
 import os
+import re
 import struct
 import sys
 
@@ -425,6 +425,60 @@ def parse_list(text):
     return rows
 
 
+def list_systems(text):
+    systems = []
+    for line in text.splitlines():
+        line = line.strip()
+        if re.match(r"^#\s*systems", line, re.IGNORECASE) and not line.startswith("# systems: "):
+            raise Fault("malformed systems line")
+        if line.startswith("# systems:"):
+            if systems:
+                raise Fault("systems line repeated")
+            systems = line[len("# systems:"):].split()
+            if not systems or len(set(systems)) != len(systems):
+                raise Fault("empty or repeated system")
+            for system in systems:
+                if not system or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in system):
+                    raise Fault("invalid system " + system)
+    return systems
+
+
+def check_systems(rows, systems, catalog):
+    """catalog(system, filename) returns names, or None for a missing file."""
+    for system in systems:
+        for module, name in sorted(rows):
+            files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp",
+                     "ntoskrnl.exe": "ntoskrnl.exp", "hal.dll": "hal.exp"}
+            filename = files.get(module)
+            names = catalog(system, filename) if filename else None
+            # Prefer module-qualified catalogs when they have replaced the
+            # inferred 9x string runs (design record 0044, section 3.6).
+            if names is None and system in ("w98fe", "w98se", "me") and module in ("ntoskrnl.exe", "hal.dll"):
+                names = catalog(system, "ntkern.exp")
+            if names is None:
+                raise Fault("{} has no catalog for {}".format(system, module))
+            if name not in names:
+                raise Fault("{} lacks {}!{}".format(system, module, name))
+
+
+def disk_catalog(root):
+    def read(system, filename):
+        path = os.path.join(root, "systems", system, filename)
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as handle:
+            lines = handle.read().decode("ascii").splitlines()
+        names = set()
+        for line in lines:
+            if not line or line.startswith("#"):
+                continue
+            if len(line.split()) != 1 or "!" in line or line in names:
+                raise Fault("malformed catalog " + path)
+            names.add(line)
+        return names
+    return read
+
+
 def compare(imported, allowed):
     """Return the faults: imports the list lacks, rows not imported."""
     faults = []
@@ -709,6 +763,28 @@ def self_test():
         ("the module is matched without case",
          lambda: compare(imports(make_pe({"A.DLL": ["F"]})), parse_list("a.Dll!F\r\n")), []),
     ]
+    rows = {("ndis.sys", "F")}
+    both = lambda system, filename: {"F"} if filename == "ndis.exp" else None
+    cases += [
+        ("systems row in every catalog", lambda: check_systems(rows, ["a", "b"], both), None),
+        ("systems row missing from one catalog", lambda: outcome(lambda: check_systems(rows, ["a", "b"], lambda s, f: {"F"} if s == "a" else set())), "fault"),
+        ("systems missing module catalog", lambda: outcome(lambda: check_systems({("other.sys", "F")}, ["a"], both)), "fault"),
+        ("systems missing known module catalog", lambda: outcome(lambda: check_systems(rows, ["a"], lambda s, f: None)), "fault"),
+        ("systems ntkern serves both modules", lambda: check_systems({("ntoskrnl.exe", "F"), ("hal.dll", "F")}, ["me"], lambda s, f: {"F"} if f == "ntkern.exp" else None), None),
+        ("systems qualified catalog takes precedence", lambda: outcome(lambda: check_systems({("hal.dll", "F")}, ["me"], lambda s, f: set() if f == "hal.exp" else {"F"})), "fault"),
+        ("systems parsed", lambda: list_systems("# systems: w2k-rtm w2k-sp4"), ["w2k-rtm", "w2k-sp4"]),
+        ("systems whitespace parsed", lambda: list_systems("  # systems: me  "), ["me"]),
+        ("systems malformed fails", lambda: outcome(lambda: list_systems("# systems me")), "fault"),
+        ("systems malformed variant 0", lambda: outcome(lambda: list_systems('# Systems: me')), "fault"),
+        ("systems malformed variant 1", lambda: outcome(lambda: list_systems('#systems: me')), "fault"),
+        ("systems malformed variant 2", lambda: outcome(lambda: list_systems('#\tsystems: me')), "fault"),
+        ("systems malformed variant 3", lambda: outcome(lambda: list_systems('#  systems: me')), "fault"),
+        ("systems malformed variant 4", lambda: outcome(lambda: list_systems('# SYSTEMS me')), "fault"),
+        ("systems missing separator space fails", lambda: outcome(lambda: list_systems("# systems:me")), "fault"),
+        ("systems empty fails", lambda: outcome(lambda: list_systems("# systems:")), "fault"),
+        ("systems path fails", lambda: outcome(lambda: list_systems("# systems: ../other")), "fault"),
+        ("systems repeated fails", lambda: outcome(lambda: list_systems("# systems: me me")), "fault"),
+    ]
     wrong = 0
     for title, run, expected in cases:
         try:
@@ -767,7 +843,9 @@ def main(argv):
             continue
         try:
             with open(listed, "rb") as handle:
-                allowed = parse_list(handle.read().decode("ascii"))
+                listing = handle.read().decode("ascii")
+                allowed = parse_list(listing)
+                check_systems(allowed, list_systems(listing), disk_catalog(lists))
         except (OSError, IOError, UnicodeDecodeError, Fault) as error:
             print("FAIL {}: list {}: {}".format(path, os.path.basename(listed), error))
             failed += 1
