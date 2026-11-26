@@ -841,26 +841,21 @@ Section "Uninstall"
     ; A record absent is no supplement of the kit's; a record present but
     ; unreadable, or its count unreadable, leaves the kit unable to tell its
     ; files from another's, so everything is kept.
+    ; HOSTCTL reads the record, telling an absent value from one it cannot
+    ; read, which NSIS's own reads do not: exit 0 none, 100 + the count of
+    ; files moved, anything else (or HOSTCTL failing to start) unsure.
     StrCpy $Wdm120Record ""
     StrCpy $Wdm120Count ""
-    StrCpy $3 0
-    wdm120_record_find:
-      ClearErrors
-      EnumRegValue $4 HKLM "${ARP}" $3
-      IfErrors wdm120_scan_done
-      StrCmp $4 "" wdm120_scan_done
-      StrCmp $4 "Wdm120Supplement" wdm120_record_found
-      IntOp $3 $3 + 1
-      Goto wdm120_record_find
-    wdm120_record_found:
     ClearErrors
-    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 placed' $0
     IfErrors wdm120_record_unread
-    StrCmp $0 2 0 wdm120_scan_done
+    StrCmp $0 0 wdm120_scan_done
+    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0
+    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread
+    wdm120_record_ok:
     StrCpy $Wdm120Record "2"
-    ClearErrors
-    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"
-    IfErrors 0 wdm120_count_read
+    IntOp $Wdm120Count $0 - 100
+    Goto wdm120_count_read
     wdm120_record_unread:
       MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, if no driver is adopted through them, then remove the kit again." /SD IDOK
       SetErrorLevel 2

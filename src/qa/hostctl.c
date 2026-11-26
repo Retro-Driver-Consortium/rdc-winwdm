@@ -14,6 +14,9 @@
  *   HOSTCTL wdm120 release SERVICE
  *   HOSTCTL wdm120 inuse       the WDM 1.20 loader stubs (Windows 2000 only),
  *                            mirroring the ndis51 forms above
+ *   HOSTCTL wdm120 placed      the kit's record of the stubs it placed on
+ *                            Windows 2000, for the uninstaller: exit 0 none,
+ *                            100 + the count of files moved, 2 unreadable
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -918,6 +921,40 @@ static int wdm120InUse(void)
     return result;
 }
 
+/* One REG_DWORD of KEY as hostctl_lib.h's HcWdm120Placed takes it. */
+static void readDword(HKEY key, const char *name, HcDword *d)
+{
+    DWORD type = 0, size = 4, value = 0;
+    LONG r = RegQueryValueEx(key, name, NULL, &type, (BYTE *)&value, &size);
+    d->found = r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    d->type = type; d->size = size; d->value = value;
+}
+
+/* HOSTCTL wdm120 placed: the kit's record of the WDM 1.20 stubs it placed on
+ * Windows 2000, as an exit code for the uninstaller (hostctl_lib.h,
+ * HcWdm120Placed): 0 none, 100 + the count of files moved, 2 unsure. */
+static int wdm120Placed(void)
+{
+    HKEY h;
+    HcDword record, count;
+    LONG r;
+    int key, result;
+    memset(&record, 0, sizeof(record));
+    memset(&count, 0, sizeof(count));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &h);
+    key = r == ERROR_SUCCESS ? 0 : r == ERROR_FILE_NOT_FOUND ? 1 : -1;
+    if (key == 0) {
+        readDword(h, "Wdm120Supplement", &record);
+        readDword(h, "Wdm120Moved", &count);
+        RegCloseKey(h);
+    }
+    result = HcWdm120Placed(key, &record, &count);
+    if (result == HC_PLACED_NONE) printf("wdm120 placed: no record of the kit's\n");
+    else if (result == HC_PLACED_UNSURE) printf("wdm120 placed: the kit's record cannot be read\n");
+    else printf("wdm120 placed: %d of the supplement and its stubs\n", result - HC_PLACED_BASE);
+    return result;
+}
+
 /* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
  * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
 static int wdm120Stubs(int argc, char **argv)
@@ -1217,6 +1254,7 @@ static int wdm120(int argc, char **argv)
     int hostIoctl;
     if (argc > 2 && (!stricmp(argv[2], "adopt") || !stricmp(argv[2], "release") || !stricmp(argv[2], "inuse")))
         return wdm120Stubs(argc, argv);
+    if (argc == 3 && !stricmp(argv[2], "placed")) return wdm120Placed();
     hostIoctl = HcWdm120Key(GetVersion() & 0xff, &key);
     if (argc == 2) {
         if (hostIoctl) {
@@ -1245,7 +1283,7 @@ static int wdm120(int argc, char **argv)
         return 0;
     }
     choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;
-    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse\n"); return 2; }
+    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse | placed\n"); return 2; }
     result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
     if (result != ERROR_SUCCESS) {
         if (hostIoctl) return fail("open WDMHOST key");

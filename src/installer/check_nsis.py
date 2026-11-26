@@ -379,14 +379,14 @@ def supplement2000_source(text):
     body = uninstaller.group(1)
     lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"
+    placed = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0"
     ok = False
     if lines.count(scan) == 1:
         i = lines.index(scan)
         guard = lines[max(0, i - 24):i]
         m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
         m_ok = re.fullmatch(r'StrCmp \$1 0 (\w+)', lines[i + 2]) if i + 2 < len(lines) else None
-        if ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
-                any(re.fullmatch(r'StrCmp \$0 2 0 \w+', g) for g in guard) and m_err and m_ok and
+        if (placed in guard and 'StrCpy $Wdm120Record "2"' in guard and m_err and m_ok and
                 m_err.group(1) != m_ok.group(1)):
             # The error and any other exit fall into the keep block, which
             # stops the uninstall, before the label that goes on.
@@ -396,26 +396,29 @@ def supplement2000_source(text):
                 ok = lines.index(keep) == i + 3 and any(b == 'Abort' or b.startswith('Abort ') for b in block)
     if not ok:
         faults.append("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record")
-    # Before the scan the record is found among the key's values and read,
-    # and the count read once into its variable; either unreadable stops the
-    # uninstall (a block that aborts), an absent record alone going on.
+    # Before the scan HOSTCTL wdm120 placed reads the record and its count:
+    # its failure to start and every answer but 0 (no record) and 100 to 103
+    # (the record and its count) fall into a block that aborts; the record's
+    # variable set and the count taken from the answer.
     pre = lines[:lines.index(scan)] if scan in lines else []
     ok = False
-    if 'EnumRegValue $4 HKLM "${ARP}" $3' in pre and \
-            'ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"' in pre and \
-            'StrCpy $Wdm120Record "2"' in pre:
-        k = pre.index('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"') \
-            if 'ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in pre else -1
-        c = pre.index('ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"')
-        m_rec = re.fullmatch(r'IfErrors (\w+)', pre[k + 1]) if 0 <= k < len(pre) - 1 else None
-        m_cnt = re.fullmatch(r'IfErrors 0 (\w+)', pre[c + 1]) if c + 1 < len(pre) else None
-        if m_rec and m_cnt and k < c:
-            unread = m_rec.group(1) + ':'
-            # The record's error jumps to the block the count's error falls
-            # into, which aborts before the count's label.
-            if unread in pre and pre.index(unread) == c + 2:
-                block = pre[c + 2:pre.index(m_cnt.group(1) + ':')] if (m_cnt.group(1) + ':') in pre else []
-                ok = any(b == 'Abort' or b.startswith('Abort ') for b in block)
+    if pre.count(placed) == 1:
+        p = pre.index(placed)
+        tail = pre[p + 1:p + 8]
+        m_err = re.fullmatch(r'IfErrors (\w+)', tail[0]) if tail else None
+        if m_err and len(tail) >= 7:
+            unread = m_err.group(1)
+            m_none = re.fullmatch(r'StrCmp \$0 0 (\w+)', tail[1])
+            m_lo = re.fullmatch(r'IntCmp \$0 100 (\w+) (\w+) 0', tail[2])
+            m_hi = re.fullmatch(r'IntCmp \$0 103 (\w+) (\w+) (\w+)', tail[3])
+            if m_none and m_lo and m_hi and m_lo.group(2) == unread and m_hi.group(3) == unread and \
+                    m_lo.group(1) == m_hi.group(1) == m_hi.group(2) and \
+                    tail[4] == m_lo.group(1) + ':' and tail[5] == 'StrCpy $Wdm120Record "2"' and \
+                    tail[6] == 'IntOp $Wdm120Count $0 - 100' and (unread + ':') in pre:
+                u = pre.index(unread + ':')
+                rest = pre[u:]
+                end = next((k for k, x in enumerate(rest[1:], 1) if x.endswith(':')), len(rest))
+                ok = u > p + 6 and any(b == 'Abort' or b.startswith('Abort ') for b in rest[:end])
     if not ok:
         faults.append("the uninstaller does not stop when the 2000 record or its count cannot be read")
     # The scan before any component is removed: before the first Delete or

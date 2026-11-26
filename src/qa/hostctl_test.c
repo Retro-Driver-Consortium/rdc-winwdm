@@ -220,6 +220,38 @@ static void wdm120Key(void)
     CHECK(HcWdm120Key(6, &key) == 0 && !strcmp(key, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
 }
 
+/* HOSTCTL wdm120 placed's answer from the kit's record (record 0039,
+ * section 3.2): absent is none, a record of 2 with a count 0 to 3 is 100 +
+ * the count, anything unreadable or out of form unsure. */
+static void wdm120PlacedCases(void)
+{
+    HcDword rec = { 1, 4, 4, 2 }, cnt = { 1, 4, 4, 3 }, d;
+    CHECK(HcWdm120Placed(1, &rec, &cnt) == HC_PLACED_NONE);
+    CHECK(HcWdm120Placed(-1, &rec, &cnt) == HC_PLACED_UNSURE);
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE + 3);
+    cnt.value = 0;
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE);
+    cnt.value = 4;
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_UNSURE);
+    cnt.value = 1;
+    d = rec; d.found = 0;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_NONE);
+    d = rec; d.found = -1;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.type = 3;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.size = 8;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.value = 1;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = cnt; d.found = 0;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+    d = cnt; d.found = -1;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+    d = cnt; d.type = 1;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+}
+
 /* The import walk and the first-import-outside-a-list rule (record 0039,
  * section 3.2) over the same synthetic images. */
 typedef struct { char names[4][32]; int count; } Walk;
@@ -1404,6 +1436,7 @@ int main(int argc, char **argv)
 {
     imports();
     wdm120Key();
+    wdm120PlacedCases();
     foreignImports();
     placement();
     adoption();

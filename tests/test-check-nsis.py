@@ -194,7 +194,7 @@ class Supplement2000(unittest.TestCase):
             '    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs',
             '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs')
         self.assertTrue(cn.supplement2000_source(moved))
-        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_scan_done\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCpy $Wdm120Record "2"\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_done\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
@@ -221,7 +221,15 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    IfErrors wdm120_record_unread\n', '    IfErrors wdm120_scan_done\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
-            '    IfErrors 0 wdm120_count_read\n', '    Goto wdm120_count_read\n')))
+            '    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0\n',
+            '    IntCmp $0 100 wdm120_record_ok wdm120_scan_done 0\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n',
+            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '      SetErrorLevel 2\n      Abort\n    wdm120_count_read:', '      SetErrorLevel 2\n    wdm120_count_read:')))
         # Each count guard removed or its threshold changed.
         for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
             line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)

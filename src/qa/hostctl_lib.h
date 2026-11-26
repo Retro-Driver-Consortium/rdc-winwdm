@@ -57,6 +57,32 @@ static int HcWdm120Key(unsigned major, const char **key)
     return 1;
 }
 
+/* HOSTCTL wdm120 placed: what the kit's record says it placed on Windows
+ * 2000 (record 0039, section 3.2), for the uninstaller, whose own registry
+ * reads cannot tell an absent value from one it may not read. Each read is
+ * given as found: KEY 0 the key opened, 1 not there, -1 any other failure;
+ * a value as 1 read (its type, size and number), 0 not there, -1 any other
+ * failure. Exit 0: no record of the kit's (no key, or no Wdm120Supplement);
+ * 100 + N: the record (Wdm120Supplement a REG_DWORD 2) and its count N of
+ * WKW120.SYS, WKW120L.SYS and WKW120U.SYS moved (Wdm120Moved, a REG_DWORD 0
+ * to 3); 2 anything else, which leaves the kit unable to tell its files. */
+#define HC_PLACED_NONE 0
+#define HC_PLACED_UNSURE 2
+#define HC_PLACED_BASE 100
+typedef struct { int found; unsigned long type, size, value; } HcDword;
+
+static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
+{
+    if (key == 1) return HC_PLACED_NONE;
+    if (key != 0) return HC_PLACED_UNSURE;
+    if (record->found == 0) return HC_PLACED_NONE;
+    if (record->found != 1 || record->type != 4 || record->size != 4 || record->value != 2)
+        return HC_PLACED_UNSURE;
+    if (count->found != 1 || count->type != 4 || count->size != 4 || count->value > 3)
+        return HC_PLACED_UNSURE;
+    return HC_PLACED_BASE + (int)count->value;
+}
+
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
  * loader maps it: a section covers its virtual size (its raw size when that
  * is zero); the first raw-size bytes of it come from the file and the rest,
