@@ -1,8 +1,17 @@
-"""check-lists.py - the roadmap's ticked list and the status lint.
+"""check-lists.py - the roadmap's ticked list, its task numbers and the status lint.
 
-Two things are kept from going stale:
+The roadmap is two files: docs/roadmap.md, release 1, and
+docs/roadmap-release-2.md, the tasks of release 2 and later. Together they
+hold each task number once (scripts/README.md, "The two roadmaps").
 
-1. The ticked list. docs/roadmap.md marks a finished task "- [x] N.M". Every
+Three things are kept from going stale:
+
+0. The task numbers. A task line is "- [ ] N.M", "- [x] N.M" or "- [~] N.M"
+   (superseded), and a reading task "N.M-R" follows the task it reads. Across
+   the two files each number occurs once, the numbers of each phase N run
+   from N.1 without a gap, and each N.M-R has its N.M. A number twice,
+   missing or without its task fails --check and is a finding of --lint.
+1. The ticked list. Either roadmap marks a finished task "- [x] N.M". Every
    sentence in docs/roadmap.md and AGENTS.md of the form "Tasks a, b and c are
    ticked" (a list of two or more, or "No task is ticked yet") must name
    exactly those tasks, in numeric order, joined "a, b and c". A sentence
@@ -45,9 +54,11 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROADMAP = "docs/roadmap.md"
+ROADMAP2 = "docs/roadmap-release-2.md"
+ROADMAPS = (ROADMAP, ROADMAP2)
 SUMMARY_FILES = (ROADMAP, "AGENTS.md")
 
-NUM = r"\d+(?:\.\d+)+"
+NUM = r"\d+(?:\.\d+)+(?:-R)?"
 LIST = r"%s(?:, %s)*(?: and %s)?" % (NUM, NUM, NUM)
 # "are ticked" must end the sentence: a list qualified ("... are ticked on recorded
 # readings", on the same line or the next) speaks of a part of the ticked tasks.
@@ -57,7 +68,8 @@ ITEM = r"(?:%s to %s|%s)" % (NUM, NUM, NUM)
 ITEMS = r"%s(?:, %s)*(?: and %s)?" % (ITEM, ITEM, ITEM)
 BEGUN_RE = re.compile(r"(?<![A-Za-z])(?:[Tt]asks (%s) are begun|Begun tasks include (%s))"
                       % (ITEMS, ITEMS))
-DONE_RE = re.compile(r"^- \[[xX]\] (%s)(?![\d.])" % NUM, re.M)
+DONE_RE = re.compile(r"^- \[[xX]\] (%s)(?![\d.\-])" % NUM, re.M)
+TASK_RE = re.compile(r"^- \[[ xX~]\] (\d+)\.(\d+)(-R)?(?![\d.\-])", re.M)
 PHRASES = ("Adopted for the work, open to the maintainers", "Stays the maintainers'",
            "proposed, not decided")
 REFERENCE_RE = re.compile(r"\(proposed; roadmap question (\d+)\)")
@@ -66,12 +78,43 @@ MARK_RE = re.compile(r"Decided|Answered")
 
 
 def key(task):
-    return tuple(int(p) for p in task.split("."))
+    base = task[:-2] if task.endswith("-R") else task
+    return tuple(int(p) for p in base.split(".")) + ((1,) if task.endswith("-R") else (0,))
 
 
 def ticked_tasks(text):
     """The tasks the roadmap ticks, as strings in numeric order, once each."""
     return sorted(set(DONE_RE.findall(text)), key=key)
+
+
+def number_faults(texts):
+    """Faults of the task numbers over the roadmap files, {file: text}: each
+    (file, line, what), sorted. A number twice, a phase's numbers with a gap
+    (N.1 to N.max), a reading task N.M-R with no N.M."""
+    out = []
+    seen = {}
+    for rel in texts:
+        for m in TASK_RE.finditer(texts[rel]):
+            line = texts[rel].count(chr(10), 0, m.start()) + 1
+            task = "%s.%s%s" % (m.group(1), m.group(2), m.group(3) or "")
+            if task in seen:
+                out.append((rel, line, "task %s is also in %s:%d" % (task, seen[task][0], seen[task][1])))
+            else:
+                seen[task] = (rel, line)
+    phases = {}
+    for task in seen:
+        if not task.endswith("-R"):
+            n, m = task.split(".")
+            phases.setdefault(int(n), set()).add(int(m))
+    for n in sorted(phases):
+        for m in range(1, max(phases[n]) + 1):
+            if m not in phases[n]:
+                out.append(("", 0, "task %d.%d is missing from the roadmap files (phase %d runs to %d.%d)"
+                            % (n, m, n, n, max(phases[n]))))
+    for task in sorted(seen, key=key):
+        if task.endswith("-R") and task[:-2] not in seen:
+            out.append((seen[task][0], seen[task][1], "task %s has no task %s" % (task, task[:-2])))
+    return sorted(out)
 
 
 def join(tasks):
@@ -221,6 +264,26 @@ def self_test():
                    begun_faults("Begun tasks include 2.1, 3.4 and 6.1,", tasks) == [(1, ["2.1"])]))
     checks.append(("a begun list in the other form with a range",
                    begun_faults("Begun tasks include 2.1 to 2.3.", ["2.2"]) == [(1, ["2.2"])]))
+    both = {ROADMAP: "- [ ] 1.1 a\r\n- [x] 1.1-R b\r\n- [ ] 1.2 c\r\n",
+            ROADMAP2: "- [~] 1.3 d\r\n- [ ] 0.1 e\r\n"}
+    checks.append(("two files that hold each number once", number_faults(both) == []))
+    checks.append(("a reading task is a number of its own and is ticked",
+                   ticked_tasks(both[ROADMAP]) == ["1.1-R"]))
+    dup = number_faults({ROADMAP: both[ROADMAP], ROADMAP2: "- [ ] 1.1 again\r\n"})
+    checks.append(("a number in both files is caught",
+                   [(f, i) for f, i, _ in dup] == [(ROADMAP2, 1)] and "also in" in dup[0][2]))
+    gap = number_faults({ROADMAP: "- [ ] 2.1 a\r\n- [ ] 2.3 b\r\n"})
+    checks.append(("a number missing from a phase is caught",
+                   [w for _, _, w in gap] == ["task 2.2 is missing from the roadmap files "
+                                              "(phase 2 runs to 2.3)"]))
+    checks.append(("a phase that lacks its first number is caught",
+                   len(number_faults({ROADMAP: "- [ ] 1.2 b\r\n"})) == 1))
+    orphan = number_faults({ROADMAP: "- [ ] 4.1 a\r\n- [ ] 4.2-R b\r\n"})
+    checks.append(("a reading task with no task is caught",
+                   [w for _, _, w in orphan] == ["task 4.2-R has no task 4.2"]))
+    checks.append(("1.1 is not read as 1.10 nor as 1.1-R",
+                   number_faults({ROADMAP: "- [ ] 1.1 a\r\n- [ ] 1.10 b\r\n"})
+                   != [] and ticked_tasks("- [x] 1.10 a\r\n") == ["1.10"]))
     checks.append(("a begun list clear of them",
                    begun_faults("Tasks 0.2 to 0.8 and 3.1 are begun.", tasks) == []))
     q = ("## Open questions\r\n\r\n1. **One.** Answered: \"x\".\r\n"
@@ -340,6 +403,10 @@ def main(argv):
     road = read(root, ROADMAP)
     if road is None:
         return 1
+    # The release 2 roadmap, where the tree has one.
+    road2 = read(root, ROADMAP2) if os.path.isfile(os.path.join(root, ROADMAP2)) else ""
+    if road2 is None:
+        return 1
     road_shared = road
     gathered = {}
     # The fragments: with a fragments/ folder every fragment is
@@ -360,22 +427,28 @@ def main(argv):
             return 1
         gathered = texts
         road = texts.get(ROADMAP, road)
+        road2 = texts.get(ROADMAP2, road2)
+    numbers = number_faults({ROADMAP: road, ROADMAP2: road2} if road2 else {ROADMAP: road})
     if mode == "lint":
         docs = documents(root)
         if docs is None:
             return 1
-        found = lint(road, docs)
+        found = lint(road, docs) + numbers
         for rel, line, what in found:
-            print("WARNING: %s:%d: %s" % (rel, line, what))
+            print("WARNING: %s:%d: %s" % (rel, line, what) if rel else "WARNING: %s" % what)
         bad = strict and found
         print("%s: lists lint: %d findings" % ("ERROR" if bad else "OK", len(found)))
         return 1 if bad else 0
-    tasks = ticked_tasks(road)
+    tasks = ticked_tasks(road + chr(10) + road2)
     if len(tasks) < 2:
-        print("ERROR: lists check: %d ticked tasks in %s; the sentence needs two or more."
-              % (len(tasks), ROADMAP))
+        print("ERROR: lists check: %d ticked tasks in the roadmap files; the sentence needs "
+              "two or more." % len(tasks))
         return 1
     bad = 0
+    if mode == "check":
+        for rel, line, what in numbers:
+            print("ERROR: %s: %s" % ("%s:%d" % (rel, line) if rel else "the roadmap files", what))
+            bad += 1
     for rel in SUMMARY_FILES:
         # --fix writes the shared files alone; --check reads every summary
         # list as the batch will have it, with its fragments gathered.
@@ -403,7 +476,8 @@ def main(argv):
             print("ERROR: %s:%d: a begun list names ticked tasks %s" % (rel, line, ", ".join(gone)))
             bad += 1
     if mode == "check" and not bad:
-        print("OK: lists check: %d ticked tasks, every summary sentence agrees" % len(tasks))
+        print("OK: lists check: %d ticked tasks, every summary sentence agrees, the task numbers "
+              "once each" % len(tasks))
     return 1 if bad else 0
 
 

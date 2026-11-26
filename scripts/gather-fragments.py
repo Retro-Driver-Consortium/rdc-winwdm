@@ -41,8 +41,16 @@ The forms, by the shared file's extension:
                                          N's entry (the shared file's or a
                                          fragment's).
            <!-- note to task N.M -->     lines added after task N.M's line
-                                         ("- [ ] N.M" or "- [x] N.M") and the
-                                         indented lines that follow it.
+                                         ("- [ ] N.M", "- [x] N.M" or
+                                         "- [~] N.M"; N.M-R names a reading
+                                         task) and the indented lines that
+                                         follow it. In a fragment of
+                                         docs/roadmap.md or of
+                                         docs/roadmap-release-2.md a task the
+                                         file does not have but the other
+                                         roadmap has once goes to that other
+                                         file, so a fragment written before
+                                         a task moved still lands.
            <!-- end of section TITLE --> lines added at the end of the section
                                          whose heading line is TITLE exactly
                                          (as "## Status"), before the next
@@ -56,6 +64,13 @@ The forms, by the shared file's extension:
          but in an end of section's block, where a blank line first sets a
          new paragraph apart. A block with no line of text, or text before
          the first directive, is refused.
+
+The roadmap is two files, docs/roadmap.md (release 1, with the Open questions)
+and docs/roadmap-release-2.md (release 2 and later). A fragment at
+fragments/<lane>/docs/roadmap-release-2.md adds to the second as one at
+fragments/<lane>/docs/roadmap.md adds to the first: a note to one of its
+tasks, text at the end of one of its sections. Its questions are refused (the
+Open questions are in docs/roadmap.md alone).
 
 Every fragment is ASCII with CRLF line endings, as every tracked file.
 
@@ -126,8 +141,11 @@ JOURNAL = ".gather-journal.json"
 TEMP_SUFFIX = ".gather-tmp"
 LANE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 QUESTIONS = "## Open questions"
-DIRECTIVE_RE = re.compile(r"^<!-- (question (\d+)|note to question (\d+)|note to task (\d+(?:\.\d+)+)|end of section (.+?)|end of list in section (.+?)) -->$")
+DIRECTIVE_RE = re.compile(r"^<!-- (question (\d+)|note to question (\d+)|note to task (\d+(?:\.\d+)+(?:-R)?)|end of section (.+?)|end of list in section (.+?)) -->$")
 ENTRY_RE = re.compile(r"^(\d+)\. ")
+ROADMAP = "docs/roadmap.md"
+ROADMAP2 = "docs/roadmap-release-2.md"
+OTHER = {ROADMAP: ROADMAP2, ROADMAP2: ROADMAP}
 
 
 class Refused(Exception):
@@ -431,13 +449,28 @@ def entries(lines, start, end):
     return out
 
 
-def gather_md(rel, shared_lines, frags):
-    lines = list(shared_lines)
+def task_rx(task):
+    """The line of task N.M or N.M-R: not N.M0, N.M.x or N.M-R for N.M."""
+    return re.compile(r"^- \[[ xX~]\] %s(?![\d.\-])" % re.escape(task))
+
+
+def parse_md_fragments(rel, frags):
+    """[(where, kind, arg, body)] of frags [(lane, lines)], lane by lane."""
     parsed = []
     for lane, flines in frags:
         where = "%s/%s/%s" % (FRAGMENTS, lane, rel)
         for b in parse_md_fragment(where, flines):
             parsed.append((where,) + b)
+    return parsed
+
+
+def gather_md(rel, shared_lines, frags, parsed=None):
+    """The gathered lines. parsed: the blocks to gather, as
+    parse_md_fragments gives them, where the caller has routed them (the two
+    roadmaps); else those of frags."""
+    lines = list(shared_lines)
+    if parsed is None:
+        parsed = parse_md_fragments(rel, frags)
     questions = sorted([p for p in parsed if p[1] == "question"], key=lambda p: p[2])
     if questions:
         rng = section_range(lines, QUESTIONS)
@@ -475,7 +508,7 @@ def gather_md(rel, shared_lines, frags):
             at = last_text(lines, ent[0][1], ent[0][2])
             lines[at:at] = body
         elif kind == "tnote":
-            rx = re.compile(r"^- \[[ xX]\] %s(?![\d.])" % re.escape(arg))
+            rx = task_rx(arg)
             hits = [i for i, l in enumerate(lines) if rx.match(l)]
             if len(hits) != 1:
                 raise Refused("%s: a note to task %s, which %s does not have once" % (where, arg, rel))
@@ -669,13 +702,60 @@ def gathered_lines(root, rel, frags):
     return GATHER[os.path.splitext(rel)[1].lower()](rel, shared, read)
 
 
+def routed_roadmaps(root, by):
+    """({roadmap: [blocks]}, [faults]) for the two roadmaps' fragments: the
+    blocks of the fragments of each, but a note to a task the file has not
+    once and the other roadmap has once, which goes to the other. Only the
+    roadmaps with a block of their own or one routed to them are returned."""
+    out = {}
+    faults = []
+    texts = {}
+    for rel in (ROADMAP, ROADMAP2):
+        if os.path.isfile(os.path.join(root, rel)):
+            try:
+                texts[rel] = read_text(os.path.join(root, rel), rel)
+            except Refused as e:
+                faults.append(str(e))
+    for rel in (ROADMAP, ROADMAP2):
+        if not by.get(rel) or rel not in texts:
+            continue
+        try:
+            frags = [(lane, read_text(p, "%s/%s/%s" % (FRAGMENTS, lane, rel))) for lane, p in by[rel]]
+            blocks = parse_md_fragments(rel, frags)
+        except Refused as e:
+            faults.append(str(e))
+            continue
+        for b in blocks:
+            to = rel
+            if b[1] == "tnote":
+                rx = task_rx(b[2])
+                here = [l for l in texts[rel] if rx.match(l)]
+                there = [l for l in texts.get(OTHER[rel], []) if rx.match(l)]
+                if not here and len(there) == 1:
+                    to = OTHER[rel]
+            out.setdefault(to, []).append(b)
+    return out, faults
+
+
 def gather_all(root):
-    """({rel: gathered text}, [faults], {rel: [(lane, path)]})."""
+    """({rel: gathered text}, [faults], {rel: [(lane, path)]}). The two
+    roadmaps are gathered together: a note to a task of the one that the
+    fragment's own roadmap lacks goes to the one that has it."""
     by, faults = fragments_by_target(root)
     out = {}
+    routed, more = routed_roadmaps(root, by)
+    faults.extend(more)
     for rel in sorted(by):
+        if rel in OTHER:
+            continue
         try:
             out[rel] = "\r\n".join(gathered_lines(root, rel, by[rel])) + "\r\n"
+        except Refused as e:
+            faults.append(str(e))
+    for rel in sorted(routed):
+        try:
+            shared = read_text(os.path.join(root, rel), rel)
+            out[rel] = "\r\n".join(gather_md(rel, shared, None, routed[rel])) + "\r\n"
         except Refused as e:
             faults.append(str(e))
     return out, faults, by
@@ -692,6 +772,12 @@ def gathered_text(path, root=None):
         sys.exit("gather-fragments: %s: a gather was interrupted; run gather to finish it"
                  % JOURNAL)
     rel = rel_of(root, path)
+    if rel in OTHER:
+        texts, faults, _ = gather_all(root)
+        if faults:
+            sys.exit("gather-fragments: %s" % faults[0])
+        if rel in texts:
+            return texts[rel]
     by = fragments_by_target(root)[0] if rel else {}
     if not by.get(rel):
         with open(path, "rb") as f:
