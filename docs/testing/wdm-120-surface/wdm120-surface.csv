@@ -35,7 +35,7 @@ NTOSKRNL.EXE,ExAllocatePoolWithQuota,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithQuotaTag,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithTag,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,,yes,yes,host,host,host,host
-NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,,yes,yes,host,system,system,system
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,,,yes,host,system,system,system
 NTOSKRNL.EXE,ExCreateCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExDeleteNPagedLookasideList,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExDeletePagedLookasideList,yes,yes,yes,host,host,host,system

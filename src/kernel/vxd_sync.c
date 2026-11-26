@@ -183,8 +183,6 @@ typedef struct {
     ULONG Recursion;                   /* its count, shared requests it made included */
     ULONG Shared;                      /* shared holds of every owner */
     ULONG ExclusiveWaiters, SharedWaiters;
-    ULONG SharedGrants;                /* sharers that waited at a conversion and are let in though an exclusive taker waits */
-    ULONG Conversions;                 /* conversions so far: a sharer that began waiting before the last one holds a grant */
     WK_SHARER *Sharers;                /* in pool */
     ULONG Slots;
     KEVENT Wake;                       /* notification: set and cleared at a release */
@@ -230,7 +228,7 @@ static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
     ULONG i;
     if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
     r->Owner = NULL;
-    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->SharedGrants = r->Conversions = 0;
+    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = 0;
     for (i = 0; i < r->Slots; ++i) {
         r->Sharers[i].Owner = NULL;
         r->Sharers[i].Count = 0;
@@ -332,8 +330,6 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
 {
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
-    ULONG since = 0;
-    BOOLEAN waited = FALSE;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
@@ -349,12 +345,10 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
         }
         /* A new shared owner comes in only with no exclusive owner or
          * waiter; one the table cannot take waits as if it had found one. */
-        if (!r->Owner && (!r->ExclusiveWaiters || (waited && since != r->Conversions && r->SharedGrants)) &&
-            (s = freeSharer(r)) != NULL) {
+        if (!r->Owner && !r->ExclusiveWaiters && (s = freeSharer(r)) != NULL) {
             s->Owner = me;
             s->Count = 1;
             ++r->Shared;
-            if (waited && since != r->Conversions && r->SharedGrants) --r->SharedGrants;
             return TRUE;
         }
         if (!wait) return FALSE;
@@ -362,8 +356,6 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
             WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
             return FALSE;
         }
-        if (!waited) since = r->Conversions;
-        waited = TRUE;
         ++r->SharedWaiters;
         waitForRelease(r);
         --r->SharedWaiters;
@@ -385,42 +377,11 @@ static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource)
         WkPlatDebug("WINWDM: executive resource released by a caller that holds nothing\r\n");
         return;
     }
-    if (!r->Owner && !r->Shared) r->SharedGrants = 0;
     /* Free: any waiter may come in. Shared with no exclusive waiter: a
      * shared waiter may (one the table could not take). Every waiting thread
      * runs and checks; the event is cleared again at once. */
     if (!r->Owner && ((!r->Shared && (r->ExclusiveWaiters || r->SharedWaiters)) ||
-        (r->Shared && r->SharedWaiters && (!r->ExclusiveWaiters || r->SharedGrants)))) {
-        WvKeSetEvent(&r->Wake, 0, FALSE);
-        WvKeClearEvent(&r->Wake);
-    }
-}
-
-/* The exclusive owner keeps what it holds (its recursion, shared requests
- * included) as shared holds, and waiting shared owners may come in. When the
- * table of owners cannot take the entry the caller keeps the exclusive hold,
- * which is the stronger. */
-static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
-{
-    WK_RESOURCE *r = resourceOf(resource);
-    WK_SHARER *s;
-    if (!r) return;
-    if (r->Owner != owner()) {
-        WkPlatDebug("WINWDM: executive resource converted by a caller that does not own it exclusively\r\n");
-        return;
-    }
-    s = freeSharer(r);
-    if (!s) return;
-    s->Owner = r->Owner;
-    s->Count = r->Recursion;
-    r->Shared += r->Recursion;
-    r->Owner = NULL;
-    r->Recursion = 0;
-    /* The sharers that waited for the owner come in now whoever else waits,
-     * as they do on NT: the owner may be waiting for one of them. */
-    ++r->Conversions;
-    r->SharedGrants = r->SharedWaiters;
-    if (r->SharedWaiters) {
+        (r->Shared && r->SharedWaiters && !r->ExclusiveWaiters))) {
         WvKeSetEvent(&r->Wake, 0, FALSE);
         WvKeClearEvent(&r->Wake);
     }
@@ -474,7 +435,6 @@ const WK_EXPORT WkSyncExports[] = {
     { "ExAcquireResourceSharedLite", (PVOID)exAcquireResourceSharedLite },
     { "ExTryToAcquireResourceExclusiveLite", (PVOID)exTryToAcquireResourceExclusiveLite },
     { "ExReleaseResourceLite", (PVOID)exReleaseResourceLite },
-    { "ExConvertExclusiveToSharedLite", (PVOID)exConvertExclusiveToSharedLite },
     { "ExIsResourceAcquiredExclusiveLite", (PVOID)exIsResourceAcquiredExclusiveLite },
     { "ExIsResourceAcquiredSharedLite", (PVOID)exIsResourceAcquiredSharedLite },
     { "ExGetExclusiveWaiterCount", (PVOID)exGetExclusiveWaiterCount },
