@@ -89,9 +89,10 @@ static int driverCalls, groupCalls;
 static int failures;
 #ifdef WK_WPA
 /* The WPA component's helpers (execWait and regDeleteTree) over models: the
- * subprocess is a recorded command answering execFail, and the registry is a
- * fixed Supplicant key tree that regDeleteTree walks and deletes. */
-static int execFail, execCalls;
+ * subprocess is a recorded command answering execFail, or execFailUnreg for
+ * an unreg alone, and the registry is a fixed Supplicant key tree that
+ * regDeleteTree walks and deletes. */
+static int execFail, execFailUnreg, execCalls;
 static char execCommand[PATH_CAP];
 static int regPresent, regDeleteCalls, regDeleteFails;
 #endif
@@ -203,7 +204,7 @@ static void reset(void)
     seedFile("C:\\KIT\\WKWPA.EXE");
     seedFile("C:\\KIT\\WKWPASVC.EXE");
 #ifdef WK_WPA
-    execFail=0; execCalls=0; execCommand[0]=0;
+    execFail=0; execFailUnreg=0; execCalls=0; execCommand[0]=0;
     regPresent=1; regDeleteCalls=0; regDeleteFails=0;
 #endif
 }
@@ -484,7 +485,7 @@ DWORD WaitForSingleObject(HANDLE h,DWORD ms)
 BOOL GetExitCodeProcess(HANDLE h,DWORD *code)
 {
     (void)h;
-    *code = execFail ? 1 : 0;
+    *code = (execFail || (execFailUnreg && strstr(execCommand,"unreg")!=0)) ? 1 : 0;
     return TRUE;
 }
 
@@ -864,6 +865,32 @@ static void caseWpaRegFails(void)
           "the WPA programs are taken back");
 }
 
+static void caseRollbackWpaDeletesKey(void)
+{
+    reset();
+    failGroup=TRUE;
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==2,"reg and unreg both ran");
+    check(regDeleteCalls==2 && regPresent==0,"the Supplicant key and its subkey are deleted");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the WPA programs are taken back");
+    check(!findFile(KITDIR "\\KIT.ID"),"the marker is removed");
+}
+
+static void caseRollbackWpaUnregFails(void)
+{
+    reset();
+    failGroup=TRUE;
+    execFailUnreg=1;
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==2,"reg and unreg both ran");
+    check(findFile(KITDIR "\\KIT.ID") && findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the marker and the programs stay for a retry");
+    execFailUnreg=0;
+    check(WkUninstall(0),"Uninstall then removes the supplicant");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"nothing is left");
+}
+
 static void caseSucceedsWpa(void)
 {
     reset();
@@ -963,6 +990,8 @@ int main(void)
 #ifdef WK_WPA
     runCase("WPA copy fails",caseWpaCopyFails);
     runCase("WPA reg fails",caseWpaRegFails);
+    runCase("rollback, WPA deletes the key",caseRollbackWpaDeletesKey);
+    runCase("rollback, WPA unreg fails",caseRollbackWpaUnregFails);
     runCase("install succeeds, WPA ticked",caseSucceedsWpa);
     runCase("uninstall with WPA",caseUninstallWpa);
     runCase("uninstall, unreg fails, then retry",caseUninstallWpaRegFails);

@@ -269,6 +269,18 @@ failed:
      * uninstaller, so that Uninstall can still prove the host is the kit's. */
     if (hostWritten && remove(ndishost))
         return error(w,"A kit file is still in use. The kit files were retained. Close it and run Uninstall to retry.");
+#ifdef WK_WPA
+    /* The supplicant, when its registration was reached, unregistered and
+     * its Supplicant key deleted before the marker and its programs are
+     * taken back; a failed unreg or key deletion keeps the kit for a retry,
+     * as the host's removal does. */
+    if (wpaRegistered) {
+        if (execWait(ndisdir,"WKWPASVC.EXE","unreg")!=0)
+            return error(w,"The supplicant service could not be removed. The kit files were retained. Run Uninstall to retry.");
+        if (!regDeleteTree(HKEY_LOCAL_MACHINE,WPA_KEY))
+            return error(w,"The saved wireless networks could not be removed. The kit files were retained. Run Uninstall to retry.");
+    }
+#endif
 #endif
     remove(manifest);
 #ifdef WK_NDIS
@@ -277,9 +289,6 @@ failed:
     if (stagedMade) remove(staged);
     if (ndisMade) {
 #ifdef WK_WPA
-        /* The supplicant, if its registration was reached, unregistered and
-         * its programs taken back with the NDIS files. */
-        if (wpaRegistered) execWait(ndisdir,"WKWPASVC.EXE","unreg");
         for (i=0;i<wpaWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]); remove(to); }
 #endif
         for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
