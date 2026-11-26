@@ -23,8 +23,11 @@ Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     KITCHK.EXE WAVETEST.EXE WDMWAVE.DLL     built here
     W16CHECK.EXE                            built here (Win16)
-    WIN3/*.EXE NT3/*.EXE                    by installer/build_gui.py, which needs the
-                                            kernel images in <out>, and <out> to be src/build
+    UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
+    QAAGENT RTTEST                          (gui.mk's other Win32 programs)
+    WIN3/*.EXE NT3/*.EXE                    by installer/build_gui.py, which copies the kernel
+                                            images from <out> and so is not run (and says so)
+                                            when they are not there
     WKBUS.INF WKFILT.INF                    copied from src/qa/wkbus.inf and wkfilt.inf
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
     RUN-NOTIFY.TXT RUN-NOTIFY31.TXT         copied from docs/testing/wdm-110-notify/run-notify.txt, run-notify31.txt
@@ -54,7 +57,17 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], [], True),
             ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [], True),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
-            ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True)]
+            ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
+            ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
+            ('PMCHECK', 'qa/program_manager_check.c', 'program_manager_check', ['-i=include'], [], False),
+            ('HDALOAD', 'qa/wdmhda_load.c', 'wdmhda_load', [], [], False),
+            ('W9DEVS', 'qa/win9x_devices.c', 'win9x_devices', [], [], False),
+            ('ICHWAVE', 'qa/ich_wave.c', 'ich_wave', [], ['winmm'], False),
+            ('PCTEST', 'qa/portcls_service.c', 'portcls_service', [], [], False),
+            ('VENDTEST', 'qa/vendor_lifecycle.c', 'vendor_lifecycle', [], [], False),
+            ('NTCHECK', 'qa/native_controls.c', 'native_controls', [], [], False),
+            ('QAAGENT', 'qa/qaagent.c', 'qaagent', [], ['advapi32'], True),
+            ('RTTEST', 'qa/rt_test.c', 'rt_test', ['-wx', '-we'], [], True)]
 
 # W16CHECK.EXE's sources, as gui.mk's rule has them
 W16CHECK_C = ['qa/win16_target_check.c', 'gui/probe.c', 'gui/target.c']
@@ -210,10 +223,16 @@ class W32:
         """The Setup, Info and Uninstall programs of build/WIN3 (Win16, NE) and
         build/NT3, by installer/build_gui.py, which reads the run time written
         above and copies the kernel images into the two folders."""
-        if self.out != os.path.join(self.src, 'build'):
-            raise SystemExit('build_w32: build_gui.py writes <src>/build, so --out must be that folder')
-        self.run('build_gui', [sys.executable, '-I', '-B', os.path.join('installer', 'build_gui.py')],
-                 env=dict(self.env, WATCOM=self.watcom))
+        # build_gui.py copies these into build/WIN3 and build/NT3; the groups
+        # of build_msvc.py that make them run before this one
+        missing = [n + ext for n in ('WINWDM', 'W100', 'W105', 'W110', 'W120', 'W130') for ext in ('.386', '.SYS')
+                   if not os.path.isfile(os.path.join(self.out, n + ext))]
+        if missing:
+            print('build_w32: build/WIN3 and build/NT3 not built, the kernel images are not in %s: %s'
+                  % (self.out, ' '.join(missing)))
+            return []
+        self.run('build_gui', [sys.executable, '-I', '-B', os.path.join('installer', 'build_gui.py'),
+                               '--out', self.out], env=dict(self.env, WATCOM=self.watcom))
         return [os.path.join(self.out, d, n + '.EXE') for d in ('WIN3', 'NT3')
                 for n in ('SETUP', 'INFO', 'UNINST') + (('NTSVC',) if d == 'NT3' else ())]
 

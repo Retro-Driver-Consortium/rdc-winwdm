@@ -21,6 +21,7 @@ if in_tools and str(watcom)==in_tools:
     os.environ["WATCOM"]=str(watcom)
     os.environ["PATH"]=os.pathsep.join([str(watcom/("binnt64" if os.name=="nt" else "binl64")),os.environ.get("PATH","")])
 out=root/"build"
+if "--out" in sys.argv: out=Path(sys.argv[sys.argv.index("--out")+1]).resolve()
 def run(*args, cwd=root, env=None):
     subprocess.run([str(a) for a in args],cwd=cwd,env=env,check=True)
 
