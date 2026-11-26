@@ -382,7 +382,7 @@ def supplement2000_source(text):
     ok = False
     if lines.count(scan) == 1:
         i = lines.index(scan)
-        guard = lines[max(0, i - 12):i]
+        guard = lines[max(0, i - 24):i]
         m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
         m_ok = re.fullmatch(r'StrCmp \$1 0 (\w+)', lines[i + 2]) if i + 2 < len(lines) else None
         if ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in guard and
@@ -396,6 +396,28 @@ def supplement2000_source(text):
                 ok = lines.index(keep) == i + 3 and any(b == 'Abort' or b.startswith('Abort ') for b in block)
     if not ok:
         faults.append("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record")
+    # Before the scan the record is found among the key's values and read,
+    # and the count read once into its variable; either unreadable stops the
+    # uninstall (a block that aborts), an absent record alone going on.
+    pre = lines[:lines.index(scan)] if scan in lines else []
+    ok = False
+    if 'EnumRegValue $4 HKLM "${ARP}" $3' in pre and \
+            'ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"' in pre and \
+            'StrCpy $Wdm120Record "2"' in pre:
+        k = pre.index('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"') \
+            if 'ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' in pre else -1
+        c = pre.index('ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"')
+        m_rec = re.fullmatch(r'IfErrors (\w+)', pre[k + 1]) if 0 <= k < len(pre) - 1 else None
+        m_cnt = re.fullmatch(r'IfErrors 0 (\w+)', pre[c + 1]) if c + 1 < len(pre) else None
+        if m_rec and m_cnt and k < c:
+            unread = m_rec.group(1) + ':'
+            # The record's error jumps to the block the count's error falls
+            # into, which aborts before the count's label.
+            if unread in pre and pre.index(unread) == c + 2:
+                block = pre[c + 2:pre.index(m_cnt.group(1) + ':')] if (m_cnt.group(1) + ':') in pre else []
+                ok = any(b == 'Abort' or b.startswith('Abort ') for b in block)
+    if not ok:
+        faults.append("the uninstaller does not stop when the 2000 record or its count cannot be read")
     # The scan before any component is removed: before the first Delete or
     # RMDir and before another component's uninstaller is run.
     at = body.find(scan)
@@ -409,16 +431,15 @@ def supplement2000_source(text):
             faults.append("the uninstaller deletes %s before its scan" % name)
             continue
         before = body[:delete]
-        read = before.rfind('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"')
-        if read < at or not re.search(r'StrCmp \$0 2 0 \w+', before[read:]) or \
-                'ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"' not in before[read:]:
+        if not re.search(r'StrCmp \$Wdm120Record "2" 0 \w+', before[at:]) or \
+                '"Wdm120Moved"' in before[at:]:
             faults.append("the uninstaller deletes %s without its record" % name)
             continue
         # Each delete behind its own count: the file the kit moved first,
         # second or third, deleted only when the count reaches it.
         count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
         guard = before.rstrip().split("\n")[-1].strip()
-        if guard != 'IntCmp $2 %d 0 +2 0' % count:
+        if guard != 'IntCmp $Wdm120Count %d 0 +2 0' % count:
             faults.append("the uninstaller deletes %s outside its count" % name)
     return faults
 

@@ -89,7 +89,12 @@ def selftest():
         assert move < w2k.index('StrCpy $Wdm120Moved "%d"' % count)
     # The uninstall stops, everything kept, when the count cannot be read.
     uninstall = text[text.index('Section "Uninstall"'):].replace('\r\n', '\n')
-    count_read = uninstall.index('ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"\n    IfErrors 0 wdm120_count_read\n')
+    count_read = uninstall.index('ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"\n    IfErrors 0 wdm120_count_read\n')
+    # A record present but unreadable stops it too; the record found among
+    # the key's values first, its absence alone going on.
+    assert 'EnumRegValue $4 HKLM "${ARP}" $3\n' in uninstall
+    assert ('ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n    IfErrors wdm120_record_unread\n') in uninstall
+    assert uninstall.index('    wdm120_record_unread:') < uninstall.index('Abort\n    wdm120_count_read:')
     assert count_read < uninstall.index("ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1")
     assert 'Abort\n    wdm120_count_read:' in uninstall
     assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1

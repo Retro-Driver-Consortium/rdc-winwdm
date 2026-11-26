@@ -16,6 +16,10 @@ Var Wdm120Placed
 ; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS and WKW120U.SYS, in
 ; that order, this run moved into System32\Drivers.
 Var Wdm120Moved
+; The uninstaller's reading of the 2000 record and of its count, taken once,
+; before anything is removed, and used for every later step.
+Var Wdm120Record
+Var Wdm120Count
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -834,15 +838,30 @@ Section "Uninstall"
     ; stub); exit 0 alone lets the stubs and the kit go, any other exit or
     ; HOSTCTL failing to start keeps everything (design record 0039, section
     ; 3.2).
+    ; A record absent is no supplement of the kit's; a record present but
+    ; unreadable, or its count unreadable, leaves the kit unable to tell its
+    ; files from another's, so everything is kept.
+    StrCpy $Wdm120Record ""
+    StrCpy $Wdm120Count ""
+    StrCpy $3 0
+    wdm120_record_find:
+      ClearErrors
+      EnumRegValue $4 HKLM "${ARP}" $3
+      IfErrors wdm120_scan_done
+      StrCmp $4 "" wdm120_scan_done
+      StrCmp $4 "Wdm120Supplement" wdm120_record_found
+      IntOp $3 $3 + 1
+      Goto wdm120_record_find
+    wdm120_record_found:
     ClearErrors
     ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
-    IfErrors wdm120_scan_done
+    IfErrors wdm120_record_unread
     StrCmp $0 2 0 wdm120_scan_done
-    ; Which stubs the kit placed is its record's count; without it the kit
-    ; cannot tell its files from another's, so everything is kept.
+    StrCpy $Wdm120Record "2"
     ClearErrors
-    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"
+    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"
     IfErrors 0 wdm120_count_read
+    wdm120_record_unread:
       MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, if no driver is adopted through them, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
@@ -975,17 +994,14 @@ Section "Uninstall"
   ${ElseIf} ${IsWin2000}
     ; The supplement and the stubs, placed by this kit (its record), and the
     ; scan above found no driver adopted through them.
-    ClearErrors
-    ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"
-    IfErrors wdm120_2000_kept
-    StrCmp $0 2 0 wdm120_2000_kept
-    ; Only the files the kit moved there (Wdm120Moved, in order).
-    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"
-    IntCmp $2 3 0 +2 0
+    ; Only the files the kit moved there, by the count read before anything
+    ; was removed, never read again.
+    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept
+    IntCmp $Wdm120Count 3 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
-    IntCmp $2 2 0 +2 0
+    IntCmp $Wdm120Count 2 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
-    IntCmp $2 1 0 +2 0
+    IntCmp $Wdm120Count 1 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
     wdm120_2000_kept:
   ${EndIf}

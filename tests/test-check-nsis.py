@@ -196,7 +196,6 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(moved))
         self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_scan_done\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_done\n', '')))
-        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $0 2 0 wdm120_2000_kept\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
         # The error going on, the keep block not stopping, a stub deleted
@@ -213,15 +212,24 @@ class Supplement2000(unittest.TestCase):
         late = text.replace(scan_block, '').replace('  info_closed:\n', '  info_closed:\n' + scan_block)
         self.assertTrue(cn.supplement2000_source(late))
         self.assertTrue(cn.supplement2000_source(text.replace(
-            '    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"\n', '')))
+            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n', '')))
+        # The count read again after the scan; the record's read error
+        # going on; the count's read error going on.
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n',
+            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IfErrors wdm120_record_unread\n', '    IfErrors wdm120_scan_done\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IfErrors 0 wdm120_count_read\n', '    Goto wdm120_count_read\n')))
         # Each count guard removed or its threshold changed.
         for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
-            line = '    IntCmp $2 %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)
+            line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)
             self.assertIn(line, text)
             self.assertTrue(cn.supplement2000_source(text.replace(
                 line, '      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % name)))
             self.assertTrue(cn.supplement2000_source(text.replace(
-                line, line.replace('IntCmp $2 %d ' % count, 'IntCmp $2 %d ' % (count % 3 + 1)))))
+                line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 3 + 1)))))
 
 
 class Scratch(unittest.TestCase):
