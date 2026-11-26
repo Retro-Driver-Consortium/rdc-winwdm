@@ -90,6 +90,12 @@ typedef struct STRM_DEV {
      * (a synchronization event used as a mutex), so that none of them works
      * on a pin or filter another is freeing or has not finished closing. */
     KEVENT Teardown;
+    /* While Teardown is held, a read's or write's IRP whose completion comes
+     * is put here and completed once it is let go, so that no completion
+     * routine above the class runs under it (it may close a handle of this
+     * device, whose close waits for Teardown). Under StateLock. */
+    BOOLEAN InTeardown;
+    LIST_ENTRY Deferred;
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
 } STRM_DEV;
@@ -137,6 +143,7 @@ typedef struct STRM_REQ {
      * its cancel routine (IrpRefs), never while the cancel routine may read it. */
     LONG IrpRefs;
     BOOLEAN CancelRoutineGone;
+    LIST_ENTRY DeferLink;
     BOOLEAN Async, Write, CallerMdlTaken;
     PMDL CallerMdl;
     PMDL HeaderMdl;
@@ -533,6 +540,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     KeInitializeSpinLock(&d->Lock);
     KeInitializeSpinLock(&d->StateLock);
     KeInitializeEvent(&d->Teardown, SynchronizationEvent, TRUE);
+    InitializeListHead(&d->Deferred);
     InitializeListHead(&d->PinList);
     InitializeListHead(&d->FilterList);
     KeInitializeTimer(&d->Tick);
@@ -759,8 +767,43 @@ static VOID stopDevice(STRM_DEV *d)
 
 static VOID filterFinish(STRM_FILTER *f);
 
-static VOID teardownEnter(STRM_DEV *d) { KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL); }
-static VOID teardownLeave(STRM_DEV *d) { KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE); }
+static VOID teardownEnter(STRM_DEV *d)
+{
+    KIRQL old;
+    KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&d->StateLock, &old);
+    d->InTeardown = TRUE;
+    KeReleaseSpinLock(&d->StateLock, old);
+}
+
+static VOID reqRelease(struct STRM_REQ *r);
+
+/* Teardown let go, then the IRPs whose completion came under it completed. */
+static VOID teardownLeave(STRM_DEV *d)
+{
+    LIST_ENTRY list;
+    KIRQL old;
+    InitializeListHead(&list);
+    KeAcquireSpinLock(&d->StateLock, &old);
+    d->InTeardown = FALSE;
+    while (!IsListEmpty(&d->Deferred)) {
+        PLIST_ENTRY e;
+        e = RemoveHeadList(&d->Deferred);
+        InsertTailList(&list, e);
+    }
+    KeReleaseSpinLock(&d->StateLock, old);
+    devRef(d);
+    KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE);
+    while (!IsListEmpty(&list)) {
+        PLIST_ENTRY e;
+        STRM_REQ *r;
+        e = RemoveHeadList(&list);
+        r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
+        IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+        reqRelease(r);
+    }
+    devRelease(d);
+}
 
 /* Under Teardown: the stream's last SRBs back, SRB_CLOSE_STREAM, its holder drained. */
 static VOID closeStream(STRM_PIN *pin)
@@ -1466,7 +1509,16 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
 /* The last of the request's completion and its cancel routine completes the IRP. */
 static VOID finishIrp(STRM_REQ *r)
 {
+    STRM_DEV *d = r->Dev;
+    KIRQL old;
     if (InterlockedDecrement(&r->IrpRefs)) return;
+    KeAcquireSpinLock(&d->StateLock, &old);
+    if (d->InTeardown) {
+        InsertTailList(&d->Deferred, &r->DeferLink);    /* completed by teardownLeave */
+        KeReleaseSpinLock(&d->StateLock, old);
+        return;
+    }
+    KeReleaseSpinLock(&d->StateLock, old);
     IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
     reqRelease(r);
 }
