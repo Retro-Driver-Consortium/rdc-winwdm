@@ -264,6 +264,11 @@ static void wdm120RemovingCases(void)
     CHECK(HcWdm120Removing(0, &mark) == 1);
     mark.found = -1;
     CHECK(HcWdm120Removing(0, &mark) == 1);
+    /* After the write: kept only with no mark and every file there. */
+    CHECK(HcWdm120Keep(0, 1) == 1);
+    CHECK(HcWdm120Keep(1, 1) == 0);
+    CHECK(HcWdm120Keep(0, 0) == 0);
+    CHECK(HcWdm120Keep(1, 0) == 0);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,
@@ -624,7 +629,8 @@ static void source(const char *path)
     /* wdm120 adopt while the kit removes the stubs: refused before, and an
      * adoption that finds the mark after writing its values taken back. */
     CHECK(strstr(text, "if (!release && wdm120Removing()) {") != NULL);
-    CHECK(strstr(text, "if (!release && result == 1 && wdm120Removing()) {") != NULL &&
+    CHECK(strstr(text, "    if (!release && result == 1 &&") != NULL &&
+          strstr(text, "!HcWdm120Keep(wdm120Removing(), wdm120Present(drivers))) {") != NULL &&
           strstr(text, "int undone = HcWdm120(&ops, drivers, 1, &back);") != NULL);
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */

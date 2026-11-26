@@ -96,6 +96,16 @@ static int HcWdm120Removing(int key, const HcDword *mark)
     return mark->found != 0;
 }
 
+/* After an adoption has written its values: kept only when no removal could
+ * have passed it. The uninstaller marks, scans, deletes the stubs and only
+ * then takes the mark away, so an adoption its scan missed, checking after
+ * its write, finds the mark there (REMOVING) or the supplement and a stub
+ * gone (PRESENT 0); either takes it back. 1 kept, 0 to be taken back. */
+static int HcWdm120Keep(int removing, int present)
+{
+    return !removing && present;
+}
+
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
  * loader maps it: a section covers its virtual size (its raw size when that
  * is zero); the first raw-size bytes of it come from the file and the rest,

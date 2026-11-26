@@ -955,6 +955,23 @@ static int wdm120Placed(void)
     return result;
 }
 
+/* Whether WKW120.SYS and both stubs are in System32\Drivers, the folder
+ * given (HcWdm120Keep). */
+static int wdm120Present(const char *drivers)
+{
+    static const char *const files[] = { "WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS" };
+    char path[MAX_PATH];
+    DWORD attributes;
+    int i;
+    for (i = 0; i < 3; ++i) {
+        if (strlen(drivers) + strlen(files[i]) + 2 > sizeof(path)) return 0;
+        strcpy(path, drivers); strcat(path, "\\"); strcat(path, files[i]);
+        attributes = GetFileAttributes(path);
+        if (attributes == 0xFFFFFFFF || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+    }
+    return 1;
+}
+
 /* Whether the kit's uninstaller is removing the stubs (HcWdm120Removing). */
 static int wdm120Removing(void)
 {
@@ -1022,7 +1039,8 @@ static int wdm120Stubs(int argc, char **argv)
     result = HcWdm120(&ops, drivers, release, &why);
     /* The mark written while the values were: the adoption taken back, so
      * that the uninstaller's scan, made after its mark, missed nothing. */
-    if (!release && result == 1 && wdm120Removing()) {
+    if (!release && result == 1 &&
+        !HcWdm120Keep(wdm120Removing(), wdm120Present(drivers))) {
         const char *back;
         int undone = HcWdm120(&ops, drivers, 1, &back);
         why = undone == 1 ? "the kit is removing the stubs; adoption taken back"

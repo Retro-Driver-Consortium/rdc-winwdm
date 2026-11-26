@@ -246,6 +246,9 @@ class Supplement2000(unittest.TestCase):
         self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
             text.replace('    wdm120_delete_kept:\n      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n',
                          '    wdm120_delete_kept:\n')))
+        self.assertIn("the uninstaller keeps the removal's mark after the stubs are deleted", cn.supplement2000_source(
+            text.replace('    DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n    Goto wdm120_scan_done\n',
+                         '    Goto wdm120_scan_done\n')))
         self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
             text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
         # Each count guard removed or its threshold changed.

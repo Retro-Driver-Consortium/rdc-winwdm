@@ -899,6 +899,9 @@ Section "Uninstall"
       IfFileExists "$SYSDIR\drivers\WKW120L.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 1 0 +2 0
       IfFileExists "$SYSDIR\drivers\WKW120.SYS" wdm120_delete_kept
+    ; The stubs gone, the mark is not needed any more: an adoption finds
+    ; them missing. A later step that stops the uninstall leaves no mark.
+    DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
     Goto wdm120_scan_done
     wdm120_delete_kept:
       DeleteRegValue HKLM "${ARP}" "Wdm120Removing"

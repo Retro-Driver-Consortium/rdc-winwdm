@@ -474,6 +474,14 @@ def supplement2000_source(text):
                 if 'DeleteRegValue HKLM "${ARP}" "Wdm120Removing"' not in after[max(0, k - 4):k]:
                     faults.append("the uninstaller keeps the removal's mark on an abort")
                     break
+        # The mark taken away once the stubs are gone, before the label the
+        # whole block ends at, so that no later stop of the uninstall leaves
+        # it: the last line before the jump to that label.
+        ending = [x for x in after[:stop] if x and not x.startswith(';')]
+        jump = 'Goto wdm120_scan_done'
+        if jump not in ending or ending.index(jump) < 1 or \
+                ending[ending.index(jump) - 1] != 'DeleteRegValue HKLM "${ARP}" "Wdm120Removing"':
+            faults.append("the uninstaller keeps the removal's mark after the stubs are deleted")
     return faults
 
 
