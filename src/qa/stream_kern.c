@@ -34,6 +34,7 @@
 unsigned K_Violations;
 int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailLockAt, K_FailRegisterInterfaceAt;
 int K_FailThread, K_MapAtPageStart, K_FailExtensionAlloc;
+SIZE_T K_FailAllocBytes;
 long K_PreemptAt, K_PreemptSeen;
 int K_PreemptSuspend;
 long K_PreemptTaken;
@@ -512,6 +513,7 @@ PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag)
     (void)type;
     if (current && current->Irql > DISPATCH_LEVEL) K_Violation("pool allocated above DISPATCH_LEVEL");
     if (K_FailAllocAt && --K_FailAllocAt == 0) return NULL;
+    if (K_FailAllocBytes && bytes == K_FailAllocBytes) { K_FailAllocBytes = 0; return NULL; }
     h = malloc(sizeof(*h) + bytes);
     h->Size = bytes;
     h->Magic = POOL_LIVE;
@@ -999,6 +1001,7 @@ void K_Init(void)
     nIfaces = 0; registerCalls = 0; lockCalls = 0; workAllocs = 0;
     K_FailAllocAt = K_FailCreateDeviceAt = K_FailAttach = K_FailWorkItemAt = K_FailLockAt = K_FailRegisterInterfaceAt = 0;
     K_FailThread = K_MapAtPageStart = K_FailExtensionAlloc = 0;
+    K_FailAllocBytes = 0;
     K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptTaken = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
     K_PoStartNext = 0; K_PoSetState = 0; K_PoSetStateBy = NULL; K_Seq = 0; K_PoSetStateSeq = 0;
     K_DbgPrints = 0; K_DbgLast[0] = 0;

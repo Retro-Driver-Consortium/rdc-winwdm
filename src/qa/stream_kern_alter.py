@@ -159,6 +159,27 @@ COPIES = [
        "static VOID formatEnter(STRM_PIN *pin) { (void)pin; }"),
       ("static VOID formatLeave(STRM_PIN *pin) { KeSetEvent(&pin->FormatLock, IO_NO_INCREMENT, FALSE); }",
        "static VOID formatLeave(STRM_PIN *pin) { (void)pin; }")]),
+    ("format-copy-after-srb", "a pin's data format sent to the minidriver before the copy to cache is allocated, a failed allocation answering success",
+     [("""            if (NT_SUCCESS(status)) {
+                PKSDATAFORMAT copy = alloc(((PKSDATAFORMAT)r->Output)->FormatSize);
+                if (!copy) status = STATUS_INSUFFICIENT_RESOURCES;
+                else {
+                    RtlCopyMemory(copy, r->Output, ((PKSDATAFORMAT)r->Output)->FormatSize);
+                    status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
+                    if (NT_SUCCESS(status)) {
+                        release(pin->Format);
+                        pin->Format = copy;
+                    } else release(copy);
+                }
+            }""", """            if (NT_SUCCESS(status)) status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
+            if (NT_SUCCESS(status)) {
+                PKSDATAFORMAT copy = alloc(((PKSDATAFORMAT)r->Output)->FormatSize);
+                if (copy) {
+                    RtlCopyMemory(copy, r->Output, ((PKSDATAFORMAT)r->Output)->FormatSize);
+                    release(pin->Format);
+                    pin->Format = copy;
+                }
+            }""")]),
     ("power-skip-after-pending", "a power request marked pending passed down by skipping its stack location",
      [("""static VOID passPending(STRM_DEV *d, PIRP irp)
 {
@@ -225,6 +246,7 @@ CATCH = {
     "power-dispatch-not-waited": "powerDispatchVsRemoval",
     "system-control-not-admitted": "powerDispatchVsRemoval",
     "format-unlocked": "formatRace",
+    "format-copy-after-srb": "formatAllocFails",
     "power-skip-after-pending": "power",
     "power-down-order": "power",
     "power-up-failure-told": "lowerDriver",

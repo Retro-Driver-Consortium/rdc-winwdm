@@ -1593,14 +1593,20 @@ static NTSTATUS pinProperty(STRM_DEV *d, STRM_PIN *pin, PROP *r)
                 formatLeave(pin);
                 return status;
             }
+            /* The copy to cache is made before the minidriver is told, so
+             * that a format it took is never left uncached: with no copy
+             * the set fails and the minidriver is not told. */
             status = checkFormat(d, pin, r->Output, r->OutputLength);
-            if (NT_SUCCESS(status)) status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
             if (NT_SUCCESS(status)) {
                 PKSDATAFORMAT copy = alloc(((PKSDATAFORMAT)r->Output)->FormatSize);
-                if (copy) {
+                if (!copy) status = STATUS_INSUFFICIENT_RESOURCES;
+                else {
                     RtlCopyMemory(copy, r->Output, ((PKSDATAFORMAT)r->Output)->FormatSize);
-                    release(pin->Format);
-                    pin->Format = copy;
+                    status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
+                    if (NT_SUCCESS(status)) {
+                        release(pin->Format);
+                        pin->Format = copy;
+                    } else release(copy);
                 }
             }
             formatLeave(pin);
