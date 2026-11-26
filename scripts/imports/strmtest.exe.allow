@@ -30,6 +30,5 @@ kernel32.dll!Sleep
 kernel32.dll!VirtualAlloc
 kernel32.dll!VirtualFree
 kernel32.dll!VirtualProtect
-kernel32.dll!WaitForMultipleObjects
 kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
