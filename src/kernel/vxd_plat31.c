@@ -98,25 +98,102 @@ ULONG WkPlat31Start(VOID)
     return platformKind;
 }
 
+static VOID forgetRuns31(VOID);
+
 VOID WkPlat31Exit(VOID)
 {
-    if (win3x()) WkIni31Reset();
+    if (win3x()) {
+        WkIni31Reset();
+        forgetRuns31();
+    }
 }
 
 #ifdef WK_HOST_TEST
 /* The host test starts the platform more than once. */
-VOID WkPlat31TestReset(VOID) { platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0; }
+VOID WkPlat31TestReset(VOID) { platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0; forgetRuns31(); }
 #endif
 
 /* ------------------------------------------------------------- frames */
+
+/* VMM 3.x has no _PageReserve, so scattered frames are refused there; a
+ * physically consecutive run is mapped by _MapPhysToLinear, a service of
+ * VMM 3.0's table (record 0009, question 71's (a)). The VMM gives no way to
+ * undo that mapping, so each run mapped is kept and given again to a later
+ * mapping inside it, and the pages so mapped are bounded. */
+typedef struct WK_RUN31 {
+    struct WK_RUN31 *Next;
+    ULONG Frame, Count;
+    PUCHAR Linear;
+} WK_RUN31;
+static WK_RUN31 *runs31;
+static ULONG runPages31;
+
+/* System_Exit: the records go; the mappings stay, as the VMM keeps them. */
+static VOID forgetRuns31(VOID)
+{
+    while (runs31) {
+        WK_RUN31 *run = runs31;
+        runs31 = run->Next;
+        WkPoolFree(run);
+    }
+    runPages31 = 0;
+}
+
+static PVOID keptRun31(ULONG frame, ULONG count)
+{
+    WK_RUN31 *run;
+    PVOID found = NULL;
+    ULONG token = WkPlatDisable();
+    for (run = runs31; run && !found; run = run->Next)
+        if (frame >= run->Frame && count <= run->Count && frame - run->Frame <= run->Count - count)
+            found = run->Linear + (frame - run->Frame) * 4096UL;
+    WkPlatRestore(token);
+    return found;
+}
+
+static PVOID mapRun31(const ULONG *frames, ULONG count)
+{
+    WK_RUN31 *run;
+    PVOID linear;
+    ULONG i, token;
+    /* Frames are of a 32-bit physical space: 100000h frames, none above. */
+    if (count > 0x100000UL || frames[0] > 0x100000UL - count) return NULL;
+    for (i = 1; i < count; ++i)
+        if (frames[i] != frames[0] + i) {
+            WkPlatDebug("WINWDM: MmMapLockedPages refused on Windows 3.x: the frames are not consecutive\r\n");
+            return NULL;
+        }
+    linear = keptRun31(frames[0], count);
+    if (linear) return linear;
+    if (count > WK_PLAT31_MAP_PAGES - runPages31) {
+        WkPlatDebug("WINWDM: MmMapLockedPages refused on Windows 3.x: the pages it may map are used\r\n");
+        return NULL;
+    }
+    run = WkPoolAllocate(sizeof(*run));
+    if (!run) return NULL;
+    linear = WkPlatMapPhysical(frames[0] << 12, count << 12);
+    if (!linear) {
+        WkPoolFree(run);
+        return NULL;
+    }
+    run->Frame = frames[0];
+    run->Count = count;
+    run->Linear = linear;
+    token = WkPlatDisable();
+    run->Next = runs31;
+    runs31 = run;
+    runPages31 += count;
+    WkPlatRestore(token);
+    return linear;
+}
 
 /* Scattered frames: one commit per frame, since PC_INCR only serves a
  * physically consecutive run. */
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 {
     ULONG linear, page, i;
-    /* Refused on VMM 3.x, which has no _PageReserve (record 0009, question 71). */
-    if (!count || win3x()) return NULL;
+    if (!count) return NULL;
+    if (win3x()) return mapRun31(frames, count);
     linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
     if (linear == 0xffffffffUL || !linear) return NULL;
     page = linear >> 12;
@@ -131,7 +208,8 @@ PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 
 VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 {
-    if (!address) return;
+    /* On VMM 3.x the run stays mapped and kept for the next mapping in it. */
+    if (!address || win3x()) return;
     WkVmmPageDecommit((ULONG)(ULONG_PTR)address >> 12, count, 0);
     WkVmmPageFree((ULONG)(ULONG_PTR)address, 0);
 }

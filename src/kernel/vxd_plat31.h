@@ -28,8 +28,16 @@ ULONG WkPlatKind(VOID);
  * and calls no service. */
 ULONG WkPlat31Start(VOID);
 
-/* System_Exit: the settings freed on VMM 3.x; the platform stays chosen. */
+/* System_Exit: the settings and the records of the runs mapped freed on
+ * VMM 3.x; the platform stays chosen. */
 VOID WkPlat31Exit(VOID);
+
+/* On VMM 3.x WkPlatMapFrames maps only physically consecutive frames, by
+ * _MapPhysToLinear, which cannot be undone: each run is kept and given again
+ * to a mapping inside it, WkPlatUnmapFrames leaves it, and no more than
+ * WK_PLAT31_MAP_PAGES pages are mapped so in all (record 0009, question 71).
+ * The bound is this backend's choice, not a limit read from the VMM. */
+#define WK_PLAT31_MAP_PAGES 1024UL
 
 /* Get_Profile_String and Get_Next_Profile_String: the value, or NULL when
  * the carry is set. Initialisation services: Device_Init only. */

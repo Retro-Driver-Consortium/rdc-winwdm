@@ -5,7 +5,9 @@
  * the platform functions routed by the platform chosen (sections 3.2 and
  * 3.4): Get_VMM_Version called first and once, every WkPlatReg* function
  * to the VMM's registry or to the settings, scattered frames refused on
- * VMM 3.x with no page service called, the settings freed at exit.
+ * VMM 3.x with no page service called, a consecutive run mapped there by
+ * _MapPhysToLinear once, kept and given again, within its bound, the
+ * settings freed at exit.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -23,7 +25,15 @@ static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 static long outstanding;
-PVOID WkPoolAllocate(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
+static int refuseAllocation;
+PVOID WkPoolAllocate(SIZE_T bytes)
+{
+    PVOID p;
+    if (refuseAllocation) return NULL;
+    p = calloc(1, bytes ? bytes : 1);
+    if (p) ++outstanding;
+    return p;
+}
 VOID WkPoolFree(PVOID address) { if (address) { --outstanding; free(address); } }
 static int logged;
 VOID WkPlatDebug(PCSTR text) { (void)text; ++logged; }
@@ -68,6 +78,24 @@ static int callsOf(const char *prefix)
     return n;
 }
 static void forget(void) { callCount = 0; }
+
+/* WkPlatDisable and WkPlatRestore (vxd_plat.c): the depth kept, so that no
+ * path is left with interrupts off. WkPlatMapPhysical (vxd_plat.c, over
+ * _MapPhysToLinear): logged, an address made from the physical one, or
+ * refused. */
+static int disabled, disabledMost;
+ULONG WkPlatDisable(VOID) { if (++disabled > disabledMost) disabledMost = disabled; return 0x1234; }
+VOID WkPlatRestore(ULONG token) { CHECK(token == 0x1234 && disabled > 0); --disabled; }
+static int refuseMap;
+static ULONG mappedPhysical, mappedBytes;
+PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
+{
+    called("MapPhysToLinear");
+    CHECK(!disabled);
+    mappedPhysical = physical;
+    mappedBytes = bytes;
+    return refuseMap ? NULL : (PVOID)(ULONG_PTR)(0xD0000000UL + (physical >> 2));
+}
 
 static ULONG version;
 static ULONG areaAsked, areaFlags;     /* _Allocate_Global_V86_Data_Area's arguments */
@@ -157,6 +185,7 @@ static void routing(void)
     static const char *vmm[9] = { "RegOpenKey", "RegCreateKey", "RegSetValueEx", "RegQueryValueEx",
         "RegEnumValue", "RegEnumKey", "RegDeleteValue", "RegCloseKey", "RegDeleteKey" };
     static const ULONG frames[3] = { 0x100, 0x101, 0x102 };
+    static const ULONG scattered[3] = { 0x100, 0x102, 0x101 };
     LONG results[9];
     WK_HKEY k = 0;
     ULONG type, bytes, dword;
@@ -241,10 +270,17 @@ static void routing(void)
     CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS);
     CHECK(callCount == 0);
 
-    /* Scattered frames refused, with no page service called (question 71). */
-    forget();
-    CHECK(WkPlatMapFrames(frames, 3) == NULL && callCount == 0);
+    /* Scattered frames refused, with no page service called (question 71);
+     * a consecutive run mapped by _MapPhysToLinear alone, and its unmapping
+     * calling nothing (the run is kept; section "runs" below). */
+    forget(); logged = 0;
+    CHECK(WkPlatMapFrames(scattered, 3) == NULL && callCount == 0 && logged == 1);
     WkPlatUnmapFrames(NULL, 3);
+    CHECK(callCount == 0);
+    CHECK(WkPlatMapFrames(frames, 3) == (PVOID)(ULONG_PTR)(0xD0000000UL + (0x100000UL >> 2)));
+    CHECK(callCount == 1 && callsOf("MapPhysToLinear") == 1 && mappedPhysical == 0x100000UL && mappedBytes == 3 * 4096UL);
+    forget();
+    WkPlatUnmapFrames((PVOID)(ULONG_PTR)(0xD0000000UL + (0x100000UL >> 2)), 3);
     CHECK(callCount == 0);
 
     /* System_Exit: the settings freed, the platform kept, no service called. */
@@ -252,6 +288,80 @@ static void routing(void)
     WkPlat31Exit();
     CHECK(outstanding == 0 && callCount == 0 && WkPlatKind() == WK_PLATFORM_3X);
     CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\Kept", &k) == WK_ERROR_FILE_NOT_FOUND && callCount == 0);
+}
+
+/* ------------------------------- consecutive runs on VMM 3.x (q. 71) */
+
+static ULONG *runOf(ULONG first, ULONG count)
+{
+    ULONG *f = malloc(count * sizeof(ULONG)), i;
+    for (i = 0; i < count; ++i) f[i] = first + i;
+    return f;
+}
+
+static void runs(void)
+{
+    static const ULONG high[2] = { 0xFFFFFUL, 0x100000UL };
+    static const ULONG top[1] = { 0xFFFFFUL };
+    static const ULONG one[1] = { 0x300 };
+    ULONG *a = runOf(0x200, 4), *inside = runOf(0x201, 2), *across = runOf(0x203, 2);
+    ULONG *big, *last;
+    PUCHAR baseA;
+    long kept;
+    WkPlat31TestReset();
+    version = 0x030A; sectionCount = 0;
+    CHECK(WkPlat31Start() == WK_PLATFORM_3X);
+    disabledMost = 0;
+
+    /* A run mapped once; a mapping inside it given from it, no call. */
+    forget();
+    baseA = WkPlatMapFrames(a, 4);
+    CHECK(baseA && callCount == 1 && mappedPhysical == 0x200000UL && mappedBytes == 4 * 4096UL);
+    forget();
+    CHECK(WkPlatMapFrames(inside, 2) == baseA + 4096 && callCount == 0);
+    CHECK(WkPlatMapFrames(a, 4) == baseA && WkPlatMapFrames(a + 3, 1) == baseA + 3 * 4096 && callCount == 0);
+    /* Past its end: a run of its own. */
+    CHECK(WkPlatMapFrames(across, 2) != NULL && callCount == 1 && mappedPhysical == 0x203000UL);
+    /* The last frame of the 32-bit space taken, one past it refused. */
+    forget();
+    CHECK(WkPlatMapFrames(top, 1) != NULL && callCount == 1 && mappedPhysical == 0xFFFFF000UL && mappedBytes == 4096);
+    forget();
+    CHECK(WkPlatMapFrames(high, 2) == NULL && callCount == 0);
+
+    /* Nothing kept when the record or the mapping is refused. */
+    kept = outstanding;
+    refuseAllocation = 1;
+    CHECK(WkPlatMapFrames(one, 1) == NULL && callCount == 0 && outstanding == kept);
+    refuseAllocation = 0;
+    refuseMap = 1;
+    CHECK(WkPlatMapFrames(one, 1) == NULL && callCount == 1 && outstanding == kept);
+    refuseMap = 0;
+    forget();
+    CHECK(WkPlatMapFrames(one, 1) != NULL && callCount == 1);   /* the refused one not counted */
+
+    /* The bound: 4 + 2 + 1 + 1 pages used; one page more than is left refused
+     * and logged with no call, exactly what is left mapped, then no new run,
+     * though a mapping inside a kept run is still given. */
+    big = runOf(0x1000, WK_PLAT31_MAP_PAGES - 8 + 1);
+    forget(); logged = 0;
+    CHECK(WkPlatMapFrames(big, WK_PLAT31_MAP_PAGES - 8 + 1) == NULL && callCount == 0 && logged == 1);
+    CHECK(WkPlatMapFrames(big, WK_PLAT31_MAP_PAGES - 8) != NULL && callCount == 1);
+    last = runOf(0x5000, 1);
+    forget();
+    CHECK(WkPlatMapFrames(last, 1) == NULL && callCount == 0);
+    CHECK(WkPlatMapFrames(inside, 2) == baseA + 4096 && callCount == 0);
+    CHECK(disabled == 0 && disabledMost == 1);
+
+    /* System_Exit: the records freed; after a new start the run is mapped again. */
+    WkPlat31Exit();
+    CHECK(outstanding == 0);
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_3X);
+    forget();
+    CHECK(WkPlatMapFrames(a, 4) != NULL && callCount == 1);
+    WkPlat31Exit();
+    CHECK(outstanding == 0 && disabled == 0);
+    free(a); free(inside); free(across); free(big); free(last);
 }
 
 /* ------------------------------------------- the image reads (3.5) */
@@ -415,12 +525,13 @@ int main(void)
     CHECK(outstanding == 0);
 
     routing();
+    runs();
     reads();
 
     if (failures) { printf("%d of %d platform checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x platform: the platform chosen by the VMM's version, "
            "[WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, "
            "the number of lines read bounded, Get_VMM_Version first and once, every registry function "
-           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
+           "routed by the platform, scattered frames refused on VMM 3.x and a consecutive run mapped once and kept within a bound, the settings freed at exit, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
     return 0;
 }
