@@ -127,6 +127,20 @@ Three pages of the NDIS 5 documentation, archived on Microsoft Learn, are cited 
 
 Each host system's own NDIS documents are not held; the host versions of record 0030, section 3.6, are as RLTKLAN 1.1 states them, cited there with the hashes of its files.
 
+## The stream class (roadmap task 5.3)
+
+Design record 0033 takes facts from these files; nothing is tracked or copied.
+
+| File | Kit | SHA-256 | Taken from it |
+|---|---|---|---|
+| `inc/ddk/wdm/strmini.h` | the Windows 2000 DDK, 5.00.2195 | `ffa01a7694edd5e09885709e5cac93d4c2ddfe8164eb9dfe7274320d341555bb` | the layouts of the stream class structures, the `SRB_` codes, the notification types, the priorities, the flags and the routines' declarations |
+| `inc/ks.h` | the same | `48c999f605262b1ce58335c285735c8a6f4fbfb9b696b5da82cf003866f5bf49` | the KS structures the class answers with |
+| `libfre/i386/stream.lib` | the same | `df3db4b00ec77928ed8553e06144fc4183f4b0290868b9b17621b0886b1f2967` | its 19 `StreamClass` names, read as text |
+| `inc/win98/STRMINI.H` | the Windows 98 DDK | `7e8d328362884c2938ffcdea3ba0cdaa0433ae115a576810bb1bf6db74507fda` | the same interface, compared |
+| `help/stream.chm` | the Windows XP DDK, 2600.1106 (below) | `a5208cd2579440824f36804dda428c0b88e3e3a2783ec980da6034668797498f` | the stream class's documentation: synchronization, initialization, the routines, the structures and the SRBs record 0033 cites |
+
+The Windows XP DDK is the archive `Microsoft Windows XP DDK (5.1.2600.1106).7z`, SHA-256 `32ff9a3936911f5ba6a2edc77eb7dc2ccf01b09eb79c86ab6a72ee6fbd438bee`, holding the disc image `winxp_ddk.2600.1106.iso`, volume `WINXP_SP1_DDK`, SHA-256 `3df627416b71d62a987e86fa2ec625f76383a860706b84a454feb37cb10d33b4`. The Internet Archive item `microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english` (https://archive.org/details/microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english) holds `en_winxp_sp1_ddk.exe`, by its name the same kit; it has not been checked against these hashes, against which any copy of the kit can be checked.
+
 ## The kernel images' kits (design record 0028)
 
 The kernel images and the test drivers are built with these kits by `src/installer/build_msvc.py` on a Windows build host (`README.md`, "Build on Linux"). None is tracked; the files below are the ones whose hashes the record reads, each in the kit as rdc-usb-windows records it (file, version, SHA-256 and source in its `docs/build-and-test.md`).
