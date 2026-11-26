@@ -28,7 +28,11 @@ Run from src/, as make check runs it. The checks:
    WKN51.SYS and WKN51U.SYS under staged names and moves them to the
    system's DRIVERS folder (record 0044, question 466);
    its uninstaller and its NdisCleanup delete by name every file its NDIS
-   section packs.
+   section packs. On Windows 2000 the adoption named by /NDIS51=SERVICE and
+   its record are one transaction (a failed record undoes the adoption), the
+   uninstaller releases the recorded miniport and stops when that release
+   fails, and the stubs are deleted only when a scan finds no adopted
+   service left.
 
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
@@ -229,8 +233,8 @@ def check_installers(t, fail):
         fail("build_gui.py: stages %s" % sorted(staged))
     section = nsi_block(t["nsi"], 'Section /o "NDIS layer', "SectionEnd")
     cleanup = nsi_block(t["nsi"], "Function NdisCleanup", "FunctionEnd")
-    uninstall = nsi_block(t["nsi"], 'Section "Uninstall"', "SectionEnd")
-    uninstall = nsi_block(uninstall, "; The optional NDIS layer", "!endif")
+    uninstall_all = nsi_block(t["nsi"], 'Section "Uninstall"', "SectionEnd")
+    uninstall = nsi_block(uninstall_all, "; The optional NDIS layer", "!endif")
     w2k = nsi_block(section, "File /oname=WKN51.TMP", "${ElseIf}")
     nt = nsi_block(section, "File /oname=OEMSETUP.INF", "${Else}")
     w95 = nsi_block(section, "File /oname=WKNDIS95.INF", "${EndIf}")
@@ -244,10 +248,32 @@ def check_installers(t, fail):
         fail("desktop.nsi: the Windows 2000 stub WKN51.SYS is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKN51U.TMP" "$SYSDIR\\drivers\\WKN51U.SYS"' not in w2k:
         fail("desktop.nsi: the Windows 2000 stub WKN51U.SYS is not moved to System32\\Drivers")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in uninstall:
-        fail("desktop.nsi: the uninstaller does not delete the 2000 stub WKN51.SYS")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in uninstall:
-        fail("desktop.nsi: the uninstaller does not delete the 2000 stub WKN51U.SYS")
+    # The adoption and its record are one transaction (record 0044, question
+    # 466): a miniport named by /NDIS51=SERVICE is adopted, its record is
+    # written for the uninstaller, and a failed record undoes the adoption.
+    adopt = nsi_block(section, 'ndis51 adopt "$Ndis51Service"', "ndis51_noadopt:")
+    if not adopt:
+        fail("desktop.nsi: the installer does not adopt the miniport named by /NDIS51=SERVICE")
+    if 'WriteRegStr HKLM "${ARP}" "Ndis51Service"' not in adopt:
+        fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
+    if 'ndis51 release "$Ndis51Service"' not in adopt:
+        fail("desktop.nsi: a failed record does not undo the adoption")
+    # The uninstaller releases the recorded miniport and stops, keeping the
+    # entry, HOSTCTL.EXE and the stubs, when that release fails.
+    release = nsi_block(uninstall_all, 'ndis51 release "$0"', "ndis51_norelease:")
+    if not release:
+        fail("desktop.nsi: the uninstaller does not release the recorded miniport")
+    if 'StrCmp $1 0 ndis51_norelease' not in release:
+        fail("desktop.nsi: the uninstaller ignores a failed release")
+    # The stubs are shared by adopted miniports the install may not have made;
+    # they are deleted only where the scan finds no adopted service left.
+    if 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services"' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not scan for adopted services before deleting the stubs")
+    clear = nsi_block(uninstall, "ndis51_clear:", "ndis51_keepstubs:")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in clear:
+        fail("desktop.nsi: WKN51.SYS is not deleted only when no adopted service is left")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in clear:
+        fail("desktop.nsi: WKN51U.SYS is not deleted only when no adopted service is left")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"' not in nt:
         fail("desktop.nsi: the NT host is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$INSTDIR\\WKNDIS.SYS"' not in w95:
@@ -310,8 +336,12 @@ ALTERED = (
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
     ("a 2000 stub dropped", "nsi", '    File /oname=WKN51U.TMP "../build/WKN51U.SYS"\r\n', ""),
     ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
-    ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
+    ("the uninstaller keeps WKN51.SYS", "nsi", '        Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
+    ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
+    ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
+    ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_norelease', ""),
+    ("the stubs deleted without the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', ""),
 )
 
 
