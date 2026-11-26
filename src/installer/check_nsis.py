@@ -55,7 +55,7 @@ def link(src, dst):
         for path in (src, dst):
             if '"' in path or "%" in path:
                 fail("cannot link %s to %s: a path holds a quote or a percent sign" % (dst, src))
-        p = subprocess.run('cmd /s /c "mklink /J "%s" "%s""'
+        p = subprocess.run('cmd /d /v:off /s /c "mklink /J "%s" "%s""'
                            % (os.path.normpath(dst), os.path.normpath(src)),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode:
