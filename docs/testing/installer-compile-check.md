@@ -90,6 +90,12 @@ It refuses a tracked script whose quoted `../` paths hold a backslash, since the
 
 The run recorded here printed `plain: ... exit 0` and `ndis: ... exit 0`, `19 files, 19 matched the build` and `26 files, 26 matched the build` (the second `WKNDIS.SYS` line counted with the first copy's data), and `check_nsis: passed`, exit 0. Its logs are kept in the lane's scratch folder, not tracked.
 
+`tests/test-check-nsis.py` is the script's host test, with the compiler stubbed: the check given a `--scratch` folder makes a uniquely named child of it, a file already in that folder survives a passing check, a failing check and `--keep`, and `cleanup` refuses a folder the check did not make:
+
+```
+python tests/test-check-nsis.py
+```
+
 ## 5. Open
 
 - The Linux build was not read: neither the script as it stands under the Linux `makensis`, nor the check's branch for Linux, was run. Question 239's decision (a) leaves the paths as they are until that reading is made; the Windows check rewrites only a scratch copy.
