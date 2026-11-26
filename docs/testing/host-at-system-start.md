@@ -19,7 +19,7 @@ Altered copies of `host/hpure.h`, each built and run against the same test:
 
 ## The image
 
-`WDMHOST.SYS` built by `installer/build_msvc.py host` with MSVC 6.0, the Windows 2000 DDK's headers and the NT 4.0 DDK's libraries, at the branch's code before its review's last fixes: 184,320 bytes, 101 imports; `scripts/check-imports.py` holds them to `scripts/imports/wdmhost.sys.allow` (1 image, 0 failed), and every one is exported by `NTOSKRNL.EXE` or `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 (read with rdc-usb-windows's `scripts/gap/pe.py`). The build after those fixes is given below where it was made.
+The build and import check of commit `6b5c9912`'s source are pending: `WDMHOST.SYS` is to be built by `installer/build_msvc.py host` with MSVC 6.0, the Windows 2000 DDK's headers and the NT 4.0 DDK's libraries, and its imports held to `scripts/imports/wdmhost.sys.allow` by `scripts/check-imports.py`. An earlier build, from a working state of this branch that no commit holds (before the drivers' readiness and the wait's timing were fixed), linked with 101 imports, held to that list (1 image, 0 failed), every one exported by `NTOSKRNL.EXE` or `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 (read with rdc-usb-windows's `scripts/gap/pe.py`); it is not the branch's image.
 
 ## Not covered
 
