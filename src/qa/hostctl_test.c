@@ -263,15 +263,18 @@ static void wdm120MarkCases(void)
     CHECK(HcWdm120Mark(0, 0) == HC_MARK_FAILED);
 }
 
-/* An uninstaller and an adoption, and two uninstallers, in every order of
- * their steps. The uninstaller: take the mark (stop if not made), scan
- * (an adopted driver: take the mark away and stop), delete the stubs, take
- * the mark away. The adoption: take the mark (stop if not made), check the
- * stubs and write (HcWdm120 refuses when one is missing), take the mark
- * away. A step fails to take the mark only through HcWdm120Mark. At the end
- * no driver is adopted with its stubs gone, the mark is not left, and an
- * adoption that ran found its stubs. */
-typedef struct { int mark, stubs, adopted; int step[2], held[2], done[2]; } World;
+/* An uninstaller with a second party in every order of their steps. The
+ * uninstaller: take the mark (stop if not made), read the kit's record,
+ * scan under the record (an adopted driver: take the mark away and stop),
+ * delete the stubs the record names, take the mark away and remove the
+ * kit with its record. Setup: take the mark (stop if not made), write the
+ * record and place the stubs, take the mark away. The adoption: take the
+ * mark (stop if not made), check the stubs and write (HcWdm120 refuses
+ * when one is missing), take the mark away. A step fails to take the mark
+ * only through HcWdm120Mark. At the end no driver is adopted with its stubs
+ * gone, no stub is left without the record that names it, and the mark is
+ * not left. */
+typedef struct { int mark, stubs, record, adopted; int step[2], held[2], done[2], read[2]; } World;
 
 static void uninstallStep(World *w, int who)
 {
@@ -279,10 +282,22 @@ static void uninstallStep(World *w, int who)
     case 0:
         if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
         w->mark = 1; w->held[who] = 1; return;
-    case 1:
-        if (w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
+    case 1: w->read[who] = w->record; return;
+    case 2:
+        if (w->read[who] && w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
         return;
-    case 2: w->stubs = 0; return;
+    case 3: if (w->read[who]) w->stubs = 0; return;
+    default: w->mark = 0; w->held[who] = 0; w->record = 0; w->done[who] = 1; return;
+    }
+}
+
+static void setupStep(World *w, int who)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: w->record = 1; w->stubs = 1; return;
     default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
     }
 }
@@ -314,24 +329,25 @@ static void releaseStep(World *w, int who, int fails)
 }
 
 /* The second party: 0 an uninstaller, 1 an adoption, 2 a release that
- * succeeds, 3 a release that fails and is rolled back. */
+ * succeeds, 3 a release that fails and is rolled back, 4 setup. */
 static void otherStep(World *w, int kind)
 {
     if (kind == 0) uninstallStep(w, 1);
     else if (kind == 1) adoptStep(w, 1);
+    else if (kind == 4) setupStep(w, 1);
     else releaseStep(w, 1, kind == 3);
 }
 
 static void wdm120Orders(int kind)
 {
-    unsigned order, orders = 1u << 8;
+    unsigned order, orders = 1u << 10;
     for (order = 0; order < orders; ++order) {
         World w;
         int i;
         memset(&w, 0, sizeof(w));
-        w.stubs = 1;
-        w.adopted = kind >= 2;
-        for (i = 0; i < 8 && !(w.done[0] && w.done[1]); ++i) {
+        w.stubs = w.record = kind != 4;
+        w.adopted = kind == 2 || kind == 3;
+        for (i = 0; i < 10 && !(w.done[0] && w.done[1]); ++i) {
             int who = (order >> i) & 1;
             if (w.done[who]) who = !who;
             if (who == 0) uninstallStep(&w, 0);
@@ -340,6 +356,7 @@ static void wdm120Orders(int kind)
         while (!w.done[0]) uninstallStep(&w, 0);
         while (!w.done[1]) otherStep(&w, kind);
         CHECK(!(w.adopted && !w.stubs));
+        CHECK(!(w.stubs && !w.record));
         CHECK(w.mark == 0);
     }
 }
@@ -347,7 +364,7 @@ static void wdm120Orders(int kind)
 static void wdm120Interleave(void)
 {
     int kind;
-    for (kind = 0; kind <= 3; ++kind) wdm120Orders(kind);
+    for (kind = 0; kind <= 4; ++kind) wdm120Orders(kind);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,

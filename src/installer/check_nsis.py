@@ -407,6 +407,14 @@ def supplement2000_source(text):
     done_at = tail.find('w120_clean_done:')
     if done_at < 0 or unmark not in tail[done_at:] or 'StrCmp $Wdm120Held "1"' not in tail[done_at:]:
         faults.append("setup's cleanup does not give back the kit's mark after the files")
+    # Each of setup's deletes of the key checked, so that a mark left is told.
+    cleaned = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
+    for where in (setup, cleaned):
+        for k, l in enumerate(where):
+            if l == unmark and not (where[k - 1:k] == ['ClearErrors'] and
+                                    any(x.startswith('IfErrors') for x in where[k + 1:k + 4])):
+                faults.append("setup does not tell when it cannot take its mark away")
+                break
     body = uninstaller.group(1)
     lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"
@@ -521,14 +529,23 @@ def supplement2000_source(text):
                     break
         if unmark in body[:mark]:
             faults.append("the uninstaller takes away a mark it does not own")
-        # The mark taken away once the stubs are gone, before the label the
-        # whole block ends at, so that no later stop of the uninstall leaves
-        # it: the last line before the jump to that label.
-        ending = [x for x in after[:stop] if x and not x.startswith(';')]
-        jump = 'Goto wdm120_scan_done'
-        if jump not in ending or ending.index(jump) < 1 or \
-                ending[ending.index(jump) - 1] != unmark:
-            faults.append("the uninstaller keeps the removal's mark after the stubs are deleted")
+        # The record read under the mark, so that no setup changes it between
+        # the read and the deletes; every way out to the block's end after
+        # the mark takes it away, the no-record answer's and the one after
+        # the stubs are deleted among them, so that no later stop of the
+        # uninstall leaves it.
+        if body.find(placed) < mark:
+            faults.append("the uninstaller reads the record before it takes the kit's mark")
+        code = [x for x in after[:stop] if x and not x.startswith(';')]
+        first = code.index(m_ok.group(1) + ':') if m_ok and (m_ok.group(1) + ':') in code else len(code)
+        for k in range(first, len(code)):
+            x = code[k]
+            if x == 'Goto wdm120_scan_done' and code[k - 1] != unmark:
+                faults.append("the uninstaller keeps the kit's mark on its way out")
+                break
+            if re.fullmatch(r'StrCmp \$0 0 wdm120_scan_done', x):
+                faults.append("the uninstaller keeps the kit's mark on its way out")
+                break
     return faults
 
 

@@ -251,11 +251,26 @@ class Supplement2000(unittest.TestCase):
                              '    StrCpy $Wdm120Moved "3"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
         self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
         self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
-            text.replace('  StrCmp $Wdm120Held "1" 0 +3\n    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n', '  StrCmp $Wdm120Held "1" 0 +3\n')))
+            text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n',
+                         '  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n')))
+        self.assertIn("setup does not tell when it cannot take its mark away", cn.supplement2000_source(
+            text.replace('    IfErrors 0 w120_clean_end\n', '')))
+        self.assertIn("setup does not tell when it cannot take its mark away", cn.supplement2000_source(
+            text.replace('    StrCpy $Wdm120Held ""\n    IfErrors 0 +2\n', '    StrCpy $Wdm120Held ""\n')))
+        # The record read under the mark; the no-record answer giving it back.
+        self.assertIn("the uninstaller keeps the kit's mark on its way out", cn.supplement2000_source(
+            text.replace('    StrCmp $0 0 wdm120_none\n', '    StrCmp $0 0 wdm120_scan_done\n')))
+        self.assertIn("the uninstaller keeps the kit's mark on its way out", cn.supplement2000_source(
+            text.replace('      DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n      Goto wdm120_scan_done\n', '      Goto wdm120_scan_done\n')))
+        placed = "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n"
+        early = text.replace(placed, '').replace('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed',
+                                                 '  ${If} ${IsWin2000}\n' + placed + '    ; The WDM 1.20 stubs this kit placed')
+        self.assertNotEqual(early, text)
+        self.assertIn("the uninstaller reads the record before it takes the kit's mark", cn.supplement2000_source(early))
         # Another removal's mark: an exit other than 0 going on, or its stop
         # taking the mark away.
         self.assertIn("the uninstaller does not stop when it cannot own the removal's mark", cn.supplement2000_source(
-            text.replace('    StrCmp $5 0 wdm120_count_read\n', '    Goto wdm120_count_read\n')))
+            text.replace('    StrCmp $5 0 wdm120_marked\n', '    Goto wdm120_marked\n')))
         self.assertIn("the uninstaller takes away a mark it does not own", cn.supplement2000_source(
             text.replace('    wdm120_mark_failed:\n', '    wdm120_mark_failed:\n      DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n')))
         self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
@@ -264,7 +279,7 @@ class Supplement2000(unittest.TestCase):
         self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
             text.replace('    wdm120_delete_kept:\n      DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n',
                          '    wdm120_delete_kept:\n')))
-        self.assertIn("the uninstaller keeps the removal's mark after the stubs are deleted", cn.supplement2000_source(
+        self.assertIn("the uninstaller keeps the kit's mark on its way out", cn.supplement2000_source(
             text.replace('    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n    Goto wdm120_scan_done\n',
                          '    Goto wdm120_scan_done\n')))
         self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(

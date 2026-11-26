@@ -22,6 +22,8 @@ Var Wdm120Record
 Var Wdm120Count
 ; On Windows 2000, 1 while this run holds the kit's mark for the stubs.
 Var Wdm120Held
+; Told when setup cannot take its mark away.
+!define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key Wdm120Busy under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -756,8 +758,11 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
   ; Nothing of the option's left to fail: the mark goes, and only then is
   ; the user told to adopt.
   StrCmp $Wdm120Held "1" 0 w120_done
+    ClearErrors
     DeleteRegKey HKLM "${ARP}\Wdm120Busy"
     StrCpy $Wdm120Held ""
+    IfErrors 0 +2
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
     MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
   w120_done:
 SectionEnd
@@ -815,9 +820,13 @@ Function Wdm120Cleanup
   w120_clean_done:
   ; The mark setup took before its first file, given back once the files
   ; are taken back.
-  StrCmp $Wdm120Held "1" 0 +3
+  StrCmp $Wdm120Held "1" 0 w120_clean_end
+    ClearErrors
     DeleteRegKey HKLM "${ARP}\Wdm120Busy"
     StrCpy $Wdm120Held ""
+    IfErrors 0 w120_clean_end
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
+  w120_clean_end:
 FunctionEnd
 ; A failed install takes back the NDIS files of the run, when the NDIS
 ; component is built, and the supplement of the run, in every build.
@@ -870,33 +879,40 @@ Section "Uninstall"
     ; HOSTCTL reads the record, telling an absent value from one it cannot
     ; read, which NSIS's own reads do not: exit 0 none, 100 + the count of
     ; files moved, anything else (or HOSTCTL failing to start) unsure.
+    ; The kit's mark for the stubs, taken first of all and held until they
+    ; are deleted: a key that HOSTCTL wdm120 mark creates only if it is not
+    ; there (exit 0), and that setup, HOSTCTL wdm120 adopt and release take
+    ; the same way while they work, so that the record is read, the scan
+    ; made and the stubs deleted with none of them under way, and one removal
+    ; at a time holds it. A removal that finds it there stops, leaving it to
+    ; its holder, and only the holder takes it away.
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $5
+    IfErrors wdm120_mark_failed
+    StrCmp $5 0 wdm120_marked
+    wdm120_mark_failed:
+      MessageBox MB_OK|MB_ICONSTOP "Another removal of the kit, its setup, or an adoption or release through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs as being removed, so the kit was kept. If neither is running, delete the key Wdm120Busy under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_marked:
     StrCpy $Wdm120Record ""
     StrCpy $Wdm120Count ""
     ClearErrors
     ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 placed' $0
     IfErrors wdm120_record_unread
-    StrCmp $0 0 wdm120_scan_done
+    StrCmp $0 0 wdm120_none
     IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0
     IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread
     wdm120_record_ok:
     StrCpy $Wdm120Record "2"
     IntOp $Wdm120Count $0 - 100
-    ; The kit's mark for the stubs, taken before the scan and held until
-    ; they are deleted: a key that HOSTCTL wdm120 mark creates only if it is
-    ; not there (exit 0), and that HOSTCTL wdm120 adopt takes the same way
-    ; through its checks and its write, so that no adoption runs between the
-    ; scan and the deletion and one removal at a time holds it. A removal
-    ; that finds it there stops, leaving it to its holder, and only the
-    ; holder takes it away.
-    ClearErrors
-    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $5
-    IfErrors wdm120_mark_failed
-    StrCmp $5 0 wdm120_count_read
-    wdm120_mark_failed:
-      MessageBox MB_OK|MB_ICONSTOP "Another removal of the kit or an adoption through HOSTCTL wdm120 adopt is under way, or the kit could not mark the WDM 1.20 stubs as being removed, so the kit was kept. If neither is running, delete the key Wdm120Busy under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
-      SetErrorLevel 2
-      Abort
+    Goto wdm120_count_read
+    wdm120_none:
+      ; No record: nothing of the option's to remove, the mark not needed.
+      DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+      Goto wdm120_scan_done
     wdm120_record_unread:
+      DeleteRegKey HKLM "${ARP}\Wdm120Busy"
       MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
