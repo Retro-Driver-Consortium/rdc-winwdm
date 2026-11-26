@@ -29,13 +29,14 @@ Under WSL 2 (`gcc` 15.2.0), in the branch's `src`, each with `-Wall -Wextra -Wer
 | `qa/wknwpa_test.c` with `ndis/wknwpa.c` | `wknwpa: 383 checks, 0 failures` |
 | `qa/wkndis_test.c` with the host, the door and its test kernel, 24 seeds | `PASS: wkndis_test: 983 scenario runs, 0 scenarios failing` (the 48 scenarios before the door's among them, unchanged) |
 | `qa/wdmext_test.c` | `wdmext_test: all passed` |
+| `qa/wknwpap_test.c` with `WKNWPAP.SYS`'s sources, 24 seeds (section 5) | `PASS: wknwpap_test: 32 scenario runs, 0 scenarios failing` (each scenario at its fixed 4 seeds) |
 | `installer/build_msvc.py ndis` (MSVC 6.0, the Windows 2000 and NT 4.0 DDKs) | `build_msvc: ndis done`, exit 0: `WKNDIS.SYS` with the door, its translators unchanged, and `WKNWPAP.SYS`; built again after the review fixes, exit 0 |
 | `scripts/check-imports.py` over the NDIS images | `check-imports: 4 images, 0 failed`, `WKNDIS.SYS` 55 imports; `WKNWPAP.SYS` 38 imports after the review fixes (the Wait's due time on the tick count, `KeTickCount` and `KeQueryTimeIncrement`; `IoDeleteSymbolicLink` for a registration that fails), 0 failed |
 | `make check` (WSL) | exit 0, `wknwpa: 375 checks`, `wkndis_test: 982 scenario runs, 0 scenarios failing` among its lines before the review fixes; exit 0 again after them, `wknwpa: 383 checks, 0 failures`, `wkndis_test: 983 scenario runs, 0 scenarios failing` |
 
 ## 3. The altered copies
 
-`src/qa/wpa_door_alter.py` (`make wpa-door-alter`) changes one rule of `src/ndis/wknwpa.c`, `wkndwpa.c` or `wkndis.c` in a copy of `src/ndis` outside the tree, builds both tests against it and runs `wknwpa_test` and each door scenario with 4 seeds; the unaltered files first, which pass. `wpa_door_alter: 17 altered copies, 17 caught, 0 survived`:
+`src/qa/wpa_door_alter.py` (`make wpa-door-alter`) changes one rule of `src/ndis/wknwpa.c`, `wkndwpa.c` or `wkndis.c` in a copy of `src/ndis` outside the tree, builds both tests against it and runs `wknwpa_test` and each door scenario with 4 seeds; the unaltered files first, which pass. `wpa_door_alter: 22 altered copies, 22 caught, 0 survived` (the last five, of `WKNWPAP.SYS`, run against `wknwpap_test` too; section 5):
 
 | Altered | Caught by |
 |---|---|
@@ -59,4 +60,19 @@ Under WSL 2 (`gcc` 15.2.0), in the branch's `src`, each with `-Wall -Wextra -Wer
 
 ## 4. Not run
 
-`WKNWPAP.SYS`'s host test over a model of the system's NDIS (being written); a firing of the Wait's timer for an earlier Wait of the same slot, and a cancel racing a Wait whose IRP has the same address as an earlier one, are guarded by the Wait's serial and due time but have no deterministic scenario; every guest reading (R4, R6, R8).
+A firing of the Wait's timer for an earlier Wait of the same slot, and a cancel racing a Wait whose IRP has the same address as an earlier one, are guarded by the Wait's serial and due time but have no deterministic scenario; nor has a protocol binding's reset begun or failed before the door is told of the binding (a session opened or given back on it takes the binding's admission); every guest reading (R4, R6, R8).
+
+## 5. WKNWPAP.SYS
+
+The protocol door's own host test, `src/qa/wknwpap_test.c`, builds `src/ndis/wknwpap.c` with `src/ndis/wkndwpa.c` and `src/ndis/wknwpa.c` under `-DWKN_DOOR_PROTOCOL`, over the test kernel (`src/qa/wkndis_kern.c`) and a model of the system's NDIS, with the stand-in `src/qa/wknwpap_host/ndis.h`. The model keeps the characteristics `NdisRegisterProtocol` was given, opens and closes a binding to one 802.11 adapter, and answers `NdisRequest` and `NdisSend` at once, pending for the test to complete, or completing inside the call on the same processor as a deserialized miniport may; the packet and buffer pools, `NdisChainBufferAtFront` and `NdisSetPacketFlags` are the DDK's forms. Its scenarios:
+
+- `bind`: `DriverEntry`; `BindAdapterHandler` for an 802.11 adapter opened on 802.3, pending and completed from another processor: the permanent address read, the look-ahead (512) and the packet filter (directed) set, the door's `List` showing the adapter; an adapter answering `OID_802_11_BSSID` and `OID_802_11_SSID` with `NDIS_STATUS_NOT_SUPPORTED` not bound, its open closed; an open that fails not bound.
+- `controls`: a session (`Open`, `Attach`); a query passed and its answer; a refused OID never reaching the model; a set; an EAPOL frame sent with `NDIS_FLAGS_DONT_LOOPBACK`; a frame received whole in the look-ahead through `ReceiveHandler` given to the `Wait`; a frame of another type and one not whole in the look-ahead not taken (`NDIS_STATUS_NOT_ACCEPTED`).
+- `inside-call`: the model completes a send and a request inside `NdisSend` and `NdisRequest` on the same processor, with no deadlock and each answered once.
+- `fence`: a frame pending in the model, a key set (`OID_802_11_ADD_KEY`) held until the frame completes and then given; a frame failing, the key set answered `WKN_WPA_EARLIER_FAILED` and never reaching the model.
+- `reset`: `StatusHandler(RESET_START)` then a control answered `WKN_WPA_RESETTING`; `StatusHandler(RESET_END)` with no buffer reopening admission; a `RESET_END` carrying a 4-byte failure keeping it closed (`WKN_WPA_RESETTING`) until an unbinding and a new binding of the same address, told to the session (`Wait` shows `WITHDRAWN`, then `RETURNED`).
+- `unbind`: a request and a frame pending in the model when `UnbindAdapterHandler` runs from another processor; the unbinding waits for the model to complete them, then closes; the session told of the withdrawal; nothing left over.
+- `late-completion`: a key set pending in the model when the control handle is cleaned up, answered `WKN_WPA_ENDED` once the model completes it.
+- `request-order`: two requests queued, given to the miniport one at a time, as the system's NDIS orders one binding's requests.
+
+The protocol door's altered copies are the last five of `src/qa/wpa_door_alter.py`'s list: a send not marked `NDIS_FLAGS_DONT_LOOPBACK`, the unbinding not waiting for its operations, a failed reset's end treated as a good one, the EAPOL type check dropped in the receive handler, and the DPC giving two requests at once.

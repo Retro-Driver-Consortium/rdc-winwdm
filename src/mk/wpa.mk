@@ -55,3 +55,13 @@ wpa-door-alter:
 # its import list as the NDIS translators are.
 MSVC_IMAGES += build/WKNWPAP.SYS
 imports: build/WKNWPAP.SYS
+
+# WKNWPAP.SYS, the protocol door on Windows 2000 (record 0036, section 3.3):
+# its host test over a model of the system's NDIS.
+CHECK_TESTS += build/wknwpap_test
+build/wknwpap_test: qa/wknwpap_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wknwpap_host/ndis.h \
+		ndis/wknwpap.c ndis/wkndwpa.c ndis/wknwpa.c ndis/wknwpa.h ndis/ndispure.h ndis/wkndwpa.h \
+		include/wknwpaif.h mk/wpa.mk | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -DWKN_DOOR_PROTOCOL \
+		-Iqa/wknwpap_host -Iqa/wkndis_host -Indis -Iqa \
+		qa/wknwpap_test.c qa/wkndis_kern.c ndis/wknwpap.c ndis/wkndwpa.c ndis/wknwpa.c -o $@

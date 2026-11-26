@@ -4,12 +4,13 @@
 """Altered copies of the supplicant's door, each shown to fail its host tests
 (design record 0036, sections 3.3 and 5; docs/testing/wpa-door.md).
 
-Each copy changes one rule of src/ndis/wknwpa.c, wkndwpa.c or wkndis.c in a
-copy of src/ndis outside the tree and builds the tests against it:
-src/qa/wknwpa_test.c, and src/qa/wkndis_test.c, whose door scenarios are run
-with a few seeds each. The unaltered files are built and run first and must
-pass. A copy no test fails is a survivor, and the run fails. Run it where the
-tests build, a Linux build host with GCC, from anywhere:
+Each copy changes one rule of src/ndis/wknwpa.c, wkndwpa.c, wkndis.c or
+wknwpap.c in a copy of src/ndis outside the tree and builds the tests against
+it: src/qa/wknwpa_test.c, src/qa/wkndis_test.c, whose door scenarios are run
+with a few seeds each, and src/qa/wknwpap_test.c. The unaltered files are
+built and run first and must pass. A copy no test fails is a survivor, and
+the run fails. Run it where the tests build, a Linux build host with GCC,
+from anywhere:
 
     python3 src/qa/wpa_door_alter.py [--cc gcc] [--seeds N] [name ...]
 """
@@ -70,20 +71,40 @@ COPIES = [
      "    WkNdisDoorStatus(a, WKN_RESET_START, NULL, 0);   /* the reset's start, to the door's session */", ""),
     ("door-not-withdrawn", "the door not told of a withdrawal", "wkndis.c",
      "        WkNdisDoorWithdrawn(a);          /* the door gives it nothing more (wkndwpa.c) */", ""),
+    ("no-loopback", "a send not marked NDIS_FLAGS_DONT_LOOPBACK", "wknwpap.c",
+     "    NdisSetPacketFlags(p->Packet, NDIS_FLAGS_DONT_LOOPBACK);",
+     "    (void)NDIS_FLAGS_DONT_LOOPBACK;"),
+    ("unbind-no-wait", "the unbinding not waiting for its operations", "wknwpap.c",
+     "    while (!settled(b)) sleepMs(1);",
+     "    while (0) sleepMs(1);"),
+    ("reset-end-good", "a failed reset's end treated as a good one", "wknwpap.c",
+     "    WkNdisDoorStatus((struct _WKN_ADAPTER *)context, code, buffer, size);",
+     "    WkNdisDoorStatus((struct _WKN_ADAPTER *)context, code, NULL, 0);"),
+    ("receive-type-dropped", "the EAPOL type check dropped in the receive handler", "wknwpap.c",
+     "    if (headerSize != 14 || h[12] != 0x88 || h[13] != 0x8E) return NDIS_STATUS_NOT_ACCEPTED;",
+     "    if (headerSize != 14) return NDIS_STATUS_NOT_ACCEPTED;"),
+    ("two-requests", "the DPC giving two requests at once", "wknwpap.c",
+     "            if ((*q)->Kind == P_SEND || !b->RequestOut) { p = *q; break; }",
+     "            if ((*q)->Kind == P_SEND || 1) { p = *q; break; }"),
 ]
 
 FLAGS = ["-std=c11", "-Wall", "-Wextra", "-O2", "-fshort-wchar", "-pthread"]
 
 
 def build(cc, ndis, work):
-    """Builds both tests over the ndis folder given: the error, or None."""
+    """Builds the tests over the ndis folder given: the error, or None."""
     t1 = [cc, "-std=gnu99", "-O2", "-I" + ndis, os.path.join(HERE, "wknwpa_test.c"),
           os.path.join(ndis, "wknwpa.c"), "-o", os.path.join(work, "wknwpa_test")]
     t2 = [cc] + FLAGS + ["-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
                          os.path.join(HERE, "wkndis_test.c"), os.path.join(HERE, "wkndis_kern.c")]
     t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "ndispure.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
     t2 += ["-o", os.path.join(work, "wkndis_test")]
-    for cmd in (t1, t2):
+    t3 = [cc] + FLAGS + ["-DWKN_DOOR_PROTOCOL", "-I" + os.path.join(HERE, "wknwpap_host"),
+                         "-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
+                         os.path.join(HERE, "wknwpap_test.c"), os.path.join(HERE, "wkndis_kern.c")]
+    t3 += [os.path.join(ndis, f) for f in ("wknwpap.c", "wkndwpa.c", "wknwpa.c")]
+    t3 += ["-o", os.path.join(work, "wknwpap_test")]
+    for cmd in (t1, t2, t3):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             return r.stderr
@@ -91,7 +112,7 @@ def build(cc, ndis, work):
 
 
 def failing(work, seeds):
-    """The tests that fail: wknwpa_test, and each door scenario."""
+    """The tests that fail: wknwpa_test, each door scenario, wknwpap_test."""
     bad = []
     r = subprocess.run([os.path.join(work, "wknwpa_test")], capture_output=True, text=True, cwd=work)
     if r.returncode != 0:
@@ -101,6 +122,9 @@ def failing(work, seeds):
                            cwd=work, timeout=900)
         if r.returncode != 0:
             bad.append(s)
+    r = subprocess.run([os.path.join(work, "wknwpap_test")], capture_output=True, text=True, cwd=work, timeout=900)
+    if r.returncode != 0:
+        bad.append("wknwpap_test")
     return bad
 
 
