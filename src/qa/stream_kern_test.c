@@ -21,7 +21,9 @@
  * after the removal freed the record; surprise removal; the timer's stale
  * DPC; device power requests at PASSIVE_LEVEL and DISPATCH_LEVEL and from a
  * work item, carried out by the device's thread, a power-up the driver below
- * fails; a stream's open refused by the class closed again.
+ * fails, the order of the SRB, PoSetPowerState and the driver below, a
+ * removal while a power request's SRB is kept; a stream's open refused by the
+ * class closed again.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -74,7 +76,7 @@ NTSTATUS NTAPI KsTopologyPropertyHandler(PIRP irp, PKSPROPERTY property, PVOID o
 /* ------------------------------------------------------------- the test minidriver */
 
 #define MAXLOG 2048
-typedef struct { ULONG Command; ULONG Stream; WKS_SRB *Srb; int Irql; long Locks; PVOID Inst; } LOGENT;
+typedef struct { ULONG Command; ULONG Stream; WKS_SRB *Srb; int Irql; long Locks; PVOID Inst; long Seq; } LOGENT;
 static LOGENT mlog[MAXLOG];
 static int nlog;
 
@@ -94,6 +96,8 @@ static struct {
     int OpenDma;                        /* OPEN_STREAM sets Dma */
     int OpenFailsAfterSet;              /* OPEN_STREAM sets its routines and fails */
     int PowerFromLow;                   /* SRB_CHANGE_POWER_STATE answered from a Low routine */
+    int HoldPower;                      /* SRB_CHANGE_POWER_STATE kept for the test */
+    WKS_SRB *HeldPower;
     ULONG FailCommand;                  /* this command answered with FailStatus */
     NTSTATUS FailStatus;
     int HaveFail;
@@ -221,6 +225,7 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
     e->Irql = KeGetCurrentIrql();
     e->Locks = K_SpinLocksHeld();
     e->Inst = s->HwInstanceExtension;
+    e->Seq = ++K_Seq;
     if (mini.Uninited && s->Command != WKS_SRB_INITIALIZE_DEVICE) ++mini.AfterUninit;
     if (mini.HaveFail && s->Command == mini.FailCommand) {
         srbDone(s, mini.FailStatus);
@@ -254,7 +259,8 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
         srbDone(s, mini.OpenFailsAfterSet ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS);
         break;
     case WKS_SRB_CHANGE_POWER_STATE:
-        if (mini.PowerFromLow) StreamClassCallAtNewPriority(NULL, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
+        if (mini.HoldPower) mini.HeldPower = s;
+        else if (mini.PowerFromLow) StreamClassCallAtNewPriority(NULL, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
         else srbDone(s, STATUS_SUCCESS);
         break;
     case WKS_SRB_CLOSE_STREAM:
@@ -340,11 +346,14 @@ static void topHook(PIRP irp)
 
 /* The driver below the class: completes at once with success, or (Mode 1) returns pending and completes from a thread of its own, or (Mode 2) fails at once. */
 static struct { int Mode; NTSTATUS Status; } lower;
+/* K_Seq when the driver below last carried out a power request (its completion). */
+static long lowerPowerSeq;
 
 static void busBody(void *p)
 {
     PIRP irp = p;
     K_Yield();
+    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER) lowerPowerSeq = ++K_Seq;
     irp->IoStatus.Status = lower.Status;
     irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
@@ -358,6 +367,7 @@ static NTSTATUS pdoDispatch(PDEVICE_OBJECT device, PIRP irp)
         K_Spawn("bus", busBody, irp);
         return STATUS_PENDING;
     }
+    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER) lowerPowerSeq = ++K_Seq;
     irp->IoStatus.Status = lower.Mode == 2 ? lower.Status : STATUS_SUCCESS;
     irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
@@ -387,7 +397,7 @@ static void begin(DEV *x, int sync, int instanceSize)
     mini.SizeOfInstance = instanceSize;
     mini.Pattern = 0x50;
     nlog = 0; nheld = 0; nCompleted = 0; extraHook = NULL; completionThread = NULL;
-    lower.Mode = 0; lower.Status = STATUS_SUCCESS; nextCompletion = NULL;
+    lower.Mode = 0; lower.Status = STATUS_SUCCESS; nextCompletion = NULL; lowerPowerSeq = 0;
     K_OnTopComplete = topHook;
     violationsAtStart = K_Violations;
     memset(x, 0, sizeof(*x));
@@ -1831,6 +1841,7 @@ static void power(void)
         CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == n + 1);
         CHECK(mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n)].Srb && mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n)].Irql == DISPATCH_LEVEL);
         CHECK(K_PoSetState == sets + 1 && K_PoSetStateBy == completionThread && K_PoStartNext == starts + 1);
+        CHECK(mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n)].Seq < K_PoSetStateSeq && K_PoSetStateSeq < lowerPowerSeq);
         K_FreeIrp(irp);
         /* Up: passed down and waited for, then the minidriver and the power manager. */
         irp = powerIrp(PowerDeviceD0);
@@ -1840,6 +1851,7 @@ static void power(void)
         CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS && irp->CompletedBy == completionThread);
         CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == n + 2);
         CHECK(K_PoSetState == sets + 2 && K_PoStartNext == starts + 2);
+        CHECK(lowerPowerSeq < mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n + 1)].Seq && mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, n + 1)].Seq < K_PoSetStateSeq);
         K_FreeIrp(irp);
     }
     /* A system state is passed down at once. */
@@ -1881,6 +1893,45 @@ static void power(void)
     CHECK(x.Fdo->Flags & DO_POWER_PAGABLE);
     removeDev(&x);
     finish(&x, "power: pagable");
+}
+
+/* A removal while the device's thread carries out a power request whose SRB the minidriver keeps: the removal waits
+ * for that request before it takes the teardown mutex, uninitializes or detaches; a power request that comes once the
+ * removal has begun is passed down with nothing sent to the minidriver (record 0033, sections 3.3 and 3.11). */
+static void powerVsRemoval(void)
+{
+    DEV x;
+    ASYNC rem;
+    PIRP irp, late;
+    WKS_SRB *s;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    mini.HoldPower = 1;
+    irp = powerIrp(PowerDeviceD3);
+    CHECK(sendNow(x.Fdo, irp) == STATUS_PENDING);
+    K_Settle();
+    CHECK(mini.HeldPower && irp->Completed == 0 && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+    memset(&rem, 0, sizeof(rem));
+    rem.X = &x;
+    K_Spawn("remove", asyncRemove, &rem);
+    K_Settle();
+    CHECK(!rem.Done && x.D->FdoExt->Gone && x.D->Teardown.State == 1);
+    CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && x.Pdo->AttachedDevice == x.Fdo);
+    late = powerIrp(PowerDeviceD3);
+    CHECK(sendNow(x.Fdo, late) == STATUS_PENDING);
+    CHECK(late->Completed == 1 && late->IoStatus.Status == STATUS_SUCCESS && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+    K_FreeIrp(late);
+    s = mini.HeldPower; mini.HeldPower = NULL; mini.HoldPower = 0;
+    srbDone(s, STATUS_SUCCESS);
+    K_Settle();
+    CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS && irp->CompletedBy == completionThread);
+    CHECK(!rem.Done);                               /* asleep until its next look */
+    K_Advance(50000);
+    CHECK(rem.Done && rem.Status == STATUS_SUCCESS && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1 && mini.AfterUninit == 0);
+    CHECK(posOf(WKS_SRB_CHANGE_POWER_STATE, 0) < posOf(WKS_SRB_UNINITIALIZE_DEVICE, 0));
+    K_FreeIrp(irp);
+    finish(&x, "power against removal");
 }
 
 /* Reads and writes: their checks, the MDL chain, the mapping, the copies. */
@@ -2017,6 +2068,7 @@ static void lowerDriver(void)
     CHECK(irp->Completed == 1 && irp->IoStatus.Status == STATUS_SUCCESS);
     K_FreeIrp(irp);
     CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1 && K_PoSetState == 1);
+    CHECK(lowerPowerSeq < mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, 0)].Seq && mlog[posOf(WKS_SRB_CHANGE_POWER_STATE, 0)].Seq < K_PoSetStateSeq);
     lower.Mode = 0;
     removeDev(&x);
     finish(&x, "lower driver: pending");
@@ -2094,7 +2146,7 @@ static const CASE cases[] = {
     { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },
     { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
     { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
-    { "createVsRemoval", createVsRemoval },
+    { "createVsRemoval", createVsRemoval }, { "powerVsRemoval", powerVsRemoval },
 };
 
 int main(int argc, char **argv)

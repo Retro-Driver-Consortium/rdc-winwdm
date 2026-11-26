@@ -873,6 +873,7 @@ void K_CancelIrp(PIRP irp)
 
 int K_PoStartNext, K_PoSetState;
 KT *K_PoSetStateBy;
+long K_Seq, K_PoSetStateSeq;
 void PoStartNextPowerIrp(PIRP irp)
 {
     if (irp->Completed) K_Violation("PoStartNextPowerIrp for IRP %d after its completion", irp->Id);
@@ -883,6 +884,7 @@ void PoSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE s
     (void)device; (void)type; (void)state;
     ++K_PoSetState;
     K_PoSetStateBy = current;
+    K_PoSetStateSeq = ++K_Seq;
 }
 
 /* ------------------------------------------------------------- work items */
@@ -998,7 +1000,7 @@ void K_Init(void)
     K_FailAllocAt = K_FailCreateDeviceAt = K_FailAttach = K_FailWorkItemAt = K_FailLockAt = K_FailRegisterInterfaceAt = 0;
     K_FailThread = K_MapAtPageStart = K_FailExtensionAlloc = 0;
     K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptTaken = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
-    K_PoStartNext = 0; K_PoSetState = 0; K_PoSetStateBy = NULL;
+    K_PoStartNext = 0; K_PoSetState = 0; K_PoSetStateBy = NULL; K_Seq = 0; K_PoSetStateSeq = 0;
     K_DbgPrints = 0; K_DbgLast[0] = 0;
     K_OnTopComplete = NULL;
     K_BeforeDpc = NULL;

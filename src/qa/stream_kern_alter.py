@@ -130,14 +130,29 @@ COPIES = [
     devRelease(d);
     if (!enterActive(x)) return complete(irp, STATUS_DEVICE_REMOVED, 0);""")]),
     ("power-waited-in-dispatch", "a device power request carried out in its dispatch, at the IRQL it came at",
-     [("        if (!d->CompleteExit) {\n            InsertTailList(&d->PowerList", "        if (0) {\n            InsertTailList(&d->PowerList"),
+     [("        if (!d->PowerShut && !d->CompleteExit) {\n            ++d->PowerPending;", "        if (0) {\n            ++d->PowerPending;"),
       ("""            PoStartNextPowerIrp(irp);
-            IoSkipCurrentIrpStackLocation(irp);
-            (void)PoCallDriver(d->Lower, irp);
+            passPending(d, irp);
         }
         return STATUS_PENDING;""", """            powerJob(d, irp);
         }
         return STATUS_PENDING;""")]),
+    ("removal-ignores-power", "removal does not wait for the power requests listed for the device's thread",
+     [("        while (d->FdoExt->Active) pPause(d);\n        powerRundown(d);\n", "        while (d->FdoExt->Active) pPause(d);\n")]),
+    ("power-skip-after-pending", "a power request marked pending passed down by skipping its stack location",
+     [("""static VOID passPending(STRM_DEV *d, PIRP irp)
+{
+    IoCopyCurrentIrpStackLocationToNext(irp);""", """static VOID passPending(STRM_DEV *d, PIRP irp)
+{
+    IoSkipCurrentIrpStackLocation(irp);""")]),
+    ("power-down-order", "a power-down told to the power manager before the minidriver",
+     [("""    changePower(d, state.DeviceState);
+    PoSetPowerState(d->Fdo, DevicePowerState, state);
+    PoStartNextPowerIrp(irp);
+    passPending(d, irp);""", """    PoSetPowerState(d->Fdo, DevicePowerState, state);
+    changePower(d, state.DeviceState);
+    PoStartNextPowerIrp(irp);
+    passPending(d, irp);""")]),
     ("power-up-failure-told", "a power-up the driver below failed is told to the minidriver and the power manager",
      [("        if (NT_SUCCESS(irp->IoStatus.Status)) {\n            changePower(", "        if (1) {\n            changePower(")]),
     ("power-flag-not-copied", "the FDO does not take DO_POWER_PAGABLE from the device below",
@@ -185,6 +200,9 @@ CATCH = {
     "registration-null-receive": "registration",
     "create-touches-record-first": "createVsRemoval",
     "power-waited-in-dispatch": "power",
+    "removal-ignores-power": "powerVsRemoval",
+    "power-skip-after-pending": "power",
+    "power-down-order": "power",
     "power-up-failure-told": "lowerDriver",
     "power-flag-not-copied": "power",
     "open-refused-not-closed": "filterAndPins",

@@ -71,6 +71,9 @@ extern void (*K_OnTopComplete)(PIRP irp);
 /* Power: the calls of PoStartNextPowerIrp and PoSetPowerState, and the thread of the last PoSetPowerState. */
 extern int K_PoStartNext, K_PoSetState;
 extern KT *K_PoSetStateBy;
+/* A sequence shared by the kernel and the test, so that events can be put in order: K_Seq is taken by ++K_Seq,
+ * and K_PoSetStateSeq is its value at the last PoSetPowerState. */
+extern long K_Seq, K_PoSetStateSeq;
 
 /* What the image has not given back. */
 long K_PoolLive(void);
