@@ -1223,7 +1223,25 @@ static int wdm120(int argc, char **argv)
             printf("WdmApproximate is %s for the next start.\n", configuredApproximate() ? "on" : "off");
             return hostText(WH_IOCTL_LEVELS, "wdm120");
         }
-        printf("WdmApproximate is %s.\n", configuredApproximateIn(key) ? "on" : "off");
+        /* Only a kit key or value that is not there is the option off; a
+         * key or value that cannot be read is reported, never taken as off. */
+        result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
+        if (result == ERROR_FILE_NOT_FOUND) { printf("WdmApproximate is off.\n"); return 0; }
+        if (result != ERROR_SUCCESS) { printf("wdm120: cannot open %s, error %ld\n", key, result); return 1; }
+        {
+            DWORD type = 0, bytes = 4, value = 0;
+            unsigned notes;
+            result = RegQueryValueEx(h, "WdmApproximate", NULL, &type, (BYTE *)&value, &bytes);
+            RegCloseKey(h);
+            /* ERROR_MORE_DATA is a value too long for a REG_DWORD, which the
+             * shared rule ignores as malformed, so the option is off. */
+            if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA) {
+                printf("wdm120: cannot read WdmApproximate, error %ld\n", result);
+                return 1;
+            }
+            printf("WdmApproximate is %s.\n", WkVerCapOptIn(result != ERROR_FILE_NOT_FOUND,
+                result == ERROR_SUCCESS ? type : 0, result == ERROR_SUCCESS ? bytes : 0, value, &notes) ? "on" : "off");
+        }
         return 0;
     }
     choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;

@@ -575,11 +575,17 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
-    /* wdm120 on 2000: only a kit key that is not there reads as off; any
-     * other failure to open it is reported, before the off answer. */
+    /* wdm120 on 2000, the bare form: a key that is not there reads as off,
+     * one that cannot be opened or a value that cannot be read is reported. */
+    CHECK(strstr(text, "if (result == ERROR_FILE_NOT_FOUND) { printf(\"WdmApproximate is off.\\n\"); return 0; }") != NULL);
+    CHECK(strstr(text, "if (result != ERROR_SUCCESS) { printf(\"wdm120: cannot open %s, error %ld\\n\", key, result); return 1; }") != NULL);
+    CHECK(strstr(text, "if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA) {") != NULL);
+    CHECK(strstr(text, "printf(\"WdmApproximate is %s.\\n\", configuredApproximateIn(key)") == NULL);
+    /* wdm120 on 2000, on and off: only a kit key that is not there reads as
+     * off; any other failure to open it is reported, before the off answer. */
     CHECK(strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open %s, error %ld\\n\", key, result); return 1; }") != NULL &&
           strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open") <
-          strstr(text, "printf(\"WdmApproximate is off.\\n\");"));
+          strstr(text, "if (choice) { printf(\"wdm120: %s is not there;"));
 }
 
 /* ------------------------------------------------------- adoption values */
