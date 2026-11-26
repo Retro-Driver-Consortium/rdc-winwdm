@@ -80,6 +80,21 @@ EXPORTS
     NdisMSetAttributesEx@20
     NdisMSetAttributes@16
     NdisMGetDeviceProperty@24
+    NdisMSetPeriodicTimer@8
+    NdisOpenFile@24
+    NdisMapFile@12
+    NdisUnmapFile@4
+    NdisCloseFile@4
+    NdisOpenConfigurationKeyByName@16
+    NdisMRegisterDevice@24
+    NdisMDeregisterDevice@4
+    NdisReadPciSlotInformation@20
+    NdisWritePciSlotInformation@20
+    NdisMSynchronizeWithInterrupt@12
+    NdisMCompleteBufferPhysicalMapping@12
+    NdisUnchainBufferAtBack@8
+    NdisMRegisterUnloadHandler@8
+    NdisMRemoveMiniport@4
     DllInitialize@4
     WkNdisAnchor DATA
     WkNdisNodes@0

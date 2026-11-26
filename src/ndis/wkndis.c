@@ -586,6 +586,24 @@ VOID NDISAPI NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID handle, PVOID fun
     exitMiniport(a);
 }
 
+/* A miniport timer's state (question 340), kept in the timer's NextTimer
+ * field: NDIS's own chain of a miniport's timers, which the host does not
+ * keep, and which NdisMInitializeTimer sets to 0. Bit 0: armed, a firing
+ * owed since the last set and not yet given or cancelled; above it the
+ * period, 0 for a timer that fires once. Read and written under the
+ * adapter's lock. */
+#define TIMER_ARMED 1u
+static ULONG_PTR timerState(WKN_MINIPORT_TIMER *t) { return (ULONG_PTR)t->NextTimer; }
+static void setTimerState(WKN_MINIPORT_TIMER *t, ULONG_PTR v) { t->NextTimer = (WKN_MINIPORT_TIMER *)v; }
+#define TIMER_PERIOD_OF(t) ((ULONG)(timerState(t) >> 1))
+
+static void armTimer(WKN_MINIPORT_TIMER *t, ULONG ms)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)ms * 10000;
+    KeSetTimer((PKTIMER)&t->Timer, due, (PKDPC)&t->Dpc);
+}
+
 static VOID NTAPI miniportTimerDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     WKN_MINIPORT_TIMER *t = context;
@@ -597,14 +615,29 @@ static VOID NTAPI miniportTimerDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     for (;;) {
         KeAcquireSpinLockAtDpcLevel(&a->Lock);
         if (a->Phase == WKN_PHASE_HALTED) break;
+        /* A firing is given only for an arm still owed (not given by
+         * another run of this DPC, not cancelled) whose kernel timer has
+         * expired since its last set: a DPC of an expiry that a later set
+         * overtook gives nothing and leaves that set's deadline. */
+        if (!(timerState(t) & TIMER_ARMED) || !KeReadStateTimer((PKTIMER)&t->Timer)) break;
         r = timerOfLocked(a, t);
-        if (r) { postLocked(a, &r->Item, WKN_W_TIMER); break; }
         /* No record (no pool when it was initialized): this DPC runs the
          * function as the loop, taking the loop's mark, after the processor
          * that runs the loop now has let it go, so that the miniport is
-         * still entered by one caller (question 249). */
-        if (!a->Running) { a->Running = TRUE; run = TRUE; break; }
-        KeReleaseSpinLockFromDpcLevel(&a->Lock);
+         * still entered by one caller (question 249); the arm is checked
+         * again each time it finds the mark taken, so that a cancel or a
+         * set meanwhile is kept. */
+        if (!r && a->Running) { KeReleaseSpinLockFromDpcLevel(&a->Lock); continue; }
+        /* The arm consumed, and a periodic timer armed again. */
+        setTimerState(t, timerState(t) & ~(ULONG_PTR)TIMER_ARMED);
+        if (TIMER_PERIOD_OF(t)) {
+            armTimer(t, TIMER_PERIOD_OF(t));
+            setTimerState(t, timerState(t) | TIMER_ARMED);
+        }
+        if (r) { postLocked(a, &r->Item, WKN_W_TIMER); break; }
+        a->Running = TRUE;
+        run = TRUE;
+        break;
     }
     KeReleaseSpinLockFromDpcLevel(&a->Lock);
     if (run) {
@@ -626,20 +659,51 @@ VOID NDISAPI NdisInitializeTimer(WKN_NDIS_TIMER *t, PVOID function, PVOID contex
     KeInitializeDpc((PKDPC)&t->Dpc, (PKDEFERRED_ROUTINE)function, context);
 }
 
+/* A miniport timer set to fire after ms, then every period ms (0: once),
+ * the period and the kernel timer set in one hold of the adapter's lock,
+ * so that the DPC's re-arm and a set or cancel are ordered (question 340). */
+static void setMiniportTimer(WKN_MINIPORT_TIMER *t, UINT ms, UINT period)
+{
+    WKN_ADAPTER *a = enterMiniport(t->Miniport);
+    KIRQL old;
+    /* The period shares its field with the arm: up to 7FFFFFFFh ms, about
+     * 24 days, a longer one taken as that, its first deadline as well. */
+    if (period > 0x7FFFFFFFu) period = ms = 0x7FFFFFFFu;
+    if (!a) {                            /* no live adapter: its DPC gives nothing */
+        setTimerState(t, ((ULONG_PTR)period << 1) | TIMER_ARMED);
+        armTimer(t, ms);
+        return;
+    }
+    KeAcquireSpinLock(&a->Lock, &old);
+    setTimerState(t, ((ULONG_PTR)period << 1) | TIMER_ARMED);
+    armTimer(t, ms);
+    KeReleaseSpinLock(&a->Lock, old);
+    exitMiniport(a);
+}
+
 VOID NDISAPI NdisSetTimer(WKN_NDIS_TIMER *t, UINT ms)
 {
     LARGE_INTEGER due;
+    if (((PKDPC)&t->Dpc)->DeferredRoutine == miniportTimerDpc) {   /* the DDK's NdisMSetTimer */
+        setMiniportTimer((WKN_MINIPORT_TIMER *)t, ms, 0);
+        return;
+    }
     due.QuadPart = -(LONGLONG)ms * 10000;
     KeSetTimer((PKTIMER)&t->Timer, due, (PKDPC)&t->Dpc);
 }
 
-VOID NDISAPI NdisMSetTimer(WKN_MINIPORT_TIMER *t, UINT ms) { NdisSetTimer((WKN_NDIS_TIMER *)t, ms); }
+VOID NDISAPI NdisMSetTimer(WKN_MINIPORT_TIMER *t, UINT ms) { setMiniportTimer(t, ms, 0); }
 
-/* A cancel takes out a firing already queued to the loop too, so that a
- * cancelled function does not run after it. */
+VOID NDISAPI NdisMSetPeriodicTimer(WKN_MINIPORT_TIMER *t, UINT ms) { setMiniportTimer(t, ms, ms); }
+
+/* A cancel of a miniport timer clears its period and its arm, so that a
+ * DPC the kernel already queued gives nothing, and takes out a firing
+ * queued to the loop; it answers TRUE when it stopped a firing not yet
+ * taken. A firing the loop has taken, or a function running, is not
+ * stopped, whatever it answers (record 0030, section 3.4d). */
 VOID NDISAPI NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled)
 {
-    BOOLEAN c = KeCancelTimer((PKTIMER)&t->Timer);
+    BOOLEAN c;
     if (((PKDPC)&t->Dpc)->DeferredRoutine == miniportTimerDpc) {
         WKN_MINIPORT_TIMER *m = (WKN_MINIPORT_TIMER *)t;
         WKN_ADAPTER *a = enterMiniport(m->Miniport);
@@ -647,13 +711,19 @@ VOID NDISAPI NdisCancelTimer(WKN_NDIS_TIMER *t, PBOOLEAN cancelled)
             KIRQL old;
             WKN_TIMER *r;
             KeAcquireSpinLock(&a->Lock, &old);
+            c = KeCancelTimer((PKTIMER)&t->Timer);
+            if (timerState(m) & TIMER_ARMED) c = TRUE;
+            setTimerState(m, 0);
             r = timerOfLocked(a, m);
             if (r && unpostLocked(a, &r->Item)) c = TRUE;
             KeReleaseSpinLock(&a->Lock, old);
             exitMiniport(a);
+            *cancelled = c;
+            return;
         }
+        setTimerState(m, 0);
     }
-    *cancelled = c;
+    *cancelled = KeCancelTimer((PKTIMER)&t->Timer);
 }
 
 VOID NDISAPI NdisMCancelTimer(WKN_MINIPORT_TIMER *t, PBOOLEAN cancelled) { NdisCancelTimer((WKN_NDIS_TIMER *)t, cancelled); }
@@ -810,6 +880,21 @@ ULONG NDISAPI NDIS_BUFFER_TO_SPAN_PAGES(PMDL buffer)
 }
 
 VOID NDISAPI NdisAdjustBufferLength(PMDL buffer, UINT length) { buffer->ByteCount = length; }
+
+/* The last buffer off the chain (question 344): found from the head, so
+ * that the one before it becomes the tail with its link ended. */
+VOID NDISAPI NdisUnchainBufferAtBack(WKN_PACKET *packet, PMDL *buffer)
+{
+    PMDL m = packet->Private.Head, prev = NULL;
+    *buffer = NULL;
+    if (!m) return;
+    while (m->Next) { prev = m; m = m->Next; }
+    if (prev) prev->Next = NULL; else packet->Private.Head = NULL;
+    packet->Private.Tail = prev;
+    m->Next = NULL;
+    packet->Private.ValidCounts = FALSE;
+    *buffer = m;
+}
 
 VOID NDISAPI NdisUnchainBufferAtFront(WKN_PACKET *packet, PMDL *buffer)
 {
@@ -974,6 +1059,27 @@ VOID NDISAPI NdisWriteConfiguration(WKN_STATUS *status, PVOID handle, PUNICODE_S
     *status = NT_SUCCESS(s) ? WKN_SUCCESS : WKN_FAILURE;
 }
 
+/* A subkey of an open configuration handle (question 342): opened, never
+ * made; a handle of its own, closed by NdisCloseConfiguration apart from the
+ * handle it was opened from. */
+VOID NDISAPI NdisOpenConfigurationKeyByName(WKN_STATUS *status, PVOID handle, PUNICODE_STRING name, PVOID *subkey)
+{
+    CONFIG *c = handle, *n;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE key;
+    *subkey = NULL;
+    *status = WKN_FAILURE;
+    if (!c || !name) return;
+    InitializeObjectAttributes(&oa, name, OBJ_CASE_INSENSITIVE, c->Key, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_ALL_ACCESS, &oa))) return;
+    n = ExAllocatePoolWithTag(NonPagedPool, sizeof(*n), TAG);
+    if (!n) { ZwClose(key); *status = WKN_RESOURCES; return; }
+    zero(n, sizeof(*n));
+    n->Key = key;
+    *subkey = n;
+    *status = WKN_SUCCESS;
+}
+
 VOID NDISAPI NdisReadNetworkAddress(WKN_STATUS *status, PVOID *address, PUINT length, PVOID handle)
 {
     CONFIG *c = handle;
@@ -1008,6 +1114,136 @@ VOID __cdecl NdisWriteErrorLogEntry(PVOID handle, ULONG code, ULONG count, ...)
     DbgPrint("wkndis: miniport error log entry %08lx\n", code);
 }
 
+/* ------------------------------------------------------------ files (question 341) */
+
+/* The copy of a file the miniport opened: its length, whether it is
+ * mapped, and its bytes. */
+typedef struct {
+    ULONG Length;
+    BOOLEAN Mapped;
+    UCHAR Data[1];
+} FILE_COPY;
+
+static const WCHAR fileFolder[] = L"\\SystemRoot\\System32\\Drivers\\";
+
+/* Every page of the copy at or below the highest physical address the
+ * miniport accepts. */
+static BOOLEAN copyBelow(FILE_COPY *f, PHYSICAL_ADDRESS highest)
+{
+    PUCHAR p = f->Data, end = f->Data + f->Length;
+    while (p < end) {
+        ULONG left = (ULONG)(PAGE_SIZE - ((ULONG_PTR)p & (PAGE_SIZE - 1)));
+        ULONGLONG last;
+        if ((ULONG)(end - p) < left) left = (ULONG)(end - p);
+        last = (ULONGLONG)MmGetPhysicalAddress(p).QuadPart + left - 1;
+        if (last > (ULONGLONG)highest.QuadPart) return FALSE;
+        p += left;
+    }
+    return TRUE;
+}
+
+/* The whole file, by a name relative to the system's driver folder, read
+ * at once into non-paged pool at PASSIVE_LEVEL (record 0030, section 3.4d):
+ * map, unmap and close then touch no file. */
+VOID NDISAPI NdisOpenFile(WKN_STATUS *status, PVOID *handle, PUINT length, PUNICODE_STRING name, PHYSICAL_ADDRESS highest)
+{
+    UNICODE_STRING path;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    FILE_STANDARD_INFORMATION info;
+    HANDLE file;
+    FILE_COPY *f = NULL;
+    ULONG folder = sizeof(fileFolder) - sizeof(WCHAR), size, done = 0;
+    NTSTATUS s;
+    *handle = NULL;
+    *length = 0;
+    *status = WKN_FILE_NOT_FOUND;
+    if (!name || !name->Buffer || folder + name->Length + sizeof(WCHAR) > 0xFFFE) return;
+    path.Buffer = ExAllocatePoolWithTag(NonPagedPool, folder + name->Length + sizeof(WCHAR), TAG);
+    if (!path.Buffer) { *status = WKN_RESOURCES; return; }
+    copy(path.Buffer, fileFolder, folder);
+    copy((PUCHAR)path.Buffer + folder, name->Buffer, name->Length);
+    path.Length = (USHORT)(folder + name->Length);
+    path.MaximumLength = (USHORT)(path.Length + sizeof(WCHAR));
+    path.Buffer[path.Length / sizeof(WCHAR)] = 0;
+    InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    s = ZwCreateFile(&file, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    ExFreePool(path.Buffer);
+    if (!NT_SUCCESS(s)) {
+        DbgPrint("wkndis: a miniport's file not opened (%08lx)\n", (ULONG)s);
+        return;
+    }
+    *status = WKN_ERROR_READING_FILE;
+    s = ZwQueryInformationFile(file, &iosb, &info, sizeof(info), FileStandardInformation);
+    if (NT_SUCCESS(s) && info.EndOfFile.QuadPart >= 0 && info.EndOfFile.QuadPart <= 0x7FFFFF00) {
+        size = (ULONG)info.EndOfFile.QuadPart;
+        f = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(FILE_COPY, Data) + size + 1, TAG);
+        if (!f) {
+            *status = WKN_RESOURCES;
+        } else {
+            f->Length = size;
+            f->Mapped = FALSE;
+            while (done < size) {
+                LARGE_INTEGER at;
+                at.QuadPart = done;
+                s = ZwReadFile(file, NULL, NULL, NULL, &iosb, f->Data + done, size - done, &at, NULL);
+                if (!NT_SUCCESS(s) || !iosb.Information || iosb.Information > size - done) break;
+                done += (ULONG)iosb.Information;
+            }
+            if (done < size) {
+                ExFreePool(f);
+                f = NULL;
+            } else if (!copyBelow(f, highest)) {
+                ExFreePool(f);
+                f = NULL;
+                *status = WKN_RESOURCES;
+            } else {
+                *status = WKN_SUCCESS;
+            }
+        }
+    }
+    ZwClose(file);
+    if (*status != WKN_SUCCESS) {
+        DbgPrint("wkndis: a miniport's file not read (%08lx)\n", *status);
+        return;
+    }
+    *handle = f;
+    *length = f->Length;
+}
+
+VOID NDISAPI NdisMapFile(WKN_STATUS *status, PVOID *buffer, PVOID handle)
+{
+    FILE_COPY *f = handle;
+    KIRQL old;
+    *buffer = NULL;
+    if (!f) { *status = WKN_FAILURE; return; }
+    KeAcquireSpinLock(&hostLock, &old);
+    if (f->Mapped) {
+        *status = WKN_ALREADY_MAPPED;
+    } else {
+        f->Mapped = TRUE;
+        *buffer = f->Data;
+        *status = WKN_SUCCESS;
+    }
+    KeReleaseSpinLock(&hostLock, old);
+}
+
+VOID NDISAPI NdisUnmapFile(PVOID handle)
+{
+    FILE_COPY *f = handle;
+    KIRQL old;
+    if (!f) return;
+    KeAcquireSpinLock(&hostLock, &old);
+    f->Mapped = FALSE;
+    KeReleaseSpinLock(&hostLock, old);
+}
+
+VOID NDISAPI NdisCloseFile(PVOID handle)
+{
+    if (handle) ExFreePool(handle);
+}
+
 /* ------------------------------------------------------------ the services of a PCI adapter (question 214) */
 
 WKN_STATUS NDISAPI NdisMRegisterInterrupt(PVOID i, PVOID h, UINT v, UINT l, BOOLEAN r, BOOLEAN s, ULONG m)
@@ -1023,6 +1259,25 @@ VOID NDISAPI NdisMFreeSharedMemory(PVOID h, ULONG n, BOOLEAN c, PVOID v, PHYSICA
 WKN_STATUS NDISAPI NdisMAllocateMapRegisters(PVOID h, UINT d, ULONG b, ULONG n, ULONG m) { (void)h; (void)d; (void)b; (void)n; (void)m; return WKN_RESOURCES; }
 VOID NDISAPI NdisMFreeMapRegisters(PVOID h) { (void)h; }
 VOID NDISAPI NdisMQueryAdapterResources(WKN_STATUS *s, PVOID w, PVOID list, PUINT size) { (void)w; (void)list; (void)size; *s = WKN_RESOURCES; }
+
+/* Their companions (question 344): no PCI configuration space, no
+ * interrupt connected and no map register given, so each answers as for an
+ * adapter that has none. The synchronize function is called at once: with
+ * no interrupt service there is nothing to synchronize with; it is a
+ * stand-in for that reason only, raising no level and excluding no other
+ * caller. Its form is stdcall, the DDK's default for x86 drivers
+ * (bin/i386mk.inc, MSC_CALL_TYPE=/Gz); ndis.h declares it only as PVOID. */
+ULONG NDISAPI NdisReadPciSlotInformation(PVOID h, ULONG slot, ULONG offset, PVOID buffer, ULONG length)
+{ (void)h; (void)slot; (void)offset; (void)buffer; (void)length; return 0; }
+ULONG NDISAPI NdisWritePciSlotInformation(PVOID h, ULONG slot, ULONG offset, PVOID buffer, ULONG length)
+{ (void)h; (void)slot; (void)offset; (void)buffer; (void)length; return 0; }
+typedef BOOLEAN (NDISAPI *SYNCHRONIZE_FUNCTION)(PVOID context);
+BOOLEAN NDISAPI NdisMSynchronizeWithInterrupt(PVOID interrupt, PVOID function, PVOID context)
+{
+    (void)interrupt;
+    return ((SYNCHRONIZE_FUNCTION)function)(context);
+}
+VOID NDISAPI NdisMCompleteBufferPhysicalMapping(PVOID h, PMDL buffer, ULONG mapRegister) { (void)h; (void)buffer; (void)mapRegister; }
 
 /* ------------------------------------------------------------ settling operations (the loop) */
 
@@ -2036,6 +2291,24 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     return WKN_SUCCESS;
 }
 
+/* The unload handler (question 345): kept and never called, since the
+ * host never sets the driver object's unload routine and so no hosted
+ * miniport is unloaded. */
+VOID NDISAPI NdisMRegisterUnloadHandler(PVOID wrapper, PVOID handler)
+{
+    WKN_DRIVER *d = wrapper;
+    if (d) d->Unload = handler;
+}
+
+/* A removal on the miniport's word (question 345) is refused: the adapter
+ * stays until its device is removed. */
+WKN_STATUS NDISAPI NdisMRemoveMiniport(PVOID handle)
+{
+    (void)handle;
+    DbgPrint("wkndis: NdisMRemoveMiniport refused; the adapter stays until its device is removed\n");
+    return WKN_FAILURE;
+}
+
 VOID NDISAPI NdisMSetAttributesEx(PVOID handle, PVOID context, UINT hangSeconds, ULONG attributes, ULONG adapterType)
 {
     WKN_ADAPTER *a = enterMiniport(handle);
@@ -2444,6 +2717,100 @@ static NTSTATUS complete(PIRP irp, NTSTATUS status)
     return status;
 }
 
+/* ------------------------------------------------------------ control devices (question 343) */
+
+/* A control device's extension: the mark (neither 0, the NullValue an
+ * adapter's extension starts with, nor the anchor's signature), the
+ * miniport's dispatch table and its link's name, copied. */
+#define WKN_CONTROL_MARK 0x4C52434BUL    /* "KCRL" */
+typedef struct {
+    WKN_U32 Mark;
+    PDRIVER_DISPATCH Major[IRP_MJ_MAXIMUM_FUNCTION + 1];
+    UNICODE_STRING Link;
+    WCHAR Text[1];
+} CONTROL;
+
+static CONTROL *controlOf(PDEVICE_OBJECT device)
+{
+    if (!device || device == anchorDevice || !device->DeviceExtension) return NULL;
+    if (*(WKN_U32 *)device->DeviceExtension != WKN_CONTROL_MARK) return NULL;
+    return device->DeviceExtension;
+}
+
+WKN_STATUS NDISAPI NdisMRegisterDevice(PVOID wrapper, PUNICODE_STRING name, PUNICODE_STRING link,
+    PDRIVER_DISPATCH *major, PDEVICE_OBJECT *device, PVOID *handle)
+{
+    WKN_DRIVER *d = wrapper;
+    PDEVICE_OBJECT o;
+    CONTROL *c;
+    NTSTATUS s;
+    ULONG i, n = link && link->Buffer ? link->Length & ~1UL : 0;
+    *device = NULL;
+    *handle = NULL;
+    if (!d || !major || !name || n > 0xFFF0) return WKN_FAILURE;
+    s = IoCreateDevice(d->DriverObject, FIELD_OFFSET(CONTROL, Text) + n + sizeof(WCHAR), name, FILE_DEVICE_NETWORK, 0, FALSE, &o);
+    if (!NT_SUCCESS(s)) {
+        DbgPrint("wkndis: a control device not made (%08lx)\n", (ULONG)s);
+        return (WKN_STATUS)(s & 0xFFFFFFFFUL);
+    }
+    c = o->DeviceExtension;
+    zero(c, FIELD_OFFSET(CONTROL, Text) + n + sizeof(WCHAR));
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) c->Major[i] = major[i];
+    copy(c->Text, n ? link->Buffer : c->Text, n);
+    c->Link.Buffer = c->Text;
+    c->Link.Length = (USHORT)n;
+    c->Link.MaximumLength = (USHORT)(n + sizeof(WCHAR));
+    c->Mark = WKN_CONTROL_MARK;
+    if (n) {
+        s = IoCreateSymbolicLink(&c->Link, name);
+        if (!NT_SUCCESS(s)) {            /* a link of that name the host did not make stays */
+            DbgPrint("wkndis: a control device's link not made (%08lx)\n", (ULONG)s);
+            c->Mark = 0;
+            IoDeleteDevice(o);
+            return (WKN_STATUS)(s & 0xFFFFFFFFUL);
+        }
+    }
+    o->Flags &= ~DO_DEVICE_INITIALIZING;
+    *device = o;
+    *handle = o;
+    return WKN_SUCCESS;
+}
+
+WKN_STATUS NDISAPI NdisMDeregisterDevice(PVOID handle)
+{
+    PDEVICE_OBJECT o = handle;
+    CONTROL *c = controlOf(o);
+    if (!c) return WKN_FAILURE;
+    if (c->Link.Length) IoDeleteSymbolicLink(&c->Link);
+    c->Mark = 0;
+    IoDeleteDevice(o);
+    return WKN_SUCCESS;
+}
+
+/* An IRP for a control device: to the miniport's routine for its major
+ * function, refused where it has none; Plug and Play and power, which NDIS
+ * keeps for itself, completed as for a device in no stack. */
+static BOOLEAN controlDispatch(PDEVICE_OBJECT device, PIRP irp, NTSTATUS *result)
+{
+    CONTROL *c = controlOf(device);
+    UCHAR major;
+    if (!c) return FALSE;
+    major = IoGetCurrentIrpStackLocation(irp)->MajorFunction;
+    if (major == IRP_MJ_PNP) {
+        *result = irp->IoStatus.Status;
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+    } else if (major == IRP_MJ_POWER) {
+        PoStartNextPowerIrp(irp);
+        *result = complete(irp, STATUS_SUCCESS);
+    } else if (major <= IRP_MJ_MAXIMUM_FUNCTION && c->Major[major]) {
+        *result = c->Major[major](device, irp);
+    } else {
+        irp->IoStatus.Information = 0;
+        *result = complete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    }
+    return TRUE;
+}
+
 static BOOLEAN held(WKN_ADAPTER *a)
 {
     KIRQL old;
@@ -2462,6 +2829,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
     PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS s;
     if (WkNdisNodeDispatch(device, irp, &s)) return s;   /* a Windows 95 node's device (wkndisnode.c) */
+    if (controlDispatch(device, irp, &s)) return s;      /* a miniport's control device */
     if (device == anchorDevice) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
     switch (sp->MinorFunction) {
     case IRP_MN_START_DEVICE:
@@ -2520,6 +2888,7 @@ static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
     WKN_ADAPTER *a = device->DeviceExtension;
     NTSTATUS s;
     if (WkNdisNodeDispatch(device, irp, &s)) return s;
+    if (controlDispatch(device, irp, &s)) return s;
     PoStartNextPowerIrp(irp);
     if (device == anchorDevice) return complete(irp, STATUS_SUCCESS);
     IoSkipCurrentIrpStackLocation(irp);
@@ -2531,6 +2900,7 @@ static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT device, PIRP irp)
     WKN_ADAPTER *a = device->DeviceExtension;
     NTSTATUS s;
     if (WkNdisNodeDispatch(device, irp, &s)) return s;
+    if (controlDispatch(device, irp, &s)) return s;
     if (device == anchorDevice) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
     IoSkipCurrentIrpStackLocation(irp);
     return IoCallDriver(a->Lower, irp);
@@ -2541,6 +2911,7 @@ static NTSTATUS NTAPI dispatchOther(PDEVICE_OBJECT device, PIRP irp)
     UCHAR major = IoGetCurrentIrpStackLocation(irp)->MajorFunction;
     NTSTATUS s;
     if (WkNdisNodeDispatch(device, irp, &s)) return s;
+    if (controlDispatch(device, irp, &s)) return s;
     if (device == anchorDevice && (major == IRP_MJ_CREATE || major == IRP_MJ_CLEANUP || major == IRP_MJ_CLOSE))
         return complete(irp, STATUS_SUCCESS);
     return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
