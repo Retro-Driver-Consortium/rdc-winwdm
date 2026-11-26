@@ -14,7 +14,7 @@ This release runs on:
 - Windows 95, through the loader in `WINWDM.386`.
 - Windows 3.1 and Windows for Workgroups 3.11 in 386 enhanced mode, as an experimental driver host.
 
-The optional NDIS 5 layer runs on Windows 95 and on Windows NT 3.1 to 4.0. Windows 3.0, the standard Windows 3.11 and WDM 1.20 are release 2 (below). Windows 98 and later carry their own WDM loader; rdc-winwdm is not required there (`AGENTS.md`, "Purpose").
+The optional NDIS 5 layer runs on Windows 95 and on Windows NT 3.1 to 4.0. Windows 3.0 and the standard Windows 3.11 are release 2 (below), and so is WDM 1.20 on Windows 3.x. Windows 98 and later carry their own WDM loader; rdc-winwdm is not required there for their own level (`AGENTS.md`, "Purpose"). Its WDM 1.20 supplement beside that loader, on Windows 98, 98 Second Edition, Millennium Edition and 2000, changes what a system reports only by the user's choice (below).
 
 ## What's new
 
@@ -59,7 +59,7 @@ The item below is a release-1 requirement that the maintainers made a blocker of
 ### Limits of the code
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that issue 0001 records is answered on Windows 95 OSR2 by a single reading; Windows 95 retail is still open for it (`docs/issues/0001-osr2-stops-before-init-complete.md`).
-- **WDM 1.20 is not in this release.** The driver host on NT reports WDM 1.10. Windows 95 reports WDM 1.0 to every driver and supplies the WDM 1.10 names separately.
+- **WDM 1.20 is reported only by the user's choice.** By default the driver host on NT reports WDM 1.10; Windows 95 reports WDM 1.0 to every driver and supplies the WDM 1.10 names separately; Windows 98 and 98 Second Edition report their own 1.0, Millennium Edition 1.05 and Windows 2000 1.10. With setup's **Report WDM 1.20 (approximate)**, or the setting `WdmApproximate`, the WDM 1.20 services a system lacks are added and WDM 1.20 is reported; some of those services are approximations that do less than Windows XP does ([install.md](install.md), [maximum-level.md](maximum-level.md)). On Windows 98, 98 Second Edition and Millennium Edition a few names wait on a reading of the system; until it is recorded, such a system keeps its own level with the option, and the option supplies its other names.
 - **The Windows 95 gateway is limited.** `METHOD_NEITHER` and overlapped controls are refused; `ReadFile` and `WriteFile` do not reach a hosted driver; each buffer is at most 256 KB; at most 8 controls run at once; and a control not completed in 30 seconds is cancelled (`docs/using/vmm-gateway.md`).
 - **The Windows 3.x host is limited.** It finds PCI devices only and gives them the resources the BIOS gave them. A driver that opens files, maps scattered pages of memory or uses structured exceptions does not start, or fails where it does so. Devices are not removed when Windows ends. No program can open a hosted driver (`docs/using/win3x-driver-host.md`).
 - **The NDIS layer is NDIS 5.0.** NDIS 5.1 is not implemented. NDIS 5 task offload, its Plug and Play and power OIDs, and WMI are not passed between the hosted miniport and the system; adapters stay at D0 and a miniport's wake-up capabilities are not offered. A stop and start of a device is seen by the system as a removal and a new arrival. The WPA and WPA2 supplicant planned with the NDIS layer is not in this release (`docs/using/ndis.md`).
@@ -71,7 +71,7 @@ The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decid
 
 - **The rest of Windows 3.x.** Windows 3.0 in 386 enhanced mode, and the standard Windows 3.11, with unchanged WDM 1.0 binaries started on each (`docs/roadmap-release-2.md`, task 2.3).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
-- **WDM 1.20 on every host** (`docs/roadmap-release-2.md`, task 1.5).
+- **WDM 1.20 on Windows 3.x** (`docs/roadmap-release-2.md`, task 1.5; question 420). Elsewhere WDM 1.20 is in this release, by the user's choice (above).
 - **NDIS on Windows 3.x:** the translator for Windows for Workgroups 3.11, and the full NDIS layer for Windows 3.0 in 386 enhanced mode and plain Windows 3.1 (task 6.3 in `docs/roadmap.md`; tasks 6.6 and 6.8 in `docs/roadmap-release-2.md`).
 
 The NDIS 5.1 level and the WPA and WPA2 supplicant planned with it are not part of this release either; the roadmap places neither in release 1 (task 6.9 in `docs/roadmap-release-2.md`; task 7.4 in `docs/roadmap.md`). The supplicant targets WPA and WPA2; a WPA3-only network cannot be joined through a hosted driver, and a network in WPA3 transition mode is joined over WPA2.
