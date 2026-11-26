@@ -31,6 +31,7 @@ static WKV_PROTOCOL proto;
 static int registrations, due, refuse_timer, heap_live, packet_live, buffer_live;
 static int request_mode, send_mode, open_pending, close_pending, wireless = 1;
 static unsigned long refuse_set;   /* a set of this OID answered NOT_SUPPORTED */
+static int pool_fail, pools_live;  /* pool_fail 1: the packet pool refused, 2: the buffer pool, 3: the registration */
 static int req_count, send_count, close_count, bind_count, unbind_count;
 static WKV_STATUS bind_status, unbind_status;
 static unsigned char permanent[6] = {2, 1, 2, 3, 4, 5};
@@ -43,6 +44,9 @@ typedef struct { int live, tokens, signals, waiting; pthread_cond_t cond; } SEM;
 static SEM sems[256];
 static unsigned long nsem;
 static int pause_signal, signal_paused, resume_signal;
+/* hold_tokens: a signal is counted but its token kept back until release_tokens, so that
+ * the drain finishes before any caller it woke runs. */
+static int hold_tokens, held[256];
 typedef struct { int live, fired; unsigned long ms; void *reference; } TIMER;
 static TIMER timers[256];
 static unsigned long ntimer;
@@ -138,9 +142,19 @@ void WkvSignalSemaphore(unsigned long h)
         pthread_cond_broadcast(&changed);
         while (!resume_signal) pthread_cond_wait(&changed, &model);
     }
-    CHECK(sems[h].live && sems[h].signals == 0 && sems[h].tokens == 0);
-    ++sems[h].signals; ++sems[h].tokens;
-    pthread_cond_signal(&sems[h].cond); pthread_mutex_unlock(&model);
+    CHECK(sems[h].live && sems[h].signals == 0 && sems[h].tokens == 0 && !held[h]);
+    ++sems[h].signals;
+    if (hold_tokens) held[h] = 1;
+    else { ++sems[h].tokens; pthread_cond_signal(&sems[h].cond); }
+    pthread_mutex_unlock(&model);
+}
+static void release_tokens(void)
+{
+    unsigned long h;
+    pthread_mutex_lock(&model); hold_tokens = 0;
+    for (h = 1; h <= nsem; ++h)
+        if (held[h]) { held[h] = 0; ++sems[h].tokens; pthread_cond_signal(&sems[h].cond); }
+    pthread_mutex_unlock(&model);
 }
 void WkvScheduleEvent(void)
 {
@@ -181,7 +195,9 @@ static void fire(unsigned long h)
 }
 void NdisRegisterProtocol(WKV_STATUS *s, WKV_HANDLE *p, WKV_PROTOCOL *c, unsigned n)
 {
-    outside(); CHECK(n == sizeof(*c)); ++registrations; proto = *c; *s = 0; *p = &proto;
+    outside(); CHECK(n == sizeof(*c));
+    if (pool_fail == 3) { *s = WKN_FAILURE; return; }
+    ++registrations; proto = *c; *s = 0; *p = &proto;
 }
 void NdisOpenAdapter(WKV_STATUS *s, WKV_STATUS *error, WKV_HANDLE *binding, unsigned *selected,
     unsigned long *media, unsigned count, WKV_HANDLE protocol, WKV_HANDLE context, WKV_STRING *name,
@@ -213,6 +229,7 @@ static WKV_STATUS answer(WKV_REQUEST *r)
     else if (r->Oid == WKN_OID_802_11_BSSID || r->Oid == WKN_OID_802_11_SSID) {
         if (!wireless) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
         if (wireless == 2 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_FAILURE; }
+        if (wireless == 3 && r->Oid == WKN_OID_802_11_BSSID) { r->BytesDone = 0; return WKN_NOT_SUPPORTED; }
         if (r->Oid == WKN_OID_802_11_SSID) { memset(r->InformationBuffer, 0x39, 36); r->BytesDone = 36; return 0; }
     }
     if (n > r->InformationBufferLength) n = r->InformationBufferLength;
@@ -255,9 +272,19 @@ void NdisSend(WKV_STATUS *s, WKV_HANDLE binding, void *packet)
     if (mode == 2) { proto.SendComplete(b->context, packet, 0); *s = WKN_PENDING; }
 }
 void NdisAllocatePacketPool(WKV_STATUS *s, WKV_HANDLE *p, unsigned n, unsigned r)
-{ outside(); CHECK(n == 64 && r == 16); *p = (void *)1; *s = 0; }
+{
+    outside(); CHECK(n == 64 && r == 16);
+    if (pool_fail == 1) { *s = WKN_RESOURCES; return; }
+    *p = (void *)1; *s = 0; ++pools_live;
+}
 void NdisAllocateBufferPool(WKV_STATUS *s, WKV_HANDLE *p, unsigned n)
-{ outside(); CHECK(n == 64); *p = (void *)2; *s = 0; }
+{
+    outside(); CHECK(n == 64);
+    if (pool_fail == 2) { *s = WKN_RESOURCES; return; }
+    *p = (void *)2; *s = 0; ++pools_live;
+}
+WKV_STATUS NdisFreePacketPool(WKV_HANDLE p) { outside(); CHECK(p == (void *)1); --pools_live; return 0; }
+WKV_STATUS NdisFreeBufferPool(WKV_HANDLE p) { outside(); CHECK(p == (void *)2); --pools_live; return 0; }
 void NdisAllocatePacket(WKV_STATUS *s, void **p, WKV_HANDLE pool)
 { outside(); CHECK(pool == (void *)1); *p = allocate(128, 1); *(void **)*p = (void *)7; *s = 0; }
 /* A packet goes back to its pool with no buffer chained (wknwpav.c's freeOp,
@@ -432,14 +459,18 @@ static void bind_not_wireless(void)
     CALL c; int before; CHECK(WkvInit()); wireless = 0; bind_adapter(0);
     CHECK(bind_status == WKN_NOT_SUPPORTED && close_count == 1);
     list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 0);
-    CHECK(req_count == 2); clean();
+    CHECK(req_count == 3 && requests[2].oid == WKN_OID_802_11_SSID); clean();
     /* An inconclusive BSSID must try the SSID, with its full structure. */
     wireless = 2; bind_adapter(0); CHECK(bind_status == 0);
-    CHECK(requests[4].oid == WKN_OID_802_11_SSID && requests[4].length == 36); clean();
+    CHECK(requests[5].oid == WKN_OID_802_11_SSID && requests[5].length == 36); clean();
+    /* A BSSID not supported but an SSID answered: an 802.11 adapter. */
+    wireless = 3; bind_adapter(0); CHECK(bind_status == 0);
+    list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 2);
+    CHECK(((WKN_WPA_ADAPTER *)(((WKN_WPA_LIST_REPLY *)c.out) + 1))[1].Wireless == WKN_WPA_YES); clean();
     /* A refused look-ahead: frames past the miniport's own are not kept. */
     wireless = 1; refuse_set = 0x1010f; before = close_count; bind_adapter(0);
     CHECK(bind_status == WKN_NOT_SUPPORTED && close_count == before + 1);
-    list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 1); refuse_set = 0; clean();
+    list(&c, 8); CHECK(((WKN_WPA_LIST_REPLY *)c.out)->Total == 2); refuse_set = 0; clean();
 }
 static void open_attach(void)
 {
@@ -530,6 +561,55 @@ static void abandoned(void)
     complete(0, 0); join(&s); CHECK(result(&s) == WKN_WPA_OK);
     CHECK(req_count == before && heap_live == base);
     finish_session();
+}
+/* The caller's time runs out while its set is held, and the send ahead of
+ * it settles before the caller has resumed: the set is still not given. */
+static void abandoned_late(void)
+{
+    CALL s, q; int before;
+    void *reference;
+    setup(); send_mode = 1; send_call(&s, 1); start(&s); blocked(&s);
+    before = req_count; query(&q, 1, 1, 1); start(&q); blocked(&q);
+    pthread_mutex_lock(&model);
+    reference = timers[q.timer].reference; timers[q.timer].live = 0; timers[q.timer].fired = 1;
+    pthread_mutex_unlock(&model);
+    pthread_mutex_lock(&model); hold_tokens = 1; pthread_mutex_unlock(&model);
+    WkvOnTimeOut(reference);                  /* no event run yet: the caller still blocked */
+    complete_only(0, 0); events();            /* the drain done, neither caller resumed */
+    CHECK(req_count == before);
+    release_tokens(); join(&s); join(&q);
+    CHECK(result(&q) == WKN_WPA_TIMED_OUT && result(&s) == WKN_WPA_OK && req_count == before);
+    finish_session();
+}
+/* A set released for giving, then a reset (and a failed one) before the
+ * event gives it: answered RESETTING, never given. */
+static void reset_before_give(void)
+{
+    CALL s, q; int before, k; unsigned long failure = WKN_FAILURE;
+    for (k = 0; k < 2; ++k) {
+        if (!k) setup(); else { CHECK(WkvInit()); bind_adapter(0); attach(2, open_session(1, 1, 0), 0); }
+        send_mode = 1; send_call(&s, 1); start(&s); blocked(&s);
+        before = req_count; query(&q, 1, 1, 1); start(&q); blocked(&q);
+        complete_only(npending - 1, 0);
+        proto.Status(binds[nbinds - 1].context, WKN_RESET_START, NULL, 0);
+        if (k) proto.Status(binds[nbinds - 1].context, WKN_RESET_END, &failure, 4);
+        events(); join(&s); join(&q);
+        CHECK(result(&q) == WKN_WPA_RESETTING && req_count == before);
+        close_handle(1); close_handle(2); unbind(&binds[nbinds - 1]); clean();
+    }
+}
+/* A start that fails part way gives back what it took. */
+static void init_failure(void)
+{
+    int k;
+    for (k = 1; k <= 3; ++k) {
+        pid_t pid = fork();
+        if (!pid) {
+            pool_fail = k; CHECK(!WkvInit()); CHECK(pools_live == 0 && registrations == 0);
+            _exit(failures ? 1 : 0);
+        }
+        { int status; waitpid(pid, &status, 0); CHECK(WIFEXITED(status) && !WEXITSTATUS(status)); }
+    }
 }
 /* An unbind while the binding's own steps are still out: the close waits
  * for them, then the bind is completed as failed and the unbind too. */
@@ -707,7 +787,9 @@ static const SCENARIO scenarios[] = {
     {"timeout-detached", timeout_detached}, {"fence", fence}, {"epoch-purge", epoch_purge},
     {"wait", wait_test}, {"reset", reset_test}, {"close-with-work-out", close_work},
     {"unbind-with-work-out", unbind_work}, {"deserialized", deserialized}, {"list-order", list_order},
-    {"abandoned-held-set", abandoned}, {"unbind-during-bind", unbind_early}
+    {"abandoned-held-set", abandoned}, {"unbind-during-bind", unbind_early},
+    {"abandoned-before-resume", abandoned_late}, {"reset-before-give", reset_before_give},
+    {"init-failure", init_failure}
 };
 int main(void)
 {

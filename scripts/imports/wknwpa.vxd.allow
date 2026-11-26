@@ -14,10 +14,12 @@ vxd-0001!004f   _HeapAllocate(bytes, flags)
 vxd-0001!0051   _HeapFree(address, flags)
 vxd-0001!0131   Signal_Semaphore_No_Switch
 vxd-0028!0016   NdisAllocatePacketPool
+vxd-0028!0017   NdisFreePacketPool
 vxd-0028!0018   NdisAllocatePacket
 vxd-0028!0019   NdisReinitializePacket
 vxd-0028!001a   NdisFreePacket
 vxd-0028!001c   NdisAllocateBufferPool
+vxd-0028!001d   NdisFreeBufferPool
 vxd-0028!001e   NdisAllocateBuffer
 vxd-0028!0020   NdisFreeBuffer
 vxd-0028!0023   NdisChainBufferAtFront

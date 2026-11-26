@@ -218,10 +218,12 @@ global %1
 %endmacro
 
 NDISJMP _NdisAllocatePacketPool@16, 16h   ; NdisAllocatePacketPool
+NDISJMP _NdisFreePacketPool@4, 17h        ; NdisFreePacketPool
 NDISJMP _NdisAllocatePacket@12, 18h       ; NdisAllocatePacket
 NDISJMP _NdisReinitializePacket@4, 19h    ; NdisReinitializePacket
 NDISJMP _NdisFreePacket@4, 1Ah            ; NdisFreePacket
 NDISJMP _NdisAllocateBufferPool@12, 1Ch   ; NdisAllocateBufferPool
+NDISJMP _NdisFreeBufferPool@4, 1Dh        ; NdisFreeBufferPool
 NDISJMP _NdisAllocateBuffer@20, 1Eh       ; NdisAllocateBuffer
 NDISJMP _NdisFreeBuffer@4, 20h            ; NdisFreeBuffer
 NDISJMP _NdisChainBufferAtFront@8, 23h    ; NdisChainBufferAtFront

@@ -9,9 +9,9 @@ What was run for `WKNWPA.VXD` (design record 0036, section 3.3, "The VxD transpo
 - `src/ndis/wknwpav.c` and `wknwpav.h`: an NDIS 3.1 protocol of the Windows 98 DDK's packet sample's form (`src/net/ndis3/packet`, read for facts only), bound to 802.3 adapters that answer `OID_802_11_BSSID` or `OID_802_11_SSID`, with the controls of `src/include/wknwpaif.h` through `W32_DEVICEIOCONTROL` on `\\.\WKNWPA.VXD`; the session's rules are `src/ndis/wknwpa.c`'s.
 - `src/ndis/wknwpavx.asm`: the descriptor block (VMM.INC's `VxD_Desc_Block`, `PROTOCOL_Init_Order` of NETVXD.INC), the control procedure, the callbacks of the global event and the time-outs, and the calls of the VMM and of NDIS.VXD by `int 20h`, NDIS.VXD's numbers being their places in NDIS.INC's service table.
 - `src/ndis/wknwpa.inf`: the protocol's INF for the Network Control Panel, of the form of the sample's `VPACKET.INF`, its strings drafts.
-- The binding asks, one at a time, its permanent address, `OID_802_11_BSSID` (then `OID_802_11_SSID` when the first is inconclusive), its current address and name, sets its look-ahead to 512 bytes and its packet filter to directed frames; an adapter that answers "not supported" to both 802.11 OIDs, or refuses the look-ahead or the filter, is not bound. A frame not whole in the look-ahead is counted lost (`WkWpaLost`).
-- Every handler of NDIS's only updates the records with interrupts off and schedules the door's global event; semaphores are signalled (`Signal_Semaphore_No_Switch`), held requests given and records freed by that event or by a control's own thread. NDIS is never called with interrupts off.
-- A request held behind the send fence whose caller timed out is never given to NDIS afterwards; one already with NDIS is kept until NDIS completes it.
+- The binding asks, one at a time, its permanent address, `OID_802_11_BSSID` (then `OID_802_11_SSID` whenever the first does not show an 802.11 adapter), its current address and name, sets its look-ahead to 512 bytes and its packet filter to directed frames; an adapter that answers "not supported" to both 802.11 OIDs, or refuses the look-ahead or the filter, is not bound. A frame not whole in the look-ahead is counted lost (`WkWpaLost`).
+- Every completion, receive, status and unbind handler only updates the records with interrupts off and schedules the door's global event (the bind handler also opens the adapter, with interrupts on); semaphores are signalled (`Signal_Semaphore_No_Switch`), held requests given and records freed by that event or by a control's own thread. NDIS is never called with interrupts off.
+- A request held behind the send fence whose caller timed out is never given to NDIS afterwards; one already with NDIS is kept until NDIS completes it. A held request whose turn comes after a reset or a withdrawal is answered "resetting" or "withdrawn", not given.
 
 ## Assumptions not read
 
@@ -23,11 +23,11 @@ What was run for `WKNWPA.VXD` (design record 0036, section 3.3, "The VxD transpo
 
 ## Host test: `src/qa/wknwpav_test.c`
 
-The door's C and the session's over a model NDIS.VXD and VMM: a model lock that fails a check when it is taken twice or held across a call of NDIS, a semaphore, the heap or a time-out's setting; counting semaphores, each to be signalled once per wait; events and time-outs run only when the test says; requests and sends answered at once, pending or completed inside the call; every record, packet and buffer counted back. 16 scenarios: register, bind-wireless, bind-not-wireless (and a refused look-ahead), open-attach, query-set-at-once-pending-inside, timeout-detached, fence, epoch-purge, wait, reset, close-with-work-out, unbind-with-work-out, deserialized, list-order, abandoned-held-set, unbind-during-bind.
+The door's C and the session's over a model NDIS.VXD and VMM: a model lock that fails a check when it is taken twice or held across a call of NDIS, a semaphore, the heap or a time-out's setting; counting semaphores, each to be signalled once per wait; events and time-outs run only when the test says; requests and sends answered at once, pending or completed inside the call; every record, packet and buffer counted back. 19 scenarios: register, bind-wireless, bind-not-wireless (and a refused look-ahead), open-attach, query-set-at-once-pending-inside, timeout-detached, fence, epoch-purge, wait, reset, close-with-work-out, unbind-with-work-out, deserialized, list-order, abandoned-held-set, unbind-during-bind, abandoned-before-resume, reset-before-give, init-failure.
 
 ```
 make build/wknwpav_test && ./build/wknwpav_test
-wknwpav_test: 9390 checks, 0 failures
+wknwpav_test: 10465 checks, 0 failures
 ```
 
 WSL gcc, `-Wall -Wextra -Werror -pthread`.
@@ -37,12 +37,12 @@ WSL gcc, `-Wall -Wextra -Werror -pthread`.
 `make wpavxd-alter`: each copy changes one rule of `wknwpav.c` in a copy of `src/ndis` and must fail the test.
 
 ```
-wknwpav_alter: 21 altered copies, 21 caught
+wknwpav_alter: 25 altered copies, 25 caught
 ```
 
 ## Build and imports
 
-`python src/installer/build_msvc.py wpavxd` with MSVC 6.0, NASM and JWlink (`format windows vxd dynamic`): exit 0. `scripts/check-imports.py` on the image: 24 services, list `scripts/imports/wknwpa.vxd.allow`, 0 failed.
+`python src/installer/build_msvc.py wpavxd` with MSVC 6.0, NASM and JWlink (`format windows vxd dynamic`): exit 0. `scripts/check-imports.py` on the image: 26 services, list `scripts/imports/wknwpa.vxd.allow`, 0 failed.
 
 ## Not run
 

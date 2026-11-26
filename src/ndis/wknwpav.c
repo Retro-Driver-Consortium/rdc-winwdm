@@ -17,8 +17,9 @@
  * processor. NDIS is never called with it held: a deserialized miniport may
  * complete inside the call, and the completion takes it. The contexts NDIS
  * calls a protocol's handlers in are not documented for these systems, so a
- * handler only updates the records under the lock and schedules the door's
- * global event (Schedule_Global_Event, an asynchronous service); the
+ * completion, receive, status or unbind handler only updates the records
+ * under the lock and schedules the door's global event (the bind handler
+ * also opens the adapter, with no lock held) (Schedule_Global_Event, an asynchronous service); the
  * semaphores are signalled, the held requests given, the binding's own steps
  * run and the records freed by drain(), from that event or from a control's
  * own thread, never from a handler. A blocked caller's WAITER is on its own
@@ -348,7 +349,7 @@ static void issueRequest(int index, OP *op)
  * when its session, its epoch or its adapter has gone meanwhile. */
 static void giveSessionRequest(OP *op)
 {
-    unsigned long flags = WkvLock();
+    unsigned long flags = WkvLock(), admit = WKN_WPA_OK;
     SESSION *s = sessionOfLocked(op->Generation);
     int index = -1;
     if (!s) {
@@ -357,15 +358,18 @@ static void giveSessionRequest(OP *op)
         WkWpaRequestSettled(s->Pure, &op->Req);
         finishLocked(op, WKN_WPA_EPOCH_ENDED);
         releaseHeldLocked(s);
-    } else if (op->Abandoned) {
-        /* Its caller was answered "timed out" while it was held: NDIS never
-         * saw it, so it is not given behind the caller's back. */
+    } else if (op->Abandoned || (op->Waiter && op->Waiter->TimedOut)) {
+        /* Its caller's time ran out while it was held: NDIS never saw it, so
+         * it is not given behind the caller's back, and the caller, resumed
+         * or not, is answered "timed out". */
         WkWpaRequestSettled(s->Pure, &op->Req);
         finishLocked(op, WKN_WPA_TIMED_OUT);
         releaseHeldLocked(s);
-    } else if (s->Binding < 0 || bindings[s->Binding].State != B_LIVE) {
+    } else if ((admit = WkWpaAdmit(s->Pure)) != WKN_WPA_OK ||
+               s->Binding < 0 || bindings[s->Binding].State != B_LIVE) {
+        /* A reset or a withdrawal since it was held. */
         WkWpaRequestSettled(s->Pure, &op->Req);
-        finishLocked(op, WKN_WPA_WITHDRAWN);
+        finishLocked(op, admit != WKN_WPA_OK ? admit : WKN_WPA_WITHDRAWN);
         releaseHeldLocked(s);
     } else {
         index = s->Binding;
@@ -396,13 +400,17 @@ static void ownDoneLocked(BINDING *b, OP *op)
         break;
     case S_BSSID:
     case S_SSID:
+        /* The SSID asked whenever the BSSID did not show an 802.11 adapter;
+         * refused only when both answer that it is none. */
         w = WkWpaWireless(b->Step == S_BSSID ? WKN_OID_802_11_BSSID : WKN_OID_802_11_SSID, op->Status, op->Done);
-        if (w == WKN_WPA_UNKNOWN && b->Step == S_BSSID) {
+        if (b->Step == S_BSSID && w != WKN_WPA_YES) {
+            b->Wireless = w;
             b->Step = S_SSID;
-        } else if (w == WKN_WPA_NO) {
+        } else if (b->Step == S_SSID && w == WKN_WPA_NO && b->Wireless == WKN_WPA_NO) {
             b->Failure = WKN_NOT_SUPPORTED;     /* no 802.11 adapter: not this protocol's */
             b->Step = S_FAIL;
         } else {
+            if (w == WKN_WPA_NO) w = WKN_WPA_UNKNOWN;   /* the BSSID's answer was not "no" */
             b->Wireless = w;
             b->Step = S_CURRENT;
         }
@@ -1340,7 +1348,10 @@ int WKV_API WkvInit(void)
     NdisAllocatePacketPool(&st, &packetPool, POOL, 16);
     if (st != WKN_SUCCESS) return 0;
     NdisAllocateBufferPool(&st, &bufferPool, POOL);
-    if (st != WKN_SUCCESS) return 0;
+    if (st != WKN_SUCCESS) {
+        NdisFreePacketPool(packetPool);
+        return 0;
+    }
     zero(&c, sizeof(c));
     c.MajorNdisVersion = 3;
     c.MinorNdisVersion = 10;
@@ -1361,6 +1372,11 @@ int WKV_API WkvInit(void)
     c.Name.MaximumLength = 7;
     c.Name.Buffer = name;
     NdisRegisterProtocol(&st, &protocol, &c, sizeof(c));
-    startResult = st == WKN_SUCCESS;
+    if (st != WKN_SUCCESS) {
+        NdisFreeBufferPool(bufferPool);
+        NdisFreePacketPool(packetPool);
+        return 0;
+    }
+    startResult = 1;
     return startResult;
 }

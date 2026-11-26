@@ -127,6 +127,8 @@ void WKV_API NdisCloseAdapter(WKV_STATUS *status, WKV_HANDLE binding);
 void WKV_API NdisSend(WKV_STATUS *status, WKV_HANDLE binding, void *packet);
 void WKV_API NdisRequest(WKV_STATUS *status, WKV_HANDLE binding, WKV_REQUEST *request);
 void WKV_API NdisAllocatePacketPool(WKV_STATUS *status, WKV_HANDLE *pool, unsigned descriptors, unsigned reserved);
+WKV_STATUS WKV_API NdisFreePacketPool(WKV_HANDLE pool);
+WKV_STATUS WKV_API NdisFreeBufferPool(WKV_HANDLE pool);
 void WKV_API NdisAllocatePacket(WKV_STATUS *status, void **packet, WKV_HANDLE pool);
 void WKV_API NdisReinitializePacket(void *packet);
 void WKV_API NdisFreePacket(void *packet);
