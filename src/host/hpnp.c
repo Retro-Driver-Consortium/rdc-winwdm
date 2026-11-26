@@ -2078,7 +2078,7 @@ static ULONG stateAt(LONG index, BOOLEAN isReservation)
 
 static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
 {
-    ULONG at[3], key = locationOf(r->Bus, r->Device, r->Function), why, count = 0, bytes = 0, numbers, flags;
+    ULONG at[3], key = locationOf(r->Bus, r->Device, r->Function), why, count = 0, bytes = 0, numbers, flags, got;
     WH_PUB_FACTS f;
     WH_PUB_CONFIG config;
     WH_PUB_BAR bars[6];
@@ -2091,7 +2091,14 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     KIRQL old;
     at[0] = r->Bus; at[1] = r->Device; at[2] = r->Function;
     probe = WhAlloc(NonPagedPool, sizeof(*probe));
-    if (!probe) return WK_PCIPUB_WHY_NO_PDO;
+    if (!probe) {
+        /* Refused before anything is reserved: the state as it is. */
+        KeAcquireSpinLock(&publicationLock, &old);
+        index = entryAt(key, &isReservation);
+        r->State = stateAt(index, isReservation);
+        KeReleaseSpinLock(&publicationLock, old);
+        return WK_PCIPUB_WHY_NO_PDO;
+    }
     WhZero(probe, sizeof(*probe));
     WhZero(&f, sizeof(f));
     /* Check 1: the bridge (its Started under the lock) and the range. */
@@ -2122,7 +2129,8 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     }
     /* Checks 3 to 7, on what the function reads now. */
     if (!why) {
-        if (configRead(r->Bus, r->Device, r->Function, probe->Config, 0, 256) < 64) f.Dword0 = 0xffffffffUL;
+        got = configRead(r->Bus, r->Device, r->Function, probe->Config, 0, 256);
+        if (got < 64) f.Dword0 = 0xffffffffUL;
         else {
             WhCopy(&f.Dword0, probe->Config, 4);
             f.Header = probe->Config[0x0e];
@@ -2135,6 +2143,9 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
                                           (ULONG)probe->Config[0x0b] << 16 | (ULONG)probe->Config[0x0a] << 8 | probe->Config[0x09]);
         }
         why = WhPubCheck(&f, r->Bus, r->Identity);
+        /* A function that answers but not with its whole configuration
+         * space is not cached half read (record 0037, section 3.4). */
+        if (!why && got < 256) why = WK_PCIPUB_WHY_CONFIG;
     }
     /* Check 8, the BARs, with interrupts masked as the walk sizes. */
     if (!why) {
