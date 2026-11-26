@@ -99,3 +99,11 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 # Libraries for the loader (docs/design/0020-vmm-module-lookup.md, section 5).
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+
+# One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).
+CHECK_TESTS += build/wdm_shutdown_test
+CHECK_SELFTESTS += qa/vmm_entry_test.py
+build/wdm_shutdown_test: qa/wdm_shutdown_test.c kernel/wdmshutdown.h host/hruntime.h kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $< -o $@
+# Rebuild users of the scheduler when its shared policy changes.
+$(VMM2_TESTS): kernel/wdmshutdown.h

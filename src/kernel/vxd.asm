@@ -15,6 +15,7 @@ extern _WkVxdLoad                  ; test builds only (design record 0029, secti
 extern _WkPeldrProbe               ; the probe of design record 0039, step 0 (qa/pldrprobe.c)
 %endif
 extern _WkStage2Init, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkSchedDestroyThread
 extern _WkStage2Control
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
@@ -45,6 +46,8 @@ control:
     ret
 
 control_body:
+    cmp eax, 21h                   ; DESTROY_THREAD, EDI is the thread handle (VMM.INC)
+    je .destroy_thread
     cmp eax, 23h                   ; W32_DEVICEIOCONTROL (Windows 9x)
     je .ioctl
     cmp eax, 5                     ; System_Exit
@@ -77,6 +80,15 @@ control_body:
     call stage2_start
     popad
 .ok:
+    clc
+    ret
+.destroy_thread:
+    pushad
+    cld
+    push edi
+    call _WkSchedDestroyThread
+    add esp, 4
+    popad
     clc
     ret
 .complete:

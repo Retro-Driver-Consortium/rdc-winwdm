@@ -41,6 +41,7 @@ vxd-0001!011f   _PageDecommit(page, count, flags)
 vxd-0001!0128   _PageCommitPhys(page, count, physical page, flags)
 vxd-0001!0131   Signal_Semaphore_No_Switch
 vxd-0001!0146   Get_DDB: ECX = DDB or 0
+vxd-0001!0108   Get_Cur_Thread_Handle: EDI (Windows 95 only)
 vxd-0001!0148   _RegOpenKey
 vxd-0001!0149   _RegCloseKey
 vxd-0001!014a   _RegCreateKey

@@ -8,6 +8,7 @@
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[];
+BOOLEAN WhRuntimeAvailable(VOID);
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -57,6 +58,7 @@ PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
+        if (!WhStrICmp(name, "KeQueryRuntimeThread") && !WhRuntimeAvailable()) return NULL;
         if ((p = lookup(WhKernelOverride, name))) return p;
         if ((p = lookup(WhMdlOverride, name))) return p;      /* hwdm.c: advanced MDLs put back */
         /* The cache's three names are the host's always, never mixed with a

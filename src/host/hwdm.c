@@ -7,6 +7,8 @@
  */
 #include "host.h"
 #include "hpure.h"
+#include "hruntime.h"
+#include "../kernel/wdmshutdown.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmsd.h"
@@ -214,6 +216,81 @@ static void noticesTell(void *context)
 }
 static const WH_OWN_THREAD_OPS noticesOps = { NULL, ownReference, noticesTell, ownWaitObject, ownWaitHandle, ownClose };
 
+static ULONG runtimeAt;
+BOOLEAN WhRuntimeAvailable(VOID) { return runtimeAt != 0; }
+static ULONG NTAPI keQueryRuntimeThread(PKTHREAD thread, PULONG user)
+{
+    return WhRuntimeRead(thread, runtimeAt, user);
+}
+
+typedef VOID (NTAPI *SHUTDOWN_TICK)(PLARGE_INTEGER);
+typedef PVOID (NTAPI *SHUTDOWN_SELF)(VOID);
+typedef NTSTATUS (NTAPI *SHUTDOWN_WAIT)(ULONG, PVOID *, WAIT_TYPE, KWAIT_REASON,
+    KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER, PKWAIT_BLOCK);
+static SHUTDOWN_TICK shutdownTick;
+static SHUTDOWN_SELF shutdownSelf;
+static SHUTDOWN_WAIT shutdownWaitAll;
+static WK_SHUTDOWN shutdownState;
+static KEVENT shutdownEvent;
+static KSPIN_LOCK shutdownLock;
+static PVOID shutdownAllocate(SIZE_T bytes) { return WhAlloc(NonPagedPool, bytes); }
+static ULONG shutdownAcquire(VOID)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&shutdownLock, &old);
+    return old;
+}
+static VOID shutdownRelease(ULONG old) { KeReleaseSpinLock(&shutdownLock, (KIRQL)old); }
+static VOID shutdownReference(PVOID object)
+{
+    ObReferenceObjectByPointer(object, 0, NULL, KernelMode);
+}
+static VOID shutdownDereference(PVOID object) { ObDereferenceObject(object); }
+static ULONGLONG shutdownNow(VOID)
+{
+    LARGE_INTEGER ticks;
+    /* The tick count where the kernel exports it (it does not move back);
+     * the system time otherwise, in the same 100 ns units. */
+    if (!shutdownTick) {
+        KeQuerySystemTime(&ticks);
+        return (ULONGLONG)ticks.QuadPart;
+    }
+    shutdownTick(&ticks);
+    return (ULONGLONG)ticks.QuadPart * KeQueryTimeIncrement();
+}
+static VOID shutdownSignal(VOID) { KeSetEvent(&shutdownEvent, IO_NO_INCREMENT, FALSE); }
+static VOID shutdownWait(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
+{
+    KWAIT_BLOCK blocks[64];
+    shutdownWaitAll(count, objects, WaitAll, Executive, KernelMode, FALSE, timeout, blocks);
+}
+static BOOLEAN shutdownEnded(PVOID thread)
+{
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    return KeWaitForSingleObject(thread, Executive, KernelMode, FALSE, &zero) == STATUS_SUCCESS;
+}
+static VOID shutdownLog(PVOID thread) { WhLog("host: shutdown thread %p did not end\n", thread); }
+static const WK_SHUTDOWN_OPS shutdownOps = {
+    shutdownAllocate, WhFree, shutdownAcquire, shutdownRelease,
+    shutdownReference, shutdownDereference, shutdownNow,
+    shutdownSignal, shutdownWait, shutdownEnded, shutdownLog
+};
+static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
+{
+    NTSTATUS status;
+    if (event) *event = NULL;
+    if (!shutdownSelf || !shutdownWaitAll) return STATUS_NOT_IMPLEMENTED;
+    status = WkShutdownRequest(&shutdownState, &shutdownOps, shutdownSelf());
+    if (NT_SUCCESS(status) && event) *event = &shutdownEvent;
+    return status;
+}
+VOID WhShutdownEvents(VOID)
+{
+    if (shutdownSelf && shutdownWaitAll)
+        WkShutdownBegin(&shutdownState, &shutdownOps, shutdownSelf());
+}
+
 /* At the host's start, before any hosted driver is loaded. */
 NTSTATUS WhWdmInit(VOID)
 {
@@ -222,6 +299,12 @@ NTSTATUS WhWdmInit(VOID)
     HANDLE handle;
     NTSTATUS status;
     ULONG i;
+    runtimeAt = WhRuntimeOffset(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
+    KeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
+    KeInitializeSpinLock(&shutdownLock);
+    shutdownSelf = (SHUTDOWN_SELF)WhSystemRoutine("KeGetCurrentThread");
+    shutdownTick = (SHUTDOWN_TICK)WhSystemRoutine("KeQueryTickCount");
+    shutdownWaitAll = (SHUTDOWN_WAIT)WhSystemRoutine("KeWaitForMultipleObjects");
     waitHandle = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
         if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
@@ -603,6 +686,8 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("IoReleaseRemoveLockAndWaitEx", WkIoReleaseRemoveLockAndWaitEx),
     E("IoReuseIrp", WkIoReuseIrp),
     E("ExGetPreviousMode", exGetPreviousMode),
+    E("PoRequestShutdownEvent", poRequestShutdownEvent),
+    E("KeQueryRuntimeThread", keQueryRuntimeThread),
     E("KeQueryPriorityThread", keQueryPriorityThread),
     E("RtlRaiseException", rtlRaiseException),
     E("MmProbeAndLockProcessPages", mmProbeAndLockProcessPages),

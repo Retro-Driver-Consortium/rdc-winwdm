@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "wdmshutdown.h"
 
 /* Header.Type values (the DDK's KOBJECTS). */
 #define WK_TYPE_EVENT_NOTIFICATION 0
@@ -62,8 +63,21 @@ static LIST_ENTRY dpcQueue;
 static LIST_ENTRY timerList;
 static LIST_ENTRY readyQueue;
 static WK_THREAD *current;
-static PVOID passContext;
+static PVOID passContext, passCaller;
+static VOID passEntry(VOID);
+
+typedef struct _WK_ENTRY_STACK {
+    struct _WK_ENTRY_STACK *Next;
+    ULONG_PTR Id;
+    ULONG Depth;
+    PVOID Context, Caller;
+    ULONG (*Action)(PVOID);
+    PVOID Argument;
+    ULONG Result;
+} WK_ENTRY_STACK;
+static WK_ENTRY_STACK *entryStacks;
 static BOOLEAN inPass;
+static ULONG_PTR passThread;             /* the VMM thread in the pass */
 static BOOLEAN initialized;
 static WK_THREAD systemThread;         /* KeGetCurrentThread outside WINWDM threads */
 
@@ -1038,19 +1052,24 @@ VOID WkSchedInitialize(VOID)
     systemThread.Blocks = systemThread.Inline;
     systemThread.Priority = 8;
     WkIrql = PASSIVE_LEVEL;
-    passContext = WkPlatNewContext(0, NULL);
+    passCaller = WkPlatNewContext(0, NULL);
+    passContext = WkPlatNewContext(WK_THREAD_STACK, passEntry);
+    if (!passCaller || !passContext) {
+        WkPlatFreeContext(passCaller);
+        WkPlatFreeContext(passContext);
+        WkPlatDebug("WINWDM: no dispatch stack\r\n");
+        return;
+    }
     initialized = TRUE;
     WvKeInitializeEvent(&workEvent, SynchronizationEvent, FALSE);
     WkSchedCreateThread(workThread, NULL, NULL);
     updateTickCount();
 }
 
-VOID WkSchedPass(VOID)
+static VOID passBody(VOID)
 {
     ULONG slices = 0, passStart, inSlices = 0;
     BOOLEAN work = TRUE;
-    if (!initialized || inPass) return;
-    inPass = TRUE;
     passStart = WkPlatMilliseconds();
     updateTickCount();
     while (work && slices < WK_PASS_SLICES) {
@@ -1079,9 +1098,138 @@ VOID WkSchedPass(VOID)
         }
     }
     systemThread.RunMilliseconds += WkPlatMilliseconds() - passStart - inSlices;
-    inPass = FALSE;
     if (!listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
         WkPlatRequestPass();
+}
+
+static VOID passEntry(VOID)
+{
+    for (;;) {
+        passBody();
+        WkPlatSwitch(passContext, passCaller);
+    }
+}
+
+VOID WkSchedPass(VOID)
+{
+    if (!initialized || inPass) return;
+    inPass = TRUE;
+    passThread = WkPlatCurrentThread();
+    WkPlatSwitch(passCaller, passContext);
+    inPass = FALSE;
+}
+
+static WK_ENTRY_STACK *findEntry(ULONG_PTR id)
+{
+    WK_ENTRY_STACK *entry;
+    for (entry = entryStacks; entry && entry->Id != id; entry = entry->Next) ;
+    return entry;
+}
+
+/* Each backend stack's own routine: its record is that of the VMM thread
+ * that first switched here, the only one that ever switches here. */
+static VOID gatewayEntry(VOID)
+{
+    ULONG token = WkPlatDisable();
+    WK_ENTRY_STACK *entry = findEntry(WkPlatCurrentThread());
+    WkPlatRestore(token);
+    for (;;) {
+        entry->Result = entry->Action(entry->Argument);
+        WkPlatSwitch(entry->Context, entry->Caller);
+    }
+}
+
+/* The VMM can switch to another caller while a gateway waits on a VMM
+ * semaphore. Its stack and return context therefore belong to its thread,
+ * not to a global gateway invocation (record 0040, 3.3). */
+ULONG WkSchedEntry(ULONG (*action)(PVOID), PVOID argument)
+{
+    ULONG token = WkPlatDisable(), result;
+    ULONG_PTR id = WkPlatCurrentThread();
+    WK_ENTRY_STACK *entry = findEntry(id);
+    WkPlatRestore(token);
+    if (!entry) {
+        /* Made unmasked: only this VMM thread adds a record of its handle,
+         * and DESTROY_THREAD comes for the handle only once it is gone. */
+        entry = WkPoolAllocate(sizeof(*entry));
+        if (entry) {
+            entry->Context = WkPlatNewContext(WK_THREAD_STACK, gatewayEntry);
+            entry->Caller = WkPlatNewContext(0, NULL);
+            if (!entry->Context || !entry->Caller) {
+                WkPlatFreeContext(entry->Context);
+                WkPlatFreeContext(entry->Caller);
+                WkPoolFree(entry);
+                entry = NULL;
+            }
+        }
+        if (!entry) {
+            WkPlatDebug("WINWDM: no gateway stack\r\n");
+            return (ULONG)STATUS_INSUFFICIENT_RESOURCES;
+        }
+        entry->Id = id;
+        entry->Depth = 0;
+        token = WkPlatDisable();
+        entry->Next = entryStacks;
+        entryStacks = entry;
+        WkPlatRestore(token);
+    }
+    token = WkPlatDisable();
+    if (entry->Depth++) {
+        WkPlatRestore(token);
+        result = action(argument);
+    } else {
+        entry->Action = action;
+        entry->Argument = argument;
+        WkPlatRestore(token);
+        WkPlatSwitch(entry->Caller, entry->Context);
+        result = entry->Result;
+    }
+    token = WkPlatDisable();
+    --entry->Depth;
+    WkPlatRestore(token);
+    return result;
+}
+
+VOID WK_CDECL WkSchedDestroyThread(ULONG_PTR id)
+{
+    ULONG token = WkPlatDisable();
+    WK_ENTRY_STACK **link = &entryStacks, *entry;
+    while (*link && (*link)->Id != id) link = &(*link)->Next;
+    entry = *link;
+    if (entry && !entry->Depth) *link = entry->Next;
+    else entry = NULL;                /* never release a running stack */
+    WkPlatRestore(token);
+    if (entry) {
+        WkPlatFreeContext(entry->Context);
+        WkPlatFreeContext(entry->Caller);
+        WkPoolFree(entry);
+    }
+}
+
+/* The pass's VMM thread is in a WINWDM thread or in the pass itself; any
+ * other VMM thread is in its gateway entry, as one can be while the pass's
+ * VMM thread blocks on a VMM semaphore. An ISR gets what it interrupted. */
+static VOID NTAPI ioGetStackLimits(ULONG_PTR *low, ULONG_PTR *high)
+{
+    ULONG token = WkPlatDisable();
+    ULONG_PTR id = WkPlatCurrentThread();
+    PVOID context = NULL;
+    WK_ENTRY_STACK *entry;
+    if (inPass && passThread == id) {
+        context = current ? current->Context : passContext;
+    } else {
+        entry = findEntry(id);
+        if (entry && entry->Depth) context = entry->Context;
+    }
+    WkPlatContextLimits(context, low, high);
+    WkPlatRestore(token);
+}
+
+static PVOID NTAPI ioGetInitialStack(VOID)
+{
+    ULONG_PTR low, high;
+    ioGetStackLimits(&low, &high);
+    return (PVOID)high;
 }
 
 VOID WkSchedTick(VOID)
@@ -1100,6 +1248,63 @@ BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)
         WkSchedPass();
     }
     return TRUE;
+}
+
+/* PoRequestShutdownEvent: XP wdm.h, 14404. Only backend threads have
+ * dispatcher objects whose lifetimes the backend can reference. */
+static WK_SHUTDOWN shutdownState;
+static KEVENT shutdownEvent;
+static BOOLEAN shutdownEventReady;
+static VOID shutdownSignal(VOID) { WvKeSetEvent(&shutdownEvent, 0, FALSE); }
+static VOID shutdownWait(ULONG count, PVOID *objects, PLARGE_INTEGER timeout)
+{
+    keWaitForMultipleObjects(count, objects, WaitAll, Executive, KernelMode, FALSE, timeout, NULL);
+}
+static BOOLEAN shutdownEnded(PVOID object) { return ((WK_THREAD *)object)->State == THREAD_ENDED; }
+static VOID shutdownLog(PVOID object)
+{
+    char line[96];
+    /* Pointer identity lets the log distinguish every unfinished thread. */
+    static const char hex[] = "0123456789abcdef";
+    ULONG_PTR value = (ULONG_PTR)object;
+    ULONG i;
+    const char *prefix = "WINWDM: shutdown thread ";
+    for (i = 0; prefix[i]; ++i) line[i] = prefix[i];
+    {
+        ULONG n = sizeof(ULONG_PTR) * 2;
+        while (n) { --n; line[i++] = hex[(value >> (n * 4)) & 15]; }
+    }
+    line[i++] = '\r'; line[i++] = '\n'; line[i] = 0;
+    WkPlatDebug(line);
+}
+static const WK_SHUTDOWN_OPS shutdownOps = {
+    WkPoolAllocate, WkPoolFree, WkPlatDisable, WkPlatRestore,
+    WkObjectReference, WkObjectDereference, WkSchedInterruptTime,
+    shutdownSignal, shutdownWait, shutdownEnded, shutdownLog
+};
+static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
+{
+    NTSTATUS status;
+    ULONG token;
+    if (event) *event = NULL;
+    if (!current) return STATUS_INVALID_PARAMETER;
+    token = WkPlatDisable();
+    if (!shutdownEventReady) {
+        WvKeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
+        shutdownEventReady = TRUE;
+    }
+    WkPlatRestore(token);
+    status = WkShutdownRequest(&shutdownState, &shutdownOps, current);
+    if (NT_SUCCESS(status) && event) *event = &shutdownEvent;
+    return status;
+}
+VOID WkSchedShutdown(VOID)
+{
+    if (!shutdownEventReady) {
+        WvKeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
+        shutdownEventReady = TRUE;
+    }
+    WkShutdownBegin(&shutdownState, &shutdownOps, current);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1167,6 +1372,9 @@ const WK_EXPORT WkSchedExports[] = {
     { "PsGetCurrentProcessId", (PVOID)psGetCurrentProcessId },
     { "KeSetPriorityThread", (PVOID)keSetPriorityThread },
     { "KeQueryPriorityThread", (PVOID)keQueryPriorityThread },
+    { "PoRequestShutdownEvent", (PVOID)poRequestShutdownEvent },
+    { "IoGetStackLimits", (PVOID)ioGetStackLimits },
+    { "IoGetInitialStack", (PVOID)ioGetInitialStack },
     { "KeQueryRuntimeThread", (PVOID)keQueryRuntimeThread },
     { "ExQueueWorkItem", (PVOID)WvExQueueWorkItem },
     { "IoAllocateWorkItem", (PVOID)ioAllocateWorkItem },
