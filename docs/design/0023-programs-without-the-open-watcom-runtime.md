@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11) once an independent review agrees it (`AGENTS.md`, "How work is done"). Its two questions, 131 and 132 of `docs/roadmap.md`, are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 9), not as the maintainers' picks.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the windowed start-up's command tail was fixed (section 11) and its wording mended where task 0.11 had overtaken it (`AGENTS.md`, "How work is done"). A later change is agreed once an independent review agrees it. Its two questions, 131 and 132 of `docs/roadmap.md`, are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 9), not as the maintainers' picks.
 
 ## 1. What this record is
 
