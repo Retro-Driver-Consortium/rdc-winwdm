@@ -727,7 +727,11 @@ class Build:
             if line.startswith('file '):
                 # Relative to the object folder, where JWlink runs: a folder
                 # name with a space would split an absolute path.
-                objs = [dict(replace).get(o, o).replace('/', os.sep) for o in line[5:].split(',')]
+                # vxd_end.obj is put after the target's object by jwlink_vxd,
+                # so that _WkCodeEnd follows all of WINWDM's code (design
+                # record 0007, section 4, step 7).
+                objs = [dict(replace).get(o, o).replace('/', os.sep) for o in line[5:].split(',')
+                        if o != 'vxd_end.obj']
                 line = 'file ' + ','.join(objs)
             lines.append(line)
         path = os.path.join(self.obj, name)
@@ -740,7 +744,7 @@ class Build:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         base = os.path.splitext(path)[0]
         self.run(image.replace('/', '_'), [self.jwlink, '@' + lnk, 'name', path, 'option', 'map=' + base + '.map',
-                                            'file', target])
+                                            'file', target, 'file', 'vxd_end.obj'])
         return path
 
     def group_vmm(self):

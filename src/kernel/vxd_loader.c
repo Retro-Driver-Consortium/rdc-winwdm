@@ -301,12 +301,13 @@ static unsigned char *libRead(void *context, const char *path, unsigned long lim
 
 /* An image's pages given back: its range of record 0007, step 7, taken
  * back first. */
-VOID WkSehUncover(ULONG handle);
+BOOLEAN WkSehUncover(ULONG handle);
 BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
 static void returnImage(ULONG handle)
 {
-    WkSehUncover(handle);
-    WkReturnSystemPages(handle);
+    /* A range the VMM would not give back keeps its pages: a fault there
+     * would still come to its handler. */
+    if (WkSehUncover(handle)) WkReturnSystemPages(handle);
 }
 
 /* Refused by record 0007's check: whole, any structured exceptions; narrowed
@@ -468,6 +469,13 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG pageHan
     VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
 {
     return mapImage(file, size, 0, base, pageHandle, mappedSize, entry, imports, missing, note, context);
+}
+
+/* An image WkLoaderMap mapped that is not to be run, given back: its range
+ * of record 0007, step 7, first, then its pages. */
+VOID WkLoaderUnmap(ULONG pageHandle)
+{
+    if (pageHandle) returnImage(pageHandle);
 }
 
 /* depth: how many libraries' links this one is inside. */

@@ -114,21 +114,35 @@ BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name)
     return TRUE;
 }
 
-/* Before an image's pages are freed: its range taken back. */
-VOID WkSehUncover(ULONG handle)
+/* Before an image's pages are freed: its range taken back. TRUE when no
+ * range is installed for it any more; FALSE when the VMM refused the
+ * removal, the range then kept in the list and its structure kept, since
+ * the VMM still holds it, and the image's pages are not to be freed. */
+BOOLEAN WkSehUncover(ULONG handle)
 {
-    WK_SEH_RANGE **at, *r = NULL;
+    WK_SEH_RANGE *r;
     ULONG token = WkPlatDisable();
-    for (at = &ranges; *at; at = &(*at)->Next)
-        if ((*at)->Handle == handle && handle) {
-            r = *at;
-            *at = r->Next;
-            break;
-        }
+    for (r = ranges; r; r = r->Next)
+        if (r->Handle == handle && handle) break;
     WkPlatRestore(token);
-    if (!r) return;
-    WkVmmRemoveExceptionHandler(r);
+    if (!r) return TRUE;
+    if (!WkVmmRemoveExceptionHandler(r)) {
+        WkPlatDebug("WINWDM: structured exceptions: Remove_Exception_Handler refused a range; its image is kept
+");
+        return FALSE;
+    }
+    {
+        WK_SEH_RANGE **at;
+        token = WkPlatDisable();
+        for (at = &ranges; *at; at = &(*at)->Next)
+            if (*at == r) {
+                *at = r->Next;
+                break;
+            }
+        WkPlatRestore(token);
+    }
     WkPlatFree(r);
+    return TRUE;
 }
 
 /* A fault in a covered range, the context made by WkSehFaultEntry: with

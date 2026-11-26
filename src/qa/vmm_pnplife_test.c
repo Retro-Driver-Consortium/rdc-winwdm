@@ -137,6 +137,7 @@ BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes)
 
 static int filesOpened;
 static const char *driverFile = "model.sys", *allowExceptions;
+static int allowReads;
 unsigned long WkFileOpen(const char *path)
 {
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
@@ -144,12 +145,14 @@ unsigned long WkFileOpen(const char *path)
     if (!strcmp(path, tail)) return 7;
     /* One more with no structured exceptions, not loaded before (step 8). */
     if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\plain.sys")) return 7;
+    /* One whose headers the load check cannot walk (step 8). */
+    if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\badimg.sys")) return 9;
     /* Those that store at FS:[0]. */
     if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\seh", 31)) return 8;
     --filesOpened;
     return 0;
 }
-unsigned long WkFileSize(unsigned long handle) { return handle == 7 || handle == 8 ? 256 : 0; }
+unsigned long WkFileSize(unsigned long handle) { return handle >= 7 && handle <= 9 ? 256 : 0; }
 unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes)
 {
     /* An image of one code section, as far as the load check looks. */
@@ -168,6 +171,7 @@ unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buf
     file[0xb8 + 20] = 0xe0;
     file[0xb8 + 36] = 0x20;
     if (handle == 8) memcpy(file + 0xe4, store, sizeof(store));
+    if (handle == 9) file[0x40] = 'X';   /* no PE signature */
     memcpy(buffer, file + position, bytes);
     return bytes;
 }
@@ -183,12 +187,24 @@ int WkVxdLoaded(const char *name) { (void)name; return 0; }
 /* vxd_sehx.c's (record 0007, step 8): whether the check is narrowed and an
  * image's range installed. */
 static int sehNarrowed, sehCovered;
+/* Each mapping has a page handle of its own, 100 and up, and its range is
+ * installed when sehCovered is set at its mapping. */
+#define HANDLES 64
+static int coveredHandles[HANDLES];
 int WkSehNarrowed(void) { return sehNarrowed; }
-int WkSehIsCovered(unsigned long pages) { (void)pages; return sehCovered; }
+int WkSehIsCovered(unsigned long pages) { return pages >= 100 && pages < 100 + HANDLES && coveredHandles[pages - 100]; }
 
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 static UCHAR imageBytes[4096];
-static int maps;
+static int maps, unmaps;
+static ULONG lastHandle, lastUnmapped;
+/* vxd_loader.c's: an image mapped and not run given back. */
+VOID WkLoaderUnmap(ULONG pageHandle)
+{
+    ++unmaps;
+    lastUnmapped = pageHandle;
+    if (pageHandle >= 100 && pageHandle < 100 + HANDLES) coveredHandles[pageHandle - 100] = 0;
+}
 NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle, PULONG imageSize,
     PVOID *entry, PULONG imports, PULONG missing,
     VOID (*note)(PVOID context, const char *module, const char *name), PVOID context)
@@ -196,7 +212,8 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
     (void)file; (void)size; (void)note; (void)context;
     ++maps;
     *base = imageBytes;
-    *handle = 0;
+    *handle = lastHandle = 100 + (ULONG)maps;
+    if (lastHandle < 100 + HANDLES) coveredHandles[lastHandle - 100] = sehCovered;
     *imageSize = sizeof(imageBytes);
     *entry = (PVOID)modelEntry;
     *imports = 12;
@@ -347,6 +364,7 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
         *length = (unsigned long)strlen(driverFile) + 1;
         return WK_CR_SUCCESS;
     }
+    if (!strcmp(name, "AllowExceptions")) ++allowReads;
     if (!strcmp(name, "AllowExceptions") && type == 1 /* REG_SZ */ && allowExceptions) {
         strncpy(buffer, allowExceptions, *length);
         *length = (unsigned long)strlen(allowExceptions) + 1;
@@ -1334,7 +1352,7 @@ int main(void)
         static const char *const values[] = { NULL, "0", "10", "1oops", "", "11111111", "1" };
         static const char *const names[] = { "sehno.sys", "sehno2.sys", "sehno3.sys", "sehno4.sys", "sehno5.sys", "sehno6.sys", "sehyes.sys" };
         char id[] = "PCI\\VEN_1234&DEV_0071\\0";
-        int k, entriesBefore, addsBefore, mapsBefore = maps;
+        int k, entriesBefore, addsBefore, mapsBefore = maps, unmapsBefore, readsBefore;
         for (k = 0; k < 7; ++k) {
             WK_DEVNODE s;
             id[sizeof(id) - 2] = (char)('0' + k);
@@ -1343,11 +1361,16 @@ int main(void)
             allowExceptions = values[k];
             entriesBefore = entries;
             addsBefore = addDevices;
+            unmapsBefore = unmaps;
+            readsBefore = allowReads;
             CHECK(WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
             config_(s, WK_CONFIG_START, 0);
             drain();
             CHECK(entries == entriesBefore + (k == 6) && addDevices == addsBefore + (k == 6));
             CHECK(maps == mapsBefore + k + 1);
+            /* The whole check reads the value; an image refused is given back. */
+            CHECK(allowReads == readsBefore + 1);
+            CHECK(unmaps == unmapsBefore + (k != 6) && (k == 6 || lastUnmapped == lastHandle));
         }
         driverFile = "model.sys";
         allowExceptions = NULL;
@@ -1355,28 +1378,34 @@ int main(void)
     /* Narrowed (record 0007, step 8): an image that stores at FS:[0] is run
      * with no AllowExceptions once its range is installed; with its range
      * not installed no image is run, one with no structured exceptions
-     * either; AllowExceptions is not read then. */
+     * either; an image the check cannot walk is refused though its range is
+     * installed and its key allows it; AllowExceptions is not read then, and
+     * each image not run is given back. */
     {
-        static const char *const names[] = { "sehnar.sys", "sehbar.sys", "plain.sys" };
-        static const int covered[] = { 1, 0, 0 };
-        static const int runs[] = { 1, 0, 0 };
+        static const char *const names[] = { "sehnar.sys", "sehbar.sys", "plain.sys", "badimg.sys" };
+        static const int covered[] = { 1, 0, 0, 1 };
+        static const int runs[] = { 1, 0, 0, 0 };
         char id[] = "PCI\\VEN_1234&DEV_0072\\0";
-        int k, entriesBefore, addsBefore;
+        int k, entriesBefore, addsBefore, unmapsBefore, readsBefore = allowReads;
         sehNarrowed = 1;
-        for (k = 0; k < 3; ++k) {
+        for (k = 0; k < 4; ++k) {
             WK_DEVNODE s;
             id[sizeof(id) - 2] = (char)('0' + k);
             s = newDevnode(id, 0);
             driverFile = names[k];
-            allowExceptions = k == 1 ? "1" : NULL;
+            allowExceptions = k == 1 || k == 3 ? "1" : NULL;
             sehCovered = covered[k];
             entriesBefore = entries;
             addsBefore = addDevices;
+            unmapsBefore = unmaps;
             CHECK(WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
             config_(s, WK_CONFIG_START, 0);
             drain();
             CHECK(entries == entriesBefore + runs[k] && addDevices == addsBefore + runs[k]);
+            CHECK(unmaps == unmapsBefore + !runs[k] && (runs[k] || lastUnmapped == lastHandle));
+            CHECK(runs[k] || !WkSehIsCovered(lastHandle));
         }
+        CHECK(allowReads == readsBefore);
         sehNarrowed = sehCovered = 0;
         driverFile = "model.sys";
         allowExceptions = NULL;

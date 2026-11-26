@@ -13,7 +13,9 @@
  * the VMM backend's, record 0007, section 4, step 7) adds a fault at
  * DISPATCH_LEVEL, whose IRQL is WINWDM's own there, and one inside WINWDM
  * (ProbeForWrite on a page not there); WKSEHU.SYS (WK_SEHC_UNHANDLED) ends
- * with a fault no handler takes, the system's end.
+ * with a fault no handler takes, the system's end. On the VMM the faults are
+ * writes to NOT_THERE, not to address 0: Windows 95's linear address 0 is
+ * the interrupt vectors, written without a fault (record 0007, section 1).
  * Where the system's RtlRaiseException cannot raise a continuable exception
  * (the driver host's on NT 3.1, which has only ExRaiseStatus to raise with),
  * the continue case finds STATUS_NONCONTINUABLE_EXCEPTION instead, which an
@@ -280,8 +282,15 @@ static void caughtInFinally(void)
     expect("an exception taken inside a finally run by an unwind", "a1ij2h");
 }
 
-#if defined(WK_SEHC_FAULTS) || defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
+/* A user address with no page behind it in the system's context. */
+#define NOT_THERE ((PVOID)0x7ff00000UL)
+
+#if defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
+static volatile LONG *volatile nowhere = (volatile LONG *)NOT_THERE;
+#elif defined(WK_SEHC_FAULTS)
 static volatile LONG *volatile nowhere;
+#endif
+#if defined(WK_SEHC_FAULTS) || defined(WK_SEHC_VMM) || defined(WK_SEHC_UNHANDLED)
 
 static void faulted(void)
 {
@@ -390,8 +399,6 @@ static void faultAtDispatchVmm(void)
     expect("fault at DISPATCH_LEVEL", "tfh");
 }
 
-/* A user address with no page behind it in the system's context. */
-#define NOT_THERE ((PVOID)0x7ff00000UL)
 static void faultInWinwdm(void)
 {
     __try {
