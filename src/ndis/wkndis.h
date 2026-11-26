@@ -15,8 +15,9 @@
 #include "wkndisif.h"
 
 /* The level this host reports, NdisGetVersion's, and the highest a miniport
- * may register: WKN_NDIS_IMPLEMENTED (ndispure.h) lowered by NdisMaxLevel
- * (record 0006, section 13), read at DllInitialize. */
+ * may register, in the compact form (0x500): WKN_NDIS_IMPLEMENTED (ndispure.h)
+ * lowered by NdisMaxLevel (record 0006, section 13), read at DllInitialize.
+ * NdisGetVersion answers WkVerCapNdisApi (wkvercap.h) of it. */
 unsigned WkNdisReported(void);
 
 /* As kernel/wkddk.h has it for the other images: the Windows 2000 DDK

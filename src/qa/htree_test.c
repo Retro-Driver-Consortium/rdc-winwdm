@@ -281,6 +281,29 @@ static void testCap(void)
     CHECK(WhLevelAfterMark(0x100, 0x110, 1, 1, &why, &notes) == 0x100 && why == WH_WHY_CAP && !notes);
     CHECK(WhLevelAfterMark(0x100, 0x110, 0, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC &&
           notes == WH_NOTE_NO_MARK);
+    /* A registry value as a setting: not found is none; only a REG_DWORD of four bytes is its
+     * value; anything else is there and no level, so that it is ignored and said so. */
+    {
+        WH_LEVEL_VALUE v = WhLevelValueOf(0, 0, 0, 0);
+        CHECK(!v.Have);
+        v = WhLevelValueOf(1, 4, 4, 0x100);
+        CHECK(v.Have && v.Value == 0x100);
+        v = WhLevelValueOf(1, 4, 2, 0x100);                    /* a short DWORD: 00 01 read as 0x100 */
+        CHECK(v.Have && v.Value == 0);
+        v = WhLevelValueOf(1, 4, 8, 0x100);                    /* too long */
+        CHECK(v.Have && v.Value == 0);
+        v = WhLevelValueOf(1, 1, 4, 0x100);                    /* REG_SZ */
+        CHECK(v.Have && v.Value == 0);
+        v = WhLevelValueOf(1, 3, 4, 0x110);                    /* REG_BINARY */
+        CHECK(v.Have && v.Value == 0);
+        v = WhLevelValueOf(1, 0, 0, 0x110);                    /* a failed read of a value that is there */
+        CHECK(v.Have && v.Value == 0);
+        v = WhLevelValueOf(1, 4, 4, 0x100);
+        CHECK(WhLevelChooseCapped(none, none, 0x110, v, 0, &why, &notes, &capNotes) == 0x100 && why == WH_WHY_CAP);
+        v = WhLevelValueOf(1, 4, 2, 0x100);
+        CHECK(WhLevelChooseCapped(none, none, 0x110, v, 0, &why, &notes, &capNotes) == 0x110 &&
+              why == WH_WHY_AUTOMATIC && capNotes == WKVC_NOTE_NOT_UNDERSTOOD);
+    }
     /* The answers a capped image gets: 1.10's names are asked for, 1.0 says no. */
     CHECK(!WhLevelAvailable(0x100, 1, 0x10) && WhLevelAvailable(0x100, 1, 0));
 }

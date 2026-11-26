@@ -132,6 +132,13 @@ static void testFromText(void)
     CHECK(WkVerCapFromText(WKVC_NDIS, 0x501, "4.0", &notes) == 0x501 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
 }
 
+static void testApi(void)
+{
+    /* NdisGetVersion answers major in the high word, minor in the low. */
+    CHECK(WkVerCapNdisApi(0x500) == 0x00050000UL && WkVerCapNdisApi(0x501) == 0x00050001UL);
+    CHECK(WkVerCapNdisApi(0x400) == 0x00040000UL && WkVerCapNdisApi(0x300) == 0x00030000UL);
+}
+
 static void testAllows(void)
 {
     /* A miniport registers major.minor; one above what is reported is refused. */
@@ -150,6 +157,7 @@ int main(void)
     testText();
     testApply();
     testFromText();
+    testApi();
     testAllows();
     if (failures) { printf("vercap: %d failure(s)\n", failures); return 1; }
     printf("Maximum reported level: %d checks of the levels of each kind, the text forms, the cap that only\n"

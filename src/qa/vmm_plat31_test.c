@@ -98,7 +98,8 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
 }
 
 /* The registry of VMM 4.x: a fixed answer per service, to tell routes apart. */
-/* regMode: 0 the distinct answers above, 1 success, 2 the key is not there. */
+/* regMode: 0 the distinct answers above, 1 success, 2 the key is not there, 3 the key is there and
+ * deleting its value fails, 4 the key is there and the value is not. */
 static int regMode;
 static char regPath[96], regValue[32];
 static ULONG regType, regData, regBytes;
@@ -106,7 +107,7 @@ LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
     (void)key; called("RegOpenKey"); *result = 0x95;
     strncpy(regPath, subkey, sizeof(regPath) - 1);
-    return regMode == 1 ? 0 : regMode == 2 ? 2 : 1001;
+    return regMode == 1 || regMode == 3 || regMode == 4 ? 0 : regMode == 2 ? 2 : 1001;
 }
 LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
@@ -114,13 +115,13 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
     strncpy(regPath, subkey, sizeof(regPath) - 1);
     return regMode == 1 ? 0 : 1002;
 }
-LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode == 1 ? 0 : 1003; }
+LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
 {
     (void)key; called("RegDeleteValue");
     strncpy(regValue, name, sizeof(regValue) - 1);
-    return regMode == 1 ? 0 : 1005;
+    return regMode == 1 ? 0 : regMode == 4 ? 2 : 1005;
 }
 LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey) { (void)key; (void)subkey; called("RegDeleteKey"); return 1006; }
 LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
@@ -376,14 +377,51 @@ static void caps(void)
     WkPlat31PublishCaps();
     CHECK(callCount == 1 && !strcmp(calls[0], "RegOpenKey"));
     WkPlat31Exit();
-    /* The registry refuses: logged, the level setting stays as read. */
+    /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
+     * (the next devnode, Init_Complete) until it is given. */
     regMode = 0; capNdisText = "5.0";
     WkPlat31TestReset();
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget(); logged = 0;
     WkPlat31PublishCaps();
     CHECK(callsOf("RegCreateKey") == 1 && callsOf("RegSetValueEx") == 0 && logged == 1 && WkPlat31NdisCap() == 0x500);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
+    regMode = 1;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 2);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 3);
     WkPlat31Exit();
+    /* The value is refused: logged, asked again. */
+    regMode = 0;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
+    WkPlat31Exit();
+    /* Not set, and the stale value cannot be taken away: logged, asked again; where it is already
+     * not there, that is as good as taking it away and nothing is logged. */
+    capNdisText = NULL; regMode = 3;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 1 && logged == 1);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 2 && logged == 2);
+    WkPlat31Exit();
+    regMode = 4;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 1 && logged == 0);
+    WkPlat31Exit();
+    regMode = 0;
     /* Before any platform is chosen: nothing. */
     WkPlat31TestReset();
     forget();

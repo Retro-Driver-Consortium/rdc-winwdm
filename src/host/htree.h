@@ -140,6 +140,9 @@ typedef struct {
 } WH_LEVEL_VALUE;
 unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
                        unsigned *why, unsigned *notes);
+/* A registry value as a level setting (REG_DWORD is 4): not found is none; found as a
+ * REG_DWORD of exactly four bytes it is its value; found as anything else it is there
+ * and not a level (0), so that the choice ignores it and says so. */
 /* The same with the maximum reported level (WdmMaxLevel, record 0006 section
  * 13; src/include/wkvercap.h): the host's level is first lowered to cap when
  * cap is a level at or below it, and every choice, the automatic one and a
@@ -147,6 +150,7 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
  * above the host's, changes nothing and says so in *capNotes (WKVC_NOTE_).
  * With ignore the cap is ignored with the other settings (WH_NOTE_IGNORED).
  * why is WH_WHY_CAP for an image that the cap alone lowered. */
+WH_LEVEL_VALUE WhLevelValueOf(int found, WH_U32 type, WH_U32 bytes, WH_U32 value);
 unsigned WhLevelChooseCapped(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, WH_LEVEL_VALUE cap,
                              int ignore, unsigned *why, unsigned *notes, unsigned *capNotes);
 /* The level after the mark LevelsPending was asked for (record 0006, section

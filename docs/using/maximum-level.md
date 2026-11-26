@@ -10,7 +10,7 @@ The wording is a draft for the maintainers. Setup gives no choice of which WDM o
 |---|---|---|---|
 | The driver host, `WDMHOST.SYS` | Windows NT 3.1, 3.50, 3.51 and 4.0 | WDM 1.10 | `IoIsWdmVersionAvailable` |
 | `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0 | `IoIsWdmVersionAvailable` |
-| The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | `NdisGetVersion` and the version a network driver registers |
+| The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
 
 A part reports a version only once it supports it. WDM 1.20 and NDIS 5.1 are not reported by any part of this release.
 
@@ -26,7 +26,7 @@ There are two values, one for WDM and one for NDIS, and each is its own: a WDM v
 - **It can only lower.** A value equal to what is reported changes nothing. A value above what the part supports is ignored: the part goes on reporting what it supports, and its log says that the value was ignored and why.
 - **A value that is not one of those** (`1.5`, `4.0`, a number that is not a level, text, a value of the wrong type) is ignored, and the log says so. NDIS 4.0 and 3.0 are not values: the NDIS layer hosts NDIS 5 drivers and nothing is below 5.0.
 - **It is read when the system starts** (when the driver host starts on NT, when `WINWDM.386` starts on Windows 95 and 3.x). A change takes effect at the next start of the system.
-- **Nothing is written by Setup.** There is no value until you make one, and removing it returns the default.
+- **Setup writes none.** There is no value until you make one, and removing it returns the default. On Windows NT `HOSTCTL maxlevel` makes and removes them; on Windows 95 and 3.x they are lines of `SYSTEM.INI` made by hand.
 
 ### Windows NT 3.1 to 4.0
 
@@ -37,7 +37,7 @@ The values are in the host's service key, `HKEY_LOCAL_MACHINE\System\CurrentCont
 | `WdmMaxLevel` | REG_DWORD | `0x100` for 1.0, `0x110` for 1.10, `0x120` for 1.20 |
 | `NdisMaxLevel` | REG_DWORD | `0x500` for 5.0, `0x501` for 5.1 |
 
-`HOSTCTL level` shows the maximum reported WDM level in force and, for each driver, the level it is told and why. The host's log (`HOSTCTL log`) has one line for a value in force and one for a value ignored.
+Or with `HOSTCTL`: `HOSTCTL maxlevel wdm 1.0`, `HOSTCTL maxlevel ndis 5.0`, `HOSTCTL maxlevel wdm auto` (removes the value), and `HOSTCTL maxlevel` alone to show both; it writes only a level that is below what is reported. `HOSTCTL level` shows the maximum reported WDM level in force and, for each driver, the level it is told and why. The host's log (`HOSTCTL log`) has one line for a value in force and one for a value ignored.
 
 **Setting `WdmMaxLevel` to 0x100 (1.0)** puts every driver the host loads on the paths it has for Windows 98, which may use what only Windows 98 has. rdc-usb-windows' drivers fail at the first stop of a device told 1.0. Use it only to find out whether a driver's fault is on its NT path. The level settings are protected as `docs/using/wdmhost-keys.md` describes: a start that did not finish is followed by one that ignores them, which the log and `HOSTCTL level` say. Setting `IgnoreLevels` to 1 in the same key ignores `WdmMaxLevel`, `NdisMaxLevel` and every `WdmLevel`.
 
@@ -60,7 +60,7 @@ The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must b
 
 ## What it does to NDIS
 
-`NdisGetVersion` answers the level reported. A network driver that registers a version above it is refused with `NDIS_STATUS_BAD_VERSION`, as a driver that registers 5.1 is by a layer that reports 5.0, and a driver written for that falls back to 5.0. The version the system's own NDIS is told of each adapter (NDIS 3.0 or 4.0, by the translators) is the system's and is not changed.
+A network driver that registers a version above the level reported is refused with `NDIS_STATUS_BAD_VERSION`, as a driver that registers 5.1 is by a layer that reports 5.0, and a driver written for that falls back to 5.0. The version the system's own NDIS is told of each adapter (NDIS 3.0 or 4.0, by the translators) is the system's and is not changed.
 
 ## What it does not change
 

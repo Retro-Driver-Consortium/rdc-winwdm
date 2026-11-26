@@ -192,8 +192,9 @@ unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE 
 
 /* The registration check with the maximum reported level (record 0006, section
  * 13): what WkNdisCheckCharacteristics answers, and a version above reported
- * (0x500 for 5.0, 0x501 for 5.1: what NdisGetVersion gives, the host's
- * highest lowered by NdisMaxLevel) is a bad version too. */
+ * (0x500 for 5.0, 0x501 for 5.1, the compact form of src/include/wkvercap.h:
+ * the host's highest lowered by NdisMaxLevel) is a bad version too.
+ * NdisGetVersion's own UINT, 0x00050000 for 5.0, is WkVerCapNdisApi of it. */
 unsigned long WkNdisCheckCharacteristicsCapped(unsigned major, unsigned minor, unsigned length, unsigned reported);
 
 #endif

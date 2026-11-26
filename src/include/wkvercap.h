@@ -114,6 +114,14 @@ static __inline unsigned WkVerCapFromText(unsigned kind, unsigned implemented, c
     return WkVerCapApply(kind, implemented, 1, ok ? value : 0UL, notes);
 }
 
+/* NdisGetVersion's UINT for a level of the NDIS kind: the major version in the
+ * high word and the minor in the low (0x00050000 for 5.0, 0x00050001 for 5.1),
+ * not the compact form used inside the images. */
+static __inline unsigned long WkVerCapNdisApi(unsigned level)
+{
+    return ((unsigned long)(level >> 8) << 16) | (unsigned long)(level & 0xffu);
+}
+
 /* Whether a version asked for, major.minor, is within what is reported. */
 static __inline int WkVerCapAllows(unsigned major, unsigned minor, unsigned reported)
 {

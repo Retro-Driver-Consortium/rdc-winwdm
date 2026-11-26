@@ -121,21 +121,31 @@ VOID WkPlat31PublishCaps(VOID)
 {
     WK_HKEY key;
     ULONG value;
+    LONG error;
     if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
-    capsPublished = TRUE;
     if (ndisCap) {
         value = ndisCap;
-        if (WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key) != WK_ERROR_SUCCESS) {
-            WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS\r\n");
-            return;
+        error = WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
+        if (error == WK_ERROR_SUCCESS) {
+            error = WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, 4);
+            WkPlatRegCloseKey(key);
         }
-        if (WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, 4) != WK_ERROR_SUCCESS)
-            WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS\r\n");
-        WkPlatRegCloseKey(key);
-    } else if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key) == WK_ERROR_SUCCESS) {
-        WkPlatRegDeleteValue(key, WK_PLAT31_NDIS_CAP_KEY);
-        WkPlatRegCloseKey(key);
+    } else {
+        /* A key that is not there holds nothing stale; a value an earlier start left is taken
+         * away, and its absence is as good as its deletion. */
+        error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
+        if (error == WK_ERROR_FILE_NOT_FOUND) {
+            error = WK_ERROR_SUCCESS;
+        } else if (error == WK_ERROR_SUCCESS) {
+            error = WkPlatRegDeleteValue(key, WK_PLAT31_NDIS_CAP_KEY);
+            if (error == WK_ERROR_FILE_NOT_FOUND) error = WK_ERROR_SUCCESS;
+            WkPlatRegCloseKey(key);
+        }
     }
+    /* Done only when it was: a refusal is asked again at the next devnode and at Init_Complete,
+     * and logged each time, since a value left by an earlier start may then still be read. */
+    if (error == WK_ERROR_SUCCESS) capsPublished = TRUE;
+    else WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS; an older value may be left\r\n");
 }
 
 ULONG WkPlat31Start(VOID)

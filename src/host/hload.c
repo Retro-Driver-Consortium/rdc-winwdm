@@ -352,6 +352,19 @@ static WH_LEVEL_VALUE readNamed(HANDLE key, PCWSTR name)
 
 static WH_LEVEL_VALUE readLevel(HANDLE key) { return readNamed(key, L"WdmLevel"); }
 
+/* WdmMaxLevel: missing is none; one that is not a REG_DWORD of four bytes is there and is
+ * no level, so that it is ignored and logged, not read as absent or as a short number. */
+static WH_LEVEL_VALUE readCap(HANDLE key)
+{
+    ULONG type = 0, value = 0, bytes = 4;
+    NTSTATUS s;
+    WH_LEVEL_VALUE none = { 0, 0 };
+    if (!key) return none;
+    s = WhQueryValue(key, L"WdmMaxLevel", &type, &value, &bytes);
+    if (s == STATUS_OBJECT_NAME_NOT_FOUND) return none;
+    return WhLevelValueOf(1, NT_SUCCESS(s) ? type : 0, NT_SUCCESS(s) ? bytes : 0, value);
+}
+
 void WhLevelBegin(HANDLE hostKey)
 {
     WH_LEVEL_VALUE none = { 0, 0 };
@@ -365,7 +378,7 @@ void WhLevelBegin(HANDLE hostKey)
     if (levelsMarkFound) WhLog("host: Level settings were ignored: the last start did not finish.\n");
     else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
     levelsIgnored = levelsIgnored || levelsMarkFound;
-    capValue = readNamed(hostKey, L"WdmMaxLevel");
+    capValue = readCap(hostKey);
     WhSystemLevel = WhLevelChooseCapped(none, systemValue, WH_LEVEL_HOST, capValue, levelsIgnored, &why, &notes, &capNotes);
     capLevel = (capNotes & WKVC_NOTE_LOWERED) ? (unsigned)capValue.Value : WH_LEVEL_HOST;
     if (capValue.Have && levelsIgnored) WhLog("host: WdmMaxLevel ignored for this start\n");
@@ -488,7 +501,13 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
         put(out, capacity, &used, "   ");
         put(out, capacity, &used, levelName(m->Level));
         put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : m->Why == WH_WHY_CAP ? " (the maximum reported level" : " (automatic");
-        if (m->Level != WH_LEVEL_HOST) put(out, capacity, &used, "; the host reports 1.10");
+        {
+            unsigned reported = (capLevel < WH_LEVEL_HOST && !levelsIgnored) ? capLevel : WH_LEVEL_HOST;
+            if (m->Level != reported) {
+                put(out, capacity, &used, "; the host reports ");
+                put(out, capacity, &used, levelName(reported));
+            }
+        }
         put(out, capacity, &used, ")\r\n");
         for (u = WhModules; u; u = u->Next)
             if (u->Hosted && importsFrom(u, m)) {

@@ -55,5 +55,6 @@ imports: build/WKNDIS95.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS
 # carry, checked against each other and the translators' sources.
 CHECK_SELFTESTS += qa/ndis_package.py
 
+build/wkntr_test: include/wkvercap.h
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@

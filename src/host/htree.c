@@ -227,6 +227,14 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
     return host;
 }
 
+WH_LEVEL_VALUE WhLevelValueOf(int found, WH_U32 type, WH_U32 bytes, WH_U32 value)
+{
+    WH_LEVEL_VALUE v;
+    v.Have = found;
+    v.Value = found && type == 4 && bytes == 4 ? value : 0;
+    return v;
+}
+
 unsigned WhLevelChooseCapped(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, WH_LEVEL_VALUE cap,
                              int ignore, unsigned *why, unsigned *notes, unsigned *capNotes)
 {
