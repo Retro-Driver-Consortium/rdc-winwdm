@@ -2364,6 +2364,15 @@ static void sSystemTime(void *x)
     KCHECK(NdisInterlockedInsertHeadList(&head, &one, &lock) == NULL);
     KCHECK(NdisInterlockedInsertHeadList(&head, &two, &lock) == &one);
     KCHECK(head.Flink == &two && two.Flink == &one && one.Flink == &head && head.Blink == &one);
+    {
+        /* from a device IRQL, an interrupt service routine's, where NdisAcquireSpinLock may not be */
+        KIRQL old;
+        LIST_ENTRY three;
+        KeRaiseIrql(10, &old);
+        KCHECK(NdisInterlockedInsertHeadList(&head, &three, &lock) == &two);
+        KeLowerIrql(old);
+        KCHECK(head.Flink == &three && three.Flink == &two);
+    }
     KCHECK(kern_irql() == PASSIVE_LEVEL && kern_locks() == 0);
     NdisFreeSpinLock(&lock);
 

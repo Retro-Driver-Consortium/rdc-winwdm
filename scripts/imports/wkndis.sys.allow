@@ -7,6 +7,7 @@ hal.dll!KfReleaseSpinLock
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedInsertHeadList
 ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack

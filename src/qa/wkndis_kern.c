@@ -345,6 +345,18 @@ VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { give(lock); kern_point(); }
 
+/* Callable at any IRQL, as the executive's is: it takes the lock without
+ * the DISPATCH_LEVEL rule of KeAcquireSpinLock. */
+PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock)
+{
+    PLIST_ENTRY first = IsListEmpty(head) ? NULL : head->Flink;
+    kern_point();
+    take(lock);
+    InsertHeadList(head, entry);
+    give(lock);
+    return first;
+}
+
 VOID KeRaiseIrql(KIRQL to, PKIRQL old)
 {
     if (to < thr[me].Irql) kern_fail("KeRaiseIrql to a lower IRQL");

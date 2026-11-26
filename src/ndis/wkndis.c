@@ -199,17 +199,13 @@ static LONG atomicAdd(PLONG p, LONG v)
 ULONG NDISAPI NdisInterlockedIncrement(PLONG addend) { return (ULONG)atomicAdd(addend, 1); }
 ULONG NDISAPI NdisInterlockedDecrement(PLONG addend) { return (ULONG)atomicAdd(addend, -1); }
 
-/* The entry put at the head of the list under the NDIS spin lock, the one
- * that was first given back (NULL when the list was empty), as
- * ExInterlockedInsertHeadList gives it. */
+/* The executive's own interlocked insert, as the DDK macro is: it may be
+ * called at any IRQL, an interrupt service routine included, which
+ * NdisAcquireSpinLock (DISPATCH_LEVEL or below) could not allow. It gives
+ * back the entry that was first (NULL when the list was empty). */
 PLIST_ENTRY NDISAPI NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, WKN_SPIN_LOCK *lock)
 {
-    PLIST_ENTRY first = NULL;
-    NdisAcquireSpinLock(lock);
-    if (!IsListEmpty(head)) first = head->Flink;
-    InsertHeadList(head, entry);
-    NdisReleaseSpinLock(lock);
-    return first;
+    return ExInterlockedInsertHeadList(head, entry, (PKSPIN_LOCK)&lock->SpinLock);
 }
 
 /* The shutdown handler of an adapter: a USB adapter has no state a system

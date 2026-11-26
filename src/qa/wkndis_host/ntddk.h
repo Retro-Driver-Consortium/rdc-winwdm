@@ -217,6 +217,7 @@ typedef struct _IRP {
 /* ---------------------------------------------------------- the services */
 
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock);
+struct _LIST_ENTRY *ExInterlockedInsertHeadList(struct _LIST_ENTRY *head, struct _LIST_ENTRY *entry, PKSPIN_LOCK lock);
 VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old);
 VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old);
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock);
