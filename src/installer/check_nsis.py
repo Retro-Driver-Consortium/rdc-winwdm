@@ -11,6 +11,9 @@ installer/desktop.nsi whose quoted "../" paths are rewritten to backslashes,
 and it fails if the tracked script itself has a backslash there, since the
 Linux build must keep reading it. The scratch tree links the build folder and
 src/resources and src/ndis, so every file packed is the one the build made.
+It is always a uniquely named folder the check makes: with --scratch, a child
+of that folder, so files the caller keeps there are never removed; --keep
+leaves the child for reading.
 
 Each output installer is read back: its zlib blocks are inflated and each
 File line of the compiler's -V4 log is held to the built file of that name,
@@ -33,6 +36,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
 BUILDS = (("plain", None), ("ndis", "-DWITH_NDIS"))
+PREFIX = "winwdm-nsis-"
 SIGNATURE = b"NullsoftInst"
 FILE_LINE = re.compile(r'^File: "([^"]+)"(?:->"([^"]*)")? \[compress\] (\d+)/(\d+)\s+bytes',
                        re.MULTILINE)
@@ -54,9 +58,17 @@ def link(src, dst):
         os.symlink(src, dst)
 
 
+def make_scratch(parent=None):
+    """A folder this check makes and so may remove: a uniquely named child,
+    never the --scratch folder itself, which holds files of the caller's."""
+    return tempfile.mkdtemp(prefix=PREFIX, dir=parent)
+
+
 def cleanup(scratch):
     """Remove the links first: a folder removed with a junction still in it
     could take the build it points at with it."""
+    if not os.path.basename(os.path.normpath(scratch)).startswith(PREFIX):
+        raise ValueError("not a folder this check made: %s" % scratch)
     for name in ("build", "resources", "ndis"):
         path = os.path.join(scratch, name)
         try:
@@ -140,7 +152,7 @@ def digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def check(makensis, build, scratch, keep):
+def check(makensis, build, scratch):
     prepare(scratch, build)
     roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
     index = inputs(roots)
@@ -249,8 +261,6 @@ def check(makensis, build, scratch, keep):
         else:
             print("  one more block after the last File: the uninstaller")
         print("  %d files, %d matched the build" % (len(files), matched))
-    if not keep:
-        cleanup(scratch)
     if faults:
         print("check_nsis: %d fault(s)" % faults)
         return 1
@@ -281,12 +291,16 @@ def main(argv):
     build = os.path.abspath(build)
     if not os.path.isdir(build):
         fail("no build folder at %s: build the images first (README.md, Build on Linux)" % build)
+    parent = None
     if scratch:
-        scratch = os.path.abspath(scratch)
-        os.makedirs(scratch, exist_ok=True)
-    else:
-        scratch = tempfile.mkdtemp(prefix="winwdm-nsis-")
-    return check(makensis, build, scratch, keep)
+        parent = os.path.abspath(scratch)
+        os.makedirs(parent, exist_ok=True)
+    scratch = make_scratch(parent)
+    try:
+        return check(makensis, build, scratch)
+    finally:
+        if not keep:
+            cleanup(scratch)
 
 
 if __name__ == "__main__":
