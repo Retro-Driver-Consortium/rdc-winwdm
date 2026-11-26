@@ -52,3 +52,10 @@ build/ks_property_host_test: qa/ks_property_host_test.c kernel/ks_property.c qa/
 CHECK_TESTS += build/stream_kern_test
 build/stream_kern_test: qa/stream_kern_test.c qa/stream_kern.c kernel/stream.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h kernel/wkddk.h qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
 	$(CC) -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar -Wall -Wextra -Werror -Wno-missing-braces -Wno-int-in-bool-context -O2 qa/stream_kern_test.c qa/stream_kern.c kernel/stream_core.c -o $@
+
+# PortCls's resource lists (kernel/portcls_resources.c), which PORTCLS.SYS and
+# the Windows 95 PORTCLS.SYS share: a device started with no hardware
+# resources gets an empty list.
+CHECK_TESTS += build/portcls_resources_test
+build/portcls_resources_test: qa/portcls_resources_test.c kernel/portcls_resources.c kernel/portcls_x86.h kernel/wkddk.h qa/pcres_host/ntddk.h qa/pcres_host/portcls.h | build
+	$(CC) -Iqa/pcres_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
