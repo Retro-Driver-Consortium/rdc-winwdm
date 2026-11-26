@@ -276,6 +276,66 @@ static void dependencies(void)
     }
 }
 
+/* Which image gets the host's MmProbeAndLockPages (design record 0033,
+ * section 3.10, question 348): stream.sys by name, in any case, and the mark
+ * WinWdmStreamClass in its export table, exactly; neither alone. An image
+ * mapped as the loader maps it: an export directory whose AddressOfNames
+ * lists the names given. */
+static unsigned char image[1024];
+static void put32(unsigned long rva, unsigned long value)
+{
+    image[rva] = (unsigned char)value;
+    image[rva + 1] = (unsigned char)(value >> 8);
+    image[rva + 2] = (unsigned char)(value >> 16);
+    image[rva + 3] = (unsigned char)(value >> 24);
+}
+static unsigned long exportsOf(const char *const *names, unsigned long written, unsigned long count)
+{
+    unsigned long i, at = 0x200;
+    memset(image, 0, sizeof(image));
+    put32(0x40 + 24, count);                            /* NumberOfNames */
+    put32(0x40 + 32, 0x100);                            /* AddressOfNames */
+    for (i = 0; i < written; ++i) {
+        put32(0x100 + 4 * i, at);
+        strcpy((char *)image + at, names[i]);
+        at += (unsigned long)strlen(names[i]) + 1;
+    }
+    return 0x40;
+}
+static void streamLock(void)
+{
+    static const char *const marked[] = { "StreamClassCallAtNewPriority", "StreamClassRegisterAdapter", "WinWdmStreamClass" };
+    static const char *const first[] = { "WinWdmStreamClass", "StreamClassRegisterAdapter" };
+    static const char *const unmarked[] = { "StreamClassCallAtNewPriority", "StreamClassRegisterAdapter", "StreamClassScheduleTimer" };
+    static const char *const near[] = { "WinWdmStreamClas", "winwdmstreamclass", "WinWdmStreamClassX", "WINWDMSTREAMCLASS", "_WinWdmStreamClass" };
+    static const char *const names[] = { "stream.sys", "STREAM.SYS", "Stream.Sys" };
+    static const char *const others[] = { "ks.sys", "portcls.sys", "mystream.sys", "stream.sy", "stream.sys2", "stream", "stream.dll", "xstream.sys", "" };
+    unsigned long rva, i;
+    rva = exportsOf(marked, 3, 3);
+    for (i = 0; i < 3; ++i) CHECK(WhStreamLockImage(names[i], image, rva));
+    /* The mark is enough only with the name. */
+    for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) CHECK(!WhStreamLockImage(others[i], image, rva));
+    /* No export directory: none read, even where offset 0 would read as one. */
+    memcpy(image, image + rva, 40);
+    CHECK(!WhStreamLockImage("stream.sys", image, 0));
+    rva = exportsOf(first, 2, 2);
+    CHECK(WhStreamLockImage("stream.sys", image, rva));
+    /* The last name counted, not one past it: the mark, third in the table, is
+     * not read when the count is two. */
+    rva = exportsOf(marked, 3, 2);
+    CHECK(!WhStreamLockImage("stream.sys", image, rva));
+    /* The name alone: another's stream.sys keeps the kernel's routine. */
+    rva = exportsOf(unmarked, 3, 3);
+    for (i = 0; i < 3; ++i) CHECK(!WhStreamLockImage(names[i], image, rva));
+    rva = exportsOf(marked, 3, 0);
+    CHECK(!WhStreamLockImage("stream.sys", image, rva));
+    /* A name like the mark is not the mark. */
+    for (i = 0; i < sizeof(near) / sizeof(near[0]); ++i) {
+        rva = exportsOf(&near[i], 1, 1);
+        CHECK(!WhStreamLockImage("stream.sys", image, rva));
+    }
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -290,6 +350,7 @@ int main(void)
     moduleHooks();
     dependencies();
     sehImages();
+    streamLock();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */
@@ -299,6 +360,6 @@ int main(void)
     CHECK(WhClassSource(0, 1, 0x0c) == WH_CLASS_NONE && WhClassSource(0, 1, 0x06) == WH_CLASS_NONE);
     CHECK(WhClassSource(0, 0, 0x04) == WH_CLASS_NONE && WhClassSource(0, 0, 0x00) == WH_CLASS_NONE);
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, a device's class, the images given the compiler's handlers.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers.\n", checks);
     return 0;
 }

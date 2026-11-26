@@ -551,6 +551,12 @@ static ULONG unlinkedNames(WH_MODULE *module, const char *dll, PULONG lookup)
 static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING path)
 {
     PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    /* This project's STREAM.SYS, known by its mark and not by its name alone,
+     * gets the host's MmProbeAndLockPages, which returns with the MDL not
+     * locked where the kernel's raised; every other image keeps the
+     * kernel's (design record 0033, section 3.10; hpure.h). */
+    PIMAGE_DATA_DIRECTORY exports = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    BOOLEAN streamLock = WhStreamLockImage(module->Name, module->Base, exports->Size ? exports->VirtualAddress : 0) != 0;
     PIMAGE_IMPORT_DESCRIPTOR d;
     PUCHAR base = module->Base;
     ULONG missing = 0;
@@ -626,6 +632,10 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 /* Bound to the routine of the image's level (record 0006). */
                 if (!target && !WhStrICmp(dll, "ntoskrnl.exe") && !WhStrICmp(name, "IoIsWdmVersionAvailable"))
                     address = WhLevelRoutine(module->Level);
+                if (streamLock && !target && !WhStrICmp(dll, "ntoskrnl.exe") && !WhStrICmp(name, "MmProbeAndLockPages")) {
+                    address = (PVOID)WhStreamProbeAndLock;
+                    WhLog("host: %s: MmProbeAndLockPages linked to the host's, under an exception frame\n", module->Name);
+                }
             }
             *iat = (ULONG)(ULONG_PTR)address;
         }
