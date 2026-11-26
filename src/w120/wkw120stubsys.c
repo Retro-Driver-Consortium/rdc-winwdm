@@ -31,9 +31,6 @@ __declspec(dllimport) void __cdecl IoDeleteDevice(void);
 __declspec(dllimport) void __cdecl IoAllocateErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoWriteErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoFreeErrorLogEntry(void);
-__declspec(dllimport) void __cdecl MmUnlockPages(void);
-__declspec(dllimport) void __cdecl MmUnmapLockedPages(void);
-__declspec(dllimport) void __cdecl IoFreeMdl(void);
 __declspec(dllimport) void __cdecl MmAdvanceMdl(void);
 
 const WKPB_ENTRY Wk120Overrides[] = {
@@ -58,9 +55,6 @@ const WKPB_ENTRY Wk120Overrides[] = {
     { "IoAllocateErrorLogEntry", (void *)&IoAllocateErrorLogEntry },
     { "IoWriteErrorLogEntry", (void *)&IoWriteErrorLogEntry },
     { "IoFreeErrorLogEntry", (void *)&IoFreeErrorLogEntry },
-    { "MmUnlockPages", (void *)&MmUnlockPages },
-    { "MmUnmapLockedPages", (void *)&MmUnmapLockedPages },
-    { "IoFreeMdl", (void *)&IoFreeMdl },
     { "MmAdvanceMdl", (void *)&MmAdvanceMdl },
 };
 const unsigned long Wk120OverrideCount = sizeof(Wk120Overrides) / sizeof(Wk120Overrides[0]);

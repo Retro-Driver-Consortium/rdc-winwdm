@@ -25,6 +25,7 @@
 #include "wdmpages.h"
 #include "wdmcpu.h"
 #include "wkcc.h"
+#include "wkw120ask.h"
 
 /* The tag of the pool this image takes. */
 #define WK_W120_TAG 0x6b4b7731UL
@@ -712,7 +713,10 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
                 return W120Target[i];
         if (WkW120NameIs(name, "MmGetSystemRoutineAddress"))
             return (PVOID)W120_MmGetSystemRoutineAddress;
-        found = system(name);
+        /* A name the system's lookup could fault on is not asked
+         * (wkw120ask.h). */
+        found = WkW120MayAsk(name->Buffer, (name->Length & 1) ? 0 : name->Length / sizeof(WCHAR), 2) ?
+            system(name) : NULL;
         if (!found)
             found = WkW120LookupOwn2000(name);
         return found;
@@ -782,17 +786,22 @@ static PVOID WkW120LookupTable(const char *name)
  * writers, and a reader count guards the readers, which run above
  * DISPATCH_LEVEL and so must not take a DISPATCH_LEVEL spin lock. The table
  * is append-only while any interrupt is connected: IoDisconnectInterrupt
- * marks its record free (an interlocked store of the interrupt pointer to
- * NULL) and never unlinks it; records are freed only when the table holds no
- * live record, in a writer path under the lock at PASSIVE_LEVEL, after the
- * reader count has reached zero. Readers traverse by interlocked reads of
- * the next pointers. */
+ * takes its record under the lock and keeps it live through the system's
+ * IoDisconnectInterrupt, since until that returns the system's interrupt
+ * object still holds the record's lock and its service routine may run on
+ * it; only then does it mark the record free (an interlocked store of the
+ * interrupt pointer to NULL), never unlinking it. Records are freed only
+ * when the table holds no live record, so only once every system disconnect
+ * of a free record has returned, in a writer path under the lock at
+ * PASSIVE_LEVEL, after the reader count has reached zero. Readers traverse
+ * by interlocked reads of the next pointers. */
 typedef struct WK_W120_IRQ {
     struct WK_W120_IRQ *Next;
     void *Interrupt;                   /* the KINTERRUPT, NULL once free */
     PKSPIN_LOCK Lock;
     KSPIN_LOCK OwnLock;
     KIRQL SynchronizeIrql;
+    BOOLEAN Disconnecting;             /* taken by a disconnect, under the lock */
 } WK_W120_IRQ;
 WK_W120_IRQ *WkW120Irqs;               /* the head, read interlocked */
 static KSPIN_LOCK WkW120IrqLock;
@@ -850,6 +859,7 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
     if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
     entry->OwnLock = 0;
     entry->SynchronizeIrql = synchronize;
+    entry->Disconnecting = FALSE;
     entry->Lock = lock ? lock : &entry->OwnLock;
     status = IoConnectInterrupt(object, routine, context, entry->Lock, vector, irql,
                                 synchronize, mode, share, mask, floating);
@@ -864,16 +874,30 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
 
 static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
 {
-    WK_W120_IRQ *e;
+    WK_W120_IRQ *e, *mine = NULL;
     KIRQL old;
+    /* The record is taken, not freed: it stays live until the system's
+     * disconnect has returned. The newest record of the object is found
+     * first, since a connect enters at the head, and a record another
+     * disconnect has taken is passed over. */
     old = KfAcquireSpinLock(&WkW120IrqLock);
     for (e = WkW120Irqs; e; e = e->Next)
-        if ((PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
-            (void)WK_XCHG_PTR(&e->Interrupt, NULL);      /* free, never unlinked */
+        if (!e->Disconnecting && (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
+            e->Disconnecting = TRUE;
+            mine = e;
             break;
         }
     KfReleaseSpinLock(&WkW120IrqLock, old);
     IoDisconnectInterrupt(object);
+    if (mine) {
+        /* The system's interrupt object is gone: the record is free, never
+         * unlinked. The record itself is marked, not one found again by the
+         * object's address, which a new connect may already have been
+         * given. */
+        old = KfAcquireSpinLock(&WkW120IrqLock);
+        (void)WK_XCHG_PTR(&mine->Interrupt, NULL);
+        KfReleaseSpinLock(&WkW120IrqLock, old);
+    }
     WkW120IrqFreeDead();
 }
 
@@ -999,11 +1023,16 @@ static VOID NTAPI W120_IoWriteErrorLogEntry(PVOID packet)
     W120_IoFreeErrorLogEntry(packet);
 }
 
-/* 4.4: the MDL group, by the driver host's MmAdvanceMdl record (host/hwdm.c,
- * host/hpure.h). The span helpers below are hpure.h's; the record also keeps
- * the MDL's first frame after the advance and lives in a fixed table, so
- * that a full table refuses the advance and a stale record of a reused MDL
- * pointer is dropped rather than restored. */
+/* 4.4: the MDL group, MmAdvanceMdl partial. The span and frames move as the
+ * driver host's span helper moves them (host/hpure.h), and the pages passed
+ * stay locked for good: the system's MmUnlockPages, at the driver's unlock or
+ * the I/O manager's at an IRP's completion, unlocks only what is left. No
+ * record of the MDL as it was is kept, since the system frees an IRP's MDLs
+ * without the supplement's names, so that no record's lifetime could be told
+ * from the MDL; an MDL mapped to a system address is refused with
+ * STATUS_NOT_SUPPORTED and left unchanged, since the system's unmap of a
+ * moved mapping would release the wrong system addresses (record 0041,
+ * section 4.4, as record 0042 has it on the 98 family). */
 typedef struct {
     unsigned char *StartVa;
     unsigned long ByteOffset, ByteCount;
@@ -1026,214 +1055,24 @@ static __inline int WkW120SpanAdvance(WH_SPAN *s, PFN_NUMBER *frames, unsigned l
     return 1;
 }
 
-static ULONG WkW120SpanPages(const WH_SPAN *s)
-{
-    return s->ByteCount ? (s->ByteOffset + s->ByteCount + PAGE_SIZE - 1) >> 12 : 0;
-}
-
-typedef struct WH_ADVANCED {
-    struct WH_ADVANCED *Next;
-    void *Mdl;
-    WH_SPAN Original, Now, Mapping;
-    unsigned long Pages;
-    PFN_NUMBER FirstFrame;             /* the MDL's first frame after the advance */
-    PFN_NUMBER Frames[1];
-} WH_ADVANCED;
-
-static __inline int WkW120SpanSame(const WH_SPAN *a, const WH_SPAN *b)
-{
-    return a->StartVa == b->StartVa && a->ByteOffset == b->ByteOffset && a->ByteCount == b->ByteCount;
-}
-
-/* Whether the record matches the MDL as it is: its span and, where pages
- * remain, its first frame. The first frame tells a reused MDL pointer from
- * the advanced one, so a stale record never restores another MDL's frames
- * (record 0041, section 4.4). */
-static __inline int WkW120AdvancedIs(const WH_ADVANCED *a, const WH_SPAN *now, PFN_NUMBER firstFrame)
-{
-    return WkW120SpanSame(&a->Now, now) && (!WkW120SpanPages(now) || a->FirstFrame == firstFrame);
-}
-
-static __inline unsigned long WkW120AdvancedBytes(const WH_ADVANCED *a)
-{
-    return (unsigned long)((a->Now.StartVa + a->Now.ByteOffset) - (a->Original.StartVa + a->Original.ByteOffset));
-}
-
-static __inline void WkW120AdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, PFN_NUMBER *frames)
-{
-    unsigned long i;
-    *s = a->Original;
-    for (i = 0; i < a->Pages; ++i) frames[i] = a->Frames[i];
-}
-
-/* A fixed number of records: a full table refuses the advance. */
-#define WK_W120_ADVANCED_MAX 16
-static KSPIN_LOCK WkW120MdlLock;
-static WH_ADVANCED *WkW120Advanced;
-ULONG WkW120AdvancedCount;             /* the records held, for the host test */
-
-static WH_SPAN WkW120SpanOf(PMDL mdl)
+static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
 {
     WH_SPAN s;
+    if (bytes > mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) return STATUS_NOT_SUPPORTED;
     s.StartVa = (unsigned char *)mdl->StartVa;
     s.ByteOffset = mdl->ByteOffset;
     s.ByteCount = mdl->ByteCount;
     s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
-    return s;
-}
-
-static VOID WkW120SpanTo(PMDL mdl, const WH_SPAN *s)
-{
-    mdl->StartVa = s->StartVa;
-    mdl->ByteOffset = s->ByteOffset;
-    mdl->ByteCount = s->ByteCount;
-    mdl->MappedSystemVa = s->MappedVa;
-}
-
-/* The record of mdl. When its span and first frame match the MDL as it is it
- * is the record, unlinked when take is set (the wrappers restore and free
- * it; the advance keeps it and moves it on). A record that does not match is
- * dropped: the MDL pointer was reused, and its passed pages stay locked, as
- * the I/O manager's unlock already leaves them (record 0041, section 4.4). */
-static WH_ADVANCED *WkW120AdvancedOf(PMDL mdl, BOOLEAN take)
-{
-    WH_SPAN now = WkW120SpanOf(mdl);
-    unsigned long firstFrame = WkW120SpanPages(&now) ? MmGetMdlPfnArray(mdl)[0] : 0;
-    WH_ADVANCED **link, *a = NULL;
-    KIRQL old;
-    old = KfAcquireSpinLock(&WkW120MdlLock);
-    for (link = &WkW120Advanced; *link; link = &(*link)->Next)
-        if ((*link)->Mdl == mdl) {
-            a = *link;
-            if (WkW120AdvancedIs(a, &now, firstFrame)) {
-                if (take) *link = a->Next;
-            } else {
-                *link = a->Next;
-                ExFreePool(a);
-                --WkW120AdvancedCount;
-                a = NULL;
-            }
-            break;
-        }
-    KfReleaseSpinLock(&WkW120MdlLock, old);
-    return a;
-}
-
-/* Whether the supplement's MmAllocatePagesForMdl made mdl (on 2000 the list
- * is empty: that name binds to the system's). */
-static BOOLEAN WkW120PagesOfMdl(PMDL mdl)
-{
-    WKW120_PAGES *r;
-    BOOLEAN found = FALSE;
-    KIRQL old;
-    old = KfAcquireSpinLock(&WkW120MdlLock);
-    for (r = WkW120Pages; r; r = r->Next)
-        if (r->Mdl == mdl) { found = TRUE; break; }
-    KfReleaseSpinLock(&WkW120MdlLock, old);
-    return found;
-}
-
-static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
-{
-    WH_SPAN s = WkW120SpanOf(mdl);
-    WH_ADVANCED *a;
-    BOOLEAN probed = (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
-        !WkW120PagesOfMdl(mdl);
-    KIRQL old;
-    if (bytes > mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
-    a = WkW120AdvancedOf(mdl, FALSE);
-    if (!a && (probed || (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))) {
-        ULONG pages = WkW120SpanPages(&s), i;
-        if (WkW120AdvancedCount >= WK_W120_ADVANCED_MAX)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        a = ExAllocatePoolWithTag(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(PFN_NUMBER), WK_W120_TAG);
-        if (!a) return STATUS_INSUFFICIENT_RESOURCES;
-        a->Mdl = mdl;
-        a->Original = s;
-        if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Original.MappedVa = NULL;
-        a->Pages = pages;
-        for (i = 0; i < pages; ++i) a->Frames[i] = MmGetMdlPfnArray(mdl)[i];
-        a->Now = s;
-        a->FirstFrame = pages ? MmGetMdlPfnArray(mdl)[0] : 0;
-        a->Mapping.MappedVa = NULL;
-        old = KfAcquireSpinLock(&WkW120MdlLock);
-        a->Next = WkW120Advanced; WkW120Advanced = a;
-        ++WkW120AdvancedCount;
-        KfReleaseSpinLock(&WkW120MdlLock, old);
-    }
-    if (a && !a->Mapping.MappedVa && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Mapping = s;
-    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl), bytes,
-        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
-    WkW120SpanTo(mdl, &s);
-    if (a) {
-        old = KfAcquireSpinLock(&WkW120MdlLock);
-        a->Now = s;
-        a->FirstFrame = WkW120SpanPages(&s) ? MmGetMdlPfnArray(mdl)[0] : 0;
-        KfReleaseSpinLock(&WkW120MdlLock, old);
-    }
+    /* A nonpaged pool MDL's and a parent-mapped partial MDL's system address
+     * is no mapping of this MDL's own: it moves with the span. */
+    (void)WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl), bytes,
+        (mdl->MdlFlags & (MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
+    mdl->StartVa = s.StartVa;
+    mdl->ByteOffset = s.ByteOffset;
+    mdl->ByteCount = s.ByteCount;
+    mdl->MappedSystemVa = s.MappedVa;
     return STATUS_SUCCESS;
-}
-
-static VOID WkW120UnmapAdvanced(PMDL mdl, WH_ADVANCED *a)
-{
-    WH_SPAN s;
-    KIRQL old;
-    ULONG bytes = WkW120AdvancedBytes(a);
-    if (!a->Mapping.MappedVa) {
-        MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
-        return;
-    }
-    WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
-    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl),
-        a->Original.ByteCount - a->Mapping.ByteCount, FALSE);
-    s.MappedVa = a->Mapping.MappedVa;
-    WkW120SpanTo(mdl, &s);
-    MmUnmapLockedPages(a->Mapping.MappedVa, mdl);
-    WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
-    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl), bytes, FALSE);
-    s.MappedVa = NULL;
-    WkW120SpanTo(mdl, &s);
-    old = KfAcquireSpinLock(&WkW120MdlLock);
-    a->Mapping.MappedVa = NULL;
-    a->Now = s;
-    a->FirstFrame = WkW120SpanPages(&s) ? MmGetMdlPfnArray(mdl)[0] : 0;
-    KfReleaseSpinLock(&WkW120MdlLock, old);
-}
-
-static VOID NTAPI W120_MmUnmapLockedPages(PVOID base, PMDL mdl)
-{
-    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
-    if (a && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && base == mdl->MappedSystemVa) WkW120UnmapAdvanced(mdl, a);
-    else MmUnmapLockedPages(base, mdl);
-}
-
-static VOID NTAPI W120_MmUnlockPages(PMDL mdl)
-{
-    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
-    WH_SPAN s;
-    if (a) {
-        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) WkW120UnmapAdvanced(mdl, a);
-        a = WkW120AdvancedOf(mdl, TRUE);
-        if (a) {
-            WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
-            s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
-            WkW120SpanTo(mdl, &s);
-            ExFreePool(a);
-            --WkW120AdvancedCount;
-        }
-    }
-    MmUnlockPages(mdl);
-}
-
-static VOID NTAPI W120_IoFreeMdl(PMDL mdl)
-{
-    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
-    if (a) {
-        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) WkW120UnmapAdvanced(mdl, a);
-        a = WkW120AdvancedOf(mdl, TRUE);
-        if (a) { ExFreePool(a); --WkW120AdvancedCount; }
-    }
-    IoFreeMdl(mdl);
 }
 
 /* The forms of this file, by name, for the generated table's Form 1. */
@@ -1263,7 +1102,6 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "IoDeleteDevice", (PVOID)W120_IoDeleteDevice },
     { "IoDisconnectInterrupt", (PVOID)W120_IoDisconnectInterrupt },
     { "IoFreeErrorLogEntry", (PVOID)W120_IoFreeErrorLogEntry },
-    { "IoFreeMdl", (PVOID)W120_IoFreeMdl },
     { "IoIsWdmVersionAvailable", (PVOID)W120_IoIsWdmVersionAvailable },
     { "IoSetStartIoAttributes", (PVOID)ioSetStartIoAttributes },
     { "IoStartNextPacket", (PVOID)ioStartNextPacket },
@@ -1283,8 +1121,6 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "KeRemoveEntryDeviceQueue", (PVOID)keRemoveEntryDeviceQueue },
     { "MmAdvanceMdl", (PVOID)W120_MmAdvanceMdl },
     { "MmAllocatePagesForMdl", (PVOID)W120_MmAllocatePagesForMdl },
-    { "MmUnlockPages", (PVOID)W120_MmUnlockPages },
-    { "MmUnmapLockedPages", (PVOID)W120_MmUnmapLockedPages },
     { "MmFreePagesFromMdl", (PVOID)W120_MmFreePagesFromMdl },
     { "MmGetSystemRoutineAddress", (PVOID)W120_MmGetSystemRoutineAddress },
     { "MmMapLockedPagesSpecifyCache", (PVOID)W120_MmMapLockedPagesSpecifyCache },

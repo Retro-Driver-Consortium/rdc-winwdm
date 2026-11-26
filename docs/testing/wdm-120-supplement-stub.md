@@ -8,9 +8,9 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 
 `src/w120/wkw120stub.c`, one source built twice as `WKW120L.SYS` (no usbd.sys) and `WKW120U.SYS` (`-DWKW120_USBD`), the loader stub: the Safe Mode rule, the `WdmApproximate` option read by `ZwOpenKey` and `ZwQueryValueKey`, the supplement's private interfaces, the target's image read, mapped and bound by `src/kernel/pebind.c`, its `DriverEntry` called and its unload wrapped. The per-driver state is a driver object extension, allocated in `DriverEntry` and taken in the unload by `IoGetDriverObjectExtension`.
 
-`src/installer/mkw120stub.py`, the generator of `src/w120/wkw120stubsys.c`: the override table, the supplement table (the names whose State 2000 in `docs/testing/wdm-120-surface/native.csv` is exact or partial) and the usbd.sys table, each entry a static import, with a self-test in `make check`. The usbd table was generated from the 2000 RTM `usbd.exp` on wt/ndis51 and the Windows 2000 DDK's `usbd.lib`.
+`src/installer/mkw120stub.py`, the generator of `src/w120/wkw120stubsys.c`: the override table, the supplement table (the names whose State 2000 in `docs/testing/wdm-120-surface/native.csv` is exact or partial) and the usbd.sys table, each entry a static import, with a self-test in `make check`. The usbd table was generated from the 2000 RTM `usbd.exp` on wt/ndis51 and the Windows 2000 DDK's `usbd.lib`. Its second form writes `src/kernel/wkw120ask.h` from the tracked 2000 catalogs `scripts/imports/systems/w2k-rtm`, `w2k-sp1`, `w2k-sp3` and `w2k-sp4`: the names the stub and the supplement may give the system's `MmGetSystemRoutineAddress` (design record 0039, section 3.4), every name at or above `ExAcquireFastMutex` and the 48 below it that every catalog exports; the self-test checks the tracked header against the catalogs.
 
-`src/kernel/wkw120.c` and `src/installer/mkw120sys.py`, the four override groups of design record 0041, section 4.4, exported by `WKW120.SYS` for the stub only, and the self-test assertion that no override name is in the VxD's 98-family list.
+`src/kernel/wkw120.c` and `src/installer/mkw120sys.py`, the four override groups of design record 0041, section 4.4 (the MDL group `MmAdvanceMdl` alone), exported by `WKW120.SYS` for the stub only, and the self-test assertion that no override name is in the VxD's 98-family list.
 
 `src/installer/build_msvc.py` group `w120`, which builds the two stubs against `WKW120.SYS`'s import library and, for the U build, `usbd.lib`, with the import lists `scripts/imports/wkw120l.sys.allow` and `wkw120u.sys.allow`.
 
@@ -24,13 +24,14 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 - The option read: `WdmApproximate` REG_DWORD 1 opts in; REG_DWORD 0 and 2, a REG_SZ, a REG_BINARY of four bytes, an absent value and an absent key are off.
 - `WkW120SetSystemLookup` before `WkW120SetOptions` before `WkW120Initialize`, and a failed `WkW120Initialize` ending `DriverEntry` with nothing mapped and the file unread.
 - The resolver order: an override name answered by the supplement though the system has it, a system name, a supplement name absent from the system, and a name no resolver answers refused with its module and name logged.
+- The system's lookup, faking 2000's fault for an absent name below `ExAcquireFastMutex`: `CmRegisterCallback` and another absent name below it answered NULL without asking the system, `DbgPrint` (below it, in every catalog) and `ExAcquireFastMutex` asked, no fault.
 - The target's `DriverEntry` failure freeing the mapping.
 - A NULL unload kept NULL with the mapping kept.
 - A non-NULL unload wrapped, the target's unload called before the mapping is freed, the unload taking the extension rather than allocating it again.
 - Two driver objects sharing the stub's unload, each with its own extension and mapping, unloading one leaving the other's.
 - A reload mapping afresh after the driver object is destroyed.
 
-`build/wkw120_test`, over a fake system, also checks the supplement's 2000 groups: the lookup answering an override name with the supplement's form before the system's, the interrupt table marking a disconnected record free without freeing it while another is read and freeing only after the reader count reaches zero, and the advance record restoring only a matching MDL and dropping a stale record of a reused pointer.
+`build/wkw120_test`, over a fake system, also checks the supplement's 2000 groups: the lookup answering an override name with the supplement's form before the system's, and, over a system lookup faking 2000's fault, `CmRegisterCallback` and a name cut short answered NULL without asking, `DbgPrint` and `ExAcquireFastMutex` asked, no fault; the interrupt table marking a disconnected record free without freeing it while another is read and freeing only after the reader count reaches zero, and, with one disconnect held inside the system's `IoDisconnectInterrupt`, another disconnect freeing nothing and the held record still answering until the system's call returns; `MmAdvanceMdl` moving a probed MDL's span and frames by a page and by part of one, refusing an advance past the end and an MDL mapped to a system address unchanged, moving a nonpaged pool MDL's system address, and `MmUnlockPages`, `MmUnmapLockedPages` and `IoFreeMdl` not among the supplement's names.
 
 ## 3. Altered copies
 
@@ -48,9 +49,15 @@ Each is a copy of `src` with the one change, its test built and run under WSL wi
 | the unload allocating the extension again | `wkw120stub_test` | yes |
 | the 2000 lookup answering the system's name before an override | `wkw120_test` | yes |
 | an interrupt record freed under a reader | `wkw120_test` | yes |
-| a stale advance record restored | `wkw120_test` | yes |
+| an interrupt record marked free before the system's disconnect | `wkw120_test` | yes |
+| a mapped MDL advanced | `wkw120_test` | yes |
+| a nonpaged pool MDL's system address not moved | `wkw120_test` | yes |
+| the supplement's lookup asking the system for any name | `wkw120_test` | yes |
+| the stub asking the system for any name | `wkw120stub_test` | yes |
+| the names below the boundary asked without the table | `wkw120stub_test` | yes |
+| the boundary name itself not asked | `wkw120_test` | yes |
 
-11 of 11 caught. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
+17 of 17 caught. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
 
 ## 4. Not run
 

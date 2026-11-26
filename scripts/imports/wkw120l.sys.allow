@@ -29,7 +29,6 @@ wkw120.sys!IoDeleteDevice
 wkw120.sys!IoDisconnectInterrupt
 wkw120.sys!IoForwardIrpSynchronously
 wkw120.sys!IoFreeErrorLogEntry
-wkw120.sys!IoFreeMdl
 wkw120.sys!IoIsWdmVersionAvailable
 wkw120.sys!IoSetCompletionRoutineEx
 wkw120.sys!IoSetStartIoAttributes
@@ -49,8 +48,6 @@ wkw120.sys!KeRemoveDeviceQueue
 wkw120.sys!KeRemoveEntryDeviceQueue
 wkw120.sys!MmAdvanceMdl
 wkw120.sys!MmGetSystemRoutineAddress
-wkw120.sys!MmUnlockPages
-wkw120.sys!MmUnmapLockedPages
 wkw120.sys!ObDereferenceSecurityDescriptor
 wkw120.sys!ObLogSecurityDescriptor
 wkw120.sys!ObReferenceSecurityDescriptor

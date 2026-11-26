@@ -316,7 +316,17 @@ NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOI
     *object = &fakeInterrupts[fakeInterruptNext++ & 7];
     return connectStatus;
 }
-VOID IoDisconnectInterrupt(PKINTERRUPT object) { (void)object; }
+/* The system's disconnect, which the test can hold inside the call for one
+ * object, as a thread preempted there would be. */
+static PKINTERRUPT holdDisconnect;
+static volatile int disconnectHeld, disconnectGo;
+VOID IoDisconnectInterrupt(PKINTERRUPT object)
+{
+    if (object == holdDisconnect) {
+        __atomic_store_n(&disconnectHeld, 1, __ATOMIC_SEQ_CST);
+        while (!__atomic_load_n(&disconnectGo, __ATOMIC_SEQ_CST)) sched_yield();
+    }
+}
 VOID IoDeleteDevice(PDEVICE_OBJECT device) { (void)device; }
 
 /* The error log: the system's packet, cut to what the forms call. */
@@ -326,12 +336,6 @@ PVOID IoAllocateErrorLogEntry(PVOID object, UCHAR size)
     return malloc(size);
 }
 VOID IoWriteErrorLogEntry(PVOID packet) { (void)packet; }
-
-/* The MDL names: what the wrappers call the system with. */
-static int unlockCalls;
-VOID MmUnlockPages(PMDL mdl) { (void)mdl; ++unlockCalls; }
-VOID MmUnmapLockedPages(PVOID base, PMDL mdl) { (void)base; (void)mdl; }
-VOID IoFreeMdl(PMDL mdl) { (void)mdl; }
 
 typedef struct { const char *Name; ULONG Module; PVOID *Slot; } WK_W120_IMPORT;
 static PVOID slotExFreePool = (PVOID)0x1000;
@@ -356,7 +360,6 @@ extern PVOID W120Target[];
 extern volatile LONG WkW120IrqReaders;
 extern ULONG WkW120IrqCount;
 extern void *WkW120Irqs;
-extern ULONG WkW120AdvancedCount;
 void WkSdLock(void);
 void WkSdUnlock(void);
 
@@ -858,11 +861,29 @@ static const WCHAR sNative[] = { 'K', 'e', 'N', 'a', 't', 'i', 'v', 'e', 0 };
 static const WCHAR sOverride[] = { 'I', 'o', 'S', 't', 'a', 'r', 't', 'P', 'a', 'c', 'k', 'e', 't', 0 };
 static const WCHAR sLookup[] = { 'M', 'm', 'G', 'e', 't', 'S', 'y', 's', 't', 'e', 'm',
     'R', 'o', 'u', 't', 'i', 'n', 'e', 'A', 'd', 'd', 'r', 'e', 's', 's', 0 };
+static const WCHAR sBelow[] = { 'C', 'm', 'R', 'e', 'g', 'i', 's', 't', 'e', 'r',
+    'C', 'a', 'l', 'l', 'b', 'a', 'c', 'k', 0 };
+static const WCHAR sBelowHas[] = { 'D', 'b', 'g', 'P', 'r', 'i', 'n', 't', 0 };
+static const WCHAR sFirst[] = { 'E', 'x', 'A', 'c', 'q', 'u', 'i', 'r', 'e', 'F', 'a', 's', 't',
+    'M', 'u', 't', 'e', 'x', 0 };
 static int systemLookups;
+static int systemFaults;                /* 2000's search of a name below hal.dll's first */
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
     ULONG i;
     ++systemLookups;
+    for (i = 0; sBelowHas[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sBelowHas[i]; ++i)
+        ;
+    if (!sBelowHas[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x8900;
+    /* A name sorting before ExAcquireFastMutex that ntoskrnl.exe lacks: the
+     * system's search of hal.dll underflows. */
+    for (i = 0; sFirst[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sFirst[i]; ++i)
+        ;
+    if (i < name->Length / sizeof(WCHAR) ? sFirst[i] && name->Buffer[i] < sFirst[i] : sFirst[i] != 0) {
+        ++systemFaults;
+        return (PVOID)0xDEAD;
+    }
     for (i = 0; sNative[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sNative[i]; ++i)
         ;
     if (!sNative[i] && i == name->Length / sizeof(WCHAR))
@@ -881,7 +902,7 @@ static void lookup2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    UNICODE_STRING native, absent, self, override;
+    UNICODE_STRING native, absent, self, override, below, belowHas, first;
     ULONG i;
     int seen = 0;
     WkW120State = 0;
@@ -891,8 +912,21 @@ static void lookup2000(void)
     RtlInitUnicodeString(&absent, sAbsent);
     RtlInitUnicodeString(&self, sLookup);
     RtlInitUnicodeString(&override, sOverride);
+    RtlInitUnicodeString(&below, sBelow);
+    RtlInitUnicodeString(&belowHas, sBelowHas);
+    RtlInitUnicodeString(&first, sFirst);
+    systemFaults = 0;
     CHECK(lookup(&native) == (PVOID)0x8800);
     CHECK(lookup(&absent) == NULL);
+    /* A name below hal.dll's first name is asked only when every 2000
+     * catalog has it: CmRegisterCallback answers NULL without asking. */
+    systemLookups = 0;
+    CHECK(lookup(&below) == NULL && systemLookups == 0);
+    CHECK(lookup(&belowHas) == (PVOID)0x8900 && systemLookups == 1);
+    CHECK(lookup(&first) == NULL && systemLookups == 2);
+    below.Length -= sizeof(WCHAR);              /* cut short, still below */
+    CHECK(lookup(&below) == NULL && systemLookups == 2);
+    CHECK(systemFaults == 0);
     /* An override name answers the supplement's form before the system's. */
     CHECK(lookup(&override) == W120Target[indexOf("IoStartPacket")]);
     CHECK(lookup(&override) != (PVOID)0x9900);
@@ -1055,57 +1089,94 @@ static void interruptTable(void)
     WK_STORE(&WkW120IrqReaders, 0);
     pthread_join(t, NULL);
     CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* Two disconnects: a is held inside the system's disconnect, and b's
+     * disconnect, the last other record, must not free a's record, whose
+     * lock the system's interrupt object still holds; a's record still
+     * answers. Once a's system disconnect returns, both are freed. */
+    a = b = NULL;
+    CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 2);
+    holdDisconnect = a;
+    disconnectHeld = disconnectGo = 0;
+    lastIrq = a;
+    irqFreeDone = 0;
+    pthread_create(&t, NULL, irqFreeFn, NULL);
+    while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+    disconnect(b);
+    CHECK(WkW120IrqCount == 2 && WkW120Irqs != NULL && irqFreeDone == 0);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* a still answers */
+    __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+    pthread_join(t, NULL);
+    holdDisconnect = NULL;
+    CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
 }
 
 static void mdlAdvance(void)
 {
     typedef NTSTATUS (NTAPI *ADVANCE)(PMDL, ULONG);
-    typedef VOID (NTAPI *UNLOCK)(PMDL);
     ADVANCE advance = (ADVANCE)form("MmAdvanceMdl");
-    UNLOCK unlock = (UNLOCK)form("MmUnlockPages");
     PMDL mdl;
     PFN_NUMBER *frames;
+    ULONG i;
+    static const char *const notOwn[] = { "MmUnlockPages", "MmUnmapLockedPages", "IoFreeMdl" };
 
-    /* A probed MDL of three pages, advanced by one: the record keeps the
-     * original span and frames and the first frame after the advance. */
+    /* The system's MDL names stay the system's: the supplement keeps no
+     * record of an advanced MDL for them to restore. */
+    for (i = 0; i < sizeof(notOwn) / sizeof(notOwn[0]); ++i) {
+        ULONG j;
+        int found = 0;
+        for (j = 0; j < WkW120Count; ++j)
+            if (!strcmp(WkW120Table[j].Name, notOwn[i]))
+                found = 1;
+        CHECK(!found);
+    }
+
+    /* A probed MDL of three pages, advanced by one page and then by a part
+     * of one: the span and frames move, the pages passed are not touched. */
     mdl = calloc(1, sizeof(MDL) + 3 * sizeof(PFN_NUMBER));
     mdl->MdlFlags = MDL_PAGES_LOCKED;
     mdl->StartVa = (PVOID)0x4000;
     mdl->ByteCount = 3 * PAGE_SIZE;
     frames = (PFN_NUMBER *)(mdl + 1);
     frames[0] = 0x1000; frames[1] = 0x1001; frames[2] = 0x1002;
-    CHECK(WkW120AdvancedCount == 0);
     CHECK(advance(mdl, PAGE_SIZE) == STATUS_SUCCESS);
-    CHECK(WkW120AdvancedCount == 1);
-    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteCount == 2 * PAGE_SIZE);
-    CHECK(frames[0] == 0x1001);
-    /* The unlock wrapper restores and unlocks the whole MDL. */
-    unlockCalls = 0;
-    unlock(mdl);
-    CHECK(unlockCalls == 1 && WkW120AdvancedCount == 0);
-    CHECK(mdl->StartVa == (PVOID)0x4000 && mdl->ByteCount == 3 * PAGE_SIZE);
-    CHECK(frames[0] == 0x1000 && frames[1] == 0x1001 && frames[2] == 0x1002);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0 && mdl->ByteCount == 2 * PAGE_SIZE);
+    CHECK(frames[0] == 0x1001 && frames[1] == 0x1002);
+    CHECK(mdl->MdlFlags == MDL_PAGES_LOCKED && mdl->MappedSystemVa == NULL);
+    CHECK(advance(mdl, 0x100) == STATUS_SUCCESS);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0x100 &&
+          mdl->ByteCount == 2 * PAGE_SIZE - 0x100);
+    CHECK(frames[0] == 0x1001 && frames[1] == 0x1002);
+    /* Past the end: refused, unchanged. */
+    CHECK(advance(mdl, 2 * PAGE_SIZE) == STATUS_INVALID_PARAMETER_2);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0x100);
+    /* To the end: no page left. */
+    CHECK(advance(mdl, 2 * PAGE_SIZE - 0x100) == STATUS_SUCCESS);
+    CHECK(mdl->ByteCount == 0);
     free(mdl);
 
-    /* A stale record with a reused MDL pointer and a different span is not
-     * restored: the record is dropped and the system unlocks the MDL as it
-     * is. */
+    /* An MDL mapped to a system address: refused, unchanged. */
     mdl = calloc(1, sizeof(MDL) + 2 * sizeof(PFN_NUMBER));
-    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->MdlFlags = MDL_PAGES_LOCKED | MDL_MAPPED_TO_SYSTEM_VA;
     mdl->StartVa = (PVOID)0x4000;
     mdl->ByteCount = 2 * PAGE_SIZE;
+    mdl->MappedSystemVa = (PVOID)0x80004000;
     frames = (PFN_NUMBER *)(mdl + 1);
-    frames[0] = 0x1000; frames[1] = 0x1001;
-    CHECK(advance(mdl, PAGE_SIZE) == STATUS_SUCCESS);
-    CHECK(WkW120AdvancedCount == 1);
-    mdl->StartVa = (PVOID)0x9000;               /* the pointer reused, another span */
-    mdl->ByteCount = 2 * PAGE_SIZE;
-    frames[0] = 0xAAAA; frames[1] = 0xBBBB;
-    unlockCalls = 0;
-    unlock(mdl);
-    CHECK(unlockCalls == 1 && WkW120AdvancedCount == 0);
-    CHECK(mdl->StartVa == (PVOID)0x9000 && mdl->ByteCount == 2 * PAGE_SIZE);
-    CHECK(frames[0] == 0xAAAA && frames[1] == 0xBBBB);
+    frames[0] = 0x2000; frames[1] = 0x2001;
+    CHECK(advance(mdl, PAGE_SIZE) == STATUS_NOT_SUPPORTED);
+    CHECK(mdl->StartVa == (PVOID)0x4000 && mdl->ByteCount == 2 * PAGE_SIZE &&
+          mdl->MappedSystemVa == (PVOID)0x80004000);
+    CHECK(frames[0] == 0x2000 && frames[1] == 0x2001);
+
+    /* A nonpaged pool MDL: its system address is the pool's and moves. */
+    mdl->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL;
+    CHECK(advance(mdl, 0x10) == STATUS_SUCCESS);
+    CHECK(mdl->MappedSystemVa == (PVOID)0x80004010 && mdl->ByteOffset == 0x10 &&
+          mdl->ByteCount == 2 * PAGE_SIZE - 0x10);
     free(mdl);
 }
 

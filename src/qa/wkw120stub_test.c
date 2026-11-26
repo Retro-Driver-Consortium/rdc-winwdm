@@ -77,12 +77,26 @@ const WKPB_ENTRY Wk120Supplement[] = {
 };
 const unsigned long Wk120SupplementCount = 1;
 
+/* The system's lookup as 2000 has it: a name it lacks that sorts before
+ * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
+static int systemLookups, systemFaults;
 PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 {
     static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
-    size_t n = u->Length / sizeof(WCHAR);
+    static const WCHAR dbgPrint[] = L"DbgPrint";
+    static const WCHAR first[] = L"ExAcquireFastMutex";
+    size_t n = u->Length / sizeof(WCHAR), i;
+    ++systemLookups;
     if (n == (sizeof(ioCreateDevice) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, ioCreateDevice, n))
         return (PVOID)0x1234;
+    if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
+        return (PVOID)0x1300;
+    for (i = 0; i < n && first[i] && u->Buffer[i] == first[i]; ++i)
+        ;
+    if (i < n ? first[i] && u->Buffer[i] < first[i] : first[i] != 0) {
+        ++systemFaults;
+        return (PVOID)0xDEAD;
+    }
     return NULL;
 }
 
@@ -313,6 +327,14 @@ static void resolverCases(void)
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoCreateDevice", 0) == (PVOID)0x1234);
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "NoneName", 0) == NULL);
     CHECK(kernelAddress(NULL, "other.dll", "IoCreateDevice", 0) == NULL);
+    /* Below hal.dll's first name, only a name every 2000 catalog has is
+     * asked: CmRegisterCallback answers NULL without asking the system. */
+    systemLookups = systemFaults = 0;
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "CmRegisterCallback", 0) == NULL && systemLookups == 0);
+    CHECK(kernelAddress(NULL, "hal.dll", "AbsentName", 0) == NULL && systemLookups == 0);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "DbgPrint", 0) == (PVOID)0x1300 && systemLookups == 1);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "ExAcquireFastMutex", 0) == NULL && systemLookups == 2);
+    CHECK(systemFaults == 0);
 }
 
 static DRIVER_OBJECT object;

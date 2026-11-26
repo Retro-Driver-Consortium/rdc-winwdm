@@ -75,7 +75,6 @@ OVERRIDE_EXTRA = frozenset((
     "KeRemoveDeviceQueue", "KeRemoveByKeyDeviceQueue", "KeRemoveEntryDeviceQueue",
     "IoDeleteDevice",
     "IoAllocateErrorLogEntry", "IoWriteErrorLogEntry",
-    "MmUnlockPages", "MmUnmapLockedPages", "IoFreeMdl",
 ))
 
 # The private exports, in the order they are written and exported.

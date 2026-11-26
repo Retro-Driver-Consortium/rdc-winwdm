@@ -15,6 +15,7 @@
 #endif
 #include "../include/wkvercap.h"
 #include "../kernel/pebind.h"
+#include "../kernel/wkw120ask.h"
 
 #define WK120_TAG 0x30326b77UL
 
@@ -171,12 +172,16 @@ done:
     return status;
 }
 
+/* The system's names. A name the system's lookup could fault on is not
+ * asked (kernel/wkw120ask.h): it answers NULL, and the next resolver or the
+ * refusal follows. */
 static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
     (void)context; (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
+    if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
     return MmGetSystemRoutineAddress(&u);
 }
