@@ -1704,7 +1704,7 @@ int main(void)
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
     childA = childOf(a);
-    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\15B2263D&1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
     CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1768,6 +1768,8 @@ int main(void)
     rootB = fdos[2];
     rb = ext(rootB);
     childB = childOf(b);
+    /* the model child reports no UniqueID: qualified with its own parent */
+    CHECK(childB && !strcmp(dn(childB)->Id, "MODEL\\CHILD\\CD0FF524&2"));
     CHECK(childB && WkPnpNewDevnode(childB, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childB, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1791,7 +1793,7 @@ int main(void)
     ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))WkLoaderLookupTest("IoInvalidateDeviceRelations"))(rb->Lower, BusRelations);
     drain();
     CHECK(dn(childB)->Removed);
-    CHECK(strstr(debugText, "MODEL\\CHILD\\2: gone") != NULL);
+    CHECK(strstr(debugText, "MODEL\\CHILD\\CD0FF524&2: gone") != NULL);
     rb->InvalidateChild = 0;
 
     /* The removal: children first, then the root; the own PDO's name goes.
