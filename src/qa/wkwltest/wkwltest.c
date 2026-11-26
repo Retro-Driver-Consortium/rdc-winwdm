@@ -499,6 +499,7 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
         NdisMIndicateStatus(a->Handle, NDIS_STATUS_MEDIA_CONNECT, NULL, 0);
         status = TRUE;
     }
+    if (status) NdisMIndicateStatusComplete(a->Handle);
     for (n = WKWL_EV_MIC_PAIRWISE; n <= WKWL_EV_MIC_GROUP; n <<= 1) {
         ULONG size;
         if (!(ev & n) || !(size = WkwlMicStatus(&a->Radio, n, a->StatusBuffer, sizeof(a->StatusBuffer)))) continue;
@@ -506,7 +507,6 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
         NdisMIndicateStatus(a->Handle, NDIS_STATUS_MEDIA_SPECIFIC_INDICATION, a->StatusBuffer, size);
         NdisMIndicateStatusComplete(a->Handle);
     }
-    if (status) NdisMIndicateStatusComplete(a->Handle);
     while (a->Radio.CtrlCount && (io = takeTx(a)) != NULL) {
         n = WkwlTakeControl(&a->Radio, io->Buffer, WKWL_IO_SIZE - 2);
         if (!n) {
@@ -634,14 +634,17 @@ static VOID halt(NDIS_HANDLE context)
 {
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     BOOLEAN wait, cancelled, set, running;
-    ULONG i, ms, busy;
+    ULONG i, ms, busy, missed = 0;
     NdisAcquireSpinLock(&a->Lock);
     a->Halting = TRUE;
     NdisReleaseSpinLock(&a->Lock);
     /* First the timer, which alone submits reads after the start. Once
      * Halting is set nothing marks it set again, and a firing finds Halting
      * and returns; a completion that marked it before may not have armed it
-     * yet, so the cancel is tried again until it is neither set nor running. */
+     * yet, so the cancel is tried again until it is neither set nor running.
+     * A firing whose function a host never calls (set, not running, every
+     * cancel refused) is given up after two seconds; a running one is waited
+     * for without a limit. */
     for (;;) {
         NdisAcquireSpinLock(&a->Lock);
         set = a->TimerSet;
@@ -655,6 +658,12 @@ static VOID halt(NDIS_HANDLE context)
                 a->TimerSet = FALSE;
                 NdisReleaseSpinLock(&a->Lock);
                 continue;
+            }
+            if (!running && ++missed >= 200) {
+                NdisAcquireSpinLock(&a->Lock);
+                a->TimerSet = FALSE;
+                NdisReleaseSpinLock(&a->Lock);
+                break;
             }
         }
         NdisMSleep(10000);
