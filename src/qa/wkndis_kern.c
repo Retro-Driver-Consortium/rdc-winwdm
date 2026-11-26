@@ -349,9 +349,10 @@ VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { give(lock); kern_point();
  * the DISPATCH_LEVEL rule of KeAcquireSpinLock. */
 PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock)
 {
-    PLIST_ENTRY first = IsListEmpty(head) ? NULL : head->Flink;
+    PLIST_ENTRY first;
     kern_point();
     take(lock);
+    first = IsListEmpty(head) ? NULL : head->Flink;
     InsertHeadList(head, entry);
     give(lock);
     return first;

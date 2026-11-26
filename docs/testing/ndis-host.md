@@ -129,6 +129,10 @@ Earlier, before the changes of section 3's last paragraphs, the cross compiler b
 
 The `ndis.sys` entries of the module tables: `WhHostModules` (`src/host/hmodules.h`) with `WhNdisLookup` (`src/host/hload.c`), and `loaderModules` with `ndisLookup` (`src/kernel/vxd_loader.c`), which publishes `WkNdisAnchor` in the reference data of `WINWDM.386`'s descriptor once the host is loaded. Neither is built or run here: `WDMHOST.SYS` and `WINWDM.386` are built with the MSVC images.
 
+## 5a. Open: the offset of a mapped buffer
+
+`NdisQueryBuffer` and `NdisQueryBufferSafe` (`src/ndis/wkndis.c`) take the address `MmMapLockedPages` returns as the address of the buffer, as the DDK's `MmGetSystemAddressForMdl` does. The documentation of `MmMapLockedPages` is read to say that before Windows NT 4.0 Service Pack 4 it returns the base of the first page, without the MDL's byte offset. Whether that holds, and whether the host must add `MmGetMdlByteOffset` there, is not decided: the host tests' stub returns the buffer address, so they cannot show it, and no guest reading with a nonzero offset has been taken. A reading on NT 4.0 before that service pack is owed.
+
 ## 6. Not run yet
 
 The MSVC build of `WDMHOST.SYS` and `WINWDM.386` with the hooks, and whether the descriptor can be written where `vxd.asm` places it; the translators; every guest reading of record 0030, section 5. Nothing of `WKNDIS.SYS` has run on a system.
