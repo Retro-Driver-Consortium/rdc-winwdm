@@ -1,0 +1,35 @@
+# strmtest.exe.allow: the imports of src/build/STRMTEST.EXE, the NT client of STREAM.SYS's readings
+# (src/qa/stream_client.c; design record 0033, section 8, step 6; scripts/check-imports.py; the format in
+# README.md here). NtCreateFile and CancelIo are found by GetProcAddress, not imported.
+# Drafted with check-imports.py --report from the image built from source on branch wt/streamC.
+# Every row a name NT 3.51 exports.
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegEnumKeyA
+advapi32.dll!RegOpenKeyExA
+advapi32.dll!RegQueryValueExA
+kernel32.dll!CloseHandle
+kernel32.dll!CreateEventA
+kernel32.dll!CreateFileA
+kernel32.dll!CreateThread
+kernel32.dll!DeviceIoControl
+kernel32.dll!EnterCriticalSection
+kernel32.dll!ExitProcess
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetLastError
+kernel32.dll!GetModuleHandleA
+kernel32.dll!GetOverlappedResult
+kernel32.dll!GetProcAddress
+kernel32.dll!GetStdHandle
+kernel32.dll!InitializeCriticalSection
+kernel32.dll!LeaveCriticalSection
+kernel32.dll!ReadFile
+kernel32.dll!SetEvent
+kernel32.dll!SetFilePointer
+kernel32.dll!Sleep
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree
+kernel32.dll!VirtualProtect
+kernel32.dll!WaitForMultipleObjects
+kernel32.dll!WaitForSingleObject
+kernel32.dll!WriteFile

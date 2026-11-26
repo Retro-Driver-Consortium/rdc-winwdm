@@ -1,0 +1,338 @@
+/* WKSTRMC.SYS - the kernel client of STREAM.SYS's guest readings on Windows
+ * 95 (design record 0033, section 8, step 6; question 329): a WDM function
+ * driver started on QEMU's pci-testdev (1B36:0005), touching no register of
+ * it, which finds WKSTRM.SYS's filter (qa/stream_mini.c) through the
+ * interfaces stage 2 lists and reads it as a kernel caller.
+ *
+ * Once its device has started, from a work item at PASSIVE_LEVEL: the
+ * interfaces of KSCATEGORY_CAPTURE (IoGetDeviceInterfaces), asked again each
+ * second for up to 60 seconds until one is there, since the minidriver may
+ * start after it; the first one opened by IoGetDeviceObjectPointer, so that
+ * its file object is the filter's; then, each by an IOCTL_KS_PROPERTY of
+ * IoBuildDeviceIoControlRequest with the file object set in the next stack
+ * location, as a kernel caller of METHOD_NEITHER gives its buffers: the pin
+ * count, pin 0's data flow, communication, instances and category, its data
+ * ranges and their size alone, an intersection over two ranges of which the
+ * second matches, its size alone and one with no range matching, and the
+ * filter's topology categories. Each check is a line on the debug port, PASS
+ * or FAIL, and the last line counts them. The file object is dereferenced
+ * after, which closes the filter.
+ *
+ * A pin is not opened: no WDM routine lets a kernel client open one relative
+ * to the filter on Windows 95 (record 0033, section 7, question 323).
+ *
+ * Declarations from the Windows 2000 DDK's ntddk.h and inc/ks.h.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <ntddk.h>
+/* ks.h's CDECL, which strmini.h takes from windef.h the same way. */
+#include <windef.h>
+#include <ks.h>
+#include "stream_pattern.h"
+
+#define LOG(text) DbgPrint("WKSTRMC: " text "\n")
+#define TRIES 60
+
+typedef struct {
+    PDEVICE_OBJECT Self;
+    PDEVICE_OBJECT Lower;
+    PIO_WORKITEM Work;
+    KTIMER Timer;
+    KDPC Dpc;
+    KEVENT Idle;                        /* set while no work item, timer or DPC of the reading is pending */
+    ULONG Tries;
+    BOOLEAN Removing;
+    BOOLEAN Read;
+} EXT;
+
+static const GUID capture = { STATIC_KSCATEGORY_CAPTURE };
+/* PINNAME_VIDEO_CAPTURE, the 2000 DDK's inc/ksmedia.h. */
+static const GUID pinCategory = { 0xfb6c4281, 0x353, 0x11d1, { 0x90, 0x5f, 0x0, 0x0, 0xc0, 0xcc, 0x16, 0xba } };
+static const GUID setPin = { STATIC_KSPROPSETID_Pin };
+static const GUID setTopology = { STATIC_KSPROPSETID_Topology };
+static const GUID major = { WKSP_MAJOR_GUID };
+static const GUID sub = { WKSP_SUB_GUID };
+static const GUID other = { 0x7a1c5effUL, 0x3b2d, 0x4a6e, { 0x91, 0x0f, 0x57, 0x4b, 0x53, 0x54, 0x52, 0x4d } };
+static const GUID none = { STATIC_KSDATAFORMAT_SPECIFIER_NONE };
+static const GUID zero = { STATIC_GUID_NULL };
+
+static ULONG checks, failures;
+
+static BOOLEAN sameGuid(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
+
+static VOID result(BOOLEAN ok, const char *what, NTSTATUS status, ULONG_PTR information)
+{
+    ++checks;
+    if (!ok) ++failures;
+    DbgPrint("WKSTRMC: %s %s: status %08lx, %lu bytes\n", ok ? "PASS" : "FAIL", what, (ULONG)status, (ULONG)information);
+}
+
+/* One IOCTL_KS_PROPERTY to the filter, as a kernel caller sends it. */
+static NTSTATUS property(PFILE_OBJECT file, PDEVICE_OBJECT device, const GUID *set, ULONG id, PVOID in, ULONG inBytes,
+                         PVOID out, ULONG outBytes, PULONG_PTR information)
+{
+    PKSPROPERTY p = in;
+    IO_STATUS_BLOCK io;
+    KEVENT done;
+    PIRP irp;
+    NTSTATUS status;
+    p->Set = *set;
+    p->Id = id;
+    p->Flags = KSPROPERTY_TYPE_GET;
+    *information = 0;
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    irp = IoBuildDeviceIoControlRequest(IOCTL_KS_PROPERTY, device, in, inBytes, out, outBytes, FALSE, &done, &io);
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    IoGetNextIrpStackLocation(irp)->FileObject = file;
+    status = IoCallDriver(device, irp);
+    if (status == STATUS_PENDING) {
+        KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+        status = io.Status;
+    }
+    *information = io.Information;
+    return status;
+}
+
+static NTSTATUS pinProperty(PFILE_OBJECT file, PDEVICE_OBJECT device, ULONG id, PVOID out, ULONG outBytes, PULONG_PTR information)
+{
+    KSP_PIN p;
+    RtlZeroMemory(&p, sizeof(p));
+    p.PinId = 0;
+    return property(file, device, &setPin, id, &p, sizeof(p), out, outBytes, information);
+}
+
+static VOID pinUlong(PFILE_OBJECT file, PDEVICE_OBJECT device, ULONG id, const char *what, ULONG want)
+{
+    ULONG value = 0xffffffffUL;
+    ULONG_PTR got;
+    NTSTATUS status = pinProperty(file, device, id, &value, sizeof(value), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && got == sizeof(value) && value == want), what, status, got);
+}
+
+static VOID ourRange(PKSDATARANGE r)
+{
+    RtlZeroMemory(r, sizeof(*r));
+    r->FormatSize = sizeof(*r);
+    r->SampleSize = WKSP_FRAME_BYTES;
+    r->MajorFormat = major;
+    r->SubFormat = sub;
+    r->Specifier = none;
+}
+
+static VOID readFilter(PFILE_OBJECT file, PDEVICE_OBJECT device)
+{
+    struct { KSP_PIN p; KSMULTIPLE_ITEM m; KSDATARANGE r[2]; } q;
+    UCHAR out[256];
+    PKSMULTIPLE_ITEM items = (PKSMULTIPLE_ITEM)out;
+    KSPIN_CINSTANCES c;
+    KSDATARANGE mine;
+    KSPROPERTY t;
+    ULONG_PTR got;
+    NTSTATUS status;
+    pinUlong(file, device, KSPROPERTY_PIN_CTYPES, "pin count", 1);
+    pinUlong(file, device, KSPROPERTY_PIN_DATAFLOW, "pin 0's data flow", KSPIN_DATAFLOW_OUT);
+    pinUlong(file, device, KSPROPERTY_PIN_COMMUNICATION, "pin 0's communication", KSPIN_COMMUNICATION_SINK);
+    c.PossibleCount = c.CurrentCount = 0xffffffffUL;
+    status = pinProperty(file, device, KSPROPERTY_PIN_CINSTANCES, &c, sizeof(c), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && c.PossibleCount == 1 && c.CurrentCount == 0), "pin 0's instances", status, got);
+    RtlZeroMemory(out, sizeof(out));
+    status = pinProperty(file, device, KSPROPERTY_PIN_CATEGORY, out, sizeof(GUID), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && got == sizeof(GUID) && sameGuid((GUID *)out, &pinCategory)), "pin 0's category",
+           status, got);
+    status = pinProperty(file, device, KSPROPERTY_PIN_DATARANGES, NULL, 0, &got);
+    result((BOOLEAN)(status == STATUS_BUFFER_OVERFLOW && got == sizeof(KSMULTIPLE_ITEM) + sizeof(KSDATARANGE)),
+           "pin 0's data ranges, the size alone", status, got);
+    RtlZeroMemory(out, sizeof(out));
+    ourRange(&mine);
+    status = pinProperty(file, device, KSPROPERTY_PIN_DATARANGES, out, sizeof(out), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && items->Count == 1 &&
+                     RtlCompareMemory(items + 1, &mine, sizeof(mine)) == sizeof(mine)), "pin 0's data ranges", status, got);
+
+    RtlZeroMemory(&q, sizeof(q));
+    q.m.Size = sizeof(q.m) + sizeof(q.r);
+    q.m.Count = 2;
+    ourRange(&q.r[0]);
+    q.r[0].MajorFormat = other;
+    ourRange(&q.r[1]);
+    q.r[1].SubFormat = zero;                    /* the wildcard */
+    RtlZeroMemory(out, sizeof(out));
+    status = property(file, device, &setPin, KSPROPERTY_PIN_DATAINTERSECTION, &q, sizeof(q), out, sizeof(out), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && got == sizeof(KSDATAFORMAT) &&
+                     RtlCompareMemory(out, &mine, sizeof(mine)) == sizeof(mine)),
+           "intersection, the second of two ranges matching", status, got);
+    status = property(file, device, &setPin, KSPROPERTY_PIN_DATAINTERSECTION, &q, sizeof(q), NULL, 0, &got);
+    result((BOOLEAN)(status == STATUS_BUFFER_OVERFLOW && got == sizeof(KSDATAFORMAT)), "intersection, the size alone",
+           status, got);
+    q.m.Size = sizeof(q.m) + sizeof(q.r[0]);
+    q.m.Count = 1;
+    status = property(file, device, &setPin, KSPROPERTY_PIN_DATAINTERSECTION, &q, sizeof(q) - sizeof(q.r[1]), out,
+                      sizeof(out), &got);
+    result((BOOLEAN)!NT_SUCCESS(status), "intersection, no range matching, refused", status, got);
+
+    RtlZeroMemory(out, sizeof(out));
+    status = property(file, device, &setTopology, KSPROPERTY_TOPOLOGY_CATEGORIES, &t, sizeof(t), out, sizeof(out), &got);
+    result((BOOLEAN)(NT_SUCCESS(status) && items->Count == 1 && sameGuid((GUID *)(items + 1), &capture)),
+           "the filter's topology categories", status, got);
+}
+
+/* The first capture interface, read; FALSE while there is none yet. */
+static BOOLEAN readFirst(VOID)
+{
+    PWSTR list = NULL;
+    UNICODE_STRING link;
+    PFILE_OBJECT file;
+    PDEVICE_OBJECT device;
+    NTSTATUS status = IoGetDeviceInterfaces(&capture, NULL, 0, &list);
+    if (!NT_SUCCESS(status) || !list || !list[0]) {
+        if (list) ExFreePool(list);
+        return FALSE;
+    }
+    RtlInitUnicodeString(&link, list);
+    {
+        char text[96];
+        ULONG i;
+        for (i = 0; i + 1 < sizeof(text) && list[i]; ++i) text[i] = list[i] < 0x80 ? (char)list[i] : '?';
+        text[i] = 0;
+        DbgPrint("WKSTRMC: interface %s\n", text);
+    }
+    status = IoGetDeviceObjectPointer(&link, FILE_READ_DATA | FILE_WRITE_DATA, &file, &device);
+    result((BOOLEAN)NT_SUCCESS(status), "the filter opened by IoGetDeviceObjectPointer", status, 0);
+    if (NT_SUCCESS(status)) {
+        readFilter(file, device);
+        ObDereferenceObject(file);
+    }
+    ExFreePool(list);
+    DbgPrint("WKSTRMC: %lu checks, %lu failed\n", checks, failures);
+    return TRUE;
+}
+
+static VOID NTAPI work(PDEVICE_OBJECT self, PVOID context)
+{
+    EXT *x = context;
+    (void)self;
+    if (!x->Removing && !x->Read) {
+        if (readFirst()) x->Read = TRUE;
+        else if (++x->Tries < TRIES && !x->Removing) {
+            LARGE_INTEGER due;
+            due.QuadPart = -10000000;           /* one second */
+            KeSetTimer(&x->Timer, due, &x->Dpc);
+            return;
+        } else if (!x->Removing) {
+            LOG("FAIL no capture interface after 60 seconds");
+        }
+    }
+    KeSetEvent(&x->Idle, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID NTAPI again(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    EXT *x = context;
+    (void)dpc; (void)a1; (void)a2;
+    IoQueueWorkItem(x->Work, work, DelayedWorkQueue, x);
+}
+
+/* ------------------------------------------------------------- Plug and Play */
+
+static NTSTATUS NTAPI startDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device; (void)irp;
+    KeSetEvent(context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS passDown(EXT *x, PIRP irp)
+{
+    IoSkipCurrentIrpStackLocation(irp);
+    return IoCallDriver(x->Lower, irp);
+}
+
+static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT self, PIRP irp)
+{
+    EXT *x = self->DeviceExtension;
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    NTSTATUS status;
+    switch (s->MinorFunction) {
+    case IRP_MN_START_DEVICE: {
+        KEVENT done;
+        KeInitializeEvent(&done, NotificationEvent, FALSE);
+        IoCopyCurrentIrpStackLocationToNext(irp);
+        IoSetCompletionRoutine(irp, startDone, &done, TRUE, TRUE, TRUE);
+        status = IoCallDriver(x->Lower, irp);
+        if (status == STATUS_PENDING) {
+            KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+            status = irp->IoStatus.Status;
+        }
+        if (NT_SUCCESS(status) && !x->Read) {
+            LOG("started; looking for the capture interface");
+            KeClearEvent(&x->Idle);
+            IoQueueWorkItem(x->Work, work, DelayedWorkQueue, x);
+        }
+        irp->IoStatus.Status = status;
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        return status;
+    }
+    case IRP_MN_REMOVE_DEVICE:
+        x->Removing = TRUE;
+        if (KeCancelTimer(&x->Timer)) KeSetEvent(&x->Idle, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(&x->Idle, Executive, KernelMode, FALSE, NULL);
+        irp->IoStatus.Status = STATUS_SUCCESS;
+        status = passDown(x, irp);
+        IoDetachDevice(x->Lower);
+        IoFreeWorkItem(x->Work);
+        IoDeleteDevice(self);
+        LOG("removed");
+        return status;
+    default:
+        return passDown(x, irp);
+    }
+}
+
+static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT self, PIRP irp)
+{
+    EXT *x = self->DeviceExtension;
+    PoStartNextPowerIrp(irp);
+    IoSkipCurrentIrpStackLocation(irp);
+    return PoCallDriver(x->Lower, irp);
+}
+
+static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT self, PIRP irp)
+{
+    return passDown(self->DeviceExtension, irp);
+}
+
+static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    PDEVICE_OBJECT self;
+    EXT *x;
+    NTSTATUS status = IoCreateDevice(driver, sizeof(EXT), NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &self);
+    if (!NT_SUCCESS(status)) return status;
+    x = self->DeviceExtension;
+    RtlZeroMemory(x, sizeof(*x));
+    x->Self = self;
+    x->Work = IoAllocateWorkItem(self);
+    if (!x->Work) { IoDeleteDevice(self); return STATUS_INSUFFICIENT_RESOURCES; }
+    KeInitializeTimer(&x->Timer);
+    KeInitializeDpc(&x->Dpc, again, x);
+    KeInitializeEvent(&x->Idle, NotificationEvent, TRUE);
+    x->Lower = IoAttachDeviceToDeviceStack(self, pdo);
+    if (!x->Lower) { IoFreeWorkItem(x->Work); IoDeleteDevice(self); return STATUS_NO_SUCH_DEVICE; }
+    self->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
+
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
+{
+    ULONG i;
+    (void)registryPath;
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) driver->MajorFunction[i] = dispatchPass;
+    driver->MajorFunction[IRP_MJ_PNP] = dispatchPnp;
+    driver->MajorFunction[IRP_MJ_POWER] = dispatchPower;
+    driver->DriverExtension->AddDevice = addDevice;
+    driver->DriverUnload = unload;
+    LOG("DriverEntry");
+    return STATUS_SUCCESS;
+}

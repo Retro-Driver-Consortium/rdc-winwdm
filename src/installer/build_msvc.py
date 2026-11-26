@@ -13,7 +13,9 @@ GROUP is one of:
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS) and the import
+              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS), STREAM.SYS's test
+              minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and its
+              kernel client (WKSTRMC.SYS), and the import
               libraries they link, against the 2000 DDK's libraries,
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
@@ -30,10 +32,10 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
-    w32       HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE with Open Watcom 2
-              (build_w32.py, by the rules of src/mk/gui.mk), and WKBUS.INF,
-              WKFILT.INF and the RUN-*.TXT files copied from their tracked
-              paths, all into the same folder as the images
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE and STRMTEST.EXE with
+              Open Watcom 2 (build_w32.py, by the rules of src/mk/gui.mk), and
+              WKBUS.INF, WKFILT.INF, WKSTRM.INF and the RUN-*.TXT files copied
+              from their tracked paths, all into the same folder as the images
 
 With no GROUP the whole build runs: every group, in the order above with
 w32 last.
@@ -384,8 +386,10 @@ class Build:
         return self.link(image, objs, libs, ['-def:' + deffile])
 
     def group_tests(self):
-        """The test drivers (src/mk/nt.mk, ref.mk, w120.mk, v95.mk), linked
-        with the 2000 DDK's import libraries (design record 0028, section 4.1)."""
+        """The test drivers (src/mk/nt.mk, ref.mk, w120.mk, v95.mk) and
+        STREAM.SYS's test minidriver and kernel client (design record 0033,
+        section 8, step 6), linked with the 2000 DDK's import libraries
+        (design record 0028, section 4.1)."""
         lib = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
         winwdm = os.path.join(self.out, 'winwdm.lib')
         ks_memory = os.path.join(self.obj, 'ks_memory.obj')
@@ -423,6 +427,11 @@ class Build:
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
+        # STREAM.SYS's test minidriver, with the class's synchronization on
+        # and off, and its kernel client (design record 0033, section 8, step 6).
+        o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
+        o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
+        o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
         # wdm110_test.c's 64-bit multiply and divide and gate_drv.c's multiply:
         # MSVC calls _allmul and _alldiv, which GCC does inline; the driver
         # host's helpers.
@@ -455,6 +464,11 @@ class Build:
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
+            # The 2000 DDK's stream.lib names STREAM.SYS's exports undecorated,
+            # as STREAM.SYS exports them.
+            ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
         ]
         for image, extra, libs in links:
             self.link(image + '.SYS', o[image] + extra, libs)

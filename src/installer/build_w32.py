@@ -1,18 +1,19 @@
-"""Builds the Win32 test programs HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE
-with Open Watcom 2 on a Windows host, by the rules of src/mk/gui.mk (design
+"""Builds the Win32 test programs HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE and
+STRMTEST.EXE with Open Watcom 2 on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder.
 
     python build_w32.py [--src DIR] [--out DIR] [--watcom DIR] [--nasm FILE]
 
 Make is not needed: the steps are those of gui.mk's W32CC, W32_CON, RT32 and
-the three programs' rules, run in src with the files named relative to it.
+the four programs' rules, run in src with the files named relative to it.
 The kits come from the options, else WATCOM and WK_NASM, else the repository's
 tools folder (tools/watcom, tools/nasm/nasm.exe; installer/kits.py).
 
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
-    WKBUS.INF WKFILT.INF                    copied from src/qa/wkbus.inf and wkfilt.inf
+    STRMTEST.EXE                            built here
+    WKBUS.INF WKFILT.INF WKSTRM.INF         copied from src/qa/wkbus.inf, wkfilt.inf and wkstrm.inf
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
     RUN-NOTIFY.TXT RUN-NOTIFY31.TXT         copied from docs/testing/wdm-110-notify/run-notify.txt, run-notify31.txt
 The run time library and its objects are written to <out>/rt, the objects
@@ -38,11 +39,13 @@ RT_WARN = ['-wx', '-we', '-os']
 # (program, source, object stem, extra compile flags, extra libraries)
 PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32']),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], []),
-            ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [])]
+            ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], []),
+            ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'])]
 
 # (published name, path from the repository root)
 COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKFILT.INF', 'src/qa/wkfilt.inf'),
+          ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]
