@@ -514,13 +514,23 @@ static VOID sehStart(VOID)
     WkPlatDebug(line);
 }
 
+VOID WK_CDECL WkSehFlatFs(VOID);
+
+/* At System_Exit, inside the control procedure's entry, which has WINWDM's
+ * selector in FS: the selector and the block are taken out of use first and
+ * FS made the flat selector, so that no switch puts the freed selector back
+ * or writes into the freed page; the entry then gives back the caller's. */
 static VOID sehStop(VOID)
 {
-    if (WkSehSelector) WkVmmFreeGdtSelector(WkSehSelector, 0);
-    if (sehPage) WkVmmPageFree(sehPage, 0);
+    ULONG selector = WkSehSelector, page = sehPage, token = WkPlatDisable();
     WkSehSelector = 0;
     WkSehBlock = NULL;
     sehPage = 0;
+    if (selector) WkSehFlatFs();
+    WkPlatRestore(token);
+    if (selector) WkVmmFreeGdtSelector(selector, 0);
+    if (page) WkVmmPageFree(page, 0);
+    if (selector) WkPlatDebug("WINWDM: structured exceptions: the segment freed\r\n");
 }
 
 /* --------------------------------------------- stage 2's entry points */

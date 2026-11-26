@@ -17,7 +17,7 @@ extern _WkSehSelector, _WkSehBlock
 ; An entry of the VMM's into WINWDM: a chain of its own, from the end, its
 ; base the ESP the entry came with; WINWDM's selector in FS.
 %macro SEH_ENTER 0
-    sub esp, 12
+    lea esp, [esp-12]
     push eax
     push ecx
     pushfd
@@ -45,7 +45,7 @@ extern _WkSehSelector, _WkSehBlock
 ; A call from WINWDM into the VMM or a VxD: the flat data selector (DS's)
 ; in FS for the call, the head and the base kept to be put back after it.
 %macro SEH_OUT 0
-    sub esp, 12
+    lea esp, [esp-12]
     push eax
     push ecx
     pushfd

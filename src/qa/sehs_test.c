@@ -105,12 +105,15 @@ static void waitDone(const char *what)
     check(seenFs == ours && seenHead == 0xffffffffUL, what, seenFs, seenHead);
 }
 
+/* Static, so that a callback that comes after its wait has timed out finds
+ * its object still there. */
+static WORK_QUEUE_ITEM item;
+static KDPC dpc;
+static KTIMER timer;
+
 static void contexts(void)
 {
     HANDLE thread;
-    WORK_QUEUE_ITEM item;
-    KDPC dpc;
-    KTIMER timer;
     LARGE_INTEGER due;
     KeInitializeEvent(&done, SynchronizationEvent, FALSE);
     if (NT_SUCCESS(PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, threadRoutine, NULL))) {
@@ -132,6 +135,7 @@ static void contexts(void)
     due.QuadPart = -100000;
     KeSetTimer(&timer, due, &dpc);
     waitDone("in a timer's DPC");
+    KeCancelTimer(&timer);
 }
 
 static void services(void)
@@ -232,6 +236,7 @@ static void interrupts(void)
  * waiting in turn. A registration whose handler is never called. */
 typedef struct { ULONG Next, Handler; } REG;
 static KEVENT turnA, turnB, endA, endB;
+static LARGE_INTEGER bound;            /* every wait of the two threads: 5 s */
 static volatile ULONG aSaw, bSaw, aBack, bBack, bStart;
 
 static VOID NTAPI threadA(PVOID context)
@@ -242,7 +247,7 @@ static VOID NTAPI threadA(PVOID context)
     reg.Handler = 0;
     setHead((ULONG)&reg);
     KeSetEvent(&turnB, 0, FALSE);
-    KeWaitForSingleObject(&turnA, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&turnA, Executive, KernelMode, FALSE, &bound);
     aBack = fsAt(0);
     aSaw = (ULONG)&reg;
     setHead(reg.Next);
@@ -255,13 +260,13 @@ static VOID NTAPI threadB(PVOID context)
 {
     REG reg;
     (void)context;
-    KeWaitForSingleObject(&turnB, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&turnB, Executive, KernelMode, FALSE, &bound);
     bStart = fsAt(0);
     reg.Next = bStart;
     reg.Handler = 0;
     setHead((ULONG)&reg);
     KeSetEvent(&turnA, 0, FALSE);
-    KeWaitForSingleObject(&turnB, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&turnB, Executive, KernelMode, FALSE, &bound);
     bBack = fsAt(0);
     bSaw = (ULONG)&reg;
     setHead(reg.Next);
@@ -278,13 +283,24 @@ static void perThread(void)
     KeInitializeEvent(&turnB, SynchronizationEvent, FALSE);
     KeInitializeEvent(&endA, NotificationEvent, FALSE);
     KeInitializeEvent(&endB, NotificationEvent, FALSE);
-    if (!NT_SUCCESS(PsCreateSystemThread(&b, 0, NULL, NULL, NULL, threadB, NULL))) return;
-    if (!NT_SUCCESS(PsCreateSystemThread(&a, 0, NULL, NULL, NULL, threadA, NULL))) return;
+    bound.QuadPart = -50000000;
+    if (!NT_SUCCESS(PsCreateSystemThread(&b, 0, NULL, NULL, NULL, threadB, NULL))) {
+        check4(0, "the second thread not made", 0, 0);
+        return;
+    }
+    if (!NT_SUCCESS(PsCreateSystemThread(&a, 0, NULL, NULL, NULL, threadA, NULL))) {
+        check4(0, "the first thread not made", 0, 0);
+        KeSetEvent(&turnB, 0, FALSE);   /* the second runs out its bounded waits */
+        ZwClose(b);
+        return;
+    }
     both[0] = &endA;
     both[1] = &endB;
-    timeout.QuadPart = -50000000;
+    timeout.QuadPart = -200000000;      /* longer than the threads' own bounded waits */
     if (KeWaitForMultipleObjects(2, both, WaitAll, Executive, KernelMode, FALSE, &timeout, NULL) != STATUS_SUCCESS) {
-        check4(0, "the two threads did not end in 5 s", 0, 0);
+        check4(0, "the two threads did not end in 20 s", 0, 0);
+        ZwClose(a);
+        ZwClose(b);
         return;
     }
     check4(bStart == 0xffffffffUL, "a thread starts with the end of the chain, not another thread's registration", bStart, 0xffffffffUL);
@@ -299,14 +315,19 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (vo
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
+    ULONG here = (ULONG)&driver, ok;
     (void)registry;
     driver->DriverExtension->AddDevice = addDevice;
     ours = getFs();
-    DbgPrint("WKSEHS: FS %x (DS %x), FS:[0] %x, FS:[4] %x, FS:[8] %x\n", ours, getDs(), fsAt(0), fsAt(4), fsAt(8));
+    DbgPrint("WKSEHS: FS %x (DS %x), FS:[0] %x, FS:[4] %x, FS:[8] %x, DriverEntry's ESP about %x\n", ours, getDs(),
+        fsAt(0), fsAt(4), fsAt(8), here);
+    /* The base is the ESP the entry came with: above this routine's frame,
+     * and within the stack (64 KB). */
+    ok = ours != getDs() && fsAt(0) == 0xffffffffUL && fsAt(4) > here && fsAt(4) - here < 0x10000UL;
     ++checks;
-    if (ours == getDs() || fsAt(0) != 0xffffffffUL || !fsAt(4)) ++failed;
-    DbgPrint("WKSEHS: %s DriverEntry has a selector of its own, the end of a chain and a base\n",
-        ours != getDs() && fsAt(0) == 0xffffffffUL && fsAt(4) ? "ok  " : "FAIL");
+    if (!ok) ++failed;
+    DbgPrint("WKSEHS: %s DriverEntry has a selector of its own, the end of a chain and a base above its frame\n",
+        ok ? "ok  " : "FAIL");
     services();
     contexts();
     interrupts();

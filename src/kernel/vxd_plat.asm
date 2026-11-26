@@ -457,41 +457,29 @@ _WkSehDescribe:
     pop ebx
     ret
 
-; WkSehEnter(save[3]) and WkSehLeave(save[3]): SEH_ENTER and SEH_LEAVE for an
-; entry of the VMM's that reaches C directly (CONFIGMG's calls of stage 2's
-; handlers, vxd_cm95.c): FS, the head and the base kept in the caller's
-; three doublewords, the base the caller's ESP.
-global _WkSehEnter, _WkSehLeave
-_WkSehEnter:
-    mov edx, [esp+4]
-    mov eax, fs
-    mov [edx], eax
-    mov dword [edx+4], -1           ; what is put back if a block is made inside
-    mov dword [edx+8], 0
-    mov ecx, [_WkSehBlock]
-    jecxz .idle
-    mov eax, [ecx]
-    mov [edx+4], eax
-    mov eax, [ecx+4]
-    mov [edx+8], eax
-    mov dword [ecx], -1
-    lea eax, [esp+4]
-    mov [ecx+4], eax
-    mov eax, [_WkSehSelector]
-    mov fs, ax
-.idle:
+; CONFIGMG's calls of stage 2's handlers (vxd_pnp.c): an entry of the VMM's
+; that would reach C directly, given an assembly entry of its own so that
+; the switch takes the ESP CONFIGMG called with as the base, before any C
+; prologue; the five cdecl arguments copied for the C handler.
+global _WkSehConfigThunk, _WkSehEnumThunk, _WkSehFlatFs
+extern _WkPnpConfigHandler, _WkPnpEnumHandler
+%macro CMTHUNK 2
+%1:
+    SEH_ENTER
+    %rep 5
+    push dword [esp+32]             ; the fifth argument first: each push moves the next to the same place
+    %endrep
+    call %2
+    add esp, 20
+    SEH_LEAVE
     ret
+%endmacro
+CMTHUNK _WkSehConfigThunk, _WkPnpConfigHandler
+CMTHUNK _WkSehEnumThunk, _WkPnpEnumHandler
 
-_WkSehLeave:
-    mov edx, [esp+4]
-    mov ecx, [_WkSehBlock]
-    jecxz .idle
-    mov eax, [edx+4]
-    mov [ecx], eax
-    mov eax, [edx+8]
-    mov [ecx+4], eax
-.idle:
-    mov eax, [edx]
+; WkSehFlatFs(): the flat data selector (DS's) in FS (vxd_plat.c's sehStop).
+_WkSehFlatFs:
+    mov eax, ds
     mov fs, ax
     ret
 
