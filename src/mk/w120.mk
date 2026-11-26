@@ -29,6 +29,24 @@ check: nativecheck
 # tests; design record 0028).
 MSVC_IMAGES += build/WKW110.SYS build/WKW110V.SYS
 
+# WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names beside
+# the system's own WDM on the 98 family (design records 0039, sections 3.5 and
+# 3.6, 0041, sections 6 and 7, and 0042, section 4.9): built by
+# installer/build_msvc.py (group wkw120vxd), held to its list of VMM and
+# VXDLDR services by make imports.
+MSVC_IMAGES += build/WKW120.VXD
+imports: build/WKW120.VXD
+# The name list (installer/wkw120list.py) and the detector images
+# (installer/mkdetect.py), each with its self-test.
+CHECK_SELFTESTS += installer/wkw120list.py installer/mkdetect.py
+# The table list's core over a fake loader (0039, section 8; 0041, section 10).
+CHECK_TESTS += build/wkw120vxd_test
+build/wkw120vxd_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wkcc.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel $(filter %.c,$^) -o $@
+CHECK_TESTS += build/wkw120plat_test
+build/wkw120plat_test: qa/wkw120plat_test.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h kernel/wkcc.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel qa/wkw120plat_test.c -o $@
+
 # Shared registry notification lifetime and set-file class rules (0040, 3.4-3.5, 4.6).
 CHECK_TESTS += build/regcb_test build/fileclass_test
 build/regcb_test: qa/regcb_test.c kernel/wdmregcb.h kernel/wdmregabi.h kernel/wkcc.h kernel/wdmregstr.h qa/vmm_reg_host/ntddk.h | build

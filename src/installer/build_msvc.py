@@ -33,6 +33,12 @@ GROUP is one of:
               winwdm-vmm.lib: the C objects by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
+    wkw120vxd WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20
+              names beside the system's own WDM on the 98 family (design
+              records 0039, 0041 and 0042, section 4.9): its name list
+              generated from native.csv by installer/wkw120list.py, the
+              detector images by installer/mkdetect.py, the C objects laid
+              out by coff_res.py and linked by JWlink
     ndis      WKNDIS.SYS, the NDIS 5 miniport host (design record 0030), with
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
@@ -83,7 +89,7 @@ from kits import tools_kit, tools_file  # noqa: E402
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
 ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32']
-WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32']
+WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'w32']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -860,9 +866,43 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+    def group_wkw120vxd(self):
+        """WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names
+        (design records 0039, 0041 and 0042, section 4.9; src/mk/w120.mk):
+        its name list generated from native.csv by installer/wkw120list.py,
+        the C objects laid out by coff_res.py, the assembly by NASM, linked
+        by JWlink, and the detector images written by installer/mkdetect.py
+        for the installer to place under System\\WKW120\\ (0041, section 6)."""
+        self.vmm_tools()
+        gen = os.path.join(self.obj, 'wkw120names.c')
+        self.run('wkw120list', [sys.executable, '-I', '-B',
+                                os.path.join(self.src, 'installer', 'wkw120list.py'), gen])
+        flags = self.driver([NO_COMDAT, '-I' + os.path.join(self.src, 'kernel')])
+        names = self.cc('wkw120names', gen, flags)
+        core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
+        plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)
+        self.check_compiled()
+        for o in (names, core, plat):
+            self.res(o)
+        self.asm('wkw120vxd', 'kernel/wkw120vxd.asm')
+        lnk = os.path.join(self.obj, 'wkw120vxd.lnk')
+        with open(os.path.join(self.src, 'kernel', 'wkw120vxd.lnk'), encoding='ascii') as f:
+            text = f.read()
+        with open(lnk, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write(text)
+        path = os.path.join(self.out, 'WKW120.VXD')
+        base = os.path.splitext(path)[0]
+        self.run('WKW120.VXD', [self.jwlink, '@' + lnk, 'name', path, 'option', 'map=' + base + '.map'])
+        detect = os.path.join(self.out, 'detect')
+        self.run('mkdetect', [sys.executable, '-I', '-B',
+                              os.path.join(self.src, 'installer', 'mkdetect.py'), detect])
+        return path
+
 
 # The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
 ASSEMBLING.append('vmm')
+# The wkw120vxd group assembles wkw120vxd.asm.
+ASSEMBLING.append('wkw120vxd')
 
 
 def finish_image(path):
@@ -910,7 +950,7 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32'])
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'w32'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
