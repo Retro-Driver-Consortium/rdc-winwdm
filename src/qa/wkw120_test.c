@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <ntddk.h>
 #include "wdmrtl.h"
@@ -293,29 +294,48 @@ static void slist(void)
     typedef PSLIST_ENTRY (NTAPI *POP)(PSLIST_HEADER);
     typedef PSLIST_ENTRY (NTAPI *PUSH)(PSLIST_HEADER, PSLIST_ENTRY);
     SLIST_HEADER head;
-    SLIST_ENTRY a, b, c;
+    /* The packed word holds the Next pointer in 32 bits, so the entries lie
+     * below 4 GB; MAP_32BIT asks for that where the host has it. */
+    SLIST_ENTRY *entries = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANONYMOUS
+#ifdef MAP_32BIT
+                                | MAP_32BIT
+#endif
+                                , -1, 0);
+    SLIST_ENTRY *a, *b, *c;
     POP pop = (POP)form("InterlockedPopEntrySList");
     PUSH push = (PUSH)form("InterlockedPushEntrySList");
+    if (entries == MAP_FAILED)
+        entries = NULL;
+    if (!entries || (uintptr_t)entries >= 0x100000000UL) {
+        if (entries) munmap(entries, 4096);
+        CHECK(!"S-list entries below 4 GB");
+        return;
+    }
+    a = entries;
+    b = entries + 1;
+    c = entries + 2;
     memset(&head, 0, sizeof(head));
     WkW120Cx8 = 0;
     CHECK(pop(&head) == NULL);
-    CHECK(push(&head, &a) == NULL);
-    CHECK(push(&head, &b) == &a);
-    CHECK(pop(&head) == &b);
-    CHECK(pop(&head) == &a);
+    CHECK(push(&head, a) == NULL);
+    CHECK(push(&head, b) == a);
+    CHECK(pop(&head) == b);
+    CHECK(pop(&head) == a);
     CHECK(pop(&head) == NULL);
     WkW120Cx8 = 1;
-    CHECK(push(&head, &c) == NULL);
-    CHECK(push(&head, &b) == &c);
-    CHECK(pop(&head) == &b);
-    CHECK(pop(&head) == &c);
+    CHECK(push(&head, c) == NULL);
+    CHECK(push(&head, b) == c);
+    CHECK(pop(&head) == b);
+    CHECK(pop(&head) == c);
     CHECK(pop(&head) == NULL);
     /* A system pop and a supplement push on one header: the header left empty
      * and its depth and sequence kept together. */
     memset(&head, 0, sizeof(head));
-    CHECK(push(&head, &a) == NULL && push(&head, &b) == &a);
-    CHECK(pop(&head) == &b && pop(&head) == &a);
+    CHECK(push(&head, a) == NULL && push(&head, b) == a);
+    CHECK(pop(&head) == b && pop(&head) == a);
     WkW120Cx8 = 0;
+    munmap(entries, 4096);
 }
 
 static void workItem(void)
