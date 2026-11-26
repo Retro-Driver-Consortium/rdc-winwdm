@@ -45,6 +45,7 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 #define WKW120_MARK_VALUE "LevelsPending"
 #define WKW120_REG_DWORD 4UL    /* the registry's DWORD type (0042, section 4.1) */
 #define WKW120_ERROR_MORE_DATA 234L   /* WINERROR.H: the value is longer than the buffer */
+#define WKW120_ERROR_FILE_NOT_FOUND 2L /* WINERROR.H: no such value */
 
 /* The mark to delete at Kernel32_Initialized, remembered when ReadOption
  * found it or wrote it (0042, section 4.5). */
@@ -158,10 +159,10 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
     unsigned long module = 0;
     long rc;
     (void)ctx;
-    if (!wkDetectorPath(path, number)) return 1;          /* cannot tell: kept out */
+    if (!wkDetectorPath(path, number)) return -1;         /* cannot tell: kept out */
     rc = WkW120PeldrLoadModule(&module, path, 0);
     if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
-    if (rc != 0) return 1;                              /* cannot tell: kept out */
+    if (rc != 0) return -1;                             /* cannot tell: kept out */
     WkW120PeldrFreeModule(module, 0);
     return 1;                                           /* present */
 }
@@ -222,6 +223,11 @@ static long WK_CDECL wkReadOption(void *ctx)
             WkW120Debug("WKW120: LevelsPending found; the option is off for this start\r\n");
             option = 0;
             wkMarkDelete = 1;
+        } else if (rc != WKW120_ERROR_FILE_NOT_FOUND) {
+            /* A mark that cannot be read may be there: no recovery start is
+             * lost by leaving the option off once. */
+            WkW120Debug("WKW120: LevelsPending not read; the option is off for this start\r\n");
+            option = 0;
         } else {
             data = 1;
             rc = WkW120RegSetValueEx(key, WKW120_MARK_VALUE, 0, WKW120_REG_DWORD, &data, 4);

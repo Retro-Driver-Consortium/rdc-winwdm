@@ -194,6 +194,9 @@ def emit(rows, out):
         init = group[0]["init"]
         var = "wkNames%d" % number
         lines.append("static const WKW120_NAME %s[] = {" % var)
+        # A group's names in ascending order (record 0039, section 3.5), the
+        # option names among the default ones; each keeps its detector.
+        group = sorted(group, key=lambda g: g["name"])
         mod_names = [g["name"] for g in group]
         for g in group:
             req = requires_index(mod_names, g["requires"])
@@ -259,6 +262,8 @@ def selftest():
             return "the emitted C is not CRLF"
         if '    { "IoReleaseRemoveLockAndWaitEx", 2, 0, 0 },' not in text:
             return "the split name's Requires index is missing"
+        if text.index('{ "KeNone", 5') > text.index('{ "KeReadStateEvent", 3'):
+            return "the option name is not in ascending order among the default names"
         if '    { "KeNone", 5, 2, -1 },' not in text:
             return "the option name's flag is missing"
         if '    { "IoIsWdmVersionAvailable", 0, 4, -1 },' not in text:
@@ -314,6 +319,17 @@ def selftest():
     level = real[-1]
     if (level["module"], level["name"], level["detect"], level["flags"]) != ("ntoskrnl.exe", "IoIsWdmVersionAvailable", 0, W120_LEVEL):
         return "the level entry %r" % level
+    # Every emitted group of the tracked list strictly ascending, the option
+    # names among the default ones.
+    with tempfile.TemporaryDirectory() as t:
+        out = os.path.join(t, "out.c")
+        emit(real, out)
+        with open(out, newline="", encoding="ascii") as f:
+            text = f.read()
+    for block in text.split("static const WKW120_NAME ")[1:]:
+        got = [line.split('"')[1] for line in block.split("};")[0].splitlines() if line.startswith('    { "')]
+        if any(a >= b for a, b in zip(got, got[1:])):
+            return "an emitted group is not strictly ascending"
     print("wkw120list selftest passed")
     return 0
 

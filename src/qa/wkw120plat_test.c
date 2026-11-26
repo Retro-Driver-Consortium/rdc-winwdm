@@ -43,7 +43,7 @@ long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long li
 const char *WK_CDECL WkW120ConfigDirectory(void) { return configDir; }
 
 /* A fake registry of two values (0042, sections 4.1 and 4.5), and the log. */
-static long regOpenRc, regQueryRc, regSetRc, regDeleteRc, regFlushRc;
+static long regOpenRc, regQueryRc, regSetRc, regDeleteRc, regFlushRc, markQueryRc;
 static int regOpens, regCloses, regQueries, regSets, regDeletes, regFlushes;
 static int haveApproximate, haveLevels;
 static unsigned long approximateType, approximateData, approximateSize;
@@ -72,6 +72,7 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
         return 0;
     }
     if (!strcmp(name, "LevelsPending")) {
+        if (markQueryRc) return markQueryRc;
         if (!haveLevels) return 2;
         *type = levelsType;
         if (*bytes < levelsSize) { *bytes = levelsSize; return 234; }
@@ -114,7 +115,7 @@ static void fresh(const char *dir)
 
 static void regReset(void)
 {
-    regOpenRc = regQueryRc = regSetRc = regDeleteRc = regFlushRc = 0;
+    regOpenRc = regQueryRc = regSetRc = regDeleteRc = regFlushRc = markQueryRc = 0;
     regOpens = regCloses = regQueries = regSets = regDeletes = regFlushes = 0;
     haveApproximate = haveLevels = 0;
     approximateType = approximateData = approximateSize = 0;
@@ -196,6 +197,14 @@ static void markFailureTests(void)
     CHECK(regSets == 1 && regFlushes == 1 && haveLevels && wkMarkDelete == 1);
     WkW120VxdKernel32();
     CHECK(regDeletes == 1 && regFlushes == 2 && !haveLevels);
+
+    /* A mark that cannot be read (ERROR_REGISTRY_IO_FAILED) is not written
+     * over: the option is off for the start, nothing to delete. */
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    markQueryRc = 1016;
+    CHECK(wkReadOption(0) == 0);
+    CHECK(regSets == 0 && regFlushes == 0 && wkMarkDelete == 0);
 }
 
 int main(void)
@@ -220,17 +229,17 @@ int main(void)
     loadAnswer = 0;
     CHECK(wkDetect(0, 7) == 1 && frees == 1);
     loadAnswer = -2;
-    CHECK(wkDetect(0, 7) == 1 && frees == 1);
+    CHECK(wkDetect(0, 7) == -1 && frees == 1);
 
     fresh(NULL);
     CHECK(wkLoad(0, "WKW120.SYS", &module) == -1 && loadExs == 0);
-    CHECK(wkDetect(0, 1) == 1 && loads == 0);
+    CHECK(wkDetect(0, 1) == -1 && loads == 0);
     fresh("");
     CHECK(wkLoad(0, "WKW120.SYS", &module) == -1 && loadExs == 0);
     memset(longDir, 'A', 250); longDir[250] = 0;
     fresh(longDir);
     CHECK(wkLoad(0, "WKW120.SYS", &module) == -1 && loadExs == 0);
-    CHECK(wkDetect(0, 1) == 1 && loads == 0);
+    CHECK(wkDetect(0, 1) == -1 && loads == 0);
 
     optionTests();
     markFoundTests();

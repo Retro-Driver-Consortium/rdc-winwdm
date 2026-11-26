@@ -45,7 +45,8 @@
 /* A decimal answer appended to a log line, or this to append none. */
 #define WKW120_NO_NUM 0x7FFFFFFFL
 
-/* Per-entry state the pass keeps. Present is transient; Names, Ordinals and
+/* Per-entry state the pass keeps. Present is transient, per name 0 detected
+ * absent, 1 present, WK_UNKNOWN not told; Names, Ordinals and
  * Addresses are the arrays the registered table points into, kept for the
  * life of the system on success (0039, section 3.5, "Registration"). */
 typedef struct {
@@ -111,6 +112,9 @@ static void wkLogWrite(const WKW120_LOADER *loader, const char *a, const char *b
 }
 
 static const WKW120_NAME *wkNameOf(const WKW120_ENTRY *entry, unsigned short index);
+
+/* A name whose detection could not tell (0042, section 4.6). */
+#define WK_UNKNOWN 2
 
 /* Whether entry's name at index may be registered, given the detections of
  * that entry, the option and whether the running system's opted-in set is
@@ -283,7 +287,10 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             const WKW120_NAME *n = &entries[e].Names[k];
             if (n->Detect == 0) { states[e].Present[k] = 0; continue; }
             if ((n->Flags & WKW120_FLAG_OPTION) && !option) { states[e].Present[k] = 0; continue; }
-            states[e].Present[k] = (unsigned char)(loader->Detect(loader->Ctx, n->Detect) != 0);
+            {
+                long d = loader->Detect(loader->Ctx, n->Detect);
+                states[e].Present[k] = (unsigned char)(d < 0 ? WK_UNKNOWN : d != 0);
+            }
         }
     }
 
@@ -297,6 +304,8 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         if (!states[e].Present) { complete = 0; continue; }
         for (k = 0; k < entries[e].Count; ++k) {
             if (entries[e].Names[k].Flags & WKW120_FLAG_LEVEL) continue;
+            /* A name not told may be absent and not bound (0042, 4.6). */
+            if (states[e].Present[k] == WK_UNKNOWN) complete = 0;
             if (!states[e].Present[k] && !wkKept(&states[e], k, option, 1)) complete = 0;
         }
     }

@@ -62,9 +62,9 @@ The step adds the WDM 1.20 opt-in of record 0042, sections 4.1 to 4.6, to the Vx
 
 - `src/qa/native_kinds.csv` and `docs/testing/wdm-120-surface/native.csv` gain a last `Approx` column: `kernel/wkw120opt.c` for every row recorded `none` on a system and not held by a reading, `-` otherwise. `src/qa/native_surface.py` holds it: `verify` fails a row recorded `none` on a system with `Approx` `-` unless the row is one of the seven held names (question 502's six and `IoReleaseRemoveLockAndWaitEx`), and its self-test refuses a none row without `Approx` and takes a held row.
 - `src/kernel/wkw120vxd.h`: `WKW120_NAME` becomes `{ Name, Detect, Flags, Requires }` with `WKW120_FLAG_HELD` 1 (the old Wait), `WKW120_FLAG_OPTION` 2 and `WKW120_FLAG_LEVEL` 4; `WKW120_LOADER` gains `ReadOption`.
-- `src/installer/wkw120list.py`: the default 75 keep their numbers and held flags; the option names (recorded `none` on a 98-family system and approximated, 50 of them) follow, numbered on, flagged `WKW120_FLAG_OPTION`; the level name `IoIsWdmVersionAvailable` is its own entry at the end of the list, no detector, `WKW120_FLAG_LEVEL`. `src/installer/mkdetect.py` writes no detector for the level name.
+- `src/installer/wkw120list.py`: the default 75 keep their numbers and held flags; the option names (recorded `none` on a 98-family system and approximated, 50 of them) follow, numbered on, flagged `WKW120_FLAG_OPTION`; the level name `IoIsWdmVersionAvailable` is its own entry at the end of the list, no detector, `WKW120_FLAG_LEVEL`. `src/installer/mkdetect.py` writes no detector for the level name. Each emitted group is in ascending name order, the option names among the default ones, each keeping its detector number.
 - `src/kernel/wkw120vxd.c`: the option read once; an option name detected and registered only with it, a name with `Detect` 0 never detected; the opted-in set complete when every absent name of the default and option sets is kept; the level entry registered as its own table last, only with the option and a complete set; `WkW120SetOptions` resolved and called with the option before the initializer, `WKW120.SYS` without it refused as without its setter.
-- `src/kernel/wkw120vxd_plat.c` and `src/kernel/wkw120vxd.asm`: `ReadOption` over the VMM's `_RegOpenKey`, `_RegQueryValueEx` and `_RegCloseKey` on the kit's settings key, the value by `WkVerCapOptIn`, each query given a DWORD's buffer size and a value longer than it (`ERROR_MORE_DATA`) taken as found but not understood; the mark `LevelsPending` found answering 0 (logged), else written and flushed before 1 is answered; the control procedure's `Kernel32_Initialized` (31h) calling `WkW120VxdKernel32`, which deletes the mark and flushes, a failure logged. `scripts/imports/wkw120.vxd.allow` holds the six new services.
+- `src/kernel/wkw120vxd_plat.c` and `src/kernel/wkw120vxd.asm`: `ReadOption` over the VMM's `_RegOpenKey`, `_RegQueryValueEx` and `_RegCloseKey` on the kit's settings key, the value by `WkVerCapOptIn`, each query given a DWORD's buffer size and a value longer than it (`ERROR_MORE_DATA`) taken as found but not understood; the mark `LevelsPending` found answering 0 (logged), not found (`ERROR_FILE_NOT_FOUND`) written and flushed before 1 is answered, any other failure to read it answering 0 (logged) without writing; a detector the adapter cannot load for a reason other than an undefined import answers that detection cannot tell, and the core neither registers such a name nor counts the opted-in set complete; the control procedure's `Kernel32_Initialized` (31h) calling `WkW120VxdKernel32`, which deletes the mark and flushes, a failure logged. `scripts/imports/wkw120.vxd.allow` holds the six new services.
 
 ## 7. Altered copies
 
@@ -87,7 +87,11 @@ Each is a copy of `src` with the one change, its one test built and run under WS
 | `wkw120plat_test` | the mark not deleted at `Kernel32_Initialized` | check |
 | `native_surface.py selftest` | a held name given an `Approx` | check |
 | `wkw120list.py selftest` | an option name numbered among the default 75 | check |
+| `wkw120list.py selftest` | an emitted group left in list order | check |
+| `wkw120vxd_test` | a name whose detection cannot tell counted as complete | check |
+| `wkw120plat_test` | a detector not loaded answering present | check |
+| `wkw120plat_test` | a mark that cannot be read written over | check |
 
-15 of 15 caught.
+19 of 19 caught.
 
 The library's side of the option (its approximations, exported for the option names, and `IoIsWdmVersionAvailable`'s answer) is record 0042's step 2, in `WKW120.SYS`; until it is in, a load with the option finds the option names unexported and the library's tables are not registered, logged.

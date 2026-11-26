@@ -489,6 +489,26 @@ static void testOptionOnComplete(void)
 /* With the option a held name absent makes the set incomplete: the option
  * name is registered but the level entry is not, and it is absent from the
  * published array (0042, sections 4.2, 4.6 and 4.9). */
+/* With the option a default name whose detection cannot tell is not
+ * registered, and the set is not complete: no level entry (0042, 4.6). */
+static void testOptionOnUnknown(void)
+{
+    reset(0, 0);
+    world.Option = 1;
+    world.Present[1] = 1;
+    world.Present[2] = -1;     /* NameB: the detector not found */
+    world.Present[3] = 1;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    world.Present[8] = 0;
+    WkW120VxdRun(&loader, entriesOpt, 3);
+    CHECK(world.Adds == 2);
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+    CHECK(world.Registered[0].Name && strcmp(world.Registered[0].Name, "NameB") != 0);
+}
+
 static void testOptionOnIncomplete(void)
 {
     reset(0, 0);
@@ -522,6 +542,7 @@ int main(void)
     testNoInitializer();
     testPublicationNeeded();
     testNoSetOptions();
+    testOptionOnUnknown();
     testNoMemory();
     testOptionOff();
     testOptionOnComplete();

@@ -92,7 +92,9 @@ typedef void (WKW120_STDCALL *WKW120_SET_OPTIONS_FN)(unsigned long options);
  * loads, the tables and the frees, a load of a detector answers 0 when its
  * image was refused with PELDR_ERR_IMAGE_UNDEFINEDIMPORT (the name absent)
  * and 1 when it bound (the name present), Resolve answers the address or 0,
- * Allocate answers locked zeroed memory or NULL, ReadOption answers 1 when
+ * Allocate answers locked zeroed memory or NULL, Detect answers -1 when it
+ * cannot tell (the detector not found or not loaded for another reason), a
+ * name then neither registered nor counted as kept, ReadOption answers 1 when
  * the WDM 1.20 option is in force after the mark's rule (0042, sections 4.1
  * and 4.5) and 0 otherwise. */
 typedef struct {
