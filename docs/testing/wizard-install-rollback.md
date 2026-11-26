@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 7.4, the `src/gui` wizards' optional NDIS component: the failure paths of Setup's install and of its rollback, read by `src/qa/install_rollback_test.c` on the build host. It is a host test of the source, not a run of the wizards: nothing was linked into a wizard, installed or run in a guest (section 5).
+Roadmap task 7.4, the `src/gui` wizards' optional NDIS component: the failure paths of Setup's install and of its rollback, and the uninstaller's handling of the NDIS host, read by `src/qa/install_rollback_test.c` on the build host. Sections 2 to 4 were run first, when the component copied three images into the kit's `NDIS` folder; section 6 is the run after it was changed to place each file where its loader looks (design record 0031, section 3.5; questions 294, 295 and 298), and supersedes the case counts before it. It is a host test of the source, not a run of the wizards: nothing was linked into a wizard, installed or run in a guest (section 5).
 
 ## 1. What it ran on
 
@@ -45,3 +45,38 @@ The copy is `src/gui/install.c` as the previous commit had it, before the guard:
 - A guest. Nothing was installed or uninstalled on any system; the components page, the NDIS folder as Windows sees it, a file in use during removal and the messages shown are not read.
 - The fake disk is not DOS or NT: it compares paths without case and removes a folder only when it holds no file, but it has no share modes, no 8.3 names, no path-length errors and no DOS error codes.
 - The Explorer installer's own paths, recorded in `docs/testing/installer-compile-check.md`.
+
+## 6. After the component placed the host in the system's DRIVERS folder
+
+What changed in `src/gui/install.c`: with `WK_NDIS`, the Win32 branch copies `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` into the kit's `NDIS` folder, then the host: it refuses a `WKNDIS.SYS` already in the Windows folder's `SYSTEM32\DRIVERS` (the install then fails and rolls back, its message naming the file), writes the host whole as `WKNDIS.TMP` in the `NDIS` folder, and moves it into `DRIVERS` with `MoveFileExA` and no flag, which does not replace a file that is there, so that a host that appears after the check is refused too. The rollback deletes the staged copy, and the host only where the run moved it. After a successful install with the component it shows one message saying how to add the adapter. The uninstaller removes the NDIS files before the Program Manager group and `UNINST.EXE`, the host first and only when the kit's `NDIS` folder holds `OEMSETUP.INF`, the INF after it, so that a file in use leaves the kit able to run its uninstaller again. The Win16 branch no longer takes `WK_NDIS`: a compile given it stops with an `#error` (question 298), so `src/mk/gui.mk` builds three configurations, not four.
+
+The test's fake disk now has room for 24 files (16 before), seeds `OEMSETUP.INF` beside the setup program, moves a file as `MoveFileExA` does (never over a file there unless asked to replace it), and can fail a removal, fail a move, or make a file appear when another is opened for writing. The host's path is `C:\WINDOWS\SYSTEM32\DRIVERS\WKNDIS.SYS`. The cases changed or added, in the `WK_NDIS` Win32 build:
+
+| Case | Injected failure | Read |
+|---|---|---|
+| registration fails, NDIS ticked | `WkService` returns false | 8 files removed: the marker, the three kit files, the three NDIS files and the host this run placed; the `NDIS` folder named before the kit folder |
+| NDIS copy fails | writing `WKNDIS3.SYS` | 5 files removed (the marker, the kit files and `OEMSETUP.INF`); the host neither reached nor named |
+| install succeeds, NDIS ticked | none | the INF and both translators in the `NDIS` folder, no host there, the host in `DRIVERS`; one message, naming the network settings |
+| host already in DRIVERS (new) | a `WKNDIS.SYS` seeded in `DRIVERS` | the install fails; the seeded host kept and not removed; 7 files removed; the driver never registered; the one message names the host already there |
+| host copy fails (new) | writing `WKNDIS.TMP` | no host and no staged copy left, none removed; 7 files removed; both folders named |
+| host appears before the move (new) | a `WKNDIS.SYS` appears in `DRIVERS` when `WKNDIS.TMP` is opened | the install fails; that host kept and not removed; the staged copy removed (8 files removed); the message names the host already there |
+| host move fails (new) | the move into `DRIVERS` fails | no host left and none removed; the staged copy removed; the general message |
+| uninstall with NDIS (new) | none: install with NDIS, then `WkUninstall` | the host removed from `DRIVERS`, the three NDIS files removed, the `NDIS` and kit folders gone |
+| uninstall keeps a foreign host (new) | install without NDIS, a `WKNDIS.SYS` then seeded in `DRIVERS` | uninstall succeeds and keeps the host it did not place |
+| uninstall, host in use, then retry (new) | removing the host fails once | the first uninstall fails with `UNINST.EXE`, `KIT.ID` and `OEMSETUP.INF` kept and the group not removed; the retry succeeds, removes the host, and both folders go |
+
+Observed, under WSL with the host's GCC, as section 1 builds it (`-std=c89 -pedantic -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin`), 64- and 32-bit: the Win32 `WK_NDIS` build passed 18 cases, the plain Win32 and the plain Win16 builds 7 each, every run exit 0. `make check` (section 1's own flags) ran the three builds with the same results.
+
+Seven altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test and run, each failed it (exit 1):
+
+| Altered | Cases failing |
+|---|---|
+| the move replaces a host that is there (`MoveFileExA` with flag 1) | host appears before the move |
+| the rollback deletes the host whenever the `NDIS` folder was made | host already in DRIVERS; host appears before the move |
+| the uninstaller deletes the host without the INF's mark | uninstall keeps a foreign host |
+| the host placed in the `NDIS` folder | registration fails, NDIS ticked; install succeeds, NDIS ticked; host already in DRIVERS; host appears before the move; host move fails; uninstall, host in use, then retry; uninstall with NDIS |
+| no message after an install with the component | install succeeds, NDIS ticked |
+| the staged copy left on a failure | host appears before the move; host move fails |
+| the group removed before the NDIS files | uninstall, host in use, then retry |
+
+Single runs, host only: nothing was installed or uninstalled in a guest, and section 5's limits stand; the fake disk also has no `DRIVERS` folder of a system's own, no read-only system folder, and no move across volumes.
