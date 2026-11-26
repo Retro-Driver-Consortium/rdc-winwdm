@@ -90,13 +90,15 @@ typedef struct STRM_DEV {
      * (a synchronization event used as a mutex), so that none of them works
      * on a pin or filter another is freeing or has not finished closing. */
     KEVENT Teardown;
-    /* Every read's and write's IRP is completed by this work item, never in
-     * the thread whose notification answered it: a completion routine above
-     * the class may close a handle of this device, whose close waits for
-     * Teardown, and the thread may be one Teardown's holder waits for (a Low
-     * routine, the removal itself). Under StateLock. */
-    PIO_WORKITEM CompleteWork;
-    BOOLEAN CompleteQueued;
+    /* Every read's and write's IRP is completed by the device's own thread,
+     * never in the thread whose notification answered it nor in a work item:
+     * a completion routine above the class may close a handle of this device,
+     * whose close waits for Teardown, and Teardown's holder may be waiting for
+     * a Low routine (a work item; WINWDM.386 runs work items in one thread)
+     * or be the removal itself. Nothing waits for this thread. Deferred and
+     * CompleteExit under StateLock. */
+    KEVENT CompleteEvent;
+    BOOLEAN CompleteExit;
     LIST_ENTRY Deferred;
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
@@ -191,7 +193,6 @@ static VOID devRelease(STRM_DEV *d)
     if (InterlockedDecrement(&d->Refs)) return;
     freeDescription(d);
     if (d->DevCb.Work) IoFreeWorkItem(d->DevCb.Work);
-    if (d->CompleteWork) IoFreeWorkItem(d->CompleteWork);
     release(d->Links);
     release(d);
 }
@@ -422,6 +423,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo);
+static BOOLEAN startCompleteThread(struct STRM_DEV *d);
+static VOID stopCompleteThread(struct STRM_DEV *d);
 
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
@@ -553,11 +556,12 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     d->ExtHeader->Magic = WKS_DEVICE_MAGIC;
     d->Ext = d->ExtHeader + 1;
     WksDeviceInit(&d->Core, &platform, d, &drv->Init, d->Ext);
-    d->CompleteWork = IoAllocateWorkItem(fdo);
-    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d) || !d->CompleteWork) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
+    KeInitializeEvent(&d->CompleteEvent, SynchronizationEvent, FALSE);
+    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (!startCompleteThread(d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
     *(STRM_DEV **)fdo->DeviceExtension = d;
     d->Lower = IoAttachDeviceToDeviceStack(fdo, pdo);
-    if (!d->Lower) { devRelease(d); IoDeleteDevice(fdo); return STATUS_NO_SUCH_DEVICE; }
+    if (!d->Lower) { stopCompleteThread(d); devRelease(d); IoDeleteDevice(fdo); return STATUS_NO_SUCH_DEVICE; }
     fdo->Flags |= DO_DIRECT_IO;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
@@ -907,6 +911,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         status = passDown(d, irp);
         IoDetachDevice(d->Lower);
         IoDeleteDevice(fdo);
+        stopCompleteThread(d);              /* every stream is closed: no IRP of the device is left to it but those listed */
         devRelease(d);
         return status;
     default:
@@ -1476,48 +1481,66 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
 /* ------------------------------------------------------------- reads and writes */
 
 /* The last of the request's completion and its cancel routine completes the IRP. */
-/* The device's completion work item: every IRP handed to it completed, in
- * order, until there is none. The device's reference it was queued with is
- * dropped last (the work item may be freed then, from its own routine, as
- * IoFreeWorkItem allows). */
-static VOID NTAPI completeWork(PDEVICE_OBJECT device, PVOID context)
+/* The device's completion thread: every IRP handed to it completed, in
+ * order; it ends once removal has asked it to and none is left, dropping the
+ * device's reference it was made with last. */
+static VOID NTAPI completeThread(PVOID context)
 {
     STRM_DEV *d = context;
     KIRQL old;
-    (void)device;
-    for (;;) {
-        PLIST_ENTRY e;
-        STRM_REQ *r;
-        KeAcquireSpinLock(&d->StateLock, &old);
-        if (IsListEmpty(&d->Deferred)) {
-            d->CompleteQueued = FALSE;
+    BOOLEAN exit = FALSE;
+    while (!exit) {
+        KeWaitForSingleObject(&d->CompleteEvent, Executive, KernelMode, FALSE, NULL);
+        for (;;) {
+            PLIST_ENTRY e;
+            STRM_REQ *r;
+            KeAcquireSpinLock(&d->StateLock, &old);
+            if (IsListEmpty(&d->Deferred)) {
+                exit = d->CompleteExit;
+                KeReleaseSpinLock(&d->StateLock, old);
+                break;
+            }
+            e = RemoveHeadList(&d->Deferred);
             KeReleaseSpinLock(&d->StateLock, old);
-            break;
+            r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
+            IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+            reqRelease(r);
         }
-        e = RemoveHeadList(&d->Deferred);
-        KeReleaseSpinLock(&d->StateLock, old);
-        r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
-        IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
-        reqRelease(r);
     }
     devRelease(d);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static VOID stopCompleteThread(STRM_DEV *d)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&d->StateLock, &old);
+    d->CompleteExit = TRUE;
+    KeReleaseSpinLock(&d->StateLock, old);
+    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static BOOLEAN startCompleteThread(STRM_DEV *d)
+{
+    HANDLE thread;
+    devRef(d);
+    if (!NT_SUCCESS(PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, completeThread, d))) {
+        devRelease(d);
+        return FALSE;
+    }
+    ZwClose(thread);
+    return TRUE;
 }
 
 static VOID finishIrp(STRM_REQ *r)
 {
     STRM_DEV *d = r->Dev;
     KIRQL old;
-    BOOLEAN queue;
     if (InterlockedDecrement(&r->IrpRefs)) return;
     KeAcquireSpinLock(&d->StateLock, &old);
     InsertTailList(&d->Deferred, &r->DeferLink);
-    queue = !d->CompleteQueued;
-    d->CompleteQueued = TRUE;
     KeReleaseSpinLock(&d->StateLock, old);
-    if (queue) {
-        devRef(d);
-        IoQueueWorkItem(d->CompleteWork, completeWork, DelayedWorkQueue, d);
-    }
+    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
 }
 
 static VOID streamDone(WKS_REQ *core)

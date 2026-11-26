@@ -53,7 +53,10 @@ ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoSetPowerState
 ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
 ntoskrnl.exe!_allmul
