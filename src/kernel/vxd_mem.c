@@ -135,8 +135,10 @@ static VOID NTAPI wkExFreePoolWithTag(PVOID address, ULONG tag)
  * starts with its header; its blocks follow, each pushed on the free list,
  * and the zone's total grows by the bytes the blocks and the header take
  * (NT's sequence, read against ReactOS 0.4.16's ex/zone.c: facts only). The
- * segment and its size must be 8-byte aligned and hold a block; a block
- * size of 0 is refused too, where NT's loop would not end. */
+ * segment, its size and the block size must be 8-byte aligned, the segment
+ * holding a block (the block size's alignment keeps each block whole and
+ * room for the free list's link in it); a block size of 0 is refused too,
+ * where NT's loop would not end. */
 typedef struct _WK_SINGLE { struct _WK_SINGLE *Next; } WK_SINGLE;
 typedef struct { WK_SINGLE SegmentList; PVOID Reserved; } WK_ZONE_SEGMENT;
 typedef struct { WK_SINGLE FreeList; WK_SINGLE SegmentList; ULONG BlockSize; ULONG TotalSegmentSize; } WK_ZONE;
@@ -158,7 +160,7 @@ static ULONG carveZone(WK_ZONE *zone, PVOID segment, ULONG bytes)
 
 static BOOLEAN zoneSegmentFits(PVOID segment, ULONG bytes, ULONG blockSize)
 {
-    return !((ULONG_PTR)segment & 7) && !(bytes & 7) && blockSize && blockSize <= bytes;
+    return !((ULONG_PTR)segment & 7) && !(bytes & 7) && !(blockSize & 7) && blockSize && blockSize <= bytes;
 }
 
 static NTSTATUS NTAPI wkExInitializeZone(WK_ZONE *zone, ULONG blockSize, PVOID segment, ULONG bytes)

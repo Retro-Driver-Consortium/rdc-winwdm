@@ -185,6 +185,8 @@ typedef struct {
     ULONG ExclusiveWaiters, SharedWaiters;
     WK_SHARER *Sharers;                /* in pool */
     ULONG Slots;
+    ULONG Granted;                     /* shared waiters let in by the last exclusive release, not yet in */
+    ULONG Epoch;                       /* counts those releases; a waiter keeps the value it waited at */
     KEVENT Wake;                       /* notification: set and cleared at a release */
 } WK_RESOURCE;
 typedef char wkResourceFits[sizeof(WK_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
@@ -225,7 +227,7 @@ static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
     ULONG i;
     if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
     r->Owner = NULL;
-    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = 0;
+    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->Granted = r->Epoch = 0;
     for (i = 0; i < r->Slots; ++i) {
         r->Sharers[i].Owner = NULL;
         r->Sharers[i].Count = 0;
@@ -297,7 +299,9 @@ static BOOLEAN acquireExclusive(PERESOURCE resource, BOOLEAN wait)
             ++r->Recursion;
             return TRUE;
         }
-        if (!r->Owner && !r->Shared) {
+        /* Not while shared waiters an exclusive release let in are still
+         * to come in. */
+        if (!r->Owner && !r->Shared && !r->Granted) {
             r->Owner = me;
             r->Recursion = 1;
             return TRUE;
@@ -331,9 +335,17 @@ static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
  * exclusive waiter waits, every request waits, an owner's own included (a
  * shared owner that asks again then waits behind that waiter, as on NT); a
  * free resource is granted to a request that has not waited, and one that
- * waited comes in only once no exclusive waiter is left, so that it never
- * overtakes the waiter it waited behind (an exclusive caller outside the
- * threads drives the passes in which a released resource is briefly free). */
+ * waited comes in only when an exclusive release lets it in (below) or no
+ * exclusive waiter is left, so that it never overtakes the waiter it waited
+ * behind (an exclusive caller outside the threads drives the passes in which
+ * a released resource is briefly free).
+ *
+ * Every form: the last exclusive release lets in the shared waiters waiting
+ * at it, ahead of the exclusive waiters, as NT grants them at that release
+ * (ReactOS 0.4.16's ex/resource.c read for the sequence: facts only). Their
+ * number is kept in Granted, and no exclusive request comes in until each
+ * has come in; a waiter knows itself one of them by the Epoch it waited at.
+ * One the table cannot take gives its place back and waits again. */
 #define WK_SHARED_LITE    0
 #define WK_SHARED_STARVE  1
 #define WK_SHARED_WAIT    2
@@ -343,6 +355,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
     BOOLEAN waited = FALSE;
+    ULONG epoch = 0;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
@@ -350,7 +363,19 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
             ++r->Recursion;
             return TRUE;
         }
-        if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !waited)) {
+        if (waited && r->Granted && epoch != r->Epoch) {
+            --r->Granted;
+            s = sharerOf(r, me);
+            if (!s && (s = freeSharer(r)) != NULL) {
+                s->Owner = me;
+                s->Count = 0;
+            }
+            if (s) {
+                ++s->Count;
+                ++r->Shared;
+                return TRUE;
+            }
+        } else if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !waited)) {
             s = sharerOf(r, me);
             if (s) {
                 ++s->Count;
@@ -372,6 +397,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
             WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
             return FALSE;
         }
+        epoch = r->Epoch;
         ++r->SharedWaiters;
         waitForRelease(r);
         --r->SharedWaiters;
@@ -402,7 +428,13 @@ static VOID releaseFor(PERESOURCE resource, PVOID who)
     WK_SHARER *s;
     if (!r) return;
     if (who && r->Owner == who) {
-        if (!--r->Recursion) r->Owner = NULL;
+        if (!--r->Recursion) {
+            r->Owner = NULL;
+            if (r->SharedWaiters) {
+                r->Granted = r->SharedWaiters;
+                ++r->Epoch;
+            }
+        }
     } else if (who && (s = sharerOf(r, who)) != NULL) {
         --r->Shared;
         if (!--s->Count) s->Owner = NULL;
@@ -474,7 +506,8 @@ static ULONG NTAPI exGetExclusiveWaiterCount(PERESOURCE resource)
 static ULONG NTAPI exGetSharedWaiterCount(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    return r ? r->SharedWaiters : 0;
+    /* Those let in and not yet in are no longer waiting, as on NT. */
+    return r && r->SharedWaiters > r->Granted ? r->SharedWaiters - r->Granted : 0;
 }
 
 /* ------------------------------------------------------------------ */

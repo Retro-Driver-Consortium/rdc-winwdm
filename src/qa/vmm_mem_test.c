@@ -110,8 +110,10 @@ static void testZones(void)
     CHECK(extendLocked(&z, three, sizeof(three), &lock) == STATUS_SUCCESS && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
     for (n = 0; fromZone(&z); ++n) ;
     CHECK(n == 1);
-    /* Refused: a segment or size not 8-byte aligned, a block larger than the
-     * segment, a block size of 0; the zone untouched. */
+    /* Refused: a segment, size or block size not 8-byte aligned, a block
+     * larger than the segment, a block size of 0; the zone untouched. */
+    CHECK(init(&z, 1, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 12, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 24, (PUCHAR)one + 4, 64) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 24, one, 60) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 200, one, sizeof(one)) == STATUS_INVALID_PARAMETER);

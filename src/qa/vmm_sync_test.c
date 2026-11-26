@@ -281,6 +281,30 @@ static VOID briefShared(PVOID context)
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
 }
 
+/* A WaitForExclusive waiter behind an exclusive owner and a second
+ * exclusive waiter: let in at the owner's release, ahead of that waiter. */
+static int takenAt[8];
+static VOID waitFormGated(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, TRUE);
+    held[i] = 1;
+    takenAt[i] = ++order;
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
+}
+static VOID exclusiveOrdered(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, TRUE);
+    held[i] = 1;
+    takenAt[i] = ++order;
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
+}
+
 static HANDLE waitHandle;
 static NTSTATUS waitStatus = -1;
 static VOID handleWaiter(PVOID context)
@@ -669,6 +693,46 @@ int main(void)
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
     runFor(30);
     CHECK(got[6] && outsideAt == 1 && waiterAt == 2);
+
+    /* Exclusive, then shared, then exclusive: thread 1 holds it exclusive,
+     * thread 2 waits for exclusive, thread 3 in the WaitForExclusive form;
+     * thread 1's release lets thread 3 in ahead of thread 2, which comes in
+     * at thread 3's release. */
+    for (i = 0; i < 8; ++i) { WvKeInitializeEvent(&gate[i], NotificationEvent, FALSE); got[i] = 0; held[i] = 0; takenAt[i] = 0; }
+    order = 0;
+    WkSchedCreateThread(exclusiveOrdered, (PVOID)1, NULL);
+    runPasses(2);
+    WkSchedCreateThread(exclusiveOrdered, (PVOID)2, NULL);
+    runPasses(2);
+    WkSchedCreateThread(waitFormGated, (PVOID)3, NULL);
+    runPasses(2);
+    CHECK(takenAt[1] == 1 && !held[2] && !held[3]);
+    CHECK(CALL(RES_COUNT, "ExGetExclusiveWaiterCount")(&res) == 1 && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1);
+    WvKeSetEvent(&gate[1], 0, FALSE);
+    runFor(30);
+    CHECK(!held[1] && held[3] && got[3] && takenAt[3] == 2 && !held[2]);
+    CHECK(CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0);
+    CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    WvKeSetEvent(&gate[3], 0, FALSE);
+    runFor(30);
+    CHECK(!held[3] && held[2] && got[2] && takenAt[2] == 3);
+    WvKeSetEvent(&gate[2], 0, FALSE);
+    runPasses(2);
+    CHECK(!held[2]);
+    /* Let in at the release of a caller outside the threads: no longer
+     * counted as waiting, and no exclusive request comes in before it. */
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, FALSE));
+    WkSchedCreateThread(waitFormGated, (PVOID)4, NULL);
+    runPasses(2);
+    CHECK(!held[4] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CHECK(CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0 && !CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    runPasses(2);
+    CHECK(held[4] && got[4]);
+    WvKeSetEvent(&gate[4], 0, FALSE);
+    runPasses(2);
+    CHECK(!held[4] && CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
 
     /* An owner pointer: thread 3 takes it exclusive, gives its hold to the
      * pointer and ends; no thread owns it, and the pointer releases it. */
