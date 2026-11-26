@@ -34,6 +34,14 @@ NTKERNELAPI ULONG NTAPI KeGetRecommendedSharedDataAlignment(VOID);
 NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock);
 #endif
 
+/* The Windows 2000 DDK aliases AddUlong to ExfInterlockedAddUlong;
+ * import the original NT 3.1 to 4.0 export (portcls_x86.h does likewise).
+ * Its ndis.h maps both NDIS additions to these executive routines. */
+#ifdef ExInterlockedAddUlong
+#undef ExInterlockedAddUlong
+NTKERNELAPI ULONG NTAPI ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock);
+#endif
+
 #define TAG 0x53444E57UL                 /* "WNDS" */
 #ifndef NDISAPI
 #define NDISAPI __stdcall
@@ -3341,30 +3349,61 @@ PLIST_ENTRY NDISAPI NdisInterlockedRemoveHeadList(PLIST_ENTRY h, WKN_SPIN_LOCK *
 { return ExInterlockedRemoveHeadList(h, (PKSPIN_LOCK)&l->SpinLock); }
 typedef struct WKN_SINGLE { struct WKN_SINGLE *Next; } WKN_SINGLE;
 /* Record 0043, section 3.1: the single list belongs to the caller's lock. */
+/* Executive-style locking: mask local interrupts before acquiring the
+ * shared lock so an ISR cannot interrupt its own holder and spin on it.
+ * Restore the caller's flags, including an already cleared interrupt flag. */
+static ULONG saveInterrupts(VOID)
+{
+#ifdef _MSC_VER
+    ULONG flags;
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { mov flags, eax }
+    __asm { cli }
+    return flags;
+#else
+    return WknTestSaveFlags();
+#endif
+}
+static VOID restoreInterrupts(ULONG flags)
+{
+#ifdef _MSC_VER
+    __asm { push flags }
+    __asm { popfd }
+#else
+    WknTestRestoreFlags(flags);
+#endif
+}
+
 WKN_SINGLE *NDISAPI NdisInterlockedPopEntryList(WKN_SINGLE *h, WKN_SPIN_LOCK *l)
 {
     WKN_SINGLE *e;
-    NdisAcquireSpinLock(l); e = h->Next; if (e) h->Next = e->Next; NdisReleaseSpinLock(l);
+    ULONG flags = saveInterrupts();
+    KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    e = h->Next; if (e) h->Next = e->Next;
+    KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    restoreInterrupts(flags);
     return e;
 }
 /* Record 0043, section 3.1: return the former first entry. */
 WKN_SINGLE *NDISAPI NdisInterlockedPushEntryList(WKN_SINGLE *h, WKN_SINGLE *e, WKN_SPIN_LOCK *l)
 {
     WKN_SINGLE *prev;
-    NdisAcquireSpinLock(l); prev = h->Next; e->Next = prev; h->Next = e; NdisReleaseSpinLock(l);
+    ULONG flags = saveInterrupts();
+    KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    prev = h->Next; e->Next = prev; h->Next = e;
+    KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    restoreInterrupts(flags);
     return prev;
 }
-/* Record 0043, section 3.1: the add forms need no new kernel import. */
+/* The executive additions preserve the caller's IRQL and mask interrupts. */
 VOID NDISAPI NdisInterlockedAddUlong(PULONG a, ULONG v, WKN_SPIN_LOCK *l)
-{ NdisAcquireSpinLock(l); *a += v; NdisReleaseSpinLock(l); }
+{ (void)ExInterlockedAddUlong(a, v, (PKSPIN_LOCK)&l->SpinLock); }
 /* The library spells this export Interger; the DDK prototype spells it
  * Integer. Record 0043, section 3.0 preserves the library's name and @16. */
 LARGE_INTEGER NDISAPI NdisInterlockedAddLargeInterger(PLARGE_INTEGER a, LARGE_INTEGER v, PKSPIN_LOCK l)
 {
-    LARGE_INTEGER prev;
-    KIRQL old;
-    KeAcquireSpinLock(l, &old); prev = *a; a->QuadPart += v.QuadPart; KeReleaseSpinLock(l, old);
-    return prev;
+    return ExInterlockedAddLargeInteger(a, v, l);
 }
 /* Record 0043, section 3.1: the DDK reserves a 16-byte prefix followed by
  * per-processor counters. Keep shared ownership in that prefix so this

@@ -30,6 +30,11 @@ typedef struct {
     int Daemon;
     int Irql;
     int Locks;
+    int InterruptsDisabled;
+    PKSPIN_LOCK InterruptLock;
+    void (*Interrupt)(void *);
+    void *InterruptArg;
+    int InterruptPending;
     PKSPIN_LOCK Spin;
     PKEVENT Event;
     ULONGLONG Wake;
@@ -161,6 +166,41 @@ static void block(void)
     thr[me].State = T_RUN;
 }
 
+static void deliverInterrupt(void)
+{
+    SIM_THREAD *t = &thr[me];
+    if (t->InterruptPending && !t->InterruptsDisabled) {
+        int old = t->Irql;
+        void (*fn)(void *) = t->Interrupt;
+        t->InterruptPending = 0;
+        t->Interrupt = NULL;
+        t->Irql = 10;
+        fn(t->InterruptArg);
+        KCHECK(t->Irql == 10);
+        t->Irql = old;
+    }
+}
+
+void kern_interrupt_on_lock(PKSPIN_LOCK lock, void (*fn)(void *), void *arg)
+{
+    KCHECK(!thr[me].Interrupt && !thr[me].InterruptPending);
+    thr[me].InterruptLock = lock;
+    thr[me].Interrupt = fn;
+    thr[me].InterruptArg = arg;
+}
+int kern_interrupts_enabled(void) { return !thr[me].InterruptsDisabled; }
+ULONG WknTestSaveFlags(VOID)
+{
+    ULONG flags = thr[me].InterruptsDisabled ? 0 : 0x200;
+    thr[me].InterruptsDisabled = 1;
+    return flags;
+}
+VOID WknTestRestoreFlags(ULONG flags)
+{
+    thr[me].InterruptsDisabled = !(flags & 0x200);
+    deliverInterrupt();
+}
+
 void kern_point(void)
 {
     if (me < 0) return;
@@ -178,6 +218,7 @@ static void *entry(void *p)
     me = self;
     while (cur != self) pthread_cond_wait(&thr[self].Turn, &big);
     thr[self].Fn(thr[self].Arg);
+    KCHECK(!thr[self].InterruptsDisabled && !thr[self].Interrupt && !thr[self].InterruptPending);
     if (thr[self].Locks || thr[self].Irql) kern_fail("returned at IRQL %d holding %d locks", thr[self].Irql, thr[self].Locks);
     thr[self].State = T_DONE;
     {
@@ -311,6 +352,11 @@ static void take(PKSPIN_LOCK lock)
     }
     *lock = (KSPIN_LOCK)(me + 1);
     ++thr[me].Locks;
+    if (thr[me].Interrupt && thr[me].InterruptLock == lock) {
+        thr[me].InterruptLock = NULL;
+        thr[me].InterruptPending = 1;
+        deliverInterrupt();
+    }
 }
 
 static void give(PKSPIN_LOCK lock)
@@ -340,7 +386,8 @@ VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
     kern_point();
-    if (thr[me].Irql != DISPATCH_LEVEL) kern_fail("KeAcquireSpinLockAtDpcLevel at IRQL %d", thr[me].Irql);
+    if (thr[me].Irql < DISPATCH_LEVEL && !thr[me].InterruptsDisabled)
+        kern_fail("KeAcquireSpinLockAtDpcLevel without DISPATCH_LEVEL or masked interrupts");
     take(lock);
 }
 
@@ -357,6 +404,24 @@ PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKS
     InsertHeadList(head, entry);
     give(lock);
     return first;
+}
+
+ULONG ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock)
+{
+    ULONG flags = WknTestSaveFlags(), previous;
+    kern_point(); take(lock);
+    previous = *value; *value += increment;
+    give(lock); WknTestRestoreFlags(flags);
+    return previous;
+}
+LARGE_INTEGER ExInterlockedAddLargeInteger(PLARGE_INTEGER value, LARGE_INTEGER increment, PKSPIN_LOCK lock)
+{
+    ULONG flags = WknTestSaveFlags();
+    LARGE_INTEGER previous;
+    kern_point(); take(lock);
+    previous = *value; value->QuadPart += increment.QuadPart;
+    give(lock); WknTestRestoreFlags(flags);
+    return previous;
 }
 
 VOID KeRaiseIrql(KIRQL to, PKIRQL old)

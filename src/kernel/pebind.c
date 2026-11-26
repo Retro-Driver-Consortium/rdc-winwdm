@@ -40,7 +40,7 @@ static int inside(unsigned long offset, unsigned long length, unsigned long size
 }
 
 typedef struct {
-    unsigned long Pe, Opt, OptSize, Sections, SectionCount, ImageSize, HeaderSize, Base, Entry, Dirs;
+    unsigned long Pe, Opt, OptSize, Sections, SectionCount, ImageSize, HeaderSize, Base, Entry, Dirs, Characteristics;
 } HEADERS;
 
 static int headers(const unsigned char *file, unsigned long size, HEADERS *h)
@@ -50,6 +50,7 @@ static int headers(const unsigned char *file, unsigned long size, HEADERS *h)
     if (!inside(h->Pe, 24, size) || rd32(file + h->Pe) != 0x00004550UL) return 0;
     if (rd16(file + h->Pe + 4) != 0x14C) return 0;
     h->SectionCount = rd16(file + h->Pe + 6);
+    h->Characteristics = rd16(file + h->Pe + 22);
     h->OptSize = rd16(file + h->Pe + 20);
     h->Opt = h->Pe + 24;
     if (h->OptSize < 96 || !inside(h->Opt, h->OptSize, size) || rd16(file + h->Opt) != 0x10B) return 0;
@@ -139,7 +140,9 @@ static int relocate(unsigned char *image, const HEADERS *h, unsigned long delta)
 {
     unsigned long rva, size, at, end;
     directory(image, h, 5, &rva, &size);
-    if (!size) return WKPB_OK;
+    /* IMAGE_FILE_RELOCS_STRIPPED or no directory permits only the preferred base. */
+    if ((h->Characteristics & 0x0001) || !rva || !size)
+        return delta ? WKPB_BAD_RELOCATION : WKPB_OK;
     if (!inside(rva, size, h->ImageSize)) return WKPB_BAD_DIRECTORY;
     at = rva;
     end = rva + size;
@@ -152,8 +155,10 @@ static int relocate(unsigned char *image, const HEADERS *h, unsigned long delta)
         for (i = 8; i + 2 <= block; i += 2) {
             unsigned entry = rd16(image + at + i);
             unsigned type = entry >> 12;
-            unsigned long site = page + (entry & 0xFFF);
+            unsigned long site, offset = entry & 0xFFF;
             if (type == 0) continue;
+            if (page > 0xFFFFFFFFUL - offset) return WKPB_BAD_RELOCATION;
+            site = page + offset;
             if (type != 3 || !inside(site, 4, h->ImageSize)) return WKPB_BAD_RELOCATION;
             wr32(image + site, rd32(image + site) + delta);
         }
@@ -164,14 +169,14 @@ static int relocate(unsigned char *image, const HEADERS *h, unsigned long delta)
 
 static int bindImports(unsigned char *image, const HEADERS *h, const WKPB_RESOLVER *resolvers, unsigned count, WKPB_RESULT *result)
 {
-    unsigned long rva, size, d;
+    unsigned long rva, size, d, end;
     directory(image, h, 1, &rva, &size);
     if (!size && !rva) return WKPB_OK;
-    if (!inside(rva, 20, h->ImageSize)) return WKPB_BAD_DIRECTORY;
-    for (d = rva;; d += 20) {
+    if (!inside(rva, size, h->ImageSize)) return WKPB_BAD_DIRECTORY;
+    end = rva + size;
+    for (d = rva; inside(d, 20, end); d += 20) {
         unsigned long lookup, name, first, t;
         const char *module;
-        if (!inside(d, 20, h->ImageSize)) return WKPB_BAD_IMPORT;
         lookup = rd32(image + d);
         name = rd32(image + d + 12);
         first = rd32(image + d + 16);
@@ -184,12 +189,14 @@ static int bindImports(unsigned char *image, const HEADERS *h, const WKPB_RESOLV
             const char *fn = 0;
             unsigned ordinal = 0;
             void *address;
-            if (!inside(lookup + t, 4, h->ImageSize) || !inside(first + t, 4, h->ImageSize)) return WKPB_BAD_IMPORT;
+            if (lookup > 0xFFFFFFFFUL - t || first > 0xFFFFFFFFUL - t ||
+                !inside(lookup + t, 4, h->ImageSize) || !inside(first + t, 4, h->ImageSize)) return WKPB_BAD_IMPORT;
             entry = rd32(image + lookup + t);
             if (!entry) break;
             if (entry & 0x80000000UL) {
                 ordinal = (unsigned)(entry & 0xFFFF);
             } else {
+                if (entry > 0xFFFFFFFFUL - 2) return WKPB_BAD_IMPORT;
                 fn = imageString(image, h->ImageSize, entry + 2);
                 if (!fn) return WKPB_BAD_IMPORT;
             }
@@ -203,6 +210,7 @@ static int bindImports(unsigned char *image, const HEADERS *h, const WKPB_RESOLV
             wr32(image + first + t, (unsigned long)(size_t)address);
         }
     }
+    return WKPB_BAD_IMPORT;  /* no all-zero descriptor within the directory */
 }
 
 int WkPbBind(const unsigned char *file, unsigned long fileSize,

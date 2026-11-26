@@ -35,7 +35,9 @@ typedef long LONG, *PLONG;
 typedef int32_t NTSTATUS;
 typedef int64_t LONGLONG;
 typedef uint64_t ULONGLONG;
-typedef uintptr_t ULONG_PTR, SIZE_T, KSPIN_LOCK, *PKSPIN_LOCK;
+typedef uintptr_t ULONG_PTR, SIZE_T;
+/* The NDIS ABI embeds an x86 spin lock followed by OldIrql. */
+typedef ULONG KSPIN_LOCK, *PKSPIN_LOCK;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
 
@@ -222,6 +224,10 @@ typedef struct _IRP {
 
 /* ---------------------------------------------------------- the services */
 
+ULONG WknTestSaveFlags(VOID);
+VOID WknTestRestoreFlags(ULONG flags);
+ULONG ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock);
+LARGE_INTEGER ExInterlockedAddLargeInteger(PLARGE_INTEGER value, LARGE_INTEGER increment, PKSPIN_LOCK lock);
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock);
 struct _LIST_ENTRY *ExInterlockedInsertHeadList(struct _LIST_ENTRY *head, struct _LIST_ENTRY *entry, PKSPIN_LOCK lock);
 VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old);

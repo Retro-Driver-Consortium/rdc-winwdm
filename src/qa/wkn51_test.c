@@ -226,7 +226,7 @@ static VOID removalCases(void)
     registered.ReturnPacketHandler(&contexts[0], packets[0]); CHECK(registered.TransferDataHandler(packets[0], &done, &contexts[0], NULL, 0, 0) == WK51_OK); CHECK(traffic == before + 2);
     before = traffic; registered.HandleInterruptHandler(&contexts[0]);
     registered.AllocateCompleteHandler(&contexts[0], NULL, NULL, 0, NULL);
-    CHECK(registered.ReconfigureHandler(NULL, &contexts[0], NULL) == WK51_OK); CHECK(traffic == before + 3);
+    CHECK(registered.ReconfigureHandler(NULL, &contexts[0], NULL) == WK51_FAILURE); CHECK(traffic == before + 2);
     adapters->State = HALTING; before = traffic;
     registered.ReturnPacketHandler(&contexts[0], packets[0]);
     CHECK(registered.TransferDataHandler(packets[0], &done, &contexts[0], NULL, 0, 0) == WK51_OK); CHECK(traffic == before + 2);
@@ -235,8 +235,10 @@ static VOID removalCases(void)
     CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1); CHECK(completed == before + 2); adapters->State = HALTING;
     CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1);
     CHECK(completed == before + 4); stopAdapter(0);
-    CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1);
-    CHECK(completed == before + 6); attributes = WK51_SURPRISE_OK;
+    /* No adapter entry: a miniport context is not a completion handle. */
+    CHECK(!adapters); before = completed;
+    CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_FAILURE); registered.SendPacketsHandler(&contexts[0], packets, 1);
+    CHECK(completed == before); attributes = WK51_SURPRISE_OK;
 }
 static VOID concurrentCases(void)
 {
@@ -250,6 +252,7 @@ static VOID concurrentCases(void)
     CHECK(registered.QueryInformationHandler(&contexts[0], 0, NULL, 0, &done, &needed) == WK51_FAILURE);
     CHECK(registered.SetInformationHandler(&contexts[0], 0, NULL, 0, &done, &needed) == WK51_FAILURE);
     CHECK(registered.ResetHandler(&b, &contexts[0]) == WK51_FAILURE); CHECK(!registered.CheckForHangHandler(&contexts[0]));
+    CHECK(registered.ReconfigureHandler(NULL, &contexts[0], NULL) == WK51_FAILURE);
     releaseGate(&releaseSend); pthread_join(sender, NULL); waitGate(&eventInside);
     before = halted; waiters = 0; pthread_create(&halter, NULL, haltThread, NULL); waitGate(&waiters); CHECK(halted == before);
     told = surprises; surpriseAdapter(0); CHECK(surprises == told); releaseGate(&releaseEvent);

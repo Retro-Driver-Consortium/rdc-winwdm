@@ -7,6 +7,8 @@ hal.dll!KfReleaseSpinLock
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!ExInterlockedAddLargeInteger   0043 section 3.1; executive addition, WINWDM wdmrtl and NT
+ntoskrnl.exe!ExInterlockedAddUlong   0043 section 3.1; executive addition, WINWDM vxd_sync and NT
 ntoskrnl.exe!ExInterlockedInsertHeadList
 ntoskrnl.exe!ExInterlockedInsertTailList   0043 section 3.1; executive list, VMM vxd_sched and NT
 ntoskrnl.exe!ExInterlockedRemoveHeadList   0043 section 3.1; executive list, VMM vxd_sched and NT

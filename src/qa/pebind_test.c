@@ -164,6 +164,33 @@ static void refused(void)
     CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
     makeImage(f); w32(f + 0x600 + 12, IMAGE_SIZE);                 /* a module name past the image */
     CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w16(f + 0x56, 0x0001);  /* IMAGE_FILE_RELOCS_STRIPPED, even with a directory */
+    CHECK(bind(f, img, BASE + 0x1000, &r) == WKPB_BAD_RELOCATION);
+    CHECK(bind(f, img, BASE, &r) == WKPB_OK && r32(img + 0x1010) == BASE + 0x1100);
+    makeImage(f); w32(f + 0x58 + 96 + 8 * 5, 0); w32(f + 0x58 + 100 + 8 * 5, 0);
+    CHECK(bind(f, img, BASE + 0x1000, &r) == WKPB_BAD_RELOCATION);
+    CHECK(bind(f, img, BASE, &r) == WKPB_OK && r32(img + 0x1010) == BASE + 0x1100);
+    makeImage(f); w32(f + 0x58 + 92, 2); /* no relocation directory entry */
+    CHECK(bind(f, img, BASE + 0x1000, &r) == WKPB_BAD_RELOCATION);
+    CHECK(bind(f, img, BASE, &r) == WKPB_OK);
+    makeImage(f); w32(f + 0x58 + 100 + 8 * 1, 59); /* terminator truncated */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w32(f + 0x58 + 100 + 8 * 1, 40); /* terminator outside directory */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w32(f + 0x58 + 100 + 8 * 1, 0); /* zero-sized, present directory */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w32(f + 0x58 + 100 + 8 * 1, IMAGE_SIZE); /* range exceeds image */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_DIRECTORY);
+    makeImage(f); w32(f + 0x58 + 100 + 8 * 1, 0xFFFFFFFFUL); /* range would wrap */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_DIRECTORY);
+    makeImage(f); w32(f + 0x800, 0xFFFFFFF0UL); w16(f + 0x808, 0x3020); /* wraps to RVA 10h */
+    CHECK(bind(f, img, BASE + 0x1000, &r) == WKPB_BAD_RELOCATION);
+    makeImage(f); w32(f + 0x600, 0xFFFFFFFCUL); /* lookup outside image */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w32(f + 0x610, 0xFFFFFFFCUL); /* address table outside image */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
+    makeImage(f); w32(f + 0x640, 0x7FFFFFFFUL); /* hint/name offset outside image */
+    CHECK(bind(f, img, BASE, &r) == WKPB_BAD_IMPORT);
     makeImage(f);
     CHECK(WkPbBind(f, FILE_SIZE, img, IMAGE_SIZE - 1, BASE, NULL, 0, &r) == WKPB_SMALL);
     CHECK(WkPbImageSize(f, 0x30) == 0);

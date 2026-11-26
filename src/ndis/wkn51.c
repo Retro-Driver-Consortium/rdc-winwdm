@@ -233,7 +233,7 @@ static VOID WK51_API isr(PBOOLEAN recognized, PBOOLEAN queue, PVOID c)
 static ULONG WK51_API reset(PBOOLEAN addressing, PVOID c)
 { int ok; ULONG r = WK51_FAILURE; WK51_ADAPTER *a = take(c, 0, 0, &ok); if (a) { if (ok) r = chars.ResetHandler(addressing, c); drop(a, ok); } return r; }
 static ULONG WK51_API reconfigure(PULONG error, PVOID c, PVOID config)
-{ int ok; ULONG r = WK51_FAILURE; WK51_ADAPTER *a = take(c, 0, 1, &ok); if (a) { if (ok) r = chars.ReconfigureHandler(error, c, config); drop(a, ok); } return r; }
+{ int ok; ULONG r = WK51_FAILURE; WK51_ADAPTER *a = take(c, 0, 0, &ok); if (a) { if (ok) r = chars.ReconfigureHandler(error, c, config); drop(a, ok); } return r; }
 #define REQUEST(name, field) \
 static ULONG WK51_API name(PVOID c, ULONG oid, PVOID b, unsigned n, unsigned *done, unsigned *needed) { \
     int ok; ULONG r = WK51_FAILURE; WK51_ADAPTER *a = take(c, 0, 0, &ok); \
@@ -248,7 +248,7 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
         else if (deserialized) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
         drop(a, ok);
     }
-    else if (deserialized) { NdisMSendComplete(c, packet, WK51_FAILURE); r = WK51_PENDING; }
+    /* Without an adapter entry there is no NDIS handle for a completion. */
     return r;
 }
 static VOID packetStatus(WKN_PACKET *p, ULONG status)
@@ -258,8 +258,10 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
     int ok; unsigned i; WK51_ADAPTER *a = take(c, 0, 0, &ok);
     if (a && ok) chars.SendPacketsHandler(c, packets, n);
     else for (i = 0; i < n; ++i) {
-        if (deserialized) NdisMSendComplete(a ? a->Handle : c, packets[i], WK51_FAILURE);
-        else packetStatus(packets[i], WK51_FAILURE);
+        if (deserialized) {
+            /* A miniport context cannot stand in for a missing NDIS handle. */
+            if (a) NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);
+        } else packetStatus(packets[i], WK51_FAILURE);
     }
     if (a) drop(a, ok);
 }

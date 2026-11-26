@@ -211,19 +211,20 @@ What was run for design record 0043, section 5, and the binder of record
 `make check` on the build host's Linux subsystem (`make -C src check`) exited 0, every test of the tree passing; the lines of this work:
 
 ```text
-pebind_test: 32 checks, 0 failures
+pebind_test: 47 checks, 0 failures
 ndis51_test: 1344 checks, 0 failures
-PASS: wkndis_test: 1300 scenario runs, 0 scenarios failing
+PASS: wkndis_test: 1324 scenario runs, 0 scenarios failing
 ndis51_inventory: 24 cases passed
 ndis51_inventory: 276 rows, 184 required, 0 faults; level 5.1 complete
 ```
 
-`wkndis_test`'s 1300 runs are every scenario of the file, each at its own seed count (24 by default, fewer for some older ones), the 17 scenarios of this work among them at 24:
+`wkndis_test`'s 1324 runs are every scenario of the file, each at its own seed count (24 by default, fewer for some older ones), the 18 scenarios of this work among them at 24 (`ndis51-interlocked` holding the interlocked list and add forms above `DISPATCH_LEVEL` and against an interrupted holder):
 
 | Scenario |
 |---|
 | ndis51-strings |
 | ndis51-lists |
+| ndis51-interlocked |
 | ndis51-read-write-lock |
 | ndis51-block-pools |
 | ndis51-packets |
@@ -282,7 +283,7 @@ copy with no serial comparison failed all 24 on `c && c != b`. No alteration
 remains missed. The other scenarios and the pure binder tests needed no
 new cases to catch these alterations.
 
-**The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 60 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 60 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (21, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 60. Single readings, host only.
+**The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 62 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 62 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (21, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 62. Single readings, host only.
 ## 11. NDIS 5.1 on Windows 2000: the loader stub
 
 What was run for the Windows 2000 loader stub of design record 0044,

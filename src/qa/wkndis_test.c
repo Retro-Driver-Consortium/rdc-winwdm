@@ -3329,6 +3329,82 @@ static void s51Lists(void *x)
     previous = CALL51(LARGE_INTEGER, NdisInterlockedAddLargeInterger, (PLARGE_INTEGER, LARGE_INTEGER, PKSPIN_LOCK), (&value, add, &largeLock));
     KCHECK(previous.QuadPart == 0xFFFFFFFFLL && value.QuadPart == 0x100000002LL); noLeaks();
 }
+/* Interrupts use the same simulated processor, so interrupting a holder
+ * without masking interrupts would try to acquire its own lock and fail. */
+typedef struct SINGLE_INTERLOCK51 { struct SINGLE_INTERLOCK51 *Next; } SINGLE_INTERLOCK51;
+typedef struct {
+    WKN_SPIN_LOCK Lock;
+    KSPIN_LOCK LargeLock;
+    SINGLE_INTERLOCK51 Head, Nodes[2];
+    PVOID Result[2];
+    LARGE_INTEGER Value, Add, Previous[2];
+    ULONG Number;
+    unsigned Operation, Calls;
+} INTERLOCK51;
+static void interlocked51Call(void *arg)
+{
+    INTERLOCK51 *t = arg;
+    unsigned n = t->Calls++;
+    KCHECK(n < 2);
+    switch (t->Operation) {
+    case 0:
+        t->Result[n] = CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&t->Head, &t->Nodes[n], &t->Lock));
+        break;
+    case 1:
+        t->Result[n] = CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&t->Head, &t->Lock));
+        break;
+    case 2:
+        CALL51(void, NdisInterlockedAddUlong, (PULONG, ULONG, WKN_SPIN_LOCK *), (&t->Number, 4, &t->Lock));
+        break;
+    case 3:
+        t->Previous[n] = CALL51(LARGE_INTEGER, NdisInterlockedAddLargeInterger, (PLARGE_INTEGER, LARGE_INTEGER, PKSPIN_LOCK), (&t->Value, t->Add, &t->LargeLock));
+        break;
+    }
+}
+static void interlocked51Isr(void *arg)
+{
+    KCHECK(kern_irql() == 10 && kern_locks() == 0 && kern_interrupts_enabled());
+    interlocked51Call(arg);
+}
+static void s51Interlocked(void *x)
+{
+    INTERLOCK51 t;
+    unsigned op, mode;
+    (void)x; defaults(); loadMiniport();
+    for (op = 0; op < 4; ++op) for (mode = 0; mode < 3; ++mode) {
+        KIRQL old = 0;
+        ULONG flags = 0;
+        memset(&t, 0, sizeof(t)); t.Operation = op;
+        NdisAllocateSpinLock(&t.Lock); KeInitializeSpinLock(&t.LargeLock);
+        t.Lock.OldIrql = 17;
+        t.Value.QuadPart = 0xFFFFFFFFLL; t.Add.QuadPart = 3;
+        if (op == 1) { t.Head.Next = &t.Nodes[0]; t.Nodes[0].Next = &t.Nodes[1]; }
+        if (mode == 0) KeRaiseIrql(10, &old);
+        if (mode == 1) kern_interrupt_on_lock(op == 3 ? &t.LargeLock : (PKSPIN_LOCK)&t.Lock.SpinLock, interlocked51Isr, &t);
+        if (mode == 2) flags = WknTestSaveFlags();
+        interlocked51Call(&t);
+        KCHECK(kern_irql() == (mode == 0 ? 10 : PASSIVE_LEVEL));
+        KCHECK(kern_locks() == 0 && t.Lock.OldIrql == 17);
+        KCHECK(kern_interrupts_enabled() == (mode != 2));
+        KCHECK(t.Calls == (mode == 1 ? 2u : 1u));
+        if (op == 0) {
+            KCHECK(t.Result[0] == NULL);
+            KCHECK(t.Head.Next == &t.Nodes[t.Calls - 1]);
+            if (mode == 1) KCHECK(t.Result[1] == &t.Nodes[0] && t.Nodes[1].Next == &t.Nodes[0]);
+        } else if (op == 1) {
+            KCHECK(t.Result[0] == &t.Nodes[0]);
+            if (mode == 1) KCHECK(t.Result[1] == &t.Nodes[1] && !t.Head.Next);
+            else KCHECK(t.Head.Next == &t.Nodes[1]);
+        } else if (op == 2) KCHECK(t.Number == 4 * t.Calls);
+        else {
+            KCHECK(t.Previous[0].QuadPart == 0xFFFFFFFFLL && t.Value.QuadPart == 0xFFFFFFFFLL + 3 * t.Calls);
+            if (mode == 1) KCHECK(t.Previous[1].QuadPart == 0x100000002LL);
+        }
+        if (mode == 0) KeLowerIrql(old);
+        if (mode == 2) WknTestRestoreFlags(flags);
+    }
+    noLeaks();
+}
 static UCHAR rw51[16 + 32 * 16];
 static volatile unsigned readers51, writer51, sawReaders51;
 static void reader51(void *x)
@@ -3883,6 +3959,7 @@ static const SCENARIO scenarios[] = {
     { "config-subkey", sSubkey, 0, 1 },
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
+    { "ndis51-interlocked", s51Interlocked, 50, 0 },
     { "ndis51", sNdis51, 35, 0 },
     { "ndis51-no-surprise", sNdis51NoSurprise, 20, 4 },
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
