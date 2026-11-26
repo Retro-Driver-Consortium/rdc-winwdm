@@ -429,6 +429,22 @@ static void probeDoor(int door)
     KeReleaseSpinLock(&doorLock, old);
 }
 
+/* The adapter's own admission taken by a session that starts or comes back
+ * on it: a protocol binding's reset begun, or failed, before the session knew
+ * of it holds for the session (WkNdisDoorAdmission); the door's lock held. */
+static void takeAdmissionLocked(SESSION *s, int door)
+{
+    switch (WkNdisDoorAdmission(doors[door].Adapter)) {
+    case WKN_WPA_IN_RESET:
+        WkWpaResetBegun(s->Pure);
+        break;
+    case WKN_WPA_RESET_DEAD:
+        WkWpaResetBegun(s->Pure);
+        WkWpaResetEnded(s->Pure, 0);
+        break;
+    }
+}
+
 /* ------------------------------------------------------------ the host's calls */
 
 void WkNdisDoorReady(struct _WKN_ADAPTER *a, unsigned number, const UCHAR permanent[6])
@@ -453,6 +469,7 @@ void WkNdisDoorReady(struct _WKN_ADAPTER *a, unsigned number, const UCHAR perman
                 s->Door = door;
                 d->Session = i + 1;
                 WkWpaReturned(s->Pure, 0);
+                takeAdmissionLocked(s, door);   /* a reset begun or failed on the new binding before it was told */
                 wait = takeWaitLocked(s, FALSE);
                 break;
             }
@@ -675,15 +692,7 @@ static NTSTATUS doOpen(PIRP irp, HANDLE_RECORD *h)
         s->Pure = pure;
         pure = NULL;
         WkWpaSessionBegin(s->Pure, s->Generation, 0);
-        switch (WkNdisDoorAdmission(doors[door].Adapter)) {
-        case WKN_WPA_IN_RESET:
-            WkWpaResetBegun(s->Pure);
-            break;
-        case WKN_WPA_RESET_DEAD:
-            WkWpaResetBegun(s->Pure);
-            WkWpaResetEnded(s->Pure, 0);
-            break;
-        }
+        takeAdmissionLocked(s, door);
         doors[door].Session = slot + 1;
         h->Kind = H_CONTROL;
         h->Session = slot;
