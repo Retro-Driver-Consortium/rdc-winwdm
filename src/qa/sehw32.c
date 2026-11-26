@@ -6,7 +6,10 @@
  * _global_unwind2 and _abnormal_termination linked before the compiler's
  * library. Its routines are compiled with __try, __except and __finally by
  * the compiler itself; the system's own dispatcher delivers each exception
- * (RaiseException, and a fault) and the system's RtlUnwind unwinds. Each
+ * (RaiseException, and a fault) and the system's RtlUnwind unwinds; then,
+ * in sehw32.exe, the same cases again with kernel/wkseh_disp.c's
+ * RtlRaiseException and RtlUnwind over the same frames (record 0007,
+ * section 4, step 5), the faults still the system's to deliver. Each
  * case's order of what ran is checked against the same expected string in
  * both programs, so that the compiler's handlers stand as the oracle. Exit
  * status: the number of failed checks. sehw32.exe links no C library
@@ -20,11 +23,40 @@
 #include "../kernel/wkseh.h"
 
 #ifndef WK_SEH_CRT
+#include "../kernel/wkseh_disp.h"
 int __cdecl _except_handler3(void *record, WK_SEH3 *registration, void *context, void *dispatcher);
 
 /* What wkseh.asm's _global_unwind2 calls (WK_SEH_POINTER). */
 void (__stdcall *WkSehUnwindRoutine)(void *, void *, void *, void *);
+
+/* wkseh_disp.c's backend here: the thread's own chain; an exception no
+ * handler took ends the program. */
+int WkSehActive(void) { return 1; }
+void WkSehUnhandled(WK_SEH_RECORD *record)
+{
+    char line[80];
+    DWORD written;
+    int n = wsprintfA(line, "FAIL an exception no handler took: %08lx\n", (unsigned long)record->Code);
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, (DWORD)n, &written, NULL);
+    ExitProcess(99);
+}
+static int ownDispatcher;
 #endif
+
+/* A continuable raise: the system's, or in the second pass this repository's. */
+static void raiseIt(DWORD code)
+{
+#ifndef WK_SEH_CRT
+    if (ownDispatcher) {
+        WK_SEH_RECORD record;
+        WkSehZero(&record, sizeof(record));
+        record.Code = code;
+        WkRtlRaiseException(&record);
+        return;
+    }
+#endif
+    RaiseException(code, 0, 0, NULL);
+}
 int __cdecl _abnormal_termination(void);
 
 static int failed, checks;
@@ -101,7 +133,7 @@ static void raised(void)
 {
     __try {
         step('t');
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
         step('X');
     } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_EXECUTE_HANDLER, 'f')) {
         step('h');
@@ -128,7 +160,7 @@ static void faulted(void)
 static void continued(void)
 {
     __try {
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
         step('c');
     } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_CONTINUE_EXECUTION, 'f')) {
         step('X');
@@ -143,7 +175,7 @@ static void levels(void)
     __try {
         __try {
             __try {
-                RaiseException(CODE_B, 0, 0, NULL);
+                raiseIt(CODE_B);
             } __finally {
                 step(_abnormal_termination() ? 'F' : 'n');
             }
@@ -161,7 +193,7 @@ static void callee(void)
 {
     __try {
         step('c');
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
     } __finally {
         step(_abnormal_termination() ? 'F' : 'n');
     }
@@ -212,7 +244,7 @@ static int raisingFilter(DWORD flags)
     }
     raised8 = 1;
     step('f');
-    RaiseException(CODE_B, 0, 0, NULL);
+    raiseIt(CODE_B);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -220,7 +252,7 @@ static void innerNested(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step(_abnormal_termination() ? 'F' : 'n');
         }
@@ -245,10 +277,10 @@ static void collidingCallee(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step('1');
-            RaiseException(CODE_B, 0, 0, NULL);
+            raiseIt(CODE_B);
         }
     } __finally {
         step('2');
@@ -276,7 +308,7 @@ static void collided(void)
 static void catchB(void)
 {
     __try {
-        RaiseException(CODE_B, 0, 0, NULL);
+        raiseIt(CODE_B);
     } __except (filterOf(GetExceptionCode(), CODE_B, EXCEPTION_EXECUTE_HANDLER, 'i')) {
         step('j');
     }
@@ -286,7 +318,7 @@ static void caughtInFinallyCallee(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step('1');
             catchB();
@@ -322,17 +354,94 @@ static void information(void)
     check("GetExceptionInformation gives the record and a context", code == CODE_A && count == 1 && seen == 0x1234);
 }
 
-int __cdecl main(void)
-{
 #ifndef WK_SEH_CRT
-    HMODULE kernel = GetModuleHandleA("kernel32.dll");
-    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))GetProcAddress(kernel, "RtlUnwind");
-    check("kernel32 exports RtlUnwind", WkSehUnwindRoutine != NULL);
-    if (!WkSehUnwindRoutine) return 1;
-    whoseHandler();
-#else
-    say("sehcrt: the compiler's own handlers\n");
+/* 11. This repository's RtlRaiseException and RtlUnwind, their context:
+ * the caller's flags and segment registers captured and, on continuing,
+ * given back; the return value in the context the unwind handlers see; a
+ * handler that pops its arguments (stdcall, as the system's own on this
+ * thread's chain do) called as well as one that does not. Registrations of
+ * this routine's own, as a driver's handler would be. */
+#define STATUS_FLAGS 0x8d5UL           /* CF PF AF ZF SF OF */
+static DWORD seenFlags, seenDs, seenEs, seenFs, seenGs, seenEax;
+
+static int __cdecl contextHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    CONTEXT *c = (CONTEXT *)context;
+    (void)frame; (void)dispatcher;
+    if (((WK_SEH_RECORD *)record)->Flags & WK_SEH_UNWIND_FLAGS) {
+        seenEax = c->Eax;
+        return 1;                      /* ExceptionContinueSearch */
+    }
+    seenFlags = c->EFlags;
+    seenDs = c->SegDs; seenEs = c->SegEs; seenFs = c->SegFs; seenGs = c->SegGs;
+    return 0;                          /* ExceptionContinueExecution */
+}
+
+static int popped;
+static int __stdcall poppingHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    (void)record; (void)frame; (void)context; (void)dispatcher;
+    ++popped;
+    return 1;                          /* ExceptionContinueSearch */
+}
+
+static void contexts(void)
+{
+    WK_SEH_REG reg, two[2];            /* two[0] below two[1] */
+    DWORD kept = 0x600dc0de;
+    WK_SEH_RECORD record;
+    DWORD before = 0, after = 0, sDs = 0, sEs = 0, sFs = 0, sGs = 0;
+    WK_SEH_RECORD *pointer = &record;
+    WkSehZero(&record, sizeof(record));
+    record.Code = CODE_A;
+    reg.Next = WkSehHead();
+    reg.Handler = (void *)contextHandler;
+    WkSehSetHead(&reg);
+    __asm {
+        push pointer
+        xor eax, eax
+        dec eax
+        add eax, 1                     ; CF, ZF, PF and AF set
+        pushfd
+        pop ecx
+        mov before, ecx
+        call WkRtlRaiseException
+        pushfd
+        pop ecx
+        mov after, ecx
+    }
+    WkSehSetHead(reg.Next);
+    check("raise: the context has the caller's flags", (seenFlags & STATUS_FLAGS) == (before & STATUS_FLAGS) && (before & 0x41) == 0x41);
+    check("raise: continued with the caller's flags", (after & STATUS_FLAGS) == (before & STATUS_FLAGS));
+    __asm {
+        xor eax, eax
+        mov ax, ds
+        mov sDs, eax
+        mov ax, es
+        mov sEs, eax
+        mov ax, fs
+        mov sFs, eax
+        mov ax, gs
+        mov sGs, eax
+    }
+    check("raise: the context has the segment registers", seenDs == sDs && seenEs == sEs && seenFs == sFs && seenGs == sGs);
+    two[1].Next = WkSehHead();
+    two[1].Handler = (void *)poppingHandler;
+    two[0].Next = &two[1];
+    two[0].Handler = (void *)contextHandler;
+    WkSehSetHead(&two[0]);
+    seenEax = 0;
+    popped = 0;
+    WkRtlUnwind(two[1].Next, 0, NULL, (void *)0x5a5a1234);
+    check("unwind: the handlers' context has the return value in EAX", seenEax == 0x5a5a1234UL);
+    check("unwind: a handler that pops its arguments called once, the walk going on after it", popped == 1 && kept == 0x600dc0de);
+    check("unwind: the head left at the target", WkSehHead() == two[1].Next);
+    WkSehSetHead(two[1].Next);
+}
 #endif
+
+static void cases(void)
+{
     raised();
     faulted();
     continued();
@@ -346,6 +455,28 @@ int __cdecl main(void)
     collided();
     caughtInFinally();
     information();
+}
+
+int __cdecl main(void)
+{
+#ifndef WK_SEH_CRT
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))GetProcAddress(kernel, "RtlUnwind");
+    check("kernel32 exports RtlUnwind", WkSehUnwindRoutine != NULL);
+    if (!WkSehUnwindRoutine) return 1;
+    whoseHandler();
+#else
+    say("sehcrt: the compiler's own handlers\n");
+#endif
+    cases();
+#ifndef WK_SEH_CRT
+    say("sehw32: the same with this repository's RtlRaiseException and RtlUnwind\n");
+    ownDispatcher = 1;
+    raised8 = 0;
+    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))WkRtlUnwind;
+    cases();
+    contexts();
+#endif
     (void)seenAbnormal;
     (void)lastCode;
     say("sehw32: %d checks, %d failed\n", checks, failed);

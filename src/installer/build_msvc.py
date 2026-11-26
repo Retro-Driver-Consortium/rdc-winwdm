@@ -412,6 +412,7 @@ class Build:
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
         o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
+        o['WKSEHS'] = [d('wksehs', 'qa/sehs_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
@@ -448,6 +449,7 @@ class Build:
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHS', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
         ]
@@ -505,8 +507,9 @@ class Build:
         cl('sehcrt', 'qa/sehw32.c', ['-DWK_SEH_CRT'])
         cl('sehw32', 'qa/sehw32.c', [])
         cl('sehw32-c', 'kernel/wkseh.c', [])
+        cl('sehw32-disp', 'kernel/wkseh_disp.c', [])
         ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
-                os.path.join(self.obj, 'sehw32-c.obj')]
+                os.path.join(self.obj, 'sehw32-c.obj'), os.path.join(self.obj, 'sehw32-disp.obj')]
         # sehw32.exe links no C library, so that no handler of the compiler's
         # is in it (qa/sehw32.c).
         bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']

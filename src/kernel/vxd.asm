@@ -1,6 +1,8 @@
 ; Static Windows enhanced-mode VxD. All code/data stays resident.
 bits 32
 section .text align=4
+; The switch of FS at the edges (design record 0007, section 4, step 3).
+%include "kernel/vxd_seh.inc"
 global _WkDescriptor
 extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
@@ -23,10 +25,19 @@ _WkDescriptor:
     db 0, 1
     dw 0
     db 'WDMKIT  '
-    dd 80000000h, control, 0, pm_api
+    dd 80000000h, control, 0, pm_api_entry
     dd 0, 0, 0, 0, 0
 
+; Every system control comes through here: WINWDM's FS and a chain of its
+; own for the body, the caller's put back; registers and flags as the body
+; leaves them.
 control:
+    SEH_ENTER
+    call control_body
+    SEH_LEAVE
+    ret
+
+control_body:
     cmp eax, 23h                   ; W32_DEVICEIOCONTROL (Windows 9x)
     je .ioctl
     cmp eax, 5                     ; System_Exit
@@ -199,6 +210,12 @@ control:
 
 ; VMM supplies EBP = Client_Reg_Struc. Return the result through client AX.
 ; This entry point accepts no addresses or lengths from the caller.
+pm_api_entry:
+    SEH_ENTER
+    call pm_api
+    SEH_LEAVE
+    ret
+
 pm_api:
     pushad
     cld
@@ -284,8 +301,7 @@ _WkScheduleEvent:
     push esi
     mov esi, run_event
     xor edx, edx
-    int 20h
-    dd 0001000eh                    ; VMM Schedule_Global_Event (Windows 3.0+)
+    VMMINT 0001000eh                    ; VMM Schedule_Global_Event (Windows 3.0+)
     mov eax, esi
     pop esi
     ret
@@ -293,12 +309,17 @@ _WkScheduleEvent:
 _WkCancelEvent:
     push esi
     mov esi, [esp+8]
-    int 20h
-    dd 00010012h                    ; VMM Cancel_Global_Event
+    VMMINT 00010012h                    ; VMM Cancel_Global_Event
     pop esi
     ret
 
 run_event:
+    SEH_ENTER
+    call run_event_body
+    SEH_LEAVE
+    ret
+
+run_event_body:
     pushad
     cld
     call _WkRunEvent
@@ -313,8 +334,7 @@ run_event:
 
 _WkCreateSemaphore:
     xor ecx, ecx                    ; initial token count
-    int 20h
-    dd 00010025h
+    VMMINT 00010025h
     jnc .done
     xor eax, eax
 .done:
@@ -322,26 +342,23 @@ _WkCreateSemaphore:
 _WkWaitSemaphore:
     mov eax, [esp+4]
     mov ecx, 5                      ; Block_Svc_Ints | Block_Enable_Ints
-    int 20h
-    dd 00010027h
+    VMMINT 00010027h
     ret
 _WkSignalSemaphore:
     mov eax, [esp+4]
-    int 20h
-    dd 00010028h
+    VMMINT 00010028h
     ret
 _WkDestroySemaphore:
     mov eax, [esp+4]
-    int 20h
-    dd 00010026h
+    VMMINT 00010026h
     ret
 _WkYieldVM:
-    int 20h
-    dd 00010038h                    ; VMM Release_Time_Slice
+    VMMINT 00010038h                    ; VMM Release_Time_Slice
     ret
 
 _WkGetSystemPages:
     mov ecx, [esp+4]
+    SEH_OUT
     push dword 081h                 ; PageLocked | PageZeroInit
     push dword 0                    ; physical address output, unused
     push dword 0                    ; maximum physical page
@@ -353,6 +370,7 @@ _WkGetSystemPages:
     int 20h
     dd 00010053h                    ; VMM _PageAllocate
     add esp, 32
+    SEH_LEAVE
     mov ecx, [esp+8]
     mov [ecx], eax                  ; handle for _PageFree
     test eax, eax
@@ -363,11 +381,13 @@ _WkGetSystemPages:
 
 _WkReturnSystemPages:
     mov eax, [esp+4]
+    SEH_OUT
     push dword 0
     push eax
     int 20h
     dd 00010055h                    ; VMM _PageFree
     add esp, 8
+    SEH_LEAVE
     ret
 
 compact_ready db 'WINWDM: DriverEntry and control device ready, two-device stack verified',13,10,0

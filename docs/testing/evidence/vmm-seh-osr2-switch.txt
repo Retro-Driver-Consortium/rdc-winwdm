@@ -1,0 +1,35 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: structured exceptions: selector e0, base c13fa000, limit fff, access 4092, head ffffffff
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM PnP: Init_Complete: 0 devnode(s) owned
+WINWDM: the file worker made
+WINWDM loader: image mapped
+WKSEHS: FS e0 (DS 30), FS:[0] ffffffff, FS:[4] c0f09e50, FS:[8] 0
+WKSEHS: ok   DriverEntry has a selector of its own, the end of a chain and a base
+WKSEHS: ok   after ExAllocatePool: FS e0, head ffffffff
+WKSEHS: ok   after ExFreePool: FS e0, head ffffffff
+WKSEHS: ok   after MmMapIoSpace: FS e0, head ffffffff
+WKSEHS: ok   after MmUnmapIoSpace: FS e0, head ffffffff
+WKSEHS: ok   after ZwOpenKey: FS e0, head ffffffff
+WKSEHS: ok   after ZwClose: FS e0, head ffffffff
+WKSEHS: ok   after KeQuerySystemTime: FS e0, head ffffffff
+WKSEHS: ok   after a wait of 20 ms in DriverEntry: FS e0, head ffffffff
+WKSEHS: ok   in a system thread: FS e0, head ffffffff
+WKSEHS: ok   in a system thread after a wait of 20 ms: FS e0, head ffffffff
+WKSEHS: ok   in a work item: FS e0, head ffffffff
+WKSEHS: ok   in a DPC: FS e0, head ffffffff
+WKSEHS: ok   in a timer's DPC: FS e0, head ffffffff
+WINWDM: hosted interrupt claimed
+WKSEHS: ok   in an interrupt routine: 5 of 5 handled, 0 with another FS or head; last FS e0, head ffffffff
+WKSEHS: FAIL step 4: a thread starts with the end of the chain, not another thread's registration (c102ceb4, ffffffff)
+WKSEHS: FAIL step 4: the first thread finds its own registration after the second ran (c1028de4, c102ceb4)
+WKSEHS: FAIL step 4: the second thread finds its own registration after the first ran (ffffffff, c1028de4)
+WKSEHS: FAIL in DriverEntry after the two threads: FS e0, head c102ceb4
+WKSEHS: 16 checks, 1 failed; step 4: 3 checks, 3 failed
+WINWDM loader: DriverEntry succeeded
+WINWDM loader: image mapped
+WKLOADT: DriverEntry
+WINWDM loader: DriverEntry succeeded
+WKLOADT: unloaded
