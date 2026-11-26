@@ -817,15 +817,15 @@ static RTL_SINGLE *FAST rInterlockedPushSList(RTL_SLIST *head, RTL_SINGLE *entry
 #define SE_DACL_DEFAULTED 0x0008
 #define SE_SACL_PRESENT 0x0010
 #define SE_SELF_RELATIVE 0x8000
-#define STATUS_UNKNOWN_REVISION ((s32)0xc0000058)
-#define STATUS_INVALID_SECURITY_DESCR ((s32)0xc0000079)
+#define UNKNOWN_REVISION ((s32)0xc0000058)
+#define BAD_DESCRIPTOR ((s32)0xc0000079)
 typedef struct { u8 Revision, Sbz1; u16 Control; void *Owner, *Group, *Sacl, *Dacl; } SD_ABSOLUTE;
 typedef struct { u8 Revision, Sbz1; u16 Control; u32 Owner, Group, Sacl, Dacl; } SD_RELATIVE;
 typedef struct { u8 AclRevision, Sbz1; u16 AclSize, AceCount, Sbz2; } SD_ACL;
 
 static s32 STD rCreateSecurityDescriptor(SD_ABSOLUTE *sd, u32 revision)
 {
-    if (revision != SD_REVISION) return STATUS_UNKNOWN_REVISION;
+    if (revision != SD_REVISION) return UNKNOWN_REVISION;
     {
         u8 *b = (u8 *)sd;
         uptr i;
@@ -863,8 +863,8 @@ static u32 STD rLengthSecurityDescriptor(const void *sd)
 
 static s32 STD rSetDaclSecurityDescriptor(SD_ABSOLUTE *sd, u8 present, void *dacl, u8 defaulted)
 {
-    if (sd->Revision != SD_REVISION) return STATUS_UNKNOWN_REVISION;
-    if (sd->Control & SE_SELF_RELATIVE) return STATUS_INVALID_SECURITY_DESCR;
+    if (sd->Revision != SD_REVISION) return UNKNOWN_REVISION;
+    if (sd->Control & SE_SELF_RELATIVE) return BAD_DESCRIPTOR;
     if (!present) {
         sd->Control = (u16)(sd->Control & ~SE_DACL_PRESENT);
         return OK_STATUS;
