@@ -13,10 +13,8 @@
 
 #include <string.h>
 
-/* The library placed when a driver imports it, and the name its copy is
- * staged under in the drivers folder. */
+/* The library placed when a driver imports it. */
 #define HC_STREAM_NAME "STREAM.SYS"
-#define HC_STREAM_TMP "STREAM.TMP"
 
 static unsigned long hcU32(const unsigned char *p)
 {
@@ -33,10 +31,12 @@ static int hcLower(int c)
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 }
 
-/* The file offset of a relative virtual address, from the section table;
- * ~0 when no section holds it or the section's bytes are not in the file. */
-static unsigned long hcRvaToOffset(const unsigned char *image, unsigned long size, unsigned long sections,
-                                   unsigned count, unsigned long rva)
+/* The file offset of a relative virtual address and how many bytes of the
+ * file follow it inside the same section's mapped raw data (the smaller of
+ * the section's virtual size, where it has one, and its raw size, and what
+ * the file holds). ~0 when no section holds the address. */
+static unsigned long hcMap(const unsigned char *image, unsigned long size, unsigned long sections,
+                           unsigned count, unsigned long rva, unsigned long *avail)
 {
     unsigned i;
     for (i = 0; i < count; ++i) {
@@ -48,11 +48,12 @@ static unsigned long hcRvaToOffset(const unsigned char *image, unsigned long siz
         rawSize = hcU32(s + 16);
         raw = hcU32(s + 20);
         span = hcU32(s + 8);
-        if (rawSize > span) span = rawSize;
+        if (!span || span > rawSize) span = rawSize;
+        if (raw > size) continue;
+        if (size - raw < span) span = size - raw;
         if (rva >= start && rva - start < span) {
-            unsigned long inside = rva - start;
-            if (inside >= rawSize || raw > size || size - raw <= inside) return ~0UL;
-            return raw + inside;
+            *avail = span - (rva - start);
+            return raw + (rva - start);
         }
     }
     return ~0UL;
@@ -60,12 +61,12 @@ static unsigned long hcRvaToOffset(const unsigned char *image, unsigned long siz
 
 /* Whether a PE32 image (a file read whole) imports the module NAME, compared
  * without regard to case: 1 when it does, 0 when it does not, -1 when the
- * image is not a PE32 file or its tables run past its end. Every read is
- * bounds-checked; the import descriptors are counted to a limit so that a
- * table with no end stops. */
+ * image is not a PE32 file or its tables run past what a section maps. The
+ * descriptors read are those the directory's size holds, each whole inside
+ * one section's data, and a name must end inside its section's data. */
 static int HcImportsModule(const unsigned char *image, unsigned long size, const char *name)
 {
-    unsigned long pe, opt, sections, dir, dirSize, offset, n;
+    unsigned long pe, opt, sections, dir, dirSize, n;
     unsigned count, optSize;
     if (size < 0x40 || image[0] != 'M' || image[1] != 'Z') return -1;
     pe = hcU32(image + 0x3C);
@@ -79,20 +80,20 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
     dirSize = hcU32(image + opt + 108);
     if (!dir || !dirSize) return 0;
     sections = opt + optSize;
-    offset = hcRvaToOffset(image, size, sections, count, dir);
-    if (offset == ~0UL) return -1;
-    for (n = 0; n < 1024; ++n, offset += 20) {
+    for (n = 0; (n + 1) * 20 <= dirSize; ++n) {
         const unsigned char *d;
-        unsigned long at, i;
+        unsigned long at, room, i, offset;
         int same = 1;
-        if (offset > size || size - offset < 20) return -1;
+        if (n >= 1024 || dir + n * 20 < dir) return -1;
+        offset = hcMap(image, size, sections, count, dir + n * 20, &room);
+        if (offset == ~0UL || room < 20) return -1;
         d = image + offset;
         if (!hcU32(d + 12)) return 0;                        /* the terminating descriptor */
-        at = hcRvaToOffset(image, size, sections, count, hcU32(d + 12));
+        at = hcMap(image, size, sections, count, hcU32(d + 12), &room);
         if (at == ~0UL) return -1;
         for (i = 0; ; ++i) {
             int a, b;
-            if (at + i >= size) return -1;
+            if (i >= room) return -1;                        /* the name does not end inside its section */
             a = hcLower(image[at + i]);
             b = hcLower((unsigned char)name[i]);
             if (a != b) same = 0;
@@ -100,14 +101,17 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
         }
         if (same) return 1;
     }
-    return -1;
+    return 0;                                               /* the directory ended with no terminator */
 }
 
-/* The file operations of HcPlaceLibrary. moveNew moves FROM to TO and fails
- * when TO exists, as MoveFile does; copy makes TO from FROM, replacing a
- * file already named so. */
+/* The file operations of HcPlaceLibrary. makeTemp creates an empty file with
+ * a name nothing else has, in FOLDER, and writes its path to OUT (HC_PATH_CAP
+ * bytes), as GetTempFileName does; moveNew moves FROM to TO and fails when
+ * TO exists, as MoveFile does; copy makes TO from FROM, replacing a file
+ * already named so. */
 typedef struct {
     void *context;
+    int (*makeTemp)(void *context, const char *folder, char *out);
     int (*exists)(void *context, const char *path);
     int (*copy)(void *context, const char *from, const char *to);
     int (*moveNew)(void *context, const char *from, const char *to);
@@ -134,17 +138,19 @@ static int hcJoin(char *out, const char *folder, const char *name)
 
 /* Places NAME (e.g. "STREAM.SYS") from SOURCE_DIR in DRIVERS unless the
  * drivers folder holds that name. A file there is never replaced, not even
- * one that appears while this runs: the copy is staged as TMP_NAME in the
- * drivers folder and moved by a move that does not replace, and a failed
- * move leaves the file that won. Both folders are given with no trailing
- * backslash. */
-static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char *sourceDir,
-                          const char *name, const char *tmpName)
+ * one that appears while this runs: the copy is staged in a temporary file
+ * this call made and owns, its name given by nothing else, and moved by a
+ * move that does not replace; a failed move leaves the file that won. Only
+ * that temporary file is ever copied over or removed, so two runs at once,
+ * or a file of any name already in the folder, are never disturbed. Both
+ * folders are given with no trailing backslash. */
+static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char *sourceDir, const char *name)
 {
     char dest[HC_PATH_CAP], tmp[HC_PATH_CAP], from[HC_PATH_CAP];
-    if (!hcJoin(dest, drivers, name) || !hcJoin(tmp, drivers, tmpName) || !hcJoin(from, sourceDir, name)) return HC_FAILED;
+    if (!hcJoin(dest, drivers, name) || !hcJoin(from, sourceDir, name)) return HC_FAILED;
     if (files->exists(files->context, dest)) return HC_PRESENT;
     if (!files->exists(files->context, from)) return HC_NO_SOURCE;
+    if (!files->makeTemp(files->context, drivers, tmp)) return HC_FAILED;
     if (!files->copy(files->context, from, tmp)) {
         files->remove(files->context, tmp);
         return HC_FAILED;

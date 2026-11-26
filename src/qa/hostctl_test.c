@@ -132,6 +132,38 @@ static void imports(void)
     CHECK(HcImportsModule(im.bytes, 0x24E, "stream.sys") == -1);
     CHECK(HcImportsModule(im.bytes, 0x253, "stream.sys") == -1);
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == 1);
+    /* The directory's size bounds the descriptors read: one descriptor declared, the second not read. */
+    build(&im, two, 2);
+    put32(im.bytes + 0x98 + 108, 20);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    put32(im.bytes + 0x98 + 108, 39);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    put32(im.bytes + 0x98 + 108, 40);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+
+    /* A section maps its raw data or its virtual size, whichever is less: a name that runs
+     * past it is not read on into what follows. The name ends, with its NUL, at 0x253. */
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 16, 0x54);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    put32(im.bytes + 0x178 + 16, 0x53);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 8, 0x53);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    put32(im.bytes + 0x178 + 8, 0x54);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 16, 0x30);      /* the descriptors fit, the names do not */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 16, 0x2C);      /* the second descriptor runs past the section */
+    put32(im.bytes + 0x200 + 12, 0);         /* so the first reads as the terminator: 0, not 1 */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 16, 0x2C);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+
     build(&im, two, 2);                      /* a table with no terminator stops */
     {
         int i;
@@ -144,6 +176,12 @@ static void imports(void)
 
 /* ------------------------------------------------------------- fake disk */
 
+#define DRIVERS "C:\\WINNT\\System32\\drivers"
+#define HERE "C:\\WINWDM\\HOST"
+#define DEST DRIVERS "\\STREAM.SYS"
+#define UNRELATED DRIVERS "\\STREAM.TMP"
+#define SRC HERE "\\STREAM.SYS"
+
 #define NFILES 8
 typedef struct {
     char path[HC_PATH_CAP];
@@ -152,7 +190,9 @@ typedef struct {
 } FakeFile;
 typedef struct {
     FakeFile file[NFILES];
-    int failCopy, failMove;
+    int failCopy, failMove, failTemp;
+    int nestAt;                              /* 1: a second placement runs inside the first's copy, 2: inside its move */
+    int serial;                              /* temporary names made */
     char raceWith[32];                       /* put in the destination just before a move */
     char raceDest[HC_PATH_CAP];
     int writes;                              /* operations that wrote a path */
@@ -178,13 +218,46 @@ static FakeFile *add(Disk *d, const char *path, const char *data)
     return f;
 }
 
+static int place(Disk *d);
+
 static int fExists(void *c, const char *path) { return find((Disk *)c, path) != NULL; }
+
+/* GetTempFileName: a name not in use, made as an empty file. */
+static int fMakeTemp(void *c, const char *folder, char *out)
+{
+    Disk *d = (Disk *)c;
+    strcat(d->log, "make ");
+    if (d->failTemp) return 0;
+    do sprintf(out, "%s\\STR%04X.TMP", folder, ++d->serial); while (find(d, out));
+    add(d, out, "");
+    return 1;
+}
+
+/* Files ending .TMP in the drivers folder other than the ones a case put there. */
+static int tmpFiles(Disk *d)
+{
+    int i, n = 0;
+    for (i = 0; i < NFILES; ++i)
+        if (d->file[i].used && strlen(d->file[i].path) > 4 && !strcmp(d->file[i].path + strlen(d->file[i].path) - 4, ".TMP")
+            && strncmp(d->file[i].path, DRIVERS "\\STR0", strlen(DRIVERS) + 5) == 0)
+            ++n;
+    return n;
+}
+
+static void nest(Disk *d, int at)
+{
+    if (d->nestAt == at) {
+        d->nestAt = 0;
+        place(d);
+    }
+}
 
 static int fCopy(void *c, const char *from, const char *to)
 {
     Disk *d = (Disk *)c;
     FakeFile *s = find(d, from);
     strcat(d->log, "copy ");
+    nest(d, 1);
     if (s && d->failCopy) add(d, to, "part");          /* a failed copy may leave a part */
     if (!s || d->failCopy) return 0;
     add(d, to, s->data);
@@ -197,6 +270,7 @@ static int fMove(void *c, const char *from, const char *to)
     Disk *d = (Disk *)c;
     FakeFile *s = find(d, from);
     strcat(d->log, "move ");
+    nest(d, 2);
     if (d->raceWith[0] && !strcmp(to, d->raceDest)) add(d, to, d->raceWith);
     if (!s || d->failMove || find(d, to)) return 0;          /* MoveFile: not over a file */
     add(d, to, s->data);
@@ -212,24 +286,20 @@ static void fRemove(void *c, const char *path)
     if (f) f->used = 0;
 }
 
-static const HcFiles ops = {NULL, fExists, fCopy, fMove, fRemove};
-#define DRIVERS "C:\\WINNT\\System32\\drivers"
-#define HERE "C:\\WINWDM\\HOST"
-#define DEST DRIVERS "\\STREAM.SYS"
-#define TMP DRIVERS "\\STREAM.TMP"
-#define SRC HERE "\\STREAM.SYS"
+static const HcFiles ops = {NULL, fMakeTemp, fExists, fCopy, fMove, fRemove};
 
 static int place(Disk *d)
 {
     HcFiles f = ops;
     f.context = d;
-    return HcPlaceLibrary(&f, DRIVERS, HERE, HC_STREAM_NAME, HC_STREAM_TMP);
+    return HcPlaceLibrary(&f, DRIVERS, HERE, HC_STREAM_NAME);
 }
 
 static void placement(void)
 {
     Disk d;
     FakeFile *f;
+    int i;
 
     /* None there: the kit's copy is put in, staged first, the staging name gone after. */
     memset(&d, 0, sizeof(d));
@@ -237,9 +307,9 @@ static void placement(void)
     CHECK(place(&d) == HC_PLACED);
     f = find(&d, DEST);
     CHECK(f && !strcmp(f->data, "kit"));
-    CHECK(!find(&d, TMP));
+    CHECK(tmpFiles(&d) == 0);
     CHECK(find(&d, SRC) != NULL);                            /* the kit's copy stays */
-    CHECK(!strcmp(d.log, "copy move "));
+    CHECK(!strcmp(d.log, "make copy move "));
 
     /* One there: left alone, and nothing is written or even staged. */
     memset(&d, 0, sizeof(d));
@@ -247,7 +317,7 @@ static void placement(void)
     add(&d, DEST, "theirs");
     CHECK(place(&d) == HC_PRESENT);
     CHECK(!strcmp(find(&d, DEST)->data, "theirs"));
-    CHECK(d.writes == 0 && d.log[0] == 0 && !find(&d, TMP));
+    CHECK(d.writes == 0 && d.log[0] == 0 && tmpFiles(&d) == 0);
 
     /* One there, with no copy in the kit: still left alone. */
     memset(&d, 0, sizeof(d));
@@ -258,21 +328,28 @@ static void placement(void)
     /* None there and none in the kit: reported, nothing written. */
     memset(&d, 0, sizeof(d));
     CHECK(place(&d) == HC_NO_SOURCE);
-    CHECK(d.writes == 0 && !find(&d, DEST) && !find(&d, TMP));
+    CHECK(d.writes == 0 && !find(&d, DEST) && tmpFiles(&d) == 0);
 
     /* The copy fails: nothing of the library is left. */
     memset(&d, 0, sizeof(d));
     add(&d, SRC, "kit");
     d.failCopy = 1;
     CHECK(place(&d) == HC_FAILED);
-    CHECK(!find(&d, DEST) && !find(&d, TMP));
+    CHECK(!find(&d, DEST) && tmpFiles(&d) == 0);
+
+    /* No temporary name can be made: failed, nothing written. */
+    memset(&d, 0, sizeof(d));
+    add(&d, SRC, "kit");
+    d.failTemp = 1;
+    CHECK(place(&d) == HC_FAILED);
+    CHECK(!find(&d, DEST) && tmpFiles(&d) == 0 && d.writes == 0);
 
     /* The move fails with no file there: failed, the staged copy removed. */
     memset(&d, 0, sizeof(d));
     add(&d, SRC, "kit");
     d.failMove = 1;
     CHECK(place(&d) == HC_FAILED);
-    CHECK(!find(&d, DEST) && !find(&d, TMP));
+    CHECK(!find(&d, DEST) && tmpFiles(&d) == 0);
 
     /* A file appears between the check and the move: it is kept, ours is removed. */
     memset(&d, 0, sizeof(d));
@@ -281,14 +358,30 @@ static void placement(void)
     strcpy(d.raceDest, DEST);
     CHECK(place(&d) == HC_PRESENT);
     CHECK(!strcmp(find(&d, DEST)->data, "theirs"));
-    CHECK(!find(&d, TMP));
+    CHECK(tmpFiles(&d) == 0);
 
-    /* A stale staging file from an earlier stop is replaced by the copy. */
+    /* A file already named STREAM.TMP (or any temporary name) is not a staging file of ours: untouched. */
     memset(&d, 0, sizeof(d));
     add(&d, SRC, "kit");
-    add(&d, TMP, "stale");
+    add(&d, UNRELATED, "mine");
     CHECK(place(&d) == HC_PLACED);
-    CHECK(!strcmp(find(&d, DEST)->data, "kit") && !find(&d, TMP));
+    CHECK(!strcmp(find(&d, DEST)->data, "kit"));
+    CHECK(find(&d, UNRELATED) && !strcmp(find(&d, UNRELATED)->data, "mine"));
+    CHECK(tmpFiles(&d) == 0);
+
+    /* Two runs interleaved, the second inside the first's copy and inside its move: each stages in a file
+     * of its own, one wins, the other leaves the winner and removes only its own staging file. */
+    for (i = 1; i <= 2; ++i) {
+        memset(&d, 0, sizeof(d));
+        add(&d, SRC, "kit");
+        add(&d, UNRELATED, "mine");
+        d.nestAt = i;
+        CHECK(place(&d) == HC_PRESENT);
+        CHECK(find(&d, DEST) && !strcmp(find(&d, DEST)->data, "kit"));
+        CHECK(d.serial == 2);                                /* two staging files were made, by two names */
+        CHECK(tmpFiles(&d) == 0);
+        CHECK(find(&d, UNRELATED) && !strcmp(find(&d, UNRELATED)->data, "mine"));
+    }
 
     /* A path too long for the buffers is refused, not overrun. */
     {
@@ -297,8 +390,8 @@ static void placement(void)
         memset(&d, 0, sizeof(d));
         fl.context = &d;
         memset(longName, 'x', sizeof(longName) - 1);
-        CHECK(HcPlaceLibrary(&fl, longName, HERE, HC_STREAM_NAME, HC_STREAM_TMP) == HC_FAILED);
-        CHECK(HcPlaceLibrary(&fl, DRIVERS, longName, HC_STREAM_NAME, HC_STREAM_TMP) == HC_FAILED);
+        CHECK(HcPlaceLibrary(&fl, longName, HERE, HC_STREAM_NAME) == HC_FAILED);
+        CHECK(HcPlaceLibrary(&fl, DRIVERS, longName, HC_STREAM_NAME) == HC_FAILED);
     }
 }
 
@@ -319,7 +412,8 @@ static void source(const char *path)
     CHECK(p != NULL);                                        /* install passes the file it installed */
     CHECK(strstr(text, "MoveFile(from, to)") != NULL);
     CHECK(strstr(text, "MoveFileEx") == NULL);               /* never a replacing move */
-    CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, HC_STREAM_TMP)") != NULL);
+    CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
+    CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME)") != NULL);
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
 }
 

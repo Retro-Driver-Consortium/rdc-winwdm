@@ -510,6 +510,12 @@ static void importInf(const char *inf, const char *name)
 }
 
 /* The file operations of hostctl_lib.h on the real disk. */
+static int diskMakeTemp(void *context, const char *folder, char *out)
+{
+    (void)context;
+    return GetTempFileName(folder, "STR", 0, out) != 0;     /* creates the file, so the name is ours alone */
+}
+
 static int diskExists(void *context, const char *path)
 {
     (void)context;
@@ -557,14 +563,14 @@ static int fileImports(const char *file, const char *module)
  * that is. */
 static void placeStreamLibrary(const char *driverFile)
 {
-    static const HcFiles disk = {NULL, diskExists, diskCopy, diskMoveNew, diskRemove};
+    static const HcFiles disk = {NULL, diskMakeTemp, diskExists, diskCopy, diskMoveNew, diskRemove};
     char drivers[MAX_PATH], here[MAX_PATH];
     if (!fileImports(driverFile, "stream.sys")) return;
     if (!GetSystemDirectory(drivers, MAX_PATH - 20)) return;
     strcat(drivers, "\\drivers");
     if (!GetModuleFileName(NULL, here, MAX_PATH) || !strrchr(here, '\\')) return;
     *strrchr(here, '\\') = 0;
-    switch (HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, HC_STREAM_TMP)) {
+    switch (HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME)) {
     case HC_PLACED: printf("placed %s in %s\n", HC_STREAM_NAME, drivers); break;
     case HC_PRESENT: printf("%s is already in %s and is left as it is\n", HC_STREAM_NAME, drivers); break;
     case HC_NO_SOURCE: printf("the driver imports stream.sys; %s is not beside HOSTCTL.EXE and not in %s, copy it there\n",
