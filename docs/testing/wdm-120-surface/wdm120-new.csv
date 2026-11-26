@@ -1,6 +1,6 @@
 Module,Name,WINWDM.386 stage 2,VMM class,NT 3.1,NT 3.5,NT 3.51,NT 4.0,Host class,Why
-NTOSKRNL.EXE,CmRegisterCallback,missing,moderate,missing,missing,missing,missing,hard,the VMM backend serves its own registry; the NT kernel has no Cm callback list
-NTOSKRNL.EXE,CmUnRegisterCallback,missing,moderate,missing,missing,missing,missing,hard,as CmRegisterCallback
+NTOSKRNL.EXE,CmRegisterCallback,yes,supplied,missing,missing,missing,missing,supplied,"partial on both: only the operations made through the backend's own registry names (the VMM's, every hosted driver's; the host's, the hosted images' own through the bound Zw and Rtl names), question 431; host partial under the option; closed on wt/wdm120: both"
+NTOSKRNL.EXE,CmUnRegisterCallback,yes,supplied,missing,missing,missing,missing,supplied,"partial on both: only the operations made through the backend's own registry names (the VMM's, every hosted driver's; the host's, the hosted images' own through the bound Zw and Rtl names), question 431; host partial under the option; closed on wt/wdm120: both"
 NTOSKRNL.EXE,ExAcquireResourceExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExAcquireResourceSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExAcquireSharedStarveExclusive,yes,supplied,host,host,system,system,supplied,an executive-resource acquire form over the VMM's resource; closed on wt/w120mod: VMM
@@ -107,7 +107,7 @@ NTOSKRNL.EXE,WmiQueryTraceInformation,yes,supplied,host,host,host,host,supplied,
 NTOSKRNL.EXE,WmiTraceMessage,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,WmiTraceMessageVa,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,ZwDeleteValueKey,yes,supplied,system,system,system,system,supplied,supplied by both
-NTOSKRNL.EXE,ZwFlushKey,missing,moderate,system,system,system,system,supplied,"no hive to flush; a no-op; deferred on the VMM backend: the platform has no registry flush to call (a write on Windows 3.x stays in memory, and Windows 95 is not asked to commit), so success would be false; reclassed moderate there"
+NTOSKRNL.EXE,ZwFlushKey,yes,supplied,system,system,system,system,supplied,Windows 95 flushes the platform handle; Windows 3.x refuses; closed on wt/wdm120: VMM
 NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,yes,supplied,system,system,system,system,supplied,symbolic links in the VMM's flat namespace; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,yes,supplied,system,system,system,system,supplied,as ZwOpenSymbolicLinkObject; closed on wt/w120mod: VMM
-NTOSKRNL.EXE,ZwSetInformationFile,missing,moderate,missing,system,system,system,hard,the VMM's file worker can take a subset; NT 3.1 lacks the service
+NTOSKRNL.EXE,ZwSetInformationFile,yes,supplied,missing,system,system,system,supplied,"partial on the VMM: end of file and allocation refused on a file of the system's (question 430), times waiting on the local-time conversion of record 0040, section 3.1; on NT 3.1 an IRP_MJ_SET_INFORMATION without the I/O manager's file object lock, rename and link refused (question 444), host partial under the option; closed on wt/wdm120: both"

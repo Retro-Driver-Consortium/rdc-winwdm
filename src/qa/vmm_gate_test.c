@@ -20,6 +20,7 @@
 #include <strings.h>
 #include <ucontext.h>
 #include "vxd_host.h"
+PVOID WkLoaderLookup(const char *module, const char *name) { (void)module; (void)name; return NULL; }
 #include "vxd_vmm.h"
 #include "protocol.h"
 #include "wk_gate.h"

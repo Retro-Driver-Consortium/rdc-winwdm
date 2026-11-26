@@ -566,7 +566,7 @@ def _table(kind, name, entries):
 
 HOST_RESOLVE_TABLES = ("WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
-                       "WhKernelFallback5", "WhHalFallback")
+                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback")
 
 
 class _Tree:

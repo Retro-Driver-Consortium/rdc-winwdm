@@ -116,6 +116,7 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
     strncpy(regPath, subkey, sizeof(regPath) - 1);
     return regMode == 1 || regMode == 5 ? 0 : 1002;
 }
+LONG WkVmmRegFlushKey(WK_HKEY key) { (void)key; called("RegFlushKey"); return 0; }
 LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
@@ -225,6 +226,8 @@ static void routing(void)
     CHECK(results[0] == 1001 && results[1] == 1002 && results[2] == 1009 && results[3] == 1008
         && results[4] == 1007 && results[5] == 1004 && results[6] == 1005 && results[7] == 1003
         && results[8] == 1006);
+    forget();
+    CHECK(WkPlatRegFlushKey(123) == 0 && callsOf("RegFlushKey") == 1);
     forget(); commitCalls = 0; commitFailsAt = 99;
     CHECK(WkPlatMapFrames(frames, 3) == (PVOID)(ULONG_PTR)0xC1230000UL);
     CHECK(callCount == 4 && callsOf("PageReserve") == 1 && callsOf("PageCommitPhys") == 3);
@@ -289,6 +292,8 @@ static void routing(void)
     CHECK(WkPlatRegQueryValue(k, "Missing", &type, &dword, &bytes) == WK_ERROR_FILE_NOT_FOUND);
     CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS);
     CHECK(callCount == 0);
+
+    CHECK(WkPlatRegFlushKey(k) != WK_ERROR_SUCCESS && callCount == 0);
 
     /* Scattered frames refused, with no page service called (question 71). */
     forget();

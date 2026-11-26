@@ -27,6 +27,7 @@ ULONG WK_CDECL WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, 
 LONG WK_CDECL WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
 LONG WK_CDECL WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result);
 LONG WK_CDECL WkVmmRegCloseKey(WK_HKEY key);
+LONG WK_CDECL WkVmmRegFlushKey(WK_HKEY key);
 LONG WK_CDECL WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars);
 LONG WK_CDECL WkVmmRegDeleteValue(WK_HKEY key, PCSTR name);
 LONG WK_CDECL WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey);
@@ -260,6 +261,7 @@ LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
     if (win3x()) return WkIni31RegCreateKey(parent, subkey, result);
     return WkVmmRegCreateKey(parent, subkey, result);
 }
+LONG WkPlatRegFlushKey(WK_HKEY key) { return win3x() ? 1 : WkVmmRegFlushKey(key); }
 LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : WkVmmRegCloseKey(key); }
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {

@@ -62,6 +62,7 @@ VXDCALL _WkVmmPageDecommit, 0001011Fh, 3    ; _PageDecommit(page, count, flags)
 VXDCALL _WkVmmPageCommitPhys, 00010128h, 4    ; _PageCommitPhys(page, count, physical page, flags)
 VXDCALL _WkVmmRegOpenKey, 00010148h, 3    ; _RegOpenKey
 VXDCALL _WkVmmRegCloseKey, 00010149h, 1    ; _RegCloseKey
+VXDCALL _WkVmmRegFlushKey, 00010155h, 1    ; _RegFlushKey (VMM.H service table)
 VXDCALL _WkVmmRegCreateKey, 0001014Ah, 3    ; _RegCreateKey
 VXDCALL _WkVmmRegDeleteKey, 0001014Bh, 2    ; _RegDeleteKey
 VXDCALL _WkVmmRegEnumKey, 0001014Ch, 4    ; _RegEnumKey

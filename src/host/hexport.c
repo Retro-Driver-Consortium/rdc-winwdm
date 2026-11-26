@@ -7,7 +7,7 @@
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
-extern const WH_EXPORT WhMdlOverride[];
+extern const WH_EXPORT WhMdlOverride[], WhRegistryOverride[], WhFileFallback[];
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -57,6 +57,7 @@ PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
+        if ((p = lookup(WhRegistryOverride, name))) return p;
         if ((p = lookup(WhKernelOverride, name))) return p;
         if ((p = lookup(WhMdlOverride, name))) return p;      /* hwdm.c: advanced MDLs put back */
         /* The cache's three names are the host's always, never mixed with a
@@ -68,6 +69,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(halBusData, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
+        if ((p = lookup(WhFileFallback, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;
         if ((p = lookup(WhKernelFallback3, name))) return p;

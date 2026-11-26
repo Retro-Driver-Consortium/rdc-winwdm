@@ -52,6 +52,7 @@ vxd-0001!014f   _RegDeleteValue
 vxd-0001!0150   _RegEnumValue
 vxd-0001!0151   _RegQueryValueEx
 vxd-0001!0152   _RegSetValueEx
+vxd-0001!0155   _RegFlushKey
 vxd-0003!0001   VPICD_Virtualize_IRQ: EAX = IRQ handle
 vxd-0003!0004   VPICD_Phys_EOI
 vxd-0003!0008   VPICD_Physically_Mask
