@@ -477,6 +477,74 @@ extern _WkPnpConfigHandler, _WkPnpEnumHandler
 CMTHUNK _WkSehConfigThunk, _WkPnpConfigHandler
 CMTHUNK _WkSehEnumThunk, _WkPnpEnumHandler
 
+; ------------------------------------------- faults (record 0007, step 7)
+global _WkVmmInstallExceptionHandler, _WkVmmRemoveExceptionHandler, _WkSehFaultEntry
+extern _WkSehFaultCore
+
+; WkVmmInstallExceptionHandler(struc) and WkVmmRemoveExceptionHandler(struc):
+; 1 done, 0 refused (the carry).
+_WkVmmInstallExceptionHandler:
+    push esi
+    mov esi, [esp+8]
+    VMMINT 000100EFh                ; Install_Exception_Handler: ESI = Exception_Handler_Struc
+    sbb eax, eax
+    inc eax
+    pop esi
+    ret
+
+_WkVmmRemoveExceptionHandler:
+    push esi
+    mov esi, [esp+8]
+    VMMINT 000100F0h                ; Remove_Exception_Handler
+    sbb eax, eax
+    inc eax
+    pop esi
+    ret
+
+; A range's handler (its stub pushed the range, then jumped here): the VMM
+; enters it with the stack and every register as at the fault, and gives
+; neither the fault's number nor its address (KERNEL.DOC). The context made
+; from them, EIP 0, on the stack that faulted; WkSehFaultCore never returns.
+; Nothing changes a flag before the PUSHFD (LEA, MOV).
+FX_BYTES equ 2cch
+_WkSehFaultEntry:
+    lea esp, [esp-FX_BYTES]
+    mov [esp+0b0h], eax
+    mov [esp+0ach], ecx
+    mov [esp+0a8h], edx
+    mov [esp+0a4h], ebx
+    mov [esp+0a0h], esi
+    mov [esp+09ch], edi
+    mov [esp+0b4h], ebp
+    lea eax, [esp+FX_BYTES+4]       ; ESP at the fault: above the range the stub pushed
+    mov [esp+0c4h], eax
+    mov dword [esp+0b8h], 0
+    pushfd
+    pop eax
+    mov [esp+0c0h], eax
+    cld
+    xor eax, eax
+    mov ax, cs
+    mov [esp+0bch], eax
+    mov ax, ss
+    mov [esp+0c8h], eax
+    mov ax, ds
+    mov [esp+098h], eax
+    mov ax, es
+    mov [esp+094h], eax
+    mov ax, fs
+    mov [esp+090h], eax
+    mov ax, gs
+    mov [esp+08ch], eax
+    mov dword [esp], 10007h
+    mov eax, [esp+FX_BYTES]         ; the range
+    mov ecx, esp
+    push eax
+    push ecx
+    call _WkSehFaultCore
+.stop:
+    jmp .stop
+
 ; WkSehFlatFs(): the flat data selector (DS's) in FS (vxd_plat.c's sehStop).
 _WkSehFlatFs:
     mov eax, ds

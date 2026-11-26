@@ -76,7 +76,7 @@ On NT the kernel keeps the chain, raises, dispatches and unwinds; what a driver 
 
 ## 6. Status of what is built
 
-The load check, its override, and the existing `vmm_seh_test` and `vmm_pnplife_test` cases recorded in `docs/testing/vmm-seh-load-check.md` are built; the additional tests of section 5 are proposed. Readings: section 5's document. Of section 4, step 1 is read; steps 2 to 8 and section 4a are proposed here, and each is recorded in `docs/testing/vmm-seh-load-check.md` as it is built and read.
+The load check, its override, and the existing `vmm_seh_test` and `vmm_pnplife_test` cases recorded in `docs/testing/vmm-seh-load-check.md` are built. Readings: section 5's document. Built and read: section 4a (NT 4.0 and NT 3.1); section 4, steps 1 to 4 and 6 (Windows 95 OSR2); step 5, host-only (`wkseh_disp_test` and the build host's `sehw32`). Built, host-tested and read on Windows 95 OSR2.1 (single each): steps 7 and 8 (that document's sections 10 and 11). Each step is recorded there as it is built and read.
 
 ## 7. Questions
 

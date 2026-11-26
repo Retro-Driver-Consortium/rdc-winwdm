@@ -1,0 +1,49 @@
+WINWDM: structured exceptions: selector 110, base c1e9f000, limit fff, access 4092, head ffffffff
+WINWDM: structured exceptions: WINWDM's code c0042240-c005f4dc covered
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: wkw110.sys, PCI, NTKERN present, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: the file worker asked for, to be made at Kernel32_Initialized
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\wkw110.sys
+wklib library: DllInitialize
+WINWDM loader: library WKLIBT.SYS loaded, DllInitialize succeeded
+WINWDM PnP: wkw110.sys: map status 00000000, 24576 bytes at C1FFA000, 13 imports, 0 missing
+WINWDM PnP: wkw110.sys: uses structured exceptions, a store at FS:[0] at 0000112a; run, the chain of structured exceptions serves it
+WINWDM PnP: wkw110.sys: DriverEntry with System\CurrentControlSet\Services\Class\USB\0099
+WKSEHV: __try compiled by the compiler, _except_handler3 imported
+WKSEHV: ok   raise, execute handler: tfhe (expected tfhe)
+WKSEHV: ok   continue execution: fc (expected fc)
+WKSEHV: ok   levels: inner search, finally, outer handler: ioFh (expected ioFh)
+WKSEHV: ok   callee's finally by the global unwind: cfFh (expected cfFh)
+WKSEHV: ok   finally on the normal path: tn (expected tn)
+WKSEHV: ok   return out of a __try: tF (expected tF)
+WKSEHV: ok   raise inside a filter: fnoFh (expected fnoFh)
+WKSEHV: ok   raise inside a finally run by an unwind: a1abh (expected a1abh)
+WKSEHV: ok   an exception taken inside a finally run by an unwind: a1ij2h (expected a1ij2h)
+WKSEHV: ok   raise at DISPATCH_LEVEL: tfh (expected tfh)
+WKSEHV: ok   the handler ran at IRQL 2
+WKSEHV: ok   ProbeForRead of no bytes: 0 (expected 0)
+WKSEHV: ok   ProbeForRead not aligned: 80000002 (expected 80000002)
+WKSEHV: ok   ProbeForRead at C0000000h: c0000005 (expected c0000005)
+WKSEHV: ok   ProbeForRead of a user range: 0 (expected 0)
+WKSEHV: ok   fault in the body: tfh (expected tfh)
+WKSEHV: ok   fault in a callee: cfFh (expected cfFh)
+WKSEHV: ok   fault inside a handler: fhog (expected fhog)
+WKSEHV: ok   fault at DISPATCH_LEVEL: tfh (expected tfh)
+WKSEHV: ok   fault inside WINWDM's ProbeForWrite: tfh (expected tfh)
+WKSEHV: ok   a fault's record is not continuable (flags 1)
+WKSEHV: ok   fault in another hosted image: tfh (expected tfh)
+WKSEHV: 22 checks, 0 failed
+WINWDM PnP: wkw110.sys: DriverEntry returned 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: FILTER_RESOURCE_REQUIREMENTS c00000bb
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: memory febf1000 length 00001000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: ports c000 length 0100
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: START_DEVICE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_CAPABILITIES 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: QUERY_PNP_DEVICE_STATE 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: system power S0 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00: BusRelations c00000bb, 0 device(s)
+WINWDM: the file worker made

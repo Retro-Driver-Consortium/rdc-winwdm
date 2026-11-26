@@ -210,7 +210,7 @@ static const EXPORT kernelExports[] = {
 static const WK_EXPORT *const stage2Exports[] = {
     WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
-    (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkExtExports, NULL
+    WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkExtExports, NULL
 };
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
@@ -299,11 +299,27 @@ static unsigned char *libRead(void *context, const char *path, unsigned long lim
     return bytes;
 }
 
+/* An image's pages given back: its range of record 0007, step 7, taken
+ * back first. */
+BOOLEAN WkSehUncover(ULONG handle);
+BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
+static void returnImage(ULONG handle)
+{
+    /* A range the VMM would not give back keeps its pages: a fault there
+     * would still come to its handler. */
+    if (WkSehUncover(handle)) WkReturnSystemPages(handle);
+}
+
+/* Refused by record 0007's check: whole, any structured exceptions; narrowed
+ * (step 8), only an image the check cannot look through. */
 static int libExceptions(void *context, const unsigned char *bytes, unsigned long size)
 {
     unsigned long where;
+    int found;
     (void)context;
-    return WkSehScan(bytes, size, &where) != WK_SEH_NONE;
+    found = WkSehScan(bytes, size, &where);
+    if (WkSehNarrowed()) return found == WK_SEH_BAD_IMAGE;
+    return found != WK_SEH_NONE;
 }
 
 static long libMap(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
@@ -315,6 +331,14 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
     PUCHAR image = NULL;
     NTSTATUS status = mapImage(bytes, size, depth, &image, &handle, &mapped, &entry, &imports, &absent,
         c->Note, c->Context);
+    /* Narrowed (record 0007, step 8): a library is linked only once its own
+     * range is installed, as an image is run. */
+    if (NT_SUCCESS(status) && WkSehNarrowed() && !WkSehIsCovered(handle)) {
+        returnImage(handle);
+        image = NULL;
+        handle = mapped = 0;
+        status = STATUS_NOT_SUPPORTED;
+    }
     *base = image;
     *mappedSize = mapped;
     *pages = handle;
@@ -322,7 +346,7 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
     return status;
 }
 
-static void libUnmap(void *context, unsigned long pages) { (void)context; WkReturnSystemPages(pages); }
+static void libUnmap(void *context, unsigned long pages) { (void)context; returnImage(pages); }
 
 typedef NTSTATUS (NTAPI *DLL_INITIALIZE)(PUNICODE_STRING);
 
@@ -447,6 +471,13 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG pageHan
     return mapImage(file, size, 0, base, pageHandle, mappedSize, entry, imports, missing, note, context);
 }
 
+/* An image WkLoaderMap mapped that is not to be run, given back: its range
+ * of record 0007, step 7, first, then its pages. */
+VOID WkLoaderUnmap(ULONG pageHandle)
+{
+    if (pageHandle) returnImage(pageHandle);
+}
+
 /* depth: how many libraries' links this one is inside. */
 static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *base, PULONG pageHandle,
     PULONG mappedSize, PVOID *entry, PULONG imports, PULONG missing,
@@ -547,6 +578,9 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
     *mappedSize = imageSize;
     *entry = image + nt->OptionalHeader.AddressOfEntryPoint;
     *base = image;
+    /* Its faults given to the chain (record 0007, section 4, step 7); a
+     * refusal is logged there. */
+    (void)WkSehCover((ULONG)image, imageSize, *pageHandle, "a hosted image");
     return STATUS_SUCCESS;
 bad:
     WkReturnSystemPages(*pageHandle);
@@ -663,7 +697,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
     }
     /* A driver that kept devices cannot have its image freed. */
     if (image && (!driver || !driver->Object.DeviceObject)) {
-        WkReturnSystemPages(handle);
+        returnImage(handle);
         if (driver) WkResidentFree(driver);
     }
     for (i = 0; i < sizeof(*r); ++i) ((PUCHAR)p->Out)[i] = ((PUCHAR)r)[i];

@@ -24,6 +24,7 @@ extern PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPT
 NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle, PULONG imageSize,
     PVOID *entry, PULONG imports, PULONG missing,
     VOID (*note)(PVOID context, const char *module, const char *name), PVOID context);
+VOID WkLoaderUnmap(ULONG pageHandle);
 
 enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
 enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_SHUTDOWN,
@@ -336,6 +337,18 @@ static VOID noteMissing(PVOID context, const char *module, const char *name)
     plog("missing import %s!%s", module, name);
 }
 
+/* An image mapped and not to be run: kept in the list with its status, so
+ * that it is not read again, and its range and pages given back. */
+static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
+{
+    WkLoaderUnmap(image->Pages);
+    image->Base = NULL;
+    image->Pages = 0;
+    image->Size = 0;
+    image->EntryStatus = status;
+    return image;
+}
+
 static WK_IMAGE *loadImage(WK_NODE *node)
 {
     static const char *folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
@@ -388,9 +401,31 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         node->Driver, status, image->Size, image->Base, imports, missing);
     image->Next = images;
     images = image;
+    /* With the check narrowed (record 0007, section 4, step 8): an image is
+     * run only once its own range is installed, since a routine of another
+     * image's may call it inside its __try; one with structured exceptions
+     * is served by the chain; one the check cannot look through is still
+     * refused. */
+    if (NT_SUCCESS(status) && !missing && WkSehNarrowed()) {
+        if (!WkSehIsCovered(image->Pages)) {
+            plog("%s: not run: its range of structured exceptions is not installed", node->Driver);
+            return refuse(image, STATUS_NOT_SUPPORTED);
+        }
+        if (exceptions == WK_SEH_STORES || exceptions == WK_SEH_TABLE) {
+            plog("%s: %s at %08lx; run, the chain of structured exceptions serves it", node->Driver,
+                exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
+                : "uses structured exceptions, a table of handlers", where);
+            exceptions = WK_SEH_NONE;
+        }
+    }
     /* Not run: its first __try would write the interrupt vectors. Allowed by
      * name for a driver whose handlers are known not to be reached (record
-     * 0007, section 3). */
+     * 0007, section 3). With the check narrowed only an image the check
+     * cannot look through reaches here, and is refused whatever its key says. */
+    if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE && WkSehNarrowed()) {
+        plog("%s: cannot be looked through for structured exceptions at %08lx; not loaded", node->Driver, where);
+        return refuse(image, STATUS_NOT_SUPPORTED);
+    }
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
         char allow[8] = "";
         unsigned long bytesRead = sizeof(allow);
@@ -400,15 +435,13 @@ static WK_IMAGE *loadImage(WK_NODE *node)
             : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
             : "cannot be looked through for structured exceptions", where,
             allowed ? "allowed by AllowExceptions" : "not loaded, AllowExceptions is not set");
-        if (!allowed) {
-            image->EntryStatus = STATUS_NOT_SUPPORTED;
-            return image;
-        }
+        if (!allowed) return refuse(image, STATUS_NOT_SUPPORTED);
     }
-    if (!NT_SUCCESS(status) || missing) {
-        image->EntryStatus = NT_SUCCESS(status) ? STATUS_PROCEDURE_NOT_FOUND : status;
+    if (!NT_SUCCESS(status)) {
+        image->EntryStatus = status;
         return image;
     }
+    if (missing) return refuse(image, STATUS_PROCEDURE_NOT_FOUND);
     {
         WCHAR name[WK_NAME_CHARS + 8];
         static const char prefix[] = "\\Driver\\";
@@ -419,10 +452,7 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         name[n] = 0;
         image->Driver = WkIoCreateDriver(name);
     }
-    if (!image->Driver) {
-        image->EntryStatus = STATUS_INSUFFICIENT_RESOURCES;
-        return image;
-    }
+    if (!image->Driver) return refuse(image, STATUS_INSUFFICIENT_RESOURCES);
     image->Driver->DriverStart = image->Base;
     image->Driver->DriverSize = image->Size;
     image->Driver->DriverInit = (PDRIVER_INITIALIZE)entry;
