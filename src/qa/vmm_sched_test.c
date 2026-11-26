@@ -322,15 +322,6 @@ int main(void)
         runFor(2);
         CHECK(orderCount == 1);
         CHECK(CALL(INTERRUPT_TIME, "KeQueryInterruptTime")() == (ULONGLONG)clockMs * 10000);
-        /* WDM 1.20's conversions: the clock is local already, each way. */
-        {
-            typedef VOID (*CONVERT)(PLARGE_INTEGER, PLARGE_INTEGER);
-            LARGE_INTEGER local, back;
-            local.QuadPart = back.QuadPart = 0;
-            CALL(CONVERT, "ExSystemTimeToLocalTime")(&now, &local);
-            CALL(CONVERT, "ExLocalTimeToSystemTime")(&local, &back);
-            CHECK(local.QuadPart == now.QuadPart && back.QuadPart == now.QuadPart);
-        }
     }
     orderCount = 0;
 
@@ -497,6 +488,6 @@ int main(void)
     }
     printf("PASS: %d scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, "
            "events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, "
-           "work items, spin locks and the tick count, the local time conversions.\n", checks);
+           "work items, spin locks and the tick count.\n", checks);
     return 0;
 }

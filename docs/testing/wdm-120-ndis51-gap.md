@@ -160,11 +160,11 @@ What the figures say for the release question, not as a decision (it is the main
 
 ## 10. Update: the moderate names
 
-`docs/testing/wdm-120-moderate-names.md` closes 17 of the VMM backend's 32 moderate names (the 22 of section 4 and the 10 that section 9's work reclassed there) on `WINWDM.386`, names only and host-tested, and none of the driver host's 14; its section 4 says why each name left stays (roadmap questions 368 to 371). The two lists `wdm120-surface.csv` and `wdm120-new.csv` were updated in place as for section 9; `demand.csv` has no row for any of them. The gap of the 112 names now stands:
+`docs/testing/wdm-120-moderate-names.md` closes 15 of the VMM backend's 32 moderate names (the 22 of section 4 and the 10 that section 9's work reclassed there) on `WINWDM.386`, names only and host-tested, and none of the driver host's 14; its section 4 says why each name left stays (roadmap questions 368 to 371). The two lists `wdm120-surface.csv` and `wdm120-new.csv` were updated in place as for section 9; `demand.csv` has no row for any of them. The gap of the 112 names now stands:
 
 | Backend | Supplied | Missing | Trivial | Moderate | Hard |
 |---|---|---|---|---|---|
-| `WINWDM.386`, second stage | 90 | 22 | 0 | 15 | 7 |
+| `WINWDM.386`, second stage | 88 | 24 | 0 | 17 | 7 |
 | Driver host (union of the four releases) | 88 | 24 | 0 | 14 | 10 |
 
 The same work supplies a few names outside the 1.20 library, which are in none of these lists: the contiguous memory SpecifyCache pair that the drivers import, and seven names WDMEX supplies (that record's section 2). The measurement above is kept as it was. No host reports WDM 1.20.

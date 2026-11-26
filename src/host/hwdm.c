@@ -268,20 +268,19 @@ static VOID NTAPI mmProbeAndLockProcessPages(PMDL mdl, PEPROCESS process, KPROCE
  * (and the drivers of the RDC repositories' demand sweep import): the
  * system's MmAllocateContiguousMemory below the highest address, and a block
  * that misses the lowest address or crosses the boundary is given back and
- * refused (NULL), as the VMM backend's version does. The memory is mapped
- * cached whatever the type asked, as the system's routine maps it and the
- * VMM backend's version gives it (docs/testing/wdm-120-moderate-names.md). */
+ * refused (NULL), as the VMM backend's version does. That routine maps the
+ * block cached, so only MmCached is served; any other type is refused
+ * (docs/testing/wdm-120-moderate-names.md, question 369). */
 NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
 NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
 static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL_ADDRESS lowest,
     PHYSICAL_ADDRESS highest, PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache)
 {
     PVOID base;
-    (void)cache;
-    if (!bytes || lowest.QuadPart < 0) return NULL;
+    if (cache != MmCached || !bytes || lowest.QuadPart < 0) return NULL;
     base = MmAllocateContiguousMemory(bytes, highest);
-    if (base && !WhContiguousFits((unsigned long long)MmGetPhysicalAddress(base).QuadPart, (unsigned long)bytes,
-                                  (unsigned long long)lowest.QuadPart, (unsigned long long)boundary.QuadPart)) {
+    if (base && !WhContiguousFits((WK_U64)MmGetPhysicalAddress(base).QuadPart, (unsigned long)bytes,
+                                  (WK_U64)lowest.QuadPart, (WK_U64)boundary.QuadPart)) {
         MmFreeContiguousMemory(base);
         base = NULL;
     }

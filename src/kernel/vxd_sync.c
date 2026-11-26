@@ -330,7 +330,10 @@ static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
  * holds the resource. WaitForExclusive: while shared owners hold it and an
  * exclusive waiter waits, every request waits, an owner's own included (a
  * shared owner that asks again then waits behind that waiter, as on NT); a
- * free resource is granted. */
+ * free resource is granted to a request that has not waited, and one that
+ * waited comes in only once no exclusive waiter is left, so that it never
+ * overtakes the waiter it waited behind (an exclusive caller outside the
+ * threads drives the passes in which a released resource is briefly free). */
 #define WK_SHARED_LITE    0
 #define WK_SHARED_STARVE  1
 #define WK_SHARED_WAIT    2
@@ -339,6 +342,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
 {
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
+    BOOLEAN waited = FALSE;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
@@ -346,7 +350,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
             ++r->Recursion;
             return TRUE;
         }
-        if (form != WK_SHARED_WAIT || !r->Shared || !r->ExclusiveWaiters) {
+        if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !waited)) {
             s = sharerOf(r, me);
             if (s) {
                 ++s->Count;
@@ -371,6 +375,7 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
         ++r->SharedWaiters;
         waitForRelease(r);
         --r->SharedWaiters;
+        waited = TRUE;
     }
 }
 

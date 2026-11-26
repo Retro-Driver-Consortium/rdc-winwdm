@@ -1031,17 +1031,18 @@ static WCHAR NTAPI wvRtlUpcaseUnicodeChar(WCHAR c)
 }
 
 /* Each character as RtlUpcaseUnicodeChar folds it. An allocated target has
- * room for the terminator too, as this file's other conversions give, and
- * is freed by RtlFreeUnicodeString; a target given too short for the
- * characters is refused. */
+ * room for the terminator too where the counted string's limit leaves it, as
+ * this file's other conversions give (a string of 0xFFFE bytes gets exactly
+ * its length, unterminated), and is freed by RtlFreeUnicodeString; a target
+ * given too short for the characters is refused. */
 static NTSTATUS NTAPI wvRtlUpcaseUnicodeString(PUNICODE_STRING target, PCUNICODE_STRING source, BOOLEAN allocate)
 {
     ULONG chars = source->Length / sizeof(WCHAR), i;
     if (allocate) {
-        if ((ULONG)source->Length + sizeof(WCHAR) > 0xfffe) return STATUS_INVALID_PARAMETER_2;
-        target->Buffer = WkPoolAllocate(source->Length + sizeof(WCHAR));
+        ULONG bytes = (ULONG)source->Length + sizeof(WCHAR) > 0xfffe ? source->Length : source->Length + sizeof(WCHAR);
+        target->Buffer = WkPoolAllocate(bytes);
         if (!target->Buffer) return STATUS_NO_MEMORY;
-        target->MaximumLength = (USHORT)(source->Length + sizeof(WCHAR));
+        target->MaximumLength = (USHORT)bytes;
     } else if (source->Length > target->MaximumLength) {
         return STATUS_BUFFER_OVERFLOW;
     }

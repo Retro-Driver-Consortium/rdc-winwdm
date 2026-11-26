@@ -256,6 +256,31 @@ static VOID starveTaker(PVOID context)
     held[i] = 0;
 }
 
+/* A WaitForExclusive waiter must not overtake an exclusive waiter outside
+ * the threads: thread 5 holds it shared, makes thread 6 wait in the
+ * WaitForExclusive form once the outside caller waits for exclusive, and
+ * releases; the resource is free for a moment in a pass the outside caller
+ * drives. */
+static int order, outsideAt, waiterAt;
+static VOID waitFormTaker(PVOID context)
+{
+    (void)context;
+    got[6] = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, TRUE);
+    waiterAt = ++order;
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+}
+static VOID briefShared(PVOID context)
+{
+    LARGE_INTEGER t;
+    (void)context;
+    got[5] = CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE);
+    t.QuadPart = -100000;
+    CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    WkSchedCreateThread(waitFormTaker, NULL, NULL);
+    CALL(DELAY, "KeDelayExecutionThread")(KernelMode, FALSE, &t);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+}
+
 static HANDLE waitHandle;
 static NTSTATUS waitStatus = -1;
 static VOID handleWaiter(PVOID context)
@@ -629,6 +654,21 @@ int main(void)
     CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 2);
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+
+    /* No overtaking: the outside caller gets it exclusive before thread 6. */
+    got[5] = got[6] = 0;
+    order = outsideAt = waiterAt = 0;
+    WkSchedCreateThread(briefShared, NULL, NULL);
+    runPasses(1);
+    CHECK(got[5]);
+    autoClock = 1;
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, TRUE));
+    autoClock = 0;
+    outsideAt = ++order;
+    CHECK(!got[6] && !waiterAt);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    runFor(30);
+    CHECK(got[6] && outsideAt == 1 && waiterAt == 2);
 
     /* An owner pointer: thread 3 takes it exclusive, gives its hold to the
      * pointer and ends; no thread owns it, and the pointer releases it. */

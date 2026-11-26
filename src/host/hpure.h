@@ -7,6 +7,8 @@
 #ifndef WINWDM_HPURE_H
 #define WINWDM_HPURE_H
 
+#include "../kernel/wkcc.h"
+
 /* The number of an interface link, \DosDevices\WDMIF<number>, and nothing
  * else; FALSE (0) for any other text. */
 static __inline int WhInterfaceNumber(const unsigned short *text, unsigned long chars, unsigned long *number)
@@ -175,14 +177,13 @@ static __inline int WhPeNameIs(const unsigned char *name, const char *want, int 
  * and, for a boundary given, within one window of it. The boundary is a
  * power of two (any other is refused, as a mask of it would mean nothing);
  * one at 4 GB or above cannot be crossed below 4 GB. Nonzero to keep. */
-static __inline int WhContiguousFits(unsigned long long physical, unsigned long bytes,
-    unsigned long long lowest, unsigned long long boundary)
+static __inline int WhContiguousFits(WK_U64 physical, unsigned long bytes, WK_U64 lowest, WK_U64 boundary)
 {
-    unsigned long long last;
+    WK_U64 last;
     if (!bytes || physical < lowest) return 0;
     last = physical + bytes - 1;
     if (last < physical) return 0;
-    if (!boundary || boundary >= 0x100000000ULL) return 1;
+    if (!boundary || boundary >= WK_U64C(0x100000000)) return 1;
     if (boundary & (boundary - 1)) return 0;
     return (physical & ~(boundary - 1)) == (last & ~(boundary - 1));
 }

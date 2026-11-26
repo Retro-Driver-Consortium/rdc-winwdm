@@ -200,12 +200,18 @@ static void removeLocks(void)
 static PIRP started[16];
 static PDRIVER_CANCEL startedCancel[16];
 static int starts, startNextInStart, depth, deepest;
+static PIRP queueInStart;
 static VOID startIo(PDEVICE_OBJECT device, PIRP irp)
 {
     CHECK(WkIrql == DISPATCH_LEVEL && device->CurrentIrp == irp);
     if (++depth > deepest) deepest = depth;
     startedCancel[starts] = irp->CancelRoutine;
     started[starts++] = irp;
+    if (queueInStart) {
+        PIRP more = queueInStart;
+        queueInStart = NULL;
+        CALL(VOID (*)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL), "IoStartPacket")(device, more, NULL, NULL);
+    }
     if (startNextInStart) CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, TRUE);
     --depth;
 }
@@ -298,6 +304,14 @@ static void queues(void)
             CHECK(starts == 4 && started[1] == irps[1] && started[2] == irps[2] && started[3] == irps[3]);
             CHECK(deepest == (round ? 1 : 3) && !device->CurrentIrp && !device->DeviceQueue.Busy);
             CHECK(WkIrql == PASSIVE_LEVEL && WkIoExtra(device)->StartIoCount == 0);
+            /* Entered from IoStartPacket: a packet it queues and the next
+             * start it asks wait until it returns, when deferred. */
+            starts = depth = deepest = 0;
+            queueInStart = irps[4];
+            CALL(START, "IoStartPacket")(device, irps[0], NULL, NULL);
+            CHECK(starts == 2 && started[0] == irps[0] && started[1] == irps[4]);
+            CHECK(deepest == (round ? 1 : 2) && !device->CurrentIrp && !device->DeviceQueue.Busy);
+            CHECK(WkIoExtra(device)->StartIoCount == 0 && WkIrql == PASSIVE_LEVEL);
             startNextInStart = 0;
             for (i = 0; i < 5; ++i) WvIoFreeIrp(irps[i]);
             WvIoDeleteDevice(device);

@@ -235,6 +235,8 @@ static VOID NTAPI ioSetStartIoAttributes(PDEVICE_OBJECT device, BOOLEAN deferred
     if (nonCancelable) extra->StartIoFlags |= WK_SIO_NO_CANCEL;
 }
 
+static VOID deferredStarts(PDEVICE_OBJECT device, WK_DEVICE_EXTRA *extra, UCHAR flags, ULONG key);
+
 /* One processor: raising to DISPATCH_LEVEL is the cancel spin lock
  * (vxd_hio.c), so holding it and being at DISPATCH_LEVEL are one thing. */
 static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDRIVER_CANCEL cancel)
@@ -251,9 +253,17 @@ static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDR
             return;
         }
     } else {
+        WK_DEVICE_EXTRA *extra = WkIoExtra(device);
         device->CurrentIrp = irp;
         if (cancel && noCancel(device)) irp->CancelRoutine = NULL;
-        if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
+        /* A deferred StartIo is running from here as from a start of the
+         * next packet: a start it asks is kept and made when it returns. */
+        if (extra && (extra->StartIoFlags & WK_SIO_DEFERRED)) {
+            ++extra->StartIoCount;
+            if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
+            if (!--extra->StartIoCount && (extra->StartIoFlags & (WK_SIO_WITH_KEY | WK_SIO_NO_KEY)))
+                deferredStarts(device, extra, (UCHAR)(extra->StartIoFlags & WK_SIO_PENDING), extra->StartIoKey);
+        } else if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
     }
     WvKfLowerIrql(old);
 }
@@ -275,16 +285,8 @@ static VOID startNextNow(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEA
 /* A deferred StartIo: a start asked while one runs is kept (the last one's
  * key and kind) and made when the running one returns; one processor at
  * DISPATCH_LEVEL, so only StartIo itself asks while it runs. */
-static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEAN cancelable)
+static VOID deferredStarts(PDEVICE_OBJECT device, WK_DEVICE_EXTRA *extra, UCHAR flags, ULONG key)
 {
-    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
-    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
-    UCHAR flags = (UCHAR)((keyed ? WK_SIO_WITH_KEY : WK_SIO_NO_KEY) | (cancelable ? WK_SIO_CANCELABLE : 0));
-    if (!extra || !(extra->StartIoFlags & WK_SIO_DEFERRED)) {
-        startNextNow(device, keyed, key, cancelable);
-        WvKfLowerIrql(old);
-        return;
-    }
     for (;;) {
         if (++extra->StartIoCount > 1) {
             extra->StartIoFlags = (UCHAR)((extra->StartIoFlags & ~WK_SIO_PENDING) | flags);
@@ -299,6 +301,15 @@ static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEAN c
         key = extra->StartIoKey;
         if (!(flags & (WK_SIO_WITH_KEY | WK_SIO_NO_KEY))) break;
     }
+}
+
+static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEAN cancelable)
+{
+    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    UCHAR flags = (UCHAR)((keyed ? WK_SIO_WITH_KEY : WK_SIO_NO_KEY) | (cancelable ? WK_SIO_CANCELABLE : 0));
+    if (!extra || !(extra->StartIoFlags & WK_SIO_DEFERRED)) startNextNow(device, keyed, key, cancelable);
+    else deferredStarts(device, extra, flags, key);
     WvKfLowerIrql(old);
 }
 

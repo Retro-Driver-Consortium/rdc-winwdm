@@ -614,6 +614,18 @@ static void testStrings(void)
         given.MaximumLength = 10;
         CHECK(upcaseU(&given, &src, FALSE) == STATUS_SUCCESS && given.Length == 10 && room[0] == 'A');
         CHECK(upcaseU(&given, &given, FALSE) == STATUS_SUCCESS && room[1] == 'B');   /* in place */
+        /* The longest counted string: exactly its length, unterminated. */
+        {
+            WCHAR *big = calloc(0x7fff, sizeof(WCHAR));
+            CHECK(big != NULL);
+            if (big) {
+                big[0] = 'q';
+                src.Buffer = big; src.Length = 0xfffe; src.MaximumLength = 0xfffe;
+                CHECK(upcaseU(&up, &src, TRUE) == STATUS_SUCCESS && up.Length == 0xfffe && up.MaximumLength == 0xfffe && up.Buffer[0] == 'Q');
+                freeU(&up);
+                free(big);
+            }
+        }
     }
     w.Buffer = buf; w.Length = 0; w.MaximumLength = 6;
     CHECK(a2u(&w, &a, FALSE) == STATUS_BUFFER_OVERFLOW);

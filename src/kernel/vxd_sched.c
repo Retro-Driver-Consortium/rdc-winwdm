@@ -149,16 +149,6 @@ static VOID NTAPI keQuerySystemTime(PLARGE_INTEGER time)
 
 static ULONGLONG NTAPI keQueryInterruptTime(VOID) { return WkSchedInterruptTime(); }
 
-/* WDM 1.20's conversions. The system time here is the CMOS clock read at
- * boot and advanced (vxd_plat.c, both platforms), which Windows 3.x and 95
- * keep in local time, and the backend knows no time zone: a system time is
- * already the local time of the clock, and the conversion each way gives
- * the time it is given. A driver that converts KeQuerySystemTime gets the
- * clock's local time, and one that converts a local time back compares it
- * with KeQuerySystemTime correctly. */
-static VOID NTAPI exSystemTimeToLocalTime(PLARGE_INTEGER system, PLARGE_INTEGER local) { local->QuadPart = system->QuadPart; }
-static VOID NTAPI exLocalTimeToSystemTime(PLARGE_INTEGER local, PLARGE_INTEGER system) { system->QuadPart = local->QuadPart; }
-
 /* The tick is 10 ms: KeTickCount counts it and drivers multiply by this. */
 static ULONG NTAPI keQueryTimeIncrement(VOID) { return 100000; }
 
@@ -1114,8 +1104,6 @@ const WK_EXPORT WkSchedExports[] = {
     { "KeCancelTimer", (PVOID)keCancelTimer },
     { "KeReadStateTimer", (PVOID)keReadStateTimer },
     { "KeQuerySystemTime", (PVOID)keQuerySystemTime },
-    { "ExSystemTimeToLocalTime", (PVOID)exSystemTimeToLocalTime },
-    { "ExLocalTimeToSystemTime", (PVOID)exLocalTimeToSystemTime },
     { "KeQueryInterruptTime", (PVOID)keQueryInterruptTime },
     { "KeQueryTimeIncrement", (PVOID)keQueryTimeIncrement },
     { "KeQueryTickCount", (PVOID)keQueryTickCount },

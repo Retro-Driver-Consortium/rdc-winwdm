@@ -15,12 +15,12 @@ NTOSKRNL.EXE,ExInitializeResourceLite,yes,supplied,host,system,system,system,sup
 NTOSKRNL.EXE,ExIsProcessorFeaturePresent,missing,moderate,host,host,host,system,supplied,"a feature query; a constant answer; deferred on the VMM backend: some features are errata and an emulated FPU, which a constant FALSE would deny, so the answer is the processor's; reclassed moderate there"
 NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
-NTOSKRNL.EXE,ExLocalTimeToSystemTime,yes,supplied,system,system,system,system,supplied,pure time-zone arithmetic with the DST rule; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ExLocalTimeToSystemTime,missing,moderate,system,system,system,system,supplied,"pure time-zone arithmetic with the DST rule; left open on wt/w120mod: the VMM backend's system time is the CMOS clock in local time and no bias is read, so the conversion has no correct answer until system time is UTC (question 368)"
 NTOSKRNL.EXE,ExReinitializeResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExReleaseResourceForThreadLite,yes,supplied,host,system,system,system,supplied,release on behalf of a thread over the VMM's resource; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,ExReleaseResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExSetResourceOwnerPointer,yes,supplied,host,host,host,system,supplied,"a field of the VMM's resource; deferred on the VMM backend: ExReleaseResourceForThreadLite is not supplied there either, and the owner of a resource is a thread of this backend; reclassed moderate there; closed on wt/w120mod: VMM"
-NTOSKRNL.EXE,ExSystemTimeToLocalTime,yes,supplied,system,system,system,system,supplied,as ExLocalTimeToSystemTime; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ExSystemTimeToLocalTime,missing,moderate,system,system,system,system,supplied,as ExLocalTimeToSystemTime
 NTOSKRNL.EXE,ExVerifySuite,yes,supplied,host,host,host,host,supplied,no suite is verified on these systems; a fixed answer; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,InterlockedPopEntrySList,yes,supplied,host,host,host,host,supplied,one processor; the run time already has interlocked lists; closed on wt/w120triv: VMM
 NTOSKRNL.EXE,InterlockedPushEntrySList,yes,supplied,host,host,host,host,supplied,as InterlockedPopEntrySList; closed on wt/w120triv: VMM
@@ -69,7 +69,7 @@ NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,missing,hard,missing,missing,mi
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmUnmapReservedMapping,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
 NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,no security on these systems; a stub; deferred: as ObReferenceSecurityDescriptor; reclassed moderate
-NTOSKRNL.EXE,ObGetObjectSecurity,yes,supplied,missing,missing,missing,system,moderate,object security is absent below NT 4.0; a null answer; closed on wt/w120mod: VMM (the host stays moderate)
+NTOSKRNL.EXE,ObGetObjectSecurity,yes,supplied,missing,missing,missing,system,moderate,"NT 3.1 to 3.51 do not export it, though their objects have security (kept in the object header); the VMM backend has no object security, a null answer; closed on wt/w120mod: VMM (the host stays moderate)"
 NTOSKRNL.EXE,ObLogSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,no security; a stub; deferred: as ObReferenceSecurityDescriptor; reclassed moderate
 NTOSKRNL.EXE,ObReferenceSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,"no security; a stub; deferred: a descriptor logged and counted by the system outlives its caller, which no stub can give; part of the security descriptor group, reclassed moderate"
 NTOSKRNL.EXE,ObReleaseObjectSecurity,yes,supplied,missing,missing,missing,system,moderate,as ObGetObjectSecurity; closed on wt/w120mod: VMM (the host stays moderate)

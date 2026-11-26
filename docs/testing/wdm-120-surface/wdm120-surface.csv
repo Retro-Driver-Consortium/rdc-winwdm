@@ -65,7 +65,7 @@ NTOSKRNL.EXE,ExInterlockedPushEntrySList,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExIsProcessorFeaturePresent,,,yes,host,host,host,system
 NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,,yes,yes,host,system,system,system
-NTOSKRNL.EXE,ExLocalTimeToSystemTime,,yes,,system,system,system,system
+NTOSKRNL.EXE,ExLocalTimeToSystemTime,,,,system,system,system,system
 NTOSKRNL.EXE,ExNotifyCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExQueueWorkItem,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ExRaiseStatus,yes,,,system,system,system,system
@@ -78,7 +78,7 @@ NTOSKRNL.EXE,ExReleaseResourceLite,,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExSemaphoreObjectType,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,ExSetResourceOwnerPointer,,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExSetTimerResolution,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,ExSystemTimeToLocalTime,,yes,,system,system,system,system
+NTOSKRNL.EXE,ExSystemTimeToLocalTime,,,,system,system,system,system
 NTOSKRNL.EXE,ExUnregisterCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExVerifySuite,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,InterlockedCompareExchange,yes,yes,yes,host,host,host,system
