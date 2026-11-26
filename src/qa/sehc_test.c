@@ -5,7 +5,8 @@
  * line, the order of what ran against the order the compiler's own handlers
  * give under the system's own dispatcher (src/qa/sehw32.c, sehcrt.exe), then
  * "WKSEHC: N checks, M failed". WKSEHC.SYS raises only (ExRaiseStatus and
- * RtlRaiseException), one raise at DISPATCH_LEVEL among them; WKSEHF.SYS
+ * RtlRaiseException), one raise at DISPATCH_LEVEL among them, and the
+ * probes' own raises (ProbeForRead, no access made); WKSEHF.SYS
  * (WK_SEHC_FAULTS) adds faults: a write to address 0 in a routine's body, in
  * a callee and inside a handler (on NT a fault at DISPATCH_LEVEL is a bug
  * check, not an exception, so none is taken there).
@@ -341,6 +342,31 @@ static void raiseAtDispatch(void)
     DbgPrint(NAME ": %s the handler ran at IRQL %u\n", seen == DISPATCH_LEVEL ? "ok  " : "FAIL", (unsigned)seen);
 }
 
+/* The probes' own raises, with no access made: a length of zero passes
+ * whatever the address, an address not aligned raises
+ * STATUS_DATATYPE_MISALIGNMENT, and a range at C0000000h (above every
+ * user address on NT, the system arena on Windows 95) raises
+ * STATUS_ACCESS_VIOLATION; a user range passes ProbeForRead. */
+static void probeOne(const char *name, PVOID address, ULONG length, ULONG alignment, NTSTATUS want)
+{
+    NTSTATUS got = STATUS_SUCCESS;
+    __try {
+        ProbeForRead(address, length, alignment);
+    } __except (got = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    }
+    ++checks;
+    if (got != want) ++failed;
+    DbgPrint(NAME ": %s ProbeForRead %s: %x (expected %x)\n", got == want ? "ok  " : "FAIL", name, got, want);
+}
+
+static void probes(void)
+{
+    probeOne("of no bytes", (PVOID)0xC0000001UL, 0, 4, STATUS_SUCCESS);
+    probeOne("not aligned", (PVOID)0x00010002UL, 4, 4, STATUS_DATATYPE_MISALIGNMENT);
+    probeOne("at C0000000h", (PVOID)0xC0000000UL, 4, 1, STATUS_ACCESS_VIOLATION);
+    probeOne("of a user range", (PVOID)0x00010000UL, 16, 4, STATUS_SUCCESS);
+}
+
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo) { (void)driver; (void)pdo; return STATUS_SUCCESS; }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
@@ -362,6 +388,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     collided();
     caughtInFinally();
     raiseAtDispatch();
+    probes();
 #ifdef WK_SEHC_FAULTS
     faulted();
     faultInCallee();

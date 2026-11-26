@@ -209,7 +209,7 @@ static const EXPORT kernelExports[] = {
 static const WK_EXPORT *const stage2Exports[] = {
     WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
-    (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
+    WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, NULL
 };
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB

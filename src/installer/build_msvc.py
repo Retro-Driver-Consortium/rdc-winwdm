@@ -600,10 +600,14 @@ class Build:
             ('vxd_resident', 'kernel/resident.c'), ('vxd_worker', 'kernel/vxd_worker.c'),
             ('vxd_loader', 'kernel/vxd_loader.c'), ('vxd_pci_device', 'kernel/pci_device.c'),
             ('vxd_pci_bus', 'kernel/pci_bus.c'), ('vxd_wdmsvc', 'kernel/wdmsvc.c'),
-            ('vxd_wdmnotify', 'kernel/wdmnotify.c')]
+            ('vxd_wdmnotify', 'kernel/wdmnotify.c'),
+            # The compiler's handlers and the dispatcher (design record 0007,
+            # section 4, steps 5 and 6), shared with WDMHOST.SYS and the
+            # build host's test.
+            ('vxd_wkseh', 'kernel/wkseh.c'), ('vxd_wkseh_disp', 'kernel/wkseh_disp.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
-            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31']
+            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -713,6 +717,7 @@ class Build:
         self.asm('vxd', 'kernel/vxd.asm')
         self.asm('vxd2_platasm', 'kernel/vxd_plat.asm')
         self.asm('vxd2_plat31asm', 'kernel/vxd_plat31.asm')
+        self.asm('vxd_wksehasm', 'kernel/wkseh.asm')
         self.asm_fs(os.path.join('fsdiag', 'vxd2_platasm'), 'kernel/vxd_plat.asm')
         self.asm_def(os.path.join('kitload', 'vxd'), 'kernel/vxd.asm', 'WK_KIT_LOAD')
         hmath = os.path.join(self.obj, 'host', 'hmath.obj')

@@ -450,6 +450,7 @@ BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 
 extern const WK_EXPORT WkSchedExports[];
 extern const WK_EXPORT WkObjectExports[];
+extern const WK_EXPORT WkSehExports[];     /* vxd_sehx.c: structured exceptions (record 0007) */
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkMemoryExports[];
 extern const WK_EXPORT WkPciExports[];
