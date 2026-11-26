@@ -9,6 +9,12 @@
  *                            several /inf options may be given; the hardware
  *                            IDs of all of them are recorded
  *   HOSTCTL remove NAME
+ *   HOSTCTL host register    register the host's service alone, copying
+ *                            WDMHOST.SYS to System32\Drivers; exit 0 made the
+ *                            service, 1 found it already there (left as found)
+ *   HOSTCTL host unregister  stop the host if it can, delete the service and
+ *                            WDMHOST.SYS; nonzero when the service cannot be
+ *                            deleted, nothing removed then
  *   HOSTCTL start            start the host service (demand start)
  *   HOSTCTL boot [auto]      start the host with the system (system start),
  *                            or with "auto" from the Service Control Manager;
@@ -53,6 +59,7 @@
  *                            stream requests on a render pin
  */
 #include <windows.h>
+#include <winsvc.h>
 #include <winioctl.h>
 #include "wkrt.h"
 #include <string.h>
@@ -137,12 +144,6 @@ static int fail(const char *what)
 {
     printf("%s failed, error %lu\n", what, GetLastError());
     return 1;
-}
-
-static void hostPath(char *out)
-{
-    GetSystemDirectory(out, MAX_PATH);
-    strcat(out, "\\drivers\\WDMHOST.SYS");
 }
 
 /* the next PCI\VEN_, USB\VID_ or USB\CLASS_ ID in an upper-cased line */
@@ -550,6 +551,71 @@ static int diskRemove(void *context, const char *path)
     return DeleteFile(path) != 0;
 }
 
+/* The driver host's registration and removal on the real system: the image
+ * copy and delayed removal of hostctl_lib.h, and the Service Control
+ * Manager. The image copy replaces a file already there, as install's
+ * CopyFile does; the removal deletes the file and, when it is in use, is
+ * delayed to the next reboot. */
+static int hostCopy(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return CopyFile(from, to, FALSE) != 0;
+}
+
+static int hostRemove(void *context, const char *path)
+{
+    (void)context;
+    if (DeleteFile(path)) return 1;
+    return MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT) != 0;
+}
+
+static int hostOpen(void *context, void **out)
+{
+    (void)context;
+    *out = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    return *out != NULL;
+}
+
+static int hostCreate(void *context, void *scm)
+{
+    SC_HANDLE svc;
+    (void)context;
+    svc = CreateService(scm, "WDMHOST", "WINWDM driver host", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
+                        SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, "\\SystemRoot\\System32\\drivers\\WDMHOST.SYS",
+                        NULL, NULL, NULL, NULL, NULL);
+    if (svc) { CloseServiceHandle(svc); return 1; }
+    return GetLastError() == ERROR_SERVICE_EXISTS ? 0 : -1;
+}
+
+static int hostStop(void *context, void *scm)
+{
+    SC_HANDLE svc = OpenService(scm, "WDMHOST", SERVICE_STOP | SERVICE_QUERY_STATUS);
+    SERVICE_STATUS state;
+    (void)context;
+    if (!svc) return 0;                          /* best effort */
+    ControlService(svc, SERVICE_CONTROL_STOP, &state);
+    CloseServiceHandle(svc);
+    return 1;
+}
+
+static int hostDelete(void *context, void *scm)
+{
+    SC_HANDLE svc = OpenService(scm, "WDMHOST", DELETE);
+    (void)context;
+    if (!svc) return GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST;   /* nothing to remove */
+    if (DeleteService(svc)) { CloseServiceHandle(svc); return 1; }
+    CloseServiceHandle(svc);
+    return 0;
+}
+
+static void hostClose(void *context, void *handle)
+{
+    (void)context;
+    CloseServiceHandle(handle);
+}
+
+static const HcHost hostOps = {NULL, hostCopy, hostRemove, hostOpen, hostCreate, hostStop, hostDelete, hostClose};
+
 /* Whether the driver file imports MODULE; -1 for an unreadable or invalid image. */
 static int fileImportScan(const char *file, const char *module)
 {
@@ -690,26 +756,22 @@ static void placeStreamLibrary(const char *driverFile)
 
 static int install(int argc, char **argv)
 {
-    SC_HANDLE scm, svc;
-    char path[MAX_PATH], from[MAX_PATH], image[MAX_PATH], key[256];
+    char sourceDir[MAX_PATH], drivers[MAX_PATH], image[MAX_PATH], key[256];
     static char multi[32768];                       /* several INFs; an xHCI INF alone takes 3.4 KB */
     IDLIST ids;
     HKEY h;
     int i;
     DWORD start = 3, quirks = 0;
     if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF ...] [/quirks N] [HWID ...]\n"); return 2; }
-    hostPath(path);
-    GetModuleFileName(NULL, from, MAX_PATH);
-    strcpy(strrchr(from, '\\') + 1, "WDMHOST.SYS");
-    if (!CopyFile(from, path, FALSE)) return fail("copy WDMHOST.SYS");
-    scm = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!scm) return fail("OpenSCManager");
-    svc = CreateService(scm, "WDMHOST", "WINWDM driver host", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
-                        SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, "\\SystemRoot\\System32\\drivers\\WDMHOST.SYS",
-                        NULL, NULL, NULL, NULL, NULL);
-    if (!svc && GetLastError() != ERROR_SERVICE_EXISTS) return fail("CreateService");
-    if (svc) CloseServiceHandle(svc);
-    CloseServiceHandle(scm);
+    /* Register the driver host alone, the registration "host register"
+     * makes: the image beside HOSTCTL.EXE into System32\Drivers and the
+     * WDMHOST service through the Service Control Manager. */
+    if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
+        return fail("GetModuleFileName");
+    *strrchr(sourceDir, '\\') = 0;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    if (HcHostRegister(&hostOps, drivers, sourceDir) == HC_HOST_FAILED) return fail("register WDMHOST");
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -758,6 +820,42 @@ static int install(int argc, char **argv)
     printf("installed %s: %s\n", argv[2], image);
     for (i = 0; i < ids.used; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
     return 0;
+}
+
+/* HOSTCTL host register: the driver host alone, without a hosted driver.
+ * Exit 0 when the WDMHOST service was made by this call, 1 when a service
+ * of the name was already there and is left as found, 2 when the copy or
+ * the manager failed. */
+static int hostRegister(int argc, char **argv)
+{
+    char sourceDir[MAX_PATH], drivers[MAX_PATH];
+    int result;
+    if (argc != 3) { printf("usage: HOSTCTL host register\n"); return 2; }
+    if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
+        return fail("GetModuleFileName");
+    *strrchr(sourceDir, '\\') = 0;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    result = HcHostRegister(&hostOps, drivers, sourceDir);
+    if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return 0; }
+    if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return 1; }
+    return fail("register WDMHOST");
+}
+
+/* HOSTCTL host unregister: stops the host if it can, deletes the service
+ * and the image. Exit 0 when the service was deleted, nonzero when it
+ * could not be, nothing of the image removed then. */
+static int hostUnregister(int argc, char **argv)
+{
+    char drivers[MAX_PATH];
+    int result;
+    if (argc != 3) { printf("usage: HOSTCTL host unregister\n"); return 2; }
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    result = HcHostUnregister(&hostOps, drivers);
+    if (result == HC_HOST_REMOVED) { printf("removed the WDMHOST service\n"); return 0; }
+    printf("the WDMHOST service could not be removed\n");
+    return 1;
 }
 
 static int removeDriver(const char *name)
@@ -1794,6 +1892,7 @@ static int usage(void)
     printf("HOSTCTL ndis51 adopt SERVICE\n"
            "HOSTCTL ndis51 release SERVICE\n"
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
+           "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
            "  eject N     remove node N; restart N: stop and start it again\n"
@@ -1813,6 +1912,8 @@ int main(int argc, char **argv)
     if (argc < 2) return usage();
     if (!stricmp(argv[1], "ndis51")) return ndis51(argc, argv);
     if (!stricmp(argv[1], "install")) return install(argc, argv);
+    if (!stricmp(argv[1], "host") && argc > 2 && !stricmp(argv[2], "register")) return hostRegister(argc, argv);
+    if (!stricmp(argv[1], "host") && argc > 2 && !stricmp(argv[2], "unregister")) return hostUnregister(argc, argv);
     if (!stricmp(argv[1], "remove") && argc > 2) return removeDriver(argv[2]);
     if (!stricmp(argv[1], "start")) return startHost();
     if (!stricmp(argv[1], "boot")) return setBoot(!(argc > 2 && !stricmp(argv[2], "auto")));

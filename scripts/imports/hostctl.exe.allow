@@ -5,7 +5,9 @@
 
 advapi32.dll!ChangeServiceConfigA
 advapi32.dll!CloseServiceHandle
+advapi32.dll!ControlService
 advapi32.dll!CreateServiceA
+advapi32.dll!DeleteService
 advapi32.dll!OpenSCManagerA
 advapi32.dll!OpenServiceA
 advapi32.dll!RegCloseKey
@@ -42,6 +44,7 @@ kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
 kernel32.dll!MoveFileA
+kernel32.dll!MoveFileExA
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent
 kernel32.dll!SetFileAttributesA
