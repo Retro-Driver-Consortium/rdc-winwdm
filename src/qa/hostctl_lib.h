@@ -72,6 +72,7 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
 {
     unsigned long pe, opt, sections, dir, dirSize, n;
     unsigned count, optSize;
+    int found = 0;
     if (size < 0x40 || image[0] != 'M' || image[1] != 'Z') return -1;
     pe = hcU32(image + 0x3C);
     if (pe > size || size - pe < 24 || memcmp(image + pe, "PE\0\0", 4)) return -1;
@@ -87,14 +88,16 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
     sections = opt + optSize;
     for (n = 0; (n + 1) * 20 <= dirSize; ++n) {
         unsigned long nameRva = 0, i;
-        unsigned c, k;
+        unsigned c, k, nonzero = 0;
         int same = 1;
         if (n >= 1024 || dir > 0xFFFFFFFFUL - 20 - n * 20) return -1;
         for (k = 0; k < 20; ++k) {                           /* the whole descriptor must be mapped */
             if (!hcByte(image, size, sections, count, dir + n * 20 + k, &c)) return -1;
+            nonzero |= c;
             if (k >= 12 && k < 16) nameRva |= (unsigned long)c << ((k - 12) * 8);
         }
-        if (!nameRva) return 0;                              /* the terminating descriptor */
+        if (!nonzero) return found;                         /* the all-zero terminating descriptor */
+        if (!nameRva) return -1;
         for (i = 0; ; ++i) {
             int a, b;
             if (i > 255 || nameRva > 0xFFFFFFFFUL - i || !hcByte(image, size, sections, count, nameRva + i, &c)) return -1;
@@ -103,9 +106,9 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
             if (a != b) same = 0;
             if (!a || !b) break;
         }
-        if (same) return 1;
+        if (same) found = 1;
     }
-    return 0;                                               /* the directory ended with no terminator */
+    return -1;                                              /* the directory ended with no terminator */
 }
 
 /* The file operations of HcPlaceLibrary. makeTemp creates an empty file with
@@ -219,12 +222,13 @@ static const char *hcDriverName(const char *path)
 {
     static const char prefix[] = "System32\\Drivers\\";
     unsigned i;
+    int rooted = 0;
     if (strlen(path) >= 12) {
         char root[13];
         memcpy(root, path, 12); root[12] = 0;
-        if (hcSame(root, "\\SystemRoot\\")) path += 12;
+        if (hcSame(root, "\\SystemRoot\\")) { path += 12; rooted = 1; }
     }
-    if (strchr(path, '\\')) {
+    if (rooted || strchr(path, '\\')) {
         for (i = 0; prefix[i]; ++i)
             if (hcLower(path[i]) != hcLower(prefix[i])) return NULL;
         path += i;
@@ -261,7 +265,7 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
         *why = "ImagePath is not a supported driver path";
         if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
         *why = "service is already adopted";
-        if (hcSame(name, "WKN51.SYS") || hcSame(name, "WKN51U.SYS") || before[1].present) return 0;
+        if (hcSame(name, "WKN51.SYS") || hcSame(name, "WKN51U.SYS") || before[1].present || before[2].present) return 0;
         *why = "driver image cannot be read as PE32";
         if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
         stub = usb ? "WKN51U.SYS" : "WKN51.SYS";

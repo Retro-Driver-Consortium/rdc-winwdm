@@ -136,14 +136,17 @@ static void imports(void)
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == -1);   /* the raw data is cut short at any size below 0x800 */
     put32(im.bytes + 0x178 + 16, 0x54);      /* with the raw data ending at 0x254, a file of that size is whole */
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == 1);
-    /* The directory's size bounds the descriptors read: one descriptor declared, the second not read. */
+    /* The directory must include its all-zero terminator, even after a matching import. */
     build(&im, two, 2);
     put32(im.bytes + 0x98 + 108, 20);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     put32(im.bytes + 0x98 + 108, 39);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     put32(im.bytes + 0x98 + 108, 40);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x200 + 40, 1);          /* a zero name alone is not a terminator */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
 
     /* The loader maps a section over its virtual size: the raw bytes first, zeros after. A name that
      * ends in the zero tail is whole (its NUL is the tail's), one the section does not map to its
@@ -192,13 +195,13 @@ static void imports(void)
     memset(im.bytes + 0x249, 'a', 300);                      /* a long name: no match, and the compare stops at the shorter name */
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
 
-    build(&im, two, 2);                      /* a table with no terminator stops */
+    build(&im, two, 2);                      /* a table with no terminator is invalid */
     {
         int i;
         for (i = 0; i < 40; ++i) put32(im.bytes + 0x200 + (unsigned long)i * 20 + 12, 0x3000 + 0x100);
         memcpy(im.bytes + 0x300, "other.sys", 10);
         put32(im.bytes + 0x98 + 108, 40 * 20);
-        CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") != 1);
+        CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     }
 }
 
@@ -584,8 +587,6 @@ static void adoption(void)
     }
     for (stage = 1; stage <= 3; ++stage) {
         adoptionInit(&a, paths[2], 1, 2);
-        /* An existing image-name value must survive an aborted adoption. */
-        value(&a.values[2], "previous.sys", 1);
         memcpy(original, a.values, sizeof(original));
         a.failAt = stage;
         CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
@@ -597,6 +598,24 @@ static void adoption(void)
         CHECK(HcNdis51(&adoptOps, DRIVERS, 1, &why) == 0);
         CHECK(sameValues(a.values, adopted));
     }
+    /* Refusals preserve every registry value and perform no writes. */
+    adoptionInit(&a, "\\SystemRoot\\vendor.sys", 0, 1);
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "ImagePath is not a supported driver path"));
+    adoptionInit(&a, paths[0], 1, 2);
+    value(&a.values[2], "previous.sys", 1);
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "service is already adopted"));
+    adoptionInit(&a, paths[0], 0, 1);
+    put32(a.image.bytes + 0x98 + 108, 20);   /* only ndis.sys, no terminating descriptor */
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "driver image cannot be read as PE32"));
     adoptionInit(&a, paths[0], 1, 1);
     a.hasStub = 0;
     memcpy(original, a.values, sizeof(original));
