@@ -9,6 +9,7 @@
 #include "vxd_host.h"
 #include "wkseh.h"
 #include "wkseh_disp.h"
+#include "vxd_seh.h"
 
 struct WK_SEH_RANGE;
 static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c, PULONG top);
@@ -148,6 +149,27 @@ void __cdecl WkSehFaultCore(void *context, WK_SEH_RANGE *range)
     WkFormatLine(line, sizeof(line), range, c, top);
     WkPlatDebug(line);
     WkSehUnhandled(&record);
+}
+
+/* Step 8: the check narrowed while the segment is made and WINWDM's own
+ * range installed; an image's own range installed (vxd_seh.h). */
+int WkSehNarrowed(void)
+{
+    return WkSehBlock && WkSehSelector && WkSehOwnCovered;
+}
+
+int WkSehIsCovered(unsigned long pages)
+{
+    WK_SEH_RANGE *r;
+    int found = 0;
+    ULONG token = WkPlatDisable();
+    for (r = ranges; r; r = r->Next)
+        if (r->Handle == pages && pages) {
+            found = 1;
+            break;
+        }
+    WkPlatRestore(token);
+    return found;
 }
 
 const WK_EXPORT WkSehExports[] = {

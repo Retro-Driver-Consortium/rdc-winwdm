@@ -13,6 +13,15 @@
 
 int WkSehScan(const unsigned char *file, unsigned long size, unsigned long *where);
 
+/* The check narrowed (design record 0007, section 4, step 8; vxd_sehx.c):
+ * nonzero once the chain's segment is made and WINWDM's own code range is
+ * installed, on Windows 95; then an image is run only once its own range
+ * (by its page handle) is installed, and one the check finds structured
+ * exceptions in is served by the chain. Zero on VMM 3.x or when a service
+ * refused: the check stays whole there, with its override. */
+int WkSehNarrowed(void);
+int WkSehIsCovered(unsigned long pages);
+
 /* The descriptor of the chain's segment (design record 0007, section 4,
  * step 2), the two doublewords _Allocate_GDT_Selector takes, in the
  * processor's layout: base the block's linear address, limit 4 KB less 1,

@@ -388,9 +388,33 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         node->Driver, status, image->Size, image->Base, imports, missing);
     image->Next = images;
     images = image;
+    /* With the check narrowed (record 0007, section 4, step 8): an image is
+     * run only once its own range is installed, since a routine of another
+     * image's may call it inside its __try; one with structured exceptions
+     * is served by the chain; one the check cannot look through is still
+     * refused. */
+    if (NT_SUCCESS(status) && !missing && WkSehNarrowed()) {
+        if (!WkSehIsCovered(image->Pages)) {
+            plog("%s: not run: its range of structured exceptions is not installed", node->Driver);
+            image->EntryStatus = STATUS_NOT_SUPPORTED;
+            return image;
+        }
+        if (exceptions == WK_SEH_STORES || exceptions == WK_SEH_TABLE) {
+            plog("%s: %s at %08lx; run, the chain of structured exceptions serves it", node->Driver,
+                exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
+                : "uses structured exceptions, a table of handlers", where);
+            exceptions = WK_SEH_NONE;
+        }
+    }
     /* Not run: its first __try would write the interrupt vectors. Allowed by
      * name for a driver whose handlers are known not to be reached (record
-     * 0007, section 3). */
+     * 0007, section 3). With the check narrowed only an image the check
+     * cannot look through reaches here, and is refused whatever its key says. */
+    if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE && WkSehNarrowed()) {
+        plog("%s: cannot be looked through for structured exceptions at %08lx; not loaded", node->Driver, where);
+        image->EntryStatus = STATUS_NOT_SUPPORTED;
+        return image;
+    }
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
         char allow[8] = "";
         unsigned long bytesRead = sizeof(allow);

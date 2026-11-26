@@ -298,11 +298,16 @@ static unsigned char *libRead(void *context, const char *path, unsigned long lim
     return bytes;
 }
 
+/* Refused by record 0007's check: whole, any structured exceptions; narrowed
+ * (step 8), only an image the check cannot look through. */
 static int libExceptions(void *context, const unsigned char *bytes, unsigned long size)
 {
     unsigned long where;
+    int found;
     (void)context;
-    return WkSehScan(bytes, size, &where) != WK_SEH_NONE;
+    found = WkSehScan(bytes, size, &where);
+    if (WkSehNarrowed()) return found == WK_SEH_BAD_IMAGE;
+    return found != WK_SEH_NONE;
 }
 
 static long libMap(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
@@ -314,6 +319,14 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
     PUCHAR image = NULL;
     NTSTATUS status = mapImage(bytes, size, depth, &image, &handle, &mapped, &entry, &imports, &absent,
         c->Note, c->Context);
+    /* Narrowed (record 0007, step 8): a library is linked only once its own
+     * range is installed, as an image is run. */
+    if (NT_SUCCESS(status) && WkSehNarrowed() && !WkSehIsCovered(handle)) {
+        returnImage(handle);
+        image = NULL;
+        handle = mapped = 0;
+        status = STATUS_NOT_SUPPORTED;
+    }
     *base = image;
     *mappedSize = mapped;
     *pages = handle;

@@ -142,6 +142,8 @@ unsigned long WkFileOpen(const char *path)
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
     ++filesOpened;
     if (!strcmp(path, tail)) return 7;
+    /* One more with no structured exceptions, not loaded before (step 8). */
+    if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\plain.sys")) return 7;
     /* Those that store at FS:[0]. */
     if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\seh", 31)) return 8;
     --filesOpened;
@@ -178,6 +180,11 @@ ULONG WkImageFileSize(ULONG handle) { return WkFileSize(handle); }
 ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes) { return WkFileRead(handle, position, buffer, bytes); }
 VOID WkImageFileClose(ULONG handle) { WkFileClose(handle); }
 int WkVxdLoaded(const char *name) { (void)name; return 0; }
+/* vxd_sehx.c's (record 0007, step 8): whether the check is narrowed and an
+ * image's range installed. */
+static int sehNarrowed, sehCovered;
+int WkSehNarrowed(void) { return sehNarrowed; }
+int WkSehIsCovered(unsigned long pages) { (void)pages; return sehCovered; }
 
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 static UCHAR imageBytes[4096];
@@ -199,7 +206,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
 
 /* ----------------------------------------------------- CONFIGMG's stand-in */
 
-#define DEVNODES 32
+#define DEVNODES 40
 typedef struct {
     char Id[200];
     WK_CMCONFIGHANDLER Handler;
@@ -1342,6 +1349,35 @@ int main(void)
             CHECK(entries == entriesBefore + (k == 6) && addDevices == addsBefore + (k == 6));
             CHECK(maps == mapsBefore + k + 1);
         }
+        driverFile = "model.sys";
+        allowExceptions = NULL;
+    }
+    /* Narrowed (record 0007, step 8): an image that stores at FS:[0] is run
+     * with no AllowExceptions once its range is installed; with its range
+     * not installed no image is run, one with no structured exceptions
+     * either; AllowExceptions is not read then. */
+    {
+        static const char *const names[] = { "sehnar.sys", "sehbar.sys", "plain.sys" };
+        static const int covered[] = { 1, 0, 0 };
+        static const int runs[] = { 1, 0, 0 };
+        char id[] = "PCI\\VEN_1234&DEV_0072\\0";
+        int k, entriesBefore, addsBefore;
+        sehNarrowed = 1;
+        for (k = 0; k < 3; ++k) {
+            WK_DEVNODE s;
+            id[sizeof(id) - 2] = (char)('0' + k);
+            s = newDevnode(id, 0);
+            driverFile = names[k];
+            allowExceptions = k == 1 ? "1" : NULL;
+            sehCovered = covered[k];
+            entriesBefore = entries;
+            addsBefore = addDevices;
+            CHECK(WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+            config_(s, WK_CONFIG_START, 0);
+            drain();
+            CHECK(entries == entriesBefore + runs[k] && addDevices == addsBefore + runs[k]);
+        }
+        sehNarrowed = sehCovered = 0;
         driverFile = "model.sys";
         allowExceptions = NULL;
     }
