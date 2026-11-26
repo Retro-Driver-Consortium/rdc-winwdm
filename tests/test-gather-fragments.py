@@ -132,6 +132,101 @@ class Gather(unittest.TestCase):
         i = lines.index("- [ ] 1.1 One.")
         self.assertEqual(lines[i + 1:i + 8], ["  more of 1.1.", "  A1", "", "  A2", "A3", "  B", "- [x] 1.2 Two."])
 
+    # ---- the two roadmaps
+
+    ROAD2 = crlf("# Roadmap, release 2", "", "## Phase 6", "", "- [ ] 6.8 Eight.", "  more of 6.8.",
+                 "- [ ] 6.9 Nine.", "", "## After 2", "", "Text 2.")
+
+    def two(self):
+        self.t.write("docs/roadmap-release-2.md", self.ROAD2)
+
+    def test_a_note_in_a_release_2_fragment_lands_in_the_release_2_file(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap-release-2.md",
+                     crlf("<!-- note to task 6.8 -->", "  r2 note.", "<!-- end of section ## After 2 -->", "More 2."))
+        texts = self.ok()
+        self.assertNotIn("docs/roadmap.md", texts)
+        lines = texts["docs/roadmap-release-2.md"].split(CR)
+        i = lines.index("- [ ] 6.8 Eight.")
+        self.assertEqual(lines[i + 1:i + 4], ["  more of 6.8.", "  r2 note.", "- [ ] 6.9 Nine."])
+        self.assertTrue(texts["docs/roadmap-release-2.md"].endswith(crlf("Text 2.", "More 2.")))
+
+    def test_a_note_to_a_moved_task_in_a_release_1_fragment_follows_the_task(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap.md",
+                     crlf("<!-- note to task 6.8 -->", "  old lane note.", "<!-- note to task 1.1 -->", "  one."))
+        texts = self.ok()
+        lines = texts["docs/roadmap-release-2.md"].split(CR)
+        i = lines.index("- [ ] 6.8 Eight.")
+        self.assertEqual(lines[i + 1:i + 3], ["  more of 6.8.", "  old lane note."])
+        lines = texts["docs/roadmap.md"].split(CR)
+        i = lines.index("- [ ] 1.1 One.")
+        self.assertEqual(lines[i + 1:i + 3], ["  more of 1.1.", "  one."])
+        self.assertNotIn("old lane note.", texts["docs/roadmap.md"])
+
+    def test_a_note_to_a_task_of_release_1_in_a_release_2_fragment_follows_it_too(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap-release-2.md", crlf("<!-- note to task 1.2 -->", "  two."))
+        texts = self.ok()
+        self.assertNotIn("docs/roadmap-release-2.md", texts)
+        self.assertIn("- [x] 1.2 Two." + CR + "  two.", texts["docs/roadmap.md"])
+
+    def test_routed_notes_keep_the_lane_order_whichever_roadmap_a_lane_wrote(self):
+        self.two()
+        self.t.write("fragments/b/docs/roadmap.md", crlf("<!-- note to task 6.8 -->", "  from b."))
+        self.t.write("fragments/a/docs/roadmap-release-2.md", crlf("<!-- note to task 6.8 -->", "  from a."))
+        lines = self.ok()["docs/roadmap-release-2.md"].split(CR)
+        i = lines.index("- [ ] 6.8 Eight.")
+        self.assertEqual(lines[i + 1:i + 4], ["  more of 6.8.", "  from a.", "  from b."])
+
+    def test_a_note_to_a_task_in_neither_roadmap_refused(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- note to task 9.9 -->", "  x."))
+        self.refused("a note to task 9.9", "docs/roadmap.md does not have once")
+
+    def test_a_note_to_a_task_in_both_roadmaps_refused(self):
+        self.t.write("docs/roadmap-release-2.md", crlf("# R2", "", "- [ ] 1.1 Again."))
+        self.t.write("fragments/a/docs/roadmap-release-2.md", crlf("<!-- note to task 1.1 -->", "  x."))
+        self.t.write("fragments/b/docs/roadmap.md", crlf("<!-- note to task 1.1 -->", "  y."))
+        texts, faults = self.t.gather()
+        self.assertEqual(faults, [])
+        self.assertIn("  y.", texts["docs/roadmap.md"])
+        self.assertIn("  x.", texts["docs/roadmap-release-2.md"])
+
+    def test_a_question_in_a_release_2_fragment_refused(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap-release-2.md", crlf("<!-- question 11 -->", "11. **Eleven.**"))
+        self.refused("no one section", "Open questions")
+
+    def test_a_reading_task_is_its_own_task(self):
+        self.t.write("docs/roadmap.md", crlf("# Roadmap", "", "- [x] 1.1 One.", "  more.", "- [ ] 1.1-R Read.",
+                                             "  its more.", "- [ ] 1.2 Two.", "", "## Open questions", "",
+                                             "3. **Three.**"))
+        self.t.write("fragments/a/docs/roadmap.md",
+                     crlf("<!-- note to task 1.1 -->", "  on one.", "<!-- note to task 1.1-R -->", "  on read."))
+        lines = self.ok()["docs/roadmap.md"].split(CR)
+        i = lines.index("- [x] 1.1 One.")
+        self.assertEqual(lines[i + 1:i + 5], ["  more.", "  on one.", "- [ ] 1.1-R Read.", "  its more."])
+        self.assertEqual(lines[i + 5], "  on read.")
+        self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- note to task 1.2-R -->", "  none."))
+        self.refused("a note to task 1.2-R")
+
+    def test_a_superseded_task_takes_a_note(self):
+        self.t.write("docs/roadmap.md", crlf("# Roadmap", "", "- [~] 1.1 Gone. Superseded: why.", "",
+                                             "## Open questions", "", "3. **Three.**"))
+        self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- note to task 1.1 -->", "  n."))
+        self.assertIn("Superseded: why." + CR + "  n.", self.ok()["docs/roadmap.md"])
+
+    def test_a_gather_writes_both_roadmaps(self):
+        self.two()
+        self.t.write("fragments/a/docs/roadmap.md", crlf("<!-- note to task 6.9 -->", "  moved note."))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gf.main(["gather", "--root", self.t.root]), 0)
+        self.assertIn("moved note.", self.t.read("docs/roadmap-release-2.md"))
+        self.assertEqual(self.t.read("docs/roadmap.md"), ROAD)
+        self.assertFalse(os.path.isfile(os.path.join(self.t.root, "fragments", "a", "docs", "roadmap.md")))
+
     def test_a_shared_manifest_that_breaks_the_rule_refused(self):
         self.t.write("src/ARRIVAL.tsv", crlf(HEAD + "\tfile_here", "src/a.c\tx\t1\ty"))
         self.t.write("fragments/a/src/ARRIVAL.tsv", crlf(HEAD + "\tfile_here", "src/c.c\tx\t1\ty"))
