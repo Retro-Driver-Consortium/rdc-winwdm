@@ -6,7 +6,10 @@
  * _global_unwind2 and _abnormal_termination linked before the compiler's
  * library. Its routines are compiled with __try, __except and __finally by
  * the compiler itself; the system's own dispatcher delivers each exception
- * (RaiseException, and a fault) and the system's RtlUnwind unwinds. Each
+ * (RaiseException, and a fault) and the system's RtlUnwind unwinds; then,
+ * in sehw32.exe, the same cases again with kernel/wkseh_disp.c's
+ * RtlRaiseException and RtlUnwind over the same frames (record 0007,
+ * section 4, step 5), the faults still the system's to deliver. Each
  * case's order of what ran is checked against the same expected string in
  * both programs, so that the compiler's handlers stand as the oracle. Exit
  * status: the number of failed checks. sehw32.exe links no C library
@@ -20,11 +23,40 @@
 #include "../kernel/wkseh.h"
 
 #ifndef WK_SEH_CRT
+#include "../kernel/wkseh_disp.h"
 int __cdecl _except_handler3(void *record, WK_SEH3 *registration, void *context, void *dispatcher);
 
 /* What wkseh.asm's _global_unwind2 calls (WK_SEH_POINTER). */
 void (__stdcall *WkSehUnwindRoutine)(void *, void *, void *, void *);
+
+/* wkseh_disp.c's backend here: the thread's own chain; an exception no
+ * handler took ends the program. */
+int WkSehActive(void) { return 1; }
+void WkSehUnhandled(WK_SEH_RECORD *record)
+{
+    char line[80];
+    DWORD written;
+    int n = wsprintfA(line, "FAIL an exception no handler took: %08lx\n", (unsigned long)record->Code);
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, (DWORD)n, &written, NULL);
+    ExitProcess(99);
+}
+static int ownDispatcher;
 #endif
+
+/* A continuable raise: the system's, or in the second pass this repository's. */
+static void raiseIt(DWORD code)
+{
+#ifndef WK_SEH_CRT
+    if (ownDispatcher) {
+        WK_SEH_RECORD record;
+        WkSehZero(&record, sizeof(record));
+        record.Code = code;
+        WkRtlRaiseException(&record);
+        return;
+    }
+#endif
+    RaiseException(code, 0, 0, NULL);
+}
 int __cdecl _abnormal_termination(void);
 
 static int failed, checks;
@@ -101,7 +133,7 @@ static void raised(void)
 {
     __try {
         step('t');
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
         step('X');
     } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_EXECUTE_HANDLER, 'f')) {
         step('h');
@@ -128,7 +160,7 @@ static void faulted(void)
 static void continued(void)
 {
     __try {
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
         step('c');
     } __except (filterOf(GetExceptionCode(), CODE_A, EXCEPTION_CONTINUE_EXECUTION, 'f')) {
         step('X');
@@ -143,7 +175,7 @@ static void levels(void)
     __try {
         __try {
             __try {
-                RaiseException(CODE_B, 0, 0, NULL);
+                raiseIt(CODE_B);
             } __finally {
                 step(_abnormal_termination() ? 'F' : 'n');
             }
@@ -161,7 +193,7 @@ static void callee(void)
 {
     __try {
         step('c');
-        RaiseException(CODE_A, 0, 0, NULL);
+        raiseIt(CODE_A);
     } __finally {
         step(_abnormal_termination() ? 'F' : 'n');
     }
@@ -212,7 +244,7 @@ static int raisingFilter(DWORD flags)
     }
     raised8 = 1;
     step('f');
-    RaiseException(CODE_B, 0, 0, NULL);
+    raiseIt(CODE_B);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -220,7 +252,7 @@ static void innerNested(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step(_abnormal_termination() ? 'F' : 'n');
         }
@@ -245,10 +277,10 @@ static void collidingCallee(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step('1');
-            RaiseException(CODE_B, 0, 0, NULL);
+            raiseIt(CODE_B);
         }
     } __finally {
         step('2');
@@ -276,7 +308,7 @@ static void collided(void)
 static void catchB(void)
 {
     __try {
-        RaiseException(CODE_B, 0, 0, NULL);
+        raiseIt(CODE_B);
     } __except (filterOf(GetExceptionCode(), CODE_B, EXCEPTION_EXECUTE_HANDLER, 'i')) {
         step('j');
     }
@@ -286,7 +318,7 @@ static void caughtInFinallyCallee(void)
 {
     __try {
         __try {
-            RaiseException(CODE_A, 0, 0, NULL);
+            raiseIt(CODE_A);
         } __finally {
             step('1');
             catchB();
@@ -322,17 +354,8 @@ static void information(void)
     check("GetExceptionInformation gives the record and a context", code == CODE_A && count == 1 && seen == 0x1234);
 }
 
-int __cdecl main(void)
+static void cases(void)
 {
-#ifndef WK_SEH_CRT
-    HMODULE kernel = GetModuleHandleA("kernel32.dll");
-    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))GetProcAddress(kernel, "RtlUnwind");
-    check("kernel32 exports RtlUnwind", WkSehUnwindRoutine != NULL);
-    if (!WkSehUnwindRoutine) return 1;
-    whoseHandler();
-#else
-    say("sehcrt: the compiler's own handlers\n");
-#endif
     raised();
     faulted();
     continued();
@@ -346,6 +369,27 @@ int __cdecl main(void)
     collided();
     caughtInFinally();
     information();
+}
+
+int __cdecl main(void)
+{
+#ifndef WK_SEH_CRT
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))GetProcAddress(kernel, "RtlUnwind");
+    check("kernel32 exports RtlUnwind", WkSehUnwindRoutine != NULL);
+    if (!WkSehUnwindRoutine) return 1;
+    whoseHandler();
+#else
+    say("sehcrt: the compiler's own handlers\n");
+#endif
+    cases();
+#ifndef WK_SEH_CRT
+    say("sehw32: the same with this repository's RtlRaiseException and RtlUnwind\n");
+    ownDispatcher = 1;
+    raised8 = 0;
+    WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))WkRtlUnwind;
+    cases();
+#endif
     (void)seenAbnormal;
     (void)lastCode;
     say("sehw32: %d checks, %d failed\n", checks, failed);

@@ -501,8 +501,9 @@ class Build:
         cl('sehcrt', 'qa/sehw32.c', ['-DWK_SEH_CRT'])
         cl('sehw32', 'qa/sehw32.c', [])
         cl('sehw32-c', 'kernel/wkseh.c', [])
+        cl('sehw32-disp', 'kernel/wkseh_disp.c', [])
         ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
-                os.path.join(self.obj, 'sehw32-c.obj')]
+                os.path.join(self.obj, 'sehw32-c.obj'), os.path.join(self.obj, 'sehw32-disp.obj')]
         # sehw32.exe links no C library, so that no handler of the compiler's
         # is in it (qa/sehw32.c).
         bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']
