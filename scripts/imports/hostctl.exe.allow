@@ -23,10 +23,12 @@ kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA
 kernel32.dll!CreateSemaphoreA
 kernel32.dll!CreateThread
+kernel32.dll!DeleteFileA
 kernel32.dll!DeviceIoControl
 kernel32.dll!ExitProcess
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetFileAttributesA
+kernel32.dll!GetFileSize
 kernel32.dll!GetFullPathNameA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
@@ -36,10 +38,13 @@ kernel32.dll!GetPrivateProfileStringA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
 kernel32.dll!GetSystemDirectoryA
+kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
+kernel32.dll!MoveFileA
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent
+kernel32.dll!SetFileAttributesA
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep

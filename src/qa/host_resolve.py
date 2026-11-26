@@ -94,7 +94,7 @@ def resolve(exports, names):
     seh3 = "ntoskrnl.exe!_except_handler3" in [full.lower() for full in names]
     fallback = set()
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
-                 "WkSvcExports", "WkRtlExports", "WhHalFallback"):
+                 "WkSvcExports", "WkRtlExports", "WkExtExports", "WhHalFallback"):
         fallback |= host_table(name)
     result = {}
     for system in SYSTEMS:

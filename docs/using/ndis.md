@@ -1,0 +1,63 @@
+# The NDIS layer: installing it and adding a network adapter
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+The wording is a draft for the maintainers. What the optional NDIS layer installs on Windows 95 and Windows NT 3.1 to 4.0, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
+
+The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
+
+## Which NDIS 5 drivers it takes
+
+`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged, if the driver asks for that, and that the computer runs on mains power: it is told so on a portable computer running on its battery too, so a driver that saves power on battery does not save it here. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
+
+## Installing it
+
+Setup offers the NDIS layer on its components page, not selected by default. Tick it to install it; WDM is installed either way. `DESKTOP\SETUP.EXE /S /NDIS` installs it without the pages. It cannot be added later: remove the kit and install it again with the box ticked.
+
+| System | What Setup puts where |
+|---|---|
+| Windows NT 4.0 (`DESKTOP\SETUP.EXE`) and NT 3.1, 3.50, 3.51 (`NT3\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
+| Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
+| Windows 98 and later | nothing: these systems run NDIS 5 drivers themselves |
+
+On NT, Setup does not install the NDIS layer if a `WKNDIS.SYS` is already in `System32\Drivers`: it says so, and that file is left as it is. Delete it by hand if it is left from an earlier kit, then run Setup again.
+
+## Adding a network adapter on Windows NT
+
+Do this once for each NDIS 5 adapter you will use, after the NDIS 5 driver for it is installed. One added adapter stands for one hosted adapter; it waits for one to appear when the system starts, since a USB adapter appears only after its bus is enumerated.
+
+1. Windows NT 4.0: Control Panel, Network, the Adapters tab, Add, then Have Disk. Windows NT 3.1, 3.50 and 3.51: Control Panel, Network, Add Adapter, then `<Other> Requires disk from manufacturer` at the end of the list.
+2. Give the kit's `NDIS` folder, the `NDIS` folder inside the folder the kit was installed to.
+3. Choose the entry for your system: "WINWDM network adapter (Windows NT 3.50, 3.51 and 4.0)" or "WINWDM network adapter (Windows NT 3.1)".
+4. Let the network settings bind TCP/IP and the other protocols to it, set its address or DHCP as for any adapter, and restart.
+
+The network settings copy the driver (`WKNDIS3.SYS` or `WKNDIS31.SYS`) into `System32\drivers` and make its services; they show the adapter as "WINWDM network adapter".
+
+## Adding a network adapter on Windows 95
+
+When the NDIS 5 driver's adapter is running, Windows finds a new device, "WINWDM network adapter". When the new hardware wizard asks for its driver, give the kit's `NDIS` folder, inside the folder the kit was installed to (Other Locations, or Have Disk). The wizard copies `WKNDIS95.SYS` into the system folder and installs the adapter; Windows then binds its protocols to it as to any network adapter. The device's instance identifier is made from the adapter's permanent hardware address.
+
+## The values the NT adapter reads
+
+Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services`, named by the network settings for that adapter, whose `Parameters` key holds these values. Change them with the registry editor, then restart.
+
+| Value | Type | Written by the setup | What it does |
+|---|---|---|---|
+| `WaitSeconds` | REG_DWORD | 30 | how long, in seconds, the adapter waits at the system's start for the NDIS layer and a hosted adapter to take; 0 to 3600, any other value taken as 30. Past it, the adapter does not start; the driver for NT 3.50 to 4.0 also writes an entry to the system's event log |
+| `AdapterNumber` | REG_DWORD | not written | the hosted adapter this one takes, numbered from 0 in the order the hosted adapters became ready. Without it, the adapter takes the first hosted adapter no other one has taken. It selects a number in the order the hosted adapters became ready, not a hardware address: if that order changes, it selects another adapter |
+| `BusType` | REG_DWORD | 0 | for the system's NDIS, which is told the adapter is on no bus of the machine; the adapter does not read it; leave it |
+| `BusNumber` | REG_DWORD | 0 | for the system's NDIS; the adapter does not read it; leave it |
+
+The Windows 95 adapter has no values of its own to set.
+
+## Limiting the NDIS version reported
+
+The NDIS layer reports NDIS 5.0 to the NDIS 5 drivers it hosts, and takes the characteristics of a driver that registers 5.0 or 5.1. A setting, `NdisMaxLevel`, can only lower what it takes, for a driver that misbehaves when it registers the newer version: with 5.0 set, a driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION` (the reported version stays 5.0). The values are 5.0 and 5.1; nothing is below 5.0, since the layer hosts NDIS 5 drivers, and a value above what the layer supports, or that is no NDIS version, is ignored and logged. The value is `NdisMaxLevel` (REG_DWORD, 0x500 or 0x501; `HOSTCTL maxlevel ndis 5.0` writes it) in `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST` on Windows NT, and the line `NdisMaxLevel=5.0` of the `[WINWDM]` section of `SYSTEM.INI` on Windows 95. It is read when the system starts. `docs/using/maximum-level.md` describes it, with the one for the WDM level. It does not change the version of the system's own NDIS that each adapter is presented to (NDIS 3.0 or 4.0).
+
+## Files an NDIS 5 driver reads
+
+Some NDIS 5 drivers, wireless ones especially, read firmware or tables from files when their adapter starts. `WKNDIS.SYS` looks for such a file under the system's `System32\Drivers` folder, by the name the driver gives (`rtl8188E\rtl8188Efw.bin`, for example, is `System32\Drivers\rtl8188E\rtl8188Efw.bin`): on NT under the system folder, on Windows 95 under the Windows folder, where `System32\Drivers` may not exist until the driver's installer makes it. The driver's own installer puts its files there; if a file is missing, the driver is told so, and what it does then is the driver's.
+
+## Removing it
+
+Remove the WINWDM network adapters in the network settings first (NT: Control Panel, Network, the adapter, Remove; Windows 95: Device Manager or the Network control panel), then remove the kit. Removing the kit deletes the files Setup put in place, `WKNDIS.SYS` in `System32\Drivers` on NT included, but not what the network settings installed from the `NDIS` folder. An NT adapter left in the network settings after the kit is removed does not start, after waiting `WaitSeconds` at each start of the system.

@@ -1,0 +1,19 @@
+# wkstrmu.sys.allow: the imports of src/build/WKSTRMU.SYS, the test minidriver of STREAM.SYS with the class's
+# synchronization off (src/qa/stream_mini.c, WK_STRM_UNSYNC; design record 0033, section 8, step 6;
+# scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source on branch wt/streamC.
+# Every ntoskrnl.exe and hal.dll row a name of WINWDM.386's tables, so that the image loads on Windows 95 too.
+
+hal.dll!KeGetCurrentIrql
+hal.dll!KfAcquireSpinLock
+hal.dll!KfReleaseSpinLock
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeInitializeSpinLock
+ntoskrnl.exe!MmMapLockedPages
+ntoskrnl.exe!MmUnmapLockedPages
+ntoskrnl.exe!RtlCompareMemory
+stream.sys!StreamClassCallAtNewPriority
+stream.sys!StreamClassCompleteRequestAndMarkQueueReady
+stream.sys!StreamClassRegisterAdapter
+stream.sys!StreamClassScheduleTimer
+stream.sys!StreamClassStreamNotification

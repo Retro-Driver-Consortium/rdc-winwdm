@@ -46,6 +46,27 @@ PCSTR WK_CDECL WkVmm31ProfileNext(PCSTR previous, PCSTR key);
 #define WK_PLAT31_LINES   4096UL
 ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG refused);
 
+/* The maximum reported level (record 0006, section 13), on both platforms:
+ * [WINWDM] WdmMaxLevel= and NdisMaxLevel=, one value each (1.0, 1.10, 1.20
+ * and 5.0, 5.1, or the registry's number, 0x110). Read at Device_Init by
+ * WkPlat31Start. A value that is no level of its kind, or above what is
+ * implemented, is ignored and logged. */
+#define WK_PLAT31_WDM_CAP_KEY  "WdmMaxLevel"
+#define WK_PLAT31_NDIS_CAP_KEY "NdisMaxLevel"
+VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first);
+/* The WDM level to report: WK_WDM_IMPLEMENTED, lowered by the setting. */
+ULONG WkPlat31WdmLevel(VOID);
+/* The NDIS setting as a level (0x500, 0x501), 0 when none or not a level. */
+ULONG WkPlat31NdisCap(VOID);
+/* The NDIS setting where WKNDIS.SYS reads it, the value NdisMaxLevel of
+ * HKLM\System\CurrentControlSet\Services\WinWdm, the key the loader gives
+ * a library as its registry path: written (the registry of Windows 95, the
+ * settings of Windows 3.x) when set, and a value left by an earlier start
+ * taken away when not, so that SYSTEM.INI alone decides. Asked once, at the
+ * first devnode or Init_Complete, when the registry is there. */
+#define WK_PLAT31_HOST_KEY "System\\CurrentControlSet\\Services\\WinWdm"
+VOID WkPlat31PublishCaps(VOID);
+
 /* Nested execution of MS-DOS in the System VM (record 0009, section 3.5):
  * one int 21h with the client's AX, BX, CX, DX and DS as given, inside
  * Push_Client_State, Begin_Nest_V86_Exec, Exec_Int, End_Nest_Exec and

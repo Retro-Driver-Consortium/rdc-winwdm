@@ -3,7 +3,11 @@
 ; makes for each adapter WKNDIS.SYS hosts, of hardware id WKNDIS\ADAPTER, as
 ; Windows 95's own network INFs install an NDIS 3 miniport of the NT image
 ; format: NDIS.VXD as the node's loader, the image as its DeviceVxDs, NDIS
-; version 3.0A. The wording of the strings is a draft.
+; version 3.0A. The installer's NDIS component puts it, as WKNDIS95.INF, and
+; WKNDIS95.SYS in the kit's NDIS folder, which the user gives the new
+; hardware wizard; the wizard copies the image from there into the system
+; folder (design record 0031, section 3.5; question 299). The wording of the
+; strings is a draft.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -41,6 +45,14 @@ CopyFiles=WKNDIS.ndis3.CopyFiles
 
 [WKNDIS.ndis3.CopyFiles]
 wkndis95.sys
+
+; The image's source: the one disk, the folder the INF is read from (the
+; kit's NDIS folder), no subfolder.
+[SourceDisksNames]
+1="WINWDM NDIS folder",,0000-0000
+
+[SourceDisksFiles]
+wkndis95.sys=1
 
 [DestinationDirs]
 DefaultDestDir=11

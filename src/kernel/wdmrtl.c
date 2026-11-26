@@ -759,6 +759,52 @@ static s32 STD rGuidFromString(const RTL_WIDE *s, u8 *guid)
     return OK_STATUS;
 }
 
+/* RtlInt64ToUnicodeString: the digits of the number in base 2, 8, 10 or 16
+ * (0 is 10), upper case, always terminated: the buffer must hold the digits
+ * and the terminating WCHAR, else STATUS_BUFFER_OVERFLOW, as the NT host's
+ * version of this name (host/hkernel2.c) answers. */
+static s32 STD rInt64ToUnicode(u64 value, u32 base, RTL_WIDE *out)
+{
+    u16 digits[64];
+    u32 n = 0, i;
+    if (!base) base = 10;
+    if (base != 2 && base != 8 && base != 10 && base != 16) return BAD_PARAMETER;
+    do {
+        u64 r;
+        value = WhUnsignedDivRem(value, base, &r);
+        digits[n++] = (u16)(r < 10 ? '0' + (u32)r : 'A' + (u32)r - 10);
+    } while (value);
+    if ((n + 1) * 2 > out->MaximumLength) return (s32)0x80000005L;
+    for (i = 0; i < n; ++i) out->Buffer[i] = digits[n - 1 - i];
+    out->Length = (u16)(n * 2);
+    out->Buffer[n] = 0;
+    return OK_STATUS;
+}
+
+/* RtlHashUnicodeString: algorithm 0 (the default) and 1 are the one
+ * multiplier, 65599, of the DDK; the case-insensitive form hashes the upper
+ * case of each character. */
+static s32 STD rHashUnicode(const RTL_WIDE *s, u8 insensitive, u32 algorithm, u32 *hash)
+{
+    u32 h = 0, i;
+    if (!s || !hash || algorithm > 1) return BAD_PARAMETER;
+    for (i = 0; i < s->Length / 2u; ++i) {
+        u16 c = s->Buffer[i];
+        h = h * 65599u + (insensitive ? rToWUpper(c) : c);
+    }
+    *hash = h;
+    return OK_STATUS;
+}
+
+/* The S-list of the DDK's fast names: the lock is one of this file's own,
+ * since the caller has none. */
+static volatile uptr sListLock;
+static RTL_SINGLE *FAST rInterlockedPopSList(RTL_SLIST *head) { return rPopSList(head, (uptr *)&sListLock); }
+static RTL_SINGLE *FAST rInterlockedPushSList(RTL_SLIST *head, RTL_SINGLE *entry)
+{
+    return rPushSList(head, entry, (uptr *)&sListLock);
+}
+
 static int CDECL rPureCall(void) { WkRtlPureCall(); return 0; }
 
 /* ------------------------------------------------------------------ */
@@ -773,6 +819,10 @@ const WK_RTL_EXPORT WkRtlExports[] = {
     { "ExfInterlockedPushEntryList", (void *)rPushEntryList },
     { "ExInterlockedPopEntrySList", (void *)rPopSList },
     { "ExInterlockedPushEntrySList", (void *)rPushSList },
+    { "InterlockedPopEntrySList", (void *)rInterlockedPopSList },
+    { "InterlockedPushEntrySList", (void *)rInterlockedPushSList },
+    { "RtlInt64ToUnicodeString", (void *)rInt64ToUnicode },
+    { "RtlHashUnicodeString", (void *)rHashUnicode },
     { "ExfInterlockedInsertHeadList", (void *)rInsertHeadList },
     { "ExfInterlockedInsertTailList", (void *)rInsertTailList },
     { "ExfInterlockedRemoveHeadList", (void *)rRemoveHeadList },

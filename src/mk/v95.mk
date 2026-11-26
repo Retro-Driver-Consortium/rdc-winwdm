@@ -18,7 +18,7 @@
 # by stage 2 on a root devnode; GATETEST.EXE in mk/gui.mk), a driver with a
 # frame of its own at FS:[0] (design record 0007), and a library and two
 # drivers that import it (design record 0020, section 5).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
 # kitload-check reads the link maps build_msvc.py writes beside the images: no
@@ -30,12 +30,17 @@ kitload-check: $(VMM_IMAGES) build/kitload/WINWDM.386
 	@echo "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does"
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
-VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test
+VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
 CHECK_TESTS += $(VMM2_TESTS)
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
 CHECK_SELFTESTS += installer/coff_res.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
+# The worker's event, cancel and lock glue (kernel/vxd_worker.c), over the
+# platform services the stage-2 host tests stand in for and this test's own.
+CHECK_TESTS += build/vxd_worker_test
+build/vxd_worker_test: qa/vxd_worker_test.c kernel/vxd_worker.c kernel/queue.h kernel/wkcc.h qa/units_host/ntddk.h | build
+	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host $(filter %.c,$^) -o $@
 build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
@@ -54,6 +59,9 @@ build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
 build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
+# The Plug and Play test driver for the edu device (docs/design/0009-vmm-windows-3x.md, section 5.4): its logic over a model of the device.
+build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm_pnp_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 # The gateway for Win32 programs (docs/design/0029-vmm-win32-gateway.md,
 # section 5): its release build and its WK_KIT_LOAD build.
 VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c

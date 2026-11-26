@@ -366,6 +366,14 @@ PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
 /* IRP_MJ_SHUTDOWN to every device registered for it, last registered first. */
 VOID WkIoShutdown(VOID);
 
+/* The WDM level IoIsWdmVersionAvailable answers: WK_WDM_IMPLEMENTED, Windows
+ * 98's 1.0 (record 0006, section 8), lowered by the maximum reported level
+ * of SYSTEM.INI (section 13). A level above WK_WDM_IMPLEMENTED is taken as
+ * it: a level is reported only once implemented. */
+#define WK_WDM_IMPLEMENTED 0x100u
+VOID WkIoSetReportedLevel(ULONG level);
+ULONG WkIoReportedLevel(VOID);
+
 /* ------------------------------------------------------------------ */
 /* Files (vxd_file.c, design record 0008)                              */
 /* ------------------------------------------------------------------ */

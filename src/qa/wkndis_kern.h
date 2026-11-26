@@ -32,6 +32,8 @@ void kern_stall(unsigned ms);            /* the same at any IRQL, as a stall spi
 void kern_quiesce(void);                 /* waits until no DPC is queued or running */
 int kern_done(int thread);
 ULONGLONG kern_now(void);
+void kern_fail_mapping(int on);          /* MmMapLockedPages fails for an MDL with the can-fail flag */
+int kern_map_flags(void);                /* the MDL flags the last MmMapLockedPages was given */
 int kern_irql(void);
 int kern_locks(void);                    /* spin locks this processor holds */
 int kern_self(void);
@@ -64,6 +66,30 @@ long kern_references(PVOID object);
 /* The driver key of a physical device object. */
 void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length);
 int kern_reg_get(PDEVICE_OBJECT pdo, const char *name, ULONG *type, void *data, ULONG *length);
+
+/* The driver host's own key, which ZwOpenKey finds by this absolute path (what
+ * DllInitialize is given), emptied of values; and a value of it. A path of NULL
+ * or another path finds nothing. */
+void kern_host_key(const char *path);
+void kern_host_set(const char *name, ULONG type, const void *data, ULONG length);
+
+/* A subkey of the driver key that ZwOpenKey finds ("Sub", "Sub\\Deeper"); its
+ * values are set by kern_reg_set with the path before the name. */
+void kern_reg_subkey(PDEVICE_OBJECT pdo, const char *path);
+
+/* Files the host may open by path: their bytes, the size the system reports
+ * for them (more than the bytes: a file that ends early) and a read that
+ * fails; the most a read gives at once (0: all asked); files open now. */
+void kern_file_set(const char *path, const void *data, ULONG length, ULONG reported, int failRead);
+void kern_file_chunk(ULONG bytes);
+unsigned kern_files_open(void);
+/* Symbolic links: the target of one, NULL when none; one made by the test. */
+const char *kern_link(const char *link);
+void kern_link_set(const char *link, const char *target);
+/* The next IoCreateDevice fails. */
+void kern_fail_device(void);
+/* A timer expires now, its DPC not queued: the test runs it itself. */
+void kern_expire_timer(PKTIMER timer);
 
 /* What DbgPrint was given: the number of lines that contain text. */
 unsigned kern_logged(const char *text);

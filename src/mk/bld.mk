@@ -6,12 +6,28 @@
 
 sdk: build/winwdm.lib build/winwdm-vmm.lib
 
+# The package carries the optional NDIS component (design record 0031,
+# section 3.5; question 293): the NT 3.x wizard built with --ndis and the
+# Explorer installer with /DWITH_NDIS, the component off by default in both.
+NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDIS95.SYS \
+    ndis/oemsetup.inf ndis/wkndis95.inf
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
-    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE
-	python3 installer/build_gui.py
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
+    $(NDIS_PACKAGE)
+	python3 installer/build_gui.py --ndis
 	mkdir -p build/DESKTOP
-	makensis -V2 installer/desktop.nsi
+	makensis -V2 -DWITH_NDIS installer/desktop.nsi
+
+# The Explorer installer compiled from the package's images, plain and with
+# the NDIS component, and every file it packs held to the build's by size and
+# SHA-256 (task 7.4; docs/testing/installer-compile-check.md). makensis on
+# Windows refuses the script's forward-slash File paths, which the Linux build
+# reads (question 239), so there the check compiles a scratch copy with
+# backslashes; on Linux it compiles the script as it stands. It needs the
+# images build_msvc.py writes.
+nsis-check:
+	python3 -I -B installer/check_nsis.py
 
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
 # tree-check: the text rule, the roadmap's lists and the kits' tools folder
@@ -27,7 +43,7 @@ package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SY
 # makes none, so it must not run in the same parallel invocation as an image
 # producer: src/installer/cloud-build.sh builds first and runs check in a
 # second invocation.
-.PHONY: tree-check imports imports-package check-imports
+.PHONY: tree-check imports imports-package check-imports nsis-check
 tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py
@@ -36,7 +52,7 @@ NE_LE_IMAGES = build/W16CHECK.EXE build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build
     $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/W16CHECK.EXE \
-    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
+    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^

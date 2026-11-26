@@ -39,12 +39,14 @@ W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
 package: rt
 CHECK_SELFTESTS += installer/check_rt.py
+CHECK_SELFTESTS += installer/check_release.py
 CHECK_TESTS += build/rt_test
 
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE
+    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
+    build/STRMTEST.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -92,7 +94,8 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32CC) -wx -we -fo=build/rt_test.obj $<
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
-W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST
+W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
+    STRMTEST
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
@@ -144,12 +147,15 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 # Setup and Uninstall's failure paths, install.c read by a host test over a
 # fake disk (qa/install_host/shim.h): the WDM copies, the marker, the driver
 # and group registration, and the optional NDIS component, whose folder may
-# be named for removal only when the run reached it. Both branches of the
-# file, as wcc and wcc386 compile them, plain and with -dWK_NDIS.
+# be named for removal only when the run reached it, and whose host in the
+# system's DRIVERS folder is removed only when this kit placed it. Both
+# branches of the file, as wcc and wcc386 compile them, plain, and the Win32
+# branch with -dWK_NDIS, the one build that offers the component (design
+# record 0031, question 298).
 INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
 CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
-    build/install_rollback16_test build/install_rollback16_ndis_test
+    build/install_rollback16_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 qa/install_rollback_test.c -o $@
@@ -157,10 +163,12 @@ build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
-build/install_rollback16_ndis_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_NDIS qa/install_rollback_test.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c | build
+CHECK_TESTS += build/hostctl_test
+build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl.c | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
+
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
@@ -181,6 +189,17 @@ build/LOADTEST.EXE: qa/load_client.c | build
 build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 	$(W32CC) -i=include -fo=build/gate_client.obj $<
 	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
+
+# The NT client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
+# design record 0033, section 8, step 6), and the host test of the frame
+# pattern and sentinels it and the minidriver share (qa/stream_pattern.h).
+build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
+	$(W32CC) -wx -we -fo=build/stream_client.obj $<
+	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
+
+CHECK_TESTS += build/stream_pattern_test
+build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
 
 build/WAVETEST.EXE: qa/wave_client.c | build
 	$(W32CC) -fo=build/wave_client.obj $<

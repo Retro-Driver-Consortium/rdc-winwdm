@@ -383,6 +383,35 @@ static NTSTATUS sendTo(PDEVICE_OBJECT target, PIRP irp)
     return irp->IoStatus.Status;
 }
 
+/* The caller's IRP goes on to the next device with the caller's stack
+ * location copied, and comes back when that device's stack has finished
+ * with it: the caller completes it. FALSE where no wait is possible,
+ * with nothing sent. */
+static BOOLEAN NTAPI ioForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
+{
+    if (irp->CurrentLocation <= 1) {
+        WkPlatDebug("WINWDM: IoForwardIrpSynchronously without a stack location left\r\n");
+        return FALSE;
+    }
+    if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
+        WkPlatDebug("WINWDM: IoForwardIrpSynchronously refused where no wait is possible\r\n");
+        return FALSE;
+    }
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    (void)sendTo(device, irp);
+    return TRUE;
+}
+
+/* The device object is what NT holds the driver loaded by, while the
+ * routine may run; a hosted driver stays loaded here. */
+static NTSTATUS NTAPI ioSetCompletionRoutineEx(PDEVICE_OBJECT device, PIRP irp, PIO_COMPLETION_ROUTINE routine,
+    PVOID context, BOOLEAN success, BOOLEAN error, BOOLEAN cancel)
+{
+    (void)device;
+    IoSetCompletionRoutine(irp, routine, context, success, error, cancel);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WkIoSendAndWait(PDEVICE_OBJECT device, PIRP irp)
 {
     return sendTo(WvIoGetAttachedDevice(device), irp);
@@ -847,9 +876,18 @@ static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
 /* Windows 98's answer, so that the drivers take their Windows 98 paths
  * (record 0004, section 3.3; maintainers: "keep IoIsWdmVersionAvailable
  * answering 1.0"). */
+static ULONG reportedLevel = WK_WDM_IMPLEMENTED;
+
+VOID WkIoSetReportedLevel(ULONG level)
+{
+    reportedLevel = level > WK_WDM_IMPLEMENTED ? WK_WDM_IMPLEMENTED : level;
+}
+
+ULONG WkIoReportedLevel(VOID) { return reportedLevel; }
+
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    return major < 1 || (major == 1 && minor == 0);
+    return major < (reportedLevel >> 8) || (major == (reportedLevel >> 8) && minor <= (reportedLevel & 0xffu));
 }
 
 static NTSTATUS NTAPI ioWMIRegistrationControl(PDEVICE_OBJECT device, ULONG action)
@@ -913,6 +951,8 @@ const WK_EXPORT WkIoExports[] = {
     { "IoBuildAsynchronousFsdRequest", (PVOID)ioBuildAsynchronousFsdRequest },
     { "IofCallDriver", (PVOID)WvIofCallDriver },
     { "IoCallDriver", (PVOID)ioCallDriver },
+    { "IoForwardIrpSynchronously", (PVOID)ioForwardIrpSynchronously },
+    { "IoSetCompletionRoutineEx", (PVOID)ioSetCompletionRoutineEx },
     { "IofCompleteRequest", (PVOID)WvIofCompleteRequest },
     { "IoCompleteRequest", (PVOID)ioCompleteRequest },
     { "IoCancelIrp", (PVOID)ioCancelIrp },

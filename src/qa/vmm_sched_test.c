@@ -31,10 +31,12 @@ VOID WkPlatRestore(ULONG t) { masked = (int)t; }
 VOID WkPlatDebug(PCSTR text) { (void)text; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
+static long contextsOut;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 {
     CONTEXT_ *c = calloc(1, sizeof(*c));
     if (!c) return NULL;
+    ++contextsOut;
     if (bytes) {
         /* The host's own calls need more than the 16 KB a VxD thread gets. */
         c->stack = malloc(bytes + 65536);
@@ -46,7 +48,7 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; --contextsOut; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
 PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
@@ -72,10 +74,12 @@ VOID WkObjectDereference(PVOID body)
     if (--h->refs == 0) { if (h->remove) h->remove(body); free(h); --objectsOut; }
 }
 static ULONG_PTR handles[64];
+static int failHandleCreate;      /* test hook: the next handle allocation fails */
 HANDLE WkHandleCreate(UCHAR kind, ULONG_PTR value)
 {
     int i;
     (void)kind;
+    if (failHandleCreate) { failHandleCreate = 0; return NULL; }
     for (i = 0; i < 64; ++i) if (!handles[i]) { handles[i] = value; return (HANDLE)(ULONG_PTR)((i + 1) * 4); }
     return NULL;
 }
@@ -426,6 +430,29 @@ int main(void)
     CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h, FALSE, &due) == STATUS_SUCCESS);
     closeHandle(h);
     CHECK(CALL(TERMINATE, "PsTerminateSystemThread")(0) == STATUS_INVALID_PARAMETER);
+
+    /* A handle that cannot be made leaves no thread: it never runs, nothing
+       it would use is held, and a later create still works. */
+    {
+        long objects = objectsOut, contexts = contextsOut;
+        int pending = passRequests;
+        HANDLE bad = (HANDLE)(ULONG_PTR)0x77;
+        terminated = 0;
+        failHandleCreate = 1;
+        CHECK(CALL(CREATE_THREAD, "PsCreateSystemThread")(&bad, 0, NULL, NULL, NULL, ender, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(bad == NULL && !failHandleCreate);
+        CHECK(passRequests == pending);
+        WkSchedPass();
+        WkSchedPass();
+        CHECK(terminated == 0);
+        CHECK(objectsOut == objects && contextsOut == contexts);
+        terminated = 0;
+        CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, NULL, ender, NULL)));
+        WkSchedPass();
+        CHECK(terminated == 1);
+        closeHandle(h);
+        CHECK(objectsOut == objects && contextsOut == contexts);
+    }
 
     /* The work queue and I/O work items, the device kept referenced. */
     {

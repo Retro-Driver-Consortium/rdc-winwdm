@@ -12,7 +12,7 @@ CHECK_TESTS += build/portcls_dispatch_test
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
 
-MSVC_IMAGES += build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
+MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
 
 build/USB/USBD.SYS: build/USBD.SYS
 	mkdir -p build/USB
@@ -28,3 +28,15 @@ build/FEAUDIO/QEMUAUD.INF: installer/QEMUAUD.INF | build
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# STREAM.SYS's core, the stream class's queues, synchronization, timers and
+# priority routines (design record 0033, section 8, step 3).
+CHECK_TESTS += build/stream_test
+build/stream_test: qa/stream_test.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h qa/stream_host/wks_types.h | build
+	$(CC) -DWK_HOST_TEST -Iqa/stream_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 qa/stream_test.c kernel/stream_core.c -o $@
+
+# The static pin and topology properties (kernel/ks_property.c), which KS.SYS
+# exports and the driver host links without an entry of its own (-DWK_HOST).
+CHECK_TESTS += build/ks_property_host_test
+build/ks_property_host_test: qa/ks_property_host_test.c kernel/ks_property.c qa/units_host/ks.h qa/units_host/ntifs.h qa/units_host/ntddk.h | build
+	$(CC) -DWK_HOST -Iqa/units_host -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

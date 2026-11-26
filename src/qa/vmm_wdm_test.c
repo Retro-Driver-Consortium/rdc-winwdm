@@ -237,6 +237,15 @@ static void queues(void)
           !CALL(BOOLEAN (*)(PKDEVICE_QUEUE, PKDEVICE_QUEUE_ENTRY), "KeRemoveEntryDeviceQueue")(&q, &e[3]));
     CHECK(CALL(REMOVE, "KeRemoveDeviceQueue")(&q) == &e[4] && q.Busy && !CALL(REMOVE, "KeRemoveDeviceQueue")(&q) && !q.Busy);
 
+    CHECK(!CALL(BOOLEAN (*)(VOID), "KeAreApcsDisabled")());
+    /* KeRemoveByKeyDeviceQueueIfBusy: nothing from a queue that is not busy, the key's entry from one that is. */
+    CHECK(!CALL(REMOVE_KEY, "KeRemoveByKeyDeviceQueueIfBusy")(&q, 0) && !q.Busy);
+    CHECK(!CALL(INSERT, "KeInsertDeviceQueue")(&q, &e[0]) && q.Busy);
+    CHECK(CALL(INSERT_KEY, "KeInsertByKeyDeviceQueue")(&q, &e[1], 20) && CALL(INSERT_KEY, "KeInsertByKeyDeviceQueue")(&q, &e[2], 10));
+    CHECK(CALL(REMOVE_KEY, "KeRemoveByKeyDeviceQueueIfBusy")(&q, 15) == &e[1] && q.Busy);
+    CHECK(CALL(REMOVE_KEY, "KeRemoveByKeyDeviceQueueIfBusy")(&q, 5) == &e[2] && q.Busy);
+    CHECK(!CALL(REMOVE_KEY, "KeRemoveByKeyDeviceQueueIfBusy")(&q, 5) && !q.Busy);
+
     driver.DriverStartIo = startIo;
     for (i = 0; i < 5; ++i) irps[i] = WvIoAllocateIrp(1, FALSE);
     CALL(START, "IoStartPacket")(device, irps[0], NULL, NULL);
@@ -415,6 +424,14 @@ static void events(void)
     CALL(CLOSE, "ZwClose")(a);
     CALL(CLOSE, "ZwClose")(c);
     CHECK(blocksOut == before);
+    /* A synchronization event of its own name, and the one name for both kinds. */
+    e = CALL(CREATE_EVENT, "IoCreateSynchronizationEvent")(uni("\\BaseNamedObjects\\Sync"), &a);
+    CHECK(e && e->Header.Type == SynchronizationEvent && e->Header.SignalState == 1);
+    f = CALL(CREATE_EVENT, "IoCreateNotificationEvent")(uni("\\BaseNamedObjects\\sync"), &b);
+    CHECK(f == e);
+    CALL(CLOSE, "ZwClose")(a);
+    CALL(CLOSE, "ZwClose")(b);
+    CHECK(blocksOut == before);
     CHECK(!CALL(CREATE_EVENT, "IoCreateNotificationEvent")(NULL, &a) && !CALL(CREATE_EVENT, "IoCreateNotificationEvent")(uni("x"), NULL));
     allocationsLeft = 0;
     CHECK(!CALL(CREATE_EVENT, "IoCreateNotificationEvent")(uni("x"), &a));
@@ -497,6 +514,7 @@ static void others(void)
     CHECK(CALL(ULONG (*)(ULONG, BOOLEAN), "ExSetTimerResolution")(1000, TRUE) == 100000);
     CHECK(CALL(NTSTATUS (*)(PVOID), "KeSaveFloatingPointState")(longs) == (NTSTATUS)0xc000014a);
     CHECK(CALL(PVOID (*)(PVOID), "MmLockPagableDataSection")(longs) == longs && CALL(PVOID (*)(PVOID), "MmPageEntireDriver")(longs) == longs);
+    CALL(VOID (*)(PVOID), "MmLockPagableSectionByHandle")(longs);
     CHECK(!*(BOOLEAN *)find("Mm64BitPhysicalAddress") && *(BOOLEAN *)find("KdDebuggerNotPresent") && !*(BOOLEAN *)find("NlsMbCodePageTag"));
     CHECK((p = CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(NULL, 1)) != NULL && CALL(PVOID (*)(PVOID, ULONG), "PoRegisterSystemState")(p, 2) == p);
     CALL(VOID (*)(PVOID), "PoUnregisterSystemState")(p);
@@ -531,6 +549,13 @@ static void others(void)
     entry->ErrorCode = (NTSTATUS)0xc0040001;
     CALL(VOID (*)(PVOID), "IoWriteErrorLogEntry")(entry);
     CHECK(!strcmp(debugText, "WINWDM: error log entry c0040001\r\n") && blocksOut == before);
+    /* An entry that is not written is freed, and nothing is printed. */
+    before = blocksOut;
+    debugText[0] = 0;
+    entry = CALL(PVOID (*)(PVOID, UCHAR), "IoAllocateErrorLogEntry")(NULL, sizeof(IO_ERROR_LOG_PACKET));
+    CHECK(entry && blocksOut == before + 1);
+    CALL(VOID (*)(PVOID), "IoFreeErrorLogEntry")(entry);
+    CHECK(blocksOut == before && !debugText[0]);
     WkRtlPureCall();
     CHECK(bugCode == 0x1e);
 }

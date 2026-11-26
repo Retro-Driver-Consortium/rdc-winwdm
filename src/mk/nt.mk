@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/hmath_test build/usbd_legacy_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
@@ -18,12 +18,21 @@ CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsv
 # record 0006, sections 10 and 12: a library and two drivers that import it).
 MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS
 
-build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
+# The maximum reported level (record 0006, section 13): the header the driver host,
+# the VMM backend and WKNDIS.SYS share.
+build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
 
+# The host's pure pieces, which image gets its MmProbeAndLockPages among them
+# (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
+# is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
+# Windows build host.
 build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
@@ -37,6 +46,10 @@ build/usbd_legacy_test: qa/usbd_legacy_test.c kernel/usbd_legacy.c kernel/wkddk.
 # build runs the same test against hmath.asm on the Windows build host.
 build/hmath_test: qa/hmath_test.c host/hmathc.c kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The names of kernel/wdmext.c over the bitmap and cancel-safe queue routines they export.
+build/wdmext_test: qa/wdmext_test.c kernel/wdmext.c kernel/bitmap.c kernel/csq.c kernel/wdmext.h kernel/wdmrtl.h include/wdm_bitmap.h include/wdm_csq.h qa/csq_host/wdm.h | build
+	$(CC) -Iqa/csq_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The shared services over hooks that make paged memory unreadable under the lock.
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build

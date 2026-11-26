@@ -111,6 +111,105 @@ static NTSTATUS NTAPI ioWMIWriteEvent(PVOID event)
     return STATUS_UNSUCCESSFUL;
 }
 
+/* The rest of WDM 1.20's WMI names (docs/testing/wdm-120-trivial-names.md).
+ * Nothing collects data, so no data block opens, and a call that takes one
+ * has no valid one to take. The routines pop their own arguments, so each
+ * size of argument list has a routine of its own. */
+#define WK_STATUS_WMI_GUID_NOT_FOUND ((NTSTATUS)0xc0000295L)
+
+static NTSTATUS NTAPI ioWMIOpenBlock(GUID *guid, ULONG access, PVOID *object)
+{
+    (void)guid; (void)access;
+    if (object) *object = NULL;
+    return WK_STATUS_WMI_GUID_NOT_FOUND;
+}
+/* IoWMIQueryAllData, IoWMISetNotificationCallback, IoWMIHandleToInstanceName and
+ * IoWMIDeviceObjectToInstanceName: three arguments. */
+static NTSTATUS NTAPI wmiNoBlock3(PVOID a, PVOID b, PVOID c) { (void)a; (void)b; (void)c; return STATUS_INVALID_HANDLE; }
+/* IoWMIQueryAllDataMultiple, IoWMIQuerySingleInstance: four. */
+static NTSTATUS NTAPI wmiNoBlock4(PVOID a, PVOID b, PVOID c, PVOID d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    return STATUS_INVALID_HANDLE;
+}
+/* IoWMIQuerySingleInstanceMultiple, IoWMISetSingleInstance: five. */
+static NTSTATUS NTAPI wmiNoBlock5(PVOID a, PVOID b, PVOID c, PVOID d, PVOID e)
+{
+    (void)a; (void)b; (void)c; (void)d; (void)e;
+    return STATUS_INVALID_HANDLE;
+}
+/* IoWMISetSingleItem, IoWMIExecuteMethod: six. */
+static NTSTATUS NTAPI wmiNoBlock6(PVOID a, PVOID b, PVOID c, PVOID d, PVOID e, PVOID f)
+{
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    return STATUS_INVALID_HANDLE;
+}
+
+/* The trace calls: no logger runs, so no logger handle is valid.
+ * WmiTraceMessage takes a list and is cdecl whatever the build's default,
+ * which a function with "..." is; its first four arguments are the
+ * logger's 64-bit handle, flags, GUID and number. */
+static NTSTATUS wmiTraceMessage(ULONGLONG logger, ULONG flags, PVOID guid, USHORT number, ...)
+{
+    (void)logger; (void)flags; (void)guid; (void)number;
+    return STATUS_INVALID_HANDLE;
+}
+static NTSTATUS NTAPI wmiTraceMessageVa(ULONGLONG logger, ULONG flags, PVOID guid, USHORT number, PVOID arguments)
+{
+    (void)logger; (void)flags; (void)guid; (void)number; (void)arguments;
+    return STATUS_INVALID_HANDLE;
+}
+static NTSTATUS NTAPI wmiQueryTraceInformation(ULONG information, PVOID buffer, ULONG bytes, PULONG needed, PVOID extra)
+{
+    (void)information; (void)buffer; (void)bytes; (void)needed; (void)extra;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* ------------------------------------------------------------------ */
+/* Constant answers: the checked build, the verifier, the suites       */
+/* ------------------------------------------------------------------ */
+
+/* No driver verifier and no product suite: a driver that asks for one does
+ * without. (No answer is given for the APCs, whose answer on a system with
+ * critical regions of its own is the system's, nor for the processor's
+ * features, some of which are errata and an emulated FPU that FALSE would
+ * deny: each backend gives them.) */
+static BOOLEAN NTAPI exVerifySuite(ULONG suite) { (void)suite; return FALSE; }
+static ULONG NTAPI mmIsDriverVerifying(PDRIVER_OBJECT driver) { (void)driver; return 0; }
+static NTSTATUS NTAPI mmIsVerifierEnabled(PULONG flags)
+{
+    if (flags) *flags = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+static NTSTATUS NTAPI mmAddVerifierThunks(PVOID thunks, ULONG bytes)
+{
+    (void)thunks; (void)bytes;
+    return STATUS_NOT_SUPPORTED;
+}
+/* The pages of a hosted driver's MDLs are not made read-only here. */
+static NTSTATUS NTAPI mmProtectMdlSystemAddress(PVOID mdl, ULONG protect)
+{
+    (void)mdl; (void)protect;
+    return STATUS_NOT_SUPPORTED;
+}
+/* A cache line of a Pentium: more than that is never wrong, and less is. */
+static ULONG NTAPI keGetRecommendedSharedDataAlignment(VOID) { return 64; }
+/* The processor is not asked to bring memory in ahead. */
+static VOID FASTCALL rtlPrefetchMemoryNonTemporal(PVOID source, ULONG bytes) { (void)source; (void)bytes; }
+
+/* The pool, by the type's low bit (the DDK's paged types are the odd ones);
+ * the tag and the priority are not kept, and a low-priority request is not
+ * refused early. A failed allocation gives NULL whatever the flags
+ * (POOL_RAISE_IF_ALLOCATION_FAILURE, 16, included): a hosted driver cannot be
+ * raised a status on either backend (the VMM has no raise), as
+ * ExAllocatePoolWithQuota of the VMM backend does not. WkSvcFree and each
+ * backend's ExFreePool free what this gives. */
+static PVOID NTAPI exAllocatePoolWithTagPriority(ULONG type, ULONG bytes, ULONG tag, ULONG priority)
+{
+    (void)tag; (void)priority;
+    return (type & 1) ? WkRtlAllocate(bytes) : WkSvcAllocate(bytes);
+}
+
 /* ------------------------------------------------------------------ */
 /* The processor                                                       */
 /* ------------------------------------------------------------------ */
@@ -135,6 +234,8 @@ static ULONG NTAPI exSetTimerResolution(ULONG desired, BOOLEAN set)
 
 static PVOID NTAPI mmLockPagableDataSection(PVOID address) { return address; }
 static VOID NTAPI mmUnlockPagableImageSection(PVOID section) { (void)section; }
+/* NT 4.0 and later lock a section again by the handle its lock gave; none is paged out here. */
+static VOID NTAPI mmLockPagableSectionByHandle(PVOID section) { (void)section; }
 static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
 /* Physical addresses above 4 GB are not used. wdm.h declares it extern
@@ -159,11 +260,34 @@ const WK_RTL_EXPORT WkSvcExports[] = {
     { "IoWMIAllocateInstanceIds", (void *)ioWMIAllocateInstanceIds },
     { "IoWMISuggestInstanceName", (void *)ioWMISuggestInstanceName },
     { "IoWMIWriteEvent", (void *)ioWMIWriteEvent },
+    { "IoWMIOpenBlock", (void *)ioWMIOpenBlock },
+    { "IoWMIQueryAllData", (void *)wmiNoBlock3 },
+    { "IoWMISetNotificationCallback", (void *)wmiNoBlock3 },
+    { "IoWMIHandleToInstanceName", (void *)wmiNoBlock3 },
+    { "IoWMIDeviceObjectToInstanceName", (void *)wmiNoBlock3 },
+    { "IoWMIQueryAllDataMultiple", (void *)wmiNoBlock4 },
+    { "IoWMIQuerySingleInstance", (void *)wmiNoBlock4 },
+    { "IoWMIQuerySingleInstanceMultiple", (void *)wmiNoBlock5 },
+    { "IoWMISetSingleInstance", (void *)wmiNoBlock5 },
+    { "IoWMISetSingleItem", (void *)wmiNoBlock6 },
+    { "IoWMIExecuteMethod", (void *)wmiNoBlock6 },
+    { "WmiTraceMessage", (void *)wmiTraceMessage },
+    { "WmiTraceMessageVa", (void *)wmiTraceMessageVa },
+    { "WmiQueryTraceInformation", (void *)wmiQueryTraceInformation },
+    { "ExVerifySuite", (void *)exVerifySuite },
+    { "MmIsDriverVerifying", (void *)mmIsDriverVerifying },
+    { "MmIsVerifierEnabled", (void *)mmIsVerifierEnabled },
+    { "MmAddVerifierThunks", (void *)mmAddVerifierThunks },
+    { "MmProtectMdlSystemAddress", (void *)mmProtectMdlSystemAddress },
+    { "KeGetRecommendedSharedDataAlignment", (void *)keGetRecommendedSharedDataAlignment },
+    { "RtlPrefetchMemoryNonTemporal", (void *)rtlPrefetchMemoryNonTemporal },
+    { "ExAllocatePoolWithTagPriority", (void *)exAllocatePoolWithTagPriority },
     { "KeSaveFloatingPointState", (void *)keSaveFloatingPointState },
     { "KeRestoreFloatingPointState", (void *)keRestoreFloatingPointState },
     { "ExSetTimerResolution", (void *)exSetTimerResolution },
     { "MmLockPagableDataSection", (void *)mmLockPagableDataSection },
     { "MmUnlockPagableImageSection", (void *)mmUnlockPagableImageSection },
+    { "MmLockPagableSectionByHandle", (void *)mmLockPagableSectionByHandle },
     { "MmPageEntireDriver", (void *)mmPageEntireDriver },
     { "MmResetDriverPaging", (void *)mmResetDriverPaging },
     { "Mm64BitPhysicalAddress", (void *)&mm64BitPhysicalAddress },

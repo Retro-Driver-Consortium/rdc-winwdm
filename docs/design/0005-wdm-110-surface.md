@@ -52,7 +52,7 @@ The two shared files export tables of names and addresses (`WK_RTL_EXPORT`), whi
 - **WMI:** nothing on these systems collects data. `IoWMIAllocateInstanceIds` gives numbers per GUID and never twice, its records in memory that is never paged and nothing of the caller's touched under the lock, which on NT is a spin lock; `IoWMISuggestInstanceName` gives the device's description, the link, or both joined by `_`; `IoWMIWriteEvent` fails, which leaves the event the caller's.
 - **`KeSaveFloatingPointState` refuses** (`STATUS_ILLEGAL_FLOAT_CONTEXT`) on the VMM backend and on NT 3.1 to 3.51; NT 4.0 exports its own. A driver must look at the answer (question 43).
 - **`ExSetTimerResolution`** answers the clock's period and changes nothing.
-- **Paging:** a hosted image is never paged: the sections lock and unlock at no cost, `MmPageEntireDriver` gives back its argument (the host's, as found, gave none).
+- **Paging:** a hosted image is never paged: the sections lock and unlock at no cost (`MmLockPagableSectionByHandle` too, which NT 3.1 and 3.5 and Windows 95 lack and the shared service table supplies), `MmPageEntireDriver` gives back its argument (the host's, as found, gave none).
 - **Power:** no system sleep: `PoRegisterSystemState` gives a handle, `PoSetSystemState` does nothing, `ZwPowerInformation` answers `STATUS_NOT_IMPLEMENTED`.
 - **`Mm64BitPhysicalAddress`** is FALSE: addresses above 4 GB are not used.
 
