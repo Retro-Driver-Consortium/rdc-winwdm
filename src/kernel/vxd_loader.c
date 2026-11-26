@@ -253,8 +253,8 @@ PVOID WkLoaderLookup(const char *module, const char *name)
     /* The opt-in's approximations, after the stage-2 tables and with the
      * option alone (record 0042, section 3.4). */
     {
-        const WK_EXPORT *x = WkPlat31ApproximateTable(WkPlat31WdmOptedIn(), WkApproximateExports);
-        for (; x && x->Name; ++x) if (same(x->Name, name)) return x->Address;
+        PVOID a = WkApproximateLookup(WkPlat31WdmOptedIn(), name);
+        if (a) return a;
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;

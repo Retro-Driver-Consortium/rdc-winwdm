@@ -8,7 +8,7 @@ What step 1 of design record 0042 built (section 3, the option on Windows 95), w
 
 - **The setting.** `[WINWDM] WdmApproximate=1` in `SYSTEM.INI`, beside `WdmMaxLevel`, read once at `Device_Init` by `WkPlat31ReadCaps` (`src/kernel/vxd_plat31.c`) through the pure `WkVerCapOptInIni` (`src/include/wkvercap.h`): `1` opts in, no entry and `0` are the default, any other text is ignored and logged; on Windows 3.x the entry is ignored with a log line. `WkPlat31WdmOptedIn` exposes it.
 - **The level.** `WK_WDM_IMPLEMENTED_OPTED` (`src/kernel/vxd_host.h`) is 0x120; `WkPlat31WdmImplemented(optedIn)`, pure, gives it with the option and `WK_WDM_IMPLEMENTED` without, and is the `implemented` argument of `WkVerCapFromText` and the ceiling of `WkIoSetReportedLevel` (`src/kernel/vxd_hio.c`). `WdmMaxLevel` stays a ceiling; the log names the level reported here.
-- **The approximation table.** `WkApproximateExports` (`src/kernel/vxd_approx.c`): `ExSystemTimeToLocalTime` and `ExLocalTimeToSystemTime` as the identity (the VMM's system time is the CMOS clock's local time), and `ExIsProcessorFeaturePresent` over the shared core `WkCpuFeature` (`src/kernel/wdmcpu.c`, `wdmcpu.h`) from CPUID and CR4 gathered once by a NASM helper (`src/kernel/vxd_plat.asm`). The loader's resolver (`src/kernel/vxd_loader.c`) reads it after the stage-2 tables, through the pure `WkPlat31ApproximateTable`, with the option alone.
+- **The approximation table.** `WkApproximateExports` (`src/kernel/vxd_approx.c`): `ExSystemTimeToLocalTime` and `ExLocalTimeToSystemTime` as the identity (the VMM's system time is the CMOS clock's local time), and `ExIsProcessorFeaturePresent` over the shared core `WkCpuFeature` (`src/kernel/wdmcpu.c`, `wdmcpu.h`) from CPUID and CR4 gathered once by a NASM helper (`src/kernel/vxd_plat.asm`). The loader's resolver (`src/kernel/vxd_loader.c`) asks it after the stage-2 tables by one call of `WkApproximateLookup` (`vxd_approx.c`), which answers only with the option; that one call is read by the build, not host-tested.
 - **The driver host.** Its `exIsProcessorFeaturePresent` (`src/host/hkernel2.c`) now calls the shared core, reading the leaves and CR4 as before but the extended leaf and CR4 added; its answers for the base features are unchanged.
 - **The gate.** In `wdm120-state.csv` the 13 VMM rows not exact carry `option` (10 partial, 3 missing; `ExAllocatePoolWithTagPriority` and `RtlHashUnicodeString` moved from exact to partial). `wdm_level_surface.py levelcheck` reads `WK_WDM_IMPLEMENTED_OPTED` and holds it at 0x120 only if the surface check passes over the VMM tables with `WkApproximateExports` and every VMM row is exact or carries `option`; `WK_WDM_IMPLEMENTED` at 0x120 still needs every row exact.
 - **Setup.** The Explorer installer's unselected section `Report WDM 1.20 (approximate)` (`src/installer/desktop.nsi`) is offered on Windows 95 as on NT 4.0; there it writes `WdmApproximate=1` into `SYSTEM.INI`'s `[WINWDM]` and records `WdmApproximate` = 1 in the kit's key, and the uninstaller removes the INI entry only under the key's record, before the key. `check_nsis.py` holds the INI write to the section's code and the removal to the key's test.
@@ -18,14 +18,15 @@ What step 1 of design record 0042 built (section 3, the option on Windows 95), w
 
 - `vercap_test`: `WkVerCapOptInIni`'s forms: NULL, `0`, `1`, and the ignored texts, each with its note.
 - `vmm_plat31_test`: the entry `1`, absent, `0` and other text on Windows 95 and on Windows 3.x (the last two ignored and logged); `WkPlat31WdmImplemented` both ways; `WkPlat31ApproximateTable` both ways; `WdmMaxLevel` 1.20, 1.10 and 1.0 with and without the option.
-- `vmm_hio_test`: `WkIoSetReportedLevel` now clamps to `WK_WDM_IMPLEMENTED_OPTED`, so 1.10 and 1.20 pass where before they were held to 1.0.
+- `vmm_hio_test`: `WkIoSetReportedLevel` clamps to the level implemented for the start, which its caller gives (`WkPlat31WdmImplemented` of the option): 1.20 asked without the option gives 1.0, and with it 1.10 and 1.20 pass.
+- `vmm_approx_test`: `WkApproximateLookup` answers nothing without the option; with it the three names, each called through the address returned: the time conversions the identity, the processor features from the gathered leaves and CR4, gathered once.
 - `wdmcpu_test`: each `PF_` feature over a fake CPUID/CR4 info; the SSE forms and PAE by CR4, 3DNow by the extended leaf, the errata always false, a NULL info.
 - `wdm_level_surface.py` selftest: the opted VMM constant passing with option rows and failing with a row unmarked and when an approximation name is taken out of the table.
 - `nsis_option_test.py` and `tests/test-check-nsis.py`: the section's code writing the `SYSTEM.INI` entry, the compiled reader holding the write to the section, and the uninstaller's removal under the kit's record and before the key.
 
 ## 3. Altered copies
 
-Each is a copy of `src` (and `tests` for the last two) with one change, its one test run under a 60 s bound; caught when the run fails. 10 of 10 caught. Rows 6 to 8 were caught by the self-test's own checks; the installer's rows by `tests/test-check-nsis.py`, which holds `check_nsis.py`'s source checks.
+Each is a copy of `src` (and `tests` for the last two) with one change, its one test run under a 60 s bound; caught when the run fails. 14 of 14 caught (rows 9 and 10 run again on the source check as it now stands). Rows 6 to 8 were caught by the self-test's own checks; the installer's rows by `tests/test-check-nsis.py`, which holds `check_nsis.py`'s source checks.
 
 | # | test | alteration | Caught |
 |---|---|---|---|
@@ -39,6 +40,10 @@ Each is a copy of `src` (and `tests` for the last two) with one change, its one 
 | 8 | wdm_level_surface.py selftest | an approximation name taken out of the table | check |
 | 9 | tests/test-check-nsis.py | the INI write outside the section | check |
 | 10 | tests/test-check-nsis.py | the uninstaller removing the INI entry without the key's record | check |
+| 11 | vmm_approx_test | the approximations answered without the option | check |
+| 12 | vmm_hio_test | the setter's ceiling the opted level whatever the start | check |
+| 13 | tests/test-check-nsis.py | the uninstaller's comparison taken as any StrCmp | check |
+| 14 | tests/test-check-nsis.py | the INI write's Windows 95 block not checked | check |
 
 ## 4. Not run, and owed
 

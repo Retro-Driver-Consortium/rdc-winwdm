@@ -244,20 +244,40 @@ def approximate_source(text):
         faults.append("no approximate WDM section in the source")
     else:
         body = section.group(1)
-        if 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"' not in body:
-            faults.append("the Windows 95 INI write is not in the option section")
-        if '${If} ${IsWin95}' not in body:
-            faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
+        write = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
+        if body.count(write) != 1 or text.count(write) != 1:
+            faults.append("the Windows 95 INI write is not in the option section, once")
+        else:
+            # The write inside the Windows 95 block: its If before it with
+            # no EndIf between, and the block's EndIf after it.
+            at = body.find(write)
+            guard = body.rfind('${If} ${IsWin95}', 0, at)
+            if guard < 0 or '${EndIf}' in body[guard:at] or '${EndIf}' not in body[at:]:
+                faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:
         faults.append("no Uninstall section in the source")
     else:
         body = uninstaller.group(1)
-        read = body.find('ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"')
-        test = body.find('StrCmp $0 1')
-        delete = body.find('DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"')
-        if read < 0 or delete < 0 or not (read < test < delete):
+        # The removal as one block, each line in turn: the key's record read,
+        # its absence and any value but 1 both jumping past the delete to the
+        # one label after it.
+        lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
+        delete = 'DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"'
+        block = ['ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"', None, None, delete, None]
+        ok = False
+        if lines.count(delete) == 1:
+            i = lines.index(delete)
+            if i >= 3 and i + 1 < len(lines):
+                read, errors, compare, label = lines[i - 3], lines[i - 2], lines[i - 1], lines[i + 1]
+                m = re.fullmatch(r'(\w+):', label)
+                if m:
+                    target = m.group(1)
+                    ok = (read == block[0] and errors == 'IfErrors ' + target and
+                          compare == 'StrCmp $0 1 0 ' + target)
+        if not ok:
             faults.append("the uninstaller's removal is not under the kit key's record")
+        delete = body.find(delete)
         if body.find('DeleteRegKey HKLM "${ARP}"') < delete:
             faults.append("the uninstaller removes the key before the INI entry")
     return faults

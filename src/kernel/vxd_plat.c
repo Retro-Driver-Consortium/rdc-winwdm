@@ -598,7 +598,7 @@ int WK_CDECL WkStage2Init(void)
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
-    WkIoSetReportedLevel(WkPlat31WdmLevel());
+    WkIoSetReportedLevel(WkPlat31WdmLevel(), WkPlat31WdmImplemented(WkPlat31WdmOptedIn()));
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;

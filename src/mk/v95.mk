@@ -96,6 +96,9 @@ build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c kernel/wdmsd.c host/hmathc.c
 CHECK_TESTS += build/wdmcpu_test
 build/wdmcpu_test: qa/wdmcpu_test.c kernel/wdmcpu.c kernel/wdmcpu.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+CHECK_TESTS += build/vmm_approx_test
+build/vmm_approx_test: qa/vmm_approx_test.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/wdmcpu.h kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 

@@ -42,3 +42,16 @@ const WK_EXPORT WkApproximateExports[] = {
     { "ExIsProcessorFeaturePresent", (PVOID)exIsProcessorFeaturePresent },
     { NULL, NULL }
 };
+
+/* The loader's lookup in the table above, only with the option (record
+ * 0042, section 3.4): NULL without it, and NULL for a name not there. */
+PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name)
+{
+    const WK_EXPORT *x;
+    for (x = optedIn ? WkApproximateExports : NULL; x && x->Name; ++x) {
+        const char *a = x->Name, *b = name;
+        while (*a && *a == *b) { ++a; ++b; }
+        if (*a == *b) return x->Address;
+    }
+    return NULL;
+}
