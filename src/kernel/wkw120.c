@@ -73,6 +73,13 @@ NTSTATUS NTAPI ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBU
  * exercise the three initialization states. */
 volatile LONG WkW120State;
 volatile NTSTATUS WkW120InitStatus;
+
+/* Every read of the state and of the published snapshot is an interlocked
+ * operation that changes nothing (record 0042, section 4.9). */
+static LONG WkW120ReadState(void)
+{
+    return WK_CMPXCHG(&WkW120State, 0, 0);
+}
 static PVOID WkW120SystemLookup;        /* the 2000 stub's MmGetSystemRoutineAddress */
 static ULONG WkW120Options;             /* WkW120SetOptions's value, kept only */
 /* The registered names and count, published to the lookup as one snapshot
@@ -80,6 +87,10 @@ static ULONG WkW120Options;             /* WkW120SetOptions's value, kept only *
 typedef struct { const WK_W120_REGISTERED *Names; ULONG Count; } WK_W120_REGISTERED_SNAPSHOT;
 static WK_W120_REGISTERED_SNAPSHOT WkW120Registered;
 static void *volatile WkW120RegisteredPtr;
+static void *WkW120ReadPtr(void *volatile *p)
+{
+    return (void *)WK_CMPXCHG(p, 0, 0);
+}
 static ULONG WkW120Suites;              /* the 2000 ProductSuite bits */
 static KSPIN_LOCK WkW120SvcLock;        /* wdmsvc.c's spin lock */
 static FAST_MUTEX WkW120SdMutex;        /* wdmsd.c's fast mutex */
@@ -258,8 +269,10 @@ static PIO_WORKITEM NTAPI W120_IoAllocateWorkItem(PDEVICE_OBJECT device)
     WK_W120_WORK *work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*work), WK_W120_TAG);
     if (!work)
         return NULL;
+    /* ExInitializeWorkItem's three stores (it is a macro of the kit). */
     work->Item.WorkerRoutine = WkW120Work;
     work->Item.Parameter = work;
+    work->Item.List.Flink = NULL;
     work->Routine = NULL;
     work->Context = NULL;
     work->Device = device;
@@ -399,6 +412,7 @@ static NTSTATUS NTAPI W120_IoReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT
         return STATUS_INSUFFICIENT_RESOURCES;
     report->Item.WorkerRoutine = WkW120Report;
     report->Item.Parameter = report;
+    report->Item.List.Flink = NULL;
     report->Device = device;
     report->Callback = callback;
     report->Context = context;
@@ -470,9 +484,10 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
 }
 
 /* 4.2: ZwCreateEvent with OBJ_OPENIF and ObReferenceObjectByHandle for
- * ExEventObjectType, the event created signaled; the handle is the caller's
- * to close and the object pointer the caller's to dereference, the handle
- * closed only when the reference fails. */
+ * ExEventObjectType, the event created signaled; the reference is given back
+ * at once, the open handle keeping the event, which the caller ends by
+ * closing the handle; the handle closed here only when the reference
+ * fails. */
 static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
     OBJECT_ATTRIBUTES attributes;
@@ -489,6 +504,7 @@ static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOO
         ZwClose(*handle);
         return NULL;
     }
+    ObfDereferenceObject(event);
     return event;
 }
 
@@ -519,10 +535,18 @@ static PVOID NTAPI W120_MmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE m
             KeBugCheckEx(0x3F, 0, 0, 0, 0);     /* NO_MORE_SYSTEM_PTES, as a failed map */
         return NULL;
     }
-    /* With BugCheckOnFailure the system's own map bug checks on failure:
-     * the caller's flags are left as they are. */
-    if (bugcheck)
+    /* A user mapping is the system's own, its failure raised as the
+     * system raises it; MDL_MAPPING_CAN_FAIL is a kernel mapping's. */
+    if (mode != KernelMode)
         return MmMapLockedPages(mdl, mode);
+    /* With BugCheckOnFailure the caller's flags are left as they are and a
+     * map that fails anyway (the caller's own bit set) bug checks. */
+    if (bugcheck) {
+        mapped = MmMapLockedPages(mdl, mode);
+        if (!mapped)
+            KeBugCheckEx(0x3F, 0, 0, 0, 0);     /* NO_MORE_SYSTEM_PTES */
+        return mapped;
+    }
     setBit = (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL) == 0;
     if (setBit)
         mdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
@@ -657,7 +681,7 @@ static PVOID WkW120LookupCommon(PCUNICODE_STRING name)
 static PVOID WkW120LookupRegistered(PCUNICODE_STRING name)
 {
     const WK_W120_REGISTERED_SNAPSHOT *snapshot =
-        (const WK_W120_REGISTERED_SNAPSHOT *)WK_LOAD_PTR(&WkW120RegisteredPtr);
+        (const WK_W120_REGISTERED_SNAPSHOT *)WkW120ReadPtr(&WkW120RegisteredPtr);
     ULONG i;
     if (!snapshot)
         return NULL;
@@ -685,7 +709,13 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
         return found;
     } else {
         PVOID (NTAPI *system)(PUNICODE_STRING) = (PVOID (NTAPI *)(PUNICODE_STRING))WkW120SystemLookup;
-        PVOID found = system(name);
+        PVOID found;
+        /* The lookup's own name is the supplement's (record 0039, section
+         * 3.4: an override before the system's names), so that a driver
+         * that keeps the answer keeps the supplement's names too. */
+        if (WkW120NameIs(name, "MmGetSystemRoutineAddress"))
+            return (PVOID)W120_MmGetSystemRoutineAddress;
+        found = system(name);
         if (!found)
             found = WkW120LookupOwn2000(name);
         return found;
@@ -898,7 +928,7 @@ static void WkW120TakeGuard(void)
 VOID NTAPI WkW120SetSystemLookup(PVOID routine)
 {
     WkW120TakeGuard();
-    if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN)
+    if (WkW120ReadState() == WK_W120_NOT_BEGUN)
         WkW120SystemLookup = routine;
     WK_STORE(&WkW120Guard, 0);
 }
@@ -906,7 +936,7 @@ VOID NTAPI WkW120SetSystemLookup(PVOID routine)
 VOID NTAPI WkW120SetOptions(ULONG options)
 {
     WkW120TakeGuard();
-    if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN)
+    if (WkW120ReadState() == WK_W120_NOT_BEGUN)
         WkW120Options = options;
     WK_STORE(&WkW120Guard, 0);
 }
@@ -938,12 +968,12 @@ NTSTATUS NTAPI WkW120Initialize(void)
     ULONG options = 0;
     LARGE_INTEGER delay;
     for (;;) {
-        LONG state = WK_LOAD(&WkW120State);
+        LONG state = WkW120ReadState();
         if (state == WK_W120_DONE)
             return WkW120InitStatus;
         if (state == WK_W120_NOT_BEGUN) {
             WkW120TakeGuard();
-            state = WK_LOAD(&WkW120State);
+            state = WkW120ReadState();
             if (state == WK_W120_DONE) {
                 WK_STORE(&WkW120Guard, 0);
                 return WkW120InitStatus;

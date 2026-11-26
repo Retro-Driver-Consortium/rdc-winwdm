@@ -36,11 +36,16 @@ static int failures, checks;
 static void bump(void *object, long n) { ((long *)object)[-1] += n; }
 static long refs(void *object) { return ((long *)object)[-1]; }
 
+static int poolPoison;                  /* fresh pool filled with a pattern */
 PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag)
 {
+    void *p;
     (void)type;
     (void)tag;
-    return calloc(1, bytes);
+    p = malloc(bytes ? bytes : 1);
+    if (p && poolPoison) memset(p, 0xa5, bytes);
+    else if (p) memset(p, 0, bytes);
+    return p;
 }
 VOID ExFreePool(PVOID block)
 {
@@ -64,6 +69,7 @@ static int queuedCount;
 VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
 {
     (void)type;
+    CHECK(item->List.Flink == NULL);        /* ExInitializeWorkItem's NULL */
     queued = *item;
     ++queuedCount;
 }
@@ -170,6 +176,7 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
 static POBJECT_TYPE anyObjectType;    /* the object type ExEventObjectType names */
 POBJECT_TYPE *ExEventObjectType = &anyObjectType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
+static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
 static int closedCount;
 NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
@@ -182,7 +189,8 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     (void)info;
     if (!NT_SUCCESS(refStatus))
         return refStatus;
-    *object = (PVOID)0x5000;
+    *object = (PVOID)&eventObject[1];
+    ++eventObject[0];
     return STATUS_SUCCESS;
 }
 NTSTATUS ZwClose(HANDLE handle)
@@ -229,6 +237,8 @@ VOID ExAcquireFastMutex(PFAST_MUTEX mutex)
     }
 }
 VOID ExReleaseFastMutex(PFAST_MUTEX mutex) { (void)mutex; }
+static int bugChecks;                   /* counted, the call returning, when allowed */
+static int bugCheckAllowed;
 VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
 {
     (void)code;
@@ -236,6 +246,7 @@ VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d
     (void)b;
     (void)c;
     (void)d;
+    if (bugCheckAllowed) { ++bugChecks; return; }
     abort();
 }
 NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
@@ -479,6 +490,7 @@ static void workItem(void)
     typedef VOID (NTAPI *QUEUE)(PIO_WORKITEM, PIO_WORKITEM_ROUTINE, WORK_QUEUE_TYPE, PVOID);
     typedef VOID (NTAPI *FREE)(PIO_WORKITEM);
     PIO_WORKITEM item;
+    poolPoison = 1;                     /* the item's fields the code sets, read */
     item = ((ALLOC)form("IoAllocateWorkItem"))(device);
     CHECK(item != NULL && refs(device) == 1);
     workRan = 0;
@@ -501,6 +513,7 @@ static void workItem(void)
     CHECK(refs(device) == 2);
     queued.WorkerRoutine(queued.Parameter);
     CHECK(workFreeRan && workFreeDevice == device && refs(device) == 0);
+    poolPoison = 0;
     freeDevice(device);
 }
 
@@ -601,6 +614,7 @@ static void report(void)
     reportContext = NULL;
     reportSeen = NULL;
     reportSeenSize = 0;
+    poolPoison = 1;
     CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, &notification, reportCallback, (PVOID)0x22) == STATUS_SUCCESS);
     CHECK(refs(device) == 1);
     queued.WorkerRoutine(queued.Parameter);
@@ -613,6 +627,7 @@ static void report(void)
     CHECK(refs(device) == 1);
     queued.WorkerRoutine(queued.Parameter);
     CHECK(refs(device) == 0);
+    poolPoison = 0;
     freeDevice(device);
 }
 
@@ -702,6 +717,19 @@ static void mapSpecifyCache(void)
     mappedVa = NULL;
     CHECK(map(&mdl, KernelMode, MmCached, NULL, FALSE, NormalPagePriority) == NULL);
     CHECK((mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0);
+    /* A user mapping is the system's own: the kernel mapping's bit is not
+     * touched. */
+    mdl.MdlFlags = 0;
+    CHECK(map(&mdl, UserMode, MmCached, NULL, FALSE, NormalPagePriority) == NULL);
+    CHECK((mappedFlagsSeen & MDL_MAPPING_CAN_FAIL) == 0 && (mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0);
+    /* BugCheckOnFailure with the caller's own bit set: a NULL map bug
+     * checks. */
+    mdl.MdlFlags = MDL_MAPPING_CAN_FAIL;
+    bugChecks = 0;
+    bugCheckAllowed = 1;
+    CHECK(map(&mdl, KernelMode, MmCached, NULL, TRUE, NormalPagePriority) == NULL);
+    bugCheckAllowed = 0;
+    CHECK(bugChecks == 1);
     /* With BugCheckOnFailure the system's map is given the caller's flags,
      * MDL_MAPPING_CAN_FAIL not added. */
     mdl.MdlFlags = 0;
@@ -720,11 +748,13 @@ static void events(void)
     closedCount = 0;
     createdType = 0;
     createdState = FALSE;
+    eventObject[0] = 0;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
-    CHECK(event == (PKEVENT)0x5000 && handle == (HANDLE)0x77);
+    CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
+    CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
-    CHECK(event == (PKEVENT)0x5000 && handle == (HANDLE)0x77);
+    CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */
     createStatus = STATUS_UNSUCCESSFUL;
@@ -780,6 +810,58 @@ static const WCHAR sCommon[] = { 'E', 'x', 'F', 'r', 'e', 'e', 'P', 'o', 'o', 'l
 static const WCHAR sReg[] = { 'R', 'e', 'g', 'N', 'a', 'm', 'e', 0 };
 static const WCHAR sReg2[] = { 'A', 'n', 'o', 't', 'h', 'e', 'r', 'R', 'e', 'g', 0 };
 static const WCHAR sAbsent[] = { 'N', 'o', 't', 'T', 'h', 'e', 'r', 'e', 0 };
+
+static const WCHAR sNative[] = { 'K', 'e', 'N', 'a', 't', 'i', 'v', 'e', 0 };
+static const WCHAR sLookup[] = { 'M', 'm', 'G', 'e', 't', 'S', 'y', 's', 't', 'e', 'm',
+    'R', 'o', 'u', 't', 'i', 'n', 'e', 'A', 'd', 'd', 'r', 'e', 's', 's', 0 };
+static int systemLookups;
+static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
+{
+    ULONG i;
+    ++systemLookups;
+    for (i = 0; sNative[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sNative[i]; ++i)
+        ;
+    if (!sNative[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x8800;
+    return NULL;
+}
+
+/* The 2000 path: the system's names first, then the supplement's 2000
+ * names, an unknown name NULL, and the lookup's own name the supplement's
+ * without asking the system. */
+static void lookup2000(void)
+{
+    typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
+    LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
+    UNICODE_STRING native, absent, self;
+    ULONG i;
+    int seen = 0;
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    RtlInitUnicodeString(&native, sNative);
+    RtlInitUnicodeString(&absent, sAbsent);
+    RtlInitUnicodeString(&self, sLookup);
+    CHECK(lookup(&native) == (PVOID)0x8800);
+    CHECK(lookup(&absent) == NULL);
+    systemLookups = 0;
+    CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
+    for (i = 0; i < WkW120Count && !seen; ++i)
+        if (WkW120Table[i].In2000) {
+            WCHAR wide[64];
+            UNICODE_STRING own;
+            ULONG j;
+            for (j = 0; WkW120Table[i].Name[j] && j < 63; ++j)
+                wide[j] = (WCHAR)WkW120Table[i].Name[j];
+            wide[j] = 0;
+            RtlInitUnicodeString(&own, wide);
+            CHECK(lookup(&own) == W120Target[i] && W120Target[i] != NULL);
+            seen = 1;
+        }
+    CHECK(seen);
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+}
 
 static void lookup(void)
 {
@@ -878,6 +960,7 @@ int main(void)
     forwardSync();
     sdLock();
     lookup();
+    lookup2000();
     initStates();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
