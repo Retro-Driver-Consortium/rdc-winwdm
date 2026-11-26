@@ -94,6 +94,23 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.sentinel(), CALLER)
         self.assertEqual(self.children(), [])
 
+    def test_two_trailing_blocks_are_the_uninstaller(self):
+        # NSIS 3.x appends the uninstaller as a deflated block then a stored
+        # one; the reader accepts any number of trailing uninstaller blocks.
+        def compile_(makensis, scratch, defines, script):
+            data = (b"\xef\xbe\xad\xde" + b"NullsoftInst" + b"\0" * 8
+                    + struct.pack("<I", 0x80000000 | len(deflate(b"ABCD"))) + deflate(b"ABCD")
+                    + struct.pack("<I", 0x80000000 | len(deflate(b"body"))) + deflate(b"body")
+                    + struct.pack("<I", len(b"\xef\xbe\xad\xdeNullsoftInst")) + b"\xef\xbe\xad\xdeNullsoftInst")
+            out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
+            with open(out, "wb") as f:
+                f.write(data)
+            return 0, LOG % (len(deflate(b"ABCD")), 4)
+        cn.compile = compile_
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("check_nsis: passed", out)
+
     def test_a_failing_check_keeps_the_callers_files(self):
         cn.compile = lambda makensis, scratch, defines, script: (3, "fake makensis: refused\n")
         code, out = self.run_check()
@@ -130,7 +147,7 @@ class Scratch(unittest.TestCase):
 
     def test_dummy_inputs_include_all_wpa_programs(self):
         cn.dummy_inputs(self.build)
-        for name in ("WKWPA.EXE", "WKWPASVC.EXE", "WPADET.EXE"):
+        for name in ("WKWPA.EXE", "WKWPASVC.EXE", "WPADET.EXE", "WKNWPAP.SYS", "WKNWPA.VXD"):
             with open(os.path.join(self.build, name), "rb") as f:
                 self.assertEqual(f.read(), ("dummy input " + name).encode("ascii"))
 

@@ -24,9 +24,22 @@ Run from src/, as make check runs it. The checks:
    desktop.nsi's NDIS section and build_gui.py's staging name the same
    files; desktop.nsi writes the host under a staged name and moves it with
    Rename to the system's DRIVERS folder on NT and beside WINWDM.386 on
-   Windows 95;
+   Windows 95, and on Windows 2000 writes the NDIS 5.1 loader stubs
+   WKN51.SYS and WKN51U.SYS under staged names and moves them to the
+   system's DRIVERS folder (record 0044, question 466);
    its uninstaller and its NdisCleanup delete by name every file its NDIS
-   section packs.
+   section packs. On Windows 2000 the adoption named by /NDIS51=SERVICE and
+   its record are one transaction (a failed record undoes the adoption), the
+   uninstaller releases the recorded miniport and stops when that release
+   fails, and the stubs are deleted only when HOSTCTL ndis51 inuse finds no
+   adopted service left.
+4. The supplicant's NDIS-layer requirement: wpasetup.nsi's setup and
+   desktop.nsi's WPA component, /WPA option and selection callback require
+   the kit's NDIS layer only on Windows 95 and NT 4.0, where the protocol
+   door is in WKNDIS.SYS; on 98, ME and 2000, whose door is its own file in
+   the kit's NDIS folder, they require only the kit, so each gate skips the
+   NDIS-layer check there and keeps it under ElseIf for NT and Windows 95,
+   never a bare IsNT or Else.
 
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
@@ -49,6 +62,8 @@ FILES = {
     "node": "ndis/wkndisnode.c",
     "install": "gui/install.c",
     "nsi": "installer/desktop.nsi",
+    "wpasetup": "installer/wpasetup.nsi",
+    "wknwpap": "ndis/wknwpap.inf",
     "gui": "installer/build_gui.py",
 }
 OPTIONS = ("WKNDIS3", "WKNDIS31")
@@ -215,6 +230,64 @@ def deleted(block):
             for m in re.finditer(r'^\s*Delete\s+(?:/REBOOTOK\s+)?"([^"]+)"', block, re.M)}
 
 
+def has(text, *tokens):
+    """Whether text holds the tokens in order, only whitespace between them."""
+    return re.search(r"\s+".join(re.escape(t) for t in tokens), text) is not None
+
+
+def check_supplicant_gates(t, fail):
+    # The protocol door is in WKNDIS.SYS on Windows 95 and NT 4.0, so the
+    # kit's NDIS layer is required only there; on 98, ME and 2000 the door is
+    # its own file in the kit's NDIS folder and only the kit is required. The
+    # standalone setup's gate, the desktop component's gate and the desktop's
+    # /WPA option must skip the NDIS-layer check on 98, ME and 2000 and keep
+    # it under ElseIf for NT and Windows 95, never a bare IsNT (which takes
+    # 2000) or a bare Else (which takes 98 and ME); the selection callback
+    # clears WPA only where the NDIS layer is required.
+    wpa = nsi_block(t["wpasetup"], "kit_found:", "ready:")
+    nsi = nsi_block(t["nsi"], 'Section /o "WPA and WPA2', "wpa_ready:")
+    option = nsi_block(t["nsi"], "Function WpaOption", "FunctionEnd")
+    for name, gate, jump in (("wpasetup.nsi", wpa, "Goto ready"),
+                             ("desktop.nsi", nsi, "Goto wpa_ready"),
+                             ("desktop.nsi WpaOption", option, "Goto select")):
+        if not has(gate, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
+                   "${OrIf}", "${IsWin2000}", jump):
+            fail("%s: 98, ME and 2000 do not skip the NDIS-layer check" % name)
+        if not has(gate, "${ElseIf}", "${IsNT}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsNT" % name)
+        if not has(gate, "${ElseIf}", "${IsWin95}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsWin95" % name)
+        if has(gate, "${If}", "${IsNT}"):
+            fail("%s: the NDIS layer is required on 2000 (bare IsNT)" % name)
+        if has(gate, "${Else}", "IfFileExists"):
+            fail("%s: the NDIS layer is required on 98 and ME (bare Else)" % name)
+    change = nsi_block(t["nsi"], "Function .onSelChange", "FunctionEnd")
+    if not has(change, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
+               "${OrIf}", "${IsWin2000}", "Goto"):
+        fail("desktop.nsi .onSelChange: 98, ME and 2000 clear WPA when NDIS is unticked")
+    # On 2000 the standalone's removal refuses while the protocol door is
+    # registered, an instance of the NetTrans class whose ComponentId is
+    # WKNWPAP, never by its file, which may outlive the protocol until the
+    # system restarts; an unreadable class key refuses; the door's INF removes
+    # its service and file with the protocol.
+    door = nsi_block(t["wpasetup"], "${If} ${IsWin2000}", "${ElseIf} ${IsWin98}")
+    door = door[:door.find("${ElseIf}")] if "${ElseIf}" in door else door
+    if "WKNWPAP.SYS" in door:
+        fail("wpasetup.nsi: the 2000 door's removal guard reads its file")
+    if not has(door, "EnumRegKey", "$2", "HKLM", '"${NETTRANS}"', "$1", "IfErrors", "door_installed",
+               "StrCmp", "$2", '""', "door_clear"):
+        fail("wpasetup.nsi: the 2000 door's guard does not walk the NetTrans class to its end")
+    if not has(door, "ReadRegStr", "$3", "HKLM", '"${NETTRANS}\\$2"', '"ComponentId"',
+               "StrCmp", "$3", '"WKNWPAP"', "door_installed"):
+        fail("wpasetup.nsi: the 2000 door's guard does not match its ComponentId")
+    if "{4D36E975-E325-11CE-BFC1-08002BE10318}" not in nsi_block(t["wpasetup"], "!define NETTRANS", "\n"):
+        fail("wpasetup.nsi: NETTRANS is not the NetTrans class key")
+    if not has(t["wknwpap"], "[WKNWPAP.ndi.Remove]", "DelFiles", "=", "WKNWPAP.CopyFiles"):
+        fail("wknwpap.inf: the removal does not delete the door's file")
+    if not has(t["wknwpap"], "[WKNWPAP.ndi.Remove.Services]", "DelService", "=", "WKNWPAP"):
+        fail("wknwpap.inf: the removal does not delete the door's service")
+
+
 def check_installers(t, fail):
     m = re.search(r"ndisFiles\[\]=\{([^}]*)\}", t["install"])
     wizard = {x.strip().strip('"').upper() for x in m.group(1).split(",")} if m else set()
@@ -227,14 +300,78 @@ def check_installers(t, fail):
         fail("build_gui.py: stages %s" % sorted(staged))
     section = nsi_block(t["nsi"], 'Section /o "NDIS layer', "SectionEnd")
     cleanup = nsi_block(t["nsi"], "Function NdisCleanup", "FunctionEnd")
-    uninstall = nsi_block(t["nsi"], 'Section "Uninstall"', "SectionEnd")
-    uninstall = nsi_block(uninstall, "!ifdef WITH_NDIS", "!endif")
+    uninstall_all = nsi_block(t["nsi"], 'Section "Uninstall"', "SectionEnd")
+    uninstall = nsi_block(uninstall_all, "; The optional NDIS layer", "!endif")
+    w2k = nsi_block(section, "File /oname=WKN51.TMP", "${ElseIf}")
     nt = nsi_block(section, "File /oname=OEMSETUP.INF", "${Else}")
     w95 = nsi_block(section, "File /oname=WKNDIS95.INF", "${EndIf}")
+    if packed(w2k) != {"WKN51.TMP", "WKN51U.TMP"}:
+        fail("desktop.nsi: packs %s on Windows 2000" % sorted(packed(w2k)))
     if packed(nt) != NT_FOLDER | {"WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on NT" % sorted(packed(nt)))
     if packed(w95) != {"WKNDIS95.INF", "WKNDIS95.SYS", "WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on Windows 95" % sorted(packed(w95)))
+    if 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"' not in w2k:
+        fail("desktop.nsi: the Windows 2000 stub WKN51.SYS is not moved to System32\\Drivers")
+    if 'Rename "$INSTDIR\\NDIS\\WKN51U.TMP" "$SYSDIR\\drivers\\WKN51U.SYS"' not in w2k:
+        fail("desktop.nsi: the Windows 2000 stub WKN51U.SYS is not moved to System32\\Drivers")
+    # The adoption and its record are one transaction (record 0044, question
+    # 466): a miniport named by /NDIS51=SERVICE is adopted, its record is
+    # written for the uninstaller, and a failed record undoes the adoption.
+    adopt = nsi_block(section, 'ndis51 adopt "$Ndis51Service"', "ndis51_noadopt:")
+    if not adopt:
+        fail("desktop.nsi: the installer does not adopt the miniport named by /NDIS51=SERVICE")
+    if 'WriteRegStr HKLM "${ARP}" "Ndis51Service"' not in adopt:
+        fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
+    if 'ndis51 release "$Ndis51Service"' not in adopt:
+        fail("desktop.nsi: a failed record does not undo the adoption")
+    # The uninstaller releases the recorded miniport before anything is
+    # deleted, and a release that fails for a miniport still adopted keeps the
+    # kit. A miniport already released by hand leaves no WkNdis51Image under
+    # its Parameters, and only that absence is taken as released.
+    release = nsi_block(uninstall_all, 'ndis51 release "$0"', "ndis51_check:")
+    if not release:
+        fail("desktop.nsi: the uninstaller does not release the recorded miniport")
+    if 'StrCmp $1 0 ndis51_check' not in release:
+        fail("desktop.nsi: the uninstaller ignores a failed release")
+    if 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"' not in release:
+        fail("desktop.nsi: a failed release does not tell an already released miniport from a stuck one")
+    if 'StrCmp $2 "" ndis51_check' not in release:
+        fail("desktop.nsi: an already released miniport is not taken as released")
+    if 'Abort' not in release:
+        fail("desktop.nsi: a failed release does not stop the uninstall before it deletes the kit")
+    # The stubs are shared by adopted miniports the install may not have made,
+    # and an adoption made by hand is not recorded in the entry, so the
+    # uninstaller asks HOSTCTL ndis51 inuse to walk the services for
+    # WkNdis51Image (adopt writes it, release removes it) before anything is
+    # deleted: RegEnumKey and RegQueryValueEx tell a clean end and an absent
+    # value from a failure, which NSIS's EnumRegKey cannot. Exit 0 alone lets
+    # the stubs and the kit go; any other exit, or HOSTCTL failing to start,
+    # stops the uninstall before the entry, HOSTCTL.EXE and the stubs are
+    # deleted, so the user can release the rest and remove the kit again.
+    inuse = 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" ndis51 inuse\' $1'
+    if inuse not in uninstall_all:
+        fail("desktop.nsi: the uninstaller does not ask HOSTCTL ndis51 inuse")
+    if 'StrCmp $1 0 ndis51_scan_done' not in uninstall_all:
+        fail("desktop.nsi: an exit code other than 0 does not stop the uninstall")
+    if 'IfErrors ndis51_scan_keep' not in uninstall_all:
+        fail("desktop.nsi: HOSTCTL ndis51 inuse failing to start does not stop the uninstall")
+    keep = nsi_block(uninstall_all, "ndis51_scan_keep:", "ndis51_scan_done:")
+    if 'Abort' not in keep:
+        fail("desktop.nsi: an adopted miniport left does not stop the uninstall before it deletes the kit")
+    # The inuse scan runs before the entry is deleted, so a stop there leaves
+    # the kit able to recover.
+    entry = uninstall_all.find('DeleteRegKey HKLM "${ARP}"')
+    inuse_at = uninstall_all.find(inuse)
+    if inuse_at < 0 or entry < 0 or inuse_at > entry:
+        fail("desktop.nsi: the inuse scan does not run before the uninstall entry is deleted")
+    # The stubs are deleted only where the Ndis51 mark says this kit placed
+    # them, after the scan above found no adopted service left.
+    stubs = nsi_block(uninstall, '${If} $Ndis51Installed == 1', "${EndIf}")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in stubs:
+        fail("desktop.nsi: WKN51.SYS is not deleted only when the Ndis51 mark is set")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in stubs:
+        fail("desktop.nsi: WKN51U.SYS is not deleted only when the Ndis51 mark is set")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"' not in nt:
         fail("desktop.nsi: the NT host is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$INSTDIR\\WKNDIS.SYS"' not in w95:
@@ -250,9 +387,48 @@ def check_installers(t, fail):
         fail("desktop.nsi: NdisCleanup does not delete %s" % name)
 
 
+def check_host(t, fail):
+    """desktop.nsi's host service: the NT install takes back a mark left by
+    an earlier run and registers WDMHOST, accepting only an exit of 0 (made)
+    or 1 (already there). It records in $HostMade whether this run made the
+    service and marks it in the ARP key only then, and a failure after it is
+    made -- the mark write or NTSVC install -- jumps to the rollback, which
+    unregisters a service this run made. The uninstaller unregisters only a
+    service the ARP mark says this kit made."""
+    nsi = t["nsi"]
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0' not in nsi:
+        fail("desktop.nsi: the NT install does not register the host service")
+    if 'StrCmp $0 0 host_service_made' not in nsi or 'StrCmp $0 1 host_service_kept' not in nsi:
+        fail("desktop.nsi: the install accepts a host register exit other than 0 made or 1 already there")
+    if 'StrCpy $HostMade "0"' not in nsi or 'StrCpy $HostMade "1"' not in nsi:
+        fail("desktop.nsi: the install does not record whether this run made the host service")
+    if 'DeleteRegValue HKLM "${ARP}" "HostService"' not in nsi:
+        fail("desktop.nsi: a stale host-service mark is not taken back before registering")
+    if 'WriteRegStr HKLM "${ARP}" "HostService" "1"' not in nsi:
+        fail("desktop.nsi: a host service this kit made is not marked in the ARP key")
+    install = nsi_block(nsi, 'Section "WDM software driver and WINWDM Info"', "SectionEnd")
+    if 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback' not in install:
+        fail("desktop.nsi: a failed host-service mark write does not roll back the made service")
+    if 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback' not in install:
+        fail("desktop.nsi: a failed NTSVC install does not roll back the made host service")
+    rollback = nsi_block(nsi, "  rollback:", "  failed:")
+    uninstall = nsi_block(nsi, 'Section "Uninstall"', "SectionEnd")
+    if 'StrCmp $HostMade "1" 0 rollback_host_kept' not in rollback:
+        fail("desktop.nsi: the rollback does not unregister the host service this run made")
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in rollback:
+        fail("desktop.nsi: the rollback does not unregister the host service")
+    if 'ReadRegStr $9 HKLM "${ARP}" "HostService"' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not read the host-service mark")
+    if 'StrCmp $9 "1" 0 host_removed' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not unregister the host only when marked")
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not unregister the host service")
+
+
 def run(t):
     problems = []
-    for check in (check_oemsetup, check_wkndis95, check_installers):
+    for check in (check_oemsetup, check_wkndis95, check_installers,
+                  check_supplicant_gates, check_host):
         check(t, problems.append)
     return problems
 
@@ -295,6 +471,42 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
+    ("the standalone's 2000 skip dropped", "wpasetup", '  ${OrIf} ${IsWin2000}\r\n    Goto ready\r\n', "\r\n"),
+    ("the standalone's NT check under bare IsNT", "wpasetup", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n'),
+    ("the standalone's 95 check under bare Else", "wpasetup", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n'),
+    ("the desktop's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n', "\r\n"),
+    ("the desktop's NT check under bare IsNT", "nsi", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n'),
+    ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
+    ("the desktop WpaOption's 2000 skip dropped", "nsi", '    ${OrIf} ${IsWin2000}\r\n      Goto select\r\n', "\r\n"),
+    ("the desktop WpaOption's NT check under bare IsNT", "nsi", '    ${ElseIf} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n', '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
+    ("the desktop WpaOption's 95 check under bare Else", "nsi", '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n', '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
+    ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\\drivers\\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
+    ("the 2000 door's class read error taken as clear", "wpasetup", '      IfErrors door_installed\r\n      StrCmp $2 "" door_clear', '      IfErrors door_clear\r\n      StrCmp $2 "" door_clear'),
+    ("the 2000 door's ComponentId not matched", "wpasetup", 'StrCmp $3 "WKNWPAP" door_installed', 'StrCmp $3 "WKNWPAP" door_clear'),
+    ("the 2000 door's INF keeps its file", "wknwpap", "[WKNWPAP.ndi.Remove]\r\nDelFiles = WKNWPAP.CopyFiles\r\n", "[WKNWPAP.ndi.Remove]\r\n"),
+    ("the 2000 door's INF keeps its service", "wknwpap", "DelService = WKNWPAP\r\n", ""),
+    ("the desktop onSelChange's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto keep\r\n', "\r\n"),
+    ("a 2000 stub dropped", "nsi", '    File /oname=WKN51U.TMP "../build/WKN51U.SYS"\r\n', ""),
+    ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
+    ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
+    ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
+    ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
+    ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
+    ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),
+    ("a failed release no longer stops the uninstall", "nsi", '        Abort\r\n    ndis51_check:', '    ndis51_check:'),
+    ("an already released miniport taken as stuck", "nsi", 'StrCmp $2 "" ndis51_check', ""),
+    ("a nonzero exit taken as clear", "nsi", "StrCmp $1 0 ndis51_scan_done", "StrCmp $1 1 ndis51_scan_done"),
+    ("a failed start not stopped", "nsi", "IfErrors ndis51_scan_keep\r\n", ""),
+    ("an adopted miniport left does not stop the uninstall", "nsi", '          Abort\r\n        ndis51_scan_done:', '        ndis51_scan_done:'),
+    ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n'),
+    ("the host register call dropped", "nsi", '    ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0\r\n', ""),
+    ("the created host service not marked", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"', 'WriteRegStr HKLM "${ARP}" "HostService" "0"'),
+    ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
+    ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
+    ("the made service not unregistered on a failed mark write", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback', 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors failed'),
+    ("the made service not unregistered on a failed NTSVC install", "nsi", 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback', 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors failed'),
+    ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $HostMade "1" 0 rollback_host_kept', 'StrCmp $HostMade "0" 0 rollback_host_kept'),
+    ("the uninstaller unregisters the host unmarked", "nsi", 'StrCmp $9 "1" 0 host_removed', 'StrCmp $9 "0" 0 host_removed'),
 )
 
 
@@ -309,6 +521,15 @@ def selftest():
         caught = run(alter(t, key, old, new))
         print("  altered copy %-40s %s" % (name, "caught" if caught else "NOT CAUGHT"))
         ok = ok and bool(caught)
+    # The inuse scan moved after the stubs are deleted: it then runs too late
+    # to keep them. Built by two replacements (one replace cannot move a line),
+    # and held to the same failure as the altered copies.
+    inuse = 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" ndis51 inuse\' $1'
+    stub = 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"'
+    moved = alter(alter(t, "nsi", inuse, ""), "nsi", stub, stub + "\r\n      " + inuse)
+    caught = run(moved)
+    print("  altered copy %-40s %s" % ("the scan moved after the stub deletion", "caught" if caught else "NOT CAUGHT"))
+    ok = ok and bool(caught)
     print("ndis_package selftest %s" % ("passed" if ok else "FAILED"))
     return ok
 

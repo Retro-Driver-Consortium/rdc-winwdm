@@ -12,12 +12,18 @@
 #else
 #define PAGE_TARGET 1
 #endif
+#ifdef WK_WPA
+#define BOX_WPA 116
+#endif
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
 static HWND targetBox;
 #ifdef WK_NDIS
 static HWND ndisBox;
+#endif
+#ifdef WK_WPA
+static HWND wpaBox;
 #endif
 static int selectionAtOpen=CB_ERR;
 static int activeTarget=-1;
@@ -63,6 +69,17 @@ static BOOL ndisChoice(void)
 }
 #else
 static BOOL ndisChoice(void) { return FALSE; }
+#endif
+
+#ifdef WK_WPA
+/* The supplicant's checkbox, offered only with the NDIS component: a WPA
+ * tick without an NDIS tick counts as unticked. */
+static BOOL wpaChoice(void)
+{
+    return ndisChoice() && wpaBox && SendMessage(wpaBox,BM_GETCHECK,0,0)==BST_CHECKED;
+}
+#else
+static BOOL wpaChoice(void) { return FALSE; }
 #endif
 
 static void panel(HDC dc,int x,int y,int width,int height,COLORREF color)
@@ -123,7 +140,11 @@ static void layout(HWND window,HDC dc,BOOL draw)
     } else if (page==PAGE_NDIS) {
         title="Choose components";
         line="WDM is always installed.";
+#ifdef WK_WPA
+        detail="The NDIS layer is optional and is not selected by default. The Wi-Fi box adds the WPA supplicant only with NDIS.";
+#else
         detail="The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters.";
+#endif
     } else if (page==PAGE_TARGET) {
         title="Choose a WDM target";
         line="";
@@ -178,6 +199,15 @@ static void layout(HWND window,HDC dc,BOOL draw)
         }
         top+=bodyHeight+8;
     } else if (!draw && ndisBox) ShowWindow(ndisBox,SW_HIDE);
+#endif
+#ifdef WK_WPA
+    if (wpaBox && page==PAGE_NDIS && !completed) {
+        if (!draw) {
+            MoveWindow(wpaBox,left,top,right-left,bodyHeight+8,TRUE);
+            ShowWindow(wpaBox,SW_SHOW);
+        }
+        top+=bodyHeight+8;
+    } else if (!draw && wpaBox) ShowWindow(wpaBox,SW_HIDE);
 #endif
     paragraph(dc,left,top+pad,right,detail,RGB(0,0,0),draw);
     SelectObject(dc,old);
@@ -262,6 +292,12 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
 #endif
+#ifdef WK_WPA
+            wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi (optional)",
+                                WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                                98,89,210,17,w,(HMENU)BOX_WPA,app,NULL);
+            if (!wpaBox) return -1;
+#endif
         }
         backButton=CreateWindow("BUTTON","< &Back",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
                                116,r.bottom-32,75,23,w,(HMENU)BTN_BACK,app,NULL);
@@ -307,6 +343,14 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                     selectionAtOpen=CB_ERR;
             }
             return 0;
+#ifdef WK_WPA
+        case BOX_NDIS:
+            /* The supplicant is offered only with NDIS: an unticked NDIS
+             * unticked the WPA box too. */
+            if (SendMessage(ndisBox,BM_GETCHECK,0,0)!=BST_CHECKED)
+                SendMessage(wpaBox,BM_SETCHECK,BST_UNCHECKED,0);
+            return 0;
+#endif
 #ifdef WK_INFO
 #ifdef _WIN32
         case MENU_HOST_STATUS:
@@ -343,7 +387,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             }
 #else
             if (page<PAGE_TARGET) ++page;
-            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
+            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice(),wpaChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
             update(w);
 #endif
 #endif

@@ -8,6 +8,7 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+Var HostMade
 !ifdef WITH_NDIS
 !include "Sections.nsh"
 Var NdisStarted
@@ -17,6 +18,10 @@ Var WpaDescription
 Var WpaFound
 Var WpaFolder
 !endif
+Var Ndis51Written
+Var Ndis51Service
+Var Ndis51Installed
+Var Ndis51Kept
 !endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
@@ -151,10 +156,29 @@ Section "WDM software driver and WINWDM Info"
     File "../build/STREAM.SYS"
     SetOutPath "$INSTDIR"
     IfErrors failed
-    ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
+    ; The host's service, so that a package that needs Services\WDMHOST (as
+    ; rdc-usb-windows does) can install over this kit. A service this kit
+    ; made is marked in the ARP key, so only it is removed on rollback or
+    ; uninstall; a service already there is left as found and not marked.
+    ; HostMade says whether this run made it; a mark left by an earlier run
+    ; is taken away first, so a retry never takes a found service as its own.
+    StrCpy $HostMade "0"
+    DeleteRegValue HKLM "${ARP}" "HostService"
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register' $0
     IfErrors failed
-    StrCmp $0 0 +2
+    StrCmp $0 0 host_service_made
+    StrCmp $0 1 host_service_kept
       Goto failed
+  host_service_made:
+    StrCpy $HostMade "1"
+    WriteRegStr HKLM "${ARP}" "HostService" "1"
+    IfErrors rollback
+  host_service_kept:
+    ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
+    IfErrors rollback
+    StrCmp $0 0 +2
+      Goto rollback
   ${Else}
     !insertmacro TargetDriver WIN3 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
@@ -181,6 +205,16 @@ Section "WDM software driver and WINWDM Info"
   Goto finished
   rollback:
     Delete "$DESKTOP\WINWDM Info.lnk"
+    ${If} ${IsNT}
+      ; Remove the host service this run made, whether or not its mark was
+      ; written, before the kit's files go. A service that was already there
+      ; is left, as is the file beside it.
+      StrCmp $HostMade "1" 0 rollback_host_kept
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+      StrCmp $0 0 rollback_host_kept
+        Abort "The host service could not be removed. Driver files were retained."
+      rollback_host_kept:
+    ${EndIf}
     DeleteRegKey HKLM "${ARP}"
     ${If} ${IsNT}
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
@@ -206,17 +240,29 @@ Section "WDM software driver and WINWDM Info"
 SectionEnd
 !ifdef WITH_NDIS
 ; Off by default (/o). Each file goes where its loader looks (design record
-; 0031, section 3.5; question 294). On NT the host WKNDIS.SYS goes to
-; System32\Drivers, the one path WDMHOST.SYS loads it from, never over a file
-; already there (question 295), and the translators with their OEMSETUP.INF
-; to the kit's NDIS folder, for the system's network setup (question 296). On
-; Windows 95 the host goes beside WINWDM.386, where WINWDM.386 loads it, and
-; the translator with its INF to the kit's NDIS folder, for the new hardware
-; wizard. Other systems carry an NDIS 5 of their own.
+; 0031, section 3.5; question 294). On NT 3.1 to 4.0 the host WKNDIS.SYS goes
+; to System32\Drivers, the one path WDMHOST.SYS loads it from, never over a
+; file already there (question 295), and the translators with their
+; OEMSETUP.INF to the kit's NDIS folder, for the system's network setup
+; (question 296). On Windows 95 the host goes beside WINWDM.386, where
+; WINWDM.386 loads it, and the translator with its INF to the kit's NDIS
+; folder, for the new hardware wizard. On Windows 2000 the NDIS 5.1 loader
+; stubs WKN51.SYS and WKN51U.SYS go to System32\Drivers, never over a file
+; already there, and a miniport named on the command line is adopted through
+; HOSTCTL (record 0044, question 466). Other systems carry an NDIS 5 of their
+; own. The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
-  ${If} ${IsNT}
+  StrCpy $Ndis51Written ""
+  StrCpy $Ndis51Kept ""
+  ${If} ${IsWin2000}
+    ${If} ${FileExists} "$SYSDIR\drivers\WKN51.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51U.SYS"
+      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS or WKN51U.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
+      Goto ndis_done
+    ${EndIf}
+  ${ElseIf} ${IsNT}
     ${If} ${FileExists} "$SYSDIR\drivers\WKNDIS.SYS"
       MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
       Goto ndis_done
@@ -233,7 +279,18 @@ Section /o "NDIS layer (optional)" SecNdis
   ; folder, then moved to where its loader looks: a move does not replace a
   ; file that is there, and a copy that fails leaves only that name, which
   ; NdisCleanup deletes.
-  ${If} ${IsNT}
+  ${If} ${IsWin2000}
+    File /oname=WKN51.TMP "../build/WKN51.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKN51.TMP" "$SYSDIR\drivers\WKN51.SYS"
+    IfErrors ndis_failed
+    StrCpy $Ndis51Written "1"
+    File /oname=WKN51U.TMP "../build/WKN51U.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKN51U.TMP" "$SYSDIR\drivers\WKN51U.SYS"
+    IfErrors ndis_failed
+    StrCpy $Ndis51Written "2"
+  ${ElseIf} ${IsNT}
     File /oname=OEMSETUP.INF "../ndis/oemsetup.inf"
     File "../build/WKNDIS3.SYS"
     File "../build/WKNDIS31.SYS"
@@ -256,7 +313,29 @@ Section /o "NDIS layer (optional)" SecNdis
   SetOverwrite lastused
   SetOutPath "$INSTDIR"
   IfErrors ndis_failed
-  ${If} ${IsNT}
+  ${If} ${IsWin2000}
+    WriteRegDWORD HKLM "${ARP}" "Ndis51" 1
+    IfErrors ndis_failed
+    StrCmp $Ndis51Service "" ndis51_noadopt
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
+      ${If} $0 == 0
+        ClearErrors
+        WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
+        IfErrors 0 ndis51_noadopt
+        ; The adoption succeeded but its record could not be written. Undo it,
+        ; so the uninstaller is never left a miniport it cannot name, and if
+        ; the undo fails too, keep the stubs the miniport now loads from for
+        ; the user to release by hand (record 0044, question 466).
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
+        IfErrors ndis51_stuck
+        StrCmp $1 0 ndis_failed
+        ndis51_stuck:
+          StrCpy $Ndis51Kept "1"
+          Goto ndis_failed
+      ${EndIf}
+    ndis51_noadopt:
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name." /SD IDOK
+  ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
@@ -274,7 +353,14 @@ SectionEnd
 ; later installer, not this desktop installer's NDIS component.
 Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   ; NDIS failure already reports its cause; do not report a WPA failure too.
-  ${If} ${IsNT}
+  ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
+  ; and 2000 the door is its own file, so the supplicant is offered there
+  ; over a kit with no NDIS layer installed.
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto wpa_ready
+  ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" wpa_ready
   ${ElseIf} ${IsWin95}
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" wpa_ready
@@ -305,9 +391,15 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onSelChange
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto keep
+  ${EndIf}
   ${IfNot} ${SectionIsSelected} ${SecNdis}
     !insertmacro UnselectSection ${SecWpa}
   ${EndIf}
+  keep:
 FunctionEnd
 
 Function WpaOption
@@ -319,7 +411,11 @@ Function WpaOption
     ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
     StrCmp $2 "" 0 +2
       StrCpy $2 "$WINDIR\WINWDM"
-    ${If} ${IsNT}
+    ${If} ${IsWin98}
+    ${OrIf} ${IsWinME}
+    ${OrIf} ${IsWin2000}
+      Goto select
+    ${ElseIf} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
     ${ElseIf} ${IsWin95}
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
@@ -476,6 +572,17 @@ Function NdisCleanup
   Delete "$INSTDIR\WPA\SETUP.EXE"
   RMDir "$INSTDIR\WPA"
 !endif
+  ${If} $Ndis51Kept == ""
+    ${If} $Ndis51Written == "2"
+      Delete "$SYSDIR\drivers\WKN51U.SYS"
+    ${EndIf}
+    ${If} $Ndis51Written == "1"
+    ${OrIf} $Ndis51Written == "2"
+      Delete "$SYSDIR\drivers\WKN51.SYS"
+    ${EndIf}
+    DeleteRegValue HKLM "${ARP}" "Ndis51"
+  ${EndIf}
+  StrCpy $Ndis51Written ""
   ${If} $NdisHostWritten == "1"
     ${If} ${IsNT}
       Delete "$SYSDIR\drivers\WKNDIS.SYS"
@@ -484,6 +591,8 @@ Function NdisCleanup
     ${EndIf}
   ${EndIf}
   StrCpy $NdisHostWritten ""
+  Delete "$INSTDIR\NDIS\WKN51.TMP"
+  Delete "$INSTDIR\NDIS\WKN51U.TMP"
   Delete "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
@@ -499,11 +608,18 @@ FunctionEnd
 Function NdisOption
   ; /NDIS on the command line selects the component, so that an unattended
   ; install (/S) can take it (question 293); without it the component stays
-  ; off, as on the components page.
+  ; off, as on the components page. /NDIS51=SERVICE also selects it and names
+  ; the NDIS 5.1 miniport to adopt on Windows 2000 (record 0044, question 466).
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/NDIS" $1
   ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/NDIS51=" $1
+  ${IfNot} ${Errors}
+    StrCpy $Ndis51Service $1
     !insertmacro SelectSection ${SecNdis}
   ${EndIf}
 FunctionEnd
@@ -531,7 +647,73 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
+!ifdef WITH_NDIS
   ${If} ${IsNT}
+    ; Release an NDIS 5.1 miniport the install adopted, and find any miniport
+    ; still adopted, before the uninstall entry, HOSTCTL.EXE and the
+    ; uninstaller are deleted (record 0044, section 3.4; question 466). A
+    ; release that fails for a miniport still adopted keeps the kit, so that
+    ; its saved ImagePath and HOSTCTL.EXE remain to undo it by hand; a
+    ; miniport already released by hand is a success, read from the service's
+    ; Parameters having no WkNdis51Image. The stubs are shared by every
+    ; adopted miniport, and an adoption made by hand after the install is not
+    ; recorded in the entry, so the uninstaller stops here while any adopted
+    ; miniport is left, leaving the entry, HOSTCTL.EXE, the uninstaller and
+    ; the Ndis51 mark for the user to release the rest and remove the kit
+    ; again.
+    ReadRegDWORD $Ndis51Installed HKLM "${ARP}" "Ndis51"
+    ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"
+    StrCmp $0 "" ndis51_check
+    IfFileExists "$INSTDIR\HOST\HOSTCTL.EXE" 0 ndis51_check
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$0"' $1
+      IfErrors ndis51_keep
+      StrCmp $1 0 ndis51_check
+      ; HOSTCTL reports a service that is not adopted as a failure (no saved
+      ; WkNdis51OriginalImagePath). A release already done by hand leaves no
+      ; WkNdis51Image under the service's Parameters; only that absence is a
+      ; success, and a service still adopted keeps the kit.
+      ClearErrors
+      ReadRegStr $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" "WkNdis51Image"
+      StrCmp $2 "" ndis51_check
+      ndis51_keep:
+        MessageBox MB_OK|MB_ICONSTOP "The NDIS 5.1 miniport $0 could not be released, so the kit and its loader stubs were kept. Release it by hand, then remove the kit again." /SD IDOK
+        Abort
+    ndis51_check:
+      ${If} $Ndis51Installed == 1
+        ; The stubs are shared by every adopted miniport, and an adoption made
+        ; by hand after the install is not recorded in the entry. Ask HOSTCTL
+        ; to walk the services for one whose Parameters holds WkNdis51Image
+        ; (adopt writes it, release removes it): RegEnumKey and RegQueryValueEx
+        ; tell a clean end and an absent value from a failure, which NSIS's
+        ; EnumRegKey cannot, so an unreadable key or value keeps the kit,
+        ; never a silent pass. Exit 0 alone lets the stubs and the kit go;
+        ; any other exit, or HOSTCTL failing to start, stops the uninstall
+        ; before anything is deleted (record 0044, section 3.4; question 466).
+        ClearErrors
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 inuse' $1
+        IfErrors ndis51_scan_keep
+        StrCmp $1 0 ndis51_scan_done
+        ndis51_scan_keep:
+          MessageBox MB_OK|MB_ICONSTOP "A miniport is still adopted through the NDIS 5.1 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted miniport with HOSTCTL ndis51 release SERVICE, then remove the kit again." /SD IDOK
+          Abort
+        ndis51_scan_done:
+      ${EndIf}
+  ${EndIf}
+!endif
+  ${If} ${IsNT}
+    ; Remove the host service this kit marked as its own, before its files
+    ; go. A service another install made is left, as is the file beside it.
+    ClearErrors
+    ReadRegStr $9 HKLM "${ARP}" "HostService"
+    IfErrors host_removed
+    StrCmp $9 "1" 0 host_removed
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+    IfErrors host_keep
+    StrCmp $0 0 host_removed
+    host_keep:
+      Abort "The host service could not be removed. The kit was retained."
+    host_removed:
     ClearErrors
     ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
     IfErrors keep
@@ -574,8 +756,17 @@ Section "Uninstall"
     ${If} ${FileExists} "$INSTDIR\NDIS\OEMSETUP.INF"
       Delete /REBOOTOK "$SYSDIR\drivers\WKNDIS.SYS"
     ${EndIf}
+    ${If} $Ndis51Installed == 1
+      ; The stubs were placed by this kit (the Ndis51 mark), and the scan
+      ; above found no adopted miniport left, so they are deleted now (record
+      ; 0044, section 3.4).
+      Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
+      Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
+    ${EndIf}
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKN51.TMP"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKN51U.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"
