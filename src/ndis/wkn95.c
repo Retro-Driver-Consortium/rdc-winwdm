@@ -51,6 +51,8 @@ typedef struct {
     WKN_CLIENT Client;
     WKN_MINIPORT_TIMER Timer;
     int TimerArmed;
+    int TimerRunning;                    /* its function between entry and return */
+    int Halted;                          /* a firing after the halt returns at once */
     volatile int Withdrawn;
     /* Sends, oldest first: a ring of SendCount from SendHead. */
     W95SEND Send[W95_SENDS];
@@ -341,10 +343,17 @@ static void W95API timerFunction(void *system1, void *context, void *system2, vo
 {
     W95A *a = context;
     unsigned long flags = Wkn95Lock();
+    int halted;
     (void)system1; (void)system2; (void)system3;
     a->TimerArmed = 0;                   /* what is queued from here on sets it again */
+    halted = a->Halted;
+    if (!halted) a->TimerRunning = 1;
     Wkn95Unlock(flags);
+    if (halted) return;                  /* a firing the halt's cancel did not stop: its record kept, nothing given */
     drain(a);
+    flags = Wkn95Lock();
+    a->TimerRunning = 0;
+    Wkn95Unlock(flags);
 }
 
 /* ------------------------------------------------------------ finding the host and the node */
@@ -514,11 +523,22 @@ static void W95API mpHalt(void *context)
     W95A *a = context;
     W95BOOL cancelled = 0;
     unsigned long flags;
+    int keep;
     /* No callback after this; the completions of what is still in the
      * host are dropped there and given to the system here, failed
      * (question 270). */
     a->Host->Release(a->Instance);
+    flags = Wkn95Lock();
+    a->Halted = 1;
+    Wkn95Unlock(flags);
     NdisMCancelTimer(&a->Timer, &cancelled);
+    /* A firing the cancel did not stop, set and not yet run or running
+     * now, still reaches the record: it is then kept, not freed, as the
+     * NT translators keep theirs (record 0030, sections 3.7 and 3.7a;
+     * question 285). Nothing set and nothing running: freed. */
+    flags = Wkn95Lock();
+    keep = !cancelled && (a->TimerArmed || a->TimerRunning);
+    Wkn95Unlock(flags);
     drain(a);
     flags = Wkn95Lock();
     {
@@ -532,7 +552,7 @@ static void W95API mpHalt(void *context)
     completeSendsInOrder(a);
     if (a->RequestPending) finishRequest(a, WKN_FAILURE, 0, 0);
     if (a->ResetPending) { a->ResetPending = 0; NdisMResetComplete(a->Handle, WKN_FAILURE, 0); }
-    NdisFreeMemory(a, sizeof(*a), 0);
+    if (!keep) NdisFreeMemory(a, sizeof(*a), 0);
 }
 
 static W95STATUS W95API mpSend(void *context, WKN_PACKET *packet, unsigned flags)
