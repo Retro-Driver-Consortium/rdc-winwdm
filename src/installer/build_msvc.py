@@ -13,7 +13,7 @@ GROUP is one of:
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS) and the import
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS) and the import
               libraries they link, against the 2000 DDK's libraries,
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
@@ -399,6 +399,7 @@ class Build:
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
+        o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
@@ -432,6 +433,7 @@ class Build:
             ('WKLOADT', [], lib('ntoskrnl.lib')),
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
+            ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
