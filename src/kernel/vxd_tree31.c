@@ -321,6 +321,7 @@ const WK_TREE WkTree31 = {
     getDevNodeStatus,
     reenumerateDevNode,
     queryRemoveSubTree,
+    NULL,
 };
 
 /* --------------------------------------------- handing a node over */

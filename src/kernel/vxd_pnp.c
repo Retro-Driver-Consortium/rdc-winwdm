@@ -68,6 +68,8 @@ typedef struct _WK_NODE {
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
+    volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
+    PIRP HeldRemove;                   /* the owed removal's REMOVE_DEVICE, taken before it is served */
     ULONG Number;
     /* Power (design record 0038). */
     BOOLEAN PowerAgreed;               /* agreed to the APM query outstanding */
@@ -249,6 +251,10 @@ static VOID noticesPending(VOID)
 
 static VOID queue(UCHAR kind, WK_NODE *node) { queueWithResult(kind, node, 0, NULL); }
 
+/* Nodes whose removal is owed (RemoveOwed): the PnP thread serves them.
+ * A flag, which takes no memory. */
+static volatile BOOLEAN removalsOwed;
+
 static VOID releaseSync(WK_SYNC *sync)
 {
     ULONG token = WkPlatDisable();
@@ -291,7 +297,11 @@ static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
 
 static NTSTATUS simplePnp(WK_NODE *node, UCHAR minor)
 {
-    PIRP irp = pnpIrp(node, IRP_MJ_PNP, minor);
+    PIRP irp = NULL;
+    if (minor == IRP_MN_REMOVE_DEVICE && node->HeldRemove) {
+        irp = node->HeldRemove;          /* an owed removal's, taken when there was memory */
+        node->HeldRemove = NULL;
+    } else irp = pnpIrp(node, IRP_MJ_PNP, minor);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     return send(node, irp, NULL);
 }
@@ -1696,6 +1706,31 @@ static VOID NTAPI pnpThread(PVOID context)
             telling = FALSE;
             if (untold) noticesDue = TRUE;       /* no memory: the requests first, then again */
         }
+        if (removalsOwed && !shutdownBegun) {
+            WK_NODE *owed;
+            removalsOwed = FALSE;
+            servingAny = TRUE;
+            for (owed = nodes; owed; owed = owed->Next)
+                if (owed->RemoveOwed) {
+                    /* Kept owed while there is no memory for its
+                     * REMOVE_DEVICE: the IRP is taken here and given to
+                     * removeNode, so that the removal cannot lose it. */
+                    PIRP irp = owed->State != NODE_REMOVED && owed->Pdo ? pnpIrp(owed, IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE) : NULL;
+                    if (!irp && owed->State != NODE_REMOVED && owed->Pdo) {
+                        removalsOwed = TRUE;
+                        untold = TRUE;           /* again in 20 ms */
+                        continue;
+                    }
+                    owed->RemoveOwed = FALSE;
+                    owed->HeldRemove = irp;
+                    plog("%s: owed removal served, %08lx", owed->DeviceId, serve(REQUEST_REMOVE, owed, 0));
+                    if (owed->HeldRemove) {          /* not used: the node had gone otherwise */
+                        WvIoFreeIrp(owed->HeldRemove);
+                        owed->HeldRemove = NULL;
+                    }
+                }
+            servingAny = FALSE;
+        }
         if (reconcileDue && !shutdownBegun) {
             servingAny = TRUE;
             reconcileAll();
@@ -2558,7 +2593,7 @@ NTSTATUS WkPnpGateInterfaces(const VOID *class, ULONG flags, PCHAR list, ULONG b
 /* A node stage 2 hosts: not removed, and a child its bus still reports. */
 static BOOLEAN gateHosted(const WK_NODE *node)
 {
-    return node->State != NODE_REMOVED && (!node->Parent || node->Present);
+    return node->State != NODE_REMOVED && !node->RemoveOwed && (!node->Parent || node->Present);
 }
 
 static ULONG gateState(UCHAR state)
@@ -2609,13 +2644,81 @@ ULONG WkPnpGateNodes(PVOID list, ULONG count)
 /* CONFIGMG's query, then its removal, of a node stage 2 hosts that has a
  * devnode, one removal at a time; no other devnode of the system's
  * (section 3.6, question 188). CONFIGMG calls the configuration handler,
- * which drives the passes in this thread until each step is answered. */
+ * which drives the passes in the thread of the two calls until each step
+ * is answered. */
 #define WK_CM_REMOVE_UI_NOT_OK 1UL     /* CM_QUERY_REMOVE_UI_NOT_OK, CM_REMOVE_UI_NOT_OK (CONFIGMG.H) */
 static BOOLEAN gateRemoving;
 
+/* The two calls broadcast the removal to programs (WM_DEVICECHANGE), which
+ * the Windows 95 DDK allows only at appy time (PNP.DOC, "Processing System
+ * Broadcasts from a VxD"); made in a Win32 program's thread, Windows 95
+ * retail's broadcast ran MSGSRV32's code in that thread, which faulted.
+ * So they are made at appy time, CONFIGMG's own (Call_At_Appy_Time), the
+ * gateway's caller blocked until they are done. On its stack. */
+typedef struct {
+    WK_NODE *Node;
+    WK_DEVNODE Devnode;
+    ULONG Result;
+    ULONG Semaphore;
+    volatile LONG Done;
+} WK_GATE_REMOVAL;
+
+static ULONG removeSubtree(WK_NODE *node, WK_DEVNODE devnode)
+{
+    ULONG result;
+    /* The node may have gone while the call waited for appy time. */
+    if (node->State == NODE_REMOVED || node->Devnode != devnode) return WK_CR_INVALID_DEVNODE;
+    result = WkTree->QueryRemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    if (result == WK_CR_SUCCESS) result = WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    return result;
+}
+
+VOID __cdecl WkPnpAppyRemove(unsigned long refData)
+{
+    WK_GATE_REMOVAL *r = (WK_GATE_REMOVAL *)(ULONG_PTR)refData;
+    r->Result = removeSubtree(r->Node, r->Devnode);
+    r->Done = 1;
+    WkPlatSemaphoreSignal(r->Semaphore);
+}
+
+#ifdef WK_HOST_TEST
+#define appyRemove WkPnpAppyRemove
+#else
+VOID __cdecl WkSehAppyThunk(unsigned long refData);
+#define appyRemove WkSehAppyThunk
+#endif
+
+/* The removal at appy time where the tree has it, else in this thread; a
+ * CONFIGRET, or WK_CR_OUT_OF_MEMORY with no semaphore. */
+static ULONG removeAtAppyTime(WK_NODE *node, WK_DEVNODE devnode)
+{
+    WK_GATE_REMOVAL r;
+    ULONG result;
+    if (!WkTree->CallAtAppyTime) return removeSubtree(node, devnode);
+    zero(&r, sizeof(r));
+    r.Node = node;
+    r.Devnode = devnode;
+    r.Semaphore = WkPlatSemaphoreCreate();
+    if (!r.Semaphore) return WK_CR_OUT_OF_MEMORY;
+    result = WkTree->CallAtAppyTime(appyRemove, (unsigned long)(ULONG_PTR)&r, 0);
+    if (result == WK_CR_SUCCESS) {
+        while (!r.Done) WkPlatSemaphoreWait(r.Semaphore);
+        result = r.Result;
+    }
+    WkPlatSemaphoreDestroy(r.Semaphore);
+    return result;
+}
+
+/* node is top or below it in stage 2's tree. */
+static BOOLEAN within(const WK_NODE *node, const WK_NODE *top)
+{
+    for (; node; node = node->Parent) if (node == top) return TRUE;
+    return FALSE;
+}
+
 NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
 {
-    WK_NODE *node;
+    WK_NODE *node, *other;
     WK_DEVNODE devnode;
     ULONG result;
     *configRet = 0;
@@ -2626,8 +2729,29 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
     if (gateRemoving) return STATUS_DEVICE_BUSY;
     gateRemoving = TRUE;
     devnode = node->Devnode;
-    result = WkTree->QueryRemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
-    if (result == WK_CR_SUCCESS) result = WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
+    result = removeAtAppyTime(node, devnode);
+    if (result == WK_CR_SUCCESS) {
+        /* Every devnode of the subtree is gone. A child no driver was
+         * installed for has no handler of stage 2's on its devnode, so
+         * CONFIGMG removed it without CONFIG_REMOVE: its node is removed
+         * here as CONFIG_REMOVE removes one (the PDO sent REMOVE_DEVICE),
+         * the devnodes CONFIGMG let go forgotten first. */
+        for (other = nodes; other; other = other->Next)
+            if (other->State != NODE_REMOVED && within(other, node)) other->Devnode = 0;
+        if (node->State != NODE_REMOVED && !shutdownBegun) {
+            /* Owed, for the PnP thread to serve: a flag, which takes no
+             * memory, since no later removal could name the node now; it
+             * takes the REMOVE_DEVICE before the removal, or stays owed.
+             * The node is not listed from here; the passes are driven
+             * for up to 10 s so that the removal is mostly done on return. */
+            ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)10000 * 10000;
+            node->RemoveOwed = TRUE;
+            removalsOwed = TRUE;
+            WvKeSetEvent(&requestEvent, 0, FALSE);
+            while (node->RemoveOwed && WkSchedInterruptTime() < deadline) WkSchedPass();
+            plog("%s: removed with no handler of its own%s", deviceId, node->RemoveOwed ? ", still owed" : "");
+        }
+    }
     gateRemoving = FALSE;
     plog("%s: removal asked through the gateway, CONFIGRET %lu", deviceId, result);
     *configRet = result;

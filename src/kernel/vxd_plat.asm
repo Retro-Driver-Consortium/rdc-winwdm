@@ -91,6 +91,7 @@ VXDCALL _WkCmGetAllocLogConf, 0033003Bh, 3  ; _CONFIGMG_Get_Alloc_Log_Conf
 VXDCALL _WkCmGetDevNodeKey, 0033003Dh, 5  ; _CONFIGMG_Get_DevNode_Key
 VXDCALL _WkCmReadRegistryValue, 0033003Eh, 7  ; _CONFIGMG_Read_Registry_Value
 VXDCALL _WkCmWriteRegistryValue, 0033003Fh, 7  ; _CONFIGMG_Write_Registry_Value
+VXDCALL _WkCmCallAtAppyTime, 0033004Eh, 3  ; _CONFIGMG_Call_At_Appy_Time
 
 ; ---------------------------------------------- VMM, register interfaces
 global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
@@ -461,22 +462,24 @@ _WkSehDescribe:
 ; CONFIGMG's calls of stage 2's handlers (vxd_pnp.c): an entry of the VMM's
 ; that would reach C directly, given an assembly entry of its own so that
 ; the switch takes the ESP CONFIGMG called with as the base, before any C
-; prologue; the five cdecl arguments copied for the C handler.
-global _WkSehConfigThunk, _WkSehEnumThunk, _WkSehFlatFs
-extern _WkPnpConfigHandler, _WkPnpEnumHandler
-%macro CMTHUNK 2
+; prologue; the cdecl arguments (five for the handlers, one for the
+; gateway's removal at appy time) copied for the C routine.
+global _WkSehConfigThunk, _WkSehEnumThunk, _WkSehAppyThunk, _WkSehFlatFs
+extern _WkPnpConfigHandler, _WkPnpEnumHandler, _WkPnpAppyRemove
+%macro CMTHUNK 3
 %1:
     SEH_ENTER
-    %rep 5
-    push dword [esp+32]             ; the fifth argument first: each push moves the next to the same place
+    %rep %3
+    push dword [esp+12+4*%3]        ; the last argument first: each push moves the next to the same place
     %endrep
     call %2
-    add esp, 20
+    add esp, 4*%3
     SEH_LEAVE
     ret
 %endmacro
-CMTHUNK _WkSehConfigThunk, _WkPnpConfigHandler
-CMTHUNK _WkSehEnumThunk, _WkPnpEnumHandler
+CMTHUNK _WkSehConfigThunk, _WkPnpConfigHandler, 5
+CMTHUNK _WkSehEnumThunk, _WkPnpEnumHandler, 5
+CMTHUNK _WkSehAppyThunk, _WkPnpAppyRemove, 1
 
 ; ------------------------------------------- faults (record 0007, step 7)
 global _WkVmmInstallExceptionHandler, _WkVmmRemoveExceptionHandler, _WkSehFaultEntry
