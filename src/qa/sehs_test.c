@@ -132,6 +132,12 @@ static void contexts(void)
             DbgPrint("WKSEHS: FAIL the system thread did not end in 5 s\n");
         }
         ZwClose(thread);
+    } else {
+        /* A failure may still leave a thread that runs (the backend can
+         * queue it before its handle fails): the image is kept. */
+        ++checks; ++failed;
+        keepImage = 1;
+        DbgPrint("WKSEHS: FAIL the system thread not made\n");
     }
     ExInitializeWorkItem(&item, workRoutine, NULL);
     ExQueueWorkItem(&item, DelayedWorkQueue);
@@ -295,13 +301,15 @@ static void perThread(void)
     bound.QuadPart = -50000000;
     if (!NT_SUCCESS(PsCreateSystemThread(&b, 0, NULL, NULL, NULL, threadB, NULL))) {
         check4(0, "the second thread not made", 0, 0);
+        keepImage = 1;                 /* it may run all the same, as above */
         return;
     }
     if (!NT_SUCCESS(PsCreateSystemThread(&a, 0, NULL, NULL, NULL, threadA, NULL))) {
         check4(0, "the first thread not made", 0, 0);
         KeSetEvent(&turnB, 0, FALSE);   /* the second runs out its bounded waits */
         timeout.QuadPart = -200000000;
-        if (KeWaitForSingleObject(&endB, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) keepImage = 1;
+        KeWaitForSingleObject(&endB, Executive, KernelMode, FALSE, &timeout);
+        keepImage = 1;                 /* the first may run all the same */
         ZwClose(b);
         return;
     }
