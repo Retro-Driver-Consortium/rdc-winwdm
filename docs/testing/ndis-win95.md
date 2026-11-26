@@ -70,7 +70,9 @@ Record 0030, section 3.7, after its independent review: the halt marks the insta
 
 Cases added to `src/qa/wkn95_test.c`, `halting`, the fake `NdisMCancelTimer` able to miss a firing (it answers `FALSE` and leaves the firing set): nothing set and the cancel stopping nothing, the record freed; a send's completion queued and the cancel missing the firing, the record kept, the completion given by the halt, and the late firing giving nothing; the halt made from inside the timer's function (from the fake `NdisMIndicateStatus`) with the cancel missing nothing set, the record kept for the function still running; the same with a status posted first, so that the timer is set again while its function runs and the cancel stops that firing, the record still kept.
 
-Run: `wkn95_test: 1709 checks, 0 failures`.
+The halt made from inside a status the timer's function gives after a frame, with a status completion still queued: once the halt returns, the function gives the system nothing more (no completion of the frame's batch, no status completion; the timer's pass of `drain` checks the halt after each call into the system). The test records what the system had been given when the halt returned and requires it unchanged at the end.
+
+Run: `wkn95_test: 1754 checks, 0 failures`.
 
 Altered copies of `src/ndis/wkn95.c`, each outside the tree, built with the tree's test (GCC, `-Wall -Wextra`) and run:
 
@@ -80,6 +82,7 @@ Altered copies of `src/ndis/wkn95.c`, each outside the tree, built with the tree
 | the record never freed | 3 failures |
 | the record kept only for a firing set, not for one running | 2 failures |
 | a cancel that stopped a firing freeing the record while the function runs | 1 failure |
+| the timer's pass not stopping once the halt has run, or after it (the new case) | 1 failure |
 | a firing after the halt draining as any other | 0 failures: equivalent; after the claim's release no callback comes, so the halt's own drain leaves nothing for a late firing to give |
 
 Not read: what `NDIS.VXD`'s `NdisMCancelTimer` answers for a firing it did not stop (record 0030, section 7).

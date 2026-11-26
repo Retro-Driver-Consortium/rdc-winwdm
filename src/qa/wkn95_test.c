@@ -126,6 +126,7 @@ void NdisMSendResourcesAvailable(W95HANDLE h) { CHECK(h == &block); give(G_RESOU
 void NdisMQueryInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_QUERY, 0, s, 0, 0); }
 void NdisMSetInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_SET, 0, s, 0, 0); }
 void NdisMResetComplete(W95HANDLE h, W95STATUS s, W95BOOL addressing) { CHECK(h == &block && !addressing); give(G_RESET, 0, s, 0, 0); }
+static unsigned givenAtHalt;             /* what the system had been given when a halt inside a status returned */
 static int haltInStatus;                 /* the halt comes while the timer's function gives a status; 2: a status posted first, setting the timer again */
 static void halt(void);
 static void postAgain(void);
@@ -137,6 +138,7 @@ void NdisMIndicateStatus(W95HANDLE h, W95STATUS s, void *b, unsigned l)
         haltInStatus = 0;
         if (again) { inNdis = 0; postAgain(); }
         halt();
+        givenAtHalt = givenCount;
         inNdis = 1;
     }
 }
@@ -722,6 +724,29 @@ static void halting(void)
     haltInStatus = 2;
     fire();
     CHECK(released && !haltInStatus && !timerArmed && allocations == before + 1);
+    CHECK(!ndisOutside);
+
+    /* The halt inside a status the timer's function gives after a frame: the
+     * function gives nothing more once the halt has returned, no completion
+     * of the frame's batch and no status completion. */
+    freshWorld();
+    before = allocations;
+    CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
+    {
+        unsigned char frame[60];
+        memset(frame, 0, sizeof(frame));
+        transferBytes = 0;
+        client.Receive(client.Context, frame, sizeof(frame));
+    }
+    client.Status(client.Context, WKN_RESET_START, 0, 0);
+    client.StatusComplete(client.Context);
+    CHECK(timerArmed);
+    cancelMisses = 1;
+    haltInStatus = 1;
+    givenAtHalt = 0;
+    fire();
+    CHECK(released && !haltInStatus && allocations == before + 1);
+    CHECK(givenAtHalt >= 2 && givenCount == givenAtHalt);
     CHECK(!ndisOutside);
 }
 

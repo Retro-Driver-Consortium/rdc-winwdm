@@ -268,20 +268,26 @@ static void finishRequest(W95A *a, W95STATUS status, unsigned long done, unsigne
 }
 
 /* Takes what the host's callbacks queued, in order, and gives it to the
- * system's NDIS. */
-static void drain(W95A *a)
+ * system's NDIS. The timer's pass (timer set) stops giving anything once the
+ * halt has run, also when the halt came from inside one of its own calls
+ * into the system: the halt's own pass has then given the rest, and the
+ * system's block may be gone when the halt returns. */
+static void drain(W95A *a, int timer)
 {
     int received = 0;
     void *filter;
     for (;;) {
         W95EVENT e;
         int statusDone = 0, resources = 0;
-        unsigned long flags = Wkn95Lock();
+        unsigned long flags;
+        if (timer && a->Halted) return;
+        flags = Wkn95Lock();
         if (!a->EventCount) {
             statusDone = a->StatusDone;
             a->StatusDone = 0;
             if (a->Starved && a->SendCount < W95_SENDS) { a->Starved = 0; resources = 1; }
             Wkn95Unlock(flags);
+            if (timer && a->Halted) return;
             if (received && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
                 EthFilterDprIndicateReceiveComplete(filter);
             if (statusDone) NdisMIndicateStatusComplete(a->Handle);
@@ -350,7 +356,7 @@ static void W95API timerFunction(void *system1, void *context, void *system2, vo
     if (!halted) a->TimerRunning = 1;
     Wkn95Unlock(flags);
     if (halted) return;                  /* a firing the halt's cancel did not stop: its record kept, nothing given */
-    drain(a);
+    drain(a, 1);
     flags = Wkn95Lock();
     a->TimerRunning = 0;
     Wkn95Unlock(flags);
@@ -541,7 +547,7 @@ static void W95API mpHalt(void *context)
     flags = Wkn95Lock();
     keep = a->TimerRunning || (!cancelled && a->TimerArmed);
     Wkn95Unlock(flags);
-    drain(a);
+    drain(a, 0);
     flags = Wkn95Lock();
     {
         unsigned i;
