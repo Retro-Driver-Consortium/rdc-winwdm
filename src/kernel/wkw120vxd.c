@@ -1,23 +1,32 @@
 /* The core of WKW120.VXD (design records 0039, sections 3.5 and 3.6, 0041,
- * sections 6 and 7, and 0042, section 4.9): the table list run over a
- * WKW120_LOADER. Written over the loader alone, so that the host test in
- * src/qa stands a fake loader in its place; the VxD's platform adapter
- * (wkw120vxd_plat.c) supplies the real services.
+ * sections 6 and 7, and 0042, sections 4.1 to 4.6 and 4.9): the table list
+ * run over a WKW120_LOADER. Written over the loader alone, so that the host
+ * test in src/qa stands a fake loader in its place; the VxD's platform
+ * adapter (wkw120vxd_plat.c) supplies the real services.
  *
  * One pass, in order (0039, section 3.5):
+ *  - the option is read once by ReadOption (0042, section 4.1);
  *  - every library is loaded once by Load with its KEEP_INIT flag, its
- *    initializer's and each listed name's address taken by Resolve;
+ *    initializer's, SetOptions' and each listed name's address taken by
+ *    Resolve;
  *  - every listed name is detected before any table is registered: Detect
  *    loads the name's detector image (0041, section 6) and answers 0 when
  *    its image was refused with PELDR_ERR_IMAGE_UNDEFINEDIMPORT (absent),
- *    1 when it bound (present);
- *  - each loaded library's initializer is called; a failure frees the
- *    library and skips its entries, nothing registered;
+ *    1 when it bound (present); a name with Detect 0 is never detected, and
+ *    an option name only with the option (0042, section 4.3);
+ *  - the opted-in set is complete when every listed name of the default and
+ *    option sets detected absent is kept, none held absent (0042, section
+ *    4.6);
+ *  - each loaded library's SetOptions is called with the option and its
+ *    initializer called; a failure frees the library and skips its entries,
+ *    nothing registered;
  *  - each entry of an initialized library registers one table of the kept
  *    names, in ascending order, ordinals 0 to n-1 from base 1, only the
- *    names detected absent, never a name of question 502 while its Wait
- *    flag is set, and a name with Requires only where the name it names is
- *    detected absent (0041, section 7);
+ *    names detected absent, never a name of question 502 while its held
+ *    flag is set, an option name only with the option, a name with Requires
+ *    only where the name it names is detected absent (0041, section 7), and
+ *    the level name only with the option and a complete set, its own entry
+ *    after every other table of the library (0042, section 4.2);
  *  - a later registration's failure removes each earlier table of that
  *    library and frees the library and its state; a removal's failure keeps
  *    them, since a registered table may point into them;
@@ -57,6 +66,7 @@ typedef struct {
     unsigned long Module;
     void *Initializer;
     WKW120_SET_REGISTERED_FN SetRegistered;
+    WKW120_SET_OPTIONS_FN SetOptions;
     unsigned short First;
     unsigned short Count;
     WKW120_REGISTERED *Registered;
@@ -103,14 +113,18 @@ static void wkLogWrite(const WKW120_LOADER *loader, const char *a, const char *b
 static const WKW120_NAME *wkNameOf(const WKW120_ENTRY *entry, unsigned short index);
 
 /* Whether entry's name at index may be registered, given the detections of
- * that entry: absent, not held by question 502, and its Requires name (an
- * index into the same entry) absent where it has one. */
-static int wkKept(const WKW120_ENTRY_STATE *es, unsigned short index)
+ * that entry, the option and whether the running system's opted-in set is
+ * complete: absent, not held by question 502, an option name only with the
+ * option, the level name only with the option and a complete set, and its
+ * Requires name (an index into the same entry) absent where it has one. */
+static int wkKept(const WKW120_ENTRY_STATE *es, unsigned short index, int option, int complete)
 {
     const WKW120_NAME *n = wkNameOf(es->Entry, index);
     const WKW120_NAME *r;
     if (!n || es->Present[index]) return 0;
-    if (n->Wait) return 0;
+    if (n->Flags & WKW120_FLAG_HELD) return 0;
+    if (n->Flags & WKW120_FLAG_LEVEL) return option && complete;
+    if ((n->Flags & WKW120_FLAG_OPTION) && !option) return 0;
     if (n->Requires >= 0) {
         r = wkNameOf(es->Entry, (unsigned short)n->Requires);
         return r && !es->Present[n->Requires];
@@ -168,8 +182,10 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
     WKW120_ENTRY_STATE *states;
     unsigned short e, l, i, nLib, nSeen;
     long rc;
+    int option, complete;
 
     if (!count || !loader || !entries) return;
+    option = loader->ReadOption(loader->Ctx) != 0;
     nLib = 0;
     for (e = 0; e < count; ++e) {
         for (l = 0; l < e; ++l)
@@ -217,6 +233,7 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         libs[l].Initializer = entries[libs[l].First].Initialize ?
             loader->Resolve(loader->Ctx, module, entries[libs[l].First].Initialize) : (void *)0;
         libs[l].SetRegistered = (WKW120_SET_REGISTERED_FN)loader->Resolve(loader->Ctx, module, WKW120_SET_REGISTERED);
+        libs[l].SetOptions = (WKW120_SET_OPTIONS_FN)loader->Resolve(loader->Ctx, module, WKW120_SET_OPTIONS);
         if (entries[libs[l].First].Initialize && !libs[l].Initializer) {
             wkLogWrite(loader, "WKW120: no initializer in ", libs[l].Library, WKW120_NO_NUM);
             loader->FreeLibrary(loader->Ctx, module);
@@ -224,10 +241,17 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             continue;
         }
         /* The supplement's lookup answers only what it is told was
-         * registered (0042, section 4.9), so WKW120.SYS without the setter
-         * registers nothing; another library's setter is optional. */
+         * registered (0042, section 4.9), and its option must reach it
+         * before it initializes (0042, section 4.1), so WKW120.SYS without
+         * either setter registers nothing; another library's are optional. */
         if (!libs[l].SetRegistered && wkEq(libs[l].Library, WKW120_SUPPLEMENT)) {
             wkLogWrite(loader, "WKW120: no WkW120SetRegistered in ", libs[l].Library, WKW120_NO_NUM);
+            loader->FreeLibrary(loader->Ctx, module);
+            libs[l].Module = 0;
+            continue;
+        }
+        if (!libs[l].SetOptions && wkEq(libs[l].Library, WKW120_SUPPLEMENT)) {
+            wkLogWrite(loader, "WKW120: no WkW120SetOptions in ", libs[l].Library, WKW120_NO_NUM);
             loader->FreeLibrary(loader->Ctx, module);
             libs[l].Module = 0;
             continue;
@@ -249,19 +273,41 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         }
     }
 
-    /* Every listed name detected before any table is registered. */
+    /* Every listed name detected before any table is registered. A name with
+     * no detector is never detected, and an option name only with the
+     * option, so no time is spent on them without it (0042, section 4.3). */
     for (e = 0; e < count; ++e) {
         unsigned short k;
         if (!states[e].Present) continue;
-        for (k = 0; k < entries[e].Count; ++k)
-            states[e].Present[k] = (unsigned char)(loader->Detect(loader->Ctx, entries[e].Names[k].Detect) != 0);
+        for (k = 0; k < entries[e].Count; ++k) {
+            const WKW120_NAME *n = &entries[e].Names[k];
+            if (n->Detect == 0) { states[e].Present[k] = 0; continue; }
+            if ((n->Flags & WKW120_FLAG_OPTION) && !option) { states[e].Present[k] = 0; continue; }
+            states[e].Present[k] = (unsigned char)(loader->Detect(loader->Ctx, n->Detect) != 0);
+        }
     }
 
-    /* Each loaded library initialized; a failure frees it and its entries
-     * are not registered. */
+    /* The opted-in set is complete when, on the running system, every listed
+     * name of the default and option sets detected absent is kept (none held
+     * absent, 0042, section 4.6); the level name is not part of those sets. */
+    complete = 1;
+    for (e = 0; e < count; ++e) {
+        unsigned short k;
+        if (!wkEq(entries[e].Library, WKW120_SUPPLEMENT)) continue;
+        if (!states[e].Present) { complete = 0; continue; }
+        for (k = 0; k < entries[e].Count; ++k) {
+            if (entries[e].Names[k].Flags & WKW120_FLAG_LEVEL) continue;
+            if (!states[e].Present[k] && !wkKept(&states[e], k, option, 1)) complete = 0;
+        }
+    }
+
+    /* Each loaded library given the option and initialized; a failure frees
+     * it and its entries are not registered. */
     for (l = 0; l < nLib; ++l) {
         long status;
-        if (!libs[l].Module || !libs[l].Initializer) continue;
+        if (!libs[l].Module) continue;
+        if (libs[l].SetOptions) libs[l].SetOptions(option ? 1UL : 0UL);
+        if (!libs[l].Initializer) continue;
         status = ((WKW120_INITIALIZER)libs[l].Initializer)();
         if (status != WKW120_STATUS_SUCCESS) {
             wkLogWrite(loader, "WKW120: initializer of ", libs[l].Library, status);
@@ -286,7 +332,7 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             continue;
         }
         for (i = 0; i < entry->Count; ++i)
-            if (es->Present && wkKept(es, i)) ++kept;
+            if (es->Present && wkKept(es, i, option, complete)) ++kept;
         if (!kept) continue;
         es->Names = (const char **)loader->Allocate(loader->Ctx, kept * sizeof(const char *));
         es->Ordinals = (unsigned short *)loader->Allocate(loader->Ctx, kept * sizeof(unsigned short));
@@ -300,7 +346,7 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         kept = 0;
         for (i = 0; i < entry->Count; ++i) {
             void *address;
-            if (!(es->Present && wkKept(es, i))) continue;
+            if (!(es->Present && wkKept(es, i, option, complete))) continue;
             address = loader->Resolve(loader->Ctx, module, entry->Names[i].Name);
             if (!address) {
                 /* A listed name the library does not export: the build's
