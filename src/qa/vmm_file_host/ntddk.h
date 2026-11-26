@@ -186,6 +186,7 @@ typedef struct _WORK_QUEUE_ITEM { LIST_ENTRY List; PWORKER_THREAD_ROUTINE Worker
 #define IRP_MJ_INTERNAL_DEVICE_CONTROL 0x0f
 #define IRP_MJ_SHUTDOWN 0x10
 #define IRP_MJ_QUERY_INFORMATION 0x05
+#define IRP_MJ_SET_INFORMATION 0x06
 #define IRP_MJ_CLEANUP 0x12
 #define IRP_MJ_POWER 0x16
 #define IRP_MJ_PNP 0x1b
@@ -305,12 +306,15 @@ typedef struct _FILE_OBJECT {
 typedef enum { FileDirectoryInformation = 1, FileFullDirectoryInformation, FileBothDirectoryInformation,
     FileBasicInformation, FileStandardInformation, FileInternalInformation, FileEaInformation,
     FileAccessInformation, FileNameInformation, FileRenameInformation, FileLinkInformation,
-    FileNamesInformation, FileDispositionInformation, FilePositionInformation } FILE_INFORMATION_CLASS;
+    FileNamesInformation, FileDispositionInformation, FilePositionInformation,
+    FileFullEaInformation, FileModeInformation, FileAlignmentInformation, FileAllInformation,
+    FileAllocationInformation, FileEndOfFileInformation } FILE_INFORMATION_CLASS;
 typedef struct { LARGE_INTEGER CreationTime, LastAccessTime, LastWriteTime, ChangeTime; ULONG FileAttributes; }
     FILE_BASIC_INFORMATION;
 typedef struct { LARGE_INTEGER AllocationSize, EndOfFile; ULONG NumberOfLinks; BOOLEAN DeletePending, Directory; }
     FILE_STANDARD_INFORMATION;
 typedef struct { LARGE_INTEGER CurrentByteOffset; } FILE_POSITION_INFORMATION;
+typedef struct { BOOLEAN DeleteFile; } FILE_DISPOSITION_INFORMATION;
 typedef struct { PVOID SecurityQos; PVOID AccessState; ACCESS_MASK DesiredAccess; ULONG FullCreateOptions; }
     IO_SECURITY_CONTEXT, *PIO_SECURITY_CONTEXT;
 typedef enum { CreateFileTypeNone, CreateFileTypeNamedPipe, CreateFileTypeMailslot } CREATE_FILE_TYPE;
@@ -326,6 +330,7 @@ typedef struct _IO_STACK_LOCATION {
         struct { ULONG Length; ULONG Key; LARGE_INTEGER ByteOffset; } Read;
         struct { ULONG Length; ULONG Key; LARGE_INTEGER ByteOffset; } Write;
         struct { ULONG Length; FILE_INFORMATION_CLASS FileInformationClass; } QueryFile;
+        struct { ULONG Length; FILE_INFORMATION_CLASS FileInformationClass; PFILE_OBJECT FileObject; } SetFile;
         struct { ULONG OutputBufferLength; ULONG InputBufferLength; ULONG IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
         struct { SYSTEM_POWER_STATE PowerState; } WaitWake;
         struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; POWER_ACTION ShutdownType; } Power;
@@ -493,6 +498,7 @@ typedef intptr_t LONG_PTR;
 #define FILE_WRITE_TO_END_OF_FILE 0xffffffff
 #define FILE_USE_FILE_POINTER_POSITION 0xfffffffe
 #define FO_SYNCHRONOUS_IO 0x00000002
+#define FO_NO_INTERMEDIATE_BUFFERING 0x00000008
 #define OBJ_CASE_INSENSITIVE 0x00000040L
 
 #endif

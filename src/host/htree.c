@@ -340,6 +340,41 @@ int WhWinUsbTakes(const WH_WINUSB *w, WH_U32 vendor, WH_U32 device, WH_U32 class
     return usb || (tbt && vendor == 0x8086 && ((classCode >> 8) == 0x0880 || intelTbtId(device)));
 }
 
+/* The opt-in is published only after its start mark is durable. */
+unsigned WhLevelImplemented(int optedIn)
+{
+    return optedIn ? (WH_WDM_MAJOR << 8 | WH_WDM_MINOR_OPTED) : WH_LEVEL_HOST;
+}
+
+int WhLevelOptIn(int requested, int ignore, int written, int flushed)
+{
+    return requested && !ignore && written && flushed;
+}
+
+int WhLevelNeedsMark(int optedIn, unsigned chosen, unsigned host)
+{
+    return optedIn || chosen != host;
+}
+
+int WhLevelStartOptIn(int requested, int ignore, const WH_LEVEL_MARK_OPS *ops)
+{
+    int written, flushed;
+    if (!requested || ignore) return 0;
+    written = ops->Write(ops->Context);
+    flushed = written && ops->Flush(ops->Context);
+    return WhLevelOptIn(requested, ignore, written, flushed);
+}
+
+const void *WhLevelApproximateTable(int optedIn, const void *table)
+{
+    return optedIn ? table : 0;
+}
+
+int WhLevelRemoveMark(int marked, int tried, int found)
+{
+    return marked || tried || found;
+}
+
 /* ------------------------------------------- published PCI functions */
 
 WH_U32 WhPubLayout(const struct WK_PCI_PUBLICATION *request, WH_U32 length)

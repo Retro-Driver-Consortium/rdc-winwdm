@@ -44,6 +44,7 @@ vxd-0001!011f   _PageDecommit(page, count, flags)
 vxd-0001!0128   _PageCommitPhys(page, count, physical page, flags)
 vxd-0001!0131   Signal_Semaphore_No_Switch
 vxd-0001!0146   Get_DDB: ECX = DDB or 0
+vxd-0001!0108   Get_Cur_Thread_Handle: EDI (Windows 95 only)
 vxd-0001!0148   _RegOpenKey
 vxd-0001!0149   _RegCloseKey
 vxd-0001!014a   _RegCreateKey
@@ -53,6 +54,7 @@ vxd-0001!014f   _RegDeleteValue
 vxd-0001!0150   _RegEnumValue
 vxd-0001!0151   _RegQueryValueEx
 vxd-0001!0152   _RegSetValueEx
+vxd-0001!0155   _RegFlushKey
 vxd-0003!0001   VPICD_Virtualize_IRQ: EAX = IRQ handle
 vxd-0003!0004   VPICD_Phys_EOI
 vxd-0003!0008   VPICD_Physically_Mask

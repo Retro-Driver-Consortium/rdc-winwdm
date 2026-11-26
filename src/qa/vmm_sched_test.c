@@ -32,9 +32,14 @@ VOID WkPlatDebug(PCSTR text) { (void)text; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 static long contextsOut;
+static int contextFail, poolFail;
+static ULONG_PTR vmmThread = 1;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
 {
-    CONTEXT_ *c = calloc(1, sizeof(*c));
+    CONTEXT_ *c;
+    if (contextFail && !--contextFail) return NULL;
+    CHECK(!bytes || bytes == 16 * 1024);
+    c = calloc(1, sizeof(*c));
     if (!c) return NULL;
     ++contextsOut;
     if (bytes) {
@@ -48,10 +53,17 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; --contextsOut; free(c->stack); free(c); }
+ULONG_PTR WkPlatCurrentThread(VOID) { return vmmThread; }
+VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
+{
+    CONTEXT_ *c = p;
+    *low = c ? (ULONG_PTR)c->stack : 0;
+    *high = c && c->stack ? *low + c->uc.uc_stack.ss_size : 0;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; --contextsOut; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-PVOID WkPoolAllocate(SIZE_T n) { ++blocksOut; return calloc(1, n); }
+PVOID WkPoolAllocate(SIZE_T n) { if (poolFail) { --poolFail; return NULL; } ++blocksOut; return calloc(1, n); }
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 /* --------------------------------------------------- objects and handles */
@@ -131,6 +143,7 @@ typedef VOID (*RELEASE)(PKSPIN_LOCK, KIRQL);
 typedef BOOLEAN (*REMOVE_DPC)(PRKDPC);
 typedef NTSTATUS (*ZWAIT)(HANDLE, BOOLEAN, PLARGE_INTEGER);
 
+static void runPasses(int n) { while (n--) WkSchedPass(); }
 static void runFor(ULONG ms)
 {
     ULONG end = clockMs + ms;
@@ -143,12 +156,140 @@ static void runFor(ULONG ms)
 static int order[32], orderCount;
 static void note(int v) { if (orderCount < 32) order[orderCount++] = v; }
 
+static ULONG_PTR gatewayLow, gatewayHigh;
+static int stackSeen;
+static void checkStack(void)
+{
+    ULONG_PTR low, high, local;
+    ((VOID (*)(ULONG_PTR *, ULONG_PTR *))find("IoGetStackLimits"))(&low, &high);
+    local = (ULONG_PTR)&low;
+    CHECK(low < local && local < high);
+    CHECK((PVOID)high == ((PVOID (*)(VOID))find("IoGetInitialStack"))());
+    ++stackSeen;
+}
+static ULONG nestedGateway(PVOID unused)
+{
+    ULONG_PTR low, high;
+    (void)unused;
+    checkStack();
+    ((VOID (*)(ULONG_PTR *, ULONG_PTR *))find("IoGetStackLimits"))(&low, &high);
+    CHECK(low == gatewayLow && high == gatewayHigh);
+    return 17;
+}
+static ULONG secondGateway(PVOID unused)
+{
+    ULONG_PTR low, high;
+    (void)unused;
+    checkStack();
+    ((VOID (*)(ULONG_PTR *, ULONG_PTR *))find("IoGetStackLimits"))(&low, &high);
+    CHECK(high <= gatewayLow || low >= gatewayHigh);
+    WkSchedDestroyThread(2);           /* active: must not release this stack */
+    checkStack();
+    return 29;
+}
+static ucontext_t suspendedVmm, anotherVmm;
+static VOID secondVmmCaller(VOID)
+{
+    vmmThread = 2;
+    CHECK(WkSchedEntry(secondGateway, NULL) == 29);
+    vmmThread = 1;
+}
+static ULONG firstGateway(PVOID unused)
+{
+    long before = contextsOut;
+    PVOID otherStack = malloc(65536);
+    (void)unused;
+    checkStack();
+    ((VOID (*)(ULONG_PTR *, ULONG_PTR *))find("IoGetStackLimits"))(&gatewayLow, &gatewayHigh);
+    CHECK(WkSchedEntry(nestedGateway, NULL) == 17 && contextsOut == before);
+    /* While the first VMM caller is suspended, a second enters, keeps a
+     * distinct context, returns, and leaves the first caller's frame live. */
+    getcontext(&anotherVmm);
+    anotherVmm.uc_stack.ss_sp = otherStack;
+    anotherVmm.uc_stack.ss_size = 65536;
+    anotherVmm.uc_link = &suspendedVmm;
+    makecontext(&anotherVmm, secondVmmCaller, 0);
+    swapcontext(&suspendedVmm, &anotherVmm);
+    free(otherStack);
+    checkStack();
+    return 41;
+}
+/* A WINWDM thread's VMM thread blocks inside the pass (a VMM semaphore)
+ * and another VMM thread enters: its answer is its own entry's stack, not
+ * the thread the pass left current. */
+static ucontext_t passSuspended, otherInPass;
+static ULONG inPassGateway(PVOID unused)
+{
+    PVOID event = (PVOID)1;
+    (void)unused;
+    checkStack();
+    /* The pass's VMM thread is suspended in a WINWDM thread; this gateway
+     * caller is another VMM thread, so a shutdown request is refused and the
+     * suspended thread is not registered (record 0040, 3.7). */
+    CHECK(((NTSTATUS (*)(PVOID *))find("PoRequestShutdownEvent"))(&event) == STATUS_INVALID_PARAMETER && event == NULL);
+    return 5;
+}
+static VOID otherDuringPass(VOID)
+{
+    vmmThread = 3;
+    CHECK(WkSchedEntry(inPassGateway, NULL) == 5);
+    vmmThread = 1;
+}
+static VOID stackThread(PVOID unused)
+{
+    PVOID otherStack = malloc(65536);
+    (void)unused;
+    checkStack();
+    getcontext(&otherInPass);
+    otherInPass.uc_stack.ss_sp = otherStack;
+    otherInPass.uc_stack.ss_size = 65536;
+    otherInPass.uc_link = &passSuspended;
+    makecontext(&otherInPass, otherDuringPass, 0);
+    swapcontext(&passSuspended, &otherInPass);
+    free(otherStack);
+    checkStack();
+}
+static VOID stackDpc(PKDPC dpc, PVOID c, PVOID a, PVOID b)
+{
+    (void)dpc; (void)c; (void)a; (void)b;
+    checkStack();
+}
+
 static VOID dpcRoutine(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
 {
     (void)dpc; (void)a2;
     CHECK(WkIrql == DISPATCH_LEVEL);
     note((int)(ULONG_PTR)ctx);
     (void)a1;
+}
+
+/* KeQueryRuntimeThread's cases: the thread moves the test's clock itself
+ * while it runs. */
+static KEVENT runGate;
+static ULONG runSeen[3] = { 99, 99, 99 }, runUser = 99;
+static VOID runner(PVOID ctx)
+{
+    typedef ULONG (*RUNTIME)(PKTHREAD, PULONG);
+    typedef PKTHREAD (*CURRENT)(VOID);
+    RUNTIME runtime = (RUNTIME)find("KeQueryRuntimeThread");
+    PKTHREAD me = ((CURRENT)find("KeGetCurrentThread"))();
+    (void)ctx;
+    runSeen[0] = runtime(me, &runUser);
+    clockMs += 50;
+    runSeen[1] = runtime(me, NULL);
+    WvKeWaitForSingleObject(&runGate, Executive, KernelMode, FALSE, NULL);
+    clockMs += 25;
+    runSeen[2] = runtime(me, NULL);
+}
+static VOID slowDpc(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)ctx; (void)a1; (void)a2;
+    clockMs += 30;
+}
+static VOID slowThread(PVOID ctx)
+{
+    (void)ctx;
+    clockMs += 40;
 }
 
 static KEVENT ev, sync, done;
@@ -270,7 +411,14 @@ int main(void)
     HANDLE h;
     LONG prev;
 
-    WkSchedInitialize();
+    /* Each dispatch-stack allocation's failure leaves the scheduler down. */
+    contextFail = 1;
+    CHECK(!WkSchedInitialize());
+    contextFail = 2;
+    CHECK(!WkSchedInitialize());
+    contextFail = 0;
+    CHECK(contextsOut == 0);
+    CHECK(WkSchedInitialize());
     WkSchedPass();                     /* the work thread parks */
 
     /* DPCs: order, once-only queueing, importance, removal. */
@@ -506,6 +654,72 @@ int main(void)
         CHECK(*(ULONG *)find("KeTickCount") == clockMs / 10);
     }
 
+    /* KeQueryRuntimeThread (design record 0040, section 3.7): a thread's
+     * slices in 10 ms ticks, its running slice included when it asks about
+     * itself, its wait not counted; the passes' time outside the slices for
+     * callers outside the threads; UserTime 0. */
+    {
+        typedef ULONG (*RUNTIME)(PKTHREAD, PULONG);
+        typedef PKTHREAD (*CURRENT)(VOID);
+        RUNTIME runtime = CALL(RUNTIME, "KeQueryRuntimeThread");
+        PKTHREAD outside = CALL(CURRENT, "KeGetCurrentThread")();
+        PVOID thread = NULL;
+        ULONG user = 7, before, inside;
+        KDPC dpc;
+        WvKeInitializeEvent(&runGate, NotificationEvent, FALSE);
+        CHECK(WkSchedCreateThread(runner, NULL, &thread) == STATUS_SUCCESS);
+        runPasses(1);
+        CHECK(runSeen[0] == 0 && runSeen[1] == 5 && runUser == 0);
+        CHECK(runtime((PKTHREAD)thread, &user) == 5 && user == 0);
+        clockMs += 1000;                /* waiting: not its time */
+        runPasses(2);
+        CHECK(runtime((PKTHREAD)thread, NULL) == 5);
+        WvKeSetEvent(&runGate, 0, FALSE);
+        runPasses(2);
+        CHECK(runSeen[2] == 7);
+        CHECK(runtime((PKTHREAD)thread, NULL) == 7);   /* ended: its count stays */
+        /* The outside callers' count: a DPC's 30 ms in a pass counts, a
+         * thread's slice and the time between passes do not. */
+        before = runtime(outside, &user);
+        WvKeInitializeDpc(&dpc, slowDpc, NULL);
+        WvKeInsertQueueDpc(&dpc, NULL, NULL);
+        WkSchedPass();
+        CHECK(runtime(outside, &user) - before == 3 && user == 0);
+        inside = runtime(outside, NULL);
+        WkSchedCreateThread(slowThread, NULL, NULL);
+        WkSchedPass();
+        clockMs += 500;
+        WkSchedPass();
+        CHECK(runtime(outside, NULL) == inside);
+        WkObjectDereference(thread);
+    }
+
+    {
+        KDPC dpc;
+        long before = contextsOut;
+        poolFail = 1;
+        CHECK(WkSchedEntry(firstGateway, NULL) == (ULONG)STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(contextsOut == before);
+        contextFail = 2;
+        CHECK(WkSchedEntry(firstGateway, NULL) == (ULONG)STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(contextsOut == before);
+        contextFail = 1;
+        CHECK(WkSchedEntry(firstGateway, NULL) == (ULONG)STATUS_INSUFFICIENT_RESOURCES);
+        CHECK(contextsOut == before);
+        CHECK(WkSchedEntry(firstGateway, NULL) == 41);
+        CHECK(contextsOut == before + 4);
+        WkSchedDestroyThread(1);
+        WkSchedDestroyThread(2);
+        CHECK(contextsOut == before);
+        CHECK(WkSchedCreateThread(stackThread, NULL, NULL) == STATUS_SUCCESS);
+        WvKeInitializeDpc(&dpc, stackDpc, NULL);
+        WvKeInsertQueueDpc(&dpc, NULL, NULL);
+        WkSchedPass();
+        CHECK(stackSeen == 9);
+        WkSchedDestroyThread(3);
+        CHECK(contextsOut == before);
+    }
+
     CHECK(blocksOut == 0);
     /* Every thread made here has ended or waits forever: the work thread,
      * one mutex-free waiter set; count only what must be gone. */
@@ -515,6 +729,7 @@ int main(void)
     }
     printf("PASS: %d scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, "
            "events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, "
-           "work items, spin locks and the tick count.\n", checks);
+           "work items, spin locks, the tick count, KeQueryRuntimeThread's slices "
+           "and the stacks of a thread, the pass and gateway entries (nested, overlapping, made and freed).\n", checks);
     return 0;
 }

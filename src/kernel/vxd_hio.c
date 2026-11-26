@@ -1041,12 +1041,14 @@ static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
 
 /* Windows 98's answer, so that the drivers take their Windows 98 paths
  * (record 0004, section 3.3; maintainers: "keep IoIsWdmVersionAvailable
- * answering 1.0"). */
+ * answering 1.0"). The ceiling is what is implemented for this start,
+ * WkPlat31WdmImplemented of the option (record 0042, section 3.2), which the
+ * caller gives with the level. */
 static ULONG reportedLevel = WK_WDM_IMPLEMENTED;
 
-VOID WkIoSetReportedLevel(ULONG level)
+VOID WkIoSetReportedLevel(ULONG level, ULONG implemented)
 {
-    reportedLevel = level > WK_WDM_IMPLEMENTED ? WK_WDM_IMPLEMENTED : level;
+    reportedLevel = level > implemented ? implemented : level;
 }
 
 ULONG WkIoReportedLevel(VOID) { return reportedLevel; }

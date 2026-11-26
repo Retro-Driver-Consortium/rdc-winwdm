@@ -1,0 +1,65 @@
+"""Host checks of the approximate WDM installer option (record 0040, 5.2).
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import importlib.util
+from pathlib import Path
+import re
+import struct
+
+
+def header(sections):
+    """An inflated NSIS 3 header as section_flags() reads it: the flags, eight
+    block headers, the sections (six ints and a 1024-byte name buffer each),
+    then the strings."""
+    strings, offsets = b"\0", []
+    for name, _ in sections:
+        offsets.append(len(strings))
+        strings += name.encode("latin-1") + b"\0"
+    soff = 4 + 64
+    entries = soff + 1048 * len(sections)
+    heads = [(0, 0), (soff, len(sections)), (entries, 0), (entries, 0)] + [(0, 0)] * 4
+    h = struct.pack("<i", 0) + b"".join(struct.pack("<ii", *x) for x in heads)
+    for (name, flags), off in zip(sections, offsets):
+        h += struct.pack("<6i", off, 0, flags, 0, 0, 0) + b"\0" * 1024
+    return h + strings
+
+
+def selftest():
+    src = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("check_nsis", src / "installer/check_nsis.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # The compile log as makensis -V4 writes it (no selection shown there),
+    # and the compiled header the default is read from.
+    log = ('Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
+           'WriteINIStr: $WINDIR\\SYSTEM.INI\\WINWDM\\WdmApproximate\\1\n'
+           'SectionEnd\n')
+    off = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 0)])
+    on = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 1)])
+    assert module.approximate_option(log, off) == []
+    assert module.approximate_option(log, on) == ["approximate WDM section is selected by default"]
+    assert module.approximate_option(log, header([("other", 0)]))
+    assert module.approximate_option(log.replace('WriteRegDWORD:', 'SectionEnd\nWriteRegDWORD:'), off)
+    assert module.approximate_option(log.replace('WriteINIStr:', 'SectionEnd\nWriteINIStr:'), off)
+    assert module.approximate_option(log.replace('WdmApproximate=1', 'WdmApproximate=0'), off)
+    assert module.approximate_option(log.replace('SYSTEM.INI', 'WIN.INI'), off)
+    assert module.approximate_option('', off)
+    text = (src / "installer/desktop.nsi").read_text()
+    assert module.approximate_source(text) == []
+    assert re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$', text, re.M)
+    write = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1'
+    ini = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
+    section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$', text, re.M | re.S)
+    assert section and write in section.group(1) and ini in section.group(1)
+    assert '${If} ${IsWin95}' in section.group(1)
+    assert text.count(write) == 1 and text.count(ini) == 1
+    assert '!insertmacro MUI_PAGE_COMPONENTS' in text
+    assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
+    print("nsis_option selftest passed")
+
+
+if __name__ == "__main__":
+    selftest()

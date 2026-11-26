@@ -211,3 +211,5 @@ build/WAVETEST.EXE: qa/wave_client.c | build
 build/QAAGENT.EXE: qa/qaagent.c | build
 	$(W32CC) -fo=build/qaagent.obj $<
 	$(W32_CON) name $@ option map=build/QAAGENT.map file build/qaagent.obj library $(RT32),advapi32
+
+CHECK_SELFTESTS += qa/nsis_option_test.py

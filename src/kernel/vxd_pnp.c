@@ -956,7 +956,12 @@ static VOID newChild(WK_NODE *parent, PDEVICE_OBJECT pdo)
     node->Description = queryText(node);
     queryCapabilities(node);
     if (!node->IdInstance) node->IdInstance = widen("0");
-    if (!node->IdDevice || !WkPnpDevnodeId(node->IdDevice, node->IdInstance, node->DeviceId, sizeof(node->DeviceId))) {
+    /* An instance id unique only among its siblings is qualified with the
+     * parent, as NT's PnP manager and WDMHOST.SYS do: CONFIGMG keeps one
+     * devnode per id, and two controllers' root hubs both answer 0. */
+    if (!node->IdDevice || !WkPnpChildDevnodeId(node->IdDevice, node->IdInstance,
+            (node->HaveCaps && node->Capabilities.UniqueID) ? NULL : parent->DeviceId,
+            node->DeviceId, sizeof(node->DeviceId))) {
         plog("child of %s gave no device id", parent->DeviceId);
         node->DeviceId[0] = 0;
         return;
@@ -1505,6 +1510,8 @@ static BOOLEAN leftOutDevice(PDEVICE_OBJECT device)
     return node && node->LeftOut;
 }
 
+static PVOID pnpThreadObject;          /* defined below; the PnP thread */
+
 static VOID shutdownAll(VOID)
 {
     WK_NODE *node;
@@ -1520,6 +1527,10 @@ static VOID shutdownAll(VOID)
         WvKeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &step);
     }
     if (servingAny || telling) plog("shutdown: the PnP thread still %s", telling ? "telling notices" : "serving a request");
+    /* The drivers waiting on PoRequestShutdownEvent told, once, before the
+     * stacks are (record 0040, section 3.7); the PnP thread, where their
+     * DriverEntry may have asked, is told and never waited for. */
+    WkSchedShutdown(pnpThreadObject);
     for (node = nodes; node; node = node->Next)
         if (telling || rootOf(node)->Busy) {
             if (!node->Parent) plog("%s: left out of the shutdown with its subtree", node->DeviceId);

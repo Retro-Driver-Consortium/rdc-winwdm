@@ -244,7 +244,9 @@ ULONG WkPnpPciIds(const UCHAR *config, BOOLEAN hardware, PWSTR buffer, ULONG cha
     return ids.Used;
 }
 
-BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes)
+/* DEVICE\PREFIXINSTANCE, prefix a narrow text written as it is (NULL for
+ * none), the two ids upper case with what CONFIGMG does not take as '_'. */
+static BOOLEAN devnodeId(PCWSTR deviceId, const char *prefix, PCWSTR instanceId, PSTR out, ULONG bytes)
 {
     ULONG n = 0;
     PCWSTR parts[2];
@@ -257,6 +259,10 @@ BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes
         if (part) {
             if (n + 1 >= bytes) return FALSE;
             out[n++] = '\\';
+            for (; prefix && *prefix; ++prefix) {
+                if (n + 1 >= bytes) return FALSE;
+                out[n++] = *prefix;
+            }
         }
         for (; *p; ++p) {
             WCHAR c = *p;
@@ -270,6 +276,36 @@ BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes
     }
     out[n] = 0;
     return n > 0;
+}
+
+BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes)
+{
+    return devnodeId(deviceId, NULL, instanceId, out, bytes);
+}
+
+ULONG WkPnpIdHash(const char *text)
+{
+    ULONG h = 2166136261UL;
+    for (; text && *text; ++text) {
+        char c = *text;
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        h ^= (UCHAR)c;
+        h *= 16777619UL;
+    }
+    return h & 0xffffffffUL;
+}
+
+BOOLEAN WkPnpChildDevnodeId(PCWSTR deviceId, PCWSTR instanceId, const char *parentId, PSTR out, ULONG bytes)
+{
+    char prefix[10];
+    ULONG h;
+    int i;
+    if (!parentId) return devnodeId(deviceId, NULL, instanceId, out, bytes);
+    h = WkPnpIdHash(parentId);
+    for (i = 0; i < 8; ++i) prefix[i] = "0123456789ABCDEF"[(h >> ((7 - i) * 4)) & 15];
+    prefix[8] = '&';
+    prefix[9] = 0;
+    return devnodeId(deviceId, prefix, instanceId, out, bytes);
 }
 
 BOOLEAN WkPnpMultiToComma(PCWSTR multi, PSTR out, ULONG bytes)

@@ -253,6 +253,9 @@ static VOID __fastcall exReleaseFastMutex(PFAST_MUTEX mutex)
     KeLowerIrql(old);
 }
 
+VOID WhExAcquireFastMutex(PFAST_MUTEX mutex) { exAcquireFastMutex(mutex); }
+VOID WhExReleaseFastMutex(PFAST_MUTEX mutex) { exReleaseFastMutex(mutex); }
+
 static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;

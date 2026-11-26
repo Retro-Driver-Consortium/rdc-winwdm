@@ -54,12 +54,24 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
  * [WINWDM] WdmMaxLevel= and NdisMaxLevel=, one value each (1.0, 1.10, 1.20
  * and 5.0, 5.1, or the registry's number, 0x110). Read at Device_Init by
  * WkPlat31Start. A value that is no level of its kind, or above what is
- * implemented, is ignored and logged. */
+ * implemented, is ignored and logged. Beside them the WDM 1.20 opt-in
+ * (record 0042, section 3.1): WdmApproximate=1 opts in, no entry and 0 are
+ * the default, any other text is ignored and logged; on Windows 3.x the
+ * entry is ignored with a log line. */
 #define WK_PLAT31_WDM_CAP_KEY  "WdmMaxLevel"
 #define WK_PLAT31_NDIS_CAP_KEY "NdisMaxLevel"
+#define WK_PLAT31_WDM_OPTIN_KEY "WdmApproximate"
 VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first);
 /* The WDM level to report: WK_WDM_IMPLEMENTED, lowered by the setting. */
 ULONG WkPlat31WdmLevel(VOID);
+/* What the opt-in implements (record 0042, section 3.2), pure: the opted
+ * constant with the option, WK_WDM_IMPLEMENTED without. */
+ULONG WkPlat31WdmImplemented(BOOLEAN optedIn);
+/* Whether [WINWDM] WdmApproximate=1 was read and taken (never on VMM 3.x). */
+BOOLEAN WkPlat31WdmOptedIn(VOID);
+/* The approximation table the loader reads with the option alone (record
+ * 0042, section 3.4), pure, as the host's WhLevelApproximateTable. */
+const WK_EXPORT *WkPlat31ApproximateTable(BOOLEAN optedIn, const WK_EXPORT *table);
 /* The NDIS setting as a level (0x500, 0x501), 0 when none or not a level. */
 ULONG WkPlat31NdisCap(VOID);
 /* The NDIS setting where WKNDIS.SYS reads it, the value NdisMaxLevel of

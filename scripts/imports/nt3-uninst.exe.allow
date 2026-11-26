@@ -102,3 +102,10 @@ user32.dll!ShowWindow
 user32.dll!TranslateMessage
 user32.dll!UpdateWindow
 user32.dll!wsprintfA
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyA
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegOpenKeyA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA

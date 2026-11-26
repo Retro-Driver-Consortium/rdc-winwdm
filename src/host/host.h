@@ -35,6 +35,8 @@ NTKERNELAPI VOID NTAPI KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock);
 #define WH_TAG_CONTROL 0x4c43484bUL    /* 'KHCL' */
 #define WH_MAX_NAME 64
 
+/* Cm callbacks observe only hosted images calling the bound Zw/Rtl
+ * registry names, not system-wide registry activity (0040, 4.6). */
 typedef struct {
     const char *Name;
     PVOID Address;
@@ -186,6 +188,7 @@ NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
  * linked, take the mark away once the drivers are loaded and their devices
  * started; the text HOSTCTL level shows. */
 void WhLevelBegin(HANDLE hostKey);
+extern BOOLEAN WhApproximate;
 void WhLevelForImage(HANDLE entry, PCWSTR name);
 void WhLevelEnd(void);
 ULONG WhLevelText(PCHAR buffer, ULONG capacity);
@@ -195,6 +198,11 @@ PVOID WhLevelRoutine(unsigned level);
  * 4a): the host's routine of that set by name; which images get it, hpure.h. */
 PVOID WhSehRoutine(const char *name);
 extern unsigned WhSystemLevel;
+/* hkernel.c: the host's own fast mutex, the one hosted drivers get where the
+ * HAL has none, for the portable code that needs a lock that blocks
+ * (kernel/wdmsd.c), on every release alike. */
+VOID WhExAcquireFastMutex(PFAST_MUTEX mutex);
+VOID WhExReleaseFastMutex(PFAST_MUTEX mutex);
 
 /* hport.c */
 extern ULONG WhPortQuirks;
@@ -218,6 +226,7 @@ WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object);
 PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
     DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device);
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);     /* hbus.c: forgets what WhIoCreateDevice recorded */
 NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhMajorFunctions(PDRIVER_OBJECT object);
 extern PDRIVER_OBJECT WhBusDriver;

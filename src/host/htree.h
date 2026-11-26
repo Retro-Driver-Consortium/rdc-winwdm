@@ -19,6 +19,12 @@
 #ifndef WINWDM_HTREE_H
 #define WINWDM_HTREE_H
 
+/* Also read by the user-mode controller, which needs no kernel types. */
+#define WH_WDM_MAJOR 1u
+#define WH_WDM_MINOR 0x10u
+#define WH_WDM_MINOR_OPTED 0x20u
+
+#ifndef WH_LEVEL_CONSTANTS_ONLY
 #include "../kernel/wkcc.h"
 
 typedef unsigned short WH_WCHAR;
@@ -109,8 +115,17 @@ void *WhPostOrderNext(const WH_TREE_OPS *ops, void *root, void *current);
 
 /* The WDM version the host reports on NT 3.1 - 4.0 (maintainers: "Report
  * 1.10 (Recommended)"): Windows 2000's. */
-#define WH_WDM_MAJOR 1u
-#define WH_WDM_MINOR 0x10u
+typedef struct {
+    void *Context;
+    int (*Write)(void *context);
+    int (*Flush)(void *context);
+} WH_LEVEL_MARK_OPS;
+int WhLevelStartOptIn(int requested, int ignore, const WH_LEVEL_MARK_OPS *ops);
+unsigned WhLevelImplemented(int optedIn);
+const void *WhLevelApproximateTable(int optedIn, const void *table);
+int WhLevelOptIn(int requested, int ignore, int written, int flushed);
+int WhLevelNeedsMark(int optedIn, unsigned chosen, unsigned host);
+int WhLevelRemoveMark(int marked, int tried, int found);
 /* The USBDI version and USB version Windows 2000 reports, which the host's
  * USBD stand-in gives so that a driver sees one system. */
 #define WH_USBDI_VERSION 0x300u
@@ -374,4 +389,5 @@ WH_U32 WhInvAdd(WH_INV *inventory, WH_U32 location, WH_U32 header, WH_U32 second
  * every function is refused. */
 int WhInvMayConfigure(const WH_INV *inventory, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context);
 
+#endif /* WH_LEVEL_CONSTANTS_ONLY */
 #endif

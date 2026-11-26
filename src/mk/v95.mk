@@ -17,10 +17,16 @@
 # loader's (its Win32 client LOADTEST.EXE in mk/gui.mk), the gateway's (hosted
 # by stage 2 on a root devnode; GATETEST.EXE in mk/gui.mk), a driver with a
 # frame of its own at FS:[0] (design record 0007), and a library and two
-# drivers that import it (design record 0020, section 5).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+# drivers that import it (design record 0020, section 5). The probe image of
+# design record 0039, step 0: WINWDM.386 with qa/pldrprobe.c, which asks
+# VXDLDR's PE loader at Device_Init and Init_Complete how it looks names up
+# and registers export tables (option WK_PELDR_PROBE; test builds only),
+# and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
+# (qa/pldrprobe_img.c, the tests group).
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
+pldrprobe: build/pldrprobe/WINWDM.386
 # kitload-check reads the link maps build_msvc.py writes beside the images: no
 # release VMM image holds WkVxdLoad, the test image does (build_msvc.py reads
 # them the same way after its link).
@@ -28,12 +34,17 @@ kitload-check: $(VMM_IMAGES) build/kitload/WINWDM.386
 	for m in $(VMM_IMAGES:.386=.map); do if grep -qw _WkVxdLoad $$m; then echo "$$m holds WkVxdLoad"; exit 1; fi; done
 	grep -qw _WkVxdLoad build/kitload/WINWDM.map
 	@echo "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does"
+# pldrprobe-check: the same for the probe of design record 0039, step 0.
+pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
+	for m in $(VMM_IMAGES:.386=.map); do grep -qw _WkPeldrProbe "$$m"; status=$$?; case $$status in 1) ;; 0) echo "$$m holds WkPeldrProbe"; exit 1 ;; *) echo "$$m could not be checked (grep status $$status)"; exit 1 ;; esac; done
+	grep -qw _WkPeldrProbe build/pldrprobe/WINWDM.map
+	@echo "pldrprobe-check: no release VMM image holds WkPeldrProbe; build/pldrprobe/WINWDM.386 does"
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
 CHECK_TESTS += $(VMM2_TESTS)
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
-CHECK_SELFTESTS += installer/coff_res.py
+CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 # The worker's event, cancel and lock glue (kernel/vxd_worker.c), over the
@@ -45,13 +56,13 @@ build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kerne
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
-build/vmm_reg_test: qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
+build/vmm_reg_test: kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
-build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
+build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
 build/vmm_pci_test: qa/vmm_pci_test.c kernel/vxd_pci.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
-build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
+build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
 build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
@@ -76,10 +87,18 @@ build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kerne
 build/vmm_sync_test: $(WK_CC_HEADERS)
 build/vmm_sync_test: qa/vmm_sync_test.c kernel/vxd_sync.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_sync_host/ntddk.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sync_host $(filter %.c,$^) -o $@
+build/vmm_wdm_test: kernel/devqueue.c
 build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
-	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter %.c,$^) -o $@
-build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c host/hmathc.c kernel/wdmrtl.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter-out kernel/devqueue.c,$(filter %.c,$^)) -o $@
+build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c kernel/wdmsd.c host/hmathc.c kernel/wdmrtl.h kernel/wdmsd.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+# The shared processor-feature core (record 0042, section 3.4).
+CHECK_TESTS += build/wdmcpu_test
+build/wdmcpu_test: qa/wdmcpu_test.c kernel/wdmcpu.c kernel/wdmcpu.h | build
+	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+CHECK_TESTS += build/vmm_approx_test
+build/vmm_approx_test: qa/vmm_approx_test.c kernel/vxd_lookup.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/wdmcpu.h kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 
@@ -88,3 +107,12 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 # Libraries for the loader (docs/design/0020-vmm-module-lookup.md, section 5).
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+
+build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test: kernel/wdmfile.h
+# One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).
+CHECK_TESTS += build/wdm_shutdown_test
+CHECK_SELFTESTS += qa/vmm_entry_test.py
+build/wdm_shutdown_test: qa/wdm_shutdown_test.c kernel/wdmshutdown.h host/hruntime.h kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $< -o $@
+# Rebuild users of the scheduler when its shared policy changes.
+$(VMM2_TESTS): kernel/wdmshutdown.h

@@ -23,6 +23,7 @@ ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
 NTSTATUS WhWdmInit(VOID);
 VOID WhWdmExit(VOID);
+VOID WhShutdownEvents(VOID);
 
 typedef NTSTATUS (NTAPI *WH_ENTRY)(PDRIVER_OBJECT, PUNICODE_STRING);
 ULONG WhLogCopy(PCHAR buffer, ULONG capacity);
@@ -110,6 +111,7 @@ static NTSTATUS inSystem(NTSTATUS (*action)(ULONG), ULONG argument, ULONG second
 static NTSTATUS shutdownAll(ULONG unused)
 {
     (void)unused;
+    WhShutdownEvents();
     WhShutdown();
     saveLog();
     return STATUS_SUCCESS;

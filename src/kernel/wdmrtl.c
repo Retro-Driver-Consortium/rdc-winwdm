@@ -875,6 +875,159 @@ static s32 STD rSetDaclSecurityDescriptor(SD_ABSOLUTE *sd, u8 present, void *dac
     return OK_STATUS;
 }
 
+/* RtlValidSecurityDescriptor and RtlValidRelativeSecurityDescriptor
+ * (question 434): the checks ReactOS 0.4.16's sdk/lib/rtl/sd.c, acl.c and
+ * sid.c make, taken as facts and each written out below, over the layouts
+ * of the Windows 2000 DDK's winnt.h (ACE_HEADER, 3240; the ACE types, 3252
+ * to 3270; the object ACE's flags, 3410 and 3411; facts only). Where the
+ * implementation read reads a part before it checks the bounds that would
+ * refuse it anyway, the bound is checked first, which answers the same.
+ * Not checked, as docs/testing/wdm-120-moderate-names.md found the
+ * implementation read: the compound ACE and the object ACE types other than
+ * the allowed and denied ones are taken as valid unread; a
+ * descriptor that cannot be read faults, where NT's routine catches the
+ * fault and answers FALSE. */
+#define V_SID_REVISION 1
+#define V_SID_MAX_SUB_AUTHORITIES 15
+#define V_MIN_ACL_REVISION 2
+#define V_MAX_ACL_REVISION 4
+#define V_ACL_REVISION4 4
+#define V_ACE_MAX_MS_V2 3
+#define V_ACE_COMPOUND 4
+#define V_ACE_MIN_MS_OBJECT 5
+#define V_ACE_ALLOWED_OBJECT 5
+#define V_ACE_DENIED_OBJECT 6
+#define V_ACE_MAX_MS_OBJECT 8
+#define V_ACE_OBJECT_TYPE_PRESENT 1
+#define V_ACE_INHERITED_OBJECT_TYPE_PRESENT 2
+#define V_OWNER_INFORMATION 1
+#define V_GROUP_INFORMATION 2
+#define V_ACL_HEADER 8          /* ACL: AclRevision, Sbz1, AclSize, AceCount, Sbz2 */
+#define V_ACE_HEADER 4          /* ACE_HEADER: AceType, AceFlags, AceSize */
+#define V_SID_MINIMUM 12        /* sizeof(SID): one sub-authority */
+#define V_KNOWN_OBJECT_ACE 16   /* header, Mask, Flags, SidStart */
+
+static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static u32 sidLength(const u8 *sid) { return 8 + 4u * sid[1]; }
+
+static int validSid(const u8 *sid)
+{
+    return (sid[0] & 0xF) == V_SID_REVISION && sid[1] <= V_SID_MAX_SUB_AUTHORITIES;
+}
+
+/* An ACE's SID at offset at of the ACE: its revision exact, its count in
+ * bounds, the ACE holding need bytes and the SID. An ACE too short for need
+ * and the shortest SID (8 bytes) is refused before the SID is read: the
+ * last test would refuse it, and at + 2 <= need + 8 for both callers. */
+static int aceSid(const u8 *ace, u32 size, u32 at, u32 need)
+{
+    const u8 *sid = ace + at;
+    if (size < need + 8) return 0;
+    if (sid[0] != V_SID_REVISION || sid[1] > V_SID_MAX_SUB_AUTHORITIES) return 0;
+    return size >= need + sidLength(sid);
+}
+
+static int validAcl(const u8 *acl)
+{
+    u8 revision = acl[0];
+    u32 size = rd16(acl + 2), count = rd16(acl + 4), i, at = V_ACL_HEADER;
+    if (revision < V_MIN_ACL_REVISION || revision > V_MAX_ACL_REVISION) return 0;
+    if (size & 1) return 0;
+    if (size < V_ACL_HEADER) return 0;
+    for (i = 0; i < count; ++i) {
+        const u8 *ace = acl + at;
+        u32 aceSize;
+        if (at + V_ACE_HEADER >= size) return 0;
+        aceSize = rd16(ace + 2);
+        if (aceSize & 1) return 0;
+        if (at + aceSize > size) return 0;
+        if (ace[0] <= V_ACE_MAX_MS_V2) {
+            if (aceSize & 3) return 0;
+            if (aceSize < V_ACE_HEADER) return 0;
+            /* The implementation read wants the header and the SID, the SID
+             * read at the ACE's SidStart (after the header and the mask). */
+            if (!aceSid(ace, aceSize, 8, V_ACE_HEADER)) return 0;
+        } else if (ace[0] == V_ACE_ALLOWED_OBJECT || ace[0] == V_ACE_DENIED_OBJECT) {
+            u32 flags, guids = 0;
+            if (revision < V_ACL_REVISION4) return 0;
+            if (aceSize & 3) return 0;
+            if (aceSize < V_KNOWN_OBJECT_ACE) return 0;
+            flags = rd32(ace + 8);
+            if (flags & V_ACE_OBJECT_TYPE_PRESENT) guids += 16;
+            if (flags & V_ACE_INHERITED_OBJECT_TYPE_PRESENT) guids += 16;
+            if (!aceSid(ace, aceSize, 12 + guids, V_KNOWN_OBJECT_ACE - 4 + guids)) return 0;
+        } else if (ace[0] == V_ACE_COMPOUND || (ace[0] >= V_ACE_MIN_MS_OBJECT && ace[0] <= V_ACE_MAX_MS_OBJECT)) {
+            /* taken as valid, unread (above) */
+        } else if (aceSize < V_ACE_HEADER) {
+            return 0;
+        }
+        at += aceSize;
+        /* An ACE size of 0 would stay in place: the next is read at the
+         * same offset, as the implementation read reads it. */
+    }
+    return 1;
+}
+
+/* What a descriptor's Owner, Group, Sacl or Dacl names, by sdPart, the ACLs
+ * only where their PRESENT bit is set. */
+static u8 STD rValidSecurityDescriptor(const void *sd)
+{
+    const SD_ABSOLUTE *a = sd;
+    const u8 *p;
+    if (a->Revision != SD_REVISION) return 0;
+    if ((p = sdPart(sd, 0)) != 0 && !validSid(p)) return 0;
+    if ((p = sdPart(sd, 1)) != 0 && !validSid(p)) return 0;
+    if ((a->Control & SE_DACL_PRESENT) && (p = sdPart(sd, 3)) != 0 && !validAcl(p)) return 0;
+    if ((a->Control & SE_SACL_PRESENT) && (p = sdPart(sd, 2)) != 0 && !validAcl(p)) return 0;
+    return 1;
+}
+
+/* A part's offset in a self-relative descriptor of length bytes: past the
+ * header, inside the buffer with minimum bytes after it, 4-byte aligned;
+ * the bytes from it to the end. 0 when refused. */
+static u32 relativeRoom(u32 offset, u32 length, u32 minimum)
+{
+    if (offset < sizeof(SD_RELATIVE) || offset >= length) return 0;
+    if (length - offset < minimum) return 0;
+    if (offset & 3) return 0;
+    return length - offset;
+}
+
+static u8 STD rValidRelativeSecurityDescriptor(const void *input, u32 length, u32 required)
+{
+    const SD_RELATIVE *r = input;
+    const u8 *base = input;
+    u32 room;
+    if (length < sizeof(SD_RELATIVE) || r->Revision != SD_REVISION || !(r->Control & SE_SELF_RELATIVE)) return 0;
+    if (r->Owner) {
+        if ((room = relativeRoom(r->Owner, length, V_SID_MINIMUM)) == 0) return 0;
+        if (!validSid(base + r->Owner) || room < sidLength(base + r->Owner)) return 0;
+    } else if (required & V_OWNER_INFORMATION) {
+        return 0;
+    }
+    if (r->Group) {
+        if ((room = relativeRoom(r->Group, length, V_SID_MINIMUM)) == 0) return 0;
+        if (!validSid(base + r->Group) || room < sidLength(base + r->Group)) return 0;
+    } else if (required & V_GROUP_INFORMATION) {
+        return 0;
+    }
+    /* A DACL or SACL the caller requires and the descriptor lacks is not
+     * refused, as the implementation read notes of Windows; a present one
+     * at offset 0 is a null ACL, which Microsoft's documentation of
+     * RtlSetDaclSecurityDescriptor allows, taken unread (the implementation
+     * read refuses it). */
+    if ((r->Control & SE_DACL_PRESENT) && r->Dacl) {
+        if ((room = relativeRoom(r->Dacl, length, V_ACL_HEADER)) == 0) return 0;
+        if (room < rd16(base + r->Dacl + 2) || !validAcl(base + r->Dacl)) return 0;
+    }
+    if ((r->Control & SE_SACL_PRESENT) && r->Sacl) {
+        if ((room = relativeRoom(r->Sacl, length, V_ACL_HEADER)) == 0) return 0;
+        if (room < rd16(base + r->Sacl + 2) || !validAcl(base + r->Sacl)) return 0;
+    }
+    return 1;
+}
+
 static int CDECL rPureCall(void) { WkRtlPureCall(); return 0; }
 
 /* ------------------------------------------------------------------ */
@@ -896,6 +1049,8 @@ const WK_RTL_EXPORT WkRtlExports[] = {
     { "RtlCreateSecurityDescriptor", (void *)rCreateSecurityDescriptor },
     { "RtlLengthSecurityDescriptor", (void *)rLengthSecurityDescriptor },
     { "RtlSetDaclSecurityDescriptor", (void *)rSetDaclSecurityDescriptor },
+    { "RtlValidSecurityDescriptor", (void *)rValidSecurityDescriptor },
+    { "RtlValidRelativeSecurityDescriptor", (void *)rValidRelativeSecurityDescriptor },
     { "ExfInterlockedInsertHeadList", (void *)rInsertHeadList },
     { "ExfInterlockedInsertTailList", (void *)rInsertTailList },
     { "ExfInterlockedRemoveHeadList", (void *)rRemoveHeadList },

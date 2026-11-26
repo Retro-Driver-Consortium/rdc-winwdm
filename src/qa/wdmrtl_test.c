@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "wdmrtl.h"
+#include "wdmsd.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -459,6 +460,386 @@ static void securityDescriptors(void)
     CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")((T_SD *)rel, 1, acl, 0) == (int32_t)0xc0000079);
 }
 
+/* RtlValidSecurityDescriptor and RtlValidRelativeSecurityDescriptor
+ * (question 434): each check of the implementation read, passed and failed
+ * once, over hand-built descriptors. */
+typedef uint8_t (*SD_VALID)(const void *);
+typedef uint8_t (*SD_VALID_REL)(const void *, uint32_t, uint32_t);
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+/* An ACL of revision rev at p: its header, count ACEs, size bytes. */
+static void aclHeader(uint8_t *p, uint8_t rev, unsigned size, unsigned count)
+{
+    memset(p, 0, 8);
+    p[0] = rev; put16(p + 2, size); put16(p + 4, count);
+}
+/* A known ACE (type, size) with a one-sub-authority SID after its mask, as
+ * much of it as the size holds. */
+static void knownAce(uint8_t *p, uint8_t type, unsigned size)
+{
+    static const uint8_t sid[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+    memset(p, 0, size);
+    p[0] = type; put16(p + 2, size);
+    if (size > 8) memcpy(p + 8, sid, size - 8 < sizeof(sid) ? size - 8 : sizeof(sid));
+}
+static void validators(void)
+{
+    SD_VALID valid = CALL(SD_VALID, "RtlValidSecurityDescriptor");
+    SD_VALID_REL validRel = CALL(SD_VALID_REL, "RtlValidRelativeSecurityDescriptor");
+    static uint8_t sid1[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+    static uint8_t sid2[16] = { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0 };
+    uint8_t acl[96], rel[128], badSid[12];
+    T_SD sd;
+    T_SDR r;
+    /* Absolute: owner, group, a DACL with one allowed ACE of 20 bytes. */
+    memset(acl, 0, sizeof(acl));
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 0, 20);
+    memset(&sd, 0, sizeof(sd));
+    sd.Revision = 1; sd.Control = 4; sd.Owner = sid1; sd.Group = sid2; sd.Dacl = acl;
+    CHECK(valid(&sd) == 1);
+    sd.Revision = 2;
+    CHECK(valid(&sd) == 0);
+    sd.Revision = 1;
+    memcpy(badSid, sid1, 12);
+    badSid[0] = 0x11;                                       /* the revision's low nibble only, for an owner */
+    sd.Owner = badSid;
+    CHECK(valid(&sd) == 1);
+    badSid[0] = 2;
+    CHECK(valid(&sd) == 0);
+    badSid[0] = 1; badSid[1] = 16;                          /* more than 15 sub-authorities */
+    CHECK(valid(&sd) == 0);
+    sd.Owner = sid1;
+    sd.Group = badSid;
+    CHECK(valid(&sd) == 0);
+    sd.Group = sid2;
+    /* The ACL: its revision 2 to 4, an even size of at least its header. */
+    acl[0] = 1;
+    CHECK(valid(&sd) == 0);
+    sd.Control = 0;                                         /* not present: not read */
+    CHECK(valid(&sd) == 1);
+    sd.Control = 4;
+    acl[0] = 5;
+    CHECK(valid(&sd) == 0);
+    acl[0] = 4;
+    CHECK(valid(&sd) == 1);
+    acl[0] = 2;
+    put16(acl + 2, 29);
+    CHECK(valid(&sd) == 0);
+    aclHeader(acl, 2, 6, 0);
+    CHECK(valid(&sd) == 0);
+    aclHeader(acl, 2, 8, 0);
+    CHECK(valid(&sd) == 1);
+    aclHeader(acl, 2, 8, 1);                                /* an ACE counted with no room for its header */
+    CHECK(valid(&sd) == 0);
+    aclHeader(acl, 2, 12, 1);                               /* the header must end before the ACL does */
+    knownAce(acl + 8, 0x20, 4);
+    CHECK(valid(&sd) == 0);
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 0, 20);
+    put16(acl + 10, 19);                                    /* an odd ACE size */
+    CHECK(valid(&sd) == 0);
+    put16(acl + 10, 24);                                    /* past the ACL */
+    CHECK(valid(&sd) == 0);
+    aclHeader(acl, 2, 28, 1);
+    knownAce(acl + 8, 1, 18);                               /* a known ACE not a multiple of 4 */
+    CHECK(valid(&sd) == 0);
+    knownAce(acl + 8, 1, 16);                               /* the header and the SID: enough */
+    CHECK(valid(&sd) == 1);
+    knownAce(acl + 8, 1, 12);                               /* not the SID */
+    CHECK(valid(&sd) == 0);
+    knownAce(acl + 8, 2, 20);
+    acl[16] = 0x11;                                         /* an ACE's SID revision is exact */
+    CHECK(valid(&sd) == 0);
+    acl[16] = 1; acl[17] = 16;
+    CHECK(valid(&sd) == 0);
+    acl[17] = 2;                                            /* the header and a SID of 16: 20, the size */
+    CHECK(valid(&sd) == 1);
+    acl[17] = 3;                                            /* 24: past it */
+    CHECK(valid(&sd) == 0);
+    acl[17] = 1;
+    CHECK(valid(&sd) == 1);
+    /* Object ACEs: revision 4 only; 16 bytes at least; the SID after the
+     * GUIDs the flags name. */
+    aclHeader(acl, 2, 48, 1);
+    memset(acl + 8, 0, 40);
+    acl[8] = 5; put16(acl + 10, 40);
+    acl[16] = 1;                                            /* ACE_OBJECT_TYPE_PRESENT: one GUID */
+    memcpy(acl + 8 + 28, sid1, 12);
+    CHECK(valid(&sd) == 0);
+    acl[0] = 4;
+    CHECK(valid(&sd) == 1);
+    acl[8] = 6;
+    CHECK(valid(&sd) == 1);
+    acl[16] = 3;                                            /* two GUIDs: the SID would start at 44 */
+    CHECK(valid(&sd) == 0);
+    acl[16] = 1;
+    put16(acl + 10, 36);
+    CHECK(valid(&sd) == 0);
+    put16(acl + 10, 38);
+    CHECK(valid(&sd) == 0);
+    put16(acl + 10, 12);
+    CHECK(valid(&sd) == 0);
+    put16(acl + 10, 40);
+    acl[36] = 2;
+    CHECK(valid(&sd) == 0);
+    acl[36] = 1;
+    CHECK(valid(&sd) == 1);
+    /* The compound ACE and the other object types are taken unread; an
+     * unknown type wants its header only. */
+    aclHeader(acl, 2, 18, 2);
+    acl[8] = 4; acl[9] = 0; put16(acl + 10, 4);
+    acl[12] = 7; acl[13] = 0; put16(acl + 14, 4);
+    CHECK(valid(&sd) == 1);
+    acl[12] = 0x20;
+    CHECK(valid(&sd) == 1);
+    put16(acl + 14, 2);
+    CHECK(valid(&sd) == 0);
+    /* Self-relative: header 20, owner at 20, group at 32, DACL at 48. */
+    memset(rel, 0, sizeof(rel));
+    r.Revision = 1; r.Sbz1 = 0; r.Control = 0x8000 | 4; r.Owner = 20; r.Group = 32; r.Sacl = 0; r.Dacl = 48;
+    memcpy(rel, &r, sizeof(r));
+    memcpy(rel + 20, sid1, 12);
+    memcpy(rel + 32, sid2, 16);
+    aclHeader(rel + 48, 2, 28, 1);
+    knownAce(rel + 56, 0, 20);
+    CHECK(valid(rel) == 1);
+    CHECK(validRel(rel, 76, 3) == 1);
+    CHECK(validRel(rel, 75, 0) == 0);                       /* the DACL past the buffer */
+    CHECK(validRel(rel, 19, 0) == 0);
+    rel[0] = 2;
+    CHECK(validRel(rel, 76, 0) == 0);
+    rel[0] = 1;
+    put16(rel + 2, 4);                                      /* not self-relative */
+    CHECK(validRel(rel, 76, 0) == 0);
+    put16(rel + 2, 0x8004);
+    /* An owner inside the header, and one not 4-byte aligned, each over
+     * bytes that read as a good SID: refused by the offset alone. */
+    {
+        uint8_t odd[64];
+        memset(odd, 0, sizeof(odd));
+        r.Control = 0x8000; r.Owner = 12; r.Group = 0; r.Sacl = 0x0101; r.Dacl = 0;
+        memcpy(odd, &r, sizeof(r));                         /* the unused Sacl field: 1, 1, 0, 0 */
+        CHECK(validRel(odd, 40, 0) == 0);
+        ((T_SDR *)odd)->Owner = 22;
+        memcpy(odd + 22, sid1, 12);
+        CHECK(validRel(odd, 40, 0) == 0);
+        ((T_SDR *)odd)->Owner = 24;                         /* the same SID, aligned: good */
+        memcpy(odd + 24, sid1, 12);
+        CHECK(validRel(odd, 40, 0) == 1);
+        r.Control = 0x8000 | 4; r.Owner = 20; r.Group = 32; r.Sacl = 0; r.Dacl = 48;
+    }
+    rel[4] = 68;                                            /* fewer than a SID's 12 bytes left */
+    CHECK(validRel(rel, 76, 0) == 0);
+    rel[4] = 76;                                            /* at the end */
+    CHECK(validRel(rel, 76, 0) == 0);
+    rel[4] = 20;
+    rel[33] = 3;                                            /* the group's SID longer than the bytes left */
+    put16(rel + 2, 0x8000);
+    CHECK(validRel(rel, 48, 0) == 0);
+    rel[33] = 2;
+    CHECK(validRel(rel, 48, 0) == 1);
+    put16(rel + 2, 0x8004);
+    rel[20] = 2;
+    CHECK(validRel(rel, 76, 0) == 0);
+    rel[20] = 1;
+    rel[4] = 0;                                             /* no owner: refused only where required */
+    CHECK(validRel(rel, 76, 2) == 1 && validRel(rel, 76, 1) == 0);
+    rel[4] = 20;
+    rel[8] = 0;
+    CHECK(validRel(rel, 76, 1) == 1 && validRel(rel, 76, 2) == 0);
+    rel[8] = 32;
+    rel[16] = 0;                                            /* a present NULL DACL, also when required */
+    CHECK(validRel(rel, 76, 0) == 1 && validRel(rel, 76, 4) == 1);
+    put16(rel + 2, 0x8000);                                 /* none: not required, whatever is asked */
+    CHECK(validRel(rel, 76, 4) == 1);
+    put16(rel + 2, 0x8004);
+    rel[16] = 48;
+    rel[48] = 1;                                            /* a bad ACL */
+    CHECK(validRel(rel, 76, 0) == 0);
+    rel[48] = 2;
+    put16(rel + 2, 0x8014);                                 /* a present NULL SACL, also when required */
+    CHECK(validRel(rel, 76, 0) == 1 && validRel(rel, 76, 8) == 1);
+    rel[12] = 48;                                           /* the DACL's bytes again, as the SACL */
+    CHECK(validRel(rel, 76, 0) == 1);
+}
+
+/* The security descriptor cache (kernel/wdmsd.c; question 435), over hooks
+ * that count the blocks, watch the lock, and spoil the caller's input while
+ * the lock is held, so that a read of the input under the lock shows. */
+typedef int32_t (*OB_LOG)(const void *, void **, uint32_t);
+typedef void (*OB_COUNT)(void *, uint32_t);
+static long sdBlocks, sdLocks, sdHeld, sdBadAlloc;
+static int sdFailAlloc;
+static uint8_t *sdInput;
+static size_t sdInputBytes;
+static uint8_t sdSaved[128];
+static const void *sdInject;           /* logged by the next lock, before it is taken */
+static void *sdInjected;
+void *WkSdAllocate(unsigned long bytes)
+{
+    if (sdHeld) ++sdBadAlloc;
+    if (sdFailAlloc) return NULL;
+    ++sdBlocks;
+    return malloc(bytes);
+}
+void WkSdFree(void *block)
+{
+    if (sdHeld) ++sdBadAlloc;
+    --sdBlocks;
+    free(block);
+}
+static void sdLogIt(const void *in, void **out, uint32_t bias);
+void WkSdLock(void)
+{
+    if (sdHeld) { printf("FAIL: the cache lock taken twice\n"); ++failures; }
+    if (sdInject) {
+        const void *in = sdInject;
+        sdInject = NULL;
+        sdLogIt(in, &sdInjected, 1);
+    }
+    ++sdLocks;
+    sdHeld = 1;
+    if (sdInput) { memcpy(sdSaved, sdInput, sdInputBytes); memset(sdInput, 0xEE, sdInputBytes); }
+}
+void WkSdUnlock(void)
+{
+    if (!sdHeld) { printf("FAIL: the cache lock released unheld\n"); ++failures; }
+    if (sdInput) memcpy(sdInput, sdSaved, sdInputBytes);
+    sdHeld = 0;
+}
+static void *sdFind(const char *name)
+{
+    const WK_RTL_EXPORT *e;
+    for (e = WkSdExports; e->Name; ++e) if (!strcmp(e->Name, name)) return e->Address;
+    printf("FAIL: export %s missing\n", name);
+    exit(1);
+}
+static void sdLogIt(const void *in, void **out, uint32_t bias)
+{
+    CHECK(((OB_LOG)sdFind("ObLogSecurityDescriptor"))(in, out, bias) == 0);
+}
+/* A self-relative descriptor: an owner whose last sub-authority is tag. */
+static size_t sdMake(uint8_t *p, uint8_t tag)
+{
+    static const uint8_t sid[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+    T_SDR r;
+    memset(p, 0, 32);
+    r.Revision = 1; r.Sbz1 = 0; r.Control = 0x8000; r.Owner = 20; r.Group = 0; r.Sacl = 0; r.Dacl = 0;
+    memcpy(p, &r, sizeof(r));
+    memcpy(p + 20, sid, 12);
+    p[28] = tag;
+    return 32;
+}
+static void descriptorCache(void)
+{
+    OB_LOG obLog = (OB_LOG)sdFind("ObLogSecurityDescriptor");
+    OB_COUNT obRef = (OB_COUNT)sdFind("ObReferenceSecurityDescriptor");
+    OB_COUNT obDeref = (OB_COUNT)sdFind("ObDereferenceSecurityDescriptor");
+    uint8_t *a = malloc(64), b[64], c[64], expect[32];
+    void *outA = NULL, *outB = NULL, *outC = NULL, *again = NULL;
+    long locks;
+    T_SD absolute;
+    sdMake(a, 18);
+    memcpy(expect, a, 32);
+    sdInput = a; sdInputBytes = 32;
+    CHECK(obLog(a, &outA, 1) == 0 && outA && outA != (void *)a && !memcmp(outA, expect, 32) && sdBlocks == 1);
+    sdInput = NULL;
+    free(a);                                              /* the caller's input may go at once */
+    CHECK(!memcmp(outA, expect, 32));
+    sdInput = b; sdInputBytes = sdMake(b, 18);
+    CHECK(obLog(b, &outB, 2) == 0 && outB == outA && sdBlocks == 1);   /* equal content: one copy */
+    sdInput = c; sdInputBytes = sdMake(c, 19);
+    CHECK(obLog(c, &outC, 1) == 0 && outC != outA && sdBlocks == 2 && ((uint8_t *)outC)[28] == 19);
+    sdInput = NULL;
+    CHECK(sdBadAlloc == 0 && !sdHeld);
+    /* Three references on A, two more by count: four dropped leaves one,
+     * without the lock while more than the count remain. */
+    obRef(outA, 2);
+    locks = sdLocks;
+    obDeref(outA, 4);
+    CHECK(sdBlocks == 2 && sdLocks == locks);
+    obDeref(outA, 1);                                     /* the last: under the lock, the copy freed */
+    CHECK(sdBlocks == 1 && sdLocks == locks + 1 && !sdHeld && sdBadAlloc == 0);
+    CHECK(obLog(b, &again, 1) == 0 && again && sdBlocks == 2);   /* logged anew */
+    obDeref(again, 1);
+    obDeref(outC, 1);
+    CHECK(sdBlocks == 0);
+    /* A last dereference racing a log of the same content: the logger takes
+     * its reference between the dereferencer's reading of the count and its
+     * taking of the lock; the entry stays linked and the logger's reference
+     * good. */
+    CHECK(obLog(b, &outA, 1) == 0 && sdBlocks == 1);
+    sdMake(c, 18);
+    sdInject = c;
+    obDeref(outA, 1);
+    CHECK(sdInjected == outA && sdBlocks == 1 && !memcmp(outA, b, 32));
+    CHECK(obLog(b, &again, 1) == 0 && again == outA && sdBlocks == 1);
+    obDeref(again, 1);
+    obDeref(sdInjected, 1);
+    CHECK(sdBlocks == 0 && sdBadAlloc == 0 && !sdHeld);
+    /* Forty contents, more than the cache's lists: each its own copy, and
+     * each logged again found by its content. */
+    {
+        void *outs[40], *found;
+        uint8_t d[64];
+        int i, j, distinct = 1;
+        for (i = 0; i < 40; ++i) { sdMake(d, (uint8_t)(100 + i)); CHECK(obLog(d, &outs[i], 1) == 0); }
+        CHECK(sdBlocks == 40);
+        for (i = 0; i < 40; ++i) {
+            CHECK(((uint8_t *)outs[i])[28] == 100 + i);
+            for (j = 0; j < i; ++j) if (outs[i] == outs[j]) distinct = 0;
+            sdMake(d, (uint8_t)(100 + i));
+            CHECK(obLog(d, &found, 1) == 0 && found == outs[i]);
+        }
+        CHECK(distinct && sdBlocks == 40);
+        for (i = 0; i < 40; ++i) obDeref(outs[i], 2);
+        CHECK(sdBlocks == 0);
+    }
+    /* Offsets survive the copy: gaps, reordered ACLs/SIDs and shared SIDs.
+     * Free the source before inspecting every returned component. */
+    {
+        unsigned layout;
+        for (layout = 0; layout < 3; ++layout) {
+            uint8_t *input = calloc(1, 100), expected[100];
+            T_SDR *r = (T_SDR *)input;
+            uint32_t extent;
+            void *copy = NULL;
+            r->Revision = 1; r->Control = 0x8014;
+            r->Owner = 64; r->Group = layout == 2 ? 64 : 32;
+            r->Dacl = layout == 1 ? 20 : 80;
+            r->Sacl = layout == 1 ? 80 : 20;
+            sdMake(b, 18);
+            memcpy(input + r->Owner, b + 20, 12);
+            memcpy(input + r->Group, b + 20, 12);
+            aclHeader(input + r->Dacl, 2, 8, 0);
+            aclHeader(input + r->Sacl, 2, 8, 0);
+            extent = 88;
+            memcpy(expected, input, extent);
+            CHECK(obLog(input, &copy, 1) == 0 && copy);
+            free(input);
+            CHECK(!memcmp(copy, expected, extent));
+            CHECK(((uint8_t (*)(const void *, uint32_t, uint32_t))find("RtlValidRelativeSecurityDescriptor"))(copy, extent, 3) == 1);
+            obDeref(copy, 1);
+            CHECK(sdBlocks == 0);
+        }
+        /* Reject an overflowing component header without dereferencing it. */
+        sdMake(b, 18);
+        ((T_SDR *)b)->Owner = 0xfffffffcU;
+        CHECK(obLog(b, &outA, 1) == (int32_t)0xc000000d && sdBlocks == 0);
+        sdMake(b, 18);
+    }
+    /* Refused: an absolute descriptor; no memory, nothing linked. */
+    memset(&absolute, 0, sizeof(absolute));
+    absolute.Revision = 1;
+    CHECK(obLog(&absolute, &outA, 1) == (int32_t)0xc000000d && sdBlocks == 0);
+    sdFailAlloc = 1;
+    CHECK(obLog(b, &outA, 1) == (int32_t)0xc000009a && sdBlocks == 0);
+    sdFailAlloc = 0;
+    CHECK(obLog(b, &outA, 1) == 0 && sdBlocks == 1);
+    obDeref(outA, 1);
+    CHECK(sdBlocks == 0);
+}
+
 int main(void)
 {
     const WK_RTL_EXPORT *a, *b;
@@ -472,8 +853,10 @@ int main(void)
     rtl();
     wdm120();
     securityDescriptors();
+    validators();
+    descriptorCache();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, "
-           "64-bit arithmetic, times and GUIDs, the exact security descriptor routines.\n", checks);
+           "64-bit arithmetic, times and GUIDs, the security descriptor routines, their validators and the descriptor cache.\n", checks);
     return 0;
 }

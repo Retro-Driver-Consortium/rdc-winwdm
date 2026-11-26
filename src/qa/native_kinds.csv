@@ -1,0 +1,127 @@
+Module,Name,Kind,Over,Tree,98 FE,98 SE,ME,2000,Why,Approx
+HAL.DLL,KeFlushWriteBuffer,portable,-,kernel/wkw120.c,exact,exact,exact,-,a serializing instruction; the system's own is under ntoskrnl.exe only,-
+NTOSKRNL.EXE,_purecall,portable,KeBugCheckEx,kernel/wdmrtl.c,exact,-,-,-,"the C++ pure call, a bug check as on the backends",-
+NTOSKRNL.EXE,CmRegisterCallback,hard,-,-,none,none,none,none,no exported routine sees the system's registry operations; a list never called would state something false (question 500),kernel/wkw120opt.c
+NTOSKRNL.EXE,CmUnRegisterCallback,hard,-,-,none,none,none,none,with CmRegisterCallback (question 500),kernel/wkw120opt.c
+NTOSKRNL.EXE,ExAcquireSharedStarveExclusive,system-object,-,-,none,none,none,-,"the resource is NTKERN's, made by its ExInitializeResourceLite; no 98-family kit declares the ERESOURCE layout (question 499); ExAcquireResourceSharedLite waits behind an exclusive waiter",kernel/wkw120opt.c
+NTOSKRNL.EXE,ExAcquireSharedWaitForExclusive,system-object,-,-,none,none,none,-,"the resource is NTKERN's, made by its ExInitializeResourceLite; no 98-family kit declares the ERESOURCE layout (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,portable,ExAllocatePoolWithTag,kernel/wdmsvc.c,exact,exact,exact,-,"the priority is a hint, as on the backends",-
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,system-object,-,-,none,none,none,-,"the resource is NTKERN's, made by its ExInitializeResourceLite; no 98-family kit declares the ERESOURCE layout (question 499); a release and a shared acquire are not one step",kernel/wkw120opt.c
+NTOSKRNL.EXE,ExFreePoolWithTag,portable,ExFreePool,kernel/wkw120.c,exact,exact,exact,-,"the tag is not checked, as no free build checks it",-
+NTOSKRNL.EXE,ExInterlockedAddLargeInteger,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,"under the caller's spin lock with interrupts masked, on one processor",-
+NTOSKRNL.EXE,ExIsProcessorFeaturePresent,portable,-,kernel/wdmcpu.c,partial,partial,partial,-,"CPUID and CR4 (record 0040, section 3.3); the division errata FALSE while question 429 is open",-
+NTOSKRNL.EXE,ExLocalTimeToSystemTime,system-object,-,-,none,none,none,-,the bias and what NTKERN's system time is are guest facts owed; exact over ZwQueryValueKey once read (question 505),kernel/wkw120opt.c
+NTOSKRNL.EXE,ExReleaseResourceForThreadLite,system-object,-,-,none,none,none,-,"the resource is NTKERN's, made by its ExInitializeResourceLite; no 98-family kit declares the ERESOURCE layout (question 499); ExReleaseResourceLite serves the current thread only",kernel/wkw120opt.c
+NTOSKRNL.EXE,ExSetResourceOwnerPointer,system-object,-,-,none,none,none,-,"the resource is NTKERN's, made by its ExInitializeResourceLite; no 98-family kit declares the ERESOURCE layout (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,ExSystemTimeToLocalTime,system-object,-,-,none,none,none,-,with ExLocalTimeToSystemTime (question 505),kernel/wkw120opt.c
+NTOSKRNL.EXE,ExVerifySuite,system-object,ZwOpenKey ZwQueryValueKey ZwClose,kernel/wkw120.c,exact,exact,exact,exact,"98 family: no product suite, FALSE; 2000: the ProductSuite value read at initialization (question 506)",-
+NTOSKRNL.EXE,InterlockedPopEntrySList,portable,-,kernel/wdmrtl.c,exact,exact,exact,exact,"a new lock-free form over the kit's SLIST_HEADER, agreeing with the system's ExInterlocked forms on one header",-
+NTOSKRNL.EXE,InterlockedPushEntrySList,portable,-,kernel/wdmrtl.c,exact,exact,exact,exact,as InterlockedPopEntrySList,-
+NTOSKRNL.EXE,IoAcquireRemoveLockEx,portable,KeInitializeEvent KeSetEvent KeWaitForSingleObject hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,-,-,-,the four remove-lock names together on 98 FE,-
+NTOSKRNL.EXE,IoAllocateWorkItem,portable,ExQueueWorkItem ExAllocatePoolWithTag ExFreePool ObfReferenceObject ObfDereferenceObject,kernel/wkw120.c,exact,exact,-,-,"over ExQueueWorkItem, the device object referenced while the item is queued; the three names together",-
+NTOSKRNL.EXE,IoCreateNotificationEvent,system-object,ZwCreateEvent ObReferenceObjectByHandle ObfDereferenceObject ExEventObjectType,kernel/wkw120.c,exact,exact,exact,-,a named event of NTKERN's namespace with OBJ_OPENIF; that NTKERN opens an existing name is read first (question 502),-
+NTOSKRNL.EXE,IoCreateSynchronizationEvent,system-object,ZwCreateEvent ObReferenceObjectByHandle ObfDereferenceObject ExEventObjectType,kernel/wkw120.c,exact,exact,exact,-,as IoCreateNotificationEvent (question 502),-
+NTOSKRNL.EXE,IoCsqInitialize,portable,IoReleaseCancelSpinLock InterlockedExchange,kernel/csq.c,exact,exact,exact,exact,the cancel-safe queue over the driver's own lock and the IRP's cancel routine,-
+NTOSKRNL.EXE,IoCsqInsertIrp,portable,IoReleaseCancelSpinLock InterlockedExchange,kernel/csq.c,exact,exact,exact,exact,the cancel-safe queue over the driver's own lock and the IRP's cancel routine,-
+NTOSKRNL.EXE,IoCsqRemoveIrp,portable,IoReleaseCancelSpinLock InterlockedExchange,kernel/csq.c,exact,exact,exact,exact,the cancel-safe queue over the driver's own lock and the IRP's cancel routine,-
+NTOSKRNL.EXE,IoCsqRemoveNextIrp,portable,IoReleaseCancelSpinLock InterlockedExchange,kernel/csq.c,exact,exact,exact,exact,the cancel-safe queue over the driver's own lock and the IRP's cancel routine,-
+NTOSKRNL.EXE,IoForwardIrpSynchronously,portable,IofCallDriver KeInitializeEvent KeSetEvent KeWaitForSingleObject,kernel/wkw120.c,exact,exact,exact,exact,"a completion routine that sets an event, as the backends' form",-
+NTOSKRNL.EXE,IoFreeErrorLogEntry,system-object,IoAllocateErrorLogEntry IoWriteErrorLogEntry ObfReferenceObject ObfDereferenceObject ExAllocatePoolWithTag ExFreePool,kernel/wkw120.c,none,none,none,exact,98: the packet is the system's and no exported routine frees one unwritten; 2000: the error log group of question 501,kernel/wkw120opt.c
+NTOSKRNL.EXE,IoFreeWorkItem,portable,ExFreePool ObfDereferenceObject,kernel/wkw120.c,exact,exact,-,-,with IoAllocateWorkItem,-
+NTOSKRNL.EXE,IoGetInitialStack,system-object,-,-,none,none,none,-,the thread's stack is the system's; no 98-family kit names its bounds (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoGetStackLimits,system-object,-,-,none,none,none,-,as IoGetInitialStack (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoInitializeRemoveLockEx,portable,KeInitializeEvent,kernel/remove_lock.c,exact,-,-,-,with IoAcquireRemoveLockEx,-
+NTOSKRNL.EXE,IoQueueWorkItem,portable,ExQueueWorkItem ObfReferenceObject,kernel/wkw120.c,exact,exact,-,-,with IoAllocateWorkItem,-
+NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,KeSetEvent KeWaitForSingleObject hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,none,none,-,"98 FE: with the other three; SE and ME: the lock is the system's IoInitializeRemoveLockEx's, whose count rules no kit gives (question 503)",-
+NTOSKRNL.EXE,IoReleaseRemoveLockEx,portable,KeSetEvent hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,-,-,-,with IoAcquireRemoveLockEx,-
+NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,portable,IoReportTargetDeviceChange ExQueueWorkItem ExAllocatePoolWithTag ExFreePool ObfReferenceObject ObfDereferenceObject,kernel/wkw120.c,exact,exact,exact,-,"the system's synchronous report made on a work item, then the callback",-
+NTOSKRNL.EXE,IoRequestDeviceEject,system-object,-,-,none,-,-,-,the configuration manager's eject has no WDM name on 98 FE (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoReuseIrp,system-object,IoInitializeIrp,kernel/irp.c,exact,exact,exact,-,"IoInitializeIrp keeping AllocationFlags, a field the kit declares; that NTKERN keeps its packet's origin there is read first (question 502)",-
+NTOSKRNL.EXE,IoSetCompletionRoutineEx,portable,ExAllocatePoolWithTag ExFreePool ObfReferenceObject ObfDereferenceObject,kernel/wkw120.c,exact,exact,exact,exact,a context holding the device object referenced until the routine returns,-
+NTOSKRNL.EXE,IoSetStartIoAttributes,system-object,IoAcquireCancelSpinLock IoReleaseCancelSpinLock KefAcquireSpinLockAtDpcLevel KefReleaseSpinLockFromDpcLevel hal:KfRaiseIrql hal:KfLowerIrql,kernel/devqueue.c,none,none,none,exact,98: the attributes change the system's IoStartPacket; 2000: the packet start group of question 501,kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIDeviceObjectToInstanceName,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIExecuteMethod,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIHandleToInstanceName,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIOpenBlock,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIQueryAllData,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIQueryAllDataMultiple,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIQuerySingleInstance,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMIQuerySingleInstanceMultiple,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMISetNotificationCallback,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMISetSingleInstance,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,IoWMISetSingleItem,system-object,-,-,none,none,none,none,the data blocks are the system's WMI providers'; no block found would be false where one is registered (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,KeAcquireInterruptSpinLock,system-object,IoConnectInterrupt IoDisconnectInterrupt KefAcquireSpinLockAtDpcLevel KefReleaseSpinLockFromDpcLevel hal:KfRaiseIrql hal:KfLowerIrql,kernel/wkw120.c,none,none,none,exact,"the lock is in the system's KINTERRUPT, which no kit declares; 2000: the interrupt group of question 501",kernel/wkw120opt.c
+NTOSKRNL.EXE,KeAcquireSpinLockAtDpcLevel,portable,KefAcquireSpinLockAtDpcLevel,kernel/wkw120.c,exact,exact,exact,-,the stdcall form of the system's fastcall routine,-
+NTOSKRNL.EXE,KeAreApcsDisabled,system-object,-,-,none,none,none,none,"the thread's APC disable count, which no kit of the four declares (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,KeDeregisterBugCheckCallback,system-object,-,-,none,none,none,-,with KeRegisterBugCheckCallback (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,KeEnterCriticalRegion,system-object,-,-,none,-,-,-,"the thread's APC disable count, which the 98 kit does not declare (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,portable,-,kernel/wdmsvc.c,exact,exact,exact,exact,"a recommendation: 64, a Pentium's cache line, as on the backends",-
+NTOSKRNL.EXE,KeLeaveCriticalRegion,system-object,-,-,none,-,-,-,with KeEnterCriticalRegion (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,KeQueryPriorityThread,system-object,-,-,none,none,none,-,the thread's priority is the system's; a set and restore by KeSetPriorityThread is not one step (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,KeQueryRuntimeThread,hard,-,-,none,none,none,none,the thread's times are the system's; no kit gives a query a driver may call (question 500),kernel/wkw120opt.c
+NTOSKRNL.EXE,KeReadStateEvent,system-object,-,kernel/wkw120.c,exact,exact,exact,-,the kit's DISPATCHER_HEADER SignalState; that NTKERN keeps it there is read first (question 502),-
+NTOSKRNL.EXE,KeRegisterBugCheckCallback,system-object,-,-,none,none,none,-,"the callbacks are called by the system's bug check, which nothing exported reaches (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,KeReleaseInterruptSpinLock,system-object,KefReleaseSpinLockFromDpcLevel hal:KfLowerIrql,kernel/wkw120.c,none,none,none,exact,with KeAcquireInterruptSpinLock,kernel/wkw120opt.c
+NTOSKRNL.EXE,KeReleaseSpinLockFromDpcLevel,portable,KefReleaseSpinLockFromDpcLevel,kernel/wkw120.c,exact,exact,exact,-,the stdcall form of the system's fastcall routine,-
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,system-object,KeRemoveByKeyDeviceQueue,kernel/devqueue.c,exact,exact,exact,exact,"98: the kit's Busy read, then KeRemoveByKeyDeviceQueue, at DISPATCH_LEVEL on one processor (question 502); 2000: the packet start group (question 501)",-
+NTOSKRNL.EXE,MmAddVerifierThunks,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,"98 family: no verifier, refused as on the backends; 2000: the verifier is the system's (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,MmAdvanceMdl,system-object,MmUnlockPages MmUnmapLockedPages IoFreeMdl,kernel/wkw120.c,none,none,none,partial,"98: the pages passed cannot be unlocked alone; 2000: the MDL group, the pages held to the final unlock (question 501)",kernel/wkw120opt.c
+NTOSKRNL.EXE,MmAllocateMappingAddress,hard,-,-,none,none,none,none,no system of the four reserves address space for a later map (question 500),kernel/wkw120opt.c
+NTOSKRNL.EXE,MmAllocatePagesForMdl,hard,MmAllocateContiguousMemory MmFreeContiguousMemory MmGetPhysicalAddress ExAllocatePoolWithTag ExFreePool,kernel/wdmpages.h,exact,exact,exact,-,"pages one at a time, filtered by range (record 0040, section 4.4; question 441)",-
+NTOSKRNL.EXE,MmFreeMappingAddress,hard,-,-,none,none,none,none,with MmAllocateMappingAddress,kernel/wkw120opt.c
+NTOSKRNL.EXE,MmFreePagesFromMdl,hard,MmFreeContiguousMemory ExFreePool,kernel/wdmpages.h,exact,exact,exact,-,with MmAllocatePagesForMdl,-
+NTOSKRNL.EXE,MmGetSystemRoutineAddress,portable,-,kernel/wkw120.c,partial,partial,partial,-,"the supplement's two tables; a system name outside its import set answers NULL (record 0039, section 3.4)",-
+NTOSKRNL.EXE,MmIsDriverVerifying,portable,-,kernel/wdmsvc.c,exact,exact,exact,-,no verifier on the 98 family,-
+NTOSKRNL.EXE,MmIsVerifierEnabled,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,as MmAddVerifierThunks,kernel/wkw120opt.c
+NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,system-object,MmMapLockedPages,kernel/wkw120.c,partial,partial,partial,-,"MmCached by MmMapLockedPages with MDL_MAPPING_CAN_FAIL set for the call, as the ME kit has WDM 1.0 drivers do; that the system then answers a failed map NULL is not read; another type answered NULL (question 507)",-
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,hard,-,-,none,none,none,none,with MmAllocateMappingAddress,kernel/wkw120opt.c
+NTOSKRNL.EXE,MmProtectMdlSystemAddress,system-object,-,-,none,none,none,none,the page protection is the system's; no exported routine changes it (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,MmUnmapReservedMapping,hard,-,-,none,none,none,none,with MmAllocateMappingAddress,kernel/wkw120opt.c
+NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,portable,ExAllocatePoolWithTag ExFreePool hal:ExAcquireFastMutex hal:ExReleaseFastMutex,kernel/wdmsd.c,exact,exact,exact,exact,"the cache of record 0040, section 3.8, the supplement's own",-
+NTOSKRNL.EXE,ObGetObjectSecurity,system-object,-,-,none,none,none,-,"the descriptor is NTKERN's; no descriptor is exact only if NTKERN keeps none, not read (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,ObLogSecurityDescriptor,portable,ExAllocatePoolWithTag ExFreePool hal:ExAcquireFastMutex hal:ExReleaseFastMutex,kernel/wdmsd.c,exact,exact,exact,exact,"the cache of record 0040, section 3.8, the supplement's own",-
+NTOSKRNL.EXE,ObReferenceSecurityDescriptor,portable,ExAllocatePoolWithTag ExFreePool hal:ExAcquireFastMutex hal:ExReleaseFastMutex,kernel/wdmsd.c,exact,exact,exact,exact,"the cache of record 0040, section 3.8, the supplement's own",-
+NTOSKRNL.EXE,ObReleaseObjectSecurity,system-object,-,-,none,none,none,-,with ObGetObjectSecurity,kernel/wkw120opt.c
+NTOSKRNL.EXE,PoRegisterSystemState,system-object,-,-,none,-,-,-,the idle state is the system's power policy's (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,PoRequestShutdownEvent,system-object,-,-,none,none,none,none,"the shutdown order is the system's; a shutdown IRP of the supplement's comes among the drivers', not before them (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,PoSetSystemState,system-object,-,-,none,none,none,-,as PoRegisterSystemState; on SE and ME the system's PoRegisterSystemState is outside the import set (question 503),kernel/wkw120opt.c
+NTOSKRNL.EXE,PoUnregisterSystemState,system-object,-,-,none,-,-,-,with PoRegisterSystemState,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlAreBitsClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlAreBitsSet,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlClearAllBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlClearBit,portable,-,kernel/bitmap.c,exact,exact,exact,exact,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlClearBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlCopyMemory,portable,-,kernel/wdmrtl.c,-,-,-,exact,a copy of the caller's bytes; the 2000 kit has only the macro,-
+NTOSKRNL.EXE,RtlCreateSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,over the kit's SECURITY_DESCRIPTOR,-
+NTOSKRNL.EXE,RtlFillMemory,portable,memset,kernel/wkw120.c,exact,exact,exact,-,the system's memset,-
+NTOSKRNL.EXE,RtlFindClearBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindClearBitsAndSet,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindClearRuns,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindFirstRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindLastBackwardRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindLeastSignificantBit,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindLongestRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindSetBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlFindSetBitsAndClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlHashUnicodeString,portable,-,kernel/wdmrtl.c,partial,partial,partial,partial,"a case-insensitive hash folds A to Z only, where XP's folds by its table",-
+NTOSKRNL.EXE,RtlInt64ToUnicodeString,portable,-,kernel/wdmrtl.c,exact,-,-,exact,"the conversion, the supplement's own",-
+NTOSKRNL.EXE,RtlLengthSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,over the kit's SECURITY_DESCRIPTOR,-
+NTOSKRNL.EXE,RtlNumberOfClearBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlNumberOfSetBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlPrefetchMemoryNonTemporal,portable,-,kernel/wdmsvc.c,exact,exact,exact,exact,a hint; nothing is brought in,-
+NTOSKRNL.EXE,RtlSetBit,portable,-,kernel/bitmap.c,exact,exact,exact,exact,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlSetDaclSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,over the kit's SECURITY_DESCRIPTOR,-
+NTOSKRNL.EXE,RtlTestBit,portable,-,kernel/bitmap.c,exact,exact,exact,exact,the bitmap routines over the caller's RTL_BITMAP,-
+NTOSKRNL.EXE,RtlUlongByteSwap,portable,-,kernel/wdmrtl.c,exact,-,-,-,"the byte swap, the supplement's own",-
+NTOSKRNL.EXE,RtlUlonglongByteSwap,portable,-,kernel/wdmrtl.c,exact,-,-,-,"the byte swap, the supplement's own",-
+NTOSKRNL.EXE,RtlUshortByteSwap,portable,-,kernel/wdmrtl.c,exact,-,-,-,"the byte swap, the supplement's own",-
+NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,portable,-,kernel/wdmrtl.c,partial,partial,partial,-,the rules of question 434 (record 0040) open,-
+NTOSKRNL.EXE,RtlValidSecurityDescriptor,portable,-,kernel/wdmrtl.c,partial,partial,partial,-,the rules of question 434 (record 0040) open,-
+NTOSKRNL.EXE,WmiQueryTraceInformation,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,"98 family: no event trace logger, so no handle is valid (inference); 2000: the loggers are the system's (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,WmiTraceMessage,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,"98 family: no event trace logger, so no handle is valid (inference); 2000: the loggers are the system's (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,WmiTraceMessageVa,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,"98 family: no event trace logger, so no handle is valid (inference); 2000: the loggers are the system's (question 499)",kernel/wkw120opt.c
+NTOSKRNL.EXE,ZwDeleteValueKey,portable,RtlDeleteRegistryValue ExAllocatePoolWithTag ExFreePool,kernel/wkw120.c,exact,exact,exact,-,RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE; that NTKERN takes the handle form is read first (question 502),-
+NTOSKRNL.EXE,ZwFlushKey,system-object,-,-,none,none,none,-,the registry is the VMM's; no WDM name flushes it (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,system-object,-,-,none,none,none,-,the links are NTKERN's namespace; no exported routine opens one (question 499),kernel/wkw120opt.c
+NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,system-object,-,-,none,none,none,-,with ZwOpenSymbolicLinkObject,kernel/wkw120opt.c
+NTOSKRNL.EXE,ZwSetInformationFile,system-object,-,-,none,none,none,-,the file objects are NTKERN's over IFSMgr; no exported routine sets their information (question 499),kernel/wkw120opt.c

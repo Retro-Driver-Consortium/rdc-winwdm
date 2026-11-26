@@ -64,7 +64,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
+{
+    CONTEXT_ *c = p;
+    *low = c ? (ULONG_PTR)c->stack : 0;
+    *high = c && c->stack ? *low + c->uc.uc_stack.ss_size : 0;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
 /* Allocation number poolFailAt from here fails, or every one with -1;
@@ -208,6 +215,9 @@ static int coveredHandles[HANDLES];
 int WkSehNarrowed(void) { return sehNarrowed; }
 int WkSehIsCovered(unsigned long pages) { return pages >= 100 && pages < 100 + HANDLES && coveredHandles[pages - 100]; }
 
+PVOID WkLoaderLookupTest(const char *name);
+static PVOID shutdownNotice;
+static int shutdownPnpRequests;
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 static UCHAR imageBytes[4096];
 static int maps, unmaps;
@@ -817,7 +827,14 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
+    typedef NTSTATUS (*REQUEST)(PVOID *);
     USHORT i;
+    if (!shutdownPnpRequests++) {
+        CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(&shutdownNotice) == STATUS_SUCCESS);
+        CHECK(shutdownNotice != NULL); /* PnP's own thread must never be waited for */
+        CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(NULL) == STATUS_SUCCESS);
+    }
+
     ++entries;
     modelDriver = driver;
     for (i = 0; i < path->Length / 2 && i < sizeof(entryPath) - 1; ++i) entryPath[i] = (char)path->Buffer[i];
@@ -1268,6 +1285,32 @@ static void interfacesAndNotification(void)
     CHECK(blocksOut == before - 4);
 }
 
+static int shutdownRegistered, shutdownFinished;
+static VOID shutdownClient(PVOID argument)
+{
+    typedef NTSTATUS (*REQUEST)(PVOID *);
+    REQUEST request = (REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent");
+    PVOID event = NULL;
+    CHECK(request != NULL);
+    CHECK(request(&event) == STATUS_SUCCESS && event != NULL);
+    if (shutdownNotice) CHECK(event == shutdownNotice);
+    shutdownNotice = event;
+    ++shutdownRegistered;
+    CHECK(WvKeWaitForSingleObject(event, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
+    if (argument) {
+        LARGE_INTEGER delay;
+        delay.QuadPart = -100000000;   /* one client will outlive the deadline */
+        ((NTSTATUS (*)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))
+            WkLoaderLookupTest("KeDelayExecutionThread"))(KernelMode, FALSE, &delay);
+    }
+    {
+        REQUEST late = (REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent");
+        PVOID again = (PVOID)1;
+        CHECK(late(&again) == STATUS_UNSUCCESSFUL && again == NULL);
+    }
+    ++shutdownFinished;
+}
+
 /* ------------------------- APM and the shutdown (design record 0038) */
 
 static WK_CONFIGRET apm(WK_DEVNODE devnode, unsigned long sub) { return config_(devnode, WK_CONFIG_APM, sub); }
@@ -1661,7 +1704,7 @@ int main(void)
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
     childA = childOf(a);
-    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\15B2263D&1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
     CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1725,6 +1768,8 @@ int main(void)
     rootB = fdos[2];
     rb = ext(rootB);
     childB = childOf(b);
+    /* the model child reports no UniqueID: qualified with its own parent */
+    CHECK(childB && !strcmp(dn(childB)->Id, "MODEL\\CHILD\\CD0FF524&2"));
     CHECK(childB && WkPnpNewDevnode(childB, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childB, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1748,7 +1793,7 @@ int main(void)
     ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))WkLoaderLookupTest("IoInvalidateDeviceRelations"))(rb->Lower, BusRelations);
     drain();
     CHECK(dn(childB)->Removed);
-    CHECK(strstr(debugText, "MODEL\\CHILD\\2: gone") != NULL);
+    CHECK(strstr(debugText, "MODEL\\CHILD\\CD0FF524&2: gone") != NULL);
     rb->InvalidateChild = 0;
 
     /* The removal: children first, then the root; the own PDO's name goes.
@@ -2038,6 +2083,8 @@ int main(void)
         CHECK(given == 2);
         driverFile = "model.sys";
     }
+    removals[0] = 0;
+    strcpy(removals, "cr");
     /* A CONFIG_REMOVE at a shutdown or restart is not a removal. */
     CHECK(config_(a, WK_CONFIG_REMOVE, 1) == WK_CR_SUCCESS);
     CHECK(ra->Counts[IRP_MN_REMOVE_DEVICE] == 0);
@@ -2064,16 +2111,32 @@ int main(void)
         int i, any = 0;
         WK_DEVNODE late;
         int addsBefore;
+        ULONG start;
         startController(&z, fz, 0);
         /* A start queued before the shutdown and not yet served is
          * cancelled, not served. */
         late = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1F&FUNC_00", 0);
         CHECK(WkPnpNewDevnode(late, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        /* The drivers that asked PoRequestShutdownEvent are told and waited
+         * for, one of them past the 3 s deadline and logged once; the PnP
+         * thread, which asked from a DriverEntry, is told and not waited for
+         * (record 0040, section 3.7). */
+        for (i = 0; i < 70; ++i)
+            CHECK(WkSchedCreateThread(shutdownClient, (PVOID)(ULONG_PTR)(i == 0), NULL) == STATUS_SUCCESS);
+        drain();
+        CHECK(shutdownRegistered == 70);
         addsBefore = addDevices;
         debugText[0] = 0;
         CHECK(config_(late, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        start = clockMs;
+        autoTick = 1;
         CHECK(config_(z, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
         drain();
+        autoTick = 0;
+        CHECK(clockMs - start >= 3000 && clockMs - start < 5000);
+        CHECK(shutdownFinished == 69);
+        CHECK(strstr(debugText, "shutdown thread ") != NULL);
+        CHECK(strstr(strstr(debugText, "shutdown thread ") + 1, "shutdown thread ") == NULL);
         CHECK(addDevices == addsBefore && strstr(debugText, "cancelled by the shutdown") != NULL);
         CHECK(ext(fz[0])->Shutdowns == 1 && ext(fz[1])->Shutdowns == 1);
         WkPnpShutdown();
@@ -2083,6 +2146,13 @@ int main(void)
         for (i = 0; i < 256; ++i) any |= contained[i];
         CHECK(!any);
         CHECK(config_(z, WK_CONFIG_REMOVE, 0) == WK_CR_REMOVE_VETOED && ext(fz[0])->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+    }
+    {
+        typedef NTSTATUS (*REQUEST)(PVOID *);
+        PVOID event = (PVOID)1;
+        /* Outside a backend thread even after shutdown: refused, no event. */
+        CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(&event) == STATUS_INVALID_PARAMETER);
+        CHECK(event == NULL);
     }
 
     if (failures) {

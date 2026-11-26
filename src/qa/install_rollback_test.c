@@ -77,7 +77,14 @@ static FsPath messages[FS_LOG];
 static int messageCount;
 
 static BOOL failGroup, failService;
+static int optionSaved, optionFail, optionDeleteFail;
+BOOL WkApproximateChoice(BOOL install)
+{
+    if (optionFail || (!install && optionDeleteFail)) return FALSE;
+    optionSaved=install; return TRUE;
+}
 static char failWriteName[PATH_CAP];
+static char shortWriteName[PATH_CAP];   /* opened, then its write falls short */
 static char failMkdirName[PATH_CAP];
 static char failRemoveName[PATH_CAP];
 static char failMoveName[PATH_CAP];
@@ -203,7 +210,7 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
-    failWriteName[0]=0; failMkdirName[0]=0;
+    failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0;
     failRemoveName[0]=0; failMoveName[0]=0;
     appearWhen[0]=0; appearFile[0]=0;
     driverCalls=0; groupCalls=0; groupItemCount=0;
@@ -280,6 +287,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     if (!s || !s->writing || !size) return 0;
     file=findFile(s->path);
     if (!file) { s->bad=1; return 0; }
+    if (shortWriteName[0] && samePath(s->path,shortWriteName)) { s->bad=1; return 0; }
     want=size*count;
     if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
     memcpy(file->data+file->size,data,want);
@@ -600,7 +608,7 @@ const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0, "WINWDM", "WINWDM" } };
 
 static BOOL runInstall(BOOL ndis, BOOL wpa)
 {
-    return WkInstall(0,0,ndis,wpa);
+    return WkInstall(0,0,ndis,wpa,FALSE);
 }
 
 static int kitFilesExist(void)
@@ -1006,8 +1014,63 @@ static void runCase(const char *name,void (*fn)(void))
     printf("%-38s %s\n",name,failures==before ? "PASS" : "FAIL");
 }
 
+static void optionCases(void)
+{
+#ifdef _WIN32
+    reset(); optionSaved=optionFail=optionDeleteFail=0;
+    check(WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in install succeeds");
+    check(optionSaved,"opt-in saved in kit settings");
+    check(WkUninstall(0),"opt-in uninstall succeeds");
+    check(!optionSaved,"uninstall removes setup choice");
+    reset(); optionSaved=0; failGroup=TRUE;
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in group failure");
+    check(!optionSaved,"rollback removes setup choice");
+    reset(); optionSaved=0; optionFail=1;
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option write failure rolls back");
+    check(!findFile(KITDIR "\\KIT.ID"),"failed option write removes marker");
+    optionFail=0;
+    reset(); optionSaved=0;
+    check(WkInstall(0,0,FALSE,FALSE,FALSE),"unticked option install");
+    check(!optionSaved,"unticked option writes nothing");
+    optionSaved=1;
+    check(WkUninstall(0),"unticked uninstall succeeds");
+    check(optionSaved,"unticked uninstall keeps an existing choice");
+    reset(); optionSaved=0;
+    strcpy(failWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure rolls back");
+    check(!optionSaved,"marker failure removes choice");
+    /* The marker is written before the choice: with the marker's write
+     * failing and the choice's removal failing too, no choice is left that
+     * Uninstall could not own. */
+    reset(); optionSaved=0; optionDeleteFail=1;
+    strcpy(failWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
+    check(!optionSaved,"no choice saved before its marker");
+    optionDeleteFail=0;
+    /* A marker opened and then written short: the rollback removes it. */
+    reset(); optionSaved=0;
+    strcpy(shortWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"a short marker write rolls back");
+    check(findFile(KITDIR "\\WDM120.ID")==0,"a short marker write leaves no marker");
+    check(!optionSaved,"a short marker write saves no choice");
+    reset(); optionSaved=0; failGroup=TRUE; optionDeleteFail=1;
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"choice rollback failure is reported");
+    check(findFile(KITDIR "\\KIT.ID")!=0,"failed rollback retains kit marker");
+    check(findFile(KITDIR "\\WDM120.ID")!=0,"failed rollback retains choice marker");
+    optionDeleteFail=0; failGroup=FALSE;
+    check(WkUninstall(0),"choice cleanup can be retried");
+    check(!optionSaved,"retry removes the choice");
+    reset(); optionSaved=0; failGroup=TRUE;
+    strcpy(failRemoveName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"ownership marker rollback failure is reported");
+    check(findFile(KITDIR "\\KIT.ID")!=0,"failed marker cleanup retains kit marker");
+    failRemoveName[0]=0; failGroup=FALSE;
+    check(WkUninstall(0),"marker cleanup can be retried");
+#endif
+}
 int main(void)
 {
+    optionCases();
     runCase("kit copy fails",caseKitCopyFails);
     runCase("marker fails",caseMarkerFails);
     runCase("registration fails",caseRegistrationFails);

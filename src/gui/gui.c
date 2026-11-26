@@ -5,20 +5,30 @@
 #define BTN_CANCEL 112
 #define BTN_PCI 113
 #define BOX_TARGET 114
-#ifdef WK_NDIS
 #define BOX_NDIS 115
+#ifdef _WIN32
+#define BOX_APPROXIMATE 116
 #define PAGE_NDIS 1
 #define PAGE_TARGET 2
 #else
 #define PAGE_TARGET 1
 #endif
 #ifdef WK_WPA
-#define BOX_WPA 116
+#define BOX_WPA 117
 #endif
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
 static HWND targetBox;
+#ifdef _WIN32
+static HWND approximateBox;
+static BOOL approximateChoice(void)
+{
+    return approximateBox && SendMessage(approximateBox,BM_GETCHECK,0,0)==BST_CHECKED;
+}
+#else
+static BOOL approximateChoice(void) { return FALSE; }
+#endif
 #ifdef WK_NDIS
 static HWND ndisBox;
 #endif
@@ -132,7 +142,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
     line=completed ? "WINWDM has been unregistered." : "Remove the driver, Info and the WINWDM group.";
     detail=completed ? "Choose Finish to close this window." : "Close WINWDM Info before continuing.";
 #else
-#ifdef WK_NDIS
+#ifdef _WIN32
     if (completed) {
         title="Setup complete";
         line="The driver and WINWDM Info are installed.";
@@ -140,11 +150,16 @@ static void layout(HWND window,HDC dc,BOOL draw)
     } else if (page==PAGE_NDIS) {
         title="Choose components";
         line="WDM is always installed.";
+        /* The option's text is a draft for the maintainers (record 0040, 5.2). */
+        detail=
+#ifdef WK_NDIS
 #ifdef WK_WPA
-        detail="The NDIS layer is optional and is not selected by default. The Wi-Fi box adds the WPA supplicant only with NDIS.";
+            "The NDIS layer is optional and is not selected by default. The Wi-Fi box adds the WPA supplicant only with NDIS. "
 #else
-        detail="The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters.";
+            "The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. "
 #endif
+#endif
+            "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120.";
     } else if (page==PAGE_TARGET) {
         title="Choose a WDM target";
         line="";
@@ -199,6 +214,15 @@ static void layout(HWND window,HDC dc,BOOL draw)
         }
         top+=bodyHeight+8;
     } else if (!draw && ndisBox) ShowWindow(ndisBox,SW_HIDE);
+#endif
+#ifdef _WIN32
+    if (approximateBox && page==PAGE_NDIS && !completed) {
+        if (!draw) {
+            MoveWindow(approximateBox,left,top,right-left,bodyHeight+8,TRUE);
+            ShowWindow(approximateBox,SW_SHOW);
+        }
+        top+=bodyHeight+8;
+    } else if (!draw && approximateBox) ShowWindow(approximateBox,SW_HIDE);
 #endif
 #ifdef WK_WPA
     if (wpaBox && page==PAGE_NDIS && !completed) {
@@ -291,6 +315,13 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                  WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
+#endif
+#ifdef _WIN32
+            /* Draft label, off by default; after the NDIS box, as the page shows them. */
+            approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
+                WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
+            if (!approximateBox) return -1;
 #endif
 #ifdef WK_WPA
             wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi (optional)",
@@ -387,7 +418,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             }
 #else
             if (page<PAGE_TARGET) ++page;
-            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice(),wpaChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
+            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice(),wpaChoice(),approximateChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
             update(w);
 #endif
 #endif
@@ -435,8 +466,14 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
 #endif
     screenX=GetSystemMetrics(SM_CXSCREEN); screenY=GetSystemMetrics(SM_CYSCREEN);
     width=characterWidth*56; if (width<416) width=416;
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+    width=characterWidth*80;
+#endif
     if (width>screenX-24) width=screenX-24;
     height=bodyHeight*14+20; if (height<216) height=216;
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+    height=bodyHeight*22+20;
+#endif
     if (height>screenY-GetSystemMetrics(SM_CYCAPTION)-24)
         height=screenY-GetSystemMetrics(SM_CYCAPTION)-24;
     SetRect(&r,0,0,width,height);

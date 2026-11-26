@@ -160,7 +160,7 @@ static BOOL driverChange(const char *driver,BOOL install)
     return WkEditVxd(driver,install);
 #endif
 }
-BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
+BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
 #ifdef WK_NDIS
@@ -170,6 +170,12 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
     const char *why="Setup could not finish. Check the source files, Program Manager and write access.";
     char *leaf; FILE *f; int i, written=0;
     BOOL registered=FALSE, marked=FALSE;
+#ifdef _WIN32
+    BOOL optionWritten=FALSE;
+    char optionPath[PATH_CAP];
+    BOOL optionMarked=FALSE;
+#endif
+
 #ifdef WK_NDIS
     int ndisWritten=0;
     BOOL ndisMade=FALSE, hostWritten=FALSE, stagedMade=FALSE;
@@ -185,8 +191,17 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
     (void)ndis;
     (void)wpa;
 #endif
+#ifndef _WIN32
+    (void)approximate;
+#endif
+#ifdef _WIN32
+    optionPath[0]=0;
+#endif
     if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
+#ifdef _WIN32
+    wsprintf(optionPath,"%s\\WDM120.ID",dir);
+#endif
     if (GetWindowsDirectory(to,sizeof(to)) && strlen(to)<PATH_CAP-17) {
         strcat(to,"\\WDMKIT\\KIT.ID");
         if (!access(to,0)) return error(w,"Remove the earlier WDM Compatibility Kit before installing WINWDM.");
@@ -266,7 +281,25 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
     }
 #endif
     registered=driverChange(driver,TRUE);
-    if (!registered || !WkGroup(w,dir,TRUE,wpa)) goto failed;
+    if (!registered) goto failed;
+#ifdef _WIN32
+    if (approximate) {
+        /* The ownership marker first, written whole and closed, so that
+         * Uninstall can always find it if the choice is saved and a later
+         * removal of the choice fails (Uninstall needs the marker to own
+         * the choice). */
+        f=fopen(optionPath,"wb");
+        if (!f) goto failed;
+        /* Owned from its creation: a short write or a failed close still
+         * leaves a file that the rollback removes. */
+        optionMarked=TRUE;
+        i=(fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1);
+        if (fclose(f) || !i) goto failed;
+        if (!WkApproximateChoice(TRUE)) goto failed;
+        optionWritten=TRUE;
+    }
+#endif
+    if (!WkGroup(w,dir,TRUE,wpa)) goto failed;
 #ifdef WK_NDIS
     if (ndis) {
         /* The translators are installed by the system's network setup from
@@ -278,6 +311,12 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa)
 #endif
     return TRUE;
 failed:
+#ifdef _WIN32
+    if (optionWritten && !WkApproximateChoice(FALSE))
+        return error(w,"Could not remove the approximate WDM choice. Run Uninstall to retry.");
+    if (optionMarked && remove(optionPath))
+        return error(w,"Could not remove the approximate WDM marker. Run Uninstall to retry.");
+#endif
     if (registered) { WkGroup(w,dir,FALSE,FALSE); if (!driverChange(driver,FALSE))
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
 #ifdef WK_NDIS
@@ -364,6 +403,13 @@ BOOL WkUninstall(HWND w)
     }
     wsprintf(to,"%s\\NDIS",dir);
     rmdir(to);
+#endif
+#ifdef _WIN32
+    wsprintf(to,"%s\\WDM120.ID",dir);
+    if (owned(to)) {
+        if (!WkApproximateChoice(FALSE)) return error(w,"Could not remove the approximate WDM choice.");
+        if (remove(to)) return error(w,"Could not remove the approximate WDM marker.");
+    }
 #endif
     if (!WkGroup(w,dir,FALSE,FALSE)) return error(w,"Program Manager could not remove the kit group.");
     for (i=0;i<3;++i) {

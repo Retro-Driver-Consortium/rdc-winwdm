@@ -71,6 +71,9 @@ VOID WkPlatFree(PVOID address);
  * *handle frees them. */
 PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle);
 VOID WkPlatFreePages(ULONG handle);
+/* One locked page, zeroed, its frame from lowestPage to highestPage; its
+ * frame in *frame, *handle frees it by WkPlatFreePages. NULL when none. */
+PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PULONG frame);
 
 /* Make the pages a range touches present and lock them (page granular);
  * FALSE, with nothing left locked, when any page cannot be. Unlock gives
@@ -89,6 +92,15 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes);
  * none are left; WkPlatUnmapFrames gives the range back. */
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count);
 VOID WkPlatUnmapFrames(PVOID address, ULONG count);
+/* The parts of WkPlatMapFrames, for the reserved mappings (design record
+ * 0040, section 3.6): count pages of system address space reserved, NULL
+ * when none (and on VMM 3.x); frames committed at its start, FALSE with
+ * none left committed when one is refused; count pages taken out from its
+ * start; the range given back. */
+PVOID WkPlatReserve(ULONG count);
+BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count);
+VOID WkPlatDecommit(PVOID base, ULONG count);
+VOID WkPlatRelease(PVOID base);
 
 /* Port I/O of the given width in bytes (1, 2 or 4). */
 ULONG WkPlatPortRead(USHORT port, ULONG width);
@@ -103,6 +115,11 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value);
 PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID));
 VOID WkPlatFreeContext(PVOID context);
 VOID WkPlatSwitch(PVOID from, PVOID to);
+VOID WkPlatContextLimits(PVOID context, ULONG_PTR *low, ULONG_PTR *high);
+ULONG_PTR WkPlatCurrentThread(VOID);
+ULONG WkSchedEntry(ULONG (*action)(PVOID), PVOID argument);
+VOID WK_CDECL WkSchedDestroyThread(ULONG_PTR id);   /* called from vxd.asm */
+VOID WkSchedShutdown(PVOID exempt);
 
 /* The registry, in the shape of the VMM registry services: ANSI names,
  * Win32 error codes (0 is success), key handles of the platform's. */
@@ -119,6 +136,8 @@ typedef ULONG WK_HKEY;
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
 LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result);
 LONG WkPlatRegCloseKey(WK_HKEY key);
+LONG WkPlatRegFlushKey(WK_HKEY key);
+/* Cm callbacks cover only registry calls through this backend. */
 /* data may be NULL to ask for the size; *bytes is in and out. */
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes);
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes);
@@ -174,7 +193,7 @@ extern volatile KIRQL WkIrql;
  * with the vector, which stage 2 makes the IRQ itself (record 0004, D7). */
 #define WK_IRQL_OF(irq) ((KIRQL)(27 - (irq)))
 
-VOID WkSchedInitialize(VOID);
+BOOLEAN WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
 VOID WkSchedPass(VOID);
 /* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */
@@ -212,6 +231,11 @@ BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2);
 VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
 KIRQL FASTCALL WvKfRaiseIrql(KIRQL irql);
 VOID FASTCALL WvKfLowerIrql(KIRQL irql);
+/* The backend's own fast mutex, for the portable code that needs a lock
+ * that blocks (the security descriptor cache, kernel/wdmsd.c). */
+struct _FAST_MUTEX;
+VOID WvExAcquireFastMutex(struct _FAST_MUTEX *mutex);
+VOID WvExReleaseFastMutex(struct _FAST_MUTEX *mutex);
 
 /* ------------------------------------------------------------------ */
 /* Objects, handles, names (vxd_obj.c)                                 */
@@ -376,8 +400,8 @@ typedef struct {
     ULONG SystemPowerState;
     BOOLEAN Deleted;
     BOOLEAN ShutdownNotify;
-    UCHAR StartIoFlags;                /* IoSetStartIoAttributes's, and a deferred start's (vxd_wdm.c) */
-    LONG StartIoCount;                 /* starts running for a deferred StartIo */
+    UCHAR StartIoFlags;                /* IoSetStartIoAttributes's, and a deferred start's (devqueue.c) */
+    LONG StartIoCount;                 /* packet operations and starts running (devqueue.c) */
     ULONG StartIoKey;                  /* the key of a deferred start */
 } WK_DEVICE_EXTRA;
 WK_DEVICE_EXTRA *WkIoExtra(PDEVICE_OBJECT device);   /* NULL when stage 2 did not make it */
@@ -399,7 +423,11 @@ ULONG WkIoShutdownCount(VOID);
  * of SYSTEM.INI (section 13). A level above WK_WDM_IMPLEMENTED is taken as
  * it: a level is reported only once implemented. */
 #define WK_WDM_IMPLEMENTED 0x100u
-VOID WkIoSetReportedLevel(ULONG level);
+/* What is implemented with the [WINWDM] WdmApproximate opt-in (record 0042,
+ * section 3.2): 1.20, the level the opt-in reports, held by the readiness
+ * gate of section 3.5 (levelcheck) once every row is exact or option. */
+#define WK_WDM_IMPLEMENTED_OPTED 0x120u
+VOID WkIoSetReportedLevel(ULONG level, ULONG implemented);
 ULONG WkIoReportedLevel(VOID);
 
 /* ------------------------------------------------------------------ */
@@ -487,6 +515,10 @@ BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 extern const WK_EXPORT WkSchedExports[];
 extern const WK_EXPORT WkObjectExports[];
 extern const WK_EXPORT WkSehExports[];     /* vxd_sehx.c: structured exceptions (record 0007) */
+extern const WK_EXPORT WkApproximateExports[]; /* vxd_approx.c: the opt-in's approximations (record 0042) */
+PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name);
+/* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
+PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkMemoryExports[];
 extern const WK_EXPORT WkPciExports[];

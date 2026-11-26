@@ -229,6 +229,27 @@ PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULO
 
 VOID WkPlatFreePages(ULONG handle) { if (handle) WkVmmPageFree(handle, 0); }
 
+/* One page, not contiguous with any other: _PageAllocate (VMM.H, 1362)
+ * with PAGEFIXED, PAGEUSEALIGN and PAGEZEROINIT (1395 to 1398), the range
+ * as the minimum and maximum page, as WkPlatAllocatePages passes them
+ * (design record 0040, section 3.6, question 436). */
+PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PULONG frame)
+{
+    ULONG physical = 0;
+    PVOID linear;
+    *handle = 0;
+    linear = WkVmmPageAllocate(1, PG_SYS, 0, 0, lowestPage, highestPage, &physical,
+        PAGEZEROINIT | PAGEUSEALIGN | PAGEFIXED, handle);
+    if (!linear) { *handle = 0; return NULL; }
+    /* The frame as the page table holds it, as for every page handed out. */
+    if (!WkPlatPageFrame(linear, frame)) {
+        WkVmmPageFree(*handle, 0);
+        *handle = 0;
+        return NULL;
+    }
+    return linear;
+}
+
 BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
 {
     ULONG entry = 0;
@@ -325,6 +346,13 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
     *--top = 0x202;                    /* EFLAGS */
     context->Esp = (ULONG)top;
     return context;
+}
+
+VOID WkPlatContextLimits(PVOID context, ULONG_PTR *low, ULONG_PTR *high)
+{
+    WK_CONTEXT *c = context;
+    *low = c ? (ULONG_PTR)c->Stack : 0;
+    *high = c ? (ULONG_PTR)c->Stack + c->Bytes : 0;
 }
 
 VOID WkPlatFreeContext(PVOID context)
@@ -570,13 +598,19 @@ int WK_CDECL WkStage2Init(void)
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
-    WkIoSetReportedLevel(WkPlat31WdmLevel());
+    WkIoSetReportedLevel(WkPlat31WdmLevel(), WkPlat31WdmImplemented(WkPlat31WdmOptedIn()));
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
     /* Windows 95 only: on VMM 3.x the steps of record 0007 stay idle. */
     if (WkPlatKind() != WK_PLATFORM_3X) sehStart();
-    WkSchedInitialize();
+    if (!WkSchedInitialize()) {
+        /* No dispatch stack: leave stage 2 down, undoing what this attempt
+         * set up, so a later entry can retry from the start. */
+        started = FALSE;
+        if (WkPlatKind() != WK_PLATFORM_3X) sehStop();
+        return 0;
+    }
     WkObjectCallbacks();
     tickTimeOut = WkVmmSetTimeOut(10, 1);
     WkPnpInitialize();
@@ -587,9 +621,19 @@ int WK_CDECL WkStage2Init(void)
 /* W32_DEVICEIOCONTROL, DIOC_OPEN and DIOC_CLOSEHANDLE included, offered
  * to the gateway first; without stage 2 everything is the kit's. Called
  * from vxd.asm. */
+ULONG_PTR WK_CDECL WkVmmCurrentThread(VOID);
+ULONG_PTR WkPlatCurrentThread(VOID)
+{
+    /* VMM 3.x has no threads of its own. */
+    return WkPlatKind() == WK_PLATFORM_3X ? 1 : WkVmmCurrentThread();
+}
+
+static ULONG gatewayControl(PVOID p) { return WkGateControl((WK_DIOC *)p); }
+
 ULONG WK_CDECL WkStage2Control(WK_DIOC *p)
 {
-    return started ? WkGateControl(p) : WK_GATE_PASS;
+    ULONG result = started ? WkSchedEntry(gatewayControl, p) : WK_GATE_PASS;
+    return result == (ULONG)STATUS_INSUFFICIENT_RESOURCES ? 8 : result; /* ERROR_NOT_ENOUGH_MEMORY */
 }
 
 WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)

@@ -73,6 +73,11 @@
 #include <math.h>
 #include "hostctl_lib.h"
 
+#include "../include/wkvercap.h"
+#define WH_LEVEL_CONSTANTS_ONLY
+#include "../host/htree.h"
+#undef WH_LEVEL_CONSTANTS_ONLY
+
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST"
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -863,7 +868,7 @@ static int install(int argc, char **argv)
     static char multi[32768];                       /* several INFs; an xHCI INF alone takes 3.4 KB */
     IDLIST ids;
     HKEY h;
-    int i;
+    int i, made;
     DWORD start = 3, quirks = 0;
     if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF ...] [/quirks N] [HWID ...]\n"); return 2; }
     /* The driver host's image and service, as install always made them: the
@@ -874,7 +879,35 @@ static int install(int argc, char **argv)
     *strrchr(sourceDir, '\\') = 0;
     if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
     strcat(drivers, "\\drivers");
-    if (HcHostInstall(&hostOps, drivers, sourceDir) == HC_HOST_FAILED) return fail("register WDMHOST");
+    made = HcHostInstall(&hostOps, drivers, sourceDir);
+    if (made == HC_HOST_FAILED) return fail("register WDMHOST");
+    /* Setup's choice copied into a host this call made; a host installed
+     * before keeps its own value (record 0040, 5.2). */
+    if (made == HC_HOST_CREATED) {
+        HKEY settings, serviceKey;
+        DWORD type=0, bytes=4, choice=0;
+        LONG result;
+        unsigned notes;
+        int opted=0;
+        if (RegOpenKey(HKEY_LOCAL_MACHINE,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings)==ERROR_SUCCESS) {
+            result=RegQueryValueEx(settings,"WdmApproximate",NULL,&type,(BYTE *)&choice,&bytes);
+            opted=WkVerCapOptIn(result!=ERROR_FILE_NOT_FOUND,
+                result==ERROR_SUCCESS ? type : 0, result==ERROR_SUCCESS ? bytes : 0,choice,&notes);
+            RegCloseKey(settings);
+        }
+        if (opted) {
+            result=RegOpenKey(HKEY_LOCAL_MACHINE,HOST_KEY,&serviceKey);
+            if (result==ERROR_SUCCESS) {
+                result=RegSetValueEx(serviceKey,"WdmApproximate",0,REG_DWORD,(BYTE *)&choice,4);
+                RegCloseKey(serviceKey);
+            }
+            /* The service is kept: the choice is a setting, which HOSTCTL
+             * wdm120 on can still make. Draft wording (record 0040, 5.2). */
+            if (result!=ERROR_SUCCESS)
+                printf("Setup's WdmApproximate could not be copied to the host's key, error %ld; run HOSTCTL wdm120 on.\n",result);
+        }
+    }
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -1014,10 +1047,58 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
     return (LONG)status < 0 ? 1 : 0;
 }
 
+
+/* The configured option is distinct from this start's effective option.
+ * The latter is reported by WH_IOCTL_LEVELS (including a failed start mark). */
+static int configuredApproximate(void)
+{
+    HKEY h;
+    DWORD type = 0, bytes = 4, value = 0;
+    LONG result;
+    unsigned notes;
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h) != ERROR_SUCCESS) return 0;
+    result = RegQueryValueEx(h, "WdmApproximate", NULL, &type, (BYTE *)&value, &bytes);
+    RegCloseKey(h);
+    return WkVerCapOptIn(result != ERROR_FILE_NOT_FOUND, result == ERROR_SUCCESS ? type : 0,
+        result == ERROR_SUCCESS ? bytes : 0, value, &notes);
+}
+
+/* Draft wording for the maintainers (record 0040, 5.2). */
+static int wdm120(int argc, char **argv)
+{
+    HKEY h;
+    LONG result;
+    DWORD one = 1;
+    int choice;
+    if (argc == 2) {
+        printf("WdmApproximate is %s for the next start.\n", configuredApproximate() ? "on" : "off");
+        return hostText(WH_IOCTL_LEVELS, "wdm120");
+    }
+    choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;
+    if (choice < 0) { printf("HOSTCTL wdm120 [on|off]\n"); return 2; }
+    result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h);
+    if (result != ERROR_SUCCESS) return fail("open WDMHOST key");
+    if (choice) result = RegSetValueEx(h, "WdmApproximate", 0, REG_DWORD, (BYTE *)&one, 4);
+    else {
+        result = RegDeleteValue(h, "WdmApproximate");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) { printf("WdmApproximate could not be changed, error %ld\n", result); return 1; }
+    printf("WdmApproximate is %s. Takes effect at the next start.\n", choice ? "on" : "off");
+    return 0;
+}
+
+static DWORD configuredWdmLevel(void)
+{
+    return WH_WDM_MAJOR << 8 | (configuredApproximate() ? WH_WDM_MINOR_OPTED : WH_WDM_MINOR);
+}
+
 /* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
  * entry (design record 0006; the names and the wording are section 9's
  * drafts). It takes effect at the driver's next load. The host reports
- * 1.10; a higher value would not be honoured, so it is not written. A
+ * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
+ * so it is not written. A
  * library a hosted image imports has an entry of its own by its file name
  * without the extension (section 12); it is made here when the library is
  * in System32\Drivers and has none yet. */
@@ -1028,7 +1109,7 @@ static int setLevel(const char *name, const char *value)
     LONG result;
     DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
     if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
-    if (level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", value); return 1; }
+    if (level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", value); return 1; }
     if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
     sprintf(key, HOST_KEY "\\Drivers\\%s", name);
     if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) {
@@ -1082,7 +1163,7 @@ static int maxLevel(int argc, char **argv)
             return 1;
         }
         for (kind = 0; kind < 2; ++kind) {
-            DWORD above = kind == 0 ? 0x110 : 0x500;
+            DWORD above = kind == 0 ? configuredWdmLevel() : 0x500;
             bytes = 4;
             data = 0;
             result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
@@ -1095,6 +1176,7 @@ static int maxLevel(int argc, char **argv)
             else printf("%s: maximum %s\n", kinds[kind], maxName(kind, data));
         }
         RegCloseKey(h);
+        if (hostText(WH_IOCTL_LEVELS, "maxlevel")) failed = 1;
         return failed;
     }
     if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
@@ -1106,7 +1188,7 @@ static int maxLevel(int argc, char **argv)
         printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.10, 1.20" : "5.0, 5.1");
         return 2;
     }
-    if (kind == 0 && level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", argv[3]); return 1; }
+    if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
     if (kind == 1 && level > 0x500) { printf("%s is above what the NDIS layer supports (5.0); nothing was changed.\n", argv[3]); return 1; }
     if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
         printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
@@ -2006,8 +2088,9 @@ static int usage(void)
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
-           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n"
-           "HOSTCTL maxlevel [wdm 1.0|1.10|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
+           "HOSTCTL level [NAME 1.0|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
+           "HOSTCTL maxlevel [wdm 1.0|1.10|1.20|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
     return 2;
 }
 
@@ -2026,6 +2109,7 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
     if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
     if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
+    if (!stricmp(argv[1], "wdm120")) return wdm120(argc, argv);
     if (!stricmp(argv[1], "maxlevel")) return maxLevel(argc, argv);
     /* Reject a failed device-ID lookup before submitting a node request; the
      * node is resolved once and that value is the one submitted. */

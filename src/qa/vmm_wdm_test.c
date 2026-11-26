@@ -12,6 +12,7 @@
 #include <ucontext.h>
 #include "vxd_host.h"
 #include "wdmsvc.h"
+#include "wdmsd.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -50,7 +51,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
+{
+    CONTEXT_ *c = p;
+    *low = c ? (ULONG_PTR)c->stack : 0;
+    *high = c && c->stack ? *low + c->uc.uc_stack.ss_size : 0;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
 PVOID WkPoolAllocate(SIZE_T n)
@@ -701,6 +709,25 @@ static void sections(void)
     CHECK(blocksOut == before + 3);    /* the three views' records stay */
 }
 
+/* The security descriptor cache's hooks (kernel/wdmsd.c): the locked pool,
+ * and the backend's fast mutex, made ready at its first use, taken and
+ * given back at PASSIVE_LEVEL as often as asked. */
+static void descriptorHooks(void)
+{
+    long before = blocksOut;
+    void *block = WkSdAllocate(40);
+    int i;
+    CHECK(block && blocksOut == before + 1);
+    WkSdFree(block);
+    CHECK(blocksOut == before);
+    for (i = 0; i < 3; ++i) {
+        WkSdLock();
+        CHECK(WkIrql == APC_LEVEL);
+        WkSdUnlock();
+        CHECK(WkIrql == PASSIVE_LEVEL);
+    }
+}
+
 int main(void)
 {
     WkSchedInitialize();
@@ -713,9 +740,10 @@ int main(void)
     events();
     management();
     others();
+    descriptorHooks();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WDM 1.10 service checks: remove locks waited for on the scheduler, device queues and StartIo with cancellation, "
            "I/O timers across stops and deletions, share access, lookaside lists, named events, WMI names and numbers, error log "
-           "entries, MDLs, routine lookup, views of physical memory; nothing leaked.\n", checks);
+           "entries, MDLs, routine lookup, views of physical memory, the descriptor cache's hooks; nothing leaked.\n", checks);
     return 0;
 }

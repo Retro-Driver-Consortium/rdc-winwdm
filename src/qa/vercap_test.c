@@ -151,8 +151,44 @@ static void testAllows(void)
     CHECK(!WkVerCapAllows(1, 0x20, 0x110) && WkVerCapAllows(0, 0xff, 0x100));
 }
 
+
+static void testOptIn(void)
+{
+    unsigned n;
+    CHECK(!WkVerCapOptIn(0, 0, 0, 1, &n) && !n);
+    CHECK(!WkVerCapOptIn(1, 4, 4, 0, &n) && !n);
+    CHECK(WkVerCapOptIn(1, 4, 4, 1, &n) && !n);
+    CHECK(!WkVerCapOptIn(1, 4, 4, 2, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 1, 4, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 4, 3, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptIn(1, 4, 8, 1, &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WkVerCapOptInText("on") == 1 && WkVerCapOptInText("off") == 0);
+    CHECK(WkVerCapOptInText(0) == -1 && WkVerCapOptInText("") == -1);
+    CHECK(WkVerCapOptInText("1") == -1 && WkVerCapOptInText("onward") == -1);
+    CHECK(WkVerCapOptInText("OFF") == -1 && WkVerCapOptInText(" on") == -1);
+}
+
+static void testOptInIni(void)
+{
+    unsigned n;
+    /* Missing is the default, no note; the digits alone opt in or keep it off. */
+    CHECK(!WkVerCapOptInIni(0, &n) && !n);
+    CHECK(WkVerCapOptInIni("1", &n) == 1 && !n);
+    CHECK(!WkVerCapOptInIni("0", &n) && !n);
+    /* Any other text is 0, said so: HOSTCTL's words are not the profile's forms. */
+    CHECK(!WkVerCapOptInIni("", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("2", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("10", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("on", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("off", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni(" 1", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(!WkVerCapOptInIni("1 ", &n) && n == WKVC_NOTE_NOT_UNDERSTOOD);
+}
+
 int main(void)
 {
+    testOptIn();
+    testOptInIni();
     testLevels();
     testText();
     testApply();

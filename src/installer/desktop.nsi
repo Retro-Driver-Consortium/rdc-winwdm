@@ -8,9 +8,12 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+; The section's description, chosen by the system in Wdm120Option: the
+; description macro expands to an If of its own and cannot sit in one.
+Var Wdm120Text
 Var HostMade
-!ifdef WITH_NDIS
 !include "Sections.nsh"
+!ifdef WITH_NDIS
 Var NdisStarted
 Var NdisHostWritten
 !ifdef WITH_WPA
@@ -36,16 +39,21 @@ SetCompressor zlib
 !define MUI_WELCOMEPAGE_TEXT "Install the WDM software driver with bitmap, filter and cancel-safe queue support.$\r$\n$\r$\nOpen WINWDM Info from the desktop. Use Add/Remove Programs to remove the kit."
 !insertmacro MUI_PAGE_WELCOME
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
-; images are in the build. Without it the installer offers WDM alone.
+; images are in the build. The approximate WDM choice is built always and
+; offered on Windows 95 and NT 4.0 only. The page's top text has room for a few lines, so the
+; option's full text is its description, shown when it is pointed at. The
+; option's texts are drafts for the maintainers (record 0040, 5.2).
 !ifdef WITH_NDIS
 !ifdef WITH_WPA
 ; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default."
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default."
+!endif
+!else
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95 and NT 4.0, is off by default: point to it to read what it does."
 !endif
 !insertmacro MUI_PAGE_COMPONENTS
-!endif
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "Open WINWDM Info from the desktop to check the driver. Windows 95 and 98 need a restart to load the VxD."
@@ -73,6 +81,7 @@ Function .onInit
   valid:
     StrCpy $Target $1
   done:
+  Call Wdm120Option
 !ifdef WITH_NDIS
   Call NdisOption
 !ifdef WITH_WPA
@@ -386,10 +395,6 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   SetOutPath "$INSTDIR"
 SectionEnd
 
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
-
 Function .onSelChange
   ${If} ${IsWin98}
   ${OrIf} ${IsWinME}
@@ -624,6 +629,42 @@ Function NdisOption
   ${EndIf}
 FunctionEnd
 !endif
+
+; Draft wording for the maintainers, record 0040 section 5.2 (NT) and record
+; 0042 section 3.6 (Windows 95). On Windows 95 the choice is a line of
+; SYSTEM.INI and a record of the kit's key, which the uninstaller reads.
+Section /o "Report WDM 1.20 (approximate)" SecWdm120
+  ${If} ${IsWin95}
+    ClearErrors
+    WriteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate" "1"
+    IfErrors 0 +2
+      Abort "The approximate WDM choice could not be saved."
+  ${EndIf}
+  ClearErrors
+  WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+  IfErrors 0 +2
+    Abort "The approximate WDM choice could not be saved."
+SectionEnd
+
+Function Wdm120Option
+  ${If} ${IsWin95}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
+  ${Else}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+  ${EndIf}
+  ${IfNot} ${IsWinNT4}
+  ${AndIfNot} ${IsWin95}
+    SectionSetText ${SecWdm120} ""
+    SectionSetFlags ${SecWdm120} 0
+  ${EndIf}
+FunctionEnd
+; One description function for every section that has a description.
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+!ifdef WITH_WPA
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
+!endif
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
 !ifdef WITH_WPA
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
@@ -724,6 +765,16 @@ Section "Uninstall"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
   Delete "$DESKTOP\WINWDM Info.lnk"
+  ${If} ${IsWin95}
+    ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key
+    ; records that it wrote it (record 0042, section 3.6), before the key goes.
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"
+    IfErrors wdm120_ini_kept
+    StrCmp $0 1 0 wdm120_ini_kept
+    DeleteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate"
+    wdm120_ini_kept:
+  ${EndIf}
   DeleteRegKey HKLM "${ARP}"
   ClearErrors
   Delete "$INSTDIR\INFO.EXE"

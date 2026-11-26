@@ -6,6 +6,8 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+CHECK_SELFTESTS += qa/hwdm_test.py
+
 CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
@@ -39,8 +41,8 @@ CHECK_TESTS += build/hlog_test
 build/hlog_test: qa/hlog_test.c host/hlog.c | build
 	$(CC) -m32 -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h include/wkdevcap.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 
 # The USBD routines of the host's table WhUsbdExports, as the host builds
 # them (design record 0024, section 3.6).
@@ -60,3 +62,7 @@ build/wdmext_test: qa/wdmext_test.c kernel/wdmext.c kernel/bitmap.c kernel/csq.c
 # The shared services over hooks that make paged memory unreadable under the lock.
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host -pthread $(filter %.c,$^) -o $@
+
+CHECK_TESTS += build/devqueue_test
+build/devqueue_test: qa/devqueue_test.c kernel/devqueue.c host/hdevqueue.h kernel/vxd_host.h qa/vmm_wdm_host/ntddk.h | build
+	$(CC) -DWK_HOST_TEST -Iqa/vmm_wdm_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@

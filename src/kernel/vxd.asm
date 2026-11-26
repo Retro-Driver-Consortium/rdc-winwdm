@@ -11,7 +11,11 @@ extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci
 %ifdef WK_KIT_LOAD
 extern _WkVxdLoad                  ; test builds only (design record 0029, section 8)
 %endif
+%ifdef WK_PELDR_PROBE
+extern _WkPeldrProbe               ; the probe of design record 0039, step 0 (qa/pldrprobe.c)
+%endif
 extern _WkStage2Init, _WkStage2InitComplete, _WkStage2Kernel32Initialized, _WkStage2NewDevnode, _WkStage2Exit
+extern _WkSchedDestroyThread
 extern _WkStage2Control
 global _WkCreateSemaphore, _WkWaitSemaphore, _WkSignalSemaphore, _WkDestroySemaphore
 global _WkYieldVM
@@ -42,6 +46,8 @@ control:
     ret
 
 control_body:
+    cmp eax, 21h                   ; DESTROY_THREAD, EDI is the thread handle (VMM.INC)
+    je .destroy_thread
     cmp eax, 23h                   ; W32_DEVICEIOCONTROL (Windows 9x)
     je .ioctl
     cmp eax, 5                     ; System_Exit
@@ -56,6 +62,11 @@ control_body:
     jne .ok
     pushad
     cld
+%ifdef WK_PELDR_PROBE
+    push dword 1                    ; Device_Init, before the kit's own start
+    call _WkPeldrProbe
+    add esp, 4
+%endif
     call _WkVxdStart
     test eax, eax
     jz .failed
@@ -71,9 +82,23 @@ control_body:
 .ok:
     clc
     ret
+.destroy_thread:
+    pushad
+    cld
+    push edi
+    call _WkSchedDestroyThread
+    add esp, 4
+    popad
+    clc
+    ret
 .complete:
     pushad
     cld
+%ifdef WK_PELDR_PROBE
+    push dword 2                    ; Init_Complete
+    call _WkPeldrProbe
+    add esp, 4
+%endif
     call _WkStage2InitComplete
     popad
     clc
@@ -393,6 +418,18 @@ _WkReturnSystemPages:
     add esp, 8
     SEH_LEAVE
     ret
+
+%ifdef WK_PELDR_PROBE
+; VXDLDR's PE loader services, cdecl (Windows 98 DDK, inc/win98/VXDLDR.H;
+; device 27h), for the probe of design record 0039, step 0 only.
+VXDCALL _WkPeldrGetModuleHandle, 00270008h, 1    ; _PELDR_GetModuleHandle(file name)
+VXDCALL _WkPeldrGetProcAddress, 0027000Bh, 3    ; _PELDR_GetProcAddress(module, name, list)
+VXDCALL _WkPeldrAddExportTable, 0027000Ch, 9    ; _PELDR_AddExportTable
+VXDCALL _WkPeldrRemoveExportTable, 0027000Dh, 2    ; _PELDR_RemoveExportTable(table, list)
+VXDCALL _WkPeldrLoadModule, 00270007h, 3    ; _PELDR_LoadModule(module out, file name, list)
+VXDCALL _WkPeldrGetEntryPoint, 0027000Ah, 1    ; _PELDR_GetEntryPoint(module)
+VXDCALL _WkPeldrFreeModule, 0027000Eh, 2    ; _PELDR_FreeModule(module, list)
+%endif
 
 compact_ready db 'WINWDM: DriverEntry and control device ready, two-device stack verified',13,10,0
 ready db 'WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified',13,10,0

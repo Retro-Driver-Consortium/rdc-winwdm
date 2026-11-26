@@ -128,4 +128,41 @@ static __inline int WkVerCapAllows(unsigned major, unsigned minor, unsigned repo
     return (major << 8 | (minor & 0xffu)) <= reported;
 }
 
+/* WdmApproximate (record 0040, 5.2): only DWORD 0 and 1 are understood.
+ * Missing is the default; malformed values are ignored with a note. */
+static __inline int WkVerCapOptIn(int found, unsigned long type, unsigned long bytes,
+    unsigned long value, unsigned *notes)
+{
+    *notes = 0;
+    if (!found) return 0;
+    if (type != 4 || bytes != 4 || value > 1) {
+        *notes = WKVC_NOTE_NOT_UNDERSTOOD;
+        return 0;
+    }
+    return value == 1;
+}
+
+/* WdmApproximate in SYSTEM.INI (record 0042, section 3.1): the text "1"
+ * opts in, no entry and "0" are the default, any other text is ignored
+ * with a note. Unlike WkVerCapOptInText (HOSTCTL's on and off), it takes
+ * the profile's own forms, the digits alone. */
+static __inline int WkVerCapOptInIni(const char *text, unsigned *notes)
+{
+    *notes = 0;
+    if (!text) return 0;
+    if (text[0] == '1' && !text[1]) return 1;
+    if (text[0] == '0' && !text[1]) return 0;
+    *notes = WKVC_NOTE_NOT_UNDERSTOOD;
+    return 0;
+}
+
+/* HOSTCTL's strict argument form: -1 is invalid, 0 off, 1 on. */
+static __inline int WkVerCapOptInText(const char *text)
+{
+    if (!text) return -1;
+    if (text[0] == 'o' && text[1] == 'n' && !text[2]) return 1;
+    if (text[0] == 'o' && text[1] == 'f' && text[2] == 'f' && !text[3]) return 0;
+    return -1;
+}
+
 #endif

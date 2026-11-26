@@ -20,6 +20,7 @@
 #include <strings.h>
 #include <ucontext.h>
 #include "vxd_host.h"
+PVOID WkLoaderLookup(const char *module, const char *name) { (void)module; (void)name; return NULL; }
 #include "vxd_vmm.h"
 #include "protocol.h"
 #include "wk_gate.h"
@@ -73,7 +74,14 @@ PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
     }
     return c;
 }
-VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; free(c->stack); free(c); }
+ULONG_PTR WkPlatCurrentThread(VOID) { return 1; }
+VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
+{
+    CONTEXT_ *c = p;
+    *low = c ? (ULONG_PTR)c->stack : 0;
+    *high = c && c->stack ? *low + c->uc.uc_stack.ss_size : 0;
+}
+VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
 /* poolCountdown n > 0: the n-th allocation from now fails; poolFailAll:

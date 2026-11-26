@@ -22,6 +22,7 @@
 #include "vxd_vmm.h"
 #include "vxd_plat31.h"
 #include "vxd_tree31.h"
+#include "wdmfile.h"
 
 /* IFSMgr's ring-0 functions and the values of their registers (the
  * Windows 98 Second Edition DDK's IFS.H and IFSMGR.INC; record 0008,
@@ -33,6 +34,8 @@
 #define R0_GETFILESIZE     0xD800
 #define R0_FILEATTRIBUTES  0x4300
 #define GET_ATTRIBUTES     0
+#define SET_ATTRIBUTES     1
+#define R0_DELETEFILE      0x4100
 #define ACCESS_READONLY    0x0000
 #define ACCESS_WRITEONLY   0x0001
 #define ACCESS_READWRITE   0x0002
@@ -59,6 +62,8 @@ typedef struct _WK_FILE_REQUEST {
     ULONG Carry;
     KEVENT Done;
     KDPC Dpc;
+    BOOLEAN Delete;
+    char DeletePath[WK_PATH_BYTES];
 } WK_FILE_REQUEST;
 
 #define REQUEST_CALL      0            /* one call, waited for */
@@ -154,6 +159,14 @@ static VOID serve(VOID)
             request->Carry = WkPlatFileCall(&request->Call);
         if (request->Kind == REQUEST_CLOSE) {
             if (request->Carry) logError("WINWDM: the close of a file of the system's failed, error ", request->Call.Eax);
+            if (!request->Carry && request->Delete) {
+                WK_FILE_CALL remove;
+                zero(&remove, sizeof(remove));
+                remove.Eax = R0_DELETEFILE;
+                remove.Ecx = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+                remove.Esi = (ULONG_PTR)request->DeletePath;
+                if (WkPlatFileCall(&remove)) logError("WINWDM: delete at last close failed, error ", remove.Eax);
+            }
             WkPoolFree(request);
         } else
             WvKeInsertQueueDpc(&request->Dpc, NULL, NULL);
@@ -482,6 +495,8 @@ static VOID removeFile(PVOID body)
                 close->Kind = REQUEST_CLOSE;
                 close->Call.Eax = R0_CLOSEFILE;
                 close->Call.Ebx = file->Handle;
+                close->Delete = file->File.DeletePending;
+                copy(close->DeletePath, file->Path, sizeof(file->Path));
                 queueRequest(close);
             }
         } else if (close)
@@ -783,14 +798,20 @@ static NTSTATUS hostedRequest(WK_FILE *file, UCHAR major, PVOID buffer, ULONG le
     next->FileObject = &file->File;
     irp->Tail.Overlay.OriginalFileObject = &file->File;
     irp->IoStatus.Status = STATUS_SUCCESS;
-    if (major == IRP_MJ_QUERY_INFORMATION) {
-        next->Parameters.QueryFile.Length = length;
-        next->Parameters.QueryFile.FileInformationClass = kind;
+    if (major == IRP_MJ_QUERY_INFORMATION || major == IRP_MJ_SET_INFORMATION) {
+        if (major == IRP_MJ_SET_INFORMATION) {
+            next->Parameters.SetFile.Length = length;
+            next->Parameters.SetFile.FileInformationClass = kind;
+        } else {
+            next->Parameters.QueryFile.Length = length;
+            next->Parameters.QueryFile.FileInformationClass = kind;
+        }
         if (length) {
             irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(length);
             if (!irp->AssociatedIrp.SystemBuffer) { WvIoFreeIrp(irp); return STATUS_INSUFFICIENT_RESOURCES; }
-            irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER | IRP_INPUT_OPERATION;
-            copyBack = TRUE;
+            irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+            if (major == IRP_MJ_SET_INFORMATION) copy(irp->AssociatedIrp.SystemBuffer, buffer, length);
+            else { irp->Flags |= IRP_INPUT_OPERATION; copyBack = TRUE; }
         }
     } else {
         next->Parameters.Read.Length = length;
@@ -1004,6 +1025,94 @@ static NTSTATUS NTAPI zwQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK ios
     return status;
 }
 
+/* The documented FileAttributes call has the functionality of INT 21h
+ * 7143h (OTHER.CHM storage_60kx.htm). IFS.H 675-679 names its odd time
+ * subfunctions. CX is packed time, DX packed date, ESI the saved path:
+ * the document gives only SET_ATTRIBUTES's registers, and INT 21h 7143h
+ * puts the date in DI; DX is this code's reading, a guest reading owed.
+ * UTC conversion uses the same exported local-time routine as drivers do,
+ * so the bias owner of record 0040, 3.1 remains the only one. */
+static NTSTATUS setSystemFile(WK_FILE *file, PVOID information, FILE_INFORMATION_CLASS kind)
+{
+    WK_FILE_CALL registers;
+    ULONG carry;
+    if (kind == FileDispositionInformation) {
+        file->File.DeletePending = ((FILE_DISPOSITION_INFORMATION *)information)->DeleteFile;
+        return STATUS_SUCCESS;
+    }
+    if (kind == FileBasicInformation) {
+        typedef VOID (NTAPI *LOCAL_TIME)(PLARGE_INTEGER, PLARGE_INTEGER);
+        FILE_BASIC_INFORMATION *basic = information;
+        LARGE_INTEGER times[3], local;
+        ULONG date[3], clock[3], i;
+        LOCAL_TIME convert = (LOCAL_TIME)WkLoaderLookup("ntoskrnl.exe", "ExSystemTimeToLocalTime");
+        times[0] = basic->LastWriteTime;
+        times[1] = basic->LastAccessTime;
+        times[2] = basic->CreationTime;
+        /* Validate every supplied time before changing any attributes. The
+         * sentinel -1 preserves a time; ChangeTime has no DOS equivalent. */
+        for (i = 0; i < 3; ++i) if (times[i].QuadPart && times[i].QuadPart != -1) {
+            if (!convert) return STATUS_NOT_IMPLEMENTED;
+            convert(&times[i], &local);
+            if (!WkFileDosTime(local.QuadPart, &date[i], &clock[i])) return STATUS_INVALID_PARAMETER;
+        }
+        if (basic->FileAttributes) {
+            zero(&registers, sizeof(registers));
+            registers.Eax = R0_FILEATTRIBUTES | SET_ATTRIBUTES;
+            registers.Ecx = basic->FileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+            registers.Esi = (ULONG_PTR)file->Path;
+            if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+            if (carry) return fromError(registers.Eax);
+        }
+        for (i = 0; i < 3; ++i) if (times[i].QuadPart && times[i].QuadPart != -1) {
+            zero(&registers, sizeof(registers));
+            registers.Eax = R0_FILEATTRIBUTES | (3 + i * 2);
+            registers.Ecx = clock[i];
+            registers.Edx = date[i];
+            registers.Esi = (ULONG_PTR)file->Path;
+            if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+            if (carry) return fromError(registers.Eax);
+        }
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS NTAPI zwSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID information,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    WK_FILE *file;
+    NTSTATUS status;
+    ULONG_PTR written = 0;
+    BOOLEAN sync;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (!iosb || !information) return STATUS_INVALID_PARAMETER;
+    file = fileOf(handle);
+    if (!file) return STATUS_INVALID_HANDLE;
+    sync = synchronous(file);
+    status = WkFileSetClass(kind, length, file->Granted, sync, file->System);
+    if (NT_SUCCESS(status)) {
+        if (sync) WvKeWaitForSingleObject(&file->File.Lock, Executive, KernelMode, FALSE, NULL);
+        WvKeClearEvent(&file->File.Event);
+        if (kind == FilePositionInformation) {
+            /* The I/O manager's own on a synchronous handle, for a hosted
+             * device's file too: no request reaches its driver. A file of
+             * the system's is read at 32-bit offsets (transferSystemFile). */
+            LARGE_INTEGER position = ((FILE_POSITION_INFORMATION *)information)->CurrentByteOffset;
+            if (position.QuadPart < 0 || (file->System && position.HighPart)) status = STATUS_INVALID_PARAMETER;
+            else file->File.CurrentByteOffset = position;
+        } else if (file->System) status = setSystemFile(file, information, kind);
+        else status = hostedRequest(file, IRP_MJ_SET_INFORMATION, information, length, NULL, kind, &written);
+        WvKeSetEvent(&file->File.Event, 0, FALSE);
+        if (sync) WvKeSetEvent(&file->File.Lock, 0, FALSE);
+    }
+    WkObjectDereference(file);
+    iosb->Status = status;
+    iosb->Information = written;
+    return status;
+}
+
 /* ------------------------------------------------------------------ */
 /* For the gateway (design record 0029)                                */
 /* ------------------------------------------------------------------ */
@@ -1059,6 +1168,7 @@ const WK_EXPORT WkFileExports[] = {
     { "ZwCreateFile", (PVOID)zwCreateFile },
     { "ZwReadFile", (PVOID)zwReadFile },
     { "ZwWriteFile", (PVOID)zwWriteFile },
+    { "ZwSetInformationFile", (PVOID)zwSetInformationFile },
     { "ZwQueryInformationFile", (PVOID)zwQueryInformationFile },
     { NULL, NULL }
 };

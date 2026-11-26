@@ -76,11 +76,13 @@ ULONG WkVmmGetVersion(VOID) { called("GetVersion"); return version; }
 /* The section SYSTEM.INI would give, as WkVmm31ProfileFirst and Next. */
 static const char *section[4];
 static int sectionCount;
-/* [WINWDM] WdmMaxLevel= and NdisMaxLevel= (record 0006, section 13); NULL: not there. */
-static const char *capWdmText, *capNdisText;
+/* [WINWDM] WdmApproximate=, WdmMaxLevel= and NdisMaxLevel= (records 0006, 13
+ * and 0042, 3.1); NULL: not there. */
+static const char *capApproxText, *capWdmText, *capNdisText;
 PCSTR WkVmm31ProfileFirst(PCSTR s, PCSTR key)
 {
     CHECK(!strcmp(s, "WINWDM"));
+    if (!strcmp(key, "WdmApproximate")) { called("CapFirst"); return capApproxText; }
     if (!strcmp(key, "WdmMaxLevel")) { called("CapFirst"); return capWdmText; }
     if (!strcmp(key, "NdisMaxLevel")) { called("CapFirst"); return capNdisText; }
     called("ProfileFirst");
@@ -116,6 +118,7 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
     strncpy(regPath, subkey, sizeof(regPath) - 1);
     return regMode == 1 || regMode == 5 ? 0 : 1002;
 }
+LONG WkVmmRegFlushKey(WK_HKEY key) { (void)key; called("RegFlushKey"); return 0; }
 LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
@@ -217,7 +220,7 @@ static void routing(void)
     WkPlat31TestReset();
     forget(); version = 0x0400;
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
-    CHECK(callCount == 3 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 2);
+    CHECK(callCount == 4 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 3);
     forget();
     everyRoute(results);
     CHECK(callCount == 9);
@@ -225,6 +228,8 @@ static void routing(void)
     CHECK(results[0] == 1001 && results[1] == 1002 && results[2] == 1009 && results[3] == 1008
         && results[4] == 1007 && results[5] == 1004 && results[6] == 1005 && results[7] == 1003
         && results[8] == 1006);
+    forget();
+    CHECK(WkPlatRegFlushKey(123) == 0 && callsOf("RegFlushKey") == 1);
     forget(); commitCalls = 0; commitFailsAt = 99;
     CHECK(WkPlatMapFrames(frames, 3) == (PVOID)(ULONG_PTR)0xC1230000UL);
     CHECK(callCount == 4 && callsOf("PageReserve") == 1 && callsOf("PageCommitPhys") == 3);
@@ -237,6 +242,26 @@ static void routing(void)
     CHECK(callsOf("PageCommitPhys") == 2 && callsOf("PageDecommit") == 1 && callsOf("PageFree") == 1);
     forget();
     CHECK(WkPlatMapFrames(frames, 0) == NULL && callCount == 0);
+    /* Its parts, for the reserved mappings (design record 0040, section
+     * 3.6): a range reserved, frames committed and taken out, a refused
+     * commit taking out what it committed and keeping the range, the range
+     * given back. */
+    forget(); commitCalls = 0; commitFailsAt = 99;
+    CHECK(WkPlatReserve(3) == (PVOID)(ULONG_PTR)0xC1230000UL && callCount == 1 && callsOf("PageReserve") == 1);
+    CHECK(WkPlatReserve(0) == NULL && callCount == 1);
+    forget();
+    CHECK(WkPlatCommitFrames((PVOID)(ULONG_PTR)0xC1230000UL, frames, 2) && callCount == 2 && callsOf("PageCommitPhys") == 2);
+    forget();
+    WkPlatDecommit((PVOID)(ULONG_PTR)0xC1230000UL, 2);
+    CHECK(callCount == 1 && callsOf("PageDecommit") == 1);
+    forget(); commitCalls = 0; commitFailsAt = 1;
+    CHECK(!WkPlatCommitFrames((PVOID)(ULONG_PTR)0xC1230000UL, frames, 3));
+    CHECK(callsOf("PageCommitPhys") == 2 && callsOf("PageDecommit") == 1 && callsOf("PageFree") == 0);
+    forget();
+    WkPlatRelease((PVOID)(ULONG_PTR)0xC1230000UL);
+    CHECK(callCount == 1 && callsOf("PageFree") == 1);
+    commitFailsAt = 99;
+    forget();
     WkPlat31Exit();
     CHECK(callCount == 0 && outstanding == 0);
 
@@ -248,8 +273,8 @@ static void routing(void)
     section[1] = "not a line";
     sectionCount = 2;
     CHECK(WkPlat31Start() == WK_PLATFORM_3X && WkPlatKind() == WK_PLATFORM_3X);
-    CHECK(callCount == 7 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 2 && !strcmp(calls[3], "ProfileFirst")
-        && !strcmp(calls[4], "ProfileNext") && !strcmp(calls[5], "ProfileNext") && !strcmp(calls[6], "GlobalV86"));
+    CHECK(callCount == 8 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 3 && !strcmp(calls[4], "ProfileFirst")
+        && !strcmp(calls[5], "ProfileNext") && !strcmp(calls[6], "ProfileNext") && !strcmp(calls[7], "GlobalV86"));
     CHECK(areaAsked == WK_DOS31_AREA && areaFlags == (WK_GVDA_PARA_ALIGN | WK_GVDA_ZERO_INIT));
     CHECK(logged >= 2);   /* the refused line, the platform */
     forget();
@@ -270,10 +295,13 @@ static void routing(void)
     CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS);
     CHECK(callCount == 0);
 
+    CHECK(WkPlatRegFlushKey(k) != WK_ERROR_SUCCESS && callCount == 0);
+
     /* Scattered frames refused, with no page service called (question 71). */
     forget();
     CHECK(WkPlatMapFrames(frames, 3) == NULL && callCount == 0);
     WkPlatUnmapFrames(NULL, 3);
+    CHECK(WkPlatReserve(3) == NULL && callCount == 0);
     CHECK(callCount == 0);
 
     /* System_Exit: the settings freed, the platform kept, no service called. */
@@ -300,10 +328,10 @@ static void caps(void)
         version = versions[platform];
         sectionCount = 0;
         /* No setting: what is implemented, nothing logged for it, nothing set. */
-        WkPlat31TestReset(); forget(); logged = 0; capWdmText = capNdisText = NULL;
+        WkPlat31TestReset(); forget(); logged = 0; capApproxText = capWdmText = capNdisText = NULL;
         CHECK(WkPlat31Start() == kind);
         CHECK(WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && WkPlat31NdisCap() == 0);
-        CHECK(callsOf("CapFirst") == 2);
+        CHECK(callsOf("CapFirst") == 3);
         WkPlat31Exit();
         /* WDM: 1.0 is the level reported here, so it lowers nothing and says nothing. */
         WkPlat31TestReset(); logged = 0; capWdmText = "1.0"; capNdisText = NULL;
@@ -464,6 +492,83 @@ static void caps(void)
     CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\WinWdm", &k) == WK_ERROR_FILE_NOT_FOUND);
     WkPlat31Exit();
     capWdmText = capNdisText = NULL;
+    CHECK(outstanding == 0);
+}
+
+/* ------------------------------------ the WDM 1.20 opt-in (record 0042) */
+
+/* [WINWDM] WdmApproximate=1 opts in, no entry and 0 are the default, any
+ * other text is ignored and logged; on Windows 3.x the entry is ignored
+ * with a log line. WdmMaxLevel stays a ceiling: with the option 1.20 is
+ * implemented and 1.10 or 1.0 lower it, without it 1.20 and 1.10 are above
+ * what is implemented and are ignored. The approximation table is chosen by
+ * the option alone. */
+static void optIn(void)
+{
+    static const WK_EXPORT table[2] = { { "ExSystemTimeToLocalTime", (PVOID)1 }, { NULL, NULL } };
+    static const ULONG versions[2] = { 0x0400, 0x030A };
+    unsigned platform;
+
+    CHECK(WkPlat31WdmImplemented(FALSE) == WK_WDM_IMPLEMENTED);
+    CHECK(WkPlat31WdmImplemented(TRUE) == WK_WDM_IMPLEMENTED_OPTED);
+    CHECK(WkPlat31ApproximateTable(TRUE, table) == table);
+    CHECK(WkPlat31ApproximateTable(FALSE, table) == NULL);
+
+    for (platform = 0; platform < 2; ++platform) {
+        ULONG kind = platform ? WK_PLATFORM_3X : WK_PLATFORM_95;
+        version = versions[platform];
+        sectionCount = 0;
+        capWdmText = capNdisText = NULL;
+        /* No entry: the default, not opted in, no line for the setting. */
+        WkPlat31TestReset(); forget(); logged = 0; capApproxText = NULL;
+        CHECK(WkPlat31Start() == kind);
+        CHECK(!WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED);
+        CHECK(callsOf("CapFirst") == 3 && logged == (platform ? 1 : 0));
+        WkPlat31Exit();
+        /* '0': the default. */
+        WkPlat31TestReset(); logged = 0; capApproxText = "0";
+        CHECK(WkPlat31Start() == kind && !WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED);
+        CHECK(logged == (platform ? 1 : 0));
+        WkPlat31Exit();
+        /* '1': opts in on Windows 95, ignored on Windows 3.x. */
+        WkPlat31TestReset(); logged = 0; capApproxText = "1";
+        CHECK(WkPlat31Start() == kind);
+        if (kind == WK_PLATFORM_95) {
+            CHECK(WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED_OPTED && logged == 0);
+        } else {
+            CHECK(!WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged >= 2);
+        }
+        WkPlat31Exit();
+        /* Other text: 0, logged. */
+        WkPlat31TestReset(); logged = 0; capApproxText = "banana";
+        CHECK(WkPlat31Start() == kind && !WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED);
+        CHECK(logged >= (platform ? 2 : 1));
+        WkPlat31Exit();
+    }
+
+    /* WdmMaxLevel with and without the option, on Windows 95. */
+    version = 0x0400; capApproxText = capWdmText = capNdisText = NULL;
+    /* Without the option: 1.20 and 1.10 are above what is implemented. */
+    WkPlat31TestReset(); logged = 0; capWdmText = "1.20";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && !WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged >= 1);
+    WkPlat31Exit();
+    WkPlat31TestReset(); logged = 0; capWdmText = "1.10";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged >= 1);
+    WkPlat31Exit();
+    WkPlat31TestReset(); logged = 0; capWdmText = "1.0";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && logged == 0);
+    WkPlat31Exit();
+    /* With the option: 1.20 in force, 1.10 and 1.0 lower it. */
+    WkPlat31TestReset(); logged = 0; capApproxText = "1"; capWdmText = "1.20";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmOptedIn() && WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED_OPTED && logged == 0);
+    WkPlat31Exit();
+    WkPlat31TestReset(); logged = 0; capApproxText = "1"; capWdmText = "1.10";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == 0x110 && logged >= 1);
+    WkPlat31Exit();
+    WkPlat31TestReset(); logged = 0; capApproxText = "1"; capWdmText = "1.0";
+    CHECK(WkPlat31Start() == WK_PLATFORM_95 && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+    WkPlat31Exit();
+    capApproxText = capWdmText = capNdisText = NULL;
     CHECK(outstanding == 0);
 }
 
@@ -629,12 +734,13 @@ int main(void)
 
     routing();
     caps();
+    optIn();
     reads();
 
     if (failures) { printf("%d of %d platform checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x platform: the platform chosen by the VMM's version, "
            "[WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, "
            "the number of lines read bounded, Get_VMM_Version first and once, every registry function "
-           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
+           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the WDM 1.20 opt-in read on both platforms and WdmMaxLevel held to it, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
     return 0;
 }

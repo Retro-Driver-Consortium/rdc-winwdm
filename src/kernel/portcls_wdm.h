@@ -42,6 +42,7 @@ PVOID WhResolveImport(const char *module, const char *name);
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
     DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device);
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,
     ULONG length, PVOID buffer, PULONG result);
 NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *category,

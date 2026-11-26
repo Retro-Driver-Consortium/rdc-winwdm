@@ -15,8 +15,10 @@
 #include <string.h>
 
 /* The guards of kit.h and rt/wkrt.h: their bodies are skipped in the test. */
+int WkApproximateChoice(int install);
 #define WDM_KIT_GUI_H
 #define WKRT_H
+
 
 typedef int BOOL;
 /* Win16's window and instance handles are 16 bits, as the SDK's are; the

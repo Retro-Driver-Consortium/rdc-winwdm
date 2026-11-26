@@ -12,6 +12,8 @@
 #include <string.h>
 #include <ctype.h>
 #include "vxd_host.h"
+#include "wdmregabi.h"
+#include "wdmregroot.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -19,6 +21,16 @@ static int failures, checks;
 /* ------------------------------------------------------------ pool */
 
 static long outstanding;
+static WK_HKEY flushedKey;
+static ULONG platformKind = 1;
+ULONG WkPlatKind(VOID) { return platformKind; }
+ULONG WkPlatDisable(VOID) { return 0; }
+VOID WkPlatRestore(ULONG token) { (void)token; }
+VOID WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state) { (void)type; event->SignalState = state; }
+NTSTATUS WvKeWaitForSingleObject(PVOID object, KWAIT_REASON why, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{ (void)object; (void)why; (void)mode; (void)alertable; (void)timeout; abort(); }
+LONG WkPlatRegFlushKey(WK_HKEY key) { flushedKey = key; return 0; }
+
 PVOID WkPoolAllocate(SIZE_T bytes)
 {
     PVOID p = calloc(1, bytes ? bytes : 1);
@@ -442,6 +454,25 @@ static void testQueryTable(void)
         CHECK(delete(99, u"Drv", u"Gone") == STATUS_INVALID_PARAMETER);
     }
 
+    /* A value name too long for a UNICODE_STRING is refused, not wrapped to
+     * a short (empty) length that would write or delete the default value. */
+    {
+        static WCHAR longName[0x8001];
+        NTSTATUS (*delete)(ULONG, PCWSTR, PCWSTR) = service("RtlDeleteRegistryValue");
+        ULONG i;
+        CHECK(write(RTL_REGISTRY_SERVICES, u"Drv", u"", REG_DWORD, &def, 4) == STATUS_SUCCESS);
+        for (i = 0; i < 0x8000; ++i) longName[i] = 'x';
+        longName[0x8000] = 0;
+        CHECK(write(RTL_REGISTRY_SERVICES, u"Drv", longName, REG_DWORD, &d, 4) == STATUS_NAME_TOO_LONG);
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", longName) == STATUS_NAME_TOO_LONG);
+        resetTable(t, 6);
+        got = 0;
+        t[0].Flags = RTL_QUERY_REGISTRY_DIRECT; t[0].Name = u""; t[0].EntryContext = &got;
+        CHECK(query(RTL_REGISTRY_SERVICES, u"Drv", t, NULL, NULL) == STATUS_SUCCESS && got == 7);
+        /* The default value is removed again: the enumeration below counts the named ones. */
+        CHECK(delete(RTL_REGISTRY_SERVICES, u"Drv", u"") == STATUS_SUCCESS);
+    }
+
     /* DIRECT: a ULONG, an allocated string, a default. */
     resetTable(t, 6);
     t[0].Flags = RTL_QUERY_REGISTRY_DIRECT; t[0].Name = u"DwordV"; t[0].EntryContext = &got;
@@ -772,14 +803,322 @@ static void testKeys(void)
     CHECK(outstanding == before);
 }
 
+static ULONG notifications[15], callbackOrder[128], orderCount, vetoKind = 99;
+static PVOID observedKey;
+/* A veto of vetoKind; for a pre-create or pre-open, with vetoName set, only
+ * of the key whose name ends with it. */
+static const WCHAR *vetoName;
+static BOOLEAN vetoes(ULONG kind, PVOID information)
+{
+    PUNICODE_STRING name;
+    ULONG chars, m = 0, i;
+    if (kind != vetoKind) return FALSE;
+    if (!vetoName || (kind != 10 && kind != 12)) return TRUE;
+    name = ((WK_REG_PRE *)information)->CompleteName;
+    chars = name->Length / sizeof(WCHAR);
+    while (vetoName[m]) ++m;
+    if (chars < m) return FALSE;
+    for (i = 0; i < m; ++i) if (name->Buffer[chars - m + i] != vetoName[i]) return FALSE;
+    return TRUE;
+}
+static NTSTATUS NTAPI observe(PVOID context, PVOID argument, PVOID information)
+{
+    ULONG kind = (ULONG)(ULONG_PTR)argument;
+    CHECK(kind < 15);
+    if (kind >= 15) return STATUS_INVALID_PARAMETER;
+    ++notifications[kind];
+    if (orderCount < 128) callbackOrder[orderCount++] = (ULONG)(ULONG_PTR)context;
+    if (kind == 10 || kind == 12) {
+        WK_REG_PRE *pre = information;
+        CHECK(pre->CompleteName && pre->CompleteName->Length > 10);
+        CHECK(pre->CompleteName->Buffer[0] == '\\');
+    } else if (kind == 11 || kind == 13) {
+        WK_REG_POST *post = information;
+        CHECK(post->CompleteName && (NT_SUCCESS(post->Status) ? post->Object != NULL : post->Object == NULL));
+        if (post->Object) observedKey = post->Object;
+    } else {
+        CHECK(((WK_REG_OBJECT *)information)->Object == observedKey);
+        if (kind == 1) {
+            WK_REG_SET *set = information;
+            CHECK(set->Type == REG_DWORD && set->DataSize == 4 && set->TitleIndex == 7);
+            CHECK(set->ValueName->Length == 2 && *(PULONG)set->Data == 42);
+        } else if (kind == 2) CHECK(((WK_REG_DELETE_VALUE *)information)->ValueName->Length == 2);
+        else if (kind == 5 || kind == 6) CHECK(((WK_REG_ENUM *)information)->Index == 0);
+        else if (kind == 7) CHECK(((WK_REG_QUERY *)information)->Class == KeyBasicInformation);
+        else if (kind == 8) CHECK(((WK_REG_QUERY_VALUE *)information)->Class == KeyValuePartialInformation);
+    }
+    return vetoes(kind, information) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+}
+static NTSTATUS NTAPI observeRtl(PVOID context, PVOID argument, PVOID information)
+{
+    ULONG kind = (ULONG)(ULONG_PTR)argument;
+    (void)context; (void)information;
+    CHECK(kind < 15);
+    if (kind < 15) ++notifications[kind];
+    return vetoes(kind, information) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+}
+static HANDLE closeInCallback;
+static NTSTATUS NTAPI closeDuringQuery(PVOID context, PVOID argument, PVOID information)
+{
+    (void)context; (void)information;
+    if ((ULONG_PTR)argument == 7) {
+        long before = outstanding;
+        closeHandle(closeInCallback);
+        CHECK(outstanding == before); /* the callback's object remains held */
+    }
+    return STATUS_SUCCESS;
+}
+static void testCallbacks(void)
+{
+    typedef NTSTATUS (*REGISTER)(WK_REG_CALLBACK, PVOID, PLARGE_INTEGER);
+    typedef NTSTATUS (*UNREGISTER)(LARGE_INTEGER);
+    typedef NTSTATUS (*KEY_OPERATION)(HANDLE);
+    REGISTER add = service("CmRegisterCallback");
+    UNREGISTER remove = service("CmUnRegisterCallback");
+    CREATEKEY create = service("ZwCreateKey");
+    OPENKEY open = service("ZwOpenKey");
+    SETVALUE set = service("ZwSetValueKey");
+    QUERYVALUE queryValue = service("ZwQueryValueKey");
+    DELVALUE deleteValue = service("ZwDeleteValueKey");
+    ENUMKEY enumKey = service("ZwEnumerateKey");
+    ENUMVALUE enumValue = service("ZwEnumerateValueKey");
+    typedef NTSTATUS (*QUERYKEY)(HANDLE, KEY_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+    QUERYKEY queryKey = service("ZwQueryKey");
+    KEY_OPERATION flush = service("ZwFlushKey"), deleteKey = service("ZwDeleteKey");
+    LARGE_INTEGER first, second, bad;
+    UNICODE_STRING name = us(u"\\Registry\\Machine\\Software\\Callbacks"), valueName = us(u"V");
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key, other, wrong;
+    ULONG data = 42, needed;
+    UCHAR buffer[128];
+    ULONG_PTR keyRecord;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    CHECK(add(NULL, NULL, &first) == STATUS_INVALID_PARAMETER);
+    CHECK(add(observe, (PVOID)1, NULL) == STATUS_INVALID_PARAMETER);
+    CHECK(add(observe, (PVOID)1, &first) == STATUS_SUCCESS);
+    CHECK(add(observe, (PVOID)2, &second) == STATUS_SUCCESS && first.QuadPart != second.QuadPart);
+    CHECK(create(&key, KEY_ALL_ACCESS, &attributes, 0, NULL, 0, NULL) == STATUS_SUCCESS);
+    CHECK(orderCount == 4 && callbackOrder[0] == 1 && callbackOrder[1] == 2 && callbackOrder[2] == 1 && callbackOrder[3] == 2);
+    CHECK(WkHandleLookup(key, WK_HANDLE_KEY, &keyRecord) && observedKey == (PVOID)keyRecord);
+    CHECK(flush(key) == STATUS_SUCCESS && flushedKey != 0);
+    platformKind = 2;
+    CHECK(flush(key) == STATUS_NOT_IMPLEMENTED);
+    platformKind = 1;
+    wrong = WkHandleCreate(WK_HANDLE_OBJECT, 123);
+    flushedKey = 0;
+    CHECK(flush(wrong) == STATUS_INVALID_HANDLE && flushedKey == 0);
+    { UCHAR kind; ULONG_PTR record; WkHandleRemove(wrong, &kind, &record); }
+    vetoKind = 1;
+    orderCount = 0;
+    CHECK(set(key, &valueName, 7, REG_DWORD, &data, 4) == STATUS_INVALID_PARAMETER);
+    CHECK(orderCount == 1 && !findValue(at(&machine, "Software\\Callbacks"), "V"));
+    vetoKind = 99;
+    CHECK(set(key, &valueName, 7, REG_DWORD, &data, 4) == STATUS_SUCCESS);
+    CHECK(queryValue(key, &valueName, KeyValuePartialInformation, buffer, sizeof(buffer), &needed) == STATUS_SUCCESS);
+    CHECK(queryKey(key, KeyBasicInformation, buffer, sizeof(buffer), &needed) == STATUS_SUCCESS);
+    CHECK(enumKey(key, 0, KeyBasicInformation, buffer, sizeof(buffer), &needed) == STATUS_NO_MORE_ENTRIES);
+    CHECK(enumValue(key, 0, KeyValueBasicInformation, buffer, sizeof(buffer), &needed) == STATUS_SUCCESS);
+    CHECK(deleteValue(key, &valueName) == STATUS_SUCCESS);
+    CHECK(open(&other, KEY_READ, &attributes) == STATUS_SUCCESS);
+    closeHandle(other);
+    /* The same backend object is kept for the original handle's operations. */
+    observedKey = (PVOID)keyRecord;
+    CHECK(deleteKey(key) == STATUS_SUCCESS);
+    flushedKey = 0;
+    CHECK(flush(key) == STATUS_INVALID_HANDLE && flushedKey == 0);
+    closeHandle(key);
+    CHECK(notifications[0] == 2 && notifications[1] == 3 && notifications[2] == 2);
+    CHECK(notifications[5] == 2 && notifications[6] == 2 && notifications[7] == 2 && notifications[8] == 2);
+    CHECK(notifications[10] == 2 && notifications[11] == 2 && notifications[12] == 2 && notifications[13] == 2 && notifications[14] == 4);
+    bad.QuadPart = -1;
+    CHECK(remove(bad) == STATUS_INVALID_PARAMETER);
+    CHECK(remove(first) == STATUS_SUCCESS && remove(first) == STATUS_INVALID_PARAMETER);
+    CHECK(remove(second) == STATUS_SUCCESS);
+    /* Every bound RTL name reaches the same callbacks. */
+    memset(notifications, 0, sizeof(notifications));
+    CHECK(add(observeRtl, (PVOID)1, &first) == STATUS_SUCCESS);
+    { KEYCALL make = service("RtlCreateRegistryKey");
+      CHECK(make(RTL_REGISTRY_SERVICES, (PWSTR)u"CallbackRtl") == STATUS_SUCCESS); }
+    CHECK(notifications[10] == 1 && notifications[11] == 1 && notifications[14] == 1);
+    { WRITEVALUE write = service("RtlWriteRegistryValue");
+      typedef NTSTATUS (*DELETEVALUE)(ULONG, PCWSTR, PCWSTR);
+      DELETEVALUE erase = service("RtlDeleteRegistryValue");
+      QUERYTABLE query = service("RtlQueryRegistryValues");
+      KEYCALL check = service("RtlCheckRegistryKey");
+      RTL_QUERY_REGISTRY_TABLE table[3];
+      ULONG got = 0;
+      memset(table, 0, sizeof(table));
+      table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_DELETE;
+      table[0].Name = u"V"; table[0].EntryContext = &got;
+      CHECK(write(RTL_REGISTRY_SERVICES, u"CallbackRtl", u"V", REG_DWORD, &data, 4) == STATUS_SUCCESS);
+      CHECK(check(RTL_REGISTRY_SERVICES, (PWSTR)u"CallbackRtl") == STATUS_SUCCESS);
+      vetoKind = 2;
+      CHECK(query(RTL_REGISTRY_SERVICES, u"CallbackRtl", table, NULL, NULL) == STATUS_INVALID_PARAMETER && got == data);
+      vetoKind = 99;
+      /* A non-required SUBKEY whose pre-open is vetoed ends the query with
+       * the veto's status; the entries after it are not processed. Only the
+       * subkey's open is vetoed, the base key's goes through. */
+      memset(table, 0, sizeof(table));
+      got = 0;
+      table[0].Flags = RTL_QUERY_REGISTRY_SUBKEY; table[0].Name = u"Nowhere";
+      table[1].Flags = RTL_QUERY_REGISTRY_DIRECT; table[1].Name = u"V"; table[1].EntryContext = &got;
+      vetoKind = 12; vetoName = u"Nowhere";
+      CHECK(query(RTL_REGISTRY_SERVICES, u"CallbackRtl", table, NULL, NULL) == STATUS_INVALID_PARAMETER && got == 0);
+      /* With a routine on the vetoed SUBKEY, the routine is not called and
+       * the query still ends with the veto's status. */
+      memset(table, 0, sizeof(table));
+      got = 0; calls = 0;
+      table[0].Flags = RTL_QUERY_REGISTRY_SUBKEY; table[0].Name = u"Nowhere"; table[0].QueryRoutine = record;
+      table[1].Flags = RTL_QUERY_REGISTRY_DIRECT; table[1].Name = u"V"; table[1].EntryContext = &got;
+      CHECK(query(RTL_REGISTRY_SERVICES, u"CallbackRtl", table, NULL, NULL) == STATUS_INVALID_PARAMETER && got == 0 && calls == 0);
+      /* The same with NOVALUE, which would call the routine once if the veto
+       * were passed over. */
+      memset(table, 0, sizeof(table));
+      got = 0; calls = 0;
+      table[0].Flags = RTL_QUERY_REGISTRY_SUBKEY | RTL_QUERY_REGISTRY_NOVALUE; table[0].Name = u"Nowhere"; table[0].QueryRoutine = record;
+      table[1].Flags = RTL_QUERY_REGISTRY_DIRECT; table[1].Name = u"V"; table[1].EntryContext = &got;
+      CHECK(query(RTL_REGISTRY_SERVICES, u"CallbackRtl", table, NULL, NULL) == STATUS_INVALID_PARAMETER && got == 0 && calls == 0);
+      /* Not vetoed, the missing subkey is passed over. */
+      vetoKind = 99; vetoName = NULL;
+      CHECK(query(RTL_REGISTRY_SERVICES, u"CallbackRtl", table, NULL, NULL) == STATUS_SUCCESS && got == 0);
+      CHECK(erase(RTL_REGISTRY_SERVICES, u"CallbackRtl", u"V") == STATUS_SUCCESS);
+      CHECK(notifications[1] > 0 && notifications[2] > 0 && notifications[8] > 0 && notifications[12] > 0);
+    }
+
+    CHECK(remove(first) == STATUS_SUCCESS);
+    CHECK(add(closeDuringQuery, NULL, &first) == STATUS_SUCCESS);
+    { long before = outstanding;
+      CHECK(create(&closeInCallback, KEY_ALL_ACCESS, &attributes, 0, NULL, 0, NULL) == STATUS_SUCCESS);
+      CHECK(queryKey(closeInCallback, KeyBasicInformation, buffer, sizeof(buffer), &needed) == STATUS_INVALID_HANDLE);
+      CHECK(outstanding == before);
+    }
+    CHECK(remove(first) == STATUS_SUCCESS);
+}
+
+/* Counted fakes for regUserRootResolve, the host's RTL_REGISTRY_USER
+ * resolver over hooks: the token, the user buffer and the converted text
+ * are distinct, each release and free counted. */
+static int rootSystem, rootRefNull, rootQueryFail, rootConvertFail;
+static int rootToken, rootUser;
+static int rootReleases, rootUserFrees, rootTextFrees, rootLogs, rootQueries, rootConverts;
+static WCHAR rootSid[] = u"S-1-5-21-42";
+static WCHAR rootText[64];
+static BOOLEAN rootIsSystem(void) { return rootSystem; }
+static PVOID rootReference(void) { return rootRefNull ? NULL : (PVOID)&rootToken; }
+static NTSTATUS rootQuery(PVOID token, PVOID *user)
+{
+    ++rootQueries;
+    if (rootQueryFail) return STATUS_INVALID_PARAMETER;
+    if (token == (PVOID)&rootToken) *user = (PVOID)&rootUser;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS rootConvert(PUNICODE_STRING text, PVOID sid)
+{
+    ULONG n = 0;
+    ++rootConverts;
+    if (rootConvertFail) return STATUS_INVALID_PARAMETER;
+    if (sid == (PVOID)rootSid) {
+        while (rootSid[n]) { rootText[n] = rootSid[n]; ++n; }
+        rootText[n] = 0;
+        text->Buffer = rootText;
+        text->Length = (USHORT)(n * 2);
+        text->MaximumLength = (USHORT)(n * 2 + 2);
+    }
+    return STATUS_SUCCESS;
+}
+static PVOID rootUserSid(PVOID user) { return user == (PVOID)&rootUser ? (PVOID)rootSid : NULL; }
+static void rootFreeUser(PVOID user) { if (user == (PVOID)&rootUser) ++rootUserFrees; }
+static void rootRelease(PVOID token) { if (token == (PVOID)&rootToken) ++rootReleases; }
+static void rootFreeText(PUNICODE_STRING text) { if (text->Buffer) ++rootTextFrees; }
+static void rootLog(const char *text) { (void)text; ++rootLogs; }
+static const WK_USER_ROOT_OPS rootBaseOps = {
+    rootIsSystem, rootReference, rootQuery, rootConvert, rootUserSid, rootFreeUser, rootRelease, rootFreeText, rootLog
+};
+
+static void testUserRoot(void)
+{
+    char buffer[96];
+    CHECK(regUserRootText(TRUE, NULL, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(regUserRootText(FALSE, NULL, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(regUserRootText(FALSE, u"", buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(regUserRootText(FALSE, u"S-1-5-21-1234567890-1234567890-123456789", buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\S-1-5-21-1234567890-1234567890-123456789"));
+    CHECK(regUserRootText(FALSE, u"S-1-5-21-1", buffer, 8) == STATUS_NAME_TOO_LONG);
+    CHECK(regUserRootText(FALSE, u"S-1-5-21-1", buffer, 16) == STATUS_NAME_TOO_LONG);
+}
+
+static void testUserRootResolve(void)
+{
+    char buffer[96];
+    WK_USER_ROOT_OPS ops;
+    /* Success: the SID's root; the token released once, the user buffer
+     * freed once and the converted text freed once. */
+    ops = rootBaseOps;
+    rootSystem = 0; rootRefNull = 0; rootQueryFail = 0; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\S-1-5-21-42"));
+    CHECK(rootQueries == 1 && rootConverts == 1 && rootReleases == 1 && rootUserFrees == 1 && rootTextFrees == 1 && rootLogs == 0);
+    /* The Query hook absent: no query, no user buffer, no text; the token is
+     * still released once and the log made. */
+    ops = rootBaseOps; ops.Query = NULL;
+    rootSystem = 0; rootRefNull = 0; rootQueryFail = 0; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 0 && rootConverts == 0 && rootReleases == 1 && rootUserFrees == 0 && rootTextFrees == 0 && rootLogs == 1);
+    /* The Convert hook absent: the query is not reached (the SID cannot be
+     * made), the token still released once. */
+    ops = rootBaseOps; ops.Convert = NULL;
+    rootSystem = 0; rootRefNull = 0; rootQueryFail = 0; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 0 && rootConverts == 0 && rootReleases == 1 && rootUserFrees == 0 && rootTextFrees == 0 && rootLogs == 1);
+    /* Query failing: the user buffer never given, the text never made. */
+    ops = rootBaseOps;
+    rootSystem = 0; rootRefNull = 0; rootQueryFail = 1; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 1 && rootConverts == 0 && rootReleases == 1 && rootUserFrees == 0 && rootTextFrees == 0 && rootLogs == 1);
+    /* Convert failing: the user buffer freed once, the text never freed. */
+    ops = rootBaseOps;
+    rootSystem = 0; rootRefNull = 0; rootQueryFail = 0; rootConvertFail = 1;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 1 && rootConverts == 1 && rootReleases == 1 && rootUserFrees == 1 && rootTextFrees == 0 && rootLogs == 1);
+    /* Reference answering NULL: nothing referenced, released or freed. */
+    ops = rootBaseOps;
+    rootSystem = 0; rootRefNull = 1; rootQueryFail = 0; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 0 && rootConverts == 0 && rootReleases == 0 && rootUserFrees == 0 && rootTextFrees == 0 && rootLogs == 1);
+    /* The system process: no token taken, no log made. */
+    ops = rootBaseOps;
+    rootSystem = 1; rootRefNull = 0; rootQueryFail = 0; rootConvertFail = 0;
+    rootReleases = rootUserFrees = rootTextFrees = rootLogs = rootQueries = rootConverts = 0;
+    CHECK(regUserRootResolve(&ops, buffer, sizeof(buffer)) == STATUS_SUCCESS);
+    CHECK(!strcmp(buffer, "\\Registry\\User\\.Default"));
+    CHECK(rootQueries == 0 && rootConverts == 0 && rootReleases == 0 && rootUserFrees == 0 && rootTextFrees == 0 && rootLogs == 0);
+}
+
 int main(void)
 {
+    testUserRoot();
+    testUserRootResolve();
     testPaths();
     testZw();
     testKeys();
     testQueryTable();
     testStrings();
     testConversions();
+    testCallbacks();
     CHECK(outstanding == 0);
     CHECK(openKeys == 0);
     freeTree(&machine);
