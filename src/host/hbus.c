@@ -96,7 +96,7 @@ BOOLEAN WhPnpHeldByMe(void)
 static BOOLEAN anyPending(void)
 {
     WH_NODE *n;
-    if (customFirst) return TRUE;
+    if (customFirst || WhPubPending()) return TRUE;
     for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
     return FALSE;
 }
@@ -109,6 +109,11 @@ static void queueWorker(void)
     if (!workQueued && (anyPending() || surpriseRetry)) { workQueued = TRUE; queue = TRUE; }
     KeReleaseSpinLock(&treeLock, old);
     if (queue) ExQueueWorkItem(&pnpWork, DelayedWorkQueue);
+}
+
+void WhPnpKick(void)
+{
+    queueWorker();
 }
 
 /* Requests that came while the lock was held are run by the next worker:
@@ -360,6 +365,9 @@ void WhNodeRelease(WH_NODE *n)
     left = --n->Refs;
     KeReleaseSpinLock(&treeLock, old);
     if (left) return;
+    /* A published function's PDO may be taken again only once no reader of
+     * its node is left (design record 0037, section 3.1). */
+    if (n->HostPdo) WhPubNodeFreed(n->HostPdo, n);
     WkNoticeDrop(n);
     WhFree(n);
 }
@@ -930,13 +938,25 @@ static void depart(WH_NODE *root)
     surpriseAll(root, TRUE);
     open = subtreeOpen(root);
     if (open) {
+        WH_U32 waiting = (WH_U32)surpriseWaiting;
         WhLog("host: node %u: %u open handle(s), removal waits for them\n", root->Number, open);
-        root->Wait = WH_WAIT_SUBTREE;
-        ++surpriseWaiting;
+        /* Counted once: a removal HOSTCTL eject already held (WH_WAIT_BELOW)
+         * is taken over, not counted again (design record 0037, section 3.5). */
+        root->Wait = (UCHAR)WhWaitHold(root->Wait, WH_WAIT_SUBTREE, &waiting);
+        surpriseWaiting = waiting;
         armSurprise();
         return;
     }
     removeAll(root, TRUE);
+}
+
+/* A published function withdrawn (design record 0037, section 3.5): departed
+ * as a child its bus driver no longer reports; one already departing is
+ * left as it is. */
+void WhNodeDepart(WH_NODE *n)
+{
+    if (n->Wait == WH_WAIT_SUBTREE) return;
+    depart(n);
 }
 
 static void finishWaits(void)
@@ -992,7 +1012,9 @@ static void enumerate(WH_NODE *n)
     if (relations) ExFreePool(relations);
     for (c = n->Child; c; c = next) {
         next = c->Sibling;
-        if (!c->Reported && !c->Wait) depart(c);
+        /* A host PDO's node (a published function, record 0037) is not one
+         * of the stack's bus relations: only its withdrawal departs it. */
+        if (!c->Reported && !c->Wait && !c->HostPdo) depart(c);
     }
     for (c = n->Child; c; c = c->Sibling)
         if (c->State == WH_NODE_ADDED && !hasStack(c)) setupChild(c);
@@ -1008,6 +1030,7 @@ void WhPnpRun(void)
     surpriseRetry = FALSE;
     KeReleaseSpinLock(&treeLock, old);
     if (retry) finishWaits();
+    WhPubRun();
     for (;;) {
         WH_NODE *n;
         KIRQL old;

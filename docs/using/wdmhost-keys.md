@@ -49,7 +49,7 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 
 | Key or value | Type | What it is |
 |---|---|---|
-| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
+| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, `Pci.<bus>.<device>.<function>` (in decimal) for a PCI function a bridge's filter handed the host after the walk, the same key each time a function is handed it at that place, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
 | `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host: `Category` (the interface class GUID as text) and `CategoryGuid` (the same, REG_BINARY), `Path` (`\.\WDMIF<n>`, the name a program opens), `Target` (the device object it leads to), `Driver` (the function driver's name), `Enabled` (REG_DWORD, 0 or 1), `Reference` (the reference string, where there is one), with the INF's `HKR` values of that interface |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
 
