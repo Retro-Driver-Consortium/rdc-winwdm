@@ -17,6 +17,7 @@
 #include "vxd_seh.h"
 #include "wk_gate.h"
 #include "../include/wkdevcap.h"
+#include "vxd_plat31.h"
 
 #define WK_REG_SZ 1
 #define WK_NAME_CHARS 64
@@ -28,7 +29,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
 VOID WkLoaderUnmap(ULONG pageHandle);
 
 enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
-enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_SHUTDOWN,
+enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_APM,
     REQUEST_QUERY, REQUEST_CANCEL };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
@@ -68,6 +69,19 @@ typedef struct _WK_NODE {
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
     ULONG Number;
+    /* Power (design record 0038). */
+    BOOLEAN PowerAgreed;               /* agreed to the APM query outstanding */
+    BOOLEAN Asleep;                    /* put to sleep at the APM sleep */
+    volatile BOOLEAN PowerOut;         /* a power IRP given up on and not yet completed */
+    volatile UCHAR Late;               /* what that IRP was: LATE_* */
+    volatile UCHAR Owed;               /* a late IRP of that kind came back: reconciliation owed */
+    volatile BOOLEAN LateAgreed;       /* it came back with success */
+    volatile BOOLEAN ShutdownOpen;     /* its shutdown not completed with success: contained at the exit */
+    volatile BOOLEAN DeviceOff;        /* its own PDO sent D1 to D3 by its stack since the shutdown began */
+    BOOLEAN LeftOut;                   /* left out of the shutdown with what the PnP thread was doing */
+    LONG Busy;                         /* a root: requests running on its subtree */
+    USHORT StartCommand;               /* a root's PCI command register and first BAR */
+    ULONG StartBar0;                   /* after its start, for the resume's log */
 } WK_NODE;
 
 /* A request CONFIGMG's call waits for. Two owners, the waiting caller and
@@ -111,7 +125,7 @@ static LIST_ENTRY requests;
 static KEVENT requestEvent;
 static PDRIVER_OBJECT pnpDriver;
 static BOOLEAN initialized, filesReady;
-static volatile LONG shutdownDone;
+static volatile LONG shutdownBegun;     /* record 0038, section 3.3 */
 static ULONG nodeCount, interfaceCount;
 
 static const GUID busInterfaceStandard = { 0x496b8280, 0x6f25, 0x11d0, { 0xbe, 0xaf, 0x08, 0x00, 0x2b, 0xe2, 0x09, 0x2f } };
@@ -708,7 +722,14 @@ static NTSTATUS NTAPI pdoPower(PDEVICE_OBJECT pdo, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status = irp->IoStatus.Status;
-    (void)pdo;
+    /* A stack that sends its own PDO D1 to D3 after the shutdown began has
+     * stopped its controller: recorded on receipt, before anything else,
+     * so the containment leaves it alone (record 0038, section 3.4). */
+    if (shutdownBegun && stack->MinorFunction == IRP_MN_SET_POWER && stack->Parameters.Power.Type == DevicePowerState &&
+        stack->Parameters.Power.State.DeviceState >= PowerDeviceD1 && stack->Parameters.Power.State.DeviceState <= PowerDeviceD3) {
+        WK_NODE *node = WkIoExtra(pdo)->PnpNode;
+        if (node) node->DeviceOff = TRUE;
+    }
     if (stack->MinorFunction == IRP_MN_SET_POWER || stack->MinorFunction == IRP_MN_QUERY_POWER)
         status = STATUS_SUCCESS;
     else if (stack->MinorFunction == IRP_MN_WAIT_WAKE)
@@ -867,6 +888,10 @@ static VOID startNode(WK_NODE *node)
         return;
     }
     node->State = NODE_STARTED;
+    if (!node->Parent && node->PciKnown && node->OwnPdo) {
+        WkPciRead(node->Bus, node->Device, node->Function, 4, &node->StartCommand, 2);
+        WkPciRead(node->Bus, node->Device, node->Function, 0x10, &node->StartBar0, 4);
+    }
     if (WkNoticeStarted(node)) noticesPending();
     plog("%s: QUERY_CAPABILITIES %08lx", node->DeviceId, queryCapabilities(node));
     plog("%s: QUERY_PNP_DEVICE_STATE %08lx", node->DeviceId, simplePnp(node, IRP_MN_QUERY_PNP_DEVICE_STATE));
@@ -1151,24 +1176,471 @@ static NTSTATUS removeRequested(WK_NODE *node)
     return STATUS_SUCCESS;
 }
 
-static BOOLEAN shutDown;
+/* ------------------------------------------------------------------ */
+/* Power: the APM transitions and the shutdown (design record 0038)    */
+/* ------------------------------------------------------------------ */
+
+/* The shutdown: begun once, by CONFIG_SHUTDOWN or System_Exit; from then
+ * the PnP thread takes no request, and the pass runs in a thread of its
+ * own (section 3.3). Settled: the pass has ended and no shutdown IRP given
+ * up on is still out. */
+static volatile LONG shutdownEnded, shutdownSettled;
+static volatile LONG shutdownsOut;      /* shutdown IRPs given up on, not yet completed */
+static KEVENT shutdownEvent;
+static PVOID shutdownThreadObject;
+static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request */
+static volatile BOOLEAN telling;        /* the PnP thread is telling interfaces' notices */
+static BOOLEAN shutdownRan;             /* the pass has been started, in its thread or a caller */
+static ULONG shutdownDeadline;          /* the whole bound, from the beginning, in WkPlatMilliseconds */
+static BOOLEAN containedDone;
+
+enum { LATE_NONE, LATE_QUERY, LATE_SLEEP, LATE_WORKING, LATE_SHUTDOWN };
+static volatile BOOLEAN reconcileDue;   /* a node owes reconciliation: the PnP thread looks, no memory taken */
+
+static VOID settle(VOID)
+{
+    if (shutdownEnded && !shutdownsOut) shutdownSettled = 1;
+}
+
+/* A power IRP given up on has completed (section 3.6), where its completion
+ * ran: the node may be sent power IRPs again. A late shutdown records its
+ * outcome for the containment; a late APM IRP is reconciled by the PnP
+ * thread, with no APM call needed (section 3.1). */
+static VOID powerLate(PVOID context, NTSTATUS status)
+{
+    WK_NODE *node = context;
+    ULONG token = WkPlatDisable();
+    UCHAR kind = node->Late;
+    node->Late = LATE_NONE;
+    node->PowerOut = FALSE;
+    if (kind == LATE_SHUTDOWN) {
+        node->ShutdownOpen = !NT_SUCCESS(status);
+        --shutdownsOut;
+        WkPlatRestore(token);
+        settle();
+        return;
+    }
+    node->Owed = kind;
+    node->LateAgreed = NT_SUCCESS(status);
+    WkPlatRestore(token);
+    if (!shutdownBegun) {
+        reconcileDue = TRUE;
+        WvKeSetEvent(&requestEvent, 0, FALSE);
+    }
+}
+
+/* A registered IRP_MJ_SHUTDOWN given up on has come back. */
+static VOID shutdownMajorLate(PVOID context, NTSTATUS status)
+{
+    ULONG token = WkPlatDisable();
+    (void)context; (void)status;
+    --shutdownsOut;
+    WkPlatRestore(token);
+    settle();
+}
+
+/* A power IRP for node's stack with the bound of section 3.6. *givenUp:
+ * the IRP was given up on; it is the stack's, the node is marked with
+ * what it was (late), and no further power IRP goes to it until it has
+ * completed. */
+static NTSTATUS powerTimed(WK_NODE *node, UCHAR minor, SYSTEM_POWER_STATE state, POWER_ACTION action,
+    UCHAR late, BOOLEAN *givenUp)
+{
+    PIRP irp = pnpIrp(node, IRP_MJ_POWER, minor);
+    PIO_STACK_LOCATION stack;
+    NTSTATUS status;
+    *givenUp = FALSE;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->Parameters.Power.Type = SystemPowerState;
+    stack->Parameters.Power.State.SystemState = state;
+    stack->Parameters.Power.ShutdownType = action;
+    status = WkIoSendAndWaitTimed(node->Pdo, irp, WK_SHUTDOWN_WAIT_MS, powerLate, node, givenUp);
+    if (*givenUp) {
+        node->PowerOut = TRUE;
+        node->Late = late;
+        if (late == LATE_SHUTDOWN) ++shutdownsOut;
+    } else
+        WvIoFreeIrp(irp);
+    return status;
+}
+
+static WK_NODE *rootOf(WK_NODE *node)
+{
+    while (node->Parent) node = node->Parent;
+    return node;
+}
+
+/* "Parents first": the node numbered n, or NULL. */
+static WK_NODE *nodeNumbered(ULONG n)
+{
+    WK_NODE *node;
+    for (node = nodes; node; node = node->Next)
+        if (node->Number == n) return node;
+    return NULL;
+}
+
+/* -------------------------------------------------- CONFIG_APM (3.1) */
+
+enum { APM_AWAKE, APM_QUERIED, APM_ASLEEP };
+static UCHAR apmPhase;
+static SYSTEM_POWER_STATE apmQueried;
+static BOOLEAN apmResync;               /* a notification was withdrawn: made good at the next request */
+
+/* Windows 95's CONFIGMG alone: Windows 98's (4.10) sends other
+ * subfunctions with the same numbers (question 414). */
+static BOOLEAN apmTranslated(VOID)
+{
+    ULONG version = WkPlat31VmmVersion();
+    return version >= 0x0400 && version < 0x040A;
+}
+
+static SYSTEM_POWER_STATE sleepState(ULONG subFunction)
+{
+    return (subFunction & 1) ? PowerSystemSleeping3 : PowerSystemSleeping1;   /* question 411 */
+}
+
+/* An APM request's checkpoint (section 3.3): nothing more once the
+ * shutdown has begun. */
+static BOOLEAN apmStopped(VOID) { return shutdownBegun != 0; }
+
+static NTSTATUS apmPower(WK_NODE *node, UCHAR minor, SYSTEM_POWER_STATE state, POWER_ACTION action,
+    UCHAR late, BOOLEAN *givenUp)
+{
+    NTSTATUS status;
+    WK_NODE *root = rootOf(node);
+    ++root->Busy;                      /* the root it has an IRP out to (section 3.3) */
+    status = powerTimed(node, minor, state, action, late, givenUp);
+    --root->Busy;
+    return status;
+}
+
+/* The working state, parents first, to every started stack that agreed to
+ * the query or was put to sleep and has no power IRP still out. */
+static VOID toWorking(VOID)
+{
+    ULONG n;
+    for (n = 1; n <= nodeCount && !apmStopped(); ++n) {
+        WK_NODE *node = nodeNumbered(n);
+        BOOLEAN late;
+        NTSTATUS status;
+        if (!node || !(node->PowerAgreed || node->Asleep)) continue;
+        node->PowerAgreed = node->Asleep = FALSE;
+        if (node->State != NODE_STARTED || node->PowerOut) continue;
+        status = apmPower(node, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone, LATE_WORKING, &late);
+        if (status == STATUS_INSUFFICIENT_RESOURCES && !late) {
+            /* Nothing was sent: the working state is owed, as after a
+             * late sleep, and the PnP thread tries again (section 3.1). */
+            node->Owed = LATE_SLEEP;
+            node->LateAgreed = TRUE;
+            reconcileDue = TRUE;
+        }
+        plog("%s: system power S0 %08lx%s", node->DeviceId, status, late ? ", not answered in 10 s" : "");
+    }
+}
+
+/* A late query or sleep has come back (section 3.1), seen by the PnP
+ * thread from reconcileDue or before an APM request. Awake, the stack is
+ * sent the working state; with a query or a sleep outstanding it is counted
+ * with those, so the next working state reaches it. A node with another
+ * power IRP out keeps what it owes until that one comes back too. */
+static VOID reconcile(WK_NODE *node)
+{
+    UCHAR late = node->Owed;
+    BOOLEAN givenUp;
+    NTSTATUS status;
+    if (node->PowerOut) return;
+    node->Owed = LATE_NONE;
+    if (node->State != NODE_STARTED) return;
+    if (late != LATE_QUERY && late != LATE_SLEEP) return;
+    if (late == LATE_QUERY && !node->LateAgreed) return;   /* refused late: nothing to undo */
+    if (apmPhase != APM_AWAKE) {
+        if (late == LATE_QUERY) node->PowerAgreed = TRUE;
+        else node->Asleep = TRUE;
+        return;
+    }
+    status = apmPower(node, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone, LATE_WORKING, &givenUp);
+    if (status == STATUS_INSUFFICIENT_RESOURCES && !givenUp) {
+        /* Nothing was sent: still owed, tried again in 20 ms, for as long
+         * as there is no memory (section 3.1). */
+        node->Owed = late;
+        reconcileDue = TRUE;
+        return;
+    }
+    plog("%s: late power IRP completed, system power S0 %08lx", node->DeviceId, status);
+}
+
+/* The query, children first, stopping at the first refusal; a refusal
+ * sends the working state to those that agreed. */
+static NTSTATUS apmQuery(SYSTEM_POWER_STATE state)
+{
+    WK_NODE *node;
+    for (node = nodes; node; node = node->Next) {
+        BOOLEAN late;
+        NTSTATUS status;
+        if (apmStopped()) return STATUS_CANCELLED;
+        if (node->State != NODE_STARTED) continue;
+        if (node->PowerOut) status = STATUS_DEVICE_BUSY;   /* an IRP still out: no second one */
+        else {
+            status = apmPower(node, IRP_MN_QUERY_POWER, state, PowerActionSleep, LATE_QUERY, &late);
+            if (late) status = STATUS_IO_TIMEOUT;   /* question 412: a refusal */
+        }
+        plog("%s: APM query S%lu %08lx", node->DeviceId, (ULONG)(state - PowerSystemWorking), status);
+        if (!NT_SUCCESS(status)) {
+            toWorking();
+            return status;
+        }
+        node->PowerAgreed = TRUE;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID apmSleep(SYSTEM_POWER_STATE state)
+{
+    WK_NODE *node;
+    for (node = nodes; node && !apmStopped(); node = node->Next) {
+        BOOLEAN late;
+        NTSTATUS status;
+        node->PowerAgreed = FALSE;
+        if (node->State != NODE_STARTED || node->PowerOut) continue;
+        status = apmPower(node, IRP_MN_SET_POWER, state, PowerActionSleep, LATE_SLEEP, &late);
+        plog("%s: APM sleep S%lu %08lx%s", node->DeviceId, (ULONG)(state - PowerSystemWorking), status,
+            late ? ", not answered in 10 s" : "");
+        if (!late) node->Asleep = TRUE;
+    }
+}
+
+/* At a resume: a root's command register and first BAR read and logged
+ * where they differ from the start's; nothing written (question 411). */
+static VOID resumeCheck(VOID)
+{
+    WK_NODE *node;
+    for (node = nodes; node; node = node->Next) {
+        USHORT command = 0;
+        ULONG bar = 0;
+        if (node->Parent || !node->PciKnown || !node->OwnPdo || node->State != NODE_STARTED) continue;
+        WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2);
+        WkPciRead(node->Bus, node->Device, node->Function, 0x10, &bar, 4);
+        if (command != node->StartCommand || bar != node->StartBar0)
+            plog("%s: after the resume command %04x BAR0 %08lx, at the start %04x %08lx", node->DeviceId,
+                command, bar, node->StartCommand, node->StartBar0);
+    }
+}
+
+static VOID reconcileAll(VOID)
+{
+    WK_NODE *node;
+    reconcileDue = FALSE;              /* set again by a reconciliation that could not be sent */
+    for (node = nodes; node && !apmStopped(); node = node->Next)
+        if (node->Owed) reconcile(node);
+}
+
+static NTSTATUS apmServe(ULONG subFunction)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    /* Committed: from here the caller waits for the end (section 3.1). */
+    if (serving) {
+        ULONG token = WkPlatDisable();
+        BOOLEAN withdrawn = serving->Withdrawn != 0;
+        if (!withdrawn) serving->Committed = 1;
+        WkPlatRestore(token);
+        if (withdrawn) return STATUS_CANCELLED;
+    }
+    reconcileAll();
+    if (apmResync) {
+        /* A notification was withdrawn: every stack that agreed or slept
+         * gets the working state, and the phase is awake. */
+        apmResync = FALSE;
+        plog("APM: a notification was not served, the stacks made awake");
+        toWorking();
+        apmPhase = APM_AWAKE;
+    }
+    switch (subFunction) {
+    case WK_CONFIG_APM_TEST_STANDBY: case WK_CONFIG_APM_TEST_SUSPEND:
+        if (apmPhase == APM_ASLEEP) break;
+        if (apmPhase == APM_QUERIED) {
+            if (apmQueried == sleepState(subFunction)) break;
+            toWorking();                       /* the other kind: queried again from awake */
+            apmPhase = APM_AWAKE;
+        }
+        status = apmQuery(sleepState(subFunction));
+        if (NT_SUCCESS(status)) {
+            apmPhase = APM_QUERIED;
+            apmQueried = sleepState(subFunction);
+        }
+        break;
+    case WK_CONFIG_APM_TEST_STANDBY_FAILED: case WK_CONFIG_APM_TEST_SUSPEND_FAILED:
+        if (apmPhase == APM_QUERIED) {
+            toWorking();
+            apmPhase = APM_AWAKE;
+        }
+        break;
+    case WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED: case WK_CONFIG_APM_TEST_SUSPEND_SUCCEEDED:
+        if (apmPhase == APM_ASLEEP) break;
+        apmSleep(sleepState(subFunction));
+        apmPhase = APM_ASLEEP;
+        break;
+    case WK_CONFIG_APM_RESUME_STANDBY: case WK_CONFIG_APM_RESUME_SUSPEND: case WK_CONFIG_APM_RESUME_CRITICAL:
+        if (apmPhase == APM_AWAKE) {
+            if (subFunction == WK_CONFIG_APM_RESUME_CRITICAL) plog("APM: critical resume with nothing asleep, nothing sent");
+            break;
+        }
+        if (apmPhase == APM_ASLEEP) resumeCheck();
+        toWorking();
+        apmPhase = APM_AWAKE;
+        break;
+    default:
+        break;
+    }
+    return status;
+}
+
+/* ------------------------------------------------- the shutdown (3.3) */
+
+/* IRP_MJ_SHUTDOWN to a device whose stack's PDO is a node left out. */
+static BOOLEAN leftOutDevice(PDEVICE_OBJECT device)
+{
+    WK_NODE *node = nodeOfPdo(WkIoBottom(device));
+    return node && node->LeftOut;
+}
 
 static VOID shutdownAll(VOID)
 {
     WK_NODE *node;
-    if (shutDown) return;              /* CONFIG_SHUTDOWN and System_Exit both ask */
-    shutDown = TRUE;
-    WkIoShutdown();
-    /* Newest first: a child is always made after its parent. */
+    ULONG told = 0, passed = 0, waited;
+    KEVENT never;
+    /* What the PnP thread is doing, waited for up to 10 s; if it does not
+     * end, every root it marked busy is left out with its subtree, and
+     * every root while a notification callback runs (section 3.3). */
+    WvKeInitializeEvent(&never, NotificationEvent, FALSE);
+    for (waited = 0; (servingAny || telling) && waited < WK_SHUTDOWN_WAIT_MS; waited += 20) {
+        LARGE_INTEGER step;
+        step.QuadPart = -200000;               /* 20 ms */
+        WvKeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &step);
+    }
+    if (servingAny || telling) plog("shutdown: the PnP thread still %s", telling ? "telling notices" : "serving a request");
     for (node = nodes; node; node = node->Next)
-        if (node->State == NODE_STARTED)
-            plog("%s: system power shutdown %08lx", node->DeviceId,
-                systemPower(node, PowerSystemShutdown, PowerActionShutdownOff));
+        if (telling || rootOf(node)->Busy) {
+            if (!node->Parent) plog("%s: left out of the shutdown with its subtree", node->DeviceId);
+            node->LeftOut = TRUE;
+            node->ShutdownOpen = TRUE;
+        }
+    {
+        ULONG out = WkIoShutdown(leftOutDevice, shutdownMajorLate, NULL);
+        ULONG token = WkPlatDisable();
+        shutdownsOut += (LONG)out;     /* the late ones that already came back took theirs off */
+        WkPlatRestore(token);
+    }
+    /* Newest first: a child is always made after its parent. */
+    for (node = nodes; node; node = node->Next) {
+        BOOLEAN late;
+        NTSTATUS status;
+        if (node->State != NODE_STARTED || node->LeftOut) continue;
+        if (node->PowerOut) {
+            plog("%s: a power IRP still out, shutdown passed over", node->DeviceId);
+            ++passed;
+            continue;
+        }
+        status = powerTimed(node, IRP_MN_SET_POWER, PowerSystemShutdown, PowerActionShutdownOff, LATE_SHUTDOWN, &late);
+        if (late) {
+            plog("%s: system power shutdown not answered in 10 s, passed over", node->DeviceId);
+            ++passed;
+        } else {
+            plog("%s: system power shutdown %08lx", node->DeviceId, status);
+            if (NT_SUCCESS(status)) node->ShutdownOpen = FALSE;
+            ++told;
+        }
+    }
+    plog("shutdown pass ended: %lu stack(s) told, %lu passed over", told, passed);
+}
+
+static VOID NTAPI shutdownThread(PVOID context)
+{
+    (void)context;
+    while (!shutdownBegun)
+        WvKeWaitForSingleObject(&shutdownEvent, Executive, KernelMode, FALSE, NULL);
+    shutdownRan = TRUE;
+    shutdownAll();
+    shutdownEnded = 1;
+    settle();
+}
+
+/* CONFIG_SHUTDOWN or System_Exit, the first: no request is taken from
+ * here, the stacks to contain are marked open, and the pass is let go. */
+static VOID beginShutdown(VOID)
+{
+    WK_NODE *node;
+    ULONG started = 0, bound;
+    if (shutdownBegun) return;
+    /* Every node is open until its own shutdown completes with success: a
+     * start that finishes during the drain is held to it too (section 3.4). */
+    for (node = nodes; node; node = node->Next) {
+        node->ShutdownOpen = node->State != NODE_REMOVED;
+        if (node->State == NODE_STARTED) ++started;
+    }
+    bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
+    shutdownDeadline = WkPlatMilliseconds() + bound;
+    shutdownBegun = 1;
+    plog("shutdown begun: %lu started stack(s), waited for up to %lu s", started, bound / 1000);
+    if (shutdownThreadObject) WvKeSetEvent(&shutdownEvent, 0, FALSE);
+}
+
+/* The pass's end and every shutdown IRP given up on, waited for where a
+ * wait is possible, up to the whole bound from the beginning (section 3.3). */
+static VOID waitShutdown(VOID)
+{
+    LONG left;
+    if (shutdownSettled || WkSchedInPass() || WkSchedInThread()) return;
+    if (!shutdownThreadObject && !shutdownRan) {
+        /* No thread of its own: the pass in this caller, every IRP of it
+         * dispatched from a thread of its own, so the caller only waits. */
+        shutdownRan = TRUE;
+        shutdownAll();
+        shutdownEnded = 1;
+        settle();
+    }
+    left = (LONG)(shutdownDeadline - WkPlatMilliseconds());
+    if (left <= 0 || !WkSchedRunUntil(&shutdownSettled, (ULONG)left))
+        plog("shutdown: %s at the whole bound", shutdownEnded ? "a shutdown IRP still out" : "the pass not ended");
+}
+
+/* WkStage2Exit, interrupts masked and the interrupt gate closed (section
+ * 3.4): each root whose own stack has not completed its shutdown with
+ * success has bus mastering cleared and interrupts disabled, read back. */
+VOID WkPnpContain(VOID)
+{
+    WK_NODE *node;
+    if (!initialized || !shutdownBegun || containedDone) return;
+    containedDone = TRUE;
+    for (node = nodes; node; node = node->Next) {
+        USHORT command = 0, check = 0;
+        if (node->Parent || !node->ShutdownOpen || node->State == NODE_REMOVED) continue;
+        if (node->DeviceOff) {
+            plog("%s: shutdown not completed, but its device sent to a low power state: not contained", node->DeviceId);
+            continue;
+        }
+        if (!node->PciKnown || !node->OwnPdo) {
+            plog("%s: shutdown not completed, not a PCI function of the host's: not contained", node->DeviceId);
+            continue;
+        }
+        if (WkPciRead(node->Bus, node->Device, node->Function, 4, &command, 2) != 2) {
+            plog("%s: not contained: the command register not read", node->DeviceId);
+            continue;
+        }
+        command = (USHORT)((command & ~WK_PCI_ENABLE_BUS_MASTER) | WK_PCI_DISABLE_LEVEL_INTERRUPT);
+        if (WkPciWrite(node->Bus, node->Device, node->Function, 4, &command, 2) != 2 ||
+            WkPciRead(node->Bus, node->Device, node->Function, 4, &check, 2) != 2 ||
+            (check & WK_PCI_ENABLE_BUS_MASTER))
+            plog("%s: not contained: command %04x", node->DeviceId, check);
+        else
+            plog("%s: contained: bus mastering off, command %04x", node->DeviceId, check);
+    }
 }
 
 static PVOID pnpThreadObject;          /* the PnP thread, for runSync's identity check */
 
-static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
+static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument)
 {
     switch (kind) {
     case REQUEST_START: startNode(node); return STATUS_SUCCESS;
@@ -1178,9 +1650,22 @@ static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
     case REQUEST_QUERY: return queryNode(node, argument);
     case REQUEST_CANCEL: cancelNode(node); return STATUS_SUCCESS;
     case REQUEST_PREREMOVE: return preremove(node);
-    case REQUEST_SHUTDOWN: shutdownAll(); shutdownDone = 1; return STATUS_SUCCESS;
+    case REQUEST_APM: return apmServe(argument);
     default: return STATUS_INVALID_PARAMETER;
     }
+}
+
+/* Each request marks the root of its node busy while it runs, an inline one
+ * within another included, so that a shutdown leaves out what it may still
+ * touch (record 0038, section 3.3). */
+static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
+{
+    WK_NODE *root = node ? rootOf(node) : NULL;
+    NTSTATUS status;
+    if (root) ++root->Busy;
+    status = serveKind(kind, node, argument);
+    if (root) --root->Busy;
+    return status;
 }
 
 static VOID NTAPI pnpThread(PVOID context)
@@ -1193,10 +1678,18 @@ static VOID NTAPI pnpThread(PVOID context)
         NTSTATUS status;
         LARGE_INTEGER again;
         BOOLEAN untold = FALSE;
-        if (noticesDue) {
+        if (noticesDue && !shutdownBegun) {
             noticesDue = FALSE;
+            telling = TRUE;
             untold = !WkNoticeTell();
+            telling = FALSE;
             if (untold) noticesDue = TRUE;       /* no memory: the requests first, then again */
+        }
+        if (reconcileDue && !shutdownBegun) {
+            servingAny = TRUE;
+            reconcileAll();
+            servingAny = FALSE;
+            if (reconcileDue) untold = TRUE;     /* no memory for a reconciliation: again in 20 ms */
         }
         token = WkPlatDisable();
         entry = requests.Flink;
@@ -1210,6 +1703,17 @@ static VOID NTAPI pnpThread(PVOID context)
         entry->Flink->Blink = entry->Blink;
         WkPlatRestore(token);
         request = (WK_REQUEST *)entry;
+        if (shutdownBegun) {
+            /* No request after the shutdown's beginning (record 0038, section 3.3). */
+            plog("%s: request %u cancelled by the shutdown", request->Node ? request->Node->DeviceId : "-", request->Kind);
+            if (request->Sync) {
+                request->Sync->Status = STATUS_CANCELLED;
+                request->Sync->Done = 1;
+                releaseSync(request->Sync);
+            }
+            WkPoolFree(request);
+            continue;
+        }
         if (request->Sync && request->Sync->Withdrawn) {
             plog("%s: request %u withdrawn before it was served", request->Node ? request->Node->DeviceId : "-", request->Kind);
             releaseSync(request->Sync);
@@ -1217,7 +1721,9 @@ static VOID NTAPI pnpThread(PVOID context)
             continue;
         }
         serving = request->Sync;
+        servingAny = TRUE;
         status = serve(request->Kind, request->Node, request->Argument);
+        servingAny = FALSE;
         serving = NULL;
         if (request->Sync) {
             if (request->Sync->Withdrawn) {
@@ -1249,6 +1755,7 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
     WK_SYNC *sync;
     NTSTATUS status;
     ULONG token;
+    if (shutdownBegun) return STATUS_CANCELLED;   /* record 0038, section 3.3 */
     if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument);
     if (WkSchedInPass()) {
         plog("%s: request %u refused inside a pass", node ? node->DeviceId : "-", kind);
@@ -1319,8 +1826,23 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         status = runSync(REQUEST_REMOVE, node, 0);
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_SHUTDOWN:
-        runSync(REQUEST_SHUTDOWN, NULL, 0);
+        beginShutdown();
+        waitShutdown();
         return WK_CR_SUCCESS;
+    case WK_CONFIG_APM: {
+        /* Record 0038, section 3.1. */
+        ULONG apm = subFunction & ~WK_CONFIG_APM_UI_ALLOWED;
+        if (!apmTranslated()) return WK_CR_DEFAULT;
+        if (shutdownBegun || apm > WK_CONFIG_APM_RESUME_CRITICAL) return WK_CR_SUCCESS;
+        status = runSync(REQUEST_APM, NULL, apm);
+        if (apm <= WK_CONFIG_APM_TEST_SUSPEND) return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_APM_VETOED;
+        if (!NT_SUCCESS(status)) {
+            /* Not served: its stacks untold, the phase made good at the next request. */
+            plog("APM notification %lu not served, %08lx", apm, status);
+            apmResync = TRUE;
+        }
+        return WK_CR_SUCCESS;
+    }
     case WK_CONFIG_FILTER: case WK_CONFIG_READY: case WK_CONFIG_TEST_SUCCEEDED:
         return WK_CR_SUCCESS;
     default:
@@ -1427,6 +1949,9 @@ VOID WkPnpInitialize(VOID)
         pnpDriver->MajorFunction[IRP_MJ_POWER] = pdoPower;
     }
     WkSchedCreateThread(pnpThread, NULL, &pnpThreadObject);
+    WvKeInitializeEvent(&shutdownEvent, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(WkSchedCreateThread(shutdownThread, NULL, &shutdownThreadObject)))
+        shutdownThreadObject = NULL;
 }
 
 /* The file system is up: images can be read. */
@@ -1439,18 +1964,19 @@ VOID WkPnpInitComplete(VOID)
         if (node->StartPending) queue(REQUEST_START, node);
 }
 
+/* System_Exit: the shutdown begun if CONFIG_SHUTDOWN did not, and waited
+ * for (record 0038, section 3.3); WkStage2Exit then contains. */
 VOID WkPnpShutdown(VOID)
 {
     if (!initialized) return;
-    shutdownDone = 0;
-    queue(REQUEST_SHUTDOWN, NULL);
-    if (!WkSchedRunUntil(&shutdownDone, 5000)) plog("shutdown not finished within 5 s");
+    beginShutdown();
+    waitShutdown();
 }
 
 VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type)
 {
     WK_NODE *node = nodeOfPdo(pdo);
-    if (!node || type != BusRelations) return;
+    if (!node || type != BusRelations || shutdownBegun) return;
     queue(REQUEST_RELATIONS, node);
 }
 

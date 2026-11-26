@@ -288,6 +288,7 @@ typedef struct { ULONG Data1; USHORT Data2, Data3; UCHAR Data4[8]; } GUID;
 #define IRP_MN_QUERY_BUS_INFORMATION 0x15
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define PowerActionNone 0
+#define PowerActionSleep 2
 #define PowerActionShutdownOff 6
 typedef enum { BusQueryDeviceID, BusQueryHardwareIDs, BusQueryCompatibleIDs, BusQueryInstanceID } BUS_QUERY_ID_TYPE;
 typedef enum { DeviceTextDescription, DeviceTextLocationInformation } DEVICE_TEXT_TYPE;

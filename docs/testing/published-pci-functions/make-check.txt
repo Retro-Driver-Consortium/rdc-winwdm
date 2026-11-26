@@ -1,0 +1,219 @@
+self-test: 55 cases, 0 wrong
+ok   build/W16CHECK.EXE: 19 imports, list w16check.exe.allow
+ok   build/WIN3/SETUP.EXE: 70 imports, list win3-setup.exe.allow
+ok   build/WIN3/INFO.EXE: 50 imports, list win3-info.exe.allow
+ok   build/WIN3/UNINST.EXE: 70 imports, list win3-uninst.exe.allow
+ok   build/WINWDM.386: 71 imports, list winwdm.386.allow
+ok   build/W100.386: 71 imports, list w100.386.allow
+ok   build/W105.386: 71 imports, list w105.386.allow
+ok   build/W110.386: 71 imports, list w110.386.allow
+ok   build/W120.386: 71 imports, list w120.386.allow
+ok   build/W130.386: 71 imports, list w130.386.allow
+ok   build/fsdiag/WINWDM.386: 71 imports, list fsdiag-winwdm.386.allow
+ok   build/kitload/WINWDM.386: 71 imports, list kitload-winwdm.386.allow
+ok   build/WIN3/WINWDM.386: 71 imports, list winwdm.386.allow
+ok   build/WIN3/W100.386: 71 imports, list w100.386.allow
+ok   build/WIN3/W105.386: 71 imports, list w105.386.allow
+ok   build/WIN3/W110.386: 71 imports, list w110.386.allow
+ok   build/WIN3/W120.386: 71 imports, list w120.386.allow
+ok   build/WIN3/W130.386: 71 imports, list w130.386.allow
+check-imports: 18 images, 0 failed
+PASS: 84988 reference searches, range counts, run enumeration, bit scans, updates and kernel self-test.
+PASS: 7680 concurrent IRPs each completed once; rejection, retry, filtering and cancellation passed.
+NT remove locks: wait, pre-signal and concurrent rundown passed.
+36 removal races, 7128 concurrent worker acquisitions.
+VMM remove locks: wait, pre-signal and semaphore allocation failure passed.
+36 removal races, 7128 concurrent worker acquisitions.
+VMM resident pages: 1600 concurrent allocations, interrupt exhaustion, fragmentation, low memory and full reclamation passed.
+NT DMA common buffers: inclusive device limits, 32-bit overflow, allocation failure and release passed.
+wkseh_test: 36 checks, 0 failures
+wkseh_disp_test: 35 checks, 0 failures
+PASS: 23 IRP reuse checks: the packet is reinitialized with its own size and stack count, the allocator's flags are kept and the status given is set.
+PortCls ISR dispatch: first claim, all members, repeat until idle and unclaimed lines passed.
+stream_test: 937 checks, 0 failures
+PASS: 76 property checks: the pin and topology handlers pack single values, item tables and eight-byte-aligned data ranges, and refuse a short buffer, an unknown property and a count whose table cannot be sized.
+sweeps: 12 points of the cancel and completion (27 runs in which a thread gave way), 8 (8) and 8 (8) of the cancel's end
+dispatch against removal (device state): kept at 3 points
+dispatch against removal (system state): kept at 2 points
+dispatch against removal (system control): kept at 2 points
+5249 checks, 0 failures
+Driver host tree: 280 checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,
+teardown order, the version answer, the choice of an image's level, the maximum reported level, WINUSB's controllers and published PCI functions passed.
+Driver host rundown: 415 checks of callback registration, notification, unregistration from
+inside and outside, 24 notifications at once, a notification without pool, an unregistration
+while pool fails, unregistrations twice and of a freed handle refused safely (the old order caught),
+and the detach barrier in fixed interleavings with two broken barriers caught, passed.
+PASS: 275 checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the tree line's class and capability fields.
+PASS: 129 checks of the shared services over a spin lock that paged memory cannot be touched under: instance numbers, notification across threads, allocations that fail.
+wdmext_test: all passed
+hmath_test: 206 checks, 0 failures
+PASS: 15 USBD checks of the host's table (design record 0024, section 3.6)
+Maximum reported level: 41040 checks of the levels of each kind, the text forms, the cap that only
+lowers (never raises, ignores what is no level or is above what is implemented) and the version test passed.
+PASS: 100 scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, work items, spin locks and the tick count.
+PASS: 196 registry and string checks: every RelativeTo mapped, Zw keys and values with short buffers, keys asked and deleted, RtlQueryRegistryValues direct, routines, defaults, subkeys, deletion and optional keys, string conversions, no pool block or key left open.
+PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines, zones initialized and extended; nothing leaked.
+PASS: stage-2 PCI: byte-exact reads and narrow writes at odd offsets and lengths, a multi-function device, clipping at 256, empty slots and functions, bus out of range and other bus types; every access masked and within one dword.
+PASS: stage-2 DMA: 32-bit, 64-bit and 24-bit limits, map registers (17, 256, 1), common buffers, identity transfers clipped to physical runs, 24-bit pages bounced both ways and refused when no register is left, slave DMA refused, the channel at DISPATCH_LEVEL and its limit, a held channel queuing later allocations in order, map registers reserved at acceptance and given back when the waiter cannot be made, nested requests drained in order, MDLs without locked pages refused, merged scatter/gather lists, the HAL's adapter names (design record 0025); nothing leaked.
+PASS: 95 object checks: references and removal, handles of both kinds and their table's limit, names and links with both DOS prefixes, directories, callback objects, DbgPrint formats, bug check callbacks, symbolic links opened and queried, no object security, the active processors, informational hard errors.
+PASS: 96 I/O manager checks: sends refused where no wait is possible (DISPATCH_LEVEL, a DPC), devices, names and collisions, stacks attached and detached, links, IoGetDeviceObjectPointer with CREATE, CLEANUP, CLOSE and a failing CREATE, each IoBuild request and its copy-back, pending from a DPC and the work queue, completion routines and PendingReturned, cancellation, waits in and outside threads, power requests and states, the WDM version, shutdown order, driver extensions, deletion with references held, the configuration block; nothing leaked.
+PASS: 74 interrupt checks: one VPICD virtualization per IRQ, shared joins and refusals, ISRs in order until one claims at the line's IRQL, EOI only when claimed, synchronization and the interrupt lock masked at the synchronize level, the IRQ released with its last interrupt, VPICD 3.x's descriptor and its line found by handle, HalGetInterruptVector's vector and IRQL connected and HalTranslateBusAddress (design record 0025), nothing leaked.
+PASS: 38 Plug and Play checks: raw and translated resource lists and requirements from CONFIGMG configurations, Windows 95 PCI device ids, NT's PCI hardware and compatible ids, devnode ids and comma lists.
+PASS: 379 Plug and Play lifecycle checks: start deferred to Init_Complete and one DriverEntry, a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled children first, a stale relations request dropped, removal children first with the PDO's name gone, shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices, the gateway's interfaces, nodes and removal.
+PASS: 220 WDM 1.10 service checks: remove locks waited for on the scheduler, device queues and StartIo with cancellation, I/O timers across stops and deletions, share access, lookaside lists, named events, WMI names and numbers, error log entries, MDLs, routine lookup, views of physical memory; nothing leaked.
+PASS: 230 portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, 64-bit arithmetic, times and GUIDs, the exact security descriptor routines.
+PASS: 98 checks of the load check for structured exceptions: stores at FS:[0] of both address sizes, what is none, handler tables, cut images, the chain's segment's descriptor.
+PASS: 210 file checks: files of the system's through a worker of the VMM's own (dispositions, access, sharing,
+the checks before IFSMgr, names, positions, writes at the end as one request, append only, queries, waits on
+the handle and one closed while it lasts, two threads on one handle, closes from a DPC, no worker, a worker
+asked for at Init_Complete and made at Kernel32_Initialized or refused there, image reads direct until it has
+run and through it after)
+and a hosted device's (names with a suffix, links, relative opens, the driver's create result, its allocation
+size, buffered transfers, queries, cleanup and close, from the work queue after a DPC, no memory for them);
+no pool block left by them.
+PASS: 173 library checks: names taken as file names, WINWDM's folder from StaticVxD or the Windows folder,
+exports by name and ordinal with forwarders and tables that do not fit refused, a library loaded once and
+shared, refusals kept (not found, structured exceptions, not an image, names unlinked, DllInitialize failed
+or forwarded, path too long), cycles of one and of two libraries, the depth limit, no memory for a record,
+none loaded where loading is not allowed; usbd.sys from SYSTEM32\DRIVERS, SYSTEM, then WINWDM's folder, one
+read but refused not passed over; every file read freed.
+PASS: 202 checks of the names beyond WDM 1.0 (design record 0025): KeRaiseIrql masking above DISPATCH_LEVEL and KeLowerIrql, ExInterlockedAddUlong, ExInterlockedFlushSList, events by handle unnamed, named, relative, opened and refused, waited on and set, their names gone with the last reference; executive resources: recursion, a shared owner granted while an exclusive waiter waits, the exclusive waiter woken at the release, waiter counts, a DPC refused, the owner table grown and a request it cannot take waiting, a caller outside the threads, reinitialize and delete; WDM 1.20's StarveExclusive past an exclusive waiter and WaitForExclusive behind one (an owner's own request too), ExReleaseResourceForThreadLite by the current thread and by an owner pointer that ExSetResourceOwnerPointer gave the hold; nothing leaked.
+vmm_gate_test (release): WK_IOCTL_LOAD refused as unknown
+vmm_gate_test: 153 checks, 0 failures
+vmm_gate_test (WK_KIT_LOAD): WK_IOCTL_LOAD handed to the kit
+vmm_gate_test: 153 checks, 0 failures
+edu_pnp_test: 806 checks, 0 failed
+PASS: 112 worker checks: the event is scheduled once and cleared by the pass, stop cancels and refuses it, the lock wrappers give back the interrupt state they found (nested, and entered masked), and IoCancelIrp runs the routine with the current stack's device.
+PASS: 116 settings checks of the Windows 3.x platform: Entry lines of each type into keys and values, lines that do not parse refused, the later of two lines kept, default values, sizes and enumeration in the lines' order, a write kept in memory, keys made and deleted with their handles, no memory, everything freed by the reset.
+PASS: 353 checks of the Windows 3.x platform: the platform chosen by the VMM's version, [WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, the number of lines read bounded, Get_VMM_Version first and once, every registry function routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.
+PASS: 557 checks of the Windows 3.x device tree: a model configuration space of two buses behind bridges walked, nodes only for the named hardware IDs, BARs and the command register as they were after every probe, a 64-bit BAR above 4 GB and I/O above FFFFh refusing the start, every image read once before the first start and none after, the images served to loadImage's reads and freed, a child started from a preloaded image and removed with its subtree, the hardware and software keys as Windows 95 relates them, twenty images of Preload each read once and served, each allocation of the start refused in turn with nothing left after the reset, usbd.sys named by Preload found in SYSTEM through the loader's folders for it and, unnamed, in none.
+ndis_pure_test: 126 checks, 0 failures
+ok   basic: 4 seeds
+ok   registration: 1 seeds
+ok   send-completion-race: 24 seeds
+ok   deserialized-resources: 4 seeds
+ok   serialized-handlers: 24 seeds
+ok   removal-race: 24 seeds
+ok   transfers: 24 seeds
+ok   indications-deserialized: 24 seeds
+ok   indications-serialized: 24 seeds
+ok   reclaim: 4 seeds
+ok   timers: 1 seeds
+ok   packets-memory: 1 seeds
+ok   configuration: 1 seeds
+ok   anchor: 1 seeds
+ok   stale-handle: 24 seeds
+ok   resources-after-withdrawal: 24 seeds
+ok   resources-wakeup: 24 seeds
+ok   reset-reservation: 24 seeds
+ok   reset-suspends: 4 seeds
+ok   addressing-reset: 4 seeds
+ok   addressing-failures: 4 seeds
+ok   time-outs: 4 seeds
+ok   timer-no-record: 24 seeds
+ok   owner: 4 seeds
+ok   ordering: 400 seeds
+ok   lifecycle: 4 seeds
+ok   send-packets-race: 24 seeds
+ok   send-packets-deserialized-resources: 4 seeds
+ok   send-packets-lifecycle: 4 seeds
+ok   returned-alone: 24 seeds
+ok   returned-then-withdrawn: 24 seeds
+ok   address-read: 4 seeds
+ok   claim-again: 1 seeds
+ok   stop-restart: 4 seeds
+ok   rdcutnet-shape: 24 seeds
+ok   win95-nodes: 4 seeds
+ok   system-time: 1 seeds
+ok   periodic-timer: 4 seeds
+ok   periodic-race: 24 seeds
+ok   files: 1 seeds
+ok   config-subkey: 1 seeds
+ok   control-device: 1 seeds
+ok   other-names: 1 seeds
+ok   ndis51: 24 seeds
+ok   ndis51-no-surprise: 4 seeds
+ok   ndis51-orderly: 4 seeds
+ok   ndis50-long-characteristics: 4 seeds
+ok   max-level: 1 seeds
+PASS: wkndis_test: 892 scenario runs, 0 scenarios failing
+wkn95_test: 1795 checks, 0 failures
+wkntr_test: 2172 checks, 0 failures
+rt_test: 75 checks, 0 failures
+rt_test: 75 checks, 0 failures
+kit copy fails                         PASS
+marker fails                           PASS
+registration fails                     PASS
+group fails                            PASS
+install succeeds                       PASS
+NDIS flag ignored on failure           PASS
+NDIS flag ignored on success           PASS
+all checks passed
+kit copy fails                         PASS
+marker fails                           PASS
+registration fails                     PASS
+group fails                            PASS
+install succeeds                       PASS
+kit copy fails, NDIS ticked            PASS
+marker fails, NDIS ticked              PASS
+registration fails, NDIS ticked        PASS
+rollback, host in use                  PASS
+NDIS copy fails                        PASS
+NDIS folder fails                      PASS
+install succeeds, NDIS ticked          PASS
+host already in DRIVERS                PASS
+host copy fails                        PASS
+host appears before the move           PASS
+host move fails                        PASS
+uninstall, host in use, then retry     PASS
+uninstall with NDIS                    PASS
+uninstall keeps a foreign host         PASS
+all checks passed
+kit copy fails                         PASS
+marker fails                           PASS
+registration fails                     PASS
+group fails                            PASS
+install succeeds                       PASS
+NDIS flag ignored on failure           PASS
+NDIS flag ignored on success           PASS
+all checks passed
+PASS: 291 checks, 0 failed
+stream_pattern_test: 4098 checks, 0 failed
+for s in qa/standin_names.py installer/coff_res.py qa/wdm_level_surface.py qa/vxd_export_tables.py qa/ndis_package.py installer/check_rt.py installer/check_release.py; do python3 $s selftest || exit 1; done
+standin_names: usbd.sys 9 of 9, portcls.sys 30 exports (8 of rdcuuac1.sys's 8), 72 imports against WINWDM.386's 529 names; stream.sys 10 exports, 57 imports; 0 failures
+standin_names selftest passed
+coff_res selftest: 48 checks, 0 failures
+wdm_level_surface selftest passed
+vxd_export_tables selftest passed
+  altered copy an option dropped                        caught
+  altered copy the miniport's image path the host's     caught
+  altered copy a label renamed                          caught
+  altered copy AdapterNumber written                    caught
+  altered copy WaitSeconds out of range                 caught
+  altered copy BusType dropped                          caught
+  altered copy BusNumber misspelled                     caught
+  altered copy an extra value                           caught
+  altered copy an extra literal value                   caught
+  altered copy BusType written twice                    caught
+  altered copy BusType 1                                caught
+  altered copy the Parameters written to the card's entry caught
+  altered copy a registry result not read               caught
+  altered copy a registry result tested the wrong way round caught
+  altered copy a registry result's test dropped         caught
+  altered copy a failed registry result goes on         caught
+  altered copy the driver's registry result tested the wrong way round caught
+  altered copy the driver's registry result not tested  caught
+  altered copy the card's registry result tested the wrong way round caught
+  altered copy the card's registry result not tested    caught
+  altered copy the MAC's file list                      caught
+  altered copy the MAC's name                           caught
+  altered copy the Windows 95 id                        caught
+  altered copy the Windows 95 image                     caught
+  altered copy the Windows 95 source file dropped       caught
+  altered copy the wizard's INF dropped                 caught
+  altered copy the NT host extracted in place           caught
+  altered copy the uninstaller keeps WKNDIS95.SYS       caught
+  altered copy the cleanup keeps the staged host        caught
+ndis_package selftest passed
+check_rt selftest: 7 cases, 0 failures
+PASS: release staging, the media check and the installer script place STREAM.SYS.
