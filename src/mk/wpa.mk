@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # wpa.mk - the WPA and WPA2 supplicant (design record 0036; roadmap task 6.9).
-# wpa_supplicant 2.11's files arrived unchanged but for CRLF line endings in
+# wpa_supplicant 2.12's files arrived unchanged but for CRLF line endings in
 # wpa/upstream (docs/legal-provenance.md, "The supplicant"); they are built
 # with the defines of their own internal crypto and with the host compiler's
 # warnings off (-w), since they are third-party code kept as it came.

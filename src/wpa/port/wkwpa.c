@@ -1,0 +1,565 @@
+/* Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "wkwpaint.h"
+#include "crypto/sha1.h"
+
+WKWPA_LINK WkWpaPortLink;
+WKN_WPA_ADAPTER WkWpaPortAdapter;
+int WkWpaPortChosen;
+int WkWpaPortReopening;
+
+struct command {
+    struct command *next;
+    char *text, *answer;
+    size_t length;
+    HANDLE done;
+    unsigned owners;
+    int taken, finished, result;
+};
+static CRITICAL_SECTION lifecycle, queue_lock, monitor_lock;
+static volatile LONG locks_ready;
+static LONG locks_spin, info_spin;
+static volatile LONG info_bits;
+static struct command *first, *last;
+static HANDLE worker, initialized, commands;
+static DWORD worker_id;
+static int started, accepting, stopping, init_result;
+static char *configuration, *log_path;
+static struct wpa_global *global;
+static struct wpa_supplicant *served;
+static WkWpaMonitor monitor_callback;
+static void *monitor_context;
+
+static void ensure_locks(void)
+{
+    while (InterlockedExchange(&locks_spin, 1))
+        Sleep(0);
+    if (!locks_ready) {
+        InitializeCriticalSection(&lifecycle);
+        InitializeCriticalSection(&queue_lock);
+        InitializeCriticalSection(&monitor_lock);
+        InterlockedExchange(&locks_ready, 1);
+    }
+    InterlockedExchange(&locks_spin, 0);
+}
+void WkWpaPortInfo(unsigned long set, unsigned long clear)
+{
+    while (InterlockedExchange(&info_spin, 1))
+        Sleep(0);
+    InterlockedExchange(&info_bits, (LONG) (((unsigned long) info_bits & ~clear) | set));
+    InterlockedExchange(&info_spin, 0);
+}
+unsigned long WKWPA_CALL WkWpaInfo(void) { return (unsigned long) info_bits; }
+void WKWPA_CALL WkWpaSetMonitor(WkWpaMonitor callback, void *context)
+{
+    ensure_locks();
+    EnterCriticalSection(&monitor_lock);
+    monitor_callback = callback;
+    monitor_context = context;
+    LeaveCriticalSection(&monitor_lock);
+}
+void WkWpaPortMessage(void *ctx, int level, enum wpa_msg_type type,
+                       const char *text, size_t length)
+{
+    char *copy;
+    ensure_locks();
+    EnterCriticalSection(&monitor_lock);
+    if (monitor_callback) {
+        copy = os_malloc(length + 1);
+        if (copy) {
+            os_memcpy(copy, text, length);
+            copy[length] = 0;
+            monitor_callback(monitor_context,
+                !ctx || type == WPA_MSG_GLOBAL || type == WPA_MSG_ONLY_GLOBAL ?
+                    NULL : WKWPA_IFNAME, level, copy);
+            os_free(copy);
+        }
+    }
+    LeaveCriticalSection(&monitor_lock);
+}
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+static int parse_address(const char *text, unsigned char address[6])
+{
+    unsigned i;
+    int a, b;
+    if (os_strlen(text) != 12)
+        return -1;
+    for (i = 0; i < 6; ++i) {
+        a = hex_digit(text[i * 2]);
+        b = hex_digit(text[i * 2 + 1]);
+        if (a < 0 || b < 0)
+            return -1;
+        address[i] = (unsigned char) (a * 16 + b);
+    }
+    return 0;
+}
+static void address_text(const unsigned char address[6], char text[13])
+{
+    static const char digits[] = "0123456789abcdef";
+    unsigned i;
+    for (i = 0; i < 6; ++i) {
+        text[i * 2] = digits[address[i] >> 4];
+        text[i * 2 + 1] = digits[address[i] & 15];
+    }
+    text[12] = 0;
+}
+static int saved_address(unsigned char address[6])
+{
+    HKEY key;
+    DWORD type, size = 13;
+    char text[13];
+    LONG result;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX, 0, KEY_QUERY_VALUE, &key))
+        return -1;
+    result = RegQueryValueExA(key, "adapter", NULL, &type, (BYTE *) text, &size);
+    RegCloseKey(key);
+    if (result || type != REG_SZ || size != 13 || text[12])
+        return -1;
+    return parse_address(text, address);
+}
+static int save_address(const char *text)
+{
+    unsigned char address[6];
+    HKEY key;
+    LONG result;
+    if (parse_address(text, address) ||
+        RegOpenKeyExA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX, 0, KEY_SET_VALUE, &key))
+        return -1;
+    result = RegSetValueExA(key, "adapter", 0, REG_SZ, (const BYTE *) text, 13);
+    RegCloseKey(key);
+    return result ? -1 : 0;
+}
+static int create_configuration(void)
+{
+    HKEY prefix, configs, config, networks;
+    DWORD disposition, enabled = 1;
+    LONG result;
+    result = RegCreateKeyExA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX, 0, NULL, 0,
+                            KEY_READ | KEY_WRITE, NULL, &prefix, &disposition);
+    if (result)
+        return -1;
+    result = RegCreateKeyExA(prefix, "configs", 0, NULL, 0, KEY_READ | KEY_WRITE,
+                            NULL, &configs, &disposition);
+    RegCloseKey(prefix);
+    if (result)
+        return -1;
+    result = RegCreateKeyExA(configs, configuration, 0, NULL, 0, KEY_READ | KEY_WRITE,
+                            NULL, &config, &disposition);
+    RegCloseKey(configs);
+    if (result)
+        return -1;
+    /* Existing profiles keep their own update_config setting. */
+    if (disposition == REG_CREATED_NEW_KEY)
+        result = RegSetValueExA(config, "update_config", 0, REG_DWORD,
+                                (const BYTE *) &enabled, sizeof(enabled));
+    if (!result) {
+        result = RegCreateKeyExA(config, "networks", 0, NULL, 0, KEY_READ | KEY_WRITE,
+                                NULL, &networks, &disposition);
+        if (!result)
+            RegCloseKey(networks);
+    }
+    RegCloseKey(config);
+    return result ? -1 : 0;
+}
+
+static void choose_adapter(void)
+{
+    WKN_WPA_ADAPTER adapters[WKN_WPA_MAX_ADAPTERS];
+    unsigned count, i;
+    int choice = -1;
+    unsigned char address[6];
+    struct wpa_interface iface;
+    if (served)
+        return;
+    WkWpaPortChosen = 0;
+    if (WkWpaLinkList(&WkWpaWin32Ops, NULL, adapters, WKN_WPA_MAX_ADAPTERS, &count) != WKN_WPA_OK)
+        return;                               /* no door: WKWPA_INFO_NO_DOOR says so */
+    if (!saved_address(address)) {
+        for (i = 0; i < count; ++i)
+            if (!os_memcmp(address, adapters[i].Permanent, 6)) {
+                choice = (int) i;
+                break;
+            }
+    }
+    if (choice < 0) {
+        for (i = 0; i < count; ++i)
+            if (adapters[i].Wireless == WKN_WPA_YES &&
+                (choice < 0 || adapters[i].Number < adapters[choice].Number))
+                choice = (int) i;
+    }
+    if (choice < 0)
+        goto absent;
+    WkWpaPortAdapter = adapters[choice];
+    WkWpaPortAdapter.Description[WKN_WPA_DESCRIPTION - 1] = 0;
+    WkWpaPortChosen = 1;
+    os_memset(&iface, 0, sizeof(iface));
+    iface.ifname = WKWPA_IFNAME;
+    iface.driver = "ndis";
+    iface.confname = configuration;
+    served = wpa_supplicant_add_iface(global, &iface, NULL);
+    if (!served) {
+        WkWpaLinkClose(&WkWpaPortLink);
+        WkWpaPortChosen = 0;
+        goto absent;
+    }
+    WkWpaPortInfo(0, WKWPA_INFO_NO_ADAPTER);
+    return;
+absent:
+    WkWpaPortInfo(WKWPA_INFO_NO_ADAPTER, 0);
+}
+static void relist(void *eloop_data, void *user_data)
+{
+    (void) eloop_data;
+    (void) user_data;
+    if (!served)
+        choose_adapter();
+    eloop_register_timeout(WKWPA_RELIST_MS / 1000, 0, relist, NULL, NULL);
+}
+static char *adapter_list(size_t *length)
+{
+    WKN_WPA_ADAPTER adapters[WKN_WPA_MAX_ADAPTERS];
+    unsigned count, i;
+    char *buf, address[13];
+    size_t used = 0, capacity = WKN_WPA_MAX_ADAPTERS * (WKN_WPA_DESCRIPTION + 80);
+    int n;
+    if (WkWpaLinkList(&WkWpaWin32Ops, NULL, adapters, WKN_WPA_MAX_ADAPTERS, &count) != WKN_WPA_OK)
+        return os_strdup("FAIL\n");
+    if (!count)
+        return os_strdup("NONE\n");
+    buf = os_malloc(capacity);
+    if (!buf)
+        return NULL;
+    for (i = 0; i < count; ++i) {
+        adapters[i].Description[WKN_WPA_DESCRIPTION - 1] = 0;
+        address_text(adapters[i].Permanent, address);
+        n = os_snprintf(buf + used, capacity - used, "%lu %s %s %s %s\n",
+            adapters[i].Number, address,
+            adapters[i].Wireless == WKN_WPA_YES ? "yes" :
+                adapters[i].Wireless == WKN_WPA_NO ? "no" : "unknown",
+            served && adapters[i].Number == WkWpaPortAdapter.Number ? "served" : "-",
+            adapters[i].Description);
+        if (os_snprintf_error(capacity - used, n)) {
+            os_free(buf);
+            return NULL;
+        }
+        used += n;
+    }
+    *length = used;
+    return buf;
+}
+static char *literal_reply(const char *text, size_t *length)
+{
+    *length = os_strlen(text);
+    return os_strdup(text);
+}
+static char *process_command(char *text, size_t *length)
+{
+    char *answer;
+    if (!os_strncmp(text, "WKWPA_ADAPTERS", 14)) {
+        if (text[14])
+            return literal_reply("FAIL\n", length);
+        answer = adapter_list(length);
+        if (answer)
+            *length = os_strlen(answer);
+        return answer;
+    }
+    if (!os_strncmp(text, "WKWPA_SELECT", 12)) {
+        if (text[12] != ' ' || save_address(text + 13))
+            return literal_reply("FAIL\n", length);
+        if (served) {
+            wpa_supplicant_remove_iface(global, served, 0);
+            served = NULL;
+        }
+        WkWpaLinkClose(&WkWpaPortLink);
+        WkWpaPortChosen = 0;
+        choose_adapter();
+        return literal_reply("OK\n", length);
+    }
+    if (!served)
+        return literal_reply("FAIL\n", length);
+    answer = wpa_supplicant_ctrl_iface_process(served, text, length);
+    /* NULL with length 1 is the processor's own allocation failing: no reply,
+     * WKWPA_ERR_FAILED; with length 2 it means "OK" (ctrl_iface_named_pipe.c) */
+    if (!answer && *length == 2)
+        answer = literal_reply("OK\n", length);
+    return answer;
+}
+/* Both owners release under queue_lock. Nothing points into a caller's
+ * buffer, including when the caller's wait expires during a command. */
+static void release_request(struct command *p)
+{
+    if (--p->owners)
+        return;
+    CloseHandle(p->done);
+    os_free(p->text);
+    os_free(p->answer);
+    os_free(p);
+}
+static void fail_waiters(void)
+{
+    struct command *p;
+    while ((p = first) != NULL) {
+        first = p->next;
+        p->result = WKWPA_ERR_STATE;
+        p->finished = 1;
+        SetEvent(p->done);
+        release_request(p);
+    }
+    last = NULL;
+}
+static void command_ready(void *eloop_data, void *user_data)
+{
+    struct command *p;
+    char *answer;
+    size_t length;
+    (void) eloop_data;
+    (void) user_data;
+    for (;;) {
+        EnterCriticalSection(&queue_lock);
+        if (stopping) {
+            fail_waiters();
+            LeaveCriticalSection(&queue_lock);
+            eloop_terminate();
+            return;
+        }
+        p = first;
+        if (!p) {
+            LeaveCriticalSection(&queue_lock);
+            return;
+        }
+        first = p->next;
+        if (!first)
+            last = NULL;
+        p->taken = 1;
+        LeaveCriticalSection(&queue_lock);
+        length = 0;
+        answer = process_command(p->text, &length);
+        EnterCriticalSection(&queue_lock);
+        p->answer = answer;
+        /* Upstream replies are counted buffers, not necessarily NUL-ended. */
+        p->length = answer ? length : 0;
+        p->result = answer ? WKWPA_OK : WKWPA_ERR_FAILED;
+        p->finished = 1;
+        SetEvent(p->done);
+        release_request(p);
+        LeaveCriticalSection(&queue_lock);
+    }
+}
+static DWORD WINAPI supplicant_thread(void *arg)
+{
+    struct wpa_params params;
+    int program_ready = 0;
+    (void) arg;
+    init_result = WKWPA_ERR_INIT;
+    if (os_program_init())
+        goto failed;
+    program_ready = 1;
+    os_memset(&params, 0, sizeof(params));
+    params.wpa_debug_level = log_path ? MSG_DEBUG : MSG_ERROR;
+    params.wpa_debug_file_path = log_path;
+    params.wpa_debug_show_keys = 0;
+    wpa_debug_show_keys = 0;
+    global = wpa_supplicant_init(&params);
+    if (!global)
+        goto failed;
+    if (eloop_register_event(commands, sizeof(HANDLE), command_ready, NULL, NULL))
+        goto failed;
+    choose_adapter();
+    if (eloop_register_timeout(WKWPA_RELIST_MS / 1000, 0, relist, NULL, NULL))
+        goto failed;
+    EnterCriticalSection(&queue_lock);
+    accepting = 1;
+    init_result = WKWPA_OK;
+    WkWpaPortInfo(WKWPA_INFO_RUNNING, 0);
+    LeaveCriticalSection(&queue_lock);
+    SetEvent(initialized);
+    wpa_supplicant_run(global);
+failed:
+    EnterCriticalSection(&queue_lock);
+    accepting = 0;
+    stopping = 1;
+    fail_waiters();
+    LeaveCriticalSection(&queue_lock);
+    WkWpaPortInfo(0, WKWPA_INFO_RUNNING);
+    if (global) {
+        wpa_supplicant_deinit(global);
+        global = NULL;
+        served = NULL;
+    }
+    WkWpaLinkClose(&WkWpaPortLink);
+    WkWpaPortChosen = 0;
+    if (program_ready)
+        os_program_deinit();
+    SetEvent(initialized);
+    return 0;
+}
+int WKWPA_CALL WkWpaStart(const char *name, const char *path)
+{
+    int result = WKWPA_ERR_INIT;
+    ensure_locks();
+    EnterCriticalSection(&lifecycle);
+    if (started) {
+        LeaveCriticalSection(&lifecycle);
+        return WKWPA_ERR_STATE;
+    }
+    started = 1;
+    configuration = os_strdup(name ? name : WKWPA_CONFIG);
+    log_path = path ? os_strdup(path) : NULL;
+    if (!configuration || (path && !log_path)) {
+        result = WKWPA_ERR_RESOURCES;
+        goto failed;
+    }
+    if (create_configuration()) {
+        result = WKWPA_ERR_RESOURCES;
+        goto failed;
+    }
+    initialized = CreateEventA(NULL, TRUE, FALSE, NULL);
+    commands = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (!initialized || !commands) {
+        result = WKWPA_ERR_RESOURCES;
+        goto failed;
+    }
+    worker = CreateThread(NULL, 0, supplicant_thread, NULL, 0, &worker_id);
+    if (!worker)
+        goto failed;
+    WaitForSingleObject(initialized, INFINITE);
+    result = init_result;
+    if (result == WKWPA_OK) {
+        LeaveCriticalSection(&lifecycle);
+        return result;
+    }
+    WaitForSingleObject(worker, INFINITE);
+failed:
+    if (worker) CloseHandle(worker);
+    worker = NULL;
+    if (commands) CloseHandle(commands);
+    commands = NULL;
+    if (initialized) CloseHandle(initialized);
+    initialized = NULL;
+    os_free(configuration);
+    configuration = NULL;
+    os_free(log_path);
+    log_path = NULL;
+    LeaveCriticalSection(&lifecycle);
+    return result;
+}
+int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacity, unsigned long *length)
+{
+    struct command *p, *prev, *cur;
+    int result;
+    size_t copied;
+    if (length)
+        *length = 0;
+    if (!text || !reply || !capacity)
+        return WKWPA_ERR_RESOURCES;
+    reply[0] = 0;
+    ensure_locks();
+    p = os_zalloc(sizeof(*p));
+    if (!p)
+        return WKWPA_ERR_RESOURCES;
+    p->text = os_strdup(text);
+    p->done = CreateEventA(NULL, TRUE, FALSE, NULL);
+    p->owners = 1;
+    if (!p->text || !p->done) {
+        if (p->done) CloseHandle(p->done);
+        os_free(p->text);
+        os_free(p);
+        return WKWPA_ERR_RESOURCES;
+    }
+    EnterCriticalSection(&queue_lock);
+    if (!accepting || GetCurrentThreadId() == worker_id) {
+        release_request(p);
+        LeaveCriticalSection(&queue_lock);
+        return WKWPA_ERR_STATE;
+    }
+    p->owners = 2;
+    if (last)
+        last->next = p;
+    else
+        first = p;
+    last = p;
+    SetEvent(commands);
+    LeaveCriticalSection(&queue_lock);
+    WaitForSingleObject(p->done, WKWPA_COMMAND_MS);
+    EnterCriticalSection(&queue_lock);
+    if (!p->finished) {
+        if (!p->taken) {
+            prev = NULL;
+            for (cur = first; cur && cur != p; cur = cur->next)
+                prev = cur;
+            if (cur) {
+                if (prev) prev->next = p->next;
+                else first = p->next;
+                if (last == p) last = prev;
+                release_request(p);
+            }
+        }
+        /* a command being run keeps the supplicant's owner and is freed
+         * by it when it ends */
+        result = WKWPA_ERR_BUSY;
+    } else {
+        result = p->result;
+        if (result == WKWPA_OK) {
+            if (length)
+                *length = (unsigned long) p->length;
+            copied = p->length;
+            if (copied >= capacity) {
+                copied = capacity - 1;
+                result = WKWPA_ERR_SHORT;
+            }
+            os_memcpy(reply, p->answer, copied);
+            reply[copied] = 0;
+        }
+    }
+    release_request(p);
+    LeaveCriticalSection(&queue_lock);
+    return result;
+}
+void WKWPA_CALL WkWpaStop(void)
+{
+    ensure_locks();
+    EnterCriticalSection(&lifecycle);
+    if (worker && GetCurrentThreadId() != worker_id) {
+        EnterCriticalSection(&queue_lock);
+        accepting = 0;
+        stopping = 1;
+        fail_waiters();
+        SetEvent(commands);
+        LeaveCriticalSection(&queue_lock);
+        WaitForSingleObject(worker, INFINITE);
+        CloseHandle(worker);
+        worker = NULL;
+        CloseHandle(commands);
+        commands = NULL;
+        CloseHandle(initialized);
+        initialized = NULL;
+        os_free(configuration);
+        configuration = NULL;
+        os_free(log_path);
+        log_path = NULL;
+    }
+    LeaveCriticalSection(&lifecycle);
+}
+int WKWPA_CALL WkWpaPmk(const char *passphrase, const unsigned char *ssid, unsigned long ssidLength,
+              unsigned char pmk[32])
+{
+    size_t i, n;
+    if (!passphrase || !pmk || (!ssid && ssidLength) || ssidLength > 32)
+        return WKWPA_ERR_BAD_KEY;
+    n = os_strlen(passphrase);
+    if (n < 8 || n > 63)
+        return WKWPA_ERR_BAD_KEY;
+    for (i = 0; i < n; ++i)
+        if ((unsigned char) passphrase[i] < 0x20 || (unsigned char) passphrase[i] > 0x7e)
+            return WKWPA_ERR_BAD_KEY;
+    return pbkdf2_sha1(passphrase, ssid, ssidLength, 4096, pmk, 32) ?
+        WKWPA_ERR_FAILED : WKWPA_OK;
+}

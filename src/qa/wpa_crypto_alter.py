@@ -4,7 +4,7 @@
 """Altered copies of the supplicant's crypto, each shown to fail
 src/qa/wpa_crypto_test.c (design record 0036, section 5).
 
-Each copy changes one rule of one of wpa_supplicant 2.11's crypto files
+Each copy changes one rule of one of wpa_supplicant 2.12's crypto files
 (src/wpa/upstream/src/crypto) in a copy of that folder outside the tree and
 builds the test against it; the unaltered files are built first and must
 pass. A copy the test does not fail is a survivor, and the run fails. Run it
