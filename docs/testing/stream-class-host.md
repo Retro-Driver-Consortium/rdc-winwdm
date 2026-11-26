@@ -77,7 +77,7 @@ Each copy is `src/kernel/stream.c` with one change, built into the test by `src/
 | power-skip-after-pending | A power request marked pending passed down by skipping its stack location | `power` |
 | power-down-order | A power-down told to the power manager before the minidriver | `power` |
 
-All 45 altered copies failed the whole test and the case named; the unaltered file passed (on `wt/streamfix`; the first 31 on `wt/streamA2` too).
+All 45 altered copies failed: the 44 of `stream.c` the whole test and the case named, the one of `stream_core.c` the core's whole test; the unaltered files passed (on `wt/streamfix`; the first 31 on `wt/streamA2` too).
 
 ## 4. What it does not show
 
