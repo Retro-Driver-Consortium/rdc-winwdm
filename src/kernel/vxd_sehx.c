@@ -25,9 +25,11 @@ int WkSehActive(void)
 {
     ULONG value = 0;
     if (!WkSehBlock || !WkSehSelector) return 0;
-    __asm { xor eax, eax }
-    __asm { mov ax, fs }
-    __asm { mov value, eax }
+    __asm {                            /* one block: no register is kept between blocks */
+        xor eax, eax
+        mov ax, fs
+        mov value, eax
+    }
     return value == WkSehSelector;
 }
 

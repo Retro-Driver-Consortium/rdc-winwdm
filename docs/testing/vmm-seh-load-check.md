@@ -99,4 +99,4 @@ Built as section 6's first build (before `c5bb7a5`'s packing and before the step
 
 ## 10. Not read
 
-Windows 95's first release; any machine; a driver compiled with `__try`; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.
+Windows 95's first release; any machine; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.
