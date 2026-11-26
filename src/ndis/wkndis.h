@@ -14,6 +14,13 @@
 #include "ndispure.h"
 #include "wkndisif.h"
 
+/* The level this host reports, NdisGetVersion's, and the highest a miniport
+ * may register, in the compact form (0x500): WKN_NDIS_IMPLEMENTED (ndispure.h)
+ * lowered by NdisMaxLevel (record 0006, section 13), read at DllInitialize.
+ * NdisGetVersion answers WkVerCapNdisApi (wkvercap.h) of it. */
+unsigned WkNdisReported(void);
+unsigned WkNdisAccepted(void);
+
 /* As kernel/wkddk.h has it for the other images: the Windows 2000 DDK
  * imports KeInitializeSpinLock, which the import list does not hold; a zero
  * lock is unlocked. */

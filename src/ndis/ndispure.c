@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "ndispure.h"
+#include "../include/wkvercap.h"
 
 unsigned long WkNdisCheckCharacteristics(unsigned major, unsigned minor, unsigned length)
 {
@@ -298,4 +299,11 @@ unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE 
         for (k = 0; k < pieces[i].Length; ++k) out[at++] = pieces[i].Data[k];
     }
     return total;
+}
+
+unsigned long WkNdisCheckCharacteristicsCapped(unsigned major, unsigned minor, unsigned length, unsigned reported)
+{
+    unsigned long s = WkNdisCheckCharacteristics(major, minor, length);
+    if (s == WKN_SUCCESS && !WkVerCapAllows(major, minor, reported)) return WKN_BAD_VERSION;
+    return s;
 }

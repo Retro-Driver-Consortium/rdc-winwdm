@@ -3132,6 +3132,77 @@ static void sNdis51Orderly(void *x)
 static void sNdis51Orderly50(void *x) { (void)x; sNdis51Orderly((void *)1); }
 static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
 
+/* Design record 0006, section 13: NdisMaxLevel, the maximum reported level, read
+ * at DllInitialize from the key the host gives the library. It can only
+ * lower what WKNDIS.SYS implements (5.0 now, so nothing here is lowered yet);
+ * a value that is no NDIS level, is above what is implemented or is not a
+ * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
+ * starts from what is implemented. */
+NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path);
+unsigned WkNdisReported(void);
+unsigned WkNdisAccepted(void);
+static void sMaxLevel(void *x)
+{
+    static const char hostPath[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const WCHAR hostPathW[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const WCHAR otherPathW[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Other";
+    UNICODE_STRING path, other;
+    ULONG v;
+    CHARS c;
+    PVOID w;
+    (void)x;
+    defaults();
+    RtlInitUnicodeString(&path, hostPathW);
+    RtlInitUnicodeString(&other, otherPathW);
+    kern_host_key(hostPath);
+    /* No value: what is implemented, and nothing said. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
+          WkNdisAccepted() == WKN_NDIS_ACCEPTED);
+    KCHECK(kern_logged("NdisMaxLevel") == 0);
+    /* 5.0: the level implemented, so nothing to lower and nothing said. */
+    v = 0x500;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("NdisMaxLevel") == 0);
+    /* 5.1 is above what is implemented: ignored, logged. */
+    v = 0x501;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("above the NDIS level implemented") == 1);
+    /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
+    v = 0x400;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 1);
+    v = 0;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 2);
+    v = 0x110;                         /* a WDM level is not an NDIS one */
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 3);
+    /* Another type: ignored, logged. */
+    kern_host_set("NdisMaxLevel", REG_SZ, "5.0", 4);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("not a REG_DWORD") == 1);
+    /* IgnoreLevels = 1 ignores it with the host's other level settings, and says so. */
+    v = 0x400;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    v = 1;
+    kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("ignored (IgnoreLevels)") == 1);
+    KCHECK(kern_logged("is not 5.0 or 5.1") == 3);
+    v = 0;                             /* IgnoreLevels not 1: not ignored */
+    kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not 5.0 or 5.1") == 4);
+    /* A key that is not there, a path of nothing: what is implemented, no key left open. */
+    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    /* A registration still takes what it took, under a cap setting that is no level. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
+    kern_host_key(NULL);
+    if (kern_outstanding(KM_KEY) != 0) kern_fail("%ld registry keys left open", kern_outstanding(KM_KEY));
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -3183,6 +3254,7 @@ static const SCENARIO scenarios[] = {
     { "ndis51-no-surprise", sNdis51NoSurprise, 20, 4 },
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
     { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
+    { "max-level", sMaxLevel, 0, 1 },
 };
 
 int main(int argc, char **argv)

@@ -36,6 +36,28 @@ static void characteristics(void)
     CHECK(WkNdisCheckCharacteristics(6, 0, 0x100) == WKN_BAD_VERSION);
 }
 
+/* Design record 0006, section 13: the registration check with the maximum
+ * reported level. What the plain check refuses stays refused whatever is
+ * reported; what it takes is refused only above the level reported. */
+static void capped(void)
+{
+    unsigned reported;
+    /* Nothing capped: the plain answers. */
+    for (reported = 0x500; reported <= 0x501; ++reported) {
+        CHECK(WkNdisCheckCharacteristicsCapped(5, 0, WKN_CHARS50_SIZE, reported) == WKN_SUCCESS);
+        CHECK(WkNdisCheckCharacteristicsCapped(5, 0, WKN_CHARS40_SIZE, reported) == WKN_BAD_CHARACTERISTICS);
+        CHECK(WkNdisCheckCharacteristicsCapped(4, 0, WKN_CHARS40_SIZE, reported) == WKN_BAD_VERSION);
+        CHECK(WkNdisCheckCharacteristicsCapped(6, 0, 0x100, reported) == WKN_BAD_VERSION);
+    }
+    /* A miniport that registers above what is reported is refused as a bad version: the check
+     * follows the level it is given, so that once 5.1 is taken, a host capped at 5.0 refuses it. */
+    CHECK(WkNdisCheckCharacteristicsCapped(5, 0, WKN_CHARS50_SIZE, 0x4FF) == WKN_BAD_VERSION);
+    CHECK(WkNdisCheckCharacteristicsCapped(5, 0, WKN_CHARS50_SIZE + 12, 0x4FF) == WKN_BAD_VERSION);
+    /* A characteristics that is bad in itself is reported as that, not as a version. */
+    CHECK(WkNdisCheckCharacteristicsCapped(5, 0, WKN_CHARS40_SIZE, 0x4FF) == WKN_BAD_CHARACTERISTICS);
+    CHECK(WkNdisCheckCharacteristics(5, 0, WKN_CHARS50_SIZE) == WKN_SUCCESS);   /* the plain one is unchanged */
+}
+
 static const unsigned char macA[6] = { 0x52, 0x54, 0, 0x12, 0x34, 0x56 };
 static const unsigned char macB[6] = { 0x52, 0x54, 0, 0x12, 0x34, 0x57 };
 static const unsigned char macC[6] = { 0x02, 0x00, 0, 0x00, 0x00, 0x01 };
@@ -240,6 +262,7 @@ static void copies(void)
 int main(void)
 {
     characteristics();
+    capped();
     claims();
     byAddress();
     sendSerialized();
