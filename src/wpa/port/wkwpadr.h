@@ -1,0 +1,140 @@
+/* The supplicant port's door client, its "link" (design record 0036, step 4,
+ * sections 3.3 and 3.6): the pure transport core over the door of
+ * include/wknwpaif.h, driven through a table of door operations so that the
+ * build host's test can model the door. It opens the session's two handles
+ * (Open on the control handle, Attach on a second), carries the 802.11 OIDs
+ * (Query and Set), the EAPOL frames (Send) and the events (Wait) between the
+ * supplicant and the door, keeps the session's epoch, and turns each event
+ * into the actions the port's glue applies in order (WkWpaLinkActions).
+ *
+ * Plain C over the caller's records and buffers, with no call of the system:
+ * no C library name beyond memcpy, memset, memcmp and strlen, so it builds
+ * both with the build host's compiler and, later, with Open Watcom against
+ * src/rt. The Win32 layer supplies the door operations (WKWPA_DOOR_OPS):
+ * Open a handle, Control (DeviceIoControl, the gateway's controls or the VxD
+ * door's), Close, and Sleep for the reset retries.
+ *
+ * Threads (section 3.6): WkWpaLinkQuery, WkWpaLinkSet, WkWpaLinkSend and
+ * WkWpaLinkEpoch run on the supplicant's thread alone, the owner of the link's
+ * Epoch; WkWpaLinkWait runs on the reader thread and touches nothing of the
+ * link but the event handle, the operations and their context, which
+ * WkWpaLinkOpen sets and WkWpaLinkClose clears after the reader has ended.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_WKWPADR_H
+#define WINWDM_WKWPADR_H
+
+#include "../../include/wknwpaif.h"
+
+/* The statuses WkWpaLinkActions reads of a status event (WDK 7.1's
+ * inc/ddk/ndis.h, record 0036, section 2; the same values ndis/wknwpa.h
+ * keeps). */
+#define WKWPA_STATUS_MEDIA_CONNECT      0x4001000BUL
+#define WKWPA_STATUS_MEDIA_DISCONNECT   0x4001000CUL
+#define WKWPA_STATUS_MEDIA_SPECIFIC     0x40010012UL
+
+/* The door operations: the Win32 layer gives them, the test models them. */
+typedef struct WKWPA_DOOR_OPS {
+    /* A fresh handle bound to the door (CreateFileA, and on Windows 95 the
+     * gateway's open of "WKNWPA"): NULL when the door does not open. */
+    void *(*Open)(void *ctx);
+    /* One control on the handle: nonzero when the call itself succeeded
+     * (DeviceIoControl returned nonzero); *outLength is then the reply's
+     * length, else untouched. */
+    int (*Control)(void *ctx, void *handle, unsigned long code, const void *in, unsigned long inLength,
+                   void *out, unsigned long outCapacity, unsigned long *outLength);
+    void (*Close)(void *ctx, void *handle);
+    void (*Sleep)(void *ctx, unsigned long ms);
+} WKWPA_DOOR_OPS;
+
+/* The link: the session the port holds (one, since one adapter is served).
+ * Scratch holds one control's input and output: the largest the door takes,
+ * an OID's request and answer of WKN_WPA_MAX_OID_DATA bytes (section 3.3). */
+typedef struct WKWPA_LINK {
+    const WKWPA_DOOR_OPS *Ops;
+    void *Ctx;
+    void *Control;                       /* the control handle */
+    void *Event;                         /* the event handle */
+    unsigned long Token;
+    unsigned long Adapter;
+    unsigned long Epoch;                 /* the session's epoch, as last answered */
+    int Open;
+    unsigned char Current[6];
+    unsigned char Permanent[6];
+    unsigned char Scratch[sizeof(WKN_WPA_OID_REPLY) + WKN_WPA_MAX_OID_DATA];
+} WKWPA_LINK;
+
+/* What WkWpaLinkActions answers: the actions the glue applies to an event, in
+ * this order: NEW_EPOCH first (WkWpaLinkEpoch), then REMOVAL or DISCONNECT,
+ * then ARRIVAL, then CONNECT. FRAME and MEDIA_SPECIFIC stand alone. */
+#define WKWPA_ACT_NEW_EPOCH      0x00000001UL
+#define WKWPA_ACT_CONNECT        0x00000002UL
+#define WKWPA_ACT_DISCONNECT     0x00000004UL
+#define WKWPA_ACT_REMOVAL        0x00000008UL
+#define WKWPA_ACT_ARRIVAL        0x00000010UL
+#define WKWPA_ACT_FRAME          0x00000020UL
+#define WKWPA_ACT_MEDIA_SPECIFIC 0x00000040UL
+#define WKWPA_ACT_NONE           0x00000000UL
+
+/* The door's list of ready adapters: opens a fresh handle, asks List, closes
+ * it. Count adapters are copied into out (at most max); *count says how many.
+ * WKN_WPA_OK, or the reply's result, WKN_WPA_RESOURCES when no handle opens,
+ * the call fails or the reply is short. */
+unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
+                            WKN_WPA_ADAPTER *out, unsigned max, unsigned *count);
+
+/* Opens the session of one adapter: the control handle (Open) and the event
+ * handle (a second Open, then Attach with the token). Keeps the token, the
+ * addresses and the epoch the door answered (1). Any failure closes what it
+ * opened and answers the door's result (WKN_WPA_DENIED, WKN_WPA_IN_USE,
+ * WKN_WPA_NO_ADAPTER and the rest), or WKN_WPA_RESOURCES. */
+unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *ctx, unsigned long adapter);
+
+/* One OID: a Query (the answer copied into buffer, at most length bytes) or a
+ * Set (length bytes of buffer). The request carries the link's epoch; the
+ * reply's epoch is kept when nonzero. A WKN_WPA_RESETTING reply is retried
+ * after ops->Sleep(200), at most 25 times; WKN_WPA_EPOCH_ENDED and
+ * WKN_WPA_EARLIER_FAILED begin a new epoch (WkWpaLinkEpoch) at once and are
+ * then answered, so the caller fails its request and ends the attempt
+ * (section 3.3, "The send fence"). *done and *needed are the reply's, for a
+ * query *done the bytes copied; *ndisStatus its NdisStatus when the result is
+ * WKN_WPA_NDIS. */
+unsigned long WkWpaLinkQuery(WKWPA_LINK *link, unsigned long oid, unsigned char *buffer, unsigned long length,
+                             unsigned long *done, unsigned long *needed, unsigned long *ndisStatus);
+unsigned long WkWpaLinkSet(WKWPA_LINK *link, unsigned long oid, const unsigned char *buffer, unsigned long length);
+
+/* One EAPOL frame: WKN_WPA_SEND_REQUEST and the frame, the link's epoch. A
+ * WKN_WPA_RESETTING reply is retried as a Query is; WKN_WPA_EPOCH_ENDED begins
+ * a new epoch and sends the frame once more in it. */
+unsigned long WkWpaLinkSend(WKWPA_LINK *link, const unsigned char *frame, unsigned long length);
+
+/* The Epoch control on the control handle: the link's epoch becomes the one
+ * the door answered. */
+unsigned long WkWpaLinkEpoch(WKWPA_LINK *link);
+
+/* One Wait on the event handle: the event into *event, its bytes (at most
+ * capacity) into data. The reader thread only; touches nothing of the link
+ * but the event handle and the operations. Answers the reply's result
+ * (WKN_WPA_OK, WKN_WPA_NONE, WKN_WPA_ENDED and the rest), WKN_WPA_RESOURCES
+ * when the call fails or the reply is short. */
+unsigned long WkWpaLinkWait(WKWPA_LINK *link, WKN_WPA_EVENT *event, unsigned char *data, unsigned long capacity);
+
+/* Ends the session: the control handle first (that ends the session and wakes
+ * a pending Wait with WKN_WPA_ENDED), then the event handle. */
+void WkWpaLinkClose(WKWPA_LINK *link);
+
+/* The actions an event asks of the glue (section 3.3, "Events, loss and
+ * reset", and the epoch rules). A state event: WITHDRAWN adds NEW_EPOCH and
+ * REMOVAL; RETURNED adds NEW_EPOCH and ARRIVAL (and CONNECT when CONNECTED);
+ * ASSOC_LOST, a reset's start, end or failure, or a nonzero count of lost
+ * frames or statuses adds NEW_EPOCH and DISCONNECT; MEDIA_CHANGED adds CONNECT
+ * when CONNECTED, else NEW_EPOCH and DISCONNECT. Several may combine; NEW_EPOCH
+ * is set at most once. A frame event answers FRAME; a status event
+ * MEDIA_SPECIFIC for NDIS_STATUS_MEDIA_SPECIFIC_INDICATION, CONNECT for
+ * NDIS_STATUS_MEDIA_CONNECT, NEW_EPOCH and DISCONNECT for
+ * NDIS_STATUS_MEDIA_DISCONNECT, else NONE. */
+unsigned long WkWpaLinkActions(const WKN_WPA_EVENT *event);
+
+#endif
