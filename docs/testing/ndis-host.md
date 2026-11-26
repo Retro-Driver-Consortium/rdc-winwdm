@@ -131,3 +131,7 @@ The `ndis.sys` entries of the module tables: `WhHostModules` (`src/host/hmodules
 ## 6. Not run yet
 
 The MSVC build of `WDMHOST.SYS` and `WINWDM.386` with the hooks, and whether the descriptor can be written where `vxd.asm` places it; the translators; every guest reading of record 0030, section 5. Nothing of `WKNDIS.SYS` has run on a system.
+
+## 7. A whole build with the translators
+
+On the Windows build host with the kits of design record 0028, from the tree of `dev` with the host and the three translators merged: `python src/installer/build_msvc.py` (every group, in its order), `build_msvc: nt, class, host, tests, selftest, vmm, ndis, w32 done`, exit 0, `wkcc_test: 15 checks, 0 failures`, `hmath_test: 593 checks, 0 failures`; then `make check` under Linux, exit 0 (`ndis_pure_test: 110 checks, 0 failures`, `PASS: wkndis_test: 822 scenario runs, 0 scenarios failing`, `wkn95_test: 1509 checks, 0 failures`, `wkntr_test: 2120 checks, 0 failures`); `scripts/check-imports.py` on the four NDIS images: `WKNDIS.SYS` 36 imports, `WKNDIS95.SYS` 23, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, each within its list in `scripts/imports`. After questions 285 to 287 the `ndis` group was built again and the four images checked again, the same counts, and `make check` passed again (`docs/testing/ndis-nt-translators.md` and `ndis-win95.md`, section 6). Single reading. The release staging (`src/installer/release.py`) holds none of the four images yet (task 7.4).

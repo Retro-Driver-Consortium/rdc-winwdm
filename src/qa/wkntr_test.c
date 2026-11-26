@@ -47,6 +47,8 @@ typedef struct {
     unsigned transferLength;
     int reenter;                         /* Indicate runs WkTrDrain again */
     int realSleep;                       /* a sleep takes real time (stop-race) */
+    int noTimer;                         /* a sleep runs no timer (start-no-timer) */
+    int stuck;                           /* a wait that the timer alone would have ended */
     char log[4096];                      /* in order: Fnn a frame (its first byte), C an end of frames, Snnnnnnnn a status */
     WKT *t;
 } SYS;
@@ -71,6 +73,8 @@ static void fSleep(void *c, unsigned ms)
     out();
     sys.slept += ms;
     if (sys.realSleep) { markStopWaiting(); nap(1000); }
+    if (sys.noTimer && sys.slept < 60000) return;
+    if (sys.noTimer) sys.stuck = 1;      /* a minute with no timer: let it run, and fail */
     if (sys.t) WkTrDrain(sys.t);
 }
 static void logf_(const char *text)
@@ -355,8 +359,8 @@ static void startWait(void)
     /* the start's queries answered at once here; later in start-pending */
     CHECK(WkTrStart(tr, 1, 2, 30) == WKN_SUCCESS);
     CHECK(sys.findTries == 4 && host.claimTries == 3);
-    /* five waits for the claim, and one for the fifth query, which the issuer leaves to the timer */
-    CHECK(sys.slept == 5 * 250 + 10);
+    /* five waits for the claim; the fifth query, past the issuer's share, given by the start itself */
+    CHECK(sys.slept == 5 * 250);
     CHECK(host.claimInstance == 7 && host.claimHasNumber == 1 && host.claimNumber == 2 && host.claimExact == 0);
     CHECK(host.reqs == 5);
     CHECK(WkTrQuery(tr, WKT_OID_802_3_PERMANENT_ADDRESS, b, 6, &w, &n) == WKN_SUCCESS && w == 6 && !memcmp(b, host.permanent, 6));
@@ -600,6 +604,56 @@ static void statuses(void)
     CHECK(sys.indicated == 1 && sys.completes == 1);
     /* in the order they came: the frame's run ended before the status after it */
     CHECK(!strcmp(sys.log, "S4001000c F05 C S4001000b "));
+    common();
+}
+
+/* The start's five queries answered at once, with no timer run while the
+ * initialization waits (question 287): the start gives what the issuer
+ * left past its share itself, and does not wait for the timer. */
+static void startNoTimer(void)
+{
+    int i, media = 0;
+    fresh("start-no-timer", 4, 0);
+    sys.noTimer = 1;
+    CHECK(WkTrStart(tr, 0, 0, 5) == WKN_SUCCESS);
+    CHECK(!sys.stuck && sys.slept == 0);
+    CHECK(host.reqs == 5);
+    for (i = 0; i < host.reqs; ++i) if (host.req[i].oid == WKT_OID_GEN_MEDIA_CONNECT_STATUS) ++media;
+    CHECK(media == 1);
+    common();
+}
+
+/* A media change that finds the ring full (question 286): not dropped,
+ * but given once the ring has room, after what was in the ring and
+ * before anything later; a later change queued supersedes it. */
+static void mediaFullRing(void)
+{
+    unsigned i;
+    started("media-full-ring", 4, 0);
+    for (i = 0; i < WKT_RING; ++i) frame(60, (unsigned char)(0x10 + i));
+    host.client->Withdrawn(host.client->Context);
+    CHECK(q32(WKT_OID_GEN_MEDIA_CONNECT_STATUS) == 1);
+    WkTrDrain(tr);
+    CHECK(sys.indicated == WKT_RING && sys.statuses == 1 && sys.status[0] == WKN_MEDIA_DISCONNECT);
+    CHECK(!strcmp(sys.log + strlen(sys.log) - 10, "S4001000c "));
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 1);            /* given once */
+    host.reqs = 0;
+    host.handle = (void *)0x2202;
+    host.client->Returned(host.client->Context, host.handle);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 2 && sys.status[1] == WKN_MEDIA_CONNECT);
+    /* the ring full again, a status last in it: the disconnect late, given after it */
+    for (i = 0; i < WKT_RING - 1; ++i) frame(60, (unsigned char)(0x40 + i));
+    host.client->Status(host.client->Context, WKN_RESET_START, 0, 0);
+    host.client->Status(host.client->Context, WKN_MEDIA_DISCONNECT, 0, 0);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 4 && sys.status[2] == WKN_RESET_START && sys.status[3] == WKN_MEDIA_DISCONNECT);
+    host.client->Status(host.client->Context, WKN_MEDIA_CONNECT, 0, 0);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 5 && sys.status[4] == WKN_MEDIA_CONNECT);
+    WkTrDrain(tr);
+    CHECK(sys.statuses == 5);
     common();
 }
 
@@ -1170,6 +1224,7 @@ static void image(void)
 int main(void)
 {
     startWait();
+    startNoTimer();
     startPending();
     startTimeout();
     queries();
@@ -1180,6 +1235,7 @@ int main(void)
     receives();
     statuses();
     withdrawReturn();
+    mediaFullRing();
     withdrawRefused();
     withdrawInClaim();
     slotRace();

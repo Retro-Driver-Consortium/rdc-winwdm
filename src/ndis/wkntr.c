@@ -43,9 +43,25 @@ static int queueStatusLocked(WKT *t, unsigned long status)
  * was queued. */
 static int mediaLocked(WKT *t, int connected)
 {
+    unsigned long status = connected ? WKN_MEDIA_CONNECT : WKN_MEDIA_DISCONNECT;
     if (!connected == !t->Connected) return 0;
     t->Connected = connected ? 1 : 0;
-    return queueStatusLocked(t, connected ? WKN_MEDIA_CONNECT : WKN_MEDIA_DISCONNECT);
+    if (!WkNdisPassStatus(status, t->SysMajor, t->SysMinor)) return 0;
+    if (queueStatusLocked(t, status)) return 1;
+    /* The ring full: WkTrDrain gives the state as it then is at the first
+     * room, before anything else can take that room, so no later change is
+     * queued while this one is late. */
+    t->MediaLate = 1;
+    return 0;
+}
+
+/* A media state left late by a full ring, queued now that the ring has
+ * room; the lock held. Nonzero when queued. */
+static int mediaLateLocked(WKT *t)
+{
+    if (!t->MediaLate || t->RingCount == WKT_RING) return 0;
+    t->MediaLate = 0;
+    return queueStatusLocked(t, t->Connected ? WKN_MEDIA_CONNECT : WKN_MEDIA_DISCONNECT);
 }
 
 /* An answer of the adapter to a query of the instance's own; the lock
@@ -411,13 +427,29 @@ static void freeSlots(WKT *t)
     t->FrameSize = WKT_ETH_DATA_MAX;
     t->Connected = 1;
     t->RingHead = t->RingCount = 0;
+    t->MediaLate = 0;
     unlock(t);
+}
+
+/* The start's answers still to come while the instance is bound: the
+ * queries marked and not given (*due) and those at the host. */
+static unsigned answersBusy(WKT *t, unsigned *due)
+{
+    unsigned busy = 0, i;
+    lock(t);
+    *due = 0;
+    if (t->State == WKT_BOUND) {
+        *due = t->Due & WKT_DUE_ANSWERS;
+        busy = *due;
+        for (i = 0; i < WKT_SLOTS; ++i) if (t->Slot[i].Kind == WKT_SLOT_QUERY) ++busy;
+    }
+    unlock(t);
+    return busy;
 }
 
 unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSeconds)
 {
     unsigned long waited, limit = (unsigned long)waitSeconds * 1000UL;
-    unsigned i;
     for (waited = 0;; waited += WKT_STEP_MS) {
         if (!t->Host) t->Host = t->Sys->FindHost(t->Sys->Context);
         if (t->Host && t->Host->Size >= sizeof(WKN_HOST_INTERFACE)) {
@@ -444,14 +476,16 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
                  * (the host resets a miniport that holds a request, record
                  * 0030, section 3.4), while the instance is bound. */
                 for (;;) {
-                    unsigned busy = 0;
-                    lock(t);
-                    if (t->State == WKT_BOUND) {
-                        busy = t->Due & WKT_DUE_ANSWERS;
-                        for (i = 0; i < WKT_SLOTS; ++i) if (t->Slot[i].Kind == WKT_SLOT_QUERY) ++busy;
+                    unsigned due = 0;
+                    if (!answersBusy(t, &due)) break;
+                    /* What the issuer left marked is given from here, not
+                     * left to the translator's timer, which the system's
+                     * NDIS need not run while the initialization waits
+                     * (question 287); here no lock of the system is held. */
+                    if (due) {
+                        pump(t);
+                        if (!answersBusy(t, &due)) break;
                     }
-                    unlock(t);
-                    if (!busy) break;
                     t->Sys->Sleep(t->Sys->Context, 10);
                 }
                 lock(t);
@@ -758,6 +792,7 @@ void WkTrDrain(WKT *t)
             if (e->Kind == WKT_RX_FRAME) ++t->RcvOk;
             t->RingHead = (t->RingHead + 1) % WKT_RING;
             --t->RingCount;
+            mediaLateLocked(t);          /* the first room after a full ring: nothing came in between */
         }
         if (frames) {
             unlock(t);
