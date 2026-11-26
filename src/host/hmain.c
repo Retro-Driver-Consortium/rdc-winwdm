@@ -508,7 +508,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhLog("\nWINWDM host: %Z at %p\n", registryPath, driver->DriverStart);
     WhKernelInit();
     status = WhFindSystemModules(driver);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) { WhLog("host: the kernel and the HAL not found -> %x\n", status); return status; }
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
     /* Without its thread no interface would be told of: the host does not

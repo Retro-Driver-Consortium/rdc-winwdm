@@ -92,32 +92,34 @@ extern PVOID importedKernel __asm__("__imp__IoCreateDevice@28");
 extern PVOID importedHal __asm__("__imp__HalGetBusData@20");
 #endif
 
-/* NT 3.1: walks down from a routine of the module to its image header.
- * The pages between a resident routine and the header of the same
+/* The pages between a resident routine and the header of the same
  * non-paged image are present, so they are read directly; MmIsAddressValid
  * on the HAL's pages crashed NT 3.1 (STOP 0x0A) while the system started. */
+static int readResident(void *context, unsigned long address, void *out, unsigned long bytes)
+{
+    (void)context;
+    WhCopy(out, (PVOID)(ULONG_PTR)address, bytes);
+    return 1;
+}
+
+/* NT 3.1, and any start with no record of its own: walks down from a
+ * routine of the module to its image header (WhScanImage). */
 static void scanModule(const char *name, PVOID routine)
 {
-    ULONG_PTR page = (ULONG_PTR)routine & ~(ULONG_PTR)(PAGE_SIZE - 1), stop = page > 0x00400000 ? page - 0x00400000 : 0;
-    for (; page > stop && page >= 0x80000000UL; page -= PAGE_SIZE) {
-        PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)page;
-        PIMAGE_NT_HEADERS nt;
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x0f00) continue;
-        nt = (PIMAGE_NT_HEADERS)(page + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE || (ULONG_PTR)routine >= page + nt->OptionalHeader.SizeOfImage) continue;
-        addModule(name, (PUCHAR)page, nt->OptionalHeader.SizeOfImage, FALSE);
-        WhLog("host: %s found at %p by address scan\n", name, (PVOID)page);
-        return;
-    }
+    ULONG size = 0;
+    unsigned long base = WhScanImage((unsigned long)(ULONG_PTR)routine, readResident, NULL, &size);
+    if (!base) { WhLog("host: %s not found by address scan from %p\n", name, routine); return; }
+    addModule(name, (PUCHAR)(ULONG_PTR)base, size, FALSE);
+    WhLog("host: %s found at %p by address scan\n", name, (PVOID)(ULONG_PTR)base);
 }
 
 /* The loaded module list of NT 3.5 - 4.0 starts with the kernel and the HAL. */
-NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
+static void walkLoaderList(void *context, void *record)
 {
-    WH_LDR_ENTRY *own = self->DriverSection, *e;
+    WH_LDR_ENTRY *own = record, *e;
     LIST_ENTRY *link;
     ULONG guard = 0;
-    if (!own || !readable(own, sizeof(*own))) return STATUS_NOT_FOUND;
+    (void)context;
     for (link = own->InLoadOrderLinks.Flink; link && link != &own->InLoadOrderLinks && guard < 512; link = link->Flink, ++guard) {
         char name[WH_MAX_NAME];
         if (!readable(link, sizeof(*link))) break;
@@ -131,11 +133,42 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
             WhCopy(name, "hal.dll", 8);
         if (!WhFindModule(name)) addModule(name, e->DllBase, e->SizeOfImage, FALSE);
     }
-    /* NT 3.1 keeps a different record behind DriverSection: find the
-     * kernel and the HAL from routines this image imports from them. */
-    if (!WhFindModule("ntoskrnl.exe")) scanModule("ntoskrnl.exe", (PVOID)importedKernel);
-    if (!WhFindModule("hal.dll")) scanModule("hal.dll", (PVOID)importedHal);
-    if (!WhFindModule("ntoskrnl.exe") || !WhFindModule("hal.dll")) {
+}
+
+static int recordReadable(void *context, void *record)
+{
+    (void)context;
+    return readable(record, sizeof(WH_LDR_ENTRY));
+}
+
+static int systemModuleFound(void *context, int hal)
+{
+    (void)context;
+    return WhFindModule(hal ? "hal.dll" : "ntoskrnl.exe") != NULL;
+}
+
+/* NT 3.1 keeps a different record behind DriverSection, and a boot start
+ * has none yet: the kernel and the HAL from routines this image imports
+ * from them. */
+static void scanSystemModule(void *context, int hal)
+{
+    (void)context;
+    if (hal) scanModule("hal.dll", (PVOID)importedHal);
+    else scanModule("ntoskrnl.exe", (PVOID)importedKernel);
+}
+
+NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
+{
+    static const WH_SYSTEM_MODULES_OPS ops = { NULL, recordReadable, walkLoaderList, systemModuleFound, scanSystemModule };
+    unsigned how = WhSystemModules(&ops, self->DriverSection);
+    if (how & WH_MODS_NO_RECORD)
+        WhLog("host: system modules: no loader record of its own (DriverSection %p, DriverStart %p)%s%s\n",
+              self->DriverSection, self->DriverStart, how & WH_MODS_SCAN_KERNEL ? ", the kernel by address scan" : "",
+              how & WH_MODS_SCAN_HAL ? ", the HAL by address scan" : "");
+    else
+        WhLog("host: system modules: the loader's list%s%s\n", how & WH_MODS_SCAN_KERNEL ? ", the kernel by address scan" : "",
+              how & WH_MODS_SCAN_HAL ? ", the HAL by address scan" : "");
+    if (how & WH_MODS_INCOMPLETE) {
         WhLog("host: kernel module list incomplete\n");
         return STATUS_NOT_FOUND;
     }

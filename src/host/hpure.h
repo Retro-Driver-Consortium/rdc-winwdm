@@ -580,4 +580,63 @@ static __inline int WhBootWaitDone(unsigned long quietMs, unsigned long waitMs, 
     return (unsigned long)(now - lastChange) >= quietMs;
 }
 
+/* The base of the image that holds the address routine (hload.c, the
+ * kernel's and the HAL's image from a routine the host imports from each):
+ * the first page at or below it, walking down at most 4 MB and never below
+ * 0x80000000, that starts with an MZ header whose PE header's image covers
+ * routine; 0 where there is none. read copies bytes at an address and says
+ * whether it could. */
+typedef int (*WH_READ_AT)(void *context, unsigned long address, void *out, unsigned long bytes);
+static __inline unsigned long WhScanImage(unsigned long routine, WH_READ_AT read, void *context, unsigned long *imageSize)
+{
+    unsigned long page = routine & ~0xfffUL, stop = page > 0x00400000UL ? page - 0x00400000UL : 0;
+    for (; page > stop && page >= 0x80000000UL; page -= 0x1000UL) {
+        unsigned short magic;
+        int lfanew;   /* the header's fields are 32 bits wide */
+        unsigned int signature, size;
+        if (!read(context, page, &magic, sizeof(magic)) || magic != 0x5a4d) continue;
+        if (!read(context, page + 0x3c, &lfanew, sizeof(lfanew)) || lfanew <= 0 || lfanew > 0x0f00) continue;
+        if (!read(context, page + (unsigned long)lfanew, &signature, sizeof(signature)) || signature != 0x00004550UL) continue;
+        /* SizeOfImage: the optional header's, after the signature and the
+         * 20-byte file header, at 56 into it (winnt.h, IMAGE_OPTIONAL_HEADER32). */
+        if (!read(context, page + (unsigned long)lfanew + 4 + 20 + 56, &size, sizeof(size))) continue;
+        if (routine - page >= size) continue;
+        *imageSize = size;
+        return page;
+    }
+    return 0;
+}
+
+/* How the host finds the kernel and the HAL (hload.c, WhFindSystemModules):
+ * the loader's list through the host's own record, DriverSection, where
+ * there is one that reads; then, for whichever of the two the list did not
+ * give, the image found by WhScanImage from a routine imported from it. At
+ * a boot start the system fills DriverSection and DriverStart only once
+ * DriverEntry has returned (DriverStart read as 0 on NT 3.51 and 4.0, design
+ * record 0035, section 5), so neither is needed. What was done, as bits. */
+#define WH_MODS_LIST 1u          /* the loader's list was walked */
+#define WH_MODS_NO_RECORD 2u     /* no record of its own that reads */
+#define WH_MODS_SCAN_KERNEL 4u
+#define WH_MODS_SCAN_HAL 8u
+#define WH_MODS_INCOMPLETE 16u   /* the kernel or the HAL not found */
+typedef struct {
+    void *Context;
+    int (*Readable)(void *context, void *record);
+    void (*Walk)(void *context, void *record);
+    int (*Found)(void *context, int hal);
+    void (*Scan)(void *context, int hal);
+} WH_SYSTEM_MODULES_OPS;
+static __inline unsigned WhSystemModules(const WH_SYSTEM_MODULES_OPS *ops, void *section)
+{
+    unsigned how = 0;
+    if (section && ops->Readable(ops->Context, section)) {
+        ops->Walk(ops->Context, section);
+        how |= WH_MODS_LIST;
+    } else how |= WH_MODS_NO_RECORD;
+    if (!ops->Found(ops->Context, 0)) { ops->Scan(ops->Context, 0); how |= WH_MODS_SCAN_KERNEL; }
+    if (!ops->Found(ops->Context, 1)) { ops->Scan(ops->Context, 1); how |= WH_MODS_SCAN_HAL; }
+    if (!ops->Found(ops->Context, 0) || !ops->Found(ops->Context, 1)) how |= WH_MODS_INCOMPLETE;
+    return how;
+}
+
 #endif
