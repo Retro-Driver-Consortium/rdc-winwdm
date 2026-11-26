@@ -26,6 +26,9 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("open-short-reply-dropped", "a refused open answered with the common header alone is taken as a failed control",
+     "    if (outLength < sizeof reply.Reply) {\n        ops->Close(ctx, control);\n        return WKN_WPA_RESOURCES;\n    }\n    if (reply.Reply.Result != WKN_WPA_OK) {",
+     "    if (outLength < sizeof reply) {\n        ops->Close(ctx, control);\n        return WKN_WPA_RESOURCES;\n    }\n    if (reply.Reply.Result != WKN_WPA_OK) {"),
     ("oid-short-reply-dropped", "a Query's or Set's reply of the common header alone is taken as a failed control",
      "    if (outLength < sizeof reply.Reply)\n        return WKN_WPA_RESOURCES;\n    memset(&reply, 0, sizeof reply);",
      "    if (outLength < sizeof reply)\n        return WKN_WPA_RESOURCES;\n    memset(&reply, 0, sizeof reply);"),

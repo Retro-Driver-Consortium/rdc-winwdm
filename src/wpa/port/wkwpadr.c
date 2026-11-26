@@ -29,11 +29,15 @@ unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
         return WKN_WPA_RESOURCES;
     }
     ops->Close(ctx, handle);
+    /* A failure is answered with the common header alone. */
+    if (outLength < sizeof reply.Reply)
+        return WKN_WPA_RESOURCES;
+    memcpy(&reply.Reply, buf, sizeof reply.Reply);
+    if (reply.Reply.Result != WKN_WPA_OK)
+        return reply.Reply.Result;
     if (outLength < sizeof reply)
         return WKN_WPA_RESOURCES;
     memcpy(&reply, buf, sizeof reply);
-    if (reply.Reply.Result != WKN_WPA_OK)
-        return reply.Reply.Result;
     n = reply.Count;
     if (n > max)
         n = max;
@@ -72,13 +76,19 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
         ops->Close(ctx, control);
         return WKN_WPA_RESOURCES;
     }
-    if (outLength < sizeof reply) {
+    /* A refused open (in use, denied, no adapter) is answered with the
+     * common header alone (wkndwpa.c's answer): its result is the answer. */
+    if (outLength < sizeof reply.Reply) {
         ops->Close(ctx, control);
         return WKN_WPA_RESOURCES;
     }
     if (reply.Reply.Result != WKN_WPA_OK) {
         ops->Close(ctx, control);
         return reply.Reply.Result;
+    }
+    if (outLength < sizeof reply) {
+        ops->Close(ctx, control);
+        return WKN_WPA_RESOURCES;
     }
 
     event = ops->Open(ctx);

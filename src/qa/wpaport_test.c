@@ -170,9 +170,10 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
         memset(&r, 0, sizeof r);
         memcpy(&req, in, sizeof req);
         if (m->openResult) {
+            /* as the doors refuse an open: the common header alone */
             r.Reply.Result = m->openResult;
             memcpy(out, &r, sizeof r);
-            *outLength = sizeof r;
+            *outLength = sizeof r.Reply;
             return 1;
         }
         m->session = 1;
@@ -430,6 +431,10 @@ static void testOpen(void)
     m.openResult = WKN_WPA_DENIED;
     CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_DENIED);
     CHECK(!link.Open && m.handleCount == 1 && m.closeCount == 1);
+    modelReset(&m);
+    m.openResult = WKN_WPA_IN_USE;
+    CHECK(WkWpaLinkOpen(&link, &modelOps, &m, 3) == WKN_WPA_IN_USE);
+    CHECK(!link.Open && m.closeCount == 1);
 
     /* An attach refused closes both handles. */
     modelReset(&m);
