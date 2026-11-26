@@ -1,9 +1,8 @@
 # wkwpasvc.exe.allow: the imports of src/build/WKWPASVC.EXE, WKWPASVC.EXE, the supplicant service (scripts/check-imports.py; the format in README.md here).
 # Drafted with check-imports.py --report from the image built from source with the run time of src/rt
-# (design record 0023), linked against the stand-in of the port's library (src/qa/wpaprog_stub.c), which
-# imports nothing. The rows the port's library itself imports (src/wpa/port; its registry, ADVAPI32 and
-# door calls) join this list when the library is linked in. Whether NT 3.1 and Windows 95 RTM export each
-# name is not read by this check (README.md here).
+# (design record 0023) and the port's library build/wpa/libwkwpa.a (src/wpa/port, mk/wpaport.mk); the
+# library's rows are those of wpacheck.exe.allow. Whether NT 3.1 and Windows 95 RTM export each name is
+# not read by this check (README.md here).
 
 advapi32.dll!AddAccessAllowedAce
 advapi32.dll!AllocateAndInitializeSid
@@ -21,8 +20,15 @@ advapi32.dll!OpenServiceA
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
 advapi32.dll!RegCreateKeyExA
-advapi32.dll!RegSetKeySecurity
+advapi32.dll!RegDeleteKeyA
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegEnumKeyExA
+advapi32.dll!RegEnumValueA
 advapi32.dll!RegisterServiceCtrlHandlerA
+advapi32.dll!RegOpenKeyExA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetKeySecurity
+advapi32.dll!RegSetValueExA
 advapi32.dll!SetSecurityDescriptorDacl
 advapi32.dll!SetServiceStatus
 advapi32.dll!StartServiceCtrlDispatcherA
@@ -33,31 +39,45 @@ kernel32.dll!CreateFileA
 kernel32.dll!CreateNamedPipeA
 kernel32.dll!CreateThread
 kernel32.dll!DeleteCriticalSection
+kernel32.dll!DeviceIoControl
 kernel32.dll!DisconnectNamedPipe
 kernel32.dll!EnterCriticalSection
 kernel32.dll!ExitProcess
 kernel32.dll!FlushFileBuffers
 kernel32.dll!FreeLibrary
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetCurrentThreadId
+kernel32.dll!GetFileAttributesA
+kernel32.dll!GetFileSize
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetProcessHeap
 kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemTime
 kernel32.dll!GetTickCount
+kernel32.dll!GetVersion
 kernel32.dll!HeapAlloc
 kernel32.dll!HeapFree
 kernel32.dll!InitializeCriticalSection
 kernel32.dll!InterlockedExchange
 kernel32.dll!LeaveCriticalSection
 kernel32.dll!LoadLibraryA
+kernel32.dll!LocalAlloc
+kernel32.dll!LocalFree
+kernel32.dll!LocalReAlloc
 kernel32.dll!PeekNamedPipe
 kernel32.dll!ReadFile
+kernel32.dll!ResetEvent
+kernel32.dll!SetConsoleCtrlHandler
 kernel32.dll!SetEvent
 kernel32.dll!SetFilePointer
+kernel32.dll!SetLastError
 kernel32.dll!Sleep
+kernel32.dll!SystemTimeToFileTime
 kernel32.dll!VirtualAlloc
 kernel32.dll!VirtualFree
 kernel32.dll!WaitForMultipleObjects
+kernel32.dll!WaitForMultipleObjectsEx
 kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
