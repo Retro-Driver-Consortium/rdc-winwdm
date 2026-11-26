@@ -19,9 +19,9 @@ Independent hardware drivers may require interrupts, DMA, memory management, bus
 
 This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
-**Contents:** [Compatibility](#compatibility) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
+**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
 
-## Compatibility
+## What works on which Windows
 
 For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is designed but not merged yet.
 
@@ -74,6 +74,8 @@ There is no installation disk. The kit comes from a release archive or from a bu
 Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 6.0 is the default. Setup installs one target-specific kernel image under the standard driver filename. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
 
 On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
+
+To uninstall, open the WINWDM group and run its Uninstall (Windows 3.x and NT 3.x, from Program Manager), or remove the kit through Control Panel, Add/Remove Programs (Explorer guests).
 
 ## Using it
 
