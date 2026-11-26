@@ -62,6 +62,8 @@ extern const unsigned short WkW120EntryCount;
 /* The private export the VxD calls once its tables are in (0042, section
  * 4.9), in no list and never registered. */
 #define WKW120_SET_REGISTERED "WkW120SetRegistered"
+/* The supplement, whose entries must have WkW120SetRegistered. */
+#define WKW120_SUPPLEMENT "WKW120.SYS"
 
 /* A name the VxD registered, as WkW120SetRegistered takes it. */
 typedef struct {

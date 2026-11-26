@@ -65,6 +65,7 @@ typedef struct {
     int Present[9];              /* per detector number */
     int Loads, Frees, Detects, Adds, Removes, Inits, SetRegistered, DetectsAtFirstAdd;
     const char *MissingName;
+    int NoSetter, FailAllocAt, Allocs, Outstanding;
     char AddModule[4][16];
     const char *AddNames[4][8];
     unsigned long AddCount[4];
@@ -79,10 +80,17 @@ static WORLD world;
 static void *tAlloc(void *c, unsigned long n)
 {
     WORLD *w = (WORLD *)c;
-    if (w->NoMemory) return NULL;
-    return calloc(1, n);
+    void *p;
+    ++w->Allocs;
+    if (w->NoMemory || w->FailAllocAt == w->Allocs) return NULL;
+    /* Not zeroed, as a heap without HEAPZEROINIT would give it: the
+     * adapter asks the VMM for zeroed memory, the core must not rely on the
+     * fake's. A byte pattern stands for what the heap held. */
+    p = malloc(n);
+    if (p) { memset(p, 0, n); ++w->Outstanding; }
+    return p;
 }
-static void tFree(void *c, void *p) { (void)c; free(p); }
+static void tFree(void *c, void *p) { WORLD *w = (WORLD *)c; if (p) { --w->Outstanding; free(p); } }
 static long tLoad(void *c, const char *f, unsigned long *m)
 {
     WORLD *w = (WORLD *)c;
@@ -105,7 +113,7 @@ static void *tResolve(void *c, unsigned long m, const char *n)
 {
     (void)c; (void)m;
     if (!strcmp(n, "WkW120Initialize")) return (void *)tInit;
-    if (!strcmp(n, "WkW120SetRegistered")) return (void *)tSetRegistered;
+    if (!strcmp(n, "WkW120SetRegistered")) return world.NoSetter ? NULL : (void *)tSetRegistered;
     if (world.MissingName && !strcmp(n, world.MissingName)) return NULL;
     return (void *)0x60000000UL;
 }
@@ -203,6 +211,27 @@ static void testBaseline(void)
     CHECK(!strcmp(world.Registered[0].Name, "NameB") && !strcmp(world.Registered[0].Module, "ntoskrnl.exe"));
     CHECK(!strcmp(world.Registered[1].Name, "NameD"));
     CHECK(!strcmp(world.Registered[2].Name, "NameH") && !strcmp(world.Registered[2].Module, "hal.dll"));
+    /* Kept: three arrays for each of the two tables and the publication. */
+    CHECK(world.Outstanding == 7);
+}
+
+/* WKW120.SYS without its setter registers nothing; a failed allocation of
+ * the publication's storage does the same. */
+static void testPublicationNeeded(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.NoSetter = 1;
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 0 && world.Inits == 0 && world.Frees == 1 && world.Outstanding == 0);
+    CHECK(world.Log && strstr(world.Log, "no WkW120SetRegistered in WKW120.SYS") != NULL);
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.FailAllocAt = 5;     /* libs, states, two detections, then the publication */
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 0 && world.Frees == 1 && world.Outstanding == 0);
 }
 
 static void testSplitName(void)
@@ -225,7 +254,7 @@ static void testInitializerFails(void)
     reset(0, 0xC0000001L);
     WkW120VxdRun(&loader, entries, 2);
     CHECK(world.Loads == 1 && world.Inits == 1 && world.Frees == 1);
-    CHECK(world.Adds == 0 && world.SetRegistered == 0);
+    CHECK(world.Adds == 0 && world.SetRegistered == 0 && world.Outstanding == 0);
     CHECK(world.Log && strstr(world.Log, "initializer of WKW120.SYS") != NULL);
 }
 
@@ -240,7 +269,7 @@ static void testRollback(void)
     world.FailAddAt = 2;       /* hal.dll's table fails */
     WkW120VxdRun(&loader, entries, 2);
     CHECK(world.Adds == 2 && world.Removes == 1 && world.Frees == 1);
-    CHECK(world.SetRegistered == 0);
+    CHECK(world.SetRegistered == 0 && world.Outstanding == 0);
     CHECK(world.Log && strstr(world.Log, "table of hal.dll") != NULL);
 }
 
@@ -320,7 +349,7 @@ static void testNoInitializer(void)
 {
     reset(0, 0xC0000001L);     /* an initializer called would fail */
     WkW120VxdRun(&loader, entriesNoInit, 1);
-    CHECK(world.Loads == 1 && world.Inits == 0 && world.Adds == 1 && world.Frees == 0);
+    CHECK(world.Loads == 1 && world.Inits == 0 && world.Adds == 1 && world.Frees == 0 && world.Outstanding == 4);  /* its fake has the setter: the publication kept too */
 }
 
 static void testNoMemory(void)
@@ -343,6 +372,7 @@ int main(void)
     testStopAfterFailure();
     testLibraries();
     testNoInitializer();
+    testPublicationNeeded();
     testNoMemory();
     if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"

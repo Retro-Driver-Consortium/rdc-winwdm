@@ -221,6 +221,31 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             wkLogWrite(loader, "WKW120: no initializer in ", libs[l].Library, WKW120_NO_NUM);
             loader->FreeLibrary(loader->Ctx, module);
             libs[l].Module = 0;
+            continue;
+        }
+        /* The supplement's lookup answers only what it is told was
+         * registered (0042, section 4.9), so WKW120.SYS without the setter
+         * registers nothing; another library's setter is optional. */
+        if (!libs[l].SetRegistered && wkEq(libs[l].Library, WKW120_SUPPLEMENT)) {
+            wkLogWrite(loader, "WKW120: no WkW120SetRegistered in ", libs[l].Library, WKW120_NO_NUM);
+            loader->FreeLibrary(loader->Ctx, module);
+            libs[l].Module = 0;
+            continue;
+        }
+        /* The publication's storage, for every name the library could
+         * register, taken before any table so that a table is never in
+         * without its publication. */
+        if (libs[l].SetRegistered) {
+            unsigned long most = 0;
+            for (e = libs[l].First; e < count; ++e)
+                if (wkEq(entries[e].Library, libs[l].Library)) most += entries[e].Count;
+            libs[l].Registered = most ? (WKW120_REGISTERED *)loader->Allocate(loader->Ctx,
+                most * sizeof(WKW120_REGISTERED)) : (WKW120_REGISTERED *)0;
+            if (most && !libs[l].Registered) {
+                wkLogWrite(loader, "WKW120: no memory for the registered names of ", libs[l].Library, WKW120_NO_NUM);
+                loader->FreeLibrary(loader->Ctx, module);
+                libs[l].Module = 0;
+            }
         }
     }
 
@@ -311,12 +336,7 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         if (!libs[l].Module || !libs[l].SetRegistered) continue;
         for (e = libs[l].First; e < count; ++e)
             if (wkEq(entries[e].Library, libs[l].Library) && states[e].Table) n += states[e].Kept;
-        if (!n) continue;
-        libs[l].Registered = (WKW120_REGISTERED *)loader->Allocate(loader->Ctx, n * sizeof(WKW120_REGISTERED));
-        if (!libs[l].Registered) {
-            wkLogWrite(loader, "WKW120: no memory for the registered names of ", libs[l].Library, WKW120_NO_NUM);
-            continue;
-        }
+        if (!n || !libs[l].Registered) continue;
         for (e = libs[l].First; e < count; ++e) {
             unsigned short k;
             if (!wkEq(entries[e].Library, libs[l].Library) || !states[e].Table) continue;
@@ -330,4 +350,21 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
         libs[l].RegisteredCount = at;
         libs[l].SetRegistered(libs[l].Registered, at);
     }
+
+    /* What no registered table needs is given back: a library with no table
+     * in is freed with its publication storage, the detections and the
+     * bookkeeping go. The arrays a table points into and the publication of
+     * a library with tables stay for the life of the system. */
+    for (l = 0; l < nLib; ++l) {
+        int any = 0;
+        for (e = libs[l].First; e < count; ++e)
+            if (wkEq(entries[e].Library, libs[l].Library) && states[e].Table) any = 1;
+        if (!any) {
+            if (libs[l].Module) loader->FreeLibrary(loader->Ctx, libs[l].Module);
+            loader->Free(loader->Ctx, libs[l].Registered);
+        }
+    }
+    for (e = 0; e < count; ++e) loader->Free(loader->Ctx, states[e].Present);
+    loader->Free(loader->Ctx, states);
+    loader->Free(loader->Ctx, libs);
 }

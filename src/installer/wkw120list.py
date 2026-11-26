@@ -234,7 +234,7 @@ def selftest():
     # The tracked native.csv: 74 ntoskrnl.exe names and 1 hal.dll name, the
     # six question-502 names flagged, and the one split name requiring its
     # partner (0041, section 7).
-    real = names()
+    real = names(NATIVE, None)
     nt = [g for g in real if g["module"] == "ntoskrnl.exe"]
     hal = [g for g in real if g["module"] == "hal.dll"]
     if len(nt) != 74 or len(hal) != 1 or hal[0]["name"] != "KeFlushWriteBuffer":

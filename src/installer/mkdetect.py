@@ -196,8 +196,10 @@ def selftest():
                 got = parse(f.read())
             if got != (row["module"], row["name"]):
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
-        if len(rows) != 75:
-            return "the list has %d detectors, not 75" % len(rows)
+        if [r["detect"] for r in rows] != list(range(1, len(rows) + 1)):
+            return "the detectors are not numbered 1 to %d" % len(rows)
+        if len(wkw120list.names(wkw120list.NATIVE, None)) != 75:
+            return "the native list has not 75 detectors"
         # An image that is not an x86 PE of one section is refused.
         path = os.path.join(t, name_of(rows[0]["detect"], rows[0]["name"]))
         with open(path, "rb") as f:

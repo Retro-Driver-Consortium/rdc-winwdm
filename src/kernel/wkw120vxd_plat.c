@@ -25,7 +25,7 @@ void WK_CDECL WkW120Debug(const char *text);
 
 /* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
  * PELDR_ERR_IMAGE_UNDEFINEDIMPORT (0039, section 2; 0041, section 5). */
-#define WKW120_HEAP_ZEROINIT 8UL
+#define WKW120_HEAP_ZEROINIT 1UL     /* VMM.H, HEAPZEROINIT */
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
 
@@ -37,17 +37,18 @@ static int wkFolderReady;
  * trailing backslash (vxd_plat.c's keepWindowsDirectory takes either); a
  * folder too long for the buffer leaves the path empty, so every load and
  * detection fails, logged, and nothing is registered. */
+static int wkFolderOk;
 static const char *wkSystemFolder(void)
 {
     const char *dir;
     char *p;
     unsigned long n = 0;
-    if (wkFolderReady) return wkFolder;
+    if (wkFolderReady) return wkFolderOk ? wkFolder : (const char *)0;
     wkFolderReady = 1;
     dir = WkW120ConfigDirectory();
-    if (!dir) return wkFolder;
+    if (!dir || !dir[0]) return (const char *)0;
     while (dir[n]) ++n;
-    if (n > sizeof(wkFolder) - 32) return wkFolder;
+    if (n > sizeof(wkFolder) - 32) return (const char *)0;
     p = wkFolder;
     while (*dir) *p++ = *dir++;
     if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
@@ -56,6 +57,7 @@ static const char *wkSystemFolder(void)
     *p++ = 'W'; *p++ = 'K'; *p++ = 'W'; *p++ = '1'; *p++ = '2'; *p++ = '0';
     *p++ = '\\';
     *p = 0;
+    wkFolderOk = 1;
     return wkFolder;
 }
 
@@ -68,26 +70,36 @@ static void wkPutNum(char **p, unsigned short number)
     for (i = n - 1; i >= 0; --i) *(*p)++ = digits[i];
 }
 
-/* A detector's file name, WKDnnnnn.SYS, after the folder. */
-static void wkDetectorPath(char *out, unsigned short number)
+/* A detector's file name, WKDnnnnn.SYS, after the folder; 0 when the folder
+ * is not known, so that nothing is loaded by a relative name. The folder is
+ * at most 224 characters, so the 280 bytes of the callers' buffers hold it
+ * with any of the names. */
+static int wkDetectorPath(char *out, unsigned short number)
 {
     const char *folder = wkSystemFolder();
     char *p = out;
+    if (!folder) return 0;
     while (*folder) *p++ = *folder++;
     *p++ = 'W'; *p++ = 'K'; *p++ = 'D';
     wkPutNum(&p, number);
     *p++ = '.'; *p++ = 'S'; *p++ = 'Y'; *p++ = 'S';
     *p = 0;
+    return 1;
 }
 
 /* The library's file name, WKW120.SYS, after the folder. */
-static void wkLibraryPath(char *out, const char *file)
+static int wkLibraryPath(char *out, const char *file)
 {
     const char *folder = wkSystemFolder();
     char *p = out;
+    unsigned long n = 0;
+    if (!folder) return 0;
+    while (file[n]) ++n;
+    if (n > 40) return 0;
     while (*folder) *p++ = *folder++;
     while (*file) *p++ = *file++;
     *p = 0;
+    return 1;
 }
 
 static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
@@ -106,7 +118,10 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 {
     char path[280];
     (void)ctx;
-    wkLibraryPath(path, file);
+    if (!wkLibraryPath(path, file)) {
+        WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
+        return -1;
+    }
     return WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
 }
 
@@ -122,7 +137,7 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
     unsigned long module = 0;
     long rc;
     (void)ctx;
-    wkDetectorPath(path, number);
+    if (!wkDetectorPath(path, number)) return 1;          /* cannot tell: kept out */
     rc = WkW120PeldrLoadModule(&module, path, 0);
     if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
     if (rc != 0) return 1;                              /* cannot tell: kept out */
