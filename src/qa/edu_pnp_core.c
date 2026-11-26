@@ -105,7 +105,7 @@ static NTSTATUS roundTrip(const WK_EDUPNP_OPS *ops, PVOID regs)
     }
     status = ops->Master(ops->Context, TRUE);
     if (!NT_SUCCESS(status)) {
-        ops->Free(ops->Context);
+        /* Not shown off either: the owner frees the buffer once it is (Free). */
         return status;
     }
     if (!transfer(ops, regs, bus, EDU_RAM, 1)) goto timeout;

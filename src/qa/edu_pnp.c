@@ -26,6 +26,7 @@ typedef struct {
     PVOID Buffer;
     PHYSICAL_ADDRESS Logical;
     ULONG BufferLength;
+    BOOLEAN MasterUnsure;          /* the last bus master change could not be read back as asked */
 } EXT;
 
 static NTSTATUS finish(PIRP irp, NTSTATUS status)
@@ -86,6 +87,7 @@ static NTSTATUS opMaster(PVOID context, BOOLEAN enable)
     if (!NT_SUCCESS(status)) return status;
     if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) != 2)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
+    e->MasterUnsure = FALSE;
     if (enable) command |= PCI_ENABLE_BUS_MASTER;
     else command &= (USHORT)~PCI_ENABLE_BUS_MASTER;
     HalSetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2);
@@ -93,9 +95,14 @@ static NTSTATUS opMaster(PVOID context, BOOLEAN enable)
     if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) != 2 ||
         ((command & PCI_ENABLE_BUS_MASTER) != 0) != (enable != FALSE)) {
         if (enable) {
+            /* Rolled back and read back: the caller keeps its buffer unless this reports off. */
             command &= (USHORT)~PCI_ENABLE_BUS_MASTER;
             HalSetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2);
+            if (HalGetBusDataByOffset(PCIConfiguration, e->Bus, e->Slot, &command, 4, 2) == 2 &&
+                !(command & PCI_ENABLE_BUS_MASTER))
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
+        e->MasterUnsure = TRUE;
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     return STATUS_SUCCESS;
@@ -118,7 +125,13 @@ static NTSTATUS opAllocate(PVOID context, ULONG length, PVOID *address, ULONG *b
     ULONG mapRegisters = 0;
     /* A buffer kept after a DMA that did not finish is given back first: mastering
      * was turned off when it was kept. */
-    if (e->Buffer) opFree(e);
+    if (e->Buffer) {
+        if (!NT_SUCCESS(opMaster(e, FALSE)) || e->MasterUnsure) {
+            DbgPrint("WKEDUPNP: bus mastering not shown off, the kept buffer stays\n");
+            return STATUS_DEVICE_BUSY;
+        }
+        opFree(e);
+    }
     RtlZeroMemory(&description, sizeof(description));
     description.Version = DEVICE_DESCRIPTION_VERSION;
     description.Master = TRUE;

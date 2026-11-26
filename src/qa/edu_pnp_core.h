@@ -41,7 +41,8 @@ typedef struct _WK_EDUPNP_OPS {
  * list, runs a DMA round trip and the device's two interrupt causes, and
  * returns STATUS_SUCCESS when each passed. Everything it took is given back
  * but a common buffer the device may still write (after a DMA that did not
- * finish, or when mastering was not shown off): Free gives it back. */
+ * finish, when mastering could not be enabled, or when it was not shown off): Free gives
+ * it back, which the owner does only once mastering is shown off. */
 NTSTATUS WkEduPnpRun(const WK_EDUPNP_OPS *ops, PCM_RESOURCE_LIST translated);
 
 #endif

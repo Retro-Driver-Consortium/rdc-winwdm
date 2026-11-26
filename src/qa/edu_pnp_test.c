@@ -421,8 +421,8 @@ int main(void)
     CHECK(m.allocated == 1 && m.freed == 1 && m.master == 0 && m.connectCalls == 0);
     balanced();
     CHECK(run(FAIL_MASTER, list) == STATUS_DEVICE_CONFIGURATION_ERROR);
-    CHECK(m.allocated == 1 && m.freed == 1 && m.connectCalls == 0);
-    balanced();
+    CHECK(m.allocated == 1 && m.freed == 0 && m.connectCalls == 0);   /* kept for the owner to free */
+    CHECK(m.unmapped == 1 && m.mastered == 0);
 
     /* Mastering not shown off after a good transfer: the buffer is kept, nothing connected. */
     CHECK(run(FAIL_MASTER_OFF, list) == STATUS_DEVICE_CONFIGURATION_ERROR);
