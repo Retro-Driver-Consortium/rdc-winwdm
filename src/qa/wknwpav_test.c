@@ -641,8 +641,11 @@ static void reprobe_test(void)
     CALL c; WKN_WPA_LIST_REPLY *r = (void *)c.out; WKN_WPA_ADAPTER *a = (void *)(r + 1);
     CHECK(WkvInit()); fail_current = 1; wireless = 4; bind_adapter(0); CHECK(bind_status == 0);
     list(&c, 8); CHECK(r->Total == 1 && a->Wireless == WKN_WPA_UNKNOWN);
-    open_session(1, 0, WKN_WPA_NDIS);
+    events(); open_session(1, 0, WKN_WPA_NDIS);
     fail_current = 0; wireless = 1;
+    /* List does not wait: it answers what is known and asks again. */
+    request_mode = 1; list(&c, 8); CHECK(r->Total == 1 && a->Wireless == WKN_WPA_UNKNOWN);
+    events(); complete(npending - 1, 0); complete(npending - 1, 0); request_mode = 0;
     list(&c, 8); CHECK(r->Total == 1 && a->Wireless == WKN_WPA_YES && !memcmp(a->Current, current, 6));
     attach(2, open_session(1, 0, 0), 0); finish_session();
 }

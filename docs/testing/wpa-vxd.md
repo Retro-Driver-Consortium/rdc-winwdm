@@ -9,7 +9,7 @@ What was run for `WKNWPA.VXD` (design record 0036, section 3.3, "The VxD transpo
 - `src/ndis/wknwpav.c` and `wknwpav.h`: an NDIS 3.1 protocol of the Windows 98 DDK's packet sample's form (`src/net/ndis3/packet`, read for facts only), bound to 802.3 adapters that answer `OID_802_11_BSSID` or `OID_802_11_SSID`, with the controls of `src/include/wknwpaif.h` through `W32_DEVICEIOCONTROL` on `\\.\WKNWPA.VXD`; the session's rules are `src/ndis/wknwpa.c`'s.
 - `src/ndis/wknwpavx.asm`: the descriptor block (VMM.INC's `VxD_Desc_Block`, `PROTOCOL_Init_Order` of NETVXD.INC), the control procedure, the callbacks of the global event and the time-outs, and the calls of the VMM and of NDIS.VXD by `int 20h`, NDIS.VXD's numbers being their places in NDIS.INC's service table.
 - `src/ndis/wknwpa.inf`: the protocol's INF for the Network Control Panel, of the form of the sample's `VPACKET.INF`, its strings drafts.
-- The binding asks, one at a time, its permanent address, `OID_802_11_BSSID` (then `OID_802_11_SSID` whenever the first does not show an 802.11 adapter), its current address and name, sets its look-ahead to 512 bytes and its packet filter to directed frames; an adapter that answers "not supported" to both 802.11 OIDs, or refuses the look-ahead or the filter, is not bound. A frame not whole in the look-ahead is counted lost (`WkWpaLost`). A current address or an 802.11 answer the binding could not get while it bound is asked again by the next List or Open. A session given back to a new binding takes that binding's reset admission.
+- The binding asks, one at a time, its permanent address, `OID_802_11_BSSID` (then `OID_802_11_SSID` whenever the first does not show an 802.11 adapter), its current address and name, sets its look-ahead to 512 bytes and its packet filter to directed frames; an adapter that answers "not supported" to both 802.11 OIDs, or refuses the look-ahead or the filter, is not bound. A frame not whole in the look-ahead is counted lost (`WkWpaLost`). A current address or an 802.11 answer the binding could not get while it bound is asked again after the next List or Open, by the door itself: neither waits for the answer, which the List after it shows. A session given back to a new binding takes that binding's reset admission.
 - Every completion, receive, status and unbind handler only updates the records with interrupts off and schedules the door's global event (the bind handler also opens the adapter, with interrupts on); semaphores are signalled (`Signal_Semaphore_No_Switch`), held requests given and records freed by that event or by a control's own thread. NDIS is never called with interrupts off.
 - A request held behind the send fence whose caller timed out is never given to NDIS afterwards; one already with NDIS is kept until NDIS completes it. A held request whose turn comes after a reset or a withdrawal is answered "resetting" or "withdrawn", not given.
 
@@ -27,7 +27,7 @@ The door's C and the session's over a model NDIS.VXD and VMM: a model lock that 
 
 ```
 make build/wknwpav_test && ./build/wknwpav_test
-wknwpav_test: 12079 checks, 0 failures
+wknwpav_test: 11721 checks, 0 failures
 ```
 
 WSL gcc, `-Wall -Wextra -Werror -pthread`.
@@ -37,7 +37,7 @@ WSL gcc, `-Wall -Wextra -Werror -pthread`.
 `make wpavxd-alter`: each copy changes one rule of `wknwpav.c` in a copy of `src/ndis` and must fail the test.
 
 ```
-wknwpav_alter: 27 altered copies, 27 caught
+wknwpav_alter: 28 altered copies, 28 caught
 ```
 
 ## Build and imports

@@ -102,6 +102,9 @@ enum { B_FREE, B_OPENING, B_OPENED, B_SETUP, B_LIVE, B_CLOSING };
  * permanent address, whether it is an 802.11 adapter, its current address
  * and name, its look-ahead and its filter. */
 enum { S_PERMANENT, S_BSSID, S_SSID, S_CURRENT, S_DESCRIPTION, S_LOOKAHEAD, S_FILTER, S_DONE, S_FAIL };
+/* What a live binding asks again (section 3.3, "List": unknown is asked
+ * again later), from drain, with no caller waiting on it. */
+enum { P_NONE, P_CURRENT, P_BSSID, P_SSID };
 
 typedef struct {
     int State;
@@ -120,6 +123,8 @@ typedef struct {
     char Description[WKN_WPA_DESCRIPTION];
     int Session;                         /* index + 1, 0 when none */
     int InReset, ResetDead;              /* a failed reset: closed until a new binding */
+    int Probe, ProbeOut;                 /* the step asked again (P_), and whether it is with NDIS */
+    unsigned long ProbeFirst;            /* the BSSID's answer while the SSID is asked again */
 } BINDING;
 
 typedef struct {
@@ -271,6 +276,33 @@ static void requestSettledLocked(OP *op, WKV_STATUS status)
         return;
     }
     if (op->Kind == OP_PROBE) {
+        BINDING *b = &bindings[op->Binding];
+        unsigned long done = op->Done < op->Length ? op->Done : op->Length, w;
+        b->ProbeOut = 0;
+        if (b->State == B_LIVE && b->Probe == P_CURRENT) {
+            if (status == WKN_SUCCESS && done == 6) {
+                copy(b->Current, op->Data, 6);
+                b->CurrentKnown = 1;
+            }
+            b->Probe = b->Wireless == WKN_WPA_UNKNOWN ? P_BSSID : P_NONE;
+        } else if (b->State == B_LIVE && b->Probe == P_BSSID) {
+            w = WkWpaWireless(WKN_OID_802_11_BSSID, status, op->Done);
+            if (w == WKN_WPA_YES) {
+                b->Wireless = w;
+                b->Probe = P_NONE;
+            } else {
+                b->ProbeFirst = w;
+                b->Probe = P_SSID;
+            }
+        } else if (b->State == B_LIVE && b->Probe == P_SSID) {
+            w = WkWpaWireless(WKN_OID_802_11_SSID, status, op->Done);
+            if (w == WKN_WPA_NO && b->ProbeFirst != WKN_WPA_NO) w = WKN_WPA_UNKNOWN;
+            b->Wireless = w;
+            b->Probe = P_NONE;
+        } else {
+            b->Probe = P_NONE;
+        }
+        if (b->Probe != P_NONE) b->Work = 1;
         finishLocked(op, WKN_WPA_NDIS);
         return;
     }
@@ -530,6 +562,29 @@ static void bindStep(int index)
         issueRequest(index, op);
         return;
     }
+    if (b->State == B_LIVE && b->Probe != P_NONE && !b->ProbeOut) {
+        unsigned long oid = b->Probe == P_CURRENT ? WKN_OID_802_3_CURRENT_ADDRESS :
+                            b->Probe == P_BSSID ? WKN_OID_802_11_BSSID : WKN_OID_802_11_SSID;
+        unsigned long length = b->Probe == P_SSID ? 36 : 6;
+        b->ProbeOut = 1;
+        WkvUnlock(flags);
+        op = newOp(OP_PROBE, length);
+        flags = WkvLock();
+        if (!op || b->State != B_LIVE) {
+            b->ProbeOut = 0;
+            b->Probe = P_NONE;                /* asked again by the next List or Open */
+            WkvUnlock(flags);
+            if (op) WkvHeapFree(op, 0);
+            return;
+        }
+        op->Binding = index;
+        fillRequest(op, 0, oid);
+        ++b->Calls;
+        outAddLocked(b, op);
+        WkvUnlock(flags);
+        issueRequest(index, op);
+        return;
+    }
     /* Closing: once nothing of it is with NDIS or inside a call. */
     if (b->State == B_CLOSING && !b->CloseIssued && !b->Out && !b->Calls) {
         b->CloseIssued = 1;
@@ -540,14 +595,14 @@ static void bindStep(int index)
     }
     if (b->State == B_CLOSING && b->CloseDone) {
         int bound = b->Bound;
-        context = bound ? b->UnbindContext : b->BindContext;
+        WKV_HANDLE unbind = b->UnbindContext;  /* read before the slot may be taken again */
+        context = bound ? unbind : b->BindContext;
         st = b->Failure;
         b->State = B_FREE;
         WkvUnlock(flags);
         if (bound) {
             NdisCompleteUnbindAdapter(context, WKN_SUCCESS);
         } else {
-            WKV_HANDLE unbind = b->UnbindContext;
             NdisCompleteBindAdapter(context, st, 0);
             if (unbind) NdisCompleteUnbindAdapter(unbind, WKN_SUCCESS);
         }
@@ -895,88 +950,24 @@ static unsigned long reply(void *out, unsigned long result, unsigned long ndis, 
     return length;
 }
 
-static unsigned long settledOf(WAITER *w, OP *op, int *mine);
-
-/* One query of the door's own on a live binding, from a control's thread,
- * blocking as a session's does: the status, the answer into data (length
- * bytes at most) and *done; WKN_FAILURE when it could not be asked or its
- * time ran out. */
-static WKV_STATUS probe(int index, unsigned long number, unsigned long oid, void *data, unsigned long length,
-    unsigned long *done)
-{
-    WAITER w;
-    OP *op = newOp(OP_PROBE, length);
-    WKV_STATUS st = WKN_FAILURE;
-    unsigned long flags;
-    int mine, given = 0;
-    *done = 0;
-    if (!op) return WKN_RESOURCES;
-    if (!newWaiter(&w)) {
-        WkvHeapFree(op, 0);
-        return WKN_RESOURCES;
-    }
-    fillRequest(op, 0, oid);
-    flags = WkvLock();
-    if (bindings[index].State == B_LIVE && bindings[index].Number == number && !bindings[index].InReset &&
-        !bindings[index].ResetDead) {
-        op->Binding = index;
-        op->Waiter = &w;
-        ++bindings[index].Calls;
-        outAddLocked(&bindings[index], op);
-        given = 1;
-    }
-    WkvUnlock(flags);
-    if (!given) {
-        WkvDestroySemaphore(w.Semaphore);
-        WkvHeapFree(op, 0);
-        return WKN_FAILURE;
-    }
-    issueRequest(index, op);
-    block(&w, WKN_WPA_VXD_TIMEOUT_MS);
-    WkvDestroySemaphore(w.Semaphore);
-    settledOf(&w, op, &mine);
-    if (!mine) return WKN_FAILURE;
-    st = op->Status;
-    *done = op->Done < length ? op->Done : length;
-    copy(data, op->Data, *done);
-    freeOp(op);
-    return st;
-}
-
-/* What a binding could not tell while it bound, its current address and
- * whether it is an 802.11 adapter, asked again (section 3.3, "List": unknown
- * is asked again later). */
+/* What a live binding could not tell while it bound, its current address
+ * and whether it is an 802.11 adapter, asked again: started here, given by
+ * drain, its answer taken by requestSettledLocked; this call does not wait. */
 static void reprobe(void)
 {
+    unsigned long flags = WkvLock();
     int i;
     for (i = 0; i < BINDINGS; ++i) {
-        unsigned char answer[36];
-        unsigned long flags = WkvLock(), number = bindings[i].Number, done, w = WKN_WPA_YES;
-        int live = bindings[i].State == B_LIVE, current = live && !bindings[i].CurrentKnown;
-        int wireless = live && bindings[i].Wireless == WKN_WPA_UNKNOWN;
-        WkvUnlock(flags);
-        if (current && probe(i, number, WKN_OID_802_3_CURRENT_ADDRESS, answer, 6, &done) == WKN_SUCCESS && done == 6) {
-            flags = WkvLock();
-            if (bindings[i].State == B_LIVE && bindings[i].Number == number) {
-                copy(bindings[i].Current, answer, 6);
-                bindings[i].CurrentKnown = 1;
-            }
-            WkvUnlock(flags);
-        }
-        if (wireless) {
-            WKV_STATUS st = probe(i, number, WKN_OID_802_11_BSSID, answer, 6, &done);
-            w = WkWpaWireless(WKN_OID_802_11_BSSID, st, done);
-            if (w != WKN_WPA_YES) {
-                unsigned long first = w;
-                st = probe(i, number, WKN_OID_802_11_SSID, answer, 36, &done);
-                w = WkWpaWireless(WKN_OID_802_11_SSID, st, done);
-                if (w == WKN_WPA_NO && first != WKN_WPA_NO) w = WKN_WPA_UNKNOWN;
-            }
-            flags = WkvLock();
-            if (bindings[i].State == B_LIVE && bindings[i].Number == number) bindings[i].Wireless = w;
-            WkvUnlock(flags);
+        BINDING *b = &bindings[i];
+        if (b->State != B_LIVE || b->Probe != P_NONE || b->InReset || b->ResetDead) continue;
+        if (!b->CurrentKnown) b->Probe = P_CURRENT;
+        else if (b->Wireless == WKN_WPA_UNKNOWN) b->Probe = P_BSSID;
+        if (b->Probe != P_NONE) {
+            b->Work = 1;
+            kickLocked();
         }
     }
+    WkvUnlock(flags);
 }
 
 static unsigned long doList(const WKV_DIOC *p, void *out, unsigned long room)
