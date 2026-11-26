@@ -25,6 +25,12 @@
  * its own memory, made ready by IoInitializeIrp before each use, so that none
  * is freed by IoFreeIrp after a reuse.
  *
+ * It says what it did, a line at a time, on QEMU's debug console (port E9h,
+ * the isa-debugcon the rigs give every guest), written directly so that it
+ * needs no import: its start, each URB that fails and how, the configuration
+ * it found and chose, and its initialization's result, so that a reading
+ * that does not start says where.
+ *
  * What usb-net needs (QEMU's hw/usb/dev-network.c, read for facts): a bulk
  * OUT transfer whose length is a multiple of 64 is taken as unfinished, so a
  * frame of such a length is sent one byte longer (the receiver reads the
@@ -44,6 +50,7 @@
 #include <usbdlib.h>
 #include <usbioctl.h>
 #include "wkwlpure.h"
+#include "../../kernel/wkcc.h"
 
 #define WKWL_TAG        'LWKW'
 #define WKWL_RX         4
@@ -104,6 +111,20 @@ static void copy(PVOID dst, const VOID *src, ULONG n)
     while (n--) *d++ = *s++;
 }
 
+/* A line on the debug console: "WKWLTEST: <what> <value in hexadecimal>". */
+static void say(const char *what, ULONG value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    static const char prefix[] = "WKWLTEST: ";
+    const char *p = prefix;
+    int bit;
+    while (*p) WkCcOutByte(0xE9, (UCHAR)*p++);
+    while (*what) WkCcOutByte(0xE9, (UCHAR)*what++);
+    WkCcOutByte(0xE9, (UCHAR)' ');
+    for (bit = 28; bit >= 0; bit -= 4) WkCcOutByte(0xE9, (UCHAR)digits[(value >> bit) & 15]);
+    WkCcOutByte(0xE9, (UCHAR)10);
+}
+
 /* ----- USB ----- */
 
 static NTSTATUS syncDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
@@ -144,6 +165,11 @@ static NTSTATUS callUsb(WKWL_ADAPTER *a, PURB urb)
     }
     st = irp->IoStatus.Status;
     NdisFreeMemory(irp, IoSizeOfIrp(a->StackSize), 0);
+    if (!NT_SUCCESS(st) || !USBD_SUCCESS(urb->UrbHeader.Status)) {
+        say("urb failed, function", urb->UrbHeader.Function);
+        say("  irp status", (ULONG)st);
+        say("  urb status", (ULONG)urb->UrbHeader.Status);
+    }
     if (NT_SUCCESS(st) && !USBD_SUCCESS(urb->UrbHeader.Status)) st = STATUS_UNSUCCESSFUL;
     return st;
 }
@@ -274,6 +300,7 @@ static NTSTATUS selectCdc(WKWL_ADAPTER *a, PUSB_CONFIGURATION_DESCRIPTOR cd, con
     st = callUsb(a, urb);
     config = urb->UrbSelectConfiguration.ConfigurationHandle;
     NdisFreeMemory(urb, size, 0);
+    say("select configuration", (ULONG)st);
     if (!NT_SUCCESS(st) || f->DataSetting == 0) {
         return NT_SUCCESS(st) ? STATUS_DEVICE_CONFIGURATION_ERROR : st;
     }
@@ -284,10 +311,17 @@ static NTSTATUS selectCdc(WKWL_ADAPTER *a, PUSB_CONFIGURATION_DESCRIPTOR cd, con
     zero(urb, size);
     UsbBuildSelectInterfaceRequest(urb, (USHORT)size, config, f->Data, f->DataSetting);
     in = &urb->UrbSelectInterface.Interface;
+    /* The macro leaves the interface's length at zero, which Windows 2000's
+     * USBD refuses with STATUS_BUFFER_TOO_SMALL (the 2000 DDK's usbdlib.h;
+     * read on the rig, docs/testing/wpa-test-miniport.md). */
+    in->Length = (USHORT)GET_USBD_INTERFACE_SIZE(2);
     in->NumberOfPipes = 2;
     for (i = 0; i < 2; ++i) in->Pipes[i].MaximumTransferSize = WKWL_PIPE_MAX;
     st = callUsb(a, urb);
+    say("select interface, data interface and setting", ((ULONG)f->Data << 8) | f->DataSetting);
+    say("  status", (ULONG)st);
     if (NT_SUCCESS(st)) {
+        say("  pipes", in->NumberOfPipes);
         for (i = 0; i < in->NumberOfPipes && i < 2; ++i) {
             if (in->Pipes[i].PipeType != UsbdPipeTypeBulk) continue;
             if (in->Pipes[i].EndpointAddress & 0x80) a->In = in->Pipes[i].PipeHandle;
@@ -308,13 +342,16 @@ static NTSTATUS startUsb(WKWL_ADAPTER *a, UCHAR mac[6])
     NTSTATUS st = getDescriptor(a, USB_DEVICE_DESCRIPTOR_TYPE, 0, 0, &dd, sizeof(dd), &got);
     if (!NT_SUCCESS(st)) return st;
     if (got < sizeof(dd)) return STATUS_DEVICE_DATA_ERROR;
+    say("configurations", dd.bNumConfigurations);
     for (i = 0; i < dd.bNumConfigurations; ++i) {
         st = getDescriptor(a, USB_CONFIGURATION_DESCRIPTOR_TYPE, (UCHAR)i, 0, a->Config, 9, &got);
         if (!NT_SUCCESS(st) || got < 9) continue;
         total = a->Config[2] | (a->Config[3] << 8);
         if (total < 9 || total > sizeof(a->Config)) continue;
         st = getDescriptor(a, USB_CONFIGURATION_DESCRIPTOR_TYPE, (UCHAR)i, 0, a->Config, total, &got);
+        say("configuration index and length", (i << 16) | total);
         if (!NT_SUCCESS(st) || got < total || !findCdc(a->Config, total, &f)) continue;
+        say("  CDC Ethernet, control and data interfaces", ((ULONG)f.Control << 8) | f.Data);
         if (!readMac(a, f.MacString, mac)) {
             /* A locally administered address: 02, then "WKWL", then 00. */
             static const UCHAR fallback[6] = { 0x02, 0x57, 0x4B, 0x57, 0x4C, 0x00 };
@@ -588,6 +625,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     ULONG join, i;
     NTSTATUS st;
     *openError = NDIS_STATUS_SUCCESS;
+    say("initialize, media offered", mediaCount);
     for (i = 0; i < mediaCount && media[i] != NdisMedium802_3; ++i) {
     }
     if (i == mediaCount) return NDIS_STATUS_UNSUPPORTED_MEDIA;
@@ -598,6 +636,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT | NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT,
                          NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
+    say("initialize, the device below", (ULONG)a->Next);
     if (!a->Next) {
         release(a, FALSE);
         return NDIS_STATUS_FAILURE;
@@ -605,6 +644,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     a->StackSize = a->Next->StackSize;
     join = autoJoin(wrapperContext);
     st = startUsb(a, mac);
+    say("usb started", (ULONG)st);
     if (!NT_SUCCESS(st)) {
         release(a, FALSE);
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
@@ -634,6 +674,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     a->TimerSet = TRUE;
     NdisReleaseSpinLock(&a->Lock);
     NdisMSetTimer(&a->Timer, 500);
+    say("initialized, AutoJoin", join);
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -842,6 +883,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     c.SetInformationHandler = set;
     c.TransferDataHandler = transfer;
     st = NdisMRegisterMiniport(wrapper, &c, sizeof(c));
+    say("registered", (ULONG)st);
     if (st != NDIS_STATUS_SUCCESS) {
         NdisTerminateWrapper(wrapper, NULL);
         return STATUS_UNSUCCESSFUL;
