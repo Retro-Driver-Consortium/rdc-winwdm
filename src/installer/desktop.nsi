@@ -8,6 +8,7 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+Var HostMade
 !ifdef WITH_NDIS
 !include "Sections.nsh"
 Var NdisStarted
@@ -155,10 +156,29 @@ Section "WDM software driver and WINWDM Info"
     File "../build/STREAM.SYS"
     SetOutPath "$INSTDIR"
     IfErrors failed
-    ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
+    ; The host's service, so that a package that needs Services\WDMHOST (as
+    ; rdc-usb-windows does) can install over this kit. A service this kit
+    ; made is marked in the ARP key, so only it is removed on rollback or
+    ; uninstall; a service already there is left as found and not marked.
+    ; HostMade says whether this run made it; a mark left by an earlier run
+    ; is taken away first, so a retry never takes a found service as its own.
+    StrCpy $HostMade "0"
+    DeleteRegValue HKLM "${ARP}" "HostService"
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host register' $0
     IfErrors failed
-    StrCmp $0 0 +2
+    StrCmp $0 0 host_service_made
+    StrCmp $0 1 host_service_kept
       Goto failed
+  host_service_made:
+    StrCpy $HostMade "1"
+    WriteRegStr HKLM "${ARP}" "HostService" "1"
+    IfErrors rollback
+  host_service_kept:
+    ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
+    IfErrors rollback
+    StrCmp $0 0 +2
+      Goto rollback
   ${Else}
     !insertmacro TargetDriver WIN3 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
@@ -185,6 +205,16 @@ Section "WDM software driver and WINWDM Info"
   Goto finished
   rollback:
     Delete "$DESKTOP\WINWDM Info.lnk"
+    ${If} ${IsNT}
+      ; Remove the host service this run made, whether or not its mark was
+      ; written, before the kit's files go. A service that was already there
+      ; is left, as is the file beside it.
+      StrCmp $HostMade "1" 0 rollback_host_kept
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+      StrCmp $0 0 rollback_host_kept
+        Abort "The host service could not be removed. Driver files were retained."
+      rollback_host_kept:
+    ${EndIf}
     DeleteRegKey HKLM "${ARP}"
     ${If} ${IsNT}
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
@@ -671,6 +701,19 @@ Section "Uninstall"
   ${EndIf}
 !endif
   ${If} ${IsNT}
+    ; Remove the host service this kit marked as its own, before its files
+    ; go. A service another install made is left, as is the file beside it.
+    ClearErrors
+    ReadRegStr $9 HKLM "${ARP}" "HostService"
+    IfErrors host_removed
+    StrCmp $9 "1" 0 host_removed
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" host unregister' $0
+    IfErrors host_keep
+    StrCmp $0 0 host_removed
+    host_keep:
+      Abort "The host service could not be removed. The kit was retained."
+    host_removed:
     ClearErrors
     ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
     IfErrors keep

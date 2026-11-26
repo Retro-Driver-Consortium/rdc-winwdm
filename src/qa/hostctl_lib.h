@@ -419,4 +419,112 @@ static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
     }
 }
 
+/* The operations behind HcHostInstall, HcHostRegister and
+ * HcHostUnregister: the copy and removal of the host's image and the
+ * Service Control Manager calls. copy copies the image into DRIVERS,
+ * replacing a file already there, as install's CopyFile does; remove deletes
+ * it, a delete delayed to the next reboot when the file is in use
+ * (DeleteFile, then MoveFileEx MOVEFILE_DELAY_UNTIL_REBOOT); open opens the
+ * local Service Control Manager into *out; create makes the WDMHOST service
+ * with install's values and returns 1 when it made it, 0 when a service of
+ * the name is already there, -1 on another failure; stop asks the service
+ * to stop and its answer is not the call's; delete removes the service and
+ * returns 1 when it is gone or was not there, 0 when it cannot be removed;
+ * close closes a handle made by open. */
+typedef struct {
+    void *context;
+    int (*copy)(void *context, const char *from, const char *to);
+    int (*remove)(void *context, const char *path);
+    int (*open)(void *context, void **out);
+    int (*create)(void *context, void *scm);
+    int (*stop)(void *context, void *scm);
+    int (*deleteService)(void *context, void *scm);
+    void (*close)(void *context, void *handle);
+} HcHost;
+
+#define HC_HOST_NAME "WDMHOST.SYS"
+#define HC_HOST_CREATED 0    /* the service was made by this call */
+#define HC_HOST_PRESENT 1    /* a service of the name was already there, left as found */
+#define HC_HOST_FAILED  2    /* the copy or the manager failed */
+
+/* The exit code HOSTCTL host register returns for a registration result, so
+ * the command and its host test share the one mapping: 0 made the service,
+ * 1 found it already there, 2 failed. */
+static int HcHostExit(int result)
+{
+    return result == HC_HOST_CREATED ? 0 : result == HC_HOST_PRESENT ? 1 : 2;
+}
+
+/* Installs the WDMHOST driver host as HOSTCTL install always did: the image
+ * is copied from SOURCE_DIR into DRIVERS, replacing a file already there,
+ * and the service is made through the manager, a kernel driver, demand
+ * start, with install's values. The result is HC_HOST_CREATED when this
+ * call made the service, HC_HOST_PRESENT when a service of the name was
+ * already there and is left as found, HC_HOST_FAILED otherwise. Both
+ * folders are given with no trailing backslash. */
+static int HcHostInstall(const HcHost *ops, const char *drivers, const char *sourceDir)
+{
+    char from[HC_PATH_CAP], dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int result;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME) || !hcJoin(from, sourceDir, HC_HOST_NAME))
+        return HC_HOST_FAILED;
+    if (!ops->copy(ops->context, from, dest)) return HC_HOST_FAILED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_FAILED;
+    result = ops->create(ops->context, scm);
+    ops->close(ops->context, scm);
+    return result == 1 ? HC_HOST_CREATED : result == 0 ? HC_HOST_PRESENT : HC_HOST_FAILED;
+}
+
+/* Registers the WDMHOST driver host alone: the service is made or found
+ * through the manager first, and only a service this call made gets the
+ * image copied from SOURCE_DIR into DRIVERS. A service of the name already
+ * there leaves the image and the service as they are; a copy that fails
+ * after the service is made takes the service back. The result is
+ * HC_HOST_CREATED when this call made the service, HC_HOST_PRESENT when a
+ * service of the name was already there and is left as found, HC_HOST_FAILED
+ * otherwise. Both folders are given with no trailing backslash. */
+static int HcHostRegister(const HcHost *ops, const char *drivers, const char *sourceDir)
+{
+    char from[HC_PATH_CAP], dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int result;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME) || !hcJoin(from, sourceDir, HC_HOST_NAME))
+        return HC_HOST_FAILED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_FAILED;
+    result = ops->create(ops->context, scm);
+    if (result == 0) { ops->close(ops->context, scm); return HC_HOST_PRESENT; }
+    if (result < 0) { ops->close(ops->context, scm); return HC_HOST_FAILED; }
+    if (!ops->copy(ops->context, from, dest)) {
+        ops->deleteService(ops->context, scm);      /* take back the service this call made */
+        ops->close(ops->context, scm);
+        return HC_HOST_FAILED;
+    }
+    ops->close(ops->context, scm);
+    return HC_HOST_CREATED;
+}
+
+#define HC_HOST_REMOVED 0    /* the service was deleted and the image removed */
+#define HC_HOST_REFUSED 1    /* the service or the image could not be removed */
+
+/* Unregisters the WDMHOST driver host: the service is asked to stop and
+ * then deleted, and the image in DRIVERS is removed. A service or an image
+ * that cannot be removed refuses the whole call (HC_HOST_REFUSED); the
+ * manager not being opened fails it the same way. Otherwise the image is
+ * removed and HC_HOST_REMOVED is returned. */
+static int HcHostUnregister(const HcHost *ops, const char *drivers)
+{
+    char dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int removed;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME)) return HC_HOST_REFUSED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_REFUSED;
+    ops->stop(ops->context, scm);               /* best effort */
+    removed = ops->deleteService(ops->context, scm);
+    ops->close(ops->context, scm);
+    if (!removed) return HC_HOST_REFUSED;
+    if (!ops->remove(ops->context, dest)) return HC_HOST_REFUSED;   /* the image could not be removed */
+    return HC_HOST_REMOVED;
+}
+
 #endif
