@@ -28,6 +28,9 @@ for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
 # The NT 3.x wizard's optional NDIS component copies these from its own folder
 # (design record 0031, section 3.5); desktop.nsi carries its own inside it.
 outputs += [Path("NT3") / name for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF")]
+# The wizard's WPA component copies these from its own folder too (record
+# 0036, section 3.13); build_gui.py stages them beside NT3's SETUP.EXE.
+outputs += [Path("NT3") / name for name in ("WKWPA.EXE", "WKWPASVC.EXE")]
 outputs.append(Path("DESKTOP/SETUP.EXE"))
 outputs.append(Path("AUDIO/PORTCLS.SYS"))
 outputs.append(Path("AUDIO/KS.SYS"))
