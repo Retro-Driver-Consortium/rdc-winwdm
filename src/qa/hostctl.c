@@ -667,10 +667,10 @@ static void inuseCloseKeys(void *context)
     if (k->service) { RegCloseKey(k->service); k->service = NULL; }
 }
 
-/* HOSTCTL ndis51 inuse: whether any service under System\CurrentControlSet\
- * Services is still adopted through the NDIS 5.1 loader stubs (record 0044,
- * section 3.4; question 466). Exit 0 when none is left, 1 when one or more
- * remain (each name printed), 2 when a key or value could not be read. The
+/* HOSTCTL ndis51 inuse: whether any service under System\CurrentControlSet\Services
+ * is still adopted through the NDIS 5.1 loader stubs (record 0044, section
+ * 3.4; question 466). Exit 0 when none is left, 1 when one or more remain
+ * (each name printed), 2 when a key or value could not be read. The
  * uninstaller runs it before deleting the stubs, since NSIS's EnumRegKey
  * cannot tell a clean end of the services from a failure. */
 static int ndis51InUse(void)
