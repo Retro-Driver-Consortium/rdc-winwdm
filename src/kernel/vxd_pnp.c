@@ -452,10 +452,7 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         name[n] = 0;
         image->Driver = WkIoCreateDriver(name);
     }
-    if (!image->Driver) {
-        image->EntryStatus = STATUS_INSUFFICIENT_RESOURCES;
-        return image;
-    }
+    if (!image->Driver) return refuse(image, STATUS_INSUFFICIENT_RESOURCES);
     image->Driver->DriverStart = image->Base;
     image->Driver->DriverSize = image->Size;
     image->Driver->DriverInit = (PDRIVER_INITIALIZE)entry;

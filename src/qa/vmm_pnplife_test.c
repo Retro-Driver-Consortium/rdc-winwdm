@@ -145,6 +145,8 @@ unsigned long WkFileOpen(const char *path)
     if (!strcmp(path, tail)) return 7;
     /* One more with no structured exceptions, not loaded before (step 8). */
     if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\plain.sys")) return 7;
+    /* Plain images for the allocation case, one name for each attempt. */
+    if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\nomem", 33)) return 7;
     /* One whose headers the load check cannot walk (step 8). */
     if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\badimg.sys")) return 9;
     /* Those that store at FS:[0]. */
@@ -197,6 +199,8 @@ int WkSehIsCovered(unsigned long pages) { return pages >= 100 && pages < 100 + H
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 static UCHAR imageBytes[4096];
 static int maps, unmaps;
+/* When set, the allocation of that number after the next mapping fails. */
+static int failAfterMap;
 static ULONG lastHandle, lastUnmapped;
 /* vxd_loader.c's: an image mapped and not run given back. */
 VOID WkLoaderUnmap(ULONG pageHandle)
@@ -211,6 +215,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
 {
     (void)file; (void)size; (void)note; (void)context;
     ++maps;
+    if (failAfterMap) { poolFailAt = failAfterMap; failAfterMap = 0; }
     *base = imageBytes;
     *handle = lastHandle = 100 + (ULONG)maps;
     if (lastHandle < 100 + HANDLES) coveredHandles[lastHandle - 100] = sehCovered;
@@ -1409,6 +1414,36 @@ int main(void)
         sehNarrowed = sehCovered = 0;
         driverFile = "model.sys";
         allowExceptions = NULL;
+    }
+    /* An image mapped whose driver object cannot be made is given back too,
+     * and not mapped again: the first and the second allocation after the
+     * map, the driver object and its name (vxd_hio.c, WkIoCreateDriver). */
+    {
+        static char name[] = "nomem0.sys";
+        char id[] = "PCI\\VEN_1234&DEV_0073\\0";
+        int n, given = 0;
+        for (n = 1; n <= 2; ++n) {
+            WK_DEVNODE s;
+            int entriesBefore = entries, mapsBefore = maps, unmapsBefore = unmaps;
+            id[sizeof(id) - 2] = name[5] = (char)('0' + n);
+            s = newDevnode(id, 0);
+            driverFile = name;
+            failAfterMap = n;
+            WkPnpNewDevnode(s, WK_DLVXD_LOAD_DEVLOADER);
+            config_(s, WK_CONFIG_START, 0);
+            drain();
+            poolFailAt = failAfterMap = 0;
+            CHECK(entries == entriesBefore && maps == mapsBefore + 1);
+            if (maps != mapsBefore) {
+                ++given;
+                CHECK(unmaps == unmapsBefore + 1 && lastUnmapped == lastHandle);
+                config_(s, WK_CONFIG_START, 0);
+                drain();
+                CHECK(maps == mapsBefore + 1 && entries == entriesBefore);
+            }
+        }
+        CHECK(given == 2);
+        driverFile = "model.sys";
     }
     removals[0] = 0;
     strcpy(removals, "cr");
