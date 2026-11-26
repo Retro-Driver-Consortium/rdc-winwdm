@@ -33,29 +33,19 @@ KIRQL WkSvcLock(VOID)
 }
 VOID WkSvcUnlock(KIRQL old) { KeReleaseSpinLock(&svcLock, old); }
 
-/* The security descriptor cache's memory and lock (kernel/wdmsd.c):
- * nonpaged pool, and a fast mutex of the host's, made ready once by the
- * first caller while any other waits for it (sdState 0, 1 being made, 2
- * ready); the cache is used at PASSIVE_LEVEL only. */
+/* The cache is used at PASSIVE_LEVEL. Initialize its mutex at host start,
+ * before any hosted driver can enter the cache. */
 static FAST_MUTEX sdMutex;
-static volatile LONG sdState;
+static void sdInitialize(void)
+{
+    sdMutex.Count = 1;
+    sdMutex.Owner = NULL;
+    sdMutex.Contention = 0;
+    KeInitializeEvent(&sdMutex.Event, SynchronizationEvent, FALSE);
+}
 void *WkSdAllocate(unsigned long bytes) { return ExAllocatePool(NonPagedPool, bytes); }
 void WkSdFree(void *block) { ExFreePool(block); }
-void WkSdLock(void)
-{
-    if (WK_LOAD(&sdState) != 2) {
-        if (WK_CMPXCHG(&sdState, 1, 0) == 0) {
-            sdMutex.Count = 1;
-            sdMutex.Owner = NULL;
-            sdMutex.Contention = 0;
-            KeInitializeEvent(&sdMutex.Event, SynchronizationEvent, FALSE);
-            WK_STORE(&sdState, 2);
-        } else {
-            while (WK_LOAD(&sdState) != 2) WkCcPause();
-        }
-    }
-    WhExAcquireFastMutex(&sdMutex);
-}
+void WkSdLock(void) { WhExAcquireFastMutex(&sdMutex); }
 void WkSdUnlock(void) { WhExReleaseFastMutex(&sdMutex); }
 
 void WkRtlPureCall(void) { KeBugCheckEx(0x1e /* KMODE_EXCEPTION_NOT_HANDLED */, 0, 0, 0, 0); }
@@ -222,6 +212,7 @@ NTSTATUS WhWdmInit(VOID)
     HANDLE handle;
     NTSTATUS status;
     ULONG i;
+    sdInitialize();
     waitHandle = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
         if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
@@ -382,8 +373,9 @@ static BOOLEAN pagesOfMdl(PMDL mdl)
  * 433, partial against the contract's immediate unlock): the MDL as it was
  * is recorded at its first advance, for one whose pages MmProbeAndLockPages
  * locked or that is mapped, and the host's MmUnlockPages, MmUnmapLockedPages
- * and IoFreeMdl, bound for hosted images (hexport.c), put it back before
- * calling the system's. The limit: an MDL the I/O manager unlocks itself at
+ * and IoFreeMdl are bound for hosted images (hexport.c). Unmap restores
+ * the current mapping, unlock restores the original locked span, and free
+ * discards tracking after any unmap. The limit: an MDL the I/O manager unlocks itself at
  * an IRP's completion is unlocked by its span then, the pages passed left
  * locked. */
 static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
@@ -405,11 +397,14 @@ static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
         a->Pages = pages;
         for (i = 0; i < pages; ++i) a->Frames[i] = MmGetMdlPfnArray(mdl)[i];
         a->Now = s;
+        a->Mapping.MappedVa = NULL;
         KeAcquireSpinLock(&mdlLock, &old);
         a->Next = advanced;
         advanced = a;
         KeReleaseSpinLock(&mdlLock, old);
     }
+    /* A later map has its own span, independent of the original locks. */
+    if (a && !a->Mapping.MappedVa && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Mapping = s;
     WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes,
         (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
     spanTo(mdl, &s);
@@ -421,30 +416,32 @@ static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
     return STATUS_SUCCESS;
 }
 
-/* The mapping of an advanced MDL: one the record holds (made before the
- * advance) unmapped with the MDL put back, which is then advanced again;
- * one made after it, by the span it has. */
+/* Restore the current mapping's span for native unmap, then reapply the
+ * full advance. Original retains the locked span for the eventual unlock. */
 static VOID unmapAdvanced(PMDL mdl, WH_ADVANCED *a)
 {
     WH_SPAN s;
     KIRQL old;
-    if (!a->Original.MappedVa) {
+    ULONG bytes = WhAdvancedBytes(a);
+    if (!a->Mapping.MappedVa) {
+        /* No advance since this mapping was established. */
         MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
         return;
     }
-    {
-        ULONG bytes = WhAdvancedBytes(a);
-        WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
-        spanTo(mdl, &s);
-        MmUnmapLockedPages(a->Original.MappedVa, mdl);
-        s = spanOf(mdl);
-        WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
-        spanTo(mdl, &s);
-        KeAcquireSpinLock(&mdlLock, &old);
-        a->Original.MappedVa = NULL;
-        a->Now = s;
-        KeReleaseSpinLock(&mdlLock, old);
-    }
+    WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl),
+        a->Original.ByteCount - a->Mapping.ByteCount, FALSE);
+    s.MappedVa = a->Mapping.MappedVa;
+    spanTo(mdl, &s);
+    MmUnmapLockedPages(a->Mapping.MappedVa, mdl);
+    WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
+    s.MappedVa = NULL;
+    spanTo(mdl, &s);
+    KeAcquireSpinLock(&mdlLock, &old);
+    a->Mapping.MappedVa = NULL;
+    a->Now = s;
+    KeReleaseSpinLock(&mdlLock, old);
 }
 
 static VOID NTAPI mmUnmapLockedPages(PVOID base, PMDL mdl)

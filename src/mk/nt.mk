@@ -6,6 +6,8 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+CHECK_SELFTESTS += qa/hwdm_test.py
+
 CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver

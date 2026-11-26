@@ -394,7 +394,7 @@ static __inline int WhSpanAdvance(WH_SPAN *s, unsigned long *frames, unsigned lo
 typedef struct WH_ADVANCED {
     struct WH_ADVANCED *Next;
     void *Mdl;
-    WH_SPAN Original, Now;
+    WH_SPAN Original, Now, Mapping;
     unsigned long Pages;
     unsigned long Frames[1];
 } WH_ADVANCED;
