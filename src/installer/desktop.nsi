@@ -125,6 +125,9 @@ Section "WDM software driver and WINWDM Info"
     File "../build/HOSTCTL.EXE"
     File "../build/WDMWAVE.DLL"
     File "../build/WAVETEST.EXE"
+    ; The stream class library: HOSTCTL install puts it in System32\Drivers
+    ; for a hosted driver that imports it, where none is there.
+    File "../build/STREAM.SYS"
     SetOutPath "$INSTDIR"
     IfErrors failed
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
@@ -135,6 +138,9 @@ Section "WDM software driver and WINWDM Info"
     !insertmacro TargetDriver WIN3 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
     File "../build/WIN95/PORTCLS.SYS"
+    IfErrors failed
+    ; The stream class library, found by WINWDM.386 in its own folder.
+    File "../build/STREAM.SYS"
     IfErrors failed
     ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
     StrCmp $0 "" +2
@@ -168,6 +174,7 @@ Section "WDM software driver and WINWDM Info"
     Delete "$INSTDIR\WINWDM.386"
     Delete "$INSTDIR\WINWDM.SYS"
     Delete "$INSTDIR\PORTCLS.SYS"
+    Delete "$INSTDIR\STREAM.SYS"
     Delete "$INSTDIR\NTSVC.EXE"
     Delete "$INSTDIR\HOST\*.*"
     RMDir "$INSTDIR\HOST"
@@ -241,6 +248,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
   Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
+  Delete /REBOOTOK "$INSTDIR\STREAM.SYS"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
   ${If} ${IsNT}
     ; Unregister the WinMM driver; a running host stays until restart.
@@ -251,6 +259,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
+  Delete /REBOOTOK "$INSTDIR\HOST\STREAM.SYS"
 !ifdef WITH_NDIS
   ; The optional NDIS layer, when it was installed.
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.SYS"
