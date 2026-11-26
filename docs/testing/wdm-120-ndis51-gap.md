@@ -10,7 +10,7 @@ The lists are beside this note, under `docs/testing/wdm-120-surface/`:
 |---|---|---|
 | `wdm120-surface.csv` | 466 | every name of the XP target's `wdm.lib`: its module, whether the 1.10 library has it, whether `WINWDM.386`'s second stage and the host's tables supply it, and where the host finds it on each NT release |
 | `wdm120-new.csv` | 112 | the names the 1.20 library has and the 1.10 library has not, with the class of each missing name on each backend |
-| `ndis51-new.csv` | 21 | the names the XP target's `ndis.lib` has and the 5.0 library has not, with what `WKNDIS.SYS` supplies and the class of each |
+| `ndis51-new.csv` | 22 | the names the XP target's `ndis.lib` has and the 5.0 library has not, with what `WKNDIS.SYS` supplies and the class of each |
 | `demand.csv` | 127 | every import of a 1.20 or 5.1 name, and the class of the name's gap on each backend, in the three driver repositories read |
 
 ## 1. What was read
@@ -23,8 +23,8 @@ The kits, each file with its SHA-256:
 | `inc/ddk/wdm/wxp/wdm.h` | the same | `1d14187a396f66b9b74d50acaa7b6367fa9f28b5c48b79788f6895b9e16c6ba9` | `WDM_MAJORVERSION` 1 and `WDM_MINORVERSION` 20h, the level's own statement |
 | `lib/wxp/i386/wdm.lib` | WDK 7.1, 7600.16385 | `20a009f9c34b3bbf464b82d51846ed10a063fda7958ed023d381b26f9926e887` | the same 466 names, a cross-check |
 | `inc/ddk/wdm.h` | WDK 7.1 | `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d` | `WDM_MAJORVERSION` 6, `WDM_MINORVERSION` 0: this kit's header is not the 1.20 statement |
-| `lib/wxp/i386/ndis.lib` | Windows XP DDK 5.1.2600.1106 | `7052f1fbe1cffb3f6256efe96d4f840b691e04f4fde9ccb8dd11e54e9c2f24c5` | 275 `NDIS.SYS` names |
-| `lib/wxp/i386/ndis.lib` | WDK 7.1 | `3048c32f6409be39d609a75847df5195c11152ae6bf37d71d2a7c3218f533df4` | 276 names: the 275 and `NdisDeregisterTdiCallBack`, which neither DDK's 5.0 list nor the XP DDK's 5.1 list has |
+| `lib/wxp/i386/ndis.lib` | WDK 7.1, 7600.16385 | `3048c32f6409be39d609a75847df5195c11152ae6bf37d71d2a7c3218f533df4` | 276 `NDIS.SYS` names: the requested XP-target 5.1 library, 22 above the 5.0 list |
+| `lib/wxp/i386/ndis.lib` | Windows XP DDK 5.1.2600.1106 | `7052f1fbe1cffb3f6256efe96d4f840b691e04f4fde9ccb8dd11e54e9c2f24c5` | 275 names: the older 5.1 library, the 276 less `NdisDeregisterTdiCallBack`, measured separately |
 | `libfre/i386/wdm.lib` | Windows 2000 DDK 5.00.2195 | `deaa3f2a63bfa4cb7f4ba641fc8529dd7758263709611abc67db904fb59f2fb0` | 354 names: the 1.10 surface of record 0005 |
 | `libfre/i386/ndis.lib` | the same | `4f88d029853f32b1fdcc605cbaa30096f8d23b69726a64e1b13d9dc0b7a9e2a6` | 310 `NDIS.SYS` names: the 5.0 surface |
 
@@ -88,21 +88,23 @@ No name is classed not possible. The WMI group is the nearest: the systems colle
 
 ## 5. NDIS 5.1
 
-The XP DDK's `ndis.lib` has 275 `NDIS.SYS` names; the 5.0 library has 310. Twenty-one names are added and 56 dropped. The 21 are all missing from `WKNDIS.SYS`, whose 64 exports are 61 of the 275 names and three of the host's own (`DllInitialize`, `WkNdisAnchor`, `WkNdisNodes`). The 21, by class:
+The WDK 7.1 XP-target `ndis.lib` has 276 `NDIS.SYS` names; the 5.0 library has 310. Twenty-two names are added and 56 dropped. The 22 are all missing from `WKNDIS.SYS`, whose 64 exports are 61 of the 276 names and three of the host's own (`DllInitialize`, `WkNdisAnchor`, `WkNdisNodes`). The 22, by class:
 
 | Class | Names |
 |---|---|
-| trivial (10) | `NdisGeneratePartialCancelId`, `NdisGetPacketCancelId`, `NdisGetPoolFromPacket`, `NdisGetRoutineAddress`, `NdisGetSharedDataAlignment`, `NdisGetVersion`, `NdisMGetDmaAlignment`, `NdisPacketSize`, `NdisSetPacketCancelId`, `NdisSetPacketStatus` |
+| trivial (11) | `NdisDeregisterTdiCallBack`, `NdisGeneratePartialCancelId`, `NdisGetPacketCancelId`, `NdisGetPoolFromPacket`, `NdisGetRoutineAddress`, `NdisGetSharedDataAlignment`, `NdisGetVersion`, `NdisMGetDmaAlignment`, `NdisPacketSize`, `NdisSetPacketCancelId`, `NdisSetPacketStatus` |
 | moderate (11) | `NdisAllocateFromBlockPool`, `NdisCancelSendPackets`, `NdisCopyFromPacketToPacketSafe`, `NdisCreateBlockPool`, `NdisDestroyBlockPool`, `NdisFreeToBlockPool`, `NdisGetFirstBufferFromPacketSafe`, `NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`, `NdisQueryPendingIOCount`, `NdisSetTimerEx` |
 | hard | none |
 
+The older XP DDK's 5.1 library, 275 names, has the same 21 names and the same 56 dropped; `NdisDeregisterTdiCallBack` is its one difference from the WDK 7.1 library, and its 21-name delta is stated here separately, not counted twice. `NdisDeregisterTdiCallBack` is the removal half of a pair: `NdisRegisterTdiCallBack`, a 5.0 name the host also does not export, installs a TDI register callback and a PnP handler, and the deregister takes no arguments and clears the registration. With none registered it is a stub, which is why it is classed trivial; a host that supplied the registration half would owe its behaviour, and that gap is not sized here. No image or list read imports `NdisDeregisterTdiCallBack`.
+
 The 56 dropped names are the `Eth*`/`Fddi*`/`Tr*` filter library and the older MAC and adapter services; a 5.1 miniport does not import them, and `WKNDIS.SYS` already supplies the few of that family a 5.0 miniport imports (`EthFilterDprIndicateReceive`, `EthFilterDprIndicateReceiveComplete`).
 
-The names are necessary but not sufficient. Design record 0030, section 3.4, has the host accept NDIS 5.0 characteristics and refuse 5.1 with `NDIS_STATUS_BAD_VERSION` (question 204); a 5.1 host must accept 5.1, implement the 5.1 characteristics' handlers and the behaviour the 21 names imply. That work is not in a library's name list and is not measured here.
+The names are necessary but not sufficient. Design record 0030, section 3.4, has the host accept NDIS 5.0 characteristics and refuse 5.1 with `NDIS_STATUS_BAD_VERSION` (question 204); a 5.1 host must accept 5.1, implement the 5.1 characteristics' handlers and the behaviour the 22 names imply. That work is not in a library's name list and is not measured here.
 
 ## 6. Demand: what the drivers import
 
-**No image or declared list of usb-wdm-free or rdc-usb-class-drivers imports any of the 112 or the 21.** That is 37 x86 images and 28 lists of usb-wdm-free, and 16 lists and `usbndis5.measure` of rdc-usb-class-drivers. The RDC drivers' NDIS 5.1 lists are, in practice, 5.0 sets.
+**No image or declared list of usb-wdm-free or rdc-usb-class-drivers imports any of the 112 or the 22.** That is 37 x86 images and 28 lists of usb-wdm-free, and 16 lists and `usbndis5.measure` of rdc-usb-class-drivers. The RDC drivers' NDIS 5.1 lists are, in practice, 5.0 sets.
 
 **The nonfree images do import new names**, all of them third-party binaries for Windows 2000, XP, Vista and 7. Ten distinct WDM names and one NDIS name, with the number of x86 images importing each and the backends that lack it:
 
@@ -122,7 +124,7 @@ The names are necessary but not sufficient. Design record 0030, section 3.4, has
 
 The XP-target images among them import `ExFreePoolWithTag`, `IoReuseIrp`, `IoCsqInitialize`, `IoCsqInsertIrp`, `IoCsqRemoveNextIrp` and `NdisGetVersion`; the rest are Vista and 7 builds. `demand.csv` has one row per import, by image. Which image of a name's several was counted is the image's list under its own target folder.
 
-The one NDIS 5.1 name real drivers import is `NdisGetVersion`, and it is also the only 5.1 name in the four NDIS 5.1 x64 lists usb-wdm-free declares.
+The one NDIS 5.1 name real drivers import is `NdisGetVersion`, in 35 x86 images of the nonfree repository. None of the four NDIS 5.1 x64 lists usb-wdm-free declares names any of the 22, and `NdisDeregisterTdiCallBack` is imported by no image or list read.
 
 ## 7. What closing the gaps would take
 
@@ -132,19 +134,20 @@ The figures below are the counts above times three stated rates, not a plan and 
 |---|---|---|---|---|
 | WDM 1.20, every gap (99 names, union, worst class) | 68 | 21 | 10 | about 90 |
 | WDM 1.20, the names real drivers import (9 names) | 9 | 0 | 0 | about 3 |
-| NDIS 5.1, every gap (21 names) | 10 | 11 | 0 | about 20 |
+| NDIS 5.1, every gap (22 names) | 11 | 11 | 0 | about 19 |
 | NDIS 5.1, the names real drivers import (1 name) | 1 | 0 | 0 | under 1 |
 
 To these names-only figures must be added what a name list does not show: for WDM 1.20, the level a host reports and the behaviour of every name it would newly supply (record 0005's rule that a name supplied is not a level implemented), and, for a host to report 1.20, every name of the level on every host including Windows 3.x; for NDIS 5.1, the version gate and the 5.1 handlers; and, for both, the guest readings. Those are not sized here. Closing every WDM 1.20 name, about 90 lane-days, is not the same as implementing the level; closing the 9 WDM names real drivers import, about 3, would not make any host report 1.20 and would serve only third-party images, not an RDC driver.
 
-What the figures say for the release question, not as a decision (it is the maintainers'): WDM 1.20 as a level is not affordable in the first release on its names alone, about 90 lane-days with the level's behaviour and readings on top, and no image or list of the RDC repositories read needs a 1.20-only name; the 9 names third-party images do import are about 3 lane-days, and a host would not report 1.20 for them. NDIS 5.1's full set of 21 names is about 20 lane-days, with the version gate and the 5.1 handlers on top; its one name with real demand, `NdisGetVersion`, is trivial. The roadmap already places WDM 1.20 in release 2 (question 246) and NDIS 5.0 first with 5.1 the target (Phase 6's levels); this note changes neither.
+What the figures say for the release question, not as a decision (it is the maintainers'): WDM 1.20 as a level is not affordable in the first release on its names alone, about 90 lane-days with the level's behaviour and readings on top, and no image or list of the RDC repositories read needs a 1.20-only name; the 9 names third-party images do import are about 3 lane-days, and a host would not report 1.20 for them. NDIS 5.1's full set of 22 names is about 19 lane-days, with the version gate and the 5.1 handlers on top; its one name with real demand, `NdisGetVersion`, is trivial. The roadmap already places WDM 1.20 in release 2 (question 246) and NDIS 5.0 first with 5.1 the target (Phase 6's levels); this note changes neither.
 
 ## 8. Open points
 
-- The level of WDM 1.20 is the XP DDK's header; the WDK 7.1's own `wdm.h` is WDM 6.0, and its `wxp` library is the cross-check. The two `wxp` libraries' names agree exactly; the two `wxp` `ndis.lib`s differ by `NdisDeregisterTdiCallBack`.
+- The level of WDM 1.20 is the XP DDK's header; the WDK 7.1's own `wdm.h` is WDM 6.0, and its `wxp` library is the cross-check. The two `wxp` `wdm.lib` name lists agree exactly; the two `wxp` `ndis.lib`s differ by `NdisDeregisterTdiCallBack`, which the WDK 7.1 library has and the XP DDK's has not. The 5.1 gap is measured on the WDK 7.1 library the task names, and the XP DDK's 21-name delta is stated beside it.
 - The host resolves many of the 112 from the systems' own kernels and HALs. Whether those routines answer a 1.20 driver as XP's do on these older kernels is not measured, and a host table entry does not make the system's routine a 1.20 one.
 - `WINWDM.386` supplies 16 of the 112 but reports WDM 1.0 by the maintainers' decision, and nothing is read on Windows 3.x. The class of each gap is the same on every Windows 95/3.x image (one table set), but no driver start was read there for this note.
 - The WMI names can be stubs, as record 0005's design already has WMI; a driver that needs WMI data cannot be served on these systems. That is a limit of the systems, not of the names.
-- `NdisGetVersion` is the one 5.1 name with real demand; the rest of the 21 are not imported by any image read. Whether a 5.1 miniport that registers 5.1 would run under `WKNDIS.SYS` once the gate and the names are in is not measured.
+- `NdisGetVersion` is the one 5.1 name with real demand; the rest of the 22 are not imported by any image read. Whether a 5.1 miniport that registers 5.1 would run under `WKNDIS.SYS` once the gate and the names are in is not measured.
+- `NdisDeregisterTdiCallBack` is counted trivial because the host registers no TDI callback; `NdisRegisterTdiCallBack`, a 5.0 name `WKNDIS.SYS` also lacks, would be owed by a host that served the pair, and that 5.0 gap is not sized here. No driver read imports either.
 - The nonfree images are third-party; the demand is theirs, and whether they load under WINWDM is not read. The usb-wdm-free NDIS 5.1 lists are x64 declarations; no x86 5.1 list or image was read, because the package's x86 images are the 5.0 builds.
 - Nothing was built and no guest was run. The behaviour of any newly supplied name, and the readings task 1.5 and NDIS 5.1 would need, are owed.

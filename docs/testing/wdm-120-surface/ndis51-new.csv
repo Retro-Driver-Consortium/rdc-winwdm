@@ -3,6 +3,7 @@ NDIS.SYS,NdisAllocateFromBlockPool,missing,moderate,a block allocator over the h
 NDIS.SYS,NdisCancelSendPackets,missing,moderate,a cancel id carried per packet and a send cancelled by it
 NDIS.SYS,NdisCopyFromPacketToPacketSafe,missing,moderate,a bounds-checked copy between packets
 NDIS.SYS,NdisCreateBlockPool,missing,moderate,a block allocator over the host's memory service
+NDIS.SYS,NdisDeregisterTdiCallBack,missing,trivial,clears the single TDI callback registration; WKNDIS registers none and lacks NdisRegisterTdiCallBack too
 NDIS.SYS,NdisDestroyBlockPool,missing,moderate,a block allocator over the host's memory service
 NDIS.SYS,NdisFreeToBlockPool,missing,moderate,a block allocator over the host's memory service
 NDIS.SYS,NdisGeneratePartialCancelId,missing,trivial,a counter
