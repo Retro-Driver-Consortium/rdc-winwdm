@@ -185,6 +185,9 @@ BOOLEAN WkSchedInThread(VOID);
 BOOLEAN WkSchedInPass(VOID);
 /* The running WINWDM thread (as WkSchedCreateThread returned it), or NULL. */
 PVOID WkSchedCurrentThread(VOID);
+/* What KeGetCurrentThread and PsGetCurrentThread give the caller: the running
+ * WINWDM thread, or one thread object for every caller outside the threads. */
+PVOID WkSchedSelf(VOID);
 /* A WINWDM thread for stage 2's own work; *thread is referenced. */
 NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *thread);
 /* Drive passes from a context that may not return to the VMM until *done

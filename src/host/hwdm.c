@@ -264,6 +264,36 @@ static VOID NTAPI mmProbeAndLockProcessPages(PMDL mdl, PEPROCESS process, KPROCE
     if (raise) raise(STATUS_NOT_SUPPORTED);
 }
 
+/* MmAllocateContiguousMemorySpecifyCache, which Windows 2000 first exports
+ * (and the drivers of the RDC repositories' demand sweep import): the
+ * system's MmAllocateContiguousMemory below the highest address, and a block
+ * that misses the lowest address or crosses the boundary is given back and
+ * refused (NULL), as the VMM backend's version does. The memory is mapped
+ * cached whatever the type asked, as the system's routine maps it and the
+ * VMM backend's version gives it (docs/testing/wdm-120-moderate-names.md). */
+NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
+NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
+static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL_ADDRESS lowest,
+    PHYSICAL_ADDRESS highest, PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache)
+{
+    PVOID base;
+    (void)cache;
+    if (!bytes || lowest.QuadPart < 0) return NULL;
+    base = MmAllocateContiguousMemory(bytes, highest);
+    if (base && !WhContiguousFits((unsigned long long)MmGetPhysicalAddress(base).QuadPart, (unsigned long)bytes,
+                                  (unsigned long long)lowest.QuadPart, (unsigned long long)boundary.QuadPart)) {
+        MmFreeContiguousMemory(base);
+        base = NULL;
+    }
+    return base;
+}
+
+static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
+{
+    (void)bytes; (void)cache;
+    MmFreeContiguousMemory(base);
+}
+
 /* ------------------------------------------------------------------ */
 
 NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key);
@@ -283,6 +313,8 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("KeQueryPriorityThread", keQueryPriorityThread),
     E("RtlRaiseException", rtlRaiseException),
     E("MmProbeAndLockProcessPages", mmProbeAndLockProcessPages),
+    E("MmAllocateContiguousMemorySpecifyCache", mmAllocateContiguousMemorySpecifyCache),
+    E("MmFreeContiguousMemorySpecifyCache", mmFreeContiguousMemorySpecifyCache),
     E("IoOpenDeviceInterfaceRegistryKey", WhIoOpenDeviceInterfaceRegistryKey),
     E("ExEventObjectType", &anyType),
     E("ExSemaphoreObjectType", &anyType),

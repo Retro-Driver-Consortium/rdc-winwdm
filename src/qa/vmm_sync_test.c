@@ -99,6 +99,9 @@ typedef VOID (*RES_RELEASE)(PERESOURCE);
 typedef BOOLEAN (*RES_IS_EXCLUSIVE)(PERESOURCE);
 typedef ULONG (*RES_COUNT)(PERESOURCE);
 typedef NTSTATUS (*DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+typedef VOID (*RES_RELEASE_FOR)(PERESOURCE, ULONG_PTR);
+typedef VOID (*RES_SET_OWNER)(PERESOURCE, PVOID);
+typedef PVOID (*CURRENT_THREAD)(VOID);
 
 #define CALL(type, name) ((type)find(name))
 
@@ -208,6 +211,49 @@ static VOID raisedTry(PVOID context)
     raisedResult = CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE);
     CALL(LOWER, "KeLowerIrql")(old);
     raisedRan = 1;
+}
+
+/* WDM 1.20's forms: a shared owner whose second request is the
+ * WaitForExclusive form, tried without waiting while an exclusive waiter
+ * waits, then with no waiter; an exclusive owner that hands its hold to an
+ * owner pointer and ends without releasing it; a StarveExclusive waiter. */
+static BOOLEAN ownAgainBehind = TRUE, ownAgainLater;
+static VOID waitFormHolder(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE);
+    held[i] = 1;
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    ownAgainBehind = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE);
+    if (ownAgainBehind) CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    WvKeClearEvent(&gate[i]);
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    ownAgainLater = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE);
+    sharedSeen[i] = CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res);
+    if (ownAgainLater) CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
+}
+
+#define WK_OWNER_POINTER ((PVOID)(ULONG_PTR)0x5a5a5a5bUL)   /* low two bits set */
+static VOID pointerOwner(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&res, TRUE);
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&res, WK_OWNER_POINTER);
+    exclusiveSeen[i] = CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&res);
+    held[i] = 1;
+}
+
+static VOID starveTaker(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    got[i] = CALL(RES_ACQUIRE, "ExAcquireSharedStarveExclusive")(&res, TRUE);
+    held[i] = 1;
+    sharedSeen[i] = CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res);
+    WvKeWaitForSingleObject(&gate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    held[i] = 0;
 }
 
 static HANDLE waitHandle;
@@ -525,6 +571,93 @@ int main(void)
     CHECK(briefReleased && CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&res));
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
 
+    /* WDM 1.20's shared forms. Thread 0 holds it shared and thread 1 waits
+     * for exclusive: a new owner of the StarveExclusive form comes in past
+     * the waiter, one of the WaitForExclusive form does not, nor does thread
+     * 0's own second request of that form, asked twice while the waiter
+     * waits. */
+    for (i = 0; i < 8; ++i) { WvKeInitializeEvent(&gate[i], NotificationEvent, FALSE); got[i] = 0; held[i] = 0; sharedSeen[i] = 0; }
+    WkSchedCreateThread(waitFormHolder, (PVOID)0, NULL);
+    runPasses(2);
+    CHECK(got[0] == 1 && held[0]);
+    WkSchedCreateThread(exclusiveTaker, (PVOID)1, NULL);
+    runPasses(2);
+    CHECK(!held[1] && CALL(RES_COUNT, "ExGetExclusiveWaiterCount")(&res) == 1);
+    CHECK(!CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE));
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireSharedStarveExclusive")(&res, FALSE));
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 1);
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE) == FALSE);   /* its own, behind the waiter */
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    WvKeSetEvent(&gate[0], 0, FALSE);
+    runPasses(1);
+    CHECK(!ownAgainBehind && held[0] && !held[1]);
+    CHECK(CALL(RES_COUNT, "ExGetExclusiveWaiterCount")(&res) == 1);
+    {
+        /* A caller outside the threads comes in by StarveExclusive, asks again
+         * in the Lite form (its own request: granted past the waiter), and
+         * releases both by ExReleaseResourceForThreadLite with its thread. */
+        CHECK(CALL(RES_ACQUIRE, "ExAcquireSharedStarveExclusive")(&res, FALSE));
+        CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, FALSE));
+        CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 2);
+        CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&res, (ULONG_PTR)CALL(CURRENT_THREAD, "PsGetCurrentThread")());
+        CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 1);
+        CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&res, (ULONG_PTR)CALL(CURRENT_THREAD, "KeGetCurrentThread")());
+        CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 0);
+    }
+    WvKeSetEvent(&gate[0], 0, FALSE);
+    runPasses(1);
+    CHECK(!held[0] && ownAgainLater == FALSE);
+    /* Thread 0's release let thread 1 in. */
+    runPasses(2);
+    CHECK(held[1] && exclusiveSeen[1]);
+    /* An exclusive owner refuses a new owner of either 1.20 form. */
+    CHECK(!CALL(RES_ACQUIRE, "ExAcquireSharedStarveExclusive")(&res, FALSE));
+    CHECK(!CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE));
+    /* A StarveExclusive waiter is let in at the exclusive release. */
+    WkSchedCreateThread(starveTaker, (PVOID)2, NULL);
+    runPasses(2);
+    CHECK(!held[2] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1);
+    WvKeSetEvent(&gate[1], 0, FALSE);
+    runPasses(3);
+    CHECK(!held[1] && held[2] && got[2] && sharedSeen[2] == 1);
+    /* A free resource: the WaitForExclusive form is granted. */
+    WvKeSetEvent(&gate[2], 0, FALSE);
+    runPasses(2);
+    CHECK(!held[2]);
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE));
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&res, FALSE));   /* its own, no waiter */
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 2);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+
+    /* An owner pointer: thread 3 takes it exclusive, gives its hold to the
+     * pointer and ends; no thread owns it, and the pointer releases it. */
+    WkSchedCreateThread(pointerOwner, (PVOID)3, NULL);
+    runPasses(2);
+    CHECK(held[3] && got[3] && !exclusiveSeen[3]);
+    CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    debugLines = 0;
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);                      /* not the owner */
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&res, 0x1234567bUL);   /* another pointer */
+    CHECK(debugLines == 2 && !CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&res, (ULONG_PTR)WK_OWNER_POINTER);
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    /* A shared hold given to a pointer, released by it. */
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, FALSE));
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&res, WK_OWNER_POINTER);
+    CHECK(CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&res) == 0);
+    CHECK(!CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&res, (ULONG_PTR)WK_OWNER_POINTER);
+    CHECK(CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+    /* A caller that holds nothing sets no pointer. */
+    debugLines = 0;
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&res, WK_OWNER_POINTER);
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&res, NULL);
+    CHECK(debugLines == 2 && CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
+
     /* Reinitialized: free, no waiters; deleted: its table given back. */
     CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE));
     CHECK(CALL(RES_INIT, "ExReinitializeResourceLite")(&res) == STATUS_SUCCESS);
@@ -549,7 +682,9 @@ int main(void)
            "unnamed, named, relative, opened and refused, waited on and set, their names gone with the last "
            "reference; executive resources: recursion, a shared owner granted while an exclusive waiter waits, "
            "the exclusive waiter woken at the release, waiter counts, a DPC refused, the owner table grown and "
-           "a request it cannot take waiting, a caller outside the threads, reinitialize and delete; nothing "
-           "leaked.\n", checks);
+           "a request it cannot take waiting, a caller outside the threads, reinitialize and delete; WDM 1.20's "
+           "StarveExclusive past an exclusive waiter and WaitForExclusive behind one (an owner's own request "
+           "too), ExReleaseResourceForThreadLite by the current thread and by an owner pointer that "
+           "ExSetResourceOwnerPointer gave the hold; nothing leaked.\n", checks);
     return 0;
 }

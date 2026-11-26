@@ -244,6 +244,14 @@ static VOID NTAPI wkMmFreeContiguousMemory(PVOID address)
     WkContiguousFree(address);
 }
 
+/* The block is known by its address; the length and the type it was asked
+ * with change nothing here. */
+static VOID NTAPI wkMmFreeContiguousMemorySpecifyCache(PVOID address, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
+{
+    (void)bytes; (void)cache;
+    WkContiguousFree(address);
+}
+
 /* ------------------------------------------------------- addresses */
 
 PHYSICAL_ADDRESS NTAPI WvMmGetPhysicalAddress(PVOID address)
@@ -569,6 +577,7 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmAllocateContiguousMemory", (PVOID)wkMmAllocateContiguousMemory },
     { "MmAllocateContiguousMemorySpecifyCache", (PVOID)wkMmAllocateContiguousMemorySpecifyCache },
     { "MmFreeContiguousMemory", (PVOID)wkMmFreeContiguousMemory },
+    { "MmFreeContiguousMemorySpecifyCache", (PVOID)wkMmFreeContiguousMemorySpecifyCache },
     { "MmMapIoSpace", (PVOID)wkMmMapIoSpace },
     { "MmUnmapIoSpace", (PVOID)wkMmUnmapIoSpace },
     { "MmIsAddressValid", (PVOID)wkMmIsAddressValid },

@@ -24,6 +24,7 @@ typedef VOID (*FREE_POOL)(PVOID);
 typedef PVOID (*CONTIG)(SIZE_T, PHYSICAL_ADDRESS);
 typedef PVOID (*CONTIG_CACHE)(SIZE_T, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, MEMORY_CACHING_TYPE);
 typedef VOID (*CONTIG_FREE)(PVOID);
+typedef VOID (*CONTIG_FREE_CACHE)(PVOID, SIZE_T, MEMORY_CACHING_TYPE);
 typedef PVOID (*MAP_IO)(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
 typedef BOOLEAN (*VALID)(PVOID);
 typedef SIZE_T (*SIZE_MDL)(PVOID, SIZE_T);
@@ -64,6 +65,7 @@ static void testContiguous(void)
     CONTIG contig = (CONTIG)find("MmAllocateContiguousMemory");
     CONTIG_CACHE contigCache = (CONTIG_CACHE)find("MmAllocateContiguousMemorySpecifyCache");
     CONTIG_FREE contigFree = (CONTIG_FREE)find("MmFreeContiguousMemory");
+    CONTIG_FREE_CACHE contigFreeCache = (CONTIG_FREE_CACHE)find("MmFreeContiguousMemorySpecifyCache");
     ULONG physical = 0, frame = 0, before;
     PVOID a, b, c;
 
@@ -98,6 +100,16 @@ static void testContiguous(void)
     b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached);
     CHECK(b != NULL);
     contigFree(b);
+    CHECK(liveContiguous == 1);
+    /* WDM 1.20's free of the SpecifyCache form gives the block back by its
+     * address, whatever length and type it is told. */
+    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0), MmNonCached);
+    CHECK(b != NULL && liveContiguous == 2);
+    contigFreeCache(b, 8192, MmNonCached);
+    CHECK(liveContiguous == 1);
+    b = contigCache(4096, pa(0), pa(0xffffffffLL), pa(0), MmCached);
+    CHECK(b != NULL && liveContiguous == 2);
+    contigFreeCache(b, 1, MmWriteCombined);
     CHECK(liveContiguous == 1);
 
     failPages = 1;
