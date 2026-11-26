@@ -30,6 +30,10 @@ static unsigned long base;
 WK_SEH_REG *__cdecl WkSehHead(void) { return head; }
 void __cdecl WkSehSetHead(WK_SEH_REG *h) { head = h; }
 unsigned long __cdecl WkSehBase(void) { return base; }
+int __cdecl WkSehCallHandler(void *h, void *record, void *frame, void *context, void *dispatcher)
+{
+    return ((int (__cdecl *)(void *, void *, void *, void *))h)(record, frame, context, dispatcher);
+}
 
 static jmp_buf raised;
 static unsigned int raisedCode, raisedFlags;
@@ -105,33 +109,33 @@ static WK_SEH_RECORD recordOf(unsigned int code, unsigned int flags)
 
 static NOINLINE void testContinue(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
     unsigned char context[16];
-    link3(&a, &b, &c);
-    b.Answer = WK_SEH_CONTINUE_EXECUTION;
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Answer = WK_SEH_CONTINUE_EXECUTION;
     check(WkSehDispatch(&r, context) == 1, "dispatch: continue execution answered");
     check(!strcmp(trail, "ab"), "dispatch: handlers in chain order, stopping at the one that continues");
-    check(a.HeadAbove && b.HeadAbove, "dispatch: each handler called under a registration of the dispatcher's own");
-    check(head == &a.Reg, "dispatch: the head given back");
+    check(s[0].HeadAbove && s[1].HeadAbove, "dispatch: each handler called under a registration of the dispatcher's own");
+    check(head == &s[0].Reg, "dispatch: the head given back");
 }
 
 static NOINLINE void testNoHandler(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
     unsigned char context[16];
-    link3(&a, &b, &c);
+    link3(&s[0], &s[1], &s[2]);
     check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "abc"), "dispatch: every handler asked, none takes it");
 }
 
 static NOINLINE void testNoncontinuable(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, WK_SEH_NONCONTINUABLE);
     unsigned char context[16];
-    link3(&a, &b, &c);
-    a.Answer = WK_SEH_CONTINUE_EXECUTION;
+    link3(&s[0], &s[1], &s[2]);
+    s[0].Answer = WK_SEH_CONTINUE_EXECUTION;
     raisedCode = 0;
     if (!setjmp(raised)) WkSehDispatch(&r, context);
     check(raisedCode == 0xC0000025u && (raisedFlags & WK_SEH_NONCONTINUABLE), "dispatch: continuing a non-continuable record raises STATUS_NONCONTINUABLE_EXCEPTION");
@@ -139,11 +143,11 @@ static NOINLINE void testNoncontinuable(void)
 
 static NOINLINE void testBadAnswer(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
     unsigned char context[16];
-    link3(&a, &b, &c);
-    a.Answer = 7;
+    link3(&s[0], &s[1], &s[2]);
+    s[0].Answer = 7;
     raisedCode = 0;
     if (!setjmp(raised)) WkSehDispatch(&r, context);
     check(raisedCode == 0xC0000026u, "dispatch: an answer of none of the four raises STATUS_INVALID_DISPOSITION");
@@ -151,18 +155,62 @@ static NOINLINE void testBadAnswer(void)
 
 static NOINLINE void testBounds(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
     unsigned char context[16];
     unsigned long keep = base;
-    link3(&a, &b, &c);
-    b.Reg.Next = (WK_SEH_REG *)((unsigned char *)&c.Reg + 1);
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Next = (WK_SEH_REG *)((unsigned char *)&s[2].Reg + 1);
     check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "ab") && (r.Flags & 0x08), "dispatch: a registration not aligned stops the walk, the stack marked invalid");
-    link3(&a, &b, &c);
+    link3(&s[0], &s[1], &s[2]);
     r = recordOf(0xE0000001u, 0);
-    base = (unsigned long)&b;          /* c lies above the base */
+    base = (unsigned long)&s[1];          /* c lies above the base */
     check(WkSehDispatch(&r, context) == 0 && strchr(trail, 'c') == NULL && (r.Flags & 0x08), "dispatch: a registration above the base stops the walk");
     base = keep;
+}
+
+/* Each registration is to lie above the one before it: a link to itself,
+ * back, or round a cycle stops the walk with the stack marked invalid (the
+ * dispatch) or raises STATUS_BAD_STACK (the unwinding). */
+static NOINLINE void testProgress(void)
+{
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
+    unsigned char context[16];
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Next = &s[1].Reg;
+    check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "ab") && (r.Flags & 0x08), "dispatch: a registration linked to itself stops the walk, the stack marked invalid");
+    link3(&s[0], &s[1], &s[2]);
+    r = recordOf(0xE0000001u, 0);
+    s[2].Reg.Next = &s[0].Reg;         /* back to the first: a cycle */
+    check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "abc") && (r.Flags & 0x08), "dispatch: a link back round a cycle stops the walk, each handler asked once");
+    link3(&s[0], &s[1], &s[2]);
+    r = recordOf(0xE0000001u, 0);
+    s[1].Reg.Next = &s[0].Reg;         /* back, below itself */
+    check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "ab") && (r.Flags & 0x08), "dispatch: a link back to a lower registration stops the walk");
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Next = &s[1].Reg;
+    raisedCode = 0;
+    if (!setjmp(raised)) WkRtlUnwind(WK_SEH_END, 0, 0, 0);
+    check(raisedCode == 0xC0000028u && !strcmp(trail, "ab"), "unwind: a registration linked to itself raises STATUS_BAD_STACK");
+}
+
+static int __cdecl invalidHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    (void)frame; (void)context; (void)dispatcher;
+    step('i');
+    ((WK_SEH_RECORD *)record)->Flags |= 0x08;
+    return WK_SEH_CONTINUE_SEARCH;
+}
+
+static NOINLINE void testHandlerFindsStackBad(void)
+{
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
+    unsigned char context[16];
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Handler = (void *)invalidHandler;
+    check(WkSehDispatch(&r, context) == 0 && !strcmp(trail, "ai"), "dispatch: a handler that searches on with the stack marked invalid ends the walk, no outer handler called");
 }
 
 /* Nested: the handler of b raises again while the dispatch of the first
@@ -202,13 +250,13 @@ static int __cdecl lastHandler(void *record, void *frame, void *context, void *d
 
 static NOINLINE void testNested(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000001u, 0);
     unsigned char context[16];
-    link3(&a, &b, &c);
-    b.Reg.Handler = (void *)raisingHandler;
-    c.Reg.Handler = (void *)lastHandler;
-    nb = &b;
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Handler = (void *)raisingHandler;
+    s[2].Reg.Handler = (void *)lastHandler;
+    nb = &s[1];
     flagsB2 = flagsC2 = 0;
     check(WkSehDispatch(&r, context) == 1, "nested: the first exception continued");
     check(!strcmp(trail, "abaBCc"), "nested: the second walk passes the dispatcher's registration, asks a, b and c, then the first goes on to c");
@@ -219,51 +267,47 @@ static NOINLINE void testNested(void)
 
 static NOINLINE void testUnwindToTarget(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
-    WkRtlUnwind(&c.Reg, 0, 0, 0);
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
+    WkRtlUnwind(&s[2].Reg, 0, 0, 0);
     if (strcmp(trail, "ab")) printf("trail %s raised %x\n", trail, raisedCode);
     check(!strcmp(trail, "ab"), "unwind: the registrations above the target called, not the target");
-    check((a.SeenFlags & WK_SEH_UNWINDING) && !(a.SeenFlags & WK_SEH_EXIT_UNWIND), "unwind: called with EXCEPTION_UNWINDING");
-    check(head == &c.Reg, "unwind: the head left at the target");
+    check((s[0].SeenFlags & WK_SEH_UNWINDING) && !(s[0].SeenFlags & WK_SEH_EXIT_UNWIND), "unwind: called with EXCEPTION_UNWINDING");
+    check(head == &s[2].Reg, "unwind: the head left at the target");
 }
 
 static NOINLINE void testUnwindToEnd(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
     WkRtlUnwind(WK_SEH_END, 0, 0, 0);
     check(!strcmp(trail, "abc") && head == WK_SEH_END, "unwind to the chain's end: every registration, then the call returns");
 }
 
 static NOINLINE void testExitUnwind(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
     raisedCode = 0;
     if (!setjmp(raised)) WkRtlUnwind(0, 0, 0, 0);
-    check(!strcmp(trail, "abc") && (c.SeenFlags & WK_SEH_EXIT_UNWIND), "exit unwind: every registration, with EXCEPTION_EXIT_UNWIND");
+    check(!strcmp(trail, "abc") && (s[2].SeenFlags & WK_SEH_EXIT_UNWIND), "exit unwind: every registration, with EXCEPTION_EXIT_UNWIND");
     check(raisedCode == 0x80000027u && (raisedFlags & WK_SEH_NONCONTINUABLE), "exit unwind: then its own STATUS_UNWIND record raised, not continuable");
 }
 
 static NOINLINE void testTargetBelow(void)
 {
-    REG a, b, c;
-    WK_SEH_REG low;
-    link3(&a, &b, &c);
+    struct { WK_SEH_REG Low; REG S[3]; } f;   /* Low below the three */
+    link3(&f.S[0], &f.S[1], &f.S[2]);
     raisedCode = 0;
-    if (!setjmp(raised)) WkRtlUnwind(&low, 0, 0, 0);
-    if ((unsigned long)&low < (unsigned long)&a)
-        check(raisedCode == 0xC0000029u && trail[0] == 0, "unwind: a target below the first registration raises STATUS_INVALID_UNWIND_TARGET");
-    else
-        check(1, "unwind: target below (layout not as assumed; not checked)");
+    if (!setjmp(raised)) WkRtlUnwind(&f.Low, 0, 0, 0);
+    check(raisedCode == 0xC0000029u && trail[0] == 0, "unwind: a target below the first registration raises STATUS_INVALID_UNWIND_TARGET, no handler called");
 }
 
 static NOINLINE void testBadStack(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
-    b.Reg.Next = (WK_SEH_REG *)((unsigned char *)&c.Reg + 2);
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Next = (WK_SEH_REG *)((unsigned char *)&s[2].Reg + 2);
     raisedCode = 0;
     if (!setjmp(raised)) WkRtlUnwind(WK_SEH_END, 0, 0, 0);
     check(raisedCode == 0xC0000028u && !strcmp(trail, "ab"), "unwind: a registration not aligned raises STATUS_BAD_STACK");
@@ -271,10 +315,10 @@ static NOINLINE void testBadStack(void)
 
 static NOINLINE void testGivenRecord(void)
 {
-    REG a, b, c;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
     WK_SEH_RECORD r = recordOf(0xE0000005u, 0);
-    link3(&a, &b, &c);
-    WkRtlUnwind(&b.Reg, 0, &r, 0);
+    link3(&s[0], &s[1], &s[2]);
+    WkRtlUnwind(&s[1].Reg, 0, &r, 0);
     check(!strcmp(trail, "a") && (r.Flags & WK_SEH_UNWINDING) && r.Code == 0xE0000005u, "unwind: a record given is the one the handlers see, marked unwinding");
 }
 
@@ -297,21 +341,21 @@ static int __cdecl collidingHandler(void *record, void *frame, void *context, vo
 
 static NOINLINE void testCollided(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
-    b.Reg.Handler = (void *)collidingHandler;
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
+    s[1].Reg.Handler = (void *)collidingHandler;
     collidedOnce = 0;
-    WkRtlUnwind(&c.Reg, 0, 0, 0);
+    WkRtlUnwind(&s[2].Reg, 0, 0, 0);
     check(!strcmp(trail, "ab2"), "collided: the second unwind goes on from b without calling b again; the first then ends");
-    check(head == &c.Reg, "collided: the head left at the target");
+    check(head == &s[2].Reg, "collided: the head left at the target");
 }
 
 /* ------------------------------------------------- raises and probes */
 
 static NOINLINE void testRaiseStatus(void)
 {
-    REG a, b, c;
-    link3(&a, &b, &c);
+    REG s[3];                          /* s[0] below s[1] below s[2] */
+    link3(&s[0], &s[1], &s[2]);
     unhandled = 0;
     if (!setjmp(raised)) WkExRaiseStatus(0xC0000017u);
     check(raisedCode == 0xC0000017u && (raisedFlags & WK_SEH_NONCONTINUABLE), "ExRaiseStatus: a non-continuable record of that status");
@@ -365,6 +409,8 @@ int main(void)
     testNoncontinuable();
     testBadAnswer();
     testBounds();
+    testProgress();
+    testHandlerFindsStackBad();
     testNested();
     testUnwindToTarget();
     testUnwindToEnd();

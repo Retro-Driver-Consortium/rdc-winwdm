@@ -354,6 +354,92 @@ static void information(void)
     check("GetExceptionInformation gives the record and a context", code == CODE_A && count == 1 && seen == 0x1234);
 }
 
+#ifndef WK_SEH_CRT
+/* 11. This repository's RtlRaiseException and RtlUnwind, their context:
+ * the caller's flags and segment registers captured and, on continuing,
+ * given back; the return value in the context the unwind handlers see; a
+ * handler that pops its arguments (stdcall, as the system's own on this
+ * thread's chain do) called as well as one that does not. Registrations of
+ * this routine's own, as a driver's handler would be. */
+#define STATUS_FLAGS 0x8d5UL           /* CF PF AF ZF SF OF */
+static DWORD seenFlags, seenDs, seenEs, seenFs, seenGs, seenEax;
+
+static int __cdecl contextHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    CONTEXT *c = (CONTEXT *)context;
+    (void)frame; (void)dispatcher;
+    if (((WK_SEH_RECORD *)record)->Flags & WK_SEH_UNWIND_FLAGS) {
+        seenEax = c->Eax;
+        return 1;                      /* ExceptionContinueSearch */
+    }
+    seenFlags = c->EFlags;
+    seenDs = c->SegDs; seenEs = c->SegEs; seenFs = c->SegFs; seenGs = c->SegGs;
+    return 0;                          /* ExceptionContinueExecution */
+}
+
+static int popped;
+static int __stdcall poppingHandler(void *record, void *frame, void *context, void *dispatcher)
+{
+    (void)record; (void)frame; (void)context; (void)dispatcher;
+    ++popped;
+    return 1;                          /* ExceptionContinueSearch */
+}
+
+static void contexts(void)
+{
+    WK_SEH_REG reg, two[2];            /* two[0] below two[1] */
+    DWORD kept = 0x600dc0de;
+    WK_SEH_RECORD record;
+    DWORD before = 0, after = 0, sDs = 0, sEs = 0, sFs = 0, sGs = 0;
+    WK_SEH_RECORD *pointer = &record;
+    WkSehZero(&record, sizeof(record));
+    record.Code = CODE_A;
+    reg.Next = WkSehHead();
+    reg.Handler = (void *)contextHandler;
+    WkSehSetHead(&reg);
+    __asm {
+        push pointer
+        xor eax, eax
+        dec eax
+        add eax, 1                     ; CF, ZF, PF and AF set
+        pushfd
+        pop ecx
+        mov before, ecx
+        call WkRtlRaiseException
+        pushfd
+        pop ecx
+        mov after, ecx
+    }
+    WkSehSetHead(reg.Next);
+    check("raise: the context has the caller's flags", (seenFlags & STATUS_FLAGS) == (before & STATUS_FLAGS) && (before & 0x41) == 0x41);
+    check("raise: continued with the caller's flags", (after & STATUS_FLAGS) == (before & STATUS_FLAGS));
+    __asm {
+        xor eax, eax
+        mov ax, ds
+        mov sDs, eax
+        mov ax, es
+        mov sEs, eax
+        mov ax, fs
+        mov sFs, eax
+        mov ax, gs
+        mov sGs, eax
+    }
+    check("raise: the context has the segment registers", seenDs == sDs && seenEs == sEs && seenFs == sFs && seenGs == sGs);
+    two[1].Next = WkSehHead();
+    two[1].Handler = (void *)poppingHandler;
+    two[0].Next = &two[1];
+    two[0].Handler = (void *)contextHandler;
+    WkSehSetHead(&two[0]);
+    seenEax = 0;
+    popped = 0;
+    WkRtlUnwind(two[1].Next, 0, NULL, (void *)0x5a5a1234);
+    check("unwind: the handlers' context has the return value in EAX", seenEax == 0x5a5a1234UL);
+    check("unwind: a handler that pops its arguments called once, the walk going on after it", popped == 1 && kept == 0x600dc0de);
+    check("unwind: the head left at the target", WkSehHead() == two[1].Next);
+    WkSehSetHead(two[1].Next);
+}
+#endif
+
 static void cases(void)
 {
     raised();
@@ -389,6 +475,7 @@ int __cdecl main(void)
     raised8 = 0;
     WkSehUnwindRoutine = (void (__stdcall *)(void *, void *, void *, void *))WkRtlUnwind;
     cases();
+    contexts();
 #endif
     (void)seenAbnormal;
     (void)lastCode;

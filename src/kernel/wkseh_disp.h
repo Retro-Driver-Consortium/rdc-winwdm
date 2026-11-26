@@ -39,6 +39,9 @@ void __stdcall WkProbeForWrite(void *address, unsigned long length, unsigned lon
 /* wkseh.asm (or a host test's stand-in): the stack's base at FS:[4], the
  * raise that captures its caller's context, and the unwinding's entry. */
 unsigned long __cdecl WkSehBase(void);
+/* wkseh.asm: calls a handler on the chain, ESP and EBX, ESI, EDI, EBP put
+ * back after it whether or not it popped its arguments. */
+int __cdecl WkSehCallHandler(void *handler, void *record, void *frame, void *context, void *dispatcher);
 void __stdcall WkRtlRaiseException(WK_SEH_RECORD *record);
 void __stdcall WkRtlUnwind(void *target, void *targetIp, WK_SEH_RECORD *record, void *returnValue);
 

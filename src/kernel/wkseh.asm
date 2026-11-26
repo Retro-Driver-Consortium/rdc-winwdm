@@ -93,11 +93,15 @@ __global_unwind2:
 ; ------------------------------------------------ the dispatcher's part
 ; (wkseh_disp.c; record 0007, section 4, step 5): not in WDMHOST.SYS, where
 ; the kernel raises and unwinds.
-global _WkSehBase, _WkRtlRaiseException@4, _WkRtlUnwind@16
+global _WkSehBase, _WkSehCallHandler, _WkRtlRaiseException@4, _WkRtlUnwind@16
 extern _WkSehRaiseCore, _WkSehUnwindCore
 
 CONTEXT_BYTES equ 2cch             ; the DDK's i386 CONTEXT
 CX_FLAGS equ 0
+CX_GS equ 8ch
+CX_FS equ 90h
+CX_ES equ 94h
+CX_DS equ 98h
 CX_EDI equ 9ch
 CX_ESI equ 0a0h
 CX_EBX equ 0a4h
@@ -115,10 +119,36 @@ _WkSehBase:
     mov eax, [fs:4]
     ret
 
+; WkSehCallHandler(handler, record, frame, context, dispatcher): the
+; handler called with the four arguments; ESP is put back from EBP after it,
+; so that a handler that pops them (stdcall, as the system's own handlers
+; on a Win32 thread's chain are) and one that does not (cdecl, the
+; compiler's _except_handler3) both come back right; the registers a C
+; caller keeps are kept.
+_WkSehCallHandler:
+    push ebp
+    mov ebp, esp
+    push ebx
+    push esi
+    push edi
+    push dword [ebp+24]
+    push dword [ebp+20]
+    push dword [ebp+16]
+    push dword [ebp+12]
+    call [ebp+8]
+    lea esp, [ebp-12]
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret
+
 ; The caller's context on this stack, as it will be after the call returns
 ; (args: the number of argument bytes it pops); EBP this routine's frame.
+; Nothing before the PUSHFD changes a flag (LEA, MOV), so the flags are the
+; caller's.
 %macro CAPTURE 1
-    sub esp, CONTEXT_BYTES
+    lea esp, [esp-CONTEXT_BYTES]
     mov [esp+CX_EAX], eax
     mov [esp+CX_ECX], ecx
     mov [esp+CX_EDX], edx
@@ -139,7 +169,15 @@ _WkSehBase:
     mov [esp+CX_CS], eax
     mov ax, ss
     mov [esp+CX_SS], eax
-    mov dword [esp+CX_FLAGS], 10007h ; CONTEXT_FULL
+    mov ax, ds
+    mov [esp+CX_DS], eax
+    mov ax, es
+    mov [esp+CX_ES], eax
+    mov ax, fs
+    mov [esp+CX_FS], eax
+    mov ax, gs
+    mov [esp+CX_GS], eax
+    mov dword [esp+CX_FLAGS], 10007h ; CONTEXT_FULL: control, integer, segments
 %endmacro
 
 ; RtlRaiseException(record): dispatched with its caller's context; the core
@@ -166,6 +204,8 @@ _WkRtlUnwind@16:
     push esi
     push edi
     CAPTURE 16
+    mov eax, [ebp+20]               ; the context's EAX is the return value,
+    mov [esp+CX_EAX], eax           ; as the unwind handlers are to see it
     mov eax, esp
     push eax
     push dword [ebp+16]
@@ -179,25 +219,34 @@ _WkRtlUnwind@16:
     pop ebp
     ret 16
 
-; Goes on with the context at EBX: EAX, EFLAGS and EIP put below its ESP
-; first, so that the last three registers come off the target stack.
+; Goes on with the context at EBX: EBX, EAX, EFLAGS and EIP put below its
+; ESP first, so that the last four registers come off the target stack and
+; nothing is read from the context once ESP is above it (an interrupt may
+; then use the stack where it lies). The segment registers are loaded from
+; it too, DS after the last read through DS.
 continue_context:
     mov ecx, [ebx+CX_ESP]
-    sub ecx, 12
-    mov eax, [ebx+CX_EAX]
+    sub ecx, 16
+    mov eax, [ebx+CX_EBX]
     mov [ecx], eax
-    mov eax, [ebx+CX_EFLAGS]
+    mov eax, [ebx+CX_EAX]
     mov [ecx+4], eax
-    mov eax, [ebx+CX_EIP]
+    mov eax, [ebx+CX_EFLAGS]
     mov [ecx+8], eax
+    mov eax, [ebx+CX_EIP]
+    mov [ecx+12], eax
     mov edi, [ebx+CX_EDI]
     mov esi, [ebx+CX_ESI]
     mov edx, [ebx+CX_EDX]
     mov ebp, [ebx+CX_EBP]
+    mov es, [ebx+CX_ES]
+    mov fs, [ebx+CX_FS]
+    mov gs, [ebx+CX_GS]
     mov eax, [ebx+CX_ECX]
+    mov ds, [ebx+CX_DS]
     mov esp, ecx
     mov ecx, eax
-    mov ebx, [ebx+CX_EBX]
+    pop ebx
     pop eax
     popfd
     ret

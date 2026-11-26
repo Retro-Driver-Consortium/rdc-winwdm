@@ -51,8 +51,10 @@ static int __cdecl unwindWrap(void *record, void *frame, void *context, void *di
     return WK_SEH_COLLIDED;
 }
 
-typedef int (__cdecl *WK_SEH_HANDLER)(void *record, void *frame, void *context, void *dispatcher);
-
+/* Each handler is called through wkseh.asm's WkSehCallHandler, which puts
+ * ESP and the registers a C caller keeps back after it, as NT's own
+ * dispatcher does: a handler may pop its four arguments (the system's own
+ * handlers on the chain do) or not (the compiler's _except_handler3). */
 static int callHandler(WK_SEH_REG *reg, WK_SEH_RECORD *record, void *context, void **dispatcher,
     int (__cdecl *wrap)(void *, void *, void *, void *))
 {
@@ -62,7 +64,7 @@ static int callHandler(WK_SEH_REG *reg, WK_SEH_RECORD *record, void *context, vo
     w.Reg.Handler = (void *)wrap;
     w.Establisher = reg;
     WkSehSetHead(&w.Reg);
-    answer = ((WK_SEH_HANDLER)reg->Handler)(record, reg, context, dispatcher);
+    answer = WkSehCallHandler(reg->Handler, record, reg, context, dispatcher);
     WkSehSetHead(w.Reg.Next);
     return answer;
 }
@@ -109,6 +111,8 @@ int WkSehDispatch(WK_SEH_RECORD *record, void *context)
             }
             return 1;
         case WK_SEH_CONTINUE_SEARCH:
+            /* A handler that found the stack bad ends the walk there. */
+            if (record->Flags & WK_SEH_STACK_INVALID) return 0;
             break;
         case WK_SEH_NESTED:
             record->Flags |= WK_SEH_NESTED_CALL;
@@ -124,6 +128,9 @@ int WkSehDispatch(WK_SEH_RECORD *record, void *context)
             return 0;
         }
         }
+        /* Each registration lies above the one before it: a link to itself,
+         * back or round a cycle fails the bounds. */
+        low = (unsigned long)reg + sizeof(WK_SEH_REG);
         reg = reg->Next;
     }
     return 0;
@@ -205,8 +212,10 @@ void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *given, void *con
             WkSehRaiseRecord(&bad);
             return;
         }
-        /* Taken off: the head is what follows the one just handled. */
+        /* Taken off: the head is what follows the one just handled, which
+         * is to lie above it (as in the dispatch). */
         WkSehSetHead(reg->Next);
+        low = (unsigned long)reg + sizeof(WK_SEH_REG);
         reg = reg->Next;
     }
     if (target == WK_SEH_END) return;
