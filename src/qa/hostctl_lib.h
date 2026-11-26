@@ -83,17 +83,30 @@ static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
     return HC_PLACED_BASE + (int)count->value;
 }
 
-/* The kit's removal mark (Wdm120Removing in the kit's key), written by the
- * uninstaller before its scan for an adopted driver: HOSTCTL wdm120 adopt
- * refuses while it may be there, and an adoption that wrote its values takes
- * them back if it finds it then, so that no driver is adopted through stubs
- * being deleted. KEY and MARK as HcWdm120Placed takes them; 1 when the mark
- * is there or cannot be ruled out. */
-static int HcWdm120Removing(int key, const HcDword *mark)
+/* The kit's removal mark, the key Wdm120Removing under the kit's key, made
+ * by the uninstaller (HOSTCTL wdm120 mark) before its scan for an adopted
+ * driver: HOSTCTL wdm120 adopt refuses while it may be there, and an
+ * adoption that wrote its values takes them back if it finds it then, so
+ * that no driver is adopted through stubs being deleted. OPENED is the open
+ * of the mark's key: 0 opened, 1 not there, -1 any other failure; 1 when
+ * the mark is there or cannot be ruled out. */
+static int HcWdm120Removing(int opened)
 {
-    if (key == 1) return 0;
-    if (key != 0) return 1;
-    return mark->found != 0;
+    return opened != 1;
+}
+
+/* HOSTCTL wdm120 mark's exit from its create of the mark's key: 0 when this
+ * call made it (the removal owns the mark), 1 when it was there already
+ * (another removal owns it), 2 when the create failed. A key's create tells
+ * the two apart in one step, which a value's write cannot. */
+#define HC_MARK_MADE 0
+#define HC_MARK_TAKEN 1
+#define HC_MARK_FAILED 2
+static int HcWdm120Mark(int created, int existed)
+{
+    if (created) return HC_MARK_MADE;
+    if (existed) return HC_MARK_TAKEN;
+    return HC_MARK_FAILED;
 }
 
 /* After an adoption has written its values: kept only when no removal could

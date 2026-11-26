@@ -855,19 +855,22 @@ Section "Uninstall"
     wdm120_record_ok:
     StrCpy $Wdm120Record "2"
     IntOp $Wdm120Count $0 - 100
-    ; The removal's mark, written before the scan: HOSTCTL wdm120 adopt
+    ; The removal's mark, made before the scan: HOSTCTL wdm120 adopt
     ; refuses while it is there, and an adoption that wrote its values
     ; before seeing it takes them back, so that no driver is adopted through
-    ; the stubs between the scan and their deletion.
+    ; the stubs between the scan and their deletion. The mark is a key that
+    ; HOSTCTL wdm120 mark creates only if it is not there (exit 0), so that
+    ; one removal at a time owns it; one that finds it there stops, leaving
+    ; it to its owner, and only the owner takes it away.
     ClearErrors
-    WriteRegDWORD HKLM "${ARP}" "Wdm120Removing" 1
-    IfErrors 0 wdm120_count_read
-      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
-      MessageBox MB_OK|MB_ICONSTOP "The kit could not mark the WDM 1.20 stubs as being removed, so the kit was kept." /SD IDOK
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $5
+    IfErrors wdm120_mark_failed
+    StrCmp $5 0 wdm120_count_read
+    wdm120_mark_failed:
+      MessageBox MB_OK|MB_ICONSTOP "Another removal of the kit is under way, or the kit could not mark the WDM 1.20 stubs as being removed, so the kit was kept. If no other removal is running, delete the key Wdm120Removing under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
     wdm120_record_unread:
-      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
       MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
@@ -877,7 +880,7 @@ Section "Uninstall"
     IfErrors wdm120_scan_keep
     StrCmp $1 0 wdm120_scan_clear
     wdm120_scan_keep:
-      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
+      DeleteRegKey HKLM "${ARP}\Wdm120Removing"
       MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
@@ -901,10 +904,10 @@ Section "Uninstall"
       IfFileExists "$SYSDIR\drivers\WKW120.SYS" wdm120_delete_kept
     ; The stubs gone, the mark is not needed any more: an adoption finds
     ; them missing. A later step that stops the uninstall leaves no mark.
-    DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
+    DeleteRegKey HKLM "${ARP}\Wdm120Removing"
     Goto wdm120_scan_done
     wdm120_delete_kept:
-      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"
+      DeleteRegKey HKLM "${ARP}\Wdm120Removing"
       MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement or a loader stub could not be deleted from the system's DRIVERS folder, so the kit and its record were kept. Remove the kit again after the next start." /SD IDOK
       SetErrorLevel 2
       Abort

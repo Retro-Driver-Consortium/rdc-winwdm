@@ -252,18 +252,20 @@ static void wdm120PlacedCases(void)
     CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
 }
 
-/* The kit's removal mark as HOSTCTL wdm120 adopt reads it: no key or no
- * value none; a value, or anything unreadable, there. */
+/* The kit's removal mark as HOSTCTL wdm120 adopt reads it: no key none,
+ * the key or anything unreadable there; and as two uninstallers make it:
+ * the first makes it and owns it, the second finds it there and stops, a
+ * failed create stops too. */
 static void wdm120RemovingCases(void)
 {
-    HcDword mark = { 0, 0, 0, 0 };
-    CHECK(HcWdm120Removing(1, &mark) == 0);
-    CHECK(HcWdm120Removing(-1, &mark) == 1);
-    CHECK(HcWdm120Removing(0, &mark) == 0);
-    mark.found = 1; mark.type = 4; mark.size = 4; mark.value = 1;
-    CHECK(HcWdm120Removing(0, &mark) == 1);
-    mark.found = -1;
-    CHECK(HcWdm120Removing(0, &mark) == 1);
+    int marks = 0, first, second;
+    CHECK(HcWdm120Removing(1) == 0);
+    CHECK(HcWdm120Removing(0) == 1);
+    CHECK(HcWdm120Removing(-1) == 1);
+    first = HcWdm120Mark(marks == 0, marks != 0); ++marks;
+    second = HcWdm120Mark(marks == 0, marks != 0);
+    CHECK(first == HC_MARK_MADE && second == HC_MARK_TAKEN);
+    CHECK(HcWdm120Mark(0, 0) == HC_MARK_FAILED);
     /* After the write: kept only with no mark and every file there. */
     CHECK(HcWdm120Keep(0, 1) == 1);
     CHECK(HcWdm120Keep(1, 1) == 0);
@@ -646,6 +648,8 @@ static void source(const char *path)
     p = strstr(text, "placeStreamLibrary(full);");
     CHECK(p != NULL);                                        /* install passes the file it installed */
     CHECK(strstr(text, "MoveFile(from, to)") != NULL);
+    CHECK(strstr(text, "disposition == REG_CREATED_NEW_KEY") != NULL &&
+          strstr(text, "disposition == REG_OPENED_EXISTING_KEY") != NULL);
     CHECK(strstr(text, "MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)") != NULL);   /* the only MoveFileEx is a delete delayed to reboot */
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
     CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);

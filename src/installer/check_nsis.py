@@ -463,24 +463,40 @@ def supplement2000_source(text):
             faults.append("the uninstaller deletes %s outside its count" % name)
     # The removal's mark written before the scan, taken away on every abort
     # after it.
-    mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Removing" 1')
+    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Removing"'
+    marker = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5"
+    mark = body.find(marker)
     if mark < 0 or at < 0 or mark > at:
         faults.append("the uninstaller does not mark the removal before its scan")
     else:
+        # The mark made by HOSTCTL, which owns it only on exit 0: its error
+        # and any other exit fall into a block that aborts without taking
+        # the mark away (another removal's); every later abort takes it away.
         after = [x.strip() for x in body[mark:].split("\n")]
+        m_err = re.fullmatch(r'IfErrors (\w+)', after[1]) if len(after) > 2 else None
+        m_ok = re.fullmatch(r'StrCmp \$5 0 (\w+)', after[2]) if len(after) > 2 else None
+        if not (m_err and m_ok and after[3:4] == [m_err.group(1) + ':']):
+            faults.append("the uninstaller does not stop when it cannot own the removal's mark")
         stop = after.index('wdm120_scan_done:') if 'wdm120_scan_done:' in after else len(after)
+        owned = after.index(m_ok.group(1) + ':') if m_ok and (m_ok.group(1) + ':') in after else len(after)
         for k, x in enumerate(after[:stop]):
             if x == 'Abort' or x.startswith('Abort '):
-                if 'DeleteRegValue HKLM "${ARP}" "Wdm120Removing"' not in after[max(0, k - 4):k]:
+                took = unmark in after[max(0, k - 4):k]
+                if k < owned and took:
+                    faults.append("the uninstaller takes away a mark it does not own")
+                    break
+                if k > owned and not took:
                     faults.append("the uninstaller keeps the removal's mark on an abort")
                     break
+        if unmark in body[:mark]:
+            faults.append("the uninstaller takes away a mark it does not own")
         # The mark taken away once the stubs are gone, before the label the
         # whole block ends at, so that no later stop of the uninstall leaves
         # it: the last line before the jump to that label.
         ending = [x for x in after[:stop] if x and not x.startswith(';')]
         jump = 'Goto wdm120_scan_done'
         if jump not in ending or ending.index(jump) < 1 or \
-                ending[ending.index(jump) - 1] != 'DeleteRegValue HKLM "${ARP}" "Wdm120Removing"':
+                ending[ending.index(jump) - 1] != unmark:
             faults.append("the uninstaller keeps the removal's mark after the stubs are deleted")
     return faults
 

@@ -12,6 +12,7 @@ advapi32.dll!OpenSCManagerA
 advapi32.dll!OpenServiceA
 advapi32.dll!RegCloseKey
 advapi32.dll!RegCreateKeyA
+advapi32.dll!RegCreateKeyExA
 advapi32.dll!RegDeleteKeyA
 advapi32.dll!RegDeleteValueA
 advapi32.dll!RegEnumKeyA

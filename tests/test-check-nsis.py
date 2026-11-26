@@ -239,15 +239,21 @@ class Supplement2000(unittest.TestCase):
         # The removal's mark not written, written after the scan, or kept on
         # an abort; a stub's deletion not confirmed.
         self.assertIn("the uninstaller does not mark the removal before its scan", cn.supplement2000_source(
-            text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Removing" 1\n', '')))
+            text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5\n", '')))
+        # Another removal's mark: an exit other than 0 going on, or its stop
+        # taking the mark away.
+        self.assertIn("the uninstaller does not stop when it cannot own the removal's mark", cn.supplement2000_source(
+            text.replace('    StrCmp $5 0 wdm120_count_read\n', '    Goto wdm120_count_read\n')))
+        self.assertIn("the uninstaller takes away a mark it does not own", cn.supplement2000_source(
+            text.replace('    wdm120_mark_failed:\n', '    wdm120_mark_failed:\n      DeleteRegKey HKLM "${ARP}\\Wdm120Removing"\n')))
         self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
-            text.replace('    wdm120_scan_keep:\n      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n',
+            text.replace('    wdm120_scan_keep:\n      DeleteRegKey HKLM "${ARP}\\Wdm120Removing"\n',
                          '    wdm120_scan_keep:\n')))
         self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
-            text.replace('    wdm120_delete_kept:\n      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n',
+            text.replace('    wdm120_delete_kept:\n      DeleteRegKey HKLM "${ARP}\\Wdm120Removing"\n',
                          '    wdm120_delete_kept:\n')))
         self.assertIn("the uninstaller keeps the removal's mark after the stubs are deleted", cn.supplement2000_source(
-            text.replace('    DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n    Goto wdm120_scan_done\n',
+            text.replace('    DeleteRegKey HKLM "${ARP}\\Wdm120Removing"\n    Goto wdm120_scan_done\n',
                          '    Goto wdm120_scan_done\n')))
         self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
             text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
