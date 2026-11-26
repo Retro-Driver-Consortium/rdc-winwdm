@@ -7,6 +7,7 @@
 #include "host.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
+#include "../kernel/wdmcpu.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
 
@@ -410,9 +411,16 @@ static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULON
     if (a + length < a || a + length > (limit ? *limit : 0x7fff0000UL)) { if (raise) raise(STATUS_ACCESS_VIOLATION); }
 }
 
-static ULONG cpuidEdx(void)
+/* The CPUID leaves and CR4 the shared core (kernel/wdmcpu.c) answers from,
+ * read once per call: the ID flag of EFLAGS toggled says the processor has
+ * CPUID, and CR4 is read only then. */
+static void cpuInfo(WK_CPU_INFO *info)
 {
-    ULONG before, after, features = 0;
+    ULONG before = 0, after = 0, max = 0, features = 0, featuresEcx = 0, extended = 0, cr4val = 0;
+    info->Features = 0;
+    info->FeaturesEcx = 0;
+    info->Extended = 0;
+    info->Cr4 = 0;
 #if defined(_MSC_VER)
     /* EFLAGS.ID toggled: the processor has CPUID if the bit takes. */
     __asm { pushfd }
@@ -427,35 +435,73 @@ static ULONG cpuidEdx(void)
     __asm { popfd }
     __asm { mov before, ecx }
     __asm { mov after, eax }
-    if (!((before ^ after) & 0x200000)) return 0;
-    /* CPUID as its two bytes, EBX kept by hand: the compiler does not
-     * see what an _emit changes. */
+    if (!((before ^ after) & 0x200000)) return;
+    /* The maximum leaf, then leaf 1's EDX and ECX. CPUID as its two bytes,
+     * EBX kept by hand: the compiler does not see what an _emit changes. */
+    __asm { push ebx }
+    __asm { xor eax, eax }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { pop ebx }
+    __asm { mov max, eax }
+    if (max < 1) return;
     __asm { push ebx }
     __asm { mov eax, 1 }
     __asm { xor ecx, ecx }
-    __asm { _emit 0x0f }
-    __asm { _emit 0xa2 }
-    __asm { pop ebx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
     __asm { mov features, edx }
+    __asm { mov featuresEcx, ecx }
+    __asm { pop ebx }
+    info->Features = features;
+    info->FeaturesEcx = featuresEcx;
+    /* The extended leaf, where the processor has one. */
+    __asm { push ebx }
+    __asm { mov eax, 0x80000000 }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { pop ebx }
+    __asm { mov max, eax }
+    if (max >= 0x80000001UL) {
+        __asm { push ebx }
+        __asm { mov eax, 0x80000001 }
+        __asm { xor ecx, ecx }
+        __asm { _emit 0x0f } __asm { _emit 0xa2 }
+        __asm { mov extended, edx }
+        __asm { pop ebx }
+        info->Extended = extended;
+    }
+    /* CR4 exists where leaf 1 reports one of the features it controls (VME,
+     * DE, PSE or PAE); a 486 with CPUID may have none, and MOV from CR4 is
+     * then an invalid opcode. */
+    if (features & 0x4EUL) {
+        /* MOV EAX, CR4 as its bytes: MSVC 6.0's inline assembler has no CR4. */
+        __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
+        __asm { mov cr4val, eax }
+        info->Cr4 = cr4val;
+    }
 #else
-    ULONG eax = 1, ebx, ecx = 0;
-    __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
-                      : "=&r"(before), "=&r"(after));
-    if (!((before ^ after) & 0x200000)) return 0;
-    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(features));
+    {
+        unsigned long ecx = 0;
+        __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
+                          : "=&r"(before), "=&r"(after));
+        if (!((before ^ after) & 0x200000)) return;
+        __asm__ volatile ("cpuid" : "=a"(max) : "a"(0) : "ebx", "ecx", "edx");
+        if (max < 1) return;
+        __asm__ volatile ("cpuid" : "=d"(info->Features), "+c"(ecx) : "a"(1) : "ebx");
+        info->FeaturesEcx = ecx;
+        __asm__ volatile ("cpuid" : "=a"(max) : "a"(0x80000000) : "ebx", "ecx", "edx");
+        if (max >= 0x80000001U)
+            __asm__ volatile ("cpuid" : "=d"(info->Extended) : "a"(0x80000001), "c"(0) : "ebx");
+        if (info->Features & 0x4EUL) __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
+    }
 #endif
-    return features;
 }
+
 static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)
 {
-    ULONG edx = cpuidEdx();
-    switch (feature) {
-    case 1: return (BOOLEAN)!(edx & 1);         /* PF_FLOATING_POINT_EMULATED */
-    case 2: return (BOOLEAN)((edx >> 8) & 1);   /* PF_COMPARE_EXCHANGE_DOUBLE (CMPXCHG8B) */
-    case 3: return (BOOLEAN)((edx >> 23) & 1);  /* PF_MMX_INSTRUCTIONS_AVAILABLE */
-    case 8: return (BOOLEAN)((edx >> 4) & 1);   /* PF_RDTSC_INSTRUCTION_AVAILABLE */
-    default: return FALSE;                      /* SSE and later need OS support NT 3.x/4.0 lacks */
-    }
+    WK_CPU_INFO info;
+    cpuInfo(&info);
+    return (BOOLEAN)WkCpuFeature(feature, &info);
 }
 
 static BOOLEAN NTAPI keRegisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD record, PVOID routine, PVOID buffer, ULONG length, PUCHAR component)

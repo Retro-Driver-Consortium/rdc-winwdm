@@ -402,6 +402,10 @@ VOID WkIoShutdown(VOID);
  * of SYSTEM.INI (section 13). A level above WK_WDM_IMPLEMENTED is taken as
  * it: a level is reported only once implemented. */
 #define WK_WDM_IMPLEMENTED 0x100u
+/* What is implemented with the [WINWDM] WdmApproximate opt-in (record 0042,
+ * section 3.2): 1.20, the level the opt-in reports, held by the readiness
+ * gate of section 3.5 (levelcheck) once every row is exact or option. */
+#define WK_WDM_IMPLEMENTED_OPTED 0x120u
 VOID WkIoSetReportedLevel(ULONG level);
 ULONG WkIoReportedLevel(VOID);
 
@@ -490,6 +494,7 @@ BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 extern const WK_EXPORT WkSchedExports[];
 extern const WK_EXPORT WkObjectExports[];
 extern const WK_EXPORT WkSehExports[];     /* vxd_sehx.c: structured exceptions (record 0007) */
+extern const WK_EXPORT WkApproximateExports[]; /* vxd_approx.c: the opt-in's approximations (record 0042) */
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkMemoryExports[];
 extern const WK_EXPORT WkPciExports[];

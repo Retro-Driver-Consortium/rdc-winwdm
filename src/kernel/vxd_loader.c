@@ -23,6 +23,7 @@
 #include "protocol.h"
 #include "resident.h"
 #include "vxd_host.h"
+#include "vxd_plat31.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
 #include "wdmsd.h"
@@ -248,6 +249,12 @@ PVOID WkLoaderLookup(const char *module, const char *name)
     for (t = 0; stage2Exports[t]; ++t) {
         const WK_EXPORT *x;
         for (x = stage2Exports[t]; x->Name; ++x) if (same(x->Name, name)) return x->Address;
+    }
+    /* The opt-in's approximations, after the stage-2 tables and with the
+     * option alone (record 0042, section 3.4). */
+    {
+        const WK_EXPORT *x = WkPlat31ApproximateTable(WkPlat31WdmOptedIn(), WkApproximateExports);
+        for (; x && x->Name; ++x) if (same(x->Name, name)) return x->Address;
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;

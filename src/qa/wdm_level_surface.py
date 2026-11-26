@@ -43,15 +43,18 @@ section 5, which make check runs. It reads the tracked surface CSV, the
 tracked readiness list docs/testing/wdm-120-surface/wdm120-state.csv, the WDM
 1.0 floor of docs/testing/wdm-10-surface/coverage.csv (design record 0022),
 the backends' tables, and the levels in their headers: WK_WDM_IMPLEMENTED
-(src/kernel/vxd_host.h), WH_WDM_MAJOR with WH_WDM_MINOR and
+and WK_WDM_IMPLEMENTED_OPTED (src/kernel/vxd_host.h; 0x100 where the opted
+level is not defined), WH_WDM_MAJOR with WH_WDM_MINOR and
 WH_WDM_MINOR_OPTED (src/host/htree.h; 0x10 where the opted level is not
 defined). It fails when a header states a level whose names are not all
-there (on the VMM, in a table; on the host, in a table or the system's on all
+there (on the VMM, in a table, and for the opted level in the tables with
+WkApproximateExports; on the host, in a table or the system's on all
 four NT releases by the CSV), when the CSV or the list disagrees with the
 tables, and when a header states 1.20 while a row of that backend is not
 ready: on the VMM and for WH_WDM_MINOR every row exact, for
-WH_WDM_MINOR_OPTED every host row exact or carrying "option". It checks names
-and what the records say of them, not the code behind a name.
+WK_WDM_IMPLEMENTED_OPTED and WH_WDM_MINOR_OPTED every row exact or carrying
+"option". It checks names and what the records say of them, not the code
+behind a name.
 
 names writes PREFIX_names.h, PREFIX_ntoskrnl.def and PREFIX_hal.def, the
 import lists of a test driver that imports every name, or with vmm every name
@@ -185,6 +188,7 @@ SHARED = {
     "kernel/wdmsd.c": ("vmm", "host"),
     "kernel/wdmsvc.c": ("vmm", "host"),
     "kernel/wdmext.c": ("vmm", "host"),
+    "kernel/wdmcpu.c": ("vmm", "host"),
 }
 # The function of build_msvc.py that compiles each backend's objects.
 BUILDERS = {"vmm": "group_vmm", "host": "group_host"}
@@ -195,9 +199,15 @@ def shared_files(backend, src=SRC, shared=None):
     return [Path(src) / path for path, backends in sorted(shared.items()) if backend in backends]
 
 
-def vmm_names(src=SRC, shared=None):
+# The approximations the VMM opt-in binds (record 0042, section 3.5): read
+# only for the opted-in level, never for the default one, as the host's.
+VMM_APPROXIMATE = ("WkApproximateExports",)
+
+
+def vmm_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "kernel").glob("vxd_*.c"))
-    return table_names(files + shared_files("vmm", src, shared), VMM_KINDS)
+    skip = () if opted else VMM_APPROXIMATE
+    return table_names(files + shared_files("vmm", src, shared), VMM_KINDS, skip)
 
 
 # The host's tables that are not resolution tables for ntoskrnl.exe or
@@ -399,7 +409,10 @@ def levelcheck(src=SRC, surface_csv=SURFACE_CSV, state_csv=STATE_CSV, floor10_cs
         failures.append("%s: %d rows, not %d" % (sl, len(surface_rows), rows_expected))
     if len(set(keys)) != len(keys) or len({k[1] for k in keys}) != len(keys):
         failures.append("%s: a name twice" % sl)
-    vmm, host, opted = vmm_names(src, shared), host_names(src, shared), host_names(src, shared, opted=True)
+    vmm = vmm_names(src, shared)
+    vmm_opted = vmm_names(src, shared, opted=True)
+    host = host_names(src, shared)
+    opted = host_names(src, shared, opted=True)
     failures += shared_links(src, shared)
     row_of = {}
     for row in surface_rows:
@@ -455,7 +468,7 @@ def levelcheck(src=SRC, surface_csv=SURFACE_CSV, state_csv=STATE_CSV, floor10_cs
                 failures.append("%s: %s: %s state %r" % (tl, name, side, state))
             if not record:
                 failures.append("%s: %s: no %s record" % (tl, name, side))
-            if approved and not QUESTION.fullmatch(approved) and not (side == "Host" and approved == "option"):
+            if approved and not QUESTION.fullmatch(approved) and approved != "option":
                 failures.append("%s: %s: %s approved %r" % (tl, name, side, approved))
         if hstate == "partial" and happroved != "option":
             failures.append("%s: %s: a partial host row without option (design record 0040, section 5.2)"
@@ -489,20 +502,24 @@ def levelcheck(src=SRC, surface_csv=SURFACE_CSV, state_csv=STATE_CSV, floor10_cs
     vxd_host, htree = src / "kernel" / "vxd_host.h", src / "host" / "htree.h"
     try:
         vlevel = header_level(vxd_host, "WK_WDM_IMPLEMENTED")
+        vlevel_opted = header_level(vxd_host, "WK_WDM_IMPLEMENTED_OPTED", 0x100)
         major = header_level(htree, "WH_WDM_MAJOR")
         hlevel = major << 8 | header_level(htree, "WH_WDM_MINOR")
         olevel = major << 8 | header_level(htree, "WH_WDM_MINOR_OPTED", 0x10)
     except ValueError as e:
         return failures + [str(e)], ""
     held("WK_WDM_IMPLEMENTED", vlevel, on_vmm, lambda r: r[2] == "exact")
+    held("WK_WDM_IMPLEMENTED_OPTED", vlevel_opted, lambda r: r[1] in vmm_opted,
+         lambda r: r[2] == "exact" or r[4] == "option")
     held("WH_WDM_MINOR", hlevel, on_host, lambda r: r[5] == "exact")
     held("WH_WDM_MINOR_OPTED", olevel, lambda r: on_host(r, opted),
          lambda r: r[5] == "exact" or r[7] == "option")
     count = lambda i, s: sum(1 for r in state_of.values() if r[i] == s)
-    summary = ("VMM %s, host %s, opted in %s; %d names; VMM exact %d, partial %d, missing %d; "
+    summary = ("VMM %s, VMM opted in %s, host %s, host opted in %s; %d names; "
+               "VMM exact %d, partial %d, missing %d, option %d; "
                "host exact %d, partial %d, missing %d, option %d"
-               % (level_text(vlevel), level_text(hlevel), level_text(olevel), len(row_of),
-                  count(2, "exact"), count(2, "partial"), count(2, "missing"),
+               % (level_text(vlevel), level_text(vlevel_opted), level_text(hlevel), level_text(olevel), len(row_of),
+                  count(2, "exact"), count(2, "partial"), count(2, "missing"), count(4, "option"),
                   count(5, "exact"), count(5, "partial"), count(5, "missing"), count(7, "option")))
     return failures, summary
 
@@ -588,11 +605,13 @@ class _Tree:
         self.src = self.root / "src"
         for d in ("kernel", "host", "installer"):
             (self.src / d).mkdir(parents=True)
-        self.vmm = ["KeOne", "KeTwo", "IoThree", "IoFour"]
+        self.vmm = ["KeOne", "KeTwo", "IoThree"]
+        self.vmm_approx = ["IoFour"]          # WkApproximateExports: missing by default
         self.shared = ["HalFive"]
         self.host = ["KeOne", "IoThree"]
         self.approximate = ["IoFour"]
-        self.levels = {"WK_WDM_IMPLEMENTED": "0x120u", "WH_WDM_MAJOR": "1u", "WH_WDM_MINOR": "0x10u"}
+        self.levels = {"WK_WDM_IMPLEMENTED": "0x100u", "WK_WDM_IMPLEMENTED_OPTED": "0x120u",
+                       "WH_WDM_MAJOR": "1u", "WH_WDM_MINOR": "0x10u"}
         self.builder_host = "('wdmsyn', 'bitmap')"
         self.write_tree()
         self.level, self.floor = self.root / "level.lib", self.root / "floor.lib"
@@ -612,13 +631,15 @@ class _Tree:
     def write_tree(self):
         k, h = self.src / "kernel", self.src / "host"
         (k / "vxd_syn.c").write_text(_table("WK_EXPORT", "WkSynExports", self.vmm))
+        (k / "vxd_approx.c").write_text(_table("WK_EXPORT", "WkApproximateExports", self.vmm_approx))
         (k / "wdmsyn.c").write_text(_table("WK_RTL_EXPORT", "WkSvcExports", self.shared) +
                                     _table("WK_RTL_EXPORT", "WkRtlExports", []) +
                                     _table("WK_RTL_EXPORT", "WkExtExports", []))
         tables = [_table("WH_EXPORT", t, self.host if t == "WhKernelFallback" else []) for t in HOST_RESOLVE_TABLES]
         (h / "hsyn.c").write_text("".join(tables) + _table("WH_EXPORT", "WhApproximateExports", self.approximate) +
                                   _table("WH_EXPORT", "WhUsbdExports", ["IoThreeOther"]))
-        (k / "vxd_host.h").write_text("#define WK_WDM_IMPLEMENTED %s\n" % self.levels["WK_WDM_IMPLEMENTED"])
+        (k / "vxd_host.h").write_text("#define WK_WDM_IMPLEMENTED %s\n#define WK_WDM_IMPLEMENTED_OPTED %s\n"
+                                      % (self.levels["WK_WDM_IMPLEMENTED"], self.levels["WK_WDM_IMPLEMENTED_OPTED"]))
         (h / "htree.h").write_text("".join("#define %s %s /* a note */\n" % (n, v) for n, v in self.levels.items()
                                            if n.startswith("WH_")))
         (self.src / "installer" / "build_msvc.py").write_text(
@@ -631,11 +652,10 @@ class _Tree:
 
     def state_rows(self, **change):
         """Rows as the records would class them; change gives a name's row."""
-        vmm = set(self.vmm) | set(self.shared)
         base = {"KeOne": ["exact", "0005", "", "exact", "0005", ""],
                 "KeTwo": ["exact", "0005", "", "exact", "the systems'", ""],
                 "IoThree": ["exact", "0040", "", "exact", "0040", ""],
-                "IoFour": ["exact" if "IoFour" in vmm else "missing", "0040", "", "missing", "0040, 5.2", "option"],
+                "IoFour": ["missing", "0042, 3.4", "option", "missing", "0040, 5.2", "option"],
                 "HalFive": ["exact", "0005", "", "exact", "0005", ""]}
         base.update(change)
         rows = [[d, n] + base[n] for d, n in sorted(self.LEVEL, key=lambda r: (r[1].lower(), r[0]))]
@@ -687,7 +707,8 @@ def selftest():
         # The table readers, and the approximations read only for the opted-in set.
         assert table_names([t.src / "kernel" / "vxd_syn.c"], ("WK_EXPORT",)) == set(t.vmm)
         assert table_names([t.src / "kernel" / "vxd_syn.c"], ("WH_EXPORT",)) == set()
-        assert vmm_names(t.src, t.SHARED) == {"KeOne", "KeTwo", "IoThree", "IoFour", "HalFive"}
+        assert vmm_names(t.src, t.SHARED) == {"KeOne", "KeTwo", "IoThree", "HalFive"}
+        assert vmm_names(t.src, t.SHARED, opted=True) == {"KeOne", "KeTwo", "IoThree", "IoFour", "HalFive"}
         assert host_names(t.src, t.SHARED) == {"KeOne", "IoThree", "HalFive"}
         assert host_names(t.src, t.SHARED, opted=True) == {"KeOne", "IoThree", "HalFive", "IoFour"}
         assert "HalFive" not in host_names(t.src, {"kernel/wdmsyn.c": ("vmm",)})
@@ -730,7 +751,7 @@ def selftest():
         t.state_rows()
         assert t.check() == [], t.check()
         failures, summary = levelcheck(t.src, t.surface, t.state, t.floor10, 5, t.SHARED)
-        assert "VMM 1.20, host 1.10, opted in 1.10" in summary, summary
+        assert "VMM 1.0, VMM opted in 1.20, host 1.10, host opted in 1.10" in summary, summary
         # A second cover carries the columns over by name; a new name gets unread.
         _library(t.level, t.LEVEL + [("NTOSKRNL.EXE", "ZwSix")])
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
@@ -740,43 +761,53 @@ def selftest():
         assert again["ZwSix"] == ["unread"] * 4
         _expect(t.check(), "rows, not 5")
         _expect(t.check(), "no row for ZwSix")
-        _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.20", "ZwSix")
+        _expect(t.check(), "WK_WDM_IMPLEMENTED_OPTED states 1.20", "ZwSix")
         _library(t.level, t.LEVEL)
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
         assert t.check() == [], t.check()
 
-        # The surface check: a planted name taken from a table.
+        # The opted VMM surface (record 0042, section 3.5): a name taken from
+        # the tables fails the opted 1.20, as the CSV and the list show.
         t.vmm.remove("IoThree")
         t.write_tree()
         failures = t.check()
-        _expect(failures, "WK_WDM_IMPLEMENTED states 1.20, whose names are not all there: IoThree")
+        _expect(failures, "WK_WDM_IMPLEMENTED_OPTED states 1.20, whose names are not all there: IoThree")
         _expect(failures, "IoThree: WINWDM.386 stage 2 says 'yes', the tables do not")
         _expect(failures, "IoThree: VMM exact, but the surface check finds it missing")
-        # At 1.10 the VMM no longer needs it; the CSV and the list brought up to date pass.
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x110u"
+        t.vmm.append("IoThree")
         t.write_tree()
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
-        t.state_rows(IoThree=["missing", "0040", "", "exact", "0040", ""])
+        t.state_rows()
         assert t.check() == [], t.check()
-        # A floor name taken: 1.10 and 1.0 fail, the 1.0 floor holding KeOne only.
+        # An approximation taken out of the table: the opted set loses IoFour.
+        t.vmm_approx[:] = []
+        t.write_tree()
+        cover(t.level, t.floor, t.surface, t.src, t.SHARED)
+        t.state_rows()
+        _expect(t.check(), "WK_WDM_IMPLEMENTED_OPTED states 1.20, whose names are not all there: IoFour")
+        t.vmm_approx[:] = ["IoFour"]
+        t.write_tree()
+        cover(t.level, t.floor, t.surface, t.src, t.SHARED)
+        t.state_rows()
+        assert t.check() == [], t.check()
+        # The default 1.0 is held to the floor alone: with the opted level at
+        # 1.0 too, a 1.10 name taken away changes nothing.
+        t.levels["WK_WDM_IMPLEMENTED_OPTED"] = "0x100u"
+        t.write_tree()
         t.vmm.remove("KeTwo")
         t.write_tree()
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
-        t.state_rows(IoThree=["missing", "0040", "", "exact", "0040", ""],
-                     KeTwo=["missing", "0040", "", "exact", "the systems'", ""])
-        _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.10, whose names are not all there: KeTwo")
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x100u"
-        t.write_tree()
+        t.state_rows(KeTwo=["missing", "0040", "", "exact", "the systems'", ""])
         assert t.check() == [], t.check()
+        # A floor name taken: the default 1.0 fails.
         t.vmm.remove("KeOne")
         t.write_tree()
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
-        t.state_rows(IoThree=["missing", "0040", "", "exact", "0040", ""],
-                     KeTwo=["missing", "0040", "", "exact", "the systems'", ""],
+        t.state_rows(KeTwo=["missing", "0040", "", "exact", "the systems'", ""],
                      KeOne=["missing", "0040", "", "exact", "0005", ""])
         _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.0, whose names are not all there: KeOne")
-        t.vmm[:] = ["KeOne", "KeTwo", "IoThree", "IoFour"]
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x120u"
+        t.vmm[:] = ["KeOne", "KeTwo", "IoThree"]
+        t.levels["WK_WDM_IMPLEMENTED_OPTED"] = "0x120u"
         t.write_tree()
         cover(t.level, t.floor, t.surface, t.src, t.SHARED)
         t.state_rows()
@@ -785,7 +816,8 @@ def selftest():
         t.levels["WK_WDM_IMPLEMENTED"] = "0x105u"
         t.write_tree()
         _expect(t.check(), "WK_WDM_IMPLEMENTED states 0x105, not a level the check knows")
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x120u"
+        t.levels["WK_WDM_IMPLEMENTED"] = "0x100u"
+        t.write_tree()
 
         # A host constant raised with a name missing: IoFour is missing on NT 3.1.
         t.levels["WH_WDM_MINOR"] = "0x20u"
@@ -799,7 +831,7 @@ def selftest():
         t.levels["WH_WDM_MINOR_OPTED"] = "0x20u"
         t.write_tree()
         assert t.check() == [], t.check()
-        t.state_rows(IoFour=["exact", "0040", "", "partial", "0040, 5.2", "option"])
+        t.state_rows(IoFour=["missing", "0042, 3.4", "option", "partial", "0040, 5.2", "option"])
         assert t.check() == [], t.check()
         t.levels["WH_WDM_MINOR"] = "0x20u"
         t.write_tree()
@@ -811,7 +843,7 @@ def selftest():
         _expect(t.check(), "IoFour: Host partial, but the surface check finds it missing")
         t.approximate[:] = ["IoFour"]
         t.write_tree()
-        t.state_rows(IoFour=["exact", "0040", "", "missing", "0040, 5.2", ""])
+        t.state_rows(IoFour=["missing", "0042, 3.4", "option", "missing", "0040, 5.2", ""])
         _expect(t.check(), "WH_WDM_MINOR_OPTED states 1.20, with rows not ready: IoFour")
         # The opted level as a macro naming the default one.
         t.levels["WH_WDM_MINOR_OPTED"] = "WH_WDM_MINOR"
@@ -821,16 +853,15 @@ def selftest():
         t.write_tree()
         t.state_rows()
 
-        # The readiness gate: a row partial blocks 1.20 on the VMM, not 1.10.
+        # The readiness gate: a VMM row not exact blocks the opted 1.20, and
+        # carrying option lets it pass.
         t.state_rows(IoThree=["partial", "0040", "", "exact", "0040", ""])
-        _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.20, with rows not ready: IoThree")
+        _expect(t.check(), "WK_WDM_IMPLEMENTED_OPTED states 1.20, with rows not ready: IoThree")
         t.state_rows(IoThree=["partial", "0040", "question 1", "exact", "0040", ""])
-        _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.20, with rows not ready: IoThree")
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x110u"
-        t.write_tree()
+        _expect(t.check(), "WK_WDM_IMPLEMENTED_OPTED states 1.20, with rows not ready: IoThree")
+        t.state_rows(IoThree=["partial", "0040", "option", "exact", "0040", ""])
         assert t.check() == [], t.check()
-        t.levels["WK_WDM_IMPLEMENTED"] = "0x120u"
-        t.write_tree()
+        t.state_rows()
         # An exact host name the systems supply and no host table has passes;
         # one release's evidence taken away fails.
         t.state_rows()
@@ -841,8 +872,8 @@ def selftest():
         _expect(t.check(), "KeTwo: Host exact, but the surface check finds it missing")
         t.edit_surface("KeTwo", "NT 3.5", "system")
         # The list's own rules.
-        t.state_rows(KeOne=["exact", "0005", "option", "exact", "0005", ""])
-        _expect(t.check(), "KeOne: VMM approved 'option'")
+        t.state_rows(KeOne=["exact", "0005", "approximate", "exact", "0005", ""])
+        _expect(t.check(), "KeOne: VMM approved 'approximate'")
         t.state_rows(IoThree=["exact", "0040", "", "partial", "0040", ""])
         _expect(t.check(), "IoThree: a partial host row without option")
         t.state_rows(IoThree=["exact", "0040", "", "partial", "0040", "option"])

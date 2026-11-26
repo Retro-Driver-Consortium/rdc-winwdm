@@ -231,7 +231,7 @@ The translators present each adapter to the system's own NDIS as that system's o
 
 ### 13.5 What is not changed
 
-The kit's own images' targets (`wdm_target.h`) and what a driver was built with; the translators' versions; `USBD_GetUSBDIVersion`; section 3's per-driver setting and section 8's decision that Windows 95 reports 1.0 by default. The installer writes nothing and offers no choice. On NT `HOSTCTL maxlevel` writes and removes the two values (13.4, rule 9); on Windows 95 and 3.x the lines of `SYSTEM.INI` are made by hand, as `docs/using/win3x-driver-host.md` has it for the `Entry` lines (question 357).
+The kit's own images' targets (`wdm_target.h`) and what a driver was built with; the translators' versions; `USBD_GetUSBDIVersion`; section 3's per-driver setting and section 8's decision that Windows 95 reports 1.0 by default. The installer writes none of these two values and offers no choice of them; the one choice of the WDM level the installer later offers, `Report WDM 1.20 (approximate)` on NT 4.0 and Windows 95, is the opt-in of records 0040 and 0042, not a maximum value. On NT `HOSTCTL maxlevel` writes and removes the two values (13.4, rule 9); on Windows 95 and 3.x the lines of `SYSTEM.INI` are made by hand, as `docs/using/win3x-driver-host.md` has it for the `Entry` lines (question 357).
 
 ### 13.6 How it is tested
 

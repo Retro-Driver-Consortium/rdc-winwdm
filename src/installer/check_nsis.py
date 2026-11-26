@@ -197,6 +197,7 @@ def approximate_option(log, header):
     section = None
     found = 0
     writes = 0
+    ini_writes = 0
     for line in log.splitlines():
         if line.startswith("Section:"):
             section = line
@@ -210,15 +211,55 @@ def approximate_option(log, header):
                 faults.append("WdmApproximate written outside its option section")
             if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
                 faults.append("WdmApproximate is not 1 in the kit settings key")
+        if line.startswith("WriteINIStr:") and "WdmApproximate" in line:
+            ini_writes += 1
+            if not section or '"%s"' % APPROXIMATE not in section:
+                faults.append("the Windows 95 INI write is outside its option section")
+            if "SYSTEM.INI" not in line or "WINWDM" not in line or "WdmApproximate" not in line:
+                faults.append("the Windows 95 INI write is not SYSTEM.INI's [WINWDM]")
     if found != 1:
         faults.append("compiled installer needs one approximate WDM section")
     if writes != 1:
         faults.append("compiled installer needs one WdmApproximate write")
+    if ini_writes != 1:
+        faults.append("compiled installer needs one WdmApproximate INI write")
     flags = section_flags(header)
     if APPROXIMATE not in flags:
         faults.append("the compiled header has no approximate WDM section")
     elif flags[APPROXIMATE] & SF_SELECTED:
         faults.append("approximate WDM section is selected by default")
+    return faults
+
+
+def approximate_source(text):
+    """Hold the tracked installer source to the option's structure (record
+    0042, section 3.6): the SYSTEM.INI write only in the section's code, and
+    the uninstaller's removal of that entry only under the kit key's record,
+    before the key is removed."""
+    faults = []
+    text = text.replace(chr(13) + chr(10), chr(10))
+    section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$',
+                        text, re.M | re.S)
+    if not section:
+        faults.append("no approximate WDM section in the source")
+    else:
+        body = section.group(1)
+        if 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"' not in body:
+            faults.append("the Windows 95 INI write is not in the option section")
+        if '${If} ${IsWin95}' not in body:
+            faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
+    uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
+    if not uninstaller:
+        faults.append("no Uninstall section in the source")
+    else:
+        body = uninstaller.group(1)
+        read = body.find('ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"')
+        test = body.find('StrCmp $0 1')
+        delete = body.find('DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"')
+        if read < 0 or delete < 0 or not (read < test < delete):
+            faults.append("the uninstaller's removal is not under the kit key's record")
+        if body.find('DeleteRegKey HKLM "${ARP}"') < delete:
+            faults.append("the uninstaller removes the key before the INI entry")
     return faults
 
 
@@ -228,6 +269,10 @@ def check(makensis, build, scratch):
     index = inputs(roots)
     hashes = {}
     faults = 0
+    source = open(os.path.join(HERE, "desktop.nsi"), "rb").read().decode("latin-1")
+    for fault in approximate_source(source):
+        print("  FAIL " + fault)
+        faults += 1
     for label, define in BUILDS:
         flags = (" " + define) if define else ""
         exit_code, log = compile(makensis, scratch, define)
