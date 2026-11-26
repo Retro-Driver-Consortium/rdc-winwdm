@@ -245,6 +245,13 @@ PDEVICE_OBJECT WhBottomDevice(PDEVICE_OBJECT device);
 NTSTATUS WhPnpStartAll(void);
 void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *node, PCWSTR id);
 NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key);
+/* A node's class name and class GUID, as IoGetDeviceProperty answers them;
+ * each buffer WH_CLASS_CHARS characters, empty where there is none; the
+ * answer says which there are. PASSIVE_LEVEL. */
+#define WH_CLASS_CHARS 64
+#define WH_CLASS_HAVE_NAME 1UL
+#define WH_CLASS_HAVE_GUID 2UL
+ULONG WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid);
 ULONG NTAPI WhHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length);
 ULONG NTAPI WhHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length);
 ULONG NTAPI WhHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length);

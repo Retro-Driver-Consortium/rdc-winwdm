@@ -190,6 +190,46 @@ static __inline int WhClassSource(int infNamesIt, int hostPci, unsigned baseClas
     return hostPci && baseClass == 0x04 ? WH_CLASS_MEDIA : WH_CLASS_NONE;
 }
 
+/* Text of the host's tree written as one word (design record 0034,
+ * section 3.2): a character outside 21h to 7Eh as '?'. At most room
+ * characters; returns how many it wrote. The PDO name and the fields below
+ * are written so, so that a reader can tell the fields from the name. */
+static __inline unsigned long WhTreeWord(char *out, unsigned long room, const unsigned short *text)
+{
+    unsigned long used = 0;
+    if (!text) return 0;
+    for (; *text && used < room; ++text) out[used++] = (char)(*text > 0x20 && *text < 0x7f ? *text : '?');
+    return used;
+}
+
+/* The fields at the end of a node's line of the host's tree (WhTreeText;
+ * design record 0034, section 3.2): " class:<name>", " guid:<GUID>" and
+ * " caps:<word>", the word in eight upper-case hexadecimal digits, each only
+ * where the node has it (a name or GUID that is NULL or empty, haveCaps 0:
+ * none). The name and GUID are written by WhTreeWord's rule, so that each
+ * field stays one word. Writes at most room characters, as the rest of the
+ * line is written, and returns how many it wrote. */
+static __inline unsigned long WhTreeFields(char *out, unsigned long room, const unsigned short *name,
+                                           const unsigned short *guid, int haveCaps, unsigned long word)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    unsigned long used = 0;
+    int f;
+    for (f = 0; f < 3; ++f) {
+        const char *key = f == 0 ? " class:" : f == 1 ? " guid:" : " caps:";
+        const unsigned short *text = f == 0 ? name : f == 1 ? guid : 0;
+        int i;
+        if (f < 2 ? !text || !text[0] : !haveCaps) continue;
+        for (; *key && used < room; ++key) out[used++] = *key;
+        if (f < 2) {
+            used += WhTreeWord(out + used, room - used, text);
+        } else {
+            for (i = 28; i >= 0 && used < room; i -= 4) out[used++] = hex[(word >> i) & 15];
+        }
+    }
+    return used;
+}
+
 /* Whether a mapped image imports ntoskrnl.exe!_except_handler3 by name, in
  * any of its descriptors of that module, the module's name in any case:
  * such an image is given the host's whole set of the compiler's handlers in

@@ -19,6 +19,7 @@
 #include <ucontext.h>
 #include "vxd_pnp.h"
 #include "wk_gate.h"
+#include "../include/wkdevcap.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -443,6 +444,7 @@ static int fdoCount;
 static EXT *ext(PDEVICE_OBJECT d) { return d->DeviceExtension; }
 static char stops[32];                  /* STOP_DEVICE on FDOs, in order: c child, r root */
 static int growNextChild;               /* the next child FDO grows a grandchild */
+static int childCapsFail;               /* a child PDO refuses IRP_MN_QUERY_CAPABILITIES */
 
 static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information)
 {
@@ -529,7 +531,17 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
             complete(irp, STATUS_SUCCESS, 0);
             WvIoDeleteDevice(device);
             return STATUS_SUCCESS;
-        case IRP_MN_START_DEVICE: case IRP_MN_QUERY_CAPABILITIES: case IRP_MN_QUERY_STOP_DEVICE:
+        case IRP_MN_QUERY_CAPABILITIES: {
+            /* A USB-like child: removable and safe to pull (design record
+             * 0034); or a stack that refuses the query. */
+            PDEVICE_CAPABILITIES c = stack->Parameters.DeviceCapabilities.Capabilities;
+            if (childCapsFail) return complete(irp, STATUS_NOT_SUPPORTED, 0);
+            c->Removable = 1;
+            c->SurpriseRemovalOK = 1;
+            c->DeviceD1 = 1;
+            return complete(irp, STATUS_SUCCESS, irp->IoStatus.Information);
+        }
+        case IRP_MN_START_DEVICE: case IRP_MN_QUERY_STOP_DEVICE:
         case IRP_MN_STOP_DEVICE: case IRP_MN_CANCEL_STOP_DEVICE: case IRP_MN_QUERY_REMOVE_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE: case IRP_MN_SURPRISE_REMOVAL: case IRP_MN_QUERY_PNP_DEVICE_STATE:
             return complete(irp, STATUS_SUCCESS, irp->IoStatus.Information);
@@ -832,6 +844,20 @@ static void gatewayCalls(void)
         if (!strcmp(nodes[i].DeviceId, childId)) sawChild = nodes[i].State == WK_GATE_NODE_STARTED && !strcmp(nodes[i].ParentId, rootId);
     }
     CHECK(sawRoot && sawChild);
+    /* The capability word (design record 0034, section 3.3): the child's
+     * answer, removable and safe to pull, its D1 carrying no bit; the
+     * controller's, the host's own PCI PDO, a silent install. The bits are
+     * the header's contract with programs. */
+    CHECK(WK_GATE_NODE_REMOVABLE == 1 && WK_GATE_NODE_CAPS == 2 && WK_GATE_NODE_DEVCAP_SHIFT == 8 &&
+          WK_GATE_NODE_DEVCAP_MASK == 0x3ff && WK_GATE_NODE_DEVCAP(0xfffffffeUL) == 0x3ff);
+    for (i = 0; i < n && i < 16; ++i) {
+        if (!strcmp(nodes[i].DeviceId, rootId))
+            CHECK(nodes[i].Flags == (WK_GATE_NODE_CAPS | (WK_DEVCAP_SILENTINSTALL << WK_GATE_NODE_DEVCAP_SHIFT)) &&
+                  WK_GATE_NODE_DEVCAP(nodes[i].Flags) == 0x20);
+        if (!strcmp(nodes[i].DeviceId, childId))
+            CHECK(nodes[i].Flags == (WK_GATE_NODE_REMOVABLE | WK_GATE_NODE_CAPS | (0x84UL << WK_GATE_NODE_DEVCAP_SHIFT)) &&
+                  WK_GATE_NODE_DEVCAP(nodes[i].Flags) == (WK_DEVCAP_REMOVABLE | WK_DEVCAP_SURPRISEREMOVALOK));
+    }
     /* No removal of an unknown or foreign devnode. */
     foreign = newDevnode("ROOT\\FOREIGN\\0000", 0);
     CHECK(WkPnpGateRemove("ROOT\\FOREIGN\\0000", &configRet) == STATUS_OBJECT_NAME_NOT_FOUND && !dn(foreign)->Removed);
@@ -855,6 +881,21 @@ static void gatewayCalls(void)
     CHECK(WkPnpGateInterfaces(&three, 0, list, sizeof(list), &needed) == STATUS_SUCCESS && needed == 1 && !list[0]);
     WkPoolFree(l1.Buffer);
     WkPoolFree(l2.Buffer);
+    /* A child whose stack refuses the capabilities query: no word, and the
+     * capabilities zeroed before the query leave it not removable. */
+    childCapsFail = 1;
+    startController(&root, f, 0);
+    childCapsFail = 0;
+    child = childOf(root);
+    strcpy(childId, dn(child)->Id);
+    strcpy(rootId, dn(root)->Id);
+    n = WkPnpGateNodes(nodes, 16);
+    sawRoot = sawChild = 0;
+    for (i = 0; i < n && i < 16; ++i) {
+        if (!strcmp(nodes[i].DeviceId, childId)) sawChild = nodes[i].Flags == 0;
+        if (!strcmp(nodes[i].DeviceId, rootId)) sawRoot = (nodes[i].Flags & WK_GATE_NODE_CAPS) != 0;
+    }
+    CHECK(sawRoot && sawChild);
 }
 
 static int asyncDone;
