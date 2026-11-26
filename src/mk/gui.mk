@@ -45,7 +45,8 @@ CHECK_TESTS += build/rt_test
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE
+    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
+    build/STRMTEST.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -93,7 +94,8 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32CC) -wx -we -fo=build/rt_test.obj $<
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
-W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST
+W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
+    STRMTEST
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
@@ -187,6 +189,17 @@ build/LOADTEST.EXE: qa/load_client.c | build
 build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 	$(W32CC) -i=include -fo=build/gate_client.obj $<
 	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
+
+# The NT client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
+# design record 0033, section 8, step 6), and the host test of the frame
+# pattern and sentinels it and the minidriver share (qa/stream_pattern.h).
+build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
+	$(W32CC) -wx -we -fo=build/stream_client.obj $<
+	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
+
+CHECK_TESTS += build/stream_pattern_test
+build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
 
 build/WAVETEST.EXE: qa/wave_client.c | build
 	$(W32CC) -fo=build/wave_client.obj $<
