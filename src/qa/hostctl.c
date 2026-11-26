@@ -534,10 +534,16 @@ static int diskMoveNew(void *context, const char *from, const char *to)
     return MoveFile(from, to) != 0;         /* no MOVEFILE_REPLACE_EXISTING: it fails when TO exists */
 }
 
-static void diskRemove(void *context, const char *path)
+static int diskWritable(void *context, const char *path)
 {
     (void)context;
-    DeleteFile(path);
+    return SetFileAttributes(path, FILE_ATTRIBUTE_NORMAL) != 0;     /* CopyFile keeps a read-only source's attribute */
+}
+
+static int diskRemove(void *context, const char *path)
+{
+    (void)context;
+    return DeleteFile(path) != 0;
 }
 
 /* Whether the driver file imports MODULE; 0 when it cannot be read or is no PE image. */
@@ -563,20 +569,23 @@ static int fileImports(const char *file, const char *module)
  * that is. */
 static void placeStreamLibrary(const char *driverFile)
 {
-    static const HcFiles disk = {NULL, diskMakeTemp, diskExists, diskCopy, diskMoveNew, diskRemove};
-    char drivers[MAX_PATH], here[MAX_PATH];
+    static const HcFiles disk = {NULL, diskMakeTemp, diskExists, diskCopy, diskMoveNew, diskWritable, diskRemove};
+    char drivers[MAX_PATH], here[MAX_PATH], stray[HC_PATH_CAP];
+    int result;
     if (!fileImports(driverFile, "stream.sys")) return;
     if (!GetSystemDirectory(drivers, MAX_PATH - 20)) return;
     strcat(drivers, "\\drivers");
     if (!GetModuleFileName(NULL, here, MAX_PATH) || !strrchr(here, '\\')) return;
     *strrchr(here, '\\') = 0;
-    switch (HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME)) {
+    result = HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray);
+    switch (result) {
     case HC_PLACED: printf("placed %s in %s\n", HC_STREAM_NAME, drivers); break;
     case HC_PRESENT: printf("%s is already in %s and is left as it is\n", HC_STREAM_NAME, drivers); break;
     case HC_NO_SOURCE: printf("the driver imports stream.sys; %s is not beside HOSTCTL.EXE and not in %s, copy it there\n",
                               HC_STREAM_NAME, drivers); break;
     default: printf("%s could not be placed in %s, error %lu\n", HC_STREAM_NAME, drivers, GetLastError()); break;
     }
+    if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
 }
 
 static int install(int argc, char **argv)

@@ -44,6 +44,7 @@ kernel32.dll!GetVersion
 kernel32.dll!MoveFileA
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent
+kernel32.dll!SetFileAttributesA
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep

@@ -131,6 +131,8 @@ static void imports(void)
     build(&im, two, 2);                      /* a name cut off in the middle is not read on */
     CHECK(HcImportsModule(im.bytes, 0x24E, "stream.sys") == -1);
     CHECK(HcImportsModule(im.bytes, 0x253, "stream.sys") == -1);
+    CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == -1);   /* the raw data is cut short at any size below 0x800 */
+    put32(im.bytes + 0x178 + 16, 0x54);      /* with the raw data ending at 0x254, a file of that size is whole */
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == 1);
     /* The directory's size bounds the descriptors read: one descriptor declared, the second not read. */
     build(&im, two, 2);
@@ -141,28 +143,37 @@ static void imports(void)
     put32(im.bytes + 0x98 + 108, 40);
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
 
-    /* A section maps its raw data or its virtual size, whichever is less: a name that runs
-     * past it is not read on into what follows. The name ends, with its NUL, at 0x253. */
+    /* The loader maps a section over its virtual size: the raw bytes first, zeros after. A name that
+     * ends in the zero tail is whole (its NUL is the tail's), one the section does not map to its
+     * end is not read on into what follows. The name "stream.sys" is at 0x249 and its NUL at 0x253. */
     build(&im, two, 2);
     put32(im.bytes + 0x178 + 16, 0x54);
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
-    put32(im.bytes + 0x178 + 16, 0x53);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    put32(im.bytes + 0x178 + 16, 0x53);      /* the NUL is the first byte of the zero tail */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    put32(im.bytes + 0x178 + 16, 0x4E);      /* the raw data ends inside the name: the tail's zeros end it */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
     build(&im, two, 2);
-    put32(im.bytes + 0x178 + 8, 0x53);
+    put32(im.bytes + 0x178 + 8, 0x53);       /* the section maps up to the name's last letter, not its NUL */
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     put32(im.bytes + 0x178 + 8, 0x54);
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == 1);     /* raw size past the virtual size: only the mapped part must be in the file */
     build(&im, two, 2);
-    put32(im.bytes + 0x178 + 16, 0x30);      /* the descriptors fit, the names do not */
+    put32(im.bytes + 0x178 + 8, 0x30);       /* the descriptors are mapped, the names are not */
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     build(&im, two, 2);
-    put32(im.bytes + 0x178 + 16, 0x2C);      /* the second descriptor runs past the section */
-    put32(im.bytes + 0x200 + 12, 0);         /* so the first reads as the terminator: 0, not 1 */
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
-    build(&im, two, 2);
-    put32(im.bytes + 0x178 + 16, 0x2C);
+    put32(im.bytes + 0x178 + 8, 0x1E);       /* the second descriptor is mapped in part */
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x178 + 8, 0);          /* no virtual size: the raw size is the extent */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    put32(im.bytes + 0x178 + 16, 0x53);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);                      /* the file cut inside the raw data: never read as zeros */
+    CHECK(HcImportsModule(im.bytes, 0x253, "stream.sys") == -1);
+    put32(im.bytes + 0x178 + 16, 0x50);
+    CHECK(HcImportsModule(im.bytes, 0x250, "stream.sys") == 0);      /* the raw data ends first: a whole file */
 
     build(&im, two, 2);                      /* a table with no terminator stops */
     {
@@ -187,10 +198,11 @@ typedef struct {
     char path[HC_PATH_CAP];
     char data[32];
     int used;
+    int readOnly;
 } FakeFile;
 typedef struct {
     FakeFile file[NFILES];
-    int failCopy, failMove, failTemp;
+    int failCopy, failMove, failTemp, stuck;
     int nestAt;                              /* 1: a second placement runs inside the first's copy, 2: inside its move */
     int serial;                              /* temporary names made */
     char raceWith[32];                       /* put in the destination just before a move */
@@ -213,6 +225,7 @@ static FakeFile *add(Disk *d, const char *path, const char *data)
     if (!f) for (i = 0; i < NFILES && !f; ++i) if (!d->file[i].used) f = &d->file[i];
     if (!f) abort();
     f->used = 1;
+    f->readOnly = 0;
     strcpy(f->path, path);
     strcpy(f->data, data);
     return f;
@@ -260,7 +273,7 @@ static int fCopy(void *c, const char *from, const char *to)
     nest(d, 1);
     if (s && d->failCopy) add(d, to, "part");          /* a failed copy may leave a part */
     if (!s || d->failCopy) return 0;
-    add(d, to, s->data);
+    add(d, to, s->data)->readOnly = s->readOnly;           /* CopyFile keeps the attribute */
     ++d->writes;
     return 1;
 }
@@ -273,26 +286,39 @@ static int fMove(void *c, const char *from, const char *to)
     nest(d, 2);
     if (d->raceWith[0] && !strcmp(to, d->raceDest)) add(d, to, d->raceWith);
     if (!s || d->failMove || find(d, to)) return 0;          /* MoveFile: not over a file */
-    add(d, to, s->data);
+    add(d, to, s->data)->readOnly = s->readOnly;
     s->used = 0;
     ++d->writes;
     return 1;
 }
 
-static void fRemove(void *c, const char *path)
+static int fWritable(void *c, const char *path)
+{
+    FakeFile *f = find((Disk *)c, path);
+    strcat(((Disk *)c)->log, "writable ");
+    if (f) f->readOnly = 0;
+    return f != NULL;
+}
+
+/* DeleteFile: a read-only file is not deleted. */
+static int fRemove(void *c, const char *path)
 {
     FakeFile *f = find((Disk *)c, path);
     strcat(((Disk *)c)->log, "remove ");
+    if (f && (f->readOnly || ((Disk *)c)->stuck)) return 0;
     if (f) f->used = 0;
+    return 1;
 }
 
-static const HcFiles ops = {NULL, fMakeTemp, fExists, fCopy, fMove, fRemove};
+static const HcFiles ops = {NULL, fMakeTemp, fExists, fCopy, fMove, fWritable, fRemove};
+
+static char stray[HC_PATH_CAP];                           /* what the last placement could not remove */
 
 static int place(Disk *d)
 {
     HcFiles f = ops;
     f.context = d;
-    return HcPlaceLibrary(&f, DRIVERS, HERE, HC_STREAM_NAME);
+    return HcPlaceLibrary(&f, DRIVERS, HERE, HC_STREAM_NAME, stray);
 }
 
 static void placement(void)
@@ -309,7 +335,7 @@ static void placement(void)
     CHECK(f && !strcmp(f->data, "kit"));
     CHECK(tmpFiles(&d) == 0);
     CHECK(find(&d, SRC) != NULL);                            /* the kit's copy stays */
-    CHECK(!strcmp(d.log, "make copy move "));
+    CHECK(!strcmp(d.log, "make copy move ") && !stray[0]);
 
     /* One there: left alone, and nothing is written or even staged. */
     memset(&d, 0, sizeof(d));
@@ -383,6 +409,34 @@ static void placement(void)
         CHECK(find(&d, UNRELATED) && !strcmp(find(&d, UNRELATED)->data, "mine"));
     }
 
+    /* A read-only kit file (a CD): the copy is read-only too. Placed, the file is as the source is;
+     * with the move lost to another run, its staging file is still taken away, the read-only
+     * attribute cleared first, and nothing is left. */
+    memset(&d, 0, sizeof(d));
+    add(&d, SRC, "kit")->readOnly = 1;
+    CHECK(place(&d) == HC_PLACED);
+    CHECK(find(&d, DEST) && !strcmp(find(&d, DEST)->data, "kit") && tmpFiles(&d) == 0 && !stray[0]);
+    for (i = 1; i <= 2; ++i) {
+        memset(&d, 0, sizeof(d));
+        add(&d, SRC, "kit")->readOnly = 1;
+        d.nestAt = i;
+        CHECK(place(&d) == HC_PRESENT);
+        CHECK(find(&d, DEST) && tmpFiles(&d) == 0 && !stray[0]);
+    }
+    memset(&d, 0, sizeof(d));
+    add(&d, SRC, "kit")->readOnly = 1;
+    d.failMove = 1;
+    CHECK(place(&d) == HC_FAILED);
+    CHECK(tmpFiles(&d) == 0 && !find(&d, DEST) && !stray[0]);
+
+    /* A staging file that cannot be taken away is named to the caller, the result unchanged. */
+    memset(&d, 0, sizeof(d));
+    add(&d, SRC, "kit");
+    d.failMove = 1;
+    d.stuck = 1;
+    CHECK(place(&d) == HC_FAILED);
+    CHECK(!strncmp(stray, DRIVERS "\\STR0", strlen(DRIVERS) + 5) && find(&d, stray) != NULL);
+
     /* A path too long for the buffers is refused, not overrun. */
     {
         static char longName[700];
@@ -390,8 +444,8 @@ static void placement(void)
         memset(&d, 0, sizeof(d));
         fl.context = &d;
         memset(longName, 'x', sizeof(longName) - 1);
-        CHECK(HcPlaceLibrary(&fl, longName, HERE, HC_STREAM_NAME) == HC_FAILED);
-        CHECK(HcPlaceLibrary(&fl, DRIVERS, longName, HC_STREAM_NAME) == HC_FAILED);
+        CHECK(HcPlaceLibrary(&fl, longName, HERE, HC_STREAM_NAME, stray) == HC_FAILED);
+        CHECK(HcPlaceLibrary(&fl, DRIVERS, longName, HC_STREAM_NAME, stray) == HC_FAILED);
     }
 }
 
@@ -413,7 +467,7 @@ static void source(const char *path)
     CHECK(strstr(text, "MoveFile(from, to)") != NULL);
     CHECK(strstr(text, "MoveFileEx") == NULL);               /* never a replacing move */
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
-    CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME)") != NULL);
+    CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
 }
 
