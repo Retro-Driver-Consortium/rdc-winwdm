@@ -1,0 +1,62 @@
+# Wireless networks with WPA and WPA2
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+The wording is a draft for the maintainers, and every string the user sees -- the window's title, the installer's box, its entry in Add/Remove Programs, its messages and the names of its buttons -- is a draft until the maintainers approve it. What the WPA and WPA2 supplicant is, what each system needs of it, how it is installed, used and removed, and where the keys it keeps are stored. The design is design record 0036; this page says what to do.
+
+The supplicant is the one program that joins a Wi-Fi network for the NDIS 5 Wi-Fi drivers this kit carries that implement the WPA OIDs. It joins WPA-PSK and WPA2-PSK networks with TKIP or CCMP, and it joins a WPA3 network in transition mode over WPA2-PSK; a WPA3-only network cannot be joined. Open and WEP networks are joined through the same program. It does no WPA-Enterprise.
+
+It is not offered on Windows XP, which has its own wireless settings to use, and Windows 3.x is not in this release.
+
+## The systems and what each needs
+
+The supplicant works through the NDIS layer on Windows 95 and Windows NT 3.1 to 4.0, and through a protocol of its own, WKNWPA, on Windows 98, ME and 2000.
+
+| System | What it needs |
+|---|---|
+| Windows 95 and Windows NT 3.1 to 4.0 | the NDIS layer of this kit, with the Wi-Fi adapter added to the network settings, as [ndis.md](ndis.md) describes |
+| Windows 98 and ME | the protocol `WKNWPA.VXD`, added by hand to the system's network settings from the kit's `NDIS` folder |
+| Windows 2000 | the protocol `WKNWPAP.SYS`, added the same way |
+
+On Windows 98 and ME add the protocol in Control Panel: Network, Add, Protocol, then Have Disk, and give the kit's `NDIS` folder, inside the folder the kit was installed to. On Windows 2000 open the Local Area Connection Properties, choose Install, Protocol, then Have Disk, and give the same folder. An installer that adds the protocol for these systems is a later step.
+
+## Installing it
+
+Setup offers it on its components page as a box "WPA and WPA2 for Wi-Fi (optional)" under the NDIS layer, never ticked for you; tick it to install it, which can be done only while the NDIS layer is ticked or already installed. `/WPA` selects it for an unattended install, and is refused where the NDIS layer is neither installed nor selected, that run doing nothing else.
+
+To add it to a kit already installed, run `WPA\SETUP.EXE` in the kit folder; it does the same as the box and is refused where the NDIS layer is not installed.
+
+Remove it alone from Control Panel, Add/Remove Programs, where its entry is "WINWDM WPA supplicant". On Windows 98, ME and 2000 that first stops and says to remove the protocol from the network settings first, where it is still there, and to restart where the system asks, before it runs again. Removing the NDIS layer or the kit removes the supplicant first.
+
+## Using the window
+
+"Wireless networks" is the window. It shows:
+
+- the adapter: a list when more than one wireless adapter is present, else its name; an adapter with no confirmed WPA-PSK support says that WPA and WPA2 networks cannot be joined with it; with no adapter, "No wireless adapter that this program can use was found."
+- the state: not connected; connecting to a network; connected to a network, with its security (WPA2-Personal, WPA-Personal, WEP, open) and its cipher; and the last failure, plainly ("The key may be wrong").
+- the networks seen: each network's name, security and signal, with "Refresh"; a WPA3-only network is listed as one that cannot be joined, a transition-mode network as WPA2; a hidden network is joined by "Add a network by name".
+- Connect, which asks for the key only when the network has none saved: a passphrase of 8 to 63 characters, or 64 hexadecimal digits, or a WEP key in its forms. "Connect automatically" is kept with the network.
+- the saved networks, in their order (the first is joined), and "Forget", which removes a network and its key.
+
+On Windows 95, 98, ME, NT 4.0 and 2000 the window opens from an icon in the notification area, the state as the icon's tip; on NT 3.1 to 3.51 from an icon in Program Manager's group. On the NT family the supplicant is a service that starts with the system, so a network is joined before anyone logs on; on Windows 95, 98 and ME the one program starts before logon.
+
+## The address after joining
+
+On a system that does not ask for an address again when the link comes up, renew it after joining: `ipconfig /renew` on the NT family, `WINIPCFG` on Windows 95, 98 and ME.
+
+## Where the keys are kept
+
+What is kept for a network is its PMK as 64 hexadecimal digits, never the passphrase, so a passphrase used for other things is not left on the disk. It is written, one key per network with the network's SSID and security, under `HKEY_LOCAL_MACHINE\SOFTWARE\WINWDM\Supplicant`.
+
+On the NT family only LocalSystem and the Administrators group can read the keys, and anyone who can read the system's hive from outside the running system. On Windows 95, 98 and ME there is no such protection: any program, or anyone with the disk, can read them. "Forget" deletes a network's key, and removing the supplicant deletes them all.
+
+## The random numbers it needs
+
+The supplicant takes the random values its handshakes need from the system's `CryptGenRandom`. Without it no WPA or WPA2 network can be joined; open and WEP networks still can.
+
+## What it does not do
+
+- WPA-Enterprise and WPA2-Enterprise (802.1X with EAP), which need TLS, certificates and their user interface; WPA3 (SAE and management frame protection); ad hoc networks; fast roaming (802.11r) and pre-authentication.
+- NDIS 6 and Native 802.11 miniports, which the NDIS 5 host does not load.
+- More than one supplicant per adapter.
+- Any change to the translators' answers to the system, the system's NDIS or its protocols.
