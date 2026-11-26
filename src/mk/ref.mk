@@ -46,7 +46,7 @@ build/ks_property_host_test: qa/ks_property_host_test.c kernel/ks_property.c qa/
 # and checked locks (qa/stream_kern.c): registration, devices, filters, pins,
 # the completion thread, the teardown mutex, the shares of a read's IRP, cancel,
 # admission and rundown, the stale timer DPC (design record 0033, section 8,
-# step 3). It needs ucontext, so a Linux build host; the altered copies
+# step 3a). It needs ucontext, so a Linux build host; the altered copies
 # (qa/stream_kern_alter.py) are each shown to fail it. -Wno-int-in-bool-context:
 # stream.c tests a product of two counts as a flag, which GCC 15 warns of.
 CHECK_TESTS += build/stream_kern_test
