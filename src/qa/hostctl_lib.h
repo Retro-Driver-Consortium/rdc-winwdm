@@ -3,8 +3,11 @@
  * import scan of a PE image and the no-replace placement of the library in
  * System32\Drivers. Both are plain C over a buffer and a table of file
  * operations, so that the host test qa/hostctl_test.c runs them on a fake
- * disk and HOSTCTL.EXE runs them on the real one. The adoption transaction
- * of record 0044 also runs over testable registry and file operations.
+ * disk and HOSTCTL.EXE runs them on the real one. The adoption transactions
+ * of record 0044 (the NDIS 5.1 stubs) and record 0039, section 3.2 (the WDM
+ * 1.20 stubs) run over one core with testable registry and file operations,
+ * and the WDM 1.20 setting's key choice (record 0042, section 4.1) is a pure
+ * function of the major version.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -30,6 +33,28 @@ static unsigned hcU16(const unsigned char *p)
 static int hcLower(int c)
 {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+static int hcSame(const char *a, const char *b)
+{
+    while (*a && hcLower(*a) == hcLower(*b)) { ++a; ++b; }
+    return hcLower(*a) == hcLower(*b);
+}
+
+/* HOSTCTL wdm120's setting (record 0042, sections 4.1 and 4.7): on NT 3.1 to
+ * 4.0 (major 3 and 4) the host's service key, on Windows 2000 (major 5 and
+ * later) the kit's settings key, the one place the installers write on all
+ * four systems. Returns 1 when the host IOCTL applies (the NT host) and 0
+ * when it does not (2000, which has no WDMHOST to call); KEY receives the
+ * key, given without a leading backslash. */
+static int HcWdm120Key(unsigned major, const char **key)
+{
+    if (major >= 5) {
+        *key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
+        return 0;
+    }
+    *key = "System\\CurrentControlSet\\Services\\WDMHOST";
+    return 1;
 }
 
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
@@ -109,6 +134,99 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
         if (same) found = 1;
     }
     return -1;                                              /* the directory ended with no terminator */
+}
+
+/* The imported module names of a PE32 image, walked with HcImportsModule's
+ * bounds checks: VISIT(CONTEXT, NAME) is called once per imported module
+ * name, lower-cased and NUL-ended in NAME (HC_IMPORT_CAP bytes). 1 when the
+ * walk reached the all-zero terminating descriptor, 0 when the image is
+ * valid but has no import directory, -1 when the image is not a PE32 file or
+ * its tables run past what the loader maps or what the file holds. */
+#define HC_IMPORT_CAP 256
+
+static int HcWalkImports(const unsigned char *image, unsigned long size,
+                         void (*visit)(void *context, const char *name), void *context)
+{
+    unsigned long pe, opt, sections, dir, dirSize, n;
+    unsigned count, optSize;
+    if (size < 0x40 || image[0] != 'M' || image[1] != 'Z') return -1;
+    pe = hcU32(image + 0x3C);
+    if (pe > size || size - pe < 24 || memcmp(image + pe, "PE\0\0", 4)) return -1;
+    count = hcU16(image + pe + 6);
+    if (count > 96) return -1;                              /* the most a Windows image has; bounds the scan */
+    optSize = hcU16(image + pe + 20);
+    opt = pe + 24;
+    if (optSize < 112 || size - opt < optSize || hcU16(image + opt) != 0x10B) return -1;
+    if (hcU32(image + opt + 92) < 2) return 0;              /* no import directory entry */
+    dir = hcU32(image + opt + 104);
+    dirSize = hcU32(image + opt + 108);
+    if (!dir || !dirSize) return 0;
+    sections = opt + optSize;
+    for (n = 0; (n + 1) * 20 <= dirSize; ++n) {
+        unsigned long nameRva = 0;
+        unsigned c, k, nonzero = 0, i;
+        char name[HC_IMPORT_CAP];
+        if (n >= 1024 || dir > 0xFFFFFFFFUL - 20 - n * 20) return -1;
+        for (k = 0; k < 20; ++k) {                           /* the whole descriptor must be mapped */
+            if (!hcByte(image, size, sections, count, dir + n * 20 + k, &c)) return -1;
+            nonzero |= c;
+            if (k >= 12 && k < 16) nameRva |= (unsigned long)c << ((k - 12) * 8);
+        }
+        if (!nonzero) return 1;                              /* the all-zero terminating descriptor */
+        if (!nameRva) return -1;
+        for (i = 0; ; ++i) {
+            if (i > 255 || nameRva > 0xFFFFFFFFUL - i ||
+                !hcByte(image, size, sections, count, nameRva + i, &c)) return -1;
+            if (!c) break;
+            if (i + 1 >= HC_IMPORT_CAP) return -1;
+            name[i] = (char)hcLower((int)c);
+        }
+        name[i] = 0;
+        visit(context, name);
+    }
+    return -1;                                              /* the directory ended with no terminator */
+}
+
+/* The first imported module name not in the ALLOWED list (COUNT names,
+ * compared without regard to case), into OUT (HC_IMPORT_CAP bytes,
+ * lower-cased). 1 with OUT filled, 0 when every import is allowed or the
+ * image imports none, -1 when the image cannot be read. */
+typedef struct {
+    const char *const *allowed;
+    int count;
+    char *out;
+    int outCap;
+    int found;
+} HcForeign;
+
+static void hcForeignVisit(void *context, const char *name)
+{
+    HcForeign *f = (HcForeign *)context;
+    int i, n;
+    if (f->found) return;
+    for (i = 0; i < f->count; ++i)
+        if (hcSame(f->allowed[i], name)) return;
+    n = (int)strlen(name);
+    if (n + 1 > f->outCap) n = f->outCap - 1;
+    memcpy(f->out, name, (size_t)n);
+    f->out[n] = 0;
+    f->found = 1;
+}
+
+static int HcForeignImport(const unsigned char *image, unsigned long size,
+                           const char *const *allowed, int count, char *out, int outCap)
+{
+    HcForeign f;
+    int r;
+    f.allowed = allowed;
+    f.count = count;
+    f.out = out;
+    f.outCap = outCap;
+    f.found = 0;
+    out[0] = 0;
+    r = HcWalkImports(image, size, hcForeignVisit, &f);
+    if (r < 0) return -1;
+    return f.found ? 1 : 0;
 }
 
 /* The file operations of HcPlaceLibrary. makeTemp creates an empty file with
@@ -201,13 +319,11 @@ typedef struct {
     int (*write)(void *, int, const HcValue *);
     int (*imports)(void *, const char *); /* usbd.sys: -1 unreadable, 0 no, 1 yes */
     int (*exists)(void *, const char *);
+    /* The module rule (record 0039, section 3.2): the first imported module
+     * outside the allowed set, into OUT (HC_IMPORT_CAP bytes); 1 found, 0
+     * none, -1 unreadable. NULL when the scheme has no rule. */
+    int (*foreign)(void *, const char *, char *out, int outCap);
 } HcAdoption;
-
-static int hcSame(const char *a, const char *b)
-{
-    while (*a && hcLower(*a) == hcLower(*b)) { ++a; ++b; }
-    return hcLower(*a) == hcLower(*b);
-}
 
 static int hcString(const HcValue *v)
 {
@@ -238,15 +354,47 @@ static const char *hcDriverName(const char *path)
     return path;
 }
 
+/* A buffer for the refusals that name a file or module; the core is not
+ * reentrant, as HOSTCTL is single-threaded and its tests call it once at a
+ * time. */
+static char hcWhy[HC_VALUE_CAP];
+
+static void hcWhy2(const char *a, const char *b)
+{
+    strcpy(hcWhy, a);
+    strcat(hcWhy, b);
+}
+
+/* One loader-stub adoption: the value names and stubs a scheme shares and
+ * the checks a record adds. The NDIS 5.1 scheme (record 0044, section 3.4)
+ * sets only valueName, stubL and stubU; the WDM 1.20 scheme (record 0039,
+ * section 3.2) adds the other scheme's stubs and values (a service already
+ * adopted by either is refused), the supplement WKW120.SYS (which must be
+ * present beside the chosen stub), checkStart (a boot-start service is
+ * refused) and checkImports (the module rule of ops->foreign). */
+typedef struct {
+    const char *valueName[3];        /* ImagePath, saved ImagePath, image name */
+    const char *stubL, *stubU;       /* the two loader stubs */
+    const char *otherStubL, *otherStubU;   /* the other scheme's stubs, or NULL */
+    const char *otherSaved, *otherImage;   /* the other scheme's saved and image values, or NULL */
+    const char *supplement;          /* the supplement the stubs import, or NULL */
+    int checkStart;                  /* 1: read and check Start (0 boot start refused) */
+    int checkImports;                /* 1: the module rule (ops->foreign) */
+} HcAdopt;
+
 /* 1 success, 0 refused/failed, -1 rollback failed. WHY is printable. */
-static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
+static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *drivers,
+                       int release, const char **why)
 {
     HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
+    HcValue start, other[2];
     int order[3], i, n = 0, usb = 0, rollback = 1;
     const char *name, *stub;
-    char path[HC_PATH_CAP];
+    char path[HC_PATH_CAP], module[HC_IMPORT_CAP];
     *why = "cannot read service values";
     memset(before, 0, sizeof(before));
+    memset(&start, 0, sizeof(start));
+    memset(other, 0, sizeof(other));
     for (i = 0; i < 3; ++i) {
         int r = ops->read(ops->context, i, &before[i]);
         if (r < 0) return 0;
@@ -254,7 +402,8 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
     }
     memcpy(after, before, sizeof(after));
     if (release) {
-        *why = "no saved WkNdis51OriginalImagePath";
+        hcWhy2("no saved ", d->valueName[1]);
+        *why = hcWhy;
         if (!before[1].present) return 0;
         *why = "saved ImagePath is not a string";
         if (!hcString(&before[1])) return 0;
@@ -262,15 +411,60 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
         after[1].present = after[2].present = 0;
         order[0] = 0; order[1] = 2; order[2] = 1;
     } else {
+        if (d->otherSaved) {
+            for (i = 0; i < 2; ++i) {
+                int r = ops->read(ops->context, 4 + i, &other[i]);
+                if (r < 0) return 0;
+                other[i].present = r;
+            }
+        }
         *why = "ImagePath is not a supported driver path";
         if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
         *why = "service is already adopted";
-        if (hcSame(name, "WKN51.SYS") || hcSame(name, "WKN51U.SYS") || before[1].present || before[2].present) return 0;
+        if (hcSame(name, d->stubL) || hcSame(name, d->stubU) ||
+            (d->otherStubL && hcSame(name, d->otherStubL)) ||
+            (d->otherStubU && hcSame(name, d->otherStubU)) ||
+            before[1].present || before[2].present ||
+            (d->otherSaved && other[0].present) ||
+            (d->otherImage && other[1].present)) return 0;
+        if (d->checkStart) {
+            int r = ops->read(ops->context, 3, &start);
+            *why = "service Start cannot be read as a REG_DWORD";
+            if (r < 0 || !r || start.type != 4 || start.size != 4) return 0;
+            *why = "service Start is 0 (boot start)";
+            if (hcU32(start.data) == 0) return 0;
+        }
         *why = "driver image cannot be read as PE32";
         if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
-        stub = usb ? "WKN51U.SYS" : "WKN51.SYS";
-        *why = "required loader stub is missing from System32\\Drivers";
-        if (!hcJoin(path, drivers, stub) || !ops->exists(ops->context, path)) return 0;
+        if (d->checkImports) {
+            int fr = ops->foreign(ops->context, path, module, sizeof(module));
+            *why = "driver image cannot be read as PE32";
+            if (fr < 0) return 0;
+            if (fr == 1) {
+                hcWhy2("the driver image imports ", module);
+                strcat(hcWhy, ", which is not supported");
+                *why = hcWhy;
+                return 0;
+            }
+        }
+        stub = usb ? d->stubU : d->stubL;
+        if (!hcJoin(path, drivers, stub) || !ops->exists(ops->context, path)) {
+            if (d->supplement) {
+                hcWhy2("required ", stub);
+                strcat(hcWhy, " is missing from System32\\Drivers");
+                *why = hcWhy;
+            } else {
+                *why = "required loader stub is missing from System32\\Drivers";
+            }
+            return 0;
+        }
+        if (d->supplement) {
+            if (!hcJoin(path, drivers, d->supplement) || !ops->exists(ops->context, path)) {
+                hcWhy2(d->supplement, " is missing from System32\\Drivers");
+                *why = hcWhy;
+                return 0;
+            }
+        }
         after[1] = before[0];
         after[2].present = 1; after[2].type = 1;
         after[2].size = (unsigned long)strlen(name) + 1;
@@ -286,9 +480,12 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
         ++n;
     }
     if (n == 3) {
-        *why = release ? "released; original ImagePath restored" :
-               (usb ? "adopted through WKN51U.SYS; original ImagePath saved" :
-                      "adopted through WKN51.SYS; original ImagePath saved");
+        if (release) *why = "released; original ImagePath restored";
+        else {
+            hcWhy2("adopted through ", usb ? d->stubU : d->stubL);
+            strcat(hcWhy, "; original ImagePath saved");
+            *why = hcWhy;
+        }
         return 1;
     }
     while (n) {
@@ -299,18 +496,42 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
     return rollback ? 0 : -1;
 }
 
-/* The in-use scan (record 0044, section 3.4; question 466): whether any
- * service under System\CurrentControlSet\Services is still adopted through
- * the NDIS 5.1 loader stubs, read from each service's Parameters value
- * WkNdis51Image, which adopt writes and release removes. The operations map
- * one registry call each; next maps the enumeration's ERROR_NO_MORE_ITEMS
- * to a clean end and any other failure to -1, and openParameters and
- * readImage map ERROR_FILE_NOT_FOUND (no Parameters key, no value) to
- * absent and any other failure to -1, so the scan never takes a key or
- * value it could not read for free, as NSIS's EnumRegKey could. A service
- * whose ImagePath still names a loader stub counts as adopted whatever its
- * Parameters say, so that a release whose own undo failed half-way, the
- * value gone and the stub's ImagePath left, keeps the stubs. */
+static const HcAdopt HcNdis51Desc = {
+    { "ImagePath", "WkNdis51OriginalImagePath", "WkNdis51Image" },
+    "WKN51.SYS", "WKN51U.SYS",
+    NULL, NULL, NULL, NULL, NULL, 0, 0
+};
+
+static const HcAdopt HcWdm120Desc = {
+    { "ImagePath", "WkW120OriginalImagePath", "WkW120Image" },
+    "WKW120L.SYS", "WKW120U.SYS",
+    "WKN51.SYS", "WKN51U.SYS",
+    "WkNdis51OriginalImagePath", "WkNdis51Image",
+    "WKW120.SYS", 1, 1
+};
+
+static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
+{
+    return HcAdoptCore(ops, &HcNdis51Desc, drivers, release, why);
+}
+
+static int HcWdm120(const HcAdoption *ops, const char *drivers, int release, const char **why)
+{
+    return HcAdoptCore(ops, &HcWdm120Desc, drivers, release, why);
+}
+
+/* The in-use scan (record 0044, section 3.4, question 466, and record 0039,
+ * section 3.2): whether any service under System\CurrentControlSet\Services
+ * is still adopted through a scheme's loader stubs, read from each service's
+ * Parameters image value, which adopt writes and release removes. The
+ * operations map one registry call each; next maps the enumeration's
+ * ERROR_NO_MORE_ITEMS to a clean end and any other failure to -1, and
+ * openParameters and readImage map ERROR_FILE_NOT_FOUND (no Parameters key,
+ * no value) to absent and any other failure to -1, so the scan never takes a
+ * key or value it could not read for free, as NSIS's EnumRegKey could. A
+ * service whose ImagePath still names a loader stub counts as adopted
+ * whatever its Parameters say, so that a release whose own undo failed
+ * half-way, the value gone and the stub's ImagePath left, keeps the stubs. */
 #define HC_INUSE_NONE 0
 #define HC_INUSE_FOUND 1
 #define HC_INUSE_UNREADABLE 2
@@ -328,8 +549,8 @@ typedef struct {
     /* Open Parameters under the service opened by openService: 1 opened,
      * 0 no Parameters key, -1 unreadable. */
     int (*openParameters)(void *context);
-    /* WkNdis51Image of that Parameters key: 1 present (VALUE filled), 0 no
-     * value, -1 unreadable. */
+    /* The scheme's image value of that Parameters key (WkNdis51Image or
+     * WkW120Image): 1 present (VALUE filled), 0 no value, -1 unreadable. */
     int (*readImage)(void *context, char *value, int capacity);
     /* Close what openService and openParameters opened. */
     void (*closeKeys)(void *context);
@@ -344,21 +565,22 @@ static void hcAppend(char *out, int capacity, const char *text)
     memcpy(out + a, text, b + 1);
 }
 
-/* Whether PATH's last component is one of the loader stubs. */
-static int hcIsStubPath(const char *path)
+/* Whether PATH's last component is one of the two loader stubs. */
+static int hcIsStubPathOf(const char *path, const char *stubL, const char *stubU)
 {
     const char *leaf = path, *p;
     for (p = path; *p; ++p) if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
-    return hcSame(leaf, "WKN51.SYS") || hcSame(leaf, "WKN51U.SYS");
+    return hcSame(leaf, stubL) || hcSame(leaf, stubU);
 }
 
-/* Walks the services for an adopted miniport. NAMES receives the adopted
- * services' names, space-separated, as far as they fit; WHAT receives the
- * first unreadable key or value, or stays empty. The result is
+/* Walks the services for an adopted service of one scheme. NAMES receives
+ * the adopted services' names, space-separated, as far as they fit; WHAT
+ * receives the first unreadable key or value, or stays empty. The result is
  * HC_INUSE_NONE when none is left, HC_INUSE_FOUND when one or more remain,
  * HC_INUSE_UNREADABLE when a key or value could not be read. */
-static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
-                         char *what, int whatCapacity)
+static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU,
+                       const char *imageValue, char *names, int namesCapacity,
+                       char *what, int whatCapacity)
 {
     unsigned index = 0;
     int found = 0;
@@ -386,7 +608,7 @@ static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
         }
         if (r == 1) {
             value[sizeof(value) - 1] = 0;
-            if (hcIsStubPath(value)) {
+            if (hcIsStubPathOf(value, stubL, stubU)) {
                 ops->closeKeys(ops->context);
                 if (found) hcAppend(names, namesCapacity, " ");
                 hcAppend(names, namesCapacity, name);
@@ -407,7 +629,8 @@ static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
         ops->closeKeys(ops->context);
         if (r < 0) {
             hcAppend(what, whatCapacity, name);
-            hcAppend(what, whatCapacity, ": cannot read WkNdis51Image");
+            hcAppend(what, whatCapacity, ": cannot read ");
+            hcAppend(what, whatCapacity, imageValue);
             return HC_INUSE_UNREADABLE;
         }
         if (r == 1) {
@@ -417,6 +640,20 @@ static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
         }
         ++index;
     }
+}
+
+static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
+                         char *what, int whatCapacity)
+{
+    return HcInUseCore(ops, "WKN51.SYS", "WKN51U.SYS", "WkNdis51Image",
+                       names, namesCapacity, what, whatCapacity);
+}
+
+static int HcWdm120InUse(const HcInuse *ops, char *names, int namesCapacity,
+                         char *what, int whatCapacity)
+{
+    return HcInUseCore(ops, "WKW120L.SYS", "WKW120U.SYS", "WkW120Image",
+                       names, namesCapacity, what, whatCapacity);
 }
 
 /* The operations behind HcHostInstall, HcHostRegister and
