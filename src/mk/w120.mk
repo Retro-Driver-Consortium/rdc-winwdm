@@ -44,8 +44,8 @@ CHECK_TESTS += build/wkw120vxd_test
 build/wkw120vxd_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wkcc.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel $(filter %.c,$^) -o $@
 CHECK_TESTS += build/wkw120plat_test
-build/wkw120plat_test: qa/wkw120plat_test.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h kernel/wkcc.h | build
-	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel qa/wkw120plat_test.c -o $@
+build/wkw120plat_test: qa/wkw120plat_test.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h kernel/wkcc.h include/wkvercap.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel -Iinclude qa/wkw120plat_test.c -o $@
 
 # Shared registry notification lifetime and set-file class rules (0040, 3.4-3.5, 4.6).
 CHECK_TESTS += build/regcb_test build/fileclass_test

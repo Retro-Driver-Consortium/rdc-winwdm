@@ -1,11 +1,12 @@
 /* Host test of WKW120.VXD's platform adapter (src/kernel/wkw120vxd_plat.c;
- * design records 0039, section 3.5, and 0041, section 6), with the VMM's
- * and VXDLDR's thunks replaced: the heap asked for zeroed memory
- * (HEAPZEROINIT), the paths built under <Windows>\SYSTEM\WKW120\ with or
- * without the directory's trailing backslash, the library loaded with
- * PELDR_LOADFLAG_KEEP_INIT as _PELDR_LoadModuleEx's last argument, a
- * detector refused with -9 taken as absent, and nothing loaded at all when
- * the Windows directory is unknown, empty or too long.
+ * design records 0039, section 3.5, 0041, section 6, and 0042, sections 4.1
+ * and 4.5), with the VMM's and VXDLDR's thunks replaced: the heap asked for
+ * zeroed memory (HEAPZEROINIT), the paths built under <Windows>\SYSTEM\WKW120\
+ * with or without the directory's trailing backslash, the library loaded
+ * with PELDR_LOADFLAG_KEEP_INIT as _PELDR_LoadModuleEx's last argument, a
+ * detector refused with -9 taken as absent, nothing loaded at all when the
+ * Windows directory is unknown, empty or too long, and the option and mark
+ * read and written by the registry thunks.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -40,7 +41,55 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
 { (void)table; (void)module; (void)functions; (void)names; (void)ordinalBase; (void)nameList; (void)ordinals; (void)addresses; (void)list; return 0; }
 long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list) { (void)table; (void)list; return 0; }
 const char *WK_CDECL WkW120ConfigDirectory(void) { return configDir; }
-void WK_CDECL WkW120Debug(const char *text) { (void)text; }
+
+/* A fake registry of two values (0042, sections 4.1 and 4.5), and the log. */
+static long regOpenRc, regQueryRc, regSetRc, regDeleteRc, regFlushRc;
+static int regOpens, regCloses, regQueries, regSets, regDeletes, regFlushes;
+static int haveApproximate, haveLevels;
+static unsigned long approximateType, approximateData, approximateSize;
+static unsigned long levelsType, levelsData, levelsSize;
+static char logBuf[256];
+void WK_CDECL WkW120Debug(const char *text) { strcat(logBuf, text); }
+
+long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned long *result)
+{ (void)key; (void)subkey; ++regOpens; if (regOpenRc) return regOpenRc; *result = 1; return 0; }
+long WK_CDECL WkW120RegCloseKey(unsigned long key) { (void)key; ++regCloses; return 0; }
+long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
+    unsigned long *type, void *data, unsigned long *bytes)
+{
+    (void)key; (void)reserved;
+    ++regQueries;
+    if (regQueryRc) return regQueryRc;
+    if (!strcmp(name, "WdmApproximate")) {
+        if (!haveApproximate) return 2;
+        *type = approximateType; *bytes = approximateSize;
+        if (data && approximateSize >= 4) memcpy(data, &approximateData, 4);
+        return 0;
+    }
+    if (!strcmp(name, "LevelsPending")) {
+        if (!haveLevels) return 2;
+        *type = levelsType; *bytes = levelsSize;
+        if (data && levelsSize >= 4) memcpy(data, &levelsData, 4);
+        return 0;
+    }
+    return 2;
+}
+long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned long reserved,
+    unsigned long type, const void *data, unsigned long bytes)
+{
+    (void)key; (void)reserved;
+    ++regSets;
+    if (regSetRc) return regSetRc;
+    if (!strcmp(name, "LevelsPending")) {
+        haveLevels = 1; levelsType = type; levelsSize = bytes;
+        if (data && bytes >= 4) memcpy(&levelsData, data, 4);
+    }
+    return 0;
+}
+long WK_CDECL WkW120RegDeleteValue(unsigned long key, const char *name)
+{ (void)key; ++regDeletes; if (regDeleteRc) return regDeleteRc; if (!strcmp(name, "LevelsPending")) haveLevels = 0; return 0; }
+long WK_CDECL WkW120RegFlushKey(unsigned long key) { (void)key; ++regFlushes; return regFlushRc; }
+
 const WKW120_ENTRY WkW120Entries[1];
 const unsigned short WkW120EntryCount = 0;
 void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entries, unsigned short count)
@@ -54,6 +103,92 @@ static void fresh(const char *dir)
     configDir = dir;
     wkFolderReady = 0; wkFolderOk = 0;
     loads = loadExs = frees = 0; loaded[0] = 0; loadAnswer = 0;
+}
+
+static void regReset(void)
+{
+    regOpenRc = regQueryRc = regSetRc = regDeleteRc = regFlushRc = 0;
+    regOpens = regCloses = regQueries = regSets = regDeletes = regFlushes = 0;
+    haveApproximate = haveLevels = 0;
+    approximateType = approximateData = approximateSize = 0;
+    levelsType = levelsData = levelsSize = 0;
+    logBuf[0] = 0;
+    wkMarkDelete = 0;
+}
+
+/* The option is 1 when the setting is DWORD 1 with no mark, which is then
+ * written and flushed; 0 when it is absent, the wrong type, the wrong size
+ * or 0 (0042, sections 4.1 and 4.5). */
+static void optionTests(void)
+{
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    CHECK(wkReadOption(0) == 1);
+    CHECK(regSets == 1 && regFlushes == 1 && haveLevels && levelsType == 4 && levelsSize == 4 && levelsData == 1);
+    CHECK(wkMarkDelete == 1);
+
+    regReset();
+    CHECK(wkReadOption(0) == 0 && regSets == 0);       /* absent */
+
+    regReset();
+    haveApproximate = 1; approximateType = 3; approximateSize = 4; approximateData = 1;
+    CHECK(wkReadOption(0) == 0 && regSets == 0);       /* wrong type */
+
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 8; approximateData = 1;
+    CHECK(wkReadOption(0) == 0 && regSets == 0);       /* wrong size */
+
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 0;
+    CHECK(wkReadOption(0) == 0 && regSets == 0);       /* off */
+}
+
+/* The mark found ignores the option for the start (logged) and is deleted
+ * at Kernel32_Initialized, which also flushes (0042, section 4.5). */
+static void markFoundTests(void)
+{
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    haveLevels = 1; levelsType = 4; levelsSize = 4; levelsData = 1;
+    CHECK(wkReadOption(0) == 0);
+    CHECK(regSets == 0 && regFlushes == 0 && haveLevels);
+    CHECK(wkMarkDelete == 1);
+    CHECK(strstr(logBuf, "LevelsPending found") != NULL);
+    WkW120VxdKernel32();
+    CHECK(regDeletes == 1 && regFlushes == 1 && !haveLevels);
+    CHECK(wkMarkDelete == 0);
+}
+
+/* The mark written and flushed gives 1; Kernel32_Initialized then deletes
+ * it and flushes again (0042, section 4.5). */
+static void markWrittenTests(void)
+{
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    CHECK(wkReadOption(0) == 1);
+    CHECK(regSets == 1 && regFlushes == 1 && haveLevels && wkMarkDelete == 1);
+    WkW120VxdKernel32();
+    CHECK(regDeletes == 1 && regFlushes == 2 && !haveLevels && wkMarkDelete == 0);
+    CHECK(logBuf[0] == 0);
+}
+
+/* A write or a flush that fails ignores the option for that start (0042,
+ * section 4.5); the mark written is still deleted at Kernel32_Initialized. */
+static void markFailureTests(void)
+{
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    regSetRc = -1;
+    CHECK(wkReadOption(0) == 0);
+    CHECK(regSets == 1 && regFlushes == 0 && wkMarkDelete == 0);
+
+    regReset();
+    haveApproximate = 1; approximateType = 4; approximateSize = 4; approximateData = 1;
+    regFlushRc = -1;
+    CHECK(wkReadOption(0) == 0);
+    CHECK(regSets == 1 && regFlushes == 1 && haveLevels && wkMarkDelete == 1);
+    WkW120VxdKernel32();
+    CHECK(regDeletes == 1 && regFlushes == 2 && !haveLevels);
 }
 
 int main(void)
@@ -90,9 +225,16 @@ int main(void)
     CHECK(wkLoad(0, "WKW120.SYS", &module) == -1 && loadExs == 0);
     CHECK(wkDetect(0, 1) == 1 && loads == 0);
 
+    optionTests();
+    markFoundTests();
+    markWrittenTests();
+    markFailureTests();
+
     if (failures) { printf("FAIL: %d of %d WKW120.VXD adapter checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD adapter checks: zeroed heap, the paths under SYSTEM\\WKW120 with and without\n"
-        "the directory's backslash, KEEP_INIT as the last argument, a detector refused as absent, and nothing\n"
-        "loaded when the Windows directory is unknown, empty or too long.\n", checks);
+        "the directory's backslash, KEEP_INIT as the last argument, a detector refused as absent, nothing\n"
+        "loaded when the Windows directory is unknown, empty or too long, the option read (1 on, absent,\n"
+        "wrong type, wrong size and off), the mark found giving 0 and deleted at Kernel32_Initialized, the mark\n"
+        "written and flushed giving 1, a write or flush failing giving 0, and the deletion and its flush.\n", checks);
     return 0;
 }
