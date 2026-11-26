@@ -6,12 +6,18 @@
 
 sdk: build/winwdm.lib build/winwdm-vmm.lib
 
+# The package carries the optional NDIS component (design record 0031,
+# section 3.5; question 293): the NT 3.x wizard built with --ndis and the
+# Explorer installer with /DWITH_NDIS, the component off by default in both.
+NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDIS95.SYS \
+    ndis/oemsetup.inf ndis/wkndis95.inf
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
-    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE
-	python3 installer/build_gui.py
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE \
+    $(NDIS_PACKAGE)
+	python3 installer/build_gui.py --ndis
 	mkdir -p build/DESKTOP
-	makensis -V2 installer/desktop.nsi
+	makensis -V2 -DWITH_NDIS installer/desktop.nsi
 
 # The checks of the repository (docs/roadmap.md, task 0.4; scripts/README.md).
 # tree-check: the text rule, the roadmap's lists and the kits' tools folder

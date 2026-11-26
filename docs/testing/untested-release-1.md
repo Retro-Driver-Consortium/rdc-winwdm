@@ -32,3 +32,4 @@ These parts were not tried in the systems named, or not tried at all, in this re
 
 - The NDIS 5 network driver host was not tried on Windows 95 or Windows NT 3.1 to 4.0.
 - The NDIS translators (WKNDIS95.SYS for Windows 95, WKNDIS3.SYS and WKNDIS31.SYS for Windows NT 3.1 to 4.0) were not tried on any system; they are host-tested only.
+- Installing the NDIS layer with Setup, adding its network adapter from the kit's NDIS folder (OEMSETUP.INF on Windows NT 3.1 to 4.0, WKNDIS95.INF on Windows 95) and removing them were not tried on any system.
