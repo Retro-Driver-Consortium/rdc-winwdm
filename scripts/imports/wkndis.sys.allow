@@ -11,7 +11,9 @@ ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
 ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
 ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
 ntoskrnl.exe!IoDetachDevice
 ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoInvalidateDeviceRelations
@@ -28,6 +30,7 @@ ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeQuerySystemTime
 ntoskrnl.exe!KeQueryTimeIncrement
+ntoskrnl.exe!KeReadStateTimer
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
 ntoskrnl.exe!KeTickCount
@@ -35,6 +38,7 @@ ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
 ntoskrnl.exe!MmBuildMdlForNonPagedPool
+ntoskrnl.exe!MmGetPhysicalAddress
 ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
@@ -43,5 +47,9 @@ ntoskrnl.exe!RtlAnsiStringToUnicodeString
 ntoskrnl.exe!RtlInitAnsiString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
 ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
 ntoskrnl.exe!ZwSetValueKey

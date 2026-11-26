@@ -46,6 +46,10 @@ Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentContr
 
 The Windows 95 adapter has no values of its own to set.
 
+## Files an NDIS 5 driver reads
+
+Some NDIS 5 drivers, wireless ones especially, read firmware or tables from files when their adapter starts. `WKNDIS.SYS` looks for such a file under the system's `System32\Drivers` folder, by the name the driver gives (`rtl8188E\rtl8188Efw.bin`, for example, is `System32\Drivers\rtl8188E\rtl8188Efw.bin`): on NT under the system folder, on Windows 95 under the Windows folder, where `System32\Drivers` may not exist until the driver's installer makes it. The driver's own installer puts its files there; if a file is missing, the driver is told so, and what it does then is the driver's.
+
 ## Removing it
 
 Remove the WINWDM network adapters in the network settings first (NT: Control Panel, Network, the adapter, Remove; Windows 95: Device Manager or the Network control panel), then remove the kit. Removing the kit deletes the files Setup put in place, `WKNDIS.SYS` in `System32\Drivers` on NT included, but not what the network settings installed from the `NDIS` folder. An NT adapter left in the network settings after the kit is removed does not start, after waiting `WaitSeconds` at each start of the system.

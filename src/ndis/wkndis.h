@@ -43,6 +43,7 @@ typedef struct _WKN_DRIVER {
     PDRIVER_OBJECT DriverObject;
     WKN_CHARS Chars;
     BOOLEAN Registered;
+    PVOID Unload;                        /* NdisMRegisterUnloadHandler's, never called (question 345) */
 } WKN_DRIVER;
 
 #define WKN_FRAME_MAX 1536
