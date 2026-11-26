@@ -28,3 +28,9 @@ build/FEAUDIO/QEMUAUD.INF: installer/QEMUAUD.INF | build
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The static pin and topology properties (kernel/ks_property.c), which KS.SYS
+# exports and the driver host links without an entry of its own (-DWK_HOST).
+CHECK_TESTS += build/ks_property_host_test
+build/ks_property_host_test: qa/ks_property_host_test.c kernel/ks_property.c qa/units_host/ks.h qa/units_host/ntifs.h qa/units_host/ntddk.h | build
+	$(CC) -DWK_HOST -Iqa/units_host -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

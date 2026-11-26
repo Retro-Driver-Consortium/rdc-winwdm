@@ -143,7 +143,8 @@ The three simplest pure units, in this order, were taken first:
    read and `RtlCopyMemory`/`RtlZeroMemory`.
 
 The suites are `qa/irp_test.c`, `qa/vxd_worker_test.c` and
-`qa/ks_property_test.c`, with stand-in declarations in `qa/units_host/`. They
+`qa/ks_property_host_test.c` (the name keeps it apart from the guest driver
+`qa/ks_property_test.c`), with stand-in declarations in `qa/units_host/`. They
 are registered in `src/mk/` beside the parts each unit belongs to and are run by
 `make check`.
 
@@ -155,4 +156,28 @@ units; and the program sources are whole programs, not units.
 
 ## How the three suites were checked
 
-To be recorded with the suites.
+Each suite was compiled with gcc under WSL, `-m32 -pedantic -Wall -Wextra
+-Werror` (the IRP and worker suites at `-std=c11`, the property suite at
+`-std=c89`), and run. All three units ship only in 32-bit images, so no 64-bit
+build was made. The unaltered unit passed first. Then each unit was
+copied and altered once per defect below; every altered copy compiled with the
+same flags and the suite failed on it. The runs are in `mutate.py` in the
+lane's scratch folder; the copies are under its `mut` folder.
+
+`kernel/irp.c`, six altered copies: the allocator's flags dropped, the flags
+read after `IoInitializeIrp`, the size given as `Size + 1`, a stack count of 0,
+the status forced to `STATUS_SUCCESS`, and the reinitialization left out.
+
+`kernel/vxd_worker.c`, eight altered copies: a wake that ignores the pending
+event, one that ignores the stopping flag, a pass that keeps the event, a stop
+that keeps it, a cancel that leaves `Cancel` clear, a cancel that picks the
+wrong device, the cancel IRQL set after the routine runs, and an acquire that
+does not mask interrupts.
+
+`kernel/ks_property.c`, seven altered copies: an item table without its header
+counted, a count one too large, a short buffer accepted, four-byte range
+alignment, the padding left in place, a missing value reported as
+`STATUS_INVALID_PARAMETER` instead of `STATUS_NOT_FOUND`, and the GET flag
+ignored.
+
+The suites are in `make check`; the runner's rows and the build passed.
