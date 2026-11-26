@@ -5,6 +5,10 @@
 /src/build/
 /bin/
 
+# The recorded frames the handshake host test writes and replays
+# (qa/wpa_handshake_test.c); captured anew on each run.
+/src/qa/wpa_handshake_rec.hex
+
 # The release listing: src/installer/release.py writes it into each release
 # archive; not tracked (docs/roadmap.md, question 2).
 /SHA256SUMS

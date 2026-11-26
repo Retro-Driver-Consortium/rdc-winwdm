@@ -35,6 +35,35 @@ build/wpa_crypto_test: qa/wpa_crypto_test.c $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WP
 wpa-alter:
 	python3 qa/wpa_crypto_alter.py
 
+# The WPA handshake host tests (design record 0036, step 7): the supplicant's
+# state machine against an authenticator built from hostapd's src/ap, with the
+# stubs of qa/wpa_auth_glue.c, over recorded and live exchanges.
+WPA_AUTH = $(WPA_UP)/ap/wpa_auth.c $(WPA_UP)/ap/wpa_auth_ie.c
+WPA_HS_SUPP = $(WPA_UP)/rsn_supp/wpa.c $(WPA_UP)/rsn_supp/wpa_ie.c \
+	$(WPA_UP)/rsn_supp/pmksa_cache.c
+WPA_HS_COMMON = $(WPA_UP)/common/wpa_common.c $(WPA_UP)/common/ieee802_11_common.c
+WPA_HS_CRYPTO = $(WPA_UP)/crypto/aes-omac1.c $(WPA_UP)/crypto/aes-wrap.c \
+	$(WPA_UP)/crypto/aes-internal-enc.c $(WPA_UP)/crypto/sha256.c \
+	$(WPA_UP)/crypto/sha256-internal.c $(WPA_UP)/crypto/sha256-prf.c
+WPA_HS_UTILS = $(WPA_UP)/utils/wpabuf.c
+WPA_HS_HEADERS = $(wildcard $(WPA_UP)/ap/*.h $(WPA_UP)/eapol_auth/*.h $(WPA_UP)/radius/*.h)
+
+CHECK_TESTS += build/wpa_handshake_test
+build/wpa_handshake_test: qa/wpa_handshake_test.c qa/wpa_auth_glue.c qa/wpa_auth_glue.h \
+		$(WPA_AUTH) $(WPA_HS_SUPP) $(WPA_HS_COMMON) $(WPA_CRYPTO) $(WPA_HS_CRYPTO) \
+		$(WPA_UTILS_HOST) $(WPA_HS_UTILS) $(WPA_HEADERS) $(WPA_HS_HEADERS) mk/wpa.mk | build
+	$(CC) $(WPA_DEFS) -DCONFIG_TESTING_OPTIONS $(WPA_SYSINC) -Iqa -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpa_handshake_test.c -o build/wpa_handshake_test.o
+	$(CC) $(WPA_DEFS) -DCONFIG_TESTING_OPTIONS $(WPA_SYSINC) -Iqa -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpa_auth_glue.c -o build/wpa_auth_glue.o
+	$(CC) $(WPA_DEFS) -DCONFIG_TESTING_OPTIONS $(WPA_INC) -std=gnu99 -O2 -w $(WPA_AUTH) $(WPA_HS_SUPP) $(WPA_HS_COMMON) \
+		$(WPA_CRYPTO) $(WPA_HS_CRYPTO) $(WPA_UTILS_HOST) $(WPA_HS_UTILS) \
+		build/wpa_handshake_test.o build/wpa_auth_glue.o -o $@
+
+# The supplicant's altered copies (qa/wpa_handshake_alter.py), each shown to
+# fail the handshake test; run by hand or by the batch.
+.PHONY: wpa-handshake-alter
+wpa-handshake-alter:
+	python3 qa/wpa_handshake_alter.py
+
 # The pure part of the supplicant's door (record 0036, section 3.3), shared by
 # WKNDIS.SYS, WKNWPAP.SYS and WKNWPA.VXD.
 CHECK_TESTS += build/wknwpa_test
