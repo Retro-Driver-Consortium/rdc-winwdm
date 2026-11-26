@@ -392,6 +392,9 @@ extern NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routin
     BOOLEAN share, KAFFINITY mask, BOOLEAN floating);
 extern VOID IoDisconnectInterrupt(PKINTERRUPT object);
 extern VOID IoDeleteDevice(PDEVICE_OBJECT device);
+typedef ULONG DEVICE_TYPE;
+extern NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device);
 extern PVOID IoAllocateErrorLogEntry(PVOID object, UCHAR size);
 extern VOID IoWriteErrorLogEntry(PVOID packet);
 extern VOID MmUnlockPages(PMDL mdl);

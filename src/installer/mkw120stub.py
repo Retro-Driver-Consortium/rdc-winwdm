@@ -65,6 +65,7 @@ OVERRIDE_NAMES = (
     "KeRemoveEntryDeviceQueue",
     "KeRemoveByKeyDeviceQueueIfBusy",
     "IoSetStartIoAttributes",
+    "IoCreateDevice",
     "IoDeleteDevice",
     "IoAllocateErrorLogEntry",
     "IoWriteErrorLogEntry",
@@ -346,7 +347,7 @@ def selftest():
         ]))
         out = Path(t) / "wkw120stubsys.c"
         got = generate(str(native), str(exp), str(lib), str(out))
-        if got != (22, 1):
+        if got != (23, 1):
             return "counts %r" % (got,)
         text = out.read_text(encoding="ascii")
         # The override table holds every override name, in order, and the

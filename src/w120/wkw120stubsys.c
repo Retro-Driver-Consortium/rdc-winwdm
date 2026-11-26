@@ -27,6 +27,7 @@ __declspec(dllimport) void __cdecl KeRemoveByKeyDeviceQueue(void);
 __declspec(dllimport) void __cdecl KeRemoveEntryDeviceQueue(void);
 __declspec(dllimport) void __cdecl KeRemoveByKeyDeviceQueueIfBusy(void);
 __declspec(dllimport) void __cdecl IoSetStartIoAttributes(void);
+__declspec(dllimport) void __cdecl IoCreateDevice(void);
 __declspec(dllimport) void __cdecl IoDeleteDevice(void);
 __declspec(dllimport) void __cdecl IoAllocateErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoWriteErrorLogEntry(void);
@@ -51,6 +52,7 @@ const WKPB_ENTRY Wk120Overrides[] = {
     { "KeRemoveEntryDeviceQueue", (void *)&KeRemoveEntryDeviceQueue },
     { "KeRemoveByKeyDeviceQueueIfBusy", (void *)&KeRemoveByKeyDeviceQueueIfBusy },
     { "IoSetStartIoAttributes", (void *)&IoSetStartIoAttributes },
+    { "IoCreateDevice", (void *)&IoCreateDevice },
     { "IoDeleteDevice", (void *)&IoDeleteDevice },
     { "IoAllocateErrorLogEntry", (void *)&IoAllocateErrorLogEntry },
     { "IoWriteErrorLogEntry", (void *)&IoWriteErrorLogEntry },

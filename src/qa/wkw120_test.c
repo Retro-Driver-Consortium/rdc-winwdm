@@ -361,7 +361,7 @@ extern const ULONG WkW120Count;
 extern PVOID W120Target[];
 /* The interrupt and MDL tables, exposed for their host checks. */
 extern volatile LONG WkW120IrqReaders;
-extern ULONG WkW120IrqCount;
+extern volatile LONG WkW120IrqCount;
 extern void *WkW120Irqs;
 void WkSdLock(void);
 void WkSdUnlock(void);
@@ -696,9 +696,10 @@ static void busyQueue(void)
     CHECK(entry.Inserted == FALSE && queue.DeviceListHead.Flink == &queue.DeviceListHead);
 }
 
-/* IoSetStartIoAttributes with no pool: the record comes from the reserve,
- * so the deferred attribute survives to the starts, and the bound
- * IoDeleteDevice gives it back for the next device. */
+/* IoSetStartIoAttributes on a device of the bound IoCreateDevice, pool
+ * failing after the create: the record taken at the create keeps the
+ * deferred attribute for the starts. With no pool at the create, the create
+ * fails and creates nothing. */
 static int startIoRuns, startIoDepth, startIoDeepest;
 static IRP startIrps[3];
 static VOID NTAPI startIoNext(PDEVICE_OBJECT device, PIRP irp)
@@ -716,43 +717,55 @@ static VOID NTAPI startIoNext(PDEVICE_OBJECT device, PIRP irp)
     --startIoDepth;
 }
 
-static void startReserve(void)
+static int createdDevices;
+NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
 {
+    (void)extension; (void)name; (void)type; (void)characteristics; (void)exclusive;
+    *device = makeDevice();
+    (*device)->DriverObject = driver;
+    ++createdDevices;
+    return STATUS_SUCCESS;
+}
+
+static void startRecord(void)
+{
+    typedef NTSTATUS (NTAPI *CREATE)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING, DEVICE_TYPE, ULONG,
+        BOOLEAN, PDEVICE_OBJECT *);
     typedef VOID (NTAPI *ATTRS)(PDEVICE_OBJECT, BOOLEAN, BOOLEAN);
     typedef VOID (NTAPI *START)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL);
     typedef VOID (NTAPI *DELETE)(PDEVICE_OBJECT);
     typedef VOID (NTAPI *QINIT)(PKDEVICE_QUEUE);
+    CREATE create = (CREATE)form("IoCreateDevice");
     ATTRS attrs = (ATTRS)form("IoSetStartIoAttributes");
     START start = (START)form("IoStartPacket");
     DELETE del = (DELETE)form("IoDeleteDevice");
     QINIT qinit = (QINIT)form("KeInitializeDeviceQueue");
-    DEVICE_OBJECT *devices[17];
+    PDEVICE_OBJECT device = NULL;
     DRIVER_OBJECT driver;
-    int i, round;
+    int round;
     memset(&driver, 0, sizeof(driver));
     driver.DriverStartIo = startIoNext;
+    /* No pool at the create: refused, nothing created. */
+    createdDevices = 0;
+    poolFails = 1;
+    CHECK(create(&driver, 0, NULL, 0, 0, FALSE, &device) == STATUS_INSUFFICIENT_RESOURCES);
+    poolFails = 0;
+    CHECK(createdDevices == 0);
     for (round = 0; round < 2; ++round) {
-        /* Round 0: 17 devices, the 16 of the reserve and one without a
-         * record. Round 1: the reserve given back by the bound IoDeleteDevice
-         * serves again. */
-        poolFails = 1;
-        for (i = 0; i < 17; ++i) {
-            devices[i] = makeDevice();
-            devices[i]->DriverObject = &driver;
-            qinit(&devices[i]->DeviceQueue);
-            attrs(devices[i], TRUE, FALSE);
-        }
+        CHECK(create(&driver, 0, NULL, 0, 0, FALSE, &device) == STATUS_SUCCESS && device);
+        qinit(&device->DeviceQueue);
+        poolFails = 1;                  /* the attributes set with no pool */
+        attrs(device, TRUE, FALSE);
         poolFails = 0;
-        /* The first device's deferred attribute held: StartIo is not entered
-         * again from within itself, and all three packets run. */
+        /* The deferred attribute held: StartIo is not entered again from
+         * within itself, and all three packets run. */
         memset(startIrps, 0, sizeof(startIrps));
         startIoRuns = startIoDepth = startIoDeepest = 0;
-        start(devices[0], &startIrps[0], NULL, NULL);
+        start(device, &startIrps[0], NULL, NULL);
         CHECK(startIoRuns == 3 && startIoDeepest == 1);
-        for (i = 0; i < 17; ++i) {
-            del(devices[i]);
-            freeDevice(devices[i]);
-        }
+        del(device);
+        freeDevice(device);
     }
 }
 
@@ -1176,6 +1189,36 @@ static void interruptTable(void)
     pthread_join(t, NULL);
     holdDisconnect = NULL;
     CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* a held connected while b is connected and disconnected again and
+     * again: b's free record is taken again, the table stays at two, and a
+     * still answers. A connect the system refuses leaves the table so. */
+    {
+        int cycle, slot;
+        a = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        slot = (int)(a - fakeInterrupts);
+        for (cycle = 0; cycle < 100; ++cycle) {
+            fakeInterruptNext = slot + 1;      /* never a's object */
+            b = NULL;
+            CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+            disconnect(b);
+        }
+        CHECK(WkW120IrqCount == 2);
+        fakeInterruptNext = slot + 1;
+        connectStatus = STATUS_UNSUCCESSFUL;
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_UNSUCCESSFUL);
+        connectStatus = STATUS_SUCCESS;
+        CHECK(WkW120IrqCount == 2);
+        irql = 0;
+        (void)acquire(b);
+        CHECK(irql == 0);                      /* the refused connect not answered */
+        irql = 0;
+        (void)acquire(a);
+        CHECK(irql == 8);
+        disconnect(a);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    }
 }
 
 static void mdlAdvance(void)
@@ -1253,7 +1296,7 @@ int main(void)
     completionContext();
     report();
     busyQueue();
-    startReserve();
+    startRecord();
     deleteValue();
     verifySuite();
     mapSpecifyCache();

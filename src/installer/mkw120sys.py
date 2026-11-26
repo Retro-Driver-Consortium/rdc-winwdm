@@ -73,7 +73,7 @@ OVERRIDE_EXTRA = frozenset((
     "IoStartPacket", "IoStartNextPacket", "IoStartNextPacketByKey",
     "KeInitializeDeviceQueue", "KeInsertDeviceQueue", "KeInsertByKeyDeviceQueue",
     "KeRemoveDeviceQueue", "KeRemoveByKeyDeviceQueue", "KeRemoveEntryDeviceQueue",
-    "IoDeleteDevice",
+    "IoCreateDevice", "IoDeleteDevice",
     "IoAllocateErrorLogEntry", "IoWriteErrorLogEntry",
 ))
 

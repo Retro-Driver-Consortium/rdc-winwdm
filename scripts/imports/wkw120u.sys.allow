@@ -54,6 +54,7 @@ wkw120.sys!InterlockedPopEntrySList
 wkw120.sys!InterlockedPushEntrySList
 wkw120.sys!IoAllocateErrorLogEntry
 wkw120.sys!IoConnectInterrupt
+wkw120.sys!IoCreateDevice
 wkw120.sys!IoCsqInitialize
 wkw120.sys!IoCsqInsertIrp
 wkw120.sys!IoCsqRemoveIrp

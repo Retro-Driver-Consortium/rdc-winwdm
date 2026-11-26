@@ -784,45 +784,57 @@ static PVOID WkW120LookupTable(const char *name)
  *
  * The table's lifetime (record 0041, section 4.4): one spin lock guards the
  * writers, and a reader count guards the readers, which run above
- * DISPATCH_LEVEL and so must not take a DISPATCH_LEVEL spin lock. The table
- * is append-only while any interrupt is connected: IoDisconnectInterrupt
- * takes its record under the lock and keeps it live through the system's
- * IoDisconnectInterrupt, since until that returns the system's interrupt
- * object still holds the record's lock and its service routine may run on
- * it; only then does it mark the record free (an interlocked store of the
- * interrupt pointer to NULL), never unlinking it. Records are freed only
- * when the table holds no live record, so only once every system disconnect
- * of a free record has returned, in a writer path under the lock at
- * PASSIVE_LEVEL, after the reader count has reached zero. Readers traverse
- * by interlocked reads of the next pointers. */
+ * DISPATCH_LEVEL and so must not take a DISPATCH_LEVEL spin lock. A record
+ * is never unlinked while any record is published or held. A connect or a
+ * disconnect takes its record under the lock (Busy) for the whole of the
+ * system's call: until the system's IoConnectInterrupt fails or its
+ * IoDisconnectInterrupt returns, the system's interrupt object may hold the
+ * record's lock and its service routine run on it. A disconnect then marks
+ * the record free (the interrupt pointer stored NULL, interlocked) and gives
+ * it up; a free record that no call holds is taken again by the next
+ * connect, so that the table is no longer than the most interrupts held at
+ * once. A record is published by its interrupt pointer, stored last, so
+ * that a record a connect is filling, its pointer still NULL, is never
+ * answered, and its fields are rewritten only after its interrupt object
+ * is gone. Records are freed only when no record is published or held, in a
+ * writer path under the lock at PASSIVE_LEVEL, after the reader count has
+ * reached zero. Readers traverse by interlocked reads of the next pointers,
+ * which a reuse does not change. */
 typedef struct WK_W120_IRQ {
     struct WK_W120_IRQ *Next;
-    void *Interrupt;                   /* the KINTERRUPT, NULL once free */
+    void *Interrupt;                   /* the KINTERRUPT, NULL while free */
     PKSPIN_LOCK Lock;
     KSPIN_LOCK OwnLock;
+    volatile LONG Busy;                /* held by a connect or a disconnect */
     KIRQL SynchronizeIrql;
-    BOOLEAN Disconnecting;             /* taken by a disconnect, under the lock */
 } WK_W120_IRQ;
 WK_W120_IRQ *WkW120Irqs;               /* the head, read interlocked */
 static KSPIN_LOCK WkW120IrqLock;
 volatile LONG WkW120IrqReaders;        /* the readers traversing now */
-ULONG WkW120IrqCount;                  /* the records held, for the host test */
+volatile LONG WkW120IrqCount;          /* the records held, for the host test */
 
 static void WkW120IrqEnter(void) { (void)WK_ADD_FETCH(&WkW120IrqReaders, 1); }
 static void WkW120IrqLeave(void) { (void)WK_ADD_FETCH(&WkW120IrqReaders, -1); }
 
+/* A record no call holds first; a record its disconnect holds answers only
+ * when no other has the object, since a new connect may have been given the
+ * address of an interrupt object whose disconnect has not yet marked its
+ * record free. */
 static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
 {
-    WK_W120_IRQ *e;
+    WK_W120_IRQ *e, *held = NULL;
     WkW120IrqEnter();
     for (e = (WK_W120_IRQ *)WK_LOAD_PTR(&WkW120Irqs); e;
          e = (WK_W120_IRQ *)WK_LOAD_PTR(&e->Next))
         if ((PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
-            WkW120IrqLeave();
-            return e;
+            if (!WK_LOAD(&e->Busy)) {
+                WkW120IrqLeave();
+                return e;
+            }
+            if (!held) held = e;
         }
     WkW120IrqLeave();
-    return NULL;
+    return held;
 }
 
 static void WkW120IrqFreeDead(void)
@@ -832,43 +844,61 @@ static void WkW120IrqFreeDead(void)
     LARGE_INTEGER delay;
     old = KfAcquireSpinLock(&WkW120IrqLock);
     for (e = WkW120Irqs; e; e = e->Next)
-        if ((PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt)) {
+        if (WK_LOAD(&e->Busy) || (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt)) {
             KfReleaseSpinLock(&WkW120IrqLock, old);
             return;
         }
     list = WkW120Irqs;
-    WkW120Irqs = NULL;
+    (void)WK_XCHG_PTR(&WkW120Irqs, NULL);
     KfReleaseSpinLock(&WkW120IrqLock, old);
     /* No reader may run while the records are freed: wait for zero. */
     while (WK_LOAD(&WkW120IrqReaders) != 0) {
         delay.QuadPart = -10000;                /* 1 ms */
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
-    while (list) { e = list; list = e->Next; ExFreePool(e); }
-    WkW120IrqCount = 0;
+    while (list) { e = list; list = e->Next; ExFreePool(e); (void)WK_ADD_FETCH(&WkW120IrqCount, -1); }
 }
 
 static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine,
     PVOID context, PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize,
     KINTERRUPT_MODE mode, BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
 {
-    WK_W120_IRQ *entry;
+    WK_W120_IRQ *entry, *fresh;
     KIRQL old;
     NTSTATUS status;
-    entry = ExAllocatePoolWithTag(NonPagedPool, sizeof(*entry), WK_W120_TAG);
+    /* A free record no call holds, else a new one, held and linked before
+     * the system's call so that no free can take it meanwhile. */
+    fresh = ExAllocatePoolWithTag(NonPagedPool, sizeof(*fresh), WK_W120_TAG);
+    old = KfAcquireSpinLock(&WkW120IrqLock);
+    for (entry = WkW120Irqs; entry; entry = entry->Next)
+        if (!WK_LOAD(&entry->Busy) && !WK_LOAD_PTR(&entry->Interrupt))
+            break;
+    if (entry)
+        WK_STORE(&entry->Busy, 1);
+    else if (fresh) {
+        entry = fresh;
+        fresh = NULL;
+        entry->Interrupt = NULL;
+        WK_STORE(&entry->Busy, 1);
+        entry->Next = WkW120Irqs;
+        (void)WK_XCHG_PTR(&WkW120Irqs, entry);
+        (void)WK_ADD_FETCH(&WkW120IrqCount, 1);
+    }
+    KfReleaseSpinLock(&WkW120IrqLock, old);
+    if (fresh) ExFreePool(fresh);
     if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
     entry->OwnLock = 0;
     entry->SynchronizeIrql = synchronize;
-    entry->Disconnecting = FALSE;
     entry->Lock = lock ? lock : &entry->OwnLock;
     status = IoConnectInterrupt(object, routine, context, entry->Lock, vector, irql,
                                 synchronize, mode, share, mask, floating);
-    if (!NT_SUCCESS(status)) { ExFreePool(entry); return status; }
-    entry->Interrupt = *object;
     old = KfAcquireSpinLock(&WkW120IrqLock);
-    entry->Next = WkW120Irqs; WkW120Irqs = entry;
-    ++WkW120IrqCount;
+    if (NT_SUCCESS(status))
+        (void)WK_XCHG_PTR(&entry->Interrupt, *object);
+    WK_STORE(&entry->Busy, 0);
     KfReleaseSpinLock(&WkW120IrqLock, old);
+    if (!NT_SUCCESS(status))
+        WkW120IrqFreeDead();
     return status;
 }
 
@@ -876,26 +906,25 @@ static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
 {
     WK_W120_IRQ *e, *mine = NULL;
     KIRQL old;
-    /* The record is taken, not freed: it stays live until the system's
-     * disconnect has returned. The newest record of the object is found
-     * first, since a connect enters at the head, and a record another
-     * disconnect has taken is passed over. */
+    /* The record is held, not freed: it stays the system's interrupt
+     * object's lock until the system's disconnect has returned. A record
+     * another call holds is passed over. */
     old = KfAcquireSpinLock(&WkW120IrqLock);
     for (e = WkW120Irqs; e; e = e->Next)
-        if (!e->Disconnecting && (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
-            e->Disconnecting = TRUE;
+        if (!WK_LOAD(&e->Busy) && (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
+            WK_STORE(&e->Busy, 1);
             mine = e;
             break;
         }
     KfReleaseSpinLock(&WkW120IrqLock, old);
     IoDisconnectInterrupt(object);
     if (mine) {
-        /* The system's interrupt object is gone: the record is free, never
-         * unlinked. The record itself is marked, not one found again by the
-         * object's address, which a new connect may already have been
-         * given. */
+        /* The system's interrupt object is gone: the record is free. The
+         * record itself is marked, not one found again by the object's
+         * address, which a new connect may already have been given. */
         old = KfAcquireSpinLock(&WkW120IrqLock);
         (void)WK_XCHG_PTR(&mine->Interrupt, NULL);
+        WK_STORE(&mine->Busy, 0);
         KfReleaseSpinLock(&WkW120IrqLock, old);
     }
     WkW120IrqFreeDead();
@@ -921,7 +950,14 @@ static VOID NTAPI W120_KeReleaseInterruptSpinLock(PKINTERRUPT object, KIRQL old)
 
 /* 4.4: the packet start and device queue group, kernel/devqueue.c's forms,
  * with the start record in a table of the supplement's by device object,
- * entered at the first start and taken out at the bound IoDeleteDevice. */
+ * entered at the bound IoCreateDevice and taken out at the bound
+ * IoDeleteDevice. The bound IoCreateDevice fails, creating nothing, when
+ * nonpaged pool gives no record, so that IoSetStartIoAttributes always has
+ * the record to keep its attributes in: a record lost there would lose them
+ * to a later start's fresh record, and StartIo would be entered again from
+ * within IoStartNextPacket, the recursion the deferred attribute is asked
+ * to stop. A device of the driver's not made by the bound IoCreateDevice
+ * gets its record at its first use, as before. */
 typedef struct DQ_START {
     struct DQ_START *Next;
     PDEVICE_OBJECT Device;
@@ -931,38 +967,6 @@ typedef struct DQ_START {
 } DQ_START;
 static DQ_START *WkW120Starts;
 static KSPIN_LOCK WkW120StartsLock;
-
-/* Records kept in the image for a device whose record nonpaged pool cannot
- * give: a lost record would lose the attributes IoSetStartIoAttributes set,
- * and a later start would enter StartIo again from within
- * IoStartNextPacket, the recursion the deferred attribute is asked to stop.
- * Only when the reserve is used up as well does a device go without a
- * record. The marks are taken and given under WkW120StartsLock. */
-#define WK_W120_START_RESERVE 16
-static DQ_START WkW120StartReserve[WK_W120_START_RESERVE];
-static UCHAR WkW120StartReserveUsed[WK_W120_START_RESERVE];
-
-static DQ_START *WkW120StartTake(void)
-{
-    DQ_START *p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
-    ULONG i;
-    if (p) return p;
-    for (i = 0; i < WK_W120_START_RESERVE; ++i)
-        if (!WkW120StartReserveUsed[i]) {
-            WkW120StartReserveUsed[i] = 1;
-            return &WkW120StartReserve[i];
-        }
-    return NULL;
-}
-
-static BOOLEAN WkW120StartGive(DQ_START *p)
-{
-    if (p >= WkW120StartReserve && p < WkW120StartReserve + WK_W120_START_RESERVE) {
-        WkW120StartReserveUsed[p - WkW120StartReserve] = 0;
-        return TRUE;
-    }
-    return FALSE;
-}
 
 static void WkW120StartInsert(DQ_START **list, PDEVICE_OBJECT device, DQ_START *record)
 { record->Device = device; record->Next = *list; *list = record; }
@@ -976,7 +980,7 @@ static DQ_START *dqExtra(PDEVICE_OBJECT device)
     old = KfAcquireSpinLock(&WkW120StartsLock);
     p = WkW120StartFind(WkW120Starts, device);
     if (!p) {
-        p = WkW120StartTake();
+        p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
         if (p) { (void)memset(p, 0, sizeof(*p)); WkW120StartInsert(&WkW120Starts, device, p); }
     }
     KfReleaseSpinLock(&WkW120StartsLock, old);
@@ -1003,6 +1007,31 @@ static VOID dqCancelUnlock(KIRQL old) { IoReleaseCancelSpinLock(old); }
 static VOID dqNoRecord(VOID) { DbgPrint("WKW120: IoSetStartIoAttributes on a device without a start record\n"); }
 #include "devqueue.c"
 
+static NTSTATUS NTAPI W120_IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
+{
+    DQ_START *p, **link, *stale = NULL;
+    NTSTATUS status;
+    KIRQL old;
+    p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
+    if (!p) return STATUS_INSUFFICIENT_RESOURCES;
+    status = IoCreateDevice(driver, extension, name, type, characteristics, exclusive, device);
+    if (!NT_SUCCESS(status)) {
+        ExFreePool(p);
+        return status;
+    }
+    (void)memset(p, 0, sizeof(*p));
+    old = KfAcquireSpinLock(&WkW120StartsLock);
+    /* A record left at this address by a device deleted without the bound
+     * IoDeleteDevice is another device's: dropped. */
+    for (link = &WkW120Starts; *link; link = &(*link)->Next)
+        if ((*link)->Device == *device) { stale = *link; *link = stale->Next; break; }
+    WkW120StartInsert(&WkW120Starts, *device, p);
+    KfReleaseSpinLock(&WkW120StartsLock, old);
+    if (stale) ExFreePool(stale);
+    return status;
+}
+
 static VOID NTAPI W120_IoDeleteDevice(PDEVICE_OBJECT device)
 {
     DQ_START **link, *p = NULL;
@@ -1010,7 +1039,6 @@ static VOID NTAPI W120_IoDeleteDevice(PDEVICE_OBJECT device)
     old = KfAcquireSpinLock(&WkW120StartsLock);
     for (link = &WkW120Starts; *link; link = &(*link)->Next)
         if ((*link)->Device == device) { p = *link; *link = p->Next; break; }
-    if (p && WkW120StartGive(p)) p = NULL;
     KfReleaseSpinLock(&WkW120StartsLock, old);
     if (p) ExFreePool(p);
     IoDeleteDevice(device);
@@ -1132,6 +1160,7 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "KeFlushWriteBuffer", (PVOID)W120_KeFlushWriteBuffer },
     { "IoAllocateErrorLogEntry", (PVOID)W120_IoAllocateErrorLogEntry },
     { "IoConnectInterrupt", (PVOID)W120_IoConnectInterrupt },
+    { "IoCreateDevice", (PVOID)W120_IoCreateDevice },
     { "IoDeleteDevice", (PVOID)W120_IoDeleteDevice },
     { "IoDisconnectInterrupt", (PVOID)W120_IoDisconnectInterrupt },
     { "IoFreeErrorLogEntry", (PVOID)W120_IoFreeErrorLogEntry },
