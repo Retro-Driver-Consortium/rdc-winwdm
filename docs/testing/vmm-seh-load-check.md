@@ -97,6 +97,35 @@ Built as section 6's first build (before `c5bb7a5`'s packing and before the step
 
 - **Windows 95 OSR2 in QEMU** (single; as section 6): "WKSEHC: 15 checks, 0 failed". `WKSEHC.SYS` was compiled by MSVC 6.0 with `__try`, `__except` and `__finally`, and imports `ntoskrnl.exe!_except_handler3`. Every order of section 4's oracle held (`tfhe`, `fc`, `ioFh`, `cfFh`, `tn`, `tF`, `fnoFh` nested, `a1abh` collided, `a1ij2h`). A raise at DISPATCH_LEVEL was taken there (`tfh`, the handler at IRQL 2). `ProbeForRead`'s own raises: none for no bytes, `STATUS_DATATYPE_MISALIGNMENT`, `STATUS_ACCESS_VIOLATION` at C0000000h, and none for a user range. The loader mapped the image and `DriverEntry` succeeded. Evidence: `evidence/vmm-seh-osr2-names.txt` (debug console). The probes case was added to `WKSEHC.SYS` in this step and was not read on NT.
 
-## 10. Not read
+## 10. The VMM's own faults (record 0007, section 4, step 7)
 
-Windows 95's first release; any machine; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.
+`kernel/vxd_sehx.c` installs a handler with `Install_Exception_Handler` for WINWDM's own code (`_WkCodeStart` in `kernel/vxd.asm` to `_WkCodeEnd` in `kernel/vxd_end.asm`, linked last) and for each image stage 2's loader maps, and removes an image's with `Remove_Exception_Handler` before its pages are given back (`returnImage` in `kernel/vxd_loader.c`). The handler's entry is in `kernel/vxd_plat.asm`. Test drivers, both from `src/qa/sehc_test.c`: `WKSEHV.SYS` (`WK_SEHC_VMM`) adds to `WKSEHC.SYS`'s cases faults in a routine's body, in a callee, inside a handler, at DISPATCH_LEVEL, inside WINWDM's `ProbeForWrite`, the record's flags, and a fault in `WKLIBT.SYS` (`src/qa/vmm_lib_drv.c`, the new `WkltPoke`); `WKSEHU.SYS` (`WK_SEHC_UNHANDLED`) ends with a fault no handler takes.
+
+Built with MSVC 6.0, NASM and JWlink by `build_msvc.py` on the Windows build host, groups `nt`, `class`, `host`, `tests`, `selftest` and `vmm`, from the source of `c7e797d` (the first build, of step 8's commit, stopped at `kernel/vxd_loader.c`: `returnImage` was called before it was defined; `c7e797d` moves it up). This is also the first build of `3c595f3`'s single `__asm` block in `kernel/vxd_sehx.c`, which compiled. The build host's `sehw32`: "sehw32: 11 checks, 0 failed" with the compiler's own handlers and "sehw32: 30 checks, 0 failed" with this repository's.
+
+| File | SHA-256 |
+|---|---|
+| `kitload/WINWDM.386` | `7e44d6d6996114a56c1b251cc0976ee3243a84ec355dc4f2e7b484ba10edd013` |
+| `WINWDM.386` | `21fe7ed46df29683b833a52e21cd0b2fe421f8fad78ece86ed829ee254dcd97e` |
+| `WKSEHV.SYS` | `6008ec9ae14222750fa5dbe30432e48efc23fc77b285cbc88aaa55ede6253cd5` |
+| `WKSEHU.SYS` | `d0d72b13655a079996e4d380f815d1b87b0446f071edc3d6221e757d056bbb0b` |
+| `WKLIBT.SYS` | `d742d0a64cf6fb9156e32f532c7bcb7ab729df246bc3d0a881845162fc8eccef` |
+| `WKSEHC.SYS` | `f2b0fdd099fc52f466e5dbbf6b8704e472bd9aeabccf78419379414fbf2a024d`, as section 9's |
+
+- **Imports:** `check-imports.py` first failed every VMM image on two services its lists lacked, `vxd-0001!00ef` and `vxd-0001!00f0`; they are `Install_Exception_Handler` and `Remove_Exception_Handler` (the Windows 98 DDK's `VMM.INC` lists them just before `Get_Crit_Status_No_Block`, whose number it checks as 100F1h), and are now in the lists of `WINWDM.386`, the `W1xx.386` targets and the `kitload` and `fsdiag` images. Then `WINWDM.386`, the five `W1xx.386` targets and `kitload/WINWDM.386`: 71 imports each, passed; `WDMHOST.SYS` 97, passed. The `fsdiag` image was not built.
+- **Host tests:** none of the handler's own; its entry is assembly and its dispatch is section 8's code. `make check` passed under WSL 2.
+- **Windows 95 in QEMU:** not read yet. The readings are written and queued for the second machine, on its Windows 95 OSR2.1 base (OSR2 with the OSR2.1 USB supplement, not the OSR2 base of the sections above): `WKSEHV.SYS` with `WKLIBT.SYS`, run by `LOADTEST.EXE`, and `WKSEHU.SYS`, each from a fresh overlay.
+
+## 11. The check narrowed (record 0007, section 4, step 8)
+
+`WkSehNarrowed` (`kernel/vxd_sehx.c`) is nonzero once the segment is made and WINWDM's own range is installed; `WkSehIsCovered` says whether an image's range is installed. While it is narrowed, stage 2's Plug and Play manager runs an image only once its range is installed, runs one the check finds structured exceptions in and logs it as served by the chain, and still refuses one the check cannot look through, `AllowExceptions` not read (`kernel/vxd_pnp.c`); the libraries' check refuses only an image it cannot look through, and a library is linked only once its range is installed (`kernel/vxd_loader.c`). Where it is not narrowed, the check stays whole with its override.
+
+The test builds' load through `LOADTEST.EXE` (`WK_IOCTL_LOAD`, `WK_KIT_LOAD` builds only) keeps the whole check: an image with structured exceptions is still reported with the missing names, so that only `LOADTEST.EXE`'s run flag runs it (`kernel/vxd_loader.c`). Decided under the maintainers' standing instruction, by the recommended option; delegated.
+
+- **Host tests** (`make check`, under WSL 2, at `76f8daa`): passed, `vmm_pnplife_test` with 325 checks: an image with stores at FS:[0] is run without `AllowExceptions` once its range is installed; with no range installed, neither such an image, even with `AllowExceptions` `1`, nor one without structured exceptions is run. `wkseh_disp_test` 35 checks, 0 failures.
+- **Build:** section 10's build; `WINWDM.386` is the release image.
+- **Windows 95 in QEMU:** not read yet. The reading is written and queued for the second machine's OSR2.1 base: `WKSEHV.SYS`, a driver compiled with `__try`, bound by stage 2's Plug and Play manager to the `pci-testdev` device under the file name `wkw110.sys`, as in section 2, with no `AllowExceptions` value, `WKLIBT.SYS` in WINWDM's own folder, the release `WINWDM.386`.
+
+## 12. Not read
+
+Steps 7 and 8 on a guest (sections 10 and 11); Windows 95's first release; any machine; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.
