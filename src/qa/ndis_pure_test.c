@@ -26,7 +26,11 @@ static void characteristics(void)
     CHECK(WkNdisCheckCharacteristics(5, 0, WKN_CHARS50_SIZE) == WKN_SUCCESS);
     CHECK(WkNdisCheckCharacteristics(5, 0, WKN_CHARS50_SIZE + 12) == WKN_SUCCESS);
     CHECK(WkNdisCheckCharacteristics(5, 0, WKN_CHARS40_SIZE) == WKN_BAD_CHARACTERISTICS);
-    CHECK(WkNdisCheckCharacteristics(5, 1, 0x6C) == WKN_BAD_VERSION);
+    CHECK(WkNdisCheckCharacteristics(5, 1, WKN_CHARS51_SIZE) == WKN_SUCCESS);
+    CHECK(WkNdisCheckCharacteristics(5, 1, WKN_CHARS51_SIZE + 8) == WKN_SUCCESS);
+    CHECK(WkNdisCheckCharacteristics(5, 1, WKN_CHARS51_SIZE - 4) == WKN_BAD_CHARACTERISTICS);
+    CHECK(WkNdisCheckCharacteristics(5, 1, WKN_CHARS50_SIZE) == WKN_BAD_CHARACTERISTICS);
+    CHECK(WkNdisCheckCharacteristics(5, 2, WKN_CHARS51_SIZE) == WKN_BAD_VERSION);
     CHECK(WkNdisCheckCharacteristics(4, 0, WKN_CHARS40_SIZE) == WKN_BAD_VERSION);
     CHECK(WkNdisCheckCharacteristics(3, 0, WKN_CHARS30_SIZE) == WKN_BAD_VERSION);
     CHECK(WkNdisCheckCharacteristics(6, 0, 0x100) == WKN_BAD_VERSION);
