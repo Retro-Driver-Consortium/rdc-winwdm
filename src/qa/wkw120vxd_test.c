@@ -1,0 +1,356 @@
+/* Host test of WKW120.VXD's core (src/kernel/wkw120vxd.c; design records
+ * 0039, sections 3.5 and 3.6, 0041, sections 6 and 7, and 0042, section
+ * 4.9), over a fake loader: the table list, the detections choosing the
+ * names registered, an initializer's failure, a registration's rollback, a
+ * removal's failure, the question-502 flag, the split name, the libraries'
+ * independence and SetRegistered.
+ *
+ * The detections stand for what the VxD reads on the 98 family: a detector
+ * of 0 is the name's detector image refused with
+ * PELDR_ERR_IMAGE_UNDEFINEDIMPORT (absent), 1 its image bound (present). The
+ * map from that answer to the loader's is wkw120vxd_plat.c's; it is read on
+ * the systems, not here.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../kernel/wkw120vxd.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* One name under two modules: ntoskrnl.exe with a present name (a
+ * supplement registered before ours), two absent names, one held by
+ * question 502, and the split pair; hal.dll with one absent name. */
+static const WKW120_NAME ntNames[] = {
+    { "NameA", 1, 0, -1 },   /* present: left to the system */
+    { "NameB", 2, 0, -1 },   /* absent: registered */
+    { "NameC", 3, 1, -1 },   /* question 502: detected, never registered */
+    { "NameD", 4, 0, -1 },   /* absent: registered */
+    { "NameE", 5, 0, 5 },    /* the split name: needs NameF absent */
+    { "NameF", 6, 0, -1 },   /* its partner: present on SE, absent on FE */
+};
+static const WKW120_NAME halNames[] = {
+    { "NameH", 7, 0, -1 },   /* absent: registered under hal.dll */
+};
+static const WKW120_ENTRY entries[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
+    { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+};
+
+/* Three entries of one library, for no table tried after a failure that
+ * keeps the library (a removal failing). */
+static const WKW120_NAME thirdName[] = { { "NameT", 8, 0, -1 } };
+static const WKW120_ENTRY entries3[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
+    { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+    { "ndis.sys", "WKW120.SYS", "WkW120Initialize", thirdName, 1 },
+};
+
+/* Two libraries, for the independence of a failure of one from the other. */
+static const WKW120_NAME oneName[] = { { "NameB", 2, 0, -1 } };
+static const WKW120_NAME ndisName[] = { { "NdisFoo", 8, 0, -1 } };
+static const WKW120_ENTRY entries2[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", oneName, 1 },
+    { "ndis.sys", "WKN51L.SYS", "WkN51Initialize", ndisName, 1 },
+};
+
+typedef struct {
+    long LoadRc, InitStatus;
+    const char *LoadFailFor;
+    int FailAddAt, FailRemoveAt, NoMemory;
+    int Present[9];              /* per detector number */
+    int Loads, Frees, Detects, Adds, Removes, Inits, SetRegistered, DetectsAtFirstAdd;
+    const char *MissingName;
+    char AddModule[4][16];
+    const char *AddNames[4][8];
+    unsigned long AddCount[4];
+    WKW120_REGISTERED Registered[16];
+    unsigned long RegisteredCount;
+    char LogBuf[256];
+    const char *Log;
+} WORLD;
+
+static WORLD world;
+
+static void *tAlloc(void *c, unsigned long n)
+{
+    WORLD *w = (WORLD *)c;
+    if (w->NoMemory) return NULL;
+    return calloc(1, n);
+}
+static void tFree(void *c, void *p) { (void)c; free(p); }
+static long tLoad(void *c, const char *f, unsigned long *m)
+{
+    WORLD *w = (WORLD *)c;
+    ++w->Loads;
+    *m = 0;
+    if (w->LoadFailFor && !strcmp(f, w->LoadFailFor)) return -1;
+    if (w->LoadRc) return w->LoadRc;
+    *m = 0x12345678;
+    return 0;
+}
+static long WKW120_STDCALL tInit(void) { ++world.Inits; return world.InitStatus; }
+static void WKW120_STDCALL tSetRegistered(const WKW120_REGISTERED *n, unsigned long count)
+{
+    ++world.SetRegistered;
+    world.RegisteredCount = count;
+    if (count <= sizeof(world.Registered) / sizeof(world.Registered[0]))
+        memcpy(world.Registered, n, count * sizeof(*n));
+}
+static void *tResolve(void *c, unsigned long m, const char *n)
+{
+    (void)c; (void)m;
+    if (!strcmp(n, "WkW120Initialize")) return (void *)tInit;
+    if (!strcmp(n, "WkW120SetRegistered")) return (void *)tSetRegistered;
+    if (world.MissingName && !strcmp(n, world.MissingName)) return NULL;
+    return (void *)0x60000000UL;
+}
+static long tDetect(void *c, unsigned short num)
+{
+    WORLD *w = (WORLD *)c;
+    ++w->Detects;
+    return w->Present[num];
+}
+static long tAdd(void *c, unsigned long *table, const char *module, unsigned long functions,
+    unsigned long names, unsigned long base, const char **nameList, const unsigned short *ordinals,
+    void **addresses)
+{
+    WORLD *w = (WORLD *)c;
+    unsigned long i;
+    (void)functions; (void)base; (void)ordinals; (void)addresses;
+    ++w->Adds;
+    if (w->Adds == 1) w->DetectsAtFirstAdd = w->Detects;
+    *table = 0;
+    if (w->FailAddAt && w->Adds == w->FailAddAt) return -1;
+    *table = (unsigned long)w->Adds;
+    if (w->Adds <= 4) {
+        strcpy(w->AddModule[w->Adds - 1], module);
+        w->AddCount[w->Adds - 1] = names;
+        for (i = 0; i < names; ++i) w->AddNames[w->Adds - 1][i] = nameList[i];
+    }
+    return 0;
+}
+static long tRemove(void *c, unsigned long t)
+{
+    WORLD *w = (WORLD *)c;
+    (void)t;
+    ++w->Removes;
+    if (w->FailRemoveAt && w->Removes == w->FailRemoveAt) return -1;
+    return 0;
+}
+static long tFreeLib(void *c, unsigned long m)
+{
+    WORLD *w = (WORLD *)c;
+    (void)m;
+    ++w->Frees;
+    return 0;
+}
+static void tLog(void *c, const char *t)
+{
+    WORLD *w = (WORLD *)c;
+    strcpy(w->LogBuf, t);
+    w->Log = w->LogBuf;
+}
+
+static const WKW120_LOADER loader = {
+    &world, tAlloc, tFree, tLoad, tResolve, tDetect, tAdd, tRemove, tFreeLib, tLog
+};
+
+static void reset(long loadRc, long initStatus)
+{
+    memset(&world, 0, sizeof(world));
+    world.LoadRc = loadRc;
+    world.InitStatus = initStatus;
+}
+
+/* Whether the add at index kept exactly the given names. */
+static int addedIs(int index, const char *module, const char *const *names, int count)
+{
+    int i;
+    if (index < 0 || index >= (int)world.Adds) return 0;
+    if (strcmp(world.AddModule[index], module)) return 0;
+    if ((int)world.AddCount[index] != count) return 0;
+    for (i = 0; i < count; ++i)
+        if (strcmp(world.AddNames[index][i], names[i])) return 0;
+    return 1;
+}
+
+static const char *const ntKept2[] = { "NameB", "NameD" };
+static const char *const ntKept4[] = { "NameB", "NameD", "NameE", "NameF" };
+static const char *const halKept1[] = { "NameH" };
+static const char *const oneKept[] = { "NameB" };
+
+static void testBaseline(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;      /* NameA: a supplement registered before ours */
+    world.Present[2] = 0;
+    world.Present[3] = 0;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 1;      /* NameF present: NameE not registered (fake SE) */
+    world.Present[7] = 0;
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Loads == 1 && world.Inits == 1 && world.Detects == 7 && world.DetectsAtFirstAdd == 7);
+    CHECK(world.Adds == 2 && world.Frees == 0 && world.Removes == 0);
+    CHECK(addedIs(0, "ntoskrnl.exe", ntKept2, 2));
+    CHECK(addedIs(1, "hal.dll", halKept1, 1));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 3);
+    CHECK(!strcmp(world.Registered[0].Name, "NameB") && !strcmp(world.Registered[0].Module, "ntoskrnl.exe"));
+    CHECK(!strcmp(world.Registered[1].Name, "NameD"));
+    CHECK(!strcmp(world.Registered[2].Name, "NameH") && !strcmp(world.Registered[2].Module, "hal.dll"));
+}
+
+static void testSplitName(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;      /* NameF absent: a fake 98 first edition */
+    world.Present[7] = 0;
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(addedIs(0, "ntoskrnl.exe", ntKept4, 4));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+    CHECK(!strcmp(world.Registered[2].Name, "NameE"));
+}
+
+static void testInitializerFails(void)
+{
+    reset(0, 0xC0000001L);
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Loads == 1 && world.Inits == 1 && world.Frees == 1);
+    CHECK(world.Adds == 0 && world.SetRegistered == 0);
+    CHECK(world.Log && strstr(world.Log, "initializer of WKW120.SYS") != NULL);
+}
+
+static void testRollback(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[4] = 0;
+    world.Present[6] = 1;
+    world.Present[7] = 0;
+    world.FailAddAt = 2;       /* hal.dll's table fails */
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 2 && world.Removes == 1 && world.Frees == 1);
+    CHECK(world.SetRegistered == 0);
+    CHECK(world.Log && strstr(world.Log, "table of hal.dll") != NULL);
+}
+
+static void testRemovalFails(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[4] = 0;
+    world.Present[6] = 1;
+    world.Present[7] = 0;
+    world.FailAddAt = 2;
+    world.FailRemoveAt = 1;    /* the removal of ntoskrnl.exe's table fails */
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Removes == 1 && world.Frees == 0);
+    /* The table still in is published, its exports being callable (0042,
+     * section 4.9). */
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 2);
+    CHECK(!strcmp(world.Registered[0].Name, "NameB") && !strcmp(world.Registered[1].Name, "NameD"));
+    CHECK(world.Log && strstr(world.Log, "removal of ntoskrnl.exe") != NULL);
+}
+
+/* A listed name the library does not export stops the library's
+ * registration: the earlier entry's table is removed and the library freed. */
+static void testMissingExport(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.MissingName = "NameH";
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 1 && world.Removes == 1 && world.Frees == 1);
+    CHECK(world.SetRegistered == 0);
+    CHECK(world.Log && strstr(world.Log, "no NameH") != NULL);
+}
+
+/* After a registration fails no further entry of that library is tried. */
+static void testStopAfterFailure(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.FailAddAt = 1;       /* ntoskrnl.exe's table fails */
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 1 && world.Removes == 0 && world.Frees == 1);
+    CHECK(world.SetRegistered == 0);
+    /* The library kept by a failed removal: the third entry is not tried. */
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.FailAddAt = 2;
+    world.FailRemoveAt = 1;
+    WkW120VxdRun(&loader, entries3, 3);
+    CHECK(world.Adds == 2 && world.Removes == 1 && world.Frees == 0);
+}
+
+static void testLibraries(void)
+{
+    reset(0, 0);
+    world.LoadFailFor = "WKN51L.SYS";
+    world.Present[2] = 0;
+    world.Present[8] = 0;
+    WkW120VxdRun(&loader, entries2, 2);
+    CHECK(world.Loads == 2 && world.Frees == 0);
+    CHECK(world.Adds == 1 && addedIs(0, "ntoskrnl.exe", oneKept, 1));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 1);
+    CHECK(!strcmp(world.Registered[0].Name, "NameB"));
+    CHECK(world.Log && strstr(world.Log, "load of WKN51L.SYS") != NULL);
+}
+
+/* An entry with no initializer (record 0044's, for one) is registered with
+ * none called. */
+static const WKW120_ENTRY entriesNoInit[] = {
+    { "ndis.sys", "WKN51L.SYS", 0, ndisName, 1 },
+};
+static void testNoInitializer(void)
+{
+    reset(0, 0xC0000001L);     /* an initializer called would fail */
+    WkW120VxdRun(&loader, entriesNoInit, 1);
+    CHECK(world.Loads == 1 && world.Inits == 0 && world.Adds == 1 && world.Frees == 0);
+}
+
+static void testNoMemory(void)
+{
+    reset(0, 0);
+    world.NoMemory = 1;
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 0 && world.SetRegistered == 0);
+    CHECK(world.Log && strstr(world.Log, "no memory for the table list") != NULL);
+}
+
+int main(void)
+{
+    testBaseline();
+    testSplitName();
+    testInitializerFails();
+    testRollback();
+    testRemovalFails();
+    testMissingExport();
+    testStopAfterFailure();
+    testLibraries();
+    testNoInitializer();
+    testNoMemory();
+    if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
+    printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"
+        "a question-502 name detected and not registered, the split name on a fake 98 first edition and not on\n"
+        "a fake Second Edition, an initializer's failure freeing the library, a second registration's failure\n"
+        "removing the first and freeing the library, a removal's failure keeping it and publishing the table left,\n"
+        "a missing export stopping the library, no table tried after a failure, detection before any table, two libraries independent,\n"
+        "no memory stopping with nothing registered, and SetRegistered called once with the registered names\n"
+        "and never on a rollback.\n", checks);
+    return 0;
+}

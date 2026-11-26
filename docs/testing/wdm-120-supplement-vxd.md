@@ -1,0 +1,49 @@
+# WDM 1.20 supplement: WKW120.VXD, the table list (design records 0039, 0041, 0042)
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Host-only; not read in a guest.
+
+## 1. What was built
+
+`WKW120.VXD`, the static VxD of design record 0039, sections 3.5 and 3.6, with the list of record 0041, section 7, and the publication of record 0042, section 4.9:
+
+- `src/kernel/wkw120vxd.c`, the core: every library of the list loaded once with `PELDR_LOADFLAG_KEEP_INIT`, its initializer (when the entry names one) and `WkW120SetRegistered` resolved; every listed name detected by its detector image before any table is registered; each library's initializer called, a failure freeing it; one table per entry of the names kept (detected absent, not held by question 502, the split name only where its partner is detected absent), ordinals 0 to n-1 from base 1; a failure (no memory for a table, a listed name not exported, a refused table) removing the library's earlier tables and freeing the library when every removal succeeds, keeping it and its arrays when one fails, and trying no further table of it; `WkW120SetRegistered` called once per library with the names of the tables still registered, never after a rollback that removed them all.
+- `src/kernel/wkw120vxd_plat.c`, the adapter: the folder `<Windows>\SYSTEM\WKW120\` from `Get_Config_Directory` (bounded; a folder too long leaves every load failing, logged), a detector refused with `PELDR_ERR_IMAGE_UNDEFINEDIMPORT` (-9) taken as absent, bound as present, any other answer as present (nothing registered over an unknown).
+- `src/kernel/wkw120vxd.asm`: the DDB (`WKW120`, no device number, `Init_Order` 16210000h, after `NTKERN_INIT_ORDER` and before `CONFIGMG_INIT_ORDER`), the control procedure (only `Device_Init` acts; carry clear on every message), the VXDLDR thunks (`_PELDR_LoadModule` 7, `_PELDR_GetProcAddress` 0Bh, `_PELDR_AddExportTable` 0Ch, `_PELDR_RemoveExportTable` 0Dh, `_PELDR_FreeModule` 0Eh, `_PELDR_LoadModuleEx` 11h with its arguments in `VXDLDR.H`'s order, the flags last), the VMM's `_HeapAllocate`, `_HeapFree` and `Get_Config_Directory`, and the debug-port writer. Standalone: nothing of `WINWDM.386` is linked (`src/kernel/wkw120vxd.lnk`).
+- `src/installer/wkw120list.py`: the list from `native.csv`, 75 names (74 under `ntoskrnl.exe`, `KeFlushWriteBuffer` under `hal.dll`), the six names of question 502 held, `IoReleaseRemoveLockAndWaitEx` requiring `IoAcquireRemoveLockEx` absent; further entries (record 0044's `ndis.sys` entry, for one) from `installer/wkw120list-*.txt`, numbered on, with or without an initializer.
+- `src/installer/mkdetect.py`: one detector image of 1024 bytes per listed name, `WKDnnnnn.SYS`, as record 0041, section 6, has it.
+- The build: `build_msvc.py` group `wkw120vxd` (MSVC 6.0, NASM, JWlink), `build/WKW120.VXD` and `build/detect/`; `scripts/imports/wkw120.vxd.allow` and `make check-imports`.
+
+## 2. Results
+
+- `make check`: exit 0; `wkw120vxd_test` 35 checks; the self-tests of `wkw120list.py` and `mkdetect.py` passed.
+- `build_msvc.py wkw120vxd`: `WKW120.VXD` built, 75 detector images written.
+- `make check-imports`: `WKW120.VXD` held to its list, 0 failed.
+
+## 3. The host test
+
+`src/qa/wkw120vxd_test.c`, over a fake loader: one name under two modules; only the names detected absent registered, in ascending order; detection of every name before the first table; a held name of question 502 not registered; the split name on a fake 98 first edition and not on a fake Second Edition; an initializer's failure freeing the library; a refused second table removing the first and freeing the library; a failed removal keeping the library and publishing the table left; a listed name not exported stopping the library; no table tried after a failure that kept the library; two libraries independent; an entry with no initializer registered with none called; no memory leaving nothing registered; `WkW120SetRegistered` once with the names registered.
+
+## 4. Altered copies
+
+Each is a copy of `src` with the one change, its one test built and run under WSL with a 60 s bound; caught when the run fails (check: the test's own check; crash: a signal, here a failed check followed by a read of the name it did not get).
+
+| Test | The change | Caught |
+|---|---|---|
+| `wkw120vxd_test` | a name detected present registered | check |
+| `wkw120vxd_test` | a held name of question 502 registered | check |
+| `wkw120vxd_test` | the split name registered whatever its partner | check |
+| `wkw120vxd_test` | an initializer's failure not freeing the library | check |
+| `wkw120vxd_test` | the earlier tables left in on a failure | crash |
+| `wkw120vxd_test` | a failed removal freeing the library | crash |
+| `wkw120vxd_test` | the tables left in by a failed removal not published | crash |
+| `wkw120vxd_test` | a listed name not exported passed over | check |
+| `wkw120vxd_test` | further tables tried after a failure | check |
+| `wkw120vxd_test` | no detection, every name taken as absent | check |
+
+10 of 10 caught.
+
+## 5. Not run
+
+No guest. Owed, in the final round's readings (record 0039, section 8; record 0041, section 10): on 98 first edition, Second Edition and Millennium Edition, the VxD started from the registry's `VxD` key at its order, its log of the names detected absent and registered, the drivers loaded by then, a test driver importing supplied names loaded by `NTKERN.VXD` from a devnode and one importing a name recorded `none` refused, and the time of the 75 detections. `WKW120.SYS` is the next step; until it exists the VxD's load of the library fails, logged, and registers nothing.

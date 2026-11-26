@@ -1,0 +1,167 @@
+/* WKW120.VXD's platform adapter: the WKW120_LOADER of the real services, in
+ * wkw120vxd.asm's thunks, given to WkW120VxdRun at Device_Init. The library
+ * and the detectors live under <Windows>\SYSTEM\WKW120\ (0041, section 6);
+ * the Windows folder comes from the VMM's Get_Config_Directory.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "wkw120vxd.h"
+
+/* wkw120vxd.asm's thunks, cdecl. */
+void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags);
+void WK_CDECL WkW120HeapFree(void *address, unsigned long flags);
+long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
+    unsigned long list, unsigned long flags);
+long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list);
+long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list);
+void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list);
+long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
+    unsigned long functions, unsigned long names, unsigned long ordinalBase,
+    const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list);
+long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list);
+const char *WK_CDECL WkW120ConfigDirectory(void);
+void WK_CDECL WkW120Debug(const char *text);
+
+/* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
+ * PELDR_ERR_IMAGE_UNDEFINEDIMPORT (0039, section 2; 0041, section 5). */
+#define WKW120_HEAP_ZEROINIT 8UL
+#define WKW120_PELDR_KEEP_INIT 4UL
+#define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
+
+/* The folder the library and the detectors live in, built once. */
+static char wkFolder[256];
+static int wkFolderReady;
+
+/* Get_Config_Directory answers the Windows folder, with or without its
+ * trailing backslash (vxd_plat.c's keepWindowsDirectory takes either); a
+ * folder too long for the buffer leaves the path empty, so every load and
+ * detection fails, logged, and nothing is registered. */
+static const char *wkSystemFolder(void)
+{
+    const char *dir;
+    char *p;
+    unsigned long n = 0;
+    if (wkFolderReady) return wkFolder;
+    wkFolderReady = 1;
+    dir = WkW120ConfigDirectory();
+    if (!dir) return wkFolder;
+    while (dir[n]) ++n;
+    if (n > sizeof(wkFolder) - 32) return wkFolder;
+    p = wkFolder;
+    while (*dir) *p++ = *dir++;
+    if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
+    *p++ = 'S'; *p++ = 'Y'; *p++ = 'S'; *p++ = 'T'; *p++ = 'E'; *p++ = 'M';
+    *p++ = '\\';
+    *p++ = 'W'; *p++ = 'K'; *p++ = 'W'; *p++ = '1'; *p++ = '2'; *p++ = '0';
+    *p++ = '\\';
+    *p = 0;
+    return wkFolder;
+}
+
+static void wkPutNum(char **p, unsigned short number)
+{
+    char digits[5];
+    int n = 0, i;
+    do { digits[n++] = (char)('0' + (char)(number % 10)); number = (unsigned short)(number / 10); } while (number);
+    while (n < 5) digits[n++] = '0';
+    for (i = n - 1; i >= 0; --i) *(*p)++ = digits[i];
+}
+
+/* A detector's file name, WKDnnnnn.SYS, after the folder. */
+static void wkDetectorPath(char *out, unsigned short number)
+{
+    const char *folder = wkSystemFolder();
+    char *p = out;
+    while (*folder) *p++ = *folder++;
+    *p++ = 'W'; *p++ = 'K'; *p++ = 'D';
+    wkPutNum(&p, number);
+    *p++ = '.'; *p++ = 'S'; *p++ = 'Y'; *p++ = 'S';
+    *p = 0;
+}
+
+/* The library's file name, WKW120.SYS, after the folder. */
+static void wkLibraryPath(char *out, const char *file)
+{
+    const char *folder = wkSystemFolder();
+    char *p = out;
+    while (*folder) *p++ = *folder++;
+    while (*file) *p++ = *file++;
+    *p = 0;
+}
+
+static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
+{
+    (void)ctx;
+    return WkW120HeapAllocate(bytes, WKW120_HEAP_ZEROINIT);
+}
+
+static void WK_CDECL wkFree(void *ctx, void *address)
+{
+    (void)ctx;
+    if (address) WkW120HeapFree(address, 0);
+}
+
+static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
+{
+    char path[280];
+    (void)ctx;
+    wkLibraryPath(path, file);
+    return WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
+}
+
+static void *WK_CDECL wkResolve(void *ctx, unsigned long module, const char *name)
+{
+    (void)ctx;
+    return WkW120PeldrGetProcAddress(module, name, 0);
+}
+
+static long WK_CDECL wkDetect(void *ctx, unsigned short number)
+{
+    char path[280];
+    unsigned long module = 0;
+    long rc;
+    (void)ctx;
+    wkDetectorPath(path, number);
+    rc = WkW120PeldrLoadModule(&module, path, 0);
+    if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
+    if (rc != 0) return 1;                              /* cannot tell: kept out */
+    WkW120PeldrFreeModule(module, 0);
+    return 1;                                           /* present */
+}
+
+static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *module,
+    unsigned long functions, unsigned long names, unsigned long ordinalBase,
+    const char **nameList, const unsigned short *ordinals, void **addresses)
+{
+    (void)ctx;
+    return WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
+        nameList, ordinals, addresses, 0);
+}
+
+static long WK_CDECL wkRemoveTable(void *ctx, unsigned long table)
+{
+    (void)ctx;
+    return WkW120PeldrRemoveExportTable(table, 0);
+}
+
+static long WK_CDECL wkFreeLibrary(void *ctx, unsigned long module)
+{
+    (void)ctx;
+    return WkW120PeldrFreeModule(module, 0);
+}
+
+static void WK_CDECL wkLog(void *ctx, const char *text)
+{
+    (void)ctx;
+    WkW120Debug(text);
+}
+
+void WK_CDECL WkW120VxdDeviceInit(void)
+{
+    static const WKW120_LOADER loader = {
+        (void *)0, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog
+    };
+    WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
+}
