@@ -10,6 +10,9 @@ Var TargetBox
 !include "Sections.nsh"
 Var NdisStarted
 Var NdisHostWritten
+Var Ndis51Written
+Var Ndis51Service
+Var Ndis51Installed
 !endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
@@ -189,18 +192,29 @@ Section "WDM software driver and WINWDM Info"
 SectionEnd
 !ifdef WITH_NDIS
 ; Off by default (/o). Each file goes where its loader looks (design record
-; 0031, section 3.5; question 294). On NT the host WKNDIS.SYS goes to
-; System32\Drivers, the one path WDMHOST.SYS loads it from, never over a file
-; already there (question 295), and the translators with their OEMSETUP.INF
-; to the kit's NDIS folder, for the system's network setup (question 296). On
-; Windows 95 the host goes beside WINWDM.386, where WINWDM.386 loads it, and
-; the translator with its INF to the kit's NDIS folder, for the new hardware
-; wizard. Other systems carry an NDIS 5 of their own. The WPA supplicant
-; component (task 6.9) is added under it when that task lands.
+; 0031, section 3.5; question 294). On NT 3.1 to 4.0 the host WKNDIS.SYS goes
+; to System32\Drivers, the one path WDMHOST.SYS loads it from, never over a
+; file already there (question 295), and the translators with their
+; OEMSETUP.INF to the kit's NDIS folder, for the system's network setup
+; (question 296). On Windows 95 the host goes beside WINWDM.386, where
+; WINWDM.386 loads it, and the translator with its INF to the kit's NDIS
+; folder, for the new hardware wizard. On Windows 2000 the NDIS 5.1 loader
+; stubs WKN51.SYS and WKN51U.SYS go to System32\Drivers, never over a file
+; already there, and a miniport named on the command line is adopted through
+; HOSTCTL (record 0044, question 466). Other systems carry an NDIS 5 of their
+; own. The WPA supplicant component (task 6.9) is added under it when that
+; task lands.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
-  ${If} ${IsNT}
+  StrCpy $Ndis51Written ""
+  ${If} ${IsWin2000}
+    ${If} ${FileExists} "$SYSDIR\drivers\WKN51.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51U.SYS"
+      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS or WKN51U.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
+      Goto ndis_done
+    ${EndIf}
+  ${ElseIf} ${IsNT}
     ${If} ${FileExists} "$SYSDIR\drivers\WKNDIS.SYS"
       MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
       Goto ndis_done
@@ -217,7 +231,18 @@ Section /o "NDIS layer (optional)" SecNdis
   ; folder, then moved to where its loader looks: a move does not replace a
   ; file that is there, and a copy that fails leaves only that name, which
   ; NdisCleanup deletes.
-  ${If} ${IsNT}
+  ${If} ${IsWin2000}
+    File /oname=WKN51.TMP "../build/WKN51.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKN51.TMP" "$SYSDIR\drivers\WKN51.SYS"
+    IfErrors ndis_failed
+    StrCpy $Ndis51Written "1"
+    File /oname=WKN51U.TMP "../build/WKN51U.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKN51U.TMP" "$SYSDIR\drivers\WKN51U.SYS"
+    IfErrors ndis_failed
+    StrCpy $Ndis51Written "2"
+  ${ElseIf} ${IsNT}
     File /oname=OEMSETUP.INF "../ndis/oemsetup.inf"
     File "../build/WKNDIS3.SYS"
     File "../build/WKNDIS31.SYS"
@@ -240,7 +265,17 @@ Section /o "NDIS layer (optional)" SecNdis
   SetOverwrite lastused
   SetOutPath "$INSTDIR"
   IfErrors ndis_failed
-  ${If} ${IsNT}
+  ${If} ${IsWin2000}
+    WriteRegDWORD HKLM "${ARP}" "Ndis51" 1
+    IfErrors ndis_failed
+    StrCmp $Ndis51Service "" ndis51_noadopt
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
+      ${If} $0 == 0
+        WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
+      ${EndIf}
+    ndis51_noadopt:
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name." /SD IDOK
+  ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
@@ -257,6 +292,15 @@ Function NdisCleanup
   ; Take back only the NDIS files; the WDM component stays as installed. The
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
+  ${If} $Ndis51Written == "2"
+    Delete "$SYSDIR\drivers\WKN51U.SYS"
+  ${EndIf}
+  ${If} $Ndis51Written == "1"
+  ${OrIf} $Ndis51Written == "2"
+    Delete "$SYSDIR\drivers\WKN51.SYS"
+  ${EndIf}
+  StrCpy $Ndis51Written ""
+  DeleteRegValue HKLM "${ARP}" "Ndis51"
   ${If} $NdisHostWritten == "1"
     ${If} ${IsNT}
       Delete "$SYSDIR\drivers\WKNDIS.SYS"
@@ -265,6 +309,8 @@ Function NdisCleanup
     ${EndIf}
   ${EndIf}
   StrCpy $NdisHostWritten ""
+  Delete "$INSTDIR\NDIS\WKN51.TMP"
+  Delete "$INSTDIR\NDIS\WKN51U.TMP"
   Delete "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
@@ -280,11 +326,18 @@ FunctionEnd
 Function NdisOption
   ; /NDIS on the command line selects the component, so that an unattended
   ; install (/S) can take it (question 293); without it the component stays
-  ; off, as on the components page.
+  ; off, as on the components page. /NDIS51=SERVICE also selects it and names
+  ; the NDIS 5.1 miniport to adopt on Windows 2000 (record 0044, question 466).
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/NDIS" $1
   ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/NDIS51=" $1
+  ${IfNot} ${Errors}
+    StrCpy $Ndis51Service $1
     !insertmacro SelectSection ${SecNdis}
   ${EndIf}
 FunctionEnd
@@ -308,6 +361,19 @@ Section "Uninstall"
     DeleteRegValue HKLM "${VXD}" "StaticVxD"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
+!ifdef WITH_NDIS
+  ${If} ${IsNT}
+    ; Release an NDIS 5.1 miniport the install adopted, and note the stubs it
+    ; placed, before the uninstall entry and HOSTCTL.EXE are deleted (record
+    ; 0044, section 3.4; question 466).
+    ReadRegDWORD $Ndis51Installed HKLM "${ARP}" "Ndis51"
+    ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"
+    StrCmp $0 "" ndis51_norelease
+    IfFileExists "$INSTDIR\HOST\HOSTCTL.EXE" 0 ndis51_norelease
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$0"'
+    ndis51_norelease:
+  ${EndIf}
+!endif
   Delete "$DESKTOP\WINWDM Info.lnk"
   DeleteRegKey HKLM "${ARP}"
   ClearErrors
@@ -341,8 +407,14 @@ Section "Uninstall"
     ${If} ${FileExists} "$INSTDIR\NDIS\OEMSETUP.INF"
       Delete /REBOOTOK "$SYSDIR\drivers\WKNDIS.SYS"
     ${EndIf}
+    ${If} $Ndis51Installed == 1
+      Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
+      Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
+    ${EndIf}
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKN51.TMP"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKN51U.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"
