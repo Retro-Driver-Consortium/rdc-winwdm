@@ -35,7 +35,14 @@ There is no earlier release from this repository to compare with. The list is wh
 
 ## Known limitations
 
-The full list of what this release's parts were not tried on, or not tried at all, is `docs/testing/untested-release-1.md`; what was tried is recorded in `docs/testing/`. The items below are the parts of that list a user is most likely to meet, and the limits the designs themselves state.
+The full list of what this release's parts were not tried on, or not tried at all, is `docs/testing/untested-release-1.md`; what was tried is recorded in `docs/testing/`. The items below are, first, the release-1 work this tree does not yet finish, then the parts of that list a user is most likely to meet, and the limits the designs themselves state.
+
+### Release 1 work not yet finished
+
+Both items below are release-1 requirements that the maintainers made blockers of the release. Neither is deferred to release 2; this text will be updated when each is finished.
+
+- **Structured exceptions are not supported on Windows 95 yet.** The package has the load check and no exception dispatcher behind it: an image whose code stores at `FS:[0]` is refused at load. Setting `AllowExceptions` to exactly `1` in the driver's software key (the key that holds `NTMPDriver`) lets that image load. That setting is a bypass for a driver the check refused wrongly, not exception support: a driver that really runs such a store overwrites the first interrupt vector of the current virtual machine, and with interrupts on an exception can then be delivered through it, corrupting the machine's state or stopping Windows. Set the value only for a driver known never to execute the code the check found (`docs/design/0007-vmm-structured-exceptions.md`, section 3). The exception support itself (that record, section 4, steps 3 to 8) is still to be built as a release-1 requirement (`docs/roadmap.md`, task 1.4). On Windows NT 3.1 to 4.0, the driver host supplies the `_except_handler3` set that a hosted image importing it needs; that was read with a test driver on NT 4.0 and NT 3.1 (that record, section 4a; `docs/testing/vmm-seh-load-check.md`, section 4).
+- **The stream class is not in the package yet.** A camera, video capture or TV minidriver written on `STREAM.SYS` cannot load on Windows 95 or Windows NT 3.1 to 4.0, because no host supplies the class. Its design, `docs/design/0033-stream-class-library.md`, is agreed; the class is still to be built and read as a release-1 requirement (`docs/roadmap.md`, task 5.3).
 
 ### Not tried in this release
 
@@ -50,8 +57,6 @@ The full list of what this release's parts were not tried on, or not tried at al
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that issue 0001 records is answered on Windows 95 OSR2 by a single reading; Windows 95 retail is still open for it (`docs/issues/0001-osr2-stops-before-init-complete.md`).
 - **WDM 1.20 is not in this release.** The driver host on NT reports WDM 1.10. Windows 95 reports WDM 1.0 to every driver and supplies the WDM 1.10 names separately.
-- **Structured exceptions on Windows 95 are supported in part.** A hosted driver that uses them is refused at load unless its software key sets `AllowExceptions` to 1; with the value set it runs, but the full support designed for it is not in this release.
-- **The stream class is not in this release.** A camera, video capture or TV minidriver that is written on `STREAM.SYS` cannot load on Windows 95 or Windows NT 3.1 to 4.0, because the package carries no `STREAM.SYS`.
 - **The Windows 95 gateway is limited.** `METHOD_NEITHER` and overlapped controls are refused; `ReadFile` and `WriteFile` do not reach a hosted driver; each buffer is at most 256 KB; at most 8 controls run at once; and a control not completed in 30 seconds is cancelled (`docs/using/vmm-gateway.md`).
 - **The Windows 3.x host is limited.** It finds PCI devices only and gives them the resources the BIOS gave them. A driver that opens files, maps scattered pages of memory or uses structured exceptions does not start, or fails where it does so. Devices are not removed when Windows ends. No program can open a hosted driver (`docs/using/win3x-driver-host.md`).
 - **The NDIS layer is NDIS 5.0.** NDIS 5.1 is not implemented. NDIS 5 task offload, its Plug and Play and power OIDs, and WMI are not passed between the hosted miniport and the system; adapters stay at D0 and a miniport's wake-up capabilities are not offered. A stop and start of a device is seen by the system as a removal and a new arrival. The WPA and WPA2 supplicant planned with the NDIS layer is not in this release (`docs/using/ndis.md`).
@@ -59,7 +64,7 @@ The full list of what this release's parts were not tried on, or not tried at al
 
 ## Release 2
 
-The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decided"):
+The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decided"). The unfinished release-1 requirements above are not among them; moving either would take a recorded decision of the maintainers.
 
 - **The rest of Windows 3.x.** Windows 3.0 in 386 enhanced mode, and the standard Windows 3.11.
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
