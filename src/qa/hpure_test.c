@@ -281,23 +281,23 @@ static void dependencies(void)
  * WinWdmStreamClass in its export table, exactly; neither alone. An image
  * mapped as the loader maps it: an export directory whose AddressOfNames
  * lists the names given. */
-static unsigned char image[1024];
-static void put32(unsigned long rva, unsigned long value)
+static unsigned char lockImage[1024];
+static void lockPut32(unsigned long rva, unsigned long value)
 {
-    image[rva] = (unsigned char)value;
-    image[rva + 1] = (unsigned char)(value >> 8);
-    image[rva + 2] = (unsigned char)(value >> 16);
-    image[rva + 3] = (unsigned char)(value >> 24);
+    lockImage[rva] = (unsigned char)value;
+    lockImage[rva + 1] = (unsigned char)(value >> 8);
+    lockImage[rva + 2] = (unsigned char)(value >> 16);
+    lockImage[rva + 3] = (unsigned char)(value >> 24);
 }
 static unsigned long exportsOf(const char *const *names, unsigned long written, unsigned long count)
 {
     unsigned long i, at = 0x200;
-    memset(image, 0, sizeof(image));
-    put32(0x40 + 24, count);                            /* NumberOfNames */
-    put32(0x40 + 32, 0x100);                            /* AddressOfNames */
+    memset(lockImage, 0, sizeof(lockImage));
+    lockPut32(0x40 + 24, count);                            /* NumberOfNames */
+    lockPut32(0x40 + 32, 0x100);                            /* AddressOfNames */
     for (i = 0; i < written; ++i) {
-        put32(0x100 + 4 * i, at);
-        strcpy((char *)image + at, names[i]);
+        lockPut32(0x100 + 4 * i, at);
+        strcpy((char *)lockImage + at, names[i]);
         at += (unsigned long)strlen(names[i]) + 1;
     }
     return 0x40;
@@ -312,27 +312,27 @@ static void streamLock(void)
     static const char *const others[] = { "ks.sys", "portcls.sys", "mystream.sys", "stream.sy", "stream.sys2", "stream", "stream.dll", "xstream.sys", "" };
     unsigned long rva, i;
     rva = exportsOf(marked, 3, 3);
-    for (i = 0; i < 3; ++i) CHECK(WhStreamLockImage(names[i], image, rva));
+    for (i = 0; i < 3; ++i) CHECK(WhStreamLockImage(names[i], lockImage, rva));
     /* The mark is enough only with the name. */
-    for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) CHECK(!WhStreamLockImage(others[i], image, rva));
+    for (i = 0; i < sizeof(others) / sizeof(others[0]); ++i) CHECK(!WhStreamLockImage(others[i], lockImage, rva));
     /* No export directory: none read, even where offset 0 would read as one. */
-    memcpy(image, image + rva, 40);
-    CHECK(!WhStreamLockImage("stream.sys", image, 0));
+    memcpy(lockImage, lockImage + rva, 40);
+    CHECK(!WhStreamLockImage("stream.sys", lockImage, 0));
     rva = exportsOf(first, 2, 2);
-    CHECK(WhStreamLockImage("stream.sys", image, rva));
+    CHECK(WhStreamLockImage("stream.sys", lockImage, rva));
     /* The last name counted, not one past it: the mark, third in the table, is
      * not read when the count is two. */
     rva = exportsOf(marked, 3, 2);
-    CHECK(!WhStreamLockImage("stream.sys", image, rva));
+    CHECK(!WhStreamLockImage("stream.sys", lockImage, rva));
     /* The name alone: another's stream.sys keeps the kernel's routine. */
     rva = exportsOf(unmarked, 3, 3);
-    for (i = 0; i < 3; ++i) CHECK(!WhStreamLockImage(names[i], image, rva));
+    for (i = 0; i < 3; ++i) CHECK(!WhStreamLockImage(names[i], lockImage, rva));
     rva = exportsOf(marked, 3, 0);
-    CHECK(!WhStreamLockImage("stream.sys", image, rva));
+    CHECK(!WhStreamLockImage("stream.sys", lockImage, rva));
     /* A name like the mark is not the mark. */
     for (i = 0; i < sizeof(near) / sizeof(near[0]); ++i) {
         rva = exportsOf(&near[i], 1, 1);
-        CHECK(!WhStreamLockImage("stream.sys", image, rva));
+        CHECK(!WhStreamLockImage("stream.sys", lockImage, rva));
     }
 }
 
