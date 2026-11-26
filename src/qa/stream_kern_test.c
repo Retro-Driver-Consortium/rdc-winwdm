@@ -345,7 +345,7 @@ static void topHook(PIRP irp)
 }
 
 /* The driver below the class: completes at once with success, or (Mode 1) returns pending and completes from a thread of its own, or (Mode 2) fails at once. */
-static struct { int Mode; NTSTATUS Status; } lower;
+static struct { int Mode; NTSTATUS Status; int HoldPower; int InPower; KEVENT PowerGo; } lower;
 /* K_Seq when the driver below last carried out a power request (its completion). */
 static long lowerPowerSeq;
 
@@ -367,7 +367,11 @@ static NTSTATUS pdoDispatch(PDEVICE_OBJECT device, PIRP irp)
         K_Spawn("bus", busBody, irp);
         return STATUS_PENDING;
     }
-    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER) lowerPowerSeq = ++K_Seq;
+    if (IoGetCurrentIrpStackLocation(irp)->MajorFunction == IRP_MJ_POWER) {
+        /* HoldPower: a power request kept inside this dispatch until the test sets PowerGo. */
+        if (lower.HoldPower) { lower.InPower = 1; KeWaitForSingleObject(&lower.PowerGo, Executive, KernelMode, FALSE, NULL); lower.InPower = 0; }
+        lowerPowerSeq = ++K_Seq;
+    }
     irp->IoStatus.Status = lower.Mode == 2 ? lower.Status : STATUS_SUCCESS;
     irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
@@ -398,6 +402,8 @@ static void begin(DEV *x, int sync, int instanceSize)
     mini.Pattern = 0x50;
     nlog = 0; nheld = 0; nCompleted = 0; extraHook = NULL; completionThread = NULL;
     lower.Mode = 0; lower.Status = STATUS_SUCCESS; nextCompletion = NULL; lowerPowerSeq = 0;
+    lower.HoldPower = 0; lower.InPower = 0;
+    KeInitializeEvent(&lower.PowerGo, NotificationEvent, FALSE);
     K_OnTopComplete = topHook;
     violationsAtStart = K_Violations;
     memset(x, 0, sizeof(*x));
@@ -1897,7 +1903,8 @@ static void power(void)
 
 /* A removal while the device's thread carries out a power request whose SRB the minidriver keeps: the removal waits
  * for that request before it takes the teardown mutex, uninitializes or detaches; a power request that comes once the
- * removal has begun is passed down with nothing sent to the minidriver (record 0033, sections 3.3 and 3.11). */
+ * removal has closed the power gate is refused with STATUS_DELETE_PENDING, nothing sent to the minidriver (record
+ * 0033, sections 3.3 and 3.11). */
 static void powerVsRemoval(void)
 {
     DEV x;
@@ -1919,8 +1926,8 @@ static void powerVsRemoval(void)
     CHECK(!rem.Done && x.D->FdoExt->Gone && x.D->Teardown.State == 1);
     CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && x.Pdo->AttachedDevice == x.Fdo);
     late = powerIrp(PowerDeviceD3);
-    CHECK(sendNow(x.Fdo, late) == STATUS_PENDING);
-    CHECK(late->Completed == 1 && late->IoStatus.Status == STATUS_SUCCESS && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+    CHECK(sendNow(x.Fdo, late) == STATUS_DELETE_PENDING);
+    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1 && K_PoStartNext == 1);
     K_FreeIrp(late);
     s = mini.HeldPower; mini.HeldPower = NULL; mini.HoldPower = 0;
     srbDone(s, STATUS_SUCCESS);
@@ -1932,6 +1939,90 @@ static void powerVsRemoval(void)
     CHECK(posOf(WKS_SRB_CHANGE_POWER_STATE, 0) < posOf(WKS_SRB_UNINITIALIZE_DEVICE, 0));
     K_FreeIrp(irp);
     finish(&x, "power against removal");
+}
+
+/* A power dispatch kept at each point where it can give way while a removal runs as far as it can, then let go:
+ * one kept before it is admitted finds the gate closed and is refused with STATUS_DELETE_PENDING, touching nothing of
+ * the device (whose record the removal may have freed); one kept after holds the removal before its teardown until
+ * it has listed or passed down its request. A device state of the started device and a system state, each in turn. */
+static void asyncPowerSend(void *p) { ASYNC *a = p; a->Status = K_Send(a->X->Fdo, a->Irp); a->Done = 1; }
+
+static int powerDispatchCase(long at, int system)
+{
+    DEV x;
+    ASYNC ps, rem;
+    KT *sender;
+    int kept, i;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    memset(&ps, 0, sizeof(ps)); memset(&rem, 0, sizeof(rem));
+    ps.X = &x; rem.X = &x;
+    ps.Irp = powerIrp(PowerDeviceD3);
+    if (system) ps.Irp->Stack[1].Parameters.Power.Type = SystemPowerState;
+    sender = K_Spawn("power", asyncPowerSend, &ps);
+    K_PreemptThread = sender; K_PreemptAt = at; K_PreemptSuspend = 1; K_PreemptSeen = 0;
+    K_Settle();
+    K_PreemptAt = 0; K_PreemptThread = NULL;
+    kept = K_Suspended == sender;
+    if (kept) {
+        K_Spawn("remove", asyncRemove, &rem);
+        for (i = 0; i < 3; ++i) { K_Settle(); K_Advance(30000); }
+        K_Resume(sender);
+    } else {
+        K_Spawn("remove", asyncRemove, &rem);
+    }
+    for (i = 0; i < 4; ++i) { K_Settle(); K_Advance(30000); }
+    K_PreemptSuspend = 0;
+    CHECK(ps.Done && rem.Done && rem.Status == STATUS_SUCCESS);
+    CHECK(ps.Irp->Completed == 1);
+    CHECK(ps.Irp->IoStatus.Status == STATUS_SUCCESS || ps.Irp->IoStatus.Status == STATUS_DELETE_PENDING);
+    if (ps.Irp->IoStatus.Status == STATUS_DELETE_PENDING) CHECK(ps.Status == STATUS_DELETE_PENDING && countCmd(WKS_SRB_CHANGE_POWER_STATE) == 0);
+    else if (!system) CHECK(posOf(WKS_SRB_CHANGE_POWER_STATE, 0) >= 0 && posOf(WKS_SRB_CHANGE_POWER_STATE, 0) < posOf(WKS_SRB_UNINITIALIZE_DEVICE, 0));
+    CHECK(K_PoStartNext == 1 && mini.AfterUninit == 0);
+    K_FreeIrp(ps.Irp);
+    finish(&x, system ? "power dispatch against removal: system state" : "power dispatch against removal: device state");
+    return kept;
+}
+
+static void powerDispatchVsRemoval(void)
+{
+    int system;
+    for (system = 0; system < 2; ++system) {
+        long at, kept = 0;
+        for (at = 1; at < 40; ++at) { if (!powerDispatchCase(at, system)) break; ++kept; }
+        CHECK(kept >= 2);
+        printf("power dispatch against removal (%s): kept at %ld points\n", system ? "system state" : "device state", kept);
+    }
+
+    /* A system state kept inside the driver below: the removal waits for its dispatch to leave before it tears
+     * down and detaches. */
+    {
+        DEV x;
+        ASYNC ps, rem;
+        int i;
+        begin(&x, 1, 0);
+        CHECK(addDev(&x) == STATUS_SUCCESS);
+        CHECK(startDev(&x) == STATUS_SUCCESS);
+        memset(&ps, 0, sizeof(ps)); memset(&rem, 0, sizeof(rem));
+        ps.X = &x; rem.X = &x;
+        ps.Irp = powerIrp(PowerDeviceD3);
+        ps.Irp->Stack[1].Parameters.Power.Type = SystemPowerState;
+        lower.HoldPower = 1;
+        K_Spawn("power", asyncPowerSend, &ps);
+        K_Settle();
+        CHECK(lower.InPower && !ps.Done);
+        K_Spawn("remove", asyncRemove, &rem);
+        for (i = 0; i < 3; ++i) { K_Settle(); K_Advance(30000); }
+        CHECK(!rem.Done && x.D->Teardown.State == 1 && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && x.Pdo->AttachedDevice == x.Fdo);
+        lower.HoldPower = 0;
+        KeSetEvent(&lower.PowerGo, IO_NO_INCREMENT, FALSE);
+        for (i = 0; i < 3; ++i) { K_Settle(); K_Advance(30000); }
+        CHECK(ps.Done && ps.Status == STATUS_SUCCESS && ps.Irp->Completed == 1);
+        CHECK(rem.Done && rem.Status == STATUS_SUCCESS && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 1);
+        K_FreeIrp(ps.Irp);
+        finish(&x, "power dispatch against removal: inside the driver below");
+    }
 }
 
 /* Reads and writes: their checks, the MDL chain, the mapping, the copies. */
@@ -2147,6 +2238,7 @@ static const CASE cases[] = {
     { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
     { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
     { "createVsRemoval", createVsRemoval }, { "powerVsRemoval", powerVsRemoval },
+    { "powerDispatchVsRemoval", powerDispatchVsRemoval },
 };
 
 int main(int argc, char **argv)

@@ -74,6 +74,8 @@ typedef struct STRM_FDOEXT {
     struct STRM_DEV *Dev;
     LONG Active;                    /* creates, controls and cleanups in progress */
     LONG Gone;                      /* set by an interlocked exchange */
+    LONG PowerActive;               /* power dispatches in progress */
+    LONG PowerClosed;               /* set by the removal, by an interlocked exchange */
 } STRM_FDOEXT;
 
 typedef struct STRM_DEV {
@@ -115,7 +117,6 @@ typedef struct STRM_DEV {
      * CompleteExit under StateLock. */
     KEVENT CompleteEvent;
     BOOLEAN CompleteExit;
-    BOOLEAN PowerShut;              /* the removal takes no more power requests to the thread */
     LONG PowerPending;              /* power requests listed and not yet done with, under StateLock */
     LONG CompletePending;           /* reads and writes sent whose IRP is not yet listed */
     LIST_ENTRY Deferred;
@@ -388,6 +389,18 @@ static BOOLEAN isGone(STRM_DEV *d) { return d->FdoExt->Gone != 0; }
  * flag. */
 static VOID markGone(STRM_DEV *d) { (void)InterlockedExchange(&d->FdoExt->Gone, 1); }
 
+/* Power dispatches are admitted the same way, by a gate of their own that
+ * only the removal closes: after a surprise removal the device is still
+ * attached and its power requests are still passed down (section 3.3). */
+static BOOLEAN enterPower(STRM_FDOEXT *x)
+{
+    InterlockedIncrement(&x->PowerActive);
+    if (!x->PowerClosed) return TRUE;
+    InterlockedDecrement(&x->PowerActive);
+    return FALSE;
+}
+static VOID leavePower(STRM_FDOEXT *x) { InterlockedDecrement(&x->PowerActive); }
+
 /* ------------------------------------------------------------- requests */
 
 static VOID reqRelease(STRM_REQ *r)
@@ -605,8 +618,9 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 }
 
 static STRM_FDOEXT *extOf(PDEVICE_OBJECT fdo) { return fdo->DeviceExtension; }
-/* For a request that cannot outlive the record: Plug and Play and power,
- * which the system does not send once the removal is done, and requests on
+/* For a request that cannot outlive the record: Plug and Play, which the
+ * system does not send once the removal is done, power once admitted
+ * (enterPower), and requests on
  * a file object of the device, which holds a reference to the record. */
 static STRM_DEV *devOf(PDEVICE_OBJECT fdo) { return extOf(fdo)->Dev; }
 
@@ -1019,15 +1033,16 @@ static VOID powerDone(STRM_DEV *d)
     KeReleaseSpinLock(&d->StateLock, old);
 }
 
-/* At removal: no power request is listed from here, and those listed are
- * waited out before the device is uninitialized and detached. */
+/* At removal: no power dispatch is admitted from here, those admitted are
+ * waited out (each has listed its request or passed it down when it leaves),
+ * and then the requests listed, before the device is uninitialized and
+ * detached. */
 static VOID powerRundown(STRM_DEV *d)
 {
     KIRQL old;
     LONG left;
-    KeAcquireSpinLock(&d->StateLock, &old);
-    d->PowerShut = TRUE;
-    KeReleaseSpinLock(&d->StateLock, old);
+    (void)InterlockedExchange(&d->FdoExt->PowerClosed, 1);
+    while (d->FdoExt->PowerActive) pPause(d);
     for (;;) {
         KeAcquireSpinLock(&d->StateLock, &old);
         left = d->PowerPending;
@@ -1045,34 +1060,40 @@ static VOID powerRundown(STRM_DEV *d)
  * then never run. So it is marked pending and carried out by the device's own
  * thread, at PASSIVE_LEVEL, which also completes it there, as Windows 98
  * asks ("Windows 98/Me drivers must not complete power IRPs at IRQL
- * DISPATCH_LEVEL"). The system sends one such request per device at a time. */
+ * DISPATCH_LEVEL"). The system sends one such request per device at a time.
+ * Every power dispatch is admitted before it reads the device record and
+ * leaves only once it has listed or passed down its request; one that comes
+ * once the removal has closed the gate touches nothing of the device and is
+ * completed with STATUS_DELETE_PENDING, as a driver whose remove lock is
+ * taken refuses it (record 0033, sections 3.3 and 3.11). */
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    STRM_DEV *d = devOf(fdo);
+    STRM_FDOEXT *x = extOf(fdo);
+    STRM_DEV *d;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    NTSTATUS status;
+    if (!enterPower(x)) {
+        PoStartNextPowerIrp(irp);
+        return complete(irp, STATUS_DELETE_PENDING, 0);
+    }
+    d = x->Dev;
     if (s->MinorFunction == IRP_MN_SET_POWER && s->Parameters.Power.Type == DevicePowerState && d->Started) {
         KIRQL old;
-        BOOLEAN listed = FALSE;
         IoMarkIrpPending(irp);
         KeAcquireSpinLock(&d->StateLock, &old);
-        if (!d->PowerShut && !d->CompleteExit) {
-            ++d->PowerPending;
-            InsertTailList(&d->PowerList, &irp->Tail.Overlay.ListEntry);
-            /* Signalled under the lock, as finishIrp signals (section 3.11). */
-            KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
-            listed = TRUE;
-        }
+        ++d->PowerPending;
+        InsertTailList(&d->PowerList, &irp->Tail.Overlay.ListEntry);
+        /* Signalled under the lock, as finishIrp signals (section 3.11). */
+        KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
         KeReleaseSpinLock(&d->StateLock, old);
-        if (!listed) {
-            /* The removal has begun: nothing is sent to the minidriver. */
-            PoStartNextPowerIrp(irp);
-            passPending(d, irp);
-        }
+        leavePower(x);
         return STATUS_PENDING;
     }
     PoStartNextPowerIrp(irp);
     IoSkipCurrentIrpStackLocation(irp);
-    return PoCallDriver(d->Lower, irp);
+    status = PoCallDriver(d->Lower, irp);
+    leavePower(x);
+    return status;
 }
 
 /* ------------------------------------------------------------- a caller's buffers */

@@ -130,15 +130,24 @@ COPIES = [
     devRelease(d);
     if (!enterActive(x)) return complete(irp, STATUS_DEVICE_REMOVED, 0);""")]),
     ("power-waited-in-dispatch", "a device power request carried out in its dispatch, at the IRQL it came at",
-     [("        if (!d->PowerShut && !d->CompleteExit) {\n            ++d->PowerPending;", "        if (0) {\n            ++d->PowerPending;"),
-      ("""            PoStartNextPowerIrp(irp);
-            passPending(d, irp);
-        }
-        return STATUS_PENDING;""", """            powerJob(d, irp);
-        }
-        return STATUS_PENDING;""")]),
+     [("""        IoMarkIrpPending(irp);
+        KeAcquireSpinLock(&d->StateLock, &old);
+        ++d->PowerPending;
+        InsertTailList(&d->PowerList, &irp->Tail.Overlay.ListEntry);
+        /* Signalled under the lock, as finishIrp signals (section 3.11). */
+        KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+        KeReleaseSpinLock(&d->StateLock, old);
+        leavePower(x);""", """        (void)old;
+        IoMarkIrpPending(irp);
+        powerJob(d, irp);
+        leavePower(x);""")]),
     ("removal-ignores-power", "removal does not wait for the power requests listed for the device's thread",
      [("        while (d->FdoExt->Active) pPause(d);\n        powerRundown(d);\n", "        while (d->FdoExt->Active) pPause(d);\n")]),
+    ("power-gate-open", "a power dispatch is admitted though the removal has closed the gate",
+     [("    if (!x->PowerClosed) return TRUE;\n    InterlockedDecrement(&x->PowerActive);\n    return FALSE;",
+       "    return TRUE;")]),
+    ("power-dispatch-not-waited", "removal does not wait for the power dispatches admitted",
+     [("    while (d->FdoExt->PowerActive) pPause(d);\n", "")]),
     ("power-skip-after-pending", "a power request marked pending passed down by skipping its stack location",
      [("""static VOID passPending(STRM_DEV *d, PIRP irp)
 {
@@ -201,6 +210,8 @@ CATCH = {
     "create-touches-record-first": "createVsRemoval",
     "power-waited-in-dispatch": "power",
     "removal-ignores-power": "powerVsRemoval",
+    "power-gate-open": "powerVsRemoval",
+    "power-dispatch-not-waited": "powerDispatchVsRemoval",
     "power-skip-after-pending": "power",
     "power-down-order": "power",
     "power-up-failure-told": "lowerDriver",
