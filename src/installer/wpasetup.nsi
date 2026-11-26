@@ -174,9 +174,11 @@ Function .onInstFailed
     Call Cleanup
 FunctionEnd
 Function un.onInit
-  ; The original uninstaller directory (also supplied by _?=) is one
-  ; level below the kit whose NDIS folder holds the programs.
-  GetFullPathName $INSTDIR "$INSTDIR\.."
+  ; Add/Remove does not supply _?=, so resolve the kit independently.
+  ReadRegStr $0 HKLM "${KIT}" "InstallLocation"
+  StrCmp $0 "" 0 +2
+    StrCpy $0 "$WINDIR\WINWDM"
+  StrCpy $INSTDIR $0
 FunctionEnd
 Section "Uninstall"
   StrCpy $Registered 1

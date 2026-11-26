@@ -27,7 +27,10 @@ returns 0. Failed cleanup clears its started flag before aborting, so
 
 Failure takes back those steps. Failed service removal keeps the programs
 and uninstaller for retry. Removal stops the NT service first, deletes the
-saved networks and removes only the supplicant. In-use executables may need
+saved networks and removes only the supplicant. The supplicant uninstaller
+resolves the kit folder from the kit uninstall key's `InstallLocation`, falling
+back to the Windows WINWDM folder, and uses its NDIS and WPA subfolders even
+when Add/Remove runs it without `_?=`. In-use executables may need
 a restart to finish deletion. The kit's removal and NDIS cleanup run the
 supplicant uninstaller before taking back their own components and stop if
 it fails. After the child uninstaller returns successfully, or if it was
@@ -39,10 +42,15 @@ not been read.
 
 The desktop section exists only with both defines and is off by default.
 The selection callback clears it when NDIS is unticked. `/WPA` without
-selected or installed NDIS is refused in initialization. A child setup
+selected or installed NDIS is refused in initialization. After the NDIS
+section runs, WPA setup skips copying and launching its child and prints a
+detail message if the kit's `NDIS\OEMSETUP.INF` on NT or
+`NDIS\WKNDIS95.INF` on Windows 95 is absent. A child setup
 failure reports failure without rolling back WDM or NDIS, deletes the
 child setup with `/REBOOTOK` and removes its empty WPA folder. The advisory
-probe scans NT NDIS-group services' image basenames, Windows 95 network
+probe removes both enclosing quotes from a quoted NT service `ImagePath`
+before taking its basename for probing. The probe scans NT NDIS-group
+services' image basenames, Windows 95 network
 class string values (including the default value) and their Ndi subkeys,
 and the kit's NDIS folder. Windows 95 probes both the system folder and
 its drivers subfolder. The kit search skips `WKWPA.EXE` and `WKWPASVC.EXE`. It

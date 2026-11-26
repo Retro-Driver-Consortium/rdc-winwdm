@@ -273,6 +273,15 @@ SectionEnd
 ; Always off by default. The 98, ME and 2000 protocol doors belong to a
 ; later installer, not this desktop installer's NDIS component.
 Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
+  ; NDIS failure already reports its cause; do not report a WPA failure too.
+  ${If} ${IsNT}
+    IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" wpa_ready
+  ${ElseIf} ${IsWin95}
+    IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" wpa_ready
+  ${EndIf}
+  DetailPrint "WPA setup skipped because the NDIS layer is not installed."
+  Goto wpa_done
+  wpa_ready:
   ClearErrors
   SetOutPath "$INSTDIR\WPA"
   File "../build/DESKTOP/WPA/SETUP.EXE"
@@ -410,7 +419,7 @@ Function WpaDetect
         StrCpy $2 "$1.sys"
       StrCpy $3 $2 1
       StrCmp $3 '"' 0 +2
-        StrCpy $2 $2 -1 1
+        StrCpy $2 $2 -2 1
       ${GetFileName} "$2" $1
       StrCpy $2 $1 4 -4
       StrCmp $2 ".sys" 0 registry
