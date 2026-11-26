@@ -23,7 +23,7 @@ How WINWDM relates to the other RDC repositories: rdc-usb-windows records WINWDM
 
 ## Status
 
-The imported tree, unchanged but for its text normalised (`docs/roadmap.md`, Phase 0: line endings and typographic punctuation, no word changed), the dates and the labels of who ran a reading taken out of its evidence and `src/qa/RESULTS.md` (question 5; maintainers: "Accept all (Recommended)"), its test results moved from `README.md` to `docs/testing/readme-results.md` (question 14), and its licence statements changed at the maintainers' decisions. Its host tests pass before and after (`docs/testing/import-and-host-tests.md`); its full build and its guest readings have not been run again here. The NDIS work has not begun.
+The imported tree, unchanged but for its text normalised (`docs/roadmap.md`, Phase 0: line endings and typographic punctuation, no word changed), the dates and the labels of who ran a reading taken out of its evidence and `src/qa/RESULTS.md` (question 5; maintainers: "Accept all (Recommended)"), its test results moved from `README.md` to `docs/testing/readme-results.md` (question 14), and its licence statements changed at the maintainers' decisions. Its host tests pass before and after (`docs/testing/import-and-host-tests.md`); its full build and its guest readings have not been run again here. The NDIS host and the translators for the system's own NDIS 3.0 and 4.0 are built and host-tested, design record 0030 is agreed, and their guest readings are owed.
 
 ## Repository layout
 
