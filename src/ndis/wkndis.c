@@ -2525,7 +2525,8 @@ static BOOLEAN startDrained(WKN_ADAPTER *a);
  * the context of a system thread" (ff550487), so not by the adapter's
  * loop, which runs at DISPATCH_LEVEL; each caller makes sure that no send,
  * request, reset or hang check of the loop's runs beside it, only the
- * miniport's timer functions and packet returns, as beside its halt. The
+ * miniport's timer functions, packet returns and the transfer handler its
+ * own receive indication calls, as beside its halt. The
  * power profile is AC, a fallback the host assumes: it reads no power
  * source on any of these systems. The surprise removal's buffer is NULL.
  * Nothing for a 5.0 miniport, whose copy has no handler. */
