@@ -18,15 +18,17 @@
 
 #define WK120_TAG 0x30326b77UL
 
-/* The kernel's exported data (design record 0042, section 4.5). */
-extern __declspec(dllimport) ULONG InitSafeBootMode;
+/* The kernel's exported data (design record 0042, section 4.5): the pointer
+ * to the Safe Mode word, not the word itself. */
+extern __declspec(dllimport) PULONG InitSafeBootMode;
 
 /* The supplement's private exports (design record 0042, section 4.9),
- * imported undecorated from its import library and called with their stdcall
- * convention through the addresses. */
-__declspec(dllimport) NTSTATUS WkW120Initialize(void);
-__declspec(dllimport) VOID WkW120SetSystemLookup(PVOID);
-__declspec(dllimport) VOID WkW120SetOptions(ULONG);
+ * imported undecorated from its import library: declared __cdecl so that the
+ * import takes the undecorated name, and called with their stdcall convention
+ * through the casts. */
+__declspec(dllimport) NTSTATUS __cdecl WkW120Initialize(void);
+__declspec(dllimport) VOID __cdecl WkW120SetSystemLookup(PVOID);
+__declspec(dllimport) VOID __cdecl WkW120SetOptions(ULONG);
 
 /* The generated tables (wkw120stubsys.c). */
 extern const WKPB_ENTRY Wk120Overrides[], Wk120Supplement[];
@@ -38,7 +40,7 @@ extern const unsigned long Wk120SystemUsbdCount;
 
 /* The per-driver state, in a driver object extension of the stub's, so that
  * two adopted services keep their mapping and their unload apart. */
-static void Wk120ExtensionId;
+static UCHAR Wk120ExtensionId;
 typedef struct WK120_STATE {
     PUCHAR image;
     ULONG imageBytes;
@@ -60,7 +62,7 @@ static int equal(const char *a, const char *b, int fold)
     return 1;
 }
 
-static WK120_STATE *Wk120State(PDRIVER_OBJECT d)
+static WK120_STATE *Wk120Alloc(PDRIVER_OBJECT d)
 {
     WK120_STATE *state;
     if (!NT_SUCCESS(IoAllocateDriverObjectExtension(d, &Wk120ExtensionId,
@@ -69,25 +71,42 @@ static WK120_STATE *Wk120State(PDRIVER_OBJECT d)
     return state;
 }
 
+static WK120_STATE *Wk120Get(PDRIVER_OBJECT d)
+{
+    return (WK120_STATE *)IoGetDriverObjectExtension(d, &Wk120ExtensionId);
+}
+
 /* The option of design record 0042, section 4.1: REG_DWORD WdmApproximate
  * under the kit's settings key, 1 opts in, any other type, size or value off
- * (wkvercap.h WkVerCapOptIn). */
+ * (wkvercap.h WkVerCapOptIn). Read by ZwOpenKey and ZwQueryValueKey into a
+ * buffer of the header plus four bytes, so that a value larger than four
+ * bytes overflows the buffer and is off; the real Type and DataLength are
+ * the value's, its four bytes the value only when the length is four. */
 static ULONG WkW120Option(VOID)
 {
-    RTL_QUERY_REGISTRY_TABLE table[2];
-    ULONG value = 0, notes = 0;
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING name;
+    HANDLE key = NULL;
+    ULONG buffer[(sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 4 + sizeof(ULONG) - 1) / sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buffer;
+    ULONG returned, value = 0, notes = 0;
     NTSTATUS status;
     int found;
-    zero(table, sizeof(table));
-    table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
-    table[0].Name = L"WdmApproximate";
-    table[0].EntryContext = &value;
-    table[0].DefaultType = REG_DWORD;
-    status = RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
-        L"\\Registry\\Machine\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit",
-        table, NULL, NULL);
-    found = NT_SUCCESS(status);
-    return WkVerCapOptIn(found, found ? REG_DWORD : 0, found ? 4 : 0, value, &notes) ? 1 : 0;
+
+    RtlInitUnicodeString(&name,
+        L"\\Registry\\Machine\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit");
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    status = ZwOpenKey(&key, KEY_READ, &oa);
+    if (!NT_SUCCESS(status)) return 0;
+    RtlInitUnicodeString(&name, L"WdmApproximate");
+    status = ZwQueryValueKey(key, &name, KeyValuePartialInformation, buffer, sizeof(buffer), &returned);
+    ZwClose(key);
+    /* Found when the query succeeded or the value overflowed the four bytes:
+     * either way the header's Type and DataLength are the value's. */
+    found = NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW;
+    if (found && info->DataLength == 4)
+        value = *(ULONG *)info->Data;
+    return WkVerCapOptIn(found, found ? info->Type : 0, found ? info->DataLength : 0, value, &notes) ? 1 : 0;
 }
 
 /* Only a filename is accepted: adoption cannot redirect this privileged
@@ -182,10 +201,19 @@ unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers)
 
 static int validEntry(ULONG rva, ULONG bytes) { return rva != 0 && rva < bytes; }
 
+#ifdef WKW120_TEST
+/* The host test's entry (design record 0039, section 8): the fake binder
+ * cannot place real code in the mapped image, so the test names its target
+ * entry through this sentinel RVA; a real in-image RVA still runs validEntry
+ * and the call. Wk120TestEntry is the test's. */
+NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path);
+static ULONG Wk120TestEntryRva;
+#endif
+
 /* The stub's unload: the target's cleanup first, then the mapping. */
 static VOID Wk120Unload(PDRIVER_OBJECT d)
 {
-    WK120_STATE *state = Wk120State(d);
+    WK120_STATE *state = Wk120Get(d);
     if (state->systemUnload) state->systemUnload(d);
     if (state->image) { ExFreePool(state->image); state->image = NULL; }
 }
@@ -200,12 +228,12 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     WKPB_RESOLVER resolvers[4];
     unsigned count;
 
-    state = Wk120State(d);
+    state = Wk120Alloc(d);
     if (!state) return STATUS_INSUFFICIENT_RESOURCES;
 
     /* The Safe Mode rule: the option is off whatever the setting (design
      * record 0042, section 4.5). */
-    if (InitSafeBootMode) opted = 0;
+    if (*InitSafeBootMode) opted = 0;
     else opted = WkW120Option();
 
     /* The supplement's private interfaces, before its initialization; a
@@ -225,10 +253,19 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     count = Wk120Resolvers(resolvers);
     if (WkPbBind(file, fileSize, state->image, imageBytes, (ULONG_PTR)state->image,
                  resolvers, count, &result) != WKPB_OK) goto failed;
-    if (!validEntry(result.EntryRva, imageBytes)) goto failed;
     ExFreePool(file); file = NULL;
 
+#ifdef WKW120_TEST
+    if (result.EntryRva == Wk120TestEntryRva)
+        status = Wk120TestEntry(d, path);
+    else {
+        if (!validEntry(result.EntryRva, imageBytes)) goto failed;
+        status = ((NTSTATUS (*)(PDRIVER_OBJECT, PUNICODE_STRING))(state->image + result.EntryRva))(d, path);
+    }
+#else
+    if (!validEntry(result.EntryRva, imageBytes)) goto failed;
     status = ((NTSTATUS (*)(PDRIVER_OBJECT, PUNICODE_STRING))(state->image + result.EntryRva))(d, path);
+#endif
     if (!NT_SUCCESS(status)) { ExFreePool(state->image); state->image = NULL; return status; }
 
     /* A NULL unload stays NULL and the mapping is kept. */

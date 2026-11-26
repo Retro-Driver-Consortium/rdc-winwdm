@@ -42,25 +42,18 @@ VOID ExFreePool(PVOID p)
     free(p);
 }
 
-/* The registry's WdmApproximate (design record 0042, section 4.1). */
+/* The registry's WdmApproximate (design record 0042, section 4.1), read by
+ * ZwOpenKey and ZwQueryValueKey: its type, data length and first four bytes,
+ * and whether the key and the value are present. */
 static ULONG optType = REG_DWORD;
-static ULONG optValue = 1;
+static ULONG optDataLength = 4;
+static UCHAR optData[4] = { 1, 0, 0, 0 };
 static int optPresent = 1;
-NTSTATUS RtlQueryRegistryValues(ULONG rel, PCWSTR path, PRTL_QUERY_REGISTRY_TABLE table, PVOID ctx, PVOID env)
-{
-    PRTL_QUERY_REGISTRY_TABLE t;
-    (void)rel; (void)path; (void)ctx; (void)env;
-    for (t = table; t && t->Name; ++t) {
-        if (!wcscmp(t->Name, L"WdmApproximate")) {
-            if (!optPresent) return STATUS_OBJECT_NAME_NOT_FOUND;
-            if (optType != REG_DWORD) return STATUS_OBJECT_TYPE_MISMATCH;
-            *(ULONG *)t->EntryContext = optValue;
-        }
-    }
-    return STATUS_SUCCESS;
-}
+static int optKeyPresent = 1;
 
-ULONG InitSafeBootMode;
+/* The kernel's Safe Mode pointer and the word it points at. */
+static ULONG initSafeBootModeValue;
+PULONG InitSafeBootMode = &initSafeBootModeValue;
 
 /* The supplement's private exports, recording the order they are called. */
 static PVOID setLookupArg;
@@ -110,26 +103,53 @@ static unsigned char fileBytes[0x200];
 static ULONG fileSize = sizeof(fileBytes);
 static int registryOpened;
 
+static int uHas(PUNICODE_STRING u, const WCHAR *needle)
+{
+    size_t n = u->Length / sizeof(WCHAR), m = wcslen(needle), i, j;
+    if (n < m) return 0;
+    for (i = 0; i + m <= n; ++i) {
+        for (j = 0; j < m; ++j)
+            if (u->Buffer[i + j] != needle[j]) break;
+        if (j == m) return 1;
+    }
+    return 0;
+}
+
 NTSTATUS ZwOpenKey(PHANDLE key, ULONG access, POBJECT_ATTRIBUTES oa)
 {
-    (void)access; (void)oa;
-    ++registryOpened;
+    (void)access;
+    if (oa->ObjectName && uHas(oa->ObjectName, L"WdmKit")) {
+        if (!optKeyPresent) return STATUS_OBJECT_NAME_NOT_FOUND;
+    } else {
+        ++registryOpened;
+    }
     *key = (HANDLE)0x1;
     return STATUS_SUCCESS;
 }
 NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, ULONG cls, PVOID info, ULONG bytes, PULONG result)
 {
     KEY_VALUE_PARTIAL_INFORMATION *k = info;
-    ULONG dataLen = (ULONG)(wcslen(imageName) + 1) * (ULONG)sizeof(WCHAR);
-    (void)key; (void)value;
+    (void)key;
     if (cls != KeyValuePartialInformation) return STATUS_UNSUCCESSFUL;
-    if (bytes < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen) return STATUS_UNSUCCESSFUL;
-    k->TitleIndex = 0;
-    k->Type = REG_SZ;
-    k->DataLength = dataLen;
-    memcpy(k->Data, imageName, dataLen);
-    *result = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen;
-    return STATUS_SUCCESS;
+    if (uHas(value, L"WdmApproximate")) {
+        if (!optPresent) return STATUS_OBJECT_NAME_NOT_FOUND;
+        k->TitleIndex = 0;
+        k->Type = optType;
+        k->DataLength = optDataLength;
+        memcpy(k->Data, optData, optDataLength < 4 ? optDataLength : 4);
+        *result = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + (optDataLength < 4 ? optDataLength : 4);
+        return STATUS_SUCCESS;
+    }
+    {
+        ULONG dataLen = (ULONG)(wcslen(imageName) + 1) * (ULONG)sizeof(WCHAR);
+        if (bytes < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen) return STATUS_UNSUCCESSFUL;
+        k->TitleIndex = 0;
+        k->Type = REG_SZ;
+        k->DataLength = dataLen;
+        memcpy(k->Data, imageName, dataLen);
+        *result = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen;
+        return STATUS_SUCCESS;
+    }
 }
 NTSTATUS ZwCreateFile(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK io,
     PLARGE_INTEGER sz, ULONG attrs, ULONG share, ULONG disp, ULONG create, PVOID ea, ULONG opts)
@@ -169,8 +189,8 @@ VOID RtlInitUnicodeString(PUNICODE_STRING u, PCWSTR s)
 }
 
 /* The binder, cut to what DriverEntry needs: the image size and the entry
- * point, which points at the fake target below, so that no code is executed
- * out of a data buffer. */
+ * RVA, which the test names through Wk120TestEntryRva so that the stub's
+ * entry hook calls the fake target below rather than code in the buffer. */
 static NTSTATUS targetStatus = STATUS_SUCCESS;
 static int targetCalls;
 static VOID (*targetUnload)(PDRIVER_OBJECT);
@@ -179,7 +199,7 @@ static int bindResult = WKPB_OK;
 static char bindModule[64], bindName[128];
 static unsigned bindOrdinal;
 
-static NTSTATUS targetEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
+NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 {
     (void)path;
     ++targetCalls;
@@ -209,7 +229,7 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *i
     imageBuffer = image;
     result->Status = bindResult;
     result->ImageSize = 0x1000;
-    result->EntryRva = (unsigned long)((uintptr_t)targetEntry - (uintptr_t)image);
+    result->EntryRva = Wk120TestEntryRva;
     result->Module[0] = result->Name[0] = 0;
     result->Ordinal = 0;
     if (bindResult == WKPB_UNRESOLVED) {
@@ -220,23 +240,55 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *i
     return bindResult;
 }
 
-/* The driver object extensions, one state per driver object. */
+/* The driver object extensions, one state per (driver object, id); a second
+ * allocation for one id answers the real collision, and a destroyed driver
+ * object's extensions are freed. */
 #define EXT_SLOTS 8
 static PDRIVER_OBJECT extObjects[EXT_SLOTS];
+static void *extIds[EXT_SLOTS];
 static void *extState[EXT_SLOTS];
 static int extCount;
 NTSTATUS IoAllocateDriverObjectExtension(PDRIVER_OBJECT d, PVOID id, ULONG size, PVOID *out)
 {
     int i;
-    (void)id;
     for (i = 0; i < extCount; ++i)
-        if (extObjects[i] == d) { *out = extState[i]; return STATUS_SUCCESS; }
+        if (extObjects[i] == d && extIds[i] == id)
+            return STATUS_OBJECT_NAME_COLLISION;
     if (extCount >= EXT_SLOTS) return STATUS_INSUFFICIENT_RESOURCES;
     extObjects[extCount] = d;
+    extIds[extCount] = id;
     extState[extCount] = calloc(1, size);
     ++extCount;
     *out = extState[extCount - 1];
     return STATUS_SUCCESS;
+}
+PVOID IoGetDriverObjectExtension(PDRIVER_OBJECT d, PVOID id)
+{
+    int i;
+    for (i = 0; i < extCount; ++i)
+        if (extObjects[i] == d && extIds[i] == id) return extState[i];
+    return NULL;
+}
+static void clearExtensions(void)
+{
+    int i;
+    for (i = 0; i < extCount; ++i) free(extState[i]);
+    extCount = 0;
+}
+static void destroyDriverObject(PDRIVER_OBJECT d)
+{
+    int i, j = 0;
+    for (i = 0; i < extCount; ++i) {
+        if (extObjects[i] == d) {
+            free(extState[i]);
+        } else {
+            extObjects[j] = extObjects[i];
+            extIds[j] = extIds[i];
+            extState[j] = extState[i];
+            ++j;
+        }
+    }
+    extCount = j;
 }
 
 /* ------------------------------------------------------------------ */
@@ -284,12 +336,16 @@ static void fresh(void)
     seq = 0;
     initStatus = STATUS_SUCCESS;
     optType = REG_DWORD;
-    optValue = 1;
+    optDataLength = 4;
+    optData[0] = 1; optData[1] = optData[2] = optData[3] = 0;
     optPresent = 1;
-    InitSafeBootMode = 0;
+    optKeyPresent = 1;
+    *InitSafeBootMode = 0;
     dbgCalls = 0;
     lastDbg[0] = 0;
     registryOpened = 0;
+    Wk120TestEntryRva = 0x1000;
+    clearExtensions();
 }
 
 static void dropMapping(void)
@@ -310,20 +366,32 @@ static void optionAndSafeModeCases(void)
     CHECK(setLookupArg == (PVOID)MmGetSystemRoutineAddress);
     CHECK(object.DriverUnload == NULL && imageBuffer != NULL && !targetUnloadCalls);
     dropMapping();
-    /* 0 off. */
-    fresh(); optValue = 0;
+    /* A REG_DWORD 0 off. */
+    fresh(); optData[0] = 0;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
-    /* Absent off. */
+    /* A REG_DWORD 2 off. */
+    fresh(); optData[0] = 2;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* A REG_SZ off. */
+    fresh(); optType = REG_SZ; optDataLength = 4;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* A REG_BINARY of four bytes off, though its bytes read 1. */
+    fresh(); optType = REG_BINARY; optDataLength = 4;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* An absent value off. */
     fresh(); optPresent = 0;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
-    /* A wrong type off. */
-    fresh(); optType = REG_SZ;
+    /* An absent key off. */
+    fresh(); optKeyPresent = 0;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
     /* Safe Mode turns the option off whatever the setting. */
-    fresh(); InitSafeBootMode = 1; optValue = 1;
+    fresh(); *InitSafeBootMode = 1;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
     CHECK(allocations == before);
@@ -387,25 +455,33 @@ static void unloadCases(void)
 static void twoDriverObjectsCases(void)
 {
     DRIVER_OBJECT other;
+    int before = allocations;
     puts("two_driver_objects_keep_their_state_apart");
     fresh();
+    targetUnload = targetUnloadFn;
     memset(&other, 0, sizeof(other));
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
     CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS);
-    CHECK(object.DriverUnload != NULL && other.DriverUnload != NULL && object.DriverUnload != other.DriverUnload);
+    /* Both share the stub's unload; each keeps its own extension and mapping. */
+    CHECK(object.DriverUnload != NULL && other.DriverUnload == object.DriverUnload);
+    CHECK(IoGetDriverObjectExtension(&object, &Wk120ExtensionId) !=
+          IoGetDriverObjectExtension(&other, &Wk120ExtensionId));
+    CHECK(allocations == before + 2);
     /* Unloading one leaves the other's mapping in place. */
     other.DriverUnload(&other);
-    CHECK(imageBuffer != NULL);
+    CHECK(allocations == before + 1);
     object.DriverUnload(&object);
-    CHECK(imageBuffer == NULL);
+    CHECK(allocations == before);
 }
 
 static void reloadCases(void)
 {
     puts("a_later_start_maps_afresh");
     fresh();
+    targetUnload = targetUnloadFn;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
     object.DriverUnload(&object);
+    destroyDriverObject(&object);        /* the system destroys the driver object */
     targetCalls = 0;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
     CHECK(targetCalls == 1 && imageBuffer != NULL);

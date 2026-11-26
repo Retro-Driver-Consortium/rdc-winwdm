@@ -7,9 +7,9 @@ ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!InitSafeBootMode
 ntoskrnl.exe!IoAllocateDriverObjectExtension
+ntoskrnl.exe!IoGetDriverObjectExtension
 ntoskrnl.exe!MmGetSystemRoutineAddress
 ntoskrnl.exe!RtlInitUnicodeString
-ntoskrnl.exe!RtlQueryRegistryValues
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwOpenKey
