@@ -13,6 +13,7 @@ Var NdisHostWritten
 Var Ndis51Written
 Var Ndis51Service
 Var Ndis51Installed
+Var Ndis51Kept
 !endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
@@ -208,6 +209,7 @@ Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
   StrCpy $Ndis51Written ""
+  StrCpy $Ndis51Kept ""
   ${If} ${IsWin2000}
     ${If} ${FileExists} "$SYSDIR\drivers\WKN51.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51U.SYS"
@@ -271,7 +273,19 @@ Section /o "NDIS layer (optional)" SecNdis
     StrCmp $Ndis51Service "" ndis51_noadopt
       ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
       ${If} $0 == 0
+        ClearErrors
         WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
+        IfErrors 0 ndis51_noadopt
+        ; The adoption succeeded but its record could not be written. Undo it,
+        ; so the uninstaller is never left a miniport it cannot name, and if
+        ; the undo fails too, keep the stubs the miniport now loads from for
+        ; the user to release by hand (record 0044, question 466).
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
+        IfErrors ndis51_stuck
+        StrCmp $1 0 ndis_failed
+        ndis51_stuck:
+          StrCpy $Ndis51Kept "1"
+          Goto ndis_failed
       ${EndIf}
     ndis51_noadopt:
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name." /SD IDOK
@@ -292,15 +306,17 @@ Function NdisCleanup
   ; Take back only the NDIS files; the WDM component stays as installed. The
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
-  ${If} $Ndis51Written == "2"
-    Delete "$SYSDIR\drivers\WKN51U.SYS"
-  ${EndIf}
-  ${If} $Ndis51Written == "1"
-  ${OrIf} $Ndis51Written == "2"
-    Delete "$SYSDIR\drivers\WKN51.SYS"
+  ${If} $Ndis51Kept == ""
+    ${If} $Ndis51Written == "2"
+      Delete "$SYSDIR\drivers\WKN51U.SYS"
+    ${EndIf}
+    ${If} $Ndis51Written == "1"
+    ${OrIf} $Ndis51Written == "2"
+      Delete "$SYSDIR\drivers\WKN51.SYS"
+    ${EndIf}
+    DeleteRegValue HKLM "${ARP}" "Ndis51"
   ${EndIf}
   StrCpy $Ndis51Written ""
-  DeleteRegValue HKLM "${ARP}" "Ndis51"
   ${If} $NdisHostWritten == "1"
     ${If} ${IsNT}
       Delete "$SYSDIR\drivers\WKNDIS.SYS"
@@ -365,12 +381,19 @@ Section "Uninstall"
   ${If} ${IsNT}
     ; Release an NDIS 5.1 miniport the install adopted, and note the stubs it
     ; placed, before the uninstall entry and HOSTCTL.EXE are deleted (record
-    ; 0044, section 3.4; question 466).
+    ; 0044, section 3.4; question 466). A failed release keeps the kit, so
+    ; that the miniport's saved ImagePath and HOSTCTL.EXE remain to undo it by
+    ; hand.
     ReadRegDWORD $Ndis51Installed HKLM "${ARP}" "Ndis51"
     ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"
     StrCmp $0 "" ndis51_norelease
     IfFileExists "$INSTDIR\HOST\HOSTCTL.EXE" 0 ndis51_norelease
-      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$0"'
+      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$0"' $1
+      IfErrors ndis51_keep
+      StrCmp $1 0 ndis51_norelease
+      ndis51_keep:
+        MessageBox MB_OK|MB_ICONSTOP "The NDIS 5.1 miniport $0 could not be released, so the kit and its loader stubs were kept. Release it by hand, then remove the kit again." /SD IDOK
+        Abort
     ndis51_norelease:
   ${EndIf}
 !endif
@@ -408,8 +431,28 @@ Section "Uninstall"
       Delete /REBOOTOK "$SYSDIR\drivers\WKNDIS.SYS"
     ${EndIf}
     ${If} $Ndis51Installed == 1
-      Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
-      Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
+      ; The stubs are shared by every adopted miniport, and an adoption made
+      ; by hand after the install is not recorded here; delete them only when
+      ; no adopted service is left (record 0044, section 3.4). WkNdis51Image
+      ; under a service's Parameters is the mark adopt writes and release
+      ; removes.
+      StrCpy $1 0
+      ndis51_scan:
+        EnumRegKey $0 HKLM "System\CurrentControlSet\Services" $1
+        StrCmp $0 "" ndis51_clear
+        ReadRegStr $2 HKLM "System\CurrentControlSet\Services\$0\Parameters" "WkNdis51Image"
+        StrCmp $2 "" ndis51_next
+        Goto ndis51_keepstubs
+      ndis51_next:
+        IntOp $1 $1 + 1
+        Goto ndis51_scan
+      ndis51_clear:
+        Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
+        Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
+        Goto ndis51_stubs_done
+      ndis51_keepstubs:
+        MessageBox MB_OK|MB_ICONINFORMATION "A miniport is still adopted through the NDIS 5.1 loader stubs, so WKN51.SYS and WKN51U.SYS were kept. Release each adopted miniport with HOSTCTL ndis51 release SERVICE, then remove the kit again." /SD IDOK
+      ndis51_stubs_done:
     ${EndIf}
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
