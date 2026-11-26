@@ -17,6 +17,7 @@ import importlib.util
 import io
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -163,7 +164,8 @@ class CollectRc(unittest.TestCase):
         out = os.path.join(self.tmp, "rc")
         for arg in ("HOSTCTL.EXE=" + img, "WKBUS.INF=" + img, "BOOT98SE.IMG=" + img + ".none", "NOEQUALS",
                     "a/b.img=" + img, "MANIFEST.TXT=" + img, "manifest.txt=" + img, "C:x.img=" + img,
-                    "bad name.img=" + img, "WKNDIS95.INF=" + img, "NT3=" + img):
+                    "bad name.img=" + img, "WKNDIS95.INF=" + img, "NT3=" + img, "HOSTCTL.EXE.=" + img,
+                    "MANIFEST.TXT.=" + img, "NUL=" + img, "con.img=" + img, "COM1.IMG=" + img, "a.img"+chr(10)+"=" + img):
             code, so, se = self.run_main("--build", self.build, "--out", out, "--medium", arg)
             self.assertEqual(code, 1, arg)
             self.assertFalse(os.path.exists(out), arg)
@@ -203,11 +205,67 @@ class CollectRc(unittest.TestCase):
 
     def test_out_other_casing_and_root(self):
         before = self.names(self.build)
-        for out in (self.build.upper(), self.build.lower(), os.path.join(self.build, ".."),
-                    os.path.splitdrive(self.build)[0] + os.sep):
+        outs = [os.path.join(self.build, ".."), os.path.splitdrive(self.build)[0] + os.sep]
+        if os.name == "nt":
+            # Only where names are not case-sensitive is another casing the same folder.
+            outs += [self.build.upper(), self.build.lower()]
+        for out in outs:
             code, so, se = self.run_main("--build", self.build, "--out", out)
             self.assertEqual(code, 1, out)
         self.assertEqual(self.names(self.build), before)
+
+    def test_src_inf_wins_over_a_build_copy(self):
+        write(self.build, "WKNDIS95.INF", b"a different inf")
+        out = os.path.join(self.tmp, "rc")
+        self.assertEqual(self.run_main("--build", self.build, "--out", out)[0], 0)
+        with open(os.path.join(out, "WKNDIS95.INF"), "rb") as f:
+            self.assertEqual(f.read(), b"the 95 inf")
+        with open(os.path.join(out, "MANIFEST.TXT"), newline="") as f:
+            rows = [r for r in f.read().split(chr(13) + chr(10)) if r.startswith("WKNDIS95.INF")]
+        self.assertEqual(len(rows), 1)
+
+    def link(self, target, name):
+        try:
+            os.symlink(target, name, target_is_directory=os.path.isdir(target))
+            return
+        except (OSError, NotImplementedError):
+            pass
+        # Without the privilege for symbolic links, a folder can still be a junction.
+        if os.name == "nt" and os.path.isdir(target):
+            r = subprocess.run(["cmd", "/c", "mklink", "/J", name, target], capture_output=True)
+            if r.returncode == 0:
+                return
+        self.skipTest("no links of this kind here")
+
+    def test_out_through_a_link(self):
+        alias = os.path.join(self.tmp, "alias")
+        self.link(self.build, alias)
+        before = self.names(self.build)
+        for out in (alias, os.path.join(alias, "NT3")):
+            self.assertEqual(self.run_main("--build", self.build, "--out", out)[0], 1, out)
+        self.assertEqual(self.names(self.build), before)
+
+    def test_out_holds_a_linked_medium(self):
+        folder = os.path.join(self.tmp, "media")
+        elsewhere = os.path.join(self.tmp, "elsewhere.img")
+        with open(elsewhere, "wb") as f:
+            f.write(b"x")
+        os.makedirs(folder)
+        self.link(elsewhere, os.path.join(folder, "m.img"))
+        code, so, se = self.run_main("--build", self.build, "--out", folder,
+                                     "--medium", "M.IMG=" + os.path.join(folder, "m.img"))
+        self.assertEqual(code, 1)
+        self.assertTrue(os.path.islink(os.path.join(folder, "m.img")))
+
+    def test_out_holds_a_linked_build_file(self):
+        outside = os.path.join(self.tmp, "outside.sys")
+        with open(outside, "wb") as f:
+            f.write(b"x")
+        os.remove(os.path.join(self.build, "WDMHOST.SYS"))
+        self.link(outside, os.path.join(self.build, "WDMHOST.SYS"))
+        code, so, se = self.run_main("--build", self.build, "--out", self.build)
+        self.assertEqual(code, 1)
+        self.assertTrue(os.path.islink(os.path.join(self.build, "WDMHOST.SYS")))
 
     def test_out_holds_build(self):
         code, so, se = self.run_main("--build", self.build, "--out", self.src)

@@ -54,7 +54,10 @@ import sys
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.inf', '.txt')
 FOLDERS = ('NT3', 'WIN3', 'WIN95', 'kitload', 'fsdiag')
 MANIFEST = 'MANIFEST.TXT'
-MEDIUM_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$')
+MEDIUM_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}')
+# Names Windows reads as devices, with or without an extension.
+DEVICES = set(['con', 'prn', 'aux', 'nul', 'conin$', 'conout$'] + ['com%d' % i for i in range(1, 10)] +
+              ['lpt%d' % i for i in range(1, 10)])
 
 # Path in the build folder, with '/' separators.
 REQUIRED = [
@@ -80,6 +83,12 @@ def sha256(path):
         for block in iter(lambda: f.read(1 << 20), b''):
             h.update(block)
     return h.hexdigest()
+
+
+def medium_name_ok(name):
+    if not MEDIUM_NAME.fullmatch(name) or name.endswith('.'):
+        return False
+    return name.split('.')[0].lower() not in DEVICES
 
 
 def canon(path):
@@ -125,13 +134,15 @@ def collect(src, build, out, media):
     lack = missing(build, src)
     if lack:
         raise SystemExit('collect_rc: not built: ' + ', '.join(lack))
-    pairs = plan(build)
+    # The tracked source is the one copy of a name it supplies.
+    own = set(n.lower() for n, _ in FROM_SRC)
+    pairs = [(n, p) for n, p in plan(build) if n.lower() not in own]
     pairs += [(n, os.path.join(src, *r.split('/'))) for n, r in FROM_SRC]
     # A medium may not take the name of a file, of a folder of files, or of the manifest.
     taken_names = set(n.lower() for n, _ in pairs) | set([MANIFEST.lower()])
     taken_names |= set(n.split('/')[0].lower() for n, _ in pairs)
     for name, path in media:
-        if not MEDIUM_NAME.match(name):
+        if not medium_name_ok(name):
             raise SystemExit('collect_rc: a medium name is a plain file name: %s' % name)
         if name.lower() in taken_names:
             raise SystemExit('collect_rc: medium %s is a name the folder holds already' % name)
@@ -147,7 +158,7 @@ def collect(src, build, out, media):
     if os.path.exists(out) and not os.path.isdir(out):
         raise SystemExit('collect_rc: --out %s is a file' % out)
     for name, path in pairs:
-        if within(cout, canon(path)):
+        if within(cout, canon(path)) or within(os.path.normcase(out), os.path.normcase(os.path.abspath(path))):
             raise SystemExit('collect_rc: --out %s holds %s, which is collected' % (out, path))
     if os.path.isdir(out):
         shutil.rmtree(out)
