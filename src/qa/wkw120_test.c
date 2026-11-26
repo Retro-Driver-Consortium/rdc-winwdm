@@ -461,14 +461,14 @@ static void verifySuite(void)
     memcpy(suiteStrings, data, sizeof(data));
     suiteBytes = sizeof(data) + sizeof(WCHAR);
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup(NULL);
     WkW120SetRegistered(NULL, 0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
-    CHECK(suite(0x2) && !suite(0x1));
-    WkW120State = 0;
-    WkW120SetSystemLookup(NULL);
-    CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(0x2));
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)0x1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(suite(0x2) && !suite(0x1));
 }
 
 static void mapSpecifyCache(void)
