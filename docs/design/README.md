@@ -42,4 +42,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | agreed | 6.2, 6.3, 6.4, 6.5 |
 | [0031](0031-desktop-installer-components.md) | The Explorer installer's components: WDM, and the optional NDIS layer | proposed | 7.4 |
 | [0032](0032-shared-list-fragments.md) | The shared lists' fragments | proposed | none; how work is done |
-| [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | proposed | 5.3 |
+| [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | agreed | 5.3 |
