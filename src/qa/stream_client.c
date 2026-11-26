@@ -359,7 +359,7 @@ static void prepare(ULONG slot, ULONG count, ULONG extent, ULONG seed)
     for (i = 0; i < count; ++i) {
         KSSTREAM_HEADER *h = header(r, i);
         r->Extent[i] = extent;
-        r->Frame[i] = base + 0x2003 + i * 0x3001;
+        r->Frame[i] = base + 0x2003 + i * 0x3002;
         wkspGuardSet(r->Frame[i] - WKSP_GUARD_BYTES, seed + 2 + 2 * i);
         wkspGuardSet(r->Frame[i] + extent, seed + 3 + 2 * i);
         memset(r->Frame[i], 0x5a, extent);
