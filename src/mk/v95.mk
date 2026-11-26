@@ -20,8 +20,10 @@
 # drivers that import it (design record 0020, section 5). The probe image of
 # design record 0039, step 0: WINWDM.386 with qa/pldrprobe.c, which asks
 # VXDLDR's PE loader at Device_Init and Init_Complete how it looks names up
-# and registers export tables (option WK_PELDR_PROBE; test builds only).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+# and registers export tables (option WK_PELDR_PROBE; test builds only),
+# and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
+# (qa/pldrprobe_img.c, the tests group).
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
 pldrprobe: build/pldrprobe/WINWDM.386

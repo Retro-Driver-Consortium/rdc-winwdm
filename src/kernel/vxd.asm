@@ -414,6 +414,9 @@ VXDCALL _WkPeldrGetModuleHandle, 00270008h, 1    ; _PELDR_GetModuleHandle(file n
 VXDCALL _WkPeldrGetProcAddress, 0027000Bh, 3    ; _PELDR_GetProcAddress(module, name, list)
 VXDCALL _WkPeldrAddExportTable, 0027000Ch, 9    ; _PELDR_AddExportTable
 VXDCALL _WkPeldrRemoveExportTable, 0027000Dh, 2    ; _PELDR_RemoveExportTable(table, list)
+VXDCALL _WkPeldrLoadModule, 00270007h, 3    ; _PELDR_LoadModule(module out, file name, list)
+VXDCALL _WkPeldrGetEntryPoint, 0027000Ah, 1    ; _PELDR_GetEntryPoint(module)
+VXDCALL _WkPeldrFreeModule, 0027000Eh, 2    ; _PELDR_FreeModule(module, list)
 %endif
 
 compact_ready db 'WINWDM: DriverEntry and control device ready, two-device stack verified',13,10,0

@@ -457,6 +457,10 @@ class Build:
         o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
         o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
         o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
+        # The test images of the probe of design record 0039, step 0
+        # (qa/pldrprobe.c loads them with VXDLDR's PE loader).
+        o['WKPRBSYS'] = [d('wkprbsys', 'qa/pldrprobe_img.c', '-DWK_PRB_SYS')]
+        o['WKPRBIMP'] = [d('wkprbimp', 'qa/pldrprobe_img.c', '-DWK_PRB_IMP')]
         # wdm110_test.c's 64-bit multiply and divide and gate_drv.c's multiply:
         # MSVC calls _allmul and _alldiv, which GCC does inline; the driver
         # host's helpers.
@@ -469,6 +473,16 @@ class Build:
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
         w110v = [self.lib_def('wdm110v-' + m, os.path.join(self.src, 'qa', 'wdm110v_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
+        # The probe images' imports: one name of each VxD that registers
+        # names under ntoskrnl.exe or hal.dll, and the probe's test names.
+        prbsys = [self.import_lib('prbsys-ntoskrnl', 'ntoskrnl.exe',
+                                  ['IofCallDriver', 'KeInitializeDpc', 'KeQuerySystemTime', 'KeCancelTimer',
+                                   'KeSaveFloatingPointState', 'MmPageEntireDriver']),
+                  self.import_lib('prbsys-hal', 'hal.dll', ['KfAcquireSpinLock', 'KeGetCurrentIrql',
+                                                            'KeQueryPerformanceCounter'])]
+        prbimp = [self.import_lib('prbimp-ntoskrnl', 'ntoskrnl.exe', ['WkProbeName', 'IofCallDriver']),
+                  self.import_lib('prbimp-hal', 'hal.dll', ['KeFlushWriteBuffer', 'KeQueryPerformanceCounter']),
+                  self.import_lib('prbimp-ndis', 'ndis.sys', ['WkProbeNdisName'])]
         links = [
             ('WKS064', [], lib('scsiport.lib')), ('WKS076', [], lib('scsiport.lib')),
             ('WKEDUDMA', [winwdm], lib('ntoskrnl.lib', 'hal.lib')),
@@ -501,6 +515,7 @@ class Build:
             ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKPRBSYS', prbsys, []), ('WKPRBIMP', prbimp, []),
         ]
         for image, extra, libs in links:
             self.link(image + '.SYS', o[image] + extra, libs)

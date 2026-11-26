@@ -18,29 +18,38 @@
  * second point.
  *
  * What it asks, at each point:
- *  - _PELDR_GetModuleHandle of "ntoskrnl.exe", "NTOSKRNL.EXE" and "hal.dll";
- *  - _PELDR_GetProcAddress on each handle of a name NTKERN.VXD registers
- *    (IofCallDriver), one the VMM registers (KeInitializeDpc), one VTD
- *    registers under hal.dll (KeQueryPerformanceCounter), and names no one
- *    registers (KeQueryRuntimeThread; KeFlushWriteBuffer under hal.dll,
- *    which the three systems register under ntoskrnl.exe only): who
- *    registers each is rdc-usb-windows' docs/gap-analysis/wdm9x.csv;
- *  - _PELDR_AddExportTable of a table of one new name, then of a table of
- *    a name already registered (as forwarders to the system's routine) and
- *    a second new name, under each module; the new names and the duplicate
- *    looked up again (the test table's address, the system's, or none);
- *    _PELDR_RemoveExportTable of each table, and the names looked up once
- *    more;
  *  - the Init_Order of WINWDM's own descriptor, as the image holds it;
+ *  - _PELDR_GetModuleHandle of "ntoskrnl.exe", "NTOSKRNL.EXE" and "hal.dll",
+ *    and _PELDR_GetProcAddress on each handle found (a reading at 708fa60
+ *    on 98 Second Edition found no handle for any of the three);
+ *  - _PELDR_LoadModule of WKPRBSYS.SYS (qa/pldrprobe_img.c), which imports
+ *    one name of each VxD that registers names under ntoskrnl.exe or
+ *    hal.dll on all three systems (rdc-usb-windows'
+ *    docs/gap-analysis/wdm9x.csv), and the address each was bound to;
+ *  - _PELDR_AddExportTable of a table of one new name under each of
+ *    ntoskrnl.exe (WkProbeName), hal.dll (KeFlushWriteBuffer, which the
+ *    three systems register under ntoskrnl.exe only) and ndis.sys
+ *    (WkProbeNdisName), and of a table of a name the system has (IofCallDriver
+ *    under ntoskrnl.exe, KeQueryPerformanceCounter under hal.dll, each a
+ *    forwarder to the system's routine) with a second new name;
+ *  - _PELDR_LoadModule of WKPRBIMP.SYS, which imports the three new names
+ *    and the two duplicates: whether it binds, which address each name was
+ *    bound to (the test table's or the system's), and the magic value each
+ *    new name's routine returns when the image calls it; the image freed;
+ *  - _PELDR_RemoveExportTable of each table, then both images loaded again:
+ *    WKPRBIMP.SYS refused or not, WKPRBSYS.SYS bound to the same addresses
+ *    as before or not;
  *  - _PELDR_GetModuleHandle of the WDM drivers the three bases carry in
  *    SYSTEM32\DRIVERS (the USB stack's, PCI.SYS where one exists, the HID,
  *    streaming, audio and WMI ones) and of ndis.sys, with one ndis.sys name
  *    (NdisAllocateMemory) looked up: whether drivers NTKERN.VXD loads are
  *    loaded yet at each point.
+ * The rig puts both test images in the Windows SYSTEM folder, C:\WINDOWS
+ * on the three bases.
  *
  * The services are cdecl with their arguments on the stack (Windows 98
- * DDK, inc/win98/VXDLDR.H: service numbers 8, 0Bh, 0Ch and 0Dh of device
- * 27h); vxd.asm's thunks call them. The export table list argument is 0,
+ * DDK, inc/win98/VXDLDR.H: service numbers 7, 8, 0Ah, 0Bh, 0Ch, 0Dh and 0Eh
+ * of device 27h); vxd.asm's thunks call them. The export table list argument is 0,
  * the system's list, as in that header's declarations.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -56,6 +65,9 @@ ULONG WK_CDECL WkPeldrGetProcAddress(ULONG module, const char *name, ULONG list)
 long WK_CDECL WkPeldrAddExportTable(ULONG *table, const char *module, ULONG functions, ULONG names,
     ULONG ordinalBase, const char **nameList, const USHORT *ordinals, void **addresses, ULONG list);
 long WK_CDECL WkPeldrRemoveExportTable(ULONG table, ULONG list);
+long WK_CDECL WkPeldrLoadModule(ULONG *module, const char *file, ULONG list);
+ULONG WK_CDECL WkPeldrGetEntryPoint(ULONG module);
+long WK_CDECL WkPeldrFreeModule(ULONG module, ULONG list);
 void WK_CDECL WkPeldrProbe(ULONG phase);
 /* vxd.asm's descriptor (VxD_Desc_Block, Windows 98 DDK VMM.H): DDB_Init_Order
  * at offset 14h, after DDB_Next, the SDK version, the device number, the
@@ -118,12 +130,20 @@ static void eol(void)
 
 /* Forwarders for a duplicate name: if the loader takes the test table's
  * address for a name the system already has, a driver bound in the window
- * still reaches the system's routine. */
+ * still reaches the system's routine (its address as WKPRBSYS.SYS was
+ * bound to it). */
 static ULONG ntRoutine, halRoutine;
 static __declspec(naked) void ntForward(void) { __asm { jmp dword ptr [ntRoutine] } }
 static __declspec(naked) void halForward(void) { __asm { jmp dword ptr [halRoutine] } }
-/* The new names' addresses: never called, only compared. */
-static ULONG newMarks[4];
+/* The test names WKPRBIMP.SYS calls, each its own magic value. */
+#define MAGIC_NT 0x57500001UL
+#define MAGIC_HAL 0x57500002UL
+#define MAGIC_NDIS 0x57500003UL
+static ULONG WK_CDECL probeNt(void) { return MAGIC_NT; }
+static ULONG WK_CDECL probeHal(void) { return MAGIC_HAL; }
+static ULONG WK_CDECL probeNdis(void) { return MAGIC_NDIS; }
+/* The second new name of each duplicate table: never called, only listed. */
+static ULONG newMarks[2];
 
 static ULONG module(const char *name)
 {
@@ -158,36 +178,6 @@ static ULONG lookup(ULONG h, const char *moduleName, const char *name, const cha
     return a;
 }
 
-/* What an address found after a registration is: the test table's, the
- * system's as found before, none, or another. */
-static void which(ULONG found, ULONG test, ULONG system)
-{
-    text(found == 0 ? " none" : found == test ? " test-table" : found == system ? " system" : " other");
-}
-
-static void again(const char *moduleName, const char *name, ULONG test, ULONG system, const char *when)
-{
-    ULONG h = WkPeldrGetModuleHandle(moduleName);
-    ULONG a = h ? WkPeldrGetProcAddress(h, name, 0) : 0;
-    head();
-    text("GetProcAddress ");
-    text(when);
-    put(' ');
-    text(moduleName);
-    put(' ');
-    text(name);
-    text(" handle ");
-    hex(h);
-    text(" = ");
-    hex(a);
-    text(" test ");
-    hex(test);
-    text(" system ");
-    hex(system);
-    which(a, test, system);
-    eol();
-}
-
 static long add(ULONG *table, const char *moduleName, const char *what, ULONG count, const char **names,
     const USHORT *ordinals, void **addresses)
 {
@@ -204,6 +194,7 @@ static long add(ULONG *table, const char *moduleName, const char *what, ULONG co
     text(" table ");
     hex(*table);
     eol();
+    if (rc) *table = 0;
     return rc;
 }
 
@@ -220,45 +211,178 @@ static void removeTable(ULONG table, const char *moduleName, const char *what)
     eol();
 }
 
-static const USHORT ord1[1] = { 0 }, ord2[2] = { 0, 1 };
+/* ------------------------------------------------------ the test images */
 
-/* One module's registration questions. The names of each table are in
- * ascending order, as a PE export directory's are. */
-static void registration(const char *moduleName, const char *newName, const char *dupName, const char *newName2,
-    ULONG system, ULONG *mark, void (*forward)(void))
+#define WK_PRB_KEY 0x5750524FUL        /* qa/pldrprobe_img.c */
+typedef long (__stdcall *PRB_ENTRY)(ULONG *out, ULONG key);
+
+static const char sysImage[] = "C:\\WINDOWS\\SYSTEM\\WKPRBSYS.SYS";
+static const char impImage[] = "C:\\WINDOWS\\SYSTEM\\WKPRBIMP.SYS";
+
+/* An image loaded, its entry called with the key, freed. Returns the load's
+ * result; out holds what the entry wrote (zero where it wrote nothing). */
+static long loadRun(const char *file, const char *when, ULONG *out, ULONG count)
 {
-    const char *one[1];
-    const char *two[2];
-    void *oneAddr[1], *twoAddr[2];
-    ULONG t1 = 0, t2 = 0;
-    one[0] = newName;
-    oneAddr[0] = &mark[0];
-    add(&t1, moduleName, newName, 1, one, ord1, oneAddr);
-    again(moduleName, newName, (ULONG)&mark[0], 0, "after-add");
-    if (system) {
-        two[0] = dupName;
-        two[1] = newName2;
-        twoAddr[0] = (void *)forward;
-        twoAddr[1] = &mark[1];
-        add(&t2, moduleName, "duplicate", 2, two, ord2, twoAddr);
-        again(moduleName, dupName, (ULONG)forward, system, "after-add");
-        again(moduleName, newName2, (ULONG)&mark[1], 0, "after-add");
-    } else {
+    ULONG hl = 0, i;
+    PRB_ENTRY entry;
+    long rc;
+    for (i = 0; i < count; ++i) out[i] = 0;
+    rc = WkPeldrLoadModule(&hl, file, 0);
+    head();
+    text("LoadModule ");
+    text(when);
+    put(' ');
+    text(file);
+    text(" rc ");
+    dec(rc);
+    text(" module ");
+    hex(hl);
+    eol();
+    if (rc || !hl) return rc ? rc : -1;
+    entry = (PRB_ENTRY)WkPeldrGetEntryPoint(hl);
+    head();
+    text("GetEntryPoint ");
+    text(when);
+    text(" = ");
+    hex((ULONG)entry);
+    eol();
+    if (entry) entry(out, WK_PRB_KEY);
+    head();
+    text("FreeModule ");
+    text(when);
+    text(" rc ");
+    dec(WkPeldrFreeModule(hl, 0));
+    eol();
+    return 0;
+}
+
+static const char *const sysNames[9] = {
+    "ntoskrnl.exe IofCallDriver (ntkern)", "ntoskrnl.exe KeInitializeDpc (vmm)",
+    "ntoskrnl.exe KeQuerySystemTime (vtd)", "ntoskrnl.exe KeCancelTimer (vwin32)",
+    "ntoskrnl.exe KeSaveFloatingPointState (vmcpd)", "ntoskrnl.exe MmPageEntireDriver (vxdldr)",
+    "hal.dll KfAcquireSpinLock (ntkern)", "hal.dll KeGetCurrentIrql (vmm)",
+    "hal.dll KeQueryPerformanceCounter (vtd)"
+};
+
+/* WKPRBSYS.SYS: one name of each provider, bound or not; before is the
+ * first reading's addresses, to say whether a later one is the same. */
+static void systemNames(const char *when, ULONG *got, const ULONG *before)
+{
+    ULONG i;
+    long rc = loadRun(sysImage, when, got, 9);
+    for (i = 0; i < 9; ++i) {
         head();
-        text("AddExportTable ");
-        text(moduleName);
-        text(" duplicate not asked: ");
-        text(dupName);
-        text(" not found");
+        text("bound ");
+        text(when);
+        put(' ');
+        text(sysNames[i]);
+        text(" = ");
+        if (rc) text("not bound");
+        else hex(got[i]);
+        if (!rc && before) text(got[i] == before[i] ? " same-as-before" : " differs-from-before");
         eol();
     }
-    removeTable(t1, moduleName, newName);
-    if (t2) removeTable(t2, moduleName, "duplicate");
-    again(moduleName, newName, (ULONG)&mark[0], 0, "after-remove");
-    if (system) {
-        again(moduleName, dupName, (ULONG)forward, system, "after-remove");
-        again(moduleName, newName2, (ULONG)&mark[1], 0, "after-remove");
+}
+
+static void testNames(const char *when)
+{
+    ULONG got[8];
+    static const char *const what[5] = {
+        "ntoskrnl.exe WkProbeName", "hal.dll KeFlushWriteBuffer", "ndis.sys WkProbeNdisName",
+        "ntoskrnl.exe IofCallDriver", "hal.dll KeQueryPerformanceCounter"
+    };
+    ULONG test[5], system[5], i;
+    long rc = loadRun(impImage, when, got, 8);
+    test[0] = (ULONG)probeNt;
+    test[1] = (ULONG)probeHal;
+    test[2] = (ULONG)probeNdis;
+    test[3] = (ULONG)ntForward;
+    test[4] = (ULONG)halForward;
+    system[0] = system[1] = system[2] = 0;
+    system[3] = ntRoutine;
+    system[4] = halRoutine;
+    for (i = 0; i < 5; ++i) {
+        head();
+        text("bound ");
+        text(when);
+        put(' ');
+        text(what[i]);
+        text(" = ");
+        if (rc) {
+            text("not bound");
+        } else {
+            hex(got[i]);
+            text(got[i] == test[i] ? " test-table" : got[i] && got[i] == system[i] ? " system" : " other");
+        }
+        eol();
     }
+    if (!rc) {
+        head();
+        text("called ");
+        text(when);
+        text(" WkProbeName ");
+        hex(got[5]);
+        text(got[5] == MAGIC_NT ? " magic" : " not-magic");
+        text(" KeFlushWriteBuffer ");
+        hex(got[6]);
+        text(got[6] == MAGIC_HAL ? " magic" : " not-magic");
+        text(" WkProbeNdisName ");
+        hex(got[7]);
+        text(got[7] == MAGIC_NDIS ? " magic" : " not-magic");
+        eol();
+    }
+}
+
+static const USHORT ord1[1] = { 0 }, ord2[2] = { 0, 1 };
+
+/* The tables, the image bound against them, the tables removed and both
+ * images loaded again. The names of each table are in ascending order, as
+ * a PE export directory's are. */
+static void registration(void)
+{
+    ULONG before[9], after[9];
+    ULONG tNt = 0, tHal = 0, tNdis = 0, dNt = 0, dHal = 0;
+    const char *nNt[1], *nHal[1], *nNdis[1], *dupNt[2], *dupHal[2];
+    void *aNt[1], *aHal[1], *aNdis[1], *aDupNt[2], *aDupHal[2];
+    systemNames("before", before, 0);
+    ntRoutine = before[0];
+    halRoutine = before[8];
+    nNt[0] = "WkProbeName";
+    aNt[0] = (void *)probeNt;
+    nHal[0] = "KeFlushWriteBuffer";
+    aHal[0] = (void *)probeHal;
+    nNdis[0] = "WkProbeNdisName";
+    aNdis[0] = (void *)probeNdis;
+    add(&tNt, "ntoskrnl.exe", "WkProbeName", 1, nNt, ord1, aNt);
+    add(&tHal, "hal.dll", "KeFlushWriteBuffer", 1, nHal, ord1, aHal);
+    add(&tNdis, "ndis.sys", "WkProbeNdisName", 1, nNdis, ord1, aNdis);
+    if (ntRoutine) {
+        dupNt[0] = "IofCallDriver";
+        dupNt[1] = "WkProbeName2";
+        aDupNt[0] = (void *)ntForward;
+        aDupNt[1] = &newMarks[0];
+        add(&dNt, "ntoskrnl.exe", "duplicate IofCallDriver and WkProbeName2", 2, dupNt, ord2, aDupNt);
+    }
+    if (halRoutine) {
+        dupHal[0] = "KeQueryPerformanceCounter";
+        dupHal[1] = "WkProbeHalName";
+        aDupHal[0] = (void *)halForward;
+        aDupHal[1] = &newMarks[1];
+        add(&dHal, "hal.dll", "duplicate KeQueryPerformanceCounter and WkProbeHalName", 2, dupHal, ord2, aDupHal);
+    }
+    if (!ntRoutine || !halRoutine) {
+        head();
+        text("AddExportTable duplicate not asked where the system name was not bound before");
+        eol();
+    }
+    testNames("after-add");
+    removeTable(tNt, "ntoskrnl.exe", "WkProbeName");
+    removeTable(tHal, "hal.dll", "KeFlushWriteBuffer");
+    removeTable(tNdis, "ndis.sys", "WkProbeNdisName");
+    if (dNt) removeTable(dNt, "ntoskrnl.exe", "duplicate");
+    if (dHal) removeTable(dHal, "hal.dll", "duplicate");
+    testNames("after-remove");
+    systemNames("after-remove", after, before);
 }
 
 /* The WDM drivers the 98 first edition, Second Edition and Millennium
@@ -293,19 +417,13 @@ void WK_CDECL WkPeldrProbe(ULONG phase)
     nt = module("ntoskrnl.exe");
     ntUpper = module("NTOSKRNL.EXE");
     hal = module("hal.dll");
-    ntRoutine = lookup(nt, "ntoskrnl.exe", "IofCallDriver", "ntkern");
+    lookup(nt, "ntoskrnl.exe", "IofCallDriver", "ntkern");
     lookup(nt, "ntoskrnl.exe", "KeInitializeDpc", "vmm");
-    lookup(nt, "ntoskrnl.exe", "KeFlushWriteBuffer", "ntkern");
     lookup(nt, "ntoskrnl.exe", "KeQueryRuntimeThread", "none");
-    lookup(nt, "ntoskrnl.exe", "KeQueryPerformanceCounter", "none under ntoskrnl.exe");
     lookup(ntUpper, "NTOSKRNL.EXE", "IofCallDriver", "ntkern");
-    halRoutine = lookup(hal, "hal.dll", "KeQueryPerformanceCounter", "vtd");
+    lookup(hal, "hal.dll", "KeQueryPerformanceCounter", "vtd");
     lookup(hal, "hal.dll", "KeFlushWriteBuffer", "none under hal.dll");
-    lookup(hal, "hal.dll", "IofCallDriver", "none under hal.dll");
-    registration("ntoskrnl.exe", "WkProbeName", "IofCallDriver", "WkProbeName2", ntRoutine, &newMarks[0],
-        ntForward);
-    registration("hal.dll", "KeFlushWriteBuffer", "KeQueryPerformanceCounter", "WkProbeHalName", halRoutine,
-        &newMarks[2], halForward);
+    registration();
     loaded();
     module("ntoskrnl.exe");
     module("hal.dll");

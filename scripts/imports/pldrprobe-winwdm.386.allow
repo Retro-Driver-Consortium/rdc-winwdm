@@ -1,7 +1,7 @@
 # pldrprobe/WINWDM.386 (make pldrprobe): the services of the VMM and of other VxDs it calls by int 20h,
 # vxd-DDDD!SSSS (scripts/imports/README.md); notes from the comments beside each call in src/kernel/*.asm.
 # The image differs from build/WINWDM.386 in the WK_PELDR_PROBE lines of vxd.asm and in qa/pldrprobe.c,
-# the probe of design record 0039, step 0: the rows are those of winwdm.386.allow and the four services
+# the probe of design record 0039, step 0: the rows are those of winwdm.386.allow and the seven services
 # of VXDLDR (device 27h) the probe calls (Windows 98 DDK, inc/win98/VXDLDR.H).
 # Whether each VMM version has each service is not read by this check (README.md here).
 
@@ -57,10 +57,13 @@ vxd-0003!0004   VPICD_Phys_EOI
 vxd-0003!0008   VPICD_Physically_Mask
 vxd-0003!0009   VPICD_Physically_Unmask
 vxd-0003!0011   VPICD_Force_Default_Behavior
+vxd-0027!0007   _PELDR_LoadModule (the probe)
 vxd-0027!0008   _PELDR_GetModuleHandle (the probe of design record 0039, step 0)
+vxd-0027!000a   _PELDR_GetEntryPoint (the probe)
 vxd-0027!000b   _PELDR_GetProcAddress (the probe)
 vxd-0027!000c   _PELDR_AddExportTable (the probe)
 vxd-0027!000d   _PELDR_RemoveExportTable (the probe)
+vxd-0027!000e   _PELDR_FreeModule (the probe)
 vxd-002a!0013   _VWIN32_CreateRing0Thread, VWIN32's twentieth
 vxd-0033!0002   _CONFIGMG_Locate_DevNode
 vxd-0033!0003   _CONFIGMG_Get_Parent
