@@ -34,6 +34,10 @@ Each altered copy changes one line of a header in a copy of the sources, builds 
 | NT: `portcls.sys` taken as file-first | `hpure_test` | 1 of 68 |
 | NT: the importing image's folder read from its first 200 characters only | `hpure_test` | 3 of 68 |
 
+## 2a. Windows 3.1 and Windows for Workgroups 3.11, host only
+
+A short note, added with the Windows 3.x host. On VMM 3.x no file is read after the start (design record 0009, section 3.5), so `usbd.sys` is found only where a `Preload` key named it and it is in `SYSTEM` (`docs/using/win3x-driver-host.md`). `vmm_tree31_test` gained a case: the folders `WkLibFolders` lists for an import of `usbd.sys`, built by `WkLibSystemFolder` over the Windows folder, open nothing when no `Preload` key names the file, and, once one names `USBD.SYS`, the file is read once at the start, `SYSTEM32\DRIVERS` opens nothing and `SYSTEM` opens the image read at the start, its size 6144, and after its close opens nothing again. The case does not run the library's load or link its names. Run with the build host's GCC under WSL as `src/mk/w3x.mk` builds it: "PASS: 557 checks" (544 before the case). Three altered copies, each in a copy of the sources, each failed the new case: `usbd.sys` not given `SYSTEM` (2 of 556 failed), the images of the start read from `SYSTEM32` (44 of 535), the `Preload` keys not read (47 of 234). No reading on Windows 3.x.
+
 ## 3. Not read
 
 The guest readings of record 0024, section 5: on NT 4.0 and 3.51 a hosted driver importing `usbd.sys` with rdc-usb-windows' file in `System32\Drivers` and with none; on Windows 95 OSR2 the same with the file in `SYSTEM32\DRIVERS` and with none; on Windows 95 OSR2 with the USB supplement its own `USBD.SYS` with the `ntpnp.sys` names. None is taken; each waits for the combined guest round.
