@@ -789,6 +789,60 @@ class Build:
         # (design record 0042, section 4.6).
         self.run('mkw120sys-image', [sys.executable, '-I', '-B',
                  os.path.join(self.src, 'installer', 'mkw120sys.py'), '--out', out, '--check-image', path])
+        self.group_w120stub()
+
+    def wkw120stub_aliases(self, usb):
+        # The usbd cdecl and decorated names, connected as the NDIS 5.1
+        # stub's aliases are (COFF weak aliases, without /alternatename), from
+        # the generated file's import-alias comments.
+        with open(os.path.join(self.src, 'w120', 'wkw120stubsys.c'), encoding='ascii') as f:
+            aliases = re.findall(r'/\* import-alias: (\S+) (\S+) \*/', f.read())
+        # The supplement's private exports: their .def entries name the
+        # decorated stdcall symbols, so WKW120.lib's import symbols are the
+        # undecorated __imp_Name, which the stub's cdecl declarations reach
+        # through these aliases (record 0042, section 4.9).
+        aliases += [('__imp__' + n, '__imp_' + n) for n in
+                    ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
+        strings = bytearray(b'\0\0\0\0')
+        symbols = bytearray()
+        def symbol(name, storage, aux):
+            offset = len(strings)
+            strings.extend(name.encode('ascii') + b'\0')
+            return struct.pack('<IIIhHBB', 0, offset, 0, 0, 0, storage, aux)
+        for local, target in aliases:
+            if not usb and 'USBD_' in target:
+                continue
+            index = len(symbols) // 18
+            symbols.extend(symbol(local, 105, 1))
+            symbols.extend(struct.pack('<II10x', index + 2, 3))
+            symbols.extend(symbol(target, 2, 0))
+        struct.pack_into('<I', strings, 0, len(strings))
+        header = struct.pack('<HHIIIHH', 0x14c, 0, 0, 20, len(symbols) // 18, 0, 0)
+        path = os.path.join(self.obj, 'W120', 'wkw120stubaliases' + ('u' if usb else '') + '.obj')
+        with open(path, 'wb') as f:
+            f.write(header + symbols + strings)
+        return path
+
+    def group_w120stub(self):
+        """The Windows 2000 loader stubs (design record 0039, sections 3.2 and
+        3.4): WKW120L.SYS (no usbd.sys) and WKW120U.SYS (-DWKW120_USBD). The
+        generated import tables are tracked; the build never regenerates them.
+        Each links the binder, the stub, and the import library of WKW120.SYS
+        (its .def's -implib), the U build usbd.lib as well."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
+        shared = [self.cc('W120/pebind120', 'kernel/pebind.c', self.ddk())]
+        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD'])):
+            objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
+                    self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
+            objs.append(self.wkw120stub_aliases(suffix == 'u'))
+            libs = [os.path.join(self.out, 'W120', 'WKW120.lib'),
+                    os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib'),
+                    os.path.join(self.w2k, 'libfre', 'i386', 'hal.lib')]
+            if suffix == 'u':
+                libs.append(os.path.join(self.w2k, 'libfre', 'i386', 'usbd.lib'))
+            self.check_compiled()
+            self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,

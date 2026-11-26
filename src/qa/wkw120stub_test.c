@@ -1,0 +1,597 @@
+/* Host test of the Windows 2000 WDM 1.20 loader stub over a fake 2000 (design
+ * record 0039, section 8; design record 0042, sections 4.1 and 4.5): the Safe
+ * Mode rule, the option read, the supplement's private interfaces in order and
+ * a failed initialization ending DriverEntry with nothing mapped, the resolver
+ * order, a refused bind naming the import, the target's DriverEntry failure
+ * freeing the mapping, the unload wrap, two driver objects' state apart and a
+ * reload mapping afresh.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <assert.h>
+#include "../w120/wkw120stub.c"
+
+static int checks, failures;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* ------------------------------------------------------------------ */
+/* The fake 2000                                                       */
+/* ------------------------------------------------------------------ */
+
+static int allocations;
+static PUCHAR imageBuffer;
+
+PVOID ExAllocatePoolWithTag(ULONG type, size_t n, ULONG tag)
+{
+    PVOID p;
+    (void)type; (void)tag;
+    p = calloc(1, n);
+    if (p) ++allocations;
+    return p;
+}
+VOID ExFreePool(PVOID p)
+{
+    if (p == imageBuffer) imageBuffer = NULL;
+    --allocations;
+    free(p);
+}
+
+/* The registry's WdmApproximate (design record 0042, section 4.1), read by
+ * ZwOpenKey and ZwQueryValueKey: its type, data length and first four bytes,
+ * and whether the key and the value are present. */
+static ULONG optType = REG_DWORD;
+static ULONG optDataLength = 4;
+static UCHAR optData[4] = { 1, 0, 0, 0 };
+static int optPresent = 1;
+static int optKeyPresent = 1;
+
+/* The kernel's Safe Mode pointer and the word it points at. */
+static ULONG initSafeBootModeValue;
+PULONG InitSafeBootMode = &initSafeBootModeValue;
+
+/* The supplement's private exports, recording the order they are called. */
+static PVOID setLookupArg;
+static ULONG setOptionsArg;
+static int setLookupSeq, setOptionsSeq, initSeq, seq;
+static NTSTATUS initStatus = STATUS_SUCCESS;
+static int supplementFrozen;            /* the supplement's setting: 0 not yet, 1 off, 2 on */
+NTSTATUS WkW120Initialize(void)
+{
+    initSeq = ++seq;
+    if (!supplementFrozen && initStatus == STATUS_SUCCESS) supplementFrozen = setOptionsArg ? 2 : 1;
+    return initStatus;
+}
+VOID WkW120SetSystemLookup(PVOID routine) { setLookupArg = routine; setLookupSeq = ++seq; }
+VOID WkW120SetOptions(ULONG options) { setOptionsArg = options; setOptionsSeq = ++seq; }
+
+/* The supplement's lookup as the stub reaches it through its override
+ * table: an option name answered only with the option in force in the
+ * supplement, which froze the setting at its first initialization. */
+static PVOID supplementLookup(PUNICODE_STRING u)
+{
+    static const WCHAR cm[] = L"CmRegisterCallback";
+    size_t n = u->Length / sizeof(WCHAR);
+    if (n == (sizeof(cm) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, cm, n))
+        return supplementFrozen == 2 ? (PVOID)0x9101 : NULL;
+    return NULL;
+}
+
+/* The generated tables, cut to the names the checks name. */
+const WKPB_ENTRY Wk120Overrides[] = {
+    { "IoIsWdmVersionAvailable", (PVOID)0x8001 },
+    { "IoStartPacket", (PVOID)0x8002 },
+    { "MmGetSystemRoutineAddress", (PVOID)supplementLookup },
+    { 0, 0 }
+};
+const unsigned long Wk120OverrideCount = 3;
+const WKPB_ENTRY Wk120Supplement[] = {
+    { "ExVerifySuite", (PVOID)0x9001 },
+    { 0, 0 }
+};
+const unsigned long Wk120SupplementCount = 1;
+const WKPB_ENTRY Wk120Option[] = {
+    { "CmRegisterCallback", (PVOID)0x9101 },
+    { 0, 0 }
+};
+const unsigned long Wk120OptionCount = 1;
+
+/* The system's lookup as 2000 has it: a name it lacks that sorts before
+ * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
+static int systemLookups, systemFaults;
+PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
+{
+    static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
+    static const WCHAR dbgPrint[] = L"DbgPrint";
+    static const WCHAR first[] = L"ExAcquireFastMutex";
+    size_t n = u->Length / sizeof(WCHAR), i;
+    ++systemLookups;
+    if (n == (sizeof(ioCreateDevice) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, ioCreateDevice, n))
+        return (PVOID)0x1234;
+    if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
+        return (PVOID)0x1300;
+    for (i = 0; i < n && first[i] && u->Buffer[i] == first[i]; ++i)
+        ;
+    if (i < n ? first[i] && u->Buffer[i] < first[i] : first[i] != 0) {
+        ++systemFaults;
+        return (PVOID)0xDEAD;
+    }
+    return NULL;
+}
+
+static char lastDbg[256];
+static int dbgCalls;
+ULONG DbgPrint(const char *fmt, ...)
+{
+    va_list ap;
+    ++dbgCalls;
+    va_start(ap, fmt);
+    vsnprintf(lastDbg, sizeof(lastDbg), fmt, ap);
+    va_end(ap);
+    return 0;
+}
+
+static WCHAR imageName[] = L"adopted.sys";
+static unsigned char fileBytes[0x200];
+static ULONG fileSize = sizeof(fileBytes);
+static int registryOpened;
+
+static int uHas(PUNICODE_STRING u, const WCHAR *needle)
+{
+    size_t n = u->Length / sizeof(WCHAR), m = wcslen(needle), i, j;
+    if (n < m) return 0;
+    for (i = 0; i + m <= n; ++i) {
+        for (j = 0; j < m; ++j)
+            if (u->Buffer[i + j] != needle[j]) break;
+        if (j == m) return 1;
+    }
+    return 0;
+}
+
+NTSTATUS ZwOpenKey(PHANDLE key, ULONG access, POBJECT_ATTRIBUTES oa)
+{
+    (void)access;
+    if (oa->ObjectName && uHas(oa->ObjectName, L"WdmKit")) {
+        if (!optKeyPresent) return STATUS_OBJECT_NAME_NOT_FOUND;
+    } else {
+        ++registryOpened;
+    }
+    *key = (HANDLE)0x1;
+    return STATUS_SUCCESS;
+}
+NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, ULONG cls, PVOID info, ULONG bytes, PULONG result)
+{
+    KEY_VALUE_PARTIAL_INFORMATION *k = info;
+    (void)key;
+    if (cls != KeyValuePartialInformation) return STATUS_UNSUCCESSFUL;
+    if (uHas(value, L"WdmApproximate")) {
+        if (!optPresent) return STATUS_OBJECT_NAME_NOT_FOUND;
+        k->TitleIndex = 0;
+        k->Type = optType;
+        k->DataLength = optDataLength;
+        memcpy(k->Data, optData, optDataLength < 4 ? optDataLength : 4);
+        *result = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + (optDataLength < 4 ? optDataLength : 4);
+        return STATUS_SUCCESS;
+    }
+    {
+        ULONG dataLen = (ULONG)(wcslen(imageName) + 1) * (ULONG)sizeof(WCHAR);
+        if (bytes < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen) return STATUS_UNSUCCESSFUL;
+        k->TitleIndex = 0;
+        k->Type = REG_SZ;
+        k->DataLength = dataLen;
+        memcpy(k->Data, imageName, dataLen);
+        *result = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + dataLen;
+        return STATUS_SUCCESS;
+    }
+}
+NTSTATUS ZwCreateFile(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK io,
+    PLARGE_INTEGER sz, ULONG attrs, ULONG share, ULONG disp, ULONG create, PVOID ea, ULONG opts)
+{
+    (void)access; (void)oa; (void)sz; (void)attrs; (void)share; (void)disp; (void)create; (void)ea; (void)opts;
+    *handle = (HANDLE)0x2;
+    io->Status = STATUS_SUCCESS;
+    io->Information = 0;
+    return STATUS_SUCCESS;
+}
+NTSTATUS ZwQueryInformationFile(HANDLE h, PIO_STATUS_BLOCK io, PVOID info, ULONG bytes, ULONG cls)
+{
+    FILE_STANDARD_INFORMATION *f = info;
+    (void)h; (void)io; (void)bytes;
+    if (cls != FileStandardInformation) return STATUS_UNSUCCESSFUL;
+    f->EndOfFile.LowPart = fileSize;
+    f->EndOfFile.HighPart = 0;
+    return STATUS_SUCCESS;
+}
+NTSTATUS ZwReadFile(HANDLE h, HANDLE ev, PVOID apc, PVOID ctx, PIO_STATUS_BLOCK io, PVOID buffer,
+    ULONG bytes, PLARGE_INTEGER off, PULONG key)
+{
+    ULONG n = bytes < fileSize ? bytes : fileSize;
+    (void)h; (void)ev; (void)apc; (void)ctx; (void)off; (void)key;
+    memcpy(buffer, fileBytes, n);
+    io->Status = STATUS_SUCCESS;
+    io->Information = n;
+    return STATUS_SUCCESS;
+}
+NTSTATUS ZwClose(HANDLE h) { (void)h; return STATUS_SUCCESS; }
+VOID RtlInitUnicodeString(PUNICODE_STRING u, PCWSTR s)
+{
+    size_t n = wcslen(s);
+    u->Buffer = (PWSTR)s;
+    u->Length = (USHORT)(n * sizeof(WCHAR));
+    u->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
+}
+
+/* The binder, cut to what DriverEntry needs: the image size and the entry
+ * RVA, which the test names through Wk120TestEntryRva so that the stub's
+ * entry hook calls the fake target below rather than code in the buffer. */
+static NTSTATUS targetStatus = STATUS_SUCCESS;
+static int targetCalls;
+static VOID (*targetUnload)(PDRIVER_OBJECT);
+static int targetUnloadCalls;
+static int bindResult = WKPB_OK;
+static char bindModule[64], bindName[128];
+static unsigned bindOrdinal;
+
+NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
+{
+    (void)path;
+    ++targetCalls;
+    if (targetUnload) d->DriverUnload = targetUnload;
+    return targetStatus;
+}
+static VOID targetUnloadFn(PDRIVER_OBJECT d) { (void)d; ++targetUnloadCalls; }
+
+static void copyCut(char *to, size_t room, const char *from)
+{
+    size_t i = 0;
+    if (from)
+        for (; from[i] && i + 1 < room; ++i) to[i] = from[i];
+    to[i] = 0;
+}
+
+unsigned long WkPbImageSize(const unsigned char *file, unsigned long fileSize)
+{
+    (void)file;
+    return fileSize ? 0x1000 : 0;
+}
+static unsigned bindCount;
+static int bindOption;                  /* the option table given to the binder */
+int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *image,
+    unsigned long imageSize, unsigned long imageBase, const WKPB_RESOLVER *resolvers, unsigned count,
+    WKPB_RESULT *result)
+{
+    (void)file; (void)fileSize; (void)imageSize; (void)imageBase;
+    bindCount = count;
+    bindOption = count == 4 && resolvers[3].Table == Wk120Option;
+    imageBuffer = image;
+    result->Status = bindResult;
+    result->ImageSize = 0x1000;
+    result->EntryRva = Wk120TestEntryRva;
+    result->Module[0] = result->Name[0] = 0;
+    result->Ordinal = 0;
+    if (bindResult == WKPB_UNRESOLVED) {
+        copyCut(result->Module, sizeof(result->Module), bindModule);
+        copyCut(result->Name, sizeof(result->Name), bindName);
+        result->Ordinal = bindOrdinal;
+    }
+    return bindResult;
+}
+
+/* The driver object extensions, one state per (driver object, id); a second
+ * allocation for one id answers the real collision, and a destroyed driver
+ * object's extensions are freed. */
+#define EXT_SLOTS 8
+static PDRIVER_OBJECT extObjects[EXT_SLOTS];
+static void *extIds[EXT_SLOTS];
+static void *extState[EXT_SLOTS];
+static int extCount;
+NTSTATUS IoAllocateDriverObjectExtension(PDRIVER_OBJECT d, PVOID id, ULONG size, PVOID *out)
+{
+    int i;
+    for (i = 0; i < extCount; ++i)
+        if (extObjects[i] == d && extIds[i] == id)
+            return STATUS_OBJECT_NAME_COLLISION;
+    if (extCount >= EXT_SLOTS) return STATUS_INSUFFICIENT_RESOURCES;
+    extObjects[extCount] = d;
+    extIds[extCount] = id;
+    extState[extCount] = calloc(1, size);
+    ++extCount;
+    *out = extState[extCount - 1];
+    return STATUS_SUCCESS;
+}
+PVOID IoGetDriverObjectExtension(PDRIVER_OBJECT d, PVOID id)
+{
+    int i;
+    for (i = 0; i < extCount; ++i)
+        if (extObjects[i] == d && extIds[i] == id) return extState[i];
+    return NULL;
+}
+static void clearExtensions(void)
+{
+    int i;
+    for (i = 0; i < extCount; ++i) free(extState[i]);
+    extCount = 0;
+}
+static void destroyDriverObject(PDRIVER_OBJECT d)
+{
+    int i, j = 0;
+    for (i = 0; i < extCount; ++i) {
+        if (extObjects[i] == d) {
+            free(extState[i]);
+        } else {
+            extObjects[j] = extObjects[i];
+            extIds[j] = extIds[i];
+            extState[j] = extState[i];
+            ++j;
+        }
+    }
+    extCount = j;
+}
+
+/* ------------------------------------------------------------------ */
+/* The checks                                                          */
+/* ------------------------------------------------------------------ */
+
+static void resolverCases(void)
+{
+    WKPB_RESOLVER r[5];
+    unsigned n;
+    puts("resolver_order_override_system_supplement_and_none_refused");
+    n = Wk120Resolvers(r, 1);
+    CHECK(n == 4);
+    CHECK(r[3].Module && !strcmp(r[3].Module, "ntoskrnl.exe") && r[3].Table == Wk120Option && r[3].Count == Wk120OptionCount);
+    /* Without the option the option names are no resolver's. */
+    n = Wk120Resolvers(r, 0);
+    CHECK(n == 3);
+    CHECK(r[0].Module && !strcmp(r[0].Module, "ntoskrnl.exe") && r[0].Table == Wk120Overrides && r[0].Count == Wk120OverrideCount);
+    CHECK(r[1].Callback == kernelAddress && !r[1].Table && !r[1].Module);
+    CHECK(r[2].Module && !strcmp(r[2].Module, "ntoskrnl.exe") && r[2].Table == Wk120Supplement && r[2].Count == Wk120SupplementCount);
+    /* An override name answered by the supplement though the system has it. */
+    CHECK(!strcmp(Wk120Overrides[1].Name, "IoStartPacket") && Wk120Overrides[1].Address == (PVOID)0x8002);
+    /* A supplement name absent from the system. */
+    CHECK(!strcmp(Wk120Supplement[0].Name, "ExVerifySuite") && Wk120Supplement[0].Address == (PVOID)0x9001);
+    /* A system name, and a none name answering NULL. */
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoCreateDevice", 0) == (PVOID)0x1234);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "NoneName", 0) == NULL);
+    CHECK(kernelAddress(NULL, "other.dll", "IoCreateDevice", 0) == NULL);
+    /* Below hal.dll's first name, only a name every 2000 catalog has is
+     * asked: CmRegisterCallback answers NULL without asking the system. */
+    systemLookups = systemFaults = 0;
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "CmRegisterCallback", 0) == NULL && systemLookups == 0);
+    CHECK(kernelAddress(NULL, "hal.dll", "AbsentName", 0) == NULL && systemLookups == 0);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "DbgPrint", 0) == (PVOID)0x1300 && systemLookups == 1);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "ExAcquireFastMutex", 0) == NULL && systemLookups == 2);
+    CHECK(systemFaults == 0);
+}
+
+static DRIVER_OBJECT object;
+static UNICODE_STRING path;
+
+static void fresh(void)
+{
+    memset(&object, 0, sizeof(object));
+    RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\Services\\adopted");
+    imageBuffer = NULL;
+    targetStatus = STATUS_SUCCESS;
+    targetCalls = 0;
+    targetUnload = NULL;
+    targetUnloadCalls = 0;
+    bindResult = WKPB_OK;
+    bindModule[0] = bindName[0] = 0;
+    bindOrdinal = 0;
+    setLookupArg = NULL;
+    setOptionsArg = 99;
+    setLookupSeq = setOptionsSeq = initSeq = 0;
+    seq = 0;
+    initStatus = STATUS_SUCCESS;
+    optType = REG_DWORD;
+    optDataLength = 4;
+    optData[0] = 1; optData[1] = optData[2] = optData[3] = 0;
+    optPresent = 1;
+    optKeyPresent = 1;
+    *InitSafeBootMode = 0;
+    dbgCalls = 0;
+    lastDbg[0] = 0;
+    registryOpened = 0;
+    Wk120TestEntryRva = 0x1000;
+    supplementFrozen = 0;
+    clearExtensions();
+}
+
+static void dropMapping(void)
+{
+    CHECK(imageBuffer != NULL);
+    ExFreePool(imageBuffer);
+    CHECK(imageBuffer == NULL);
+}
+
+static void optionAndSafeModeCases(void)
+{
+    int before = allocations;
+    puts("option_read_and_safe_mode_turn_it_off");
+    fresh();
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(setOptionsArg == 1 && targetCalls == 1);
+    CHECK(bindCount == 4 && bindOption);  /* the option names bound with it */
+    CHECK(setLookupSeq && setLookupSeq < setOptionsSeq && setOptionsSeq < initSeq);
+    CHECK(setLookupArg == (PVOID)MmGetSystemRoutineAddress);
+    CHECK(object.DriverUnload == NULL && imageBuffer != NULL && !targetUnloadCalls);
+    dropMapping();
+    /* A REG_DWORD 0 off. */
+    fresh(); optData[0] = 0;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 3 && !bindOption);
+    dropMapping();
+    /* A REG_DWORD 2 off. */
+    fresh(); optData[0] = 2;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* A REG_SZ off. */
+    fresh(); optType = REG_SZ; optDataLength = 4;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* A REG_BINARY of four bytes off, though its bytes read 1. */
+    fresh(); optType = REG_BINARY; optDataLength = 4;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* An absent value off. */
+    fresh(); optPresent = 0;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* An absent key off. */
+    fresh(); optKeyPresent = 0;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    dropMapping();
+    /* Safe Mode turns the option off whatever the setting. */
+    fresh(); *InitSafeBootMode = 1;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 3 && !bindOption);
+    dropMapping();
+    CHECK(allocations == before);
+}
+
+static void initializeFailureCases(void)
+{
+    int before = allocations;
+    puts("initialize_failure_ends_driver_entry_with_nothing_mapped");
+    fresh();
+    initStatus = STATUS_UNSUCCESSFUL;
+    CHECK(DriverEntry(&object, &path) == STATUS_UNSUCCESSFUL);
+    CHECK(registryOpened == 0 && allocations == before && imageBuffer == NULL);
+    CHECK(setLookupSeq && setLookupSeq < setOptionsSeq && setOptionsSeq < initSeq);
+}
+
+static void bindRefusedCases(void)
+{
+    int before = allocations;
+    puts("a_name_no_resolver_answers_is_refused_naming_it");
+    fresh();
+    bindResult = WKPB_UNRESOLVED;
+    strcpy(bindModule, "ntoskrnl.exe");
+    strcpy(bindName, "NoneName");
+    CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD);
+    CHECK(strstr(lastDbg, "NoneName") != NULL && strstr(lastDbg, "ntoskrnl.exe") != NULL);
+    CHECK(allocations == before && imageBuffer == NULL);
+}
+
+static void targetFailureCases(void)
+{
+    int before = allocations;
+    puts("target_driver_entry_failure_frees_the_mapping");
+    fresh();
+    targetStatus = STATUS_UNSUCCESSFUL;
+    CHECK(DriverEntry(&object, &path) == STATUS_UNSUCCESSFUL);
+    CHECK(allocations == before && imageBuffer == NULL);
+    CHECK(object.DriverUnload == NULL);
+}
+
+static void unloadCases(void)
+{
+    int before = allocations;
+    puts("unload_wrap_calls_the_target_then_frees_the_mapping");
+    fresh();
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverUnload != NULL && object.DriverUnload != targetUnloadFn);
+    CHECK(imageBuffer != NULL && targetUnloadCalls == 0);
+    object.DriverUnload(&object);
+    CHECK(targetUnloadCalls == 1 && imageBuffer == NULL);
+    /* A NULL unload stays NULL and the mapping is kept. */
+    fresh();
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverUnload == NULL && imageBuffer != NULL);
+    CHECK(allocations != before);       /* the mapping is still held */
+    ExFreePool(imageBuffer); imageBuffer = NULL;
+    CHECK(allocations == before);
+}
+
+static void twoDriverObjectsCases(void)
+{
+    DRIVER_OBJECT other;
+    int before = allocations;
+    puts("two_driver_objects_keep_their_state_apart");
+    fresh();
+    targetUnload = targetUnloadFn;
+    memset(&other, 0, sizeof(other));
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS);
+    /* Both share the stub's unload; each keeps its own extension and mapping. */
+    CHECK(object.DriverUnload != NULL && other.DriverUnload == object.DriverUnload);
+    CHECK(IoGetDriverObjectExtension(&object, &Wk120ExtensionId) !=
+          IoGetDriverObjectExtension(&other, &Wk120ExtensionId));
+    CHECK(allocations == before + 2);
+    /* Unloading one leaves the other's mapping in place. */
+    other.DriverUnload(&other);
+    CHECK(allocations == before + 1);
+    object.DriverUnload(&object);
+    CHECK(allocations == before);
+}
+
+/* Two adopted drivers sharing one supplement: the second binds by the
+ * setting the supplement froze at the first's load, whatever the registry
+ * says by then, both ways. */
+static void frozenOptionCases(void)
+{
+    DRIVER_OBJECT other;
+    puts("a_later_load_binds_by_the_supplements_frozen_option");
+    fresh();                                /* the option on at the first load */
+    targetUnload = targetUnloadFn;
+    memset(&other, 0, sizeof(other));
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && supplementFrozen == 2 && bindOption);
+    optData[0] = 0;                         /* turned off before the second */
+    CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 4 && bindOption);    /* still in force: bound */
+    other.DriverUnload(&other);
+    object.DriverUnload(&object);
+    destroyDriverObject(&other);
+    destroyDriverObject(&object);
+    fresh();                                /* the option off at the first load */
+    targetUnload = targetUnloadFn;
+    optData[0] = 0;
+    memset(&other, 0, sizeof(other));
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && supplementFrozen == 1 && !bindOption);
+    optData[0] = 1;                         /* turned on before the second */
+    CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS && setOptionsArg == 1);
+    CHECK(bindCount == 3 && !bindOption);   /* not in force: not bound */
+    other.DriverUnload(&other);
+    object.DriverUnload(&object);
+    destroyDriverObject(&other);
+    destroyDriverObject(&object);
+}
+
+static void reloadCases(void)
+{
+    puts("a_later_start_maps_afresh");
+    fresh();
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    object.DriverUnload(&object);
+    destroyDriverObject(&object);        /* the system destroys the driver object */
+    targetCalls = 0;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(targetCalls == 1 && imageBuffer != NULL);
+    object.DriverUnload(&object);
+    CHECK(imageBuffer == NULL);
+}
+
+int main(void)
+{
+    resolverCases();
+    optionAndSafeModeCases();
+    initializeFailureCases();
+    bindRefusedCases();
+    targetFailureCases();
+    unloadCases();
+    twoDriverObjectsCases();
+    frozenOptionCases();
+    reloadCases();
+    CHECK(allocations == 0);
+    if (failures) { printf("wkw120stub_test: %d checks, %d failures\n", checks, failures); return 1; }
+    printf("wkw120stub_test: %d checks passed\n", checks);
+    return 0;
+}

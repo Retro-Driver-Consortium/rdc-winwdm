@@ -14,14 +14,16 @@ writes, into build/W120/:
   wkw120.def      the export directory: each name as Name=W120X_<Name>, the
                   private exports WkW120Initialize, WkW120SetOptions,
                   WkW120SetRegistered and WkW120SetSystemLookup by their
-                  decorated names
-  wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx)
-                  that WkW120Initialize fills _W120Target from (Form 1 a form
-                  of wkw120.c, Form 0 a name looked up in the portable export
-                  tables, Form 2 no form but the approximation; Approx bit 1
-                  the approximation of wkw120opt.c serving the 98 family, bit
-                  2 an option name on 2000), the count, and whether the 2000
-                  opted-in set is complete
+                  decorated names, and no ordinals, so that the 2000 stub's
+                  import library binds every name by name
+  wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx,
+                  Override) that WkW120Initialize fills _W120Target from
+                  (Form 1 a form of wkw120.c, Form 0 a name looked up in the
+                  portable export tables, Form 2 no form but the
+                  approximation; Approx bit 1 the approximation of
+                  wkw120opt.c serving the 98 family, bit 2 an option name on
+                  2000; Override a name of the 2000 stub's override set), the
+                  count, and whether the 2000 opted-in set is complete
   wkw120-sets.txt the binding sets of design record 0042, section 4.6: per
                   system, each name bound by default and with the option,
                   and its implementation, and whether the opted-in set is
@@ -38,8 +40,11 @@ The names recorded none on a system with an approximation (native.csv's
 Approx, src/kernel/wkw120opt.c) are exported too (design record 0042,
 section 4.3), and so is the level name IoIsWdmVersionAvailable (section
 4.2). The names the 2000 override groups of design record 0041, section
-4.4, give on 2000 alone have no 2000 form in this step: they are exported
-for their 98-family approximation only, not marked In2000.
+4.4, give on 2000 alone are forms of wkw120.c answered on 2000, marked
+In2000, and served on the 98 family by their approximation; they and the
+override names native.csv does not carry (present on 2000) are exported
+for the 2000 stub's override table, marked Override, the latter never in
+the VxD's 98-family list.
 Every Over name of an exported name must be in the common set.
 
 The binding sets are checked as they are written: every name of every set
@@ -93,11 +98,24 @@ HELD98 = frozenset(("KeReadStateEvent", "KeRemoveByKeyDeviceQueueIfBusy", "IoReu
                     "IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
                     "ZwDeleteValueKey"))
 
-# The names of the 2000 override groups (design record 0041, section 4.4),
-# supplied on 2000 alone by the stub, whose 2000 forms are not of this step:
-# exported only for their 98-family approximation.
+# The names of the 2000 override groups (design record 0041, section 4.4)
+# whose native.csv rows are supplied on 2000 alone (State 2000 exact or
+# partial, none on the 98 family): forms of wkw120.c on 2000, the
+# approximation on the 98 family.
 SECTION44 = frozenset(("IoFreeErrorLogEntry", "IoSetStartIoAttributes",
                        "KeAcquireInterruptSpinLock", "KeReleaseInterruptSpinLock", "MmAdvanceMdl"))
+
+# The override names native.csv does not carry: present on every system, so
+# absent from the table. Exported for the 2000 stub only; the level name,
+# also an override, is LEVEL.
+OVERRIDE_EXTRA = frozenset((
+    "IoConnectInterrupt", "IoDisconnectInterrupt",
+    "IoStartPacket", "IoStartNextPacket", "IoStartNextPacketByKey",
+    "KeInitializeDeviceQueue", "KeInsertDeviceQueue", "KeInsertByKeyDeviceQueue",
+    "KeRemoveDeviceQueue", "KeRemoveByKeyDeviceQueue", "KeRemoveEntryDeviceQueue",
+    "IoCreateDevice", "IoDeleteDevice",
+    "IoAllocateErrorLogEntry", "IoWriteErrorLogEntry",
+))
 
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
@@ -150,9 +168,9 @@ def read_common(path):
 
 def kind_of(name, tree):
     """1 for a form of wkw120.c, 0 for a portable export-table lookup, 2 for
-    a name with no form of this step, served by its approximation alone
-    (the section 4.4 groups, and a name with no tree)."""
-    if name in SECTION44 or tree == "-":
+    a name with no form of this step, served by its approximation alone (a
+    name with no tree)."""
+    if tree == "-":
         return 2
     if tree == "kernel/wdmrtl.c":
         if name in ("InterlockedPopEntrySList", "InterlockedPushEntrySList"):
@@ -196,9 +214,8 @@ def approx_bits(r):
 
 
 def in2000(name, r):
-    """A name the supplement answers on 2000 by default: supplied there, and
-    with a form of this step (the section 4.4 groups have none yet)."""
-    return 1 if r["State 2000"] in SUPPLIED and name not in SECTION44 else 0
+    """A name the supplement answers on 2000 by default: supplied there."""
+    return 1 if r["State 2000"] in SUPPLIED else 0
 
 
 def binding_sets(rows, names):
@@ -263,14 +280,16 @@ def write_file(path, text):
 def gen(rows, common, out):
     common_set = set(common)
     # The names this step supplies: exact, partial or approximated on some
-    # family, under ntoskrnl.exe or hal.dll, then the level name.
+    # family, under ntoskrnl.exe or hal.dll, then the level name, then the
+    # override names native.csv does not carry, for the 2000 stub.
     pairs = exported_rows(rows)
-    names = [name for name, r in pairs] + [LEVEL]
-    kinds = [kind_of(name, r["Tree"]) for name, r in pairs] + [1]
+    extra = sorted(OVERRIDE_EXTRA)
+    names = [name for name, r in pairs] + [LEVEL] + extra
+    kinds = [kind_of(name, r["Tree"]) for name, r in pairs] + [1] + [1] * len(extra)
     for name, r in pairs:
         if kind_of(name, r["Tree"]) == 2 and not approx_bits(r):
             raise GenError("%s: no form and no approximation serving it" % name)
-    sets = binding_sets(rows, names)
+    sets = binding_sets(rows, [n for n in names if n not in OVERRIDE_EXTRA])
     for name, r in pairs:
         for t in r["Over"].split():
             if t == "-":
@@ -293,17 +312,15 @@ def gen(rows, common, out):
         lines.append("")
     write_file(os.path.join(out, "wkw120x.asm"), "\n".join(lines) + "\n")
 
-    # The export directory: the thunks first, then the private exports, both
-    # numbered in order. link adds the underscore to the plain thunk name and
-    # reads the decorated private name as it stands.
+    # The export directory: the thunks first, then the private exports. link
+    # adds the underscore to the plain thunk name and reads the decorated
+    # private name as it stands. No ordinals: the 2000 stub's import library
+    # then binds by name, so a changed export set never moves its binding.
     lines = ["EXPORTS"]
-    ordinal = 0
     for name in names:
-        ordinal += 1
-        lines.append("    %s=W120X_%s @%d" % (name, name, ordinal))
+        lines.append("    %s=W120X_%s" % (name, name))
     for name, bytes_args in PRIVATE:
-        ordinal += 1
-        lines.append("    %s=_%s@%d @%d" % (name, name, bytes_args, ordinal))
+        lines.append("    %s=_%s@%d" % (name, name, bytes_args))
     write_file(os.path.join(out, "wkw120.def"), "\n".join(lines) + "\n")
 
     # The table WkW120Initialize fills _W120Target from; In2000 marks the names
@@ -316,16 +333,20 @@ def gen(rows, common, out):
              " * export tables by WkW120Initialize, Form 2 a name with no form but",
              " * its approximation; In2000 marks a name supplied on 2000; Approx bit 1",
              " * the approximation serving the 98 family, bit 2 an option name on",
-             " * 2000 (design record 0042, section 4.3).", " */",
+             " * 2000 (design record 0042, section 4.3); Override a name of the 2000",
+             " * stub's override set (design record 0041, section 4.4).", " */",
              "#include <ntddk.h>", "",
-             "typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; } WK_W120_TABENT;", "",
+             "typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; ULONG Override; } WK_W120_TABENT;", "",
              "PVOID W120Target[%d];" % len(names), "",
              "WK_W120_TABENT WkW120Table[] = {"]
-    for name, kind, r in zip(names, kinds, [r for n, r in pairs] + [None]):
-        if r is None:
-            lines.append("    { \"%s\", %d, 0, 0 }," % (name, kind))
-            continue
-        lines.append("    { \"%s\", %d, %d, %d }," % (name, kind, in2000(name, r), approx_bits(r)))
+    for name, kind, r in zip(names, kinds, [r for n, r in pairs] + [None] * (1 + len(extra))):
+        if name == LEVEL:
+            lines.append("    { \"%s\", %d, 0, 0, 1 }," % (name, kind))
+        elif r is None:
+            lines.append("    { \"%s\", %d, 1, 0, 1 }," % (name, kind))
+        else:
+            lines.append("    { \"%s\", %d, %d, %d, %d }," % (name, kind, in2000(name, r), approx_bits(r),
+                                                       1 if name in SECTION44 else 0))
     lines.append("};")
     lines.append("const ULONG WkW120Count = %d;" % len(names))
     lines.append("/* The 2000 opted-in set complete (design record 0042, section 4.6). */")
@@ -477,6 +498,22 @@ def synthetic_image(names):
 # Self-test
 # ---------------------------------------------------------------------------
 
+def override_out_of_98(rows):
+    """None of the section 4.4 names may be supplied on the 98 family by a
+    form (record 0042, section 4.3): each row it has records none there."""
+    by_name = {}
+    for r in rows:
+        by_name.setdefault(r["Name"], r)
+    for name in SECTION44 | OVERRIDE_EXTRA:
+        r = by_name.get(name)
+        if r is None:
+            continue
+        for st in STATES[:3]:
+            if r[st] in SUPPLIED:
+                return False
+    return True
+
+
 def selftest():
     import tempfile
     head = ("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,"
@@ -503,7 +540,7 @@ def selftest():
         rows = native_of(t, good)
         common_rows = read_common(common)
         got = gen(rows, common_rows, out)
-        if got != (7, 2):
+        if got != (7 + len(OVERRIDE_EXTRA), 2):
             return "counts %r" % (got,)
 
         def text(name):
@@ -512,23 +549,28 @@ def selftest():
 
         with open(os.path.join(out, "wkw120-exports.txt"), "rb") as f:
             exp = f.read()
-        if exp != b"HalForm\r\nIoApprox\r\nIoForm\r\nIoLock\r\nIoTable\r\nMmVerify\r\nIoIsWdmVersionAvailable\r\n":
+        if exp != (b"HalForm\r\nIoApprox\r\nIoForm\r\nIoLock\r\nIoTable\r\nMmVerify\r\nIoIsWdmVersionAvailable\r\n" +
+                   b"".join(n.encode("ascii") + b"\r\n" for n in sorted(OVERRIDE_EXTRA))):
             return "export list %r" % exp
-        if "HalForm=W120X_HalForm @1" not in text("wkw120.def") or \
-           "IoTable=W120X_IoTable @5" not in text("wkw120.def") or \
-           "IoIsWdmVersionAvailable=W120X_IoIsWdmVersionAvailable @7" not in text("wkw120.def") or \
-           "WkW120Initialize=_WkW120Initialize@0 @8" not in text("wkw120.def"):
+        # No ordinals: the stub's import library then binds by name, so a
+        # changed export set never moves an adopted driver's binding.
+        if "    HalForm=W120X_HalForm\n" not in text("wkw120.def") or \
+           "    IoIsWdmVersionAvailable=W120X_IoIsWdmVersionAvailable\n" not in text("wkw120.def") or \
+           "    IoConnectInterrupt=W120X_IoConnectInterrupt\n" not in text("wkw120.def") or \
+           "    WkW120Initialize=_WkW120Initialize@0\n" not in text("wkw120.def") or \
+           " @" in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*6]" not in text("wkw120x.asm"):
             return "thunks"
         tab = text("wkw120tab.c")
-        if '    { "HalForm", 1, 0, 0 },' not in tab or \
-           '    { "IoTable", 0, 0, 0 },' not in tab or \
-           '    { "IoApprox", 2, 0, 3 },' not in tab or \
-           '    { "MmVerify", 0, 0, 2 },' not in tab or \
-           '    { "IoIsWdmVersionAvailable", 1, 0, 0 },' not in tab or \
-           "PVOID W120Target[7];" not in tab:
+        if '    { "HalForm", 1, 0, 0, 0 },' not in tab or \
+           '    { "IoTable", 0, 0, 0, 0 },' not in tab or \
+           '    { "IoApprox", 2, 0, 3, 0 },' not in tab or \
+           '    { "MmVerify", 0, 0, 2, 0 },' not in tab or \
+           '    { "IoIsWdmVersionAvailable", 1, 0, 0, 1 },' not in tab or \
+           '    { "IoConnectInterrupt", 1, 1, 0, 1 },' not in tab or \
+           "PVOID W120Target[%d];" % (7 + len(OVERRIDE_EXTRA)) not in tab:
             return "table"
         if "ULONG WkW120Complete2000 = 1;" not in tab:
             return "the 2000 set not marked complete"
@@ -543,20 +585,23 @@ def selftest():
         if "LIBRARY ntoskrnl.exe" not in text("ntoskrnl.def") or \
            "LIBRARY hal.dll" not in text("hal.def"):
             return "import defs"
-        # A section 4.4 name is exported for its 98-family approximation, not
-        # marked In2000, and leaves the 2000 set incomplete.
+        # A section 4.4 name is a form of wkw120.c answered on 2000 and an
+        # override there, its 98-family approximation kept, and stays out of
+        # the 98-family list.
         rows = native_of(t, "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,"
                             "system-object,-,kernel/wkw120.c,none,none,none,exact,e,kernel/wkw120opt.c\r\n")
-        if gen(rows, common_rows, out) != (2, 2):
+        if not override_out_of_98(rows):
+            return "a section 4.4 name with a 98 state is in the 98-family list"
+        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
             return "did not export a section 4.4 name"
-        if '    { "IoFreeErrorLogEntry", 2, 0, 1 },' not in text("wkw120tab.c") or \
-           "ULONG WkW120Complete2000 = 0;" not in text("wkw120tab.c"):
+        if '    { "IoFreeErrorLogEntry", 1, 1, 1, 1 },' not in text("wkw120tab.c") or \
+           "ULONG WkW120Complete2000 = 1;" not in text("wkw120tab.c"):
             return "the section 4.4 name's row %r" % text("wkw120tab.c")
         # A name with no form and no approximation is refused.
-        rows = native_of(t, "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,"
-                            "system-object,-,kernel/wkw120.c,exact,exact,exact,exact,e,-\r\n")
+        rows = native_of(t, "NTOSKRNL.EXE,IoNoForm,absent,absent,absent,absent,absent,absent,absent,"
+                            "system-object,-,-,none,none,none,exact,e,-\r\n")
         if not _refused(gen, rows, common_rows, out):
-            return "took a section 4.4 name with no approximation"
+            return "took a name with no form and no approximation"
         # A held name is bound on no 98-family system and leaves its set
         # incomplete.
         rows = native_of(t, "NTOSKRNL.EXE,KeReadStateEvent,absent,absent,absent,present,present,present,present,"
@@ -568,7 +613,7 @@ def selftest():
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
                             "portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f,-\r\n")
-        if gen(rows, common_rows, out) != (2, 2):
+        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
             return "did not export a wdmcpu.c name"
         # An Over name outside the common set is refused.
         rows = native_of(t, "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,"
@@ -585,9 +630,11 @@ def selftest():
     # entries) registers from WKW120.SYS on the 98 family, the option names
     # and the level entry among them, and the whole set is the 126 names of
     # native.csv (each exact, partial or approximated on some family) and the
-    # level name (record 0042, sections 4.2 and 4.3). No system is complete:
-    # the held names keep the 98 family's sets open, and the section 4.4
-    # names, with no 2000 form in this step, the 2000 set.
+    # level name (record 0042, sections 4.2 and 4.3); the 2000 stub's
+    # override names native.csv does not carry come on top. No system is
+    # complete but 2000: the held names keep the 98 family's sets open, and on
+    # 2000 the section 4.4 forms and the approximations bind every absent
+    # name.
     tracked = read_native(NATIVE)
     tracked_common = read_common(COMMON)
     exported = [n for n, r in exported_rows(tracked)] + [LEVEL]
@@ -596,6 +643,8 @@ def selftest():
         import wkw120list
     finally:
         sys.path.pop(0)
+    if not override_out_of_98(tracked):
+        return "an override name is in the 98-family list"
     if set(wkw120list.WAIT_READING) != HELD98:
         return "the held names differ from installer/wkw120list.py's"
     names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
@@ -604,8 +653,10 @@ def selftest():
     if len(names98) != 126 or any(n not in exported for n in names98):
         return "the 98-family names are not all exported"
     sets = binding_sets(tracked, exported)
-    if any(sets[s][2] for s in SYSTEMS):
-        return "a system marked complete while a held or unsupplied name is absent there"
+    if any(sets[s][2] for s in SYSTEMS[:3]):
+        return "a 98-family system marked complete while a held name is absent there"
+    if not sets["2000"][2]:
+        return "the 2000 set not complete with the section 4.4 forms"
     if len([n for n in sets["2000"][1] if sets["2000"][1][n] == APPROX_FILE]) != 26:
         return "the 2000 option names are not 26"
     # The linked image's check: an image exporting the list and the private

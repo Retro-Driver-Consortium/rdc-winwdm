@@ -42,11 +42,14 @@ static void bump(void *object, long n) { ((long *)object)[-1] += n; }
 static long refs(void *object) { return ((long *)object)[-1]; }
 
 static int poolPoison;                  /* fresh pool filled with a pattern */
+static int poolFails;                   /* every allocation answering NULL */
 PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag)
 {
     void *p;
     (void)type;
     (void)tag;
+    if (poolFails)
+        return NULL;
     p = malloc(bytes ? bytes : 1);
     if (p && poolPoison) memset(p, 0xa5, bytes);
     else if (p) memset(p, 0, bytes);
@@ -328,6 +331,52 @@ VOID MmUnmapLockedPages(PVOID base, PMDL mdl) { (void)base; (void)mdl; }
 unsigned long WkW120HostSaveDisable(void) { return 0x200; }
 void WkW120HostEnable(void) { }
 VOID IoReleaseCancelSpinLock(KIRQL to) { irql = to; }
+VOID IoAcquireCancelSpinLock(PKIRQL to) { *to = irql; }
+
+/* Interrupt connection: one distinct object per call. With interruptEarly
+ * set, the service routine runs once inside the call before the object is
+ * given back, as the system may run it once the interrupt is connected. */
+static KINTERRUPT fakeInterrupts[8];
+static int fakeInterruptNext;
+static NTSTATUS connectStatus = STATUS_SUCCESS;
+static int interruptEarly;
+static PKSERVICE_ROUTINE connectedRoutine;     /* what the system would call */
+static PVOID connectedContext;
+NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOID context,
+    PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize, KINTERRUPT_MODE mode,
+    BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
+{
+    PKINTERRUPT made = &fakeInterrupts[fakeInterruptNext++ & 7];
+    (void)lock; (void)vector; (void)irql; (void)synchronize;
+    (void)mode; (void)share; (void)mask; (void)floating;
+    /* interruptEarly 2: a second processor's object of the set, the next
+     * slot, the one the routine runs with. */
+    if (interruptEarly) (void)routine(interruptEarly == 2 ? &fakeInterrupts[fakeInterruptNext++ & 7] : made, context);
+    *object = made;
+    connectedRoutine = routine;
+    connectedContext = context;
+    return connectStatus;
+}
+/* The system's disconnect, which the test can hold inside the call for one
+ * object, as a thread preempted there would be. */
+static PKINTERRUPT holdDisconnect;
+static volatile int disconnectHeld, disconnectGo;
+VOID IoDisconnectInterrupt(PKINTERRUPT object)
+{
+    if (object == holdDisconnect) {
+        __atomic_store_n(&disconnectHeld, 1, __ATOMIC_SEQ_CST);
+        while (!__atomic_load_n(&disconnectGo, __ATOMIC_SEQ_CST)) sched_yield();
+    }
+}
+VOID IoDeleteDevice(PDEVICE_OBJECT device) { (void)device; }
+
+/* The error log: the system's packet, cut to what the forms call. */
+PVOID IoAllocateErrorLogEntry(PVOID object, UCHAR size)
+{
+    (void)object;
+    return malloc(size);
+}
+VOID IoWriteErrorLogEntry(PVOID packet) { (void)packet; }
 
 typedef struct { const char *Name; ULONG Module; PVOID *Slot; } WK_W120_IMPORT;
 static PVOID slotExFreePool = (PVOID)0x1000;
@@ -346,12 +395,16 @@ const WK_W120_IMPORT WkW120Imports[] = {
 
 extern volatile LONG WkW120State;
 extern volatile NTSTATUS WkW120InitStatus;
-typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; } WK_W120_TABENT;
+typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; ULONG Override; } WK_W120_TABENT;
 extern WK_W120_TABENT WkW120Table[];
 extern const ULONG WkW120Count;
 extern ULONG WkW120Complete2000;
 extern const WK_RTL_EXPORT WkW120ApproxForms[];
 extern PVOID W120Target[];
+/* The interrupt and MDL tables, exposed for their host checks. */
+extern volatile LONG WkW120IrqReaders;
+extern volatile LONG WkW120IrqCount;
+extern void *WkW120Irqs;
 void WkSdLock(void);
 void WkSdUnlock(void);
 
@@ -862,13 +915,91 @@ static void busyQueue(void)
     typedef PKDEVICE_QUEUE_ENTRY (NTAPI *REMOVE)(PKDEVICE_QUEUE, ULONG);
     REMOVE remove = (REMOVE)form("KeRemoveByKeyDeviceQueueIfBusy");
     memset(&queue, 0, sizeof(queue));
-    irql = PASSIVE_LEVEL;
+    memset(&entry, 0, sizeof(entry));
     queue.Busy = FALSE;
-    removedEntry = NULL;
-    CHECK(remove(&queue, 5) == NULL && irql == PASSIVE_LEVEL && removedQueue == NULL);
+    CHECK(remove(&queue, 5) == NULL);
+    /* A busy queue with one entry: the entry is taken out and its inserted
+     * mark cleared (kernel/devqueue.c, the packet start group of record 0041,
+     * section 4.4). */
     queue.Busy = TRUE;
-    removedEntry = &entry;
-    CHECK(remove(&queue, 7) == &entry && removedKey == 7 && removedQueue == &queue && irql == PASSIVE_LEVEL);
+    queue.DeviceListHead.Flink = queue.DeviceListHead.Blink = &entry.DeviceListEntry;
+    entry.DeviceListEntry.Flink = entry.DeviceListEntry.Blink = &queue.DeviceListHead;
+    entry.Inserted = TRUE;
+    CHECK(remove(&queue, 7) == &entry);
+    CHECK(entry.Inserted == FALSE && queue.DeviceListHead.Flink == &queue.DeviceListHead);
+}
+
+/* IoSetStartIoAttributes on a device of the bound IoCreateDevice, pool
+ * failing after the create: the record taken at the create keeps the
+ * deferred attribute for the starts. With no pool at the create, the create
+ * fails and creates nothing. */
+static int startIoRuns, startIoDepth, startIoDeepest;
+static IRP startIrps[3];
+static VOID NTAPI startIoNext(PDEVICE_OBJECT device, PIRP irp)
+{
+    typedef VOID (NTAPI *NEXT)(PDEVICE_OBJECT, BOOLEAN);
+    typedef VOID (NTAPI *START)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL);
+    (void)irp;
+    ++startIoRuns;
+    if (++startIoDepth > startIoDeepest) startIoDeepest = startIoDepth;
+    if (startIoRuns == 1) {             /* two more queued behind the first */
+        ((START)form("IoStartPacket"))(device, &startIrps[1], NULL, NULL);
+        ((START)form("IoStartPacket"))(device, &startIrps[2], NULL, NULL);
+    }
+    if (startIoRuns < 5) ((NEXT)form("IoStartNextPacket"))(device, FALSE);
+    --startIoDepth;
+}
+
+static int createdDevices;
+NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
+{
+    (void)extension; (void)name; (void)type; (void)characteristics; (void)exclusive;
+    *device = makeDevice();
+    (*device)->DriverObject = driver;
+    ++createdDevices;
+    return STATUS_SUCCESS;
+}
+
+static void startRecord(void)
+{
+    typedef NTSTATUS (NTAPI *CREATE)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING, DEVICE_TYPE, ULONG,
+        BOOLEAN, PDEVICE_OBJECT *);
+    typedef VOID (NTAPI *ATTRS)(PDEVICE_OBJECT, BOOLEAN, BOOLEAN);
+    typedef VOID (NTAPI *START)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL);
+    typedef VOID (NTAPI *DELETE)(PDEVICE_OBJECT);
+    typedef VOID (NTAPI *QINIT)(PKDEVICE_QUEUE);
+    CREATE create = (CREATE)form("IoCreateDevice");
+    ATTRS attrs = (ATTRS)form("IoSetStartIoAttributes");
+    START start = (START)form("IoStartPacket");
+    DELETE del = (DELETE)form("IoDeleteDevice");
+    QINIT qinit = (QINIT)form("KeInitializeDeviceQueue");
+    PDEVICE_OBJECT device = NULL;
+    DRIVER_OBJECT driver;
+    int round;
+    memset(&driver, 0, sizeof(driver));
+    driver.DriverStartIo = startIoNext;
+    /* No pool at the create: refused, nothing created. */
+    createdDevices = 0;
+    poolFails = 1;
+    CHECK(create(&driver, 0, NULL, 0, 0, FALSE, &device) == STATUS_INSUFFICIENT_RESOURCES);
+    poolFails = 0;
+    CHECK(createdDevices == 0);
+    for (round = 0; round < 2; ++round) {
+        CHECK(create(&driver, 0, NULL, 0, 0, FALSE, &device) == STATUS_SUCCESS && device);
+        qinit(&device->DeviceQueue);
+        poolFails = 1;                  /* the attributes set with no pool */
+        attrs(device, TRUE, FALSE);
+        poolFails = 0;
+        /* The deferred attribute held: StartIo is not entered again from
+         * within itself, and all three packets run. */
+        memset(startIrps, 0, sizeof(startIrps));
+        startIoRuns = startIoDepth = startIoDeepest = 0;
+        start(device, &startIrps[0], NULL, NULL);
+        CHECK(startIoRuns == 3 && startIoDeepest == 1);
+        del(device);
+        freeDevice(device);
+    }
 }
 
 static void deleteValue(void)
@@ -1036,17 +1167,40 @@ static const WCHAR sReg2[] = { 'A', 'n', 'o', 't', 'h', 'e', 'r', 'R', 'e', 'g',
 static const WCHAR sAbsent[] = { 'N', 'o', 't', 'T', 'h', 'e', 'r', 'e', 0 };
 
 static const WCHAR sNative[] = { 'K', 'e', 'N', 'a', 't', 'i', 'v', 'e', 0 };
+static const WCHAR sOverride[] = { 'I', 'o', 'S', 't', 'a', 'r', 't', 'P', 'a', 'c', 'k', 'e', 't', 0 };
 static const WCHAR sLookup[] = { 'M', 'm', 'G', 'e', 't', 'S', 'y', 's', 't', 'e', 'm',
     'R', 'o', 'u', 't', 'i', 'n', 'e', 'A', 'd', 'd', 'r', 'e', 's', 's', 0 };
+static const WCHAR sBelow[] = { 'C', 'm', 'R', 'e', 'g', 'i', 's', 't', 'e', 'r',
+    'C', 'a', 'l', 'l', 'b', 'a', 'c', 'k', 0 };
+static const WCHAR sBelowHas[] = { 'D', 'b', 'g', 'P', 'r', 'i', 'n', 't', 0 };
+static const WCHAR sFirst[] = { 'E', 'x', 'A', 'c', 'q', 'u', 'i', 'r', 'e', 'F', 'a', 's', 't',
+    'M', 'u', 't', 'e', 'x', 0 };
 static int systemLookups;
+static int systemFaults;                /* 2000's search of a name below hal.dll's first */
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
     ULONG i;
     ++systemLookups;
+    for (i = 0; sBelowHas[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sBelowHas[i]; ++i)
+        ;
+    if (!sBelowHas[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x8900;
+    /* A name sorting before ExAcquireFastMutex that ntoskrnl.exe lacks: the
+     * system's search of hal.dll underflows. */
+    for (i = 0; sFirst[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sFirst[i]; ++i)
+        ;
+    if (i < name->Length / sizeof(WCHAR) ? sFirst[i] && name->Buffer[i] < sFirst[i] : sFirst[i] != 0) {
+        ++systemFaults;
+        return (PVOID)0xDEAD;
+    }
     for (i = 0; sNative[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sNative[i]; ++i)
         ;
     if (!sNative[i] && i == name->Length / sizeof(WCHAR))
         return (PVOID)0x8800;
+    for (i = 0; sOverride[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sOverride[i]; ++i)
+        ;
+    if (!sOverride[i] && i == name->Length / sizeof(WCHAR))
+        return (PVOID)0x9900;
     return NULL;
 }
 
@@ -1057,7 +1211,7 @@ static void lookup2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    UNICODE_STRING native, absent, self;
+    UNICODE_STRING native, absent, self, override, below, belowHas, first;
     ULONG i;
     int seen = 0;
     WkW120State = 0;
@@ -1066,8 +1220,25 @@ static void lookup2000(void)
     RtlInitUnicodeString(&native, sNative);
     RtlInitUnicodeString(&absent, sAbsent);
     RtlInitUnicodeString(&self, sLookup);
+    RtlInitUnicodeString(&override, sOverride);
+    RtlInitUnicodeString(&below, sBelow);
+    RtlInitUnicodeString(&belowHas, sBelowHas);
+    RtlInitUnicodeString(&first, sFirst);
+    systemFaults = 0;
     CHECK(lookup(&native) == (PVOID)0x8800);
     CHECK(lookup(&absent) == NULL);
+    /* A name below hal.dll's first name is asked only when every 2000
+     * catalog has it: CmRegisterCallback answers NULL without asking. */
+    systemLookups = 0;
+    CHECK(lookup(&below) == NULL && systemLookups == 0);
+    CHECK(lookup(&belowHas) == (PVOID)0x8900 && systemLookups == 1);
+    CHECK(lookup(&first) == NULL && systemLookups == 2);
+    below.Length -= sizeof(WCHAR);              /* cut short, still below */
+    CHECK(lookup(&below) == NULL && systemLookups == 2);
+    CHECK(systemFaults == 0);
+    /* An override name answers the supplement's form before the system's. */
+    CHECK(lookup(&override) == W120Target[indexOf("IoStartPacket")]);
+    CHECK(lookup(&override) != (PVOID)0x9900);
     systemLookups = 0;
     CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
     for (i = 0; i < WkW120Count && !seen; ++i)
@@ -1167,6 +1338,353 @@ static void initStates(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
+static PKINTERRUPT lastIrq;
+static volatile int irqFreeDone;
+static void *irqFreeFn(void *unused)
+{
+    (void)unused;
+    irqFreeDone = 0;
+    ((VOID (NTAPI *)(PKINTERRUPT))form("IoDisconnectInterrupt"))(lastIrq);
+    irqFreeDone = 1;
+    return NULL;
+}
+
+/* A service routine that takes the interrupt's spin lock by the object it
+ * is called with, as a DPC it queued would, and notes the level reached. */
+static KIRQL isrLevel;
+static PVOID isrContext;
+static int isrCalls;
+static BOOLEAN isrTakesLock(PKINTERRUPT interrupt, PVOID context)
+{
+    typedef KIRQL (NTAPI *ACQUIRE)(PKINTERRUPT);
+    typedef VOID (NTAPI *RELEASE)(PKINTERRUPT, KIRQL);
+    KIRQL old;
+    ++isrCalls;
+    isrContext = context;
+    irql = 0;
+    old = ((ACQUIRE)form("KeAcquireInterruptSpinLock"))(interrupt);
+    isrLevel = irql;
+    ((RELEASE)form("KeReleaseInterruptSpinLock"))(interrupt, old);
+    return TRUE;
+}
+
+/* The reader's hook: once armed, the held disconnect is let finish between
+ * a reader's reading of a record's objects and its second reading of the
+ * state. */
+extern void (*WkW120IrqFindHook)(void);
+static int findHookArmed;
+static void finishHeldDisconnect(void)
+{
+    if (!findHookArmed) return;
+    findHookArmed = 0;
+    __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+    while (!__atomic_load_n(&irqFreeDone, __ATOMIC_SEQ_CST)) sched_yield();
+}
+
+static void interruptTable(void)
+{
+    typedef NTSTATUS (NTAPI *CONNECT)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID, PKSPIN_LOCK,
+        ULONG, KIRQL, KIRQL, KINTERRUPT_MODE, BOOLEAN, KAFFINITY, BOOLEAN);
+    typedef VOID (NTAPI *DISCONNECT)(PKINTERRUPT);
+    typedef KIRQL (NTAPI *ACQUIRE)(PKINTERRUPT);
+    CONNECT connect = (CONNECT)form("IoConnectInterrupt");
+    DISCONNECT disconnect = (DISCONNECT)form("IoDisconnectInterrupt");
+    ACQUIRE acquire = (ACQUIRE)form("KeAcquireInterruptSpinLock");
+    PKINTERRUPT a = NULL, b = NULL;
+    pthread_t t;
+
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    /* A connect adds a record, found by its interrupt object. */
+    CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 1 && WkW120Irqs != NULL);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* raised to the recorded level */
+    /* A second interrupt, its own record. */
+    CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 2);
+
+    /* A disconnect while another record is read: b's record is marked free
+     * but not freed while a is live. */
+    disconnect(b);
+    CHECK(WkW120IrqCount == 2 && WkW120Irqs != NULL);
+    irql = 0;
+    (void)acquire(b);
+    CHECK(irql == 0);                          /* b no longer answers */
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* a still answers */
+
+    /* No free while a reader is in flight: the last disconnect unlinks the
+     * table, waits for the reader count, then frees. */
+    WK_STORE(&WkW120IrqReaders, 1);
+    lastIrq = a;
+    irqFreeDone = 0;
+    pthread_create(&t, NULL, irqFreeFn, NULL);
+    while (WK_LOAD_PTR(&WkW120Irqs) != NULL) sched_yield();
+    {   /* time for a free that does not wait to happen */
+        int y;
+        for (y = 0; y < 20000; ++y) sched_yield();
+    }
+    CHECK(WkW120IrqCount == 2 && irqFreeDone == 0);   /* unlinked, not yet freed */
+    WK_STORE(&WkW120IrqReaders, 0);
+    pthread_join(t, NULL);
+    CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* Two disconnects: a is held inside the system's disconnect, and b's
+     * disconnect, the last other record, must not free a's record, whose
+     * lock the system's interrupt object still holds; a's record still
+     * answers. Once a's system disconnect returns, both are freed. */
+    a = b = NULL;
+    CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    CHECK(WkW120IrqCount == 2);
+    holdDisconnect = a;
+    disconnectHeld = disconnectGo = 0;
+    lastIrq = a;
+    irqFreeDone = 0;
+    pthread_create(&t, NULL, irqFreeFn, NULL);
+    while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+    disconnect(b);
+    CHECK(WkW120IrqCount == 2 && WkW120Irqs != NULL && irqFreeDone == 0);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 8);                          /* a still answers */
+    __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+    pthread_join(t, NULL);
+    holdDisconnect = NULL;
+    CHECK(irqFreeDone == 1 && WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* a held connected while b is connected and disconnected again and
+     * again: b's free record is taken again, the table stays at two, and a
+     * still answers. A connect the system refuses leaves the table so. */
+    {
+        int cycle, slot;
+        a = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        slot = (int)(a - fakeInterrupts);
+        for (cycle = 0; cycle < 100; ++cycle) {
+            fakeInterruptNext = slot + 1;      /* never a's object */
+            b = NULL;
+            CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+            disconnect(b);
+        }
+        CHECK(WkW120IrqCount == 2);
+        fakeInterruptNext = slot + 1;
+        connectStatus = STATUS_UNSUCCESSFUL;
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_UNSUCCESSFUL);
+        connectStatus = STATUS_SUCCESS;
+        CHECK(WkW120IrqCount == 2);
+        irql = 0;
+        (void)acquire(b);
+        CHECK(irql == 0);                      /* the refused connect not answered */
+        irql = 0;
+        (void)acquire(a);
+        CHECK(irql == 8);
+        disconnect(a);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    }
+
+    /* The service routine run inside the system's connect, before the
+     * object is given back: the driver's routine gets its own context, and
+     * the lock it takes by its object raises to the recorded level. */
+    a = NULL;
+    isrCalls = 0;
+    isrLevel = 0;
+    interruptEarly = 1;
+    CHECK(connect(&a, isrTakesLock, (PVOID)0x5150, NULL, 0, 0, 7, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    interruptEarly = 0;
+    CHECK(isrCalls == 1 && isrContext == (PVOID)0x5150 && isrLevel == 7);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 7);
+    disconnect(a);
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* A connection of two objects, the routine run with the second
+     * processor's: the lock taken by either object raises to the recorded
+     * level, the object connect returned stays the connection's, and its
+     * disconnect frees the record. */
+    a = NULL;
+    isrCalls = 0;
+    isrLevel = 0;
+    fakeInterruptNext = 0;
+    interruptEarly = 2;
+    CHECK(connect(&a, isrTakesLock, (PVOID)0x5151, NULL, 0, 0, 6, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    interruptEarly = 0;
+    CHECK(a == &fakeInterrupts[0] && isrCalls == 1 && isrLevel == 6);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 6);
+    irql = 0;
+    (void)acquire(&fakeInterrupts[1]);
+    CHECK(irql == 6);
+    /* An interrupt on a third processor after the connect returned: its
+     * object answers too, and the connection's own still does. */
+    (void)connectedRoutine(&fakeInterrupts[2], connectedContext);
+    CHECK(isrCalls == 2 && isrLevel == 6);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 6);
+    disconnect(a);
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* An address given again while its old record is still held: b's
+     * disconnect is held inside the system's call, its record at the head,
+     * and a new connect takes the free record behind it and is given b's
+     * address, its service routine running inside the connect. The lock
+     * taken by that address is the new connection's. */
+    {
+        PKINTERRUPT c = NULL, old;
+        fakeInterruptNext = 0;
+        a = b = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        disconnect(a);                          /* a's record, behind b's, free */
+        CHECK(WkW120IrqCount == 2);
+        holdDisconnect = b;
+        disconnectHeld = disconnectGo = 0;
+        lastIrq = b;
+        irqFreeDone = 0;
+        pthread_create(&t, NULL, irqFreeFn, NULL);
+        while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+        old = b;
+        fakeInterruptNext = (int)(old - fakeInterrupts);  /* b's address again */
+        isrCalls = 0;
+        isrLevel = 0;
+        interruptEarly = 1;
+        CHECK(connect(&c, isrTakesLock, NULL, NULL, 0, 0, 5, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        interruptEarly = 0;
+        CHECK(c == old && isrCalls == 1 && isrLevel == 5);
+        CHECK(WkW120IrqCount == 2);
+        __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+        pthread_join(t, NULL);
+        holdDisconnect = NULL;
+        irql = 0;
+        (void)acquire(c);
+        CHECK(irql == 5);
+        disconnect(c);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+        /* The same, but the held disconnect ends while the new connection's
+         * routine is reading the old record: between its reading of the
+         * record's objects and its second reading of the state. */
+        fakeInterruptNext = 0;
+        a = b = c = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        disconnect(a);
+        holdDisconnect = b;
+        disconnectHeld = disconnectGo = 0;
+        lastIrq = b;
+        irqFreeDone = 0;
+        pthread_create(&t, NULL, irqFreeFn, NULL);
+        while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+        old = b;
+        fakeInterruptNext = (int)(old - fakeInterrupts);
+        isrCalls = 0;
+        isrLevel = 0;
+        findHookArmed = 1;
+        WkW120IrqFindHook = finishHeldDisconnect;
+        interruptEarly = 1;
+        CHECK(connect(&c, isrTakesLock, NULL, NULL, 0, 0, 5, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        interruptEarly = 0;
+        WkW120IrqFindHook = NULL;
+        CHECK(findHookArmed == 0 && irqFreeDone == 1);
+        CHECK(c == old && isrCalls == 1 && isrLevel == 5);
+        pthread_join(t, NULL);
+        holdDisconnect = NULL;
+        irql = 0;
+        (void)acquire(c);
+        CHECK(irql == 5);
+        disconnect(c);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    }
+}
+
+static void mdlAdvance(void)
+{
+    typedef NTSTATUS (NTAPI *ADVANCE)(PMDL, ULONG);
+    ADVANCE advance = (ADVANCE)form("MmAdvanceMdl");
+    PMDL mdl;
+    PFN_NUMBER *frames;
+    ULONG i;
+    static const char *const notOwn[] = { "MmUnlockPages", "MmUnmapLockedPages", "IoFreeMdl" };
+
+    /* The system's MDL names stay the system's: the supplement keeps no
+     * record of an advanced MDL for them to restore. */
+    for (i = 0; i < sizeof(notOwn) / sizeof(notOwn[0]); ++i) {
+        ULONG j;
+        int found = 0;
+        for (j = 0; j < WkW120Count; ++j)
+            if (!strcmp(WkW120Table[j].Name, notOwn[i]))
+                found = 1;
+        CHECK(!found);
+    }
+
+    /* A probed MDL of three pages, advanced by one page and then by a part
+     * of one: the span and frames move, the pages passed are not touched. */
+    mdl = calloc(1, sizeof(MDL) + 3 * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->StartVa = (PVOID)0x4000;
+    mdl->ByteCount = 3 * PAGE_SIZE;
+    frames = (PFN_NUMBER *)(mdl + 1);
+    frames[0] = 0x1000; frames[1] = 0x1001; frames[2] = 0x1002;
+    CHECK(advance(mdl, PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0 && mdl->ByteCount == 2 * PAGE_SIZE);
+    CHECK(frames[0] == 0x1001 && frames[1] == 0x1002);
+    CHECK(mdl->MdlFlags == MDL_PAGES_LOCKED && mdl->MappedSystemVa == NULL);
+    CHECK(advance(mdl, 0x100) == STATUS_SUCCESS);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0x100 &&
+          mdl->ByteCount == 2 * PAGE_SIZE - 0x100);
+    CHECK(frames[0] == 0x1001 && frames[1] == 0x1002);
+    /* Past the end: refused, unchanged. */
+    CHECK(advance(mdl, 2 * PAGE_SIZE) == STATUS_INVALID_PARAMETER_2);
+    CHECK(mdl->StartVa == (PVOID)0x5000 && mdl->ByteOffset == 0x100);
+    /* To the end: no page left. */
+    CHECK(advance(mdl, 2 * PAGE_SIZE - 0x100) == STATUS_SUCCESS);
+    CHECK(mdl->ByteCount == 0);
+    free(mdl);
+
+    /* An MDL mapped to a system address: refused, unchanged. */
+    mdl = calloc(1, sizeof(MDL) + 2 * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED | MDL_MAPPED_TO_SYSTEM_VA;
+    mdl->StartVa = (PVOID)0x4000;
+    mdl->ByteCount = 2 * PAGE_SIZE;
+    mdl->MappedSystemVa = (PVOID)0x80004000;
+    frames = (PFN_NUMBER *)(mdl + 1);
+    frames[0] = 0x2000; frames[1] = 0x2001;
+    CHECK(advance(mdl, PAGE_SIZE) == STATUS_NOT_SUPPORTED);
+    CHECK(mdl->StartVa == (PVOID)0x4000 && mdl->ByteCount == 2 * PAGE_SIZE &&
+          mdl->MappedSystemVa == (PVOID)0x80004000);
+    CHECK(frames[0] == 0x2000 && frames[1] == 0x2001);
+
+    /* A nonpaged pool MDL: its system address is the pool's and moves. */
+    mdl->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL;
+    CHECK(advance(mdl, 0x10) == STATUS_SUCCESS);
+    CHECK(mdl->MappedSystemVa == (PVOID)0x80004010 && mdl->ByteOffset == 0x10 &&
+          mdl->ByteCount == 2 * PAGE_SIZE - 0x10);
+    free(mdl);
+}
+
+/* The 2000 override groups' forms are the thunks' targets on 2000 only (on
+ * the 98 family the section 4.4 names take their approximation): their
+ * checks run with the supplement initialized as the 2000 stub initializes
+ * it, and the default state is restored after them. */
+static void as2000(void)
+{
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+}
+
+static void asDefault(void)
+{
+    WkW120State = 0;
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+}
+
 int main(void)
 {
     alarm(60);
@@ -1177,6 +1695,9 @@ int main(void)
     completionContext();
     report();
     busyQueue();
+    as2000();
+    startRecord();
+    asDefault();
     deleteValue();
     verifySuite();
     mapSpecifyCache();
@@ -1187,6 +1708,10 @@ int main(void)
     targets();
     lookup();
     lookup2000();
+    as2000();
+    interruptTable();
+    mdlAdvance();
+    asDefault();
     initStates();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);

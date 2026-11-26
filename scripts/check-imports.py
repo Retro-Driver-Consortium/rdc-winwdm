@@ -443,10 +443,34 @@ def list_systems(text):
     return systems
 
 
-def check_systems(rows, systems, catalog):
-    """catalog(system, filename) returns names, or None for a missing file."""
+def list_own(text):
+    """The modules of an "# own: " line: this project's own export libraries,
+    whose rows no system catalog holds; each is held to its exports by the
+    generator that writes its importers' tables."""
+    own = []
+    for line in text.splitlines():
+        line = line.strip()
+        if re.match(r"^#\s*own", line, re.IGNORECASE) and not line.startswith("# own: "):
+            raise Fault("malformed own line")
+        if line.startswith("# own: "):
+            if own:
+                raise Fault("own line repeated")
+            own = line[len("# own: "):].split()
+            if not own or len(set(own)) != len(own):
+                raise Fault("empty or repeated own module")
+            for module in own:
+                if not re.fullmatch(r"[a-z0-9_]+\.sys", module):
+                    raise Fault("invalid own module " + module)
+    return own
+
+
+def check_systems(rows, systems, catalog, own=()):
+    """catalog(system, filename) returns names, or None for a missing file.
+    A row of a module in own is not held to the catalogs."""
     for system in systems:
         for module, name in sorted(rows):
+            if module in own:
+                continue
             files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp",
                      "ntoskrnl.exe": "ntoskrnl.exp", "hal.dll": "hal.exp"}
             filename = files.get(module)
@@ -784,6 +808,14 @@ def self_test():
         ("systems empty fails", lambda: outcome(lambda: list_systems("# systems:")), "fault"),
         ("systems path fails", lambda: outcome(lambda: list_systems("# systems: ../other")), "fault"),
         ("systems repeated fails", lambda: outcome(lambda: list_systems("# systems: me me")), "fault"),
+        ("own module passes the catalogs", lambda: check_systems({("own.sys", "F"), ("ndis.sys", "F")}, ["a"], both, ["own.sys"]), None),
+        ("own module does not excuse another", lambda: outcome(lambda: check_systems({("other.sys", "F")}, ["a"], both, ["own.sys"])), "fault"),
+        ("own parsed", lambda: list_own("# own: wkw120.sys"), ["wkw120.sys"]),
+        ("own absent", lambda: list_own("# systems: me"), []),
+        ("own malformed fails", lambda: outcome(lambda: list_own("#own: a.sys")), "fault"),
+        ("own not a driver fails", lambda: outcome(lambda: list_own("# own: ntoskrnl.exe")), "fault"),
+        ("own repeated fails", lambda: outcome(lambda: list_own("# own: a.sys a.sys")), "fault"),
+        ("own line repeated fails", lambda: outcome(lambda: list_own("# own: a.sys\n# own: b.sys")), "fault"),
     ]
     wrong = 0
     for title, run, expected in cases:
@@ -845,7 +877,7 @@ def main(argv):
             with open(listed, "rb") as handle:
                 listing = handle.read().decode("ascii")
                 allowed = parse_list(listing)
-                check_systems(allowed, list_systems(listing), disk_catalog(lists))
+                check_systems(allowed, list_systems(listing), disk_catalog(lists), list_own(listing))
         except (OSError, IOError, UnicodeDecodeError, Fault) as error:
             print("FAIL {}: list {}: {}".format(path, os.path.basename(listed), error))
             failed += 1
