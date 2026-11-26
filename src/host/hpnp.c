@@ -603,7 +603,9 @@ static NTSTATUS giveText(PVOID buffer, ULONG length, PULONG result, PCWSTR text)
  * WhClassSource). One read for both, so that IoGetDeviceProperty and the
  * tree's line (WhTreeText; design record 0034, section 3.2) give the same:
  * name and guid each get WH_CLASS_CHARS characters, empty where there is
- * none. */
+ * none. Returns WH_CLASS_HAVE_NAME and WH_CLASS_HAVE_GUID for each that
+ * there is, an INF's value of no characters included, as classProperty
+ * answered it before. */
 static BOOLEAN classValue(HANDLE key, PCWSTR value, PWCHAR text)
 {
     ULONG type = 0, bytes = (WH_CLASS_CHARS - 1) * sizeof(WCHAR);
@@ -616,8 +618,9 @@ static BOOLEAN classValue(HANDLE key, PCWSTR value, PWCHAR text)
     return TRUE;
 }
 
-void WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid)
+ULONG WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid)
 {
+    ULONG have = 0;
     HANDLE key = NULL;
     BOOLEAN haveName, haveGuid, hostPci = n->HostPdo && !n->HostPdo->UsbId;
     unsigned baseClass = n->HostPdo ? n->HostPdo->Config[0x0b] : 0;
@@ -625,19 +628,28 @@ void WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid)
     haveName = classValue(key, L"Class", name);
     haveGuid = classValue(key, L"ClassGuid", guid);
     if (key) ZwClose(key);
-    if (WhClassSource(haveName, hostPci, baseClass) == WH_CLASS_MEDIA) WhWcsCopy(name, L"MEDIA", WH_CLASS_CHARS);
-    else if (!haveName) name[0] = 0;
-    if (WhClassSource(haveGuid, hostPci, baseClass) == WH_CLASS_MEDIA)
+    switch (WhClassSource(haveName, hostPci, baseClass)) {
+    case WH_CLASS_INF: have |= WH_CLASS_HAVE_NAME; break;
+    case WH_CLASS_MEDIA: WhWcsCopy(name, L"MEDIA", WH_CLASS_CHARS); have |= WH_CLASS_HAVE_NAME; break;
+    default: name[0] = 0; break;
+    }
+    switch (WhClassSource(haveGuid, hostPci, baseClass)) {
+    case WH_CLASS_INF: have |= WH_CLASS_HAVE_GUID; break;
+    case WH_CLASS_MEDIA:
         WhWcsCopy(guid, L"{4D36E96C-E325-11CE-BFC1-08002BE10318}", WH_CLASS_CHARS);
-    else if (!haveGuid) guid[0] = 0;
+        have |= WH_CLASS_HAVE_GUID;
+        break;
+    default: guid[0] = 0; break;
+    }
+    return have;
 }
 
 static NTSTATUS classProperty(WH_NODE *n, BOOLEAN guid, ULONG length, PVOID buffer, PULONG result)
 {
     WCHAR name[WH_CLASS_CHARS], id[WH_CLASS_CHARS];
-    PWCHAR text = guid ? id : name;
-    WhNodeClass(n, name, id);
-    return text[0] ? giveText(buffer, length, result, text) : STATUS_OBJECT_NAME_NOT_FOUND;
+    ULONG have = WhNodeClass(n, name, id);
+    if (!(have & (guid ? WH_CLASS_HAVE_GUID : WH_CLASS_HAVE_NAME))) return STATUS_OBJECT_NAME_NOT_FOUND;
+    return giveText(buffer, length, result, guid ? id : name);
 }
 
 /* The properties of a hosted driver's child PDO, from what the host asked

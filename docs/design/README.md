@@ -43,4 +43,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0031](0031-desktop-installer-components.md) | The Explorer installer's components: WDM, and the optional NDIS layer | proposed | 7.4 |
 | [0032](0032-shared-list-fragments.md) | The shared lists' fragments | proposed | none; how work is done |
 | [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | agreed | 5.3 |
-| [0034](0034-device-list-class-and-capabilities.md) | The device lists' class and capabilities: the driver host's tree and the gateway's nodes | proposed | 3.4, 4.6 |
+| [0034](0034-device-list-class-and-capabilities.md) | The device lists' class and capabilities: the driver host's tree and the gateway's nodes | agreed | 3.4, 4.6 |

@@ -6,7 +6,7 @@ What was run for design record 0034: the class name, class GUID and capability w
 
 ## 1. Host tests
 
-`make check` in `src` under WSL 2 (`gcc`), on a copy of the branch's `src` and `scripts`: `make` exited 0. The two suites the change touches, against the same suites built from `91bea3b`:
+`make check` in `src` under WSL 2 (`gcc`): `make` exited 0, on a copy of the branch's `src` and `scripts` and again in the branch's `src` with the MSVC images built (its `check-imports` there: 9 images, 0 failed). The two suites the change touches, against the same suites built from `91bea3b`:
 
 | Suite | Before | After | What the new checks hold |
 |---|---|---|---|
@@ -38,7 +38,7 @@ Not caught by a host test, as no host suite builds them: `WhTreeText` and `WhNod
 
 ## 3. Builds
 
-`src/installer/build_msvc.py host vmm w32`, locally, MSVC 6.0 with the Windows 2000 and NT 4.0 DDKs, NASM, JWlink and Open Watcom 2: exit 0, no warning in its output. `WDMHOST.SYS` SHA-256 `30d9851a07a488567ab081098eee508027f705bce00f2c65ac8431f25f2f6eb4`, `WINWDM.386` `7a0e654a6fb882cbc5f0a4333aa0840057dbbaac3f179ff755b8d846ae6602e7`, `GATETEST.EXE` `24dd820dbee0d357d1d22281e2709cda356bccc883b96f205b15fc5c5ff483d0`. `scripts/check-imports.py` over `WDMHOST.SYS`, `WINWDM.386`, the five `W1xx.386` targets, `fsdiag/WINWDM.386`, `kitload/WINWDM.386` and `HOSTCTL.EXE`: "check-imports: 10 images, 0 failed", no import list changed (`WDMHOST.SYS` 99 imports, each VMM image 71). `GATETEST.EXE`, a test program, has no import list and was not held to one.
+`src/installer/build_msvc.py host vmm w32`, locally, MSVC 6.0 with the Windows 2000 and NT 4.0 DDKs, NASM, JWlink and Open Watcom 2: exit 0, no warning in its output; after `WhNodeClass` was given its answer of which values there are (an INF's class of no characters answered as before), the host group again, exit 0, no warning. `WDMHOST.SYS` SHA-256 `e27f3b9ffb28d10a9fac28ef7764016761d8c23c9a9bdae20a319eb3cce85e86` (the second build), `WINWDM.386` `7a0e654a6fb882cbc5f0a4333aa0840057dbbaac3f179ff755b8d846ae6602e7`, `GATETEST.EXE` `24dd820dbee0d357d1d22281e2709cda356bccc883b96f205b15fc5c5ff483d0`. `scripts/check-imports.py` over `WDMHOST.SYS`, `WINWDM.386`, the five `W1xx.386` targets, `fsdiag/WINWDM.386`, `kitload/WINWDM.386` and `HOSTCTL.EXE`: "check-imports: 10 images, 0 failed", no import list changed (`WDMHOST.SYS` 99 imports, each VMM image 71). `GATETEST.EXE`, a test program, has no import list and was not held to one.
 
 ## 4. Not read
 

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its questions are roadmap questions 372 to 375, each decided under the maintainers' standing instruction by its recommended option where an independent review agrees with it; a question on which the review disagrees goes to the maintainers.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `5ff0610` left it, and with each of its questions, roadmap questions 372 to 375, decided under the maintainers' standing instruction by its recommended option; its guest readings (section 4) are owed.
 
 **Roadmap:** task 4.6 (the driver host, `WDMHOST.SYS`, on NT 3.1 to 4.0) and task 3.4 (the gateway of `WINWDM.386` on Windows 95), for rdc-usb-windows' USB Tree on those systems.
 
