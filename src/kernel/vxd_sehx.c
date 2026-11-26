@@ -153,7 +153,7 @@ void __cdecl WkSehFaultCore(void *context, WK_SEH_RANGE *range)
 {
     WK_SEH_RECORD record;
     PULONG c = (PULONG)context, top;
-    char line[200];
+    char line[320];                    /* the longest line, a 15-character name and every value eight digits, is 236 */
     WkSehZero(&record, sizeof(record));
     record.Code = 0xC0000005UL;        /* STATUS_ACCESS_VIOLATION */
     record.Flags = WK_SEH_NONCONTINUABLE;
