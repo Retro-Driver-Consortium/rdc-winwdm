@@ -45,8 +45,11 @@ results. The Windows 95 background program's lifetime during removal has
 not been read.
 
 The desktop section exists only with both defines and is off by default.
-The selection callback clears it when NDIS is unticked. `/WPA` without
-selected or installed NDIS is refused in initialization. After the NDIS
+The selection callback clears it when NDIS is unticked only on Windows 95
+and NT 4.0, and leaves it on 98, ME and 2000, where NDIS is not required.
+`/WPA` without selected or installed NDIS is refused in initialization on
+Windows 95 and NT 4.0 and proceeds over the kit alone on 98, ME and 2000.
+After the NDIS
 section runs, WPA setup skips copying and launching its child and prints a
 detail message if the kit's `NDIS\OEMSETUP.INF` on NT 4.0 or
 `NDIS\WKNDIS95.INF` on Windows 95 is absent; on 98, ME and 2000, whose door
