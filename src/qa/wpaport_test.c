@@ -843,6 +843,13 @@ static void testActions(void)
     /* A return as the door latches it. */
     e.State = WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_ASSOC_LOST;
     CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL | WKWPA_ACT_DISCONNECT));
+    /* A withdrawal and a return between two waits: the removal, then the arrival. */
+    e.State = WKN_WPA_STATE_WAS_WITHDRAWN | WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_ASSOC_LOST;
+    CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_REMOVAL | WKWPA_ACT_ARRIVAL |
+                                   WKWPA_ACT_DISCONNECT));
+    /* A withdrawal as the door reports it, WAS_WITHDRAWN with it: one removal. */
+    e.State = WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_WAS_WITHDRAWN | WKN_WPA_STATE_ASSOC_LOST;
+    CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_REMOVAL | WKWPA_ACT_DISCONNECT));
     /* A reset begun and ended between two waits. */
     e.State = WKN_WPA_STATE_RESET_BEGUN | WKN_WPA_STATE_RESET_ENDED | WKN_WPA_STATE_ASSOC_LOST;
     CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_DISCONNECT));

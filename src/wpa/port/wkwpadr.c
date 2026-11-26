@@ -354,7 +354,10 @@ unsigned long WkWpaLinkActions(const WKN_WPA_EVENT *event)
         return WKWPA_ACT_NONE;
     }
     /* A state event: the state latched since the last one (wknwpaif.h). */
-    if (event->State & WKN_WPA_STATE_WITHDRAWN)
+    /* A withdrawal now, or one latched since the last state event: a
+     * withdrawal and a return between two Waits come as WAS_WITHDRAWN and
+     * RETURNED, and the removal is applied before the arrival. */
+    if (event->State & (WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_WAS_WITHDRAWN))
         actions |= WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_REMOVAL;
     if (event->State & WKN_WPA_STATE_RETURNED) {
         actions |= WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL;

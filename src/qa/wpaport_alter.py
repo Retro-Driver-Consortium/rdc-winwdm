@@ -26,6 +26,9 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("no-removal-on-was-withdrawn", "a withdrawal latched with a return no longer asks for the removal",
+     "    if (event->State & (WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_WAS_WITHDRAWN))",
+     "    if (event->State & WKN_WPA_STATE_WITHDRAWN)"),
     ("refresh-by-number", "a returned adapter is found by its old number",
      "        if (!memcmp(list[i].Permanent, link->Permanent, 6)) {",
      "        if (list[i].Number == link->Adapter) {"),

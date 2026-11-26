@@ -244,7 +244,7 @@ static char *adapter_list(size_t *length)
             adapters[i].Number, address,
             adapters[i].Wireless == WKN_WPA_YES ? "yes" :
                 adapters[i].Wireless == WKN_WPA_NO ? "no" : "unknown",
-            served && adapters[i].Number == WkWpaPortAdapter.Number ? "served" : "-",
+            served && !os_memcmp(adapters[i].Permanent, WkWpaPortAdapter.Permanent, 6) ? "served" : "-",
             adapters[i].Description);
         if (os_snprintf_error(capacity - used, n)) {
             os_free(buf);

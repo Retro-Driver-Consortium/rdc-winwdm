@@ -153,7 +153,12 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
              * session already survived withdrawal and must stay the same. */
             /* Its current address may have changed while it was away, and
              * the door holds the frames to the address it has now. */
-            WkWpaLinkRefresh(&WkWpaPortLink);
+            if (WkWpaLinkRefresh(&WkWpaPortLink) == WKN_WPA_OK) {
+                /* the served adapter's record follows it, for the list's
+                 * "served" mark and the next open */
+                WkWpaPortAdapter.Number = WkWpaPortLink.Adapter;
+                os_memcpy(WkWpaPortAdapter.Current, WkWpaPortLink.Current, 6);
+            }
             WkWpaPortReopening = 1;
             wpa_driver_ndis_event_adapter_arrival(drv);
             WkWpaPortReopening = 0;
