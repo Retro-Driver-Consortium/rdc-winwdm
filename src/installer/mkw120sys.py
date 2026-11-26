@@ -50,8 +50,15 @@ where every absent name is bound.
 The self-test runs over a synthetic native.csv and common set and checks the
 written files, and each refusal.
 
+The linked image is held to the list (design record 0042, section 4.6):
+--check-image reads the export directory of the WKW120.SYS the build
+linked and refuses it unless its names are exactly wkw120-exports.txt's and
+the four private exports, so that a name a binding set needs cannot be
+missing from the image while the generated table has it.
+
 Usage, from src/:
   python3 installer/mkw120sys.py [--native CSV] [--common FILE] [--out DIR]
+  python3 installer/mkw120sys.py --check-image IMAGE [--out DIR]
   python3 installer/mkw120sys.py selftest      (or --self-test)
 
 Copyright (c) 2026 Retro Driver Consortium.
@@ -60,6 +67,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 import argparse
 import csv
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -374,6 +382,98 @@ def gen(rows, common, out):
 
 
 # ---------------------------------------------------------------------------
+# The linked image's export directory
+# ---------------------------------------------------------------------------
+
+def image_exports(data):
+    """The names of a PE32 image's export directory (the PE/COFF
+    specification: the export directory's NumberOfNames at 24 and
+    AddressOfNamePointers at 32), each name pointer an RVA mapped through
+    the section table."""
+    def u16(o):
+        return struct.unpack_from("<H", data, o)[0]
+
+    def u32(o):
+        return struct.unpack_from("<I", data, o)[0]
+    try:
+        if data[:2] != b"MZ":
+            raise GenError("image: no MZ header")
+        pe = u32(0x3C)
+        if data[pe:pe + 4] != b"PE\0\0":
+            raise GenError("image: no PE signature")
+        sections, optional = u16(pe + 6), u16(pe + 20)
+        opt = pe + 24
+        if u16(opt) != 0x10B:
+            raise GenError("image: not PE32")
+        export_rva = u32(opt + 96)
+        table = opt + optional
+        spans = []
+        for k in range(sections):
+            e = table + 40 * k
+            vsize, va, rawsize, rawptr = u32(e + 8), u32(e + 12), u32(e + 16), u32(e + 20)
+            spans.append((va, max(vsize, rawsize), rawptr))
+
+        def offset(rva):
+            for va, size, raw in spans:
+                if va <= rva < va + size:
+                    return raw + rva - va
+            raise GenError("image: RVA %#x in no section" % rva)
+        if not export_rva:
+            return []
+        d = offset(export_rva)
+        count, names = u32(d + 24), offset(u32(d + 32))
+        out = []
+        for k in range(count):
+            at = offset(u32(names + 4 * k))
+            end = data.index(b"\0", at)
+            out.append(data[at:end].decode("ascii"))
+        return out
+    except (struct.error, ValueError, UnicodeDecodeError) as e:
+        raise GenError("image: malformed (%s)" % e)
+
+
+def check_image(data, listed):
+    """None when the image exports exactly the listed names and the private
+    exports, else what differs."""
+    want = set(listed) | set(name for name, _ in PRIVATE)
+    got = image_exports(data)
+    if len(got) != len(set(got)):
+        return "a name exported twice"
+    missing, extra = sorted(want - set(got)), sorted(set(got) - want)
+    if missing or extra:
+        return "missing %s, not listed %s" % (", ".join(missing) or "none", ", ".join(extra) or "none")
+    return None
+
+
+def synthetic_image(names):
+    """A PE32 image of one section holding an export directory of NAMES, for
+    the self-test."""
+    va, raw = 0x1000, 0x200
+    strings = b""
+    rvas = []
+    base = 40 + 4 * len(names)
+    for n in names:
+        rvas.append(va + base + len(strings))
+        strings += n.encode("ascii") + b"\0"
+    section = bytearray(40) + b"".join(struct.pack("<I", r) for r in rvas) + strings
+    struct.pack_into("<I", section, 24, len(names))
+    struct.pack_into("<I", section, 32, va + 40)
+    size = (len(section) + 0x1FF) & ~0x1FF
+    section += bytes(size - len(section))
+    head = bytearray(raw)
+    head[0:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, 0x40)
+    head[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HH", head, 0x44, 0x14C, 1)
+    struct.pack_into("<H", head, 0x54, 224)
+    struct.pack_into("<H", head, 0x58, 0x10B)
+    struct.pack_into("<I", head, 0x58 + 96, va)
+    e = 0x58 + 224
+    struct.pack_into("<IIII", head, e + 8, size, va, size, raw)
+    return bytes(head) + bytes(section)
+
+
+# ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
 
@@ -508,6 +608,20 @@ def selftest():
         return "a system marked complete while a held or unsupplied name is absent there"
     if len([n for n in sets["2000"][1] if sets["2000"][1][n] == APPROX_FILE]) != 26:
         return "the 2000 option names are not 26"
+    # The linked image's check: an image exporting the list and the private
+    # exports taken; one missing a listed name, one with a name not listed,
+    # and one with no export directory refused.
+    private = [name for name, _ in PRIVATE]
+    if check_image(synthetic_image(exported + private), exported) is not None:
+        return "an image exporting the list refused"
+    if image_exports(synthetic_image(["A", "Bc"])) != ["A", "Bc"]:
+        return "the export directory misread"
+    if check_image(synthetic_image([n for n in exported if n != "CmRegisterCallback"] + private), exported) is None:
+        return "an image missing a listed name taken"
+    if check_image(synthetic_image(exported + private + ["Extra"]), exported) is None:
+        return "an image with a name not listed taken"
+    if check_image(synthetic_image([]), exported) is None:
+        return "an image with no export taken"
     with tempfile.TemporaryDirectory() as t:
         gen(tracked, tracked_common, t)
     return None
@@ -533,7 +647,21 @@ def main(argv):
     ap.add_argument("--native", default=NATIVE)
     ap.add_argument("--common", default=COMMON)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--check-image")
     a = ap.parse_args(argv[1:])
+    if a.check_image:
+        try:
+            with open(os.path.join(a.out, "wkw120-exports.txt"), encoding="ascii") as f:
+                listed = [line.strip() for line in f if line.strip()]
+            with open(a.check_image, "rb") as f:
+                failed = check_image(f.read(), listed)
+        except (OSError, GenError) as e:
+            failed = str(e)
+        if failed:
+            print("mkw120sys: %s does not export the list: %s" % (a.check_image, failed))
+            return 1
+        print("mkw120sys: %s exports the %d listed names and the private exports" % (a.check_image, len(listed)))
+        return 0
     try:
         os.makedirs(a.out, exist_ok=True)
         names, imports = gen(read_native(a.native), read_common(a.common), a.out)

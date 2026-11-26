@@ -785,6 +785,10 @@ class Build:
                   '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
         finish_image(path)
         check_no_discardable(path)
+        # The linked image's export directory held to the generated list
+        # (design record 0042, section 4.6).
+        self.run('mkw120sys-image', [sys.executable, '-I', '-B',
+                 os.path.join(self.src, 'installer', 'mkw120sys.py'), '--out', out, '--check-image', path])
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
