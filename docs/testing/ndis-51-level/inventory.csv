@@ -1,4 +1,4 @@
-name,class,in_ndis50_library,argument_bytes,host
+name,class,in_ndis50_library,argument_bytes,host,required
 ArcFilterDprIndicateReceive,filter,yes,16,absent,no
 ArcFilterDprIndicateReceiveComplete,filter,yes,4,absent,no
 EthFilterDprIndicateReceive,filter,yes,32,supplied,yes
