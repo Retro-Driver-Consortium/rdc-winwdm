@@ -1,0 +1,277 @@
+name,class,in_ndis50_library,argument_bytes,host
+ArcFilterDprIndicateReceive,filter,yes,16,absent
+ArcFilterDprIndicateReceiveComplete,filter,yes,4,absent
+EthFilterDprIndicateReceive,filter,yes,32,supplied
+EthFilterDprIndicateReceiveComplete,filter,yes,4,supplied
+FddiFilterDprIndicateReceive,filter,yes,36,absent
+FddiFilterDprIndicateReceiveComplete,filter,yes,4,absent
+NDIS_BUFFER_TO_SPAN_PAGES,miniport,yes,4,supplied
+NdisAcquireReadWriteLock,miniport,yes,12,to supply
+NdisAcquireSpinLock,miniport,yes,4,supplied
+NdisAdjustBufferLength,miniport,yes,8,supplied
+NdisAllocateBuffer,miniport,yes,20,supplied
+NdisAllocateBufferPool,miniport,yes,12,supplied
+NdisAllocateFromBlockPool,miniport,no,4,to supply
+NdisAllocateMemory,miniport,yes,20,supplied
+NdisAllocateMemoryWithTag,miniport,yes,12,supplied
+NdisAllocatePacket,miniport,yes,12,supplied
+NdisAllocatePacketPool,miniport,yes,16,supplied
+NdisAllocatePacketPoolEx,miniport,yes,20,supplied
+NdisAllocateSpinLock,miniport,yes,4,supplied
+NdisAnsiStringToUnicodeString,miniport,yes,8,to supply
+NdisBufferLength,miniport,yes,4,to supply
+NdisBufferVirtualAddress,miniport,yes,4,to supply
+NdisCancelSendPackets,protocol,no,8,to supply
+NdisCancelTimer,miniport,yes,8,supplied
+NdisClAddParty,connection-oriented,yes,16,absent
+NdisClCloseAddressFamily,connection-oriented,yes,4,absent
+NdisClCloseCall,connection-oriented,yes,16,absent
+NdisClDeregisterSap,connection-oriented,yes,4,absent
+NdisClDropParty,connection-oriented,yes,12,absent
+NdisClGetProtocolVcContextFromTapiCallId,connection-oriented,yes,12,absent
+NdisClIncomingCallComplete,connection-oriented,yes,12,absent
+NdisClMakeCall,connection-oriented,yes,16,absent
+NdisClModifyCallQoS,connection-oriented,yes,8,absent
+NdisClOpenAddressFamily,connection-oriented,yes,24,absent
+NdisClRegisterSap,connection-oriented,yes,16,absent
+NdisCloseAdapter,protocol,yes,8,absent
+NdisCloseConfiguration,miniport,yes,4,supplied
+NdisCloseFile,miniport,yes,4,supplied
+NdisCmActivateVc,connection-oriented,yes,8,absent
+NdisCmAddPartyComplete,connection-oriented,yes,16,absent
+NdisCmCloseAddressFamilyComplete,connection-oriented,yes,8,absent
+NdisCmCloseCallComplete,connection-oriented,yes,12,absent
+NdisCmDeactivateVc,connection-oriented,yes,4,absent
+NdisCmDeregisterSapComplete,connection-oriented,yes,8,absent
+NdisCmDispatchCallConnected,connection-oriented,yes,4,absent
+NdisCmDispatchIncomingCall,connection-oriented,yes,12,absent
+NdisCmDispatchIncomingCallQoSChange,connection-oriented,yes,8,absent
+NdisCmDispatchIncomingCloseCall,connection-oriented,yes,16,absent
+NdisCmDispatchIncomingDropParty,connection-oriented,yes,16,absent
+NdisCmDropPartyComplete,connection-oriented,yes,8,absent
+NdisCmMakeCallComplete,connection-oriented,yes,20,absent
+NdisCmModifyCallQoSComplete,connection-oriented,yes,12,absent
+NdisCmOpenAddressFamilyComplete,connection-oriented,yes,12,absent
+NdisCmRegisterAddressFamily,connection-oriented,yes,16,absent
+NdisCmRegisterSapComplete,connection-oriented,yes,12,absent
+NdisCoAssignInstanceName,connection-oriented,yes,12,absent
+NdisCoCreateVc,connection-oriented,yes,16,absent
+NdisCoDeleteVc,connection-oriented,yes,4,absent
+NdisCoGetTapiCallId,connection-oriented,yes,8,absent
+NdisCoRequest,connection-oriented,yes,20,absent
+NdisCoRequestComplete,connection-oriented,yes,20,absent
+NdisCoSendPackets,connection-oriented,yes,12,absent
+NdisCompareAnsiString,miniport,yes,12,to supply
+NdisCompareUnicodeString,miniport,yes,12,to supply
+NdisCompleteBindAdapter,protocol,yes,12,absent
+NdisCompleteDmaTransfer,hardware,yes,24,to supply failing
+NdisCompletePnPEvent,protocol,yes,12,absent
+NdisCompleteUnbindAdapter,protocol,yes,8,absent
+NdisConvertStringToAtmAddress,miniport,yes,12,to supply
+NdisCopyBuffer,miniport,yes,24,to supply
+NdisCopyFromPacketToPacket,miniport,yes,24,to supply
+NdisCopyFromPacketToPacketSafe,miniport,no,28,to supply
+NdisCreateBlockPool,miniport,no,16,to supply
+NdisDeregisterProtocol,protocol,yes,8,absent
+NdisDeregisterTdiCallBack,protocol,no,0,to supply
+NdisDestroyBlockPool,miniport,no,4,to supply
+NdisDprAcquireSpinLock,miniport,yes,4,supplied
+NdisDprAllocatePacket,miniport,yes,12,to supply
+NdisDprAllocatePacketNonInterlocked,miniport,yes,12,to supply
+NdisDprFreePacket,miniport,yes,4,to supply
+NdisDprFreePacketNonInterlocked,miniport,yes,4,to supply
+NdisDprReleaseSpinLock,miniport,yes,4,supplied
+NdisEqualString,miniport,yes,12,to supply
+NdisFreeBuffer,miniport,yes,4,supplied
+NdisFreeBufferPool,miniport,yes,4,supplied
+NdisFreeMemory,miniport,yes,12,supplied
+NdisFreePacket,miniport,yes,4,supplied
+NdisFreePacketPool,miniport,yes,4,supplied
+NdisFreeSpinLock,miniport,yes,4,supplied
+NdisFreeToBlockPool,miniport,no,4,to supply
+NdisGeneratePartialCancelId,protocol,no,0,to supply
+NdisGetBufferPhysicalArraySize,hardware,yes,8,to supply failing
+NdisGetCurrentProcessorCounts,miniport,yes,12,to supply
+NdisGetCurrentProcessorCpuUsage,miniport,yes,4,to supply
+NdisGetCurrentSystemTime,miniport,yes,4,supplied
+NdisGetDriverHandle,protocol,yes,8,absent
+NdisGetFirstBufferFromPacket,miniport,yes,20,to supply
+NdisGetFirstBufferFromPacketSafe,miniport,no,24,to supply
+NdisGetPacketCancelId,protocol,no,4,to supply
+NdisGetPoolFromPacket,miniport,no,4,to supply
+NdisGetReceivedPacket,protocol,yes,8,absent
+NdisGetRoutineAddress,miniport,no,4,to supply
+NdisGetSharedDataAlignment,miniport,no,0,to supply
+NdisGetSystemUpTime,miniport,yes,4,supplied
+NdisGetVersion,miniport,no,0,supplied
+NdisIMAssociateMiniport,intermediate,yes,8,absent
+NdisIMCancelInitializeDeviceInstance,intermediate,yes,8,absent
+NdisIMCopySendCompletePerPacketInfo,intermediate,yes,8,absent
+NdisIMCopySendPerPacketInfo,intermediate,yes,8,absent
+NdisIMDeInitializeDeviceInstance,intermediate,yes,4,absent
+NdisIMDeregisterLayeredMiniport,intermediate,yes,4,absent
+NdisIMGetBindingContext,intermediate,yes,4,absent
+NdisIMGetCurrentPacketStack,intermediate,no,8,to supply
+NdisIMGetDeviceContext,intermediate,yes,4,absent
+NdisIMInitializeDeviceInstance,intermediate,yes,8,absent
+NdisIMInitializeDeviceInstanceEx,intermediate,yes,12,absent
+NdisIMNotifyPnPEvent,intermediate,no,8,to supply
+NdisIMQueueMiniportCallback,intermediate,yes,12,absent
+NdisIMRegisterLayeredMiniport,intermediate,yes,16,absent
+NdisIMRevertBack,intermediate,yes,8,absent
+NdisIMSwitchToMiniport,intermediate,yes,8,absent
+NdisImmediateReadPciSlotInformation,hardware,yes,20,to supply failing
+NdisImmediateReadPortUchar,hardware,yes,12,to supply failing
+NdisImmediateReadPortUlong,hardware,yes,12,to supply failing
+NdisImmediateReadPortUshort,hardware,yes,12,to supply failing
+NdisImmediateReadSharedMemory,hardware,yes,16,to supply failing
+NdisImmediateWritePciSlotInformation,hardware,yes,20,to supply failing
+NdisImmediateWritePortUchar,hardware,yes,12,to supply failing
+NdisImmediateWritePortUlong,hardware,yes,12,to supply failing
+NdisImmediateWritePortUshort,hardware,yes,12,to supply failing
+NdisImmediateWriteSharedMemory,hardware,yes,16,to supply failing
+NdisInitAnsiString,miniport,yes,8,to supply
+NdisInitUnicodeString,miniport,yes,8,supplied
+NdisInitializeEvent,miniport,yes,4,supplied
+NdisInitializeReadWriteLock,miniport,yes,4,to supply
+NdisInitializeString,miniport,yes,8,supplied
+NdisInitializeTimer,miniport,yes,12,supplied
+NdisInitializeWrapper,miniport,yes,16,supplied
+NdisInterlockedAddLargeInterger,miniport,yes,16,to supply
+NdisInterlockedAddUlong,miniport,yes,12,to supply
+NdisInterlockedDecrement,miniport,yes,4,supplied
+NdisInterlockedIncrement,miniport,yes,4,supplied
+NdisInterlockedInsertHeadList,miniport,yes,12,supplied
+NdisInterlockedInsertTailList,miniport,yes,12,to supply
+NdisInterlockedPopEntryList,miniport,yes,8,to supply
+NdisInterlockedPushEntryList,miniport,yes,12,to supply
+NdisInterlockedRemoveHeadList,miniport,yes,8,to supply
+NdisMAllocateMapRegisters,hardware,yes,20,failing
+NdisMAllocateSharedMemory,hardware,yes,20,failing
+NdisMAllocateSharedMemoryAsync,hardware,yes,16,to supply failing
+NdisMCancelTimer,miniport,yes,8,supplied
+NdisMCloseLog,miniport,yes,4,to supply
+NdisMCmActivateVc,connection-oriented,yes,8,absent
+NdisMCmCreateVc,connection-oriented,yes,16,absent
+NdisMCmDeactivateVc,connection-oriented,yes,4,absent
+NdisMCmDeleteVc,connection-oriented,yes,4,absent
+NdisMCmRegisterAddressFamily,connection-oriented,yes,16,absent
+NdisMCmRequest,connection-oriented,yes,16,absent
+NdisMCoActivateVcComplete,connection-oriented,yes,12,absent
+NdisMCoDeactivateVcComplete,connection-oriented,yes,8,absent
+NdisMCoIndicateReceivePacket,connection-oriented,yes,12,absent
+NdisMCoIndicateStatus,connection-oriented,yes,20,absent
+NdisMCoReceiveComplete,connection-oriented,yes,4,absent
+NdisMCoRequestComplete,connection-oriented,yes,12,absent
+NdisMCoSendComplete,connection-oriented,yes,12,absent
+NdisMCompleteBufferPhysicalMapping,hardware,yes,12,failing
+NdisMCreateLog,miniport,yes,12,to supply
+NdisMDeregisterAdapterShutdownHandler,miniport,yes,4,supplied
+NdisMDeregisterDevice,miniport,yes,4,supplied
+NdisMDeregisterDmaChannel,hardware,yes,4,to supply failing
+NdisMDeregisterInterrupt,hardware,yes,4,failing
+NdisMDeregisterIoPortRange,hardware,yes,16,failing
+NdisMFlushLog,miniport,yes,4,to supply
+NdisMFreeMapRegisters,hardware,yes,4,failing
+NdisMFreeSharedMemory,hardware,yes,24,failing
+NdisMGetDeviceProperty,miniport,yes,24,supplied
+NdisMGetDmaAlignment,hardware,no,4,to supply failing
+NdisMIndicateStatus,miniport,yes,16,supplied
+NdisMIndicateStatusComplete,miniport,yes,4,supplied
+NdisMInitializeScatterGatherDma,hardware,yes,12,to supply failing
+NdisMInitializeTimer,miniport,yes,16,supplied
+NdisMMapIoSpace,hardware,yes,20,failing
+NdisMPciAssignResources,hardware,yes,12,to supply failing
+NdisMPromoteMiniport,miniport,yes,4,to supply
+NdisMQueryAdapterInstanceName,miniport,yes,8,to supply
+NdisMQueryAdapterResources,hardware,yes,16,failing
+NdisMQueryInformationComplete,miniport,yes,8,to supply
+NdisMReadDmaCounter,hardware,yes,4,to supply failing
+NdisMRegisterAdapterShutdownHandler,miniport,yes,12,supplied
+NdisMRegisterDevice,miniport,yes,24,supplied
+NdisMRegisterDmaChannel,hardware,yes,24,to supply failing
+NdisMRegisterInterrupt,hardware,yes,28,failing
+NdisMRegisterIoPortRange,hardware,yes,16,failing
+NdisMRegisterMiniport,miniport,yes,12,supplied
+NdisMRegisterUnloadHandler,miniport,yes,8,supplied
+NdisMRemoveMiniport,miniport,yes,4,supplied
+NdisMResetComplete,miniport,yes,12,supplied
+NdisMSendComplete,miniport,yes,12,supplied
+NdisMSendResourcesAvailable,miniport,yes,4,supplied
+NdisMSetAttributes,miniport,yes,16,supplied
+NdisMSetAttributesEx,miniport,yes,20,supplied
+NdisMSetInformationComplete,miniport,yes,8,to supply
+NdisMSetMiniportSecondary,miniport,yes,8,to supply
+NdisMSetPeriodicTimer,miniport,yes,8,supplied
+NdisMSetTimer,miniport,yes,8,supplied
+NdisMSleep,miniport,yes,4,supplied
+NdisMStartBufferPhysicalMapping,hardware,yes,24,to supply failing
+NdisMSynchronizeWithInterrupt,hardware,yes,12,failing
+NdisMTransferDataComplete,miniport,yes,16,to supply
+NdisMUnmapIoSpace,hardware,yes,12,failing
+NdisMWanIndicateReceive,wan,yes,20,absent
+NdisMWanIndicateReceiveComplete,wan,yes,8,absent
+NdisMWanSendComplete,wan,yes,12,absent
+NdisMWriteLogData,miniport,yes,12,to supply
+NdisMapFile,miniport,yes,12,supplied
+NdisMatchPdoWithPacket,protocol,yes,8,absent
+NdisOpenAdapter,protocol,yes,44,absent
+NdisOpenConfiguration,miniport,yes,12,supplied
+NdisOpenConfigurationKeyByIndex,miniport,yes,20,to supply
+NdisOpenConfigurationKeyByName,miniport,yes,16,supplied
+NdisOpenFile,miniport,yes,24,supplied
+NdisOpenProtocolConfiguration,protocol,yes,12,absent
+NdisOverrideBusNumber,hardware,yes,12,to supply failing
+NdisPacketPoolUsage,miniport,yes,4,to supply
+NdisPacketSize,miniport,no,4,to supply
+NdisQueryAdapterInstanceName,protocol,yes,8,absent
+NdisQueryBindInstanceName,protocol,yes,8,absent
+NdisQueryBuffer,miniport,yes,12,supplied
+NdisQueryBufferOffset,miniport,yes,12,supplied
+NdisQueryBufferSafe,miniport,yes,16,supplied
+NdisQueryMapRegisterCount,hardware,yes,8,to supply failing
+NdisQueryPendingIOCount,protocol,no,8,to supply
+NdisReEnumerateProtocolBindings,protocol,yes,4,absent
+NdisReadConfiguration,miniport,yes,20,supplied
+NdisReadEisaSlotInformation,hardware,yes,16,to supply failing
+NdisReadEisaSlotInformationEx,hardware,yes,20,to supply failing
+NdisReadMcaPosInformation,hardware,yes,16,to supply failing
+NdisReadNetworkAddress,miniport,yes,16,supplied
+NdisReadPciSlotInformation,hardware,yes,20,failing
+NdisReadPcmciaAttributeMemory,hardware,yes,16,to supply failing
+NdisRegisterProtocol,protocol,yes,16,absent
+NdisRegisterTdiCallBack,protocol,yes,8,absent
+NdisReleaseReadWriteLock,miniport,yes,8,to supply
+NdisReleaseSpinLock,miniport,yes,4,supplied
+NdisRequest,protocol,yes,12,absent
+NdisReset,protocol,yes,8,absent
+NdisResetEvent,miniport,yes,4,supplied
+NdisReturnPackets,protocol,yes,8,absent
+NdisScheduleWorkItem,miniport,yes,4,supplied
+NdisSend,protocol,yes,12,absent
+NdisSendPackets,protocol,yes,12,absent
+NdisSetEvent,miniport,yes,4,supplied
+NdisSetPacketCancelId,protocol,no,8,to supply
+NdisSetPacketPoolProtocolId,miniport,yes,8,to supply
+NdisSetPacketStatus,miniport,no,16,to supply
+NdisSetProtocolFilter,protocol,yes,32,absent
+NdisSetTimer,miniport,yes,8,supplied
+NdisSetTimerEx,miniport,no,12,to supply
+NdisSetupDmaTransfer,hardware,yes,24,to supply failing
+NdisSystemProcessorCount,miniport,yes,0,supplied
+NdisTerminateWrapper,miniport,yes,8,supplied
+NdisTransferData,protocol,yes,28,absent
+NdisUnchainBufferAtBack,miniport,yes,8,supplied
+NdisUnchainBufferAtFront,miniport,yes,8,supplied
+NdisUnicodeStringToAnsiString,miniport,yes,8,to supply
+NdisUnmapFile,miniport,yes,4,supplied
+NdisUpcaseUnicodeString,miniport,yes,8,to supply
+NdisUpdateSharedMemory,hardware,yes,20,to supply failing
+NdisWaitEvent,miniport,yes,8,supplied
+NdisWriteConfiguration,miniport,yes,16,supplied
+NdisWriteErrorLogEntry,miniport,yes,cdecl,supplied
+NdisWriteEventLogEntry,miniport,yes,28,to supply
+NdisWritePciSlotInformation,hardware,yes,20,failing
+NdisWritePcmciaAttributeMemory,hardware,yes,16,to supply failing
+TrFilterDprIndicateReceive,filter,yes,28,absent
+TrFilterDprIndicateReceiveComplete,filter,yes,4,absent
