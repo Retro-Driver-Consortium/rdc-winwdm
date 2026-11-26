@@ -25,20 +25,20 @@ What step 1 of design record 0042 built (section 3, the option on Windows 95), w
 
 ## 3. Altered copies
 
-Each is a copy of `src` with one change, its one test run; each must fail. Not run here; the lane runs them.
+Each is a copy of `src` (and `tests` for the last two) with one change, its one test run under a 60 s bound; caught when the run fails. 10 of 10 caught. Rows 6 to 8 were caught by the self-test's own checks; the installer's rows by `tests/test-check-nsis.py`, which holds `check_nsis.py`'s source checks.
 
 | # | test | alteration | Caught |
 |---|---|---|---|
-| 1 | vmm_plat31_test | the option read as on for `0` | pending |
-| 2 | vmm_plat31_test | the entry taken on Windows 3.x | pending |
-| 3 | vmm_plat31_test | `WdmMaxLevel` 1.20 taken without the option | pending |
-| 4 | vmm_plat31_test | the approximation table read without the option | pending |
-| 5 | wdmcpu_test | an SSE feature answered from CPUID without CR4's bit | pending |
-| 6 | wdm_level_surface.py selftest | an option row counted for `WK_WDM_IMPLEMENTED` | pending |
-| 7 | wdm_level_surface.py selftest | a VMM row not marked option | pending |
-| 8 | wdm_level_surface.py selftest | an approximation name taken out of the table | pending |
-| 9 | nsis_option_test.py | the INI write outside the section | pending |
-| 10 | nsis_option_test.py | the uninstaller removing the INI entry without the key's record | pending |
+| 1 | vmm_plat31_test | the option read as on for `0` | check |
+| 2 | vmm_plat31_test | the entry taken on Windows 3.x | check |
+| 3 | vmm_plat31_test | `WdmMaxLevel` 1.20 taken without the option | check |
+| 4 | vmm_plat31_test | the approximation table read without the option | check |
+| 5 | wdmcpu_test | an SSE feature answered from CPUID without CR4's bit | check |
+| 6 | wdm_level_surface.py selftest | an option row counted for `WK_WDM_IMPLEMENTED` | check |
+| 7 | wdm_level_surface.py selftest | a VMM row not marked option | check |
+| 8 | wdm_level_surface.py selftest | an approximation name taken out of the table | check |
+| 9 | tests/test-check-nsis.py | the INI write outside the section | check |
+| 10 | tests/test-check-nsis.py | the uninstaller removing the INI entry without the key's record | check |
 
 ## 4. Not run, and owed
 
