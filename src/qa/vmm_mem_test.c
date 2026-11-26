@@ -24,6 +24,7 @@ typedef VOID (*FREE_POOL)(PVOID);
 typedef PVOID (*CONTIG)(SIZE_T, PHYSICAL_ADDRESS);
 typedef PVOID (*CONTIG_CACHE)(SIZE_T, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, MEMORY_CACHING_TYPE);
 typedef VOID (*CONTIG_FREE)(PVOID);
+typedef VOID (*CONTIG_FREE_CACHE)(PVOID, SIZE_T, MEMORY_CACHING_TYPE);
 typedef PVOID (*MAP_IO)(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
 typedef BOOLEAN (*VALID)(PVOID);
 typedef SIZE_T (*SIZE_MDL)(PVOID, SIZE_T);
@@ -59,11 +60,75 @@ static void testPool(void)
     CHECK(liveBlocks == 0);
 }
 
+/* The DDK's zone layout and its two macros, as a driver's code has them. */
+typedef struct _SINGLE { struct _SINGLE *Next; } SINGLE;
+typedef struct { SINGLE SegmentList; PVOID Reserved; } ZONE_SEGMENT;
+typedef struct { SINGLE FreeList; SINGLE SegmentList; ULONG BlockSize; ULONG TotalSegmentSize; } ZONE;
+static PVOID fromZone(ZONE *z)
+{
+    PVOID b = z->FreeList.Next;
+    if (z->FreeList.Next) z->FreeList.Next = z->FreeList.Next->Next;
+    return b;
+}
+static void toZone(ZONE *z, PVOID b) { ((SINGLE *)b)->Next = z->FreeList.Next; z->FreeList.Next = b; }
+
+static void testZones(void)
+{
+    typedef NTSTATUS (*INIT_ZONE)(ZONE *, ULONG, PVOID, ULONG);
+    typedef NTSTATUS (*EXTEND_ZONE)(ZONE *, PVOID, ULONG);
+    typedef NTSTATUS (*EXTEND_ZONE_LOCKED)(ZONE *, PVOID, ULONG, PVOID);
+    INIT_ZONE init = (INIT_ZONE)find("ExInitializeZone");
+    EXTEND_ZONE extend = (EXTEND_ZONE)find("ExExtendZone");
+    EXTEND_ZONE_LOCKED extendLocked = (EXTEND_ZONE_LOCKED)find("ExInterlockedExtendZone");
+    static ULONGLONG one[16], two[8], three[6];      /* 8-byte aligned */
+    ZONE z;
+    ZONE_SEGMENT seg;
+    const ULONG H = sizeof(ZONE_SEGMENT), N1 = (sizeof(one) - H) / 24, N2 = (sizeof(two) - H) / 24;
+    ULONG_PTR lock = 0;
+    PUCHAR first = (PUCHAR)one + sizeof(ZONE_SEGMENT), b;
+    int n;
+    /* 128 bytes, 24-byte blocks: the header and as many blocks as follow it
+     * whole (on x86 an 8-byte header and five blocks), the last carved first
+     * out of the free list. */
+    CHECK(init(&z, 24, one, sizeof(one)) == STATUS_SUCCESS);
+    CHECK(z.BlockSize == 24 && z.TotalSegmentSize == H + N1 * 24 && z.SegmentList.Next == (SINGLE *)one);
+    memcpy(&seg, one, sizeof(seg));
+    CHECK(seg.SegmentList.Next == NULL && seg.Reserved == NULL);
+    CHECK((PUCHAR)z.FreeList.Next == first + (N1 - 1) * 24);
+    for (n = 0; (b = fromZone(&z)) != NULL; ++n) CHECK(b >= first && b < (PUCHAR)one + sizeof(one) && (b - first) % 24 == 0);
+    CHECK(n == (int)N1 && z.FreeList.Next == NULL);
+    toZone(&z, first);
+    CHECK(fromZone(&z) == first && !fromZone(&z));
+    /* Extended: the new segment first on its list, its blocks on the free
+     * list, the total grown by what they and the header take. */
+    CHECK(extend(&z, two, sizeof(two)) == STATUS_SUCCESS);
+    memcpy(&seg, two, sizeof(seg));
+    CHECK(z.SegmentList.Next == (SINGLE *)two && seg.SegmentList.Next == (SINGLE *)one);
+    CHECK(z.TotalSegmentSize == H + N1 * 24 + H + N2 * 24);
+    for (n = 0; fromZone(&z); ++n) ;
+    CHECK(n == (int)N2);
+    CHECK(extendLocked(&z, three, sizeof(three), &lock) == STATUS_SUCCESS && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
+    for (n = 0; fromZone(&z); ++n) ;
+    CHECK(n == 1);
+    /* Refused: a segment, size or block size not 8-byte aligned, a block
+     * larger than the segment, a block size of 0; the zone untouched. */
+    CHECK(init(&z, 1, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 12, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 24, (PUCHAR)one + 4, 64) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 24, one, 60) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 200, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
+    CHECK(init(&z, 0, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
+    CHECK(extend(&z, (PUCHAR)two + 4, 32) == STATUS_INVALID_PARAMETER && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
+    z.BlockSize = 64;
+    CHECK(extend(&z, three, sizeof(three)) == STATUS_INVALID_PARAMETER && z.SegmentList.Next == (SINGLE *)three);
+}
+
 static void testContiguous(void)
 {
     CONTIG contig = (CONTIG)find("MmAllocateContiguousMemory");
     CONTIG_CACHE contigCache = (CONTIG_CACHE)find("MmAllocateContiguousMemorySpecifyCache");
     CONTIG_FREE contigFree = (CONTIG_FREE)find("MmFreeContiguousMemory");
+    CONTIG_FREE_CACHE contigFreeCache = (CONTIG_FREE_CACHE)find("MmFreeContiguousMemorySpecifyCache");
     ULONG physical = 0, frame = 0, before;
     PVOID a, b, c;
 
@@ -98,6 +163,16 @@ static void testContiguous(void)
     b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached);
     CHECK(b != NULL);
     contigFree(b);
+    CHECK(liveContiguous == 1);
+    /* WDM 1.20's free of the SpecifyCache form gives the block back by its
+     * address, whatever length and type it is told. */
+    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0), MmNonCached);
+    CHECK(b != NULL && liveContiguous == 2);
+    contigFreeCache(b, 8192, MmNonCached);
+    CHECK(liveContiguous == 1);
+    b = contigCache(4096, pa(0), pa(0xffffffffLL), pa(0), MmCached);
+    CHECK(b != NULL && liveContiguous == 2);
+    contigFreeCache(b, 1, MmWriteCombined);
     CHECK(liveContiguous == 1);
 
     failPages = 1;
@@ -324,6 +399,7 @@ int main(void)
 {
     testPool();
     testContiguous();
+    testZones();
     testAddresses();
     testMdls();
     testRegistersAndRuntime();
@@ -334,6 +410,7 @@ int main(void)
     }
     printf("PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), "
            "physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and "
-           "unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines; nothing leaked.\n");
+           "unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines, "
+           "zones initialized and extended; nothing leaked.\n");
     return 0;
 }

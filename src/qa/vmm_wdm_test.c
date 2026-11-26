@@ -198,12 +198,22 @@ static void removeLocks(void)
 /* --------------------------------------------------------- device queues */
 
 static PIRP started[16];
-static int starts, startNextInStart;
+static PDRIVER_CANCEL startedCancel[16];
+static int starts, startNextInStart, depth, deepest;
+static PIRP queueInStart;
 static VOID startIo(PDEVICE_OBJECT device, PIRP irp)
 {
     CHECK(WkIrql == DISPATCH_LEVEL && device->CurrentIrp == irp);
+    if (++depth > deepest) deepest = depth;
+    startedCancel[starts] = irp->CancelRoutine;
     started[starts++] = irp;
-    if (startNextInStart) CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, FALSE);
+    if (queueInStart) {
+        PIRP more = queueInStart;
+        queueInStart = NULL;
+        CALL(VOID (*)(PDEVICE_OBJECT, PIRP, PULONG, PDRIVER_CANCEL), "IoStartPacket")(device, more, NULL, NULL);
+    }
+    if (startNextInStart) CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, TRUE);
+    --depth;
 }
 static PIRP cancelledIrp;
 static VOID cancelRoutine(PDEVICE_OBJECT device, PIRP irp)
@@ -271,6 +281,61 @@ static void queues(void)
     CHECK(starts == 4 && !device->CurrentIrp && !device->DeviceQueue.Busy && WkIrql == PASSIVE_LEVEL);
     for (i = 0; i < 5; ++i) WvIoFreeIrp(irps[i]);
     WvIoDeleteDevice(device);
+
+    /* IoSetStartIoAttributes (WDM 1.20). Without it, a StartIo that starts
+     * the next packet is entered again inside itself; deferred, it is not:
+     * the next start waits until it returns, every packet still started in
+     * order. Non-cancelable: the cancel routine is cleared before StartIo
+     * where the start was cancelable, kept otherwise. */
+    {
+        typedef VOID (*ATTRIBUTES)(PDEVICE_OBJECT, BOOLEAN, BOOLEAN);
+        int round;
+        for (round = 0; round < 2; ++round) {
+            device = makeDevice(NULL);
+            if (round) CALL(ATTRIBUTES, "IoSetStartIoAttributes")(device, TRUE, FALSE);
+            for (i = 0; i < 5; ++i) irps[i] = WvIoAllocateIrp(1, FALSE);
+            starts = depth = deepest = 0;
+            startNextInStart = 0;
+            CALL(START, "IoStartPacket")(device, irps[0], NULL, NULL);
+            for (i = 1; i < 4; ++i) CALL(START, "IoStartPacket")(device, irps[i], NULL, NULL);
+            CHECK(starts == 1);
+            startNextInStart = 1;
+            CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, TRUE);
+            CHECK(starts == 4 && started[1] == irps[1] && started[2] == irps[2] && started[3] == irps[3]);
+            CHECK(deepest == (round ? 1 : 3) && !device->CurrentIrp && !device->DeviceQueue.Busy);
+            CHECK(WkIrql == PASSIVE_LEVEL && WkIoExtra(device)->StartIoCount == 0);
+            /* Entered from IoStartPacket: a packet it queues and the next
+             * start it asks wait until it returns, when deferred. */
+            starts = depth = deepest = 0;
+            queueInStart = irps[4];
+            CALL(START, "IoStartPacket")(device, irps[0], NULL, NULL);
+            CHECK(starts == 2 && started[0] == irps[0] && started[1] == irps[4]);
+            CHECK(deepest == (round ? 1 : 2) && !device->CurrentIrp && !device->DeviceQueue.Busy);
+            CHECK(WkIoExtra(device)->StartIoCount == 0 && WkIrql == PASSIVE_LEVEL);
+            startNextInStart = 0;
+            for (i = 0; i < 5; ++i) WvIoFreeIrp(irps[i]);
+            WvIoDeleteDevice(device);
+        }
+        device = makeDevice(NULL);
+        CALL(ATTRIBUTES, "IoSetStartIoAttributes")(device, FALSE, TRUE);
+        CALL(ATTRIBUTES, "IoSetStartIoAttributes")(device, FALSE, FALSE);    /* never cleared */
+        for (i = 0; i < 5; ++i) irps[i] = WvIoAllocateIrp(1, FALSE);
+        starts = 0;
+        CALL(START, "IoStartPacket")(device, irps[0], NULL, cancelRoutine);
+        CHECK(starts == 1 && !startedCancel[0] && !irps[0]->CancelRoutine);
+        CALL(START, "IoStartPacket")(device, irps[1], NULL, cancelRoutine);
+        CALL(START, "IoStartPacket")(device, irps[2], NULL, cancelRoutine);
+        CHECK(starts == 1 && irps[1]->CancelRoutine == cancelRoutine);    /* queued: still cancelable */
+        CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, TRUE);
+        CHECK(starts == 2 && started[1] == irps[1] && !startedCancel[1]);
+        CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, FALSE);
+        CHECK(starts == 3 && started[2] == irps[2] && startedCancel[2] == cancelRoutine);
+        irps[2]->CancelRoutine = NULL;
+        CALL(VOID (*)(PDEVICE_OBJECT, BOOLEAN), "IoStartNextPacket")(device, TRUE);
+        CHECK(starts == 3 && !device->CurrentIrp);
+        for (i = 0; i < 5; ++i) WvIoFreeIrp(irps[i]);
+        WvIoDeleteDevice(device);
+    }
 }
 
 /* ------------------------------------------------------------ I/O timers */

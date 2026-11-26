@@ -805,6 +805,76 @@ static RTL_SINGLE *FAST rInterlockedPushSList(RTL_SLIST *head, RTL_SINGLE *entry
     return rPushSList(head, entry, (uptr *)&sListLock);
 }
 
+/* The three security descriptor routines that are exact and need no
+ * validation of what they are given: SECURITY_DESCRIPTOR,
+ * SECURITY_DESCRIPTOR_RELATIVE, SID and ACL as the Windows 2000 DDK's
+ * ntddk.h lays them out (facts only), the sizes rounded as ReactOS 0.4.16's
+ * rtl/sd.c reads NT's (facts only). An absolute descriptor holds pointers, a
+ * self-relative one (SE_SELF_RELATIVE) offsets from its start, 0 for none;
+ * a DACL or SACL counts only where its PRESENT bit is set. */
+#define SD_REVISION 1
+#define SE_DACL_PRESENT 0x0004
+#define SE_DACL_DEFAULTED 0x0008
+#define SE_SACL_PRESENT 0x0010
+#define SE_SELF_RELATIVE 0x8000
+#define UNKNOWN_REVISION ((s32)0xc0000058)
+#define BAD_DESCRIPTOR ((s32)0xc0000079)
+typedef struct { u8 Revision, Sbz1; u16 Control; void *Owner, *Group, *Sacl, *Dacl; } SD_ABSOLUTE;
+typedef struct { u8 Revision, Sbz1; u16 Control; u32 Owner, Group, Sacl, Dacl; } SD_RELATIVE;
+typedef struct { u8 AclRevision, Sbz1; u16 AclSize, AceCount, Sbz2; } SD_ACL;
+
+static s32 STD rCreateSecurityDescriptor(SD_ABSOLUTE *sd, u32 revision)
+{
+    if (revision != SD_REVISION) return UNKNOWN_REVISION;
+    {
+        u8 *b = (u8 *)sd;
+        uptr i;
+        for (i = 0; i < sizeof(*sd); ++i) b[i] = 0;
+    }
+    sd->Revision = SD_REVISION;
+    return OK_STATUS;
+}
+
+/* The part a descriptor names, or NULL: what sits at the offset or pointer. */
+static const u8 *sdPart(const void *sd, unsigned which)
+{
+    const SD_ABSOLUTE *a = sd;
+    if (a->Control & SE_SELF_RELATIVE) {
+        const SD_RELATIVE *r = sd;
+        u32 offset = which == 0 ? r->Owner : which == 1 ? r->Group : which == 2 ? r->Sacl : r->Dacl;
+        return offset ? (const u8 *)sd + offset : (const u8 *)0;
+    }
+    return (const u8 *)(which == 0 ? a->Owner : which == 1 ? a->Group : which == 2 ? a->Sacl : a->Dacl);
+}
+
+static u32 roundLong(u32 n) { return (n + 3) & ~3u; }
+
+static u32 STD rLengthSecurityDescriptor(const void *sd)
+{
+    const SD_ABSOLUTE *a = sd;
+    const u8 *p;
+    u32 length = (a->Control & SE_SELF_RELATIVE) ? (u32)sizeof(SD_RELATIVE) : (u32)sizeof(SD_ABSOLUTE);
+    if ((p = sdPart(sd, 0)) != 0) length += roundLong(8 + 4u * p[1]);    /* a SID: 8 bytes and its sub-authorities */
+    if ((p = sdPart(sd, 1)) != 0) length += roundLong(8 + 4u * p[1]);
+    if ((a->Control & SE_DACL_PRESENT) && (p = sdPart(sd, 3)) != 0) length += roundLong(((const SD_ACL *)p)->AclSize);
+    if ((a->Control & SE_SACL_PRESENT) && (p = sdPart(sd, 2)) != 0) length += roundLong(((const SD_ACL *)p)->AclSize);
+    return length;
+}
+
+static s32 STD rSetDaclSecurityDescriptor(SD_ABSOLUTE *sd, u8 present, void *dacl, u8 defaulted)
+{
+    if (sd->Revision != SD_REVISION) return UNKNOWN_REVISION;
+    if (sd->Control & SE_SELF_RELATIVE) return BAD_DESCRIPTOR;
+    if (!present) {
+        sd->Control = (u16)(sd->Control & ~SE_DACL_PRESENT);
+        return OK_STATUS;
+    }
+    sd->Dacl = dacl;
+    sd->Control = (u16)((sd->Control | SE_DACL_PRESENT) & ~SE_DACL_DEFAULTED);
+    if (defaulted) sd->Control = (u16)(sd->Control | SE_DACL_DEFAULTED);
+    return OK_STATUS;
+}
+
 static int CDECL rPureCall(void) { WkRtlPureCall(); return 0; }
 
 /* ------------------------------------------------------------------ */
@@ -823,6 +893,9 @@ const WK_RTL_EXPORT WkRtlExports[] = {
     { "InterlockedPushEntrySList", (void *)rInterlockedPushSList },
     { "RtlInt64ToUnicodeString", (void *)rInt64ToUnicode },
     { "RtlHashUnicodeString", (void *)rHashUnicode },
+    { "RtlCreateSecurityDescriptor", (void *)rCreateSecurityDescriptor },
+    { "RtlLengthSecurityDescriptor", (void *)rLengthSecurityDescriptor },
+    { "RtlSetDaclSecurityDescriptor", (void *)rSetDaclSecurityDescriptor },
     { "ExfInterlockedInsertHeadList", (void *)rInsertHeadList },
     { "ExfInterlockedInsertTailList", (void *)rInsertTailList },
     { "ExfInterlockedRemoveHeadList", (void *)rRemoveHeadList },

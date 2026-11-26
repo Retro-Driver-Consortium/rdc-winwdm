@@ -185,18 +185,17 @@ typedef struct {
     ULONG ExclusiveWaiters, SharedWaiters;
     WK_SHARER *Sharers;                /* in pool */
     ULONG Slots;
+    ULONG Granted;                     /* shared waiters let in by the last exclusive release, not yet in */
+    ULONG Epoch;                       /* counts those releases; a waiter keeps the value it waited at */
     KEVENT Wake;                       /* notification: set and cleared at a release */
 } WK_RESOURCE;
 typedef char wkResourceFits[sizeof(WK_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
 
 /* The owner a request is made for: the running WINWDM thread, or one value
- * for every caller outside the threads. */
-static UCHAR outsideThreads;
-static PVOID owner(VOID)
-{
-    PVOID thread = WkSchedCurrentThread();
-    return thread ? thread : (PVOID)&outsideThreads;
-}
+ * for every caller outside the threads; the value ExGetCurrentResourceThread
+ * gives a driver (PsGetCurrentThread), so that ExReleaseResourceForThreadLite
+ * finds the owner by it. */
+static PVOID owner(VOID) { return WkSchedSelf(); }
 
 static WK_RESOURCE *resourceOf(PERESOURCE resource)
 {
@@ -228,7 +227,7 @@ static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
     ULONG i;
     if (!r || r->Signature != WK_RESOURCE_SIGNATURE || !r->Sharers) return exInitializeResourceLite(resource);
     r->Owner = NULL;
-    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = 0;
+    r->Recursion = r->Shared = r->ExclusiveWaiters = r->SharedWaiters = r->Granted = r->Epoch = 0;
     for (i = 0; i < r->Slots; ++i) {
         r->Sharers[i].Owner = NULL;
         r->Sharers[i].Count = 0;
@@ -300,7 +299,9 @@ static BOOLEAN acquireExclusive(PERESOURCE resource, BOOLEAN wait)
             ++r->Recursion;
             return TRUE;
         }
-        if (!r->Owner && !r->Shared) {
+        /* Not while shared waiters an exclusive release let in are still
+         * to come in. */
+        if (!r->Owner && !r->Shared && !r->Granted) {
             r->Owner = me;
             r->Recursion = 1;
             return TRUE;
@@ -326,10 +327,35 @@ static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
     return acquireExclusive(resource, FALSE);
 }
 
-static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait)
+/* The three shared forms (record 0025, section 3.3; the two of WDM 1.20 as
+ * the Windows XP DDK's wdm.h declares them). Lite: a new owner waits behind
+ * an exclusive waiter, an owner's own request does not. StarveExclusive: a
+ * new owner comes in past exclusive waiters too, whenever no exclusive owner
+ * holds the resource. WaitForExclusive: while shared owners hold it and an
+ * exclusive waiter waits, every request waits, an owner's own included (a
+ * shared owner that asks again then waits behind that waiter, as on NT); a
+ * free resource is granted to a request that has not waited, and one that
+ * waited comes in only when an exclusive release lets it in (below) or no
+ * exclusive waiter is left, so that it never overtakes the waiter it waited
+ * behind (an exclusive caller outside the threads drives the passes in which
+ * a released resource is briefly free).
+ *
+ * Every form: the last exclusive release lets in the shared waiters waiting
+ * at it, ahead of the exclusive waiters, as NT grants them at that release
+ * (ReactOS 0.4.16's ex/resource.c read for the sequence: facts only). Their
+ * number is kept in Granted, and no exclusive request comes in until each
+ * has come in; a waiter knows itself one of them by the Epoch it waited at.
+ * One the table cannot take gives its place back and waits again. */
+#define WK_SHARED_LITE    0
+#define WK_SHARED_STARVE  1
+#define WK_SHARED_WAIT    2
+
+static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
 {
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
+    BOOLEAN waited = FALSE;
+    ULONG epoch = 0;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
@@ -337,40 +363,79 @@ static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wa
             ++r->Recursion;
             return TRUE;
         }
-        s = sharerOf(r, me);
-        if (s) {
-            ++s->Count;
-            ++r->Shared;
-            return TRUE;
-        }
-        /* A new shared owner comes in only with no exclusive owner or
-         * waiter; one the table cannot take waits as if it had found one. */
-        if (!r->Owner && !r->ExclusiveWaiters && (s = freeSharer(r)) != NULL) {
-            s->Owner = me;
-            s->Count = 1;
-            ++r->Shared;
-            return TRUE;
+        if (waited && r->Granted && epoch != r->Epoch) {
+            --r->Granted;
+            s = sharerOf(r, me);
+            if (!s && (s = freeSharer(r)) != NULL) {
+                s->Owner = me;
+                s->Count = 0;
+            }
+            if (s) {
+                ++s->Count;
+                ++r->Shared;
+                return TRUE;
+            }
+        } else if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !waited)) {
+            s = sharerOf(r, me);
+            if (s) {
+                ++s->Count;
+                ++r->Shared;
+                return TRUE;
+            }
+            /* A new shared owner comes in only with no exclusive owner, and
+             * for the Lite form with no exclusive waiter; one the table cannot
+             * take waits as if it had found one. */
+            if (!r->Owner && (form != WK_SHARED_LITE || !r->ExclusiveWaiters) && (s = freeSharer(r)) != NULL) {
+                s->Owner = me;
+                s->Count = 1;
+                ++r->Shared;
+                return TRUE;
+            }
         }
         if (!wait) return FALSE;
         if (!mayWait()) {
             WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
             return FALSE;
         }
+        epoch = r->Epoch;
         ++r->SharedWaiters;
         waitForRelease(r);
         --r->SharedWaiters;
+        waited = TRUE;
     }
 }
 
-static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource)
+static BOOLEAN NTAPI exAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait)
+{
+    return acquireShared(resource, wait, WK_SHARED_LITE);
+}
+
+static BOOLEAN NTAPI exAcquireSharedStarveExclusive(PERESOURCE resource, BOOLEAN wait)
+{
+    return acquireShared(resource, wait, WK_SHARED_STARVE);
+}
+
+static BOOLEAN NTAPI exAcquireSharedWaitForExclusive(PERESOURCE resource, BOOLEAN wait)
+{
+    return acquireShared(resource, wait, WK_SHARED_WAIT);
+}
+
+/* One hold of the owner given: the caller's (ExReleaseResourceLite), or the
+ * thread or owner pointer a driver names (ExReleaseResourceForThreadLite). */
+static VOID releaseFor(PERESOURCE resource, PVOID who)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    PVOID me = owner();
     WK_SHARER *s;
     if (!r) return;
-    if (r->Owner == me) {
-        if (!--r->Recursion) r->Owner = NULL;
-    } else if ((s = sharerOf(r, me)) != NULL) {
+    if (who && r->Owner == who) {
+        if (!--r->Recursion) {
+            r->Owner = NULL;
+            if (r->SharedWaiters) {
+                r->Granted = r->SharedWaiters;
+                ++r->Epoch;
+            }
+        }
+    } else if (who && (s = sharerOf(r, who)) != NULL) {
         --r->Shared;
         if (!--s->Count) s->Owner = NULL;
     } else {
@@ -385,6 +450,34 @@ static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource)
         WvKeSetEvent(&r->Wake, 0, FALSE);
         WvKeClearEvent(&r->Wake);
     }
+}
+
+static VOID FASTCALL exReleaseResourceLite(PERESOURCE resource) { releaseFor(resource, owner()); }
+
+/* The thread is an ERESOURCE_THREAD: ExGetCurrentResourceThread's value, or
+ * an owner pointer that ExSetResourceOwnerPointer gave the hold. */
+static VOID NTAPI exReleaseResourceForThreadLite(PERESOURCE resource, ULONG_PTR thread)
+{
+    releaseFor(resource, (PVOID)thread);
+}
+
+/* The caller's hold, exclusive or shared, passes to the owner pointer, which
+ * the DDK has the caller give with its low two bits set so that it is no
+ * thread's; from then on ExReleaseResourceForThreadLite with that pointer
+ * releases it, from any thread. */
+static VOID NTAPI exSetResourceOwnerPointer(PERESOURCE resource, PVOID pointer)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    WK_SHARER *s;
+    if (!r) return;
+    if (!pointer) {
+        WkPlatDebug("WINWDM: executive resource given no owner pointer\r\n");
+        return;
+    }
+    if (r->Owner == me) r->Owner = pointer;
+    else if ((s = sharerOf(r, me)) != NULL) s->Owner = pointer;
+    else WkPlatDebug("WINWDM: executive resource owner pointer set by a caller that holds nothing\r\n");
 }
 
 static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PERESOURCE resource)
@@ -413,7 +506,8 @@ static ULONG NTAPI exGetExclusiveWaiterCount(PERESOURCE resource)
 static ULONG NTAPI exGetSharedWaiterCount(PERESOURCE resource)
 {
     WK_RESOURCE *r = resourceOf(resource);
-    return r ? r->SharedWaiters : 0;
+    /* Those let in and not yet in are no longer waiting, as on NT. */
+    return r && r->SharedWaiters > r->Granted ? r->SharedWaiters - r->Granted : 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -433,8 +527,12 @@ const WK_EXPORT WkSyncExports[] = {
     { "ExDeleteResourceLite", (PVOID)exDeleteResourceLite },
     { "ExAcquireResourceExclusiveLite", (PVOID)exAcquireResourceExclusiveLite },
     { "ExAcquireResourceSharedLite", (PVOID)exAcquireResourceSharedLite },
+    { "ExAcquireSharedStarveExclusive", (PVOID)exAcquireSharedStarveExclusive },
+    { "ExAcquireSharedWaitForExclusive", (PVOID)exAcquireSharedWaitForExclusive },
     { "ExTryToAcquireResourceExclusiveLite", (PVOID)exTryToAcquireResourceExclusiveLite },
     { "ExReleaseResourceLite", (PVOID)exReleaseResourceLite },
+    { "ExReleaseResourceForThreadLite", (PVOID)exReleaseResourceForThreadLite },
+    { "ExSetResourceOwnerPointer", (PVOID)exSetResourceOwnerPointer },
     { "ExIsResourceAcquiredExclusiveLite", (PVOID)exIsResourceAcquiredExclusiveLite },
     { "ExIsResourceAcquiredSharedLite", (PVOID)exIsResourceAcquiredSharedLite },
     { "ExGetExclusiveWaiterCount", (PVOID)exGetExclusiveWaiterCount },
