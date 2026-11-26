@@ -139,6 +139,8 @@ def read_kinds(path):
         rows = {}
         for r in rd:
             key = (r["Module"].lower(), r["Name"])
+            if None in r or None in r.values():
+                raise TableError("kinds: %s %s has not one field per column (an unquoted comma?)" % key)
             if key in rows:
                 raise TableError("kinds: %s %s twice" % key)
             rows[key] = r
@@ -263,6 +265,8 @@ def verify(kinds_path, native_path):
     seen = set()
     for r in rows:
         key = (r["Module"].lower(), r["Name"])
+        if None in r or None in r.values():
+            raise TableError("native: %s %s has not one field per column" % key)
         if key in seen:
             raise TableError("native: %s %s twice" % key)
         seen.add(key)
@@ -353,6 +357,7 @@ def selftest_table(t):
         "no Tree with a name supplied": good.replace("kernel/b.c", "-"),
         "a bad kind": good.replace("system-object", "systemobject"),
         "a bad state": good.replace("exact,partial", "exact,approximate"),
+        "an unquoted comma in a why": good.replace("\"a reason, with a comma\"", "a reason, with a comma"),
     }
     for what, text_k in bad.items():
         try:
