@@ -97,7 +97,9 @@ build/wpa:
 	mkdir -p $@
 
 $(WPA_LIB): $(WPA_UPSTREAM) $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
-    wpa/port/wkwpacfg.h wpa/port/wkwpaws.h wpa/port/stdio.h wpa/port/ctype.h mk/wpaport.mk | build/wpa
+    wpa/port/wkwpacfg.h wpa/port/wkwpaws.h wpa/port/stdio.h wpa/port/ctype.h mk/wpaport.mk \
+    $(wildcard wpa/port/*.h wpa/port/ddk/*.h) include/wknwpaif.h include/wk_gate.h \
+    $(shell find wpa/upstream -name '*.h') | build/wpa
 	rm -rf build/wpa/obj && mkdir -p build/wpa/obj
 	for s in $(WPA_UPSTREAM); do \
 	    o=build/wpa/obj/$$(echo $$s | tr / _).o; \

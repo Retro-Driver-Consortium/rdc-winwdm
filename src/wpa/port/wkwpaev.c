@@ -65,7 +65,10 @@ static DWORD WINAPI read_events(void *arg)
     orphaned = p->orphaned;
     LeaveCriticalSection(&p->lock);
     if (orphaned) {
-        /* deinit gave up waiting and left the records to this thread */
+        /* deinit gave up waiting and left the records to this thread, the
+         * session's event handle among them: its Wait has ended, so nothing
+         * uses that handle now */
+        p->link.Ops->Close(p->link.Ctx, p->link.Event);
         CloseHandle(p->available);
         DeleteCriticalSection(&p->lock);
         os_free(p);
@@ -104,18 +107,24 @@ struct ndis_events_data *ndis_events_init(HANDLE *read_pipe, HANDLE *event,
 
 void ndis_events_deinit(struct ndis_events_data *p)
 {
+    HANDLE thread;
     if (!p)
         return;
+    thread = p->thread;
     InterlockedExchange(&p->stop, 1);
-    if (WaitForSingleObject(p->thread, 3 * WKN_WPA_WAIT_MS) != WAIT_OBJECT_0) {
+    if (WaitForSingleObject(thread, 3 * WKN_WPA_WAIT_MS) != WAIT_OBJECT_0) {
         /* A reader still in its Wait: it ends at the session's close, which
-         * comes after this, and frees the records itself; one already
+         * comes after this (the control handle's close ends the Wait), and
+         * then closes the event handle and frees the records itself; so the
+         * event handle is taken out of the link the close will see, and
+         * nothing of p is touched once it is handed over. One already
          * ending is waited for here. */
         EnterCriticalSection(&p->lock);
         if (!p->exiting) {
+            WkWpaPortLink.Event = 0;
             p->orphaned = 1;
             LeaveCriticalSection(&p->lock);
-            CloseHandle(p->thread);
+            CloseHandle(thread);
             return;
         }
         LeaveCriticalSection(&p->lock);

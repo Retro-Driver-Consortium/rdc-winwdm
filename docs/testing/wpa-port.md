@@ -26,7 +26,7 @@ The build runs a check: `i686-w64-mingw32-nm -u` over the archive, minus every n
 
 ## 4. WPACHECK.EXE: the link and its checks
 
-`installer/build_wpalib.py` builds the run time with `build_w32.py`'s `W32` class, compiles `qa/wpa_check.c` with Open Watcom 2 and links `build/WPACHECK.EXE` as `gui.mk`'s `W32_CON` does, with the run time's console start-up and `wkrt32.lib`, `build/wpa/libwkwpa.a`, and the `advapi32` import library (`kernel32` the linker's `system nt` adds). wlink reads the GNU archive and resolves the `__imp__` names from Open Watcom's import libraries: the map names 67 modules, 7 from the run time, from `wkrt32.lib`, `libwkwpa.a`, `kernel32.lib` and `advapi32.lib`. `installer/check_rt.py` (with `--library libwkwpa.a`) passes the map, and `scripts/check-imports.py` passes the image's list `scripts/imports/wpacheck.exe.allow`: 48 imports, all of KERNEL32 and ADVAPI32.
+`installer/build_wpalib.py` builds the run time with `build_w32.py`'s `W32` class, compiles `qa/wpa_check.c` with Open Watcom 2 and links `build/WPACHECK.EXE` as `gui.mk`'s `W32_CON` does, with the run time's console start-up and `wkrt32.lib`, `build/wpa/libwkwpa.a`, and the `advapi32` import library (`kernel32` the linker's `system nt` adds). wlink reads the GNU archive and resolves the `__imp__` names from Open Watcom's import libraries: the map names 68 modules, 7 from the run time, from `wkrt32.lib`, `libwkwpa.a`, `kernel32.lib` and `advapi32.lib`. `installer/check_rt.py` (with `--library libwkwpa.a`) passes the map, and `scripts/check-imports.py` passes the image's list `scripts/imports/wpacheck.exe.allow`: 48 imports, all of KERNEL32 and ADVAPI32.
 
 ## 5. R2: the imports on NT 3.1 and Windows 95 RTM
 
@@ -150,4 +150,4 @@ The upstream files were first taken from wpa_supplicant 2.11 and then replaced b
 
 ## 8. Not read
 
-No guest: the port's readings are R4, R7, R8 and R10 of record 0036, owed as task 6.9-R. The host tests above are host-only; the library's undefined-names check and the link's checks are the build's.
+No guest: the port's readings are R4, R7, R8 and R10 of record 0036, owed as task 6.9-R. The Win32 files of the port (the reader thread and its hand-over at the events' end, the command queue, the door's Win32 binding) have no host test: they are read by review and by the compile and link checks only. The host tests above are host-only; the library's undefined-names check and the link's checks are the build's.
