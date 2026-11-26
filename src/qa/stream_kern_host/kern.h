@@ -37,6 +37,7 @@ ULONGLONG K_Now(void);
 
 /* The test's own work item thread, which runs every IoQueueWorkItem routine, one at a time. */
 KT *K_WorkThread(void);
+KT *K_ThreadCurrent(void);
 KT *K_LastSystemThread(void);
 
 /* Knobs: each counts calls from now and fails the Nth (1-based), once; 0 is off. */
@@ -46,7 +47,7 @@ extern int K_MapAtPageStart;            /* MmMapLockedPages answers as before NT
 extern int K_FailExtensionAlloc;
 /* Preemption: at the Nth point (a spin lock let go to PASSIVE_LEVEL, an interlocked operation, an exchange of a
  * cancel routine, an event set) the running thread gives way once. K_PreemptSeen counts every point. */
-extern long K_PreemptAt, K_PreemptSeen;
+extern long K_PreemptAt, K_PreemptSeen, K_PreemptTaken;   /* points that could give way; those at which one did */
 /* With K_PreemptSuspend the thread that gives way is kept from running until the test resumes it (K_Suspended
  * is that thread, while it is kept): the rest of the test runs as far as it can in the meantime. */
 extern int K_PreemptSuspend;

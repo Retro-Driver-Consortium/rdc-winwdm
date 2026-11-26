@@ -126,15 +126,51 @@ COPIES = [
 ]
 
 
+# The case of the test that must fail each copy on its own (the whole test must fail it too).
+CATCH = {
+    "teardown-not-waited": "teardown",
+    "teardown-not-released": "teardown",
+    "completion-inline": "teardownHook",
+    "completion-not-signalled": "completionThread",
+    "signal-after-unlock": "sweeps",
+    "thread-ends-with-reads-to-come": "completionThread",
+    "thread-not-stopped-at-removal": "addDevice",
+    "thread-keeps-no-reference": "addDevice",
+    "thread-drops-no-reference": "addDevice",
+    "thread-failure-releases": "addDeviceThreadFails",
+    "attach-failure-leaves-thread": "addDeviceThreadFails",
+    "two-shares": "shares",
+    "cancel-routine-not-taken-off": "shares",
+    "cancel-before-ignored": "shares",
+    "cancel-lock-kept": "shares",
+    "admission-checked-first": "lateCreate",
+    "removal-no-rundown": "admission",
+    "stale-dpc-run": "staleTimer",
+    "cancelled-timer-dpc-left": "staleTimer",
+    "filter-finished-with-pins": "filterAndPins",
+    "filter-not-finished-by-pin": "filterAndPins",
+    "instance-closed-twice": "teardown",
+    "pin-closed-twice": "teardown",
+    "cleanup-keeps-held-reads": "readsPending",
+    "close-not-waiting-for-reads": "readsPending",
+    "surprise-keeps-queued": "admission",
+    "caller-chain-not-restored": "dataPath",
+    "mapped-address-not-restored": "dataPath",
+    "direction-not-checked": "dataPath",
+    "instances-off-by-one": "filterAndPins",
+    "registration-null-receive": "registration",
+}
+
+
 def build(cc, source, out):
     cmd = cc + ["-DSTREAM_C=\"%s\"" % source, "-Iqa/stream_kern_host", "-Ikernel", "-std=c11", "-fshort-wchar", "-w", "-O1",
                 "qa/stream_kern_test.c", "qa/stream_kern.c", "kernel/stream_core.c", "-o", out]
     return subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
 
 
-def run(binary):
+def run(binary, case=None):
     try:
-        r = subprocess.run([binary], capture_output=True, text=True, timeout=300)
+        r = subprocess.run([binary] + ([case] if case else []), capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return 124, "timeout"
     lines = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
@@ -181,12 +217,14 @@ def main(argv):
             if r.returncode:
                 print("%s: does not build:\n%s" % (name, r.stderr[:2000]))
                 return 2
-            code, line = run(os.path.join(tmp, name))
-            if code == 0:
+            binary = os.path.join(tmp, name)
+            code, line = run(binary)
+            ccode, cline = run(binary, CATCH[name])
+            if code == 0 or ccode == 0:
                 survivors += 1
-                print("%-34s SURVIVED  (%s)" % (name, what))
+                print("%-34s SURVIVED  (%s)%s" % (name, what, "" if code == 0 else ", but not its case " + CATCH[name]))
             else:
-                print("%-34s fails     %s" % (name, line[:90]))
+                print("%-34s fails     %-18s %s" % (name, CATCH[name], cline[:80]))
     print("%d altered copies, %d survived" % (len([c for c in COPIES if not names or c[0] in names]), survivors))
     return 1 if survivors else 0
 

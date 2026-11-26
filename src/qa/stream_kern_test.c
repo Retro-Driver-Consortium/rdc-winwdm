@@ -316,6 +316,8 @@ static PIRP completedOrder[64];
 static int nCompleted;
 static void (*extraHook)(PIRP irp);
 static PKTHREAD completionThread;
+static PIO_COMPLETION_ROUTINE nextCompletion;   /* set on the next read's IRP by its originator */
+static PVOID nextContext;
 
 static void topHook(PIRP irp)
 {
@@ -325,13 +327,30 @@ static void topHook(PIRP irp)
     if (extraHook) extraHook(irp);
 }
 
+/* The driver below the class: completes at once with success, or (Mode 1) returns pending and completes from a thread of its own, or (Mode 2) fails at once. */
+static struct { int Mode; NTSTATUS Status; } lower;
+
+static void busBody(void *p)
+{
+    PIRP irp = p;
+    K_Yield();
+    irp->IoStatus.Status = lower.Status;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+}
+
 static NTSTATUS pdoDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     (void)device;
-    irp->IoStatus.Status = STATUS_SUCCESS;
+    if (lower.Mode == 1) {
+        IoMarkIrpPending(irp);
+        K_Spawn("bus", busBody, irp);
+        return STATUS_PENDING;
+    }
+    irp->IoStatus.Status = lower.Mode == 2 ? lower.Status : STATUS_SUCCESS;
     irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
-    return STATUS_SUCCESS;
+    return irp->IoStatus.Status;
 }
 
 static void fillInit(void)
@@ -357,6 +376,7 @@ static void begin(DEV *x, int sync, int instanceSize)
     mini.SizeOfInstance = instanceSize;
     mini.Pattern = 0x50;
     nlog = 0; nheld = 0; nCompleted = 0; extraHook = NULL; completionThread = NULL;
+    lower.Mode = 0; lower.Status = STATUS_SUCCESS; nextCompletion = NULL;
     K_OnTopComplete = topHook;
     violationsAtStart = K_Violations;
     memset(x, 0, sizeof(*x));
@@ -482,6 +502,10 @@ static PIRP sendReadC(DEV *x, PFILE_OBJECT pin, READ *r, ULONG frame, NTSTATUS *
     PIO_STACK_LOCATION s = &irp->Stack[1];
     NTSTATUS status;
     irp->Cancel = (BOOLEAN)preCancel;
+    if (nextCompletion) {
+        IoSetCompletionRoutine(irp, nextCompletion, nextContext, TRUE, TRUE, TRUE);
+        nextCompletion = NULL;
+    }
     memset(&r->Header, 0, sizeof(r->Header));
     memset(r->Buffer, 0xEE, sizeof(r->Buffer));
     r->Header.Size = sizeof(KSSTREAM_HEADER);
@@ -634,6 +658,11 @@ static void addDevice_(void)
     CHECK(K_PoolLive() == 1 && K_LastSystemThread() == NULL);
     finish(&x, "addDevice: work item");
 
+}
+
+static void addDeviceNoThread(void)
+{
+    DEV x;
     /* The thread cannot be made: it is told to end and the record kept for the session, as nothing runs on it. */
     begin(&x, 1, 0);
     K_FailThread = 1;
@@ -642,6 +671,11 @@ static void addDevice_(void)
     CHECK(K_PoolLive() == 2);               /* the driver's extension and the kept record */
     finishN(&x, "addDevice: no thread", 1);
 
+}
+
+static void addDeviceThreadFails(void)
+{
+    DEV x;
     /* The creation fails after the thread was made runnable (WINWDM.386's order): the thread ends and frees the record, nothing runs on freed memory. */
     begin(&x, 1, 0);
     K_FailThread = 2;
@@ -1067,6 +1101,13 @@ static void readsPending(void)
     finish(&r.X, "close: removal with reads held");
 }
 
+static NTSTATUS keepRoutine(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device; (void)irp;
+    ++*(int *)context;
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 static void completionThread_(void)
 {
     RIG r;
@@ -1115,6 +1156,26 @@ static void completionThread_(void)
     removeDev(&r.X);
     K_FreeIrp(irp[0]);
     finish(&r.X, "completion thread: waits for a read to come");
+
+    /* An upper driver's completion routine keeps the IRP: the thread's completion ends there, and the class does not touch the IRP again. */
+    {
+        int calls = 0;
+        rigUp(&r, 1, 0);
+        CHECK(setState(&r, KSSTATE_RUN) == STATUS_SUCCESS);
+        nextCompletion = keepRoutine; nextContext = &calls;
+        irp[0] = sendRead(&r.X, r.Pin, &rd[0], 64, &st);
+        readFinish(srbOf(irp[0]), STATUS_SUCCESS);
+        K_Settle();
+        CHECK(calls == 1 && irp[0]->Completed == 0 && irp[0]->IoStatus.Status == STATUS_SUCCESS);
+        cleanupAndClose(&r.X, r.Pin);
+        closeFile(&r.X, r.Filter);
+        removeDev(&r.X);
+        K_Settle();
+        IoCompleteRequest(irp[0], IO_NO_INCREMENT);
+        CHECK(irp[0]->Completed == 1);
+        K_FreeIrp(irp[0]);
+        finish(&r.X, "completion thread: IRP kept by an upper driver");
+    }
 
     /* A read given back inside HwReceivePacket: still completed by the thread. */
     rigUp(&r, 1, 0);
@@ -1231,7 +1292,9 @@ static void shares(void)
 }
 
 /* The completion and the cancel of one read on two threads, each preempted at every point in turn. */
-static int raceCase(long at)
+static long lastTaken;
+
+static int raceCase(long at, int completerFirst)
 {
     RIG r;
     READ rd;
@@ -1247,10 +1310,11 @@ static int raceCase(long at)
     finishing.Srb = srbOf(irp);
     K_PreemptSeen = 0;
     K_PreemptAt = at;
-    K_Spawn("canceller", asyncCancel, &cancel);
-    K_Spawn("completer", asyncFinishRead, &finishing);
+    if (completerFirst) { K_Spawn("completer", asyncFinishRead, &finishing); K_Spawn("canceller", asyncCancel, &cancel); }
+    else { K_Spawn("canceller", asyncCancel, &cancel); K_Spawn("completer", asyncFinishRead, &finishing); }
     K_Settle();
     seen = K_PreemptSeen;
+    lastTaken = K_PreemptTaken;
     K_PreemptAt = 0;
     CHECK(cancel.Done && finishing.Done);
     completedChecks(irp, STATUS_SUCCESS);
@@ -1294,6 +1358,7 @@ static int endgameCase(long at, int suspend)
     readFinish(srbOf(irp[0]), STATUS_SUCCESS);
     K_Settle();
     seen = K_PreemptSeen;
+    lastTaken = K_PreemptTaken;
     K_PreemptAt = 0;
     K_PreemptThread = NULL;
     if (irp[1]->Completed) {
@@ -1322,15 +1387,23 @@ static int endgameCase(long at, int suspend)
 
 static void sweeps(void)
 {
-    long at, points;
-    for (at = 1; at < 400; ++at) if (!raceCase(at)) break;
-    CHECK(at > 8);
-    points = at - 1;
+    long at, points[3], taken[3] = { 0, 0, 0 };
+    int order;
+    for (order = 0; order < 2; ++order)
+        for (at = 1; at < 400; ++at) {
+            int more = raceCase(at, order);
+            taken[0] += lastTaken > 0;
+            if (!more) break;
+        }
+    points[0] = at - 1;
     for (at = 1; at < 400; ++at) if (!endgameCase(at, 0)) break;
-    CHECK(at > 8);
+    points[1] = at - 1;
     for (at = 1; at < 400; ++at) if (!endgameCase(at, 1)) break;
-    CHECK(at > 8);
-    printf("sweeps: %ld points of the cancel and completion, %ld of the cancel's end\n", points, at - 1);
+    points[2] = at - 1;
+    CHECK(points[0] > 8 && points[1] > 4 && points[2] > 4);
+    CHECK(taken[0] > 8);                 /* the runs in which a thread really gave way */
+    printf("sweeps: %ld points of the cancel and completion (%ld runs in which a thread gave way), %ld and %ld of the cancel's end\n",
+           points[0], taken[0], points[1], points[2]);
 }
 
 static int asyncDone(void *p) { return ((ASYNC *)p)->Done; }
@@ -1416,15 +1489,17 @@ static void teardown(void)
 /* A completion routine above the class that closes a handle of the device, run where a Low routine the close's holder waits for cannot run. */
 typedef struct { DEV *X; PFILE_OBJECT Victim; int Closed; PKTHREAD By; } HOOK;
 static HOOK hook;
-static void closeHook(PIRP irp)
+static NTSTATUS closeRoutine(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
-    if (irp->Stack[1].MajorFunction == IRP_MJ_DEVICE_CONTROL && irp->Stack[1].Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_READ_STREAM && hook.Victim) {
+    (void)device; (void)irp; (void)context;
+    if (hook.Victim) {
         PFILE_OBJECT v = hook.Victim;
         hook.Victim = NULL;
-        hook.By = K_LastSystemThread();
+        hook.By = K_ThreadCurrent();
         closeFile(hook.X, v);
         hook.Closed = 1;
     }
+    return STATUS_SUCCESS;
 }
 
 static void teardownHook(void)
@@ -1441,10 +1516,10 @@ static void teardownHook(void)
     mini.CancelMode = 2;                    /* the held read is given back, and the stream's close answered, by Low routines: the work item thread */
     mini.CloseStreamMode = 2;
     CHECK(setState(&r, KSSTATE_RUN) == STATUS_SUCCESS);
-    irp = sendRead(&r.X, r.Pin, &rd, 64, &st);
     memset(&hook, 0, sizeof(hook));
     hook.X = &r.X; hook.Victim = f2;
-    extraHook = closeHook;
+    nextCompletion = closeRoutine;
+    irp = sendRead(&r.X, r.Pin, &rd, 64, &st);
     memset(&u, 0, sizeof(u));
     u.X = &r.X; u.File = r.Pin;
     K_Spawn("close", asyncCleanupClose, &u);
@@ -1588,8 +1663,10 @@ static void sched(DEV *x, ULONG us, int ctx) { StreamClassScheduleTimer(NULL, x-
 static void dpcHook(PKDPC dpc)
 {
     if (hookArmed && dpc == &timerDev->D->DevCb.TimerDpc) {
+        int mode = hookArmed;
         hookArmed = 0;
-        sched(timerDev, 500, 2);
+        if (mode == 2) { sched(timerDev, 50, 2); K_AdvanceHold(50); }
+        else sched(timerDev, 500, 2);
     }
 }
 
@@ -1654,6 +1731,18 @@ static void staleTimer(void)
     sched(&x, 50, 2);
     K_AdvanceHold(50);
     K_Settle();
+    CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2);
+    K_Advance(1000);
+    CHECK(tim.Calls == 1);
+
+    /* A DPC that left the queue, the timer set again and fired before the DPC took the lock: the DPC runs for the new expiry, once, and the DPC that expiry queued finds nothing. */
+    memset(&tim, 0, sizeof(tim));
+    sched(&x, 100, 1);
+    K_AdvanceHold(100);
+    hookArmed = 2;
+    K_BeforeDpc = dpcHook;
+    K_Settle();
+    K_BeforeDpc = NULL;
     CHECK(tim.Calls == 1 && tim.Ctx[0] == (PVOID)2);
     K_Advance(1000);
     CHECK(tim.Calls == 1);
@@ -1807,27 +1896,122 @@ static void dataPath(void)
     finish(&r.X, "data path");
 }
 
-int main(void)
+static void lowerDriver(void)
 {
-    teardown();
-    teardownHook();
-    admission();
+    DEV x;
+    PIRP irp;
+    /* The start passed down: the driver below answers later, the class waits for it. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    lower.Mode = 1;
+    CHECK(startDev(&x) == STATUS_SUCCESS && x.D->Started);
+    /* The power-up passed down first and waited for, then the SRB. */
+    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
+    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
+    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD0;
+    CHECK(sendNow(x.Fdo, irp) == STATUS_SUCCESS);
+    K_FreeIrp(irp);
+    CHECK(countCmd(WKS_SRB_CHANGE_POWER_STATE) == 1);
+    lower.Mode = 0;
+    removeDev(&x);
+    finish(&x, "lower driver: pending");
+
+    /* The driver below refuses the start: nothing is sent to the minidriver. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    lower.Mode = 2; lower.Status = STATUS_UNSUCCESSFUL;
+    CHECK(startDev(&x) == STATUS_UNSUCCESSFUL);
+    CHECK(nlog == 0 && !x.D->Started);
+    lower.Mode = 0;
+    removeDev(&x);
+    finish(&x, "lower driver: refuses");
+}
+
+/* What the test shows of the image that is not yet put right: run only by name, "known". Each is reported as reproduced or not. */
+static void knownIssues(void)
+{
+    DEV x;
+    ASYNC cr;
+    KT *creator;
+    PIRP irp;
+    unsigned before;
+    int reproduced;
+
+    /* A create has the device record from the FDO's extension, and is counted in only by its first interlocked
+     * operation: a removal that runs to its end in between frees the record under it. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    memset(&cr, 0, sizeof(cr));
+    cr.X = &x;
+    creator = K_Spawn("create", asyncCreate, &cr);
+    K_PreemptThread = creator; K_PreemptAt = 1; K_PreemptSuspend = 1; K_PreemptSeen = 0;
+    K_Settle();
+    K_PreemptAt = 0; K_PreemptThread = NULL;
+    removeDev(&x);
+    K_Settle();
+    before = K_Violations;
+    K_Resume(creator);
+    K_Settle();
+    reproduced = K_Violations > before;
+    printf("known issue 1, a create counted in after the removal freed the device record: %s\n", reproduced ? "reproduced" : "not reproduced");
+    K_Violations = violationsAtStart;
+    if (cr.File) closeFile(&x, cr.File);
+    finish(&x, "known 1");
+
+    /* A device power request can come at DISPATCH_LEVEL; the class waits for the minidriver's SRB in it. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
+    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
+    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD3;
+    before = K_Violations;
     {
-        long at;
-        for (at = 1; at < 400; ++at) if (!lateCreateCase(at)) break;
-        CHECK(at > 6);
+        KIRQL o;
+        KeRaiseIrql(DISPATCH_LEVEL, &o);
+        K_Send(x.Fdo, irp);
+        KeLowerIrql(o);
     }
-    staleTimer();
-    power();
-    dataPath();
-    readsPending();
-    completionThread_();
-    shares();
-    sweeps();
-    filterAndPins();
-    addDevice_();
-    startStop();
-    registration();
+    reproduced = K_Violations > before;
+    printf("known issue 2, a device power request at DISPATCH_LEVEL waits for an SRB: %s\n", reproduced ? "reproduced" : "not reproduced");
+    K_Violations = violationsAtStart;
+    K_FreeIrp(irp);
+    removeDev(&x);
+    finish(&x, "known 2");
+}
+
+static void lateCreates(void)
+{
+    long at;
+    for (at = 1; at < 400; ++at) if (!lateCreateCase(at)) break;
+    CHECK(at > 6);
+}
+
+typedef struct { const char *Name; void (*Run)(void); } CASE;
+static const CASE cases[] = {
+    { "registration", registration }, { "addDevice", addDevice_ }, { "addDeviceNoThread", addDeviceNoThread },
+    { "addDeviceThreadFails", addDeviceThreadFails }, { "startStop", startStop }, { "filterAndPins", filterAndPins },
+    { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },
+    { "teardown", teardown }, { "teardownHook", teardownHook }, { "admission", admission }, { "lateCreate", lateCreates },
+    { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
+};
+
+int main(int argc, char **argv)
+{
+    size_t i;
+    int a;
+    if (argc > 1) {
+        for (a = 1; a < argc; ++a) {
+            int found = 0;
+            if (!strcmp(argv[a], "known")) { knownIssues(); continue; }
+            for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+                if (!strcmp(argv[a], cases[i].Name)) { cases[i].Run(); found = 1; }
+            if (!found) { printf("no case %s\n", argv[a]); return 2; }
+        }
+    } else {
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) cases[i].Run();
+    }
     printf("%u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;
 }

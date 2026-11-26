@@ -36,6 +36,7 @@ int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailL
 int K_FailThread, K_MapAtPageStart, K_FailExtensionAlloc;
 long K_PreemptAt, K_PreemptSeen;
 int K_PreemptSuspend;
+long K_PreemptTaken;
 KT *K_Suspended, *K_PreemptThread;
 int K_DbgPrints;
 char K_DbgLast[200];
@@ -69,6 +70,7 @@ struct _KTHREAD {
     PKEVENT WaitOn;
     ULONGLONG WakeAt;                   /* asleep until the clock reaches it (0: not asleep) */
     int Suspended;                      /* kept from running until the test resumes it */
+    int Granted;                        /* a synchronization event was set for it while it waited */
     char *Stack;
 };
 
@@ -117,7 +119,7 @@ static int runnable(KT *t)
     if (t->Ended || t->Suspended) return 0;
     if (t->WakeAt && now < t->WakeAt) return 0;
     if (!t->WaitOn) return 1;
-    return t->WaitOn->State != 0;
+    return t->WaitOn->State != 0 || t->Granted;
 }
 
 static KT *pickRunnable(void)
@@ -285,13 +287,15 @@ void K_WaitFor(int (*condition)(void *), void *argument, const char *what)
 
 static void preemptPoint(void)
 {
+    if (current->Irql != PASSIVE_LEVEL) return;
     if (K_PreemptThread && K_PreemptThread != current) return;
     ++K_PreemptSeen;
-    if (K_PreemptAt && K_PreemptSeen == K_PreemptAt && current->Irql == PASSIVE_LEVEL) {
+    if (K_PreemptAt && K_PreemptSeen == K_PreemptAt) {
         KT *t;
         if (K_PreemptSuspend) current->Suspended = 1;
         t = pickRunnable();
         if (t) {
+            ++K_PreemptTaken;
             if (K_PreemptSuspend) K_Suspended = current;
             switchTo(t);
         } else {
@@ -360,6 +364,14 @@ LONG KeSetEvent(PKEVENT ev, LONG increment, BOOLEAN wait)
     if (ev->Magic != K_MAGIC_EVENT) { K_Violation("an event set before it was initialized or after its memory was freed"); return 0; }
     preemptPoint();
     old = ev->State;
+    if (ev->Type == SynchronizationEvent) {
+        /* As NT does: a waiter blocked on it is released at once, and the event stays not signalled. */
+        int i;
+        for (i = 0; i < nThreads; ++i) {
+            KT *t = threads[i];
+            if (!t->Ended && t->WaitOn == ev && !t->Granted) { t->Granted = 1; return old; }
+        }
+    }
     ev->State = 1;
     return old;
 }
@@ -370,13 +382,14 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     (void)reason; (void)mode; (void)alertable; (void)timeout;
     if (ev->Magic != K_MAGIC_EVENT) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
     if (current->Irql >= DISPATCH_LEVEL) K_Violation("a wait at IRQL %u in thread %s", current->Irql, current->Name);
-    while (!ev->State) {
+    while (!ev->State && !current->Granted) {
         current->WaitOn = ev;
         if (!stepAny()) { current->WaitOn = NULL; deadlock("a wait on an event"); }
         if (ev->Magic != K_MAGIC_EVENT) { current->WaitOn = NULL; K_Violation("an event freed while waited on"); return STATUS_UNSUCCESSFUL; }
     }
     current->WaitOn = NULL;
-    if (ev->Type == SynchronizationEvent) ev->State = 0;
+    if (current->Granted) current->Granted = 0;
+    else if (ev->Type == SynchronizationEvent) ev->State = 0;
     return STATUS_SUCCESS;
 }
 
@@ -392,8 +405,19 @@ NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_
     return STATUS_SUCCESS;
 }
 
-LONG InterlockedIncrement(volatile LONG *v) { preemptPoint(); return ++*v; }
-LONG InterlockedDecrement(volatile LONG *v) { preemptPoint(); return --*v; }
+static int inFreed(const volatile void *p);
+LONG InterlockedIncrement(volatile LONG *v)
+{
+    preemptPoint();
+    if (inFreed(v)) K_Violation("an interlocked increment of freed memory");
+    return ++*v;
+}
+LONG InterlockedDecrement(volatile LONG *v)
+{
+    preemptPoint();
+    if (inFreed(v)) K_Violation("an interlocked decrement of freed memory");
+    return --*v;
+}
 
 /* ------------------------------------------------------------- DPC objects, timers */
 
@@ -461,6 +485,18 @@ typedef struct { size_t Size; ULONG Magic, Tag; ULONG Live; ULONG Pad[3]; } __at
 #define POOL_LIVE 0x4c495645UL
 #define POOL_DEAD 0x44454144UL
 
+typedef struct { char *Lo, *Hi; } RANGE;
+static RANGE *freed;
+static size_t nFreed, capFreed;
+/* An address inside a block the pool has freed since the kernel was made. */
+static int inFreed(const volatile void *p)
+{
+    size_t i;
+    for (i = 0; i < nFreed; ++i)
+        if ((const char *)p >= freed[i].Lo && (const char *)p < freed[i].Hi) return 1;
+    return 0;
+}
+
 PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag)
 {
     POOLHEAD *h;
@@ -483,6 +519,10 @@ void ExFreePool(PVOID p)
     if (h->Magic != POOL_LIVE) { K_Violation("pool freed twice or not pool"); return; }
     h->Magic = POOL_DEAD;
     memset(p, 0xDD, h->Size);
+    if (nFreed == capFreed) { capFreed = capFreed ? capFreed * 2 : 1024; freed = realloc(freed, capFreed * sizeof(*freed)); }
+    freed[nFreed].Lo = p;
+    freed[nFreed].Hi = (char *)p + h->Size;
+    ++nFreed;
     --poolLive;
 }
 long K_PoolLive(void) { return poolLive; }
@@ -762,9 +802,8 @@ void IofCompleteRequest(PIRP irp, CCHAR boost)
         PIO_STACK_LOCATION loc = irp->Tail.Overlay.CurrentStackLocation;
         PIO_COMPLETION_ROUTINE r = loc->CompletionRoutine;
         PVOID ctx = loc->Context;
-        loc->CompletionRoutine = NULL;
-        irp->Tail.Overlay.CurrentStackLocation = loc - 1;
-        if (irp->Tail.Overlay.CurrentStackLocation == &irp->Stack[0]) {
+        if (loc == &irp->Stack[0]) {
+            /* The originator's own location: the walk is over. */
             if (irp->CancelRoutine) K_Violation("IRP %d completed with its cancel routine still set", irp->Id);
             ++irp->Completed;
             irp->CompletedBy = current;
@@ -773,7 +812,10 @@ void IofCompleteRequest(PIRP irp, CCHAR boost)
             irp->Tail.Overlay.DriverContext[0] = (PVOID)(ULONG_PTR)0xDEADDEAD00000000ULL;
             return;
         }
+        loc->CompletionRoutine = NULL;
+        irp->Tail.Overlay.CurrentStackLocation = loc - 1;
         if (r) {
+            /* The routine of this location is the caller's: given the caller's device object (NULL for the originator). */
             NTSTATUS st = r(irp->Tail.Overlay.CurrentStackLocation->DeviceObject, irp, ctx);
             if (st == STATUS_MORE_PROCESSING_REQUIRED) return;
         }
@@ -789,7 +831,13 @@ PDRIVER_CANCEL IoSetCancelRoutine(PIRP irp, PDRIVER_CANCEL routine)
     irp->CancelRoutine = routine;
     return old;
 }
-void IoReleaseCancelSpinLock(KIRQL irql) { current->Irql = irql; }
+static int cancelLockHeld;
+void IoReleaseCancelSpinLock(KIRQL irql)
+{
+    if (!cancelLockHeld) K_Violation("the cancel lock let go though it was not held");
+    cancelLockHeld = 0;
+    current->Irql = irql;
+}
 void K_CancelIrp(PIRP irp)
 {
     PDRIVER_CANCEL routine;
@@ -799,8 +847,17 @@ void K_CancelIrp(PIRP irp)
     irp->CancelIrql = old;
     routine = irp->CancelRoutine;
     irp->CancelRoutine = NULL;
-    if (routine) routine(NULL, irp);
-    else current->Irql = old;
+    if (routine) {
+        cancelLockHeld = 1;
+        routine(NULL, irp);
+        if (cancelLockHeld) {
+            K_Violation("a cancel routine returned without letting go of the cancel lock");
+            cancelLockHeld = 0;
+            current->Irql = old;
+        }
+    } else {
+        current->Irql = old;
+    }
 }
 
 void PoStartNextPowerIrp(PIRP irp) { (void)irp; }
@@ -912,11 +969,13 @@ void K_Init(void)
     InitializeListHead(&timerList);
     InitializeListHead(&workQueue);
     KeInitializeEvent(&workEvent, SynchronizationEvent, FALSE);
+    cancelLockHeld = 0;
+    nFreed = 0;
     spinHeld = 0; poolLive = mdlLive = mdlLocked = mdlMapped = workLive = ifaceLive = 0;
     nIfaces = 0; registerCalls = 0; lockCalls = 0; workAllocs = 0;
     K_FailAllocAt = K_FailCreateDeviceAt = K_FailAttach = K_FailWorkItemAt = K_FailLockAt = K_FailRegisterInterfaceAt = 0;
     K_FailThread = K_MapAtPageStart = K_FailExtensionAlloc = 0;
-    K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
+    K_PreemptAt = 0; K_PreemptSeen = 0; K_PreemptTaken = 0; K_PreemptSuspend = 0; K_Suspended = NULL; K_PreemptThread = NULL;
     K_DbgPrints = 0; K_DbgLast[0] = 0;
     K_OnTopComplete = NULL;
     K_BeforeDpc = NULL;
