@@ -643,6 +643,14 @@ static int inuseOpenService(void *context, const char *name)
     return RegOpenKey(k->services, name, &k->service) == ERROR_SUCCESS ? 1 : -1;
 }
 
+static int inuseReadImagePath(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->service, "ImagePath", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
 static int inuseOpenParameters(void *context)
 {
     InuseKeys *k = (InuseKeys *)context;
@@ -689,6 +697,7 @@ static int ndis51InUse(void)
     ops.context = &keys;
     ops.next = inuseNext;
     ops.openService = inuseOpenService;
+    ops.readImagePath = inuseReadImagePath;
     ops.openParameters = inuseOpenParameters;
     ops.readImage = inuseReadImage;
     ops.closeKeys = inuseCloseKeys;

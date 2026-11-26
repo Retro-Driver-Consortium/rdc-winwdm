@@ -654,6 +654,8 @@ typedef struct {
     int open[8];                 /* per-service openService result */
     int params[8];               /* per-service openParameters result */
     int image[8];                /* per-service readImage result */
+    int path[8];                 /* per-service readImagePath result */
+    const char *paths[8];        /* its ImagePath when path is 1 */
     int nextFailAt;              /* next() fails at this index, -1 never */
     unsigned at;                 /* the service being examined */
 } Inuse;
@@ -680,6 +682,13 @@ static int inuseFakeOpen(void *context, const char *name)
     return ((Inuse *)context)->open[((Inuse *)context)->at];
 }
 
+static int inuseFakePath(void *context, char *value, int capacity)
+{
+    Inuse *s = (Inuse *)context;
+    if (s->path[s->at] == 1 && capacity > 0) snprintf(value, (size_t)capacity, "%s", s->paths[s->at]);
+    return s->path[s->at];
+}
+
 static int inuseFakeParams(void *context)
 {
     return ((Inuse *)context)->params[((Inuse *)context)->at];
@@ -703,6 +712,7 @@ static int runInuse(Inuse *s, char *names, int namesCap, char *what, int whatCap
     ops.context = s;
     ops.next = inuseFakeNext;
     ops.openService = inuseFakeOpen;
+    ops.readImagePath = inuseFakePath;
     ops.openParameters = inuseFakeParams;
     ops.readImage = inuseFakeImage;
     ops.closeKeys = inuseFakeClose;
@@ -793,6 +803,33 @@ static void inuse(void)
     s.image[0] = 0; s.image[1] = 1;
     r = runInuse(&s, names, sizeof(names), what, sizeof(what));
     CHECK(r == HC_INUSE_FOUND && !strcmp(names, "adopted"));
+
+    /* A service still pointed at a loader stub with no WkNdis51Image, as a
+     * release whose undo failed half-way leaves it: adopted, exit 1. */
+    inuseInit(&s);
+    s.names[0] = "half"; s.names[1] = "usb";
+    s.open[0] = s.open[1] = 1;
+    s.path[0] = s.path[1] = 1;
+    s.paths[0] = "\\SystemRoot\\System32\\Drivers\\WKN51.SYS";
+    s.paths[1] = "system32\\drivers\\wkn51u.sys";
+    s.params[0] = s.params[1] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
+
+    /* An ImagePath naming another driver, its Parameters empty: free. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = 1; s.paths[0] = "System32\\Drivers\\XWKN51.SYS";
+    s.params[0] = 1; s.image[0] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && names[0] == 0);
+
+    /* An unreadable ImagePath: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = -1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot read ImagePath"));
 
     /* An unreadable service after a found one: exit 2 wins over exit 1. */
     inuseInit(&s);

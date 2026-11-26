@@ -307,7 +307,10 @@ static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, con
  * to a clean end and any other failure to -1, and openParameters and
  * readImage map ERROR_FILE_NOT_FOUND (no Parameters key, no value) to
  * absent and any other failure to -1, so the scan never takes a key or
- * value it could not read for free, as NSIS's EnumRegKey could. */
+ * value it could not read for free, as NSIS's EnumRegKey could. A service
+ * whose ImagePath still names a loader stub counts as adopted whatever its
+ * Parameters say, so that a release whose own undo failed half-way, the
+ * value gone and the stub's ImagePath left, keeps the stubs. */
 #define HC_INUSE_NONE 0
 #define HC_INUSE_FOUND 1
 #define HC_INUSE_UNREADABLE 2
@@ -319,6 +322,9 @@ typedef struct {
     int (*next)(void *context, unsigned index, char *name, int capacity);
     /* Open service NAME: 1 opened, -1 unreadable. */
     int (*openService)(void *context, const char *name);
+    /* ImagePath of the service opened by openService: 1 present (VALUE
+     * filled), 0 no value, -1 unreadable. */
+    int (*readImagePath)(void *context, char *value, int capacity);
     /* Open Parameters under the service opened by openService: 1 opened,
      * 0 no Parameters key, -1 unreadable. */
     int (*openParameters)(void *context);
@@ -336,6 +342,14 @@ static void hcAppend(char *out, int capacity, const char *text)
     size_t a = strlen(out), b = strlen(text);
     if (a + b + 1 > (size_t)capacity) return;
     memcpy(out + a, text, b + 1);
+}
+
+/* Whether PATH's last component is one of the loader stubs. */
+static int hcIsStubPath(const char *path)
+{
+    const char *leaf = path, *p;
+    for (p = path; *p; ++p) if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
+    return hcSame(leaf, "WKN51.SYS") || hcSame(leaf, "WKN51U.SYS");
 }
 
 /* Walks the services for an adopted miniport. NAMES receives the adopted
@@ -362,6 +376,24 @@ static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
             hcAppend(what, whatCapacity, name);
             hcAppend(what, whatCapacity, ": cannot open the service key");
             return HC_INUSE_UNREADABLE;
+        }
+        r = ops->readImagePath(ops->context, value, sizeof(value));
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot read ImagePath");
+            ops->closeKeys(ops->context);
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 1) {
+            value[sizeof(value) - 1] = 0;
+            if (hcIsStubPath(value)) {
+                ops->closeKeys(ops->context);
+                if (found) hcAppend(names, namesCapacity, " ");
+                hcAppend(names, namesCapacity, name);
+                found = 1;
+                ++index;
+                continue;
+            }
         }
         r = ops->openParameters(ops->context);
         if (r == 0) { ops->closeKeys(ops->context); ++index; continue; }
