@@ -60,17 +60,36 @@ static PVOID setLookupArg;
 static ULONG setOptionsArg;
 static int setLookupSeq, setOptionsSeq, initSeq, seq;
 static NTSTATUS initStatus = STATUS_SUCCESS;
-NTSTATUS WkW120Initialize(void) { initSeq = ++seq; return initStatus; }
+static int supplementFrozen;            /* the supplement's setting: 0 not yet, 1 off, 2 on */
+NTSTATUS WkW120Initialize(void)
+{
+    initSeq = ++seq;
+    if (!supplementFrozen && initStatus == STATUS_SUCCESS) supplementFrozen = setOptionsArg ? 2 : 1;
+    return initStatus;
+}
 VOID WkW120SetSystemLookup(PVOID routine) { setLookupArg = routine; setLookupSeq = ++seq; }
 VOID WkW120SetOptions(ULONG options) { setOptionsArg = options; setOptionsSeq = ++seq; }
+
+/* The supplement's lookup as the stub reaches it through its override
+ * table: an option name answered only with the option in force in the
+ * supplement, which froze the setting at its first initialization. */
+static PVOID supplementLookup(PUNICODE_STRING u)
+{
+    static const WCHAR cm[] = L"CmRegisterCallback";
+    size_t n = u->Length / sizeof(WCHAR);
+    if (n == (sizeof(cm) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, cm, n))
+        return supplementFrozen == 2 ? (PVOID)0x9101 : NULL;
+    return NULL;
+}
 
 /* The generated tables, cut to the names the checks name. */
 const WKPB_ENTRY Wk120Overrides[] = {
     { "IoIsWdmVersionAvailable", (PVOID)0x8001 },
     { "IoStartPacket", (PVOID)0x8002 },
+    { "MmGetSystemRoutineAddress", (PVOID)supplementLookup },
     { 0, 0 }
 };
-const unsigned long Wk120OverrideCount = 2;
+const unsigned long Wk120OverrideCount = 3;
 const WKPB_ENTRY Wk120Supplement[] = {
     { "ExVerifySuite", (PVOID)0x9001 },
     { 0, 0 }
@@ -380,6 +399,7 @@ static void fresh(void)
     lastDbg[0] = 0;
     registryOpened = 0;
     Wk120TestEntryRva = 0x1000;
+    supplementFrozen = 0;
     clearExtensions();
 }
 
@@ -512,6 +532,38 @@ static void twoDriverObjectsCases(void)
     CHECK(allocations == before);
 }
 
+/* Two adopted drivers sharing one supplement: the second binds by the
+ * setting the supplement froze at the first's load, whatever the registry
+ * says by then, both ways. */
+static void frozenOptionCases(void)
+{
+    DRIVER_OBJECT other;
+    puts("a_later_load_binds_by_the_supplements_frozen_option");
+    fresh();                                /* the option on at the first load */
+    targetUnload = targetUnloadFn;
+    memset(&other, 0, sizeof(other));
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && supplementFrozen == 2 && bindOption);
+    optData[0] = 0;                         /* turned off before the second */
+    CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 4 && bindOption);    /* still in force: bound */
+    other.DriverUnload(&other);
+    object.DriverUnload(&object);
+    destroyDriverObject(&other);
+    destroyDriverObject(&object);
+    fresh();                                /* the option off at the first load */
+    targetUnload = targetUnloadFn;
+    optData[0] = 0;
+    memset(&other, 0, sizeof(other));
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && supplementFrozen == 1 && !bindOption);
+    optData[0] = 1;                         /* turned on before the second */
+    CHECK(DriverEntry(&other, &path) == STATUS_SUCCESS && setOptionsArg == 1);
+    CHECK(bindCount == 3 && !bindOption);   /* not in force: not bound */
+    other.DriverUnload(&other);
+    object.DriverUnload(&object);
+    destroyDriverObject(&other);
+    destroyDriverObject(&object);
+}
+
 static void reloadCases(void)
 {
     puts("a_later_start_maps_afresh");
@@ -536,6 +588,7 @@ int main(void)
     targetFailureCases();
     unloadCases();
     twoDriverObjectsCases();
+    frozenOptionCases();
     reloadCases();
     CHECK(allocations == 0);
     if (failures) { printf("wkw120stub_test: %d checks, %d failures\n", checks, failures); return 1; }

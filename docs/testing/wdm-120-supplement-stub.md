@@ -23,7 +23,7 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 - The Safe Mode rule: `*InitSafeBootMode` nonzero gives `WkW120SetOptions(0)` whatever the setting.
 - The option read: `WdmApproximate` REG_DWORD 1 opts in; REG_DWORD 0 and 2, a REG_SZ, a REG_BINARY of four bytes, an absent value and an absent key are off.
 - `WkW120SetSystemLookup` before `WkW120SetOptions` before `WkW120Initialize`, and a failed `WkW120Initialize` ending `DriverEntry` with nothing mapped and the file unread.
-- The resolver order: the option table a resolver after the supplement's only with the option in force, none without it or in Safe Mode; an override name answered by the supplement though the system has it, a system name, a supplement name absent from the system, and a name no resolver answers refused with its module and name logged.
+- The resolver order: the option table a resolver after the supplement's only with the option in force in the supplement, none without it or in Safe Mode, and a second adopted driver bound by the setting the supplement froze at the first's load whatever the registry says by then, both ways; an override name answered by the supplement though the system has it, a system name, a supplement name absent from the system, and a name no resolver answers refused with its module and name logged.
 - The system's lookup, faking 2000's fault for an absent name below `ExAcquireFastMutex`: `CmRegisterCallback` and another absent name below it answered NULL without asking the system, `DbgPrint` (below it, in every catalog) and `ExAcquireFastMutex` asked, no fault.
 - The target's `DriverEntry` failure freeing the mapping.
 - A NULL unload kept NULL with the mapping kept.
@@ -62,8 +62,9 @@ Each is a copy of `src` with the one change, its test built and run under WSL wi
 | the service routine's object taken for the connection's | `wkw120_test` | yes |
 | a held record answering in table order | `wkw120_test` | yes |
 | a record's state read once, after its objects | `wkw120_test` | yes |
+| the option table bound by the stub's own reading | `wkw120stub_test` | yes |
 
-23 of 23 caught. The stubs' import lists hold their system rows to the four 2000 catalogs (`# systems:`) and name `wkw120.sys` their own (`# own:`, `scripts/check-imports.py`), its rows held to `WKW120.SYS`'s exports by `installer/mkw120stub.py selftest`. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
+24 of 24 caught. The stubs' import lists hold their system rows to the four 2000 catalogs (`# systems:`) and name `wkw120.sys` their own (`# own:`, `scripts/check-imports.py`), its rows held to `WKW120.SYS`'s exports by `installer/mkw120stub.py selftest`. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
 
 ## 4. Not run
 

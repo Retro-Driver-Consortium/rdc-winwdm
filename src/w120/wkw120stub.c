@@ -213,6 +213,28 @@ unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers, ULONG opted)
     return count;
 }
 
+/* Whether the option is in force in the supplement: the setting it froze at
+ * its initialization, which a later load's reading does not change (design
+ * record 0042, section 4.1); another stub, or this one's earlier load, may
+ * have initialized it. Read through the supplement's own lookup, which
+ * answers an option name only with the option in force (section 4.3), so
+ * that the static bind and a lookup at run time agree. */
+static ULONG Wk120OptionInForce(VOID)
+{
+    PVOID (__stdcall *lookup)(PUNICODE_STRING) = 0;
+    WCHAR wide[128]; UNICODE_STRING u; unsigned long i;
+    const char *name;
+    if (!Wk120OptionCount) return 0;
+    for (i = 0; i < Wk120OverrideCount; ++i)
+        if (equal(Wk120Overrides[i].Name, "MmGetSystemRoutineAddress", 0))
+            lookup = (PVOID (__stdcall *)(PUNICODE_STRING))Wk120Overrides[i].Address;
+    if (!lookup) return 0;
+    name = Wk120Option[0].Name;
+    for (i = 0; name[i]; ++i) { if (i == 127) return 0; wide[i] = (WCHAR)(unsigned char)name[i]; }
+    wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
+    return lookup(&u) ? 1 : 0;
+}
+
 static int validEntry(ULONG rva, ULONG bytes) { return rva != 0 && rva < bytes; }
 
 #ifdef WKW120_TEST
@@ -264,7 +286,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!imageBytes) goto failed;
     state->image = ExAllocatePoolWithTag(NonPagedPool, imageBytes, WK120_TAG);
     if (!state->image) { status = STATUS_INSUFFICIENT_RESOURCES; goto failed; }
-    count = Wk120Resolvers(resolvers, opted);
+    count = Wk120Resolvers(resolvers, Wk120OptionInForce());
     if (WkPbBind(file, fileSize, state->image, imageBytes, (ULONG_PTR)state->image,
                  resolvers, count, &result) != WKPB_OK) goto failed;
     ExFreePool(file); file = NULL;
