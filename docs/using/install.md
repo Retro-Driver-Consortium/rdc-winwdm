@@ -27,3 +27,15 @@ Use an administrator account on NT. The wizard installs into the WINWDM director
 Open **WINWDM Info -> Drivers -> Load SYS** and select the original x86 file. On NT 3.1, use the names shown by its FAT file picker. The Info application asks the Service Control Manager to start the driver from its existing path. The same operation is available as `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"`. **Unload SYS** and `/unload` use the same path. Run these commands with driver-management privileges. Each command returns the Windows error code to its caller.
 
 The registration is demand-start. A driver without an unload entry can require a restart before its registration can be removed. The selected image must be acceptable to that NT loader and its dependencies must be present.
+
+## The approximate WDM 1.20 option on NT
+
+The wording of this section and of the option is a draft for the maintainers (design record 0040, section 5.2).
+
+`NT3\SETUP.EXE`, as a check box on its components page, and `DESKTOP\SETUP.EXE` on Windows NT 4.0, as a component, offer **Report WDM 1.20 (approximate)**. It is off by default. Setup says of it: "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+
+Ticked, setup keeps the choice in the kit's own settings, the REG_DWORD `WdmApproximate` = 1 of `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`, and removing the kit removes it. Setup does not install the driver host; `HOSTCTL install`, when it creates the `WDMHOST` service, copies the choice into the host's key, where the host reads it ([wdmhost-keys.md](wdmhost-keys.md)). A host installed before the choice was made keeps its own value. Afterwards `HOSTCTL wdm120 on` and `HOSTCTL wdm120 off` set and remove the host's value, and `HOSTCTL wdm120` shows it and what the running host made of it; a change takes effect at the host's next start.
+
+The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping`, as approximations: no address range is reserved, so a mapping is made only when the driver maps, at another address than the one `MmAllocateMappingAddress` gave, and it can fail for want of address space, which a real reservation rules out; only cached mappings are made. Without the option a driver that imports one of them is not loaded. The names the host supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
+
+In this release the option still reports WDM 1.10: 1.20 is reported once every name the host supplies is exact or covered by the option. How it combines with the maximum reported level is in [maximum-level.md](maximum-level.md).

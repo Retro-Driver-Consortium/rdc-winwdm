@@ -337,6 +337,9 @@ static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
  * It is a level setting like the others: ignored when they are. */
 static WH_LEVEL_VALUE capValue;
 static unsigned capLevel = WH_LEVEL_HOST;
+static unsigned implementedLevel = WH_LEVEL_HOST;
+BOOLEAN WhApproximate;
+static BOOLEAN approximateRequested;
 static WH_LEVEL_VALUE systemValue;
 static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked, levelsMarkTried;
 static HANDLE levelsKey;               /* the host's key, between Begin and End */
@@ -365,11 +368,21 @@ static WH_LEVEL_VALUE readCap(HANDLE key)
     return WhLevelValueOf(1, NT_SUCCESS(s) ? type : 0, NT_SUCCESS(s) ? bytes : 0, value);
 }
 
+static int writeOptInMark(void *context)
+{
+    ULONG one = 1;
+    return NT_SUCCESS(WhSetValue((HANDLE)context, L"LevelsPending", REG_DWORD, &one, 4));
+}
+static int flushOptInMark(void *context) { return NT_SUCCESS(ZwFlushKey((HANDLE)context)); }
+
 void WhLevelBegin(HANDLE hostKey)
 {
     WH_LEVEL_VALUE none = { 0, 0 };
     ULONG type, value = 0, bytes = 4;
-    unsigned why, notes, capNotes;
+    unsigned why, notes, capNotes, optionNotes;
+    NTSTATUS optionStatus;
+    int requested;
+    WH_LEVEL_MARK_OPS markOps;
     levelsKey = hostKey;
     systemValue = readLevel(hostKey);
     levelsIgnored = NT_SUCCESS(WhQueryValue(hostKey, L"IgnoreLevels", &type, &value, &bytes)) && value == 1;
@@ -378,20 +391,42 @@ void WhLevelBegin(HANDLE hostKey)
     if (levelsMarkFound) WhLog("host: Level settings were ignored: the last start did not finish.\n");
     else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
     levelsIgnored = levelsIgnored || levelsMarkFound;
+    levelsMarked = levelsMarkTried = FALSE;
+    bytes = 4; type = 0; value = 0;
+    optionStatus = WhQueryValue(hostKey, L"WdmApproximate", &type, &value, &bytes);
+    requested = WkVerCapOptIn(optionStatus != STATUS_OBJECT_NAME_NOT_FOUND,
+        NT_SUCCESS(optionStatus) ? type : 0, NT_SUCCESS(optionStatus) ? bytes : 0, value, &optionNotes);
+    approximateRequested = (BOOLEAN)requested;
+    if (optionNotes) WhLog("host: WdmApproximate not understood, ignored\n");
+    /* Every opt-in start needs a mark, including uncapped and capped starts.
+     * Nothing is published to the resolver until both operations succeed. */
+    if (requested && !levelsIgnored && WhLevelNeedsMark(requested, WH_LEVEL_HOST, WH_LEVEL_HOST)) {
+        levelsMarkTried = TRUE;
+        markOps.Context = hostKey;
+        markOps.Write = writeOptInMark;
+        markOps.Flush = flushOptInMark;
+        levelsMarked = (BOOLEAN)WhLevelStartOptIn(requested, levelsIgnored, &markOps);
+        if (!levelsMarked) {
+            levelsIgnored = TRUE;
+            WhLog("host: LevelsPending write or flush failed; WdmApproximate ignored for this start\n");
+        }
+    }
+    WhApproximate = (BOOLEAN)WhLevelOptIn(requested, levelsIgnored, levelsMarked, levelsMarked);
+    implementedLevel = WhLevelImplemented(WhApproximate);
     capValue = readCap(hostKey);
-    WhSystemLevel = WhLevelChooseCapped(none, systemValue, WH_LEVEL_HOST, capValue, levelsIgnored, &why, &notes, &capNotes);
-    capLevel = (capNotes & WKVC_NOTE_LOWERED) ? (unsigned)capValue.Value : WH_LEVEL_HOST;
+    WhSystemLevel = WhLevelChooseCapped(none, systemValue, implementedLevel, capValue, levelsIgnored, &why, &notes, &capNotes);
+    capLevel = (capNotes & WKVC_NOTE_LOWERED) ? (unsigned)capValue.Value : implementedLevel;
     if (capValue.Have && levelsIgnored) WhLog("host: WdmMaxLevel ignored for this start\n");
     if (capNotes & WKVC_NOTE_NOT_UNDERSTOOD) WhLog("host: WdmMaxLevel %x not understood, ignored\n", capValue.Value);
     if (capNotes & WKVC_NOTE_ABOVE)
         WhLog("host: WdmMaxLevel %s is above the level this host implements (%s), ignored\n",
-              WkVerCapName(WKVC_WDM, capValue.Value), WkVerCapName(WKVC_WDM, WH_LEVEL_HOST));
+              WkVerCapName(WKVC_WDM, capValue.Value), WkVerCapName(WKVC_WDM, implementedLevel));
     if (capNotes & WKVC_NOTE_LOWERED) WhLog("host: maximum reported WDM level %s (WdmMaxLevel)\n", WkVerCapName(WKVC_WDM, capLevel));
     if (notes & WH_NOTE_SYSTEM_NOT_UNDERSTOOD) WhLog("host: system-wide WdmLevel %x not understood, automatic\n", systemValue.Value);
     if (notes & WH_NOTE_SYSTEM_10) WhLog("host: system-wide WdmLevel 1.0 not honoured on NT, automatic\n");
     if (notes & WH_NOTE_NOT_RAISED)
         WhLog("host: system-wide WdmLevel %x above %s, not raised\n", systemValue.Value,
-              capLevel < WH_LEVEL_HOST ? "the maximum reported level" : "the host's level");
+              capLevel < implementedLevel ? "the maximum reported level" : "the host's level");
     if (why == WH_WHY_SYSTEM) WhLog("host: system-wide WDM level %x\n", WhSystemLevel);
 }
 
@@ -411,27 +446,27 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
     if (own && own != entry) ZwClose(own);
     {
         unsigned capNotes;
-        linkLevel = WhLevelChooseCapped(value, systemValue, WH_LEVEL_HOST, capValue, levelsIgnored, &linkWhy, &linkNotes, &capNotes);
+        linkLevel = WhLevelChooseCapped(value, systemValue, implementedLevel, capValue, levelsIgnored, &linkWhy, &linkNotes, &capNotes);
     }
     /* Before the first image that is told a level of its own is loaded, the
      * mark, written and flushed: found at the next start, it says this one
      * did not finish. Without it on the disk no image is told a level of its
      * own in this start, so that a start that stops is not repeated. */
-    if (linkLevel != WH_LEVEL_HOST && !levelsMarked && levelsKey) {
+    if (linkLevel != implementedLevel && !levelsMarked && levelsKey) {
         ULONG one = 1;
         int written, flushed;
         levelsMarkTried = TRUE;
         written = NT_SUCCESS(WhSetValue(levelsKey, L"LevelsPending", REG_DWORD, &one, 4));
         flushed = written && NT_SUCCESS(ZwFlushKey(levelsKey));
         levelsMarked = written && flushed;
-        linkLevel = WhLevelAfterMark(linkLevel, WH_LEVEL_HOST, written, flushed, &linkWhy, &linkNotes);
+        linkLevel = WhLevelAfterMark(linkLevel, implementedLevel, written, flushed, &linkWhy, &linkNotes);
         if (!levelsMarked) {
             WhLog("host: the mark LevelsPending could not be %s: level settings ignored for this start\n",
                   written ? "flushed" : "written");
             levelsIgnored = TRUE;
             /* The answer MmGetSystemRoutineAddress gives goes back to the host's level too: no
              * lowered level is kept without a mark on the disk. */
-            WhSystemLevel = WH_LEVEL_HOST;
+            WhSystemLevel = implementedLevel;
         }
     }
     if (linkWhy == WH_WHY_AUTOMATIC && !linkNotes) return;
@@ -439,7 +474,7 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
           linkWhy == WH_WHY_OWN ? "its own setting" : linkWhy == WH_WHY_SYSTEM ? "the system-wide setting" :
           linkWhy == WH_WHY_CAP ? "the maximum reported level" : "automatic",
           linkNotes & WH_NOTE_OWN_NOT_UNDERSTOOD ? "; its value not understood" : "",
-          linkNotes & WH_NOTE_NOT_RAISED ? (capLevel < WH_LEVEL_HOST && !levelsIgnored ? "; above the maximum reported level, lowered to it" : "; above the host's level, not raised") : "",
+          linkNotes & WH_NOTE_NOT_RAISED ? (capLevel < implementedLevel && !levelsIgnored ? "; above the maximum reported level, lowered to it" : "; above the host's level, not raised") : "",
           linkNotes & WH_NOTE_SYSTEM_10 ? "; a system-wide 1.0 is not honoured on NT" : "",
           linkNotes & WH_NOTE_IGNORED ? "; ignored for this start" : "",
           linkNotes & WH_NOTE_NO_MARK ? "; the mark could not be kept" : "");
@@ -449,7 +484,7 @@ void WhLevelEnd(void)
 {
     UNICODE_STRING name;
     /* Also a mark written whose flush failed, so that none is left. */
-    if ((levelsMarked || levelsMarkTried || levelsMarkFound) && levelsKey) {
+    if (WhLevelRemoveMark(levelsMarked, levelsMarkTried, levelsMarkFound) && levelsKey) {
         RtlInitUnicodeString(&name, L"LevelsPending");
         ZwDeleteValueKey(levelsKey, &name);
         ZwFlushKey(levelsKey);
@@ -490,11 +525,15 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
     WH_MODULE *m, *u;
     ULONG used = 0;
     if (levelsMarkFound) put(out, capacity, &used, "Level settings were ignored: the last start did not finish.\r\n");
-    else if (capLevel < WH_LEVEL_HOST && !levelsIgnored) {
+    else if (capLevel < implementedLevel && !levelsIgnored) {
         put(out, capacity, &used, "Maximum reported WDM level: ");
         put(out, capacity, &used, WkVerCapName(WKVC_WDM, capLevel));
         put(out, capacity, &used, " (WdmMaxLevel)\r\n");
     }
+    put(out, capacity, &used, "Implemented WDM level for this start: ");
+    put(out, capacity, &used, levelName(implementedLevel));
+    put(out, capacity, &used, WhApproximate ? " (WdmApproximate in force)\r\n" :
+        approximateRequested ? " (WdmApproximate ignored)\r\n" : " (WdmApproximate off)\r\n");
     for (m = WhModules; m; m = m->Next) {
         if (!m->Hosted) continue;
         put(out, capacity, &used, m->Name);
@@ -502,7 +541,7 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
         put(out, capacity, &used, levelName(m->Level));
         put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : m->Why == WH_WHY_CAP ? " (the maximum reported level" : " (automatic");
         {
-            unsigned reported = (capLevel < WH_LEVEL_HOST && !levelsIgnored) ? capLevel : WH_LEVEL_HOST;
+            unsigned reported = (capLevel < implementedLevel && !levelsIgnored) ? capLevel : implementedLevel;
             if (m->Level != reported) {
                 put(out, capacity, &used, "; the host reports ");
                 put(out, capacity, &used, levelName(reported));

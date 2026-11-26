@@ -381,8 +381,72 @@ static void testWinUsb(void)
     CHECK(WhWinUsbTakes(&w, 0x8086, 0x15dc, 0x0c0330));
 }
 
+
+
+static int markWrites, markFlushes, writeOk, flushOk;
+static int writeMark(void *context) { CHECK(context == &markWrites); ++markWrites; return writeOk; }
+static int flushMark(void *context) { CHECK(context == &markWrites); ++markFlushes; return flushOk; }
+static void testOptInMark(void)
+{
+    WH_LEVEL_MARK_OPS ops = {&markWrites, writeMark, flushMark};
+    int cap;
+    for (cap = 0; cap < 2; ++cap) {
+        markWrites = markFlushes = 0; writeOk = flushOk = 1;
+        CHECK(WhLevelNeedsMark(1, cap ? 0x100 : 0x110, 0x110));
+        CHECK(WhLevelStartOptIn(1, 0, &ops));
+        CHECK(markWrites == 1 && markFlushes == 1);
+    }
+    markWrites = markFlushes = 0; writeOk = 0;
+    CHECK(!WhLevelStartOptIn(1, 0, &ops) && markWrites == 1 && !markFlushes);
+    markWrites = markFlushes = 0; writeOk = 1; flushOk = 0;
+    CHECK(!WhLevelStartOptIn(1, 0, &ops) && markWrites == 1 && markFlushes == 1);
+    markWrites = markFlushes = 0;
+    CHECK(!WhLevelStartOptIn(1, 1, &ops) && !markWrites && !markFlushes);
+    CHECK(!WhLevelStartOptIn(0, 0, &ops) && !markWrites && !markFlushes);
+    /* A leftover mark ignores this start's opt-in, then is removed even
+     * though this start did not try to write a new mark. */
+    CHECK(!WhLevelStartOptIn(1, 1, &ops));
+    CHECK(WhLevelRemoveMark(0, 0, 1));
+    CHECK(WhLevelRemoveMark(0, 1, 0));
+    CHECK(WhLevelRemoveMark(1, 1, 0));
+    CHECK(!WhLevelRemoveMark(0, 0, 0));
+    CHECK(!WhLevelApproximateTable(0, &ops));
+    CHECK(WhLevelApproximateTable(1, &ops) == &ops);
+}
+
+static void testOptIn(void)
+{
+    WH_LEVEL_VALUE none = {0, 0}, cap = {1, 0x120};
+    unsigned why, notes, cn;
+    int opted, ignore, written, flushed;
+    CHECK(WhLevelImplemented(0) == 0x110 && WhLevelImplemented(1) == 0x110);
+    for (ignore = 0; ignore < 2; ++ignore)
+        for (written = 0; written < 2; ++written)
+            for (flushed = 0; flushed < 2; ++flushed) {
+                opted = WhLevelOptIn(1, ignore, written, flushed);
+                CHECK(opted == (!ignore && written && flushed));
+                CHECK(!WhLevelOptIn(0, ignore, written, flushed));
+            }
+    CHECK(WhLevelNeedsMark(1, 0x110, 0x110));
+    CHECK(WhLevelNeedsMark(1, 0x100, 0x110));
+    CHECK(!WhLevelNeedsMark(0, 0x110, 0x110));
+    CHECK(WhLevelNeedsMark(0, 0x100, 0x110));
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(0), cap, 0, &why, &notes, &cn) == 0x110);
+    CHECK(cn == WKVC_NOTE_ABOVE);
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x110);
+    CHECK(cn == WKVC_NOTE_ABOVE);
+    cap.Value = 0x110;
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x110 && !cn);
+    cap.Value = 0x100;
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x100);
+    CHECK(cn == WKVC_NOTE_LOWERED);
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 1, &why, &notes, &cn) == 0x110);
+}
+
 int main(void)
 {
+    testOptInMark();
+    testOptIn();
     testIds();
     testWalk();
     testBars();

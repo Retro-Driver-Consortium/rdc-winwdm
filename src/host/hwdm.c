@@ -617,6 +617,82 @@ const WH_EXPORT WhKernelFallback5[] = {
     { NULL, NULL }
 };
 
+
+/* Approximate only: NT 4.0 NTDDK.H, 11173, MmMapLockedPages maps
+ * now; it reserves no address at allocation time. The failure behaviour
+ * in KernelMode on NT 3.1 to 4.0 still needs a guest reading. Both the
+ * map and the unmap run under mappingLock, at DISPATCH_LEVEL, which NT 4.0
+ * documents for both in kernel mode (IRQL <= DISPATCH_LEVEL); the order is
+ * mappingLock, then mdlLock (mmUnmapLockedPages), then the system's own. */
+static void *reservedMap(void *mdl) { return MmMapLockedPages((PMDL)mdl, KernelMode); }
+static void reservedUnmap(void *base, void *mdl) { mmUnmapLockedPages(base, (PMDL)mdl); }
+static const WH_MAPPING_OPS reservedOps = { reservedMap, reservedUnmap };
+
+static KSPIN_LOCK mappingLock;
+static WH_MAPPING *mappings;
+static PVOID NTAPI mmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
+{
+    WH_MAPPING *r;
+    KIRQL old;
+    if (!bytes) return NULL;
+    r = ExAllocatePool(NonPagedPool, sizeof(*r));
+    if (r) {
+        r->Tag = tag; r->Bytes = bytes; r->Mapping = r->Mdl = NULL;
+        KeAcquireSpinLock(&mappingLock, &old);
+        r->Next=mappings; mappings=r;
+        KeReleaseSpinLock(&mappingLock, old);
+    }
+    return r;
+}
+static VOID NTAPI mmFreeMappingAddress(PVOID base, ULONG tag)
+{
+    WH_MAPPING *r, **link;
+    KIRQL old;
+    KeAcquireSpinLock(&mappingLock, &old);
+    r=WhMappingFind(mappings,base,0);
+    if (!WhMappingFreeable(r,tag)) {
+        KeReleaseSpinLock(&mappingLock, old);
+        WhLog("host: approximate mapping free refused (tag or still mapped)\n");
+        return;
+    }
+    for (link=&mappings; *link!=r; link=&(*link)->Next) { }
+    *link=r->Next;
+    KeReleaseSpinLock(&mappingLock, old);
+    ExFreePool(r);
+}
+static PVOID NTAPI mmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl,
+    MEMORY_CACHING_TYPE cache)
+{
+    PVOID p;
+    KIRQL old;
+    KeAcquireSpinLock(&mappingLock, &old);
+    p=WhMappingMap(WhMappingFind(mappings,base,0), tag,
+        mdl ? MmGetMdlByteCount(mdl) : 0, (int)cache, mdl, &reservedOps);
+    KeReleaseSpinLock(&mappingLock, old);
+    if (!p) WhLog("host: approximate reserved mapping refused or failed\n");
+    return p;
+}
+static VOID NTAPI mmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
+{
+    WH_MAPPING *r;
+    KIRQL old;
+    int done=0;
+    /* BaseAddress: the address the map gave or the reservation's (hpure.h). */
+    KeAcquireSpinLock(&mappingLock, &old);
+    r=WhMappingFind(mappings,base,1);
+    if (!r) r=WhMappingFind(mappings,base,0);
+    done=WhMappingUnmap(r,tag,base,mdl,&reservedOps);
+    KeReleaseSpinLock(&mappingLock, old);
+    if (!done) WhLog("host: approximate reserved unmap refused\n");
+}
+const WH_EXPORT WhApproximateExports[] = {
+    { "MmAllocateMappingAddress", (PVOID)mmAllocateMappingAddress },
+    { "MmFreeMappingAddress", (PVOID)mmFreeMappingAddress },
+    { "MmMapLockedPagesWithReservedMapping", (PVOID)mmMapLockedPagesWithReservedMapping },
+    { "MmUnmapReservedMapping", (PVOID)mmUnmapReservedMapping },
+    { NULL, NULL }
+};
+
 /* ------------------------------------------------------------ self test */
 
 typedef int (__cdecl *SNPRINTF)(char *, SIZE_T, const char *, ...);
