@@ -35,7 +35,7 @@ NTOSKRNL.EXE,ExAllocatePoolWithQuota,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithQuotaTag,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithTag,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,,yes,yes,host,host,host,host
-NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,,,yes,host,system,system,system
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ExCreateCallback,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,ExDeleteNPagedLookasideList,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ExDeletePagedLookasideList,yes,yes,yes,host,host,host,system
@@ -220,7 +220,7 @@ NTOSKRNL.EXE,KeLeaveCriticalRegion,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,KeQueryInterruptTime,yes,yes,yes,host,host,host,host
 HAL.DLL,KeQueryPerformanceCounter,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeQueryPriorityThread,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,KeQueryRuntimeThread,,,,missing,missing,missing,missing
+NTOSKRNL.EXE,KeQueryRuntimeThread,,yes,,missing,missing,missing,missing
 NTOSKRNL.EXE,KeQuerySystemTime,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeQueryTimeIncrement,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeReadStateEvent,,yes,,system,system,system,system

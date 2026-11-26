@@ -6,7 +6,7 @@ NTOSKRNL.EXE,ExAcquireResourceSharedLite,yes,supplied,host,system,system,system,
 NTOSKRNL.EXE,ExAcquireSharedStarveExclusive,yes,supplied,host,host,system,system,supplied,an executive-resource acquire form over the VMM's resource; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,ExAcquireSharedWaitForExclusive,yes,supplied,host,system,system,system,supplied,as ExAcquireSharedStarveExclusive; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,yes,supplied,host,host,host,host,supplied,a tagged pool allocation; priority only weighs under low memory; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,missing,moderate,host,system,system,system,supplied,"a state change on the VMM's resource; deferred on the VMM backend: the sharers waiting at the conversion must come in whatever exclusive taker waits, and keep that place however soon the owner releases; the first two attempts at it each left a case that deadlocks, so it is left for the resource group of the moderate names; reclassed moderate there"
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,yes,supplied,host,system,system,system,supplied,"a state change on the VMM's resource: a shared request that must wait reserves its slot before it counts itself a waiter, the table keeping a free slot beyond the reservations, and the conversion lets every counted waiter in past the exclusive waiters as an exclusive release does, allocating nothing (record 0040, section 3.2); closed on wt/wdm120: VMM"
 NTOSKRNL.EXE,ExDeleteResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ExFreePoolWithTag,yes,supplied,host,host,host,host,supplied,supplied by both
 NTOSKRNL.EXE,ExGetExclusiveWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
@@ -52,7 +52,7 @@ NTOSKRNL.EXE,KeAcquireInterruptSpinLock,yes,supplied,missing,missing,missing,mis
 NTOSKRNL.EXE,KeAreApcsDisabled,yes,supplied,missing,missing,missing,missing,moderate,"a query of the current thread's APC state; closed on wt/w120triv: VMM; deferred on the host: on NT 3.5 and later a hosted driver critical region is the system own, so the answer is the system own; reclassed moderate there (the VMM backend answers FALSE, its critical region being nothing)"
 NTOSKRNL.EXE,KeDeregisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,a list kept for the backend's fatal path; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,yes,supplied,host,host,host,host,supplied,a constant; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,KeQueryRuntimeThread,missing,hard,missing,missing,missing,missing,hard,needs per-thread runtime accounting no kernel here keeps
+NTOSKRNL.EXE,KeQueryRuntimeThread,yes,supplied,missing,missing,missing,missing,hard,"partial on the VMM: the elapsed time of the thread's slices of the pass in 10 ms ticks, not the processor's time (record 0040, section 3.7); the host needs per-thread runtime accounting no kernel here keeps; closed on wt/wdm120: VMM"
 NTOSKRNL.EXE,KeReadStateEvent,yes,supplied,system,system,system,system,supplied,supplied by the system and the VMM backend
 NTOSKRNL.EXE,KeRegisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,as KeDeregisterBugCheckCallback; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,missing,missing,missing,missing,moderate,as KeAcquireInterruptSpinLock

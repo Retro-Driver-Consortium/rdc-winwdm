@@ -131,6 +131,7 @@ typedef VOID (*RELEASE)(PKSPIN_LOCK, KIRQL);
 typedef BOOLEAN (*REMOVE_DPC)(PRKDPC);
 typedef NTSTATUS (*ZWAIT)(HANDLE, BOOLEAN, PLARGE_INTEGER);
 
+static void runPasses(int n) { while (n--) WkSchedPass(); }
 static void runFor(ULONG ms)
 {
     ULONG end = clockMs + ms;
@@ -149,6 +150,35 @@ static VOID dpcRoutine(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
     CHECK(WkIrql == DISPATCH_LEVEL);
     note((int)(ULONG_PTR)ctx);
     (void)a1;
+}
+
+/* KeQueryRuntimeThread's cases: the thread moves the test's clock itself
+ * while it runs. */
+static KEVENT runGate;
+static ULONG runSeen[3] = { 99, 99, 99 }, runUser = 99;
+static VOID runner(PVOID ctx)
+{
+    typedef ULONG (*RUNTIME)(PKTHREAD, PULONG);
+    typedef PKTHREAD (*CURRENT)(VOID);
+    RUNTIME runtime = (RUNTIME)find("KeQueryRuntimeThread");
+    PKTHREAD me = ((CURRENT)find("KeGetCurrentThread"))();
+    (void)ctx;
+    runSeen[0] = runtime(me, &runUser);
+    clockMs += 50;
+    runSeen[1] = runtime(me, NULL);
+    WvKeWaitForSingleObject(&runGate, Executive, KernelMode, FALSE, NULL);
+    clockMs += 25;
+    runSeen[2] = runtime(me, NULL);
+}
+static VOID slowDpc(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)ctx; (void)a1; (void)a2;
+    clockMs += 30;
+}
+static VOID slowThread(PVOID ctx)
+{
+    (void)ctx;
+    clockMs += 40;
 }
 
 static KEVENT ev, sync, done;
@@ -506,6 +536,46 @@ int main(void)
         CHECK(*(ULONG *)find("KeTickCount") == clockMs / 10);
     }
 
+    /* KeQueryRuntimeThread (design record 0040, section 3.7): a thread's
+     * slices in 10 ms ticks, its running slice included when it asks about
+     * itself, its wait not counted; the passes' time outside the slices for
+     * callers outside the threads; UserTime 0. */
+    {
+        typedef ULONG (*RUNTIME)(PKTHREAD, PULONG);
+        typedef PKTHREAD (*CURRENT)(VOID);
+        RUNTIME runtime = CALL(RUNTIME, "KeQueryRuntimeThread");
+        PKTHREAD outside = CALL(CURRENT, "KeGetCurrentThread")();
+        PVOID thread = NULL;
+        ULONG user = 7, before, inside;
+        KDPC dpc;
+        WvKeInitializeEvent(&runGate, NotificationEvent, FALSE);
+        CHECK(WkSchedCreateThread(runner, NULL, &thread) == STATUS_SUCCESS);
+        runPasses(1);
+        CHECK(runSeen[0] == 0 && runSeen[1] == 5 && runUser == 0);
+        CHECK(runtime((PKTHREAD)thread, &user) == 5 && user == 0);
+        clockMs += 1000;                /* waiting: not its time */
+        runPasses(2);
+        CHECK(runtime((PKTHREAD)thread, NULL) == 5);
+        WvKeSetEvent(&runGate, 0, FALSE);
+        runPasses(2);
+        CHECK(runSeen[2] == 7);
+        CHECK(runtime((PKTHREAD)thread, NULL) == 7);   /* ended: its count stays */
+        /* The outside callers' count: a DPC's 30 ms in a pass counts, a
+         * thread's slice and the time between passes do not. */
+        before = runtime(outside, &user);
+        WvKeInitializeDpc(&dpc, slowDpc, NULL);
+        WvKeInsertQueueDpc(&dpc, NULL, NULL);
+        WkSchedPass();
+        CHECK(runtime(outside, &user) - before == 3 && user == 0);
+        inside = runtime(outside, NULL);
+        WkSchedCreateThread(slowThread, NULL, NULL);
+        WkSchedPass();
+        clockMs += 500;
+        WkSchedPass();
+        CHECK(runtime(outside, NULL) == inside);
+        WkObjectDereference(thread);
+    }
+
     CHECK(blocksOut == 0);
     /* Every thread made here has ended or waits forever: the work thread,
      * one mutex-free waiter set; count only what must be gone. */
@@ -515,6 +585,6 @@ int main(void)
     }
     printf("PASS: %d scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, "
            "events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, "
-           "work items, spin locks and the tick count.\n", checks);
+           "work items, spin locks, the tick count and KeQueryRuntimeThread's slices.\n", checks);
     return 0;
 }
