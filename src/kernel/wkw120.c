@@ -1010,7 +1010,7 @@ typedef struct {
     unsigned char *MappedVa;
 } WH_SPAN;
 
-static __inline int WkW120SpanAdvance(WH_SPAN *s, unsigned long *frames, unsigned long bytes, int movesMapped)
+static __inline int WkW120SpanAdvance(WH_SPAN *s, PFN_NUMBER *frames, unsigned long bytes, int movesMapped)
 {
     unsigned long offset, passed, count, pages, i;
     if (bytes > s->ByteCount) return 0;
@@ -1036,8 +1036,8 @@ typedef struct WH_ADVANCED {
     void *Mdl;
     WH_SPAN Original, Now, Mapping;
     unsigned long Pages;
-    unsigned long FirstFrame;          /* the MDL's first frame after the advance */
-    unsigned long Frames[1];
+    PFN_NUMBER FirstFrame;             /* the MDL's first frame after the advance */
+    PFN_NUMBER Frames[1];
 } WH_ADVANCED;
 
 static __inline int WkW120SpanSame(const WH_SPAN *a, const WH_SPAN *b)
@@ -1049,7 +1049,7 @@ static __inline int WkW120SpanSame(const WH_SPAN *a, const WH_SPAN *b)
  * remain, its first frame. The first frame tells a reused MDL pointer from
  * the advanced one, so a stale record never restores another MDL's frames
  * (record 0041, section 4.4). */
-static __inline int WkW120AdvancedIs(const WH_ADVANCED *a, const WH_SPAN *now, unsigned long firstFrame)
+static __inline int WkW120AdvancedIs(const WH_ADVANCED *a, const WH_SPAN *now, PFN_NUMBER firstFrame)
 {
     return WkW120SpanSame(&a->Now, now) && (!WkW120SpanPages(now) || a->FirstFrame == firstFrame);
 }
@@ -1059,7 +1059,7 @@ static __inline unsigned long WkW120AdvancedBytes(const WH_ADVANCED *a)
     return (unsigned long)((a->Now.StartVa + a->Now.ByteOffset) - (a->Original.StartVa + a->Original.ByteOffset));
 }
 
-static __inline void WkW120AdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, unsigned long *frames)
+static __inline void WkW120AdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, PFN_NUMBER *frames)
 {
     unsigned long i;
     *s = a->Original;
@@ -1146,7 +1146,7 @@ static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
         ULONG pages = WkW120SpanPages(&s), i;
         if (WkW120AdvancedCount >= WK_W120_ADVANCED_MAX)
             return STATUS_INSUFFICIENT_RESOURCES;
-        a = ExAllocatePoolWithTag(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(unsigned long), WK_W120_TAG);
+        a = ExAllocatePoolWithTag(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(PFN_NUMBER), WK_W120_TAG);
         if (!a) return STATUS_INSUFFICIENT_RESOURCES;
         a->Mdl = mdl;
         a->Original = s;
@@ -1162,7 +1162,7 @@ static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
         KfReleaseSpinLock(&WkW120MdlLock, old);
     }
     if (a && !a->Mapping.MappedVa && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Mapping = s;
-    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes,
+    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl), bytes,
         (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
     WkW120SpanTo(mdl, &s);
     if (a) {
@@ -1183,14 +1183,14 @@ static VOID WkW120UnmapAdvanced(PMDL mdl, WH_ADVANCED *a)
         MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
         return;
     }
-    WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
-    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl),
+    WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
+    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl),
         a->Original.ByteCount - a->Mapping.ByteCount, FALSE);
     s.MappedVa = a->Mapping.MappedVa;
     WkW120SpanTo(mdl, &s);
     MmUnmapLockedPages(a->Mapping.MappedVa, mdl);
-    WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
-    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
+    WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
+    WkW120SpanAdvance(&s, MmGetMdlPfnArray(mdl), bytes, FALSE);
     s.MappedVa = NULL;
     WkW120SpanTo(mdl, &s);
     old = KfAcquireSpinLock(&WkW120MdlLock);
@@ -1215,7 +1215,7 @@ static VOID NTAPI W120_MmUnlockPages(PMDL mdl)
         if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) WkW120UnmapAdvanced(mdl, a);
         a = WkW120AdvancedOf(mdl, TRUE);
         if (a) {
-            WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+            WkW120AdvancedRestore(a, &s, MmGetMdlPfnArray(mdl));
             s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
             WkW120SpanTo(mdl, &s);
             ExFreePool(a);

@@ -210,10 +210,10 @@ def gen(rows, common, out):
     ordinal = 0
     for name in names:
         ordinal += 1
-        lines.append("    %s=W120X_%s @%d" % (name, name, ordinal))
+        lines.append("    %s=W120X_%s" % (name, name))
     for name, bytes_args in PRIVATE:
         ordinal += 1
-        lines.append("    %s=_%s@%d @%d" % (name, name, bytes_args, ordinal))
+        lines.append("    %s=_%s@%d" % (name, name, bytes_args))
     write_file(os.path.join(out, "wkw120.def"), "\n".join(lines) + "\n")
 
     # The table WkW120Initialize fills _W120Target from; In2000 marks the names
@@ -331,9 +331,12 @@ def selftest():
         for n in ("HalForm", "IoForm", "IoLock", "IoTable", "IoConnectInterrupt", "IoDeleteDevice"):
             if (n + "\r\n").encode("ascii") not in exp:
                 return "export list missing " + n
-        if "HalForm=W120X_HalForm @" not in text("wkw120.def") or \
-           "IoConnectInterrupt=W120X_IoConnectInterrupt @" not in text("wkw120.def") or \
-           "WkW120Initialize=_WkW120Initialize@0 @" not in text("wkw120.def"):
+        # No ordinals: the stub's import library then binds by name, so a
+        # changed export set never moves an adopted driver's binding.
+        if "    HalForm=W120X_HalForm\n" not in text("wkw120.def") or \
+           "    IoConnectInterrupt=W120X_IoConnectInterrupt\n" not in text("wkw120.def") or \
+           "    WkW120Initialize=_WkW120Initialize@0\n" not in text("wkw120.def") or \
+           " @" in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*3]" not in text("wkw120x.asm"):

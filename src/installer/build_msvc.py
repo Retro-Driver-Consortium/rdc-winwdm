@@ -707,6 +707,12 @@ class Build:
         # the generated file's import-alias comments.
         with open(os.path.join(self.src, 'w120', 'wkw120stubsys.c'), encoding='ascii') as f:
             aliases = re.findall(r'/\* import-alias: (\S+) (\S+) \*/', f.read())
+        # The supplement's private exports: their .def entries name the
+        # decorated stdcall symbols, so WKW120.lib's import symbols are the
+        # undecorated __imp_Name, which the stub's cdecl declarations reach
+        # through these aliases (record 0042, section 4.9).
+        aliases += [('__imp__' + n, '__imp_' + n) for n in
+                    ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
         strings = bytearray(b'\0\0\0\0')
         symbols = bytearray()
         def symbol(name, storage, aux):

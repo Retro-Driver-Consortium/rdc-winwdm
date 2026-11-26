@@ -89,7 +89,8 @@ static ULONG WkW120Option(VOID)
     HANDLE key = NULL;
     ULONG buffer[(sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 4 + sizeof(ULONG) - 1) / sizeof(ULONG)];
     PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buffer;
-    ULONG returned, value = 0, notes = 0;
+    ULONG returned, value = 0;
+    unsigned notes = 0;
     NTSTATUS status;
     int found;
 

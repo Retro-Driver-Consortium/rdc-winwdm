@@ -47,6 +47,7 @@ PVOID ExAllocatePoolWithTag(ULONG type, SIZE_T bytes, ULONG tag)
     else if (p) memset(p, 0, bytes);
     return p;
 }
+ULONG DbgPrint(const char *format, ...) { (void)format; return 0; }
 VOID ExFreePool(PVOID block)
 {
     /* Poisoned and never handed back, so that a read of freed pool sees the
@@ -1046,6 +1047,10 @@ static void interruptTable(void)
     irqFreeDone = 0;
     pthread_create(&t, NULL, irqFreeFn, NULL);
     while (WK_LOAD_PTR(&WkW120Irqs) != NULL) sched_yield();
+    {   /* time for a free that does not wait to happen */
+        int y;
+        for (y = 0; y < 20000; ++y) sched_yield();
+    }
     CHECK(WkW120IrqCount == 2 && irqFreeDone == 0);   /* unlinked, not yet freed */
     WK_STORE(&WkW120IrqReaders, 0);
     pthread_join(t, NULL);

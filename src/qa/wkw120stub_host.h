@@ -13,6 +13,9 @@
 #ifndef __stdcall
 #define __stdcall
 #endif
+#ifndef __cdecl
+#define __cdecl
+#endif
 #ifndef __declspec
 #define __declspec(x)
 #endif
@@ -20,11 +23,11 @@
 typedef void *PVOID;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL;
 typedef unsigned short USHORT;
-typedef unsigned long ULONG, *PULONG;
+typedef uint32_t ULONG, *PULONG;              /* 32 bits, as the kit's */
 typedef long LONG, *PLONG;
 typedef int32_t NTSTATUS;
 typedef wchar_t WCHAR, *PWSTR, *PCWSTR;
-typedef void *HANDLE, *PHANDLE, *PACCESS_MASK;
+typedef void *HANDLE, **PHANDLE, *PACCESS_MASK;
 #define ULONG_PTR uintptr_t
 #define TRUE 1
 #define FALSE 0

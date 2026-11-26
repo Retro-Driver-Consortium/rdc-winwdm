@@ -361,6 +361,7 @@ extern VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL irql);
 extern PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key);
 extern PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
 #define KeInitializeSpinLock(lock) (*(lock) = 0)
+extern ULONG DbgPrint(const char *format, ...);
 extern PSLIST_ENTRY FASTCALL ExInterlockedPopEntrySList(PSLIST_HEADER head, PKSPIN_LOCK lock);
 extern PSLIST_ENTRY FASTCALL ExInterlockedPushEntrySList(PSLIST_HEADER head, PSLIST_ENTRY entry, PKSPIN_LOCK lock);
 extern PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);

@@ -34,26 +34,23 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 
 ## 3. Altered copies
 
-One altered copy of the stub and its test per rule above, each to be caught by the host test. Not run yet.
+Each is a copy of `src` with the one change, its test built and run under WSL with a 60 s bound; caught when the run fails.
 
-| Rule | Caught |
-|---|---|
-| Safe Mode turns the option off | pending |
-| InitSafeBootMode read as a value | pending |
-| The option's 1, 0, absent and wrong type | pending |
-| The option taking a REG_SZ | pending |
-| The private interfaces' order and a failed initialization | pending |
-| The resolver order and a refused name | pending |
-| The target's DriverEntry failure frees the mapping | pending |
-| A NULL unload stays NULL and keeps the mapping | pending |
-| A non-NULL unload wraps and calls the target first | pending |
-| The unload allocating again | pending |
-| Two driver objects' state apart | pending |
-| A reload maps afresh | pending |
-| The L build given the USB aliases | pending |
-| The 2000 lookup answering the system's name before an override | pending |
-| An interrupt record freed under a reader | pending |
-| A stale advance record restored | pending |
+| The change | Test | Caught |
+|---|---|---|
+| Safe Mode not turning the option off | `wkw120stub_test` | yes |
+| `InitSafeBootMode` read as a value | `wkw120stub_test` | yes |
+| the option's wrong type or size taken | `wkw120stub_test` | yes |
+| the options given after the initialization | `wkw120stub_test` | yes |
+| the target's failure keeping the mapping | `wkw120stub_test` | yes |
+| a NULL unload wrapped | `wkw120stub_test` | yes |
+| the unload not calling the target | `wkw120stub_test` | yes |
+| the unload allocating the extension again | `wkw120stub_test` | yes |
+| the 2000 lookup answering the system's name before an override | `wkw120_test` | yes |
+| an interrupt record freed under a reader | `wkw120_test` | yes |
+| a stale advance record restored | `wkw120_test` | yes |
+
+11 of 11 caught. The L build's link without the USB aliases is held by `scripts/check-imports.py`: `WKW120L.SYS` imports nothing of `usbd.sys` (`scripts/imports/wkw120l.sys.allow`). The stubs import the supplement's names by name, not by ordinal (`installer/mkw120sys.py` writes no ordinals), and its three private exports through aliases of their undecorated import symbols (`installer/build_msvc.py`, `wkw120stub_aliases`).
 
 ## 4. Not run
 

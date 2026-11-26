@@ -61,3 +61,6 @@ wkw120.sys!RtlInt64ToUnicodeString
 wkw120.sys!RtlPrefetchMemoryNonTemporal
 wkw120.sys!RtlSetBit
 wkw120.sys!RtlTestBit
+wkw120.sys!WkW120Initialize
+wkw120.sys!WkW120SetOptions
+wkw120.sys!WkW120SetSystemLookup
