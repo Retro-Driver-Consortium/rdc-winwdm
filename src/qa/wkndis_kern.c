@@ -41,6 +41,7 @@ static SIM_THREAD thr[MAXT];
 static int nthr, cur = -1, finished;
 static __thread int me = -1;
 static ULONGLONG now;
+static int failMap;                          /* a mapping fails where its MDL allows it */
 static int mapFlags;                         /* the MDL flags MmMapLockedPages was called with */
 static KSYSTEM_TIME tickCount;               /* now in ticks of 100000 units */
 static unsigned long long rng;
@@ -288,6 +289,7 @@ void kern_quiesce(void)
 
 int kern_done(int thread) { return thr[thread].State == T_DONE; }
 int kern_map_flags(void) { return mapFlags; }
+void kern_fail_mapping(int on) { failMap = on; }
 ULONGLONG kern_now(void) { return now; }
 int kern_irql(void) { return thr[me].Irql; }
 int kern_locks(void) { return thr[me].Locks; }
@@ -590,6 +592,7 @@ PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
 {
     (void)mode;
     mapFlags = mdl->MdlFlags;
+    if (failMap && (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL)) return NULL;
     return MmGetMdlVirtualAddress(mdl);
 }
 

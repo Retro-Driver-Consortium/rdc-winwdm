@@ -2421,6 +2421,17 @@ static void sSystemTime(void *x)
     NdisQueryBufferSafe(mdl, &va, &len, 16);
     KCHECK(va == bytes && len == sizeof(bytes));
     KCHECK((kern_map_flags() & 0x2000) && !(mdl->MdlFlags & 0x2000));
+    /* a mapping that fails: no address, a length of zero, the flag as it was; a caller's own flag kept */
+    kern_fail_mapping(1);
+    va = bytes;
+    len = 99;
+    NdisQueryBufferSafe(mdl, &va, &len, 16);
+    KCHECK(va == NULL && len == 0 && !(mdl->MdlFlags & 0x2000));
+    mdl->MdlFlags |= 0x2000;
+    NdisQueryBufferSafe(mdl, &va, &len, 16);
+    KCHECK(va == NULL && len == 0 && (mdl->MdlFlags & 0x2000));
+    mdl->MdlFlags &= (CSHORT)~0x2000;
+    kern_fail_mapping(0);
     NdisQueryBufferSafe(mdl, NULL, &len, 16);
     KCHECK(len == sizeof(bytes));
     NdisFreeBuffer(mdl);

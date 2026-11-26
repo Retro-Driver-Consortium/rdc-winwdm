@@ -765,7 +765,8 @@ VOID NDISAPI NdisQueryBuffer(PMDL buffer, PVOID *address, PUINT length)
 /* The address of the buffer, NULL (and a length of zero) when it cannot be
  * mapped: as the DDK's way for a driver of WDM 1.0, which has no safe
  * mapping call, the MDL's flag that lets a mapping fail is set around the
- * call, under a lock so that two callers do not clear it for each other. NT
+ * call, under a lock so that two callers do not clear it for each other, and
+ * left set if the caller had set it. NT
  * 3.1 to 4.0 take no notice of the flag, and there a mapping that fails
  * stops the system as it does for NdisQueryBuffer. The priority is not
  * used. */
@@ -780,10 +781,12 @@ VOID NDISAPI NdisQueryBufferSafe(PMDL buffer, PVOID *address, PUINT length, UINT
         va = buffer->MappedSystemVa;
     } else {
         KIRQL old;
+        BOOLEAN had;
         KeAcquireSpinLock(&hostLock, &old);
+        had = (buffer->MdlFlags & MDL_MAPPING_CAN_FAIL) != 0;
         buffer->MdlFlags |= MDL_MAPPING_CAN_FAIL;
         va = MmMapLockedPages(buffer, KernelMode);
-        buffer->MdlFlags &= (CSHORT)~MDL_MAPPING_CAN_FAIL;
+        if (!had) buffer->MdlFlags &= (CSHORT)~MDL_MAPPING_CAN_FAIL;
         KeReleaseSpinLock(&hostLock, old);
     }
     if (address) *address = va;
