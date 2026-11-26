@@ -154,6 +154,21 @@ static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread)
 }
 
 /* ------------------------------------------------------------------ */
+/* Device queues                                                       */
+/* ------------------------------------------------------------------ */
+
+/* WDM 1.20's removal by key from a queue that is busy: the kernel's own
+ * removal (every NT release of the scope exports it) when the queue is busy,
+ * and nothing from one that is not. Looked up, not imported, so that the
+ * host's image does not import a name it has no other use for. */
+typedef PKDEVICE_QUEUE_ENTRY (NTAPI *REMOVE_BY_KEY)(PKDEVICE_QUEUE queue, ULONG key);
+static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveByKeyDeviceQueueIfBusy(PKDEVICE_QUEUE queue, ULONG key)
+{
+    REMOVE_BY_KEY remove = (REMOVE_BY_KEY)WhSystemRoutine("KeRemoveByKeyDeviceQueue");
+    return remove && queue->Busy ? remove(queue, key) : NULL;
+}
+
+/* ------------------------------------------------------------------ */
 /* Interfaces' notices                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -279,6 +294,7 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("IoReleaseRemoveLockEx", WkIoReleaseRemoveLockEx),
     E("IoReleaseRemoveLockAndWaitEx", WkIoReleaseRemoveLockAndWaitEx),
     E("IoReuseIrp", WkIoReuseIrp),
+    E("KeRemoveByKeyDeviceQueueIfBusy", keRemoveByKeyDeviceQueueIfBusy),
     E("ExGetPreviousMode", exGetPreviousMode),
     E("KeQueryPriorityThread", keQueryPriorityThread),
     E("RtlRaiseException", rtlRaiseException),
@@ -315,7 +331,10 @@ ULONG WhWdmSelfTest(void)
         "ExfInterlockedInsertTailList", "KeSaveFloatingPointState", "MmLockPagableDataSection", "RtlRaiseException",
         "MmProbeAndLockProcessPages", "ExGetPreviousMode", "ExEventObjectType", "ExSetTimerResolution", "PoSetSystemState",
         "Mm64BitPhysicalAddress", "IoOpenDeviceInterfaceRegistryKey", "IoWMISuggestInstanceName", "ZwPowerInformation",
-        "RtlCopyMemory", "ExInterlockedCompareExchange64", NULL
+        "RtlCopyMemory", "ExInterlockedCompareExchange64",
+        "IoCsqInitialize", "IoCsqInsertIrp", "IoCsqRemoveIrp", "IoCsqRemoveNextIrp", "RtlInitializeBitMap", "RtlSetBit", "RtlTestBit",
+        "RtlFindClearRuns", "IoWMIOpenBlock", "IoWMIQueryAllData", "ExAllocatePoolWithTagPriority", "IoReuseIrp",
+        "KeRemoveByKeyDeviceQueueIfBusy", "MmIsVerifierEnabled", "RtlPrefetchMemoryNonTemporal", NULL
     };
     ULONG failures = 0, i, value = 5, first = 9, second = 9;
     KSPIN_LOCK lock = 0;
