@@ -17,7 +17,7 @@ NTOSKRNL.EXE,ExSystemTimeToLocalTime,system-object,-,-,none,none,none,-,with ExL
 NTOSKRNL.EXE,ExVerifySuite,system-object,ZwOpenKey ZwQueryValueKey ZwClose,kernel/wkw120.c,exact,exact,exact,exact,"98 family: no product suite, FALSE; 2000: the ProductSuite value read at initialization (question 506)"
 NTOSKRNL.EXE,InterlockedPopEntrySList,portable,-,kernel/wdmrtl.c,exact,exact,exact,exact,"a new lock-free form over the kit's SLIST_HEADER, agreeing with the system's ExInterlocked forms on one header"
 NTOSKRNL.EXE,InterlockedPushEntrySList,portable,-,kernel/wdmrtl.c,exact,exact,exact,exact,as InterlockedPopEntrySList
-NTOSKRNL.EXE,IoAcquireRemoveLockEx,portable,KeInitializeEvent KeSetEvent KeWaitForSingleObject,kernel/remove_lock.c,exact,-,-,-,the four remove-lock names together on 98 FE
+NTOSKRNL.EXE,IoAcquireRemoveLockEx,portable,KeInitializeEvent KeSetEvent KeWaitForSingleObject hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,-,-,-,the four remove-lock names together on 98 FE
 NTOSKRNL.EXE,IoAllocateWorkItem,portable,ExQueueWorkItem ExAllocatePoolWithTag ExFreePool ObfReferenceObject ObfDereferenceObject,kernel/wkw120.c,exact,exact,-,-,"over ExQueueWorkItem, the device object referenced while the item is queued; the three names together"
 NTOSKRNL.EXE,IoCreateNotificationEvent,system-object,ZwCreateEvent ObReferenceObjectByHandle ObfDereferenceObject ExEventObjectType,kernel/wkw120.c,exact,exact,exact,-,a named event of NTKERN's namespace with OBJ_OPENIF; that NTKERN opens an existing name is read first (question 502)
 NTOSKRNL.EXE,IoCreateSynchronizationEvent,system-object,ZwCreateEvent ObReferenceObjectByHandle ObfDereferenceObject ExEventObjectType,kernel/wkw120.c,exact,exact,exact,-,as IoCreateNotificationEvent (question 502)
@@ -32,8 +32,8 @@ NTOSKRNL.EXE,IoGetInitialStack,system-object,-,-,none,none,none,-,the thread's s
 NTOSKRNL.EXE,IoGetStackLimits,system-object,-,-,none,none,none,-,as IoGetInitialStack (question 499)
 NTOSKRNL.EXE,IoInitializeRemoveLockEx,portable,KeInitializeEvent,kernel/remove_lock.c,exact,-,-,-,with IoAcquireRemoveLockEx
 NTOSKRNL.EXE,IoQueueWorkItem,portable,ExQueueWorkItem ObfReferenceObject,kernel/wkw120.c,exact,exact,-,-,with IoAllocateWorkItem
-NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,KeSetEvent KeWaitForSingleObject,kernel/remove_lock.c,exact,none,none,-,"98 FE: with the other three; SE and ME: the lock is the system's IoInitializeRemoveLockEx's, whose count rules no kit gives (question 503)"
-NTOSKRNL.EXE,IoReleaseRemoveLockEx,portable,KeSetEvent,kernel/remove_lock.c,exact,-,-,-,with IoAcquireRemoveLockEx
+NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,KeSetEvent KeWaitForSingleObject hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,none,none,-,"98 FE: with the other three; SE and ME: the lock is the system's IoInitializeRemoveLockEx's, whose count rules no kit gives (question 503)"
+NTOSKRNL.EXE,IoReleaseRemoveLockEx,portable,KeSetEvent hal:KfAcquireSpinLock hal:KfReleaseSpinLock,kernel/remove_lock.c,exact,-,-,-,with IoAcquireRemoveLockEx
 NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,portable,IoReportTargetDeviceChange ExQueueWorkItem ExAllocatePoolWithTag ExFreePool ObfReferenceObject ObfDereferenceObject,kernel/wkw120.c,exact,exact,exact,-,"the system's synchronous report made on a work item, then the callback"
 NTOSKRNL.EXE,IoRequestDeviceEject,system-object,-,-,none,-,-,-,the configuration manager's eject has no WDM name on 98 FE (question 499)
 NTOSKRNL.EXE,IoReuseIrp,system-object,IoInitializeIrp,kernel/irp.c,exact,exact,exact,-,"IoInitializeIrp keeping AllocationFlags, a field the kit declares; that NTKERN keeps its packet's origin there is read first (question 502)"
@@ -73,7 +73,7 @@ NTOSKRNL.EXE,MmFreePagesFromMdl,hard,MmFreeContiguousMemory ExFreePool,kernel/wd
 NTOSKRNL.EXE,MmGetSystemRoutineAddress,portable,-,kernel/wkw120.c,partial,partial,partial,-,"the supplement's two tables; a system name outside its import set answers NULL (record 0039, section 3.4)"
 NTOSKRNL.EXE,MmIsDriverVerifying,portable,-,kernel/wdmsvc.c,exact,exact,exact,-,no verifier on the 98 family
 NTOSKRNL.EXE,MmIsVerifierEnabled,system-object,-,kernel/wdmsvc.c,exact,exact,exact,none,as MmAddVerifierThunks
-NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,system-object,MmMapLockedPages,kernel/wkw120.c,partial,partial,partial,-,MmCached by MmMapLockedPages; another type answered NULL; a failed map fails as MmMapLockedPages does (question 507)
+NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,system-object,MmMapLockedPages,kernel/wkw120.c,partial,partial,partial,-,MmCached by MmMapLockedPages with MDL_MAPPING_CAN_FAIL set for the call, as the ME kit has WDM 1.0 drivers do; that the system then answers a failed map NULL is not read; another type answered NULL (question 507)
 NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,hard,-,-,none,none,none,none,with MmAllocateMappingAddress
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,system-object,-,-,none,none,none,none,the page protection is the system's; no exported routine changes it (question 499)
 NTOSKRNL.EXE,MmUnmapReservedMapping,hard,-,-,none,none,none,none,with MmAllocateMappingAddress
