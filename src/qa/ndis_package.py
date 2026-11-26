@@ -251,26 +251,41 @@ def check_installers(t, fail):
 
 
 def check_host(t, fail):
-    """desktop.nsi's host service: the NT install registers WDMHOST, marks a
-    service it made in the ARP key, and both the rollback and the uninstaller
-    unregister it only when the mark is set (a service already there is left
-    as found and not marked)."""
+    """desktop.nsi's host service: the NT install takes back a mark left by
+    an earlier run and registers WDMHOST, accepting only an exit of 0 (made)
+    or 1 (already there). It records in $HostMade whether this run made the
+    service and marks it in the ARP key only then, and a failure after it is
+    made -- the mark write or NTSVC install -- jumps to the rollback, which
+    unregisters a service this run made. The uninstaller unregisters only a
+    service the ARP mark says this kit made."""
     nsi = t["nsi"]
     if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0' not in nsi:
         fail("desktop.nsi: the NT install does not register the host service")
-    if 'StrCmp $0 1 host_service_kept' not in nsi:
-        fail("desktop.nsi: a host service already there is not left unmarked")
+    if 'StrCmp $0 0 host_service_made' not in nsi or 'StrCmp $0 1 host_service_kept' not in nsi:
+        fail("desktop.nsi: the install accepts a host register exit other than 0 made or 1 already there")
+    if 'StrCpy $HostMade "0"' not in nsi or 'StrCpy $HostMade "1"' not in nsi:
+        fail("desktop.nsi: the install does not record whether this run made the host service")
+    if 'DeleteRegValue HKLM "${ARP}" "HostService"' not in nsi:
+        fail("desktop.nsi: a stale host-service mark is not taken back before registering")
     if 'WriteRegStr HKLM "${ARP}" "HostService" "1"' not in nsi:
         fail("desktop.nsi: a host service this kit made is not marked in the ARP key")
+    install = nsi_block(nsi, 'Section "WDM software driver and WINWDM Info"', "SectionEnd")
+    if 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback' not in install:
+        fail("desktop.nsi: a failed host-service mark write does not roll back the made service")
+    if 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback' not in install:
+        fail("desktop.nsi: a failed NTSVC install does not roll back the made host service")
     rollback = nsi_block(nsi, "  rollback:", "  failed:")
     uninstall = nsi_block(nsi, 'Section "Uninstall"', "SectionEnd")
-    for where, block in (("rollback", rollback), ("uninstaller", uninstall)):
-        if 'ReadRegStr $9 HKLM "${ARP}" "HostService"' not in block:
-            fail("desktop.nsi: the %s does not read the host-service mark" % where)
-        if 'StrCmp $9 "1" 0' not in block:
-            fail("desktop.nsi: the %s does not unregister the host only when marked" % where)
-        if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in block:
-            fail("desktop.nsi: the %s does not unregister the host service" % where)
+    if 'StrCmp $HostMade "1" 0 rollback_host_kept' not in rollback:
+        fail("desktop.nsi: the rollback does not unregister the host service this run made")
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in rollback:
+        fail("desktop.nsi: the rollback does not unregister the host service")
+    if 'ReadRegStr $9 HKLM "${ARP}" "HostService"' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not read the host-service mark")
+    if 'StrCmp $9 "1" 0 host_removed' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not unregister the host only when marked")
+    if 'ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister\' $0' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not unregister the host service")
 
 
 def run(t):
@@ -320,7 +335,11 @@ ALTERED = (
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
     ("the host register call dropped", "nsi", '    ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0\r\n', ""),
     ("the created host service not marked", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"', 'WriteRegStr HKLM "${ARP}" "HostService" "0"'),
-    ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $9 "1" 0 rollback_host_kept', 'StrCmp $9 "0" 0 rollback_host_kept'),
+    ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
+    ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
+    ("the made service not unregistered on a failed mark write", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback', 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors failed'),
+    ("the made service not unregistered on a failed NTSVC install", "nsi", 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback', 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors failed'),
+    ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $HostMade "1" 0 rollback_host_kept', 'StrCmp $HostMade "0" 0 rollback_host_kept'),
     ("the uninstaller unregisters the host unmarked", "nsi", 'StrCmp $9 "1" 0 host_removed', 'StrCmp $9 "0" 0 host_removed'),
 )
 
