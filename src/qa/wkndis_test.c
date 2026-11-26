@@ -2308,6 +2308,16 @@ static void workRoutine(T_WORK_ITEM *item, PVOID context)
     NdisSetEvent(&workDone);
 }
 
+/* A routine that frees its item, as a miniport's does: the host must not
+ * touch the item after the call (the test kernel makes freed memory
+ * unreadable). */
+static void workFreesItem(T_WORK_ITEM *item, PVOID context)
+{
+    workContext = context;
+    NdisFreeMemory(item, sizeof(*item), 0);
+    NdisSetEvent(&workDone);
+}
+
 static T_NDIS_EVENT lateEvent;
 static void lateSetter(void *x)
 {
@@ -2377,10 +2387,28 @@ static void sSystemTime(void *x)
     KCHECK(NdisWaitEvent(&workDone, 1000));
     KCHECK(workSeen == &item && workContext == (PVOID)&item);
 
+    NdisResetEvent(&workDone);
+    {
+        PVOID mem = NULL;
+        PHYSICAL_ADDRESS hi;
+        T_WORK_ITEM *heap;
+        hi.QuadPart = -1;
+        KCHECK(NdisAllocateMemory(&mem, sizeof(T_WORK_ITEM), 0, hi) == WKN_SUCCESS);
+        heap = mem;
+        heap->Context = (PVOID)text;
+        heap->Routine = workFreesItem;
+        KCHECK(NdisScheduleWorkItem(heap) == WKN_SUCCESS);
+        KCHECK(NdisWaitEvent(&workDone, 1000));
+        KCHECK(workContext == (PVOID)text);
+    }
+
     NdisInitUnicodeString(&us, text);
     KCHECK(us.Length == 6 && us.MaximumLength == 8 && us.Buffer == text);
     NdisInitializeString(&os, (PUCHAR)"abc");
     KCHECK(os.Length == 6 && os.MaximumLength == 8 && os.Buffer[0] == 'a' && os.Buffer[2] == 'c' && os.Buffer[3] == 0);
+    NdisFreeMemory(os.Buffer, os.MaximumLength, 0);
+    NdisInitializeString(&os, (PUCHAR)"a\x80z");
+    KCHECK(os.Length == 6 && os.Buffer[0] == 'a' && os.Buffer[1] == 0x20AC && os.Buffer[2] == 'z');
     NdisFreeMemory(os.Buffer, os.MaximumLength, 0);
 
     NdisAllocateBufferPool(&s, &pool, 1);
@@ -2388,6 +2416,11 @@ static void sSystemTime(void *x)
     KCHECK(s == WKN_SUCCESS);
     NdisQueryBufferSafe(mdl, &va, &len, 16);
     KCHECK(va == bytes && len == sizeof(bytes));
+    mdl->MdlFlags &= (CSHORT)~(MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL);
+    va = NULL;
+    NdisQueryBufferSafe(mdl, &va, &len, 16);
+    KCHECK(va == bytes && len == sizeof(bytes));
+    KCHECK((kern_map_flags() & 0x2000) && !(mdl->MdlFlags & 0x2000));
     NdisQueryBufferSafe(mdl, NULL, &len, 16);
     KCHECK(len == sizeof(bytes));
     NdisFreeBuffer(mdl);

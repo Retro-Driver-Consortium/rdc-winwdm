@@ -291,6 +291,11 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION
 NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG index, ULONG type, PVOID data, ULONG size);
 NTSTATUS ZwClose(HANDLE key);
 VOID RtlInitUnicodeString(PUNICODE_STRING s, PCWSTR text);
+typedef struct { USHORT Length, MaximumLength; char *Buffer; } ANSI_STRING, *PANSI_STRING;
+typedef const char *PCSZ;
+#define MDL_MAPPING_CAN_FAIL 0x2000
+VOID RtlInitAnsiString(PANSI_STRING s, PCSZ text);
+NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s, BOOLEAN allocate);
 ULONG DbgPrint(const char *format, ...);
 
 #endif

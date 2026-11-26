@@ -39,6 +39,8 @@ ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlAnsiStringToUnicodeString
+ntoskrnl.exe!RtlInitAnsiString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwQueryValueKey

@@ -278,20 +278,28 @@ VOID NDISAPI NdisInitUnicodeString(PUNICODE_STRING destination, PCWSTR source)
     RtlInitUnicodeString(destination, source);
 }
 
-/* A string of the caller's 8-bit text made wide, the characters taken as
- * Latin-1, in memory NdisFreeString (NdisFreeMemory) frees; empty when the
- * memory is not given. */
+/* A string of the caller's 8-bit text made wide by the system's own
+ * conversion (its ANSI character set on NT; the 7-bit range on WINWDM's VMM
+ * image, which has no other), in non-paged memory that NdisFreeString
+ * (NdisFreeMemory) frees; empty when the memory is not given or the text is
+ * too long for a string. */
 VOID NDISAPI NdisInitializeString(PUNICODE_STRING destination, PUCHAR source)
 {
-    ULONG n = 0, i;
-    while (source[n]) ++n;
+    ANSI_STRING ansi;
+    ULONG bytes;
     destination->Length = destination->MaximumLength = 0;
-    destination->Buffer = ExAllocatePoolWithTag(NonPagedPool, (n + 1) * sizeof(WCHAR), TAG);
+    destination->Buffer = NULL;
+    RtlInitAnsiString(&ansi, (PCSZ)source);
+    bytes = (ULONG)ansi.Length * sizeof(WCHAR) + sizeof(WCHAR);
+    if (bytes > 0xFFFE) return;
+    destination->Buffer = ExAllocatePoolWithTag(NonPagedPool, bytes, TAG);
     if (!destination->Buffer) return;
-    for (i = 0; i < n; ++i) destination->Buffer[i] = source[i];
-    destination->Buffer[n] = 0;
-    destination->Length = (USHORT)(n * sizeof(WCHAR));
-    destination->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
+    destination->MaximumLength = (USHORT)bytes;
+    if (!NT_SUCCESS(RtlAnsiStringToUnicodeString(destination, &ansi, FALSE))) {
+        ExFreePool(destination->Buffer);
+        destination->Buffer = NULL;
+        destination->Length = destination->MaximumLength = 0;
+    }
 }
 
 VOID NDISAPI NdisMSleep(ULONG microseconds)
@@ -754,12 +762,30 @@ VOID NDISAPI NdisQueryBuffer(PMDL buffer, PVOID *address, PUINT length)
     *length = MmGetMdlByteCount(buffer);
 }
 
-/* As NdisQueryBuffer: the mapping NT 3.1 to 4.0 give has no failing form, so
- * the priority is not used; a length of zero says no address was given. */
+/* The address of the buffer, NULL (and a length of zero) when it cannot be
+ * mapped: as the DDK's way for a driver of WDM 1.0, which has no safe
+ * mapping call, the MDL's flag that lets a mapping fail is set around the
+ * call, under a lock so that two callers do not clear it for each other. NT
+ * 3.1 to 4.0 take no notice of the flag, and there a mapping that fails
+ * stops the system as it does for NdisQueryBuffer. The priority is not
+ * used. */
+#ifndef MDL_MAPPING_CAN_FAIL
+#define MDL_MAPPING_CAN_FAIL 0x2000
+#endif
 VOID NDISAPI NdisQueryBufferSafe(PMDL buffer, PVOID *address, PUINT length, UINT priority)
 {
-    PVOID va = mdlAddress(buffer);
+    PVOID va;
     (void)priority;
+    if (buffer->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) {
+        va = buffer->MappedSystemVa;
+    } else {
+        KIRQL old;
+        KeAcquireSpinLock(&hostLock, &old);
+        buffer->MdlFlags |= MDL_MAPPING_CAN_FAIL;
+        va = MmMapLockedPages(buffer, KernelMode);
+        buffer->MdlFlags &= (CSHORT)~MDL_MAPPING_CAN_FAIL;
+        KeReleaseSpinLock(&hostLock, old);
+    }
     if (address) *address = va;
     *length = va ? MmGetMdlByteCount(buffer) : 0;
 }

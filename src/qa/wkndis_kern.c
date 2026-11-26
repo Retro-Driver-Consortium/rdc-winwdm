@@ -41,6 +41,7 @@ static SIM_THREAD thr[MAXT];
 static int nthr, cur = -1, finished;
 static __thread int me = -1;
 static ULONGLONG now;
+static int mapFlags;                         /* the MDL flags MmMapLockedPages was called with */
 static KSYSTEM_TIME tickCount;               /* now in ticks of 100000 units */
 static unsigned long long rng;
 static unsigned preemptPercent, dpcCount;
@@ -286,6 +287,7 @@ void kern_quiesce(void)
 }
 
 int kern_done(int thread) { return thr[thread].State == T_DONE; }
+int kern_map_flags(void) { return mapFlags; }
 ULONGLONG kern_now(void) { return now; }
 int kern_irql(void) { return thr[me].Irql; }
 int kern_locks(void) { return thr[me].Locks; }
@@ -584,7 +586,33 @@ VOID MmBuildMdlForNonPagedPool(PMDL mdl)
     mdl->MappedSystemVa = MmGetMdlVirtualAddress(mdl);
 }
 
-PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode) { (void)mode; return MmGetMdlVirtualAddress(mdl); }
+PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
+{
+    (void)mode;
+    mapFlags = mdl->MdlFlags;
+    return MmGetMdlVirtualAddress(mdl);
+}
+
+/* The system's conversion from its ANSI character set: Windows-1252's one
+ * difference in the range a test reads, 0x80, is the euro sign. */
+VOID RtlInitAnsiString(PANSI_STRING s, PCSZ text)
+{
+    size_t n = text ? strlen(text) : 0;
+    s->Buffer = (char *)text;
+    s->Length = (USHORT)n;
+    s->MaximumLength = (USHORT)(n + 1);
+}
+
+NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s, BOOLEAN allocate)
+{
+    ULONG i, bytes = (ULONG)s->Length * sizeof(WCHAR);
+    if (allocate) kern_fail("the host does not ask for an allocated conversion");
+    if (bytes + sizeof(WCHAR) > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < s->Length; ++i) d->Buffer[i] = (UCHAR)s->Buffer[i] == 0x80 ? 0x20AC : (UCHAR)s->Buffer[i];
+    d->Buffer[s->Length] = 0;
+    d->Length = (USHORT)bytes;
+    return STATUS_SUCCESS;
+}
 
 /* ------------------------------------------------------------ devices, IRPs */
 

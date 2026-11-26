@@ -32,6 +32,7 @@ void kern_stall(unsigned ms);            /* the same at any IRQL, as a stall spi
 void kern_quiesce(void);                 /* waits until no DPC is queued or running */
 int kern_done(int thread);
 ULONGLONG kern_now(void);
+int kern_map_flags(void);                /* the MDL flags the last MmMapLockedPages was given */
 int kern_irql(void);
 int kern_locks(void);                    /* spin locks this processor holds */
 int kern_self(void);
