@@ -391,7 +391,8 @@ typedef struct {
     WH_U32 Value[6], Mask[6];
     int NoSizing[6];
     int Drift[6];
-    int Fail[6];                       /* 1: reads fail, 2: writes fail, 3: the third read fails */
+    int Fail[6];                       /* 1: reads fail, 2: writes fail, 3: the third read fails,
+                                          4: the all-ones write changes the low half and fails */
     int Written[6], Reads[6];
 } MODEL;
 
@@ -410,6 +411,7 @@ static int modelWrite(void *context, WH_U32 offset, WH_U32 value)
     WH_U32 i = (offset - 0x10) / 4;
     if (m->Fail[i] == 2) return 0;
     ++m->Written[i];
+    if (m->Fail[i] == 4 && value == 0xffffffffu) { m->Value[i] |= 0xffffu; return 0; }
     if (value == 0xffffffffu) {
         if (!m->NoSizing[i]) m->Value[i] = m->Mask[i] | (m->Value[i] & ~m->Mask[i] & 0xf);
         return 1;
@@ -542,6 +544,13 @@ static void testPublished(void)
     memset(&m, 0, sizeof(m));
     m.Value[3] = 0xc0000000u; m.Mask[3] = 0xffff0000u; m.Fail[3] = 3;     /* the read back fails */
     CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 3u << 16) && m.Value[3] == 0xc0000000u);
+    memset(&m, 0, sizeof(m));
+    m.Value[2] = 0xc0000000u; m.Mask[2] = 0xffff0000u; m.Fail[2] = 4;     /* a sizing write half done, then failed */
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 2u << 16) && m.Value[2] == 0xc0000000u && m.Written[2] == 2);
+    /* Check 1 alone, before the location is reserved. */
+    g = f; g.BridgeStarted = 0; CHECK(WhPubCheckBridge(&g, 3) == WK_PCIPUB_WHY_BRIDGE);
+    CHECK(WhPubCheckBridge(&f, 5) == WK_PCIPUB_WHY_RANGE && WhPubCheckBridge(&f, 3) == 0);
+    g = f; g.Dword0 = 0; g.Busy = 1; g.Command = 7; CHECK(WhPubCheckBridge(&g, 3) == 0);
     /* A 64-bit BAR at 4 GB. */
     memset(&m, 0, sizeof(m));
     m.Value[0] = 0x0000000cu; m.Mask[0] = 0xffff0000u; m.Value[1] = 1; m.Mask[1] = 0xffffffffu;

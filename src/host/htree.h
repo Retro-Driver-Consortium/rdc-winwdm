@@ -244,6 +244,9 @@ typedef struct {
 /* The first check that fails, in the record's order, as a WK_PCIPUB_WHY_
  * reason; 0 where all pass. */
 WH_U32 WhPubCheck(const WH_PUB_FACTS *facts, WH_U32 bus, WH_U32 identity);
+/* Check 1 alone (the bridge started, the bus in its range), which a
+ * publication makes before it reserves the location: 0 or the reason. */
+WH_U32 WhPubCheckBridge(const WH_PUB_FACTS *facts, WH_U32 bus);
 
 /* The configuration space of the function being published, one dword at a
  * time; the caller masks interrupts around WhPubBars, as the walk's sizing

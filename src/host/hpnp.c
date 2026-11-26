@@ -2102,9 +2102,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     f.BridgeBus = bridge->Bus;
     f.Secondary = numbers == 0xffffffffUL ? 0 : (numbers >> 8) & 0xff;
     f.Subordinate = numbers == 0xffffffffUL ? 0 : (numbers >> 16) & 0xff;
-    f.Dword0 = r->Identity;
-    f.HaveDriver = 1;
-    why = WhPubCheck(&f, r->Bus, r->Identity);
+    why = WhPubCheckBridge(&f, r->Bus);
     /* Check 2, and step (i): the location reserved, so that no second
      * request takes it while this one reads and sizes. */
     if (!why) {
@@ -2177,13 +2175,23 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
         WhPubKeyName(r->Bus, r->Device, r->Function, (WH_WCHAR *)pdo->InstanceId, 16);
         if (!NT_SUCCESS(translateInto(pdo, raw, &newRaw, &newCooked, &bytes))) why = WK_PCIPUB_WHY_NO_PDO;
     }
+    if (why && device) {
+        /* A new object whose publication failed goes, so that failures leave
+         * no entry behind; its reservation is held until it has. */
+        UNICODE_STRING link;
+        RtlInitUnicodeString(&link, pdo->Link);
+        IoDeleteSymbolicLink(&link);
+        IoDeleteDevice(device);
+        device = NULL;
+        pdo = NULL;
+    }
     /* Step (iii): the commit, or the reservation taken back. */
     KeAcquireSpinLock(&publicationLock, &old);
     if (fresh) {
         reserved[index] = FALSE;
         if (device) {
-            pdos[index] = device;                  /* with no publication: NONE, free to take */
-            if (!why) pdo->Pub.Queue = WH_PUB_QUEUE_PREPARING;
+            pdos[index] = device;
+            pdo->Pub.Queue = WH_PUB_QUEUE_PREPARING;
         }
     }
     if (!why) {

@@ -355,10 +355,17 @@ int WhPubRangeHas(WH_U32 bridgeBus, WH_U32 secondary, WH_U32 subordinate, WH_U32
     return secondary && secondary > bridgeBus && secondary <= subordinate && bus >= secondary && bus <= subordinate;
 }
 
-WH_U32 WhPubCheck(const WH_PUB_FACTS *f, WH_U32 bus, WH_U32 identity)
+WH_U32 WhPubCheckBridge(const WH_PUB_FACTS *f, WH_U32 bus)
 {
     if (!f->BridgeStarted) return WK_PCIPUB_WHY_BRIDGE;
     if (!WhPubRangeHas(f->BridgeBus, f->Secondary, f->Subordinate, bus)) return WK_PCIPUB_WHY_RANGE;
+    return 0;
+}
+
+WH_U32 WhPubCheck(const WH_PUB_FACTS *f, WH_U32 bus, WH_U32 identity)
+{
+    WH_U32 why = WhPubCheckBridge(f, bus);
+    if (why) return why;
     if (f->Busy) return WK_PCIPUB_WHY_BUSY;
     if ((f->Dword0 & 0xffff) == 0xffff || !(f->Dword0 & 0xffff) || f->Dword0 != identity) return WK_PCIPUB_WHY_IDENTITY;
     if (f->Header & 0x7f) return WK_PCIPUB_WHY_HEADER;
@@ -373,7 +380,9 @@ WH_U32 WhPubCheck(const WH_PUB_FACTS *f, WH_U32 bus, WH_U32 identity)
 static WH_U32 sizeOne(const WH_PUB_CONFIG *c, WH_U32 offset, WH_U32 value, WH_U32 *sized)
 {
     WH_U32 back;
-    if (!c->Write(c->Context, offset, 0xffffffffu)) return WK_PCIPUB_WHY_CONFIG;
+    /* Once the sizing write is issued the value is written back, whatever
+     * the write answered: a write that failed may have changed part of it. */
+    if (!c->Write(c->Context, offset, 0xffffffffu)) { c->Write(c->Context, offset, value); return WK_PCIPUB_WHY_CONFIG; }
     if (!c->Read(c->Context, offset, sized)) { c->Write(c->Context, offset, value); return WK_PCIPUB_WHY_CONFIG; }
     if (!c->Write(c->Context, offset, value) || !c->Read(c->Context, offset, &back)) return WK_PCIPUB_WHY_CONFIG;
     return back == value ? 0 : WK_PCIPUB_WHY_BAR_READBACK;
