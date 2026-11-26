@@ -1165,10 +1165,14 @@ static void gatewayDriverless(int failFirst)
     if (failFirst) poolFailAt = -1;
     CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_SUCCESS);
     if (failFirst) {
+        /* Still no memory when the PnP thread first looks: kept owed. */
+        drain();
         poolFailAt = 0;
-        CHECK(poolFails >= 1 && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 0 && WkPnpGateNodes(NULL, 0) == n - 1);
+        CHECK(poolFails >= 2 && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 0 && WkPnpGateNodes(NULL, 0) == n - 1);
+        autoTick = 1;                  /* its 20 ms pass */
     } else CHECK(poolFails == 0);
     drain();
+    autoTick = 0;
     CHECK(appyScheduled == 1 && appyServed == 1 && semaphoresOut == 0 && !appyHandler);
     CHECK(dn(child)->Removed && !dn(root)->Removed && subtreesRemoved == removedBefore + 1);
     CHECK(childPdo && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);

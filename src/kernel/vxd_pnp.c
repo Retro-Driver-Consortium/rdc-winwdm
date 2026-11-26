@@ -69,6 +69,7 @@ typedef struct _WK_NODE {
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
+    PIRP HeldRemove;                   /* the owed removal's REMOVE_DEVICE, taken before it is served */
     ULONG Number;
     /* Power (design record 0038). */
     BOOLEAN PowerAgreed;               /* agreed to the APM query outstanding */
@@ -296,7 +297,11 @@ static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
 
 static NTSTATUS simplePnp(WK_NODE *node, UCHAR minor)
 {
-    PIRP irp = pnpIrp(node, IRP_MJ_PNP, minor);
+    PIRP irp = NULL;
+    if (minor == IRP_MN_REMOVE_DEVICE && node->HeldRemove) {
+        irp = node->HeldRemove;          /* an owed removal's, taken when there was memory */
+        node->HeldRemove = NULL;
+    } else irp = pnpIrp(node, IRP_MJ_PNP, minor);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     return send(node, irp, NULL);
 }
@@ -1707,8 +1712,22 @@ static VOID NTAPI pnpThread(PVOID context)
             servingAny = TRUE;
             for (owed = nodes; owed; owed = owed->Next)
                 if (owed->RemoveOwed) {
+                    /* Kept owed while there is no memory for its
+                     * REMOVE_DEVICE: the IRP is taken here and given to
+                     * removeNode, so that the removal cannot lose it. */
+                    PIRP irp = owed->State != NODE_REMOVED && owed->Pdo ? pnpIrp(owed, IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE) : NULL;
+                    if (!irp && owed->State != NODE_REMOVED && owed->Pdo) {
+                        removalsOwed = TRUE;
+                        untold = TRUE;           /* again in 20 ms */
+                        continue;
+                    }
                     owed->RemoveOwed = FALSE;
+                    owed->HeldRemove = irp;
                     plog("%s: owed removal served, %08lx", owed->DeviceId, serve(REQUEST_REMOVE, owed, 0));
+                    if (owed->HeldRemove) {          /* not used: the node had gone otherwise */
+                        WvIoFreeIrp(owed->HeldRemove);
+                        owed->HeldRemove = NULL;
+                    }
                 }
             servingAny = FALSE;
         }
