@@ -36,7 +36,9 @@ unit and are not counted either.
 **The totals.** 109 C files are compiled into the shipped images. 47 of them are
 compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.
 These are the counts before the three suites below; with them the runner has 48
-rows, 50 units are covered and 59 are not.
+rows, 50 units are covered and 59 are not. These counts are those of the tree
+this record was written against; units and suites added to the tree since (the
+stream class's among them) are not counted here.
 
 ## The units without a host suite
 
@@ -192,5 +194,5 @@ alignment, the padding left in place, a missing value reported as
 `STATUS_INVALID_PARAMETER` instead of `STATUS_NOT_FOUND`, and the GET flag
 ignored.
 
-The suites are in `make check`; all 48 host tests and the self-test scripts
+The suites are in `make check`; on that tree all 48 host tests and the self-test scripts
 passed (exit 0).

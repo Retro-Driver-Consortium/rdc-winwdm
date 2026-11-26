@@ -60,7 +60,7 @@ The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must b
 
 ## What it does to NDIS
 
-A network driver that registers a version above the level reported is refused with `NDIS_STATUS_BAD_VERSION`, as a driver that registers 5.1 is by a layer that reports 5.0, and a driver written for that falls back to 5.0. The version the system's own NDIS is told of each adapter (NDIS 3.0 or 4.0, by the translators) is the system's and is not changed.
+The layer reports NDIS 5.0 and, by default, takes the characteristics of a driver that registers 5.1. With `NdisMaxLevel` set to 5.0, a network driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION`, as it is by a layer that implements 5.0 only, and a driver written for that falls back to 5.0. The version the system's own NDIS is told of each adapter (NDIS 3.0 or 4.0, by the translators) is the system's and is not changed.
 
 ## What it does not change
 

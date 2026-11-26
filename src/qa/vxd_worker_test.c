@@ -62,7 +62,8 @@ void WK_CDECL WkRestoreInterrupts(KIRQL previous)
         ++badRestores;
     if (savedDepth > 0)
         --savedDepth;
-    masked = previous != IRQL_WAS_ON;
+    /* The routine leaves interrupts as they are for any other state (vxd.asm). */
+    if (previous == IRQL_WAS_ON) masked = 0;
 }
 
 ULONG WK_CDECL WkScheduleEvent(void)

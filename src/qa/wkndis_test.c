@@ -3205,6 +3205,33 @@ static void sMaxLevel(void *x)
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
+    /* Registration takes 5.1 characteristics, which NdisGetVersion does not yet report: with no
+     * cap, and with a cap of 5.1; a cap of 5.0 refuses them as a bad version, and the same
+     * miniport registered as 5.0 is taken; IgnoreLevels = 1 ignores the cap. */
+    v = 0; kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    v = 0x501; kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
+    v = 0x500; kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x500);
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_VERSION);
+    conf.Ndis51 = 0;
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
+    v = 1; kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
     kern_host_key(NULL);
     if (kern_outstanding(KM_KEY) != 0) kern_fail("%ld registry keys left open", kern_outstanding(KM_KEY));
 }
