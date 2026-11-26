@@ -44,6 +44,7 @@ typedef struct {
     KEVENT Idle;                        /* set while no work item, timer or DPC of the reading is pending */
     ULONG Tries;
     BOOLEAN Removing;
+    BOOLEAN Polling;                    /* the one reading's chain begun; never begun twice */
     BOOLEAN Read;
 } EXT;
 
@@ -264,7 +265,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT self, PIRP irp)
             KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
             status = irp->IoStatus.Status;
         }
-        if (NT_SUCCESS(status) && !x->Read) {
+        /* One chain of work item, timer and DPC for the driver's life: a
+         * stop and a later start never queue the work item a second time;
+         * the chain touches no hardware, so a stop leaves it running. */
+        if (NT_SUCCESS(status) && !x->Polling) {
+            x->Polling = TRUE;
             LOG("started; looking for the capture interface");
             KeClearEvent(&x->Idle);
             IoQueueWorkItem(x->Work, work, DelayedWorkQueue, x);

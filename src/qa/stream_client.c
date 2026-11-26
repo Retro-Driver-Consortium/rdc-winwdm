@@ -34,11 +34,14 @@
  *                the pin's handle closed with reads held while paused, and
  *                again while running, every read answered
  *   bad          from two threads at once, reads with a frame in memory
- *                freed, reserved only, read-only and in the system's half,
- *                and a header array in memory freed, each refused
+ *                decommitted, reserved only, read-only and in the system's
+ *                half, and a header array in memory decommitted, each
+ *                refused
  *                STATUS_INVALID_USER_BUFFER, and a read filled after
  * Each check prints PASS or FAIL and a line of detail; the last line counts
- * them. Exit 0 when every check passed.
+ * them. Exit 0 when every check passed. A read's storage is never used again
+ * while the read is pending: one not answered 10 seconds after it is needed
+ * again ends the program with exit 1, running no further test.
  *
  * The KS structures are declared here from the Windows 2000 DDK's inc/ks.h,
  * as WDMWAVE.DLL declares them (src/mmdrv/wdmwave.c): each has the same
@@ -345,11 +348,19 @@ static READ reads[SLOTS];
 
 static KSSTREAM_HEADER *header(READ *r, ULONG i) { return (KSSTREAM_HEADER *)(r->Headers + i * HEADER_BYTES); }
 
+static LONG await(ULONG slot, DWORD ms);
+
 static void prepare(ULONG slot, ULONG count, ULONG extent, ULONG seed)
 {
     READ *r = &reads[slot];
     BYTE *base = buffer + slot * SLOT_BYTES;
     ULONG i;
+    /* A pending read still owns its OVERLAPPED, headers and frames. */
+    if (r->Busy && await(slot, 10000) == ST_PENDING) {
+        printf("FAIL read slot %lu still pending 10 s after it was needed again; stopping\n", slot);
+        printf("STRMTEST: %lu checks, %lu failed, stopped\n", checks, failures + 1);
+        ExitProcess(1);
+    }
     memset(r, 0, sizeof(*r));
     r->Count = count;
     r->Seed = seed;
@@ -691,7 +702,9 @@ static void testPending(void)
 
 /* ------------------------------------------------------------- bad buffers */
 
-static BYTE *freed, *reserved, *readOnly;
+/* decommitted: committed and then decommitted, its range kept reserved so
+ * that no later allocation of the program takes it again. */
+static BYTE *decommitted, *reserved, *readOnly;
 static HANDLE badPin;
 
 /* One read with a bad frame (kind 0 to 3) or a bad header array (kind 4):
@@ -705,11 +718,11 @@ static DWORD badRead(ULONG kind, KSSTREAM_HEADER *h)
     h->Size = HEADER_BYTES;
     h->FrameExtent = WKSP_FRAME_BYTES;
     switch (kind) {
-    case 0: h->Data = freed + 3; break;
+    case 0: h->Data = decommitted + 3; break;
     case 1: h->Data = reserved + 3; break;
     case 2: h->Data = readOnly + 3; break;
     case 3: h->Data = (PVOID)0x80001003UL; break;
-    default: h->Data = readOnly; headers = freed + 0x100; break;
+    default: h->Data = readOnly; headers = decommitted + 0x100; break;
     }
     memset(&ov, 0, sizeof(ov));
     ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -746,21 +759,23 @@ static void testBad(void)
     LONG status;
     ULONG i;
     if (!runningPin(&filter, &badPin, KSSTATE_RUN)) return;
-    freed = VirtualAlloc(NULL, 0x10000, MEM_COMMIT, PAGE_READWRITE);
+    decommitted = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     reserved = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     readOnly = VirtualAlloc(NULL, 0x10000, MEM_COMMIT, PAGE_READWRITE);
-    if (!freed || !reserved || !readOnly) {
-        result(0, "bad buffers", "no memory");
+    if (!decommitted || !reserved || !readOnly || !VirtualAlloc(decommitted, 0x10000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualFree(decommitted, 0x10000, MEM_DECOMMIT) || !VirtualProtect(readOnly, 0x10000, PAGE_READONLY, &old)) {
+        result(0, "bad buffers", "the memory could not be set up");
         stopPin(badPin);
         CloseHandle(badPin);
         CloseHandle(filter);
         return;
     }
-    VirtualFree(freed, 0, MEM_RELEASE);
-    VirtualProtect(readOnly, 0x10000, PAGE_READONLY, &old);
-    for (i = 0; i < 2; ++i) thread[i] = CreateThread(NULL, 0, badThread, (LPVOID)i, 0, &id);
-    WaitForMultipleObjects(2, thread, TRUE, INFINITE);
-    for (i = 0; i < 2; ++i) CloseHandle(thread[i]);
+    for (i = 0; i < 2; ++i) {
+        thread[i] = CreateThread(NULL, 0, badThread, (LPVOID)i, 0, &id);
+        if (!thread[i]) result(0, "bad buffers", "no thread");
+    }
+    for (i = 0; i < 2; ++i)
+        if (thread[i]) { WaitForSingleObject(thread[i], INFINITE); CloseHandle(thread[i]); }
     prepare(0, 1, WKSP_FRAME_BYTES, 301);
     submit(badPin, 0);
     status = await(0, 10000);
@@ -769,6 +784,7 @@ static void testBad(void)
     stopPin(badPin);
     CloseHandle(badPin);
     CloseHandle(filter);
+    VirtualFree(decommitted, 0, MEM_RELEASE);
     VirtualFree(reserved, 0, MEM_RELEASE);
     VirtualFree(readOnly, 0, MEM_RELEASE);
 }
