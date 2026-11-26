@@ -258,22 +258,53 @@ def check_installers(t, fail):
         fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
     if 'ndis51 release "$Ndis51Service"' not in adopt:
         fail("desktop.nsi: a failed record does not undo the adoption")
-    # The uninstaller releases the recorded miniport and stops, keeping the
-    # entry, HOSTCTL.EXE and the stubs, when that release fails.
-    release = nsi_block(uninstall_all, 'ndis51 release "$0"', "ndis51_norelease:")
+    # The uninstaller releases the recorded miniport before anything is
+    # deleted, and a release that fails for a miniport still adopted keeps the
+    # kit. A miniport already released by hand leaves no WkNdis51Image under
+    # its Parameters, and only that absence is taken as released.
+    release = nsi_block(uninstall_all, 'ndis51 release "$0"', "ndis51_check:")
     if not release:
         fail("desktop.nsi: the uninstaller does not release the recorded miniport")
-    if 'StrCmp $1 0 ndis51_norelease' not in release:
+    if 'StrCmp $1 0 ndis51_check' not in release:
         fail("desktop.nsi: the uninstaller ignores a failed release")
+    if 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"' not in release:
+        fail("desktop.nsi: a failed release does not tell an already released miniport from a stuck one")
+    if 'StrCmp $2 "" ndis51_check' not in release:
+        fail("desktop.nsi: an already released miniport is not taken as released")
+    if 'Abort' not in release:
+        fail("desktop.nsi: a failed release does not stop the uninstall before it deletes the kit")
     # The stubs are shared by adopted miniports the install may not have made;
-    # they are deleted only where the scan finds no adopted service left.
-    if 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services"' not in uninstall:
-        fail("desktop.nsi: the uninstaller does not scan for adopted services before deleting the stubs")
-    clear = nsi_block(uninstall, "ndis51_clear:", "ndis51_keepstubs:")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in clear:
-        fail("desktop.nsi: WKN51.SYS is not deleted only when no adopted service is left")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in clear:
-        fail("desktop.nsi: WKN51U.SYS is not deleted only when no adopted service is left")
+    # the uninstaller scans every service for WkNdis51Image, the mark adopt
+    # writes under Parameters and release removes, and stops while an adopted
+    # miniport is left, before the entry, HOSTCTL.EXE and the uninstaller are
+    # deleted, so the user can release the rest and remove the kit again. The
+    # value is found by name, and a Parameters key whose values cannot be read
+    # is kept for, as a found adoption is.
+    scan = nsi_block(uninstall_all, "ndis51_scan_loop:", "ndis51_scan_done:")
+    if not scan:
+        fail("desktop.nsi: the uninstaller does not scan for adopted services")
+    if 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1' not in scan:
+        fail("desktop.nsi: the scan does not walk the services")
+    if 'EnumRegValue $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" $3' not in scan:
+        fail("desktop.nsi: the scan does not read WkNdis51Image by its value name")
+    if 'IntCmp $3 0 ndis51_scan_keep' not in scan:
+        fail("desktop.nsi: the scan takes a Parameters key it cannot read for a free service")
+    keep = nsi_block(uninstall_all, "ndis51_scan_keep:", "ndis51_scan_done:")
+    if 'Abort' not in keep:
+        fail("desktop.nsi: an adopted miniport left does not stop the uninstall before it deletes the kit")
+    # The release and the scan run before the entry is deleted, so a stop
+    # there leaves the kit able to recover.
+    entry = uninstall_all.find('DeleteRegKey HKLM "${ARP}"')
+    scan_done = uninstall_all.find("ndis51_scan_done:")
+    if scan_done < 0 or entry < 0 or scan_done > entry:
+        fail("desktop.nsi: the scan does not run before the uninstall entry is deleted")
+    # The stubs are deleted only where the Ndis51 mark says this kit placed
+    # them, after the scan above found no adopted service left.
+    stubs = nsi_block(uninstall, '${If} $Ndis51Installed == 1', "${EndIf}")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in stubs:
+        fail("desktop.nsi: WKN51.SYS is not deleted only when the Ndis51 mark is set")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in stubs:
+        fail("desktop.nsi: WKN51U.SYS is not deleted only when the Ndis51 mark is set")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"' not in nt:
         fail("desktop.nsi: the NT host is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$INSTDIR\\WKNDIS.SYS"' not in w95:
@@ -336,12 +367,17 @@ ALTERED = (
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
     ("a 2000 stub dropped", "nsi", '    File /oname=WKN51U.TMP "../build/WKN51U.SYS"\r\n', ""),
     ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
-    ("the uninstaller keeps WKN51.SYS", "nsi", '        Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
+    ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
     ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
     ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
-    ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_norelease', ""),
+    ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),
+    ("a failed release no longer stops the uninstall", "nsi", '        Abort\r\n    ndis51_check:', '    ndis51_check:'),
+    ("an already released miniport taken as stuck", "nsi", 'StrCmp $2 "" ndis51_check', ""),
     ("the stubs deleted without the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', ""),
+    ("an unreadable Parameters key taken for a free service", "nsi", 'IntCmp $3 0 ndis51_scan_keep', ""),
+    ("an adopted miniport left does not stop the uninstall", "nsi", '            Abort\r\n          ndis51_scan_done:', '          ndis51_scan_done:'),
+    ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n'),
 )
 
 
