@@ -25,6 +25,9 @@ outputs = [Path(name) for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE")
 for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
     outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver)]
     outputs += [Path(platform) / (stem + Path(driver).suffix) for stem in ("W100","W105","W110","W120","W130")]
+# The NT 3.x wizard's optional NDIS component copies these from its own folder
+# (design record 0031, section 3.5); desktop.nsi carries its own inside it.
+outputs += [Path("NT3") / name for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF")]
 outputs.append(Path("DESKTOP/SETUP.EXE"))
 outputs.append(Path("AUDIO/PORTCLS.SYS"))
 outputs.append(Path("AUDIO/KS.SYS"))
@@ -65,7 +68,7 @@ if args.destination is not None:
     files += [project / "bin" / relative for relative in outputs]
     files += sorted((project / "licenses").glob("*.txt"))
     files.append(source / "Makefile")
-    for folder in ("gui", "host", "include", "installer", "kernel", "mk", "mmdrv", "qa", "resources", "rt"):
+    for folder in ("gui", "host", "include", "installer", "kernel", "mk", "mmdrv", "ndis", "qa", "resources", "rt"):
         files += [f for f in (source / folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts and not f.name.lower().endswith((".img", ".ima"))]
     args.destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=args.destination.parent, delete=False) as temp:

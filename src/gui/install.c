@@ -10,9 +10,24 @@ extern BOOL WkGroup(HWND,const char *,BOOL);
 #endif
 static const char *files[]={KERNEL_FILE,"INFO.EXE","UNINST.EXE"};
 #ifdef WK_NDIS
-/* The NDIS images the optional component copies, the same three desktop.nsi
- * copies (question 241): the host and the two translators. */
-static const char *ndisFiles[]={"WKNDIS.SYS","WKNDIS3.SYS","WKNDIS31.SYS"};
+#ifndef _WIN32
+#error The NDIS component is offered on NT 3.x only; Windows 3.x has no NDIS host before release 2 (question 298).
+#endif
+/* The optional NDIS component on NT 3.1 to 3.51 (design record 0031,
+ * section 3.5; question 294): the two translators and the INF the system's
+ * network setup installs them from, in the kit's NDIS folder; and the host,
+ * WKNDIS.SYS, in System32\Drivers, the one path the NT driver host loads it
+ * from (design record 0030, section 3.2). */
+static const char *ndisFiles[]={"OEMSETUP.INF","WKNDIS3.SYS","WKNDIS31.SYS"};
+#define NDIS_HOST "WKNDIS.SYS"
+#define NDIS_STAGED "WKNDIS.TMP"
+static BOOL ndisHostPath(char *path)
+{
+    int n=GetWindowsDirectory(path,PATH_CAP);
+    if (!n || n>PATH_CAP-32) return FALSE;
+    strcat(path,"\\SYSTEM32\\DRIVERS\\" NDIS_HOST);
+    return TRUE;
+}
 #endif
 static const char marker[]="WINWDM software driver 1\r\n";
 
@@ -83,13 +98,15 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
 #ifdef WK_NDIS
-    char ndisdir[PATH_CAP]="";
+    char ndisdir[PATH_CAP]="", ndishost[PATH_CAP]="", staged[PATH_CAP]="";
+    static const char hostThere[]="WKNDIS.SYS is already in the system's DRIVERS folder. Remove it, then run Setup again.";
 #endif
+    const char *why="Setup could not finish. Check the source files, Program Manager and write access.";
     char *leaf; FILE *f; int i, written=0;
     BOOL registered=FALSE, marked=FALSE;
 #ifdef WK_NDIS
     int ndisWritten=0;
-    BOOL ndisMade=FALSE;
+    BOOL ndisMade=FALSE, hostWritten=FALSE, stagedMade=FALSE;
 #else
     /* The component's choice is not offered in this build. */
     (void)ndis;
@@ -139,10 +156,36 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis)
             if (!copy(source,to)) goto failed;
             ++ndisWritten;
         }
+        /* A WKNDIS.SYS already in System32\Drivers is not this run's: it is
+         * neither replaced nor, on a failure, removed (question 295). The
+         * host is written whole under a name of this run's in the NDIS
+         * folder and then moved, which never replaces a file: one that
+         * appears after the check is refused all the same. */
+        if (!ndisHostPath(ndishost)) goto failed;
+        if (!access(ndishost,0)) { why=hostThere; goto failed; }
+        wsprintf(staged,"%s\\" NDIS_STAGED,ndisdir);
+        strcpy(leaf+1,NDIS_HOST);
+        if (!copy(source,staged)) goto failed;
+        stagedMade=TRUE;
+        if (!MoveFileExA(staged,ndishost,0)) {
+            if (!access(ndishost,0)) why=hostThere;
+            goto failed;
+        }
+        stagedMade=FALSE;
+        hostWritten=TRUE;
     }
 #endif
     registered=driverChange(driver,TRUE);
     if (!registered || !WkGroup(w,dir,TRUE)) goto failed;
+#ifdef WK_NDIS
+    if (ndis) {
+        /* The translators are installed by the system's network setup from
+         * the kit's NDIS folder (question 296); the wording is a draft. */
+        char note[PATH_CAP+128];
+        wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
+        MessageBox(w,note,KIT_TITLE,MB_OK);
+    }
+#endif
     return TRUE;
 failed:
     if (registered) { WkGroup(w,dir,FALSE); if (!driverChange(driver,FALSE))
@@ -151,6 +194,8 @@ failed:
 #ifdef WK_NDIS
     /* A failure before the NDIS folder was reached, or with the component
      * unticked, must not name it at all. */
+    if (hostWritten) remove(ndishost);
+    if (stagedMade) remove(staged);
     if (ndisMade) {
         for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
         rmdir(ndisdir);
@@ -158,7 +203,7 @@ failed:
 #endif
     for (i=0;i<written;++i) { wsprintf(to,"%s\\%s",dir,files[i]); remove(to); }
     rmdir(dir);
-    return error(w,"Setup could not finish. Check the source files, Program Manager and write access.");
+    return error(w,why);
 }
 
 BOOL WkUninstall(HWND w)
@@ -167,14 +212,23 @@ BOOL WkUninstall(HWND w)
     if (!paths(dir,driver,manifest) || !owned(manifest))
         return error(w,"Cannot verify the installed kit.");
     if (!driverChange(driver,FALSE)) return error(w,"Could not unregister the driver. Close WINWDM Info and retry.");
-    if (!WkGroup(w,dir,FALSE)) return error(w,"Program Manager could not remove the kit group.");
-    for (i=0;i<3;++i) {
-        wsprintf(to,"%s\\%s",dir,files[i]);
-        if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
-    }
 #ifdef WK_NDIS
-    /* The optional NDIS component, when it was installed; a file that is not
-     * there is not an error, as desktop.nsi's uninstaller has it. */
+    /* The optional NDIS component, when it was installed, removed before the
+     * group and UNINST.EXE, so that a file in use leaves the kit able to
+     * retry; a file that is not there is not an error, as desktop.nsi's
+     * uninstaller has it. The host in System32\Drivers is this kit's only
+     * when the component's INF is in the kit's NDIS folder, which is removed
+     * after it: the install never takes one it found there (question 295).
+     * What the system's network setup copied from that folder is the
+     * network settings' to remove (question 300). */
+    wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[0]);
+    if (access(to,0)==0) {
+        char host[PATH_CAP];
+        if (ndisHostPath(host) && access(host,0)==0 && remove(host))
+            return error(w,"A kit file is still in use. Close it and retry.");
+    }
+    wsprintf(to,"%s\\NDIS\\" NDIS_STAGED,dir);
+    if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
     for (i=0;i<3;++i) {
         wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[i]);
         if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
@@ -182,6 +236,11 @@ BOOL WkUninstall(HWND w)
     wsprintf(to,"%s\\NDIS",dir);
     rmdir(to);
 #endif
+    if (!WkGroup(w,dir,FALSE)) return error(w,"Program Manager could not remove the kit group.");
+    for (i=0;i<3;++i) {
+        wsprintf(to,"%s\\%s",dir,files[i]);
+        if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+    }
     if (remove(manifest)) return error(w,"Could not remove the installation marker.");
     /* A Program Manager item may make the kit directory the process working
      * directory. DOS cannot remove a directory while it is current. */

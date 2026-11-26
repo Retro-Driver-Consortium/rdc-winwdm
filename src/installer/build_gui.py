@@ -26,8 +26,16 @@ def run(*args, cwd=root, env=None):
 
 # The NDIS components page (design record 0031, section 3.2) is built only when
 # --ndis is given, as desktop.nsi offers it only in a /DWITH_NDIS build; the
-# plain build keeps the two-page wizard.
+# plain build keeps the two-page wizard. Only the NT 3.x wizard offers it: the
+# Windows 3.x NDIS host is not in release 1 (question 298). With it, the files
+# the component copies are staged beside NT3's SETUP.EXE, which copies them
+# from its own folder (section 3.5; question 294).
 ndis="--ndis" in sys.argv
+NDIS_STAGED=(("WKNDIS.SYS",out/"WKNDIS.SYS"),("WKNDIS3.SYS",out/"WKNDIS3.SYS"),
+             ("WKNDIS31.SYS",out/"WKNDIS31.SYS"),("OEMSETUP.INF",root/"ndis"/"oemsetup.inf"))
+if ndis:
+    missing=[str(path) for name,path in NDIS_STAGED if not path.is_file()]
+    if missing: sys.exit("build_gui: --ndis: not built: "+", ".join(missing))
 
 for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
     win16=platform=="WIN3"
@@ -40,7 +48,7 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         if role in ("SETUP","UNINST"): sources+=["install","dde","ini" if win16 else "service"]
         if role=="NTSVC": sources=["service_tool","service","probe","target"]
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
-        defines=["-d"+define] + (["-dWK_NDIS"] if ndis else [])
+        defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else [])
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
@@ -67,3 +75,10 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
     for stem in ("WINWDM","W100","W105","W110","W120","W130"):
         image=stem+Path(driver).suffix
         shutil.copy2(out/image,dest/image)
+    if not win16:
+        # The NDIS files beside NT3's SETUP.EXE with --ndis; a plain build
+        # takes away any a previous --ndis build left, so that what is staged
+        # is what the wizard offers.
+        for name,path in NDIS_STAGED:
+            if ndis: shutil.copy2(path,dest/name)
+            elif (dest/name).exists(): (dest/name).unlink()

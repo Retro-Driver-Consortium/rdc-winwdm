@@ -7,7 +7,9 @@ Unicode false
 Var Target
 Var TargetBox
 !ifdef WITH_NDIS
+!include "Sections.nsh"
 Var NdisStarted
+Var NdisHostWritten
 !endif
 Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
@@ -54,6 +56,9 @@ Function .onInit
   valid:
     StrCpy $Target $1
   done:
+!ifdef WITH_NDIS
+  Call NdisOption
+!endif
 FunctionEnd
 
 Function TargetPage
@@ -176,21 +181,64 @@ Section "WDM software driver and WINWDM Info"
   finished:
 SectionEnd
 !ifdef WITH_NDIS
-; Off by default (/o). It copies the NDIS images beside the kit; hosting
-; adapters and registering the translators belong to the NDIS tasks. The WPA
-; supplicant component (task 6.9) is added under it when that task lands.
+; Off by default (/o). Each file goes where its loader looks (design record
+; 0031, section 3.5; question 294). On NT the host WKNDIS.SYS goes to
+; System32\Drivers, the one path WDMHOST.SYS loads it from, never over a file
+; already there (question 295), and the translators with their OEMSETUP.INF
+; to the kit's NDIS folder, for the system's network setup (question 296). On
+; Windows 95 the host goes beside WINWDM.386, where WINWDM.386 loads it, and
+; the translator with its INF to the kit's NDIS folder, for the new hardware
+; wizard. Other systems carry an NDIS 5 of their own. The WPA supplicant
+; component (task 6.9) is added under it when that task lands.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
+  StrCpy $NdisHostWritten ""
+  ${If} ${IsNT}
+    ${If} ${FileExists} "$SYSDIR\drivers\WKNDIS.SYS"
+      MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
+      Goto ndis_done
+    ${EndIf}
+  ${ElseIfNot} ${IsWin95}
+    MessageBox MB_OK|MB_ICONINFORMATION "This version of Windows has an NDIS 5 of its own. The NDIS layer was not installed. WDM is installed." /SD IDOK
+    Goto ndis_done
+  ${EndIf}
   ClearErrors
   SetOutPath "$INSTDIR\NDIS"
   IfErrors ndis_failed
   SetOverwrite try
-  File "../build/NDIS/WKNDIS.SYS"
-  File "../build/NDIS/WKNDIS3.SYS"
-  File "../build/NDIS/WKNDIS31.SYS"
+  ; The host is first written whole under a name of this run's in the NDIS
+  ; folder, then moved to where its loader looks: a move does not replace a
+  ; file that is there, and a copy that fails leaves only that name, which
+  ; NdisCleanup deletes.
+  ${If} ${IsNT}
+    File /oname=OEMSETUP.INF "../ndis/oemsetup.inf"
+    File "../build/WKNDIS3.SYS"
+    File "../build/WKNDIS31.SYS"
+    IfErrors ndis_failed
+    File /oname=WKNDIS.TMP "../build/WKNDIS.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKNDIS.TMP" "$SYSDIR\drivers\WKNDIS.SYS"
+    IfErrors ndis_failed
+    StrCpy $NdisHostWritten "1"
+  ${Else}
+    File /oname=WKNDIS95.INF "../ndis/wkndis95.inf"
+    File "../build/WKNDIS95.SYS"
+    IfErrors ndis_failed
+    File /oname=WKNDIS.TMP "../build/WKNDIS.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKNDIS.TMP" "$INSTDIR\WKNDIS.SYS"
+    IfErrors ndis_failed
+    StrCpy $NdisHostWritten "1"
+  ${EndIf}
   SetOverwrite lastused
   SetOutPath "$INSTDIR"
-  IfErrors ndis_failed ndis_done
+  IfErrors ndis_failed
+  ${If} ${IsNT}
+    MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
+  ${Else}
+    MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
+  ${EndIf}
+  Goto ndis_done
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -199,16 +247,39 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis_done:
 SectionEnd
 Function NdisCleanup
-  ; Take back only the NDIS files; the WDM component stays as installed.
+  ; Take back only the NDIS files; the WDM component stays as installed. The
+  ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
-  Delete "$INSTDIR\NDIS\WKNDIS.SYS"
+  ${If} $NdisHostWritten == "1"
+    ${If} ${IsNT}
+      Delete "$SYSDIR\drivers\WKNDIS.SYS"
+    ${Else}
+      Delete "$INSTDIR\WKNDIS.SYS"
+    ${EndIf}
+  ${EndIf}
+  StrCpy $NdisHostWritten ""
+  Delete "$INSTDIR\NDIS\WKNDIS.TMP"
+  Delete "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
   Delete "$INSTDIR\NDIS\WKNDIS31.SYS"
+  Delete "$INSTDIR\NDIS\WKNDIS95.INF"
+  Delete "$INSTDIR\NDIS\WKNDIS95.SYS"
   RMDir "$INSTDIR\NDIS"
 FunctionEnd
 Function .onInstFailed
   StrCmp $NdisStarted "1" 0 +2
     Call NdisCleanup
+FunctionEnd
+Function NdisOption
+  ; /NDIS on the command line selects the component, so that an unattended
+  ; install (/S) can take it (question 293); without it the component stays
+  ; off, as on the components page.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NDIS" $1
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
 FunctionEnd
 !endif
 Section "Uninstall"
@@ -252,10 +323,23 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\HOST\WDMWAVE.DLL"
   Delete /REBOOTOK "$INSTDIR\HOST\WAVETEST.EXE"
 !ifdef WITH_NDIS
-  ; The optional NDIS layer, when it was installed.
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.SYS"
+  ; The optional NDIS layer, when it was installed. On NT the host in
+  ; System32\Drivers is this kit's only when the component's OEMSETUP.INF is
+  ; in the kit's NDIS folder: the install never takes one it found there
+  ; (question 295). What the system's network setup or new hardware wizard
+  ; copied from that folder is the network settings' to remove (question 300).
+  ${If} ${IsNT}
+    ${If} ${FileExists} "$INSTDIR\NDIS\OEMSETUP.INF"
+      Delete /REBOOTOK "$SYSDIR\drivers\WKNDIS.SYS"
+    ${EndIf}
+  ${EndIf}
+  Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.TMP"
+  Delete /REBOOTOK "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS31.SYS"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS95.INF"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS95.SYS"
   RMDir /REBOOTOK "$INSTDIR\NDIS"
 !endif
   RMDir /REBOOTOK "$INSTDIR\HOST"

@@ -8,7 +8,12 @@
  *
  * WK_INSTALL_TEST_WIN32 selects install.c's Win32 branch, as build_gui.py's
  * wcc386 target compiles it; without it the Win16 branch is compiled, as
- * wcc does. The plain and the WK_NDIS builds are each built and run.
+ * wcc does. The plain builds of both and the WK_NDIS build of the Win32
+ * branch, the only one that offers the component (question 298), are each
+ * built and run. With the component, the host WKNDIS.SYS goes to the
+ * system's DRIVERS folder, never over a file already there, and is removed
+ * by the rollback and the uninstaller only when this kit placed it
+ * (questions 294 and 295).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -29,13 +34,14 @@ extern int printf(const char *format, ...);
 
 #define KITDIR "C:\\WINDOWS\\WINWDM"
 #define NDISDIR KITDIR "\\NDIS"
+#define HOSTFILE "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\WKNDIS.SYS"
 #ifdef _WIN32
 #define KERNEL_NAME "WINWDM.SYS"
 #else
 #define KERNEL_NAME "WINWDM.386"
 #endif
 
-#define FS_FILES 16
+#define FS_FILES 24
 #define FS_DIRS 8
 #define FS_LOG 24
 #define FS_STREAMS 4
@@ -73,6 +79,12 @@ static int messageCount;
 static BOOL failGroup, failService;
 static char failWriteName[PATH_CAP];
 static char failMkdirName[PATH_CAP];
+static char failRemoveName[PATH_CAP];
+static char failMoveName[PATH_CAP];
+/* A file that appears when another is opened for writing: a host placed by
+ * someone else between Setup's check and its move. */
+static char appearWhen[PATH_CAP];
+static char appearFile[PATH_CAP];
 static int driverCalls, groupCalls;
 static int failures;
 
@@ -104,12 +116,22 @@ static int startsWithFold(const char *text,const char *prefix)
 }
 
 #ifdef WK_NDIS
-/* Whether any path this run removed or named as a folder lies in NDIS. */
+/* Whether any path this run removed or named as a folder lies in NDIS, or
+ * is the host in the system's DRIVERS folder. */
 static int touchedNdis(void)
 {
     int i;
     for (i=0;i<goneCount;++i) if (startsWithFold(goneDirs[i].path,NDISDIR)) return 1;
     for (i=0;i<removedCount;++i) if (startsWithFold(removed[i].path,NDISDIR)) return 1;
+    for (i=0;i<removedCount;++i) if (samePath(removed[i].path,HOSTFILE)) return 1;
+    return 0;
+}
+
+/* Whether the host was removed by this run. */
+static int removedHost(void)
+{
+    int i;
+    for (i=0;i<removedCount;++i) if (samePath(removed[i].path,HOSTFILE)) return 1;
     return 0;
 }
 #endif
@@ -157,6 +179,8 @@ static void reset(void)
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
     failWriteName[0]=0; failMkdirName[0]=0;
+    failRemoveName[0]=0; failMoveName[0]=0;
+    appearWhen[0]=0; appearFile[0]=0;
     driverCalls=0; groupCalls=0;
     for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
     seedFile("C:\\KIT\\SETUP.EXE");
@@ -167,6 +191,7 @@ static void reset(void)
     seedFile("C:\\KIT\\WKNDIS.SYS");
     seedFile("C:\\KIT\\WKNDIS3.SYS");
     seedFile("C:\\KIT\\WKNDIS31.SYS");
+    seedFile("C:\\KIT\\OEMSETUP.INF");
 }
 
 /* The run time's streams, on the fake disk. */
@@ -184,6 +209,7 @@ FILE *fopen(const char *path,const char *mode)
         if (!findFile(path)) return 0;
     } else {
         if (failWriteName[0] && samePath(path,failWriteName)) return 0;
+        if (appearWhen[0] && samePath(path,appearWhen)) seedFile(appearFile);
         if (!createFile(path)) return 0;
     }
     s=newStream();
@@ -238,6 +264,7 @@ int ferror(FILE *s)
 int remove(const char *path)
 {
     int i;
+    if (failRemoveName[0] && samePath(path,failRemoveName) && findFile(path)) return -1;
     for (i=0;i<fsFileCount;++i) {
         if (samePath(fsFiles[i].path,path)) {
             if (removedCount<FS_LOG) logPath(removed[removedCount++].path,path);
@@ -398,10 +425,22 @@ DWORD GetLastError(void)
     return 0;
 }
 
+/* A move on the fake disk: never over a file that is there unless asked to
+ * replace it (MOVEFILE_REPLACE_EXISTING, 1), as Windows has it. */
 BOOL MoveFileExA(char *from,char *to,DWORD flags)
 {
-    (void)from; (void)to; (void)flags;
-    return FALSE;
+    FsFile *file;
+    if (!from || !to) return FALSE;
+    file=findFile(from);
+    if (!file) return FALSE;
+    if (failMoveName[0] && samePath(to,failMoveName)) return FALSE;
+    if (findFile(to)) {
+        if (!(flags & 1)) return FALSE;
+        remove(to);
+        file=findFile(from);
+    }
+    logPath(file->path,to);
+    return TRUE;
 }
 
 UINT WinExec(const char *command,UINT show)
@@ -551,9 +590,10 @@ static void caseRegistrationFailsNdisOn(void)
     check(!runInstall(TRUE),"install reports failure");
     check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
           samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
-    check(removedCount==7,"the marker, kit and NDIS files are removed");
-    check(!findFile(NDISDIR "\\WKNDIS.SYS") && !findFile(NDISDIR "\\WKNDIS31.SYS"),
+    check(removedCount==8,"the marker, kit and NDIS files and the host are removed");
+    check(!findFile(NDISDIR "\\OEMSETUP.INF") && !findFile(NDISDIR "\\WKNDIS31.SYS"),
           "the NDIS files are gone");
+    check(!findFile(HOSTFILE) && removedHost(),"the host this run placed is removed");
 }
 
 static void caseNdisCopyFails(void)
@@ -564,8 +604,97 @@ static void caseNdisCopyFails(void)
     check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
           samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
     check(removedCount==5,"only the files written are removed");
-    check(!findFile(NDISDIR "\\WKNDIS.SYS"),"the first NDIS file is removed");
+    check(!findFile(NDISDIR "\\OEMSETUP.INF"),"the first NDIS file is removed");
     check(!findFile(NDISDIR "\\WKNDIS3.SYS"),"the failed copy left no file");
+    check(!removedHost() && !findFile(HOSTFILE),"the host was not reached and is not named");
+}
+
+static void caseHostPresent(void)
+{
+    reset();
+    seedFile(HOSTFILE);
+    check(!runInstall(TRUE),"install reports failure");
+    check(findFile(HOSTFILE) && !removedHost(),"the host found in DRIVERS is kept");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(removedCount==7,"the marker, kit and NDIS files are removed");
+    check(driverCalls==0,"the driver is not registered");
+    check(messageCount==1 && strstr(messages[0].path,"WKNDIS.SYS is already")!=0,
+          "the message names the host already there");
+}
+
+static void caseHostCopyFails(void)
+{
+    reset();
+    strcpy(failWriteName,NDISDIR "\\WKNDIS.TMP");
+    check(!runInstall(TRUE),"install reports failure");
+    check(!findFile(HOSTFILE) && !removedHost(),"no host is left and none is removed");
+    check(!findFile(NDISDIR "\\WKNDIS.TMP"),"no staged copy is left");
+    check(removedCount==7,"the marker, kit and NDIS files are removed");
+    check(goneCount==2,"the NDIS and kit folders are removed");
+}
+
+static void caseHostAppears(void)
+{
+    reset();
+    strcpy(appearWhen,NDISDIR "\\WKNDIS.TMP");
+    strcpy(appearFile,HOSTFILE);
+    check(!runInstall(TRUE),"install reports failure");
+    check(findFile(HOSTFILE) && !removedHost(),"a host that appeared before the move is kept");
+    check(!findFile(NDISDIR "\\WKNDIS.TMP"),"the staged copy is removed");
+    check(removedCount==8,"the marker, kit and NDIS files and the staged copy are removed");
+    check(messageCount==1 && strstr(messages[0].path,"WKNDIS.SYS is already")!=0,
+          "the message names the host already there");
+}
+
+static void caseHostMoveFails(void)
+{
+    reset();
+    strcpy(failMoveName,HOSTFILE);
+    check(!runInstall(TRUE),"install reports failure");
+    check(!findFile(HOSTFILE) && !removedHost(),"no host is left and none is removed");
+    check(!findFile(NDISDIR "\\WKNDIS.TMP"),"the staged copy is removed");
+    check(messageCount==1 && strstr(messages[0].path,"Setup could not finish")!=0,
+          "the general message is shown");
+}
+
+static void caseUninstallHostInUse(void)
+{
+    reset();
+    check(runInstall(TRUE),"install succeeds");
+    removedCount=0; goneCount=0; messageCount=0; groupCalls=0;
+    strcpy(failRemoveName,HOSTFILE);
+    check(!WkUninstall(0),"uninstall reports the host in use");
+    check(findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "the uninstaller and the marker stay for a retry");
+    check(findFile(NDISDIR "\\OEMSETUP.INF")!=0,"the INF, the host's mark, stays");
+    check(groupCalls==0,"the group is not removed");
+    failRemoveName[0]=0;
+    check(WkUninstall(0),"the retry succeeds");
+    check(!findFile(HOSTFILE) && removedHost(),"the retry removes the host");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"the NDIS and kit folders are removed");
+}
+
+static void caseUninstallNdis(void)
+{
+    reset();
+    check(runInstall(TRUE),"install succeeds");
+    removedCount=0; goneCount=0; messageCount=0;
+    check(WkUninstall(0),"uninstall succeeds");
+    check(!findFile(HOSTFILE) && removedHost(),"the host this kit placed is removed");
+    check(!findFile(NDISDIR "\\OEMSETUP.INF") && !findFile(NDISDIR "\\WKNDIS3.SYS") &&
+          !findFile(NDISDIR "\\WKNDIS31.SYS"),"the NDIS files are removed");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"the NDIS and kit folders are removed");
+}
+
+static void caseUninstallKeepsForeignHost(void)
+{
+    reset();
+    check(runInstall(FALSE),"install succeeds without the component");
+    seedFile(HOSTFILE);
+    removedCount=0; goneCount=0; messageCount=0;
+    check(WkUninstall(0),"uninstall succeeds");
+    check(findFile(HOSTFILE) && !removedHost(),"a host this kit did not place is kept");
 }
 
 static void caseNdisFolderFails(void)
@@ -584,8 +713,12 @@ static void caseSucceedsNdis(void)
     check(runInstall(TRUE),"install succeeds");
     check(goneCount==0,"nothing is removed");
     check(kitFilesExist(),"the kit files and marker are in place");
-    check(findFile(NDISDIR "\\WKNDIS.SYS") && findFile(NDISDIR "\\WKNDIS31.SYS"),
-          "the NDIS files are in place");
+    check(findFile(NDISDIR "\\OEMSETUP.INF") && findFile(NDISDIR "\\WKNDIS3.SYS") &&
+          findFile(NDISDIR "\\WKNDIS31.SYS"),"the INF and the translators are in the NDIS folder");
+    check(!findFile(NDISDIR "\\WKNDIS.SYS"),"the host is not in the NDIS folder");
+    check(findFile(HOSTFILE)!=0,"the host is in the DRIVERS folder");
+    check(messageCount==1 && strstr(messages[0].path,"Network")!=0,
+          "one message says how to add the adapter");
 }
 #else
 static void caseNdisFlagIgnoredFails(void)
@@ -626,6 +759,13 @@ int main(void)
     runCase("NDIS copy fails",caseNdisCopyFails);
     runCase("NDIS folder fails",caseNdisFolderFails);
     runCase("install succeeds, NDIS ticked",caseSucceedsNdis);
+    runCase("host already in DRIVERS",caseHostPresent);
+    runCase("host copy fails",caseHostCopyFails);
+    runCase("host appears before the move",caseHostAppears);
+    runCase("host move fails",caseHostMoveFails);
+    runCase("uninstall, host in use, then retry",caseUninstallHostInUse);
+    runCase("uninstall with NDIS",caseUninstallNdis);
+    runCase("uninstall keeps a foreign host",caseUninstallKeepsForeignHost);
 #else
     runCase("NDIS flag ignored on failure",caseNdisFlagIgnoredFails);
     runCase("NDIS flag ignored on success",caseNdisFlagIgnoredOk);
