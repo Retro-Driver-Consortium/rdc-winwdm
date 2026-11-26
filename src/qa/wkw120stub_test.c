@@ -76,6 +76,11 @@ const WKPB_ENTRY Wk120Supplement[] = {
     { 0, 0 }
 };
 const unsigned long Wk120SupplementCount = 1;
+const WKPB_ENTRY Wk120Option[] = {
+    { "CmRegisterCallback", (PVOID)0x9101 },
+    { 0, 0 }
+};
+const unsigned long Wk120OptionCount = 1;
 
 /* The system's lookup as 2000 has it: a name it lacks that sorts before
  * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
@@ -235,11 +240,15 @@ unsigned long WkPbImageSize(const unsigned char *file, unsigned long fileSize)
     (void)file;
     return fileSize ? 0x1000 : 0;
 }
+static unsigned bindCount;
+static int bindOption;                  /* the option table given to the binder */
 int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *image,
     unsigned long imageSize, unsigned long imageBase, const WKPB_RESOLVER *resolvers, unsigned count,
     WKPB_RESULT *result)
 {
-    (void)file; (void)fileSize; (void)imageSize; (void)imageBase; (void)resolvers; (void)count;
+    (void)file; (void)fileSize; (void)imageSize; (void)imageBase;
+    bindCount = count;
+    bindOption = count == 4 && resolvers[3].Table == Wk120Option;
     imageBuffer = image;
     result->Status = bindResult;
     result->ImageSize = 0x1000;
@@ -311,10 +320,14 @@ static void destroyDriverObject(PDRIVER_OBJECT d)
 
 static void resolverCases(void)
 {
-    WKPB_RESOLVER r[4];
+    WKPB_RESOLVER r[5];
     unsigned n;
     puts("resolver_order_override_system_supplement_and_none_refused");
-    n = Wk120Resolvers(r);
+    n = Wk120Resolvers(r, 1);
+    CHECK(n == 4);
+    CHECK(r[3].Module && !strcmp(r[3].Module, "ntoskrnl.exe") && r[3].Table == Wk120Option && r[3].Count == Wk120OptionCount);
+    /* Without the option the option names are no resolver's. */
+    n = Wk120Resolvers(r, 0);
     CHECK(n == 3);
     CHECK(r[0].Module && !strcmp(r[0].Module, "ntoskrnl.exe") && r[0].Table == Wk120Overrides && r[0].Count == Wk120OverrideCount);
     CHECK(r[1].Callback == kernelAddress && !r[1].Table && !r[1].Module);
@@ -384,6 +397,7 @@ static void optionAndSafeModeCases(void)
     fresh();
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
     CHECK(setOptionsArg == 1 && targetCalls == 1);
+    CHECK(bindCount == 4 && bindOption);  /* the option names bound with it */
     CHECK(setLookupSeq && setLookupSeq < setOptionsSeq && setOptionsSeq < initSeq);
     CHECK(setLookupArg == (PVOID)MmGetSystemRoutineAddress);
     CHECK(object.DriverUnload == NULL && imageBuffer != NULL && !targetUnloadCalls);
@@ -391,6 +405,7 @@ static void optionAndSafeModeCases(void)
     /* A REG_DWORD 0 off. */
     fresh(); optData[0] = 0;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 3 && !bindOption);
     dropMapping();
     /* A REG_DWORD 2 off. */
     fresh(); optData[0] = 2;
@@ -415,6 +430,7 @@ static void optionAndSafeModeCases(void)
     /* Safe Mode turns the option off whatever the setting. */
     fresh(); *InitSafeBootMode = 1;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+    CHECK(bindCount == 3 && !bindOption);
     dropMapping();
     CHECK(allocations == before);
 }

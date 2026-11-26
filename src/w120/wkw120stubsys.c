@@ -106,6 +106,63 @@ const WKPB_ENTRY Wk120Supplement[] = {
 };
 const unsigned long Wk120SupplementCount = sizeof(Wk120Supplement) / sizeof(Wk120Supplement[0]);
 
+__declspec(dllimport) void __cdecl CmRegisterCallback(void);
+__declspec(dllimport) void __cdecl CmUnRegisterCallback(void);
+__declspec(dllimport) void __cdecl IoWMIDeviceObjectToInstanceName(void);
+__declspec(dllimport) void __cdecl IoWMIExecuteMethod(void);
+__declspec(dllimport) void __cdecl IoWMIHandleToInstanceName(void);
+__declspec(dllimport) void __cdecl IoWMIOpenBlock(void);
+__declspec(dllimport) void __cdecl IoWMIQueryAllData(void);
+__declspec(dllimport) void __cdecl IoWMIQueryAllDataMultiple(void);
+__declspec(dllimport) void __cdecl IoWMIQuerySingleInstance(void);
+__declspec(dllimport) void __cdecl IoWMIQuerySingleInstanceMultiple(void);
+__declspec(dllimport) void __cdecl IoWMISetNotificationCallback(void);
+__declspec(dllimport) void __cdecl IoWMISetSingleInstance(void);
+__declspec(dllimport) void __cdecl IoWMISetSingleItem(void);
+__declspec(dllimport) void __cdecl KeAreApcsDisabled(void);
+__declspec(dllimport) void __cdecl KeQueryRuntimeThread(void);
+__declspec(dllimport) void __cdecl MmAddVerifierThunks(void);
+__declspec(dllimport) void __cdecl MmAllocateMappingAddress(void);
+__declspec(dllimport) void __cdecl MmFreeMappingAddress(void);
+__declspec(dllimport) void __cdecl MmIsVerifierEnabled(void);
+__declspec(dllimport) void __cdecl MmMapLockedPagesWithReservedMapping(void);
+__declspec(dllimport) void __cdecl MmProtectMdlSystemAddress(void);
+__declspec(dllimport) void __cdecl MmUnmapReservedMapping(void);
+__declspec(dllimport) void __cdecl PoRequestShutdownEvent(void);
+__declspec(dllimport) void __cdecl WmiQueryTraceInformation(void);
+__declspec(dllimport) void __cdecl WmiTraceMessage(void);
+__declspec(dllimport) void __cdecl WmiTraceMessageVa(void);
+
+const WKPB_ENTRY Wk120Option[] = {
+    { "CmRegisterCallback", (void *)&CmRegisterCallback },
+    { "CmUnRegisterCallback", (void *)&CmUnRegisterCallback },
+    { "IoWMIDeviceObjectToInstanceName", (void *)&IoWMIDeviceObjectToInstanceName },
+    { "IoWMIExecuteMethod", (void *)&IoWMIExecuteMethod },
+    { "IoWMIHandleToInstanceName", (void *)&IoWMIHandleToInstanceName },
+    { "IoWMIOpenBlock", (void *)&IoWMIOpenBlock },
+    { "IoWMIQueryAllData", (void *)&IoWMIQueryAllData },
+    { "IoWMIQueryAllDataMultiple", (void *)&IoWMIQueryAllDataMultiple },
+    { "IoWMIQuerySingleInstance", (void *)&IoWMIQuerySingleInstance },
+    { "IoWMIQuerySingleInstanceMultiple", (void *)&IoWMIQuerySingleInstanceMultiple },
+    { "IoWMISetNotificationCallback", (void *)&IoWMISetNotificationCallback },
+    { "IoWMISetSingleInstance", (void *)&IoWMISetSingleInstance },
+    { "IoWMISetSingleItem", (void *)&IoWMISetSingleItem },
+    { "KeAreApcsDisabled", (void *)&KeAreApcsDisabled },
+    { "KeQueryRuntimeThread", (void *)&KeQueryRuntimeThread },
+    { "MmAddVerifierThunks", (void *)&MmAddVerifierThunks },
+    { "MmAllocateMappingAddress", (void *)&MmAllocateMappingAddress },
+    { "MmFreeMappingAddress", (void *)&MmFreeMappingAddress },
+    { "MmIsVerifierEnabled", (void *)&MmIsVerifierEnabled },
+    { "MmMapLockedPagesWithReservedMapping", (void *)&MmMapLockedPagesWithReservedMapping },
+    { "MmProtectMdlSystemAddress", (void *)&MmProtectMdlSystemAddress },
+    { "MmUnmapReservedMapping", (void *)&MmUnmapReservedMapping },
+    { "PoRequestShutdownEvent", (void *)&PoRequestShutdownEvent },
+    { "WmiQueryTraceInformation", (void *)&WmiQueryTraceInformation },
+    { "WmiTraceMessage", (void *)&WmiTraceMessage },
+    { "WmiTraceMessageVa", (void *)&WmiTraceMessageVa },
+};
+const unsigned long Wk120OptionCount = sizeof(Wk120Option) / sizeof(Wk120Option[0]);
+
 #ifdef WKW120_USBD
 typedef struct { unsigned char Bytes[4]; } WK120_ARGS_USBD_AllocateDeviceName;
 __declspec(dllimport) void __stdcall USBD_AllocateDeviceName(WK120_ARGS_USBD_AllocateDeviceName);

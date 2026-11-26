@@ -408,6 +408,35 @@ extern VOID IoFreeMdl(PMDL mdl);
  * (design record 0041, section 4.2); the test defines the variable. */
 extern POBJECT_TYPE *ExEventObjectType;
 
+/* What kernel/wkw120opt.c's approximations take of the kit (design record
+ * 0042, section 4.4), the 2000 DDK's names and values. */
+#define MDL_SOURCE_IS_NONPAGED_POOL 0x0004
+#define MDL_PARTIAL 0x0010
+#define MDL_PARENT_MAPPED_SYSTEM_VA 0x0100
+#define RTL_REGISTRY_CONTROL 2
+typedef ULONG_PTR *PULONG_PTR, ERESOURCE_THREAD;
+typedef struct _ERESOURCE { LONG ActiveCount; ULONG_PTR Owner; } ERESOURCE, *PERESOURCE;
+typedef struct _KTHREAD *PKTHREAD;
+typedef NTSTATUS (*PRTL_QUERY_REGISTRY_ROUTINE)(PWSTR name, ULONG type, PVOID data, ULONG length,
+    PVOID context, PVOID entry);
+typedef struct _RTL_QUERY_REGISTRY_TABLE {
+    PRTL_QUERY_REGISTRY_ROUTINE QueryRoutine;
+    ULONG Flags;
+    PWSTR Name;
+    PVOID EntryContext;
+    ULONG DefaultType;
+    PVOID DefaultData;
+    ULONG DefaultLength;
+} RTL_QUERY_REGISTRY_TABLE, *PRTL_QUERY_REGISTRY_TABLE;
+extern BOOLEAN ExAcquireResourceSharedLite(PERESOURCE resource, BOOLEAN wait);
+extern VOID ExReleaseResourceLite(PERESOURCE resource);
+extern KIRQL KeGetCurrentIrql(void);
+extern PKTHREAD KeGetCurrentThread(void);
+extern NTSTATUS RtlQueryRegistryValues(ULONG relative, PCWSTR path, PRTL_QUERY_REGISTRY_TABLE table,
+    PVOID context, PVOID environment);
+extern ULONG DbgPrint(PCSTR format, ...);
+extern VOID MmUnmapLockedPages(PVOID base, PMDL mdl);
+
 /* WKW120.SYS's private interfaces (design record 0042, section 4.9). */
 #define WK_W120_REGISTERED_DECLARED 1
 typedef struct { const char *Module; const char *Name; PVOID Address; } WK_W120_REGISTERED;

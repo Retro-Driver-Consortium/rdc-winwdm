@@ -90,6 +90,21 @@ def supplement_names(path):
     return names
 
 
+def option_names(path):
+    """The names recorded none on 2000 with an approximation (native.csv's
+    Approx): the option names, which join the stub's binding after the
+    supplement's names only with the option in force for that load (design
+    record 0042, section 4.3)."""
+    import csv
+    names = []
+    with open(path, newline="", encoding="ascii") as f:
+        for row in csv.DictReader(f):
+            if row["State 2000"] == "none" and row.get("Approx", "-") == "kernel/wkw120opt.c":
+                names.append(row["Name"])
+    overrides = set(OVERRIDE_NAMES)
+    return sorted(n for n in names if n not in overrides)
+
+
 def decorations(path):
     found = {}
     for _, body in surface.ar_members(Path(path).read_bytes()):
@@ -172,9 +187,16 @@ def generate(native, usbd_exp, usbd, out):
     lines += ['    { "%s", (void *)&%s },' % (n, n) for n in supplement]
     lines += ["};", "const unsigned long Wk120SupplementCount = sizeof(Wk120Supplement) / sizeof(Wk120Supplement[0]);", ""]
 
+    option = option_names(native)
+    for name in option:
+        lines.append("__declspec(dllimport) void __cdecl %s(void);" % name)
+    lines += ["", "const WKPB_ENTRY Wk120Option[] = {"]
+    lines += ['    { "%s", (void *)&%s },' % (n, n) for n in option]
+    lines += ["};", "const unsigned long Wk120OptionCount = sizeof(Wk120Option) / sizeof(Wk120Option[0]);", ""]
+
     lines += usbd_lines(usbd_exp, usbd)
     Path(out).write_bytes(("\r\n".join(lines)).encode("ascii"))
-    return len(overrides), len(supplement)
+    return len(overrides), len(supplement), len(option)
 
 
 def catalog_names(path):
@@ -330,13 +352,17 @@ def selftest():
         native = Path(t) / "native.csv"
         native.write_text(
             "Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,"
-            "State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
+            "State 98 FE,State 98 SE,State ME,State 2000,Why,Approx\r\n"
             "NTOSKRNL.EXE,ExVerifySuite,absent,absent,absent,absent,absent,absent,absent,system-object,"
-            "ZwOpenKey ZwQueryValueKey ZwClose,kernel/wkw120.c,exact,exact,exact,exact,a\r\n"
+            "ZwOpenKey ZwQueryValueKey ZwClose,kernel/wkw120.c,exact,exact,exact,exact,a,-\r\n"
             "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,system-object,"
-            "IoAllocateErrorLogEntry IoWriteErrorLogEntry,kernel/wkw120.c,none,none,none,exact,b\r\n"
+            "IoAllocateErrorLogEntry IoWriteErrorLogEntry,kernel/wkw120.c,none,none,none,exact,b,kernel/wkw120opt.c\r\n"
             "NTOSKRNL.EXE,IoStartPacket,present,present,present,present,present,present,present,system-object,"
-            "-,kernel/devqueue.c,-,-,-,-,c\r\n",
+            "-,kernel/devqueue.c,-,-,-,-,c,-\r\n"
+            "NTOSKRNL.EXE,CmRegisterCallback,absent,absent,absent,absent,absent,absent,absent,hard,"
+            "-,-,none,none,none,none,d,kernel/wkw120opt.c\r\n"
+            "NTOSKRNL.EXE,KeNoneHere,absent,absent,absent,absent,absent,absent,absent,hard,"
+            "-,-,none,none,none,none,e,-\r\n",
             encoding="ascii")
         exp = Path(t) / "usbd.exp"
         exp.write_text("USBD_AllocateDeviceName\nUSBD_CreateConfigurationRequestEx\n_USBD_ParseDescriptors@16\n",
@@ -349,7 +375,7 @@ def selftest():
         ]))
         out = Path(t) / "wkw120stubsys.c"
         got = generate(str(native), str(exp), str(lib), str(out))
-        if got != (23, 1):
+        if got != (23, 1, 1):
             return "counts %r" % (got,)
         text = out.read_text(encoding="ascii")
         # The override table holds every override name, in order, and the
@@ -364,6 +390,12 @@ def selftest():
             return "supplement missing"
         if "IoFreeErrorLogEntry" in supplement or "IoStartPacket" in supplement:
             return "override name left in the supplement table"
+        # The option table: a name recorded none on 2000 with an
+        # approximation, not one without, nor one the supplement has.
+        option = text.split("const WKPB_ENTRY Wk120Option[] = {")[1].split("};")[0]
+        if option.strip() != '{ "CmRegisterCallback", (void *)&CmRegisterCallback },' or \
+           "Wk120OptionCount" not in text:
+            return "option table %r" % option
         # The usbd table: the stdcall name with its argument size, the cdecl
         # name by an import alias, and the decorated alias.
         if "WK120_ARGS_USBD_AllocateDeviceName" not in text:
@@ -402,7 +434,8 @@ def selftest():
     rows = mkw120sys.read_native(str(NATIVE))
     exported = set(n for n, r in mkw120sys.exported_rows(rows) if mkw120sys.kind_of(n, r["Tree"]) is not None)
     exported |= set(mkw120sys.OVERRIDE_EXTRA) | set(n for n, _ in mkw120sys.PRIVATE)
-    wanted = set(OVERRIDE_NAMES) | set(supplement_names(NATIVE)) | set(PRIVATE_IMPORTS)
+    exported.add(mkw120sys.LEVEL)
+    wanted = set(OVERRIDE_NAMES) | set(supplement_names(NATIVE)) | set(option_names(NATIVE)) | set(PRIVATE_IMPORTS)
     if not wanted <= exported:
         return "a stub name WKW120.SYS does not export: %s" % sorted(wanted - exported)
     for allow in ("wkw120l.sys.allow", "wkw120u.sys.allow"):
@@ -433,8 +466,8 @@ def main(argv):
         return 0
     if len(argv) != 3:
         raise SystemExit(__doc__)
-    overrides, supplement = generate(str(NATIVE), argv[1], argv[2], str(OUT))
-    print("mkw120stub: %d overrides, %d supplement names to %s" % (overrides, supplement, OUT))
+    overrides, supplement, option = generate(str(NATIVE), argv[1], argv[2], str(OUT))
+    print("mkw120stub: %d overrides, %d supplement names, %d option names to %s" % (overrides, supplement, option, OUT))
     return 0
 
 

@@ -32,8 +32,8 @@ __declspec(dllimport) VOID __cdecl WkW120SetSystemLookup(PVOID);
 __declspec(dllimport) VOID __cdecl WkW120SetOptions(ULONG);
 
 /* The generated tables (wkw120stubsys.c). */
-extern const WKPB_ENTRY Wk120Overrides[], Wk120Supplement[];
-extern const unsigned long Wk120OverrideCount, Wk120SupplementCount;
+extern const WKPB_ENTRY Wk120Overrides[], Wk120Supplement[], Wk120Option[];
+extern const unsigned long Wk120OverrideCount, Wk120SupplementCount, Wk120OptionCount;
 #ifdef WKW120_USBD
 extern const WKPB_ENTRY Wk120SystemUsbd[];
 extern const unsigned long Wk120SystemUsbdCount;
@@ -188,16 +188,24 @@ static PVOID kernelAddress(PVOID context, const char *module, const char *name, 
 
 /* The resolver order of design record 0039, section 3.4: the override table
  * (the supplement's forms, whatever the system has), the system's names, the
- * supplement's 2000 names, and, in the usbd build, usbd.sys. */
-unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers)
+ * supplement's 2000 names, with the option its option names, and, in the
+ * usbd build, usbd.sys. */
+unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers, ULONG opted)
 {
     unsigned count = 0;
-    zero(resolvers, 4 * sizeof(*resolvers));
+    zero(resolvers, 5 * sizeof(*resolvers));
     resolvers[count].Module = "ntoskrnl.exe"; resolvers[count].Table = Wk120Overrides;
     resolvers[count++].Count = Wk120OverrideCount;
     resolvers[count++].Callback = kernelAddress;
     resolvers[count].Module = "ntoskrnl.exe"; resolvers[count].Table = Wk120Supplement;
     resolvers[count++].Count = Wk120SupplementCount;
+    /* The option names, only with the option in force for this load (design
+     * record 0042, section 4.3): otherwise an import of one is refused, as
+     * by default. */
+    if (opted) {
+        resolvers[count].Module = "ntoskrnl.exe"; resolvers[count].Table = Wk120Option;
+        resolvers[count++].Count = Wk120OptionCount;
+    }
 #ifdef WKW120_USBD
     resolvers[count].Module = "usbd.sys"; resolvers[count].Table = Wk120SystemUsbd;
     resolvers[count++].Count = Wk120SystemUsbdCount;
@@ -231,7 +239,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     ULONG fileSize = 0, imageBytes = 0, opted = 0;
     NTSTATUS status;
     WKPB_RESULT result;
-    WKPB_RESOLVER resolvers[4];
+    WKPB_RESOLVER resolvers[5];
     unsigned count;
 
     state = Wk120Alloc(d);
@@ -256,7 +264,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!imageBytes) goto failed;
     state->image = ExAllocatePoolWithTag(NonPagedPool, imageBytes, WK120_TAG);
     if (!state->image) { status = STATUS_INSUFFICIENT_RESOURCES; goto failed; }
-    count = Wk120Resolvers(resolvers);
+    count = Wk120Resolvers(resolvers, opted);
     if (WkPbBind(file, fileSize, state->image, imageBytes, (ULONG_PTR)state->image,
                  resolvers, count, &result) != WKPB_OK) goto failed;
     ExFreePool(file); file = NULL;

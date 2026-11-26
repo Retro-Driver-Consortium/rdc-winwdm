@@ -4,10 +4,12 @@
  * over a fake disk that can fail a copy or a move, or put a file in the
  * drivers folder between the check and the move. It also reads hostctl.c to
  * see that its install calls the placement with the file it installed.
- * NDIS 5.1 adoption and release run over a fake registry and PE files,
- * including exact type restoration and rollback of each failing write, and
- * the in-use scan runs over a fake registry where each key or value can
- * fail to open or read.
+ * NDIS 5.1 and WDM 1.20 adoption and release run over a fake registry and
+ * PE files, including exact type restoration and rollback of each failing
+ * write, and the two in-use scans run over a fake registry where each key or
+ * value can fail to open or read. The WDM 1.20 setting's key choice and the
+ * import walk that names a module outside the allowed set are read over the
+ * same synthetic images.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -205,6 +207,71 @@ static void imports(void)
         put32(im.bytes + 0x98 + 108, 40 * 20);
         CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     }
+}
+
+/* HOSTCTL wdm120's key choice: the host's service key on NT, the kit's
+ * settings key on 2000, where the host IOCTL does not apply. */
+static void wdm120Key(void)
+{
+    const char *key;
+    CHECK(HcWdm120Key(3, &key) == 1 && !strcmp(key, "System\\CurrentControlSet\\Services\\WDMHOST"));
+    CHECK(HcWdm120Key(4, &key) == 1 && !strcmp(key, "System\\CurrentControlSet\\Services\\WDMHOST"));
+    CHECK(HcWdm120Key(5, &key) == 0 && !strcmp(key, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
+    CHECK(HcWdm120Key(6, &key) == 0 && !strcmp(key, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
+}
+
+/* The import walk and the first-import-outside-a-list rule (record 0039,
+ * section 3.2) over the same synthetic images. */
+typedef struct { char names[4][32]; int count; } Walk;
+
+static void walkVisit(void *context, const char *name)
+{
+    Walk *w = (Walk *)context;
+    if (w->count < 4) { strcpy(w->names[w->count], name); ++w->count; }
+}
+
+static void foreignImports(void)
+{
+    static const char *allowed[] = {"ntoskrnl.exe", "hal.dll", "usbd.sys"};
+    static const char *all[] = {"ntoskrnl.exe", "hal.dll", "usbd.sys"};
+    static const char *upper[] = {"NTOSKRNL.EXE", "HAL.DLL", "USBD.SYS"};
+    static const char *withStream[] = {"ntoskrnl.exe", "stream.sys"};
+    static const char *fourth[] = {"ntoskrnl.exe", "hal.dll", "usbd.sys", "stream.sys"};
+    Image im;
+    Walk w;
+    char out[32];
+
+    /* Every imported module named, in order and lower-cased. */
+    build(&im, upper, 3);
+    memset(&w, 0, sizeof(w));
+    CHECK(HcWalkImports(im.bytes, im.size, walkVisit, &w) == 1);
+    CHECK(w.count == 3);
+    CHECK(!strcmp(w.names[0], "ntoskrnl.exe"));
+    CHECK(!strcmp(w.names[1], "hal.dll"));
+    CHECK(!strcmp(w.names[2], "usbd.sys"));
+
+    /* Only the three allowed modules: nothing foreign. */
+    build(&im, all, 3);
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == 0);
+    build(&im, upper, 3);
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == 0);  /* case does not matter */
+    build(&im, all, 0);
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == 0);  /* an empty table */
+
+    /* A fourth module is named, lower-cased. */
+    build(&im, withStream, 2);
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == 1);
+    CHECK(!strcmp(out, "stream.sys"));
+    build(&im, fourth, 4);
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == 1);
+    CHECK(!strcmp(out, "stream.sys"));
+
+    /* Images that are not PE32 or run past their end are refused. */
+    build(&im, withStream, 2);
+    im.bytes[0] = 'Z';
+    CHECK(HcForeignImport(im.bytes, im.size, allowed, 3, out, sizeof(out)) == -1);
+    build(&im, withStream, 2);
+    CHECK(HcForeignImport(im.bytes, 0x24E, allowed, 3, out, sizeof(out)) == -1);   /* a name cut off */
 }
 
 /* ------------------------------------------------------------- fake disk */
@@ -498,9 +565,27 @@ static void source(const char *path)
     CHECK(strstr(text, "r == ERROR_NO_MORE_ITEMS ? 0 : -1") != NULL);
     CHECK(strstr(text, "r == ERROR_FILE_NOT_FOUND ? 0 : -1") != NULL);
     CHECK(strstr(text, "RegQueryValueEx(k->parameters, \"WkNdis51Image\"") != NULL);
+    /* The WDM 1.20 stubs are dispatched the same way, on Windows 2000, and
+     * the 2000 key choice is taken from the major version. */
+    CHECK(strstr(text, "HcWdm120InUse(&ops, names, sizeof(names), what, sizeof(what))") != NULL);
+    CHECK(strstr(text, "HcWdm120(&ops, drivers, release, &why)") != NULL);
+    CHECK(strstr(text, "RegQueryValueEx(k->parameters, \"WkW120Image\"") != NULL);
+    CHECK(strstr(text, "HcWdm120Key(GetVersion() & 0xff, &key)") != NULL);
+    CHECK(strstr(text, "HcForeignImport(data, size, allowed, 3, out, outCap)") != NULL);
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
+    /* wdm120 on 2000, the bare form: a key that is not there reads as off,
+     * one that cannot be opened or a value that cannot be read is reported. */
+    CHECK(strstr(text, "if (result == ERROR_FILE_NOT_FOUND) { printf(\"WdmApproximate is off.\\n\"); return 0; }") != NULL);
+    CHECK(strstr(text, "if (result != ERROR_SUCCESS) { printf(\"wdm120: cannot open %s, error %ld\\n\", key, result); return 1; }") != NULL);
+    CHECK(strstr(text, "if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA) {") != NULL);
+    CHECK(strstr(text, "printf(\"WdmApproximate is %s.\\n\", configuredApproximateIn(key)") == NULL);
+    /* wdm120 on 2000, on and off: only a kit key that is not there reads as
+     * off; any other failure to open it is reported, before the off answer. */
+    CHECK(strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open %s, error %ld\\n\", key, result); return 1; }") != NULL &&
+          strstr(text, "if (result != ERROR_FILE_NOT_FOUND) { printf(\"wdm120: cannot open") <
+          strstr(text, "if (choice) { printf(\"wdm120: %s is not there;"));
 }
 
 /* ------------------------------------------------------- adoption values */
@@ -548,7 +633,7 @@ static void value(HcValue *v, const char *text, unsigned long type)
     memcpy(v->data, text, v->size);
 }
 
-static HcAdoption adoptOps = {NULL, adoptRead, adoptWrite, adoptImports, adoptExists};
+static HcAdoption adoptOps = {NULL, adoptRead, adoptWrite, adoptImports, adoptExists, NULL};
 static void adoptionInit(Adoption *a, const char *path, int usb, unsigned long type)
 {
     static const char *modules[] = {"ndis.sys", "UsBd.SyS"};
@@ -648,6 +733,246 @@ static void adoption(void)
     adoptionInit(&a, paths[0], 0, 1);
     a.values[0].data[a.values[0].size - 1] = 'x';
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+}
+
+/* --------------------------------------------------- WDM 1.20 adoption */
+typedef struct {
+    HcValue values[6];        /* ImagePath, saved, image, Start, other saved, other image */
+    Image image;
+    int hasDriver, hasStub, hasSupplement, writes, failAt, failAt2, readFail, startReadFail;
+    char expected[HC_PATH_CAP], stub[HC_PATH_CAP], supplement[HC_PATH_CAP];
+    char foreignModule[32];
+    int written[8], writtenCount;   /* the indices written, in order */
+} WdmAdopt;
+
+static int wdmAdoptRead(void *context, int which, HcValue *v)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    if (which == 3 && a->startReadFail) return -1;
+    if (a->readFail) return -1;
+    *v = a->values[which];
+    return v->present;
+}
+
+static int wdmAdoptWrite(void *context, int which, const HcValue *v)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    int n = ++a->writes;
+    if (n == a->failAt || n == a->failAt2) return 0;
+    a->values[which] = *v;
+    if (a->writtenCount < 8) a->written[a->writtenCount++] = which;
+    return 1;
+}
+
+static int wdmImports(void *context, const char *path)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    CHECK(!strcmp(path, a->expected));
+    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, "usbd.sys") : -1;
+}
+
+static int wdmExists(void *context, const char *path)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    if (!strcmp(path, a->supplement)) return a->hasSupplement;
+    CHECK(!strcmp(path, a->stub));
+    return a->hasStub;
+}
+
+static int wdmForeign(void *context, const char *path, char *out, int outCap)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    CHECK(!strcmp(path, a->expected));
+    if (!a->foreignModule[0]) return 0;
+    snprintf(out, (size_t)outCap, "%s", a->foreignModule);
+    return 1;
+}
+
+static HcAdoption wdmOps = {NULL, wdmAdoptRead, wdmAdoptWrite, wdmImports, wdmExists, wdmForeign};
+
+static void wdmInit(WdmAdopt *a, const char *path, int usb, unsigned long type)
+{
+    static const char *modules[] = {"ntoskrnl.exe", "UsBd.SyS"};
+    unsigned char start[4];
+    memset(a, 0, sizeof(*a));
+    value(&a->values[0], path, type);
+    build(&a->image, modules, usb ? 2 : 1);
+    a->hasDriver = a->hasStub = a->hasSupplement = 1;
+    strcpy(a->expected, DRIVERS "\\vendor.sys");
+    strcpy(a->stub, usb ? DRIVERS "\\WKW120U.SYS" : DRIVERS "\\WKW120L.SYS");
+    strcpy(a->supplement, DRIVERS "\\WKW120.SYS");
+    start[0] = 3; start[1] = start[2] = start[3] = 0;   /* demand start */
+    a->values[3].present = 1; a->values[3].type = 4; a->values[3].size = 4;
+    memcpy(a->values[3].data, start, 4);
+    wdmOps.context = a;
+}
+
+static int sameValues6(const HcValue *a, const HcValue *b)
+{
+    int i;
+    for (i = 0; i < 6; ++i) {
+        if (a[i].present != b[i].present) return 0;
+        if (a[i].present && (a[i].type != b[i].type || a[i].size != b[i].size ||
+            memcmp(a[i].data, b[i].data, a[i].size))) return 0;
+    }
+    return 1;
+}
+
+static void wdm120Adoption(void)
+{
+    static const char *paths[3] = {"vendor.sys", "System32\\Drivers\\vendor.sys", "\\SystemRoot\\System32\\Drivers\\vendor.sys"};
+    WdmAdopt a;
+    HcValue original[6], adopted[6];
+    const char *why;
+    int usb, form, type, stage;
+
+    for (usb = 0; usb < 2; ++usb) for (form = 0; form < 3; ++form) for (type = 1; type <= 2; ++type) {
+        wdmInit(&a, paths[form], usb, (unsigned long)type);
+        memcpy(original, a.values, sizeof(original));
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
+        CHECK(a.writtenCount == 3 && a.written[0] == 1 && a.written[1] == 2 && a.written[2] == 0);
+        CHECK(a.values[0].type == 2 && !strcmp((char *)a.values[0].data,
+              usb ? "System32\\Drivers\\WKW120U.SYS" : "System32\\Drivers\\WKW120L.SYS"));
+        CHECK(a.values[1].type == (unsigned long)type && a.values[1].size == original[0].size &&
+              !memcmp(a.values[1].data, original[0].data, original[0].size));
+        CHECK(a.values[2].type == 1 && !strcmp((char *)a.values[2].data, "vendor.sys"));
+        memcpy(adopted, a.values, sizeof(adopted));
+        a.writes = 0;
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0);
+        CHECK(a.writes == 0 && sameValues6(a.values, adopted));
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 1);
+        CHECK(a.writtenCount == 6 && a.written[3] == 0 && a.written[4] == 2 && a.written[5] == 1);
+        CHECK(sameValues6(a.values, original));
+        a.writes = 0;
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 0 && a.writes == 0);
+    }
+
+    /* A write failure is rolled back, adopt and release alike. */
+    for (stage = 1; stage <= 3; ++stage) {
+        wdmInit(&a, "\\SystemRoot\\System32\\Drivers\\vendor.sys", 1, 2);
+        memcpy(original, a.values, sizeof(original));
+        a.failAt = stage;
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0);
+        CHECK(sameValues6(a.values, original));
+        a.failAt = a.writes = 0;
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
+        memcpy(adopted, a.values, sizeof(adopted));
+        a.writes = 0; a.failAt = stage;
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 0);
+        CHECK(sameValues6(a.values, adopted));
+    }
+
+    /* A rollback whose own write fails is answered -1. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 1, 2);
+    memcpy(original, a.values, sizeof(original));
+    a.failAt = 2; a.failAt2 = 3;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == -1);
+    CHECK(!strcmp(why, "registry write and rollback failed; check service values"));
+
+    /* Refusals preserve every value and perform no writes. */
+    wdmInit(&a, "\\SystemRoot\\vendor.sys", 0, 1);
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues6(a.values, original));
+    CHECK(!strcmp(why, "ImagePath is not a supported driver path"));
+
+    /* Already adopted by the WDM 1.20 stubs, by their ImagePath or their
+     * saved or image values. */
+    wdmInit(&a, "System32\\Drivers\\wkw120l.sys", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "service is already adopted"));
+    wdmInit(&a, "\\SystemRoot\\System32\\Drivers\\WKW120U.SYS", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    value(&a.values[1], "System32\\Drivers\\vendor.sys", 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    value(&a.values[2], "vendor.sys", 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+
+    /* Already adopted by the NDIS 5.1 stubs, by their ImagePath or their
+     * saved or image values. */
+    wdmInit(&a, "System32\\Drivers\\wkn51.sys", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\WKN51U.SYS", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    value(&a.values[4], "System32\\Drivers\\vendor.sys", 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    value(&a.values[5], "vendor.sys", 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+
+    /* Start other than system (1) or demand (3) is refused: boot (0),
+     * automatic (2), disabled (4) and a value out of range. */
+    {
+        static const unsigned char refusedStarts[] = { 0, 2, 4, 7 };
+        unsigned k;
+        for (k = 0; k < sizeof(refusedStarts); ++k) {
+            wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+            memset(a.values[3].data, 0, 4);
+            a.values[3].data[0] = refusedStarts[k];
+            CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+            CHECK(!strcmp(why, "service Start is not system (1) or demand (3)"));
+        }
+    }
+    /* System start (1) is adopted, as demand start (3) is above. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    memset(a.values[3].data, 0, 4);
+    a.values[3].data[0] = 1;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
+
+    /* Start absent, not a REG_DWORD, or unreadable: refused. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.values[3].present = 0;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "service Start cannot be read as a REG_DWORD"));
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.values[3].type = 1;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.startReadFail = 1;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+
+    /* The target cannot be read as PE32, or imports an unsupported module. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.hasDriver = 0;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "driver image cannot be read as PE32"));
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    strcpy(a.foreignModule, "stream.sys");
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "the driver image imports stream.sys, which is not supported"));
+
+    /* The chosen stub or the supplement is missing. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 1, 1);
+    a.hasStub = 0;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "required WKW120U.SYS is missing from System32\\Drivers"));
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.hasStub = 0;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "required WKW120L.SYS is missing from System32\\Drivers"));
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.hasSupplement = 0;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "WKW120.SYS is missing from System32\\Drivers"));
+
+    /* Release with no saved ImagePath, or a saved value that is not a string. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "no saved WkW120OriginalImagePath"));
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    value(&a.values[1], "System32\\Drivers\\vendor.sys", 1);
+    a.values[1].data[a.values[1].size - 1] = 'x';
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "saved ImagePath is not a string"));
+
+    /* A read failure of the main values is refused without a write. */
+    wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+    a.readFail = 1;
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    CHECK(!strcmp(why, "cannot read service values"));
 }
 
 /* -------------------------------------------------------------- in-use scan */
@@ -843,6 +1168,76 @@ static void inuse(void)
     CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "broken: cannot open the service key"));
 }
 
+static int runWdm120InUse(Inuse *s, char *names, int namesCap, char *what, int whatCap)
+{
+    HcInuse ops;
+    ops.context = s;
+    ops.next = inuseFakeNext;
+    ops.openService = inuseFakeOpen;
+    ops.readImagePath = inuseFakePath;
+    ops.openParameters = inuseFakeParams;
+    ops.readImage = inuseFakeImage;
+    ops.closeKeys = inuseFakeClose;
+    return HcWdm120InUse(&ops, names, namesCap, what, whatCap);
+}
+
+static void wdm120InUse(void)
+{
+    Inuse s;
+    char names[512], what[256];
+    int r;
+
+    /* None adopted: the clean end of the services, exit 0. */
+    inuseInit(&s);
+    s.names[0] = "svc1"; s.names[1] = "svc2";
+    s.open[0] = s.open[1] = 1;
+    s.params[0] = s.params[1] = 1;
+    s.image[0] = s.image[1] = 0;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && names[0] == 0 && what[0] == 0);
+
+    /* One adopted: exit 1, its name listed. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = 1;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "svc1"));
+
+    /* A service still pointed at a loader stub with no WkW120Image, as a
+     * release whose undo failed half-way leaves it: adopted, exit 1. */
+    inuseInit(&s);
+    s.names[0] = "half"; s.names[1] = "usb";
+    s.open[0] = s.open[1] = 1;
+    s.path[0] = s.path[1] = 1;
+    s.paths[0] = "\\SystemRoot\\System32\\Drivers\\WKW120L.SYS";
+    s.paths[1] = "system32\\drivers\\wkw120u.sys";
+    s.params[0] = s.params[1] = 0;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
+
+    /* An ImagePath naming an NDIS stub is not a WDM 1.20 adoption. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = 1; s.paths[0] = "System32\\Drivers\\WKN51.SYS";
+    s.params[0] = 1; s.image[0] = 0;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && names[0] == 0);
+
+    /* A value read error: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = -1;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot read WkW120Image"));
+
+    /* An unreadable ImagePath: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = -1;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot read ImagePath"));
+}
+
 /* -------------------------------------------------- host service registration */
 
 typedef struct {
@@ -1008,9 +1403,13 @@ static void hostRegistration(void)
 int main(int argc, char **argv)
 {
     imports();
+    wdm120Key();
+    foreignImports();
     placement();
     adoption();
+    wdm120Adoption();
     inuse();
+    wdm120InUse();
     hostRegistration();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);

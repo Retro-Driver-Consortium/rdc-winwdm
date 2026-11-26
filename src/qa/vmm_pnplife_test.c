@@ -307,9 +307,10 @@ static void terminate(WK_DEVNODE handle)
         d->Handler(WK_CONFIG_REMOVE, 0, handle, d->Ref, 0);
     }
 }
+static int inAppy, removalCallsInAppy, removalCallsOutside;
 WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)flags;
+    if (flags) { if (inAppy) ++removalCallsInAppy; else ++removalCallsOutside; }
     ++subtreesRemoved;
     terminate(devnode);
     return WK_CR_SUCCESS;
@@ -343,12 +344,51 @@ static void testFailed(WK_DEVNODE handle)
 WK_CONFIGRET WkCmQueryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
 {
     WK_CONFIGRET result;
-    (void)flags;
+    if (flags) { if (inAppy) ++removalCallsInAppy; else ++removalCallsOutside; }
     ++queryRemoves;
     if (!dn(devnode) || dn(devnode)->Removed) return WK_CR_INVALID_DEVNODE;
     result = queryTree(devnode);
     if (result != WK_CR_SUCCESS) testFailed(devnode);
     return result;
+}
+/* CONFIGMG's appy time: the event is kept, and served while the caller
+ * waits on its semaphore, as another thread would serve it; the two
+ * removal calls are counted where they are made. */
+static WK_CMAPPYHANDLER appyHandler;
+static unsigned long appyRef;
+static int appyScheduled, appyServed, appyRefuse;
+static ULONG semaphoreTokens[8];
+static int semaphoresOut;
+WK_CONFIGRET WkCmCallAtAppyTime(WK_CMAPPYHANDLER handler, unsigned long refData, unsigned long flags)
+{
+    CHECK(flags == 0 && !appyHandler);
+    if (appyRefuse) return WK_CR_FAILURE;
+    ++appyScheduled;
+    appyHandler = handler;
+    appyRef = refData;
+    return WK_CR_SUCCESS;
+}
+ULONG WkPlatSemaphoreCreate(VOID)
+{
+    ULONG i;
+    for (i = 1; i < 8; ++i)
+        if (semaphoreTokens[i] == 0) { semaphoreTokens[i] = 1; ++semaphoresOut; return i; }
+    return 0;
+}
+VOID WkPlatSemaphoreDestroy(ULONG s) { semaphoreTokens[s] = 0; --semaphoresOut; }
+VOID WkPlatSemaphoreSignal(ULONG s) { ++semaphoreTokens[s]; }
+VOID WkPlatSemaphoreWait(ULONG s)
+{
+    if (semaphoreTokens[s] == 1 && appyHandler) {
+        WK_CMAPPYHANDLER handler = appyHandler;
+        appyHandler = NULL;
+        ++appyServed;
+        inAppy = 1;
+        handler(appyRef);
+        inAppy = 0;
+    }
+    CHECK(semaphoreTokens[s] > 1);     /* a wait no one would end */
+    if (semaphoreTokens[s] > 1) --semaphoreTokens[s];
 }
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
@@ -1079,6 +1119,80 @@ static void gatewayCalls(void)
         if (!strcmp(nodes[i].DeviceId, rootId)) sawRoot = (nodes[i].Flags & WK_GATE_NODE_CAPS) != 0;
     }
     CHECK(sawRoot && sawChild);
+}
+
+/* A child no driver was installed for (a device Windows found no driver
+ * for: a devnode with no handler of stage 2's), removed through the
+ * gateway: CONFIGMG removes its devnode without CONFIG_REMOVE, and the
+ * node goes with it, its PDO sent REMOVE_DEVICE, its devnode not removed
+ * again, gone from the nodes (record 0029, section 3.6). With failFirst
+ * every allocation is refused through the gateway's call: the node's own
+ * removal is owed, the node already gone from the nodes, and its PDO
+ * removed once the PnP thread serves what is owed, memory back. */
+static void gatewayDriverless(int failFirst)
+{
+    WK_DEVNODE root, child;
+    PDEVICE_OBJECT childPdo;
+    WK_GATE_NODE nodes[16];
+    char childId[200];
+    ULONG n, i, configRet = 99;
+    int removedBefore, listed = 0, rootListed = 0;
+    int first = fdoCount;
+    char id[80];
+    snprintf(id, sizeof(id), "PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_%02X&FUNC_00", ++controllers);
+    root = newDevnode(id, 0);
+    CHECK(WkPnpNewDevnode(root, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(root, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    child = childOf(root);
+    CHECK(child && !dn(child)->Handler && fdoCount == first + 1);
+    if (!child || fdoCount != first + 1) return;
+    childPdo = ext(fdos[first])->Child;
+    strcpy(childId, dn(child)->Id);
+    n = WkPnpGateNodes(nodes, 16);
+    for (i = 0; i < n && i < 16; ++i)
+        if (!strcmp(nodes[i].DeviceId, childId)) listed = nodes[i].State == WK_GATE_NODE_NOT_STARTED;
+    CHECK(listed);
+    /* No appy time given: nothing removed, CONFIGMG's answer returned. */
+    removedBefore = subtreesRemoved;
+    appyRefuse = 1;
+    CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_FAILURE);
+    appyRefuse = 0;
+    CHECK(!dn(child)->Removed && subtreesRemoved == removedBefore && semaphoresOut == 0 && WkPnpGateNodes(NULL, 0) == n);
+    /* The two calls made at appy time, the caller waiting meanwhile. */
+    appyScheduled = appyServed = 0;
+    poolFails = 0;
+    if (failFirst) {
+        poolFailAt = -1;
+        autoTick = 1;                  /* the call's 10 s of passes can pass */
+    }
+    CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_SUCCESS);
+    autoTick = 0;
+    if (!failFirst) CHECK(ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);   /* served within the call */
+    if (failFirst) {
+        /* Still no memory when the PnP thread first looks: kept owed. */
+        drain();
+        poolFailAt = 0;
+        CHECK(poolFails >= 2 && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 0 && WkPnpGateNodes(NULL, 0) == n - 1);
+        autoTick = 1;                  /* its 20 ms pass */
+    } else CHECK(poolFails == 0);
+    drain();
+    autoTick = 0;
+    CHECK(appyScheduled == 1 && appyServed == 1 && semaphoresOut == 0 && !appyHandler);
+    CHECK(dn(child)->Removed && !dn(root)->Removed && subtreesRemoved == removedBefore + 1);
+    CHECK(childPdo && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+    CHECK(WkPnpGateNodes(NULL, 0) == n - 1);
+    n = WkPnpGateNodes(nodes, 16);
+    listed = 0;
+    for (i = 0; i < n && i < 16; ++i) {
+        if (!strcmp(nodes[i].DeviceId, childId)) listed = 1;
+        if (!strcmp(nodes[i].DeviceId, id)) rootListed = nodes[i].State == WK_GATE_NODE_STARTED;
+    }
+    CHECK(!listed && rootListed);
+    CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_OBJECT_NAME_NOT_FOUND);
+    /* No query or removal of the gateway's was made outside appy time, in
+     * this case or the earlier ones (Windows 95 retail's fault). */
+    CHECK(removalCallsInAppy >= 2 && removalCallsOutside == 0);
 }
 
 static int asyncDone;
@@ -1987,6 +2101,8 @@ int main(void)
     removals[0] = 0;
     strcpy(removals, "cr");
     gatewayCalls();
+    gatewayDriverless(0);
+    gatewayDriverless(1);
     removals[0] = 0;
     strcpy(removals, "cr");
     /* The load check: an image that stores at FS:[0] is mapped and not run,

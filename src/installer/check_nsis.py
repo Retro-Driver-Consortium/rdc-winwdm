@@ -212,6 +212,7 @@ def approximate_option(log, header):
     found = 0
     writes = 0
     ini_writes = 0
+    vxd_writes = 0
     for line in log.splitlines():
         if line.startswith("Section:"):
             section = line
@@ -231,12 +232,22 @@ def approximate_option(log, header):
                 faults.append("the Windows 95 INI write is outside its option section")
             if "SYSTEM.INI" not in line or "WINWDM" not in line or "WdmApproximate" not in line:
                 faults.append("the Windows 95 INI write is not SYSTEM.INI's [WINWDM]")
+        # The supplement's static VxD (design record 0039, section 5, step 6):
+        # registered by the option's section alone.
+        if line.startswith("WriteRegStr:") and "VxD\\WKW120" in line:
+            vxd_writes += 1
+            if not section or '"%s"' % APPROXIMATE not in section:
+                faults.append("the supplement's VxD key written outside the option section")
+            if "StaticVxD=" not in line or "WKW120.VXD" not in line:
+                faults.append("the supplement's VxD key does not name WKW120.VXD as StaticVxD")
     if found != 1:
         faults.append("compiled installer needs one approximate WDM section")
     if writes != 1:
         faults.append("compiled installer needs one WdmApproximate write")
     if ini_writes != 1:
         faults.append("compiled installer needs one WdmApproximate INI write")
+    if vxd_writes != 1:
+        faults.append("compiled installer needs one write of the supplement's VxD key")
     flags = section_flags(header)
     if APPROXIMATE not in flags:
         faults.append("the compiled header has no approximate WDM section")
@@ -296,6 +307,52 @@ def approximate_source(text):
         delete = body.find(delete)
         if body.find('DeleteRegKey HKLM "${ARP}"') < delete:
             faults.append("the uninstaller removes the key before the INI entry")
+    faults += supplement_source(text, section.group(1) if section else "",
+                                uninstaller.group(1) if uninstaller else "")
+    return faults
+
+
+def supplement_source(text, section, uninstaller):
+    """The supplement on Windows 98 and Me (design record 0039, section 5,
+    step 6; record 0042, section 4.7): placed only by the option's section,
+    inside its Windows 98 and Me block, the kit's record of it written before
+    any of its files; taken back by the uninstaller only under that record,
+    before the kit's key goes."""
+    faults = []
+    write = 'WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"'
+    mark = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1'
+    if section.count(write) != 1 or text.count(write) != 1:
+        faults.append("the supplement's VxD key is not written in the option section, once")
+        return faults
+    at = section.find(write)
+    guard = section.rfind('${ElseIf} ${IsWin98}', 0, at)
+    between = section[guard:at] if guard >= 0 else ''
+    if guard < 0 or '${OrIf} ${IsWinME}' not in between or '${EndIf}' in between or \
+            '${Else}' in between.replace('${ElseIf} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
+        faults.append("the supplement is not placed in the Windows 98 and Me block")
+    first_file = section.find('File "../build/WKW120.VXD"')
+    if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):
+        faults.append("the kit's record of the supplement is not written before its files")
+    lines = [l.strip() for l in uninstaller.split("\n") if l.strip() and not l.strip().startswith(";")]
+    remove = 'DeleteRegValue HKLM "${W120VXD}" "StaticVxD"'
+    ok = False
+    if lines.count(remove) == 1:
+        i = lines.index(remove)
+        if i >= 3:
+            read, errors, compare = lines[i - 3], lines[i - 2], lines[i - 1]
+            m = re.fullmatch(r'IfErrors (\w+)', errors)
+            if m and read == 'ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"' and \
+                    compare == 'StrCmp $0 1 0 ' + m.group(1):
+                label = m.group(1) + ':'
+                tail = lines[i:]
+                if label in tail:
+                    block = tail[:tail.index(label)]
+                    ok = all(any(x in b for b in block) for x in
+                             ('$SYSDIR\\WKW120\\WKW120.SYS', '$SYSDIR\\WKW120\\WKD*.SYS', 'RMDir /REBOOTOK "$SYSDIR\\WKW120"'))
+    if not ok:
+        faults.append("the uninstaller does not take the supplement back under the kit's record")
+    elif uninstaller.find('DeleteRegKey HKLM "${ARP}"') < uninstaller.find(remove):
+        faults.append("the uninstaller removes the kit's key before the supplement")
     return faults
 
 
@@ -438,6 +495,20 @@ def dummy_inputs(build):
     for folder, ext in (("NT3", "SYS"), ("WIN3", "386")):
         names.update(folder + "/" + stem + "." + ext
                      for stem in ("WINWDM", "W100", "W105", "W110", "W120", "W130"))
+    # A wildcard File line packs every detector image of WKW120.VXD (design
+    # record 0041, section 6): one stand-in per name of the VxD's list.
+    patterns = set(n for n in names if "*" in n or "?" in n)
+    names -= patterns
+    if "detect/WKD*.SYS" in patterns:
+        sys.path.insert(0, HERE)
+        try:
+            import wkw120list
+        finally:
+            sys.path.pop(0)
+        names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
+        patterns.discard("detect/WKD*.SYS")
+    if patterns:
+        fail("no stand-ins for %s" % ", ".join(sorted(patterns)))
     for name in sorted(names):
         path = os.path.join(build, *name.split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)

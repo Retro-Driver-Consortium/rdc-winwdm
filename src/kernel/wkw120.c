@@ -12,7 +12,10 @@
  * WkW120SetSystemLookup, WkW120SetOptions and WkW120SetRegistered are real
  * functions, never registered. On the 98 family the VxD registers only the
  * names detected absent; on 2000 a stub binds an adopted driver's imports
- * (record 0039, sections 3.5 and 3.6).
+ * (record 0039, sections 3.5 and 3.6). With the option (record 0042,
+ * sections 4.2 to 4.4) the names recorded none are served by the
+ * approximations of kernel/wkw120opt.c, and IoIsWdmVersionAvailable reports
+ * 1.20 where the running system's opted-in set is complete.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -25,15 +28,25 @@
 #include "wdmpages.h"
 #include "wdmcpu.h"
 #include "wkcc.h"
+#include "wkw120opt.h"
 #include "wkw120ask.h"
 
 /* The tag of the pool this image takes. */
 #define WK_W120_TAG 0x6b4b7731UL
 
-/* The generated table and the array the thunks jump through. */
-typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Override; } WK_W120_TABENT;
+/* The generated table and the array the thunks jump through: Form 1 a form
+ * of this file, 0 a portable table's name, 2 no form but the approximation;
+ * In2000 a name answered on 2000 by default; Approx bit 1 the approximation
+ * serving the 98 family, bit 2 an option name on 2000 (record 0042, section
+ * 4.3); Override a name of the 2000 stub's override set (record 0041,
+ * section 4.4); and whether the 2000 opted-in set is complete (section 4.6). */
+typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; ULONG Override; } WK_W120_TABENT;
+#define WK_W120_FORM_APPROX_ONLY 2
+#define WK_W120_APPROX_98 1
+#define WK_W120_APPROX_2000 2
 extern const WK_W120_TABENT WkW120Table[];
 extern const ULONG WkW120Count;
+extern ULONG WkW120Complete2000;        /* not const: the host test sets it */
 extern PVOID W120Target[];
 
 /* The import table over the common set (build/W120/wkw120imp.asm). */
@@ -82,7 +95,10 @@ static LONG WkW120ReadState(void)
     return WK_CMPXCHG(&WkW120State, 0, 0);
 }
 static PVOID WkW120SystemLookup;        /* the 2000 stub's MmGetSystemRoutineAddress */
-static ULONG WkW120Options;             /* WkW120SetOptions's value, kept only */
+static ULONG WkW120Options;             /* WkW120SetOptions's value */
+/* The option as the initialization froze it (bit 0 of the options), set
+ * before the state reads DONE and never after (record 0042, section 4.1). */
+static ULONG WkW120Opted;
 /* The registered names and count, published to the lookup as one snapshot
  * record by one interlocked exchange (record 0042, section 4.9). */
 typedef struct { const WK_W120_REGISTERED *Names; ULONG Count; } WK_W120_REGISTERED_SNAPSHOT;
@@ -682,19 +698,60 @@ static PVOID WkW120LookupRegistered(PCUNICODE_STRING name)
     return NULL;
 }
 
+/* The option as frozen, read only once the state reads DONE, by the
+ * interlocked read every use of an initialized datum takes (record 0042,
+ * section 4.9). */
+static BOOLEAN WkW120OptedIn(void)
+{
+    return WkW120ReadState() == WK_W120_DONE && WkW120Opted != 0;
+}
+
+/* A name the supplement answers on 2000: by default its In2000 names, and
+ * with the option in force for this load its option names (record 0042,
+ * section 4.3). */
 static PVOID WkW120LookupOwn2000(PCUNICODE_STRING name)
 {
     ULONG i;
+    BOOLEAN opted = WkW120OptedIn();
     for (i = 0; i < WkW120Count; ++i)
-        if (WkW120Table[i].In2000 && WkW120NameIs(name, WkW120Table[i].Name))
+        if ((WkW120Table[i].In2000 || (opted && (WkW120Table[i].Approx & WK_W120_APPROX_2000))) &&
+            WkW120NameIs(name, WkW120Table[i].Name))
             return W120Target[i];
     return NULL;
 }
 
+/* The level name's entry of the published snapshot, NULL until the VxD has
+ * registered it (record 0042, section 4.2). */
+static PVOID WkW120LevelRegistered(void)
+{
+    const WK_W120_REGISTERED_SNAPSHOT *snapshot =
+        (const WK_W120_REGISTERED_SNAPSHOT *)WkW120ReadPtr(&WkW120RegisteredPtr);
+    ULONG i;
+    if (!snapshot)
+        return NULL;
+    for (i = 0; i < snapshot->Count; ++i)
+        if (WkW120StrEq(snapshot->Names[i].Module, "ntoskrnl.exe") &&
+            WkW120StrEq(snapshot->Names[i].Name, "IoIsWdmVersionAvailable"))
+            return snapshot->Names[i].Address;
+    return NULL;
+}
+
+static BOOLEAN NTAPI W120_IoIsWdmVersionAvailable(UCHAR major, UCHAR minor);
+
 static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
     if (!WkW120SystemLookup) {
-        PVOID found = WkW120LookupCommon(name);
+        PVOID found;
+        /* The level name is the one system name the supplement's answers
+         * before the system's, and only once the VxD registered it, so that
+         * a static import and a lookup get the same answer (record 0042,
+         * section 4.2). */
+        if (WkW120NameIs(name, "IoIsWdmVersionAvailable")) {
+            found = WkW120LevelRegistered();
+            if (found)
+                return found;
+        }
+        found = WkW120LookupCommon(name);
         if (!found)
             found = WkW120LookupRegistered(name);
         return found;
@@ -705,9 +762,11 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
         /* The 2000 override set first (record 0039, section 3.4; record 0041,
          * section 4.4): a name the stub binds to the supplement for the
          * adopted driver answers the supplement's form here too, so that a
-         * static import and a run-time lookup agree. The lookup's own name is
-         * the supplement's as well, before the system's names, so that a
-         * driver that keeps the answer keeps the supplement's names. */
+         * static import and a run-time lookup agree; the level name is one,
+         * its answer following the option (record 0042, section 4.2). The
+         * lookup's own name is the supplement's as well, before the system's
+         * names, so that a driver that keeps the answer keeps the
+         * supplement's names. */
         for (i = 0; i < WkW120Count; ++i)
             if (WkW120Table[i].Override && WkW120NameIs(name, WkW120Table[i].Name))
                 return W120Target[i];
@@ -744,13 +803,17 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
     return status;
 }
 
-/* The system's answer, on both families; the option of record 0042 is a
- * later step. */
-#if defined(__GNUC__)
-__attribute__((unused))
-#endif
+/* Record 0042, section 4.2: TRUE for major 1 and a minor up to 0x20 with the
+ * option on a system whose opted-in binding set is complete, otherwise the
+ * system's own answer. On the 98 family the set is complete when the VxD
+ * registered this name, which it does only then, so this answers 1.20 only
+ * once its own name is in the published snapshot; on 2000 the generated
+ * table says whether the 2000 set is complete. */
 static BOOLEAN NTAPI W120_IoIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
+    if (major == 1 && minor <= 0x20 && WkW120OptedIn() &&
+        (WkW120SystemLookup ? WkW120Complete2000 != 0 : WkW120LevelRegistered() != NULL))
+        return TRUE;
     return IoIsWdmVersionAvailable(major, minor);
 }
 
@@ -1261,6 +1324,7 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "IoForwardIrpSynchronously", (PVOID)W120_IoForwardIrpSynchronously },
     { "IoFreeWorkItem", (PVOID)W120_IoFreeWorkItem },
     { "IoInitializeRemoveLockEx", (PVOID)WkIoInitializeRemoveLockEx },
+    { "IoIsWdmVersionAvailable", (PVOID)W120_IoIsWdmVersionAvailable },
     { "IoQueueWorkItem", (PVOID)W120_IoQueueWorkItem },
     { "IoReleaseRemoveLockAndWaitEx", (PVOID)WkIoReleaseRemoveLockAndWaitEx },
     { "IoReleaseRemoveLockEx", (PVOID)WkIoReleaseRemoveLockEx },
@@ -1275,7 +1339,6 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "IoDeleteDevice", (PVOID)W120_IoDeleteDevice },
     { "IoDisconnectInterrupt", (PVOID)W120_IoDisconnectInterrupt },
     { "IoFreeErrorLogEntry", (PVOID)W120_IoFreeErrorLogEntry },
-    { "IoIsWdmVersionAvailable", (PVOID)W120_IoIsWdmVersionAvailable },
     { "IoSetStartIoAttributes", (PVOID)ioSetStartIoAttributes },
     { "IoStartNextPacket", (PVOID)ioStartNextPacket },
     { "IoStartNextPacketByKey", (PVOID)ioStartNextPacketByKey },
@@ -1309,6 +1372,48 @@ static PVOID WkW120LookupForm(const char *name)
         if (WkW120StrEq(e->Name, name))
             return e->Address;
     return NULL;
+}
+
+static PVOID WkW120LookupApprox(const char *name)
+{
+    const WK_RTL_EXPORT *e;
+    for (e = WkW120ApproxForms; e->Name; ++e)
+        if (WkW120StrEq(e->Name, name))
+            return e->Address;
+    return NULL;
+}
+
+/* A table entry's default form: a form of this file, a portable table's
+ * name, or none for a name served only by its approximation. */
+static PVOID WkW120Default(const WK_W120_TABENT *e)
+{
+    if (e->Form == WK_W120_FORM_APPROX_ONLY)
+        return NULL;
+    return e->Form ? WkW120LookupForm(e->Name) : WkW120LookupTable(e->Name);
+}
+
+/* What a thunk jumps to on this family (record 0042, section 4.3): on the 98
+ * family the approximation where it serves the family (the VxD registers it
+ * only with the option), else the default; on 2000 the default where the
+ * name is answered by default, the approximation for an option name, else
+ * whichever exists (a name 2000 has of its own, never bound there). NULL
+ * when an implementation the table names is missing, which fails the
+ * initialization. */
+static PVOID WkW120Choose(const WK_W120_TABENT *e, BOOLEAN family98)
+{
+    PVOID form = WkW120Default(e);
+    PVOID approx = e->Approx ? WkW120LookupApprox(e->Name) : NULL;
+    if (e->Form != WK_W120_FORM_APPROX_ONLY && !form)
+        return NULL;
+    if (e->Approx && !approx)
+        return NULL;
+    if (family98)
+        return (e->Approx & WK_W120_APPROX_98) ? approx : form;
+    if (e->In2000)
+        return form;
+    if (e->Approx & WK_W120_APPROX_2000)
+        return approx;
+    return form ? form : approx;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1488,25 +1593,24 @@ NTSTATUS NTAPI WkW120Initialize(void)
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
     }
 
-    (void)options;
     status = STATUS_UNSUCCESSFUL;
-    if (systemLookup)
-        WkW120ReadProductSuite();
     {
         ULONG i;
+        BOOLEAN family98 = (BOOLEAN)(systemLookup == NULL);
         for (i = 0; i < WkW120Count; ++i) {
-            PVOID address = WkW120Table[i].Form ? WkW120LookupForm(WkW120Table[i].Name)
-                                                : WkW120LookupTable(WkW120Table[i].Name);
-            if (!address) {
+            if (!WkW120Choose(&WkW120Table[i], family98)) {
                 WkW120InitStatus = status;
                 (void)WK_XCHG(&WkW120State, WK_W120_DONE);
                 return status;
             }
         }
         for (i = 0; i < WkW120Count; ++i)
-            W120Target[i] = WkW120Table[i].Form ? WkW120LookupForm(WkW120Table[i].Name)
-                                                : WkW120LookupTable(WkW120Table[i].Name);
+            W120Target[i] = WkW120Choose(&WkW120Table[i], family98);
     }
+    if (systemLookup)
+        WkW120ReadProductSuite();
+    WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
+    WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);
     /* wdmsd.c's cache lock, made ready before any name that uses it can run. */
     WkW120SdMutex.Count = 1;
