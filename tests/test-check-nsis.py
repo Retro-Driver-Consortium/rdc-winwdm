@@ -130,7 +130,7 @@ class Scratch(unittest.TestCase):
 
     def test_dummy_inputs_include_all_wpa_programs(self):
         cn.dummy_inputs(self.build)
-        for name in ("WKWPA.EXE", "WKWPASVC.EXE", "WPADET.EXE"):
+        for name in ("WKWPA.EXE", "WKWPASVC.EXE", "WPADET.EXE", "WKNWPAP.SYS", "WKNWPA.VXD"):
             with open(os.path.join(self.build, name), "rb") as f:
                 self.assertEqual(f.read(), ("dummy input " + name).encode("ascii"))
 

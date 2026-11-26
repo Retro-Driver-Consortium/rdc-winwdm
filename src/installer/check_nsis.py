@@ -47,7 +47,7 @@ BUILDS = (("wpa-setup", (), "wpasetup.nsi"),
           ("wpa", ("-DWITH_NDIS", "-DWITH_WPA"), "desktop.nsi"))
 PREFIX = "winwdm-nsis-"
 SIGNATURE = b"NullsoftInst"
-FILE_LINE = re.compile(r'^File: "([^"]+)"(?:->"([^"]*)")? \[compress\] (\d+)/(\d+)\s+bytes',
+FILE_LINE = re.compile(r'^File: "([^"]+)"(?:->"([^"]*)")? \[compress\] (\d+)(?:/(\d+))?\s+bytes',
                        re.MULTILINE)
 PATH = re.compile(r'"(\.\./[^"]*)"')
 
@@ -124,7 +124,8 @@ def compile(makensis, scratch, defines, script):
 
 
 def blocks(path):
-    """Inflate the installer's data blocks, in the order it holds them."""
+    """The installer's data blocks, in the order it holds them: a block whose
+    size word has the high bit set is deflated, one without is stored."""
     data = open(path, "rb").read()
     i = data.find(SIGNATURE)
     if i < 0 or i < 4 or data[i - 4:i] != b"\xef\xbe\xad\xde":
@@ -134,15 +135,18 @@ def blocks(path):
     while off + 4 <= len(data):
         hdr = struct.unpack_from("<I", data, off)[0]
         size = hdr & 0x7FFFFFFF
-        if not hdr & 0x80000000 or size == 0 or off + 4 + size > len(data):
+        if size == 0 or off + 4 + size > len(data):
             break
-        d = zlib.decompressobj(-15)
-        try:
-            raw = d.decompress(data[off + 4:off + 4 + size], 8000000)
-        except zlib.error:
-            fail("%s: a data block at %d does not inflate" % (path, off))
-        if not d.eof:
-            fail("%s: a data block at %d is cut short" % (path, off))
+        if hdr & 0x80000000:
+            d = zlib.decompressobj(-15)
+            try:
+                raw = d.decompress(data[off + 4:off + 4 + size], 8000000)
+            except zlib.error:
+                fail("%s: a data block at %d does not inflate" % (path, off))
+            if not d.eof:
+                fail("%s: a data block at %d is cut short" % (path, off))
+        else:
+            raw = data[off + 4:off + 4 + size]
         out.append(raw)
         off += 4 + size
     return out
@@ -206,7 +210,11 @@ def check(makensis, build, scratch):
             lines.append(m.group(1))
         print("  SETUP.EXE %d bytes; %s" % (os.path.getsize(saved),
                                             " ".join(lines) or "no summary"))
-        files = FILE_LINE.findall(log)
+        # NSIS 3.x logs a stored file as "N bytes" and a compressed one as
+        # "N/M bytes"; either way the uncompressed size is the last number,
+        # which a stored file's line names once.
+        files = [(src, oname, int(compressed), int(usize or compressed))
+                 for src, oname, compressed, usize in FILE_LINE.findall(log)]
         if not files:
             print("  the compiler packed no File: the script names none")
             faults += 1
