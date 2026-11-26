@@ -30,7 +30,9 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
-    w32       HOSTCTL.EXE, LOADTEST.EXE and GATETEST.EXE with Open Watcom 2
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, KITCHK.EXE, WAVETEST.EXE,
+              WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open Watcom 2, and,
+              through build_gui.py, build/WIN3 (Win16) and build/NT3's programs
               (build_w32.py, by the rules of src/mk/gui.mk), and WKBUS.INF,
               WKFILT.INF and the RUN-*.TXT files copied from their tracked
               paths, all into the same folder as the images
@@ -481,7 +483,7 @@ class Build:
         that need no compile, by build_w32.py (Open Watcom 2, not MSVC)."""
         import build_w32
         w = build_w32.W32(self.src, self.out, self.watcom, self.nasm)
-        for path in w.programs() + w.copies():
+        for path in w.all() + w.copies():
             print('build_msvc: wrote %s' % path)
 
     def group_ndis(self):
@@ -773,7 +775,7 @@ def main(argv):
         # Open Watcom only: no MSVC state to set up.
         import build_w32
         w = build_w32.W32(args.src, args.out, args.watcom, args.nasm)
-        for path in w.programs() + w.copies():
+        for path in w.all() + w.copies():
             print('build_msvc: wrote %s' % path)
         print('build_msvc: w32 done')
         return 0
