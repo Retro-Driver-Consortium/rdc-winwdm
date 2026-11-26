@@ -376,6 +376,43 @@ static void rtl(void)
     CHECK(pureCalls == 1);
 }
 
+/* The WDM 1.20 names of this file (docs/testing/wdm-120-trivial-names.md). */
+static void wdm120(void)
+{
+    typedef struct entry { struct entry *Next; } ENTRY_;
+    typedef struct { ENTRY_ *Next; u16 Depth, Sequence; } SLIST_;
+    typedef int32_t (*TO_STRING)(uint64_t, uint32_t, STRING_ *);
+    typedef int32_t (*HASH)(const STRING_ *, unsigned char, uint32_t, uint32_t *);
+    SLIST_ list = { NULL, 0, 0 };
+    ENTRY_ a, b;
+    STRING_ s;
+    u16 buffer[32];
+    uint32_t hash = 0;
+    CHECK(!CALL(ENTRY_ *(*)(SLIST_ *, ENTRY_ *), "InterlockedPushEntrySList")(&list, &a) &&
+          CALL(ENTRY_ *(*)(SLIST_ *, ENTRY_ *), "InterlockedPushEntrySList")(&list, &b) == &a && list.Depth == 2);
+    CHECK(CALL(ENTRY_ *(*)(SLIST_ *), "InterlockedPopEntrySList")(&list) == &b &&
+          CALL(ENTRY_ *(*)(SLIST_ *), "InterlockedPopEntrySList")(&list) == &a &&
+          !CALL(ENTRY_ *(*)(SLIST_ *), "InterlockedPopEntrySList")(&list) && !list.Depth && list.Sequence == 4);
+    s.Length = 0;
+    s.MaximumLength = sizeof(buffer);
+    s.Buffer = buffer;
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(UINT64_C(0x123456789ab), 16, &s) == 0 && s.Length == 22 &&
+          buffer[0] == '1' && buffer[10] == 'B' && buffer[11] == 0);
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(0, 0, &s) == 0 && s.Length == 2 && buffer[0] == '0' && buffer[1] == 0);
+    s.MaximumLength = 16;
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(UINT64_C(18446744073709551615), 10, &s) == (int32_t)0x80000005);
+    s.MaximumLength = 6;
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(123, 10, &s) == 0 && s.Length == 6 && buffer[2] == '3');
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(1234, 10, &s) == (int32_t)0x80000005);
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(5, 7, &s) == (int32_t)0xc000000d);
+    s.Buffer = wide("Ab");
+    s.Length = 4;
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&s, 0, 1, &hash) == 0 && hash == 'A' * 65599u + 'b');
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&s, 1, 0, &hash) == 0 && hash == 'A' * 65599u + 'B');
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&s, 1, 2, &hash) == (int32_t)0xc000000d);
+    CHECK(CALL(HASH, "RtlHashUnicodeString")(&s, 1, 0, NULL) == (int32_t)0xc000000d);
+}
+
 int main(void)
 {
     const WK_RTL_EXPORT *a, *b;
@@ -387,6 +424,7 @@ int main(void)
     sorting();
     interlocked();
     rtl();
+    wdm120();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, "
            "64-bit arithmetic, times and GUIDs.\n", checks);
