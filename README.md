@@ -23,9 +23,9 @@ This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap
 
 ## What works on which Windows
 
-For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target that is not in this release.
+For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target not yet provided.
 
-The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.0; WDM 1.20 and NDIS 5.1 are planned for a later release.
+The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, with NDIS 5.1 drivers loaded beside Windows 2000's own NDIS; WDM 1.20 is planned for a later release.
 
 ### WDM levels
 
@@ -51,21 +51,21 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM | 3.1 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows 95 OSR2 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows NT 3.1 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows NT 3.5 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows NT 3.51 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
-| Windows NT 4.0 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3; 5.1 planned |
+| Windows 95 RTM | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 OSR2 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3 |
 | Windows 98 first edition | 4.1 | none | native | WINWDM not required |
-| Windows 98 Second Edition | 5.0 | none | 5.0 | WINWDM not required |
-| Windows Millennium Edition | 5.0 | none | 5.0 | WINWDM not required |
-| Windows 2000 | 5.0 | none | 5.0 | WINWDM not required |
+| Windows 98 Second Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
+| Windows Millennium Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
+| Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
 | Windows XP | 5.1 | none | 5.1 | reference only; not in scope |
 
 Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
 
-On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports 5.0 today; NDIS 5.1 is the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)") and is planned (roadmap Phase 6). Windows 98 first edition and later carry NDIS of their own and are not in scope, and WINWDM is not required there.
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS` or `WKN51U.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me it is planned. Windows 98 first edition is not served. WINWDM is not otherwise required on these systems.
 
 ## Installation
 
