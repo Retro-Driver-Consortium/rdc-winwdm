@@ -1,6 +1,7 @@
 /* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
  * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
- * The ndis51 commands also configure miniport adoption on Windows 2000.
+ * The ndis51 and wdm120 commands also configure loader-stub adoption on
+ * Windows 2000.
  *
  *   HOSTCTL ndis51 adopt SERVICE
  *   HOSTCTL ndis51 release SERVICE
@@ -8,6 +9,11 @@
  *                            loader stubs; exit 0 when none is left, 1 when
  *                            some remain (each named), 2 when a key or value
  *                            could not be read
+ *
+ *   HOSTCTL wdm120 adopt SERVICE
+ *   HOSTCTL wdm120 release SERVICE
+ *   HOSTCTL wdm120 inuse       the WDM 1.20 loader stubs (Windows 2000 only),
+ *                            mirroring the ndis51 forms above
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -655,17 +661,28 @@ static int fileImportScan(const char *file, const char *module)
 static int fileImports(const char *file, const char *module)
 { return fileImportScan(file, module) == 1; }
 
-typedef struct { HKEY service, parameters; int madeParameters; } AdoptionKeys;
-static const char *adoptionValues[] = {"ImagePath", "WkNdis51OriginalImagePath", "WkNdis51Image"};
+typedef struct { HKEY service, parameters; int madeParameters; const HcAdopt *desc; } AdoptionKeys;
+
+/* The value name of index WHICH: 0 ImagePath, 1 and 2 the scheme's saved and
+ * image values, 3 Start, 4 and 5 the other scheme's saved and image values. */
+static const char *adoptionValueName(const HcAdopt *desc, int which)
+{
+    if (which == 0) return "ImagePath";
+    if (which == 3) return "Start";
+    if (which == 4) return desc->otherSaved;
+    if (which == 5) return desc->otherImage;
+    return desc->valueName[which];
+}
 
 static int adoptionRead(void *context, int which, HcValue *v)
 {
     AdoptionKeys *k = (AdoptionKeys *)context;
+    const char *name = adoptionValueName(k->desc, which);
+    HKEY key = (which == 0 || which == 3) ? k->service : k->parameters;
     DWORD size = sizeof(v->data), type = 0;
     LONG r;
-    if (which && !k->parameters) return 0;
-    r = RegQueryValueEx(which ? k->parameters : k->service, adoptionValues[which],
-                        NULL, &type, v->data, &size);
+    if (!key) return 0;
+    r = RegQueryValueEx(key, name, NULL, &type, v->data, &size);
     if (r == ERROR_FILE_NOT_FOUND) return 0;
     if (r != ERROR_SUCCESS) return -1;
     v->type = type; v->size = size;
@@ -683,8 +700,8 @@ static int adoptionWrite(void *context, int which, const HcValue *v)
         k->madeParameters = 1;
     }
     key = which ? k->parameters : k->service;
-    if (v->present) r = RegSetValueEx(key, adoptionValues[which], 0, v->type, v->data, v->size);
-    else r = RegDeleteValue(key, adoptionValues[which]);
+    if (v->present) r = RegSetValueEx(key, adoptionValueName(k->desc, which), 0, v->type, v->data, v->size);
+    else r = RegDeleteValue(key, adoptionValueName(k->desc, which));
     return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
 }
 
@@ -692,6 +709,29 @@ static int adoptionImports(void *context, const char *path)
 {
     (void)context;
     return fileImportScan(path, "usbd.sys");
+}
+
+/* The module rule (record 0039, section 3.2): the target may import only
+ * ntoskrnl.exe, hal.dll and usbd.sys; the first import outside that set is
+ * named. */
+static int adoptionForeign(void *context, const char *path, char *out, int outCap)
+{
+    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys" };
+    HANDLE h;
+    DWORD size, got = 0;
+    unsigned char *data;
+    int result = -1;
+    (void)context;
+    h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    size = GetFileSize(h, NULL);
+    if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
+        if (ReadFile(h, data, size, &got, NULL) && got == size)
+            result = HcForeignImport(data, size, allowed, 3, out, outCap);
+        free(data);
+    }
+    CloseHandle(h);
+    return result;
 }
 
 static int adoptionStubExists(void *context, const char *path)
@@ -746,6 +786,14 @@ static int inuseReadImage(void *context, char *value, int capacity)
     InuseKeys *k = (InuseKeys *)context;
     DWORD size = (DWORD)capacity, type;
     LONG r = RegQueryValueEx(k->parameters, "WkNdis51Image", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int inuseReadImageWdm120(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->parameters, "WkW120Image", NULL, &type, (BYTE *)value, &size);
     return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
 }
 
@@ -809,6 +857,7 @@ static int ndis51(int argc, char **argv)
         printf("ndis51: invalid service name\n"); return 1;
     }
     memset(&keys, 0, sizeof(keys));
+    keys.desc = &HcNdis51Desc;
     strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
     r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
     if (r) { printf("ndis51: cannot open service %s, error %ld\n", argv[3], r); return 1; }
@@ -825,7 +874,7 @@ static int ndis51(int argc, char **argv)
     }
     strcat(drivers, "\\Drivers");
     ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
-    ops.imports = adoptionImports; ops.exists = adoptionStubExists;
+    ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = NULL;
     result = HcNdis51(&ops, drivers, release, &why);
     if (keys.parameters) RegCloseKey(keys.parameters);
     if (!result && keys.madeParameters) {
@@ -834,6 +883,92 @@ static int ndis51(int argc, char **argv)
     }
     RegCloseKey(keys.service);
     printf("ndis51 %s: %s\n", argv[3], why);
+    return result == 1 ? 0 : 1;
+}
+
+/* HOSTCTL wdm120 inuse: whether any service under System\CurrentControlSet\Services
+ * is still adopted through the WDM 1.20 loader stubs (record 0039, section
+ * 3.2). Exit 0 when none is left, 1 when one or more remain (each name
+ * printed), 2 when a key or value could not be read. */
+static int wdm120InUse(void)
+{
+    InuseKeys keys;
+    HcInuse ops;
+    char names[4096], what[512];
+    LONG r;
+    int result;
+    memset(&keys, 0, sizeof(keys));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.services);
+    if (r != ERROR_SUCCESS) {
+        printf("wdm120 inuse: cannot open the Services key, error %ld\n", r);
+        return 2;
+    }
+    ops.context = &keys;
+    ops.next = inuseNext;
+    ops.openService = inuseOpenService;
+    ops.readImagePath = inuseReadImagePath;
+    ops.openParameters = inuseOpenParameters;
+    ops.readImage = inuseReadImageWdm120;
+    ops.closeKeys = inuseCloseKeys;
+    result = HcWdm120InUse(&ops, names, sizeof(names), what, sizeof(what));
+    RegCloseKey(keys.services);
+    if (result == HC_INUSE_FOUND) printf("wdm120 inuse: adopted driver(s): %s\n", names);
+    else if (result == HC_INUSE_UNREADABLE) printf("wdm120 inuse: %s\n", what);
+    else printf("wdm120 inuse: no adopted driver remains\n");
+    return result;
+}
+
+/* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
+ * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
+static int wdm120Stubs(int argc, char **argv)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int release, result;
+    if ((GetVersion() & 0xff) != 5) {
+        printf("wdm120 adopt, release and inuse are for Windows 2000\n");
+        return 2;
+    }
+    if (argc == 3 && !stricmp(argv[2], "inuse")) return wdm120InUse();
+    if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
+        printf("usage: HOSTCTL wdm120 adopt SERVICE\n       HOSTCTL wdm120 release SERVICE\n       HOSTCTL wdm120 inuse\n");
+        return 2;
+    }
+    release = !stricmp(argv[2], "release");
+    if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
+        printf("wdm120: invalid service name\n"); return 1;
+    }
+    memset(&keys, 0, sizeof(keys));
+    keys.desc = &HcWdm120Desc;
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
+    if (r) { printf("wdm120: cannot open service %s, error %ld\n", argv[3], r); return 1; }
+    r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
+    if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
+        printf("wdm120: cannot open Parameters, error %ld\n", r);
+        RegCloseKey(keys.service); return 1;
+    }
+    length = GetSystemDirectory(drivers, sizeof(drivers));
+    if (!length || length >= sizeof(drivers) - 9) {
+        printf("wdm120: cannot find System32\\Drivers\n");
+        if (keys.parameters) RegCloseKey(keys.parameters);
+        RegCloseKey(keys.service); return 1;
+    }
+    strcat(drivers, "\\Drivers");
+    ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
+    ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = adoptionForeign;
+    result = HcWdm120(&ops, drivers, release, &why);
+    if (keys.parameters) RegCloseKey(keys.parameters);
+    if (!result && keys.madeParameters) {
+        r = RegDeleteKey(keys.service, "Parameters");
+        if (r) printf("wdm120: cannot remove new Parameters key, error %ld\n", r);
+    }
+    RegCloseKey(keys.service);
+    printf("wdm120 %s: %s\n", argv[3], why);
     return result == 1 ? 0 : 1;
 }
 
@@ -1048,36 +1183,58 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
 }
 
 
-/* The configured option is distinct from this start's effective option.
- * The latter is reported by WH_IOCTL_LEVELS (including a failed start mark). */
-static int configuredApproximate(void)
+/* The configured option in KEY, by the shared rule WkVerCapOptIn: only a
+ * REG_DWORD 1 opts in, a missing value is the default and a malformed one is
+ * ignored. KEY is given without a leading backslash. */
+static int configuredApproximateIn(const char *key)
 {
     HKEY h;
     DWORD type = 0, bytes = 4, value = 0;
     LONG result;
     unsigned notes;
-    if (RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h) != ERROR_SUCCESS) return 0;
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h) != ERROR_SUCCESS) return 0;
     result = RegQueryValueEx(h, "WdmApproximate", NULL, &type, (BYTE *)&value, &bytes);
     RegCloseKey(h);
     return WkVerCapOptIn(result != ERROR_FILE_NOT_FOUND, result == ERROR_SUCCESS ? type : 0,
         result == ERROR_SUCCESS ? bytes : 0, value, &notes);
 }
 
-/* Draft wording for the maintainers (record 0040, 5.2). */
+/* The configured option is distinct from this start's effective option.
+ * The latter is reported by WH_IOCTL_LEVELS (including a failed start mark). */
+static int configuredApproximate(void)
+{
+    return configuredApproximateIn(HOST_KEY);
+}
+
+/* Draft wording for the maintainers (record 0040, 5.2; record 0042, 4.7). */
 static int wdm120(int argc, char **argv)
 {
     HKEY h;
     LONG result;
     DWORD one = 1;
     int choice;
+    const char *key;
+    int hostIoctl;
+    if (argc > 2 && (!stricmp(argv[2], "adopt") || !stricmp(argv[2], "release") || !stricmp(argv[2], "inuse")))
+        return wdm120Stubs(argc, argv);
+    hostIoctl = HcWdm120Key(GetVersion() & 0xff, &key);
     if (argc == 2) {
-        printf("WdmApproximate is %s for the next start.\n", configuredApproximate() ? "on" : "off");
-        return hostText(WH_IOCTL_LEVELS, "wdm120");
+        if (hostIoctl) {
+            printf("WdmApproximate is %s for the next start.\n", configuredApproximate() ? "on" : "off");
+            return hostText(WH_IOCTL_LEVELS, "wdm120");
+        }
+        printf("WdmApproximate is %s.\n", configuredApproximateIn(key) ? "on" : "off");
+        return 0;
     }
     choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;
-    if (choice < 0) { printf("HOSTCTL wdm120 [on|off]\n"); return 2; }
-    result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h);
-    if (result != ERROR_SUCCESS) return fail("open WDMHOST key");
+    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse\n"); return 2; }
+    result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
+    if (result != ERROR_SUCCESS) {
+        if (hostIoctl) return fail("open WDMHOST key");
+        if (choice) { printf("wdm120: %s is not there; the WDM 1.20 kit is not installed\n", key); return 1; }
+        printf("WdmApproximate is off.\n");
+        return 0;
+    }
     if (choice) result = RegSetValueEx(h, "WdmApproximate", 0, REG_DWORD, (BYTE *)&one, 4);
     else {
         result = RegDeleteValue(h, "WdmApproximate");
@@ -1085,7 +1242,8 @@ static int wdm120(int argc, char **argv)
     }
     RegCloseKey(h);
     if (result != ERROR_SUCCESS) { printf("WdmApproximate could not be changed, error %ld\n", result); return 1; }
-    printf("WdmApproximate is %s. Takes effect at the next start.\n", choice ? "on" : "off");
+    if (hostIoctl) printf("WdmApproximate is %s. Takes effect at the next start.\n", choice ? "on" : "off");
+    else printf("WdmApproximate is %s. Takes effect at the next load of the WDM 1.20 supplement, at the latest at the next start.\n", choice ? "on" : "off");
     return 0;
 }
 
@@ -2077,6 +2235,9 @@ static int usage(void)
     printf("HOSTCTL ndis51 adopt SERVICE\n"
            "HOSTCTL ndis51 release SERVICE\n"
            "HOSTCTL ndis51 inuse\n"
+           "HOSTCTL wdm120 adopt SERVICE\n"
+           "HOSTCTL wdm120 release SERVICE\n"
+           "HOSTCTL wdm120 inuse\n"
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
            "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
