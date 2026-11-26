@@ -485,7 +485,7 @@ typedef struct { size_t Size; ULONG Magic, Tag; ULONG Live; ULONG Pad[3]; } __at
 #define POOL_LIVE 0x4c495645UL
 #define POOL_DEAD 0x44454144UL
 
-typedef struct { char *Lo, *Hi; } RANGE;
+typedef struct { uintptr_t Lo, Hi; } RANGE;
 static RANGE *freed;
 static size_t nFreed, capFreed;
 /* An address inside a block the pool has freed since the kernel was made. */
@@ -493,7 +493,7 @@ static int inFreed(const volatile void *p)
 {
     size_t i;
     for (i = 0; i < nFreed; ++i)
-        if ((const char *)p >= freed[i].Lo && (const char *)p < freed[i].Hi) return 1;
+        if ((uintptr_t)p >= freed[i].Lo && (uintptr_t)p < freed[i].Hi) return 1;
     return 0;
 }
 
@@ -520,8 +520,8 @@ void ExFreePool(PVOID p)
     h->Magic = POOL_DEAD;
     memset(p, 0xDD, h->Size);
     if (nFreed == capFreed) { capFreed = capFreed ? capFreed * 2 : 1024; freed = realloc(freed, capFreed * sizeof(*freed)); }
-    freed[nFreed].Lo = p;
-    freed[nFreed].Hi = (char *)p + h->Size;
+    freed[nFreed].Lo = (uintptr_t)p;
+    freed[nFreed].Hi = (uintptr_t)p + h->Size;
     ++nFreed;
     --poolLive;
 }

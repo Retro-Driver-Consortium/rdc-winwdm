@@ -316,6 +316,7 @@ static PIRP completedOrder[64];
 static int nCompleted;
 static void (*extraHook)(PIRP irp);
 static PKTHREAD completionThread;
+static long lastTaken;                          /* points at which a thread gave way in the last sweep run */
 static PIO_COMPLETION_ROUTINE nextCompletion;   /* set on the next read's IRP by its originator */
 static PVOID nextContext;
 
@@ -1292,8 +1293,6 @@ static void shares(void)
 }
 
 /* The completion and the cancel of one read on two threads, each preempted at every point in turn. */
-static long lastTaken;
-
 static int raceCase(long at, int completerFirst)
 {
     RIG r;
@@ -1396,14 +1395,14 @@ static void sweeps(void)
             if (!more) break;
         }
     points[0] = at - 1;
-    for (at = 1; at < 400; ++at) if (!endgameCase(at, 0)) break;
+    for (at = 1; at < 400; ++at) { int more = endgameCase(at, 0); taken[1] += lastTaken > 0; if (!more) break; }
     points[1] = at - 1;
-    for (at = 1; at < 400; ++at) if (!endgameCase(at, 1)) break;
+    for (at = 1; at < 400; ++at) { int more = endgameCase(at, 1); taken[2] += lastTaken > 0; if (!more) break; }
     points[2] = at - 1;
     CHECK(points[0] > 8 && points[1] > 4 && points[2] > 4);
-    CHECK(taken[0] > 8);                 /* the runs in which a thread really gave way */
-    printf("sweeps: %ld points of the cancel and completion (%ld runs in which a thread gave way), %ld and %ld of the cancel's end\n",
-           points[0], taken[0], points[1], points[2]);
+    CHECK(taken[0] > 8 && taken[1] > 4 && taken[2] > 4);        /* the runs in which a thread really gave way */
+    printf("sweeps: %ld points of the cancel and completion (%ld runs in which a thread gave way), %ld (%ld) and %ld (%ld) of the cancel's end\n",
+           points[0], taken[0], points[1], taken[1], points[2], taken[2]);
 }
 
 static int asyncDone(void *p) { return ((ASYNC *)p)->Done; }
@@ -1560,6 +1559,7 @@ static void admission(void)
     K_Spawn("remove", asyncRemove, &rem);
     K_Settle();
     CHECK(r.X.D->Gone && !rem.Done && countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == 0 && countCmd(WKS_SRB_CLOSE_STREAM) == 0);
+    CHECK(r.X.D->Teardown.State == 1);              /* the removal is still before the mutex: it waits for the control */
     nf = tOpenFilter(&r.X, &st);                    /* refused, and the count of those in progress left as it was */
     CHECK(nf == NULL && st == STATUS_DEVICE_REMOVED && r.X.D->Active == 1);
     late = sendRead(&r.X, r.Pin, &more, 64, &st);
@@ -1635,6 +1635,7 @@ static int lateCreateCase(long at)
         K_Advance(30000);
     }
     seen = K_PreemptSeen;
+    lastTaken = K_PreemptTaken;
     K_PreemptAt = 0;
     CHECK(cr.Done && rem.Done && rem.Status == STATUS_SUCCESS);
     CHECK(cr.Status == STATUS_SUCCESS || cr.Status == STATUS_DEVICE_REMOVED || cr.Status == STATUS_DEVICE_NOT_READY);
@@ -1979,13 +1980,30 @@ static void knownIssues(void)
     K_FreeIrp(irp);
     removeDev(&x);
     finish(&x, "known 2");
+
+    /* A power-up the driver below fails is still told to the minidriver as a power-up. */
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    CHECK(startDev(&x) == STATUS_SUCCESS);
+    irp = newIrp(IRP_MJ_POWER, IRP_MN_SET_POWER, NULL);
+    irp->Stack[1].Parameters.Power.Type = DevicePowerState;
+    irp->Stack[1].Parameters.Power.State.DeviceState = PowerDeviceD0;
+    lower.Mode = 2; lower.Status = STATUS_UNSUCCESSFUL;
+    K_Send(x.Fdo, irp);
+    lower.Mode = 0;
+    reproduced = countCmd(WKS_SRB_CHANGE_POWER_STATE) != 0;
+    printf("known issue 3, a power-up the driver below failed is sent to the minidriver: %s\n", reproduced ? "reproduced" : "not reproduced");
+    K_FreeIrp(irp);
+    removeDev(&x);
+    finish(&x, "known 3");
 }
 
 static void lateCreates(void)
 {
     long at;
-    for (at = 1; at < 400; ++at) if (!lateCreateCase(at)) break;
-    CHECK(at > 6);
+    long taken = 0;
+    for (at = 1; at < 400; ++at) { int more = lateCreateCase(at); taken += lastTaken > 0; if (!more) break; }
+    CHECK(at > 6 && taken > 3);
 }
 
 typedef struct { const char *Name; void (*Run)(void); } CASE;
