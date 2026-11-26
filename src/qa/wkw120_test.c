@@ -424,13 +424,18 @@ static void busyQueue(void)
     typedef PKDEVICE_QUEUE_ENTRY (NTAPI *REMOVE)(PKDEVICE_QUEUE, ULONG);
     REMOVE remove = (REMOVE)form("KeRemoveByKeyDeviceQueueIfBusy");
     memset(&queue, 0, sizeof(queue));
-    irql = PASSIVE_LEVEL;
+    memset(&entry, 0, sizeof(entry));
     queue.Busy = FALSE;
-    removedEntry = NULL;
-    CHECK(remove(&queue, 5) == NULL && irql == PASSIVE_LEVEL && removedQueue == NULL);
+    CHECK(remove(&queue, 5) == NULL);
+    /* A busy queue with one entry: the entry is taken out and its inserted
+     * mark cleared (kernel/devqueue.c, the packet start group of record 0041,
+     * section 4.4). */
     queue.Busy = TRUE;
-    removedEntry = &entry;
-    CHECK(remove(&queue, 7) == &entry && removedKey == 7 && removedQueue == &queue && irql == PASSIVE_LEVEL);
+    queue.DeviceListHead.Flink = queue.DeviceListHead.Blink = &entry.DeviceListEntry;
+    entry.DeviceListEntry.Flink = entry.DeviceListEntry.Blink = &queue.DeviceListHead;
+    entry.Inserted = TRUE;
+    CHECK(remove(&queue, 7) == &entry);
+    CHECK(entry.Inserted == FALSE && queue.DeviceListHead.Flink == &queue.DeviceListHead);
 }
 
 static void deleteValue(void)

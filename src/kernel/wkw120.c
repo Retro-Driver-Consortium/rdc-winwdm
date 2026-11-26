@@ -398,16 +398,6 @@ static LONG NTAPI W120_KeReadStateEvent(PRKEVENT event)
     return event->Header.SignalState;
 }
 
-/* 4.2: the kit's Busy read at DISPATCH_LEVEL, then the system's
- * KeRemoveByKeyDeviceQueue, which on one processor nothing can come between. */
-static PKDEVICE_QUEUE_ENTRY NTAPI W120_KeRemoveByKeyDeviceQueueIfBusy(PKDEVICE_QUEUE queue, ULONG key)
-{
-    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
-    PKDEVICE_QUEUE_ENTRY entry = queue->Busy ? KeRemoveByKeyDeviceQueue(queue, key) : NULL;
-    KfLowerIrql(old);
-    return entry;
-}
-
 /* 4.1: the build's freestanding memset. */
 static VOID NTAPI W120_RtlFillMemory(PVOID destination, SIZE_T length, UCHAR fill)
 {
