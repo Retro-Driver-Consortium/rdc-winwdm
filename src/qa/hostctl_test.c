@@ -271,6 +271,47 @@ static void wdm120RemovingCases(void)
     CHECK(HcWdm120Keep(1, 0) == 0);
 }
 
+/* The uninstaller's steps as an adoption's reads see them: 0 before its
+ * mark (no mark, files there), 1 marked (and scanned), 2 the stubs deleted,
+ * 3 the mark taken away. Each read happens at the step the test gives it,
+ * the second never before the first; the order of the reads is recorded. */
+typedef struct { int at[2]; int reads; char order[3]; } Timeline;
+static int timelineRemoving(void *context)
+{
+    Timeline *t = (Timeline *)context;
+    int step = t->at[t->reads < 2 ? t->reads : 1];
+    t->order[t->reads++ < 2 ? t->reads - 1 : 1] = 'm';
+    return step == 1 || step == 2;
+}
+static int timelinePresent(void *context)
+{
+    Timeline *t = (Timeline *)context;
+    int step = t->at[t->reads < 2 ? t->reads : 1];
+    t->order[t->reads++ < 2 ? t->reads - 1 : 1] = 'f';
+    return step <= 1;
+}
+
+/* An adoption the uninstaller's scan missed wrote its values after the scan,
+ * so its two reads come at step 1 or later: it must never be kept, whatever
+ * the steps of its reads; and the mark is read first. */
+static void wdm120Interleave(void)
+{
+    int first, second;
+    for (first = 1; first <= 3; ++first)
+        for (second = first; second <= 3; ++second) {
+            Timeline t;
+            memset(&t, 0, sizeof(t));
+            t.at[0] = first; t.at[1] = second;
+            CHECK(HcWdm120KeepAfter(timelineRemoving, timelinePresent, &t) == 0);
+            CHECK(t.order[0] == 'm' && t.order[1] == 'f');
+        }
+    {   /* With no removal at all, the adoption is kept. */
+        Timeline t;
+        memset(&t, 0, sizeof(t));
+        CHECK(HcWdm120KeepAfter(timelineRemoving, timelinePresent, &t) == 1);
+    }
+}
+
 /* The import walk and the first-import-outside-a-list rule (record 0039,
  * section 3.2) over the same synthetic images. */
 typedef struct { char names[4][32]; int count; } Walk;
@@ -629,8 +670,10 @@ static void source(const char *path)
     /* wdm120 adopt while the kit removes the stubs: refused before, and an
      * adoption that finds the mark after writing its values taken back. */
     CHECK(strstr(text, "if (!release && wdm120Removing()) {") != NULL);
+    CHECK(strstr(text, "static int wdm120PresentRead(void *context) { return wdm120Present((const char *)context); }") != NULL &&
+          strstr(text, "static int wdm120RemovingRead(void *context) { (void)context; return wdm120Removing(); }") != NULL);
     CHECK(strstr(text, "    if (!release && result == 1 &&") != NULL &&
-          strstr(text, "!HcWdm120Keep(wdm120Removing(), wdm120Present(drivers))) {") != NULL &&
+          strstr(text, "!HcWdm120KeepAfter(wdm120RemovingRead, wdm120PresentRead, drivers)) {") != NULL &&
           strstr(text, "int undone = HcWdm120(&ops, drivers, 1, &back);") != NULL);
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */
@@ -1463,6 +1506,7 @@ int main(int argc, char **argv)
     wdm120Key();
     wdm120PlacedCases();
     wdm120RemovingCases();
+    wdm120Interleave();
     foreignImports();
     placement();
     adoption();

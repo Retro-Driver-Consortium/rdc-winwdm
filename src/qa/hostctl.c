@@ -972,6 +972,10 @@ static int wdm120Present(const char *drivers)
     return 1;
 }
 
+/* HcWdm120KeepAfter's two reads; the context is the drivers folder. */
+static int wdm120RemovingRead(void *context);
+static int wdm120PresentRead(void *context) { return wdm120Present((const char *)context); }
+
 /* Whether the kit's uninstaller is removing the stubs (HcWdm120Removing). */
 static int wdm120Removing(void)
 {
@@ -988,6 +992,8 @@ static int wdm120Removing(void)
     }
     return HcWdm120Removing(key, &mark);
 }
+
+static int wdm120RemovingRead(void *context) { (void)context; return wdm120Removing(); }
 
 /* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
  * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
@@ -1040,7 +1046,7 @@ static int wdm120Stubs(int argc, char **argv)
     /* The mark written while the values were: the adoption taken back, so
      * that the uninstaller's scan, made after its mark, missed nothing. */
     if (!release && result == 1 &&
-        !HcWdm120Keep(wdm120Removing(), wdm120Present(drivers))) {
+        !HcWdm120KeepAfter(wdm120RemovingRead, wdm120PresentRead, drivers)) {
         const char *back;
         int undone = HcWdm120(&ops, drivers, 1, &back);
         why = undone == 1 ? "the kit is removing the stubs; adoption taken back"

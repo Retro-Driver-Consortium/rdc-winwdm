@@ -106,6 +106,17 @@ static int HcWdm120Keep(int removing, int present)
     return !removing && present;
 }
 
+/* The two reads in their order: the mark first, then the files. Read the
+ * other way, the files could be seen before the uninstaller deletes them and
+ * the mark after it takes it away, and an adoption the scan missed would be
+ * kept with its stub gone. */
+static int HcWdm120KeepAfter(int (*removing)(void *), int (*present)(void *), void *context)
+{
+    int r = removing(context);
+    int p = present(context);
+    return HcWdm120Keep(r, p);
+}
+
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
  * loader maps it: a section covers its virtual size (its raw size when that
  * is zero); the first raw-size bytes of it come from the file and the rest,
