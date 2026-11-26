@@ -771,6 +771,10 @@ Function Wdm120Cleanup
   StrCpy $Wdm120Placed ""
   Goto w120_clean_done
   w120_clean_kept:
+    ; The record kept must name every file the run still owns: the count is
+    ; written again, since the write after the last move may be what failed.
+    StrCmp $Wdm120Placed "2" 0 +2
+      WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
     MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
   w120_clean_done:
 FunctionEnd

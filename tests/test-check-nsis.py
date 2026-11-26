@@ -214,6 +214,14 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(late))
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"\n', '')))
+        # Each count guard removed or its threshold changed.
+        for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+            line = '    IntCmp $2 %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)
+            self.assertIn(line, text)
+            self.assertTrue(cn.supplement2000_source(text.replace(
+                line, '      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % name)))
+            self.assertTrue(cn.supplement2000_source(text.replace(
+                line, line.replace('IntCmp $2 %d ' % count, 'IntCmp $2 %d ' % (count % 3 + 1)))))
 
 
 class Scratch(unittest.TestCase):

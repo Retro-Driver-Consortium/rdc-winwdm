@@ -413,6 +413,13 @@ def supplement2000_source(text):
         if read < at or not re.search(r'StrCmp \$0 2 0 \w+', before[read:]) or \
                 'ReadRegDWORD $2 HKLM "${ARP}" "Wdm120Moved"' not in before[read:]:
             faults.append("the uninstaller deletes %s without its record" % name)
+            continue
+        # Each delete behind its own count: the file the kit moved first,
+        # second or third, deleted only when the count reaches it.
+        count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
+        guard = before.rstrip().split("\n")[-1].strip()
+        if guard != 'IntCmp $2 %d 0 +2 0' % count:
+            faults.append("the uninstaller deletes %s outside its count" % name)
     return faults
 
 

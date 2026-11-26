@@ -74,6 +74,9 @@ def selftest():
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    IfFileExists "$SYSDIR\\drivers\\%s" w120_clean_kept\n'
                 % (count, name)) in cleanup
     assert cleanup.index('w120_clean_kept\n') < cleanup.index('  w120_clean_record:')
+    # Kept, the record's count is written again for the files still owned.
+    kept = cleanup[cleanup.index('  w120_clean_kept:'):]
+    assert 'WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved' in kept
     assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1
     assert cleanup.index('  w120_clean_record:') < cleanup.index('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"')
     # A failed install takes back the supplement in every build: the
