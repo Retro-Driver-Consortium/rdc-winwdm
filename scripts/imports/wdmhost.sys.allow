@@ -84,6 +84,7 @@ ntoskrnl.exe!RtlCompareMemory
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!RtlQueryRegistryValues
+ntoskrnl.exe!RtlUnwind
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwCreateKey

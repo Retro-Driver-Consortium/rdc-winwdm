@@ -195,6 +195,14 @@ PVOID WhPortWrap(const char *name, PVOID address);
 PVOID WhResolveImport(const char *module, const char *name);
 extern const WH_EXPORT WhPortClsExports[], WhKsExports[], WhUsbdExports[];
 
+/* hstrlock.asm: the kernel's MmProbeAndLockPages under an exception frame,
+ * returning with the MDL not locked where the kernel raised, for this
+ * project's STREAM.SYS (design record 0033, section 3.10; which image,
+ * hpure.h's WhStreamLockImage); hstrlockc.c: what it says of a buffer that
+ * did not lock. */
+VOID NTAPI WhStreamProbeAndLock(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation);
+VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
+
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
 WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object);

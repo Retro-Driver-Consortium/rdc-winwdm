@@ -24,6 +24,10 @@ build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
 
+# The host's pure pieces, which image gets its MmProbeAndLockPages among them
+# (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
+# is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
+# Windows build host.
 build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
