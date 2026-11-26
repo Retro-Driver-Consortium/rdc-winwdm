@@ -333,4 +333,34 @@ WH_U32 WhPciRoute(WH_U32 bus, int walked, int forwarded, int hal, int hidden, in
 WH_U32 WhWaitHold(WH_U32 wait, WH_U32 hold, WH_U32 *count);
 WH_U32 WhWaitRelease(WH_U32 wait, WH_U32 *count);
 
+/* The first walk's inventory (design record 0037, section 3.7): every
+ * function the first walk saw, each with the bridge it lies behind, so that
+ * a later start of new drivers (the boot provider's request, record 0035)
+ * matches them against what was found then, with no walk of its own. Parent
+ * is the index of the bridge entry whose secondary bus, as the first walk
+ * read it, is the function's bus; WH_INV_ROOT for a function on a root bus. */
+#define WH_INV_MAX 256u
+#define WH_INV_ROOT 0xffffffffu
+typedef struct {
+    WH_U32 Location;                   /* bus << 8 | device << 3 | function */
+    WH_U32 Parent;
+    WH_U32 Secondary;                  /* a bridge's secondary bus, 0 for any other function */
+} WH_INV_ENTRY;
+typedef struct {
+    WH_INV_ENTRY Entry[WH_INV_MAX];
+    WH_U32 Count;
+} WH_INV;
+/* Adds a function the walk visits, in the walk's order (a bridge before the
+ * buses behind it): its index, the index it had where it is there already,
+ * or WH_INV_ROOT when the inventory is full. header is its header type byte,
+ * secondary the bridge's secondary bus number (passed over otherwise). */
+WH_U32 WhInvAdd(WH_INV *inventory, WH_U32 location, WH_U32 header, WH_U32 secondary);
+/* Whether the host may make configuration accesses of its own to entry
+ * index after the first walk: not where any bridge it lies behind, however
+ * far up, has a hosted driver running on it (driven answers for a bridge's
+ * location), since that driver may own what is below it (record 0037,
+ * section 3.7). A parent chain longer than the inventory is taken as a
+ * cycle and refused. */
+int WhInvMayConfigure(const WH_INV *inventory, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context);
+
 #endif
