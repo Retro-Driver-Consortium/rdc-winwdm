@@ -12,6 +12,10 @@
  */
 #include "wkrt.h"
 
+#if defined(_WIN32) || defined(WK_RT_HOST)
+#include "rtfmt32.h"
+#else
+
 typedef struct {
     char *out;          /* sprintf: the caller's buffer */
     FILE *file;         /* fprintf: the stream, written in chunks */
@@ -197,4 +201,6 @@ int printf(const char *f, ...)
     va_end(a);
     return n;
 }
+#endif
+
 #endif

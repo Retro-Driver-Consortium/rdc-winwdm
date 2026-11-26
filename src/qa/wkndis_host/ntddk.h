@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NTKERNELAPI
 #define NTAPI
 #define FASTCALL
 #define __stdcall
@@ -34,7 +35,9 @@ typedef long LONG, *PLONG;
 typedef int32_t NTSTATUS;
 typedef int64_t LONGLONG;
 typedef uint64_t ULONGLONG;
-typedef uintptr_t ULONG_PTR, SIZE_T, KSPIN_LOCK, *PKSPIN_LOCK;
+typedef uintptr_t ULONG_PTR, SIZE_T;
+/* The NDIS ABI embeds an x86 spin lock followed by OldIrql. */
+typedef ULONG KSPIN_LOCK, *PKSPIN_LOCK;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
 
@@ -70,6 +73,7 @@ typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef enum { NotificationEvent, SynchronizationEvent } EVENT_TYPE;
 typedef enum { Executive } KWAIT_REASON;
 #define KernelMode 0
+#define UserMode 1
 
 /* ---------------------------------------------------------- the kernel */
 
@@ -128,6 +132,9 @@ struct _DRIVER_OBJECT;
 typedef NTSTATUS (*PDRIVER_DISPATCH)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
 typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct _DRIVER_OBJECT *driver, struct _DEVICE_OBJECT *pdo);
 typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *device, struct _IRP *irp, PVOID context);
+typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
+/* What the supplicant's door (src/ndis/wkndwpa.c) reads of a file object. */
+typedef struct _FILE_OBJECT { PVOID FsContext, FsContext2; } FILE_OBJECT, *PFILE_OBJECT;
 
 #define IRP_MJ_CREATE 0x00
 #define IRP_MJ_CLOSE 0x02
@@ -151,6 +158,10 @@ typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *device, struct
 #define IRP_MN_QUERY_ID 0x13
 #define IRP_MN_SET_POWER 0x02
 #define IRP_MN_QUERY_POWER 0x03
+
+typedef enum { SystemPowerState, DevicePowerState } POWER_STATE_TYPE;
+typedef enum { PowerSystemUnspecified, PowerSystemWorking, PowerSystemSleeping1, PowerSystemSleeping2, PowerSystemSleeping3, PowerSystemHibernate, PowerSystemShutdown } SYSTEM_POWER_STATE;
+typedef union { SYSTEM_POWER_STATE SystemState; int DeviceState; } POWER_STATE;
 
 typedef enum { BusRelations, EjectionRelations, PowerRelations, RemovalRelations, TargetDeviceRelation } DEVICE_RELATION_TYPE;
 typedef enum { BusQueryDeviceID, BusQueryHardwareIDs, BusQueryCompatibleIDs, BusQueryInstanceID } BUS_QUERY_ID_TYPE;
@@ -177,11 +188,14 @@ typedef struct _DEVICE_OBJECT {
 typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Control;
     union {
+        struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; ULONG ShutdownType; } Power;
         struct { DEVICE_RELATION_TYPE Type; } QueryDeviceRelations;
         struct { BUS_QUERY_ID_TYPE IdType; } QueryId;
         struct { DEVICE_TEXT_TYPE DeviceTextType; ULONG LocaleId; } QueryDeviceText;
+        struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
     } Parameters;
     PDEVICE_OBJECT DeviceObject;
+    PFILE_OBJECT FileObject;
     PIO_COMPLETION_ROUTINE CompletionRoutine;
     PVOID Context;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
@@ -197,9 +211,17 @@ typedef struct _IRP {
     CCHAR StackCount, CurrentLocation;
     BOOLEAN PendingReturned;
     PIO_STACK_LOCATION Current;
+    union { PVOID SystemBuffer; } AssociatedIrp;
+    KPROCESSOR_MODE RequestorMode;
+    BOOLEAN Cancel;
+    KIRQL CancelIrql;
+    PDRIVER_CANCEL CancelRoutine;
+    struct { struct { PVOID DriverContext[4]; } Overlay; } Tail;
+    int MarkedPending;
     IO_STACK_LOCATION Stack[8];
 } IRP, *PIRP;
 #define IO_NO_INCREMENT 0
+#define IoMarkIrpPending(i) ((i)->MarkedPending = 1)
 
 #define IoGetCurrentIrpStackLocation(i) ((i)->Current)
 #define IoGetNextIrpStackLocation(i) ((i)->Current - 1)
@@ -216,12 +238,17 @@ typedef struct _IRP {
 
 /* ---------------------------------------------------------- the services */
 
+ULONG WknTestSaveFlags(VOID);
+VOID WknTestRestoreFlags(ULONG flags);
+ULONG ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock);
+LARGE_INTEGER ExInterlockedAddLargeInteger(PLARGE_INTEGER value, LARGE_INTEGER increment, PKSPIN_LOCK lock);
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock);
 struct _LIST_ENTRY *ExInterlockedInsertHeadList(struct _LIST_ENTRY *head, struct _LIST_ENTRY *entry, PKSPIN_LOCK lock);
 VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old);
 VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old);
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock);
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock);
+KIRQL KeGetCurrentIrql(VOID);
 VOID KeRaiseIrql(KIRQL to, PKIRQL old);
 VOID KeLowerIrql(KIRQL to);
 LONG InterlockedIncrement(volatile LONG *p);
@@ -339,5 +366,24 @@ NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device);
 NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
 BOOLEAN KeReadStateTimer(PKTIMER timer);
 PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address);
+
+NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING d, PUNICODE_STRING s, BOOLEAN allocate);
+NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s, BOOLEAN allocate);
+LONG RtlCompareUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive);
+BOOLEAN RtlEqualUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive);
+PLIST_ENTRY ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, PKSPIN_LOCK l);
+PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY h, PKSPIN_LOCK l);
+ULONG KeGetRecommendedSharedDataAlignment(void);
+typedef enum { KeyBasicInformation } KEY_INFORMATION_CLASS;
+typedef struct { LARGE_INTEGER LastWriteTime; ULONG TitleIndex, NameLength; WCHAR Name[1]; } KEY_BASIC_INFORMATION, *PKEY_BASIC_INFORMATION;
+NTSTATUS ZwEnumerateKey(HANDLE key, ULONG index, KEY_INFORMATION_CLASS cls, PVOID info, ULONG length, PULONG result);
+
+/* ---------------------------------------------------------- the supplicant's door (record 0036, section 3.3) */
+
+typedef struct { ULONG LowPart; LONG HighPart; } LUID;
+BOOLEAN SeSinglePrivilegeCheck(LUID privilege, KPROCESSOR_MODE mode);
+VOID IoAcquireCancelSpinLock(PKIRQL irql);
+VOID IoReleaseCancelSpinLock(KIRQL irql);
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120)
 
 #endif

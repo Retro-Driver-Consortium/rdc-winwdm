@@ -1,0 +1,32 @@
+# wknwpa.vxd.allow: the services of the VMM and of NDIS.VXD (device 0028h) that src/build/WKNWPA.VXD calls by int 20h, vxd-DDDD!SSSS
+# (design record 0036, section 3.3; scripts/imports/README.md); notes from the comments beside each call in src/ndis/wknwpavx.asm.
+# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
+# NDIS.VXD's numbers are their places in the Ndis service table of the Windows 98 DDK's inc/win98/NDIS.INC; whether the
+# NDIS.VXD of 98 first edition, SE and ME gives each is not read by this check.
+
+vxd-0001!000e   Schedule_Global_Event: ESI = handle
+vxd-0001!0025   Create_Semaphore: EAX = handle, carry on error
+vxd-0001!0026   Destroy_Semaphore
+vxd-0001!0027   Wait_Semaphore
+vxd-0001!003c   Set_Global_Time_Out: ESI = handle
+vxd-0001!003e   Cancel_Time_Out
+vxd-0001!004f   _HeapAllocate(bytes, flags)
+vxd-0001!0051   _HeapFree(address, flags)
+vxd-0001!0131   Signal_Semaphore_No_Switch
+vxd-0028!0016   NdisAllocatePacketPool
+vxd-0028!0017   NdisFreePacketPool
+vxd-0028!0018   NdisAllocatePacket
+vxd-0028!0019   NdisReinitializePacket
+vxd-0028!001a   NdisFreePacket
+vxd-0028!001c   NdisAllocateBufferPool
+vxd-0028!001d   NdisFreeBufferPool
+vxd-0028!001e   NdisAllocateBuffer
+vxd-0028!0020   NdisFreeBuffer
+vxd-0028!0023   NdisChainBufferAtFront
+vxd-0028!0029   NdisRegisterProtocol
+vxd-0028!002b   NdisOpenAdapter
+vxd-0028!002c   NdisCloseAdapter
+vxd-0028!002d   NdisSend
+vxd-0028!0030   NdisRequest
+vxd-0028!0052   NdisCompleteBindAdapter
+vxd-0028!0053   NdisCompleteUnbindAdapter
