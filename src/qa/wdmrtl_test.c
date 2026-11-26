@@ -402,7 +402,10 @@ static void wdm120(void)
     s.MaximumLength = 16;
     CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(UINT64_C(18446744073709551615), 10, &s) == (int32_t)0x80000005);
     s.MaximumLength = 6;
-    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(123, 10, &s) == 0 && s.Length == 6 && buffer[2] == '3');
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(123, 10, &s) == (int32_t)0x80000005);
+    s.MaximumLength = 8;
+    CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(123, 10, &s) == 0 && s.Length == 6 && buffer[2] == '3' && buffer[3] == 0);
+    s.MaximumLength = 6;
     CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(1234, 10, &s) == (int32_t)0x80000005);
     CHECK(CALL(TO_STRING, "RtlInt64ToUnicodeString")(5, 7, &s) == (int32_t)0xc000000d);
     s.Buffer = wide("Ab");

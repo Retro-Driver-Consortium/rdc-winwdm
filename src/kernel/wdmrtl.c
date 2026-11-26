@@ -760,8 +760,9 @@ static s32 STD rGuidFromString(const RTL_WIDE *s, u8 *guid)
 }
 
 /* RtlInt64ToUnicodeString: the digits of the number in base 2, 8, 10 or 16
- * (0 is 10), upper case, the string terminated when the buffer has room
- * (the DDK's rule: STATUS_BUFFER_OVERFLOW when the digits do not fit). */
+ * (0 is 10), upper case, always terminated: the buffer must hold the digits
+ * and the terminating WCHAR, else STATUS_BUFFER_OVERFLOW, as the NT host's
+ * version of this name (host/hkernel2.c) answers. */
 static s32 STD rInt64ToUnicode(u64 value, u32 base, RTL_WIDE *out)
 {
     u16 digits[64];
@@ -773,10 +774,10 @@ static s32 STD rInt64ToUnicode(u64 value, u32 base, RTL_WIDE *out)
         value = WhUnsignedDivRem(value, base, &r);
         digits[n++] = (u16)(r < 10 ? '0' + (u32)r : 'A' + (u32)r - 10);
     } while (value);
-    if (n * 2 > out->MaximumLength) return (s32)0x80000005L;
+    if ((n + 1) * 2 > out->MaximumLength) return (s32)0x80000005L;
     for (i = 0; i < n; ++i) out->Buffer[i] = digits[n - 1 - i];
     out->Length = (u16)(n * 2);
-    if (out->Length < out->MaximumLength) out->Buffer[n] = 0;
+    out->Buffer[n] = 0;
     return OK_STATUS;
 }
 

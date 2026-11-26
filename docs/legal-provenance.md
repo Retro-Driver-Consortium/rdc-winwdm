@@ -87,7 +87,7 @@ Roadmap tasks 1.1 and 1.2. Design record 0022's script `src/qa/vxd_export_tables
 
 ## The WDM 1.20 surface
 
-Roadmap task 1.5. Nothing written yet; what its code and its name lists take from elsewhere is recorded here in the commit that brings them.
+Roadmap task 1.5. The trivial names (`src/kernel/wdmext.c`, `wdmext.h`, and the additions to `wdmrtl.c`, `wdmsvc.c`, `vxd_wdm.c`, `vxd_hio.c`, `src/host/hwdm.c` and `hexport.c`, with the host tests `src/qa/wdmext_test.c`, `wdmrtl_test.c`, `wdmsvc_test.c`, `vmm_hio_test.c` and `vmm_wdm_test.c`) are written new for this repository. Their signatures, argument sizes and calling conventions are facts read from the Windows XP DDK's `wdm.h` and `ntddk.h` (5.1.2600.1106; `docs/references/README.md`), nothing copied (`docs/testing/wdm-120-trivial-names.md`, section 3); the name lists under `docs/testing/wdm-120-surface/` are written by `src/qa/wdm_level_surface.py`. What further code and name lists take from elsewhere is recorded here in the commit that brings them.
 
 ## The Windows 3.x platform
 

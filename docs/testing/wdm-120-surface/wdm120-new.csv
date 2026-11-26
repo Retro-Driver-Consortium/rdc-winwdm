@@ -64,7 +64,7 @@ NTOSKRNL.EXE,MmAllocatePagesForMdl,missing,hard,missing,missing,missing,missing,
 NTOSKRNL.EXE,MmFreeMappingAddress,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
 NTOSKRNL.EXE,MmFreePagesFromMdl,missing,hard,missing,missing,missing,missing,hard,as MmAllocatePagesForMdl
 NTOSKRNL.EXE,MmIsDriverVerifying,yes,supplied,host,host,host,host,supplied,no verifier; FALSE; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; FALSE; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; STATUS_NOT_SUPPORTED, flags 0; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,missing,hard,missing,missing,missing,missing,hard,needs the reserved mapping address space
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmUnmapReservedMapping,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
@@ -104,8 +104,8 @@ NTOSKRNL.EXE,RtlTestBit,yes,supplied,host,host,host,host,supplied,kernel/bitmap.
 NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,a pure validation walk
 NTOSKRNL.EXE,RtlValidSecurityDescriptor,missing,moderate,system,system,system,system,supplied,a pure validation walk
 NTOSKRNL.EXE,WmiQueryTraceInformation,yes,supplied,host,host,host,host,supplied,no trace session; a stub; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,WmiTraceMessage,yes,supplied,host,host,host,host,supplied,a debug line; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,WmiTraceMessageVa,yes,supplied,host,host,host,host,supplied,a debug line; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,WmiTraceMessage,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,WmiTraceMessageVa,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,ZwDeleteValueKey,yes,supplied,system,system,system,system,supplied,supplied by both
 NTOSKRNL.EXE,ZwFlushKey,missing,moderate,system,system,system,system,supplied,"no hive to flush; a no-op; deferred on the VMM backend: the platform has no registry flush to call (a write on Windows 3.x stays in memory, and Windows 95 is not asked to commit), so success would be false; reclassed moderate there"
 NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,missing,moderate,system,system,system,system,supplied,symbolic links in the VMM's flat namespace
