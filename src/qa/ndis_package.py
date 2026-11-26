@@ -27,6 +27,12 @@ Run from src/, as make check runs it. The checks:
    Windows 95;
    its uninstaller and its NdisCleanup delete by name every file its NDIS
    section packs.
+4. The supplicant's NDIS-layer requirement: wpasetup.nsi's setup and
+   desktop.nsi's WPA component require the kit's NDIS layer only on Windows
+   95 and NT 4.0, where the protocol door is in WKNDIS.SYS; on 98, ME and
+   2000, whose door is its own file in the kit's NDIS folder, they require
+   only the kit, so each script's gate skips the NDIS-layer check there and
+   keeps it under ElseIf for NT and Windows 95, never a bare IsNT or Else.
 
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
@@ -49,6 +55,7 @@ FILES = {
     "node": "ndis/wkndisnode.c",
     "install": "gui/install.c",
     "nsi": "installer/desktop.nsi",
+    "wpasetup": "installer/wpasetup.nsi",
     "gui": "installer/build_gui.py",
 }
 OPTIONS = ("WKNDIS3", "WKNDIS31")
@@ -215,6 +222,36 @@ def deleted(block):
             for m in re.finditer(r'^\s*Delete\s+(?:/REBOOTOK\s+)?"([^"]+)"', block, re.M)}
 
 
+def has(text, *tokens):
+    """Whether text holds the tokens in order, only whitespace between them."""
+    return re.search(r"\s+".join(re.escape(t) for t in tokens), text) is not None
+
+
+def check_supplicant_gates(t, fail):
+    # The protocol door is in WKNDIS.SYS on Windows 95 and NT 4.0, so the
+    # kit's NDIS layer is required only there; on 98, ME and 2000 the door is
+    # its own file in the kit's NDIS folder and only the kit is required. The
+    # standalone setup's gate and the desktop component's gate must skip the
+    # NDIS-layer check on 98, ME and 2000 and keep it under ElseIf for NT and
+    # Windows 95, never a bare IsNT (which takes 2000) or a bare Else (which
+    # takes 98 and ME).
+    wpa = nsi_block(t["wpasetup"], "kit_found:", "ready:")
+    nsi = nsi_block(t["nsi"], 'Section /o "WPA and WPA2', "wpa_ready:")
+    for script, gate, jump in (("wpasetup.nsi", wpa, "Goto ready"),
+                               ("desktop.nsi", nsi, "Goto wpa_ready")):
+        if not has(gate, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
+                   "${OrIf}", "${IsWin2000}", jump):
+            fail("%s: 98, ME and 2000 do not skip the NDIS-layer check" % script)
+        if not has(gate, "${ElseIf}", "${IsNT}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsNT" % script)
+        if not has(gate, "${ElseIf}", "${IsWin95}"):
+            fail("%s: the NDIS-layer check is not under ElseIf IsWin95" % script)
+        if has(gate, "${If}", "${IsNT}"):
+            fail("%s: the NDIS layer is required on 2000 (bare IsNT)" % script)
+        if has(gate, "${Else}", "IfFileExists"):
+            fail("%s: the NDIS layer is required on 98 and ME (bare Else)" % script)
+
+
 def check_installers(t, fail):
     m = re.search(r"ndisFiles\[\]=\{([^}]*)\}", t["install"])
     wizard = {x.strip().strip('"').upper() for x in m.group(1).split(",")} if m else set()
@@ -252,7 +289,8 @@ def check_installers(t, fail):
 
 def run(t):
     problems = []
-    for check in (check_oemsetup, check_wkndis95, check_installers):
+    for check in (check_oemsetup, check_wkndis95, check_installers,
+                  check_supplicant_gates):
         check(t, problems.append)
     return problems
 
@@ -295,6 +333,12 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
+    ("the standalone's 2000 skip dropped", "wpasetup", '  ${OrIf} ${IsWin2000}\r\n    Goto ready\r\n', "\r\n"),
+    ("the standalone's NT check under bare IsNT", "wpasetup", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n'),
+    ("the standalone's 95 check under bare Else", "wpasetup", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n'),
+    ("the desktop's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n', "\r\n"),
+    ("the desktop's NT check under bare IsNT", "nsi", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n'),
+    ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
 )
 
 

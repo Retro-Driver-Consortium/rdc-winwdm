@@ -9,9 +9,10 @@ and user-guide wording is a draft.
 
 ## What changed
 
-`wpasetup.nsi` installs only over a kit with its NDIS INF, taking
-`InstallLocation` from the kit's uninstall key or the default Windows kit
-folder. NT 3.1, 3.5 and 3.51 are refused before copying anything: the NT
+`wpasetup.nsi` installs over a kit, taking `InstallLocation` from the kit's
+uninstall key or the default Windows kit folder; it requires the kit's NDIS
+INF only on Windows 95 and NT 4.0, where the door is in `WKNDIS.SYS`, and
+only the kit on 98, ME and 2000, whose door is its own file. NT 3.1, 3.5 and 3.51 are refused before copying anything: the NT
 3.x wizard writes no `WdmKit` uninstall key. Its supplicant component is a
 later step. Other unsupported systems are also refused. Existing WPA
 files, the shortcut, saved settings, RunServices value or uninstall entry
@@ -47,8 +48,9 @@ The desktop section exists only with both defines and is off by default.
 The selection callback clears it when NDIS is unticked. `/WPA` without
 selected or installed NDIS is refused in initialization. After the NDIS
 section runs, WPA setup skips copying and launching its child and prints a
-detail message if the kit's `NDIS\OEMSETUP.INF` on NT or
-`NDIS\WKNDIS95.INF` on Windows 95 is absent. A child setup
+detail message if the kit's `NDIS\OEMSETUP.INF` on NT 4.0 or
+`NDIS\WKNDIS95.INF` on Windows 95 is absent; on 98, ME and 2000, whose door
+is its own file, it proceeds over the kit alone. A child setup
 failure reports failure without rolling back WDM or NDIS, deletes the
 child setup with `/REBOOTOK` and removes its empty WPA folder. The advisory
 probe removes both enclosing quotes from a quoted NT service `ImagePath`

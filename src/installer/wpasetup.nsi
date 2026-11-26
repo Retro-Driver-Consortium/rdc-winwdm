@@ -69,9 +69,16 @@ Function .onInit
   ReadRegStr $0 HKLM "${KIT}" "InstallLocation"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
-  ${If} ${IsNT}
+  ; The kit's NDIS layer carries the door only on Windows 95 and NT 4.0; on
+  ; 98, ME and 2000 the door is its own file in the kit's NDIS folder, so a
+  ; kit with no NDIS layer installed still holds what this setup needs.
+  ${If} ${IsWin98}
+  ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
+    Goto ready
+  ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" ready
-  ${Else}
+  ${ElseIf} ${IsWin95}
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" ready
   ${EndIf}
   MessageBox MB_OK|MB_ICONSTOP "Install the kit's NDIS layer first." /SD IDOK
