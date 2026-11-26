@@ -12,7 +12,7 @@ CHECK_TESTS += build/portcls_dispatch_test
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
 
-MSVC_IMAGES += build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
+MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
 
 build/USB/USBD.SYS: build/USBD.SYS
 	mkdir -p build/USB
@@ -28,3 +28,9 @@ build/FEAUDIO/QEMUAUD.INF: installer/QEMUAUD.INF | build
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# STREAM.SYS's core, the stream class's queues, synchronization, timers and
+# priority routines (design record 0033, section 8, step 3).
+CHECK_TESTS += build/stream_test
+build/stream_test: qa/stream_test.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h qa/stream_host/wks_types.h | build
+	$(CC) -DWK_HOST_TEST -Iqa/stream_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 qa/stream_test.c kernel/stream_core.c -o $@

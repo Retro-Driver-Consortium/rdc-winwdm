@@ -287,6 +287,26 @@ class Build:
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
         self.group_win95_portcls(portcls + [ks_memory])
+        self.group_stream(ks_memory)
+
+    def group_stream(self, memory):
+        """STREAM.SYS, the stream class as a library for hosted minidrivers on
+        both backends (design record 0033): its core and its WDM side, KS.SYS's
+        property handlers and pin creation compiled in again without KS.SYS's
+        entry (WK_PCLIB), the layout check of stream_layout.c compiled and
+        not linked. Linked with the 2000 DDK's import libraries: its names are
+        WDM's, which WINWDM.386 and the driver host both give."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'STREAM'), exist_ok=True)
+        flags = self.ddk(['-DWK_PCLIB'])
+        objs = [self.cc('STREAM/stream', 'kernel/stream.c', flags),
+                self.cc('STREAM/stream_core', 'kernel/stream_core.c', flags)]
+        objs += [self.cc('STREAM/' + n, 'kernel/%s.c' % n, flags) for n in ('ks_property', 'ks_connect')]
+        self.cc('STREAM/stream_layout', 'kernel/stream_layout.c', flags)
+        self.check_compiled()
+        w2k = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
+        self.link_exports('STREAM.SYS', objs + [memory], w2k('ntoskrnl.lib', 'hal.lib'),
+                          self.exports_def('kernel/stream.def', 'stream-msvc.def'))
 
     # The driver host's PortCls (HOST_SOURCES' pc* files) as the Windows 95
     # PORTCLS.SYS builds it.
