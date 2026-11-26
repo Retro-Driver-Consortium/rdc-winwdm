@@ -485,10 +485,11 @@ static void source(const char *path)
     p = strstr(text, "placeStreamLibrary(full);");
     CHECK(p != NULL);                                        /* install passes the file it installed */
     CHECK(strstr(text, "MoveFile(from, to)") != NULL);
-    CHECK(strstr(text, "MoveFileEx") == NULL);               /* never a replacing move */
+    CHECK(strstr(text, "MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)") != NULL);   /* the only MoveFileEx is a delete delayed to reboot */
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
     CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
+    CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* install shares the host registration */
 }
 
 /* ------------------------------------------------------- adoption values */
@@ -638,11 +639,151 @@ static void adoption(void)
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
 }
 
+/* -------------------------------------------------- host service registration */
+
+typedef struct {
+    int copies, copyFail;
+    int removed;
+    int opened, openFail;
+    int created, createResult;   /* 1 made, 0 present, -1 failed */
+    int stopped;
+    int deleted, deleteResult;   /* 1 gone, 0 refused */
+    char from[HC_PATH_CAP], dest[HC_PATH_CAP];
+} Host;
+
+static int hostCopy(void *c, const char *from, const char *to)
+{
+    Host *h = (Host *)c;
+    ++h->copies;
+    strcpy(h->from, from);
+    strcpy(h->dest, to);
+    return h->copyFail ? 0 : 1;
+}
+
+static int hostRemove(void *c, const char *path)
+{
+    Host *h = (Host *)c;
+    (void)path;
+    ++h->removed;
+    return 1;
+}
+
+static int hostOpen(void *c, void **out)
+{
+    Host *h = (Host *)c;
+    ++h->opened;
+    *out = (void *)1;
+    return h->openFail ? 0 : 1;
+}
+
+static int hostCreate(void *c, void *scm)
+{
+    Host *h = (Host *)c;
+    (void)scm;
+    ++h->created;
+    return h->createResult;
+}
+
+static int hostStop(void *c, void *scm)
+{
+    Host *h = (Host *)c;
+    (void)scm;
+    ++h->stopped;
+    return 1;
+}
+
+static int hostDelete(void *c, void *scm)
+{
+    Host *h = (Host *)c;
+    (void)scm;
+    ++h->deleted;
+    return h->deleteResult;
+}
+
+static void hostClose(void *c, void *handle)
+{
+    (void)c;
+    (void)handle;
+}
+
+static HcHost hostOps = {NULL, hostCopy, hostRemove, hostOpen, hostCreate, hostStop, hostDelete, hostClose};
+
+static void hostRegistration(void)
+{
+    HcHost ops = hostOps;
+    Host h;
+
+    ops.context = &h;
+
+    /* Created: the image is copied and the service made. */
+    memset(&h, 0, sizeof(h));
+    h.createResult = 1;
+    CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_CREATED);
+    CHECK(h.copies == 1 && h.opened == 1 && h.created == 1);
+    CHECK(!strcmp(h.from, HERE "\\WDMHOST.SYS") && !strcmp(h.dest, DRIVERS "\\WDMHOST.SYS"));
+
+    /* Already there: reported, the service left as found. */
+    memset(&h, 0, sizeof(h));
+    h.createResult = 0;
+    CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_PRESENT);
+    CHECK(h.copies == 1 && h.created == 1);
+
+    /* The manager could not make the service: failed. */
+    memset(&h, 0, sizeof(h));
+    h.createResult = -1;
+    CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
+    CHECK(h.created == 1);
+
+    /* The copy failed: the manager is never reached. */
+    memset(&h, 0, sizeof(h));
+    h.copyFail = 1;
+    h.createResult = 1;
+    CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
+    CHECK(h.copies == 1 && h.created == 0);
+
+    /* The manager could not be opened: failed. */
+    memset(&h, 0, sizeof(h));
+    h.openFail = 1;
+    h.createResult = 1;
+    CHECK(HcHostRegister(&ops, DRIVERS, HERE) == HC_HOST_FAILED);
+    CHECK(h.created == 0);
+
+    /* Unregistered: stopped, deleted, the image removed. */
+    memset(&h, 0, sizeof(h));
+    h.deleteResult = 1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REMOVED);
+    CHECK(h.stopped == 1 && h.deleted == 1 && h.removed == 1);
+
+    /* Refused: the service cannot be deleted, the image is left. */
+    memset(&h, 0, sizeof(h));
+    h.deleteResult = 0;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
+    CHECK(h.stopped == 1 && h.deleted == 1 && h.removed == 0);
+
+    /* Refused: the manager cannot be opened, nothing is touched. */
+    memset(&h, 0, sizeof(h));
+    h.openFail = 1;
+    h.deleteResult = 1;
+    CHECK(HcHostUnregister(&ops, DRIVERS) == HC_HOST_REFUSED);
+    CHECK(h.deleted == 0 && h.removed == 0);
+
+    /* A path too long for the buffers is refused, not overrun. */
+    {
+        static char longName[700];
+        memset(&h, 0, sizeof(h));
+        h.createResult = 1;
+        memset(longName, 'x', sizeof(longName) - 1);
+        CHECK(HcHostRegister(&ops, longName, HERE) == HC_HOST_FAILED);
+        CHECK(HcHostRegister(&ops, DRIVERS, longName) == HC_HOST_FAILED);
+    }
+}
+
 int main(int argc, char **argv)
 {
     imports();
     placement();
     adoption();
+    hostRegistration();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
