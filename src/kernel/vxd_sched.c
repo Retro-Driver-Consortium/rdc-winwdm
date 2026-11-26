@@ -833,6 +833,7 @@ static NTSTATUS NTAPI psTerminateSystemThread(NTSTATUS status)
     return STATUS_SUCCESS;
 }
 
+PVOID WkSchedSelf(VOID) { return self(); }
 static PKTHREAD NTAPI keGetCurrentThread(VOID) { return (PKTHREAD)self(); }
 static HANDLE NTAPI psGetCurrentThreadId(VOID) { return (HANDLE)self(); }
 static HANDLE NTAPI psGetCurrentProcessId(VOID) { return (HANDLE)4; }

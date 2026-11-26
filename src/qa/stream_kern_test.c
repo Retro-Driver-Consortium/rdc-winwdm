@@ -2102,6 +2102,47 @@ static void formatRace(void)
     finish(&r.X, "format: get and set on two threads");
 }
 
+/* A pin's data format set when the copy the class caches cannot be allocated: the set fails with
+ * STATUS_INSUFFICIENT_RESOURCES and the minidriver is not sent SRB_SET_DATA_FORMAT, so the format cached, and what a get
+ * gives, stays the one it accepted last (record 0033, section 3.6). The larger format's size is one no other allocation
+ * of the path has, so only the copy's allocation fails. */
+typedef struct { KSDATAFORMAT F; unsigned char Extra[36]; } BIGFORMAT;
+
+static void formatAllocFails(void)
+{
+    RIG r;
+    KSPROPERTY p;
+    KSDATAFORMAT f1, g;
+    BIGFORMAT f2;
+    PIRP irp;
+    NTSTATUS st;
+    rigUp(&r, 1, 0);
+    memset(&f1, 0, sizeof(f1)); f1.FormatSize = sizeof(f1); f1.SampleSize = 77;
+    irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_SET, &p, &f1);
+    CHECK(sendNow(r.X.Fdo, irp) == STATUS_SUCCESS);
+    K_FreeIrp(irp);
+    CHECK(countCmd(WKS_SRB_SET_DATA_FORMAT) == 1 && pinOf(r.Pin)->Format->SampleSize == 77);
+    memset(&f2, 0, sizeof(f2)); f2.F.FormatSize = sizeof(f2); f2.F.SampleSize = 88;
+    irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_SET, &p, &f2.F);
+    irp->Stack[1].Parameters.DeviceIoControl.OutputBufferLength = sizeof(f2);
+    K_FailAllocBytes = sizeof(f2);
+    st = sendNow(r.X.Fdo, irp);
+    K_FreeIrp(irp);
+    CHECK(K_FailAllocBytes == 0);                       /* the copy's allocation was the one failed */
+    CHECK(st == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(countCmd(WKS_SRB_SET_DATA_FORMAT) == 1);
+    CHECK(pinOf(r.Pin)->Format->SampleSize == 77 && pinOf(r.Pin)->Format->FormatSize == sizeof(f1));
+    memset(&g, 0, sizeof(g));
+    irp = sendPinFormat(r.Pin, KSPROPERTY_TYPE_GET, &p, &g);
+    CHECK(sendNow(r.X.Fdo, irp) == STATUS_SUCCESS);
+    K_FreeIrp(irp);
+    CHECK(g.SampleSize == 77 && g.FormatSize == sizeof(g));
+    cleanupAndClose(&r.X, r.Pin);
+    closeFile(&r.X, r.Filter);
+    removeDev(&r.X);
+    finish(&r.X, "format: set whose copy cannot be allocated");
+}
+
 /* Reads and writes: their checks, the MDL chain, the mapping, the copies. */
 typedef struct {
     KSSTREAM_HEADER H[2];
@@ -2316,6 +2357,7 @@ static const CASE cases[] = {
     { "staleTimer", staleTimer }, { "power", power }, { "dataPath", dataPath }, { "lowerDriver", lowerDriver },
     { "createVsRemoval", createVsRemoval }, { "powerVsRemoval", powerVsRemoval },
     { "powerDispatchVsRemoval", powerDispatchVsRemoval }, { "formatRace", formatRace },
+    { "formatAllocFails", formatAllocFails },
 };
 
 int main(int argc, char **argv)

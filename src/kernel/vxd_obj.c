@@ -321,6 +321,90 @@ PDEVICE_OBJECT WkNameResolve(PCUNICODE_STRING name)
 }
 
 /* ------------------------------------------------------------------ */
+/* Symbolic link objects (WDM 1.20's open and query)                   */
+/* ------------------------------------------------------------------ */
+
+#ifndef STATUS_BUFFER_TOO_SMALL
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
+#endif
+
+/* A link of the flat name space opened by its name: an object of its own
+ * holding the target as it was at the open, so that it stays while the
+ * handle does, as NT's link object does once its name is deleted. */
+typedef struct {
+    UNICODE_STRING Target;             /* terminated: MaximumLength is Length + 2 */
+} WK_LINK_OBJECT;
+
+static VOID removeLink(PVOID body) { WkPoolFree(((WK_LINK_OBJECT *)body)->Target.Buffer); }
+
+static NTSTATUS NTAPI zwOpenSymbolicLinkObject(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    UNICODE_STRING name;
+    UCHAR kind;
+    PVOID value;
+    WK_LINK_OBJECT *link;
+    NTSTATUS status;
+    (void)access;
+    if (!handle) return STATUS_INVALID_PARAMETER;
+    *handle = NULL;
+    status = WkNameForObject(attributes, &name, &kind, &value);
+    if (!NT_SUCCESS(status)) return status;
+    if (!name.Buffer) return STATUS_OBJECT_NAME_INVALID;
+    WkPoolFree(name.Buffer);
+    if (!kind) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (kind != WK_NAME_LINK) return STATUS_OBJECT_TYPE_MISMATCH;
+    link = WkObjectCreate(sizeof(*link), WK_OBJECT_LINK, removeLink);
+    if (!link) return STATUS_INSUFFICIENT_RESOURCES;
+    link->Target.Buffer = NULL;
+    if (!copyName((PCUNICODE_STRING)value, &link->Target)) {
+        WkObjectDereference(link);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)link);
+    if (!*handle) {
+        WkObjectDereference(link);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* NT's rule (ReactOS 0.4.16's ob/oblink.c read for it: facts only): with
+ * ReturnedLength the target's terminator is copied too and must fit, without
+ * it the characters alone; ReturnedLength is the length with the terminator,
+ * given whether or not the buffer was big enough. */
+static NTSTATUS NTAPI zwQuerySymbolicLinkObject(HANDLE handle, PUNICODE_STRING target, PULONG returned)
+{
+    ULONG_PTR value;
+    WK_LINK_OBJECT *link;
+    USHORT used, i;
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value)) return STATUS_INVALID_HANDLE;
+    if (!WkObjectIs((PVOID)value, WK_OBJECT_LINK)) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (!target) return STATUS_INVALID_PARAMETER;
+    link = (WK_LINK_OBJECT *)value;
+    used = returned ? link->Target.MaximumLength : link->Target.Length;
+    if (used <= target->MaximumLength) {
+        for (i = 0; i < used / sizeof(WCHAR); ++i) target->Buffer[i] = link->Target.Buffer[i];
+        target->Length = link->Target.Length;
+    } else status = STATUS_BUFFER_TOO_SMALL;
+    if (returned) *returned = link->Target.MaximumLength;
+    return status;
+}
+
+/* No object of these systems has security: no descriptor and nothing
+ * allocated, NT's answer for an object without one (ReactOS 0.4.16's
+ * ob/obsecure.c read for it: facts only). */
+static NTSTATUS NTAPI obGetObjectSecurity(PVOID object, PVOID *descriptor, PBOOLEAN allocated)
+{
+    (void)object;
+    *descriptor = NULL;
+    *allocated = FALSE;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI obReleaseObjectSecurity(PVOID descriptor, BOOLEAN allocated) { (void)descriptor; (void)allocated; }
+
+/* ------------------------------------------------------------------ */
 /* Directory objects                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -852,7 +936,95 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
     WkPlatDebug(text);
 }
 
-/* NT stops here; so does the VxD, with the code on the debug port. */
+/* Bug check callbacks (WDM 1.20's KeRegisterBugCheckCallback and its
+ * removal; NT 3.5 and later export them): a list of the drivers' records,
+ * walked by KeBugCheckEx after its line, before it stops. The record is the
+ * DDK's KBUGCHECK_CALLBACK_RECORD (ntddk.h of the Windows 2000 DDK: facts
+ * only), in the driver's memory; its checksum, the sum of the routine, the
+ * buffer, the length and the component, is checked before a call, so that a
+ * record overwritten since is passed over, and a list whose links are broken
+ * is left there. */
+typedef VOID (NTAPI *WK_BUGCHECK_ROUTINE)(PVOID buffer, ULONG length);
+typedef struct {
+    LIST_ENTRY Entry;
+    WK_BUGCHECK_ROUTINE CallbackRoutine;
+    PVOID Buffer;
+    ULONG Length;
+    PUCHAR Component;
+    ULONG_PTR Checksum;
+    UCHAR State;
+} WK_BUGCHECK_RECORD;
+#define WK_BUFFER_EMPTY    0
+#define WK_BUFFER_INSERTED 1
+#define WK_BUFFER_STARTED  2
+#define WK_BUFFER_FINISHED 3
+
+static LIST_ENTRY bugCheckRecords = { &bugCheckRecords, &bugCheckRecords };
+
+static ULONG_PTR bugCheckSum(const WK_BUGCHECK_RECORD *record)
+{
+    return (ULONG_PTR)record->CallbackRoutine + (ULONG_PTR)record->Buffer + (ULONG_PTR)record->Length +
+           (ULONG_PTR)record->Component;
+}
+
+static BOOLEAN NTAPI keRegisterBugCheckCallback(WK_BUGCHECK_RECORD *record, WK_BUGCHECK_ROUTINE routine,
+    PVOID buffer, ULONG length, PUCHAR component)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN done = FALSE;
+    /* KeInitializeCallbackRecord leaves it empty; one inserted already is not
+     * inserted twice. */
+    if (record->State == WK_BUFFER_EMPTY) {
+        record->CallbackRoutine = routine;
+        record->Buffer = buffer;
+        record->Length = length;
+        record->Component = component;
+        record->Checksum = bugCheckSum(record);
+        record->State = WK_BUFFER_INSERTED;
+        record->Entry.Flink = &bugCheckRecords;
+        record->Entry.Blink = bugCheckRecords.Blink;
+        bugCheckRecords.Blink->Flink = &record->Entry;
+        bugCheckRecords.Blink = &record->Entry;
+        done = TRUE;
+    }
+    WkPlatRestore(token);
+    return done;
+}
+
+static BOOLEAN NTAPI keDeregisterBugCheckCallback(WK_BUGCHECK_RECORD *record)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN done = FALSE;
+    if (record->State == WK_BUFFER_INSERTED) {
+        record->Entry.Blink->Flink = record->Entry.Flink;
+        record->Entry.Flink->Blink = record->Entry.Blink;
+        record->State = WK_BUFFER_EMPTY;
+        done = TRUE;
+    }
+    WkPlatRestore(token);
+    return done;
+}
+
+/* With interrupts masked, as HIGH_LEVEL is on NT. A routine that faults is
+ * not caught here: its record stays started, and the machine stops in it. */
+static VOID bugCheckCallbacks(VOID)
+{
+    PLIST_ENTRY at = bugCheckRecords.Flink, last = &bugCheckRecords;
+    while (at != &bugCheckRecords) {
+        WK_BUGCHECK_RECORD *record = (WK_BUGCHECK_RECORD *)at;    /* Entry is first */
+        if (record->Entry.Blink != last) return;
+        if (record->State == WK_BUFFER_INSERTED && record->Checksum == bugCheckSum(record)) {
+            record->State = WK_BUFFER_STARTED;
+            record->CallbackRoutine(record->Buffer, record->Length);
+            record->State = WK_BUFFER_FINISHED;
+        }
+        last = at;
+        at = at->Flink;
+    }
+}
+
+/* NT stops here; so does the VxD, with the code on the debug port, after the
+ * drivers' bug check callbacks. */
 static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR p3, ULONG_PTR p4)
 {
     char line[96];
@@ -867,14 +1039,43 @@ static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR
     put(&out, '\r'); put(&out, '\n');
     line[out.Used] = 0;
     WkPlatDebug(line);
+    {
+        ULONG token = WkPlatDisable();
+        bugCheckCallbacks();
 #ifndef WK_HOST_TEST
-    for (;;) ;
+        for (;;) ;
 #endif
+        WkPlatRestore(token);
+    }
 }
 
 static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
 
 static const CCHAR numberProcessors = 1;
+/* The one processor's bit. */
+static ULONG_PTR NTAPI keQueryActiveProcessors(VOID) { return 1; }
+
+/* A hard error a driver would have shown the user: no message box is put
+ * up from here and nothing waits for one. The status and the text go to
+ * the debug port, and the answer is FALSE, NT's for a hard error that was
+ * not queued for display. */
+static BOOLEAN NTAPI ioRaiseInformationalHardError(NTSTATUS status, PUNICODE_STRING text, PVOID thread)
+{
+    char line[160];
+    WK_OUT out;
+    (void)thread;
+    out.Buffer = line; out.Used = 0; out.Size = sizeof(line);
+    putString(&out, "WINWDM: hard error ", NULL, 0, FALSE, -1, FALSE, 0);
+    putNumber(&out, (ULONG)status, 16, FALSE, TRUE, FALSE, '0', 8);
+    if (text && text->Buffer && text->Length) {
+        put(&out, ' ');
+        putString(&out, NULL, text->Buffer, text->Length / sizeof(WCHAR), TRUE, 120, FALSE, 0);
+    }
+    put(&out, '\r'); put(&out, '\n');
+    line[out.Used] = 0;
+    WkPlatDebug(line);
+    return FALSE;
+}
 
 const WK_EXPORT WkObjectExports[] = {
     { "ObfReferenceObject", (PVOID)obfReferenceObject },
@@ -885,6 +1086,10 @@ const WK_EXPORT WkObjectExports[] = {
     { "ZwClose", (PVOID)zwClose },
     { "ZwCreateDirectoryObject", (PVOID)zwCreateDirectoryObject },
     { "ZwMakeTemporaryObject", (PVOID)zwMakeTemporaryObject },
+    { "ZwOpenSymbolicLinkObject", (PVOID)zwOpenSymbolicLinkObject },
+    { "ZwQuerySymbolicLinkObject", (PVOID)zwQuerySymbolicLinkObject },
+    { "ObGetObjectSecurity", (PVOID)obGetObjectSecurity },
+    { "ObReleaseObjectSecurity", (PVOID)obReleaseObjectSecurity },
     { "NtClose", (PVOID)zwClose },
     { "ExCreateCallback", (PVOID)exCreateCallback },
     { "ExRegisterCallback", (PVOID)exRegisterCallback },
@@ -896,6 +1101,10 @@ const WK_EXPORT WkObjectExports[] = {
     { "RtlAssert", (PVOID)rtlAssert },
     { "KeBugCheckEx", (PVOID)keBugCheckEx },
     { "KeBugCheck", (PVOID)keBugCheck },
+    { "KeRegisterBugCheckCallback", (PVOID)keRegisterBugCheckCallback },
+    { "KeDeregisterBugCheckCallback", (PVOID)keDeregisterBugCheckCallback },
     { "KeNumberProcessors", (PVOID)&numberProcessors },
+    { "KeQueryActiveProcessors", (PVOID)keQueryActiveProcessors },
+    { "IoRaiseInformationalHardError", (PVOID)ioRaiseInformationalHardError },
     { NULL, NULL }
 };

@@ -163,3 +163,14 @@ What the figures say for the release question, not as a decision (it is the main
 Design record 0030, section 3.4e, takes of NDIS 5.1 what the vendor images of its section 3.4d's measure use: `WKNDIS.SYS` exports `NdisGetVersion`, which answers 5.0 on every system, and `NdisMRegisterMiniport` takes 5.1's characteristics and calls their `PnPEventNotifyHandler` as NDIS 5.1 does, the cancel and shutdown handlers kept and never called. Of the 22 names of section 5, `NdisGetVersion` is supplied and 21 are not; `ndis51-new.csv` and `demand.csv` were updated in place, its rows reading `supplied`. The host reports NDIS 5.0, not 5.1; the level stays the target of release 2.
 
 Read again with each `NDIS.SYS` name the host lacks classed by the libraries that carry it (record 0030, section 2) rather than by name, the measure shows what section 6 did not separate: of the images importing `NdisGetVersion`, all but three Windows XP builds of Realtek's USB wireless driver also import names of NDIS 6, and `NdisMGetBusData`, `NdisMSetBusData` and `NdisMDeregisterScatterGatherDma`, which the measure of record 0030, section 3.4d, had left among the 5.x names, are in no XP library and imported only by NDIS 6 miniports. The images that now resolve whole are in `docs/testing/ndis-host.md`, section 9.
+
+## 11. Update: the moderate names
+
+`docs/testing/wdm-120-moderate-names.md` closes 15 of the VMM backend's 32 moderate names (the 22 of section 4 and the 10 that section 9's work reclassed there) on `WINWDM.386`, names only and host-tested, and none of the driver host's 14; its section 4 says why each name left stays (roadmap questions 368 to 371). The two lists `wdm120-surface.csv` and `wdm120-new.csv` were updated in place as for section 9; `demand.csv` has no row for any of them. The gap of the 112 names now stands:
+
+| Backend | Supplied | Missing | Trivial | Moderate | Hard |
+|---|---|---|---|---|---|
+| `WINWDM.386`, second stage | 88 | 24 | 0 | 17 | 7 |
+| Driver host (union of the four releases) | 88 | 24 | 0 | 14 | 10 |
+
+The same work supplies a few names outside the 1.20 library, which are in none of these lists: the contiguous memory SpecifyCache pair that the drivers import, and seven names WDMEX supplies (that record's section 2). The measurement above is kept as it was. No host reports WDM 1.20.

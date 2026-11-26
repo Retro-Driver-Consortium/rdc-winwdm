@@ -416,6 +416,49 @@ static void wdm120(void)
     CHECK(CALL(HASH, "RtlHashUnicodeString")(&s, 1, 0, NULL) == (int32_t)0xc000000d);
 }
 
+/* The three exact security descriptor routines: made empty, a DACL set and
+ * taken away, the length of an absolute and of a self-relative descriptor
+ * with its parts rounded to 4 bytes. */
+typedef struct { uint8_t Revision, Sbz1; uint16_t Control; void *Owner, *Group, *Sacl, *Dacl; } T_SD;
+typedef struct { uint8_t Revision, Sbz1; uint16_t Control; uint32_t Owner, Group, Sacl, Dacl; } T_SDR;
+typedef int32_t (*SD_CREATE)(T_SD *, uint32_t);
+typedef uint32_t (*SD_LENGTH)(const void *);
+typedef int32_t (*SD_SET_DACL)(T_SD *, uint8_t, void *, uint8_t);
+static void securityDescriptors(void)
+{
+    static uint8_t sid1[12] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };              /* S-1-5-18: 12 bytes */
+    static uint8_t sid2[16] = { 1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0 };  /* 16 bytes */
+    static uint16_t acl[5] = { 2, 10, 0, 0, 0 };                                      /* AclSize 10: rounded to 12 */
+    uint8_t rel[64];
+    T_SD sd;
+    T_SDR r;
+    memset(&sd, 0x55, sizeof(sd));
+    CHECK(CALL(SD_CREATE, "RtlCreateSecurityDescriptor")(&sd, 2) == (int32_t)0xc0000058);
+    CHECK(CALL(SD_CREATE, "RtlCreateSecurityDescriptor")(&sd, 1) == 0 && sd.Revision == 1 && !sd.Control &&
+          !sd.Owner && !sd.Group && !sd.Sacl && !sd.Dacl && !sd.Sbz1);
+    CHECK(CALL(SD_LENGTH, "RtlLengthSecurityDescriptor")(&sd) == sizeof(T_SD));
+    CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")(&sd, 1, acl, 1) == 0 && sd.Dacl == acl && sd.Control == (4 | 8));
+    CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")(&sd, 1, acl, 0) == 0 && sd.Control == 4);
+    sd.Owner = sid1;
+    sd.Group = sid2;
+    sd.Sacl = acl;                                     /* not present: not counted */
+    CHECK(CALL(SD_LENGTH, "RtlLengthSecurityDescriptor")(&sd) == sizeof(T_SD) + 12 + 16 + 12);
+    sd.Control |= 0x10;
+    CHECK(CALL(SD_LENGTH, "RtlLengthSecurityDescriptor")(&sd) == sizeof(T_SD) + 12 + 16 + 12 + 12);
+    CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")(&sd, 0, NULL, 0) == 0 && sd.Control == 0x10 && sd.Dacl == acl);
+    CHECK(CALL(SD_LENGTH, "RtlLengthSecurityDescriptor")(&sd) == sizeof(T_SD) + 12 + 16 + 12);
+    sd.Revision = 2;
+    CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")(&sd, 1, acl, 0) == (int32_t)0xc0000058);
+    /* Self-relative: offsets from the start, 0 for none; refused for a DACL set. */
+    memset(rel, 0, sizeof(rel));
+    r.Revision = 1; r.Sbz1 = 0; r.Control = 0x8000 | 4; r.Owner = 20; r.Group = 0; r.Sacl = 0; r.Dacl = 32;
+    memcpy(rel, &r, sizeof(r));
+    memcpy(rel + 20, sid1, sizeof(sid1));
+    memcpy(rel + 32, acl, sizeof(acl));
+    CHECK(CALL(SD_LENGTH, "RtlLengthSecurityDescriptor")(rel) == 20 + 12 + 12);
+    CHECK(CALL(SD_SET_DACL, "RtlSetDaclSecurityDescriptor")((T_SD *)rel, 1, acl, 0) == (int32_t)0xc0000079);
+}
+
 int main(void)
 {
     const WK_RTL_EXPORT *a, *b;
@@ -428,8 +471,9 @@ int main(void)
     interlocked();
     rtl();
     wdm120();
+    securityDescriptors();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, "
-           "64-bit arithmetic, times and GUIDs.\n", checks);
+           "64-bit arithmetic, times and GUIDs, the exact security descriptor routines.\n", checks);
     return 0;
 }

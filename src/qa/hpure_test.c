@@ -359,7 +359,21 @@ int main(void)
     CHECK(WhClassSource(0, 1, 0x04) == WH_CLASS_MEDIA);
     CHECK(WhClassSource(0, 1, 0x0c) == WH_CLASS_NONE && WhClassSource(0, 1, 0x06) == WH_CLASS_NONE);
     CHECK(WhClassSource(0, 0, 0x04) == WH_CLASS_NONE && WhClassSource(0, 0, 0x00) == WH_CLASS_NONE);
+    /* MmAllocateContiguousMemorySpecifyCache's limits on the host: the lowest
+     * address, a boundary window, none for a boundary of 0 or of 4 GB and
+     * more, a boundary not a power of two refused. */
+    CHECK(WhContiguousFits(0x100000, 0x2000, 0, 0));
+    CHECK(WhContiguousFits(0x100000, 0x2000, 0x100000, 0));
+    CHECK(!WhContiguousFits(0xff000, 0x2000, 0x100000, 0));
+    CHECK(WhContiguousFits(0x10000, 0x10000, 0, 0x10000));
+    CHECK(!WhContiguousFits(0x10000, 0x10001, 0, 0x10000));
+    CHECK(!WhContiguousFits(0x1f000, 0x2000, 0, 0x10000));
+    CHECK(WhContiguousFits(0x1e000, 0x2000, 0, 0x20000));
+    CHECK(WhContiguousFits(0xfff000, 0x2000, 0, 0x100000000ULL));
+    CHECK(!WhContiguousFits(0x10000, 0x1000, 0, 0x3000));
+    CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
+    CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary.\n", checks);
     return 0;
 }

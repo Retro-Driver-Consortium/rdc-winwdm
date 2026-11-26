@@ -70,6 +70,7 @@ ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!MmAllocateContiguousMemory
 ntoskrnl.exe!MmBuildMdlForNonPagedPool
 ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmGetPhysicalAddress
 ntoskrnl.exe!MmIsAddressValid
 ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!MmProbeAndLockPages
