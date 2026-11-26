@@ -1,9 +1,14 @@
 ; WKNWPAP.INF: the supplicant's door on Windows 2000, WKNWPAP.SYS, an NDIS
 ; 5.0 protocol driver the user adds and binds through Network and Dial-up
 ; Connections from the kit's NDIS folder (design record 0036, sections 3.3
-; and 3.13; question 490). Class NetTrans, bound below to every 802.3
-; adapter; the door itself keeps only adapters that answer an 802.11 OID.
-; The strings are drafts for the maintainers.
+; and 3.13; question 490). Class NetTrans, bound below to every NDIS 5
+; adapter (LowerRange ndis5 matches the adapters' UpperRange ndis5, so the
+; binding engine binds the door to each); the door itself keeps only
+; adapters that answer an 802.11 OID. The service section carries the .ndi
+; suffix of the install section, the NetTrans CoServices value names the
+; service, and the SourceDisks sections name the kit's NDIS folder as the
+; source, since the INF is not distributed with Windows 2000. The strings
+; are drafts for the maintainers.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -29,16 +34,15 @@ CopyFiles = WKNWPAP.CopyFiles
 
 [WKNWPAP.ndi.reg]
 HKR, Ndi, Service, 0, "WKNWPAP"
+HKR, Ndi, CoServices, 0x00010000, "WKNWPAP"
 HKR, Ndi, HelpText, 0, %WKNWPAP.Help%
-HKR, Ndi\Interfaces, DefLower, 0, "ethernet"
-HKR, Ndi\Interfaces, DefUpper, 0, "noupper"
-HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+HKR, Ndi\Interfaces, LowerRange, 0, "ndis5"
 HKR, Ndi\Interfaces, UpperRange, 0, "noupper"
 
 [WKNWPAP.CopyFiles]
 WKNWPAP.SYS
 
-[WKNWPAP.Services]
+[WKNWPAP.ndi.Services]
 AddService = WKNWPAP, 2, WKNWPAP.Service
 
 [WKNWPAP.Service]
@@ -48,6 +52,12 @@ StartType    = 3
 ErrorControl = 1
 ServiceBinary = %12%\WKNWPAP.SYS
 
+[SourceDisksNames]
+1 = %WKNWPAP.Disk%,,0
+
+[SourceDisksFiles]
+WKNWPAP.SYS = 1
+
 [DestinationDirs]
 WKNWPAP.CopyFiles = 12
 
@@ -55,3 +65,4 @@ WKNWPAP.CopyFiles = 12
 RDC = "Retro Driver Consortium"
 WKNWPAP.Desc = "WINWDM WPA supplicant door"
 WKNWPAP.Help = "The door the WINWDM WPA supplicant reaches a wireless adapter through. Bind it to the wireless adapter."
+WKNWPAP.Disk = "WINWDM NDIS"
