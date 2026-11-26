@@ -9,6 +9,7 @@
 #include "hpure.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
+#include "../kernel/wdmsd.h"
 
 /* ------------------------------------------------------------------ */
 /* Hooks of the portable routines                                      */
@@ -31,6 +32,31 @@ KIRQL WkSvcLock(VOID)
     return old;
 }
 VOID WkSvcUnlock(KIRQL old) { KeReleaseSpinLock(&svcLock, old); }
+
+/* The security descriptor cache's memory and lock (kernel/wdmsd.c):
+ * nonpaged pool, and a fast mutex of the host's, made ready once by the
+ * first caller while any other waits for it (sdState 0, 1 being made, 2
+ * ready); the cache is used at PASSIVE_LEVEL only. */
+static FAST_MUTEX sdMutex;
+static volatile LONG sdState;
+void *WkSdAllocate(unsigned long bytes) { return ExAllocatePool(NonPagedPool, bytes); }
+void WkSdFree(void *block) { ExFreePool(block); }
+void WkSdLock(void)
+{
+    if (WK_LOAD(&sdState) != 2) {
+        if (WK_CMPXCHG(&sdState, 1, 0) == 0) {
+            sdMutex.Count = 1;
+            sdMutex.Owner = NULL;
+            sdMutex.Contention = 0;
+            KeInitializeEvent(&sdMutex.Event, SynchronizationEvent, FALSE);
+            WK_STORE(&sdState, 2);
+        } else {
+            while (WK_LOAD(&sdState) != 2) WkCcPause();
+        }
+    }
+    WhExAcquireFastMutex(&sdMutex);
+}
+void WkSdUnlock(void) { WhExReleaseFastMutex(&sdMutex); }
 
 void WkRtlPureCall(void) { KeBugCheckEx(0x1e /* KMODE_EXCEPTION_NOT_HANDLED */, 0, 0, 0, 0); }
 
@@ -294,6 +320,274 @@ static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, M
 }
 
 /* ------------------------------------------------------------------ */
+/* WDM 1.20's MDLs (design record 0040, section 4.4)                   */
+/* ------------------------------------------------------------------ */
+
+/* The records of MmAdvanceMdl and of the pages for an MDL, each list under
+ * one spin lock. */
+static KSPIN_LOCK mdlLock;             /* zero is free */
+static WH_ADVANCED *advanced;
+static WH_PAGES_RECORD *pagesRecords;
+
+static WH_SPAN spanOf(PMDL mdl)
+{
+    WH_SPAN s;
+    s.StartVa = (unsigned char *)mdl->StartVa;
+    s.ByteOffset = mdl->ByteOffset;
+    s.ByteCount = mdl->ByteCount;
+    s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
+    return s;
+}
+
+static VOID spanTo(PMDL mdl, const WH_SPAN *s)
+{
+    mdl->StartVa = s->StartVa;
+    mdl->ByteOffset = s->ByteOffset;
+    mdl->ByteCount = s->ByteCount;
+    mdl->MappedSystemVa = s->MappedVa;
+}
+
+static ULONG spanPagesOf(const WH_SPAN *s)
+{
+    return s->ByteCount ? (s->ByteOffset + s->ByteCount + PAGE_SIZE - 1) >> PAGE_SHIFT : 0;
+}
+
+/* The record of mdl as it is now, or NULL; taken off its list when take. */
+static WH_ADVANCED *advancedOf(PMDL mdl, BOOLEAN take)
+{
+    WH_SPAN now = spanOf(mdl);
+    WH_ADVANCED *a;
+    KIRQL old;
+    KeAcquireSpinLock(&mdlLock, &old);
+    a = WhAdvancedFind(advanced, mdl, &now);
+    if (a && take) WhAdvancedUnlink(&advanced, a);
+    KeReleaseSpinLock(&mdlLock, old);
+    return a;
+}
+
+static BOOLEAN pagesOfMdl(PMDL mdl)
+{
+    BOOLEAN found;
+    KIRQL old;
+    KeAcquireSpinLock(&mdlLock, &old);
+    found = WhPagesRecordFind(pagesRecords, mdl) != NULL;
+    KeReleaseSpinLock(&mdlLock, old);
+    return found;
+}
+
+/* MmAdvanceMdl (XP wdm.h, 9657): section 3.6's routine, but for the
+ * unlock. NT 3.1 to 4.0's DDK documents no way for a driver to unlock some
+ * of an MDL's pages (MmUnlockPages takes an MDL whose pages the system
+ * locked), so the pages passed stay locked until the final unlock (question
+ * 433, partial against the contract's immediate unlock): the MDL as it was
+ * is recorded at its first advance, for one whose pages MmProbeAndLockPages
+ * locked or that is mapped, and the host's MmUnlockPages, MmUnmapLockedPages
+ * and IoFreeMdl, bound for hosted images (hexport.c), put it back before
+ * calling the system's. The limit: an MDL the I/O manager unlocks itself at
+ * an IRP's completion is unlocked by its span then, the pages passed left
+ * locked. */
+static NTSTATUS NTAPI mmAdvanceMdl(PMDL mdl, ULONG bytes)
+{
+    WH_SPAN s = spanOf(mdl);
+    WH_ADVANCED *a;
+    BOOLEAN probed = (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
+        !pagesOfMdl(mdl);
+    KIRQL old;
+    if (bytes > mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
+    a = advancedOf(mdl, FALSE);
+    if (!a && (probed || (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))) {
+        ULONG pages = spanPagesOf(&s), i;
+        a = ExAllocatePool(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(unsigned long));
+        if (!a) return STATUS_INSUFFICIENT_RESOURCES;
+        a->Mdl = mdl;
+        a->Original = s;
+        if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Original.MappedVa = NULL;
+        a->Pages = pages;
+        for (i = 0; i < pages; ++i) a->Frames[i] = MmGetMdlPfnArray(mdl)[i];
+        a->Now = s;
+        KeAcquireSpinLock(&mdlLock, &old);
+        a->Next = advanced;
+        advanced = a;
+        KeReleaseSpinLock(&mdlLock, old);
+    }
+    WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes,
+        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
+    spanTo(mdl, &s);
+    if (a) {
+        KeAcquireSpinLock(&mdlLock, &old);
+        a->Now = s;
+        KeReleaseSpinLock(&mdlLock, old);
+    }
+    return STATUS_SUCCESS;
+}
+
+/* The mapping of an advanced MDL: one the record holds (made before the
+ * advance) unmapped with the MDL put back, which is then advanced again;
+ * one made after it, by the span it has. */
+static VOID unmapAdvanced(PMDL mdl, WH_ADVANCED *a)
+{
+    WH_SPAN s;
+    KIRQL old;
+    if (!a->Original.MappedVa) {
+        MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
+        return;
+    }
+    {
+        ULONG bytes = WhAdvancedBytes(a);
+        WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+        spanTo(mdl, &s);
+        MmUnmapLockedPages(a->Original.MappedVa, mdl);
+        s = spanOf(mdl);
+        WhSpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
+        spanTo(mdl, &s);
+        KeAcquireSpinLock(&mdlLock, &old);
+        a->Original.MappedVa = NULL;
+        a->Now = s;
+        KeReleaseSpinLock(&mdlLock, old);
+    }
+}
+
+static VOID NTAPI mmUnmapLockedPages(PVOID base, PMDL mdl)
+{
+    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    if (a && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && base == mdl->MappedSystemVa) unmapAdvanced(mdl, a);
+    else MmUnmapLockedPages(base, mdl);
+}
+
+static VOID NTAPI mmUnlockPages(PMDL mdl)
+{
+    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    WH_SPAN s;
+    if (a) {
+        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) unmapAdvanced(mdl, a);
+        a = advancedOf(mdl, TRUE);
+        if (a) {
+            WhAdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+            s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
+            spanTo(mdl, &s);
+            ExFreePool(a);
+        }
+    }
+    MmUnlockPages(mdl);
+}
+
+static VOID NTAPI ioFreeMdl(PMDL mdl)
+{
+    WH_ADVANCED *a = advancedOf(mdl, FALSE);
+    if (a) {
+        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) unmapAdvanced(mdl, a);
+        a = advancedOf(mdl, TRUE);
+        if (a) ExFreePool(a);
+    }
+    IoFreeMdl(mdl);
+}
+
+/* MmAllocatePagesForMdl, MmFreePagesFromMdl (XP wdm.h, 9748, 9757): none of
+ * NT 3.1 to 4.0 has them. The pages by WhPagesTake (hpure.h) over
+ * MmAllocateContiguousMemory with each range's highest address and
+ * MmGetPhysicalAddress (11218), the ranges, SkipBytes, the 4 GB cut and the
+ * overflow rules as on the VMM backend (kernel/wdmpages.h); a call above
+ * APC_LEVEL refused with NULL, the XP limit, since the host's allocator is
+ * not documented for a higher one. The MDL from nonpaged pool with the
+ * frames and MDL_PAGES_LOCKED, no address, fewer bytes than asked when the
+ * ranges run out; the pages' addresses in the table the free walks. The
+ * pages are mapped once already, where XP's are not (inference from
+ * ReactOS's MiNotMapped); question 441. */
+static PVOID pageAllocate(PVOID context, WK_U64 highest)
+{
+    PHYSICAL_ADDRESS h;
+    (void)context;
+    h.QuadPart = (LONGLONG)highest;
+    return MmAllocateContiguousMemory(PAGE_SIZE, h);
+}
+static WK_U64 pagePhysical(PVOID context, PVOID page)
+{
+    (void)context;
+    return (WK_U64)MmGetPhysicalAddress(page).QuadPart;
+}
+static VOID pageFree(PVOID context, PVOID page)
+{
+    (void)context;
+    MmFreeContiguousMemory(page);
+}
+static const WH_PAGES_OPS pageOps = { NULL, pageAllocate, pagePhysical, pageFree };
+
+#define WH_PAGES_MDL_MAX ((0x7fffUL - sizeof(MDL)) / sizeof(PFN_NUMBER))
+
+static PMDL NTAPI mmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T total)
+{
+    WK_PAGE_RANGES ranges;
+    WH_PAGES_RECORD *record;
+    PMDL mdl;
+    ULONG want, taken;
+    KIRQL old;
+    if (!WhPagesIrqlServed(KeGetCurrentIrql())) return NULL;
+    if (!total || !WkPageRangesStart(&ranges, (WK_U64)low.QuadPart, (WK_U64)high.QuadPart, (WK_U64)skip.QuadPart))
+        return NULL;
+    want = total > WH_PAGES_MDL_MAX * PAGE_SIZE ? (ULONG)WH_PAGES_MDL_MAX : (ULONG)((total + PAGE_SIZE - 1) >> PAGE_SHIFT);
+    mdl = ExAllocatePool(NonPagedPool, sizeof(MDL) + want * sizeof(PFN_NUMBER));
+    record = ExAllocatePool(NonPagedPool, sizeof(WH_PAGES_RECORD) + want * sizeof(PVOID));
+    if (!mdl || !record) {
+        if (mdl) ExFreePool(mdl);
+        if (record) ExFreePool(record);
+        return NULL;
+    }
+    taken = WhPagesTake(&pageOps, &ranges, want, (unsigned long *)MmGetMdlPfnArray(mdl), record->Pages);
+    if (!taken) {
+        ExFreePool(mdl);
+        ExFreePool(record);
+        return NULL;
+    }
+    mdl->Next = NULL;
+    mdl->Size = (CSHORT)(sizeof(MDL) + want * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->Process = NULL;
+    mdl->MappedSystemVa = NULL;
+    mdl->StartVa = NULL;
+    mdl->ByteCount = taken * PAGE_SIZE;
+    mdl->ByteOffset = 0;
+    record->Mdl = mdl;
+    record->Count = taken;
+    KeAcquireSpinLock(&mdlLock, &old);
+    WhPagesRecordPut(&pagesRecords, record);
+    KeReleaseSpinLock(&mdlLock, old);
+    return mdl;
+}
+
+static VOID NTAPI mmFreePagesFromMdl(PMDL mdl)
+{
+    WH_PAGES_RECORD *record;
+    ULONG i;
+    KIRQL old;
+    KeAcquireSpinLock(&mdlLock, &old);
+    record = WhPagesRecordTake(&pagesRecords, mdl);
+    KeReleaseSpinLock(&mdlLock, old);
+    if (!record) {
+        WhLog("host: MmFreePagesFromMdl of an MDL whose frames are not of the table\n");
+        return;
+    }
+    /* A mapping left over the pages would outlive them. */
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) mmUnmapLockedPages(mdl->MappedSystemVa, mdl);
+    {
+        WH_ADVANCED *a = advancedOf(mdl, TRUE);
+        if (a) ExFreePool(a);
+    }
+    /* Every page of the record, those an advance passed included. */
+    for (i = 0; i < record->Count; ++i) MmFreeContiguousMemory(record->Pages[i]);
+    ExFreePool(record);
+    mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+}
+
+/* The system's MDL routines a hosted image's imports are bound to the
+ * host's for (hexport.c), so that an advanced MDL is put back first. */
+const WH_EXPORT WhMdlOverride[] = {
+    { "MmUnlockPages", (PVOID)mmUnlockPages },
+    { "MmUnmapLockedPages", (PVOID)mmUnmapLockedPages },
+    { "IoFreeMdl", (PVOID)ioFreeMdl },
+    { NULL, NULL }
+};
+
+/* ------------------------------------------------------------------ */
 
 NTSTATUS NTAPI WhIoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key);
 
@@ -314,6 +608,9 @@ const WH_EXPORT WhKernelFallback5[] = {
     E("MmProbeAndLockProcessPages", mmProbeAndLockProcessPages),
     E("MmAllocateContiguousMemorySpecifyCache", mmAllocateContiguousMemorySpecifyCache),
     E("MmFreeContiguousMemorySpecifyCache", mmFreeContiguousMemorySpecifyCache),
+    E("MmAdvanceMdl", mmAdvanceMdl),
+    E("MmAllocatePagesForMdl", mmAllocatePagesForMdl),
+    E("MmFreePagesFromMdl", mmFreePagesFromMdl),
     E("IoOpenDeviceInterfaceRegistryKey", WhIoOpenDeviceInterfaceRegistryKey),
     E("ExEventObjectType", &anyType),
     E("ExSemaphoreObjectType", &anyType),
@@ -350,7 +647,8 @@ ULONG WhWdmSelfTest(void)
         "IoCsqInitialize", "IoCsqInsertIrp", "IoCsqRemoveIrp", "IoCsqRemoveNextIrp", "RtlInitializeBitMap", "RtlSetBit", "RtlTestBit",
         "RtlFindClearRuns", "IoWMIOpenBlock", "IoWMIQueryAllData", "ExAllocatePoolWithTagPriority", "IoReuseIrp",
         "MmIsVerifierEnabled", "RtlPrefetchMemoryNonTemporal", "MmAllocateContiguousMemorySpecifyCache",
-        "MmFreeContiguousMemorySpecifyCache", NULL
+        "MmFreeContiguousMemorySpecifyCache", "MmAdvanceMdl", "MmAllocatePagesForMdl", "MmFreePagesFromMdl",
+        "ObLogSecurityDescriptor", "RtlValidRelativeSecurityDescriptor", "RtlValidSecurityDescriptor", NULL
     };
     ULONG failures = 0, i, value = 5, first = 9, second = 9;
     KSPIN_LOCK lock = 0;

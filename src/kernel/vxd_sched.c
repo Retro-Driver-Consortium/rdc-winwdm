@@ -615,6 +615,9 @@ static VOID FASTCALL exReleaseFastMutex(PFAST_MUTEX mutex)
     WvKfLowerIrql(old);
 }
 
+VOID WvExAcquireFastMutex(PFAST_MUTEX mutex) { exAcquireFastMutex(mutex); }
+VOID WvExReleaseFastMutex(PFAST_MUTEX mutex) { exReleaseFastMutex(mutex); }
+
 static BOOLEAN FASTCALL exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;

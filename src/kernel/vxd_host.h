@@ -71,6 +71,9 @@ VOID WkPlatFree(PVOID address);
  * *handle frees them. */
 PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle);
 VOID WkPlatFreePages(ULONG handle);
+/* One locked page, zeroed, its frame from lowestPage to highestPage; its
+ * frame in *frame, *handle frees it by WkPlatFreePages. NULL when none. */
+PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PULONG frame);
 
 /* Make the pages a range touches present and lock them (page granular);
  * FALSE, with nothing left locked, when any page cannot be. Unlock gives
@@ -89,6 +92,15 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes);
  * none are left; WkPlatUnmapFrames gives the range back. */
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count);
 VOID WkPlatUnmapFrames(PVOID address, ULONG count);
+/* The parts of WkPlatMapFrames, for the reserved mappings (design record
+ * 0040, section 3.6): count pages of system address space reserved, NULL
+ * when none (and on VMM 3.x); frames committed at its start, FALSE with
+ * none left committed when one is refused; count pages taken out from its
+ * start; the range given back. */
+PVOID WkPlatReserve(ULONG count);
+BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count);
+VOID WkPlatDecommit(PVOID base, ULONG count);
+VOID WkPlatRelease(PVOID base);
 
 /* Port I/O of the given width in bytes (1, 2 or 4). */
 ULONG WkPlatPortRead(USHORT port, ULONG width);
@@ -212,6 +224,11 @@ BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2);
 VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
 KIRQL FASTCALL WvKfRaiseIrql(KIRQL irql);
 VOID FASTCALL WvKfLowerIrql(KIRQL irql);
+/* The backend's own fast mutex, for the portable code that needs a lock
+ * that blocks (the security descriptor cache, kernel/wdmsd.c). */
+struct _FAST_MUTEX;
+VOID WvExAcquireFastMutex(struct _FAST_MUTEX *mutex);
+VOID WvExReleaseFastMutex(struct _FAST_MUTEX *mutex);
 
 /* ------------------------------------------------------------------ */
 /* Objects, handles, names (vxd_obj.c)                                 */

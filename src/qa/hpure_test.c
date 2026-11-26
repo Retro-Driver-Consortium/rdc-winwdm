@@ -522,6 +522,163 @@ static void treeFields(void)
     CHECK(WK_DEVCAP_WORD(&c) == WK_DEVCAP_ALL && WK_DEVCAP_ALL == 0x3ff);
 }
 
+/* The ranges of MmAllocatePagesForMdl (kernel/wdmpages.h), both backends'. */
+static void pageRanges(void)
+{
+    WK_PAGE_RANGES r;
+    CHECK(!WkPageRangesStart(&r, 0, 0xffffffffULL, 0x800));           /* SkipBytes not page aligned */
+    CHECK(WkPageRangesStart(&r, 0x1800, 0x3fff, 0));                   /* the pages wholly inside */
+    CHECK(WkPageRangesNext(&r) && r.First == 2 && r.Last == 3 && !WkPageRangesNext(&r));
+    CHECK(WkPageRangesStart(&r, 0x500000, 0x500fff, 0x400000));        /* each the last moved up */
+    CHECK(WkPageRangesNext(&r) && r.First == 0x500 && r.Last == 0x500);
+    CHECK(WkPageRangesNext(&r) && r.First == 0x900 && r.Last == 0x900);
+    CHECK(WkPageRangesStart(&r, 0x100000000ULL, 0x1ffffffffULL, 0));  /* at 4 GB: none */
+    CHECK(!WkPageRangesNext(&r));
+    CHECK(WkPageRangesStart(&r, 0x2000000, 0x7fffffffffULL, 0));       /* cut at 4 GB */
+    CHECK(WkPageRangesNext(&r) && r.First == 0x2000 && r.Last == 0xfffff);
+    CHECK(WkPageRangesStart(&r, 0xfff00000ULL, 0xffffffffULL, 0x100000));   /* the next starts at 4 GB */
+    CHECK(WkPageRangesNext(&r) && r.Last == 0xfffff && !WkPageRangesNext(&r));
+    CHECK(WkPageRangesStart(&r, 0x5000, 0x5fff, 0xfffffffffffff000ULL));     /* a step that would overflow */
+    CHECK(WkPageRangesNext(&r) && r.First == 5 && !WkPageRangesNext(&r));
+    CHECK(WkPageRangesStart(&r, 0x1000, 0x1ffe, 0));                   /* no whole page */
+    CHECK(!WkPageRangesNext(&r));
+    CHECK(WkPageRangesStart(&r, 0x0, 0xffffffffffffffffULL, 0));
+    CHECK(WkPageRangesNext(&r) && r.First == 0 && r.Last == 0xfffff);
+}
+
+/* A model of MmAllocateContiguousMemory: its pages in the order it gives
+ * them, each filled before it is given, the highest address it was asked
+ * for, and what was given back. */
+typedef struct { unsigned long long Physical; int Used; unsigned char Bytes[4096]; } MODEL_PAGE;
+static MODEL_PAGE modelPages[6];
+static int modelCount, modelFrees;
+static unsigned long long modelHighest;
+static void *modelAllocate(void *context, WK_U64 highest)
+{
+    int i;
+    (void)context;
+    modelHighest = highest;
+    for (i = 0; i < modelCount; ++i)
+        if (!modelPages[i].Used && modelPages[i].Physical + 4095 <= highest) {
+            modelPages[i].Used = 1;
+            memset(modelPages[i].Bytes, 0xab, 4096);
+            return modelPages[i].Bytes;
+        }
+    return 0;
+}
+static WK_U64 modelPhysical(void *context, void *page)
+{
+    int i;
+    (void)context;
+    for (i = 0; i < modelCount; ++i) if (modelPages[i].Bytes == page) return modelPages[i].Physical;
+    return 0;
+}
+static void modelFree(void *context, void *page)
+{
+    int i;
+    (void)context;
+    for (i = 0; i < modelCount; ++i) if (modelPages[i].Bytes == page) { modelPages[i].Used = 0; ++modelFrees; }
+}
+static void model(const unsigned long long *physical, int count)
+{
+    int i;
+    memset(modelPages, 0, sizeof(modelPages));
+    for (i = 0; i < count; ++i) modelPages[i].Physical = physical[i];
+    modelCount = count;
+    modelFrees = 0;
+}
+static int zeroPage(const unsigned char *p)
+{
+    int i;
+    for (i = 0; i < 4096; ++i) if (p[i]) return 0;
+    return 1;
+}
+
+/* The host's pages for an MDL (hpure.h): the filtering by the lowest
+ * address with the refused pages held and then given back, the ranges with
+ * a nonzero SkipBytes, the zeroing over a page the model fills first, the
+ * refusal above APC_LEVEL, and the table. */
+static void pagesForMdl(void)
+{
+    static const unsigned long long low[] = { 0x100000, 0x200000, 0x180000, 0x300000 };
+    static const unsigned long long spaced[] = { 0x500000, 0x700000, 0x900000 };
+    const WH_PAGES_OPS ops = { 0, modelAllocate, modelPhysical, modelFree };
+    WK_PAGE_RANGES r;
+    unsigned long frames[4];
+    void *pages[4];
+    WH_PAGES_RECORD a, b, *list = 0;
+    model(low, 4);
+    CHECK(WkPageRangesStart(&r, 0x200000, 0x3fffff, 0));
+    CHECK(WhPagesTake(&ops, &r, 2, frames, pages) == 2 && modelHighest == 0x3fffff);
+    CHECK(frames[0] == 0x200 && frames[1] == 0x300 && pages[0] == modelPages[1].Bytes && pages[1] == modelPages[3].Bytes);
+    CHECK(zeroPage(pages[0]) && zeroPage(pages[1]));
+    /* The two below the lowest address were held, not handed back again,
+     * and given back at the end. */
+    CHECK(modelFrees == 2 && !modelPages[0].Used && !modelPages[2].Used && modelPages[1].Used && modelPages[3].Used);
+    /* More wanted than the range has: what it has. */
+    model(low, 4);
+    CHECK(WkPageRangesStart(&r, 0x200000, 0x3fffff, 0));
+    CHECK(WhPagesTake(&ops, &r, 4, frames, pages) == 2 && modelFrees == 2);
+    /* A first range of one page and SkipBytes 4 MB: the rest found in the
+     * next range up, the page between the ranges held and given back. */
+    model(spaced, 3);
+    CHECK(WkPageRangesStart(&r, 0x500000, 0x500fff, 0x400000));
+    CHECK(WhPagesTake(&ops, &r, 2, frames, pages) == 2 && frames[0] == 0x500 && frames[1] == 0x900);
+    CHECK(modelHighest == 0x900fff && modelFrees == 1 && !modelPages[1].Used && modelPages[2].Used);
+    /* SkipBytes ignored would stop at the first range. */
+    model(spaced, 3);
+    CHECK(WkPageRangesStart(&r, 0x500000, 0x500fff, 0));
+    CHECK(WhPagesTake(&ops, &r, 2, frames, pages) == 1);
+    /* Windows XP's limit. */
+    CHECK(WhPagesIrqlServed(0) && WhPagesIrqlServed(1) && !WhPagesIrqlServed(2));
+    /* The table: each MDL's record found and taken once. */
+    a.Mdl = &a; b.Mdl = &b;
+    WhPagesRecordPut(&list, &a);
+    WhPagesRecordPut(&list, &b);
+    CHECK(WhPagesRecordFind(list, &a) == &a && WhPagesRecordFind(list, &b) == &b && !WhPagesRecordFind(list, frames));
+    CHECK(WhPagesRecordTake(&list, &a) == &a && !WhPagesRecordFind(list, &a) && WhPagesRecordFind(list, &b) == &b);
+    CHECK(!WhPagesRecordTake(&list, &a) && WhPagesRecordTake(&list, &b) == &b && !list);
+}
+
+/* MmAdvanceMdl's span and the host's record of an advanced MDL. */
+static void advancedMdls(void)
+{
+    static unsigned char memory[8 * 4096];
+    unsigned char *page0 = memory + (4096 - ((unsigned long long)(size_t)memory & 4095)) % 4096;
+    unsigned long frames[5] = { 10, 11, 12, 13, 14 };
+    static unsigned long store[64];          /* a record with room for five frames */
+    WH_ADVANCED *rec = (WH_ADVANCED *)store;
+    WH_ADVANCED *list = 0;
+    WH_SPAN s, other;
+    unsigned long i;
+    s.StartVa = page0; s.ByteOffset = 0x100; s.ByteCount = 0x4000; s.MappedVa = page0 + 0x100;
+    rec->Mdl = rec;
+    rec->Original = s;
+    rec->Pages = 5;
+    for (i = 0; i < 5; ++i) rec->Frames[i] = frames[i];
+    CHECK(WhSpanAdvance(&s, frames, 0x200, 1));               /* within the first page */
+    CHECK(s.StartVa == page0 && s.ByteOffset == 0x300 && s.ByteCount == 0x3e00 && s.MappedVa == page0 + 0x300 && frames[0] == 10);
+    CHECK(WhSpanAdvance(&s, frames, 0x1000, 1));              /* across pages: the frames moved on */
+    CHECK(s.StartVa == page0 + 4096 && s.ByteOffset == 0x300 && frames[0] == 11 && frames[3] == 14);
+    CHECK(!WhSpanAdvance(&s, frames, 0x2e01, 1) && s.ByteCount == 0x2e00);   /* past the end */
+    rec->Now = s;
+    WhAdvancedUnlink(&list, rec);                          /* not linked: nothing */
+    rec->Next = list;
+    list = rec;
+    CHECK(WhAdvancedFind(list, rec, &s) == rec && WhAdvancedBytes(rec) == 0x1200);
+    other = s;
+    other.ByteCount = 5;                                      /* another MDL at the same address */
+    CHECK(!WhAdvancedFind(list, rec, &other) && !WhAdvancedFind(list, &other, &s));
+    WhAdvancedRestore(rec, &other, frames);                /* put back whole */
+    CHECK(other.StartVa == page0 && other.ByteOffset == 0x100 && other.ByteCount == 0x4000 && other.MappedVa == page0 + 0x100);
+    for (i = 0; i < 5; ++i) CHECK(frames[i] == 10 + i);
+    /* Advanced again by the bytes the record holds: the same span. */
+    CHECK(WhSpanAdvance(&other, frames, WhAdvancedBytes(rec), 0) && WhSpanSame(&other, &s) && frames[0] == 11);
+    CHECK(WhSpanAdvance(&other, frames, other.ByteCount, 0) && other.ByteCount == 0);   /* exactly to the end */
+    WhAdvancedUnlink(&list, rec);
+    CHECK(!list);
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -539,6 +696,9 @@ int main(void)
     streamLock();
     treeFields();
     treeLines();
+    pageRanges();
+    pagesForMdl();
+    advancedMdls();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */
@@ -562,6 +722,6 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the tree line's class and capability fields.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields.\n", checks);
     return 0;
 }

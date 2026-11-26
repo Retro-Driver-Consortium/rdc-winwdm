@@ -229,6 +229,27 @@ PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULO
 
 VOID WkPlatFreePages(ULONG handle) { if (handle) WkVmmPageFree(handle, 0); }
 
+/* One page, not contiguous with any other: _PageAllocate (VMM.H, 1362)
+ * with PAGEFIXED, PAGEUSEALIGN and PAGEZEROINIT (1395 to 1398), the range
+ * as the minimum and maximum page, as WkPlatAllocatePages passes them
+ * (design record 0040, section 3.6, question 436). */
+PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PULONG frame)
+{
+    ULONG physical = 0;
+    PVOID linear;
+    *handle = 0;
+    linear = WkVmmPageAllocate(1, PG_SYS, 0, 0, lowestPage, highestPage, &physical,
+        PAGEZEROINIT | PAGEUSEALIGN | PAGEFIXED, handle);
+    if (!linear) { *handle = 0; return NULL; }
+    /* The frame as the page table holds it, as for every page handed out. */
+    if (!WkPlatPageFrame(linear, frame)) {
+        WkVmmPageFree(*handle, 0);
+        *handle = 0;
+        return NULL;
+    }
+    return linear;
+}
+
 BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
 {
     ULONG entry = 0;

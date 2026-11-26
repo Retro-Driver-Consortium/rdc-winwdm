@@ -26,7 +26,7 @@ static struct { void *page; ULONG frame; } pages[MODEL_PAGES];
 static ULONG nextFrame = 0x100;
 static ULONG gapEvery = 2;                    /* pool pages: skip a frame after this many */
 static ULONG poolPagesGiven;
-static long liveBlocks, liveContiguous, liveMapped, liveObjects;
+static long liveBlocks, liveContiguous, liveMapped, liveObjects, livePages;
 static int failPool, failPages;
 /* Allocations let through before failPool takes effect: a failure aimed at
  * the second of a pair. */
@@ -84,7 +84,7 @@ VOID WkPlatFree(PVOID address)
 }
 
 #define MODEL_HANDLES 64
-static struct { void *base; ULONG count; } handles[MODEL_HANDLES];
+static struct { void *base; ULONG count; int single; } handles[MODEL_HANDLES];
 
 PVOID WkPlatAllocatePages(ULONG count, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
@@ -113,10 +113,49 @@ PVOID WkPlatAllocatePages(ULONG count, ULONG highestPage, ULONG alignPages, PULO
 
 VOID WkPlatFreePages(ULONG handle)
 {
+    if (!handles[handle].base) { printf("FAIL a page handle freed twice or never given\n"); ++failures; return; }
     dropPages(handles[handle].base, handles[handle].count);
     free(handles[handle].base);
     handles[handle].base = NULL;
-    --liveContiguous;
+    if (handles[handle].single) --livePages;
+    else --liveContiguous;
+    handles[handle].single = 0;
+}
+
+/* Single pages (MmAllocatePagesForMdl): the frames the model has, each
+ * given once, the first free one within the range asked; its contents as
+ * PAGEZEROINIT leaves them. */
+#define MODEL_FREE_FRAMES 16
+static ULONG freeFrames[MODEL_FREE_FRAMES], freeFrameCount;
+static ULONG pageAsks, lastPageLowest, lastPageHighest;
+static int pageOutOfRange;       /* the model answers with a frame outside the range */
+PVOID WkPlatAllocatePage(ULONG lowestPage, ULONG highestPage, PULONG handle, PULONG frame)
+{
+    ULONG i, h;
+    char *base;
+    ++pageAsks;
+    lastPageLowest = lowestPage;
+    lastPageHighest = highestPage;
+    for (i = 0; i < freeFrameCount; ++i)
+        if (freeFrames[i] && (pageOutOfRange || (freeFrames[i] >= lowestPage && freeFrames[i] <= highestPage)))
+            break;
+    if (i == freeFrameCount)
+        return NULL;
+    for (h = 1; h < MODEL_HANDLES && handles[h].base; ++h)
+        ;
+    if (h == MODEL_HANDLES)
+        return NULL;
+    base = aligned_alloc(4096, 4096);
+    memset(base, 0, 4096);
+    handles[h].base = base;
+    handles[h].count = 1;
+    handles[h].single = 1;
+    addPage(base, freeFrames[i]);
+    *frame = freeFrames[i];
+    freeFrames[i] = 0;
+    *handle = h;
+    ++livePages;
+    return base;
 }
 
 BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
@@ -128,10 +167,33 @@ BOOLEAN WkPlatPageFrame(PVOID address, PULONG frame)
     return FALSE;
 }
 
-/* Page locks: a count of pages locked, and a page that will not lock. */
-static long lockedPages;
+/* Page locks: a count of pages locked, each page's own count (a page
+ * unlocked more often than locked counted in unlockedUnder), and a page that
+ * will not lock. */
+static long lockedPages, unlockedUnder;
 static void *unlockablePage;
 static int lastLockDirty;
+#define MODEL_LOCKS 64
+static struct { uintptr_t page; long count; } pageLocks[MODEL_LOCKS];
+static long *lockOf(uintptr_t page)
+{
+    int i, empty = -1;
+    for (i = 0; i < MODEL_LOCKS; ++i) {
+        if (pageLocks[i].count && pageLocks[i].page == page) return &pageLocks[i].count;
+        if (!pageLocks[i].count && empty < 0) empty = i;
+    }
+    if (empty < 0) { printf("FAIL model lock table full\n"); exit(1); }
+    pageLocks[empty].page = page;
+    return &pageLocks[empty].count;
+}
+static long pageLockCount(const void *address)
+{
+    uintptr_t page = (uintptr_t)address & ~(uintptr_t)4095;
+    int i;
+    for (i = 0; i < MODEL_LOCKS; ++i)
+        if (pageLocks[i].count && pageLocks[i].page == page) return pageLocks[i].count;
+    return 0;
+}
 BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
 {
     lastLockDirty = dirty;
@@ -140,14 +202,21 @@ BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
     last = ((uintptr_t)address + bytes - 1) & ~(uintptr_t)4095;
     for (page = first; page <= last; page += 4096)
         if ((void *)page == unlockablePage) return FALSE;
+    for (page = first; page <= last; page += 4096)
+        ++*lockOf(page);
     lockedPages += (long)((last - first) / 4096 + 1);
     return TRUE;
 }
 VOID WkPlatUnlockPages(PVOID address, ULONG bytes)
 {
-    uintptr_t first = (uintptr_t)address & ~(uintptr_t)4095, last;
+    uintptr_t first = (uintptr_t)address & ~(uintptr_t)4095, last, page;
     if (!bytes) return;
     last = ((uintptr_t)address + bytes - 1) & ~(uintptr_t)4095;
+    for (page = first; page <= last; page += 4096) {
+        long *n = lockOf(page);
+        if (*n) --*n;
+        else ++unlockedUnder;
+    }
     lockedPages -= (long)((last - first) / 4096 + 1);
 }
 
@@ -159,7 +228,7 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
     return (PVOID)(uintptr_t)(0x40000000ULL + physical);
 }
 
-static ULONG lastMapFrames[16], lastMapCount;
+static ULONG lastMapFrames[16], lastMapCount, lastUnmapCount;
 PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 {
     char *base = aligned_alloc(4096, count * 4096);
@@ -175,9 +244,44 @@ PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
 
 VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 {
+    lastUnmapCount = count;
     dropPages(address, count);
     free(address);
     --liveMapped;
+}
+
+/* Reserved ranges: each its own block, its pages present only while
+ * committed (refused when commitFails is set). */
+static long liveReserved, liveCommitted;
+static int failReserve, commitFails;
+static ULONG lastCommitCount, lastCommitFrames[16];
+PVOID WkPlatReserve(ULONG count)
+{
+    if (failReserve || !count) return NULL;
+    ++liveReserved;
+    return aligned_alloc(4096, count * 4096);
+}
+BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count)
+{
+    ULONG i;
+    if (commitFails) return FALSE;
+    lastCommitCount = count;
+    for (i = 0; i < count; ++i) {
+        if (i < 16) lastCommitFrames[i] = frames[i];
+        addPage((char *)base + i * 4096, frames[i]);
+    }
+    liveCommitted += count;
+    return TRUE;
+}
+VOID WkPlatDecommit(PVOID base, ULONG count)
+{
+    dropPages(base, count);
+    liveCommitted -= count;
+}
+VOID WkPlatRelease(PVOID base)
+{
+    free(base);
+    --liveReserved;
 }
 
 ULONG WkPlatDisable(VOID) { return (ULONG)++disableDepth; }

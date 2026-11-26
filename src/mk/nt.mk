@@ -33,7 +33,7 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 # (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
 # is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
 # Windows build host.
-build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h include/wkdevcap.h | build
+build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 # The USBD routines of the host's table WhUsbdExports, as the host builds

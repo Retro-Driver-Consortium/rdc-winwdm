@@ -182,6 +182,7 @@ def table_names(paths, kinds, skip=()):
 # comes in.
 SHARED = {
     "kernel/wdmrtl.c": ("vmm", "host"),
+    "kernel/wdmsd.c": ("vmm", "host"),
     "kernel/wdmsvc.c": ("vmm", "host"),
     "kernel/wdmext.c": ("vmm", "host"),
 }

@@ -237,6 +237,26 @@ static void routing(void)
     CHECK(callsOf("PageCommitPhys") == 2 && callsOf("PageDecommit") == 1 && callsOf("PageFree") == 1);
     forget();
     CHECK(WkPlatMapFrames(frames, 0) == NULL && callCount == 0);
+    /* Its parts, for the reserved mappings (design record 0040, section
+     * 3.6): a range reserved, frames committed and taken out, a refused
+     * commit taking out what it committed and keeping the range, the range
+     * given back. */
+    forget(); commitCalls = 0; commitFailsAt = 99;
+    CHECK(WkPlatReserve(3) == (PVOID)(ULONG_PTR)0xC1230000UL && callCount == 1 && callsOf("PageReserve") == 1);
+    CHECK(WkPlatReserve(0) == NULL && callCount == 1);
+    forget();
+    CHECK(WkPlatCommitFrames((PVOID)(ULONG_PTR)0xC1230000UL, frames, 2) && callCount == 2 && callsOf("PageCommitPhys") == 2);
+    forget();
+    WkPlatDecommit((PVOID)(ULONG_PTR)0xC1230000UL, 2);
+    CHECK(callCount == 1 && callsOf("PageDecommit") == 1);
+    forget(); commitCalls = 0; commitFailsAt = 1;
+    CHECK(!WkPlatCommitFrames((PVOID)(ULONG_PTR)0xC1230000UL, frames, 3));
+    CHECK(callsOf("PageCommitPhys") == 2 && callsOf("PageDecommit") == 1 && callsOf("PageFree") == 0);
+    forget();
+    WkPlatRelease((PVOID)(ULONG_PTR)0xC1230000UL);
+    CHECK(callCount == 1 && callsOf("PageFree") == 1);
+    commitFailsAt = 99;
+    forget();
     WkPlat31Exit();
     CHECK(callCount == 0 && outstanding == 0);
 
@@ -274,6 +294,7 @@ static void routing(void)
     forget();
     CHECK(WkPlatMapFrames(frames, 3) == NULL && callCount == 0);
     WkPlatUnmapFrames(NULL, 3);
+    CHECK(WkPlatReserve(3) == NULL && callCount == 0);
     CHECK(callCount == 0);
 
     /* System_Exit: the settings freed, the platform kept, no service called. */
