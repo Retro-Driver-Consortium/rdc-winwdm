@@ -92,6 +92,17 @@ Design record 0025 takes the calling forms and the documented behaviour of the n
 
 An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Server 2003 DDK). Not recorded yet.
 
+WDMEX 0.3, read for the names it supplies and facts about them (`docs/testing/wdm-120-moderate-names.md`, section 2): https://rloewelectronics.com/distribute/WDMEX/0.3/ (also linked from lonecrusader.x10host.com/rloew/wdmex.html). It states a copyright line and no licence grant, so it is read only and nothing of it is tracked.
+
+| File | SHA-256 |
+|---|---|
+| `WDMEX.ZIP` (0.3) | `be1dbbdf1b7e3d38adde640a619a9165349019f7e5d1fa6ed454ecaa5e235897` |
+| `README-0.3.TXT` | `c6722e8e8728e66d0a274465cc8159c17483e6696053d53402c1125ff72827bc` |
+| `FORCE/WDMEX.VXD` (16825 bytes) | `7807f0823024c4bcdb7e34c8f24825e0519e8c1387e1d1395ba5ed81439ff690` |
+| `STANDARD/WDMEX.VXD` (16877 bytes) | `c99e4d628c35ef357cf43be719ffa7927da5b2608d4596935981fcf7b61d3b8b` |
+| `GETPELDR.EXE` (32768 bytes) | `b025e3e65ddebf82a1406839e0b61adaa41301d2fcb15aa26c65c320a59ee5f1` |
+| `DISPPE32.EXE` (45056 bytes) | `6cb4006c981b765dcaed52d7a0a1795c3be741f97fc514f72d2ff61b9e2b86f8` |
+
 ## Windows 3.x (roadmap tasks 2.2 and 2.3)
 
 The interfaces of the VMM of Windows 3.0 and 3.1 and their PCI access. Design record 0009 takes from these kits the VMM's and VPICD's service numbers (each table counted as a build of the kit takes it, no symbol defined), the page allocation flags and `VPICD_IRQ_Descriptor`'s fields and options; facts only, nothing copied.
@@ -142,6 +153,7 @@ Design record 0033 takes facts from these files; nothing is tracked or copied.
 | `libfre/i386/stream.lib` | the same | `df3db4b00ec77928ed8553e06144fc4183f4b0290868b9b17621b0886b1f2967` | its 19 `StreamClass` names, read as text |
 | `inc/win98/STRMINI.H` | the Windows 98 DDK | `7e8d328362884c2938ffcdea3ba0cdaa0433ae115a576810bb1bf6db74507fda` | the same interface, compared |
 | `help/stream.chm` | the Windows XP DDK, 2600.1106 (below) | `a5208cd2579440824f36804dda428c0b88e3e3a2783ec980da6034668797498f` | the stream class's documentation: synchronization, initialization, the routines, the structures and the SRBs record 0033 cites |
+| `help/kmarch.chm` | the same | `6dd16102ab74adfc47aea45d700c5a20d056c77001a5919adc96b5bffb8bf32c` | the kernel-mode architecture: "Setting Device Object Flags for Power Management" and "IRP_MN_SET_POWER", for record 0033's device power requests (its section 3.3) |
 
 The Windows XP DDK is the archive `Microsoft Windows XP DDK (5.1.2600.1106).7z`, SHA-256 `32ff9a3936911f5ba6a2edc77eb7dc2ccf01b09eb79c86ab6a72ee6fbd438bee`, holding the disc image `winxp_ddk.2600.1106.iso`, volume `WINXP_SP1_DDK`, SHA-256 `3df627416b71d62a987e86fa2ec625f76383a860706b84a454feb37cb10d33b4`. The Internet Archive item `microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english` (https://archive.org/details/microsoft-windows-xp-service-pack-1-driver-development-kit-ddk-english) holds `en_winxp_sp1_ddk.exe`, by its name the same kit; it has not been checked against these hashes, against which any copy of the kit can be checked.
 

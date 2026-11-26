@@ -62,14 +62,31 @@ typedef struct STRM_EXTHDR {
     ULONG Magic;
 } STRM_EXTHDR;
 
+/* The FDO's extension. A create reaches the class with nothing but the device
+ * object, which the system keeps, with its extension, for as long as a request
+ * names it (an open in progress holds a reference to it on NT; on Windows 95
+ * WINWDM.386 frees a device object's memory with its last reference), while
+ * the device's record goes with its own last reference. So the admission of
+ * requests (record 0033, section 3.11) is counted here, before the record is
+ * touched; Dev is read only by a request that has been counted in, or that
+ * holds a file object of the device. */
+typedef struct STRM_FDOEXT {
+    struct STRM_DEV *Dev;
+    LONG Active;                    /* creates, controls and cleanups in progress */
+    LONG Gone;                      /* set by an interlocked exchange */
+    LONG PowerActive;               /* power and system-control dispatches in progress */
+    LONG PowerClosed;               /* set by the removal, by an interlocked exchange */
+} STRM_FDOEXT;
+
 typedef struct STRM_DEV {
     WKS_DEVICE Core;
     LONG Refs;
     KSPIN_LOCK Lock;                    /* the core's */
     KSPIN_LOCK StateLock;               /* the pin list and counts */
     PDEVICE_OBJECT Fdo, Pdo, Lower;
+    STRM_FDOEXT *FdoExt;
     STRM_DRIVER *Driver;
-    BOOLEAN Started, Gone;
+    BOOLEAN Started;
     WKS_STREAM_DESCRIPTOR *Desc;
     ULONG PinCount;
     KSPIN_DESCRIPTOR *Pins;
@@ -84,7 +101,6 @@ typedef struct STRM_DEV {
     KDPC TickDpc;
     BOOLEAN Ticking;
     LONG TickOutstanding;           /* the one-second timer set or its DPC to come, under Lock */
-    LONG Active;                    /* creates, controls and cleanups in progress (record 0033, section 3.3) */
     /* Every close of a pin or filter, every finishing of a filter and the
      * device's removal run one at a time, at PASSIVE_LEVEL, under this
      * (a synchronization event used as a mutex), so that none of them works
@@ -95,12 +111,16 @@ typedef struct STRM_DEV {
      * a completion routine above the class may close a handle of this device,
      * whose close waits for Teardown, and Teardown's holder may be waiting for
      * a Low routine (a work item; WINWDM.386 runs work items in one thread)
-     * or be the removal itself. Nothing waits for this thread. Deferred and
+     * or be the removal itself. Nothing waits for this thread. It also
+     * carries out a started device's device set-power requests, at
+     * PASSIVE_LEVEL (record 0033, section 3.3). Deferred, PowerList and
      * CompleteExit under StateLock. */
     KEVENT CompleteEvent;
     BOOLEAN CompleteExit;
+    LONG PowerPending;              /* power requests listed and not yet done with, under StateLock */
     LONG CompletePending;           /* reads and writes sent whose IRP is not yet listed */
     LIST_ENTRY Deferred;
+    LIST_ENTRY PowerList;           /* power IRPs, by Tail.Overlay.ListEntry */
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
 } STRM_DEV;
@@ -125,6 +145,10 @@ typedef struct STRM_PIN {
     WKS_STREAM *Stream;
     STRM_PLATCB *PlatCb;
     PKSDATAFORMAT Format;
+    /* A synchronization event: the format's reads and its replacement, with
+     * the minidriver's SRB_SET_DATA_FORMAT, one at a time (record 0033,
+     * section 3.6). */
+    KEVENT FormatLock;
     ULONG PinId;
     BOOLEAN Closing, Dead;
     ULONG LastState;
@@ -350,15 +374,36 @@ static VOID stopTick(STRM_DEV *d)
 }
 
 /* Creates, controls and cleanups are admitted only while the device is not
- * gone; removal waits for those already admitted. */
-static BOOLEAN enterActive(STRM_DEV *d)
+ * gone; removal waits for those already admitted. The count is the FDO
+ * extension's, raised before the gone flag is read and before the record is
+ * touched (record 0033, section 3.11). */
+static BOOLEAN enterActive(STRM_FDOEXT *x)
 {
-    InterlockedIncrement(&d->Active);
-    if (!d->Gone) return TRUE;
-    InterlockedDecrement(&d->Active);
+    InterlockedIncrement(&x->Active);
+    if (!x->Gone) return TRUE;
+    InterlockedDecrement(&x->Active);
     return FALSE;
 }
-static VOID leaveActive(STRM_DEV *d) { InterlockedDecrement(&d->Active); }
+static VOID leaveActive(STRM_FDOEXT *x) { InterlockedDecrement(&x->Active); }
+static BOOLEAN isGone(STRM_DEV *d) { return d->FdoExt->Gone != 0; }
+
+/* The interlocked exchange orders the flag before the removal's look at the
+ * count, as the raise of the count orders it before a request's look at the
+ * flag: either the request is counted when the removal looks, or it sees the
+ * flag. */
+static VOID markGone(STRM_DEV *d) { (void)InterlockedExchange(&d->FdoExt->Gone, 1); }
+
+/* Power and system-control dispatches are admitted the same way, by a
+ * gate of their own that only the removal closes: after a surprise removal the device is still
+ * attached and these requests are still passed down (section 3.3). */
+static BOOLEAN enterPower(STRM_FDOEXT *x)
+{
+    InterlockedIncrement(&x->PowerActive);
+    if (!x->PowerClosed) return TRUE;
+    InterlockedDecrement(&x->PowerActive);
+    return FALSE;
+}
+static VOID leavePower(STRM_FDOEXT *x) { InterlockedDecrement(&x->PowerActive); }
 
 /* ------------------------------------------------------------- requests */
 
@@ -426,6 +471,7 @@ static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo);
 static BOOLEAN startCompleteThread(struct STRM_DEV *d);
 static VOID stopCompleteThread(struct STRM_DEV *d);
+static VOID powerRundown(struct STRM_DEV *d);
 
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
@@ -535,19 +581,23 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     ULONG head;
     NTSTATUS status;
     if (!drv) return STATUS_INVALID_DEVICE_REQUEST;
-    status = IoCreateDevice(driver, sizeof(PVOID), NULL, FILE_DEVICE_KS, 0, FALSE, &fdo);
+    status = IoCreateDevice(driver, sizeof(STRM_FDOEXT), NULL, FILE_DEVICE_KS, 0, FALSE, &fdo);
     if (!NT_SUCCESS(status)) return status;
     head = round8(sizeof(STRM_DEV));
     d = alloc(head + sizeof(STRM_EXTHDR) + drv->Init.DeviceExtensionSize);
     if (!d) { IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
     d->Refs = 1;
     d->Fdo = fdo;
+    d->FdoExt = fdo->DeviceExtension;
+    RtlZeroMemory(d->FdoExt, sizeof(STRM_FDOEXT));
+    d->FdoExt->Dev = d;
     d->Pdo = pdo;
     d->Driver = drv;
     KeInitializeSpinLock(&d->Lock);
     KeInitializeSpinLock(&d->StateLock);
     KeInitializeEvent(&d->Teardown, SynchronizationEvent, TRUE);
     InitializeListHead(&d->Deferred);
+    InitializeListHead(&d->PowerList);
     InitializeListHead(&d->PinList);
     InitializeListHead(&d->FilterList);
     KeInitializeTimer(&d->Tick);
@@ -560,15 +610,23 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     KeInitializeEvent(&d->CompleteEvent, SynchronizationEvent, FALSE);
     if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
     if (!startCompleteThread(d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
-    *(STRM_DEV **)fdo->DeviceExtension = d;
     d->Lower = IoAttachDeviceToDeviceStack(fdo, pdo);
     if (!d->Lower) { stopCompleteThread(d); devRelease(d); IoDeleteDevice(fdo); return STATUS_NO_SUCH_DEVICE; }
     fdo->Flags |= DO_DIRECT_IO;
+    /* The stack's power flag, as the device below has it: the flags are to be
+     * the same throughout the stack, and a driver never sets DO_POWER_PAGABLE
+     * where a lower one has it clear (record 0033, section 3.3). */
+    fdo->Flags |= d->Lower->Flags & DO_POWER_PAGABLE;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
 
-static STRM_DEV *devOf(PDEVICE_OBJECT fdo) { return *(STRM_DEV **)fdo->DeviceExtension; }
+static STRM_FDOEXT *extOf(PDEVICE_OBJECT fdo) { return fdo->DeviceExtension; }
+/* For a request that cannot outlive the record: Plug and Play, which the
+ * system does not send once the removal is done, power and system control
+ * once admitted (enterPower), and requests on
+ * a file object of the device, which holds a reference to the record. */
+static STRM_DEV *devOf(PDEVICE_OBJECT fdo) { return extOf(fdo)->Dev; }
 
 /* ------------------------------------------------------------- passing down */
 
@@ -604,7 +662,19 @@ static NTSTATUS complete(PIRP irp, NTSTATUS status, ULONG_PTR information)
     return status;
 }
 
-static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp) { return passDown(devOf(fdo), irp); }
+/* IRP_MJ_SYSTEM_CONTROL, passed down: admitted as a power request is, the
+ * record read only once admitted and the gate left once the driver below has
+ * returned, so that the removal does not free the record or detach under it;
+ * refused with STATUS_DELETE_PENDING once the removal has closed the gate. */
+static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp)
+{
+    STRM_FDOEXT *x = extOf(fdo);
+    NTSTATUS status;
+    if (!enterPower(x)) return complete(irp, STATUS_DELETE_PENDING, 0);
+    status = passDown(x->Dev, irp);
+    leavePower(x);
+    return status;
+}
 
 /* ------------------------------------------------------------- the description */
 
@@ -778,6 +848,8 @@ static VOID filterFinish(STRM_FILTER *f);
 
 static VOID teardownEnter(STRM_DEV *d) { KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL); }
 static VOID teardownLeave(STRM_DEV *d) { KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE); }
+static VOID formatEnter(STRM_PIN *pin) { KeWaitForSingleObject(&pin->FormatLock, Executive, KernelMode, FALSE, NULL); }
+static VOID formatLeave(STRM_PIN *pin) { KeSetEvent(&pin->FormatLock, IO_NO_INCREMENT, FALSE); }
 
 /* Under Teardown: the stream's last SRBs back, SRB_CLOSE_STREAM, its holder drained. */
 static VOID closeStream(STRM_PIN *pin)
@@ -882,7 +954,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     switch (s->MinorFunction) {
     case IRP_MN_START_DEVICE:
         status = forwardSync(d, irp);
-        if (NT_SUCCESS(status)) status = d->Gone ? STATUS_DELETE_PENDING : startDevice(d, irp);
+        if (NT_SUCCESS(status)) status = isGone(d) ? STATUS_DELETE_PENDING : startDevice(d, irp);
         return complete(irp, status, 0);
     case IRP_MN_QUERY_STOP_DEVICE:
     case IRP_MN_QUERY_REMOVE_DEVICE:
@@ -894,16 +966,19 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         irp->IoStatus.Status = STATUS_SUCCESS;
         return passDown(d, irp);
     case IRP_MN_SURPRISE_REMOVAL:
-        d->Gone = TRUE;
+        markGone(d);
         setInterfaces(d, FALSE);
         WksFailQueued(&d->Core, NULL, STATUS_DEVICE_REMOVED);
         if (d->Started) (void)deviceSrb(d, WKS_SRB_SURPRISE_REMOVAL, NULL, NULL, NULL);
         irp->IoStatus.Status = STATUS_SUCCESS;
         return passDown(d, irp);
     case IRP_MN_REMOVE_DEVICE:
-        d->Gone = TRUE;
-        /* Every create, control and cleanup already admitted ends first. */
-        while (d->Active) pPause(d);
+        markGone(d);
+        /* Every create, control and cleanup already admitted ends first, and
+         * every power request handed to the thread, which may be sending the
+         * minidriver an SRB or the driver below the request. */
+        while (d->FdoExt->Active) pPause(d);
+        powerRundown(d);
         teardownEnter(d);
         if (d->Started) closeEverything(d);
         stopDevice(d);
@@ -920,35 +995,124 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     }
 }
 
+static VOID changePower(STRM_DEV *d, DEVICE_POWER_STATE state)
+{
+    /* A failed SRB does not fail the request: STATUS_NOT_IMPLEMENTED is a documented answer. */
+    if (d->Started && !NT_SUCCESS(deviceSrb(d, WKS_SRB_CHANGE_POWER_STATE, (PVOID)(ULONG_PTR)state, NULL, NULL)))
+        note("SRB_CHANGE_POWER_STATE failed\n");
+}
+
+/* A started device's device set-power request, in the device's thread at
+ * PASSIVE_LEVEL (record 0033, section 3.3). To D0: passed down and waited
+ * for, and only a power-up the driver below carried out is told to the
+ * minidriver and to the power manager; one it failed is completed with its
+ * status and nothing else. To a lower state: the minidriver first, then the
+ * power manager, then passed down. */
+/* A request this dispatch marked pending is passed down in a stack location
+ * of its own: one shared by skipping would carry the pending mark to the
+ * driver below (the DDK's page of IoSkipCurrentIrpStackLocation). */
+static VOID passPending(STRM_DEV *d, PIRP irp)
+{
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    (void)PoCallDriver(d->Lower, irp);
+}
+
+static VOID powerJob(STRM_DEV *d, PIRP irp)
+{
+    PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    POWER_STATE state = s->Parameters.Power.State;
+    if (state.DeviceState == PowerDeviceD0) {
+        KEVENT event;
+        KeInitializeEvent(&event, NotificationEvent, FALSE);
+        IoCopyCurrentIrpStackLocationToNext(irp);
+        IoSetCompletionRoutine(irp, syncCompletion, &event, TRUE, TRUE, TRUE);
+        if (PoCallDriver(d->Lower, irp) == STATUS_PENDING)
+            KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
+        if (NT_SUCCESS(irp->IoStatus.Status)) {
+            changePower(d, state.DeviceState);
+            PoSetPowerState(d->Fdo, DevicePowerState, state);
+        }
+        PoStartNextPowerIrp(irp);
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        return;
+    }
+    changePower(d, state.DeviceState);
+    PoSetPowerState(d->Fdo, DevicePowerState, state);
+    PoStartNextPowerIrp(irp);
+    passPending(d, irp);
+}
+
+/* Done with a listed power request: the removal may go on. */
+static VOID powerDone(STRM_DEV *d)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&d->StateLock, &old);
+    --d->PowerPending;
+    KeReleaseSpinLock(&d->StateLock, old);
+}
+
+/* At removal: no power dispatch is admitted from here, those admitted are
+ * waited out (each has listed its request or passed it down when it leaves),
+ * and then the requests listed, before the device is uninitialized and
+ * detached. */
+static VOID powerRundown(STRM_DEV *d)
+{
+    KIRQL old;
+    LONG left;
+    (void)InterlockedExchange(&d->FdoExt->PowerClosed, 1);
+    while (d->FdoExt->PowerActive) pPause(d);
+    for (;;) {
+        KeAcquireSpinLock(&d->StateLock, &old);
+        left = d->PowerPending;
+        KeReleaseSpinLock(&d->StateLock, old);
+        if (!left) break;
+        pPause(d);
+    }
+}
+
+/* A device set-power request of a started device waits for the minidriver's
+ * SRB and, going to D0, for the driver below; it may come at DISPATCH_LEVEL
+ * (a stack without DO_POWER_PAGABLE, an inrush device, a power policy owner's
+ * request from a completion routine), and on Windows 95 it comes in the one
+ * thread that runs every work item, in which a minidriver's Low routine would
+ * then never run. So it is marked pending and carried out by the device's own
+ * thread, at PASSIVE_LEVEL: a power-up it completes there, as Windows 98
+ * asks ("Windows 98/Me drivers must not complete power IRPs at IRQL
+ * DISPATCH_LEVEL"); a power-down it passes down from there, for the driver
+ * below to complete. The system sends one such request per device at a time.
+ * Every power dispatch is admitted before it reads the device record and
+ * leaves only once it has listed or passed down its request; one that comes
+ * once the removal has closed the gate touches nothing of the device and is
+ * completed with STATUS_DELETE_PENDING, as a driver whose remove lock is
+ * taken refuses it (record 0033, sections 3.3 and 3.11). */
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    STRM_DEV *d = devOf(fdo);
+    STRM_FDOEXT *x = extOf(fdo);
+    STRM_DEV *d;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    NTSTATUS status;
+    if (!enterPower(x)) {
+        PoStartNextPowerIrp(irp);
+        return complete(irp, STATUS_DELETE_PENDING, 0);
+    }
+    d = x->Dev;
     if (s->MinorFunction == IRP_MN_SET_POWER && s->Parameters.Power.Type == DevicePowerState && d->Started) {
-        DEVICE_POWER_STATE state = s->Parameters.Power.State.DeviceState;
-        NTSTATUS status;
-        if (state == PowerDeviceD0) {
-            KEVENT event;
-            KeInitializeEvent(&event, NotificationEvent, FALSE);
-            IoCopyCurrentIrpStackLocationToNext(irp);
-            IoSetCompletionRoutine(irp, syncCompletion, &event, TRUE, TRUE, TRUE);
-            if (PoCallDriver(d->Lower, irp) == STATUS_PENDING)
-                KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-            if (!NT_SUCCESS(deviceSrb(d, WKS_SRB_CHANGE_POWER_STATE, (PVOID)(ULONG_PTR)state, NULL, NULL)))
-                note("SRB_CHANGE_POWER_STATE failed\n");
-            PoSetPowerState(fdo, DevicePowerState, s->Parameters.Power.State);
-            status = irp->IoStatus.Status;
-            PoStartNextPowerIrp(irp);
-            IoCompleteRequest(irp, IO_NO_INCREMENT);
-            return status;
-        }
-        if (!NT_SUCCESS(deviceSrb(d, WKS_SRB_CHANGE_POWER_STATE, (PVOID)(ULONG_PTR)state, NULL, NULL)))
-            note("SRB_CHANGE_POWER_STATE failed\n");
-        PoSetPowerState(fdo, DevicePowerState, s->Parameters.Power.State);
+        KIRQL old;
+        IoMarkIrpPending(irp);
+        KeAcquireSpinLock(&d->StateLock, &old);
+        ++d->PowerPending;
+        InsertTailList(&d->PowerList, &irp->Tail.Overlay.ListEntry);
+        /* Signalled under the lock, as finishIrp signals (section 3.11). */
+        KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+        KeReleaseSpinLock(&d->StateLock, old);
+        leavePower(x);
+        return STATUS_PENDING;
     }
     PoStartNextPowerIrp(irp);
     IoSkipCurrentIrpStackLocation(irp);
-    return PoCallDriver(d->Lower, irp);
+    status = PoCallDriver(d->Lower, irp);
+    leavePower(x);
+    return status;
 }
 
 /* ------------------------------------------------------------- a caller's buffers */
@@ -1037,6 +1201,7 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     STRM_PIN *pin;
     ULONG head, extSize = d->Driver->Init.PerStreamExtensionSize;
     NTSTATUS status;
+    BOOLEAN opened;
     KIRQL old;
     status = KsValidateConnectRequest(irp, d->PinCount, d->Pins, &connect);
     if (!NT_SUCCESS(status)) return status;
@@ -1058,6 +1223,7 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     pin->Filter = f;
     pin->PinId = connect->PinId;
     pin->LastState = KSSTATE_STOP;
+    KeInitializeEvent(&pin->FormatLock, SynchronizationEvent, TRUE);
     pin->PlatCb = (STRM_PLATCB *)((PUCHAR)pin->Stream + round8(sizeof(WKS_STREAM)));
     pin->Stream->Object.SizeOfThisPacket = sizeof(WKS_STREAM_OBJECT);
     pin->Stream->Object.StreamNumber = connect->PinId;
@@ -1067,18 +1233,18 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     WksStreamInit(&d->Core, pin->Stream);
     if (!platCbInit(pin->PlatCb, &pin->Stream->Cb, d->Fdo, d)) { WksStreamRemove(pin->Stream); status = STATUS_INSUFFICIENT_RESOURCES; goto undo; }
     status = deviceSrb(d, WKS_SRB_OPEN_STREAM, pin->Format, pin, f->InstanceExt);
-    if (NT_SUCCESS(status) && (!pin->Stream->Object.ReceiveDataPacket || !pin->Stream->Object.ReceiveControlPacket))
+    opened = NT_SUCCESS(status);
+    if (opened && (!pin->Stream->Object.ReceiveDataPacket || !pin->Stream->Object.ReceiveControlPacket))
         status = STATUS_INVALID_DEVICE_REQUEST;
-    else if (NT_SUCCESS(status) && (pin->Stream->Object.Dma || pin->Stream->Object.Allocator))
+    else if (opened && (pin->Stream->Object.Dma || pin->Stream->Object.Allocator))
         status = STATUS_NOT_SUPPORTED;
     if (!NT_SUCCESS(status)) {
-        NTSTATUS opened = status;
-        if (pin->Stream->Object.ReceiveDataPacket || pin->Stream->Object.ReceiveControlPacket ||
-            status == STATUS_NOT_SUPPORTED)
-            (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM, NULL, pin, f->InstanceExt);
+        /* A stream the minidriver opened and the class refuses is closed
+         * again, whatever routines it set (record 0033, section 3.6); one
+         * whose open the minidriver failed was never opened, and gets no close. */
+        if (opened) (void)deviceSrb(d, WKS_SRB_CLOSE_STREAM, NULL, pin, f->InstanceExt);
         WksDrain(&pin->Stream->Cb);
         WksStreamRemove(pin->Stream);
-        status = opened;
         goto undo;
     }
     ExFreePool(connect);
@@ -1103,14 +1269,19 @@ undo:
     return status;
 }
 
+/* A create holds no file object of the device yet: it is counted in on the
+ * FDO's extension before it reads the record, which a removal finished
+ * meanwhile may have freed. */
 static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    STRM_DEV *d = devOf(fdo);
+    STRM_FDOEXT *x = extOf(fdo);
+    STRM_DEV *d;
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     PFILE_OBJECT file = s->FileObject;
     NTSTATUS status;
-    if (!enterActive(d)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
-    if (!d->Started || !file) { leaveActive(d); return complete(irp, STATUS_DEVICE_NOT_READY, 0); }
+    if (!enterActive(x)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
+    d = x->Dev;
+    if (!d->Started || !file) { leaveActive(x); return complete(irp, STATUS_DEVICE_NOT_READY, 0); }
     if (file->RelatedFileObject && file->RelatedFileObject->FsContext &&
         *(ULONG *)file->RelatedFileObject->FsContext == OBJ_FILTER)
         status = openPin(d, file->RelatedFileObject->FsContext, irp, file);
@@ -1118,7 +1289,7 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
         status = openFilter(d, file);
     else
         status = STATUS_OBJECT_NAME_NOT_FOUND;
-    leaveActive(d);
+    leaveActive(x);
     return complete(irp, status, 0);
 }
 
@@ -1129,7 +1300,7 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
     PFILE_OBJECT file = IoGetCurrentIrpStackLocation(irp)->FileObject;
     STRM_PIN *pin = file ? file->FsContext : NULL;
     (void)fdo;
-    if (pin && pin->Type == OBJ_PIN && !pin->Dead && enterActive(pin->Dev)) {
+    if (pin && pin->Type == OBJ_PIN && !pin->Dead && enterActive(pin->Dev->FdoExt)) {
         STRM_DEV *d = pin->Dev;
         pin->Closing = TRUE;
         WksFailQueued(&d->Core, pin->Stream, STATUS_CANCELLED);
@@ -1138,7 +1309,7 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
             (void)controlSrb(pin, WKS_SRB_SET_STREAM_STATE, KSSTATE_STOP, NULL, NULL);
             pin->LastState = KSSTATE_STOP;
         }
-        leaveActive(d);
+        leaveActive(d->FdoExt);
     }
     return complete(irp, STATUS_SUCCESS, 0);
 }
@@ -1410,23 +1581,35 @@ static NTSTATUS pinProperty(STRM_DEV *d, STRM_PIN *pin, PROP *r)
             if (NT_SUCCESS(status)) pin->LastState = *(PKSSTATE)r->Output;
             return status;
         case KSPROPERTY_CONNECTION_DATAFORMAT:
+            /* A get and a set on two threads: the set's free of the format
+             * it replaces never under the get's copy, and two sets in the
+             * order the minidriver saw them. */
+            formatEnter(pin);
             if (get) {
                 r->Information = pin->Format->FormatSize;
-                if (!r->OutputLength) return STATUS_BUFFER_OVERFLOW;
-                if (r->OutputLength < pin->Format->FormatSize) return STATUS_BUFFER_TOO_SMALL;
-                RtlCopyMemory(r->Output, pin->Format, pin->Format->FormatSize);
-                return STATUS_SUCCESS;
+                if (!r->OutputLength) status = STATUS_BUFFER_OVERFLOW;
+                else if (r->OutputLength < pin->Format->FormatSize) status = STATUS_BUFFER_TOO_SMALL;
+                else { RtlCopyMemory(r->Output, pin->Format, pin->Format->FormatSize); status = STATUS_SUCCESS; }
+                formatLeave(pin);
+                return status;
             }
+            /* The copy to cache is made before the minidriver is told, so
+             * that a format it took is never left uncached: with no copy
+             * the set fails and the minidriver is not told. */
             status = checkFormat(d, pin, r->Output, r->OutputLength);
-            if (NT_SUCCESS(status)) status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
             if (NT_SUCCESS(status)) {
                 PKSDATAFORMAT copy = alloc(((PKSDATAFORMAT)r->Output)->FormatSize);
-                if (copy) {
+                if (!copy) status = STATUS_INSUFFICIENT_RESOURCES;
+                else {
                     RtlCopyMemory(copy, r->Output, ((PKSDATAFORMAT)r->Output)->FormatSize);
-                    release(pin->Format);
-                    pin->Format = copy;
+                    status = controlSrb(pin, WKS_SRB_SET_DATA_FORMAT, 0, r->Output, NULL);
+                    if (NT_SUCCESS(status)) {
+                        release(pin->Format);
+                        pin->Format = copy;
+                    } else release(copy);
                 }
             }
+            formatLeave(pin);
             r->Information = 0;
             return status;
         case KSPROPERTY_CONNECTION_PROPOSEDATAFORMAT:
@@ -1483,8 +1666,9 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
 
 /* The last of the request's completion and its cancel routine completes the IRP. */
 /* The device's completion thread: every IRP handed to it completed, in
- * order; it ends once removal has asked it to and none is left, dropping the
- * device's reference it was made with last. */
+ * order, and every device set-power request handed to it carried out; it
+ * ends once removal has asked it to and none is left, dropping the device's
+ * reference it was made with last. */
 static VOID NTAPI completeThread(PVOID context)
 {
     STRM_DEV *d = context;
@@ -1496,17 +1680,23 @@ static VOID NTAPI completeThread(PVOID context)
             PLIST_ENTRY e;
             STRM_REQ *r;
             KeAcquireSpinLock(&d->StateLock, &old);
-            if (IsListEmpty(&d->Deferred)) {
+            if (!IsListEmpty(&d->Deferred)) {
+                e = RemoveHeadList(&d->Deferred);
+                KeReleaseSpinLock(&d->StateLock, old);
+                r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
+                IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+                reqRelease(r);
+            } else if (!IsListEmpty(&d->PowerList)) {
+                e = RemoveHeadList(&d->PowerList);
+                KeReleaseSpinLock(&d->StateLock, old);
+                powerJob(d, CONTAINING_RECORD(e, IRP, Tail.Overlay.ListEntry));
+                powerDone(d);
+            } else {
                 /* Ends only once no IRP is left to come to it. */
                 exit = d->CompleteExit && !d->CompletePending;
                 KeReleaseSpinLock(&d->StateLock, old);
                 break;
             }
-            e = RemoveHeadList(&d->Deferred);
-            KeReleaseSpinLock(&d->StateLock, old);
-            r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
-            IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
-            reqRelease(r);
         }
     }
     devRelease(d);
@@ -1604,7 +1794,7 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
     STRM_REQ *r;
     NTSTATUS status;
     PMDL chain = NULL, last = NULL;
-    if (pin->Closing || pin->Dead || d->Gone) return d->Gone ? STATUS_DEVICE_REMOVED : STATUS_CANCELLED;
+    if (pin->Closing || pin->Dead || isGone(d)) return isGone(d) ? STATUS_DEVICE_REMOVED : STATUS_CANCELLED;
     if ((write && info->DataFlow != KSPIN_DATAFLOW_IN) || (!write && info->DataFlow != KSPIN_DATAFLOW_OUT))
         return STATUS_INVALID_DEVICE_REQUEST;
     if (bytes < sizeof(KSSTREAM_HEADER)) {
@@ -1705,31 +1895,31 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
     NTSTATUS status;
     if (!object || (*(ULONG *)object != OBJ_FILTER && *(ULONG *)object != OBJ_PIN))
         return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-    if (!enterActive(d)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
-    if (!d->Started) { leaveActive(d); return complete(irp, STATUS_DEVICE_REMOVED, 0); }
+    if (!enterActive(d->FdoExt)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
+    if (!d->Started) { leaveActive(d->FdoExt); return complete(irp, STATUS_DEVICE_REMOVED, 0); }
     if (*(ULONG *)object == OBJ_PIN && (((STRM_PIN *)object)->Dead || ((STRM_PIN *)object)->Closing)) {
-        leaveActive(d);
+        leaveActive(d->FdoExt);
         return complete(irp, STATUS_CANCELLED, 0);
     }
     switch (s->Parameters.DeviceIoControl.IoControlCode) {
     case IOCTL_KS_PROPERTY:
         status = propertyIoctl(d, irp, s, object);
         irp->IoStatus.Status = status;
-        leaveActive(d);
+        leaveActive(d->FdoExt);
         IoCompleteRequest(irp, IO_NO_INCREMENT);
         return status;
     case IOCTL_KS_READ_STREAM:
     case IOCTL_KS_WRITE_STREAM:
-        if (*(ULONG *)object != OBJ_PIN) { leaveActive(d); return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0); }
+        if (*(ULONG *)object != OBJ_PIN) { leaveActive(d->FdoExt); return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0); }
         {
             STRM_REQ *started = NULL;
             status = streamIoctl(d, object, irp, s, (BOOLEAN)(s->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM), &started);
-            leaveActive(d);
+            leaveActive(d->FdoExt);
             if (status == STATUS_PENDING) { finishIrp(started); return status; }
         }
         return complete(irp, status, 0);
     default:
-        leaveActive(d);
+        leaveActive(d->FdoExt);
         return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     }
 }

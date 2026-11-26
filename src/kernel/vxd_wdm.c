@@ -203,6 +203,40 @@ static BOOLEAN NTAPI keRemoveEntryDeviceQueue(PKDEVICE_QUEUE queue, PKDEVICE_QUE
     return inserted;
 }
 
+/* IoSetStartIoAttributes's flags (WDM 1.20), kept in the device's extra:
+ * a non-cancelable StartIo is handed its packet with the cancel routine
+ * cleared, where the start was made cancelable; a deferred StartIo is not
+ * entered again by an IoStartNextPacket it makes itself, the start waiting
+ * until it returns (the order of the Windows XP DDK's description, read
+ * against ReactOS 0.4.16's io/iomgr/device.c for the sequence: facts only).
+ * The last three are a deferred start's, kept while StartIo runs. */
+#define WK_SIO_DEFERRED   0x01
+#define WK_SIO_NO_CANCEL  0x02
+#define WK_SIO_WITH_KEY   0x04
+#define WK_SIO_NO_KEY     0x08
+#define WK_SIO_CANCELABLE 0x10
+#define WK_SIO_PENDING    (WK_SIO_WITH_KEY | WK_SIO_NO_KEY | WK_SIO_CANCELABLE)
+
+static BOOLEAN noCancel(PDEVICE_OBJECT device)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    return extra && (extra->StartIoFlags & WK_SIO_NO_CANCEL);
+}
+
+static VOID NTAPI ioSetStartIoAttributes(PDEVICE_OBJECT device, BOOLEAN deferred, BOOLEAN nonCancelable)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    if (!extra) {
+        WkPlatDebug("WINWDM: IoSetStartIoAttributes on a device stage 2 did not make\r\n");
+        return;
+    }
+    /* Set, never cleared, as on XP. */
+    if (deferred) extra->StartIoFlags |= WK_SIO_DEFERRED;
+    if (nonCancelable) extra->StartIoFlags |= WK_SIO_NO_CANCEL;
+}
+
+static VOID deferredStarts(PDEVICE_OBJECT device, WK_DEVICE_EXTRA *extra, UCHAR flags, ULONG key);
+
 /* One processor: raising to DISPATCH_LEVEL is the cancel spin lock
  * (vxd_hio.c), so holding it and being at DISPATCH_LEVEL are one thing. */
 static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDRIVER_CANCEL cancel)
@@ -219,31 +253,70 @@ static VOID NTAPI ioStartPacket(PDEVICE_OBJECT device, PIRP irp, PULONG key, PDR
             return;
         }
     } else {
+        WK_DEVICE_EXTRA *extra = WkIoExtra(device);
         device->CurrentIrp = irp;
-        if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
+        if (cancel && noCancel(device)) irp->CancelRoutine = NULL;
+        /* A deferred StartIo is running from here as from a start of the
+         * next packet: a start it asks is kept and made when it returns. */
+        if (extra && (extra->StartIoFlags & WK_SIO_DEFERRED)) {
+            ++extra->StartIoCount;
+            if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
+            if (!--extra->StartIoCount && (extra->StartIoFlags & (WK_SIO_WITH_KEY | WK_SIO_NO_KEY)))
+                deferredStarts(device, extra, (UCHAR)(extra->StartIoFlags & WK_SIO_PENDING), extra->StartIoKey);
+        } else if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
     }
     WvKfLowerIrql(old);
 }
 
-static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key)
+/* At DISPATCH_LEVEL: the next packet to StartIo. */
+static VOID startNextNow(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEAN cancelable)
 {
-    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
     PKDEVICE_QUEUE_ENTRY entry;
     device->CurrentIrp = NULL;
     entry = removeQueue(&device->DeviceQueue, keyed, key, FALSE);
     if (entry) {
         PIRP irp = CONTAINING_RECORD(entry, IRP, Tail.Overlay.DeviceQueueEntry);
         device->CurrentIrp = irp;
+        if (cancelable && noCancel(device)) irp->CancelRoutine = NULL;
         if (device->DriverObject->DriverStartIo) device->DriverObject->DriverStartIo(device, irp);
     }
+}
+
+/* A deferred StartIo: a start asked while one runs is kept (the last one's
+ * key and kind) and made when the running one returns; one processor at
+ * DISPATCH_LEVEL, so only StartIo itself asks while it runs. */
+static VOID deferredStarts(PDEVICE_OBJECT device, WK_DEVICE_EXTRA *extra, UCHAR flags, ULONG key)
+{
+    for (;;) {
+        if (++extra->StartIoCount > 1) {
+            extra->StartIoFlags = (UCHAR)((extra->StartIoFlags & ~WK_SIO_PENDING) | flags);
+            extra->StartIoKey = key;
+        } else {
+            extra->StartIoFlags &= (UCHAR)~WK_SIO_PENDING;
+            extra->StartIoKey = 0;
+            startNextNow(device, (BOOLEAN)((flags & WK_SIO_WITH_KEY) != 0), key, (BOOLEAN)((flags & WK_SIO_CANCELABLE) != 0));
+        }
+        if (--extra->StartIoCount) break;
+        flags = (UCHAR)(extra->StartIoFlags & WK_SIO_PENDING);
+        key = extra->StartIoKey;
+        if (!(flags & (WK_SIO_WITH_KEY | WK_SIO_NO_KEY))) break;
+    }
+}
+
+static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key, BOOLEAN cancelable)
+{
+    KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
+    WK_DEVICE_EXTRA *extra = WkIoExtra(device);
+    UCHAR flags = (UCHAR)((keyed ? WK_SIO_WITH_KEY : WK_SIO_NO_KEY) | (cancelable ? WK_SIO_CANCELABLE : 0));
+    if (!extra || !(extra->StartIoFlags & WK_SIO_DEFERRED)) startNextNow(device, keyed, key, cancelable);
+    else deferredStarts(device, extra, flags, key);
     WvKfLowerIrql(old);
 }
 
-static VOID NTAPI ioStartNextPacket(PDEVICE_OBJECT device, BOOLEAN cancelable) { (void)cancelable; startNext(device, FALSE, 0); }
+static VOID NTAPI ioStartNextPacket(PDEVICE_OBJECT device, BOOLEAN cancelable) { startNext(device, FALSE, 0, cancelable); }
 static VOID NTAPI ioStartNextPacketByKey(PDEVICE_OBJECT device, BOOLEAN cancelable, ULONG key)
 {
-    (void)cancelable;
-    startNext(device, TRUE, key);
+    startNext(device, TRUE, key, cancelable);
 }
 
 /* ------------------------------------------------------------------ */
@@ -811,6 +884,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "KeRemoveEntryDeviceQueue", (PVOID)keRemoveEntryDeviceQueue },
     { "IoStartPacket", (PVOID)ioStartPacket },
     { "IoStartNextPacket", (PVOID)ioStartNextPacket },
+    { "IoSetStartIoAttributes", (PVOID)ioSetStartIoAttributes },
     { "IoStartNextPacketByKey", (PVOID)ioStartNextPacketByKey },
     { "IoInitializeTimer", (PVOID)ioInitializeTimer },
     { "IoStartTimer", (PVOID)ioStartTimer },

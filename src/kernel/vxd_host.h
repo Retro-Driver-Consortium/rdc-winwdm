@@ -185,6 +185,9 @@ BOOLEAN WkSchedInThread(VOID);
 BOOLEAN WkSchedInPass(VOID);
 /* The running WINWDM thread (as WkSchedCreateThread returned it), or NULL. */
 PVOID WkSchedCurrentThread(VOID);
+/* What KeGetCurrentThread and PsGetCurrentThread give the caller: the running
+ * WINWDM thread, or one thread object for every caller outside the threads. */
+PVOID WkSchedSelf(VOID);
 /* A WINWDM thread for stage 2's own work; *thread is referenced. */
 NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *thread);
 /* Drive passes from a context that may not return to the VMM until *done
@@ -223,6 +226,7 @@ VOID FASTCALL WvKfLowerIrql(KIRQL irql);
 #define WK_OBJECT_OTHER    7
 #define WK_OBJECT_DIRECTORY 8
 #define WK_OBJECT_EVENT    9                  /* an event made by handle (vxd_sync.c) */
+#define WK_OBJECT_LINK     10                 /* a symbolic link opened by name (vxd_obj.c) */
 
 /* An object stage 2 makes: body zeroed, one reference held by the caller.
  * remove runs when the last reference goes, before the memory is freed. */
@@ -356,6 +360,9 @@ typedef struct {
     ULONG SystemPowerState;
     BOOLEAN Deleted;
     BOOLEAN ShutdownNotify;
+    UCHAR StartIoFlags;                /* IoSetStartIoAttributes's, and a deferred start's (vxd_wdm.c) */
+    LONG StartIoCount;                 /* starts running for a deferred StartIo */
+    ULONG StartIoKey;                  /* the key of a deferred start */
 } WK_DEVICE_EXTRA;
 WK_DEVICE_EXTRA *WkIoExtra(PDEVICE_OBJECT device);   /* NULL when stage 2 did not make it */
 PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's stack */

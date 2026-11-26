@@ -1905,6 +1905,61 @@ static NTSTATUS NTAPI ioReportTargetDeviceChange(PDEVICE_OBJECT pdo, PVOID notif
     return WkNotifyCustom(node, notification);
 }
 
+/* WDM 1.20's asynchronous form: checked at once (WkNotifyCustomCheck, as the
+ * NT host's form is), the structure copied so that the caller's may go, and
+ * told from a work item at PASSIVE_LEVEL, the PDO referenced until then;
+ * the caller's routine is called once the notification has been given. A
+ * PDO whose node has gone by then is told to no one, and the routine is
+ * still called. Up to DISPATCH_LEVEL, as on NT. */
+typedef VOID (NTAPI *WK_CHANGE_DONE)(PVOID context);
+typedef struct {
+    WORK_QUEUE_ITEM Item;
+    PDEVICE_OBJECT Pdo;                /* referenced */
+    WK_CHANGE_DONE Callback;
+    PVOID Context;
+    ULONG_PTR Structure[1];            /* the copy, Size bytes; aligned for its GUID and pointer */
+} WK_ASYNC_CHANGE;
+
+static VOID NTAPI asyncChange(PVOID parameter)
+{
+    WK_ASYNC_CHANGE *change = parameter;
+    WK_NODE *node = nodeOfPdo(change->Pdo);
+    if (node) WkNotifyCustom(node, change->Structure);
+    if (change->Callback) change->Callback(change->Context);
+    WkObjectDereference(change->Pdo);
+    WkPoolFree(change);
+}
+
+static NTSTATUS NTAPI ioReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT pdo, PVOID notification,
+    PVOID callback, PVOID context)
+{
+    WK_NODE *node = nodeOfPdo(pdo);
+    WK_ASYNC_CHANGE *change;
+    NTSTATUS status;
+    USHORT size;
+    if (!node) return STATUS_INVALID_DEVICE_REQUEST;
+    status = WkNotifyCustomCheck(notification);
+    if (!NT_SUCCESS(status)) return status;
+    size = ((PUSHORT)notification)[1];
+    change = WkPoolAllocate(sizeof(WK_ASYNC_CHANGE) + size);
+    if (!change) return STATUS_INSUFFICIENT_RESOURCES;
+    {
+        PUCHAR to = (PUCHAR)change->Structure;
+        const UCHAR *from = notification;
+        USHORT i;
+        for (i = 0; i < size; ++i) to[i] = from[i];
+    }
+    change->Pdo = pdo;
+    change->Callback = (WK_CHANGE_DONE)callback;
+    change->Context = context;
+    WkObjectReference(pdo);
+    change->Item.WorkerRoutine = asyncChange;
+    change->Item.Parameter = change;
+    change->Item.List.Flink = NULL;
+    WvExQueueWorkItem(&change->Item, DelayedWorkQueue);
+    return STATUS_SUCCESS;
+}
+
 static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT pdo) { (void)pdo; }
 
 /* ------------------------------------------------------------------ */
@@ -2044,6 +2099,7 @@ const WK_EXPORT WkPnpExports[] = {
     { "IoUnregisterPlugPlayNotification", (PVOID)ioUnregisterPlugPlayNotification },
     { "IoInvalidateDeviceState", (PVOID)ioInvalidateDeviceState },
     { "IoReportTargetDeviceChange", (PVOID)ioReportTargetDeviceChange },
+    { "IoReportTargetDeviceChangeAsynchronous", (PVOID)ioReportTargetDeviceChangeAsynchronous },
     { "IoRequestDeviceEject", (PVOID)ioRequestDeviceEject },
     { NULL, NULL }
 };

@@ -857,6 +857,9 @@ static void gatewayCalls(void)
     WkPoolFree(l2.Buffer);
 }
 
+static int asyncDone;
+static VOID NTAPI asyncCallback(PVOID context) { ++*(int *)context; }
+
 static void interfacesAndNotification(void)
 {
     static const GUID one = { 0x11111111, 0x2222, 0x3333, { 1, 2, 3, 4, 5, 6, 7, 8 } };
@@ -1016,6 +1019,34 @@ static void interfacesAndNotification(void)
     }
     CHECK(report(pdo, &custom) == STATUS_SUCCESS && t1.Customs == 2 && t2.Customs == 2);
     custom.Size = sizeof(custom);
+    /* WDM 1.20's asynchronous form: checked at once, told later from a work
+     * item with a copy of the structure, then its routine called. */
+    {
+        typedef NTSTATUS (*ASYNC)(PDEVICE_OBJECT, PVOID, PVOID, PVOID);
+        ASYNC async = (ASYNC)WkLoaderLookupTest("IoReportTargetDeviceChangeAsynchronous");
+        long blocks = blocksOut;
+        CHECK(async(pdo, &custom, (PVOID)asyncCallback, &asyncDone) == STATUS_SUCCESS && t1.Customs == 2 && !asyncDone);
+        memset(&custom.Event, 0, sizeof(custom.Event));     /* the caller's may change: a copy is told */
+        drain();
+        CHECK(t1.Customs == 3 && t2.Customs == 3 && asyncDone == 1 && blocksOut == blocks && !custom.File);
+        custom.Event = one;
+        CHECK(async(pdo, &custom, NULL, NULL) == STATUS_SUCCESS);
+        drain();
+        CHECK(t1.Customs == 4 && t2.Customs == 4 && blocksOut == blocks);
+        custom.File = &file;
+        CHECK(async(pdo, &custom, (PVOID)asyncCallback, &asyncDone) == STATUS_INVALID_PARAMETER);
+        custom.File = NULL;
+        custom.Event.Data1 = 0xcb3a4006; custom.Event.Data2 = 0x46f0; custom.Event.Data3 = 0x11d0;
+        memcpy(custom.Event.Data4, "\xb0\x8f\x00\x60\x97\x13\x05\x3f", 8);
+        CHECK(async(pdo, &custom, (PVOID)asyncCallback, &asyncDone) == STATUS_INVALID_DEVICE_REQUEST);
+        custom.Event = one;
+        CHECK(async((PDEVICE_OBJECT)imageBytes, &custom, (PVOID)asyncCallback, &asyncDone) == STATUS_INVALID_DEVICE_REQUEST);
+        poolFailAt = 1;
+        CHECK(async(pdo, &custom, (PVOID)asyncCallback, &asyncDone) == STATUS_INSUFFICIENT_RESOURCES);
+        poolFailAt = 0;
+        drain();
+        CHECK(asyncDone == 1 && t1.Customs == 4 && blocksOut == blocks);
+    }
     /* The removal: names gone before the PDO, its interfaces' removal and
      * its completion told, and nothing enabled on it again. */
     CHECK(drop(et2) == STATUS_SUCCESS);
