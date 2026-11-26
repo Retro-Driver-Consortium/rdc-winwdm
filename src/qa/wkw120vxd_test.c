@@ -1,9 +1,10 @@
 /* Host test of WKW120.VXD's core (src/kernel/wkw120vxd.c; design records
- * 0039, sections 3.5 and 3.6, 0041, sections 6 and 7, and 0042, section
- * 4.9), over a fake loader: the table list, the detections choosing the
- * names registered, an initializer's failure, a registration's rollback, a
- * removal's failure, the question-502 flag, the split name, the libraries'
- * independence and SetRegistered.
+ * 0039, sections 3.5 and 3.6, 0041, sections 6 and 7, and 0042, sections
+ * 4.1 to 4.6 and 4.9), over a fake loader: the table list, the detections
+ * choosing the names registered, an initializer's failure, a registration's
+ * rollback, a removal's failure, the question-502 flag, the split name, the
+ * libraries' independence and SetRegistered, the option read once, the
+ * option names, the level entry and SetOptions.
  *
  * The detections stand for what the VxD reads on the 98 family: a detector
  * of 0 is the name's detector image refused with
@@ -28,7 +29,7 @@ static int failures, checks;
 static const WKW120_NAME ntNames[] = {
     { "NameA", 1, 0, -1 },   /* present: left to the system */
     { "NameB", 2, 0, -1 },   /* absent: registered */
-    { "NameC", 3, 1, -1 },   /* question 502: detected, never registered */
+    { "NameC", 3, WKW120_FLAG_HELD, -1 },   /* question 502: detected, never registered */
     { "NameD", 4, 0, -1 },   /* absent: registered */
     { "NameE", 5, 0, 5 },    /* the split name: needs NameF absent */
     { "NameF", 6, 0, -1 },   /* its partner: present on SE, absent on FE */
@@ -39,6 +40,36 @@ static const WKW120_NAME halNames[] = {
 static const WKW120_ENTRY entries[] = {
     { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
     { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+};
+
+/* The option name and the level entry, for the option tests (0042, sections
+ * 4.2 and 4.3): NameOpt detected and registered only with the option, the
+ * level name its own entry, no detector, only with the option and a
+ * complete set. */
+static const WKW120_NAME ntOptNames[] = {
+    { "NameA", 1, 0, -1 },
+    { "NameB", 2, 0, -1 },
+    { "NameC", 3, WKW120_FLAG_HELD, -1 },
+    { "NameD", 4, 0, -1 },
+    { "NameE", 5, 0, 5 },
+    { "NameF", 6, 0, -1 },
+    { "NameOpt", 8, WKW120_FLAG_OPTION, -1 },
+};
+static const WKW120_NAME levelName[] = {
+    { "IoIsWdmVersionAvailable", 0, WKW120_FLAG_LEVEL, -1 },
+};
+/* The default names and the level entry, no option name: without the
+ * option the set may be complete, and the level entry is still not
+ * registered. */
+static const WKW120_ENTRY entriesLevel[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntNames, 6 },
+    { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", levelName, 1 },
+};
+static const WKW120_ENTRY entriesOpt[] = {
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", ntOptNames, 7 },
+    { "hal.dll", "WKW120.SYS", "WkW120Initialize", halNames, 1 },
+    { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", levelName, 1 },
 };
 
 /* Three entries of one library, for no table tried after a failure that
@@ -65,7 +96,9 @@ typedef struct {
     int Present[9];              /* per detector number */
     int Loads, Frees, Detects, Adds, Removes, Inits, SetRegistered, DetectsAtFirstAdd;
     const char *MissingName;
-    int NoSetter, FailAllocAt, Allocs, Outstanding;
+    int NoSetter, NoSetOptions, FailAllocAt, Allocs, Outstanding;
+    int Option, ReadOptions, SetOptions, InitsAtSetOptions;
+    unsigned long SetOptionValue;
     char AddModule[4][16];
     const char *AddNames[4][8];
     unsigned long AddCount[4];
@@ -109,11 +142,24 @@ static void WKW120_STDCALL tSetRegistered(const WKW120_REGISTERED *n, unsigned l
     if (count <= sizeof(world.Registered) / sizeof(world.Registered[0]))
         memcpy(world.Registered, n, count * sizeof(*n));
 }
+static void WKW120_STDCALL tSetOptions(unsigned long options)
+{
+    ++world.SetOptions;
+    world.SetOptionValue = options;
+    world.InitsAtSetOptions = world.Inits;
+}
+static long tReadOption(void *c)
+{
+    WORLD *w = (WORLD *)c;
+    ++w->ReadOptions;
+    return w->Option;
+}
 static void *tResolve(void *c, unsigned long m, const char *n)
 {
     (void)c; (void)m;
     if (!strcmp(n, "WkW120Initialize")) return (void *)tInit;
     if (!strcmp(n, "WkW120SetRegistered")) return world.NoSetter ? NULL : (void *)tSetRegistered;
+    if (!strcmp(n, "WkW120SetOptions")) return world.NoSetOptions ? NULL : (void *)tSetOptions;
     if (world.MissingName && !strcmp(n, world.MissingName)) return NULL;
     return (void *)0x60000000UL;
 }
@@ -165,7 +211,7 @@ static void tLog(void *c, const char *t)
 }
 
 static const WKW120_LOADER loader = {
-    &world, tAlloc, tFree, tLoad, tResolve, tDetect, tAdd, tRemove, tFreeLib, tLog
+    &world, tAlloc, tFree, tLoad, tResolve, tDetect, tAdd, tRemove, tFreeLib, tLog, tReadOption
 };
 
 static void reset(long loadRc, long initStatus)
@@ -189,8 +235,10 @@ static int addedIs(int index, const char *module, const char *const *names, int 
 
 static const char *const ntKept2[] = { "NameB", "NameD" };
 static const char *const ntKept4[] = { "NameB", "NameD", "NameE", "NameF" };
+static const char *const ntKept5[] = { "NameB", "NameD", "NameE", "NameF", "NameOpt" };
 static const char *const halKept1[] = { "NameH" };
 static const char *const oneKept[] = { "NameB" };
+static const char *const levelKept[] = { "IoIsWdmVersionAvailable" };
 
 static void testBaseline(void)
 {
@@ -203,6 +251,8 @@ static void testBaseline(void)
     world.Present[6] = 1;      /* NameF present: NameE not registered (fake SE) */
     world.Present[7] = 0;
     WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.ReadOptions == 1 && world.Option == 0);
+    CHECK(world.SetOptions == 1 && world.SetOptionValue == 0);
     CHECK(world.Loads == 1 && world.Inits == 1 && world.Detects == 7 && world.DetectsAtFirstAdd == 7);
     CHECK(world.Adds == 2 && world.Frees == 0 && world.Removes == 0);
     CHECK(addedIs(0, "ntoskrnl.exe", ntKept2, 2));
@@ -232,6 +282,19 @@ static void testPublicationNeeded(void)
     world.FailAllocAt = 5;     /* libs, states, two detections, then the publication */
     WkW120VxdRun(&loader, entries, 2);
     CHECK(world.Adds == 0 && world.Frees == 1 && world.Outstanding == 0);
+}
+
+/* WKW120.SYS without WkW120SetOptions registers nothing, as without its
+ * setter (0042, section 4.1). */
+static void testNoSetOptions(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[6] = 1;
+    world.NoSetOptions = 1;
+    WkW120VxdRun(&loader, entries, 2);
+    CHECK(world.Adds == 0 && world.Inits == 0 && world.Frees == 1 && world.Outstanding == 0);
+    CHECK(world.Log && strstr(world.Log, "no WkW120SetOptions in WKW120.SYS") != NULL);
 }
 
 static void testSplitName(void)
@@ -361,6 +424,111 @@ static void testNoMemory(void)
     CHECK(world.Log && strstr(world.Log, "no memory for the table list") != NULL);
 }
 
+/* Without the option nothing flagged option is detected or registered, and
+ * the level entry is not registered (0042, sections 4.2 and 4.3). */
+static void testOptionOff(void)
+{
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[3] = 1;      /* NameC present: not held absent */
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    world.Present[8] = 0;      /* NameOpt: not detected without the option */
+    WkW120VxdRun(&loader, entriesOpt, 3);
+    CHECK(world.ReadOptions == 1 && world.SetOptions == 1 && world.SetOptionValue == 0);
+    CHECK(world.InitsAtSetOptions == 0 && world.Inits == 1);   /* before the initializer */
+    CHECK(world.Detects == 7); /* NameOpt (8) not detected */
+    CHECK(world.Adds == 2);    /* no level entry */
+    CHECK(addedIs(0, "ntoskrnl.exe", ntKept4, 4));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+    /* No option name listed, every default name kept: the set is complete,
+     * and without the option the level entry is still not registered. */
+    reset(0, 0);
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[3] = 1;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    WkW120VxdRun(&loader, entriesLevel, 3);
+    CHECK(world.Adds == 2);
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+}
+
+/* With the option a complete set registers the option name and the level
+ * entry, last (0042, sections 4.2 and 4.6). */
+static void testOptionOnComplete(void)
+{
+    reset(0, 0);
+    world.Option = 1;
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[3] = 1;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    world.Present[8] = 0;
+    WkW120VxdRun(&loader, entriesOpt, 3);
+    CHECK(world.ReadOptions == 1 && world.SetOptions == 1 && world.SetOptionValue == 1);
+    CHECK(world.InitsAtSetOptions == 0 && world.Inits == 1);
+    CHECK(world.Detects == 8);
+    CHECK(world.Adds == 3);
+    CHECK(addedIs(0, "ntoskrnl.exe", ntKept5, 5));
+    CHECK(addedIs(1, "hal.dll", halKept1, 1));
+    CHECK(addedIs(2, "ntoskrnl.exe", levelKept, 1));   /* registered last */
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 7);
+    CHECK(!strcmp(world.Registered[6].Name, "IoIsWdmVersionAvailable"));
+    CHECK(!strcmp(world.Registered[6].Module, "ntoskrnl.exe"));
+}
+
+/* With the option a held name absent makes the set incomplete: the option
+ * name is registered but the level entry is not, and it is absent from the
+ * published array (0042, sections 4.2, 4.6 and 4.9). */
+/* With the option a default name whose detection cannot tell is not
+ * registered, and the set is not complete: no level entry (0042, 4.6). */
+static void testOptionOnUnknown(void)
+{
+    reset(0, 0);
+    world.Option = 1;
+    world.Present[1] = 1;
+    world.Present[2] = -1;     /* NameB: the detector not found */
+    world.Present[3] = 1;
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    world.Present[8] = 0;
+    WkW120VxdRun(&loader, entriesOpt, 3);
+    CHECK(world.Adds == 2);
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 5);
+    CHECK(world.Registered[0].Name && strcmp(world.Registered[0].Name, "NameB") != 0);
+}
+
+static void testOptionOnIncomplete(void)
+{
+    reset(0, 0);
+    world.Option = 1;
+    world.Present[1] = 1;
+    world.Present[2] = 0;
+    world.Present[3] = 0;      /* NameC held and absent: not kept */
+    world.Present[4] = 0;
+    world.Present[5] = 0;
+    world.Present[6] = 0;
+    world.Present[7] = 0;
+    world.Present[8] = 0;
+    WkW120VxdRun(&loader, entriesOpt, 3);
+    CHECK(world.Adds == 2);
+    CHECK(addedIs(0, "ntoskrnl.exe", ntKept5, 5));
+    CHECK(world.SetRegistered == 1 && world.RegisteredCount == 6);
+    CHECK(strcmp(world.Registered[5].Name, "IoIsWdmVersionAvailable") != 0);
+    CHECK(!strcmp(world.Registered[5].Name, "NameH"));
+}
+
 int main(void)
 {
     testBaseline();
@@ -373,7 +541,12 @@ int main(void)
     testLibraries();
     testNoInitializer();
     testPublicationNeeded();
+    testNoSetOptions();
+    testOptionOnUnknown();
     testNoMemory();
+    testOptionOff();
+    testOptionOnComplete();
+    testOptionOnIncomplete();
     if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"
         "a question-502 name detected and not registered, the split name on a fake 98 first edition and not on\n"
@@ -381,6 +554,7 @@ int main(void)
         "removing the first and freeing the library, a removal's failure keeping it and publishing the table left,\n"
         "a missing export stopping the library, no table tried after a failure, detection before any table, two libraries independent,\n"
         "no memory stopping with nothing registered, and SetRegistered called once with the registered names\n"
-        "and never on a rollback.\n", checks);
+        "and never on a rollback; the option read once, the option name only with it, the level entry only with\n"
+        "the option and a complete set, and SetOptions called with the option before the initializer.\n", checks);
     return 0;
 }

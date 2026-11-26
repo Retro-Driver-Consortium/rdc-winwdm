@@ -104,6 +104,8 @@ def name_of(number, name):
 def write(dirpath, rows):
     os.makedirs(dirpath, exist_ok=True)
     for row in rows:
+        if not row["detect"]:
+            continue        # the level name, which has no detector (0042, 4.2)
         path = os.path.join(dirpath, name_of(row["detect"], row["name"]))
         with open(path, "wb") as f:
             f.write(image(row["module"], row["name"]))
@@ -191,17 +193,20 @@ def selftest():
     with tempfile.TemporaryDirectory() as t:
         rows = wkw120list.names()
         write(t, rows)
-        for row in rows:
+        detectors = [r for r in rows if r["detect"]]
+        for row in detectors:
             with open(os.path.join(t, name_of(row["detect"], row["name"])), "rb") as f:
                 got = parse(f.read())
             if got != (row["module"], row["name"]):
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
-        if [r["detect"] for r in rows] != list(range(1, len(rows) + 1)):
-            return "the detectors are not numbered 1 to %d" % len(rows)
-        if len(wkw120list.names(wkw120list.NATIVE, None)) != 75:
-            return "the native list has not 75 detectors"
+        if [r["detect"] for r in detectors] != list(range(1, len(detectors) + 1)):
+            return "the detectors are not numbered 1 to %d" % len(detectors)
+        if len(detectors) != 125:
+            return "the native list has %d detectors, not 125" % len(detectors)
+        if len(rows) != 126 or rows[-1]["detect"] != 0:
+            return "the level entry is not last with no detector"
         # An image that is not an x86 PE of one section is refused.
-        path = os.path.join(t, name_of(rows[0]["detect"], rows[0]["name"]))
+        path = os.path.join(t, name_of(detectors[0]["detect"], detectors[0]["name"]))
         with open(path, "rb") as f:
             data = bytearray(f.read())
         struct.pack_into("<H", data, 0x44, 0x8664)   # a 64-bit machine

@@ -6,6 +6,12 @@
 vxd-0001!004f   _HeapAllocate(bytes, flags)
 vxd-0001!0051   _HeapFree(address, flags)
 vxd-0001!00b7   Get_Config_Directory: the Windows folder
+vxd-0001!0148   _RegOpenKey(key, subkey, &result)
+vxd-0001!0149   _RegCloseKey(key)
+vxd-0001!014f   _RegDeleteValue(key, name)
+vxd-0001!0151   _RegQueryValueEx(key, name, reserved, &type, &data, &size)
+vxd-0001!0152   _RegSetValueEx(key, name, reserved, type, &data, size)
+vxd-0001!0155   _RegFlushKey(key)
 vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6)
 vxd-0027!000b   _PELDR_GetProcAddress(module, name, list)
 vxd-0027!000c   _PELDR_AddExportTable

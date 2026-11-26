@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkw120vxd.h"
+#include "wkvercap.h"
 
 /* wkw120vxd.asm's thunks, cdecl. */
 void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags);
@@ -22,12 +23,33 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
 long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list);
 const char *WK_CDECL WkW120ConfigDirectory(void);
 void WK_CDECL WkW120Debug(const char *text);
+long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned long *result);
+long WK_CDECL WkW120RegCloseKey(unsigned long key);
+long WK_CDECL WkW120RegDeleteValue(unsigned long key, const char *name);
+long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
+    unsigned long *type, void *data, unsigned long *bytes);
+long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned long reserved,
+    unsigned long type, const void *data, unsigned long bytes);
+long WK_CDECL WkW120RegFlushKey(unsigned long key);
 
 /* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
  * PELDR_ERR_IMAGE_UNDEFINEDIMPORT (0039, section 2; 0041, section 5). */
 #define WKW120_HEAP_ZEROINIT 1UL     /* VMM.H, HEAPZEROINIT */
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
+
+/* The kit's settings key and its values (0042, sections 4.1 and 4.5). */
+#define WKW120_HKEY_LOCAL_MACHINE 0x80000002UL   /* VMM.H */
+#define WKW120_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
+#define WKW120_OPTION_VALUE "WdmApproximate"
+#define WKW120_MARK_VALUE "LevelsPending"
+#define WKW120_REG_DWORD 4UL    /* the registry's DWORD type (0042, section 4.1) */
+#define WKW120_ERROR_MORE_DATA 234L   /* WINERROR.H: the value is longer than the buffer */
+#define WKW120_ERROR_FILE_NOT_FOUND 2L /* WINERROR.H: no such value */
+
+/* The mark to delete at Kernel32_Initialized, remembered when ReadOption
+ * found it or wrote it (0042, section 4.5). */
+static int wkMarkDelete;
 
 /* The folder the library and the detectors live in, built once. */
 static char wkFolder[256];
@@ -137,10 +159,10 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
     unsigned long module = 0;
     long rc;
     (void)ctx;
-    if (!wkDetectorPath(path, number)) return 1;          /* cannot tell: kept out */
+    if (!wkDetectorPath(path, number)) return -1;         /* cannot tell: kept out */
     rc = WkW120PeldrLoadModule(&module, path, 0);
     if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
-    if (rc != 0) return 1;                              /* cannot tell: kept out */
+    if (rc != 0) return -1;                             /* cannot tell: kept out */
     WkW120PeldrFreeModule(module, 0);
     return 1;                                           /* present */
 }
@@ -172,11 +194,80 @@ static void WK_CDECL wkLog(void *ctx, const char *text)
     WkW120Debug(text);
 }
 
+/* The option in force (0042, sections 4.1 and 4.5): the setting read by
+ * WkVerCapOptIn's rule; with it on, the mark found ignores it for the start
+ * (logged) and is deleted at Kernel32_Initialized, or the mark is written
+ * and flushed first, the option answered 1 only when both succeeded. */
+static long WK_CDECL wkReadOption(void *ctx)
+{
+    unsigned long key = 0, type = 0, data = 0, size = 0;
+    long rc;
+    int option = 0;
+    (void)ctx;
+    rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY, &key);
+    if (rc != 0 || !key) return 0;
+    /* The size is the buffer's on the way in: a value longer than a DWORD
+     * answers ERROR_MORE_DATA with its length, found but not understood. */
+    size = sizeof(data);
+    rc = WkW120RegQueryValueEx(key, WKW120_OPTION_VALUE, 0, &type, &data, &size);
+    if (rc == 0 || rc == WKW120_ERROR_MORE_DATA) {
+        unsigned notes = 0;
+        option = WkVerCapOptIn(1, type, size, rc == 0 ? data : 0UL, &notes);
+        if (notes)
+            WkW120Debug("WKW120: WdmApproximate not understood; the option is off\r\n");
+    }
+    if (option) {
+        type = 0; data = 0; size = sizeof(data);
+        rc = WkW120RegQueryValueEx(key, WKW120_MARK_VALUE, 0, &type, &data, &size);
+        if (rc == 0 || rc == WKW120_ERROR_MORE_DATA) {
+            WkW120Debug("WKW120: LevelsPending found; the option is off for this start\r\n");
+            option = 0;
+            wkMarkDelete = 1;
+        } else if (rc != WKW120_ERROR_FILE_NOT_FOUND) {
+            /* A mark that cannot be read may be there: no recovery start is
+             * lost by leaving the option off once. */
+            WkW120Debug("WKW120: LevelsPending not read; the option is off for this start\r\n");
+            option = 0;
+        } else {
+            data = 1;
+            rc = WkW120RegSetValueEx(key, WKW120_MARK_VALUE, 0, WKW120_REG_DWORD, &data, 4);
+            if (rc != 0) {
+                WkW120Debug("WKW120: LevelsPending write failed; the option is off for this start\r\n");
+                option = 0;
+            } else {
+                wkMarkDelete = 1;
+                if (WkW120RegFlushKey(key) != 0) {
+                    WkW120Debug("WKW120: LevelsPending flush failed; the option is off for this start\r\n");
+                    option = 0;
+                }
+            }
+        }
+    }
+    WkW120RegCloseKey(key);
+    return option ? 1 : 0;
+}
+
+/* Kernel32_Initialized: delete the mark and flush (0042, section 4.5). A
+ * delete that fails leaves the mark, and a flush that fails leaves its
+ * durable state uncertain, each logged. */
+void WK_CDECL WkW120VxdKernel32(void)
+{
+    unsigned long key = 0;
+    if (!wkMarkDelete) return;
+    wkMarkDelete = 0;
+    if (WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY, &key) != 0 || !key) return;
+    if (WkW120RegDeleteValue(key, WKW120_MARK_VALUE) != 0)
+        WkW120Debug("WKW120: LevelsPending delete failed\r\n");
+    if (WkW120RegFlushKey(key) != 0)
+        WkW120Debug("WKW120: LevelsPending flush failed\r\n");
+    WkW120RegCloseKey(key);
+}
+
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
     static const WKW120_LOADER loader = {
         (void *)0, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
-        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
     };
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
 }

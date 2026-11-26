@@ -17,6 +17,7 @@ section .text align=4
 
 global _WkW120Descriptor
 extern _WkW120VxdDeviceInit
+extern _WkW120VxdKernel32
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H): name WKW120, no device number
 ; (a static VxD), the control procedure the only entry.
@@ -29,18 +30,27 @@ _WkW120Descriptor:
     dd 16210000h, control, 0, 0   ; DDB_Init_Order, control, V86 and PM entries
     dd 0, 0, 0, 0, 0              ; the reference data and service tables
 
-; The control procedure: Device_Init runs the table list; nothing is done on
-; any other message, and the VxD stays loaded whatever the list's answer is
-; (0039, section 3.5, "Rollback").
+; The control procedure: Device_Init runs the table list, Kernel32_Initialized
+; deletes the mark (0042, section 4.5); nothing is done on any other message,
+; and the VxD stays loaded whatever the list's answer is (0039, section 3.5,
+; "Rollback").
 control:
     cld
     cmp eax, 1                    ; Device_Init
-    jne .ok
+    jne .kernel32
     pushad
     cld
     call _WkW120VxdDeviceInit
     popad
-.ok:
+    jmp .done
+.kernel32:
+    cmp eax, 31h                  ; Kernel32_Initialized
+    jne .done
+    pushad
+    cld
+    call _WkW120VxdKernel32
+    popad
+.done:
     clc
     ret
 
@@ -75,6 +85,12 @@ WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExport
 ; ------------------------------------------------------------ VMM
 WKW120_VXDCALL _WkW120HeapAllocate, 0001004Fh, 2    ; _HeapAllocate(bytes, flags)
 WKW120_VXDCALL _WkW120HeapFree, 00010051h, 2        ; _HeapFree(address, flags)
+WKW120_VXDCALL _WkW120RegOpenKey, 00010148h, 3      ; _RegOpenKey(key, subkey, &result)
+WKW120_VXDCALL _WkW120RegCloseKey, 00010149h, 1     ; _RegCloseKey(key)
+WKW120_VXDCALL _WkW120RegDeleteValue, 0001014Fh, 2  ; _RegDeleteValue(key, name)
+WKW120_VXDCALL _WkW120RegQueryValueEx, 00010151h, 6 ; _RegQueryValueEx(key, name, reserved, &type, &data, &size)
+WKW120_VXDCALL _WkW120RegSetValueEx, 00010152h, 6   ; _RegSetValueEx(key, name, reserved, type, &data, size)
+WKW120_VXDCALL _WkW120RegFlushKey, 00010155h, 1     ; _RegFlushKey(key)
 
 ; WkW120ConfigDirectory(void): the Windows folder, no trailing backslash, in
 ; EAX (Get_Config_Directory answers in EDX; VMM.H).
