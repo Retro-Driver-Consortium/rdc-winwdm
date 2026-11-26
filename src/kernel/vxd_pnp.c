@@ -2744,7 +2744,7 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
              * takes the REMOVE_DEVICE before the removal, or stays owed.
              * The node is not listed from here; the passes are driven
              * for up to 10 s so that the removal is mostly done on return. */
-            ULONGLONG deadline = WkSchedInterruptTime() + 10000ULL * 10000;
+            ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)10000 * 10000;
             node->RemoveOwed = TRUE;
             removalsOwed = TRUE;
             WvKeSetEvent(&requestEvent, 0, FALSE);
