@@ -4,20 +4,20 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows: Windows 3.0 and 3.1x in 386 enhanced mode, Windows 95 and Windows NT 3.1 to 4.0. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
 
-The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there.
+The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00, and Windows 98 FE also has a native WDM loader in `NTKERN.VXD`; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)").
 
 Supported:
 
-- **WDM levels:** one kernel image per target, reporting WDM **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0**, chosen at setup (6.0 is the default). The floor a release must complete is WDM 1.0; the target is WDM 1.20, the level of Windows XP, with 1.10 first. A host reports a level only once that level is implemented on it
+- **WDM levels:** one kernel image per target, reporting WDM **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0**, chosen at setup (6.0 is the default). The floor a release must complete is WDM 1.0; the target is WDM 1.20, the level of Windows XP, with 1.10 first (maintainers: "1.20 (XP) target, 1.10 first (Recommended)"). A host reports a level only once that level is implemented on it
 - **Source library:** 26 RTL bitmap routines, six cancel-safe queue routines, four remove-lock operations and IRP reuse; a software driver with a buffered control device, an attached filter and a PCI function-driver example with local PnP and power dispatch
 - **NT backend:** a native x86 PE driver (`WINWDM.SYS`). **Enhanced-mode backend:** the same function-driver source linked into a Windows VxD (`WINWDM.386`); the current Win9x installer uses the VxD backend
 - **WDM driver host on NT 3.1 to 4.0:** `WDMHOST.SYS` with its own PortCls and Kernel Streaming, `HOSTCTL.EXE` and the WinMM wave driver `WDMWAVE.DLL`; and hosted USB drivers through WINUSB's NT driver
-- **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first, and a WPA and WPA2 supplicant is planned with it
+- **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
 - **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 3.51 with Program Manager) and `DESKTOP` (Windows 95, 98 FE and NT 4.0 with Explorer)
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
-WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on a system older than Windows 98 SE the user installs WINWDM, then rdc-usb-windows. This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
+This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 3.x, Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows. This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
 **Contents:** [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
 
@@ -69,13 +69,13 @@ HOSTCTL boot
 
 - Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
-- Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; DPCs, timers, events, PCI resources, VPICD interrupts, DMA adapters and a WinMM client are still needed there, and Windows 3.1 has no client for the loader yet.
+- Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2. On Windows 3.x, `WINWDM.386` starts the WDM drivers named in `SYSTEM.INI` when Windows starts, but no program can open a hosted driver ([docs/using/win3x-driver-host.md](docs/using/win3x-driver-host.md)), and the `WK_IOCTL_LOAD` loader path has no Windows 3.1 client.
 - The NDIS 5.1 level, the WPA and WPA2 supplicant and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 are planned.
 - Known issues and field reports are in [docs/issues/](docs/issues/README.md); the parts not tried in release 1 are in [docs/testing/untested-release-1.md](docs/testing/untested-release-1.md); the release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
 
-The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, and the Windows 95 class library `WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script (`python src/installer/build_msvc.py`, with `--msvc`, `--w2kddk`, `--nt4ddk`, `--nasm`, `--jwlink` and `--watcom`, or the matching `WK_*` environment variables or `tools/`); the Win16 and Win32 programs are built with Open Watcom 2. The rest builds on Linux from the WINWDM directory in a provisioned cloud workspace:
+The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, and the Windows 95 class library `WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script (`python src/installer/build_msvc.py`, with `--msvc`, `--w2kddk`, `--nt4ddk`, `--nasm`, `--jwlink` and `--watcom`, or the matching `WK_*` environment variables, `WATCOM` for Open Watcom 2, or `tools/`); the Win16 and Win32 programs are built with Open Watcom 2. The rest builds on Linux from the WINWDM directory in a provisioned cloud workspace:
 
 ```sh
 sh src/installer/cloud-build.sh
@@ -101,7 +101,7 @@ releases/       What each release held
 licenses/       The third-party notices of what the built files carry
 scripts/        The checks of this repository
 docs/           Roadmap, design records, test records, issues, provenance, references
-external/ tools/   Local reference mirrors and toolchains (git-ignored except a README)
+external/ tools/   Local reference mirrors and toolchains, made locally and git-ignored
 AGENTS.md       Maintainer and AI agent guide
 ```
 
