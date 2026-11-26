@@ -1,7 +1,7 @@
 /* Host test of the driver host's pure Plug and Play logic (src/host/htree.c,
  * design record 0003): driver ranking by IDs, the PCI walk through bridges,
  * BAR decoding with 64-bit BARs, the post-order of a teardown and the WDM
- * version answer.
+ * version answer; the published PCI functions of design record 0037.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -10,6 +10,7 @@
 #include <string.h>
 #include "../host/htree.h"
 #include "../include/wkvercap.h"
+#include "../include/wkpcipub.h"
 
 static int failures, checks;
 
@@ -466,6 +467,393 @@ static void testOptIn(void)
           0x110);
 }
 
+/* ------------------------------------------- published PCI functions */
+
+/* A function's BARs: each register's value and its size mask (the bits that
+ * stick under all ones); a register that takes no all-ones write, one whose
+ * value reads back changed, one whose access fails; a count of the writes. */
+typedef struct {
+    WH_U32 Value[6], Mask[6];
+    int NoSizing[6];
+    int Drift[6];
+    int Fail[6];                       /* 1: reads fail, 2: writes fail, 3: the third read fails,
+                                          4: the all-ones write changes the low half and fails */
+    int Written[6], Reads[6];
+} MODEL;
+
+static int modelRead(void *context, WH_U32 offset, WH_U32 *value)
+{
+    MODEL *m = context;
+    WH_U32 i = (offset - 0x10) / 4;
+    if (m->Fail[i] == 1 || (m->Fail[i] == 3 && ++m->Reads[i] >= 3)) return 0;
+    *value = m->Value[i];
+    return 1;
+}
+
+static int modelWrite(void *context, WH_U32 offset, WH_U32 value)
+{
+    MODEL *m = context;
+    WH_U32 i = (offset - 0x10) / 4;
+    if (m->Fail[i] == 2) return 0;
+    ++m->Written[i];
+    if (m->Fail[i] == 4 && value == 0xffffffffu) { m->Value[i] |= 0xffffu; return 0; }
+    if (value == 0xffffffffu) {
+        if (!m->NoSizing[i]) m->Value[i] = m->Mask[i] | (m->Value[i] & ~m->Mask[i] & 0xf);
+        return 1;
+    }
+    m->Value[i] = m->Drift[i] ? value ^ 0x10000u : value;
+    return 1;
+}
+
+static WH_U32 bars(MODEL *m, WH_PUB_BAR *out, WH_U32 *count)
+{
+    WH_PUB_CONFIG c;
+    c.Read = modelRead;
+    c.Write = modelWrite;
+    c.Context = m;
+    return WhPubBars(&c, out, count);
+}
+
+static WH_U32 bridgeNumbers[4];
+static WH_U32 numbersRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, WH_U32 offset)
+{
+    (void)context; (void)slot; (void)function;
+    return offset == 0x18 && bus < 4 ? bridgeNumbers[bus] : 0xffffffffu;
+}
+
+static void testPublished(void)
+{
+    WK_PCI_PUBLICATION r;
+    WH_PUB_FACTS f, g;
+    MODEL m;
+    WH_PUB_BAR out[6];
+    WH_U32 count, i, bridges[3], held;
+    WH_WCHAR key[16];
+
+    /* The layout and the codes. */
+    memset(&r, 0, sizeof(r));
+    r.Size = sizeof(r); r.Version = 1; r.Bus = 255; r.Device = 31; r.Function = 7;
+    CHECK(sizeof(WK_PCI_PUBLICATION) == 32);
+    CHECK(WhPubLayout(&r, 32) == 0);
+    CHECK(WhPubLayout(&r, 28) == WK_PCIPUB_WHY_LAYOUT && WhPubLayout(NULL, 32) == WK_PCIPUB_WHY_LAYOUT);
+    r.Size = 28; CHECK(WhPubLayout(&r, 32) == WK_PCIPUB_WHY_LAYOUT); r.Size = 32;
+    r.Version = 2; CHECK(WhPubLayout(&r, 32) == WK_PCIPUB_WHY_LAYOUT); r.Version = 1;
+    r.Bus = 256; CHECK(WhPubLayout(&r, 32) == WK_PCIPUB_WHY_LAYOUT); r.Bus = 255;
+    r.Device = 32; CHECK(WhPubLayout(&r, 32) == WK_PCIPUB_WHY_LAYOUT); r.Device = 31;
+    r.Function = 8; CHECK(WhPubLayout(&r, 32) == WK_PCIPUB_WHY_LAYOUT);
+    CHECK(WK_IOCTL_PCI_PUBLISH == ((0x2Au << 16) | (0x8A0u << 2) | 3u));
+    CHECK(WK_IOCTL_PCI_WITHDRAW == ((0x2Au << 16) | (0x8A1u << 2) | 3u));
+    CHECK(WK_IOCTL_PCI_QUERY == ((0x2Au << 16) | (0x8A2u << 2) | 3u));
+
+    /* The range: both ends in; secondary 0, at or below the bridge's own
+     * bus, or above subordinate forwards nothing. */
+    CHECK(WhPubRangeHas(1, 2, 5, 2) && WhPubRangeHas(1, 2, 5, 5) && WhPubRangeHas(1, 2, 5, 3));
+    CHECK(!WhPubRangeHas(1, 2, 5, 1) && !WhPubRangeHas(1, 2, 5, 6));
+    CHECK(!WhPubRangeHas(0, 0, 5, 0) && !WhPubRangeHas(3, 3, 5, 4) && !WhPubRangeHas(3, 2, 5, 4));
+    CHECK(!WhPubRangeHas(1, 5, 4, 5) && WhPubRangeHas(1, 5, 5, 5));
+
+    /* The checks, each alone, then several together, the first in the
+     * record's order winning. */
+    memset(&f, 0, sizeof(f));
+    f.BridgeStarted = 1; f.BridgeBus = 1; f.Secondary = 2; f.Subordinate = 4;
+    f.Dword0 = 0x00151b36u; f.Header = 0; f.Command = 0x0400; f.HaveDriver = 1;
+    CHECK(WhPubCheck(&f, 3, 0x00151b36u) == 0);
+    g = f; g.BridgeStarted = 0; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_BRIDGE);
+    CHECK(WhPubCheck(&f, 5, 0x00151b36u) == WK_PCIPUB_WHY_RANGE && WhPubCheck(&f, 1, 0x00151b36u) == WK_PCIPUB_WHY_RANGE);
+    g = f; g.Busy = 1; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_BUSY);
+    CHECK(WhPubCheck(&f, 3, 0x00161b36u) == WK_PCIPUB_WHY_IDENTITY);
+    g = f; g.Dword0 = 0xffffffffu; CHECK(WhPubCheck(&g, 3, 0xffffffffu) == WK_PCIPUB_WHY_IDENTITY);
+    g = f; g.Dword0 = 0; CHECK(WhPubCheck(&g, 3, 0) == WK_PCIPUB_WHY_IDENTITY);
+    g = f; g.Header = 0x81; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_HEADER);
+    g = f; g.Header = 0x80; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == 0);      /* multi-function, type 0 */
+    for (i = 0; i < 3; ++i) { g = f; g.Command = 1u << i; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_DECODING); }
+    g = f; g.HaveDriver = 0; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_NODRIVER);
+    g = f; g.WinUsbTakes = 1; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_WINUSB);
+    g = f; g.BridgeStarted = 0; g.Busy = 1; g.Command = 6; CHECK(WhPubCheck(&g, 3, 0) == WK_PCIPUB_WHY_BRIDGE);
+    g = f; g.Busy = 1; g.Command = 6; CHECK(WhPubCheck(&g, 3, 0) == WK_PCIPUB_WHY_BUSY);
+    g = f; g.Command = 6; g.HaveDriver = 0; g.Header = 1; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_HEADER);
+    g = f; g.Command = 6; g.HaveDriver = 0; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_DECODING);
+    g = f; g.HaveDriver = 0; g.WinUsbTakes = 1; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_NODRIVER);
+    g = f; g.Busy = 1; g.Dword0 = 0; CHECK(WhPubCheck(&g, 3, 0x00151b36u) == WK_PCIPUB_WHY_BUSY);
+
+    /* The BARs: a 64-bit memory BAR, an I/O BAR, a 32-bit prefetchable one,
+     * two unimplemented registers; I/O never written, every value back. */
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0xc0000004u; m.Mask[0] = 0xffff0000u;   /* 64-bit, 64 KB at C0000000 */
+    m.Value[1] = 0;           m.Mask[1] = 0xffffffffu;
+    m.Value[2] = 0x0000e001u; m.Mask[2] = 0xffffffe0u;   /* I/O */
+    m.Value[3] = 0xc0100008u; m.Mask[3] = 0xfffff000u;   /* 32-bit prefetchable, 4 KB */
+    CHECK(bars(&m, out, &count) == 0 && count == 2);
+    CHECK(out[0].Index == 0 && out[0].Base == 0xc0000000u && out[0].Length == 0x10000u && !out[0].Prefetchable);
+    CHECK(out[1].Index == 3 && out[1].Base == 0xc0100000u && out[1].Length == 0x1000u && out[1].Prefetchable);
+    CHECK(m.Written[2] == 0 && m.Written[0] == 2 && m.Written[1] == 2 && m.Written[3] == 2);
+    CHECK(m.Value[0] == 0xc0000004u && m.Value[1] == 0 && m.Value[2] == 0x0000e001u && m.Value[3] == 0xc0100008u);
+    CHECK(m.Written[4] == 2 && m.Written[5] == 2 && m.Value[4] == 0 && m.Value[5] == 0);
+    /* No memory BAR at all: none carried. */
+    memset(&m, 0, sizeof(m));
+    CHECK(bars(&m, out, &count) == 0 && count == 0);
+    /* Unplaced, by the decoded address: 0, a prefetchable 00000008h, a
+     * 64-bit 00000004h with an upper half of 0; each value written back. */
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0xc0000000u; m.Mask[0] = 0xffff0000u;
+    m.Value[1] = 0;           m.Mask[1] = 0xfff00000u;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_UNPLACED | 1u << 16) && count == 0);
+    CHECK(m.Value[0] == 0xc0000000u && m.Value[1] == 0);
+    memset(&m, 0, sizeof(m));
+    m.Value[2] = 0x00000008u; m.Mask[2] = 0xfff00000u;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_UNPLACED | 2u << 16) && m.Value[2] == 8);
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0x00000004u; m.Mask[0] = 0xfff00000u; m.Mask[1] = 0xffffffffu;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_UNPLACED | 0u << 16) && m.Value[0] == 4 && m.Value[1] == 0);
+    /* A register that does not read back: the low half, then the high. */
+    memset(&m, 0, sizeof(m));
+    m.Value[2] = 0xc0000000u; m.Mask[2] = 0xffff0000u; m.Drift[2] = 1;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_READBACK | 2u << 16));
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0xc0000004u; m.Mask[0] = 0xffff0000u; m.Mask[1] = 0xffffffffu; m.Drift[1] = 1;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_READBACK | 0u << 16));
+    /* A sizing write that does not take. */
+    memset(&m, 0, sizeof(m));
+    m.Value[5] = 0xc0000000u; m.Mask[5] = 0xffff0000u; m.NoSizing[5] = 1;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_SIZE | 5u << 16));
+    /* An access that does not complete: never an all-ones or I/O register. */
+    memset(&m, 0, sizeof(m));
+    m.Value[1] = 0xc0000000u; m.Mask[1] = 0xffff0000u; m.Fail[1] = 1;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 1u << 16) && count == 0);
+    memset(&m, 0, sizeof(m));
+    m.Value[1] = 0xc0000000u; m.Mask[1] = 0xffff0000u; m.Fail[1] = 2;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 1u << 16) && m.Value[1] == 0xc0000000u);
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0xc0000004u; m.Mask[0] = 0xffff0000u; m.Mask[1] = 0xffffffffu; m.Fail[1] = 1;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 0u << 16));
+    memset(&m, 0, sizeof(m));
+    m.Value[3] = 0xc0000000u; m.Mask[3] = 0xffff0000u; m.Fail[3] = 3;     /* the read back fails */
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 3u << 16) && m.Value[3] == 0xc0000000u);
+    memset(&m, 0, sizeof(m));
+    m.Value[2] = 0xc0000000u; m.Mask[2] = 0xffff0000u; m.Fail[2] = 4;     /* a sizing write half done, then failed */
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_CONFIG | 2u << 16) && m.Value[2] == 0xc0000000u && m.Written[2] == 2);
+    /* Check 1 alone, before the location is reserved. */
+    g = f; g.BridgeStarted = 0; CHECK(WhPubCheckBridge(&g, 3) == WK_PCIPUB_WHY_BRIDGE);
+    CHECK(WhPubCheckBridge(&f, 5) == WK_PCIPUB_WHY_RANGE && WhPubCheckBridge(&f, 3) == 0);
+    g = f; g.Dword0 = 0; g.Busy = 1; g.Command = 7; CHECK(WhPubCheckBridge(&g, 3) == 0);
+    /* A 64-bit BAR at 4 GB. */
+    memset(&m, 0, sizeof(m));
+    m.Value[0] = 0x0000000cu; m.Mask[0] = 0xffff0000u; m.Value[1] = 1; m.Mask[1] = 0xffffffffu;
+    CHECK(bars(&m, out, &count) == (WK_PCIPUB_WHY_BAR_ABOVE_4G | 0u << 16) && m.Value[0] == 0xc && m.Value[1] == 1);
+    CHECK(WK_PCIPUB_WHY_OF(WK_PCIPUB_WHY_BAR_ABOVE_4G | 5u << 16) == WK_PCIPUB_WHY_BAR_ABOVE_4G);
+    CHECK(WK_PCIPUB_BAR_OF(WK_PCIPUB_WHY_BAR_ABOVE_4G | 5u << 16) == 5);
+
+    /* The publication's steps and the state each leaves. */
+    {
+        WH_PUB_ENTRY e, walk;
+        WH_U32 q = 0;
+        memset(&e, 0, sizeof(e));
+        memset(&walk, 0, sizeof(walk));
+        walk.HaveNode = 1;                               /* the walk's own PDO */
+        CHECK(WhPubState(NULL) == WK_PCIPUB_NONE && WhPubState(&walk) == WK_PCIPUB_PRESENT);
+        CHECK(WhPubStep(&walk, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&walk, WH_PUB_WITHDRAW, &q) == WK_PCIPUB_WHY_NOT_PUBLISHED && q == 0);
+        /* A new entry: reserved, then cancelled; no state left but none. */
+        CHECK(WhPubState(&e) == WK_PCIPUB_NONE);
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubState(&e) == WK_PCIPUB_QUEUED);
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == WK_PCIPUB_WHY_BUSY && WhPubState(&e) == WK_PCIPUB_QUEUED);
+        CHECK(WhPubStep(&e, WH_PUB_CANCEL, &q) == 0 && WhPubState(&e) == WK_PCIPUB_NONE && q == 0);
+        /* Reserved, committed, taken, installed, withdrawn, taken, released. */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubStep(&e, WH_PUB_COMMIT, &q) == 0 && q == 1);
+        CHECK(WhPubState(&e) == WK_PCIPUB_QUEUED && WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE, &q) == 0 && q == 0 && WhPubState(&e) == WK_PCIPUB_QUEUED);
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&e, WH_PUB_INSTALL, &q) == 0 && WhPubState(&e) == WK_PCIPUB_PRESENT && q == 0);
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && WhPubState(&e) == WK_PCIPUB_WITHDRAWING && q == 1);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && q == 1);           /* a second: the same */
+        CHECK(WhPubStep(&e, WH_PUB_TAKE_WITHDRAW, &q) == 0 && q == 0 && WhPubState(&e) == WK_PCIPUB_WITHDRAWING);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && q == 0);           /* held: still the same */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);     /* not reused before its release */
+        CHECK(WhPubStep(&e, WH_PUB_RELEASED, &q) == 0 && WhPubState(&e) == WK_PCIPUB_GONE);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == WK_PCIPUB_WHY_NOT_PUBLISHED && q == 0);
+        /* Withdrawn while queued, before the work took it: dropped, gone. */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubStep(&e, WH_PUB_COMMIT, &q) == 0 && q == 1);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && q == 0 && WhPubState(&e) == WK_PCIPUB_GONE);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE, &q) == WK_PCIPUB_WHY_LAYOUT && q == 0);
+        /* Withdrawn while in flight: WITHDRAWING, never GONE; the install
+         * turns it into a queued withdrawal, the node not started. */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubStep(&e, WH_PUB_COMMIT, &q) == 0);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE, &q) == 0 && q == 0);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && e.Cancel && WhPubState(&e) == WK_PCIPUB_WITHDRAWING);
+        CHECK(WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0 && WhPubState(&e) == WK_PCIPUB_WITHDRAWING && q == 0);
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == WK_PCIPUB_WHY_BUSY);
+        CHECK(WhPubStep(&e, WH_PUB_INSTALL, &q) == 0 && !e.Cancel && e.Queue == WH_PUB_QUEUE_WITHDRAW && q == 1);
+        CHECK(WhPubState(&e) == WK_PCIPUB_WITHDRAWING);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE_WITHDRAW, &q) == 0 && q == 0 && WhPubStep(&e, WH_PUB_RELEASED, &q) == 0);
+        CHECK(WhPubState(&e) == WK_PCIPUB_GONE);
+        /* In flight, the bridge found not started: dropped, gone, a
+         * cancellation mark with it cleared. */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubStep(&e, WH_PUB_COMMIT, &q) == 0);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE, &q) == 0 && WhPubStep(&e, WH_PUB_WITHDRAW, &q) == 0);
+        CHECK(WhPubStep(&e, WH_PUB_DROP, &q) == 0 && !e.Cancel && WhPubState(&e) == WK_PCIPUB_GONE && q == 0);
+        /* A reused entry: a new commit clears the old withdrawal. */
+        CHECK(WhPubStep(&e, WH_PUB_RESERVE, &q) == 0 && WhPubStep(&e, WH_PUB_COMMIT, &q) == 0 && !e.Withdrawn);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE, &q) == 0 && WhPubStep(&e, WH_PUB_INSTALL, &q) == 0);
+        CHECK(WhPubState(&e) == WK_PCIPUB_PRESENT && q == 0);
+        /* Steps the state does not allow change nothing. */
+        CHECK(WhPubStep(&e, WH_PUB_COMMIT, &q) == WK_PCIPUB_WHY_LAYOUT && WhPubStep(&e, WH_PUB_CANCEL, &q) == WK_PCIPUB_WHY_LAYOUT);
+        CHECK(WhPubStep(&e, WH_PUB_INSTALL, &q) == WK_PCIPUB_WHY_LAYOUT && WhPubStep(&e, WH_PUB_DROP, &q) == WK_PCIPUB_WHY_LAYOUT);
+        CHECK(WhPubStep(&e, WH_PUB_TAKE_WITHDRAW, &q) == WK_PCIPUB_WHY_LAYOUT && WhPubStep(&e, 99, &q) == WK_PCIPUB_WHY_LAYOUT);
+        CHECK(WhPubState(&e) == WK_PCIPUB_PRESENT && q == 0);
+        memset(&e, 0, sizeof(e));
+        CHECK(WhPubStep(&e, WH_PUB_RELEASED, &q) == WK_PCIPUB_WHY_LAYOUT);
+    }
+
+    /* The statuses. */
+    CHECK(WhPubStatus(0) == 0 && WhPubStatus(WK_PCIPUB_WHY_LAYOUT) == 0xC000000Du);
+    CHECK(WhPubStatus(WK_PCIPUB_WHY_BRIDGE) == 0xC0000184u && WhPubStatus(WK_PCIPUB_WHY_RANGE) == 0xC0000184u &&
+          WhPubStatus(WK_PCIPUB_WHY_DECODING) == 0xC0000184u);
+    CHECK(WhPubStatus(WK_PCIPUB_WHY_BUSY) == 0x80000011u && WhPubStatus(WK_PCIPUB_WHY_WINUSB) == 0x80000011u);
+    CHECK(WhPubStatus(WK_PCIPUB_WHY_IDENTITY) == 0xC000000Eu && WhPubStatus(WK_PCIPUB_WHY_NODRIVER) == 0xC000000Eu &&
+          WhPubStatus(WK_PCIPUB_WHY_NOT_PUBLISHED) == 0xC000000Eu);
+    CHECK(WhPubStatus(WK_PCIPUB_WHY_HEADER) == 0xC0000182u && WhPubStatus(WK_PCIPUB_WHY_BAR_SIZE | 3u << 16) == 0xC0000182u &&
+          WhPubStatus(WK_PCIPUB_WHY_CONFIG) == 0xC0000182u && WhPubStatus(WK_PCIPUB_WHY_BAR_UNPLACED) == 0xC0000182u);
+    CHECK(WhPubStatus(WK_PCIPUB_WHY_NO_PDO) == 0xC000009Au);
+
+    /* The key name. */
+    CHECK(WhPubKeyName(255, 31, 7, key, 16) == 12 && key[0] == 'P' && key[3] == '.' && key[4] == '2' && key[11] == '7' && !key[12]);
+    CHECK(WhPubKeyName(3, 0, 0, key, 16) == 9 && key[4] == '3' && key[5] == '.' && key[6] == '0' && key[7] == '.' && key[8] == '0' && !key[9]);
+    CHECK(WhPubKeyName(255, 31, 7, key, 6) == 5 && !key[5]);
+
+    /* The count of held removals: a first hold counted, one taken over from
+     * WH_WAIT_BELOW (2) as WH_WAIT_SUBTREE (1) not counted again, nor a
+     * second withdrawal; the release back to 0. */
+    held = 0;
+    CHECK(WhWaitHold(0, 2, &held) == 2 && held == 1);
+    CHECK(WhWaitHold(2, 1, &held) == 1 && held == 1);
+    CHECK(WhWaitHold(1, 1, &held) == 1 && held == 1);
+    CHECK(WhWaitHold(0, 1, &held) == 1 && held == 2);
+    CHECK(WhWaitRelease(1, &held) == 0 && held == 1);
+    CHECK(WhWaitRelease(0, &held) == 0 && held == 1);
+    CHECK(WhWaitRelease(1, &held) == 0 && held == 0);
+
+    /* W2: inside a bridge's range as read now; a range changed between
+     * two calls is followed. */
+    bridges[0] = 0u << 8 | 1u << 3; bridges[1] = 1u << 8 | 2u << 3 | 1; bridges[2] = 3u << 8;
+    bridgeNumbers[0] = 0x00010100u;       /* bus 0: secondary 1, subordinate 1 */
+    bridgeNumbers[1] = 0x00060201u;       /* bus 1: secondary 2, subordinate 6 */
+    bridgeNumbers[3] = 0xffffffffu;       /* bus 3: does not answer */
+    CHECK(WhPubBusForwarded(bridges, 3, numbersRead, NULL, 2) && WhPubBusForwarded(bridges, 3, numbersRead, NULL, 6));
+    CHECK(WhPubBusForwarded(bridges, 3, numbersRead, NULL, 1) && !WhPubBusForwarded(bridges, 3, numbersRead, NULL, 7));
+    CHECK(!WhPubBusForwarded(bridges, 0, numbersRead, NULL, 2));
+    bridgeNumbers[1] = 0x00080201u;
+    CHECK(WhPubBusForwarded(bridges, 3, numbersRead, NULL, 8));
+    bridgeNumbers[1] = 0x00000001u;       /* secondary 0 */
+    CHECK(!WhPubBusForwarded(bridges, 3, numbersRead, NULL, 2));
+    bridgeNumbers[1] = 0x00030101u;       /* secondary at its own bus */
+    CHECK(!WhPubBusForwarded(bridges, 3, numbersRead, NULL, 2));
+
+    /* The route: (bus, walked, forwarded, hal, hidden, legacyConfig, mech1). */
+    CHECK(WhPciRoute(1, 1, 0, 1, 0, 0, 1) == WH_ROUTE_HAL);
+    CHECK(WhPciRoute(1, 1, 0, 1, 1, 0, 1) == WH_ROUTE_MECH1);
+    CHECK(WhPciRoute(1, 1, 0, 0, 0, 0, 1) == WH_ROUTE_MECH1);
+    CHECK(WhPciRoute(1, 1, 0, 0, 0, 0, 0) == WH_ROUTE_HAL);
+    CHECK(WhPciRoute(1, 1, 0, 1, 0, 0, 0) == WH_ROUTE_HAL);
+    CHECK(WhPciRoute(0, 1, 0, 0, 0, 1, 1) == WH_ROUTE_MECH1);
+    CHECK(WhPciRoute(0, 1, 0, 0, 0, 1, 0) == WH_ROUTE_NONE);
+    CHECK(WhPciRoute(5, 0, 1, 0, 0, 0, 1) == WH_ROUTE_MECH1);
+    CHECK(WhPciRoute(5, 0, 1, 0, 0, 1, 1) == WH_ROUTE_MECH1);
+    CHECK(WhPciRoute(5, 0, 1, 0, 0, 0, 0) == WH_ROUTE_NONE);
+    CHECK(WhPciRoute(5, 0, 0, 0, 0, 0, 1) == WH_ROUTE_NONE);
+    CHECK(WhPciRoute(5, 0, 0, 0, 0, 1, 1) == WH_ROUTE_NONE);
+    CHECK(WhPciRoute(256, 1, 1, 1, 0, 0, 1) == WH_ROUTE_NONE);
+}
+
+/* ------------------------------------------- the first walk's inventory */
+
+static WH_U32 drivenAt[4];
+static WH_U32 drivenCount;
+static int drivenTest(void *context, WH_U32 location)
+{
+    WH_U32 i;
+    (void)context;
+    for (i = 0; i < drivenCount; ++i) if (drivenAt[i] == location) return 1;
+    return 0;
+}
+
+static void testInventory(void)
+{
+    static WH_INV v;
+    WH_U32 root, a, b, x, y, z, i;
+    memset(&v, 0, sizeof(v));
+    WhInvRoot(&v, 0);
+    /* bus 0: a function and bridge A (to bus 1); bus 1: bridge B (to bus 2)
+     * and a function; bus 2: a function; the walk's order. */
+    root = WhInvAdd(&v, 0u << 8 | 2u << 3, 0, 0);
+    a = WhInvAdd(&v, 0u << 8 | 1u << 3, 1, 1);
+    y = WhInvAdd(&v, 1u << 8 | 3u << 3, 0, 0);
+    b = WhInvAdd(&v, 1u << 8 | 0u << 3, 0x81, 2);
+    x = WhInvAdd(&v, 2u << 8 | 0u << 3, 0, 0);
+    CHECK(v.Count == 5 && v.Entry[root].Parent == WH_INV_ROOT && v.Entry[a].Parent == WH_INV_ROOT);
+    CHECK(v.Entry[y].Parent == a && v.Entry[b].Parent == a && v.Entry[x].Parent == b);
+    CHECK(v.Entry[a].Secondary == 1 && v.Entry[b].Secondary == 2 && v.Entry[x].Secondary == 0);
+    /* The walk again: the same entries, nothing added. */
+    CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x && WhInvAdd(&v, 0u << 8 | 1u << 3, 1, 1) == a && v.Count == 5);
+    /* No bridge driven: every function may be configured. */
+    drivenCount = 0;
+    for (i = 0; i < v.Count; ++i) CHECK(WhInvMayConfigure(&v, i, drivenTest, NULL));
+    /* A rerun with a running bridge driver on B: what lies behind B is left
+     * to it; B itself, on bus 1, and the rest are not. */
+    drivenAt[0] = v.Entry[b].Location; drivenCount = 1;
+    CHECK(!WhInvMayConfigure(&v, x, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, b, drivenTest, NULL) && WhInvMayConfigure(&v, y, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && WhInvMayConfigure(&v, a, drivenTest, NULL));
+    /* A driver on A: everything below it, however deep. */
+    drivenAt[0] = v.Entry[a].Location;
+    CHECK(!WhInvMayConfigure(&v, y, drivenTest, NULL) && !WhInvMayConfigure(&v, b, drivenTest, NULL) &&
+          !WhInvMayConfigure(&v, x, drivenTest, NULL));
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && WhInvMayConfigure(&v, a, drivenTest, NULL));
+    /* An index outside refused; a cycle (A forwarding bus 1 from bus 2,
+     * B bus 2 from bus 1) refused. */
+    drivenCount = 0;
+    CHECK(!WhInvMayConfigure(&v, 5, drivenTest, NULL));
+    v.Entry[a].Location = 2u << 8 | 1u << 3;
+    CHECK(!WhInvMayConfigure(&v, x, drivenTest, NULL));
+    v.Entry[a].Location = 0u << 8 | 1u << 3;
+    /* A bridge naming its own bus, and a function that is not a bridge,
+     * forward nothing; a full inventory takes no more. */
+    z = WhInvAdd(&v, 3u << 8, 1, 3);
+    CHECK(v.Entry[z].Secondary == 0 && WhInvAdd(&v, 4u << 8, 0, 9) != WH_INV_ROOT && v.Entry[v.Count - 1].Secondary == 0);
+    while (v.Count < WH_INV_MAX) WhInvAdd(&v, 0x10000u + v.Count, 0, 0);
+    drivenCount = 0;
+    CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && !v.Overflow);   /* full, nothing left out yet */
+    CHECK(WhInvAdd(&v, 0x20000u, 0, 0) == WH_INV_ROOT && v.Count == WH_INV_MAX && v.Overflow);
+    /* A function left out: any bridge may be the one, so nothing is configured again. */
+    CHECK(!WhInvMayConfigure(&v, root, drivenTest, NULL) && !WhInvMayConfigure(&v, x, drivenTest, NULL));
+    CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x);
+    {
+        /* The walk's real order with a HAL root bus behind a bridge: buses 0
+         * and 2 queued first, so bus 2 is walked before bus 1, whose bridge
+         * forwards it. The function on bus 2 still lies behind both bridges. */
+        static WH_INV w;
+        WH_U32 f2, p0, p1;
+        memset(&w, 0, sizeof(w));
+        WhInvRoot(&w, 0); WhInvRoot(&w, 2);
+        p0 = WhInvAdd(&w, 0u << 8 | 1u << 3, 1, 1);       /* bus 0: bridge to 1 */
+        f2 = WhInvAdd(&w, 2u << 8 | 0u << 3, 0, 0);       /* bus 2, walked second */
+        p1 = WhInvAdd(&w, 1u << 8 | 0u << 3, 1, 2);       /* bus 1: bridge to 2 */
+        CHECK(w.Entry[f2].Parent == WH_INV_ROOT);          /* not known when it was added */
+        drivenCount = 0;
+        CHECK(WhInvMayConfigure(&w, f2, drivenTest, NULL));
+        drivenAt[0] = w.Entry[p1].Location; drivenCount = 1;
+        CHECK(!WhInvMayConfigure(&w, f2, drivenTest, NULL));
+        drivenAt[0] = w.Entry[p0].Location;
+        CHECK(!WhInvMayConfigure(&w, f2, drivenTest, NULL) && WhInvMayConfigure(&w, p0, drivenTest, NULL));
+        /* A bus with no bridge in the inventory that the walk did not begin
+         * from (its bridge left out of a full inventory): refused. */
+        drivenCount = 0;
+        p1 = WhInvAdd(&w, 7u << 8, 0, 0);
+        CHECK(!WhInvMayConfigure(&w, p1, drivenTest, NULL));
+    }
+}
+
 int main(void)
 {
     testOptInMark();
@@ -478,8 +866,10 @@ int main(void)
     testLevels();
     testCap();
     testWinUsb();
+    testPublished();
+    testInventory();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order, the version answer, the choice of an image's level, the maximum reported level and WINUSB's controllers passed.\n", checks);
+           "teardown order, the version answer, the choice of an image's level, the maximum reported level, WINUSB's controllers, published PCI functions and the first walk's inventory passed.\n", checks);
     return 0;
 }

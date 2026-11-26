@@ -15,7 +15,7 @@
 #include "wkndisif.h"
 
 /* The level this host reports, NdisGetVersion's, and the highest a miniport
- * may register, in the compact form (0x500): WKN_NDIS_IMPLEMENTED (ndispure.h)
+ * may register, in the compact form (0x501): WKN_NDIS_IMPLEMENTED (ndispure.h)
  * lowered by NdisMaxLevel (record 0006, section 13), read at DllInitialize.
  * NdisGetVersion answers WkVerCapNdisApi (wkvercap.h) of it. */
 unsigned WkNdisReported(void);
@@ -76,7 +76,7 @@ typedef struct _WKN_WORK {
 enum {
     WKN_W_SEND_DONE = 1, WKN_W_REQUEST_DONE, WKN_W_RESET_DONE, WKN_W_RESOURCES, WKN_W_RECEIVE,
     WKN_W_TRANSFER_DONE, WKN_W_STATUS, WKN_W_STATUS_DONE, WKN_W_RETURNS, WKN_W_TIMER, WKN_W_HANG,
-    WKN_W_WITHDRAW, WKN_W_RETURNED
+    WKN_W_WITHDRAW, WKN_W_RETURNED, WKN_W_SHUTDOWN
 };
 
 /* The owner of an operation: the instance (its index + 1) and the
@@ -171,8 +171,8 @@ enum { WKN_RESET_IDLE, WKN_RESET_WANTED, WKN_RESET_RUNNING, WKN_RESET_REPLAYING 
 /* The functional device object's extension. The miniport block is first:
  * its address is the adapter handle the miniport is given.
  *
- * Everything the miniport is called with by the host, but its initialize
- * and halt, is called by the adapter's loop: one processor at a time runs
+ * Except for initialize, halt, transfer, PnP event and shutdown (records
+ * 0030 and 0043), the adapter's loop makes the miniport calls: one processor runs
  * it (Running), from the loop's DPC, taking the work items queued to it and
  * then the next send, request, reset or hang check the queues allow. The
  * miniport's completions, indications and timers and the translators' calls
@@ -229,6 +229,9 @@ typedef struct _WKN_ADAPTER {
     WKN_TIMER TimerInline[WKN_TIMER_INLINE];
     WKN_TIMER *TimerPool;
     WKN_WORK WithdrawItem;
+    WKN_WORK ShutdownItem;
+    BOOLEAN Shutdown, ShutdownTaken;     /* IRP marked once; loop has fenced traffic (record 0043, section 3.2) */
+    PVOID ShutdownHandler, ShutdownContext;
     /* Returned for an instance given this adapter back by its address,
      * delivered by the loop (question 262); ReturnPending until then. */
     WKN_WORK ReturnedItem;

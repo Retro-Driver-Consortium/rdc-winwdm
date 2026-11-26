@@ -667,8 +667,12 @@ void WK_CDECL WkStage2Exit(void)
     ULONG token;
     if (!started) return;
     WkPnpShutdown();
-    stopping = TRUE;
+    /* Record 0038, section 3.3: masked, the gate closed, then the
+     * containment, with no pass between. */
     token = WkPlatDisable();
+    WkIrqStop();
+    WkPnpContain();
+    stopping = TRUE;
     if (tickTimeOut) WkVmmCancelTimeOut(tickTimeOut);
     if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);
     if (passEvent) WkVmmCancelEvent(passEvent);

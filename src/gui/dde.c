@@ -86,9 +86,12 @@ static void wkDisconnect(HWND owner)
 }
 #endif
 
-BOOL WkGroup(HWND owner,const char *dir,BOOL install)
+BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
 {
     char command[2*PATH_CAP+90]; BOOL ok;
+#ifndef WK_WPA
+    (void)wpa;
+#endif
     if (!wkConnect(owner)) return FALSE;
     if (install) {
         ok=execute(owner,"[CreateGroup(WINWDM)]");
@@ -100,6 +103,14 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install)
             wsprintf(command,"[AddItem(%s\\UNINST.EXE,Uninstall WINWDM,%s\\UNINST.EXE,0)]",dir,dir);
             ok=execute(owner,command);
         }
+#ifdef WK_WPA
+        /* The supplicant's window, opened from the kit's NDIS folder where its
+         * programs live (record 0036, sections 3.6 and 3.13). */
+        if (ok && wpa) {
+            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+            ok=execute(owner,command);
+        }
+#endif
     } else ok=execute(owner,"[DeleteGroup(WINWDM)]");
     wkDisconnect(owner);
     return ok;

@@ -27,7 +27,7 @@ CALLS = {
     "vxd_reg.c": {"QueryRoutine", "Routine"},
     "vxd_loader.c": {"Lookup"},
     "vxd_tree31.c": {"Enumerator", "Handler"},
-    "vxd_hio.c": {"dispatch", "routine", "Completion"},
+    "vxd_hio.c": {"dispatch", "routine", "Completion", "LateDone"},
     "vxd_irq.c": {"Routine", "routine"},
     "vxd_obj.c": {"Function", "CallbackRoutine", "Remove"},
     "vxd_pnp.c": {"addDevice", "Callback"},
@@ -44,7 +44,7 @@ ROUTES = {
     "vxd_reg.c": {"hand", "queryAll", "regNotify"},
     "vxd_loader.c": {"WkLoaderLookup"},
     "vxd_tree31.c": {"reenumerateDevNode", "give"},
-    "vxd_hio.c": {"WvIofCallDriver", "WvIofCompleteRequest", "ioCancelIrp", "powerDone"},
+    "vxd_hio.c": {"WvIofCallDriver", "WvIofCompleteRequest", "ioCancelIrp", "powerDone", "timedLate"},
     "vxd_irq.c": {"WkIrqDispatch", "keSynchronizeExecution"},
     "vxd_obj.c": {"WkObjectDereference", "exNotifyCallback", "bugCheckCallbacks"},
     "vxd_pnp.c": {"startNode", "asyncChange"},
@@ -95,8 +95,8 @@ def check(src=SRC):
     assert "WkPlatNewContext(WK_THREAD_STACK, passEntry)" in body(sched, "WkSchedInitialize")
     assert "#define WK_THREAD_STACK (16 * 1024)" in sched
     assert "WkSchedCreateThread" in body(pnp, "WkPnpInitialize")
-    assert "queue(REQUEST_SHUTDOWN" in body(pnp, "WkPnpShutdown")
-    assert "WkSchedShutdown();" in body(pnp, "shutdownAll")
+    assert "beginShutdown();" in body(pnp, "WkPnpShutdown")
+    assert "WkSchedShutdown(pnpThreadObject);" in body(pnp, "shutdownAll")
     assert "WhShutdownEvents();" in body((src / "host/hmain.c").read_text(), "shutdownAll")
     assert "WhRuntimeAvailable()" in body((src / "host/hexport.c").read_text(), "WhResolveImport")
 

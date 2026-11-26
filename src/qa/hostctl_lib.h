@@ -3,7 +3,8 @@
  * import scan of a PE image and the no-replace placement of the library in
  * System32\Drivers. Both are plain C over a buffer and a table of file
  * operations, so that the host test qa/hostctl_test.c runs them on a fake
- * disk and HOSTCTL.EXE runs them on the real one.
+ * disk and HOSTCTL.EXE runs them on the real one. The adoption transaction
+ * of record 0044 also runs over testable registry and file operations.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -71,6 +72,7 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
 {
     unsigned long pe, opt, sections, dir, dirSize, n;
     unsigned count, optSize;
+    int found = 0;
     if (size < 0x40 || image[0] != 'M' || image[1] != 'Z') return -1;
     pe = hcU32(image + 0x3C);
     if (pe > size || size - pe < 24 || memcmp(image + pe, "PE\0\0", 4)) return -1;
@@ -86,14 +88,16 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
     sections = opt + optSize;
     for (n = 0; (n + 1) * 20 <= dirSize; ++n) {
         unsigned long nameRva = 0, i;
-        unsigned c, k;
+        unsigned c, k, nonzero = 0;
         int same = 1;
         if (n >= 1024 || dir > 0xFFFFFFFFUL - 20 - n * 20) return -1;
         for (k = 0; k < 20; ++k) {                           /* the whole descriptor must be mapped */
             if (!hcByte(image, size, sections, count, dir + n * 20 + k, &c)) return -1;
+            nonzero |= c;
             if (k >= 12 && k < 16) nameRva |= (unsigned long)c << ((k - 12) * 8);
         }
-        if (!nameRva) return 0;                              /* the terminating descriptor */
+        if (!nonzero) return found;                         /* the all-zero terminating descriptor */
+        if (!nameRva) return -1;
         for (i = 0; ; ++i) {
             int a, b;
             if (i > 255 || nameRva > 0xFFFFFFFFUL - i || !hcByte(image, size, sections, count, nameRva + i, &c)) return -1;
@@ -102,9 +106,9 @@ static int HcImportsModule(const unsigned char *image, unsigned long size, const
             if (a != b) same = 0;
             if (!a || !b) break;
         }
-        if (same) return 1;
+        if (same) found = 1;
     }
-    return 0;                                               /* the directory ended with no terminator */
+    return -1;                                              /* the directory ended with no terminator */
 }
 
 /* The file operations of HcPlaceLibrary. makeTemp creates an empty file with
@@ -179,6 +183,348 @@ static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char 
         return files->exists(files->context, dest) ? HC_PRESENT : HC_FAILED;
     }
     return HC_PLACED;
+}
+
+/* The adoption transaction (record 0044, section 3.4). Read returns 1 for
+ * present, 0 for absent, -1 for failure; write also removes absent values.
+ * Keep exact bytes and types so undo and rollback do not rewrite the INF's
+ * choice of ImagePath. Operations run with the service already open. */
+#define HC_VALUE_CAP 1024
+typedef struct {
+    int present;
+    unsigned long type, size;
+    unsigned char data[HC_VALUE_CAP];
+} HcValue;
+typedef struct {
+    void *context;
+    int (*read)(void *, int, HcValue *);
+    int (*write)(void *, int, const HcValue *);
+    int (*imports)(void *, const char *); /* usbd.sys: -1 unreadable, 0 no, 1 yes */
+    int (*exists)(void *, const char *);
+} HcAdoption;
+
+static int hcSame(const char *a, const char *b)
+{
+    while (*a && hcLower(*a) == hcLower(*b)) { ++a; ++b; }
+    return hcLower(*a) == hcLower(*b);
+}
+
+static int hcString(const HcValue *v)
+{
+    return v->present && (v->type == 1 || v->type == 2) && v->size > 1 &&
+           v->size <= HC_VALUE_CAP && v->data[v->size - 1] == 0 &&
+           strlen((const char *)v->data) == v->size - 1;
+}
+
+/* Only files in System32\Drivers can be loaded by the stub. Accept the
+ * three INF path forms without silently adopting a different same-name file. */
+static const char *hcDriverName(const char *path)
+{
+    static const char prefix[] = "System32\\Drivers\\";
+    unsigned i;
+    int rooted = 0;
+    if (strlen(path) >= 12) {
+        char root[13];
+        memcpy(root, path, 12); root[12] = 0;
+        if (hcSame(root, "\\SystemRoot\\")) { path += 12; rooted = 1; }
+    }
+    if (rooted || strchr(path, '\\')) {
+        for (i = 0; prefix[i]; ++i)
+            if (hcLower(path[i]) != hcLower(prefix[i])) return NULL;
+        path += i;
+    }
+    if (!*path || !strcmp(path, ".") || !strcmp(path, "..") ||
+        strchr(path, '\\') || strchr(path, '/') || strchr(path, ':') || strchr(path, '"')) return NULL;
+    return path;
+}
+
+/* 1 success, 0 refused/failed, -1 rollback failed. WHY is printable. */
+static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
+{
+    HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
+    int order[3], i, n = 0, usb = 0, rollback = 1;
+    const char *name, *stub;
+    char path[HC_PATH_CAP];
+    *why = "cannot read service values";
+    memset(before, 0, sizeof(before));
+    for (i = 0; i < 3; ++i) {
+        int r = ops->read(ops->context, i, &before[i]);
+        if (r < 0) return 0;
+        before[i].present = r;
+    }
+    memcpy(after, before, sizeof(after));
+    if (release) {
+        *why = "no saved WkNdis51OriginalImagePath";
+        if (!before[1].present) return 0;
+        *why = "saved ImagePath is not a string";
+        if (!hcString(&before[1])) return 0;
+        after[0] = before[1];
+        after[1].present = after[2].present = 0;
+        order[0] = 0; order[1] = 2; order[2] = 1;
+    } else {
+        *why = "ImagePath is not a supported driver path";
+        if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
+        *why = "service is already adopted";
+        if (hcSame(name, "WKN51.SYS") || hcSame(name, "WKN51U.SYS") || before[1].present || before[2].present) return 0;
+        *why = "driver image cannot be read as PE32";
+        if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
+        stub = usb ? "WKN51U.SYS" : "WKN51.SYS";
+        *why = "required loader stub is missing from System32\\Drivers";
+        if (!hcJoin(path, drivers, stub) || !ops->exists(ops->context, path)) return 0;
+        after[1] = before[0];
+        after[2].present = 1; after[2].type = 1;
+        after[2].size = (unsigned long)strlen(name) + 1;
+        memcpy(after[2].data, name, after[2].size);
+        after[0].present = 1; after[0].type = 2;
+        strcpy((char *)after[0].data, "System32\\Drivers\\");
+        strcat((char *)after[0].data, stub);
+        after[0].size = (unsigned long)strlen((char *)after[0].data) + 1;
+        order[0] = 1; order[1] = 2; order[2] = 0;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!ops->write(ops->context, order[i], &after[order[i]])) break;
+        ++n;
+    }
+    if (n == 3) {
+        *why = release ? "released; original ImagePath restored" :
+               (usb ? "adopted through WKN51U.SYS; original ImagePath saved" :
+                      "adopted through WKN51.SYS; original ImagePath saved");
+        return 1;
+    }
+    while (n) {
+        --n;
+        if (!ops->write(ops->context, order[n], &before[order[n]])) rollback = 0;
+    }
+    *why = rollback ? "registry write failed; service values restored" : "registry write and rollback failed; check service values";
+    return rollback ? 0 : -1;
+}
+
+/* The in-use scan (record 0044, section 3.4; question 466): whether any
+ * service under System\CurrentControlSet\Services is still adopted through
+ * the NDIS 5.1 loader stubs, read from each service's Parameters value
+ * WkNdis51Image, which adopt writes and release removes. The operations map
+ * one registry call each; next maps the enumeration's ERROR_NO_MORE_ITEMS
+ * to a clean end and any other failure to -1, and openParameters and
+ * readImage map ERROR_FILE_NOT_FOUND (no Parameters key, no value) to
+ * absent and any other failure to -1, so the scan never takes a key or
+ * value it could not read for free, as NSIS's EnumRegKey could. A service
+ * whose ImagePath still names a loader stub counts as adopted whatever its
+ * Parameters say, so that a release whose own undo failed half-way, the
+ * value gone and the stub's ImagePath left, keeps the stubs. */
+#define HC_INUSE_NONE 0
+#define HC_INUSE_FOUND 1
+#define HC_INUSE_UNREADABLE 2
+
+typedef struct {
+    void *context;
+    /* The next service name: 1 with NAME (CAPACITY bytes), 0 at the clean
+     * end, -1 unreadable. */
+    int (*next)(void *context, unsigned index, char *name, int capacity);
+    /* Open service NAME: 1 opened, -1 unreadable. */
+    int (*openService)(void *context, const char *name);
+    /* ImagePath of the service opened by openService: 1 present (VALUE
+     * filled), 0 no value, -1 unreadable. */
+    int (*readImagePath)(void *context, char *value, int capacity);
+    /* Open Parameters under the service opened by openService: 1 opened,
+     * 0 no Parameters key, -1 unreadable. */
+    int (*openParameters)(void *context);
+    /* WkNdis51Image of that Parameters key: 1 present (VALUE filled), 0 no
+     * value, -1 unreadable. */
+    int (*readImage)(void *context, char *value, int capacity);
+    /* Close what openService and openParameters opened. */
+    void (*closeKeys)(void *context);
+} HcInuse;
+
+/* Appends TEXT to OUT as far as CAPACITY holds, leaving OUT whole when it
+ * does not fit. */
+static void hcAppend(char *out, int capacity, const char *text)
+{
+    size_t a = strlen(out), b = strlen(text);
+    if (a + b + 1 > (size_t)capacity) return;
+    memcpy(out + a, text, b + 1);
+}
+
+/* Whether PATH's last component is one of the loader stubs. */
+static int hcIsStubPath(const char *path)
+{
+    const char *leaf = path, *p;
+    for (p = path; *p; ++p) if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
+    return hcSame(leaf, "WKN51.SYS") || hcSame(leaf, "WKN51U.SYS");
+}
+
+/* Walks the services for an adopted miniport. NAMES receives the adopted
+ * services' names, space-separated, as far as they fit; WHAT receives the
+ * first unreadable key or value, or stays empty. The result is
+ * HC_INUSE_NONE when none is left, HC_INUSE_FOUND when one or more remain,
+ * HC_INUSE_UNREADABLE when a key or value could not be read. */
+static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
+                         char *what, int whatCapacity)
+{
+    unsigned index = 0;
+    int found = 0;
+    names[0] = what[0] = 0;
+    for (;;) {
+        char name[256], value[HC_VALUE_CAP];
+        int r = ops->next(ops->context, index, name, sizeof(name));
+        if (r < 0) {
+            hcAppend(what, whatCapacity, "cannot enumerate the services");
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 0) return found ? HC_INUSE_FOUND : HC_INUSE_NONE;
+        r = ops->openService(ops->context, name);
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot open the service key");
+            return HC_INUSE_UNREADABLE;
+        }
+        r = ops->readImagePath(ops->context, value, sizeof(value));
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot read ImagePath");
+            ops->closeKeys(ops->context);
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 1) {
+            value[sizeof(value) - 1] = 0;
+            if (hcIsStubPath(value)) {
+                ops->closeKeys(ops->context);
+                if (found) hcAppend(names, namesCapacity, " ");
+                hcAppend(names, namesCapacity, name);
+                found = 1;
+                ++index;
+                continue;
+            }
+        }
+        r = ops->openParameters(ops->context);
+        if (r == 0) { ops->closeKeys(ops->context); ++index; continue; }
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot open Parameters");
+            ops->closeKeys(ops->context);
+            return HC_INUSE_UNREADABLE;
+        }
+        r = ops->readImage(ops->context, value, sizeof(value));
+        ops->closeKeys(ops->context);
+        if (r < 0) {
+            hcAppend(what, whatCapacity, name);
+            hcAppend(what, whatCapacity, ": cannot read WkNdis51Image");
+            return HC_INUSE_UNREADABLE;
+        }
+        if (r == 1) {
+            if (found) hcAppend(names, namesCapacity, " ");
+            hcAppend(names, namesCapacity, name);
+            found = 1;
+        }
+        ++index;
+    }
+}
+
+/* The operations behind HcHostInstall, HcHostRegister and
+ * HcHostUnregister: the copy and removal of the host's image and the
+ * Service Control Manager calls. copy copies the image into DRIVERS,
+ * replacing a file already there, as install's CopyFile does; remove deletes
+ * it, a delete delayed to the next reboot when the file is in use
+ * (DeleteFile, then MoveFileEx MOVEFILE_DELAY_UNTIL_REBOOT); open opens the
+ * local Service Control Manager into *out; create makes the WDMHOST service
+ * with install's values and returns 1 when it made it, 0 when a service of
+ * the name is already there, -1 on another failure; stop asks the service
+ * to stop and its answer is not the call's; delete removes the service and
+ * returns 1 when it is gone or was not there, 0 when it cannot be removed;
+ * close closes a handle made by open. */
+typedef struct {
+    void *context;
+    int (*copy)(void *context, const char *from, const char *to);
+    int (*remove)(void *context, const char *path);
+    int (*open)(void *context, void **out);
+    int (*create)(void *context, void *scm);
+    int (*stop)(void *context, void *scm);
+    int (*deleteService)(void *context, void *scm);
+    void (*close)(void *context, void *handle);
+} HcHost;
+
+#define HC_HOST_NAME "WDMHOST.SYS"
+#define HC_HOST_CREATED 0    /* the service was made by this call */
+#define HC_HOST_PRESENT 1    /* a service of the name was already there, left as found */
+#define HC_HOST_FAILED  2    /* the copy or the manager failed */
+
+/* The exit code HOSTCTL host register returns for a registration result, so
+ * the command and its host test share the one mapping: 0 made the service,
+ * 1 found it already there, 2 failed. */
+static int HcHostExit(int result)
+{
+    return result == HC_HOST_CREATED ? 0 : result == HC_HOST_PRESENT ? 1 : 2;
+}
+
+/* Installs the WDMHOST driver host as HOSTCTL install always did: the image
+ * is copied from SOURCE_DIR into DRIVERS, replacing a file already there,
+ * and the service is made through the manager, a kernel driver, demand
+ * start, with install's values. The result is HC_HOST_CREATED when this
+ * call made the service, HC_HOST_PRESENT when a service of the name was
+ * already there and is left as found, HC_HOST_FAILED otherwise. Both
+ * folders are given with no trailing backslash. */
+static int HcHostInstall(const HcHost *ops, const char *drivers, const char *sourceDir)
+{
+    char from[HC_PATH_CAP], dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int result;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME) || !hcJoin(from, sourceDir, HC_HOST_NAME))
+        return HC_HOST_FAILED;
+    if (!ops->copy(ops->context, from, dest)) return HC_HOST_FAILED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_FAILED;
+    result = ops->create(ops->context, scm);
+    ops->close(ops->context, scm);
+    return result == 1 ? HC_HOST_CREATED : result == 0 ? HC_HOST_PRESENT : HC_HOST_FAILED;
+}
+
+/* Registers the WDMHOST driver host alone: the service is made or found
+ * through the manager first, and only a service this call made gets the
+ * image copied from SOURCE_DIR into DRIVERS. A service of the name already
+ * there leaves the image and the service as they are; a copy that fails
+ * after the service is made takes the service back. The result is
+ * HC_HOST_CREATED when this call made the service, HC_HOST_PRESENT when a
+ * service of the name was already there and is left as found, HC_HOST_FAILED
+ * otherwise. Both folders are given with no trailing backslash. */
+static int HcHostRegister(const HcHost *ops, const char *drivers, const char *sourceDir)
+{
+    char from[HC_PATH_CAP], dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int result;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME) || !hcJoin(from, sourceDir, HC_HOST_NAME))
+        return HC_HOST_FAILED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_FAILED;
+    result = ops->create(ops->context, scm);
+    if (result == 0) { ops->close(ops->context, scm); return HC_HOST_PRESENT; }
+    if (result < 0) { ops->close(ops->context, scm); return HC_HOST_FAILED; }
+    if (!ops->copy(ops->context, from, dest)) {
+        ops->deleteService(ops->context, scm);      /* take back the service this call made */
+        ops->close(ops->context, scm);
+        return HC_HOST_FAILED;
+    }
+    ops->close(ops->context, scm);
+    return HC_HOST_CREATED;
+}
+
+#define HC_HOST_REMOVED 0    /* the service was deleted and the image removed */
+#define HC_HOST_REFUSED 1    /* the service or the image could not be removed */
+
+/* Unregisters the WDMHOST driver host: the service is asked to stop and
+ * then deleted, and the image in DRIVERS is removed. A service or an image
+ * that cannot be removed refuses the whole call (HC_HOST_REFUSED); the
+ * manager not being opened fails it the same way. Otherwise the image is
+ * removed and HC_HOST_REMOVED is returned. */
+static int HcHostUnregister(const HcHost *ops, const char *drivers)
+{
+    char dest[HC_PATH_CAP];
+    void *scm = NULL;
+    int removed;
+    if (!hcJoin(dest, drivers, HC_HOST_NAME)) return HC_HOST_REFUSED;
+    if (!ops->open(ops->context, &scm)) return HC_HOST_REFUSED;
+    ops->stop(ops->context, scm);               /* best effort */
+    removed = ops->deleteService(ops->context, scm);
+    ops->close(ops->context, scm);
+    if (!removed) return HC_HOST_REFUSED;
+    if (!ops->remove(ops->context, dest)) return HC_HOST_REFUSED;   /* the image could not be removed */
+    return HC_HOST_REMOVED;
 }
 
 #endif

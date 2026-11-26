@@ -394,7 +394,10 @@ def selftest():
             import wkw120list
         finally:
             sys.path.pop(0)
-        names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
+        # The default names; the option names and IoIsWdmVersionAvailable's
+        # level entry are record 0042's step 2, not exported yet.
+        names98 = [e["name"] for e in wkw120list.names(NATIVE, None)
+                   if not e["flags"] & (wkw120list.W120_OPTION | wkw120list.W120_LEVEL)]
         if len(exported) != 81:
             return "the export set is %d names, not 81" % len(exported)
         if len(names98) != 75 or any(n not in exported for n in names98):

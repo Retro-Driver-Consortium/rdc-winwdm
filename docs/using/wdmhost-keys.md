@@ -13,7 +13,7 @@ The host is an ordinary kernel driver service. `HOSTCTL install` makes it with t
 | Value | Type | Value written | What it does |
 |---|---|---|---|
 | `Type` | REG_DWORD | 1 | a kernel driver |
-| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto` | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
+| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto`; 0 for a boot start, as text-mode Setup is expected to make the service from a driver disk (below, "The system's start") | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
 | `ErrorControl` | REG_DWORD | 1 | the system goes on if the host does not start |
 | `ImagePath` | REG_EXPAND_SZ | `\SystemRoot\System32\drivers\WDMHOST.SYS` | the host's file, where `HOSTCTL install` copies it |
 | `DisplayName` | REG_SZ | `WINWDM driver host` | its display name, as the Service Control Manager keeps it |
@@ -49,9 +49,18 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 
 | Key or value | Type | What it is |
 |---|---|---|
-| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
+| `Devices\<key>` and its `Device Parameters` | keys | each device's keys, which a hosted driver opens with `IoOpenDeviceRegistryKey`; `<key>` is a PCI function's number in the host's walk, `Pci.<bus>.<device>.<function>` (in decimal) for a PCI function a bridge's filter handed the host after the walk, the same key each time a function is handed it at that place, or a hosted driver's child's device and instance IDs. `UpperFilters` and `LowerFilters` in either of them name the device's filters |
 | `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host: `Category` (the interface class GUID as text) and `CategoryGuid` (the same, REG_BINARY), `Path` (`\.\WDMIF<n>`, the name a program opens), `Target` (the device object it leads to), `Driver` (the function driver's name), `Enabled` (REG_DWORD, 0 or 1), `Reference` (the reference string, where there is one), with the INF's `HKR` values of that interface |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
+
+## The system's start
+
+For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). At such a start no file can be read, so the host takes each hosted image it cannot open as a file from a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`; with no provider the host reads files as always.
+
+| Value | Type | Who writes it | What it does |
+|---|---|---|---|
+| `BootQuietMs` | REG_DWORD | the installer of the boot case | after its start loaded drivers, and after a provider's request, the host waits until no hosted device has been added and no enumeration is pending for this long |
+| `BootWaitMs` | REG_DWORD | the same | the longest that wait lasts. Either value absent or 0, no wait. A device not ready by then may be unavailable when the system's disk and keyboard class drivers enumerate at that start |
 
 ## WINUSB's settings, read and not written
 

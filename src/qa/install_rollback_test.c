@@ -84,6 +84,7 @@ BOOL WkApproximateChoice(BOOL install)
     optionSaved=install; return TRUE;
 }
 static char failWriteName[PATH_CAP];
+static char shortWriteName[PATH_CAP];   /* opened, then its write falls short */
 static char failMkdirName[PATH_CAP];
 static char failRemoveName[PATH_CAP];
 static char failMoveName[PATH_CAP];
@@ -93,6 +94,23 @@ static char appearWhen[PATH_CAP];
 static char appearFile[PATH_CAP];
 static int driverCalls, groupCalls;
 static int failures;
+/* The group items WkGroup's mock was asked for: INFO and Uninstall always,
+ * the Wireless networks window only with the WPA component, and the whole
+ * group's deletion on removal. */
+#define GROUP_ITEMS 8
+static char groupItems[GROUP_ITEMS][PATH_CAP];
+static int groupItemCount;
+#ifdef WK_WPA
+/* The WPA component's helpers (execWait and regDeleteTree) over models: the
+ * subprocess is a recorded command answering execFail, or execFailUnreg for
+ * an unreg alone, and the registry is a Supplicant key tree (regPresent)
+ * that a reg that ran to the end makes and regDeleteTree walks and deletes.
+ * A case that needs a previous install's saved networks sets regPresent
+ * itself, before the run. */
+static int execFail, execFailUnreg, execCalls;
+static char execCommand[PATH_CAP];
+static int regPresent, regDeleteCalls, regDeleteFails;
+#endif
 
 static int foldChar(int c)
 {
@@ -119,6 +137,14 @@ static int startsWithFold(const char *text,const char *prefix)
         ++text; ++prefix;
     }
     return 1;
+}
+
+/* Whether a group item was asked for in this run. */
+static int groupAsked(const char *item)
+{
+    int i;
+    for (i=0;i<groupItemCount;++i) if (samePath(groupItems[i],item)) return 1;
+    return 0;
 }
 
 #ifdef WK_NDIS
@@ -184,10 +210,10 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
-    failWriteName[0]=0; failMkdirName[0]=0;
+    failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0;
     failRemoveName[0]=0; failMoveName[0]=0;
     appearWhen[0]=0; appearFile[0]=0;
-    driverCalls=0; groupCalls=0;
+    driverCalls=0; groupCalls=0; groupItemCount=0;
     for (i=0;i<FS_STREAMS;++i) streams[i].used=0;
     seedFile("C:\\KIT\\SETUP.EXE");
     seedFile("C:\\KIT\\WINWDM.SYS");
@@ -198,6 +224,12 @@ static void reset(void)
     seedFile("C:\\KIT\\WKNDIS3.SYS");
     seedFile("C:\\KIT\\WKNDIS31.SYS");
     seedFile("C:\\KIT\\OEMSETUP.INF");
+    seedFile("C:\\KIT\\WKWPA.EXE");
+    seedFile("C:\\KIT\\WKWPASVC.EXE");
+#ifdef WK_WPA
+    execFail=0; execFailUnreg=0; execCalls=0; execCommand[0]=0;
+    regPresent=0; regDeleteCalls=0; regDeleteFails=0;
+#endif
 }
 
 /* The run time's streams, on the fake disk. */
@@ -255,6 +287,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     if (!s || !s->writing || !size) return 0;
     file=findFile(s->path);
     if (!file) { s->bad=1; return 0; }
+    if (shortWriteName[0] && samePath(s->path,shortWriteName)) { s->bad=1; return 0; }
     want=size*count;
     if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
     memcpy(file->data+file->size,data,want);
@@ -415,9 +448,18 @@ BOOL CreateProcessA(char *app,char *command,void *pa,void *ta,BOOL inherit,
                     DWORD flags,void *env,void *cwd,STARTUPINFOA *start,
                     PROCESS_INFORMATION *child)
 {
-    (void)app; (void)command; (void)pa; (void)ta; (void)inherit; (void)flags;
-    (void)env; (void)cwd; (void)start; (void)child;
+    (void)app; (void)pa; (void)ta; (void)inherit; (void)flags;
+    (void)env; (void)cwd; (void)start;
+#ifdef WK_WPA
+    logPath(execCommand,command);
+    ++execCalls;
+    child->hThread=(HANDLE)1;
+    child->hProcess=(HANDLE)2;
+    return TRUE;
+#else
+    (void)command; (void)child;
     return FALSE;
+#endif
 }
 
 BOOL CloseHandle(HANDLE h)
@@ -455,6 +497,70 @@ UINT WinExec(const char *command,UINT show)
     return 0;
 }
 
+#ifdef WK_WPA
+/* execWait's wait and exit code, and regDeleteTree's registry, over models:
+ * a fixed Supplicant key with one subkey, so the recursion is walked. */
+DWORD WaitForSingleObject(HANDLE h,DWORD ms)
+{
+    (void)h; (void)ms;
+    return 0;   /* WAIT_OBJECT_0 */
+}
+
+BOOL GetExitCodeProcess(HANDLE h,DWORD *code)
+{
+    (void)h;
+    *code = (execFail || (execFailUnreg && strstr(execCommand,"unreg")!=0)) ? 1 : 0;
+    /* A reg that ran to the end made the Supplicant key; unreg leaves it. */
+    if (*code==0 && strstr(execCommand,"unreg")==0) regPresent=1;
+    return TRUE;
+}
+
+static const char *regBase(HKEY h)
+{
+    if (h == HKEY_LOCAL_MACHINE) return "";
+    if (h == (HKEY)1) return "SOFTWARE\\WINWDM\\Supplicant";
+    return "SOFTWARE\\WINWDM\\Supplicant\\configs";
+}
+
+LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *out)
+{
+    char full[PATH_CAP];
+    const char *base = regBase(root);
+    (void)reserved; (void)access;
+    if (base[0]) wsprintf(full,"%s\\%s",base,key); else logPath(full,key);
+    if (!regPresent) return ERROR_FILE_NOT_FOUND;
+    if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant")) { *out=(HKEY)1; return ERROR_SUCCESS; }
+    if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant\\configs")) { *out=(HKEY)2; return ERROR_SUCCESS; }
+    return ERROR_FILE_NOT_FOUND;
+}
+
+LONG RegEnumKeyExA(HKEY h,DWORD index,char *name,DWORD *n,DWORD *res,DWORD *cls,
+                   DWORD *sub,FILETIME *t)
+{
+    (void)res; (void)cls; (void)sub; (void)t;
+    if (h==(HKEY)1 && index==0 && regPresent) { logPath(name,"configs"); if (n) *n=7; return ERROR_SUCCESS; }
+    return ERROR_NO_MORE_ITEMS;
+}
+
+LONG RegDeleteKeyA(HKEY root,const char *key)
+{
+    char full[PATH_CAP];
+    const char *base = regBase(root);
+    (void)key;
+    if (base[0]) wsprintf(full,"%s\\%s",base,key); else logPath(full,key);
+    ++regDeleteCalls;
+    if (regDeleteFails) return ERROR_ACCESS_DENIED;
+    regPresent = 0;
+    return ERROR_SUCCESS;
+}
+
+LONG RegCloseKey(HKEY h)
+{
+    (void)h;
+    return ERROR_SUCCESS;
+}
+#endif
+
 static int compareFold(const char *a,const char *b)
 {
     while (*a && foldChar((unsigned char)*a)==foldChar((unsigned char)*b)) { ++a; ++b; }
@@ -486,18 +592,23 @@ BOOL WkEditVxd(const char *path,BOOL install)
     return failService ? FALSE : TRUE;
 }
 
-BOOL WkGroup(HWND w,const char *dir,BOOL install)
+BOOL WkGroup(HWND w,const char *dir,BOOL install,BOOL wpa)
 {
     (void)w; (void)dir;
     ++groupCalls;
+    if (install) {
+        logPath(groupItems[groupItemCount++],"WINWDM Info");
+        logPath(groupItems[groupItemCount++],"Uninstall WINWDM");
+        if (wpa) logPath(groupItems[groupItemCount++],"Wireless networks");
+    } else logPath(groupItems[groupItemCount++],"DeleteGroup(WINWDM)");
     return (install && failGroup) ? FALSE : TRUE;
 }
 
 const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0, "WINWDM", "WINWDM" } };
 
-static BOOL runInstall(BOOL ndis)
+static BOOL runInstall(BOOL ndis, BOOL wpa)
 {
-    return WkInstall(0,0,ndis,FALSE);
+    return WkInstall(0,0,ndis,wpa,FALSE);
 }
 
 static int kitFilesExist(void)
@@ -510,7 +621,7 @@ static void caseKitCopyFails(void)
 {
     reset();
     strcpy(failWriteName,KITDIR "\\" KERNEL_NAME);
-    check(!runInstall(FALSE),"install reports failure");
+    check(!runInstall(FALSE,FALSE),"install reports failure");
     check(messageCount==1,"one message is shown");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(removedCount==0,"no file is removed");
@@ -523,7 +634,7 @@ static void caseMarkerFails(void)
 {
     reset();
     strcpy(failWriteName,KITDIR "\\KIT.ID");
-    check(!runInstall(FALSE),"install reports failure");
+    check(!runInstall(FALSE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(removedCount==3,"the three kit files are removed");
     check(!findFile(KITDIR "\\INFO.EXE"),"INFO.EXE is gone");
@@ -536,7 +647,7 @@ static void caseRegistrationFails(void)
 {
     reset();
     failService=TRUE;
-    check(!runInstall(FALSE),"install reports failure");
+    check(!runInstall(FALSE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(removedCount==4,"the marker and kit files are removed");
     check(groupCalls==0,"no Program Manager group was made");
@@ -549,7 +660,7 @@ static void caseGroupFails(void)
 {
     reset();
     failGroup=TRUE;
-    check(!runInstall(FALSE),"install reports failure");
+    check(!runInstall(FALSE,FALSE),"install reports failure");
     check(groupCalls==2,"the group is made and then removed");
     check(driverCalls==2,"the driver is registered and then unregistered");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
@@ -562,10 +673,11 @@ static void caseGroupFails(void)
 static void caseSucceeds(void)
 {
     reset();
-    check(runInstall(FALSE),"install succeeds");
+    check(runInstall(FALSE,FALSE),"install succeeds");
     check(goneCount==0,"nothing is removed");
     check(kitFilesExist(),"the kit files and marker are in place");
     check(!findDir(NDISDIR),"no NDIS folder is made");
+    check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
 }
 
 #ifdef WK_NDIS
@@ -573,7 +685,7 @@ static void caseKitCopyFailsNdis(void)
 {
     reset();
     strcpy(failWriteName,KITDIR "\\" KERNEL_NAME);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(!touchedNdis(),"the NDIS folder is not named before it is made");
     check(removedCount==0,"no file is removed");
@@ -583,7 +695,7 @@ static void caseMarkerFailsNdis(void)
 {
     reset();
     strcpy(failWriteName,KITDIR "\\KIT.ID");
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(!touchedNdis(),"the NDIS folder is not named before it is made");
     check(removedCount==3,"the three kit files are removed");
@@ -593,7 +705,7 @@ static void caseRegistrationFailsNdisOn(void)
 {
     reset();
     failService=TRUE;
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
           samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
     check(removedCount==8,"the marker, kit and NDIS files and the host are removed");
@@ -607,7 +719,7 @@ static void caseRollbackHostInUse(void)
     reset();
     failService=TRUE;
     strcpy(failRemoveName,HOSTFILE);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(findFile(HOSTFILE)!=0,"the host that could not be removed stays");
     check(findFile(KITDIR "\\KIT.ID") && findFile(KITDIR "\\UNINST.EXE"),
           "the marker and the uninstaller stay for Uninstall");
@@ -622,7 +734,7 @@ static void caseNdisCopyFails(void)
 {
     reset();
     strcpy(failWriteName,NDISDIR "\\WKNDIS3.SYS");
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
           samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
     check(removedCount==5,"only the files written are removed");
@@ -635,7 +747,7 @@ static void caseHostPresent(void)
 {
     reset();
     seedFile(HOSTFILE);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(findFile(HOSTFILE) && !removedHost(),"the host found in DRIVERS is kept");
     check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
           samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
@@ -649,7 +761,7 @@ static void caseHostCopyFails(void)
 {
     reset();
     strcpy(failWriteName,NDISDIR "\\WKNDIS.TMP");
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(!findFile(HOSTFILE) && !removedHost(),"no host is left and none is removed");
     check(!findFile(NDISDIR "\\WKNDIS.TMP"),"no staged copy is left");
     check(removedCount==7,"the marker, kit and NDIS files are removed");
@@ -661,7 +773,7 @@ static void caseHostAppears(void)
     reset();
     strcpy(appearWhen,NDISDIR "\\WKNDIS.TMP");
     strcpy(appearFile,HOSTFILE);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(findFile(HOSTFILE) && !removedHost(),"a host that appeared before the move is kept");
     check(!findFile(NDISDIR "\\WKNDIS.TMP"),"the staged copy is removed");
     check(removedCount==8,"the marker, kit and NDIS files and the staged copy are removed");
@@ -673,7 +785,7 @@ static void caseHostMoveFails(void)
 {
     reset();
     strcpy(failMoveName,HOSTFILE);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(!findFile(HOSTFILE) && !removedHost(),"no host is left and none is removed");
     check(!findFile(NDISDIR "\\WKNDIS.TMP"),"the staged copy is removed");
     check(messageCount==1 && strstr(messages[0].path,"Setup could not finish")!=0,
@@ -683,7 +795,7 @@ static void caseHostMoveFails(void)
 static void caseUninstallHostInUse(void)
 {
     reset();
-    check(runInstall(TRUE),"install succeeds");
+    check(runInstall(TRUE,FALSE),"install succeeds");
     removedCount=0; goneCount=0; messageCount=0; groupCalls=0;
     strcpy(failRemoveName,HOSTFILE);
     check(!WkUninstall(0),"uninstall reports the host in use");
@@ -700,7 +812,7 @@ static void caseUninstallHostInUse(void)
 static void caseUninstallNdis(void)
 {
     reset();
-    check(runInstall(TRUE),"install succeeds");
+    check(runInstall(TRUE,FALSE),"install succeeds");
     removedCount=0; goneCount=0; messageCount=0;
     check(WkUninstall(0),"uninstall succeeds");
     check(!findFile(HOSTFILE) && removedHost(),"the host this kit placed is removed");
@@ -712,7 +824,7 @@ static void caseUninstallNdis(void)
 static void caseUninstallKeepsForeignHost(void)
 {
     reset();
-    check(runInstall(FALSE),"install succeeds without the component");
+    check(runInstall(FALSE,FALSE),"install succeeds without the component");
     seedFile(HOSTFILE);
     removedCount=0; goneCount=0; messageCount=0;
     check(WkUninstall(0),"uninstall succeeds");
@@ -723,7 +835,7 @@ static void caseNdisFolderFails(void)
 {
     reset();
     strcpy(failMkdirName,NDISDIR);
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(!touchedNdis(),"a folder this run did not make is not named");
     check(removedCount==4,"the marker and kit files are removed");
@@ -732,7 +844,7 @@ static void caseNdisFolderFails(void)
 static void caseSucceedsNdis(void)
 {
     reset();
-    check(runInstall(TRUE),"install succeeds");
+    check(runInstall(TRUE,FALSE),"install succeeds");
     check(goneCount==0,"nothing is removed");
     check(kitFilesExist(),"the kit files and marker are in place");
     check(findFile(NDISDIR "\\OEMSETUP.INF") && findFile(NDISDIR "\\WKNDIS3.SYS") &&
@@ -741,13 +853,14 @@ static void caseSucceedsNdis(void)
     check(findFile(HOSTFILE)!=0,"the host is in the DRIVERS folder");
     check(messageCount==1 && strstr(messages[0].path,"Network")!=0,
           "one message says how to add the adapter");
+    check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
 }
 #else
 static void caseNdisFlagIgnoredFails(void)
 {
     reset();
     failService=TRUE;
-    check(!runInstall(TRUE),"install reports failure");
+    check(!runInstall(TRUE,FALSE),"install reports failure");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(!findDir(NDISDIR),"the plain build names no NDIS folder");
 }
@@ -755,8 +868,142 @@ static void caseNdisFlagIgnoredFails(void)
 static void caseNdisFlagIgnoredOk(void)
 {
     reset();
-    check(runInstall(TRUE),"install succeeds with the component flag set");
+    check(runInstall(TRUE,FALSE),"install succeeds with the component flag set");
     check(!findDir(NDISDIR),"the plain build makes no NDIS folder");
+}
+#endif
+
+#ifdef WK_WPA
+static void caseWpaCopyFails(void)
+{
+    reset();
+    strcpy(failWriteName,NDISDIR "\\WKWPA.EXE");
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(execCalls==0,"the service was not reached and its reg was not run");
+    check(removedCount==8,"the marker, kit, NDIS files and the host are removed");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "no WPA program is left");
+}
+
+static void caseWpaRegFails(void)
+{
+    reset();
+    execFail=1;
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==1,"reg ran once and failed");
+    check(removedCount==10,"the marker, kit, NDIS, WPA files and the host are removed");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the WPA programs are taken back");
+}
+
+static void caseRollbackWpaDeletesKey(void)
+{
+    reset();
+    failGroup=TRUE;
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==2,"reg and unreg both ran");
+    check(regDeleteCalls==2 && regPresent==0,"the Supplicant key and its subkey are deleted");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the WPA programs are taken back");
+    check(groupAsked("Wireless networks"),"the Wireless networks item was asked for with the component");
+    check(groupAsked("DeleteGroup(WINWDM)"),"the group is removed on rollback");
+    check(!findFile(KITDIR "\\KIT.ID"),"the marker is removed");
+}
+
+static void caseRollbackWpaUnregFails(void)
+{
+    reset();
+    failGroup=TRUE;
+    execFailUnreg=1;
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==2,"reg and unreg both ran");
+    check(findFile(KITDIR "\\KIT.ID") && findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the marker and the programs stay for a retry");
+    execFailUnreg=0;
+    check(WkUninstall(0),"Uninstall then removes the supplicant");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"nothing is left");
+}
+
+static void caseSucceedsWpa(void)
+{
+    reset();
+    check(runInstall(TRUE,TRUE),"install succeeds");
+    check(goneCount==0,"nothing is removed");
+    check(execCalls==1,"reg ran once");
+    check(findFile(NDISDIR "\\WKWPA.EXE") && findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the WPA programs are in the NDIS folder");
+    check(groupAsked("Wireless networks"),"the Wireless networks item is in the group");
+}
+
+static void caseUninstallWpa(void)
+{
+    reset();
+    check(runInstall(TRUE,TRUE),"install succeeds");
+    removedCount=0; goneCount=0; messageCount=0; execCalls=0;
+    check(WkUninstall(0),"uninstall succeeds");
+    check(execCalls==1,"unreg ran once");
+    check(regDeleteCalls==2 && regPresent==0,"the Supplicant key and its subkey are deleted");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "the WPA programs are removed");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"the NDIS and kit folders are removed");
+}
+
+static void caseUninstallWpaRegFails(void)
+{
+    reset();
+    check(runInstall(TRUE,TRUE),"install succeeds");
+    removedCount=0; goneCount=0; messageCount=0; execCalls=0;
+    execFail=1;
+    check(!WkUninstall(0),"uninstall reports the service could not be removed");
+    check(execCalls==1,"unreg was attempted");
+    check(findFile(NDISDIR "\\WKWPASVC.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "the programs and the marker stay for a retry");
+    execFail=0;
+    removedCount=0; goneCount=0; messageCount=0; execCalls=0;
+    check(WkUninstall(0),"the retry succeeds");
+    check(!findDir(NDISDIR) && !findDir(KITDIR),"the NDIS and kit folders are removed");
+}
+
+static void caseUninstallKeyFails(void)
+{
+    reset();
+    check(runInstall(TRUE,TRUE),"install succeeds");
+    removedCount=0; goneCount=0; messageCount=0; execCalls=0;
+    regDeleteFails=1;
+    check(!WkUninstall(0),"uninstall reports the key could not be removed");
+    check(execCalls==1,"unreg ran once");
+    check(regDeleteCalls>=1 && regPresent==1,"the key was not removed");
+    check(findFile(NDISDIR "\\WKWPASVC.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "the programs and the marker stay for a retry");
+}
+
+static void caseUninstallPlainKeepsWpa(void)
+{
+    reset();
+    regPresent=1;   /* a previous install's saved networks */
+    check(runInstall(TRUE,FALSE),"install succeeds without the component");
+    removedCount=0; goneCount=0; messageCount=0; execCalls=0;
+    check(WkUninstall(0),"uninstall succeeds");
+    check(execCalls==0,"no unreg when the component was not installed");
+    check(regDeleteCalls==0 && regPresent==1,"a key this kit did not make is kept");
+}
+
+static void caseWpaKeyPreexists(void)
+{
+    reset();
+    regPresent=1;   /* a previous install's saved networks */
+    check(!runInstall(TRUE,TRUE),"install reports failure");
+    check(execCalls==0,"reg was not reached, so no WPA file is written");
+    check(regPresent==1 && regDeleteCalls==0,"the existing key and its values remain");
+    check(!findFile(NDISDIR "\\WKWPA.EXE") && !findFile(NDISDIR "\\WKWPASVC.EXE"),
+          "no WPA program is left");
+    check(goneCount==2 && samePath(goneDirs[0].path,NDISDIR) &&
+          samePath(goneDirs[1].path,KITDIR),"the NDIS folder is removed before the kit folder");
+    check(removedCount==8,"only this run's files are removed");
+    check(messageCount==1 && strstr(messages[0].path,"Supplicant")!=0,
+          "the message names the settings already there");
 }
 #endif
 
@@ -771,37 +1018,43 @@ static void optionCases(void)
 {
 #ifdef _WIN32
     reset(); optionSaved=optionFail=optionDeleteFail=0;
-    check(WkInstall(0,0,FALSE,TRUE),"opt-in install succeeds");
+    check(WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in install succeeds");
     check(optionSaved,"opt-in saved in kit settings");
     check(WkUninstall(0),"opt-in uninstall succeeds");
     check(!optionSaved,"uninstall removes setup choice");
     reset(); optionSaved=0; failGroup=TRUE;
-    check(!WkInstall(0,0,FALSE,TRUE),"opt-in group failure");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in group failure");
     check(!optionSaved,"rollback removes setup choice");
     reset(); optionSaved=0; optionFail=1;
-    check(!WkInstall(0,0,FALSE,TRUE),"option write failure rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option write failure rolls back");
     check(!findFile(KITDIR "\\KIT.ID"),"failed option write removes marker");
     optionFail=0;
     reset(); optionSaved=0;
-    check(WkInstall(0,0,FALSE,FALSE),"unticked option install");
+    check(WkInstall(0,0,FALSE,FALSE,FALSE),"unticked option install");
     check(!optionSaved,"unticked option writes nothing");
     optionSaved=1;
     check(WkUninstall(0),"unticked uninstall succeeds");
     check(optionSaved,"unticked uninstall keeps an existing choice");
     reset(); optionSaved=0;
     strcpy(failWriteName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,TRUE),"option marker failure rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure rolls back");
     check(!optionSaved,"marker failure removes choice");
     /* The marker is written before the choice: with the marker's write
      * failing and the choice's removal failing too, no choice is left that
      * Uninstall could not own. */
     reset(); optionSaved=0; optionDeleteFail=1;
     strcpy(failWriteName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
     check(!optionSaved,"no choice saved before its marker");
     optionDeleteFail=0;
+    /* A marker opened and then written short: the rollback removes it. */
+    reset(); optionSaved=0;
+    strcpy(shortWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"a short marker write rolls back");
+    check(findFile(KITDIR "\\WDM120.ID")==0,"a short marker write leaves no marker");
+    check(!optionSaved,"a short marker write saves no choice");
     reset(); optionSaved=0; failGroup=TRUE; optionDeleteFail=1;
-    check(!WkInstall(0,0,FALSE,TRUE),"choice rollback failure is reported");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"choice rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed rollback retains kit marker");
     check(findFile(KITDIR "\\WDM120.ID")!=0,"failed rollback retains choice marker");
     optionDeleteFail=0; failGroup=FALSE;
@@ -809,7 +1062,7 @@ static void optionCases(void)
     check(!optionSaved,"retry removes the choice");
     reset(); optionSaved=0; failGroup=TRUE;
     strcpy(failRemoveName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,TRUE),"ownership marker rollback failure is reported");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"ownership marker rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed marker cleanup retains kit marker");
     failRemoveName[0]=0; failGroup=FALSE;
     check(WkUninstall(0),"marker cleanup can be retried");
@@ -841,6 +1094,18 @@ int main(void)
 #else
     runCase("NDIS flag ignored on failure",caseNdisFlagIgnoredFails);
     runCase("NDIS flag ignored on success",caseNdisFlagIgnoredOk);
+#endif
+#ifdef WK_WPA
+    runCase("WPA copy fails",caseWpaCopyFails);
+    runCase("WPA reg fails",caseWpaRegFails);
+    runCase("WPA key already exists",caseWpaKeyPreexists);
+    runCase("rollback, WPA deletes the key",caseRollbackWpaDeletesKey);
+    runCase("rollback, WPA unreg fails",caseRollbackWpaUnregFails);
+    runCase("install succeeds, WPA ticked",caseSucceedsWpa);
+    runCase("uninstall with WPA",caseUninstallWpa);
+    runCase("uninstall, unreg fails, then retry",caseUninstallWpaRegFails);
+    runCase("uninstall, key deletion fails",caseUninstallKeyFails);
+    runCase("uninstall without WPA keeps the key",caseUninstallPlainKeepsWpa);
 #endif
     if (failures) {
         printf("%d failed checks\n",failures);

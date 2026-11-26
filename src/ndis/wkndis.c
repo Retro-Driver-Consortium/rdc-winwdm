@@ -6,8 +6,9 @@
  * "ndis.sys"; the pure rules are ndispure.c's.
  *
  * Each adapter has one work loop (section 3.4): every call into the
- * miniport but its initialize and halt is made by it, one at a time, and
- * every completion, indication, timer and translator call is queued to it.
+ * miniport but initialize, halt, transfer, PnP event and shutdown is made
+ * by it, one at a time (records 0030 and 0043); completions, indications,
+ * timers and translator calls are queued to it.
  * Handles are admitted through registries: the miniport's by the adapter's
  * address among those live, a translator's by its instance and claim
  * generation. Each operation keeps its owner and the reset generation it
@@ -18,6 +19,13 @@
  */
 #include "wkndis.h"
 #include "wkndisnode.h"
+#include "wkndwpa.h"
+#include "wknwpa.h"
+#include "ndis51.h"
+
+/* Record 0043, section 3.1: WINWDM supplies this on both backends;
+ * the Windows 2000 DDK does not declare it. */
+NTKERNELAPI ULONG NTAPI KeGetRecommendedSharedDataAlignment(VOID);
 #include "../include/wkvercap.h"
 
 /* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
@@ -26,6 +34,14 @@
 #ifdef ExInterlockedInsertHeadList
 #undef ExInterlockedInsertHeadList
 NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock);
+#endif
+
+/* The Windows 2000 DDK aliases AddUlong to ExfInterlockedAddUlong;
+ * import the original NT 3.1 to 4.0 export (portcls_x86.h does likewise).
+ * Its ndis.h maps both NDIS additions to these executive routines. */
+#ifdef ExInterlockedAddUlong
+#undef ExInterlockedAddUlong
+NTKERNELAPI ULONG NTAPI ExInterlockedAddUlong(PULONG value, ULONG increment, PKSPIN_LOCK lock);
 #endif
 
 #define TAG 0x53444E57UL                 /* "WNDS" */
@@ -78,6 +94,8 @@ static PDEVICE_OBJECT anchorDevice;
 static BOOLEAN started;
 
 static const WKN_HOST_INTERFACE hostInterface;
+static WKN_ADAPTER *enterMiniport(PVOID handle);
+static void exitMiniport(WKN_ADAPTER *a);
 
 static void zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 static void copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
@@ -226,14 +244,8 @@ extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
 #endif
 UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCount; }
 
-/* The NDIS version, major in the high half and minor in the low (record
- * 0030, section 3.4e; question 361): 5.0 on every system, NT 3.1 to 4.0 and
- * Windows 95 alike, since the host implements NDIS 5.0 and of NDIS 5.1 only
- * its miniport characteristics and NdisGetVersion itself; a level is
- * reported only once implemented: WkNdisReported, WKN_NDIS_IMPLEMENTED
- * (0x500) as the maximum reported level (design record 0006) leaves it, in
- * the form NdisGetVersion answers (WkVerCapNdisApi). That setting can only
- * lower it, and nothing is below 5.0. */
+/* Record 0043, sections 3.1 and 3.3: report the complete connectionless
+ * interface, lowered to 5.0 by the maximum reported level when set. */
 UINT NDISAPI NdisGetVersion(void) { return (UINT)WkVerCapNdisApi(WkNdisReported()); }
 
 /* ------------------------------------------------------------ time, events, work items, strings
@@ -290,21 +302,24 @@ PLIST_ENTRY NDISAPI NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY 
     return ExInterlockedInsertHeadList(head, entry, (PKSPIN_LOCK)&lock->SpinLock);
 }
 
-/* The shutdown handler of an adapter: a USB adapter has no state a system
- * shutdown must save, and the host does not register for the system's
- * shutdown notice, so the handler is accepted and never called (record
- * 0030, section 3.4). A 5.1 miniport's AdapterShutdownHandler, which takes
- * this registration's place, is kept in the host's copy of its
- * characteristics and never called either, and its CancelSendPacketsHandler
- * likewise, since no translator cancels a send (section 3.4e). */
+/* Record 0043, section 3.2: retained for the orderly system power IRP;
+ * admission keeps the adapter alive through registration. */
 VOID NDISAPI NdisMRegisterAdapterShutdownHandler(PVOID handle, PVOID context, PVOID handler)
 {
-    (void)handle; (void)context; (void)handler;
+    WKN_ADAPTER *a = enterMiniport(handle);
+    KIRQL old;
+    if (!a) return;
+    KeAcquireSpinLock(&a->Lock, &old);
+    a->ShutdownHandler = handler;
+    a->ShutdownContext = context;
+    KeReleaseSpinLock(&a->Lock, old);
+    exitMiniport(a);
 }
 
+/* Record 0043, section 3.2: a deregistration removes the fallback. */
 VOID NDISAPI NdisMDeregisterAdapterShutdownHandler(PVOID handle)
 {
-    (void)handle;
+    NdisMRegisterAdapterShutdownHandler(handle, NULL, NULL);
 }
 
 /* NDIS_EVENT is a notification event: set stays set until reset. A wait of
@@ -808,7 +823,7 @@ VOID NDISAPI NdisMCancelTimer(WKN_MINIPORT_TIMER *t, PBOOLEAN cancelled) { NdisC
 /* ------------------------------------------------------------ buffers, packets */
 
 typedef struct {
-    UINT Count, Used, ProtocolReserved;
+    UINT Count, Used, ProtocolReserved, ProtocolId;
 } PACKET_POOL;
 
 #define PACKET_HEAD (FIELD_OFFSET(WKN_PACKET, ProtocolReserved))
@@ -828,6 +843,7 @@ VOID NDISAPI NdisAllocatePacketPoolEx(WKN_STATUS *status, PVOID *pool, UINT coun
     p->Count = count + overflow;
     p->Used = 0;
     p->ProtocolReserved = reserved;
+    p->ProtocolId = 0;
     *pool = p;
     *status = WKN_SUCCESS;
 }
@@ -849,6 +865,7 @@ static WKN_PACKET *newPacket(PVOID pool, UINT reserved)
     p->Private.Pool = pool;
     p->Private.NdisPacketOobOffset = oob;
     p->Private.ValidCounts = TRUE;
+    p->Private.Flags = pool ? (UCHAR)((PACKET_POOL *)pool)->ProtocolId : 0;
     p->Private.NdisPacketFlags = 0x80;   /* fPACKET_ALLOCATED_BY_NDIS */
     return p;
 }
@@ -1385,7 +1402,9 @@ static void unlinkInMiniportLocked(WKN_ADAPTER *a, WKN_SEND *s)
 static void finishSend(WKN_ADAPTER *a, WKN_SEND *s, WKN_STATUS status)
 {
     WKN_CLIENT c;
-    if (beginCallback(s->Owner, TRUE, &c)) {
+    if (s->Owner.Instance == WKN_OWNER_DOOR) {
+        WkNdisDoorSendDone(s->Cookie, s->Owner.Generation, status);   /* the supplicant's door (wkndwpa.c) */
+    } else if (beginCallback(s->Owner, TRUE, &c)) {
         if (c.SendDone) c.SendDone(c.Context, s->Cookie, status);
         endCallback(s->Owner);
     }
@@ -1405,7 +1424,9 @@ static void finishRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
         KeSetEvent(r->Event, 0, FALSE);
         return;                          /* the waiter frees it */
     }
-    if (r->Kind == WKN_RQ_TRANSLATOR && beginCallback(r->Owner, TRUE, &c)) {
+    if (r->Kind == WKN_RQ_TRANSLATOR && r->Owner.Instance == WKN_OWNER_DOOR) {
+        WkNdisDoorRequestDone(r->Cookie, r->Owner.Generation, r->Status, r->Data, r->Done, r->Needed);
+    } else if (r->Kind == WKN_RQ_TRANSLATOR && beginCallback(r->Owner, TRUE, &c)) {
         if (!r->Set && r->UserBuffer) copy(r->UserBuffer, r->Data, r->Done < r->Length ? r->Done : r->Length);
         if (c.RequestDone) c.RequestDone(c.Context, r->Cookie, r->Status, r->Done, r->Needed);
         endCallback(r->Owner);
@@ -1543,7 +1564,9 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
          * naming its packet or the halt, so that the miniport's late
          * completion of it is recognised. */
         WKN_CLIENT c;
-        if (beginCallback(sends->Owner, TRUE, &c)) {
+        if (sends->Owner.Instance == WKN_OWNER_DOOR) {
+            WkNdisDoorSendDone(sends->Cookie, sends->Owner.Generation, WKN_REQUEST_ABORTED);
+        } else if (beginCallback(sends->Owner, TRUE, &c)) {
             if (c.SendDone) c.SendDone(c.Context, sends->Cookie, WKN_REQUEST_ABORTED);
             endCallback(sends->Owner);
         }
@@ -1556,6 +1579,10 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
     }
     if (request) finishRequest(a, request);
     if (done) finishReset(a, done, status);
+    /* The reset's end, to the door's session, with no status: the host goes
+     * on taking calls after a failed reset, so the session's admission
+     * reopens either way. */
+    WkNdisDoorStatus(a, WKN_RESET_END, NULL, 0);
 }
 
 /* ------------------------------------------------------------ the loop's work */
@@ -1569,6 +1596,7 @@ static void doReceive(WKN_ADAPTER *a, WKN_RX *rx)
         if (c.Receive) c.Receive(c.Context, rx->Frame, rx->Length);
         endCallback(o);
     }
+    if (a->Phase == WKN_PHASE_READY) WkNdisDoorReceive(a, rx->Frame, rx->Length);   /* its EAPOL frames */
     if (rx->Mdl) IoFreeMdl(rx->Mdl);
     if (rx->Packet) ExFreePool(rx->Packet);
     ExFreePool(rx);
@@ -1635,6 +1663,7 @@ static void doHang(WKN_ADAPTER *a)
     BOOLEAN check;
     BOOLEAN hung = FALSE;
     KeAcquireSpinLock(&a->Lock, &old);
+    if (a->ShutdownTaken) { KeReleaseSpinLock(&a->Lock, old); return; }
     ++a->HangTick;
     check = a->Phase == WKN_PHASE_READY && a->ResetState == WKN_RESET_IDLE && a->Driver->Chars.CheckForHangHandler;
     if (a->Phase == WKN_PHASE_READY && a->ResetState == WKN_RESET_IDLE && !a->Driver->Chars.CheckForHangHandler &&
@@ -1818,6 +1847,12 @@ static void doItem(WKN_ADAPTER *a, WKN_WORK *w)
     case WKN_W_HANG:
         doHang(a);
         break;
+    case WKN_W_SHUTDOWN:
+        /* Record 0043, section 3.2: later traffic stays queued. */
+        KeAcquireSpinLockAtDpcLevel(&a->Lock);
+        a->ShutdownTaken = TRUE;
+        KeReleaseSpinLockFromDpcLevel(&a->Lock);
+        break;
     case WKN_W_WITHDRAW:
         doWithdraw(a);
         break;
@@ -1837,6 +1872,7 @@ enum { GIVE_NONE, GIVE_RESET, GIVE_REQUEST, GIVE_SEND };
 static int chooseLocked(WKN_ADAPTER *a, WKN_REQUEST **r, WKN_SEND **s)
 {
     WKN_NODE *n;
+    if (a->ShutdownTaken) return GIVE_NONE;
     if (a->Phase != WKN_PHASE_READY) {
         /* The address read runs before the adapter is ready to translators,
          * and the reset that a held address read asks for. */
@@ -1889,6 +1925,7 @@ static void giveReset(WKN_ADAPTER *a)
     a->ResetWaiters = NULL;
     a->ResetCompleted = FALSE;
     KeReleaseSpinLock(&a->Lock, old);
+    WkNdisDoorStatus(a, WKN_RESET_START, NULL, 0);   /* the reset's start, to the door's session */
     st = ((RESET)a->Driver->Chars.ResetHandler)(&addressing, ctxOf(a));
     if (st != WKN_PENDING) {
         WKN_RESET_WAITER *done;
@@ -1912,6 +1949,13 @@ static void giveRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
     BOOLEAN finish = FALSE;
     WKN_RESET_WAITER *done = NULL;
     KIRQL old;
+    if (r->Owner.Instance == WKN_OWNER_DOOR && !WkNdisDoorCurrent(r->Cookie, r->Owner.Generation)) {
+        /* A door's request of an ended epoch, not given (record 0036, section 3.3). */
+        r->Status = WKN_REQUEST_ABORTED;
+        r->State = WKN_OP_DONE;
+        finishRequest(a, r);
+        return;
+    }
     KeAcquireSpinLock(&a->Lock, &old);
     r->State = WKN_OP_IN_MINIPORT;
     r->ResetGeneration = a->ResetGeneration;
@@ -1943,6 +1987,15 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
     WKN_STATUS st;
     BOOLEAN finish = FALSE;
     KIRQL old;
+    if (s->Owner.Instance == WKN_OWNER_DOOR && !WkNdisDoorCurrent(s->Cookie, s->Owner.Generation)) {
+        /* A door's frame of an ended epoch, discarded before the miniport sees it. */
+        KeAcquireSpinLock(&a->Lock, &old);
+        WkNdisSendResult(&a->Sends, &s->Node, WKN_FAILURE);
+        s->State = WKN_OP_DONE;
+        KeReleaseSpinLock(&a->Lock, old);
+        finishSend(a, s, WKN_REQUEST_ABORTED);
+        return;
+    }
     KeAcquireSpinLock(&a->Lock, &old);
     s->State = WKN_OP_IN_HANDLER;
     s->ResetGeneration = a->ResetGeneration;
@@ -2095,6 +2148,11 @@ static void postStatus(PVOID handle, UCHAR kind, WKN_STATUS status, PVOID buffer
     WKN_ADAPTER *a = enterMiniport(handle);
     WKN_STATUS_ITEM *st;
     if (!a) return;
+    /* Every status to the door's session, before any system's filter, from
+     * the indication itself, so that the door sees them in the order they
+     * were indicated whatever the pool (record 0036, section 3.3, question
+     * 488); the door keeps its own copy. */
+    if (kind == WKN_W_STATUS && a->Phase == WKN_PHASE_READY) WkNdisDoorStatus(a, status, buffer, length);
     st = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(WKN_STATUS_ITEM, Data) + length + 1, TAG);
     if (st) {
         zero(st, FIELD_OFFSET(WKN_STATUS_ITEM, Data));
@@ -2157,6 +2215,10 @@ static VOID NDISAPI packetIndicate(PVOID handle, WKN_PACKET **packets, UINT coun
             ++received;
         } else if (rx) {
             ExFreePool(rx);
+        } else if (p->Private.Head && MmGetMdlByteCount((PMDL)p->Private.Head) >= 14) {
+            /* No pool for the frame: an EAPOL one is told to the door as lost. */
+            const UCHAR *f = mdlAddress((PMDL)p->Private.Head);
+            if (f[12] == 0x88 && f[13] == 0x8E) WkNdisDoorLost(a, TRUE);
         }
         if ((WKN_STATUS)oob->Status == WKN_RESOURCES) continue;
         if (serialized(a) || !a->Driver->Chars.ReturnPacketHandler) {
@@ -2200,8 +2262,14 @@ static VOID NDISAPI ethIndicate(PVOID filter, PVOID receiveContext, PCHAR addres
     KIRQL old;
     (void)address;
     if (!a) return;
-    if (headerSize > WKN_FRAME_MAX || packetSize > WKN_FRAME_MAX - headerSize || lookaheadSize > packetSize ||
-        !(rx = newRx())) {
+    if (headerSize > WKN_FRAME_MAX || packetSize > WKN_FRAME_MAX - headerSize || lookaheadSize > packetSize) {
+        exitMiniport(a);
+        return;
+    }
+    if (!(rx = newRx())) {
+        /* No pool for the frame: an EAPOL one is told to the door as lost. */
+        if (headerSize >= 14 && ((const UCHAR *)header)[12] == 0x88 && ((const UCHAR *)header)[13] == 0x8E)
+            WkNdisDoorLost(a, TRUE);
         exitMiniport(a);
         return;
     }
@@ -2367,7 +2435,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     copy(&d->Chars, chars, chars->MinorNdisVersion ? sizeof(d->Chars) :
         (ULONG)((PUCHAR)&d->Chars.CancelSendPacketsHandler - (PUCHAR)&d->Chars));
     if (chars->MinorNdisVersion)
-        DbgPrint("wkndis: NDIS 5.1 characteristics taken; NdisGetVersion answers 5.0\n");
+        DbgPrint("wkndis: NDIS 5.1 characteristics taken; NdisGetVersion answers the reported level\n");
     o = d->DriverObject;
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) o->MajorFunction[i] = dispatchOther;
     o->MajorFunction[IRP_MJ_PNP] = dispatchPnp;
@@ -2376,6 +2444,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     o->DriverExtension->AddDevice = addDevice;
     d->Registered = TRUE;
     makeAnchor(o);
+    WkNdisDoorMake(d);                   /* \Device\WkNdisWpa, once (record 0036, section 3.3) */
     return WKN_SUCCESS;
 }
 
@@ -2618,6 +2687,8 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     KIRQL old;
     if (a->Phase != WKN_PHASE_NEW) return STATUS_INVALID_DEVICE_REQUEST;
     KeAcquireSpinLock(&a->Lock, &old);
+    a->Shutdown = a->ShutdownTaken = FALSE;
+    a->ShutdownHandler = a->ShutdownContext = NULL;
     a->Phase = WKN_PHASE_INITIALIZING;
     KeReleaseSpinLock(&a->Lock, old);
     s = ((INITIALIZE)a->Driver->Chars.InitializeHandler)(&open, &selected, medium, 1, a, a);
@@ -2694,6 +2765,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
     }
     KeReleaseSpinLock(&hostLock, old);
     DbgPrint("wkndis: adapter ready, number %d\n", slot == WKN_NONE ? -1 : (int)claims.Adapter[slot].Number);
+    if (slot != WKN_NONE) WkNdisDoorReady(a, claims.Adapter[slot].Number, a->Address);
     return STATUS_SUCCESS;
 }
 
@@ -2784,6 +2856,7 @@ static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
         }
         for (i = 0; i < WKN_MAX_INSTANCES; ++i) if (instances[i].PendingReturn == a) instances[i].PendingReturn = NULL;
         KeReleaseSpinLock(&hostLock, old);
+        WkNdisDoorWithdrawn(a);          /* the door gives it nothing more (wkndwpa.c) */
         waitFor(a, noCalls);
         post(a, &a->WithdrawItem, WKN_W_WITHDRAW);
         if (surprise && (a->Attributes & NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK) && a->Driver->Chars.PnPEventNotifyHandler) {
@@ -3006,7 +3079,44 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
     return IoCallDriver(a->Lower, irp);
 }
 
-/* Power (question 209): every IRP passed down unchanged. */
+/* Record 0043, section 3.2: the shutdown item fences the loop's traffic.
+ * Count admission as a call so withdrawal waits for the PASSIVE callback,
+ * while the miniport's timer and return work may still run. */
+static BOOLEAN shutdownTaken(WKN_ADAPTER *a) { return a->ShutdownTaken; }
+static void shutdownAdapter(PVOID handle)
+{
+    WKN_ADAPTER *a = enterMiniport(handle);
+    PVOID handler = NULL, context = NULL;
+    BOOLEAN run = FALSE;
+    KIRQL old;
+    if (!a) return;
+    KeAcquireSpinLock(&hostLock, &old);
+    KeAcquireSpinLockAtDpcLevel(&a->Lock);
+    if (a->Admit && a->Phase == WKN_PHASE_READY && !a->Shutdown) {
+        a->Shutdown = TRUE;
+        ++a->Calls;
+        run = TRUE;
+        handler = a->Driver->Chars.AdapterShutdownHandler;
+        context = ctxOf(a);
+        if (!handler) { handler = a->ShutdownHandler; context = a->ShutdownContext; }
+        postLocked(a, &a->ShutdownItem, WKN_W_SHUTDOWN);
+    }
+    KeReleaseSpinLockFromDpcLevel(&a->Lock);
+    KeReleaseSpinLock(&hostLock, old);
+    if (run) {
+        waitFor(a, shutdownTaken);
+        /* VOID (*)(PVOID) as stdcall: ndis.h names no convention for the
+         * shutdown handler, and the DDK's x86 build gives drivers /Gz
+         * (bin/i386mk.inc, MSC_CALL_TYPE), as for the halt handler. */
+        if (handler) ((HALT)handler)(context);
+        KeAcquireSpinLock(&a->Lock, &old);
+        --a->Calls;
+        KeReleaseSpinLock(&a->Lock, old);
+    }
+    exitMiniport(a);
+}
+
+/* Power is still passed down after the orderly shutdown callback. */
 static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
 {
     WKN_ADAPTER *a = device->DeviceExtension;
@@ -3015,6 +3125,11 @@ static NTSTATUS NTAPI dispatchPower(PDEVICE_OBJECT device, PIRP irp)
     if (controlDispatch(device, irp, &s)) return s;
     PoStartNextPowerIrp(irp);
     if (device == anchorDevice) return complete(irp, STATUS_SUCCESS);
+    {
+        PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+        if (stack->MinorFunction == IRP_MN_SET_POWER && stack->Parameters.Power.Type == SystemPowerState &&
+            stack->Parameters.Power.State.SystemState == PowerSystemShutdown) shutdownAdapter(a);
+    }
     IoSkipCurrentIrpStackLocation(irp);
     return PoCallDriver(a->Lower, irp);
 }
@@ -3231,3 +3346,914 @@ static const WKN_HOST_INTERFACE hostInterface = {
 /* What the Windows 95 loader publishes in WINWDM's descriptor (record 0030,
  * section 3.5; vxd_loader.c, ndisLookup), exported by name. */
 const WKN_ANCHOR WkNdisAnchor = { WKN_SIGNATURE, WKN_VERSION, &hostInterface };
+
+/* ------------------------------------------------------------ the supplicant's door (record 0036, section 3.3) */
+
+/* A request of the door's (wkndwpa.h): as a translator's, but owned by the
+ * door, WKN_OWNER_DOOR and the session's generation, so that its completion
+ * goes to WkNdisDoorRequestDone; queued behind the translators' in the
+ * adapter's one request queue. The door's lock is held and the adapter is
+ * one the door was told is ready and not withdrawn, so it is live. */
+ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, ULONG oid, const VOID *data,
+    ULONG length, PVOID cookie)
+{
+    WKN_REQUEST *r = newRequest(length);
+    KIRQL old;
+    BOOLEAN taken = FALSE;
+    if (!r) return WKN_RESOURCES;
+    r->Kind = WKN_RQ_TRANSLATOR;
+    r->Set = set;
+    r->Oid = oid;
+    r->Owner.Instance = WKN_OWNER_DOOR;
+    r->Owner.Generation = generation;
+    r->Cookie = cookie;
+    if (set && length) copy(r->Data, data, length);
+    KeAcquireSpinLock(&a->Lock, &old);
+    if (a->Phase == WKN_PHASE_READY && a->Admit) {
+        if (a->RequestTail) a->RequestTail->Next = r; else a->RequestHead = r;
+        a->RequestTail = r;
+        ++a->OpsOpen;
+        wakeLocked(a);
+        taken = TRUE;
+    }
+    KeReleaseSpinLock(&a->Lock, old);
+    if (!taken) { freeRequest(r); return WKN_ADAPTER_REMOVED; }
+    return WKN_PENDING;
+}
+
+/* A frame of the door's: as a translator's send, owned by the door. */
+ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *frame, ULONG length, PVOID cookie)
+{
+    WKN_PIECE piece;
+    WKN_SEND *s;
+    KIRQL old;
+    int taken;
+    if (!length || length > WKN_FRAME_MAX) return WKN_FAILURE;
+    s = ExAllocatePoolWithTag(NonPagedPool, sizeof(*s), TAG);
+    if (!s) return WKN_RESOURCES;
+    zero(s, FIELD_OFFSET(WKN_SEND, Frame));
+    piece.Data = frame;
+    piece.Length = length;
+    WkNdisCopyFrame(s->Frame, WKN_FRAME_MAX, &piece, 1);
+    s->Cookie = cookie;
+    s->Owner.Instance = WKN_OWNER_DOOR;
+    s->Owner.Generation = generation;
+    s->Packet = newPacket(NULL, 0);
+    s->Mdl = IoAllocateMdl(s->Frame, length, FALSE, FALSE, NULL);
+    if (!s->Packet || !s->Mdl) { freeSend(s); return WKN_RESOURCES; }
+    MmBuildMdlForNonPagedPool(s->Mdl);
+    s->Packet->Private.Head = s->Packet->Private.Tail = s->Mdl;
+    s->Packet->Private.Count = 1;
+    s->Packet->Private.PhysicalCount = NDIS_BUFFER_TO_SPAN_PAGES(s->Mdl);
+    s->Packet->Private.TotalLength = length;
+    KeAcquireSpinLock(&a->Lock, &old);
+    taken = a->Phase == WKN_PHASE_READY && a->Admit && WkNdisSendPut(&a->Sends, &s->Node);
+    if (taken) { ++a->OpsOpen; wakeLocked(a); }
+    KeReleaseSpinLock(&a->Lock, old);
+    if (!taken) { freeSend(s); return WKN_ADAPTER_REMOVED; }
+    return WKN_PENDING;
+}
+
+/* The door's queued requests of a session, taken out of the adapter's queue
+ * before the miniport sees them: at a new epoch, so that its old sets fail at
+ * once (question 491), and at the session's end. Their cookies, up to max, in
+ * cookies; the host's records freed. The door's lock is held, as for
+ * WkNdisDoorRequest. */
+ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, ULONG max)
+{
+    WKN_REQUEST **p, *r, *taken = NULL;
+    ULONG n = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&a->Lock, &old);
+    a->RequestTail = NULL;
+    for (p = &a->RequestHead; *p; ) {
+        r = *p;
+        if (n < max && r->Kind == WKN_RQ_TRANSLATOR && r->Owner.Instance == WKN_OWNER_DOOR &&
+            r->Owner.Generation == generation) {
+            *p = r->Next;
+            r->Next = taken;
+            taken = r;
+            cookies[n++] = r->Cookie;
+            --a->OpsOpen;
+        } else {
+            a->RequestTail = r;
+            p = &r->Next;
+        }
+    }
+    KeReleaseSpinLock(&a->Lock, old);
+    while (taken) {
+        r = taken->Next;
+        freeRequest(taken);
+        taken = r;
+    }
+    return n;
+}
+
+/* The host's adapter is always admitted for a new session: the host takes
+ * calls through its own resets (wkndwpa.h). */
+ULONG WkNdisDoorAdmission(struct _WKN_ADAPTER *a)
+{
+    (void)a;
+    return WKN_WPA_LIVE;
+}
+
+/* Record 0043, section 3.1: conversions use the caller's storage and the
+ * same backend character set as NdisInitializeString. */
+WKN_STATUS NDISAPI NdisAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s)
+{ return (WKN_STATUS)RtlAnsiStringToUnicodeString(d, s, FALSE); }
+/* Record 0043, section 3.1: no allocation is requested of the backend. */
+WKN_STATUS NDISAPI NdisUnicodeStringToAnsiString(PANSI_STRING d, PUNICODE_STRING s)
+{ return (WKN_STATUS)RtlUnicodeStringToAnsiString(d, s, FALSE); }
+/* Record 0043, section 3.1: uppercase by the backend's character set. */
+WKN_STATUS NDISAPI NdisUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s)
+{ return (WKN_STATUS)RtlUpcaseUnicodeString(d, s, FALSE); }
+/* Record 0043, section 3.1: the input remains owned by the caller. */
+VOID NDISAPI NdisInitAnsiString(PANSI_STRING d, PCSZ s) { RtlInitAnsiString(d, s); }
+static UCHAR upperAnsi(UCHAR c) { return c >= 'a' && c <= 'z' ? (UCHAR)(c - 'a' + 'A') : c; }
+/* Record 0043, section 3.1: counted byte comparison, with ASCII folding. */
+LONG NDISAPI NdisCompareAnsiString(PANSI_STRING a, PANSI_STRING b, BOOLEAN insensitive)
+{
+    UINT i, n = a->Length < b->Length ? a->Length : b->Length;
+    LONG result = (LONG)a->Length - b->Length;
+    /* No lock: the strings are the caller's, and may be paged. */
+    for (i = 0; i < n; ++i) {
+        UCHAR x = (UCHAR)a->Buffer[i], y = (UCHAR)b->Buffer[i];
+        if (insensitive) { x = upperAnsi(x); y = upperAnsi(y); }
+        if (x != y) { result = (LONG)x - y; break; }
+    }
+    return result;
+}
+/* Record 0043, section 3.1: preserve the backend's Unicode comparison. */
+LONG NDISAPI NdisCompareUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{ return RtlCompareUnicodeString(a, b, insensitive); }
+/* Record 0043, section 3.1: NDIS_STRING is Unicode in the driver image. */
+BOOLEAN NDISAPI NdisEqualString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{ return RtlEqualUnicodeString(a, b, insensitive); }
+
+/* Record 0043, section 3.1: the executive list forms are safe at interrupt
+ * level too; avoid the DDK's Exf aliases, absent on early NT. */
+#ifdef ExInterlockedInsertTailList
+#undef ExInterlockedInsertTailList
+NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertTailList(PLIST_ENTRY, PLIST_ENTRY, PKSPIN_LOCK);
+#endif
+#ifdef ExInterlockedRemoveHeadList
+#undef ExInterlockedRemoveHeadList
+NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedRemoveHeadList(PLIST_ENTRY, PKSPIN_LOCK);
+#endif
+PLIST_ENTRY NDISAPI NdisInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, WKN_SPIN_LOCK *l)
+{ return ExInterlockedInsertTailList(h, e, (PKSPIN_LOCK)&l->SpinLock); }
+/* Record 0043, section 3.1: the former head, or NULL for an empty list. */
+PLIST_ENTRY NDISAPI NdisInterlockedRemoveHeadList(PLIST_ENTRY h, WKN_SPIN_LOCK *l)
+{ return ExInterlockedRemoveHeadList(h, (PKSPIN_LOCK)&l->SpinLock); }
+typedef struct WKN_SINGLE { struct WKN_SINGLE *Next; } WKN_SINGLE;
+/* Record 0043, section 3.1: the single list belongs to the caller's lock. */
+/* Executive-style locking: mask local interrupts before acquiring the
+ * shared lock so an ISR cannot interrupt its own holder and spin on it.
+ * Restore the caller's flags, including an already cleared interrupt flag. */
+static ULONG saveInterrupts(VOID)
+{
+#ifdef _MSC_VER
+    ULONG flags;
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { mov flags, eax }
+    __asm { cli }
+    return flags;
+#else
+    return WknTestSaveFlags();
+#endif
+}
+static VOID restoreInterrupts(ULONG flags)
+{
+#ifdef _MSC_VER
+    __asm { push flags }
+    __asm { popfd }
+#else
+    WknTestRestoreFlags(flags);
+#endif
+}
+
+/* The DDK's KeAcquireSpinLockAtDpcLevel requires at least DISPATCH_LEVEL
+ * even with interrupts masked. Raise before saving flags; a caller above
+ * DISPATCH_LEVEL must keep its level. */
+WKN_SINGLE *NDISAPI NdisInterlockedPopEntryList(WKN_SINGLE *h, WKN_SPIN_LOCK *l)
+{
+    WKN_SINGLE *e;
+    KIRQL old = KeGetCurrentIrql();
+    ULONG flags;
+    if (old < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &old);
+    flags = saveInterrupts();
+    KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    e = h->Next; if (e) h->Next = e->Next;
+    KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    restoreInterrupts(flags);
+    if (old < DISPATCH_LEVEL) KeLowerIrql(old);
+    return e;
+}
+/* Record 0043, section 3.1: return the former first entry. */
+WKN_SINGLE *NDISAPI NdisInterlockedPushEntryList(WKN_SINGLE *h, WKN_SINGLE *e, WKN_SPIN_LOCK *l)
+{
+    WKN_SINGLE *prev;
+    KIRQL old = KeGetCurrentIrql();
+    ULONG flags;
+    if (old < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &old);
+    flags = saveInterrupts();
+    KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    prev = h->Next; e->Next = prev; h->Next = e;
+    KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
+    restoreInterrupts(flags);
+    if (old < DISPATCH_LEVEL) KeLowerIrql(old);
+    return prev;
+}
+/* The executive additions preserve the caller's IRQL and mask interrupts. */
+VOID NDISAPI NdisInterlockedAddUlong(PULONG a, ULONG v, WKN_SPIN_LOCK *l)
+{ (void)ExInterlockedAddUlong(a, v, (PKSPIN_LOCK)&l->SpinLock); }
+/* The library spells this export Interger; the DDK prototype spells it
+ * Integer. Record 0043, section 3.0 preserves the library's name and @16. */
+LARGE_INTEGER NDISAPI NdisInterlockedAddLargeInterger(PLARGE_INTEGER a, LARGE_INTEGER v, PKSPIN_LOCK l)
+{
+    return ExInterlockedAddLargeInteger(a, v, l);
+}
+/* Record 0043, section 3.1: the DDK reserves a 16-byte prefix followed by
+ * per-processor counters. Keep shared ownership in that prefix so this
+ * implementation needs no backend-specific processor-number service. */
+typedef struct { KSPIN_LOCK Lock; UINT Readers; BOOLEAN Writer; } WKN_RW_LOCK;
+typedef struct { USHORT State; KIRQL OldIrql; } WKN_LOCK_STATE;
+VOID NDISAPI NdisInitializeReadWriteLock(WKN_RW_LOCK *l)
+{ KeInitializeSpinLock(&l->Lock); l->Readers = 0; l->Writer = FALSE; }
+/* Record 0043, section 3.1: readers may nest and overlap; a writer waits
+ * for all readers. Never spin with the lock held against their release. */
+VOID NDISAPI NdisAcquireReadWriteLock(WKN_RW_LOCK *l, BOOLEAN write, WKN_LOCK_STATE *s)
+{
+    KIRQL old;
+    for (;;) {
+        KeAcquireSpinLock(&l->Lock, &old);
+        if (!l->Writer && (!write || !l->Readers)) break;
+        KeReleaseSpinLock(&l->Lock, old);
+    }
+    s->OldIrql = old; s->State = write ? 1 : 0;
+    if (write) l->Writer = TRUE; else ++l->Readers;
+    KeReleaseSpinLockFromDpcLevel(&l->Lock);
+}
+/* Record 0043, section 3.1: each acquisition restores its own saved IRQL. */
+VOID NDISAPI NdisReleaseReadWriteLock(WKN_RW_LOCK *l, WKN_LOCK_STATE *s)
+{
+    KeAcquireSpinLockAtDpcLevel(&l->Lock);
+    if (s->State) l->Writer = FALSE; else --l->Readers;
+    KeReleaseSpinLock(&l->Lock, s->OldIrql);
+}
+
+typedef struct BLOCK_POOL { WK51_BLOCK_POOL Pure; KSPIN_LOCK Lock; struct BLOCK_POOL *Next; } BLOCK_POOL;
+static BLOCK_POOL *blockPools;
+static ULONG blockPoolSerial;
+/* Record 0043, section 3.1: only valid in-block links are accepted. */
+PVOID NDISAPI NdisCreateBlockPool(USHORT size, USHORT offset, ULONG tag, PVOID init)
+{
+    BLOCK_POOL *p;
+    KIRQL old;
+    if (!Wk51PoolValid(size, offset)) return NULL;
+    p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), tag);
+    if (!p) return NULL;
+    KeInitializeSpinLock(&p->Lock);
+    /* The serial tells a late block of a destroyed pool from a block of a new
+     * pool made at the same address (record 0043, section 3.1). */
+    KeAcquireSpinLock(&hostLock, &old);
+    Wk51PoolInit(&p->Pure, size, offset, tag, init, ++blockPoolSerial);
+    p->Next = blockPools; blockPools = p;
+    KeReleaseSpinLock(&hostLock, old);
+    return p;
+}
+/* Record 0043, section 3.1: initialize new blocks only, outside the lock. */
+PUCHAR NDISAPI NdisAllocateFromBlockPool(PVOID handle)
+{
+    BLOCK_POOL *p = handle;
+    PUCHAR b;
+    PVOID allocation;
+    KIRQL old;
+    if (!p) return NULL;
+    KeAcquireSpinLock(&p->Lock, &old); b = Wk51PoolTake(&p->Pure); KeReleaseSpinLock(&p->Lock, old);
+    if (b) return b;
+    allocation = ExAllocatePoolWithTag(NonPagedPool, Wk51BlockBytes(&p->Pure), p->Pure.Tag);
+    if (!allocation) return NULL;
+    KeAcquireSpinLock(&p->Lock, &old); b = Wk51PoolAdopt(&p->Pure, allocation); KeReleaseSpinLock(&p->Lock, old);
+    if (p->Pure.Init) ((VOID (NDISAPI *)(PUCHAR, SIZE_T))p->Pure.Init)(b, p->Pure.BlockSize);
+    return b;
+}
+/* Record 0043, section 3.1: the allocation's header supplies its owner. */
+VOID NDISAPI NdisFreeToBlockPool(PUCHAR b)
+{
+    BLOCK_POOL *p = (BLOCK_POOL *)Wk51BlockPool(b), *livePool;
+    KIRQL old;
+    /* A late block is the miniport's fault. Compare its owner by address
+     * before dereferencing it, so no freed pool is read (record 0043). */
+    KeAcquireSpinLock(&hostLock, &old);
+    for (livePool = blockPools; livePool && livePool != p; livePool = livePool->Next) ;
+    if (livePool && livePool->Pure.Serial == Wk51BlockSerial(b)) {
+        KeAcquireSpinLockAtDpcLevel(&p->Lock); Wk51PoolPut(&p->Pure, b); KeReleaseSpinLockFromDpcLevel(&p->Lock);
+    }
+    KeReleaseSpinLock(&hostLock, old);
+}
+/* Record 0043, section 3.1: destroy only the blocks accounted on the list;
+ * callers must have returned all blocks before destroying their pool. */
+VOID NDISAPI NdisDestroyBlockPool(PVOID handle)
+{
+    BLOCK_POOL *p = handle, **at;
+    PUCHAR b;
+    KIRQL old;
+    if (!p) return;
+    KeAcquireSpinLock(&hostLock, &old);
+    for (at = &blockPools; *at && *at != p; at = &(*at)->Next) ;
+    if (!*at) { KeReleaseSpinLock(&hostLock, old); return; }
+    *at = p->Next;
+    KeReleaseSpinLock(&hostLock, old);
+    while ((b = Wk51PoolDrain(&p->Pure)) != NULL) ExFreePool(Wk51BlockAllocation(b));
+    ExFreePool(p);
+}
+static LONG cancelCounter;
+/* Record 0043, section 3.1: one byte, never zero, from an interlocked add. */
+UCHAR NDISAPI NdisGeneratePartialCancelId(void)
+{ return Wk51PartialCancelId((ULONG)atomicAdd(&cancelCounter, 1) - 1); }
+static PVOID *packetExtension(WKN_PACKET *p)
+{ return (PVOID *)((PUCHAR)p + p->Private.NdisPacketOobOffset + sizeof(WKN_PACKET_OOB)); }
+/* Record 0043, section 3.1: slot 8 belongs to PacketCancelId. */
+VOID NDISAPI NdisSetPacketCancelId(WKN_PACKET *p, PVOID id) { packetExtension(p)[WK51_PACKET_CANCEL_ID_SLOT] = id; }
+/* Record 0043, section 3.1: leave the other nine extension slots alone. */
+PVOID NDISAPI NdisGetPacketCancelId(WKN_PACKET *p) { return packetExtension(p)[WK51_PACKET_CANCEL_ID_SLOT]; }
+/* Record 0043, section 3.1: this host issues no protocol binding handle. */
+VOID NDISAPI NdisCancelSendPackets(PVOID binding, PVOID id) { (void)binding; (void)id; }
+/* Record 0043, section 3.1: exactly the size allocated by the pools. */
+UINT NDISAPI NdisPacketSize(UINT reserved) { USHORT at; return (UINT)packetBytes(reserved, &at); }
+/* Record 0043, section 3.1: pool ownership is already in the private part. */
+PVOID NDISAPI NdisGetPoolFromPacket(WKN_PACKET *p) { return p->Private.Pool; }
+/* Record 0043, section 3.1: XP's logging arguments are unused. */
+VOID NDISAPI NdisSetPacketStatus(WKN_PACKET *p, WKN_STATUS s, PVOID h, ULONG code)
+{ (void)h; (void)code; ((WKN_PACKET_OOB *)((PUCHAR)p + p->Private.NdisPacketOobOffset))->Status = s; }
+/* Record 0043, section 3.1: all allocation forms share pool accounting. */
+VOID NDISAPI NdisDprAllocatePacket(WKN_STATUS *s, WKN_PACKET **p, PVOID pool) { NdisAllocatePacket(s, p, pool); }
+/* Record 0043, section 3.1: stronger locking is harmless to this form. */
+VOID NDISAPI NdisDprAllocatePacketNonInterlocked(WKN_STATUS *s, WKN_PACKET **p, PVOID pool) { NdisAllocatePacket(s, p, pool); }
+/* Record 0043, section 3.1: the same pool owns every allocation form. */
+VOID NDISAPI NdisDprFreePacket(WKN_PACKET *p) { NdisFreePacket(p); }
+/* Record 0043, section 3.1: free through the owning pool. */
+VOID NDISAPI NdisDprFreePacketNonInterlocked(WKN_PACKET *p) { NdisFreePacket(p); }
+/* Record 0043, section 3.1: usage is the number currently out. */
+UINT NDISAPI NdisPacketPoolUsage(PVOID pool)
+{ UINT n; KIRQL old; KeAcquireSpinLock(&hostLock, &old); n = ((PACKET_POOL *)pool)->Used; KeReleaseSpinLock(&hostLock, old); return n; }
+/* Record 0043, section 3.1: protocol id is the low nibble of packet flags
+ * (Windows 2000 DDK ndis.h, NDIS_GET_PACKET_PROTOCOL_TYPE). */
+VOID NDISAPI NdisSetPacketPoolProtocolId(PVOID pool, UINT id)
+{ KIRQL old; KeAcquireSpinLock(&hostLock, &old); ((PACKET_POOL *)pool)->ProtocolId = id & 15; KeReleaseSpinLock(&hostLock, old); }
+/* Record 0043, section 3.1: the buffer is the host's MDL. */
+ULONG NDISAPI NdisBufferLength(PMDL b) { return MmGetMdlByteCount(b); }
+/* Record 0043, section 3.1: the DDK form maps to a system address,
+ * as NdisQueryBuffer does, rather than returning the original address. */
+PVOID NDISAPI NdisBufferVirtualAddress(PMDL b) { return mdlAddress(b); }
+/* Record 0043, section 3.1: a subrange has an independent descriptor. */
+VOID NDISAPI NdisCopyBuffer(WKN_STATUS *s, PMDL *out, PVOID pool, PVOID descriptor, UINT offset, UINT length)
+{
+    PMDL b = descriptor;
+    PVOID address;
+    if (offset > MmGetMdlByteCount(b) || length > MmGetMdlByteCount(b) - offset) { *out = NULL; *s = WKN_FAILURE; return; }
+    address = mdlAddress(b);
+    if (!address) { *out = NULL; *s = WKN_RESOURCES; return; }
+    NdisAllocateBuffer(s, out, pool, (PUCHAR)address + offset, length);
+}
+/* Record 0043, section 3.1: failed mapping changes no chain lengths. */
+VOID NDISAPI NdisGetFirstBufferFromPacketSafe(WKN_PACKET *p, PMDL *first, PVOID *va, PUINT length, PUINT total, UINT priority)
+{
+    PMDL b = p->Private.Head, m;
+    UINT ignored;
+    *first = b; *va = NULL; *length = *total = 0;
+    if (!b) return;
+    NdisQueryBufferSafe(b, va, &ignored, priority);
+    *length = (UINT)MmGetMdlByteCount(b);
+    for (m = b; m; m = m->Next) *total += (UINT)MmGetMdlByteCount(m);
+}
+/* Record 0043, section 3.1: the 5.0 form uses its original mapping. */
+VOID NDISAPI NdisGetFirstBufferFromPacket(WKN_PACKET *p, PMDL *first, PVOID *va, PUINT length, PUINT total)
+{
+    PMDL m;
+    *first = p->Private.Head; *va = NULL; *length = *total = 0;
+    if (!*first) return;
+    NdisQueryBuffer(*first, va, length);
+    for (m = *first; m; m = m->Next) *total += (UINT)MmGetMdlByteCount(m);
+}
+static void copyPackets(WKN_PACKET *d, UINT doff, UINT bytes, WKN_PACKET *s, UINT soff, PUINT done, BOOLEAN safe, UINT priority)
+{
+    PMDL dm = d->Private.Head, sm = s->Private.Head;
+    *done = 0;
+    while (dm && doff >= MmGetMdlByteCount(dm)) { doff -= (UINT)MmGetMdlByteCount(dm); dm = dm->Next; }
+    while (sm && soff >= MmGetMdlByteCount(sm)) { soff -= (UINT)MmGetMdlByteCount(sm); sm = sm->Next; }
+    while (dm && sm && bytes) {
+        PVOID dv, sv;
+        UINT dl, sl, n;
+        if (safe) { NdisQueryBufferSafe(dm, &dv, &dl, priority); NdisQueryBufferSafe(sm, &sv, &sl, priority); }
+        else { NdisQueryBuffer(dm, &dv, &dl); NdisQueryBuffer(sm, &sv, &sl); }
+        if (!dv || !sv) break;
+        dl -= doff; sl -= soff; n = dl < sl ? dl : sl; if (n > bytes) n = bytes;
+        copy((PUCHAR)dv + doff, (PUCHAR)sv + soff, n);
+        *done += n; bytes -= n; doff += n; soff += n;
+        if (doff == MmGetMdlByteCount(dm)) { dm = dm->Next; doff = 0; }
+        if (soff == MmGetMdlByteCount(sm)) { sm = sm->Next; soff = 0; }
+    }
+}
+/* Record 0043, section 3.1: stop at the first failed mapping. */
+VOID NDISAPI NdisCopyFromPacketToPacketSafe(WKN_PACKET *d, UINT doff, UINT n, WKN_PACKET *s, UINT soff, PUINT done, UINT priority)
+{ copyPackets(d, doff, n, s, soff, done, TRUE, priority); }
+/* Record 0043, section 3.1: the 5.0 form uses ordinary mapping. */
+VOID NDISAPI NdisCopyFromPacketToPacket(WKN_PACKET *d, UINT doff, UINT n, WKN_PACKET *s, UINT soff, PUINT done)
+{ copyPackets(d, doff, n, s, soff, done, FALSE, 0); }
+/* Record 0043, section 3.1: context and arm share the adapter lock only
+ * for miniport timers. A firing samples its context when it calls. */
+VOID NDISAPI NdisSetTimerEx(WKN_NDIS_TIMER *t, UINT ms, PVOID context)
+{
+    if (((PKDPC)&t->Dpc)->DeferredRoutine == miniportTimerDpc) {
+        WKN_MINIPORT_TIMER *m = (WKN_MINIPORT_TIMER *)t;
+        WKN_ADAPTER *a = enterMiniport(m->Miniport);
+        KIRQL old;
+        if (!a) { m->MiniportTimerContext = context; setTimerState(m, TIMER_ARMED); armTimer(m, ms); return; }
+        KeAcquireSpinLock(&a->Lock, &old);
+        m->MiniportTimerContext = context; setTimerState(m, TIMER_ARMED); armTimer(m, ms);
+        KeReleaseSpinLock(&a->Lock, old); exitMiniport(a);
+    } else {
+        ((PKDPC)&t->Dpc)->DeferredContext = context; NdisSetTimer(t, ms);
+    }
+}
+/* Record 0043, section 3.1: backend fallback alignment, not a CPU reading. */
+ULONG NDISAPI NdisGetSharedDataAlignment(void) { return KeGetRecommendedSharedDataAlignment(); }
+/* Record 0043, section 3.1: no DMA channel requires alignment. */
+ULONG NDISAPI NdisMGetDmaAlignment(PVOID h) { (void)h; return 1; }
+/* Record 0043, section 3.1: the same span rule as the exported macro. */
+VOID NDISAPI NdisGetBufferPhysicalArraySize(PMDL b, PUINT n) { *n = (UINT)NDIS_BUFFER_TO_SPAN_PAGES(b); }
+/* Record 0043, section 3.1: no backend measures per-CPU idle time. */
+VOID NDISAPI NdisGetCurrentProcessorCounts(PULONG idle, PULONG kernel, PULONG index)
+{ LARGE_INTEGER t; KeQueryTickCount(&t); *idle = *kernel = t.u.LowPart; *index = 0; }
+/* Record 0043, section 3.1: a fallback, not measured utilization. */
+VOID NDISAPI NdisGetCurrentProcessorCpuUsage(PULONG usage) { *usage = 0; }
+/* Record 0043, section 3.1: there is no packet stack or upper protocol. */
+PVOID NDISAPI NdisIMGetCurrentPacketStack(WKN_PACKET *p, PBOOLEAN remaining)
+{ (void)p; *remaining = FALSE; return NULL; }
+/* Record 0043, section 3.1: no upper protocol needs notification. */
+WKN_STATUS NDISAPI NdisIMNotifyPnPEvent(PVOID h, PVOID event) { (void)h; (void)event; return WKN_SUCCESS; }
+/* Record 0043, section 3.1: no binding handle can be queried. */
+WKN_STATUS NDISAPI NdisQueryPendingIOCount(PVOID h, PULONG n) { (void)h; *n = 0; return WKN_FAILURE; }
+static PVOID tdiRegister, tdiPnp;
+/* Record 0043, section 3.1: retain callbacks; this host loads no transport. */
+VOID NDISAPI NdisRegisterTdiCallBack(PVOID r, PVOID p)
+{ KIRQL old; KeAcquireSpinLock(&hostLock, &old); tdiRegister = r; tdiPnp = p; KeReleaseSpinLock(&hostLock, old); }
+/* Record 0043, section 3.1: clear both callbacks. */
+VOID NDISAPI NdisDeregisterTdiCallBack(void) { NdisRegisterTdiCallBack(NULL, NULL); }
+/* Record 0043, section 3.1: no load-balancing sets exist. */
+WKN_STATUS NDISAPI NdisMPromoteMiniport(PVOID h) { (void)h; return WKN_NOT_SUPPORTED; }
+/* Record 0043, section 3.1: no primary/secondary relationship exists. */
+WKN_STATUS NDISAPI NdisMSetMiniportSecondary(PVOID h, PVOID primary) { (void)h; (void)primary; return WKN_NOT_SUPPORTED; }
+/* Record 0043, section 3.1: function and macro completions use the same
+ * block fields; admission validates the handle before reading them. */
+VOID NDISAPI NdisMQueryInformationComplete(PVOID h, WKN_STATUS s)
+{ WKN_ADAPTER *a = enterMiniport(h); if (!a) return; ((VOID (NDISAPI *)(PVOID, WKN_STATUS))a->Block.QueryCompleteHandler)(h, s); exitMiniport(a); }
+/* Record 0043, section 3.1: the set handler is independently replaceable. */
+VOID NDISAPI NdisMSetInformationComplete(PVOID h, WKN_STATUS s)
+{ WKN_ADAPTER *a = enterMiniport(h); if (!a) return; ((VOID (NDISAPI *)(PVOID, WKN_STATUS))a->Block.SetCompleteHandler)(h, s); exitMiniport(a); }
+/* Record 0043, section 3.1: transfer completions keep the indication rules. */
+VOID NDISAPI NdisMTransferDataComplete(PVOID h, WKN_PACKET *p, WKN_STATUS s, UINT n)
+{ WKN_ADAPTER *a = enterMiniport(h); if (!a) return; ((VOID (NDISAPI *)(PVOID, WKN_PACKET *, WKN_STATUS, UINT))a->Block.TDCompleteHandler)(h, p, s, n); exitMiniport(a); }
+
+/* Record 0043, section 3.1: the returned storage follows NdisFreeMemory
+ * ownership. */
+WKN_STATUS NDISAPI NdisMQueryAdapterInstanceName(PUNICODE_STRING name, PVOID h)
+{
+    WKN_ADAPTER *a = enterMiniport(h);
+    WCHAR text[40], digits[10];
+    const char prefix[] = "WKNDIS adapter ";
+    UINT i, n = 0, count = 0, number;
+    KIRQL old;
+    name->Buffer = NULL; name->Length = name->MaximumLength = 0;
+    if (!a) return WKN_FAILURE;
+    KeAcquireSpinLock(&hostLock, &old);
+    /* The adapter's index among the live adapters, which it holds from its
+     * AddDevice, so that a miniport asking from its initialize is answered
+     * (record 0043, section 3.1). */
+    for (number = 0; number < WKN_LIVE_MAX && live[number] != a; ++number) ;
+    KeReleaseSpinLock(&hostLock, old);
+    if (number == WKN_LIVE_MAX) { exitMiniport(a); return WKN_FAILURE; }
+    exitMiniport(a);
+    for (i = 0; prefix[i]; ++i) text[n++] = (WCHAR)prefix[i];
+    do { digits[count++] = (WCHAR)('0' + number % 10); number /= 10; } while (number);
+    while (count) text[n++] = digits[--count];
+    text[n] = 0;
+    name->Buffer = ExAllocatePoolWithTag(NonPagedPool, (n + 1) * sizeof(WCHAR), TAG);
+    if (!name->Buffer) return WKN_RESOURCES;
+    name->Length = (USHORT)(n * sizeof(WCHAR)); name->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
+    copy(name->Buffer, text, name->MaximumLength);
+    return WKN_SUCCESS;
+}
+/* Record 0043, section 3.1: the configuration owns the enumerated name
+ * until NdisCloseConfiguration, just as it owns a read string parameter. */
+VOID NDISAPI NdisOpenConfigurationKeyByIndex(WKN_STATUS *status, PVOID handle, ULONG index, PUNICODE_STRING name, PVOID *out)
+{
+    CONFIG *c = handle;
+    PKEY_BASIC_INFORMATION info;
+    ULONG bytes = 0;
+    NTSTATUS s;
+    PARAM *p;
+    *out = NULL; *status = WKN_FAILURE;
+    name->Buffer = NULL; name->Length = name->MaximumLength = 0;
+    s = ZwEnumerateKey(c->Key, index, KeyBasicInformation, NULL, 0, &bytes);
+    if (s != STATUS_BUFFER_TOO_SMALL && s != STATUS_BUFFER_OVERFLOW) return;
+    info = ExAllocatePoolWithTag(NonPagedPool, bytes, TAG);
+    if (!info) { *status = WKN_RESOURCES; return; }
+    s = ZwEnumerateKey(c->Key, index, KeyBasicInformation, info, bytes, &bytes);
+    if (!NT_SUCCESS(s) || info->NameLength > 0xFFFC) { ExFreePool(info); return; }
+    p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p) + info->NameLength + sizeof(WCHAR), TAG);
+    if (!p) { ExFreePool(info); *status = WKN_RESOURCES; return; }
+    zero(p, sizeof(*p));
+    p->Data.String.Buffer = p->Text; p->Data.String.Length = (USHORT)info->NameLength;
+    p->Data.String.MaximumLength = (USHORT)(info->NameLength + sizeof(WCHAR));
+    copy(p->Text, info->Name, info->NameLength); p->Text[info->NameLength / sizeof(WCHAR)] = 0;
+    ExFreePool(info);
+    NdisOpenConfigurationKeyByName(status, handle, &p->Data.String, out);
+    if (*status != WKN_SUCCESS) { ExFreePool(p); return; }
+    p->Next = c->Params; c->Params = p; *name = p->Data.String;
+}
+
+typedef struct { KSPIN_LOCK Lock; UINT Size, Used, First; UCHAR Data[1]; } MINI_LOG;
+/* Record 0043, section 3.1: a bounded nonpaged log owned by the miniport. */
+WKN_STATUS NDISAPI NdisMCreateLog(PVOID h, UINT size, PVOID *out)
+{
+    MINI_LOG *l;
+    (void)h; *out = NULL;
+    if (size > 0x7FFFFFFFu - sizeof(*l)) return WKN_RESOURCES;
+    l = ExAllocatePoolWithTag(NonPagedPool, sizeof(*l) + size, TAG);
+    if (!l) return WKN_RESOURCES;
+    KeInitializeSpinLock(&l->Lock); l->Size = size; l->Used = l->First = 0; *out = l;
+    return WKN_SUCCESS;
+}
+/* Record 0043, section 3.1: a bounded byte stream; only a write larger
+ * than the entire log overflows (Microsoft Learn, NdisMWriteLogData,
+ * nf-ndis-ndismwritelogdata). New bytes displace the oldest retained ones. */
+WKN_STATUS NDISAPI NdisMWriteLogData(PVOID handle, PVOID data, UINT size)
+{
+    MINI_LOG *l = handle;
+    KIRQL old;
+    UINT i;
+    KeAcquireSpinLock(&l->Lock, &old);
+    if (size > l->Size) { KeReleaseSpinLock(&l->Lock, old); return 0x80000005UL; }
+    for (i = 0; i < size; ++i) {
+        if (l->Used == l->Size) { l->First = (l->First + 1) % l->Size; --l->Used; }
+        l->Data[(l->First + l->Used) % l->Size] = ((PUCHAR)data)[i]; ++l->Used;
+    }
+    KeReleaseSpinLock(&l->Lock, old); return WKN_SUCCESS;
+}
+/* Record 0043, section 3.1: flush to the host log, as error entries do;
+ * hexadecimal bytes preserve binary data rather than treating it as text. */
+VOID NDISAPI NdisMFlushLog(PVOID handle)
+{
+    MINI_LOG *l = handle;
+    KIRQL old;
+    /* Taken out 16 bytes at a time under the lock and printed after it, so
+     * that no DbgPrint runs with the log's lock held. */
+    for (;;) {
+        UCHAR line[16];
+        UINT i, n;
+        KeAcquireSpinLock(&l->Lock, &old);
+        n = l->Used < 16 ? l->Used : 16;
+        for (i = 0; i < n; ++i) line[i] = l->Data[(l->First + i) % l->Size];
+        l->First = n ? (l->First + n) % l->Size : 0;
+        l->Used -= n;
+        if (!l->Used) l->First = 0;
+        KeReleaseSpinLock(&l->Lock, old);
+        if (!n) break;
+        DbgPrint("wkndis: miniport log");
+        for (i = 0; i < n; ++i) DbgPrint(" %02x", (UINT)line[i]);
+        DbgPrint("\n");
+    }
+}
+
+/* Record 0043, section 3.1: closing releases the log's allocation. */
+VOID NDISAPI NdisMCloseLog(PVOID handle) { if (handle) { NdisMFlushLog(handle); ExFreePool(handle); } }
+/* Record 0043, section 3.1: the host's log is the available event sink. */
+WKN_STATUS NDISAPI NdisWriteEventLogEntry(PVOID h, WKN_STATUS code, ULONG unique, USHORT strings, PVOID list, ULONG size, PVOID data)
+{
+    (void)h; (void)unique; (void)strings; (void)list; (void)size; (void)data;
+    DbgPrint("wkndis: miniport event log entry %08lx\n", code); return WKN_SUCCESS;
+}
+/* Record 0043, section 3.1: ATM_ADDRESS's type, length and 20 address bytes
+ * follow WDK 7.1 atm.h (ATM_NSAP 0, ATM_E164 1); its textual separators
+ * are space and period, and '+' introduces the decimal E.164 form. */
+typedef struct { ULONG Type, Digits; UCHAR Address[20]; } WKN_ATM_ADDRESS;
+VOID NDISAPI NdisConvertStringToAtmAddress(WKN_STATUS *status, PUNICODE_STRING s, WKN_ATM_ADDRESS *a)
+{
+    UINT i, n = s->Length / sizeof(WCHAR), count = 0;
+    WCHAR digits[40];
+    BOOLEAN decimal = FALSE;
+    ULONG v;
+    zero(a, sizeof(*a)); *status = WKN_FAILURE;
+    if (s->Length % sizeof(WCHAR)) return;
+    for (i = 0; i < n && s->Buffer[i] == ' '; ++i) ;
+    if (i < n && s->Buffer[i] == '+') { decimal = TRUE; ++i; }
+    for (; i < n; ++i) {
+        WCHAR c = s->Buffer[i];
+        if (c == ' ' || c == '.') continue;
+        if (count == 40) return;
+        digits[count++] = c;
+    }
+    if (decimal) {
+        if (!count || count > 15) return;
+        for (i = 0; i < count; ++i) {
+            if (digits[i] < '0' || digits[i] > '9') return;
+            a->Address[i] = (UCHAR)digits[i];
+        }
+        a->Type = 1; a->Digits = count;
+    } else {
+        if (count != 40) return;
+        for (i = 0; i < 20; ++i) {
+            if (!parseNumber(digits + i * 2, 2, 16, &v)) return;
+            a->Address[i] = (UCHAR)v;
+        }
+        a->Type = 0; a->Digits = 20;
+    }
+    *status = WKN_SUCCESS;
+}
+
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisCompleteDmaTransfer(WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w)
+{ (void)h; (void)b; (void)o; (void)n; (void)w; *s = WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisSetupDmaTransfer(WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w)
+{ (void)h; (void)b; (void)o; (void)n; (void)w; *s = WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+ULONG NDISAPI NdisImmediateReadPciSlotInformation(PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n)
+{ (void)h; (void)slot; (void)o; (void)b; (void)n; return 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+ULONG NDISAPI NdisImmediateWritePciSlotInformation(PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n)
+{ (void)h; (void)slot; (void)o; (void)b; (void)n; return 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateReadSharedMemory(PVOID h, ULONG a, PUCHAR b, ULONG n)
+{ (void)h; (void)a; (void)b; (void)n;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateWriteSharedMemory(PVOID h, ULONG a, PUCHAR b, ULONG n)
+{ (void)h; (void)a; (void)b; (void)n;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisMAllocateSharedMemoryAsync(PVOID h, ULONG n, BOOLEAN c, PVOID context)
+{ (void)h; (void)n; (void)c; (void)context; return WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisMDeregisterDmaChannel(PVOID h)
+{ (void)h;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisMInitializeScatterGatherDma(PVOID h, BOOLEAN wide, ULONG max)
+{ (void)h; (void)wide; (void)max; return WKN_NOT_SUPPORTED; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisMPciAssignResources(PVOID h, ULONG slot, PVOID *out)
+{ (void)h; (void)slot; *out = NULL; return WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+ULONG NDISAPI NdisMReadDmaCounter(PVOID h)
+{ (void)h; return 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisMRegisterDmaChannel(PVOID *out, PVOID h, UINT channel, BOOLEAN wide, PVOID desc, ULONG max)
+{ (void)h; (void)channel; (void)wide; (void)desc; (void)max; *out = NULL; return WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisMStartBufferPhysicalMapping(PVOID h, PMDL b, ULONG reg, BOOLEAN w, PVOID array, PUINT count)
+{ (void)h; (void)b; (void)reg; (void)w; (void)array; *count = 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisOverrideBusNumber(PVOID h, PVOID config, UINT number)
+{ (void)h; (void)config; (void)number; return WKN_NOT_SUPPORTED; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+WKN_STATUS NDISAPI NdisQueryMapRegisterCount(int bus, PUINT count)
+{ (void)bus; *count = 0; return WKN_NOT_SUPPORTED; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisReadEisaSlotInformation(WKN_STATUS *s, PVOID h, PUINT slot, PVOID data)
+{ (void)h; (void)data; *slot = 0; *s = WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisReadEisaSlotInformationEx(WKN_STATUS *s, PVOID h, PUINT slot, PVOID *data, PUINT count)
+{ (void)h; *slot = *count = 0; *data = NULL; *s = WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisReadMcaPosInformation(WKN_STATUS *s, PVOID h, PUINT channel, PVOID data)
+{ (void)h; (void)data; *channel = 0; *s = WKN_RESOURCES; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+ULONG NDISAPI NdisReadPcmciaAttributeMemory(PVOID h, ULONG o, PVOID b, ULONG n)
+{ (void)h; (void)o; (void)b; (void)n; return 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+ULONG NDISAPI NdisWritePcmciaAttributeMemory(PVOID h, ULONG o, PVOID b, ULONG n)
+{ (void)h; (void)o; (void)b; (void)n; return 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisUpdateSharedMemory(PVOID h, ULONG n, PVOID v, PHYSICAL_ADDRESS p)
+{ (void)h; (void)n; (void)v; (void)p;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateReadPortUchar(PVOID h, ULONG port, UCHAR *data)
+{ (void)h; (void)port; *data = 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateWritePortUchar(PVOID h, ULONG port, UCHAR data)
+{ (void)h; (void)port; (void)data;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateReadPortUshort(PVOID h, ULONG port, USHORT *data)
+{ (void)h; (void)port; *data = 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateWritePortUshort(PVOID h, ULONG port, USHORT data)
+{ (void)h; (void)port; (void)data;  }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateReadPortUlong(PVOID h, ULONG port, ULONG *data)
+{ (void)h; (void)port; *data = 0; }
+/* Record 0043, section 3.0: no hardware resource is supplied. */
+VOID NDISAPI NdisImmediateWritePortUlong(PVOID h, ULONG port, ULONG data)
+{ (void)h; (void)port; (void)data;  }
+
+/* Record 0043, section 3.1: exact names from the host export surface,
+ * including the host interface exports, with no search of another module. */
+PVOID NDISAPI NdisGetRoutineAddress(PUNICODE_STRING name);
+static const struct { const char *Name; PVOID Address; } ndisExports[] = {
+    { "NdisAllocateMemory", (PVOID)NdisAllocateMemory },
+    { "NdisAllocateMemoryWithTag", (PVOID)NdisAllocateMemoryWithTag },
+    { "NdisFreeMemory", (PVOID)NdisFreeMemory },
+    { "NdisAllocateSpinLock", (PVOID)NdisAllocateSpinLock },
+    { "NdisFreeSpinLock", (PVOID)NdisFreeSpinLock },
+    { "NdisAcquireSpinLock", (PVOID)NdisAcquireSpinLock },
+    { "NdisReleaseSpinLock", (PVOID)NdisReleaseSpinLock },
+    { "NdisDprAcquireSpinLock", (PVOID)NdisDprAcquireSpinLock },
+    { "NdisDprReleaseSpinLock", (PVOID)NdisDprReleaseSpinLock },
+    { "NdisSystemProcessorCount", (PVOID)NdisSystemProcessorCount },
+    { "NdisGetVersion", (PVOID)NdisGetVersion },
+    { "NdisMInitializeTimer", (PVOID)NdisMInitializeTimer },
+    { "NdisInitializeTimer", (PVOID)NdisInitializeTimer },
+    { "NdisSetTimer", (PVOID)NdisSetTimer },
+    { "NdisMSetTimer", (PVOID)NdisMSetTimer },
+    { "NdisMCancelTimer", (PVOID)NdisMCancelTimer },
+    { "NdisCancelTimer", (PVOID)NdisCancelTimer },
+    { "NdisMSleep", (PVOID)NdisMSleep },
+    { "NdisGetCurrentSystemTime", (PVOID)NdisGetCurrentSystemTime },
+    { "NdisGetSystemUpTime", (PVOID)NdisGetSystemUpTime },
+    { "NdisInterlockedIncrement", (PVOID)NdisInterlockedIncrement },
+    { "NdisInterlockedDecrement", (PVOID)NdisInterlockedDecrement },
+    { "NdisInterlockedInsertHeadList", (PVOID)NdisInterlockedInsertHeadList },
+    { "NdisMRegisterAdapterShutdownHandler", (PVOID)NdisMRegisterAdapterShutdownHandler },
+    { "NdisMDeregisterAdapterShutdownHandler", (PVOID)NdisMDeregisterAdapterShutdownHandler },
+    { "NdisInitializeEvent", (PVOID)NdisInitializeEvent },
+    { "NdisSetEvent", (PVOID)NdisSetEvent },
+    { "NdisResetEvent", (PVOID)NdisResetEvent },
+    { "NdisWaitEvent", (PVOID)NdisWaitEvent },
+    { "NdisScheduleWorkItem", (PVOID)NdisScheduleWorkItem },
+    { "NdisInitUnicodeString", (PVOID)NdisInitUnicodeString },
+    { "NdisInitializeString", (PVOID)NdisInitializeString },
+    { "NdisQueryBufferSafe", (PVOID)NdisQueryBufferSafe },
+    { "NdisAllocatePacketPoolEx", (PVOID)NdisAllocatePacketPoolEx },
+    { "NdisAllocatePacketPool", (PVOID)NdisAllocatePacketPool },
+    { "NdisFreePacketPool", (PVOID)NdisFreePacketPool },
+    { "NdisAllocatePacket", (PVOID)NdisAllocatePacket },
+    { "NdisFreePacket", (PVOID)NdisFreePacket },
+    { "NdisAllocateBufferPool", (PVOID)NdisAllocateBufferPool },
+    { "NdisFreeBufferPool", (PVOID)NdisFreeBufferPool },
+    { "NdisAllocateBuffer", (PVOID)NdisAllocateBuffer },
+    { "NdisFreeBuffer", (PVOID)NdisFreeBuffer },
+    { "NdisQueryBuffer", (PVOID)NdisQueryBuffer },
+    { "NdisQueryBufferOffset", (PVOID)NdisQueryBufferOffset },
+    { "NDIS_BUFFER_TO_SPAN_PAGES", (PVOID)NDIS_BUFFER_TO_SPAN_PAGES },
+    { "NdisAdjustBufferLength", (PVOID)NdisAdjustBufferLength },
+    { "NdisUnchainBufferAtFront", (PVOID)NdisUnchainBufferAtFront },
+    { "NdisOpenConfiguration", (PVOID)NdisOpenConfiguration },
+    { "NdisCloseConfiguration", (PVOID)NdisCloseConfiguration },
+    { "NdisReadConfiguration", (PVOID)NdisReadConfiguration },
+    { "NdisWriteConfiguration", (PVOID)NdisWriteConfiguration },
+    { "NdisReadNetworkAddress", (PVOID)NdisReadNetworkAddress },
+    { "NdisWriteErrorLogEntry", (PVOID)NdisWriteErrorLogEntry },
+    { "NdisMRegisterInterrupt", (PVOID)NdisMRegisterInterrupt },
+    { "NdisMDeregisterInterrupt", (PVOID)NdisMDeregisterInterrupt },
+    { "NdisMRegisterIoPortRange", (PVOID)NdisMRegisterIoPortRange },
+    { "NdisMDeregisterIoPortRange", (PVOID)NdisMDeregisterIoPortRange },
+    { "NdisMMapIoSpace", (PVOID)NdisMMapIoSpace },
+    { "NdisMUnmapIoSpace", (PVOID)NdisMUnmapIoSpace },
+    { "NdisMAllocateSharedMemory", (PVOID)NdisMAllocateSharedMemory },
+    { "NdisMFreeSharedMemory", (PVOID)NdisMFreeSharedMemory },
+    { "NdisMAllocateMapRegisters", (PVOID)NdisMAllocateMapRegisters },
+    { "NdisMFreeMapRegisters", (PVOID)NdisMFreeMapRegisters },
+    { "NdisMQueryAdapterResources", (PVOID)NdisMQueryAdapterResources },
+    { "NdisMSendComplete", (PVOID)NdisMSendComplete },
+    { "NdisMSendResourcesAvailable", (PVOID)NdisMSendResourcesAvailable },
+    { "NdisMResetComplete", (PVOID)NdisMResetComplete },
+    { "NdisMIndicateStatus", (PVOID)NdisMIndicateStatus },
+    { "NdisMIndicateStatusComplete", (PVOID)NdisMIndicateStatusComplete },
+    { "EthFilterDprIndicateReceive", (PVOID)EthFilterDprIndicateReceive },
+    { "EthFilterDprIndicateReceiveComplete", (PVOID)EthFilterDprIndicateReceiveComplete },
+    { "NdisInitializeWrapper", (PVOID)NdisInitializeWrapper },
+    { "NdisTerminateWrapper", (PVOID)NdisTerminateWrapper },
+    { "NdisMRegisterMiniport", (PVOID)NdisMRegisterMiniport },
+    { "NdisMSetAttributesEx", (PVOID)NdisMSetAttributesEx },
+    { "NdisMSetAttributes", (PVOID)NdisMSetAttributes },
+    { "NdisMGetDeviceProperty", (PVOID)NdisMGetDeviceProperty },
+    { "NdisMSetPeriodicTimer", (PVOID)NdisMSetPeriodicTimer },
+    { "NdisOpenFile", (PVOID)NdisOpenFile },
+    { "NdisMapFile", (PVOID)NdisMapFile },
+    { "NdisUnmapFile", (PVOID)NdisUnmapFile },
+    { "NdisCloseFile", (PVOID)NdisCloseFile },
+    { "NdisOpenConfigurationKeyByName", (PVOID)NdisOpenConfigurationKeyByName },
+    { "NdisMRegisterDevice", (PVOID)NdisMRegisterDevice },
+    { "NdisMDeregisterDevice", (PVOID)NdisMDeregisterDevice },
+    { "NdisReadPciSlotInformation", (PVOID)NdisReadPciSlotInformation },
+    { "NdisWritePciSlotInformation", (PVOID)NdisWritePciSlotInformation },
+    { "NdisMSynchronizeWithInterrupt", (PVOID)NdisMSynchronizeWithInterrupt },
+    { "NdisMCompleteBufferPhysicalMapping", (PVOID)NdisMCompleteBufferPhysicalMapping },
+    { "NdisUnchainBufferAtBack", (PVOID)NdisUnchainBufferAtBack },
+    { "NdisMRegisterUnloadHandler", (PVOID)NdisMRegisterUnloadHandler },
+    { "NdisMRemoveMiniport", (PVOID)NdisMRemoveMiniport },
+    { "NdisAcquireReadWriteLock", (PVOID)NdisAcquireReadWriteLock },
+    { "NdisAllocateFromBlockPool", (PVOID)NdisAllocateFromBlockPool },
+    { "NdisAnsiStringToUnicodeString", (PVOID)NdisAnsiStringToUnicodeString },
+    { "NdisBufferLength", (PVOID)NdisBufferLength },
+    { "NdisBufferVirtualAddress", (PVOID)NdisBufferVirtualAddress },
+    { "NdisCancelSendPackets", (PVOID)NdisCancelSendPackets },
+    { "NdisCompareAnsiString", (PVOID)NdisCompareAnsiString },
+    { "NdisCompareUnicodeString", (PVOID)NdisCompareUnicodeString },
+    { "NdisCompleteDmaTransfer", (PVOID)NdisCompleteDmaTransfer },
+    { "NdisConvertStringToAtmAddress", (PVOID)NdisConvertStringToAtmAddress },
+    { "NdisCopyBuffer", (PVOID)NdisCopyBuffer },
+    { "NdisCopyFromPacketToPacket", (PVOID)NdisCopyFromPacketToPacket },
+    { "NdisCopyFromPacketToPacketSafe", (PVOID)NdisCopyFromPacketToPacketSafe },
+    { "NdisCreateBlockPool", (PVOID)NdisCreateBlockPool },
+    { "NdisDeregisterTdiCallBack", (PVOID)NdisDeregisterTdiCallBack },
+    { "NdisDestroyBlockPool", (PVOID)NdisDestroyBlockPool },
+    { "NdisDprAllocatePacket", (PVOID)NdisDprAllocatePacket },
+    { "NdisDprAllocatePacketNonInterlocked", (PVOID)NdisDprAllocatePacketNonInterlocked },
+    { "NdisDprFreePacket", (PVOID)NdisDprFreePacket },
+    { "NdisDprFreePacketNonInterlocked", (PVOID)NdisDprFreePacketNonInterlocked },
+    { "NdisEqualString", (PVOID)NdisEqualString },
+    { "NdisFreeToBlockPool", (PVOID)NdisFreeToBlockPool },
+    { "NdisGeneratePartialCancelId", (PVOID)NdisGeneratePartialCancelId },
+    { "NdisGetBufferPhysicalArraySize", (PVOID)NdisGetBufferPhysicalArraySize },
+    { "NdisGetCurrentProcessorCounts", (PVOID)NdisGetCurrentProcessorCounts },
+    { "NdisGetCurrentProcessorCpuUsage", (PVOID)NdisGetCurrentProcessorCpuUsage },
+    { "NdisGetFirstBufferFromPacket", (PVOID)NdisGetFirstBufferFromPacket },
+    { "NdisGetFirstBufferFromPacketSafe", (PVOID)NdisGetFirstBufferFromPacketSafe },
+    { "NdisGetPacketCancelId", (PVOID)NdisGetPacketCancelId },
+    { "NdisGetPoolFromPacket", (PVOID)NdisGetPoolFromPacket },
+    { "NdisGetRoutineAddress", (PVOID)NdisGetRoutineAddress },
+    { "NdisGetSharedDataAlignment", (PVOID)NdisGetSharedDataAlignment },
+    { "NdisIMGetCurrentPacketStack", (PVOID)NdisIMGetCurrentPacketStack },
+    { "NdisIMNotifyPnPEvent", (PVOID)NdisIMNotifyPnPEvent },
+    { "NdisImmediateReadPciSlotInformation", (PVOID)NdisImmediateReadPciSlotInformation },
+    { "NdisImmediateReadPortUchar", (PVOID)NdisImmediateReadPortUchar },
+    { "NdisImmediateReadPortUlong", (PVOID)NdisImmediateReadPortUlong },
+    { "NdisImmediateReadPortUshort", (PVOID)NdisImmediateReadPortUshort },
+    { "NdisImmediateReadSharedMemory", (PVOID)NdisImmediateReadSharedMemory },
+    { "NdisImmediateWritePciSlotInformation", (PVOID)NdisImmediateWritePciSlotInformation },
+    { "NdisImmediateWritePortUchar", (PVOID)NdisImmediateWritePortUchar },
+    { "NdisImmediateWritePortUlong", (PVOID)NdisImmediateWritePortUlong },
+    { "NdisImmediateWritePortUshort", (PVOID)NdisImmediateWritePortUshort },
+    { "NdisImmediateWriteSharedMemory", (PVOID)NdisImmediateWriteSharedMemory },
+    { "NdisInitAnsiString", (PVOID)NdisInitAnsiString },
+    { "NdisInitializeReadWriteLock", (PVOID)NdisInitializeReadWriteLock },
+    { "NdisInterlockedAddLargeInterger", (PVOID)NdisInterlockedAddLargeInterger },
+    { "NdisInterlockedAddUlong", (PVOID)NdisInterlockedAddUlong },
+    { "NdisInterlockedInsertTailList", (PVOID)NdisInterlockedInsertTailList },
+    { "NdisInterlockedPopEntryList", (PVOID)NdisInterlockedPopEntryList },
+    { "NdisInterlockedPushEntryList", (PVOID)NdisInterlockedPushEntryList },
+    { "NdisInterlockedRemoveHeadList", (PVOID)NdisInterlockedRemoveHeadList },
+    { "NdisMAllocateSharedMemoryAsync", (PVOID)NdisMAllocateSharedMemoryAsync },
+    { "NdisMCloseLog", (PVOID)NdisMCloseLog },
+    { "NdisMCreateLog", (PVOID)NdisMCreateLog },
+    { "NdisMDeregisterDmaChannel", (PVOID)NdisMDeregisterDmaChannel },
+    { "NdisMFlushLog", (PVOID)NdisMFlushLog },
+    { "NdisMGetDmaAlignment", (PVOID)NdisMGetDmaAlignment },
+    { "NdisMInitializeScatterGatherDma", (PVOID)NdisMInitializeScatterGatherDma },
+    { "NdisMPciAssignResources", (PVOID)NdisMPciAssignResources },
+    { "NdisMPromoteMiniport", (PVOID)NdisMPromoteMiniport },
+    { "NdisMQueryAdapterInstanceName", (PVOID)NdisMQueryAdapterInstanceName },
+    { "NdisMQueryInformationComplete", (PVOID)NdisMQueryInformationComplete },
+    { "NdisMReadDmaCounter", (PVOID)NdisMReadDmaCounter },
+    { "NdisMRegisterDmaChannel", (PVOID)NdisMRegisterDmaChannel },
+    { "NdisMSetInformationComplete", (PVOID)NdisMSetInformationComplete },
+    { "NdisMSetMiniportSecondary", (PVOID)NdisMSetMiniportSecondary },
+    { "NdisMStartBufferPhysicalMapping", (PVOID)NdisMStartBufferPhysicalMapping },
+    { "NdisMTransferDataComplete", (PVOID)NdisMTransferDataComplete },
+    { "NdisMWriteLogData", (PVOID)NdisMWriteLogData },
+    { "NdisOpenConfigurationKeyByIndex", (PVOID)NdisOpenConfigurationKeyByIndex },
+    { "NdisOverrideBusNumber", (PVOID)NdisOverrideBusNumber },
+    { "NdisPacketPoolUsage", (PVOID)NdisPacketPoolUsage },
+    { "NdisPacketSize", (PVOID)NdisPacketSize },
+    { "NdisQueryMapRegisterCount", (PVOID)NdisQueryMapRegisterCount },
+    { "NdisQueryPendingIOCount", (PVOID)NdisQueryPendingIOCount },
+    { "NdisReadEisaSlotInformation", (PVOID)NdisReadEisaSlotInformation },
+    { "NdisReadEisaSlotInformationEx", (PVOID)NdisReadEisaSlotInformationEx },
+    { "NdisReadMcaPosInformation", (PVOID)NdisReadMcaPosInformation },
+    { "NdisReadPcmciaAttributeMemory", (PVOID)NdisReadPcmciaAttributeMemory },
+    { "NdisRegisterTdiCallBack", (PVOID)NdisRegisterTdiCallBack },
+    { "NdisReleaseReadWriteLock", (PVOID)NdisReleaseReadWriteLock },
+    { "NdisSetPacketCancelId", (PVOID)NdisSetPacketCancelId },
+    { "NdisSetPacketPoolProtocolId", (PVOID)NdisSetPacketPoolProtocolId },
+    { "NdisSetPacketStatus", (PVOID)NdisSetPacketStatus },
+    { "NdisSetTimerEx", (PVOID)NdisSetTimerEx },
+    { "NdisSetupDmaTransfer", (PVOID)NdisSetupDmaTransfer },
+    { "NdisUnicodeStringToAnsiString", (PVOID)NdisUnicodeStringToAnsiString },
+    { "NdisUpcaseUnicodeString", (PVOID)NdisUpcaseUnicodeString },
+    { "NdisUpdateSharedMemory", (PVOID)NdisUpdateSharedMemory },
+    { "NdisWriteEventLogEntry", (PVOID)NdisWriteEventLogEntry },
+    { "NdisWritePcmciaAttributeMemory", (PVOID)NdisWritePcmciaAttributeMemory },
+};
+PVOID NDISAPI NdisGetRoutineAddress(PUNICODE_STRING name)
+{
+    UINT i, j, n = name->Length / sizeof(WCHAR);
+    if (name->Length % sizeof(WCHAR)) return NULL;
+    for (i = 0; i < sizeof(ndisExports) / sizeof(ndisExports[0]); ++i) {
+        const char *s = ndisExports[i].Name;
+        for (j = 0; j < n && s[j] && name->Buffer[j] == (WCHAR)(UCHAR)s[j]; ++j) ;
+        if (j == n && !s[j]) return ndisExports[i].Address;
+    }
+    return NULL;
+}

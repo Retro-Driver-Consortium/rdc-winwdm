@@ -16,6 +16,7 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <ucontext.h>
 #include "vxd_pnp.h"
 #include "wk_gate.h"
@@ -43,6 +44,9 @@ VOID WkPlatDebug(PCSTR text)
     if (used + strlen(text) + 1 < sizeof(debugText)) strcat(debugText, text);
 }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
+/* vxd_plat31.c's: the VMM's version, Windows 95's unless a case sets it. */
+static ULONG vmmVersion = 0x0400;
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 PVOID WkPlatNewContext(ULONG bytes, VOID (*entry)(VOID))
@@ -70,11 +74,12 @@ VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack); free(c); }
 VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
 
-/* Allocation number poolFailAt from here fails, or every one with -1. */
-static int poolFailAt;
+/* Allocation number poolFailAt from here fails, or every one with -1;
+ * poolFails counts the failures. */
+static int poolFailAt, poolFails;
 PVOID WkPoolAllocate(SIZE_T n)
 {
-    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) return NULL;
+    if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) { ++poolFails; return NULL; }
     ++blocksOut;
     return calloc(1, n);
 }
@@ -95,6 +100,7 @@ PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION des
 
 /* PCI configuration of the two model controllers: vendor 1234, device 0001. */
 static UCHAR config[256];
+static UCHAR contained[256];            /* by device number: bus mastering off and interrupts disabled written */
 ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buffer, ULONG length)
 {
     (void)bus; (void)device; (void)function;
@@ -105,8 +111,13 @@ ULONG WkPciRead(ULONG bus, ULONG device, ULONG function, ULONG offset, PVOID buf
 }
 ULONG WkPciWrite(ULONG bus, ULONG device, ULONG function, ULONG offset, const VOID *buffer, ULONG length)
 {
-    (void)bus; (void)device; (void)function;
+    (void)bus; (void)function;
     if (offset >= 256) return 0;
+    if (offset == 4 && length == 2) {
+        USHORT command;
+        memcpy(&command, buffer, 2);
+        if ((command & 0x400) && !(command & 4)) contained[device & 255] = 1;
+    }
     if (length > 256 - offset) length = 256 - offset;
     memcpy(config + offset, buffer, length);
     return length;
@@ -239,7 +250,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
 
 /* ----------------------------------------------------- CONFIGMG's stand-in */
 
-#define DEVNODES 40
+#define DEVNODES 80
 typedef struct {
     char Id[200];
     WK_CMCONFIGHANDLER Handler;
@@ -353,10 +364,15 @@ WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler
     dn(devnode)->Enumerator = handler;
     return WK_CR_SUCCESS;
 }
+static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumeration calls inline */
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
     (void)flags;
     if (dn(devnode)->Enumerator) dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
+    if (crossRoot && crossRoot != devnode) {
+        DEVNODE_ *d = dn(crossRoot);
+        d->Handler(WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE, crossRoot, d->Ref, 0);
+    }
     return WK_CR_SUCCESS;
 }
 WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned long flags)
@@ -441,6 +457,19 @@ typedef struct {
     KDPC Dpc;
     PIRP Pended;
     PDEVICE_OBJECT PendedDevice;
+    /* System power (design record 0038). */
+    int Queries, QuerySeq, Workings, WorkingSeq, Sleeps, SleepSeq;
+    SYSTEM_POWER_STATE QueryState, SleepState;
+    ULONG SleepAction;
+    int PowerVeto, PowerFail, PowerHold, PowerLaterMs, PowerD3Hold, PowerHoldQuery;
+    int StartLaterMs, ShutdownLaterMs, ShutdownMajorDone;
+    PIRP HeldStart, HeldShutdown;
+    KTIMER StartTimer, ShutdownTimer;
+    KDPC StartDpc, ShutdownDpc;
+    PIRP HeldPower;
+    PDEVICE_OBJECT HeldPowerDevice;
+    KTIMER PowerTimer;
+    KDPC PowerDpc;
 } EXT;
 
 PVOID WkLoaderLookupTest(const char *name);
@@ -448,7 +477,8 @@ static PDRIVER_OBJECT modelDriver;
 static char removals[32];               /* c: a child FDO removed, r: a root FDO */
 static int entries, addDevices, children;
 static char entryPath[128];
-static PDEVICE_OBJECT fdos[32];
+static PDEVICE_OBJECT fdos[64];
+static int fdoGone[64];                /* an FDO the model deleted */
 static int fdoCount;
 
 static EXT *ext(PDEVICE_OBJECT d) { return d->DeviceExtension; }
@@ -516,6 +546,8 @@ static PDEVICE_OBJECT makeChild(PDEVICE_OBJECT fdo)
     return pdo;
 }
 
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+
 static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
@@ -563,6 +595,16 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MN_START_DEVICE: {
         PCM_RESOURCE_LIST raw = stack->Parameters.StartDevice.AllocatedResources;
         e->RawMemory = raw ? raw->List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.LowPart : 0;
+        if (e->StartLaterMs) {
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)e->StartLaterMs * 10000;
+            IoMarkIrpPending(irp);
+            e->HeldStart = irp;
+            ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->StartTimer);
+            WvKeInitializeDpc(&e->StartDpc, startLaterDpc, device);
+            ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->StartTimer, due, &e->StartDpc);
+            return STATUS_PENDING;
+        }
         return down(device, irp);
     }
     case IRP_MN_QUERY_STOP_DEVICE:
@@ -624,6 +666,7 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         strncat(removals, e->Kind == ROOT_FDO ? "r" : "c", sizeof(removals) - strlen(removals) - 1);
         NTSTATUS status = down(device, irp);
         ((VOID (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoDetachDevice"))(lower);
+        { int g; for (g = 0; g < fdoCount; ++g) if (fdos[g] == device) fdoGone[g] = 1; }
         WvIoDeleteDevice(device);
         return status;
     }
@@ -632,15 +675,134 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
     }
 }
 
-static NTSTATUS NTAPI modelPower(PDEVICE_OBJECT device, PIRP irp)
+/* --------------------------------------- power (design record 0038) */
+
+/* What each FDO saw of system power, in one sequence: a query, a sleep, the
+ * working state or the shutdown, numbered so that the order across FDOs
+ * shows. */
+static int powerSeq;
+static VOID NTAPI powerLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2);
+
+static void notePower(EXT *e, PIO_STACK_LOCATION stack)
+{
+    SYSTEM_POWER_STATE state = stack->Parameters.Power.State.SystemState;
+    if (stack->Parameters.Power.Type != SystemPowerState) return;
+    if (stack->MinorFunction == IRP_MN_QUERY_POWER) {
+        ++e->Queries;
+        e->QuerySeq = ++powerSeq;
+        e->QueryState = state;
+    } else if (stack->MinorFunction == IRP_MN_SET_POWER) {
+        if (state == PowerSystemWorking) { ++e->Workings; e->WorkingSeq = ++powerSeq; }
+        else if (state == PowerSystemShutdown) ++e->Shutdowns;
+        else { ++e->Sleeps; e->SleepSeq = ++powerSeq; e->SleepState = state; e->SleepAction = stack->Parameters.Power.ShutdownType; }
+    }
+}
+
+/* The model's answers: a refused query, a request held until the test lets
+ * it go, one passed down after a timer, a failed shutdown. */
+static NTSTATUS modelFdoPower(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     EXT *e = ext(device);
-    if (e->Kind == CHILD_PDO) return complete(irp, STATUS_SUCCESS, 0);
-    if (stack->MinorFunction == IRP_MN_SET_POWER && stack->Parameters.Power.Type == SystemPowerState &&
+    BOOLEAN system = stack->Parameters.Power.Type == SystemPowerState;
+    if (system) notePower(e, stack);
+    if (system && stack->MinorFunction == IRP_MN_QUERY_POWER && e->PowerVeto) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+    if (system && stack->MinorFunction == IRP_MN_SET_POWER && e->PowerFail &&
         stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
-        ++e->Shutdowns;
+        return complete(irp, STATUS_UNSUCCESSFUL, 0);
+    if (system && e->PowerD3Hold && stack->MinorFunction == IRP_MN_SET_POWER &&
+        stack->Parameters.Power.State.SystemState == PowerSystemShutdown) {
+        /* Its device sent to D3 (as a host controller driver stops its
+         * controller), the system IRP then held. */
+        POWER_STATE d3;
+        d3.DeviceState = PowerDeviceD3;
+        ((NTSTATUS (NTAPI *)(PDEVICE_OBJECT, UCHAR, POWER_STATE, PVOID, PVOID, PIRP *))
+            WkLoaderLookupTest("PoRequestPowerIrp"))(e->Lower, IRP_MN_SET_POWER, d3, NULL, NULL, NULL);
+        IoMarkIrpPending(irp);
+        e->HeldPower = irp;
+        e->HeldPowerDevice = device;
+        return STATUS_PENDING;
+    }
+    if (system && (e->PowerHold || (e->PowerHoldQuery && stack->MinorFunction == IRP_MN_QUERY_POWER))) {
+        IoMarkIrpPending(irp);
+        e->HeldPower = irp;
+        e->HeldPowerDevice = device;
+        return STATUS_PENDING;
+    }
+    if (system && e->PowerLaterMs) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)e->PowerLaterMs * 10000;
+        IoMarkIrpPending(irp);
+        e->HeldPower = irp;
+        e->HeldPowerDevice = device;
+        ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->PowerTimer);
+        WvKeInitializeDpc(&e->PowerDpc, powerLaterDpc, device);
+        ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->PowerTimer, due, &e->PowerDpc);
+        return STATUS_PENDING;
+    }
     return down(device, irp);
+}
+
+/* A held power request let go: passed down, so the PDO answers it. */
+static void releasePower(EXT *e)
+{
+    PIRP irp = e->HeldPower;
+    e->HeldPower = NULL;
+    if (irp) down(e->HeldPowerDevice, irp);
+}
+
+static VOID NTAPI powerLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)a1; (void)a2;
+    releasePower(ext((PDEVICE_OBJECT)context));
+}
+
+static NTSTATUS NTAPI modelPower(PDEVICE_OBJECT device, PIRP irp)
+{
+    EXT *e = ext(device);
+    if (e->Kind == CHILD_PDO) return complete(irp, STATUS_SUCCESS, 0);
+    return modelFdoPower(device, irp);
+}
+
+/* What the next FDO made is given: a start passed down after a timer, a
+ * failing shutdown (design record 0038's cases). */
+static int nextStartLaterMs, nextPowerFail;
+
+static VOID NTAPI startLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    PIRP irp = ext(device)->HeldStart;
+    (void)dpc; (void)a1; (void)a2;
+    ext(device)->HeldStart = NULL;
+    if (irp) down(device, irp);
+}
+
+/* IRP_MJ_SHUTDOWN, completed after a timer when asked. */
+static VOID NTAPI shutdownLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    PDEVICE_OBJECT device = context;
+    PIRP irp = ext(device)->HeldShutdown;
+    (void)dpc; (void)a1; (void)a2;
+    ext(device)->HeldShutdown = NULL;
+    ext(device)->ShutdownMajorDone = 1;
+    if (irp) complete(irp, STATUS_SUCCESS, 0);
+}
+static NTSTATUS NTAPI modelShutdown(PDEVICE_OBJECT device, PIRP irp)
+{
+    EXT *e = ext(device);
+    if (e->ShutdownLaterMs) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)e->ShutdownLaterMs * 10000;
+        IoMarkIrpPending(irp);
+        e->HeldShutdown = irp;
+        ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&e->ShutdownTimer);
+        WvKeInitializeDpc(&e->ShutdownDpc, shutdownLaterDpc, device);
+        ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&e->ShutdownTimer, due, &e->ShutdownDpc);
+        return STATUS_PENDING;
+    }
+    e->ShutdownMajorDone = 1;
+    return complete(irp, STATUS_SUCCESS, 0);
 }
 
 static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
@@ -655,8 +817,11 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         ext(fdo)->Grow = 1;
         growNextChild = 0;
     }
+    ext(fdo)->StartLaterMs = nextStartLaterMs;
+    ext(fdo)->PowerFail = nextPowerFail;
+    nextStartLaterMs = nextPowerFail = 0;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
-    if (fdoCount < 32) fdos[fdoCount++] = fdo;
+    if (fdoCount < 64) fdos[fdoCount++] = fdo;
     return STATUS_SUCCESS;
 }
 
@@ -677,6 +842,7 @@ static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     driver->DriverExtension->AddDevice = modelAddDevice;
     driver->MajorFunction[IRP_MJ_PNP] = modelPnp;
     driver->MajorFunction[IRP_MJ_POWER] = modelPower;
+    driver->MajorFunction[IRP_MJ_SHUTDOWN] = modelShutdown;
     return STATUS_SUCCESS;
 }
 
@@ -1145,6 +1311,361 @@ static VOID shutdownClient(PVOID argument)
     ++shutdownFinished;
 }
 
+/* ------------------------- APM and the shutdown (design record 0038) */
+
+static WK_CONFIGRET apm(WK_DEVNODE devnode, unsigned long sub) { return config_(devnode, WK_CONFIG_APM, sub); }
+
+/* The PCI device number startController gave a root, for containment. */
+static ULONG deviceOf(WK_DEVNODE root)
+{
+    ULONG bus, device, function;
+    return WkPnpParsePciInstance(dn(root)->Id, &bus, &device, &function) ? device : 0xff;
+}
+
+static void apmCases(void)
+{
+    WK_DEVNODE c;
+    PDEVICE_OBJECT f[3];
+    EXT *r, *k;
+    int q, w, s, w0, k0;
+    startController(&c, f, 0);
+    r = ext(f[0]);
+    k = ext(f[1]);
+    w0 = r->Workings;                  /* the start's working state */
+    k0 = k->Workings;
+    debugText[0] = 0;
+    /* Windows 98's CONFIGMG (VMM 4.10): left to the default. */
+    vmmVersion = 0x040A;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_DEFAULT && r->Queries == 0);
+    vmmVersion = 0x0400;
+    /* A standby agreed, children first, the flag masked; the next devnode's
+     * test answered from the phase; slept children first, S1, and resumed
+     * parents first. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY | WK_CONFIG_APM_UI_ALLOWED) == WK_CR_SUCCESS);
+    CHECK(r->Queries == 1 && k->Queries == 1 && k->QuerySeq < r->QuerySeq && r->QueryState == PowerSystemSleeping1);
+    CHECK(apm(childOf(c), WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS && r->Queries == 1 && k->Queries == 1);
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED) == WK_CR_SUCCESS);
+    CHECK(r->Sleeps == 1 && k->Sleeps == 1 && k->SleepSeq < r->SleepSeq && r->SleepState == PowerSystemSleeping1 &&
+          r->SleepAction == PowerActionSleep);
+    CHECK(apm(childOf(c), WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED) == WK_CR_SUCCESS && r->Sleeps == 1);
+    CHECK(apm(c, WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS);
+    CHECK(r->Workings == w0 + 1 && k->Workings == k0 + 1 && r->WorkingSeq < k->WorkingSeq);
+    CHECK(apm(childOf(c), WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS && r->Workings == w0 + 1);
+    /* A resume whose working state finds no memory: owed, and sent once
+     * there is, with no further APM call. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS && apm(c, WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED) == WK_CR_SUCCESS);
+    {
+        /* A resume during which one working state's IRP cannot be made:
+         * that stack owes it, and the PnP thread sends it as soon as there
+         * is memory, with no further APM call; every asleep FDO then has
+         * its working state. */
+        int i, missing = 0;
+        debugText[0] = 0;
+        poolFailAt = 3;                /* runSync's two, then the first working state's IRP */
+        CHECK(apm(c, WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS);
+        poolFailAt = 0;
+        autoTick = 1;
+        drain();
+        autoTick = 0;
+        for (i = 0; i < fdoCount; ++i)
+            if (!fdoGone[i] && ext(fdos[i])->Sleeps && ext(fdos[i])->SleepSeq > ext(fdos[i])->WorkingSeq) ++missing;
+        CHECK(missing == 0 && strstr(debugText, "S0 c000009a") != NULL && strstr(debugText, "late power IRP completed, system power S0 00000000") != NULL);
+    }
+    w0 = r->Workings - 1;
+    k0 = k->Workings - 1;
+    /* A suspend is S3; its test failed: the working state to those that agreed. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND) == WK_CR_SUCCESS && r->QueryState == PowerSystemSleeping3);
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND_FAILED) == WK_CR_SUCCESS && r->Workings == w0 + 2 && k->Workings == k0 + 2);
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND_SUCCEEDED) == WK_CR_SUCCESS && r->SleepState == PowerSystemSleeping3);
+    CHECK(apm(c, WK_CONFIG_APM_RESUME_SUSPEND) == WK_CR_SUCCESS && r->Workings == w0 + 3 && k->Workings == k0 + 3);
+    /* A refusal by the child, queried first: vetoed, the parent not
+     * queried; a refusal by the parent: the child that agreed told the
+     * working state; a later test queries again. */
+    k->PowerVeto = 1;
+    q = r->Queries;
+    w = r->Workings;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED && r->Queries == q && r->Workings == w);
+    k->PowerVeto = 0;
+    r->PowerVeto = 1;
+    w = k->Workings;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED && r->Queries == q + 1 && k->Workings == w + 1);
+    CHECK(apm(childOf(c), WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED && r->Queries == q + 2);
+    r->PowerVeto = 0;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY_FAILED) == WK_CR_SUCCESS);
+    /* A test of the other kind while queried: the working state, then the
+     * query again. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS);
+    w = r->Workings;
+    q = r->Queries;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND) == WK_CR_SUCCESS && r->Workings == w + 1 && r->Queries == q + 1 &&
+          r->QueryState == PowerSystemSleeping3);
+    CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND_FAILED) == WK_CR_SUCCESS);
+    /* A critical resume with nothing asleep sends nothing; an unknown
+     * subfunction neither. */
+    q = r->Queries; w = r->Workings; s = r->Sleeps;
+    CHECK(apm(c, WK_CONFIG_APM_RESUME_CRITICAL) == WK_CR_SUCCESS && apm(c, 9) == WK_CR_SUCCESS);
+    CHECK(r->Queries == q && r->Workings == w && r->Sleeps == s && strstr(debugText, "critical resume") != NULL);
+    /* A query not answered in 10 s vetoes; its late agreement is followed by
+     * the working state, with no further APM call. */
+    k->PowerHold = 1;
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED);
+    autoTick = 0;
+    k->PowerHold = 0;
+    w = k->Workings;
+    q = r->Queries;
+    debugText[0] = 0;
+    poolFailAt = -1;                   /* the late completion takes no memory, */
+    releasePower(k);
+    {
+        /* and its working state, with none, is tried again every 20 ms:
+         * well past 500 tries, each failing at its IRP. */
+        int i;
+        poolFails = 0;
+        for (i = 0; i < 2000 && poolFails <= 600; ++i) {
+            clockMs += 25;
+            WkSchedPass();
+        }
+        CHECK(poolFails > 600);
+    }
+    CHECK(k->Workings == w && strstr(debugText, "late power IRP completed") == NULL);
+    poolFailAt = 0;
+    autoTick = 1;
+    drain();
+    autoTick = 0;
+    CHECK(k->Workings == w + 1 && r->Queries == q);
+    /* A late query come back and owed, then a second one held before the
+     * first is reconciled: the first owed working state is sent before the
+     * second query, and the second, given up and come back, owed its own. */
+    k->PowerHoldQuery = 1;
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED);
+    autoTick = 0;
+    w = k->Workings;
+    releasePower(k);                   /* owed; not yet reconciled: no pass run */
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED && k->Workings == w + 1);
+    autoTick = 0;
+    k->PowerHoldQuery = 0;
+    releasePower(k);
+    drain();
+    CHECK(k->Workings == w + 2);
+    /* Two stacks of 6 s each, past runSync's 10 s: waited for to the end once
+     * committed, and agreed. */
+    r->PowerLaterMs = k->PowerLaterMs = 6000;
+    autoTick = 1;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS);
+    autoTick = 0;
+    r->PowerLaterMs = k->PowerLaterMs = 0;
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY_FAILED) == WK_CR_SUCCESS);
+}
+
+/* Each shutdown in a child process of its own: a shutdown is once. */
+static void inChild(void (*scenario)(void), const char *name)
+{
+    pid_t pid;
+    int status = 0;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        failures = checks = 0;
+        debugText[0] = 0;
+        scenario();
+        if (failures) printf("FAIL: %d of %d checks in %s\n%s", failures, checks, name, getenv("PNPLIFE_LOG") ? debugText : "");
+        fflush(stdout);
+        _exit(failures ? 1 : 0);
+    }
+    ++checks;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        ++failures;
+        printf("FAIL: the shutdown case %s\n", name);
+    }
+}
+
+static WK_DEVNODE sP, sQ, sR, sS, sA, sT;
+static PDEVICE_OBJECT fP[3], fQ[3], fR[3], fS[3], fA[3], fT[3];
+
+/* A root's own stack that does not answer, one that fails, one passed
+ * over that answers with success before the containment, a child that
+ * does not answer under a root that does, and a stack that answers. */
+static void shutdownStacks(void)
+{
+    LARGE_INTEGER due;
+    ext(fP[0])->PowerHold = 1;
+    ext(fQ[0])->PowerFail = 1;
+    ext(fR[1])->PowerHold = 1;
+    ext(fS[0])->PowerLaterMs = 12000;
+    ext(fT[0])->PowerD3Hold = 1;
+    (void)due;
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->Shutdowns == 1 && ext(fA[1])->Shutdowns == 1 && ext(fR[0])->Shutdowns == 1);
+    CHECK(ext(fP[0])->Shutdowns == 1 && ext(fQ[0])->Shutdowns == 1 && ext(fS[0])->Shutdowns == 1);
+    CHECK(strstr(debugText, "not answered in 10 s, passed over") != NULL && strstr(debugText, "shutdown pass ended") != NULL);
+    WkPnpShutdown();
+    CHECK(ext(fA[0])->Shutdowns == 1);
+    /* After the beginning no request is served. */
+    CHECK(config_(sA, WK_CONFIG_REMOVE, 0) == WK_CR_REMOVE_VETOED && ext(fA[0])->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+    WkPnpContain();
+    CHECK(contained[deviceOf(sP)] && contained[deviceOf(sQ)]);
+    CHECK(!contained[deviceOf(sR)] && !contained[deviceOf(sA)] && !contained[deviceOf(sS)] && !contained[deviceOf(sT)]);
+    CHECK(ext(fT[0])->Shutdowns == 1 && strstr(debugText, "sent to a low power state") != NULL);
+    CHECK((config[4] & 4) == 0 && (config[5] & 4) != 0);
+}
+
+/* A request in service that does not end, with one served inline within
+ * it on a second root: both roots left out and contained, the rest told. */
+static void shutdownBusy(void)
+{
+    WK_DEVNODE y;
+    PDEVICE_OBJECT fy;
+    ext(fS[0])->HoldRemove = 1;
+    crossRoot = sS;
+    y = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1E&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(y, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(y, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    fy = fdos[fdoCount - 1];
+    CHECK(ext(fS[0])->Pended != NULL);
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->Shutdowns == 1 && ext(fy)->Shutdowns == 0 && ext(fS[0])->Shutdowns == 0 && ext(fS[1])->Shutdowns == 0);
+    WkPnpContain();
+    CHECK(contained[0x1E] && contained[deviceOf(sS)] && !contained[deviceOf(sA)]);
+}
+
+/* A notification callback that waits: every root left out and contained. */
+static KEVENT callbackGate;
+static NTSTATUS NTAPI waitingCall(PVOID structure, PVOID context)
+{
+    (void)structure; (void)context;
+    WvKeWaitForSingleObject(&callbackGate, Executive, KernelMode, FALSE, NULL);
+    return 0;
+}
+static void shutdownTelling(void)
+{
+    static const GUID four = { 0x44444444, 0x2222, 0x3333, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    UNICODE_STRING link;
+    PVOID entry;
+    WvKeInitializeEvent(&callbackGate, NotificationEvent, FALSE);
+    CHECK(((REGISTER_NOTIFY)WkLoaderLookupTest("IoRegisterPlugPlayNotification"))(2, 0, (PVOID)&four, NULL,
+        (PVOID)waitingCall, NULL, &entry) == STATUS_SUCCESS);
+    CHECK(((REGISTER_INTERFACE)WkLoaderLookupTest("IoRegisterDeviceInterface"))(ext(fA[0])->Lower, &four, NULL, &link) == STATUS_SUCCESS);
+    CHECK(((SET_INTERFACE)WkLoaderLookupTest("IoSetDeviceInterfaceState"))(&link, TRUE) == STATUS_SUCCESS);
+    drain();
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->Shutdowns == 0 && ext(fP[0])->Shutdowns == 0 && strstr(debugText, "telling notices") != NULL);
+    WkPnpContain();
+    CHECK(contained[deviceOf(sA)] && contained[deviceOf(sP)] && contained[deviceOf(sR)]);
+}
+
+/* The shutdown begun (from a DPC, inside a pass) while an APM query waits
+ * on the first of two roots: the query, given up at its bound, sends
+ * nothing more; the stack with its query still out is sent no shutdown;
+ * its root, which answers its own, is not contained; the older root told. */
+static KDPC shutdownDpc;
+static KTIMER shutdownTimer;
+static VOID NTAPI shutdownFromDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    config_(sA, WK_CONFIG_SHUTDOWN, 0);
+}
+static void shutdownDuringApm(void)
+{
+    LARGE_INTEGER due;
+    int queriesA = ext(fA[0])->Queries;
+    ext(fT[1])->PowerHold = 1;           /* the newest of these: queried first */
+    due.QuadPart = -2000LL * 10000;
+    ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&shutdownTimer);
+    WvKeInitializeDpc(&shutdownDpc, shutdownFromDpc, NULL);
+    ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&shutdownTimer, due, &shutdownDpc);
+    autoTick = 1;
+    CHECK(apm(sT, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED);
+    WkPnpShutdown();
+    autoTick = 0;
+    CHECK(ext(fA[0])->Queries == queriesA && ext(fA[0])->Shutdowns == 1);
+    CHECK(ext(fT[1])->Shutdowns == 0 && ext(fT[0])->Shutdowns == 1 && strstr(debugText, "a power IRP still out") != NULL);
+    WkPnpContain();
+    CHECK(!contained[deviceOf(sT)] && !contained[deviceOf(sA)]);
+}
+
+/* The shutdown begun while an APM query's first stack is still answering
+ * (in 3 s, with success): the query stops at its checkpoint and queries
+ * no further stack; every stack is then told and none contained. */
+static void shutdownAtCheckpoint(void)
+{
+    LARGE_INTEGER due;
+    int queriesA = ext(fA[0])->Queries, queriesT = ext(fT[0])->Queries;
+    ext(fT[1])->PowerLaterMs = 3000;
+    due.QuadPart = -1000LL * 10000;
+    ((VOID (NTAPI *)(PKTIMER))WkLoaderLookupTest("KeInitializeTimer"))(&shutdownTimer);
+    WvKeInitializeDpc(&shutdownDpc, shutdownFromDpc, NULL);
+    ((BOOLEAN (NTAPI *)(PKTIMER, LARGE_INTEGER, PKDPC))WkLoaderLookupTest("KeSetTimer"))(&shutdownTimer, due, &shutdownDpc);
+    autoTick = 1;
+    CHECK(apm(sT, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_APM_VETOED);
+    ext(fT[1])->PowerLaterMs = 0;
+    WkPnpShutdown();
+    autoTick = 0;
+    CHECK(ext(fT[1])->Queries == 1 && ext(fT[0])->Queries == queriesT && ext(fA[0])->Queries == queriesA);
+    CHECK(ext(fT[1])->Shutdowns == 1 && ext(fT[0])->Shutdowns == 1 && ext(fA[0])->Shutdowns == 1);
+    WkPnpContain();
+    CHECK(!contained[deviceOf(sT)] && !contained[deviceOf(sA)]);
+}
+
+/* A start in service when the shutdown begins, which finishes within the
+ * drain and then fails its shutdown: contained. */
+static void shutdownStartDuring(void)
+{
+    WK_DEVNODE u = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1D&FUNC_00", 0);
+    CHECK(WkPnpNewDevnode(u, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    nextStartLaterMs = 3000;
+    nextPowerFail = 1;
+    CHECK(config_(u, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    WkSchedPass();
+    WkSchedPass();
+    CHECK(ext(fdos[fdoCount - 1])->HeldStart != NULL);
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fdos[fdoCount - 1])->Shutdowns == 1 && ext(fA[0])->Shutdowns == 1);
+    WkPnpContain();
+    CHECK(contained[0x1D] && !contained[deviceOf(sA)]);
+}
+
+/* A registered IRP_MJ_SHUTDOWN given up on at 10 s and answered at 25 s:
+ * the callers wait for it, within the whole bound. */
+static void shutdownMajorLateCase(void)
+{
+    CHECK(((NTSTATUS (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoRegisterShutdownNotification"))(fA[0]) == STATUS_SUCCESS);
+    ext(fA[0])->ShutdownLaterMs = 25000;
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(ext(fA[0])->ShutdownMajorDone == 1 && ext(fA[0])->Shutdowns == 1);
+}
+
+static void shutdownCases(void)
+{
+    startController(&sA, fA, 0);
+    startController(&sP, fP, 0);
+    startController(&sQ, fQ, 0);
+    startController(&sR, fR, 0);
+    startController(&sS, fS, 0);
+    startController(&sT, fT, 0);
+    memset(contained, 0, sizeof(contained));
+    inChild(shutdownStacks, "of stacks that do not answer, fail, answer late and answer");
+    inChild(shutdownBusy, "of a request in service with one inline on a second root");
+    inChild(shutdownTelling, "of a notification callback that waits");
+    inChild(shutdownDuringApm, "begun while an APM query waits");
+    inChild(shutdownAtCheckpoint, "begun while an APM query is answered, at its checkpoint");
+    inChild(shutdownStartDuring, "with a start finishing during the drain");
+    inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
+}
+
 int main(void)
 {
     WK_DEVNODE a, b, childA, childB;
@@ -1183,7 +1704,7 @@ int main(void)
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
     childA = childOf(a);
-    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\15B2263D&1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
     CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1247,6 +1768,8 @@ int main(void)
     rootB = fdos[2];
     rb = ext(rootB);
     childB = childOf(b);
+    /* the model child reports no UniqueID: qualified with its own parent */
+    CHECK(childB && !strcmp(dn(childB)->Id, "MODEL\\CHILD\\CD0FF524&2"));
     CHECK(childB && WkPnpNewDevnode(childB, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(config_(childB, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
@@ -1270,7 +1793,7 @@ int main(void)
     ((VOID (NTAPI *)(PDEVICE_OBJECT, DEVICE_RELATION_TYPE))WkLoaderLookupTest("IoInvalidateDeviceRelations"))(rb->Lower, BusRelations);
     drain();
     CHECK(dn(childB)->Removed);
-    CHECK(strstr(debugText, "MODEL\\CHILD\\2: gone") != NULL);
+    CHECK(strstr(debugText, "MODEL\\CHILD\\CD0FF524&2: gone") != NULL);
     rb->InvalidateChild = 0;
 
     /* The removal: children first, then the root; the own PDO's name goes.
@@ -1562,28 +2085,68 @@ int main(void)
     }
     removals[0] = 0;
     strcpy(removals, "cr");
+    /* A CONFIG_REMOVE at a shutdown or restart is not a removal. */
+    CHECK(config_(a, WK_CONFIG_REMOVE, 1) == WK_CR_SUCCESS);
+    CHECK(ra->Counts[IRP_MN_REMOVE_DEVICE] == 0);
+
+    /* APM standby and suspend (design record 0038, section 3.1). */
+    apmCases();
+
+    /* The shutdown, each case in a process of its own (record 0038,
+     * sections 3.3 to 3.5). */
+    shutdownCases();
+
+    /* And a dynamic removal of root A takes its child down first. */
+    removals[0] = 0;
+    strcpy(removals, "cr");
+    CHECK(config_(a, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(!strcmp(removals, "crcr") && dn(childA)->Removed && !pdoName("\\Device\\WinWdmPdo001", &resolved));
+
     /* CONFIG_SHUTDOWN sends shutdown power to every started stack, once,
-     * though System_Exit's WkPnpShutdown follows. */
+     * though System_Exit's WkPnpShutdown follows; every stack answered, so
+     * nothing is contained; no request is served after it. */
     {
-        int i;
+        WK_DEVNODE z;
+        PDEVICE_OBJECT fz[3];
+        int i, any = 0;
+        WK_DEVNODE late;
+        int addsBefore;
         ULONG start;
+        startController(&z, fz, 0);
+        /* A start queued before the shutdown and not yet served is
+         * cancelled, not served. */
+        late = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1F&FUNC_00", 0);
+        CHECK(WkPnpNewDevnode(late, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        /* The drivers that asked PoRequestShutdownEvent are told and waited
+         * for, one of them past the 3 s deadline and logged once; the PnP
+         * thread, which asked from a DriverEntry, is told and not waited for
+         * (record 0040, section 3.7). */
         for (i = 0; i < 70; ++i)
             CHECK(WkSchedCreateThread(shutdownClient, (PVOID)(ULONG_PTR)(i == 0), NULL) == STATUS_SUCCESS);
         drain();
         CHECK(shutdownRegistered == 70);
-        debugText[0] = 0;              /* the log is full by now */
+        addsBefore = addDevices;
+        debugText[0] = 0;
+        CHECK(config_(late, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
         start = clockMs;
         autoTick = 1;
-        CHECK(config_(a, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+        CHECK(config_(z, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+        drain();
         autoTick = 0;
         CHECK(clockMs - start >= 3000 && clockMs - start < 5000);
         CHECK(shutdownFinished == 69);
         CHECK(strstr(debugText, "shutdown thread ") != NULL);
         CHECK(strstr(strstr(debugText, "shutdown thread ") + 1, "shutdown thread ") == NULL);
+        CHECK(addDevices == addsBefore && strstr(debugText, "cancelled by the shutdown") != NULL);
+        CHECK(ext(fz[0])->Shutdowns == 1 && ext(fz[1])->Shutdowns == 1);
+        WkPnpShutdown();
+        CHECK(ext(fz[0])->Shutdowns == 1 && ext(fz[1])->Shutdowns == 1);
+        memset(contained, 0, sizeof(contained));
+        WkPnpContain();
+        for (i = 0; i < 256; ++i) any |= contained[i];
+        CHECK(!any);
+        CHECK(config_(z, WK_CONFIG_REMOVE, 0) == WK_CR_REMOVE_VETOED && ext(fz[0])->Counts[IRP_MN_REMOVE_DEVICE] == 0);
     }
-    CHECK(ra->Shutdowns == 1 && ext(childFdoA)->Shutdowns == 1);
-    WkPnpShutdown();
-    CHECK(ra->Shutdowns == 1 && ext(childFdoA)->Shutdowns == 1);
     {
         typedef NTSTATUS (*REQUEST)(PVOID *);
         PVOID event = (PVOID)1;
@@ -1591,13 +2154,6 @@ int main(void)
         CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(&event) == STATUS_INVALID_PARAMETER);
         CHECK(event == NULL);
     }
-    /* At shutdown a CONFIG_REMOVE is not a removal. */
-    CHECK(config_(a, WK_CONFIG_REMOVE, 1) == WK_CR_SUCCESS);
-    CHECK(ra->Counts[IRP_MN_REMOVE_DEVICE] == 0);
-
-    /* And a dynamic removal of root A takes its child down first. */
-    CHECK(config_(a, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
-    CHECK(!strcmp(removals, "crcr") && dn(childA)->Removed && !pdoName("\\Device\\WinWdmPdo001", &resolved));
 
     if (failures) {
         printf("FAIL: %d of %d Plug and Play lifecycle checks\n", failures, checks);
@@ -1607,7 +2163,7 @@ int main(void)
            "a child's devnode through the enumerator, a vetoed and an agreed stop, a restart without AddDevice, "
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "
-           "shutdown power once, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "
+           "shutdown power once and no request after it, APM standby and suspend translated (queries children first, a veto and its cancel, the working state parents first, a late answer reconciled, a query past runSync\'s 10 s, Windows 98 left alone), the shutdown bounded per stack and contained where a root\'s own stack did not complete it, a request in service and one inline left out, a notification callback, an APM query at the shutdown, a pended answer, timeout withdrawal and late service, CONFIG_TEST_FAILED, "
            "PREREMOVE stopping children first, its veto, its timeout and a stop held past it, a three-level cancel, Remove_SubTree callbacks, interfaces, their aliases, lists and keys, notification of interfaces and target devices, the gateway's interfaces, nodes and removal.\n", checks);
     return 0;
 }

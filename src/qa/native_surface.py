@@ -63,6 +63,20 @@ COLUMNS_2K = ("2000 RTM", "2000 SP1", "2000 SP3", "2000 SP4")
 FAMILIES = ("98 FE", "98 SE", "ME", "2000")
 KINDS = ("portable", "system-object", "hard")
 STATES = ("exact", "partial", "none")
+APPROX_FILE = "kernel/wkw120opt.c"
+# The names a reading holds (design record 0042, section 4.3): question 502's
+# six and IoReleaseRemoveLockAndWaitEx on 98 SE and ME. A held name recorded
+# none on a system is supplied by the supplement's default build, never
+# approximated, so its Approx is "-".
+HELD = (
+    "KeReadStateEvent",
+    "KeRemoveByKeyDeviceQueueIfBusy",
+    "IoReuseIrp",
+    "IoCreateNotificationEvent",
+    "IoCreateSynchronizationEvent",
+    "ZwDeleteValueKey",
+    "IoReleaseRemoveLockAndWaitEx",
+)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SURFACE_DIR = os.path.join(HERE, "..", "..", "docs", "testing", "wdm-120-surface")
 SURFACE = os.path.join(SURFACE_DIR, "wdm120-surface.csv")
@@ -71,9 +85,9 @@ KINDS_CSV = os.path.join(HERE, "native_kinds.csv")
 COMMON = os.path.join(HERE, "..", "kernel", "wkw120.common")
 COMMON_MODULES = ("ntoskrnl.exe", "hal.dll")
 COMMON_COUNTS = {"ntoskrnl.exe": 364, "hal.dll": 37}
-KIND_COLUMNS = ["Module", "Name", "Kind", "Over", "Tree"] + list(FAMILIES) + ["Why"]
+KIND_COLUMNS = ["Module", "Name", "Kind", "Over", "Tree"] + list(FAMILIES) + ["Why", "Approx"]
 NATIVE_COLUMNS = (["Module", "Name"] + list(SYSTEMS_9X) + list(COLUMNS_2K) + ["Kind", "Over", "Tree"]
-                  + ["State " + f for f in FAMILIES] + ["Why"])
+                  + ["State " + f for f in FAMILIES] + ["Why", "Approx"])
 
 
 class TableError(Exception):
@@ -205,6 +219,16 @@ def check_row(key, k, fam):
         raise TableError("%s: Tree %r with %s" % (where, k["Tree"], "a name supplied" if supplied else "nothing supplied"))
     if not k["Why"].strip():
         raise TableError("%s: no why" % where)
+    # A name recorded none on a family is approximated (0042, section 4.6)
+    # unless a reading holds it; its Approx is the approximation's file then,
+    # and "-" for every other row.
+    none_any = any(k[f] == "none" for f in FAMILIES)
+    approximated = none_any and k["Name"] not in HELD
+    if k["Approx"] not in (APPROX_FILE, "-"):
+        raise TableError("%s: Approx %r" % (where, k["Approx"]))
+    if (k["Approx"] == APPROX_FILE) != approximated:
+        raise TableError("%s: Approx %r with %s" % (where, k["Approx"],
+            "a name recorded none" if none_any else "no name recorded none"))
 
 
 def build_table(surface_named, have9x, have2k, kinds):
@@ -241,7 +265,7 @@ def build_table(surface_named, have9x, have2k, kinds):
                 c[(k["Kind"], k[f])] = c.get((k["Kind"], k[f]), 0) + 1
         rows.append([m, n] + ["present" if p[s] else "absent" for s in SYSTEMS_9X]
                     + ["present" if p[c] else "absent" for c in COLUMNS_2K]
-                    + [k["Kind"], k["Over"], k["Tree"]] + [k[f] for f in FAMILIES] + [k["Why"]])
+                    + [k["Kind"], k["Over"], k["Tree"]] + [k[f] for f in FAMILIES] + [k["Why"], k["Approx"]])
     extra = sorted(set(kinds) - seen)
     if extra:
         raise TableError("kinds: rows for pairs every system has or not in the surface: %s" % ", ".join("%s %s" % e for e in extra))
@@ -292,7 +316,7 @@ def verify(kinds_path, native_path):
         if all(p.values()):
             raise TableError("native: %s %s is present everywhere" % key)
         check_row(key, k, family_present(p))
-        for col, kc in (("Kind", "Kind"), ("Over", "Over"), ("Tree", "Tree"), ("Why", "Why")):
+        for col, kc in (("Kind", "Kind"), ("Over", "Over"), ("Tree", "Tree"), ("Why", "Why"), ("Approx", "Approx")):
             if r[col] != k[kc]:
                 raise TableError("native: %s %s %s differs from the kinds table: run table" % (key + (col,)))
         for f in FAMILIES:
@@ -367,7 +391,8 @@ def selftest_table(t):
     """The table and verify operations over a synthetic surface, catalogs and kinds."""
     sur = os.path.join(t, "s.csv")
     with open(sur, "w", newline="") as f:
-        f.write("Module,Name\r\nNTOSKRNL.EXE,IoA\r\nNTOSKRNL.EXE,IoB\r\nHAL.DLL,KeF\r\nNTOSKRNL.EXE,IoC\r\n")
+        f.write("Module,Name\r\nNTOSKRNL.EXE,IoA\r\nNTOSKRNL.EXE,IoB\r\nHAL.DLL,KeF\r\nNTOSKRNL.EXE,IoC\r\n"
+                "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx\r\n")
     c9 = os.path.join(t, "9x.csv")
     with open(c9, "w", newline="") as f:
         f.write("module,name,98 FE,98 SE,ME\r\n"
@@ -376,19 +401,22 @@ def selftest_table(t):
                 "ntoskrnl.exe,IoC,ntkern.vxd,ntkern.vxd,ntkern.vxd\r\n"
                 "ntoskrnl.exe,KeX,ntkern.vxd,ntkern.vxd,ntkern.vxd\r\n"
                 "ntoskrnl.exe,KeY,missing,ntkern.vxd,ntkern.vxd\r\n"
+                "ntoskrnl.exe,IoReleaseRemoveLockAndWaitEx,ntkern.vxd,missing,missing\r\n"
                 "hal.dll,KfL,vmm.vxd,vmm.vxd,vmm.vxd\r\n"
                 "hal.dll,KeF,missing,missing,missing\r\n")
     d2 = os.path.join(t, "2k")
     for b in BUILDS_2K:
         os.makedirs(os.path.join(d2, b))
         with open(os.path.join(d2, b, "ntoskrnl.exp"), "w") as f:
-            f.write("IoA\nIoB\nKeX\nKeY\n" + ("IoC\n" if b in ("w2k-sp3", "w2k-sp4") else ""))
+            f.write("IoA\nIoB\nKeX\nKeY\nIoReleaseRemoveLockAndWaitEx\n"
+                    + ("IoC\n" if b in ("w2k-sp3", "w2k-sp4") else ""))
         with open(os.path.join(d2, b, "hal.exp"), "w") as f:
             f.write("KfL\nKeF\n")
     head = ",".join(KIND_COLUMNS) + "\r\n"
-    good = (head + "NTOSKRNL.EXE,IoB,portable,KeX hal:KfL,kernel/a.c,exact,-,-,-,a reason\r\n"
-            "HAL.DLL,KeF,portable,-,kernel/b.c,exact,partial,exact,-,\"a reason, with a comma\"\r\n"
-            "NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another\r\n")
+    good = (head + "NTOSKRNL.EXE,IoB,portable,KeX hal:KfL,kernel/a.c,exact,-,-,-,a reason,-\r\n"
+            "HAL.DLL,KeF,portable,-,kernel/b.c,exact,partial,exact,-,\"a reason, with a comma\",-\r\n"
+            "NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c\r\n"
+            "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,-,-,-,none,none,-,held reading,-\r\n")
     kp = os.path.join(t, "k.csv")
     out = os.path.join(t, "native.csv")
 
@@ -400,10 +428,10 @@ def selftest_table(t):
         return count_lines(rows, counts)
 
     got = run(good)
-    want = ["rows 3",
+    want = ["rows 4",
             "98 FE absent 2: portable exact 2",
-            "98 SE absent 1: portable partial 1",
-            "ME absent 1: portable exact 1",
+            "98 SE absent 2: portable partial 1, portable none 1",
+            "ME absent 2: portable exact 1, portable none 1",
             "2000 absent 1: system-object none 1"]
     if got != want:
         return "table counts %r != %r" % (got, want)
@@ -413,13 +441,15 @@ def selftest_table(t):
         return "native.csv not CRLF"
     if not text.startswith(",".join(NATIVE_COLUMNS) + "\r\nNTOSKRNL.EXE,IoB,absent,present,present,present,present,present,present,portable"):
         return "native.csv first row %r" % text[:200]
-    if "NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another" not in text:
+    if "NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c" not in text:
         return "native.csv IoC row"
-    if verify(kp, out) != 3:
+    if "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,present,absent,absent,present,present,present,present,portable,-,-,-,none,none,-,held reading,-" not in text:
+        return "native.csv held row"
+    if verify(kp, out) != 4:
         return "verify count"
     bad = {
-        "a row missing": good.replace("NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another\r\n", ""),
-        "a row too many": good + "NTOSKRNL.EXE,IoA,portable,-,kernel/a.c,exact,-,-,-,x\r\n",
+        "a row missing": good.replace("NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c\r\n", ""),
+        "a row too many": good + "NTOSKRNL.EXE,IoA,portable,-,kernel/a.c,exact,-,-,-,x,-\r\n",
         "- where absent": good.replace("IoB,portable,KeX hal:KfL,kernel/a.c,exact", "IoB,portable,KeX hal:KfL,kernel/a.c,-"),
         "a state where present": good.replace("kernel/a.c,exact,-,", "kernel/a.c,exact,exact,"),
         "an Over name not common": good.replace("KeX hal:KfL", "KeY"),
@@ -429,6 +459,9 @@ def selftest_table(t):
         "a bad kind": good.replace("system-object", "systemobject"),
         "a bad state": good.replace("exact,partial", "exact,approximate"),
         "an unquoted comma in a why": good.replace("\"a reason, with a comma\"", "a reason, with a comma"),
+        "a none row without Approx": good.replace(",none,another,kernel/wkw120opt.c", ",none,another,-"),
+        "an Approx on a held row": good.replace(",held reading,-", ",held reading,kernel/wkw120opt.c"),
+        "an Approx where nothing is none": good.replace(",a reason,-", ",a reason,kernel/wkw120opt.c"),
     }
     for what, text_k in bad.items():
         try:
@@ -448,7 +481,7 @@ def selftest_table(t):
     else:
         return "verify took a state that differs"
     with open(out, "w", newline="") as f:
-        f.write(text.replace("NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another\r\n", ""))
+        f.write(text.replace("NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c\r\n", ""))
     try:
         verify(kp, out)
     except TableError:

@@ -43,7 +43,8 @@ static void names(void)
         for (f = e + 1; f->Name; ++f) CHECK(strcmp(e->Name, f->Name) != 0);
     }
     for (i = 0; wanted[i]; ++i) CHECK(find(wanted[i]) != NULL);
-    CHECK(n == i);                     /* nothing exported that is not listed here */
+    CHECK(find("SeSinglePrivilegeCheck") != NULL);
+    CHECK(n == i + 1);                 /* nothing exported that is not listed here */
 }
 
 /* The bitmap routines through the table, against the answers of the DDK's
@@ -144,9 +145,22 @@ static void queue(void)
     CHECK(removeNext(&csq, NULL) == NULL);
 }
 
+/* The door's privilege check on a system with no rights (record 0036,
+ * section 3.3): every privilege held, SeTcbPrivilege (7) from user and kernel
+ * mode alike, called through the table as an import is. */
+static void privilege(void)
+{
+    unsigned char (WK_CALL *check)(unsigned long, long, char) =
+        (unsigned char (WK_CALL *)(unsigned long, long, char))find("SeSinglePrivilegeCheck");
+    CHECK(check(7, 0, 1) == 1);
+    CHECK(check(7, 0, 0) == 1);
+    CHECK(check(20, 0, 1) == 1);
+}
+
 int main(void)
 {
     names();
+    privilege();
     bitmaps();
     queue();
     if (failures) {

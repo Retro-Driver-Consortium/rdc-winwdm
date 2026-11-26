@@ -538,4 +538,46 @@ static __inline int WhMappingFreeable(const WH_MAPPING *r, unsigned long tag)
     return r && r->Tag == tag && !r->Mapping;
 }
 
+/* The base name a boot provider is asked for, from a file's path (design
+ * record 0035, section 2): the part after the last backslash, slash or
+ * colon, in ASCII, lower case, at most capacity - 1 characters with the
+ * terminator. 0 where the path has no name, the name is too long, or a
+ * character is not one an 8.3 name may hold (a letter, a digit, one dot,
+ * or one of the marks below): the provider is then not asked. */
+static __inline int WhBootName(const unsigned short *path, unsigned long chars, char *out, unsigned long capacity)
+{
+    unsigned long i, start = 0, n, dots = 0, stem = 0, ext = 0;
+    if (!path || !out || capacity < 2) return 0;
+    for (i = 0; i < chars && path[i]; ++i) if (path[i] == '\\' || path[i] == '/' || path[i] == ':') start = i + 1;
+    n = i - start;
+    if (!n || n > 12 || n + 1 > capacity) return 0;
+    for (i = 0; i < n; ++i) {
+        unsigned short c = path[start + i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned short)(c + 32);
+        if (c == '.') {
+            if (++dots > 1 || !stem) return 0;
+        } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '$' || c == '~') {
+            if (dots) ++ext; else ++stem;
+        } else return 0;
+        out[i] = (char)c;
+    }
+    if (stem > 8 || ext > 3 || (dots && !ext)) return 0;
+    out[n] = 0;
+    return 1;
+}
+
+/* Whether the host's wait for its tree has ended (design record 0035,
+ * section 4): quietMs or waitMs 0 is no wait; else it ends once quietMs have passed
+ * since the last change (a node made, or enumeration pending, as last
+ * seen) or waitMs since the wait began. Times are in milliseconds from the
+ * caller's clock, which may wrap: only differences are taken. */
+static __inline int WhBootWaitDone(unsigned long quietMs, unsigned long waitMs, unsigned long began,
+    unsigned long lastChange, unsigned long now, int pending)
+{
+    if (!waitMs || !quietMs) return 1;
+    if ((unsigned long)(now - began) >= waitMs) return 1;
+    if (pending) return 0;
+    return (unsigned long)(now - lastChange) >= quietMs;
+}
+
 #endif

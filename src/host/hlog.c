@@ -18,18 +18,26 @@ static void emitText(const char *text)
     while (*text) emit(*text++);
 }
 
-static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN negative)
+/* A 64-bit value is divided by host/hmath.asm's helpers; a 32-bit one, the
+ * common case and the one interrupt service routines log, by the CPU's. */
+static void emitDigits(ULONGLONG value, unsigned base, int width, char pad, BOOLEAN negative, BOOLEAN upper)
 {
-    char digits[16];
+    char digits[24];
     int count = 0;
     do {
-        unsigned d = value % base;
-        digits[count++] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
-        value /= base;
-    } while (value && count < 16);
+        unsigned d;
+        if (value >> 32) { d = (unsigned)(value % base); value /= base; }
+        else { ULONG v = (ULONG)value; d = v % base; value = v / base; }
+        digits[count++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
+    } while (value && count < 24);
     if (negative) emit('-');
     while (width-- > count) emit(pad);
     while (count) emit(digits[--count]);
+}
+
+static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN negative)
+{
+    emitDigits(value, base, width, pad, negative, FALSE);
 }
 
 void WhLogV(const char *format, va_list args)
@@ -39,29 +47,57 @@ void WhLogV(const char *format, va_list args)
      * taking a spin lock (the host targets uniprocessor x86 NT). */
     flags = WkCcSaveDisable();
     for (; *format; ++format) {
-        int width = 0;
+        int width = 0, size = 32;
+        BOOLEAN wide = FALSE;
         char pad = ' ';
         if (*format != '%') { if (*format == '\n') emit('\r'); emit(*format); continue; }
         ++format;
         if (*format == '0') { pad = '0'; ++format; }
         while (*format >= '0' && *format <= '9') width = width * 10 + *format++ - '0';
+        /* Length modifiers, as DbgPrint takes them: l is the 32-bit long, the
+         * size of int on these targets, so %lu reads as %u; h takes the short
+         * the argument was promoted from; ll and I64 take a 64-bit argument. */
+        if (*format == 'l' && format[1] == 'l') { format += 2; size = 64; }
+        else if (*format == 'I' && format[1] == '6' && format[2] == '4') { format += 3; size = 64; }
+        else if (*format == 'l' || *format == 'w') { ++format; wide = TRUE; }
+        else if (*format == 'h') { ++format; size = 16; }
+        if (size == 64 && (*format == 'd' || *format == 'i')) {
+            LONGLONG v = va_arg(args, LONGLONG);
+            emitDigits(v < 0 ? 0u - (ULONGLONG)v : (ULONGLONG)v, 10, width, pad, (BOOLEAN)(v < 0), FALSE);
+            continue;
+        }
+        if (size == 64 && (*format == 'u' || *format == 'x' || *format == 'X')) {
+            emitDigits(va_arg(args, ULONGLONG), *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
+            continue;
+        }
         switch (*format) {
-        case 'd': {
+        case 'd': case 'i': {
             LONG v = va_arg(args, LONG);
-            emitNumber(v < 0 ? (ULONG)-v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
+            if (size == 16) v = (SHORT)v;
+            emitNumber(v < 0 ? 0u - (ULONG)v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
             break;
         }
-        case 'u': emitNumber(va_arg(args, ULONG), 10, width, pad, FALSE); break;
-        case 'x': emitNumber(va_arg(args, ULONG), 16, width, pad, FALSE); break;
+        case 'u': case 'x': case 'X': {
+            ULONG v = va_arg(args, ULONG);
+            if (size == 16) v &= 0xFFFFu;
+            emitDigits(v, *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
+            break;
+        }
         case 'p': emitNumber((ULONG)(ULONG_PTR)va_arg(args, PVOID), 16, 8, '0', FALSE); break;
         case 'c': emit((char)va_arg(args, int)); break;
-        case 's': { const char *s = va_arg(args, const char *); emitText(s ? s : "(null)"); break; }
-        case 'S': {                                   /* NUL-terminated wide string */
-            PCWSTR s = va_arg(args, PCWSTR);
-            if (!s) emitText("(null)");
-            else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
-            break;
-        }
+        /* %s is narrow and %S wide; l and w make either wide and h narrow,
+         * as in printf, so that the string is read in the width it has. */
+        case 's': case 'S':
+            if (size == 16 || (*format == 's' && !wide)) {
+                const char *s = va_arg(args, const char *);
+                emitText(s ? s : "(null)");
+                break;
+            } else {                                  /* NUL-terminated wide string */
+                PCWSTR s = va_arg(args, PCWSTR);
+                if (!s) emitText("(null)");
+                else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
+                break;
+            }
         case 'Z': {                                   /* PUNICODE_STRING */
             PCUNICODE_STRING u = va_arg(args, PCUNICODE_STRING);
             ULONG i;
@@ -80,6 +116,7 @@ void WhLogV(const char *format, va_list args)
             break;
         }
         case '%': emit('%'); break;
+        case 0: --format; emit('?'); break;         /* a format ending in a lone % */
         default: emit('?'); break;
         }
     }

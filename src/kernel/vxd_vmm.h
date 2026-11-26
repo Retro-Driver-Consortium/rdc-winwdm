@@ -57,6 +57,22 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CONFIG_READY         0x0F
 #define WK_CONFIG_TEST_CAN_STOP   0
 #define WK_CONFIG_TEST_CAN_REMOVE 1
+/* CONFIG_APM's subfunctions on Windows 95 (its DDK's CONFIGMG.H; Windows
+ * 98's CONFIGMG sends others with the same numbers), and its veto. */
+#define WK_CONFIG_APM_TEST_STANDBY            0UL
+#define WK_CONFIG_APM_TEST_SUSPEND            1UL
+#define WK_CONFIG_APM_TEST_STANDBY_FAILED     2UL
+#define WK_CONFIG_APM_TEST_SUSPEND_FAILED     3UL
+#define WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED  4UL
+#define WK_CONFIG_APM_TEST_SUSPEND_SUCCEEDED  5UL
+#define WK_CONFIG_APM_RESUME_STANDBY          6UL
+#define WK_CONFIG_APM_RESUME_SUSPEND          7UL
+#define WK_CONFIG_APM_RESUME_CRITICAL         8UL
+#define WK_CONFIG_APM_UI_ALLOWED              0x80000000UL
+#define WK_CR_APM_VETOED                      0x00000018UL
+/* The PCI command register's bits the shutdown's containment changes. */
+#define WK_PCI_ENABLE_BUS_MASTER              0x0004
+#define WK_PCI_DISABLE_LEVEL_INTERRUPT        0x0400
 
 #define WK_CM_REGISTRY_HARDWARE 0x00000000UL
 #define WK_CM_REGISTRY_SOFTWARE 0x00000001UL
@@ -180,6 +196,9 @@ void WK_CDECL WkVpicdForceDefaultBehavior(unsigned long irq);
  * reference data and returns carry clear when it claimed the interrupt. */
 extern char WkVpicdHardwareThunk[];
 int WK_CDECL WkIrqDispatch(unsigned long reference);
+/* System_Exit: from here WkIrqDispatch calls no hosted routine and claims
+ * nothing (design record 0038, section 3.5). */
+VOID WkIrqStop(VOID);
 
 /* ------------------------------------------------------------------ */
 /* Stage 2's entry points from the control procedure (vxd.asm)          */
@@ -196,5 +215,9 @@ void WkPnpInitialize(void);
 WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType);
 void WkPnpInitComplete(void);
 void WkPnpShutdown(void);
+/* System_Exit, after WkPnpShutdown, interrupts masked and the interrupt gate
+ * closed: each root whose own stack did not complete its shutdown with
+ * success has bus mastering cleared (design record 0038, section 3.4). */
+void WkPnpContain(void);
 
 #endif

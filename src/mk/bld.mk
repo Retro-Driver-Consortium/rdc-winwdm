@@ -6,18 +6,20 @@
 
 sdk: build/winwdm.lib build/winwdm-vmm.lib
 
-# The package carries the optional NDIS component (design record 0031,
-# section 3.5; question 293): the NT 3.x wizard built with --ndis and the
-# Explorer installer with /DWITH_NDIS, the component off by default in both.
+# The package carries the optional NDIS component and, with it, the WPA
+# supplicant (design record 0031, section 3.5, question 293, and record 0036,
+# section 3.13): the NT 3.x wizard built with --ndis --wpa and the Explorer
+# installer with /DWITH_NDIS /DWITH_WPA, each component off by default.
 NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDIS95.SYS \
-    ndis/oemsetup.inf ndis/wkndis95.inf
+    build/WKN51.SYS build/WKN51U.SYS ndis/oemsetup.inf ndis/wkndis95.inf
+WPA_PACKAGE = build/WPADET.EXE build/WKWPA.EXE build/WKWPASVC.EXE build/DESKTOP/WPA/SETUP.EXE
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
     build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
-    $(NDIS_PACKAGE)
-	python3 installer/build_gui.py --ndis
+    $(NDIS_PACKAGE) $(WPA_PACKAGE)
+	python3 installer/build_gui.py --ndis --wpa
 	mkdir -p build/DESKTOP
-	makensis -V2 -DWITH_NDIS installer/desktop.nsi
+	makensis -V2 -DWITH_NDIS -DWITH_WPA installer/desktop.nsi
 
 # The Explorer installer compiled from the package's images, plain and with
 # the NDIS component, and every file it packs held to the build's by size and

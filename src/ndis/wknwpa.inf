@@ -1,0 +1,72 @@
+; WKNWPA.INF: the supplicant's door on Windows 98 first edition, SE and ME,
+; WKNWPA.VXD, a network protocol the user adds and binds through the Network
+; Control Panel from the kit's NDIS folder (design record 0036, sections
+; 3.3 and 3.13; question 490). In the form of the Windows 98 DDK's packet
+; sample's INF (src/net/ndis3/packet/vxd/VPACKET.INF): class NetTrans, an
+; NDIS 3.1 protocol bound below to ndis3, loaded by NDIS.VXD from the
+; DeviceVxDs value; no installer DLL of its own. The strings are drafts for
+; the maintainers.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=NetTrans
+Provider=%RDC%
+
+[Manufacturer]
+%RDC%=RDC
+
+[RDC]
+%WKNWPA.DeviceDesc%=WKNWPA.ndi, WKNWPA
+
+[WKNWPA.ndi]
+AddReg=WKNWPA.ndi.reg
+DeviceID=WKNWPA
+MaxInstance=8
+
+[WKNWPA.ndi.reg]
+HKR,Ndi,DeviceID,,WKNWPA
+HKR,Ndi,MaxInstance,,8
+HKR,Ndi,HelpText,,%WKNWPA.Help%
+HKR,NDIS,LogDriverName,,"WKNWPA"
+HKR,NDIS,MajorNdisVersion,1,03
+HKR,NDIS,MinorNdisVersion,1,0A
+HKR,Ndi\Interfaces,DefUpper,,""
+HKR,Ndi\Interfaces,DefLower,,"ndis3"
+HKR,Ndi\Interfaces,UpperRange,,""
+HKR,Ndi\Interfaces,LowerRange,,"ndis3"
+HKR,Ndi\Install,,,"WKNWPA.Install"
+HKR,Ndi\Remove,,,"WKNWPA.Remove"
+HKR,,DevLoader,,*ndis
+HKR,,DeviceVxDs,,"wknwpa.vxd"
+
+[WKNWPA.Install]
+AddReg=WKNWPA.AddReg
+CopyFiles=WKNWPA.CopyFiles.sys
+
+[WKNWPA.AddReg]
+HKR,,DevLoader,,*ndis
+HKR,,DeviceVxDs,,"wknwpa.vxd"
+
+[WKNWPA.CopyFiles.sys]
+wknwpa.vxd
+
+[WKNWPA.Remove]
+DelFiles=WKNWPA.CopyFiles.sys
+
+[DestinationDirs]
+WKNWPA.CopyFiles.sys=11
+
+[SourceDisksNames]
+1=%WKNWPA.Disk%,,0
+
+[SourceDisksFiles]
+wknwpa.vxd=1
+
+[Strings]
+RDC="Retro Driver Consortium"
+WKNWPA.DeviceDesc="WINWDM WPA supplicant door"
+WKNWPA.Help="The door the WINWDM WPA supplicant reaches a wireless adapter through. Bind it to the wireless adapter."
+WKNWPA.Disk="WINWDM NDIS"

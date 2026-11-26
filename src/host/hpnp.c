@@ -8,6 +8,7 @@
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "htree.h"
+#include "../include/wkpcipub.h"
 typedef NTSTATUS (NTAPI *WH_ASSIGN_SLOT)(PUNICODE_STRING, PUNICODE_STRING, PDRIVER_OBJECT, PDEVICE_OBJECT,
                                          INTERFACE_TYPE, ULONG, ULONG, PCM_RESOURCE_LIST *);
 typedef ULONG (NTAPI *WH_BUS_DATA_OFFSET)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG, ULONG);
@@ -20,16 +21,41 @@ typedef ULONG (NTAPI *WH_BUS_DATA_OFFSET)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, UL
 extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
 #endif
 
-static PDEVICE_OBJECT pdos[32];
+/* The host's PDOs: the walk's, WINUSB's devices' and the published
+ * functions' (design record 0037, section 3.4). An entry with no device is
+ * free, or, with reserved set, held for a publication being prepared at
+ * the location in reservedAt. The table is guarded by the publication
+ * lock, as is each published PDO's Pub, Bridge and Node (section 3.1). */
+#define WH_MAX_PDOS 64
+static PDEVICE_OBJECT pdos[WH_MAX_PDOS];
+static BOOLEAN reserved[WH_MAX_PDOS];
+static ULONG reservedAt[WH_MAX_PDOS];
 static ULONG pdoCount, interfaceCount;
+static KSPIN_LOCK publicationLock;
+static WH_U32 pubQueued;              /* entries queued to publish or withdraw; read without the lock by WhPubPending */
 static BOOLEAN legacyConfig, configProbed, mech1Works;
-/* Per bus: 0 not yet asked, 1 the HAL has a handler, 2 the host reads it
- * with configuration mechanism 1 (a bus behind a bridge the HAL did not
- * count at boot, or every bus of NT 3.1's PC HAL). */
+/* Per walked bus: 0 not yet asked, 1 the HAL has a handler, 2 it has none. */
 static UCHAR busAccess[256];
 /* The buses the PCI walk reaches; bus 0 from the start. */
 static WH_PCI_WALK pciWalk;
 static BOOLEAN walked(ULONG bus) { return bus < 256 && (pciWalk.Queued[bus >> 3] & (1u << (bus & 7))) != 0; }
+/* The bridges the walk found, bus << 8 | device << 3 | function, whose
+ * ranges reach the buses it did not (W2, design record 0037, section 3.6). */
+#define WH_MAX_BRIDGES 64
+static WH_U32 bridges[WH_MAX_BRIDGES];
+static ULONG bridgeCount;
+/* WINUSB's settings as the walk read them, for a publication's check. */
+static WH_WINUSB walkWinUsb;
+static ULONG locationOf(ULONG bus, ULONG slot, ULONG function) { return (bus << 8) | (slot << 3) | function; }
+/* Started is read by a publication's check on another thread (design record
+ * 0037, section 3.1): every write of it under the publication lock. */
+static void setStarted(WH_PDO *pdo, BOOLEAN started)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&publicationLock, &old);
+    pdo->Started = started;
+    KeReleaseSpinLock(&publicationLock, old);
+}
 /* Functions the HAL reads as empty that mechanism 1 finds: NT 3.5 and
  * 3.51's HALs show no PCI-to-PCI bridge (read on QEMU), so a filter for one
  * (rdcucmf.inf's) would never see it. Bus, device and function packed. */
@@ -94,24 +120,44 @@ static void probeConfig(void)
     }
     WhPciWalkInit(&pciWalk);
     WhPciWalkAddBus(&pciWalk, 0);
+    KeInitializeSpinLock(&publicationLock);
 }
 
-/* Whether the host reads a bus itself: the HAL returns nothing for a bus it
- * has no handler for, including buses behind bridges that it did not count
- * when it started. */
-static BOOLEAN legacyBus(ULONG bus)
+static ULONG configRead(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULONG offset, ULONG length);
+
+/* A bridge's bus numbers, read through the walked route its own bus takes,
+ * so that this read never asks whether a bus is forwarded. */
+static WH_U32 bridgeRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, WH_U32 offset)
 {
+    ULONG value = 0xffffffffUL;
+    (void)context;
+    if (configRead(bus, slot, function, &value, offset, 4) < 4) value = 0xffffffffUL;
+    return value;
+}
+
+/* How the host reaches a bus (design record 0037, section 3.6): the HAL,
+ * configuration mechanism 1, or nothing (the HAL is asked and answers
+ * nothing). The HAL returns nothing for a bus it has no handler for: on
+ * NT 3.1's PC HAL every bus, elsewhere a bus behind a bridge it did not
+ * count at boot, which the walk reached, or one a walked bridge forwards
+ * now, numbered after the walk. */
+static ULONG route(ULONG bus, ULONG slot, ULONG function)
+{
+    BOOLEAN isWalked, forwarded = FALSE, hal = FALSE;
     probeConfig();
-    if (bus > 255) return FALSE;
-    if (legacyConfig) return mech1Works;    /* FALSE on a multiprocessor system: no direct access */
-    if (!walked(bus)) return FALSE;
-    if (!busAccess[bus]) {
-        ULONG id = 0;
-        busAccess[bus] = HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id)) ? 1 : (mech1Works ? 2 : 1);
-        if (bus && busAccess[bus] == 2 && !legacyConfig)
-            WhLog("host: PCI bus %u has no HAL handler, using configuration mechanism 1\n", bus);
+    if (bus > 255) return WH_ROUTE_NONE;
+    isWalked = walked(bus);
+    if (!isWalked) forwarded = (BOOLEAN)WhPubBusForwarded(bridges, bridgeCount, bridgeRead, NULL, bus);
+    else if (!legacyConfig) {
+        if (!busAccess[bus]) {
+            ULONG id = 0;
+            busAccess[bus] = HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id)) ? 1 : 2;
+            if (bus && busAccess[bus] == 2 && mech1Works)
+                WhLog("host: PCI bus %u has no HAL handler, using configuration mechanism 1\n", bus);
+        }
+        hal = busAccess[bus] == 1;
     }
-    return busAccess[bus] == 2;
+    return WhPciRoute(bus, isWalked, forwarded, hal, isHidden(bus, slot, function), legacyConfig, mech1Works);
 }
 
 static ULONG configRead(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULONG offset, ULONG length)
@@ -121,7 +167,7 @@ static ULONG configRead(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULO
     probeConfig();
     if (offset >= 256) return 0;
     if (offset + length > 256) length = 256 - offset;
-    if (!legacyBus(bus) && !isHidden(bus, slot, function)) {
+    if (route(bus, slot, function) != WH_ROUTE_MECH1) {
         WH_BUS_DATA_OFFSET read = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalGetBusDataByOffset");
         if (read) return read(PCIConfiguration, bus, slotNumber(slot, function), buffer, offset, length);
         {
@@ -147,7 +193,7 @@ static ULONG configWrite(ULONG bus, ULONG slot, ULONG function, PVOID buffer, UL
     probeConfig();
     if (offset >= 256) return 0;
     if (offset + length > 256) length = 256 - offset;
-    if (!legacyBus(bus) && !isHidden(bus, slot, function)) {
+    if (route(bus, slot, function) != WH_ROUTE_MECH1) {
         WH_BUS_DATA_OFFSET write = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalSetBusDataByOffset");
         if (write) return write(PCIConfiguration, bus, slotNumber(slot, function), buffer, offset, length);
     }
@@ -431,11 +477,13 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
     switch (s->MinorFunction) {
     case IRP_MN_START_DEVICE: {
         USHORT command;
-        if (pdo->UsbId) { pdo->Started = TRUE; status = STATUS_SUCCESS; break; }
+        if (pdo->UsbId) { setStarted(pdo, TRUE); status = STATUS_SUCCESS; break; }
         WhPciRead(pdo, &command, 4, 2);
-        command |= 7;                                  /* I/O, memory and bus master */
+        /* I/O, memory and bus master; a published function, whose I/O BARs
+         * nothing placed, memory and bus master alone (record 0037). */
+        command |= pdo->Pub.Published ? 6 : 7;
         WhPciWrite(pdo, &command, 4, 2);
-        pdo->Started = TRUE;
+        setStarted(pdo, TRUE);
         status = STATUS_SUCCESS;
         break;
     }
@@ -444,7 +492,7 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         status = STATUS_SUCCESS;
         break;
     case IRP_MN_STOP_DEVICE: case IRP_MN_REMOVE_DEVICE:
-        pdo->Started = FALSE;
+        setStarted(pdo, FALSE);
         status = STATUS_SUCCESS;
         break;
     case IRP_MN_QUERY_CAPABILITIES: {
@@ -570,7 +618,9 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp)
         break;
     case IRP_MJ_INTERNAL_DEVICE_CONTROL:
         if (pdo->UsbId) return WhUsbInternalControl(pdo, irp);     /* URBs: completes the IRP */
-        status = STATUS_INVALID_DEVICE_REQUEST;
+        /* A bridge's publication requests (design record 0037); any other
+         * request, or any other PDO, as before. */
+        status = WhPubRequest(pdo, s);
         break;
     default:
         status = STATUS_INVALID_DEVICE_REQUEST;
@@ -1289,20 +1339,28 @@ static ULONG listBytes(PCM_RESOURCE_LIST list)
     return bytes;
 }
 
-static NTSTATUS translate(WH_PDO *pdo, PCM_RESOURCE_LIST raw)
+/* The raw list copied and translated into two new lists of nonpaged pool,
+ * for the route the PDO has (Legacy); both freed on a failure. */
+static NTSTATUS translateInto(WH_PDO *pdo, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST *rawOut,
+                              PCM_RESOURCE_LIST *cookedOut, PULONG bytesOut)
 {
     ULONG bytes = listBytes(raw), i, j;
-    PCM_RESOURCE_LIST cooked;
+    PCM_RESOURCE_LIST cooked, rawCopy;
     PCM_FULL_RESOURCE_DESCRIPTOR full;
     INTERFACE_TYPE bus = pdo->Legacy ? Isa : PCIBus;
     ULONG busNumber = pdo->Legacy ? 0 : pdo->Bus;
-    pdo->Raw = ExAllocatePool(NonPagedPool, bytes);
+    rawCopy = ExAllocatePool(NonPagedPool, bytes);
     cooked = ExAllocatePool(NonPagedPool, bytes);
-    if (!pdo->Raw || !cooked) return STATUS_INSUFFICIENT_RESOURCES;
-    WhCopy(pdo->Raw, raw, bytes);
+    if (!rawCopy || !cooked) {
+        if (rawCopy) ExFreePool(rawCopy);
+        if (cooked) ExFreePool(cooked);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    WhCopy(rawCopy, raw, bytes);
     WhCopy(cooked, raw, bytes);
-    pdo->Translated = cooked;
-    pdo->ResourceBytes = bytes;
+    *rawOut = rawCopy;
+    *cookedOut = cooked;
+    *bytesOut = bytes;
     full = cooked->List;
     for (i = 0; i < cooked->Count; ++i) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR d = full->PartialResourceList.PartialDescriptors;
@@ -1347,7 +1405,7 @@ static NTSTATUS translate(WH_PDO *pdo, PCM_RESOURCE_LIST raw)
                     /* The HAL has no vector for the line on that bus: the
                      * driver is given no interrupt rather than vector 0. */
                     PCM_PARTIAL_RESOURCE_DESCRIPTOR r =
-                        (PCM_PARTIAL_RESOURCE_DESCRIPTOR)((PUCHAR)pdo->Raw + ((PUCHAR)d - (PUCHAR)cooked));
+                        (PCM_PARTIAL_RESOURCE_DESCRIPTOR)((PUCHAR)rawCopy + ((PUCHAR)d - (PUCHAR)cooked));
                     d->Type = CmResourceTypeNull;
                     r->Type = CmResourceTypeNull;
                     WhLog("host:   no vector for line %u: interrupt left out\n", level);
@@ -1361,6 +1419,11 @@ static NTSTATUS translate(WH_PDO *pdo, PCM_RESOURCE_LIST raw)
         full = (PCM_FULL_RESOURCE_DESCRIPTOR)d;
     }
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS translate(WH_PDO *pdo, PCM_RESOURCE_LIST raw)
+{
+    return translateInto(pdo, raw, &pdo->Raw, &pdo->Translated, &pdo->ResourceBytes);
 }
 
 static NTSTATUS assignResources(WH_PDO *pdo)
@@ -1429,14 +1492,45 @@ static void buildIds(WH_PDO *pdo)
     WhWcsCopy(id, L"PCI\\CC_", 80); WhWcsAppendHex(id, base, 2, 80); WhWcsAppendHex(id, sub, 2, 80); addId(pdo->CompatibleIds, 128, id);
 }
 
-static BOOLEAN claimed(ULONG bus, ULONG slot, ULONG function)
+/* The table's entry at a location: the index of its PDO (not a WINUSB
+ * device's, which all sit at 0:0.0) or of a reservation, -1 for none. The
+ * publication lock is held. */
+static LONG entryAt(ULONG key, BOOLEAN *isReservation)
 {
     ULONG i;
     for (i = 0; i < pdoCount; ++i) {
-        WH_PDO *p = pdos[i]->DeviceExtension;
-        if (p->Bus == bus && p->Slot == slot && p->Function == function) return TRUE;
+        if (pdos[i]) {
+            WH_PDO *p = pdos[i]->DeviceExtension;
+            if (!p->UsbId && locationOf(p->Bus, p->Slot, p->Function) == key) { *isReservation = FALSE; return (LONG)i; }
+        } else if (reserved[i] && reservedAt[i] == key) { *isReservation = TRUE; return (LONG)i; }
     }
-    return FALSE;
+    return -1;
+}
+
+/* A free entry reserved for a PDO to be made at the location; -1 when the
+ * table is full. The publication lock is held. */
+static LONG reserveEntry(ULONG key)
+{
+    ULONG i;
+    for (i = 0; i < pdoCount && (pdos[i] || reserved[i]); ++i) ;
+    if (i == pdoCount) {
+        if (pdoCount >= WH_MAX_PDOS) return -1;
+        ++pdoCount;
+    }
+    reserved[i] = TRUE;
+    reservedAt[i] = key;
+    return (LONG)i;
+}
+
+static BOOLEAN claimed(ULONG bus, ULONG slot, ULONG function)
+{
+    BOOLEAN isReservation;
+    KIRQL old;
+    LONG index;
+    KeAcquireSpinLock(&publicationLock, &old);
+    index = entryAt(locationOf(bus, slot, function), &isReservation);
+    KeReleaseSpinLock(&publicationLock, old);
+    return index >= 0;
 }
 
 /* ------------------------------------------------- INF AddReg settings */
@@ -1556,16 +1650,16 @@ static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry)
     }
 }
 
-static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config, PDEVICE_OBJECT *out)
+/* The PDO object of a table entry (design record 0037, section 3.4): its
+ * extension, name, link and IDs, no node. */
+static NTSTATUS createPdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config, ULONG index,
+                                PDEVICE_OBJECT *out)
 {
     WCHAR name[32], link[32];
     UNICODE_STRING n, l;
     PDEVICE_OBJECT device;
     WH_PDO *pdo;
-    WH_NODE *node;
     NTSTATUS status;
-    ULONG index = pdoCount;
-    if (index >= sizeof(pdos) / sizeof(pdos[0])) return STATUS_INSUFFICIENT_RESOURCES;
     WhWcsCopy(name, L"\\Device\\WdmPdo", 32); WhWcsAppendDec(name, index, 32);
     WhWcsCopy(link, L"\\DosDevices\\WDMPDO", 32); WhWcsAppendDec(link, index, 32);
     RtlInitUnicodeString(&n, name);
@@ -1577,7 +1671,7 @@ static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG functi
     pdo->Tag = WH_TAG_PDO;
     pdo->Index = index;
     pdo->Bus = bus; pdo->Slot = slot; pdo->Function = function;
-    pdo->Legacy = legacyBus(bus) || isHidden(bus, slot, function);
+    pdo->Legacy = route(bus, slot, function) == WH_ROUTE_MECH1;
     pdo->Interface = pdo->Legacy ? Isa : PCIBus;
     WhCopy(pdo->Config, config, 256);
     pdo->Driver = driver;
@@ -1594,12 +1688,40 @@ static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG functi
     device->Flags &= ~DO_DEVICE_INITIALIZING;
     RtlInitUnicodeString(&l, link);
     IoCreateSymbolicLink(&l, &n);
-    node = WhNodeCreate(NULL, device, pdo);
-    if (!node) { IoDeleteDevice(device); return STATUS_INSUFFICIENT_RESOURCES; }
-    pdo->Node = node;
-    pdos[pdoCount++] = device;
     *out = device;
     return STATUS_SUCCESS;
+}
+
+/* A PDO of the walk's or of a WINUSB device's: its object and its node, at
+ * the root of the tree, made at once. */
+static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config, PDEVICE_OBJECT *out)
+{
+    PDEVICE_OBJECT device;
+    WH_PDO *pdo;
+    WH_NODE *node;
+    NTSTATUS status;
+    KIRQL old;
+    LONG index;
+    KeAcquireSpinLock(&publicationLock, &old);
+    index = reserveEntry(locationOf(bus, slot, function));
+    KeReleaseSpinLock(&publicationLock, old);
+    if (index < 0) return STATUS_INSUFFICIENT_RESOURCES;
+    status = createPdoObject(driver, bus, slot, function, config, (ULONG)index, &device);
+    if (NT_SUCCESS(status)) {
+        pdo = device->DeviceExtension;
+        node = WhNodeCreate(NULL, device, pdo);
+        if (!node) { IoDeleteDevice(device); status = STATUS_INSUFFICIENT_RESOURCES; }
+        else {
+            pdo->Node = node;
+            pdo->Pub.HaveNode = 1;             /* a node for the host's life: never taken by a publication */
+        }
+    }
+    KeAcquireSpinLock(&publicationLock, &old);
+    reserved[index] = FALSE;
+    if (NT_SUCCESS(status)) pdos[index] = device;
+    KeReleaseSpinLock(&publicationLock, old);
+    if (NT_SUCCESS(status)) *out = device;
+    return status;
 }
 
 /* The host PDO's node takes the IDs, texts and key the PDO has. */
@@ -1627,7 +1749,7 @@ static NTSTATUS startStack(WH_PDO *pdo)
     if (n->Function && n->Function != pdo->Driver)
         WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
     status = WhNodeStart(n, pdo->Raw, pdo->Translated);
-    if (NT_SUCCESS(status)) pdo->Started = TRUE;
+    if (NT_SUCCESS(status)) setStarted(pdo, TRUE);
     return status;
 }
 
@@ -1684,7 +1806,7 @@ static WH_U32 walkRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, 
     (void)context;
     if (configRead(bus, slot, function, &value, offset, 4) < 4) value = 0xffffffffUL;
     if (!offset && ((value & 0xffff) == 0xffff || !(value & 0xffff)) && !legacyConfig && mech1Works &&
-        !legacyBus(bus) && hiddenCount < sizeof(hidden) / sizeof(hidden[0])) {
+        route(bus, slot, function) == WH_ROUTE_HAL && hiddenCount < sizeof(hidden) / sizeof(hidden[0])) {
         ULONG raw = mech1(0x80000000UL | (bus << 16) | (slot << 11) | (function << 8), 0, FALSE);
         if ((raw & 0xffff) != 0xffff && (raw & 0xffff)) {
             hidden[hiddenCount++] = (bus << 8) | (slot << 3) | function;
@@ -1710,7 +1832,7 @@ static WH_DRIVER *pciDriver(WH_PDO *probe)
         for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
             for (d = WhDrivers; d; d = d->Next) {
                 PCWSTR p;
-                if (!d->HardwareIds) continue;
+                if (!d->Ready || !d->HardwareIds) continue;
                 for (p = d->HardwareIds; *p; p += WhWcsLen(p) + 1)
                     if (WhIdEqual((const WH_WCHAR *)p, (const WH_WCHAR *)id)) break;
                 if (!*p) continue;
@@ -1720,15 +1842,52 @@ static WH_DRIVER *pciDriver(WH_PDO *probe)
     return filter;
 }
 
+/* The walk's PDOs, started once the walk is done (design record 0037,
+ * section 3.7). */
+static WH_PDO *walkMade[WH_MAX_PDOS];
+static ULONG walkMadeCount;
+/* The first walk's inventory, each entry's first 64 bytes of configuration
+ * as the walk read them (its IDs); later starts match new drivers against it
+ * and walk nothing (record 0037, section 3.7). */
+static WH_INV inventory;
+static UCHAR inventoryConfig[WH_INV_MAX][64];
+static BOOLEAN walkDone;
+
+static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function, PUCHAR config);
+
 static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
 {
-    WH_SCAN *scan = context;
     UCHAR config[256];
+    WH_U32 entry;
+    if (configRead(bus, slot, function, config, 0, 256) < 64) return;
+    entry = WhInvAdd(&inventory, locationOf(bus, slot, function), config[0x0e], config[0x19]);
+    if (entry == WH_INV_ROOT) WhLog("host: PCI %u:%u.%u: the inventory is full, not matched again later\n", bus, slot, function);
+    else WhCopy(inventoryConfig[entry], config, 64);
+    if ((config[0x0e] & 0x7f) == 1 || (config[0x0e] & 0x7f) == 2) {
+        /* Every bridge, whether or not a driver names it: its range reaches
+         * the buses numbered after the walk (W2, record 0037, section 3.6).
+         * The walk runs again at each request of the boot provider (record
+         * 0035), so a bridge already in the table is not added twice. */
+        WH_U32 location = locationOf(bus, slot, function);
+        ULONG i;
+        for (i = 0; i < bridgeCount && bridges[i] != location; ++i)
+            ;
+        if (i < bridgeCount)
+            ;
+        else if (bridgeCount < WH_MAX_BRIDGES) bridges[bridgeCount++] = location;
+        else WhLog("host: PCI %u:%u.%u: more than %u bridges, its range not followed\n", bus, slot, function, WH_MAX_BRIDGES);
+    }
+    takeFunction(context, bus, slot, function, config);
+}
+
+/* A function the walk found, or the inventory holds: its driver chosen,
+ * its PDO, node and resources made, its start left to the caller. */
+static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function, PUCHAR config)
+{
     WH_PDO probe;
     WH_DRIVER *driver;
     PDEVICE_OBJECT device;
     NTSTATUS status;
-    if (configRead(bus, slot, function, config, 0, 256) < 64) return;
     WhCopy(probe.Config, config, 256);
     buildIds(&probe);
     driver = pciDriver(&probe);
@@ -1749,10 +1908,64 @@ static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
     if (NT_SUCCESS(status)) {
         WH_PDO *pdo = WhPdoFromDevice(device);
         nodeFromPdo(pdo);
-        status = startStack(pdo);
+        /* Its resources now, the HAL's assignment and the sizing among them;
+         * its start after the walk, so that no driver starts while the walk
+         * still reads below a port (record 0037, section 3.7). */
+        status = assignResources(pdo);
+        if (!NT_SUCCESS(status)) pdo->Node->State = WH_NODE_FAILED;
+        else if (walkMadeCount < WH_MAX_PDOS) walkMade[walkMadeCount++] = pdo;
     }
-    if (NT_SUCCESS(status)) ++scan->Found;
-    else if (NT_SUCCESS(driver->Status)) driver->Status = status;
+    if (!NT_SUCCESS(status) && NT_SUCCESS(driver->Status)) driver->Status = status;
+}
+
+/* Whether a bridge of the inventory has a hosted driver running on it: its
+ * host PDO with a stack attached. */
+static int bridgeDriven(void *context, WH_U32 location)
+{
+    BOOLEAN isReservation;
+    LONG index;
+    KIRQL old;
+    int driven = 0;
+    (void)context;
+    KeAcquireSpinLock(&publicationLock, &old);
+    index = entryAt(location, &isReservation);
+    if (index >= 0 && !isReservation) driven = pdos[index]->AttachedDevice != NULL;
+    KeReleaseSpinLock(&publicationLock, old);
+    return driven;
+}
+
+/* A later start (the boot provider's request, record 0035): the new
+ * drivers matched against the first walk's inventory by the IDs read then;
+ * no bus is walked again, and nothing below a bridge with a hosted driver
+ * running on it is read, sized or assigned (record 0037, section 3.7). */
+static void matchInventory(WH_SCAN *scan)
+{
+    WH_U32 i;
+    for (i = 0; i < inventory.Count; ++i) {
+        WH_U32 location = inventory.Entry[i].Location, bus = location >> 8, slot = (location >> 3) & 31, function = location & 7;
+        UCHAR config[256];
+        WH_PDO *probe;
+        WH_DRIVER *driver;
+        if (claimed(bus, slot, function)) continue;
+        probe = WhAlloc(NonPagedPool, sizeof(*probe));
+        if (!probe) { WhLog("host: PCI %u:%u.%u: no memory to match it\n", bus, slot, function); continue; }
+        WhZero(probe, sizeof(*probe));
+        WhCopy(probe->Config, inventoryConfig[i], 64);
+        buildIds(probe);
+        driver = pciDriver(probe);
+        WhFree(probe);
+        if (!driver) continue;
+        if (!WhInvMayConfigure(&inventory, i, bridgeDriven, NULL)) {
+            WhLog("host: PCI %u:%u.%u: %S names it, but it lies behind a bridge with a driver running: left to that driver\n",
+                  bus, slot, function, driver->Service);
+            continue;
+        }
+        if (configRead(bus, slot, function, config, 0, 256) < 64 || RtlCompareMemory(config, inventoryConfig[i], 4) != 4) {
+            WhLog("host: PCI %u:%u.%u: not the function the walk found there\n", bus, slot, function);
+            continue;
+        }
+        takeFunction(scan, bus, slot, function, config);
+    }
 }
 
 /* Every bus the HAL has a handler for is a root of the walk, and every bus
@@ -1764,26 +1977,51 @@ NTSTATUS WhPnpStartAll(void)
     WH_PCI_WALK *walk = &pciWalk;
     WH_SCAN scan;
     WH_DRIVER *d;
-    ULONG bus, functions;
+    ULONG bus, functions, i;
     BOOLEAN any = FALSE;
     probeConfig();
-    for (d = WhDrivers; d; d = d->Next) { d->Status = STATUS_SUCCESS; if (d->HardwareIds) any = TRUE; }
+    /* A driver whose entry point failed keeps its status (record 0035). */
+    for (d = WhDrivers; d; d = d->Next) { if (d->Ready) d->Status = STATUS_SUCCESS; if (d->Ready && d->HardwareIds) any = TRUE; }
     if (!any) return STATUS_SUCCESS;
     if (legacyConfig && *processorCount != 1) {
         WhLog("host: no PCI handler on a multiprocessor HAL: PCI not scanned\n");
         return STATUS_NOT_SUPPORTED;
     }
     WhWinUsbRead(&scan.WinUsb);
+    walkWinUsb = scan.WinUsb;
     scan.Found = 0;
-    for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
-        ULONG id = 0;
-        if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
-    }
+    if (!walkDone)
+        for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
+            ULONG id = 0;
+            if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
+        }
     WhPnpLock();
-    functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
+    walkMadeCount = 0;
+    if (!walkDone) {
+        for (i = 0; i < walk->Count; ++i) WhInvRoot(&inventory, walk->Order[i]);   /* the buses it begins from */
+        functions = WhPciWalk(walk, walkRead, NULL, walkVisit, &scan);
+        walkDone = TRUE;
+    } else {
+        /* After the first walk the host walks no more (record 0037). */
+        functions = inventory.Count;
+        matchInventory(&scan);
+    }
+    /* The starts, in the walk's order, once nothing more is walked. */
+    for (i = 0; i < walkMadeCount; ++i) {
+        WH_PDO *pdo = walkMade[i];
+        WH_NODE *n = pdo->Node;
+        NTSTATUS status;
+        WhNodeChooseDrivers(n);
+        if (n->Function && n->Function != pdo->Driver)
+            WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
+        status = WhNodeStart(n, pdo->Raw, pdo->Translated);
+        if (NT_SUCCESS(status)) { setStarted(pdo, TRUE); ++scan.Found; }
+        else if (NT_SUCCESS(pdo->Driver->Status)) pdo->Driver->Status = status;
+    }
     WhPnpRun();
     WhPnpUnlock();
-    WhLog("host: PCI walk: %u bus(es), %u function(s), %u stack(s) started\n", walk->Count, functions, scan.Found);
+    WhLog("host: PCI walk: %u bus(es), %u function(s), %u bridge(s), %u stack(s) started\n", walk->Count, functions,
+          bridgeCount, scan.Found);
     return scan.Found ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
 }
 
@@ -1795,8 +2033,9 @@ static BOOLEAN pciLegacyCall(BUS_DATA_TYPE type, ULONG bus, ULONG slot)
 {
     PCI_SLOT_NUMBER s;
     s.u.AsULONG = slot;
-    return type == PCIConfiguration && bus < 256 && walked(bus) && mech1Works &&
-           (legacyBus(bus) || isHidden(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber));
+    /* The one route rule (design record 0037, section 3.6): a walked bus the
+     * HAL does not handle, or one a walked bridge forwards now. */
+    return type == PCIConfiguration && route(bus, s.u.bits.DeviceNumber, s.u.bits.FunctionNumber) == WH_ROUTE_MECH1;
 }
 
 /* HalGetBusData(ByOffset) and HalSetBusData(ByOffset) for hosted drivers:
@@ -1854,4 +2093,377 @@ ULONG NTAPI WhHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, P
 ULONG NTAPI WhHalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG length)
 {
     return WhHalSetBusDataByOffset(type, bus, slot, buffer, 0, length);
+}
+
+/* ------------------------------------------------ published PCI functions */
+
+/* A function a bridge's filter places behind it and hands the host (design
+ * record 0037; the requests in ../include/wkpcipub.h). The rules that decide
+ * are htree.c's, host-tested; here they are applied under the publication
+ * lock, and the device tree's part is left to the PnP work. */
+
+BOOLEAN WhPubPending(void)
+{
+    return *(volatile WH_U32 *)&pubQueued != 0;
+}
+
+/* The location's configuration space one dword at a time, for WhPubBars. */
+static int pubRead(void *context, WH_U32 offset, WH_U32 *value)
+{
+    ULONG *at = context, v = 0;
+    if (configRead(at[0], at[1], at[2], &v, offset, 4) < 4) return 0;
+    *value = v;
+    return 1;
+}
+
+static int pubWrite(void *context, WH_U32 offset, WH_U32 value)
+{
+    ULONG *at = context, v = value;
+    return configWrite(at[0], at[1], at[2], &v, offset, 4) == 4;
+}
+
+/* The raw list of a published function: one memory descriptor per memory
+ * BAR, and no interrupt (record 0037, section 3.3, question 402). */
+static PCM_RESOURCE_LIST barList(ULONG bus, const WH_PUB_BAR *bars, ULONG count)
+{
+    ULONG bytes = sizeof(CM_RESOURCE_LIST) + 6 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR), i;
+    PCM_RESOURCE_LIST raw = ExAllocatePool(PagedPool, bytes);
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR d;
+    if (!raw) return NULL;
+    WhZero(raw, bytes);
+    raw->Count = 1;
+    raw->List[0].InterfaceType = PCIBus;
+    raw->List[0].BusNumber = bus;
+    raw->List[0].PartialResourceList.Version = 1;
+    raw->List[0].PartialResourceList.Revision = 1;
+    d = raw->List[0].PartialResourceList.PartialDescriptors;
+    for (i = 0; i < count; ++i) {
+        d[i].Type = CmResourceTypeMemory;
+        d[i].ShareDisposition = CmResourceShareDeviceExclusive;
+        d[i].Flags = CM_RESOURCE_MEMORY_READ_WRITE;
+        d[i].u.Memory.Start.QuadPart = bars[i].Base;
+        d[i].u.Memory.Length = bars[i].Length;
+    }
+    raw->List[0].PartialResourceList.Count = count;
+    return raw;
+}
+
+/* The state a query answers for the entry at index (-1: none); the
+ * publication lock is held. */
+static ULONG stateAt(LONG index, BOOLEAN isReservation)
+{
+    WH_PUB_ENTRY preparing;
+    if (index < 0) return WhPubState(NULL);
+    if (isReservation) {
+        WhZero(&preparing, sizeof(preparing));
+        preparing.Queue = WH_PUB_QUEUE_PREPARING;
+        return WhPubState(&preparing);
+    }
+    return WhPubState(&((WH_PDO *)pdos[index]->DeviceExtension)->Pub);
+}
+
+static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
+{
+    ULONG at[3], key = locationOf(r->Bus, r->Device, r->Function), why, count = 0, bytes = 0, numbers, flags, got;
+    WH_PUB_FACTS f;
+    WH_PUB_CONFIG config;
+    WH_PUB_BAR bars[6];
+    WH_PDO *probe, *pdo = NULL;
+    WH_DRIVER *driver = NULL;
+    PCM_RESOURCE_LIST raw = NULL, newRaw = NULL, newCooked = NULL, oldRaw = NULL, oldCooked = NULL;
+    PDEVICE_OBJECT device = NULL;
+    BOOLEAN isReservation = FALSE, fresh = FALSE, committed = FALSE;
+    LONG index = -1;
+    KIRQL old;
+    at[0] = r->Bus; at[1] = r->Device; at[2] = r->Function;
+    probe = WhAlloc(NonPagedPool, sizeof(*probe));
+    if (!probe) {
+        /* Refused before anything is reserved: the state as it is. */
+        KeAcquireSpinLock(&publicationLock, &old);
+        index = entryAt(key, &isReservation);
+        r->State = stateAt(index, isReservation);
+        KeReleaseSpinLock(&publicationLock, old);
+        return WK_PCIPUB_WHY_NO_PDO;
+    }
+    WhZero(probe, sizeof(*probe));
+    WhZero(&f, sizeof(f));
+    /* Check 1: the bridge (its Started under the lock) and the range. */
+    KeAcquireSpinLock(&publicationLock, &old);
+    f.BridgeStarted = bridge->Started;
+    KeReleaseSpinLock(&publicationLock, old);
+    numbers = bridgeRead(NULL, bridge->Bus, bridge->Slot, bridge->Function, 0x18);
+    f.BridgeBus = bridge->Bus;
+    f.Secondary = numbers == 0xffffffffUL ? 0 : (numbers >> 8) & 0xff;
+    f.Subordinate = numbers == 0xffffffffUL ? 0 : (numbers >> 16) & 0xff;
+    why = WhPubCheckBridge(&f, r->Bus);
+    /* Check 2, and step (i): the location reserved, so that no second
+     * request takes it while this one reads and sizes. */
+    if (!why) {
+        KeAcquireSpinLock(&publicationLock, &old);
+        index = entryAt(key, &isReservation);
+        if (index >= 0 && isReservation) why = WK_PCIPUB_WHY_BUSY;
+        else if (index >= 0) {
+            pdo = pdos[index]->DeviceExtension;
+            why = pdo->Self->AttachedDevice ? WK_PCIPUB_WHY_BUSY : WhPubStep(&pdo->Pub, WH_PUB_RESERVE, &pubQueued);
+        } else {
+            index = reserveEntry(key);
+            if (index < 0) why = WK_PCIPUB_WHY_NO_PDO;
+            else fresh = TRUE;
+        }
+        KeReleaseSpinLock(&publicationLock, old);
+        if (why) { pdo = NULL; index = -1; fresh = FALSE; }
+    }
+    /* Checks 3 to 7, on what the function reads now. */
+    if (!why) {
+        got = configRead(r->Bus, r->Device, r->Function, probe->Config, 0, 256);
+        if (got < 64) f.Dword0 = 0xffffffffUL;
+        else {
+            WhCopy(&f.Dword0, probe->Config, 4);
+            f.Header = probe->Config[0x0e];
+            f.Command = probe->Config[4] | (ULONG)probe->Config[5] << 8;
+            buildIds(probe);
+            driver = pciDriver(probe);
+            f.HaveDriver = driver != NULL;
+            f.WinUsbTakes = WhWinUsbTakes(&walkWinUsb, probe->Config[0] | (ULONG)probe->Config[1] << 8,
+                                          probe->Config[2] | (ULONG)probe->Config[3] << 8,
+                                          (ULONG)probe->Config[0x0b] << 16 | (ULONG)probe->Config[0x0a] << 8 | probe->Config[0x09]);
+        }
+        why = WhPubCheck(&f, r->Bus, r->Identity);
+        /* A function that answers but not with its whole configuration
+         * space is not cached half read (record 0037, section 3.4). */
+        if (!why && got < 256) why = WK_PCIPUB_WHY_CONFIG;
+    }
+    /* Check 8, the BARs, with interrupts masked as the walk sizes. */
+    if (!why) {
+        config.Read = pubRead;
+        config.Write = pubWrite;
+        config.Context = at;
+        flags = WkCcSaveDisable();
+        why = WhPubBars(&config, bars, &count);
+        WkCcRestore(flags);
+        if (why) WhLog("host: PCI %u:%u.%u: BAR %u refused (%u)\n", r->Bus, r->Device, r->Function,
+                       WK_PCIPUB_BAR_OF(why), WK_PCIPUB_WHY_OF(why));
+    }
+    /* Step (ii): the lists and the object, outside the lock. */
+    if (!why) {
+        raw = barList(r->Bus, bars, count);
+        if (!raw) why = WK_PCIPUB_WHY_NO_PDO;
+    }
+    if (!why && fresh) {
+        if (!NT_SUCCESS(createPdoObject(driver, r->Bus, r->Device, r->Function, probe->Config, (ULONG)index, &device)))
+            why = WK_PCIPUB_WHY_NO_PDO;
+        else pdo = device->DeviceExtension;
+    }
+    if (!why) {
+        /* A PDO taken again is refreshed: what it keeps is its object, name,
+         * link, index, location and key (record 0037, section 3.4). No reader
+         * of it is left: its node's last reference is gone. */
+        if (!fresh) {
+            WhCopy(pdo->Config, probe->Config, 256);
+            buildIds(pdo);
+            pdo->Driver = driver;
+            pdo->Legacy = route(r->Bus, r->Device, r->Function) == WH_ROUTE_MECH1;
+            pdo->Interface = pdo->Legacy ? Isa : PCIBus;
+            pdo->Power = PowerDeviceD0;
+            pdo->Interfaces = 0;
+            pdo->AddRegId[0] = 0;
+            setStarted(pdo, FALSE);
+        }
+        WhPubKeyName(r->Bus, r->Device, r->Function, (WH_WCHAR *)pdo->InstanceId, 16);
+        if (!NT_SUCCESS(translateInto(pdo, raw, &newRaw, &newCooked, &bytes))) why = WK_PCIPUB_WHY_NO_PDO;
+    }
+    if (why && device) {
+        /* A new object whose publication failed goes, so that failures leave
+         * no entry behind; its reservation is held until it has. */
+        UNICODE_STRING link;
+        RtlInitUnicodeString(&link, pdo->Link);
+        IoDeleteSymbolicLink(&link);
+        IoDeleteDevice(device);
+        device = NULL;
+        pdo = NULL;
+    }
+    /* Step (iii): the commit, or the reservation taken back. */
+    KeAcquireSpinLock(&publicationLock, &old);
+    if (fresh) {
+        reserved[index] = FALSE;
+        if (device) {
+            pdos[index] = device;
+            pdo->Pub.Queue = WH_PUB_QUEUE_PREPARING;
+        }
+    }
+    if (!why) {
+        oldRaw = pdo->Raw;
+        oldCooked = pdo->Translated;
+        pdo->Raw = newRaw;
+        pdo->Translated = newCooked;
+        pdo->ResourceBytes = bytes;
+        pdo->Bridge = bridge;
+        WhPubStep(&pdo->Pub, WH_PUB_COMMIT, &pubQueued);
+        committed = TRUE;
+    } else if (pdo && !fresh) WhPubStep(&pdo->Pub, WH_PUB_CANCEL, &pubQueued);
+    {
+        BOOLEAN res;
+        LONG now = entryAt(key, &res);
+        r->State = stateAt(now, res);
+    }
+    KeReleaseSpinLock(&publicationLock, old);
+    if (!committed) {
+        if (newRaw) ExFreePool(newRaw);
+        if (newCooked) ExFreePool(newCooked);
+    }
+    if (oldRaw) ExFreePool(oldRaw);
+    if (oldCooked) ExFreePool(oldCooked);
+    if (raw) ExFreePool(raw);
+    WhFree(probe);
+    if (committed) {
+        WhLog("host: PCI %u:%u.%u published behind %u:%u.%u: %u memory BAR(s), %S\n", r->Bus, r->Device, r->Function,
+              bridge->Bus, bridge->Slot, bridge->Function, count, driver->Service);
+        WhPnpKick();
+    }
+    return why;
+}
+
+static ULONG withdraw(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
+{
+    ULONG key = locationOf(r->Bus, r->Device, r->Function), why;
+    WH_U32 before;
+    BOOLEAN isReservation = FALSE;
+    LONG index;
+    KIRQL old;
+    KeAcquireSpinLock(&publicationLock, &old);
+    before = pubQueued;
+    index = entryAt(key, &isReservation);
+    if (index < 0) why = WK_PCIPUB_WHY_NOT_PUBLISHED;
+    else if (isReservation) why = WK_PCIPUB_WHY_BUSY;
+    else {
+        WH_PDO *pdo = pdos[index]->DeviceExtension;
+        /* Only what this bridge published is its to take back. */
+        why = pdo->Pub.Published && pdo->Bridge != bridge ? WK_PCIPUB_WHY_NOT_PUBLISHED
+                                                          : WhPubStep(&pdo->Pub, WH_PUB_WITHDRAW, &pubQueued);
+    }
+    r->State = stateAt(index, isReservation);
+    KeReleaseSpinLock(&publicationLock, old);
+    if (!why) WhLog("host: PCI %u:%u.%u withdrawn (state %u)\n", r->Bus, r->Device, r->Function, r->State);
+    if (pubQueued != before) WhPnpKick();
+    return why;
+}
+
+static ULONG query(WK_PCI_PUBLICATION *r)
+{
+    BOOLEAN isReservation = FALSE;
+    LONG index;
+    KIRQL old;
+    KeAcquireSpinLock(&publicationLock, &old);
+    index = entryAt(locationOf(r->Bus, r->Device, r->Function), &isReservation);
+    r->State = stateAt(index, isReservation);
+    KeReleaseSpinLock(&publicationLock, old);
+    return 0;
+}
+
+/* From WhPdoDispatch, for IRP_MJ_INTERNAL_DEVICE_CONTROL on a PCI host PDO,
+ * at PASSIVE_LEVEL: a bridge's three requests; anything else answered as
+ * before. */
+NTSTATUS WhPubRequest(WH_PDO *bridge, PIO_STACK_LOCATION s)
+{
+    ULONG code = s->Parameters.DeviceIoControl.IoControlCode, length = s->Parameters.DeviceIoControl.InputBufferLength, why;
+    WK_PCI_PUBLICATION *r = s->Parameters.DeviceIoControl.Type3InputBuffer;
+    if (bridge->UsbId || (bridge->Config[0x0e] & 0x7f) != 1 ||
+        (code != WK_IOCTL_PCI_PUBLISH && code != WK_IOCTL_PCI_WITHDRAW && code != WK_IOCTL_PCI_QUERY))
+        return STATUS_INVALID_DEVICE_REQUEST;
+    why = WhPubLayout(r, length);
+    if (why) {
+        WhLog("host: PCI bridge %u:%u.%u: a publication request of the wrong layout\n", bridge->Bus, bridge->Slot, bridge->Function);
+        if (r && length == sizeof(*r)) { r->State = WhPubState(NULL); r->Reason = why; }
+        return (NTSTATUS)WhPubStatus(why);
+    }
+    r->Reason = 0;
+    if (code == WK_IOCTL_PCI_PUBLISH) why = publish(bridge, r);
+    else if (code == WK_IOCTL_PCI_WITHDRAW) why = withdraw(bridge, r);
+    else why = query(r);
+    if (why && WK_PCIPUB_WHY_OF(why) < WK_PCIPUB_WHY_BAR_READBACK)
+        WhLog("host: PCI %u:%u.%u: request %x refused (%u)\n", r->Bus, r->Device, r->Function, code, why);
+    r->Reason = why;
+    return why ? (NTSTATUS)WhPubStatus(why) : STATUS_SUCCESS;
+}
+
+/* A taken publication: its node made under its bridge's and started, the
+ * start's commit under the lock (record 0037, section 3.1). The PnP lock is
+ * held, so the bridge's node's state is exact. */
+static void runPublication(WH_PDO *pdo)
+{
+    WH_NODE *bridgeNode = pdo->Bridge->Node, *n = NULL;
+    BOOLEAN start;
+    KIRQL old;
+    if (bridgeNode && bridgeNode->State == WH_NODE_STARTED) n = WhNodeCreate(bridgeNode, pdo->Self, pdo);
+    if (!n) {
+        KeAcquireSpinLock(&publicationLock, &old);
+        WhPubStep(&pdo->Pub, WH_PUB_DROP, &pubQueued);
+        KeReleaseSpinLock(&publicationLock, old);
+        WhLog("host: PCI %u:%u.%u: its bridge's node is not started, or no node: publication dropped\n",
+              pdo->Bus, pdo->Slot, pdo->Function);
+        return;
+    }
+    KeAcquireSpinLock(&publicationLock, &old);
+    pdo->Node = n;
+    WhPubStep(&pdo->Pub, WH_PUB_INSTALL, &pubQueued);
+    start = pdo->Pub.Queue != WH_PUB_QUEUE_WITHDRAW;
+    KeReleaseSpinLock(&publicationLock, old);
+    nodeFromPdo(pdo);
+    WhLog("host: node %u: PCI %u:%u.%u under node %u%s\n", n->Number, pdo->Bus, pdo->Slot, pdo->Function,
+          bridgeNode->Number, start ? "" : ", withdrawn before its start");
+    if (!start) return;
+    WhNodeChooseDrivers(n);
+    WhNodeStart(n, pdo->Raw, pdo->Translated);
+}
+
+/* From WhPnpRun, the PnP lock held: every queued publication and
+ * withdrawal, one at a time, the queue looked at again after each, so that a
+ * withdrawal queued during a start is run in this pass. */
+void WhPubRun(void)
+{
+    for (;;) {
+        WH_PDO *pdo = NULL;
+        WH_NODE *departing = NULL;
+        BOOLEAN publishing = FALSE;
+        ULONG i;
+        KIRQL old;
+        KeAcquireSpinLock(&publicationLock, &old);
+        for (i = 0; i < pdoCount && !pdo; ++i) {
+            WH_PDO *p;
+            if (!pdos[i]) continue;
+            p = pdos[i]->DeviceExtension;
+            if (p->Pub.Queue == WH_PUB_QUEUE_PUBLISH) {
+                WhPubStep(&p->Pub, WH_PUB_TAKE, &pubQueued);
+                pdo = p;
+                publishing = TRUE;
+            } else if (p->Pub.Queue == WH_PUB_QUEUE_WITHDRAW) {
+                WhPubStep(&p->Pub, WH_PUB_TAKE_WITHDRAW, &pubQueued);
+                pdo = p;
+                /* A node out of the tree already (its bridge removed) waits
+                 * only for its last reader: nothing to depart. Its free
+                 * takes this lock, so it cannot go while it is held. */
+                departing = p->Node && !p->Node->Gone ? p->Node : NULL;
+            }
+        }
+        KeReleaseSpinLock(&publicationLock, old);
+        if (!pdo) return;
+        if (publishing) runPublication(pdo);
+        else if (departing) {
+            WhLog("host: node %u: PCI %u:%u.%u withdrawn: departing\n", departing->Number, pdo->Bus, pdo->Slot, pdo->Function);
+            WhNodeDepart(departing);
+        }
+    }
+}
+
+/* From WhNodeRelease, at the node's last reference, up to DISPATCH_LEVEL:
+ * the published PDO free to take again (record 0037, section 3.1). */
+void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&publicationLock, &old);
+    if (pdo->Pub.Published && pdo->Node == node) {
+        pdo->Node = NULL;
+        WhPubStep(&pdo->Pub, WH_PUB_RELEASED, &pubQueued);
+    }
+    KeReleaseSpinLock(&publicationLock, old);
 }

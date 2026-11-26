@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Build the unaltered program test, then require every altered copy to fail.
+Run with --cc to choose GCC, and optional copy names to select cases.
+The original sources are never written.
+"""
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+SRC = Path(__file__).resolve().parent.parent
+UP = SRC / 'wpa/upstream/src'
+PROG = SRC / 'wpa/prog'
+CRYPTO = ['sha1.c', 'sha1-internal.c', 'sha1-pbkdf2.c', 'sha1-prf.c',
+          'md5.c', 'md5-internal.c', 'rc4.c', 'aes-internal.c',
+          'aes-internal-dec.c', 'aes-unwrap.c']
+DEFS = ['-DCONFIG_CRYPTO_INTERNAL', '-DINTERNAL_SHA1', '-DINTERNAL_MD5', '-DINTERNAL_AES']
+# Each replacement has one occurrence, to make a changed source fail closed.
+COPIES = [
+    ('passphrase-limit', 'ui', 'n <= 63', 'n <= 64'),
+    ('passphrase-short', 'ui', 'n >= 8', 'n >= 7'),
+    ('hex-computed', 'ui', 'if (kind == WKUI_KEY_HEX64) {', 'if (kind == WKUI_KEY_HEX64 && 0) {'),
+    ('pmk-twice', 'ui', 'rc = WkWpaPmk(key, ssid, ssidLength, pmk);', 'WkWpaPmk(key, ssid, ssidLength, pmk); rc = WkWpaPmk(key, ssid, ssidLength, pmk);'),
+    ('allow-terminate', 'ui', '"WKWPA_SELECT", "WKWPA_INFO", "EVENTS"', '"WKWPA_SELECT", "WKWPA_INFO", "EVENTS", "TERMINATE"'),
+    ('sae-only', 'ui', 'if (strstr(bracket, "SAE")) sae = 1;', 'if (strstr(bracket, "SAE")) return WKUI_SEC_WPA2;'),
+    ('transition', 'ui', 'if (strstr(bracket, "PSK")) return WKUI_SEC_WPA2;', 'if (strstr(bracket, "PSK") && !strstr(bracket, "SAE")) return WKUI_SEC_WPA2;'),
+    ('ring-slot', 'ui', 'ring->line[ring->last % WKUI_RING_COUNT]', 'ring->line[(ring->last+1) % WKUI_RING_COUNT]'),
+    ('ring-oldest', 'ui', 'ring->last - WKUI_RING_COUNT + 1', 'ring->last - WKUI_RING_COUNT + 2'),
+    ('ace-order', 'sd', 'mask, out->systemSid)', 'mask, out->adminsSid)'),
+    ('ace-flags', 'sd', '((unsigned char *)ace)[1] = inherit;\n    if (!ops->GetAce', '((unsigned char *)ace)[1] = 0;\n    if (!ops->GetAce'),
+    ('dacl-default', 'sd', 'out->sd, 1, out->acl, 0)', 'out->sd, 1, out->acl, 1)'),
+    ('sid-leak', 'sd', 'if (sd->systemSid) ops->FreeSid(sd->systemSid);', 'if (sd->systemSid) { }'),
+    ('wep-hex10', 'ui', 'n == 10 || n == 26', 'n == 26'),
+    ('duplicate-signal', 'ui', 'if (signal_rank(item.signal) > signal_rank(items[i].signal))', 'if (signal_rank(item.signal) < signal_rank(items[i].signal))'),
+    ('signal-rank', 'ui', 'return signal ? signal : -2147483647 - 1;', 'return signal;'),
+    ('ssid-hex', 'ui', 'i += 2;', 'i += 1;'),
+    ('wipe', 'ui', 'while (length--) *p++ = 0;', 'while (length--) *p++ = 1;'),
+    ('ssid-length', 'ui', 'if (n == WKUI_SSID_MAX)', 'if (n == WKUI_SSID_MAX-1)'),
+    ('automatic', 'ui', 'n->automatic ? 0 : 1', 'n->automatic ? 1 : 0'),
+    ('proto', 'ui', '? "WPA RSN" : "WPA"', '? "RSN" : "WPA"'),
+    ('status-connected', 'ui', 'status->state = WKUI_STATE_CONNECTED;', 'status->state = WKUI_STATE_CONNECTING;'),
+    ('failure-key', 'ui', '"reason=15"', '"reason=16"'),
+    ('events-number', 'ui', 'return decimal(command, &n) ? n : 0;', 'return decimal(command, &n) ? n+1 : 0;'),
+    ('sd-revision', 'sd', 'out->sd, WKSD_SD_REVISION)', 'out->sd, WKSD_ACL_REVISION)'),
+    ('acl-revision', 'sd', 'InitializeAcl(out->acl, size, WKSD_ACL_REVISION)', 'InitializeAcl(out->acl, size, WKSD_SD_REVISION)'),
+    ('acl-size', 'sd', 'size = 8 +', 'size = 12 +'),
+    ('acl-bound', 'sd', 'a > WKSD_ACL_BYTES-24', 'a > ~0UL'),
+]
+
+
+def run(cmd):
+    p = subprocess.run([str(a) for a in cmd], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def prepare(cc, work):
+    inc = ['-isystem', UP, '-isystem', UP / 'utils']
+    flags = DEFS + inc + ['-std=gnu99', '-O2']
+    native = os.name == 'nt'
+    if native:
+        # Native GCC can exercise the same crypto using dead-section removal;
+        # the Unix OS utilities are not needed by PBKDF2.
+        flags += ['-DCONFIG_NATIVE_WINDOWS', '-ffunction-sections', '-fdata-sections']
+    objs = []
+    sources = [UP / 'crypto' / f for f in CRYPTO]
+    sources += [UP / 'utils' / f for f in ['common.c', 'wpa_debug.c']]
+    if not native:
+        sources += [UP / 'utils/os_unix.c']
+    for i, source in enumerate(sources):
+        obj = work / ('crypto%d.o' % i)
+        rc, out = run([cc] + flags + ['-w', '-c', source, '-o', obj])
+        if rc:
+            raise RuntimeError(out)
+        objs.append(obj)
+    obj = work / 'test.o'
+    rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
+                                  '-Wall', '-Wextra', '-Werror', '-c', SRC / 'qa/wpaprog_test.c', '-o', obj])
+    if rc:
+        raise RuntimeError(out)
+    objs.append(obj)
+    return flags, objs
+
+
+def build_and_run(cc, work, flags, objs, ui, sd):
+    own = []
+    for name, source in [('ui', ui), ('sd', sd)]:
+        obj = work / (name + '.o')
+        rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
+                                    '-Wall', '-Wextra', '-Werror', '-c', source, '-o', obj])
+        if rc:
+            return None, out
+        own.append(obj)
+    exe = work / ('test.exe' if os.name == 'nt' else 'test')
+    link = ['-Wl,--gc-sections'] if os.name == 'nt' else []
+    rc, out = run([cc] + objs + own + link + ['-o', exe])
+    if rc:
+        return None, out
+    return run([exe])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--cc', default='gcc')
+    p.add_argument('--work-dir', help='keep build files in this directory')
+    p.add_argument('names', nargs='*')
+    args = p.parse_args()
+    unknown = set(args.names) - {c[0] for c in COPIES}
+    if unknown:
+        p.error('unknown copies: ' + ', '.join(sorted(unknown)))
+    ui = (PROG / 'wkwpaui.c').read_text(encoding='ascii')
+    sd = (PROG / 'wkwpasd.c').read_text(encoding='ascii')
+    if args.work_dir:
+        Path(args.work_dir).mkdir(parents=True, exist_ok=True)
+    context = contextlib.nullcontext(args.work_dir) if args.work_dir else tempfile.TemporaryDirectory()
+    with context as tmp:
+        work = Path(tmp)
+        try:
+            flags, objs = prepare(args.cc, work)
+        except RuntimeError as e:
+            print(e)
+            return 1
+        rc, out = build_and_run(args.cc, work, flags, objs, PROG / 'wkwpaui.c', PROG / 'wkwpasd.c')
+        print(out, end='')
+        if rc != 0:
+            print('The unaltered sources must build and pass first.')
+            return 1
+        caught = total = 0
+        for name, which, old, new in COPIES:
+            if args.names and name not in args.names:
+                continue
+            original = ui if which == 'ui' else sd
+            if original.count(old) != 1:
+                print(name + ': replacement must match exactly once')
+                return 1
+            altered = work / 'altered.c'
+            altered.write_text(original.replace(old, new), encoding='ascii', newline='\n')
+            rc, out = build_and_run(args.cc, work, flags, objs,
+                                    altered if which == 'ui' else PROG / 'wkwpaui.c',
+                                    altered if which == 'sd' else PROG / 'wkwpasd.c')
+            total += 1
+            if rc != 0:
+                caught += 1
+                print('caught ' + name + (' (build)' if rc is None else ' (test)'))
+            else:
+                print('SURVIVED ' + name)
+        print('%d of %d altered copies caught' % (caught, total))
+        return int(caught != total)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
