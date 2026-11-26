@@ -102,16 +102,35 @@ static SD_ENTRY *cache[BUCKETS];
 static u8 *copyOf(SD_ENTRY *e) { return (u8 *)e + HEADER_BYTES; }
 static SD_ENTRY *entryOf(const void *descriptor) { return (SD_ENTRY *)((u8 *)descriptor - HEADER_BYTES); }
 
-static u32 roundLong(u32 n) { return (n + 3) & ~3u; }
+/* The copy keeps the parts' offsets, so it holds padding and shared parts
+ * as they are: its length is the furthest end of a part, each offset from
+ * the descriptor's start (SECURITY_DESCRIPTOR_RELATIVE, the Windows 2000
+ * DDK's ntddk.h), checked against overflow before the part is read. */
+static int componentEnd(u32 offset, u32 bytes, u32 *length)
+{
+    u32 end;
+    if (offset > 0xffffffffu - bytes) return 0;
+    end = offset + bytes;
+    if (end > *length) *length = end;
+    return 1;
+}
 
 static u32 relativeLength(const u8 *sd)
 {
     const SD_RELATIVE *r = (const SD_RELATIVE *)sd;
-    u32 length = sizeof(SD_RELATIVE);
-    if (r->Owner) length += roundLong(8 + 4u * sd[r->Owner + 1]);
-    if (r->Group) length += roundLong(8 + 4u * sd[r->Group + 1]);
-    if ((r->Control & C_SE_DACL_PRESENT) && r->Dacl) length += roundLong((u32)(sd[r->Dacl + 2] | sd[r->Dacl + 3] << 8));
-    if ((r->Control & C_SE_SACL_PRESENT) && r->Sacl) length += roundLong((u32)(sd[r->Sacl + 2] | sd[r->Sacl + 3] << 8));
+    u32 length = sizeof(SD_RELATIVE), i;
+    u32 offsets[4];
+    offsets[0] = r->Owner; offsets[1] = r->Group;
+    offsets[2] = (r->Control & C_SE_DACL_PRESENT) ? r->Dacl : 0;
+    offsets[3] = (r->Control & C_SE_SACL_PRESENT) ? r->Sacl : 0;
+    for (i = 0; i < 4; ++i) {
+        u32 at = offsets[i], bytes;
+        if (!at) continue;
+        /* Check header arithmetic before reading a component's size. */
+        if (!componentEnd(at, 8, &length)) return 0;
+        bytes = i < 2 ? 8 + 4u * sd[at + 1] : (u32)(sd[at + 2] | sd[at + 3] << 8);
+        if (!componentEnd(at, bytes, &length)) return 0;
+    }
     return length;
 }
 
@@ -140,6 +159,7 @@ static s32 STD obLogSecurityDescriptor(const void *input, void **output, u32 ref
      * pageable, and nothing of it is read under the lock. */
     if (!(((const SD_RELATIVE *)in)->Control & C_SE_SELF_RELATIVE)) return C_BAD_PARAMETER;
     length = relativeLength(in);
+    if (!length || length > 0xffffffffu - HEADER_BYTES) return C_BAD_PARAMETER;
     fresh = WkSdAllocate((unsigned long)(HEADER_BYTES + length));
     if (!fresh) return C_NO_RESOURCES;
     for (i = 0; i < length; ++i) copyOf(fresh)[i] = in[i];

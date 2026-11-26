@@ -648,8 +648,8 @@ static void validators(void)
     rel[8] = 0;
     CHECK(validRel(rel, 76, 1) == 1 && validRel(rel, 76, 2) == 0);
     rel[8] = 32;
-    rel[16] = 0;                                            /* a present DACL at offset 0: refused (the gap named) */
-    CHECK(validRel(rel, 76, 0) == 0);
+    rel[16] = 0;                                            /* a present NULL DACL, also when required */
+    CHECK(validRel(rel, 76, 0) == 1 && validRel(rel, 76, 4) == 1);
     put16(rel + 2, 0x8000);                                 /* none: not required, whatever is asked */
     CHECK(validRel(rel, 76, 4) == 1);
     put16(rel + 2, 0x8004);
@@ -657,8 +657,8 @@ static void validators(void)
     rel[48] = 1;                                            /* a bad ACL */
     CHECK(validRel(rel, 76, 0) == 0);
     rel[48] = 2;
-    put16(rel + 2, 0x8014);                                 /* a SACL present at 0 */
-    CHECK(validRel(rel, 76, 0) == 0);
+    put16(rel + 2, 0x8014);                                 /* a present NULL SACL, also when required */
+    CHECK(validRel(rel, 76, 0) == 1 && validRel(rel, 76, 8) == 1);
     rel[12] = 48;                                           /* the DACL's bytes again, as the SACL */
     CHECK(validRel(rel, 76, 0) == 1);
 }
@@ -794,6 +794,39 @@ static void descriptorCache(void)
         CHECK(distinct && sdBlocks == 40);
         for (i = 0; i < 40; ++i) obDeref(outs[i], 2);
         CHECK(sdBlocks == 0);
+    }
+    /* Offsets survive the copy: gaps, reordered ACLs/SIDs and shared SIDs.
+     * Free the source before inspecting every returned component. */
+    {
+        unsigned layout;
+        for (layout = 0; layout < 3; ++layout) {
+            uint8_t *input = calloc(1, 100), expected[100];
+            T_SDR *r = (T_SDR *)input;
+            uint32_t extent;
+            void *copy = NULL;
+            r->Revision = 1; r->Control = 0x8014;
+            r->Owner = 64; r->Group = layout == 2 ? 64 : 32;
+            r->Dacl = layout == 1 ? 20 : 80;
+            r->Sacl = layout == 1 ? 80 : 20;
+            sdMake(b, 18);
+            memcpy(input + r->Owner, b + 20, 12);
+            memcpy(input + r->Group, b + 20, 12);
+            aclHeader(input + r->Dacl, 2, 8, 0);
+            aclHeader(input + r->Sacl, 2, 8, 0);
+            extent = 88;
+            memcpy(expected, input, extent);
+            CHECK(obLog(input, &copy, 1) == 0 && copy);
+            free(input);
+            CHECK(!memcmp(copy, expected, extent));
+            CHECK(((uint8_t (*)(const void *, uint32_t, uint32_t))find("RtlValidRelativeSecurityDescriptor"))(copy, extent, 3) == 1);
+            obDeref(copy, 1);
+            CHECK(sdBlocks == 0);
+        }
+        /* Reject an overflowing component header without dereferencing it. */
+        sdMake(b, 18);
+        ((T_SDR *)b)->Owner = 0xfffffffcU;
+        CHECK(obLog(b, &outA, 1) == (int32_t)0xc000000d && sdBlocks == 0);
+        sdMake(b, 18);
     }
     /* Refused: an absolute descriptor; no memory, nothing linked. */
     memset(&absolute, 0, sizeof(absolute));

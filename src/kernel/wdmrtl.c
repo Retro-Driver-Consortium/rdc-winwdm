@@ -884,9 +884,7 @@ static s32 STD rSetDaclSecurityDescriptor(SD_ABSOLUTE *sd, u8 present, void *dac
  * refuse it anyway, the bound is checked first, which answers the same.
  * Not checked, as docs/testing/wdm-120-moderate-names.md found the
  * implementation read: the compound ACE and the object ACE types other than
- * the allowed and denied ones are taken as valid unread; a present DACL or
- * SACL at offset 0 of a self-relative descriptor (a null ACL) is refused, as
- * the implementation read refuses it, which may not be NT's answer; and a
+ * the allowed and denied ones are taken as valid unread; a
  * descriptor that cannot be read faults, where NT's routine catches the
  * fault and answers FALSE. */
 #define V_SID_REVISION 1
@@ -1015,12 +1013,15 @@ static u8 STD rValidRelativeSecurityDescriptor(const void *input, u32 length, u3
         return 0;
     }
     /* A DACL or SACL the caller requires and the descriptor lacks is not
-     * refused, as the implementation read notes of Windows. */
-    if (r->Control & SE_DACL_PRESENT) {
+     * refused, as the implementation read notes of Windows; a present one
+     * at offset 0 is a null ACL, which Microsoft's documentation of
+     * RtlSetDaclSecurityDescriptor allows, taken unread (the implementation
+     * read refuses it). */
+    if ((r->Control & SE_DACL_PRESENT) && r->Dacl) {
         if ((room = relativeRoom(r->Dacl, length, V_ACL_HEADER)) == 0) return 0;
         if (room < rd16(base + r->Dacl + 2) || !validAcl(base + r->Dacl)) return 0;
     }
-    if (r->Control & SE_SACL_PRESENT) {
+    if ((r->Control & SE_SACL_PRESENT) && r->Sacl) {
         if ((room = relativeRoom(r->Sacl, length, V_ACL_HEADER)) == 0) return 0;
         if (room < rd16(base + r->Sacl + 2) || !validAcl(base + r->Sacl)) return 0;
     }

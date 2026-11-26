@@ -387,7 +387,7 @@ NTOSKRNL.EXE,RtlUnicodeStringToAnsiString,exact,0005,,exact,"wdm120-surface.csv,
 NTOSKRNL.EXE,RtlUnicodeStringToInteger,exact,0005,,exact,0005,
 NTOSKRNL.EXE,RtlUnwind,exact,0007,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlUshortByteSwap,exact,0005,,exact,0005,
-NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,exact,wdm-120-s3.md,,exact,wdm-120-s3.md,
+NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,partial,wdm-120-s3.md,,partial,wdm-120-s3.md,option
 NTOSKRNL.EXE,RtlValidSecurityDescriptor,exact,wdm-120-s3.md,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlWriteRegistryValue,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlxAnsiStringToUnicodeSize,exact,0005,,exact,0005,
