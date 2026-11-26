@@ -2703,8 +2703,13 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
          * the devnodes CONFIGMG let go forgotten first. */
         for (other = nodes; other; other = other->Next)
             if (other->State != NODE_REMOVED && within(other, node)) other->Devnode = 0;
-        if (node->State != NODE_REMOVED)
-            plog("%s: removed with no handler of its own, %08lx", deviceId, runSync(REQUEST_REMOVE, node, 0));
+        if (node->State != NODE_REMOVED) {
+            NTSTATUS status = runSync(REQUEST_REMOVE, node, 0);
+            plog("%s: removed with no handler of its own, %08lx", deviceId, status);
+            /* Not served (no memory, or not within 10 s): left queued for
+             * the PnP thread, since no later removal could name it now. */
+            if (!NT_SUCCESS(status) && !shutdownBegun) queue(REQUEST_REMOVE, node);
+        }
     }
     gateRemoving = FALSE;
     plog("%s: removal asked through the gateway, CONFIGRET %lu", deviceId, result);

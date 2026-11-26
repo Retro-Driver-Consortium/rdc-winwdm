@@ -1125,8 +1125,10 @@ static void gatewayCalls(void)
  * for: a devnode with no handler of stage 2's), removed through the
  * gateway: CONFIGMG removes its devnode without CONFIG_REMOVE, and the
  * node goes with it, its PDO sent REMOVE_DEVICE, its devnode not removed
- * again, gone from the nodes (record 0029, section 3.6). */
-static void gatewayDriverless(void)
+ * again, gone from the nodes (record 0029, section 3.6). With failFirst
+ * the removal's synchronous request finds no memory and is left queued,
+ * the PDO removed once the PnP thread serves it. */
+static void gatewayDriverless(int failFirst)
 {
     WK_DEVNODE root, child;
     PDEVICE_OBJECT childPdo;
@@ -1158,7 +1160,11 @@ static void gatewayDriverless(void)
     CHECK(!dn(child)->Removed && subtreesRemoved == removedBefore && semaphoresOut == 0 && WkPnpGateNodes(NULL, 0) == n);
     /* The two calls made at appy time, the caller waiting meanwhile. */
     appyScheduled = appyServed = 0;
+    poolFails = 0;
+    if (failFirst) poolFailAt = 1;     /* runSync's record, the first allocation after CONFIGMG's removal */
     CHECK(WkPnpGateRemove(childId, &configRet) == STATUS_SUCCESS && configRet == WK_CR_SUCCESS);
+    CHECK(poolFails == failFirst && poolFailAt == 0);
+    if (failFirst) CHECK(ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 0);
     drain();
     CHECK(appyScheduled == 1 && appyServed == 1 && semaphoresOut == 0 && !appyHandler);
     CHECK(dn(child)->Removed && !dn(root)->Removed && subtreesRemoved == removedBefore + 1);
@@ -2083,7 +2089,8 @@ int main(void)
     removals[0] = 0;
     strcpy(removals, "cr");
     gatewayCalls();
-    gatewayDriverless();
+    gatewayDriverless(0);
+    gatewayDriverless(1);
     removals[0] = 0;
     strcpy(removals, "cr");
     /* The load check: an image that stores at FS:[0] is mapped and not run,
