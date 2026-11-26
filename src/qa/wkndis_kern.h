@@ -94,4 +94,24 @@ void kern_expire_timer(PKTIMER timer);
 /* What DbgPrint was given: the number of lines that contain text. */
 unsigned kern_logged(const char *text);
 
+/* The supplicant's door (record 0036, section 3.3): the privilege a user-mode
+ * caller holds (SeSinglePrivilegeCheck's answer, yes unless set), and its
+ * file objects and controls: a create, cleanup and close of a file object of
+ * a device, and a control sent on one, the output written into out and its
+ * Information in *information. kern_ioctl_start sends a control without
+ * waiting: kern_ioctl_done says whether it has completed, kern_ioctl_end
+ * waits for it and answers its status, kern_cancel cancels it. */
+void kern_set_privilege(int held);
+PFILE_OBJECT kern_file(void);
+NTSTATUS kern_open(PDEVICE_OBJECT device, PFILE_OBJECT file, KPROCESSOR_MODE mode);
+NTSTATUS kern_cleanup(PDEVICE_OBJECT device, PFILE_OBJECT file);
+NTSTATUS kern_close(PDEVICE_OBJECT device, PFILE_OBJECT file);
+PIRP kern_ioctl_start(PDEVICE_OBJECT device, PFILE_OBJECT file, ULONG code, const void *in, ULONG inLength,
+    ULONG outLength);
+int kern_ioctl_done(PIRP irp);
+NTSTATUS kern_ioctl_end(PIRP irp, void *out, ULONG outLength, ULONG_PTR *information);
+void kern_cancel(PIRP irp);
+NTSTATUS kern_ioctl(PDEVICE_OBJECT device, PFILE_OBJECT file, ULONG code, const void *in, ULONG inLength,
+    void *out, ULONG outLength, ULONG_PTR *information);
+
 #endif

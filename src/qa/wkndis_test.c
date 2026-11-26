@@ -6,6 +6,10 @@
  * check, a fault (memory freed is made unreadable), a deadlock or a wait
  * past a virtual minute.
  *
+ * The door scenarios read the supplicant's door (src/ndis/wkndwpa.c, design
+ * record 0036, section 3.3) over the same host, the fake miniport answering
+ * the 802.11 OIDs.
+ *
  * Usage: wkndis_test [seeds [scenario]]
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -16,6 +20,7 @@
 #include "wkndisabi.h"
 #include "ndispure.h"
 #include "wkndisif.h"
+#include "../include/wknwpaif.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -3247,6 +3252,840 @@ static void sMaxLevel(void *x)
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
+/* ------------------------------------------------------------ the supplicant's door (record 0036, section 3.3) */
+
+/* The fake miniport as an 802.11 adapter: it answers the door's queries,
+ * takes every set, and logs each key set and each frame given to it in one
+ * order, so that the send fence shows. Its sends pend while wifiPend is set,
+ * completed by the scenario. */
+#define T_OID_CURRENT   0x01010102UL
+#define T_OID_VENDOR    0x0001010DUL
+#define T_OID_BSSID     0x0D010101UL
+#define T_OID_SSID      0x0D010102UL
+#define T_OID_ADD_KEY   0x0D01011DUL
+#define T_OID_AUTH      0x0D010118UL
+#define T_EAPOL         0x888E
+static const unsigned char wifiAp[6] = { 0x00, 0x0C, 0x41, 0x11, 0x22, 0x33 };
+static char wifiLog[256];                /* 'F' a frame given, 'K' a key set given */
+static unsigned wifiLogged;
+static int wifiPend, wifiPendSets, wifiNotWireless, wifiAddressBusy;
+static ULONG wifiAuth;
+
+static void wifiNote(char c) { if (wifiLogged < sizeof(wifiLog) - 1) wifiLog[wifiLogged++] = c; }
+
+static NST wifiSend(MPA *a, WKN_PACKET *p)
+{
+    (void)a; (void)p;
+    wifiNote('F');
+    return wifiPend ? WKN_PENDING : WKN_SUCCESS;
+}
+
+static NST wifiRequest(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    static const char name[] = "Test 802.11 adapter";
+    if (!set) {
+        if (oid == T_OID_CURRENT && wifiAddressBusy) {
+            --wifiAddressBusy;
+            return WKN_RESOURCES;
+        }
+        if (oid == OID_PERMANENT || oid == T_OID_CURRENT) {
+            if (length < 6) return WKN_FAILURE;
+            memcpy(buffer, a->Conf.Mac, 6);
+            *done = 6;
+        } else if (oid == T_OID_VENDOR) {
+            ULONG n = length < sizeof(name) ? length : sizeof(name);
+            memcpy(buffer, name, n);
+            *done = n;
+        } else if (oid == T_OID_BSSID) {
+            if (wifiNotWireless) return WKN_NOT_SUPPORTED;
+            if (length < 6) return WKN_FAILURE;
+            memcpy(buffer, wifiAp, 6);
+            *done = 6;
+        } else if (oid == T_OID_AUTH) {
+            if (length < 4) return WKN_FAILURE;
+            memcpy(buffer, &wifiAuth, 4);
+            *done = 4;
+        } else {
+            return WKN_NOT_SUPPORTED;
+        }
+        return WKN_SUCCESS;
+    }
+    if (oid == T_OID_ADD_KEY) wifiNote('K');
+    if (oid == T_OID_AUTH && length >= 4) memcpy(&wifiAuth, buffer, 4);
+    *done = length;
+    return wifiPendSets && oid == T_OID_ADD_KEY ? WKN_PENDING : WKN_SUCCESS;
+}
+
+static void wifiDefaults(void)
+{
+    defaults();
+    conf.OnSend = wifiSend;
+    conf.OnRequest = wifiRequest;
+    wifiLogged = 0;
+    memset(wifiLog, 0, sizeof(wifiLog));
+    wifiPend = wifiPendSets = wifiNotWireless = wifiAddressBusy = 0;
+    wifiAuth = 0;
+}
+
+static PDEVICE_OBJECT doorDevice;
+
+/* A control, answered at once or waited for: its reply's Result. */
+static ULONG dctl(PFILE_OBJECT f, ULONG code, const void *in, ULONG inLength, void *out, ULONG outLength)
+{
+    ULONG_PTR info = 0;
+    NTSTATUS s = kern_ioctl(doorDevice, f, code, in, inLength, out, outLength, &info);
+    if (!NT_SUCCESS(s)) kern_fail("control %08lx failed %08x", (unsigned long)code, (unsigned)s);
+    KCHECK(info >= sizeof(WKN_WPA_REPLY));
+    return ((WKN_WPA_REPLY *)out)->Result;
+}
+
+static PFILE_OBJECT dopen(void)
+{
+    PFILE_OBJECT f = kern_file();
+    KCHECK(kern_open(doorDevice, f, UserMode) == STATUS_SUCCESS);
+    return f;
+}
+
+static void dclose(PFILE_OBJECT f)
+{
+    KCHECK(kern_cleanup(doorDevice, f) == STATUS_SUCCESS);
+    KCHECK(kern_close(doorDevice, f) == STATUS_SUCCESS);
+    KCHECK(f->FsContext == NULL);
+    free(f);
+}
+
+/* A session on adapter 0: the control handle in *control, the event handle
+ * in *events; its token. */
+static ULONG dsession(PFILE_OBJECT *control, PFILE_OBJECT *events)
+{
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY r;
+    WKN_WPA_ATTACH_REQUEST at;
+    WKN_WPA_REPLY ar;
+    *control = dopen();
+    *events = dopen();
+    o.Adapter = 0;
+    KCHECK(dctl(*control, WKN_WPA_OPEN, &o, sizeof(o), &r, sizeof(r)) == WKN_WPA_OK);
+    KCHECK(r.Token != 0 && !memcmp(r.Current, conf.Mac, 6) && !memcmp(r.Permanent, conf.Mac, 6));
+    at.Token = r.Token;
+    KCHECK(dctl(*events, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_OK && ar.Epoch == 1);
+    return r.Token;
+}
+
+typedef struct { WKN_WPA_OID_REQUEST H; unsigned char Data[64]; } DOID;
+typedef struct { WKN_WPA_OID_REPLY H; unsigned char Data[64]; } DOIDR;
+typedef struct { WKN_WPA_SEND_REQUEST H; unsigned char Frame[64]; } DSEND;
+typedef struct { WKN_WPA_EVENT H; unsigned char Data[WKN_WPA_MAX_FRAME]; } DEVENT;
+
+static ULONG dquery(PFILE_OBJECT f, ULONG epoch, ULONG oid, ULONG length, DOIDR *r)
+{
+    DOID q;
+    memset(&q, 0, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Oid = oid;
+    q.H.Length = length;
+    return dctl(f, WKN_WPA_QUERY, &q, sizeof(q.H), r, sizeof(r->H) + length);
+}
+
+static PIRP dsetStart(PFILE_OBJECT f, ULONG epoch, ULONG oid, unsigned char tag)
+{
+    DOID q;
+    memset(&q, tag, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Oid = oid;
+    q.H.Length = 32;
+    q.H.Reserved = 0;
+    return kern_ioctl_start(doorDevice, f, WKN_WPA_SET, &q, sizeof(q.H) + 32, sizeof(WKN_WPA_OID_REPLY));
+}
+
+static ULONG dsetEnd(PIRP irp, WKN_WPA_OID_REPLY *r)
+{
+    ULONG_PTR info;
+    KCHECK(kern_ioctl_end(irp, r, sizeof(*r), &info) == STATUS_SUCCESS && info >= sizeof(WKN_WPA_REPLY));
+    return r->Reply.Result;
+}
+
+/* An EAPOL frame from the adapter's address; its sequence in *sequence. */
+static ULONG dsend(PFILE_OBJECT f, ULONG epoch, unsigned char tag, ULONG *sequence)
+{
+    DSEND q;
+    WKN_WPA_SEND_REPLY r;
+    ULONG result;
+    memset(&q, tag, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Length = 60;
+    memcpy(q.Frame, wifiAp, 6);
+    memcpy(q.Frame + 6, conf.Mac, 6);
+    q.Frame[12] = 0x88;
+    q.Frame[13] = 0x8E;
+    result = dctl(f, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &r, sizeof(r));
+    if (sequence) *sequence = r.Sequence;
+    return result;
+}
+
+static ULONG dwait(PFILE_OBJECT events, DEVENT *e)
+{
+    return dctl(events, WKN_WPA_WAIT, NULL, 0, e, sizeof(*e));
+}
+
+/* Waits for the next event that is not "none", up to tries waits. */
+static ULONG dnext(PFILE_OBJECT events, DEVENT *e, unsigned tries)
+{
+    ULONG r = WKN_WPA_NONE;
+    while (tries-- && (r = dwait(events, e)) == WKN_WPA_NONE) ;
+    return r;
+}
+
+/* The miniport indicates a frame of this type and a status. */
+static void wifiIndicate(MPA *a, unsigned type, unsigned char tag)
+{
+    unsigned char f[60];
+    KIRQL old;
+    memset(f, tag, sizeof(f));
+    memcpy(f, conf.Mac, 6);
+    memcpy(f + 6, wifiAp, 6);
+    f[12] = (unsigned char)(type >> 8);
+    f[13] = (unsigned char)type;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))a->Block->EthRxIndicateHandler)(
+        a->Block->EthDB, NULL, (PCHAR)f, f, 14, f + 14, 46, 46);
+    KeLowerIrql(old);
+}
+
+static void wifiStatus(MPA *a, NST status, PVOID buffer, UINT length)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    ((void (*)(PVOID, NST, PVOID, UINT))a->Block->StatusHandler)(a->Handle, status, buffer, length);
+    ((void (*)(PVOID))a->Block->StatusCompleteHandler)(a->Handle);
+    KeLowerIrql(old);
+}
+
+static void wifiCompleteSend(MPA *a, NST status)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KCHECK(mpCompleteSend(a, status));
+    KeLowerIrql(old);
+}
+
+/* The door's device and link; List; a session; the controls passed and
+ * refused before the miniport; a frame sent and received beside the
+ * translator, which still gets every frame; a status; the handles closed;
+ * nothing left over. */
+static void sDoorBasic(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    PFILE_OBJECT f, control, events;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[2]; } list;
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY orp;
+    DOIDR qr;
+    DEVENT e;
+    ULONG seq, requests;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    KCHECK(doorDevice != NULL);
+    KCHECK(kern_link("\\DosDevices\\WKNWPA") && !strcmp(kern_link("\\DosDevices\\WKNWPA"), "\\Device\\WkNdisWpa"));
+    /* No adapter yet. */
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Total == 0 && list.H.Count == 0);
+    o.Adapter = 0;
+    KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_NO_ADAPTER);
+    dclose(f);
+    startAdapter(&r);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(list.H.Level == WKN_WPA_LEVEL && list.H.Total == 1 && list.H.Count == 1);
+    KCHECK(list.A[0].Number == 0 && list.A[0].Wireless == WKN_WPA_YES && list.A[0].Flags == 0);
+    KCHECK(!memcmp(list.A[0].Permanent, conf.Mac, 6) && !memcmp(list.A[0].Current, conf.Mac, 6));
+    KCHECK(!strcmp(list.A[0].Description, "Test 802.11 adapter"));
+    /* A list that holds no record still says how many. */
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list.H)) == WKN_WPA_OK && list.H.Total == 1 && list.H.Count == 0);
+    /* A control of a session on a handle with none. */
+    KCHECK(dquery(f, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NO_SESSION);
+    dclose(f);
+    dsession(&control, &events);
+    /* The adapter has a session: a second is refused. */
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_IN_USE);
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.A[0].Flags == WKN_WPA_ADAPTER_SESSION);
+    {
+        WKN_WPA_ATTACH_REQUEST at;
+        WKN_WPA_REPLY ar;
+        at.Token = 12345;
+        KCHECK(dctl(f, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_NO_SESSION);
+    }
+    dclose(f);
+    /* Passed and refused. */
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS && qr.H.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(qr.H.Done == 6 && !memcmp(qr.Data, wifiAp, 6) && qr.H.Reply.Epoch == 1);
+    requests = r.A->Requests;
+    KCHECK(dquery(control, 1, T_OID_ADD_KEY, 32, &qr) == WKN_WPA_REFUSED);     /* no key read back */
+    KCHECK(dquery(control, 1, OID_MULTICAST, 12, &qr) == WKN_WPA_REFUSED);
+    KCHECK(dquery(control, 1, OID_FILTER, 4, &qr) == WKN_WPA_REFUSED);
+    KCHECK(dquery(control, 2, T_OID_BSSID, 6, &qr) == WKN_WPA_EPOCH_ENDED);    /* not the session's epoch */
+    KCHECK(dquery(events, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WRONG_HANDLE);
+    KCHECK(r.A->Requests == requests);
+    {
+        WKN_WPA_OID_REPLY sr;
+        KCHECK(dsetEnd(dsetStart(control, 1, OID_MULTICAST, 1), &sr) == WKN_WPA_REFUSED);
+        KCHECK(dsetEnd(dsetStart(control, 1, T_OID_AUTH, 0), &sr) == WKN_WPA_NDIS && sr.Reply.NdisStatus == WKN_SUCCESS);
+        KCHECK(dquery(control, 1, T_OID_AUTH, 4, &qr) == WKN_WPA_NDIS && qr.H.Done == 4 && !memcmp(qr.Data, "\0\0\0\0", 4));
+    }
+    KCHECK(r.A->SetsOf[1] == 0 && r.A->SetsOf[0] == 0);
+    /* A frame out, and its checks. */
+    KCHECK(dsend(control, 1, 0x31, &seq) == WKN_WPA_OK && seq == 1);
+    KCHECK(dsend(control, 1, 0x32, &seq) == WKN_WPA_OK && seq == 2);
+    {
+        DSEND q;
+        WKN_WPA_SEND_REPLY sr;
+        memset(&q, 0, sizeof(q));
+        q.H.Epoch = 1;
+        q.H.Length = 60;
+        memcpy(q.Frame + 6, conf.Mac, 6);
+        q.Frame[12] = 0x08;               /* not EAPOL */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_REFUSED);
+        q.Frame[12] = 0x88; q.Frame[13] = 0x8E; q.Frame[11] ^= 1;   /* another source */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_REFUSED);
+        q.Frame[11] ^= 1;
+        q.H.Length = 200;                 /* longer than the input */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_BAD_REQUEST);
+    }
+    for (i = 0; i < 1000 && r.A->SentCount < 2; ++i) kern_sleep(1);
+    KCHECK(r.A->SentCount == 2 && r.A->Sent[0][14] == 0x31 && r.A->Sent[1][14] == 0x32);
+    /* Frames in: EAPOL to the session and the translator, another type to the translator alone. */
+    wifiIndicate(r.A, 0x0800, 0x41);
+    wifiIndicate(r.A, T_EAPOL, 0x42);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_FRAME && e.H.Length == 60 && e.Data[14] == 0x42);
+    for (i = 0; i < 1000 && c->Receives < 2; ++i) kern_sleep(1);
+    KCHECK(c->Receives == 2);
+    /* A status: the media's state latched; a media-specific one queued. */
+    wifiStatus(r.A, WKN_MEDIA_CONNECT, NULL, 0);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK(e.H.State == (WKN_WPA_STATE_CONNECTED | WKN_WPA_STATE_MEDIA_CHANGED));
+    {
+        unsigned char b[8] = { 0, 0, 0, 0, 6, 0, 0, 0 };
+        wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
+        KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.H.Status == 0x40010012UL);
+        KCHECK(e.H.Length == 8 && e.Data[4] == 6 && !e.H.Truncated);
+    }
+    for (i = 0; i < 1000 && c->Statuses < 2; ++i) kern_sleep(1);   /* the translator's come by the loop */
+    KCHECK(c->Statuses == 2);
+    /* A Wait on the control handle is refused; nothing more queued. */
+    KCHECK(dwait(control, &e) == WKN_WPA_WRONG_HANDLE);
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    /* A control buffer too short for its structure fails the call itself. */
+    {
+        ULONG_PTR info;
+        unsigned char small[8];
+        KCHECK(kern_ioctl(doorDevice, control, WKN_WPA_SEND, small, sizeof(small), small, sizeof(small), &info) != STATUS_SUCCESS);
+        KCHECK(kern_ioctl(doorDevice, control, 0x83392480UL, NULL, 0, small, sizeof(small), &info) != STATUS_SUCCESS);
+    }
+    dclose(events);
+    dclose(control);
+    /* The adapter free again for a session. */
+    dsession(&control, &events);
+    dclose(control);
+    KCHECK(dwait(events, &e) == WKN_WPA_ENDED);
+    dclose(events);
+    host->Release(1);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* The send fence (questions 389 and 491): a key set held behind message 4
+ * until its send completes, given after it; a failed message 4 spoiling the
+ * epoch's key sets; a new epoch failing what was held and joining again. */
+static void sDoorFence(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REPLY sr;
+    DOIDR qr;
+    PIRP key, held;
+    ULONG seq;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    /* Message 4 out and pending in the miniport; the key set waits for it. */
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK && seq == 1);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount == 1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x77);
+    /* A query is held behind it too, in order; frames still go. */
+    for (i = 0; i < 50; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key) && strchr(wifiLog, 'K') == NULL);
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_OK && seq == 2);
+    for (i = 0; i < 1000 && r.A->PendingCount < 2; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount == 2 && !kern_ioctl_done(key));
+    wifiCompleteSend(r.A, WKN_SUCCESS);   /* message 4 done: the key goes */
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_NDIS && sr.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(!strcmp(wifiLog, "FFK"));
+    wifiCompleteSend(r.A, WKN_SUCCESS);
+    /* A failed frame spoils the epoch: the key set behind it is refused and
+     * never reaches the miniport, nor does a later one; queries still go. */
+    KCHECK(dsend(control, 1, 0x06, &seq) == WKN_WPA_OK && seq == 3);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x78);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    wifiCompleteSend(r.A, WKN_FAILURE);
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dsetEnd(dsetStart(control, 1, T_OID_ADD_KEY, 0x79), &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS);
+    KCHECK(!strcmp(wifiLog, "FFKF"));
+    /* A held set when the epoch ends answers "epoch ended"; the new epoch's
+     * frames and sets go. */
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+        KCHECK(dsend(control, 2, 0x07, &seq) == WKN_WPA_OK && seq == 1);
+        for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+        held = dsetStart(control, 2, T_OID_ADD_KEY, 0x7A);
+        for (i = 0; i < 20; ++i) kern_sleep(1);
+        KCHECK(!kern_ioctl_done(held));
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 3);
+        KCHECK(dsetEnd(held, &sr) == WKN_WPA_EPOCH_ENDED);
+        /* The old epoch's frame fails late: the new epoch is not spoiled. */
+        wifiCompleteSend(r.A, WKN_FAILURE);
+        KCHECK(dsetEnd(dsetStart(control, 3, T_OID_ADD_KEY, 0x7B), &sr) == WKN_WPA_NDIS && sr.Reply.Epoch == 3);
+        KCHECK(dsend(control, 2, 0x08, &seq) == WKN_WPA_EPOCH_ENDED);
+    }
+    KCHECK(!strcmp(wifiLog, "FFKFFK"));
+    /* The session ends with a key set held: answered "ended"; the frame in
+     * the miniport completes into the host's own record. */
+    KCHECK(dsend(control, 3, 0x09, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    held = dsetStart(control, 3, T_OID_ADD_KEY, 0x7C);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(dsetEnd(held, &sr) == WKN_WPA_ENDED);
+    wifiCompleteSend(r.A, WKN_SUCCESS);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    wifiPend = 0;
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* A key set pending in the miniport when the session ends: its answer comes
+ * later and is written to no one but its own IRP, "ended". */
+static void sDoorLateSet(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPendSets = 1;
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x55);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2 && !kern_ioctl_done(key));
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(!kern_ioctl_done(key));
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+        KeLowerIrql(old);
+    }
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    /* A key set pending in the miniport when the epoch ends: its answer is
+     * marked as of an ended epoch, and the new epoch's set goes after it. */
+    dsession(&control, &events);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x56);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2);
+    {
+        WKN_WPA_REPLY er;
+        PIRP next;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+        next = dsetStart(control, 2, T_OID_AUTH, 0);
+        for (i = 0; i < 20; ++i) kern_sleep(1);
+        KCHECK(!kern_ioctl_done(next));
+        {
+            KIRQL old;
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+            KeLowerIrql(old);
+        }
+        KCHECK(dsetEnd(key, &sr) == WKN_WPA_EPOCH_ENDED && sr.Reply.NdisStatus == WKN_SUCCESS);
+        KCHECK(dsetEnd(next, &sr) == WKN_WPA_NDIS && sr.Reply.Epoch == 2);
+    }
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Waits: "none" after its second with nothing, completed by a frame that
+ * comes while it waits, cancelled, ended by the control handle's cleanup and
+ * by its own handle's; one at a time. */
+static void sDoorWait(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    ULONG_PTR info;
+    PIRP w, w2;
+    ULONGLONG t0;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    t0 = kern_now();
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    KCHECK(kern_now() - t0 >= 900);
+    /* A frame while it waits. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(!kern_ioctl_done(w));
+    /* A second Wait meanwhile answers "none" at once. */
+    w2 = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    KCHECK(kern_ioctl_end(w2, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_NONE);
+    wifiIndicate(r.A, T_EAPOL, 0x61);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS);
+    KCHECK(e.H.Reply.Result == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_FRAME && info == sizeof(e.H) + 60);
+    /* Cancelled. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    kern_cancel(w);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_CANCELLED);
+    /* An output too short for an event and a frame fails the call. */
+    KCHECK(kern_ioctl(doorDevice, events, WKN_WPA_WAIT, NULL, 0, &e, sizeof(e.H), &info) != STATUS_SUCCESS);
+    /* Ended by the control handle's cleanup. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(!kern_ioctl_done(w));
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    /* Ended by its own handle's cleanup. */
+    dsession(&control, &events);
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(kern_cleanup(doorDevice, events) == STATUS_SUCCESS);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, events) == STATUS_SUCCESS);
+    free(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Waits and frames racing: many frames indicated while the event thread
+ * waits, every one told, in order, or counted lost. */
+static void doorIndicator(void *x)
+{
+    MPA *a = x;
+    unsigned i;
+    for (i = 0; i < 40; ++i) { wifiIndicate(a, T_EAPOL, (unsigned char)i); kern_sleep(kern_random(3)); }
+}
+
+static void sDoorRace(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    int t;
+    unsigned seen = 0, lost = 0, last = 0, tries = 0;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    t = kern_spawn(doorIndicator, r.A, "indicator");
+    while ((seen + lost < 40) && tries++ < 400) {
+        ULONG res = dwait(events, &e);
+        if (res == WKN_WPA_NONE) continue;
+        KCHECK(res == WKN_WPA_OK);
+        if (e.H.Kind == WKN_WPA_EVENT_STATE) { lost += e.H.LostFrames; continue; }
+        KCHECK(e.H.Kind == WKN_WPA_EVENT_FRAME);
+        KCHECK(!seen || e.Data[14] > last);
+        last = e.Data[14];
+        ++seen;
+    }
+    KCHECK(seen + lost == 40);
+    while (!kern_done(t)) kern_sleep(1);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Question 388: a user-mode caller without SeTcbPrivilege is refused; a
+ * kernel-mode one is not asked. */
+static void sDoorPrivilege(void *x)
+{
+    PFILE_OBJECT f = kern_file();
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    kern_set_privilege(0);
+    KCHECK(kern_open(doorDevice, f, UserMode) == (NTSTATUS)0xC0000061L && f->FsContext == NULL);
+    KCHECK(kern_open(doorDevice, f, KernelMode) == STATUS_SUCCESS && f->FsContext != NULL);
+    dclose(f);
+    kern_set_privilege(1);
+    noLeaks();
+}
+
+/* The adapter withdrawn under the session and given back by its address:
+ * the session told both, its controls answering "withdrawn" between; a frame
+ * and a key set out at the withdrawal settled; then a new epoch on the
+ * adapter that came back. A second adapter of another address is not given
+ * to it. */
+static void doorFailer(void *x)
+{
+    MPA *a = x;
+    kern_sleep(5);
+    while (a->PendingCount) wifiCompleteSend(a, WKN_FAILURE);
+}
+
+static void sDoorReturn(void *x)
+{
+    RIG r, r2, r3;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    DOIDR qr;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    ULONG seq;
+    unsigned i;
+    int t, surprise = (int)kern_random(2);
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x33);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    /* The miniport fails the frame it holds once the removal has begun, as
+     * one whose lower edge is gone does; the removal waits for it. */
+    t = kern_spawn(doorFailer, r.A, "failer");
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, surprise ? IRP_MN_SURPRISE_REMOVAL : IRP_MN_REMOVE_DEVICE)));
+    while (!kern_done(t)) kern_sleep(1);
+    wifiPend = 0;
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED || sr.Reply.Result == WKN_WPA_WITHDRAWN);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_WITHDRAWN) && (e.H.State & WKN_WPA_STATE_ASSOC_LOST));
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WITHDRAWN);
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_WITHDRAWN);
+    if (surprise) KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(r.A->Halts == 1);
+    /* Another address: not the session's. */
+    conf.Mac[5] ^= 0x01;
+    startAdapter(&r2);
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WITHDRAWN);
+    /* The same address back. */
+    conf.Mac[5] ^= 0x01;
+    startAdapter(&r3);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_RETURNED) && !(e.H.State & WKN_WPA_STATE_WITHDRAWN));
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+    }
+    KCHECK(dquery(control, 2, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS && qr.H.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(dsend(control, 2, 0x06, &seq) == WKN_WPA_OK && seq == 1);
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_ADD_KEY, 0x34), &sr) == WKN_WPA_NDIS);
+    for (i = 0; i < 1000 && r3.A->SentCount < 1; ++i) kern_sleep(1);
+    KCHECK(r3.A->SentCount == 1 && r3.A->Sent[0][14] == 0x06);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r2, 0);
+    removeAdapter(&r3, 0);
+    noLeaks();
+}
+
+/* A reset under the session: its start and end told, latched across two
+ * waits; a frame the reset abandons spoils its epoch. */
+static NST hangOnce(MPA *a, PBOOLEAN addressing) { (void)a; *addressing = FALSE; return WKN_SUCCESS; }
+static int doorHang;
+static BOOLEAN hangWhenAsked(MPA *a) { (void)a; if (doorHang) { doorHang = 0; return TRUE; } return FALSE; }
+
+static void sDoorReset(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    ULONG seq;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    conf.OnReset = hangOnce;
+    conf.OnHang = hangWhenAsked;
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x21);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    doorHang = 1;
+    for (i = 0; i < 10000 && !r.A->Resets; ++i) kern_sleep(1);
+    KCHECK(r.A->Resets == 1);
+    /* The reset settled the frame as aborted: the key set is refused. */
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    {
+        ULONG st = e.H.State;
+        /* Both ends may come in one state or in two. */
+        if (!(st & WKN_WPA_STATE_RESET_ENDED)) {
+            KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+            st |= e.H.State;
+        }
+        KCHECK((st & WKN_WPA_STATE_RESET_BEGUN) && (st & WKN_WPA_STATE_RESET_ENDED) && (st & WKN_WPA_STATE_ASSOC_LOST));
+    }
+    wifiCompleteSend(r.A, WKN_SUCCESS);   /* the miniport's late completion of the abandoned frame */
+    wifiPend = 0;
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+    }
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_ADD_KEY, 0x22), &sr) == WKN_WPA_NDIS);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* An adapter that answers no 802.11 OID is listed as no 802.11 adapter. */
+static void sDoorNotWireless(void *x)
+{
+    RIG r;
+    PFILE_OBJECT f;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+    (void)x;
+    wifiDefaults();
+    wifiNotWireless = 1;
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 1);
+    KCHECK(list.A[0].Wireless == WKN_WPA_NO);
+    dclose(f);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Recovery and loss: the current address not answered at first, an Open
+ * then failing and the next one asking again and taking it; an EAPOL frame
+ * the host has no pool for, counted lost and the association taken as lost;
+ * a status the host has no pool for given to the session all the same, and a
+ * connect then a disconnect without pool ending disconnected; and a
+ * key set queued in the host behind another when the epoch ends, failed at
+ * once, not when the miniport reaches it (question 491). */
+static void sDoorRecover(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY orp;
+    WKN_WPA_ATTACH_REQUEST at;
+    WKN_WPA_REPLY ar;
+    WKN_WPA_OID_REPLY sr;
+    DEVENT e;
+    PIRP key, queued;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    wifiAddressBusy = 1;
+    control = dopen();
+    o.Adapter = 0;
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_NDIS);
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_OK);
+    KCHECK(!memcmp(orp.Current, conf.Mac, 6));
+    events = dopen();
+    at.Token = orp.Token;
+    KCHECK(dctl(events, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_OK);
+    /* A frame with no pool. */
+    kern_fail_pool_after(1);
+    wifiIndicate(r.A, T_EAPOL, 0x71);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_ASSOC_LOST) && e.H.LostFrames == 1);
+    /* A status with no pool. */
+    {
+        unsigned char b[4] = { 9, 0, 0, 0 };
+        kern_fail_pool_after(1);
+        wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
+        KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.Data[0] == 9);
+    }
+    /* A connect queued for the translators, then a disconnect the host has no
+     * pool for: the session ends disconnected, in the order indicated. */
+    wifiStatus(r.A, WKN_MEDIA_CONNECT, NULL, 0);
+    kern_fail_pool_after(1);
+    wifiStatus(r.A, WKN_MEDIA_DISCONNECT, NULL, 0);
+    for (i = 0; i < 50; ++i) kern_sleep(1);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_MEDIA_CHANGED) && !(e.H.State & WKN_WPA_STATE_CONNECTED));
+    /* A set queued in the host when the epoch ends. */
+    wifiPendSets = 1;
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x41);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2);
+    queued = dsetStart(control, 1, T_OID_AUTH, 0);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(queued));
+    KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &ar, sizeof(ar)) == WKN_WPA_OK && ar.Epoch == 2);
+    KCHECK(kern_ioctl_done(queued) && dsetEnd(queued, &sr) == WKN_WPA_EPOCH_ENDED);
+    KCHECK(r.A->RequestPending == 2 && !kern_ioctl_done(key));
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+        KeLowerIrql(old);
+    }
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EPOCH_ENDED);
+    wifiPendSets = 0;
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_AUTH, 0), &sr) == WKN_WPA_NDIS);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static const SCENARIO scenarios[] = {
     { "basic", sBasic, 20, 4 },
     { "registration", sRegistration, 0, 1 },
@@ -3296,6 +4135,16 @@ static const SCENARIO scenarios[] = {
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
     { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
     { "max-level", sMaxLevel, 0, 1 },
+    { "door-basic", sDoorBasic, 20, 4 },
+    { "door-fence", sDoorFence, 35, 0 },
+    { "door-late-set", sDoorLateSet, 20, 4 },
+    { "door-wait", sDoorWait, 20, 4 },
+    { "door-race", sDoorRace, 35, 0 },
+    { "door-privilege", sDoorPrivilege, 0, 1 },
+    { "door-return", sDoorReturn, 35, 0 },
+    { "door-reset", sDoorReset, 20, 4 },
+    { "door-not-wireless", sDoorNotWireless, 0, 1 },
+    { "door-recover", sDoorRecover, 0, 1 },
 };
 
 int main(int argc, char **argv)

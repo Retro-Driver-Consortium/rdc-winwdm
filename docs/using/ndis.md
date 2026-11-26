@@ -61,3 +61,40 @@ Some NDIS 5 drivers, wireless ones especially, read firmware or tables from file
 ## Removing it
 
 Remove the WINWDM network adapters in the network settings first (NT: Control Panel, Network, the adapter, Remove; Windows 95: Device Manager or the Network control panel), then remove the kit. Removing the kit deletes the files Setup put in place, `WKNDIS.SYS` in `System32\Drivers` on NT included, but not what the network settings installed from the `NDIS` folder. An NT adapter left in the network settings after the kit is removed does not start, after waiting `WaitSeconds` at each start of the system.
+
+## WPA supplicant (draft wording)
+
+On Windows 95 and NT 4.0, a kit built with the supplicant offers
+"WPA and WPA2 for Wi-Fi (optional)" below the NDIS box. It starts unticked
+and needs NDIS selected. The driver search changes only its description;
+a match is advice, not proof that an adapter supports WPA. You can tick it
+for an adapter you will add later. For an unattended installation, use
+`/S /NDIS /WPA`. `/WPA` without selected or installed NDIS is refused
+before installation. Omitting `/WPA` installs no supplicant.
+
+The supplicant setup refuses NT 3.1, 3.5 and 3.51 for now: the NT 3.x
+wizard writes no `WdmKit` uninstall key for it to find. The NT 3.x wizard's
+supplicant component is a later step.
+
+To add it to an installed kit with NDIS, run `WPA\SETUP.EXE` from the kit's
+installation files (`/S` for silence). It finds the installed kit from its
+Add/Remove Programs entry. Open "Wireless networks" on the desktop to use
+it. On NT its service starts with the system; on Windows 95 its
+`WINWDM WPA` value under
+`HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunServices`
+starts `WKWPA.EXE /background` before logon.
+
+Saved networks and their keys are under
+`HKEY_LOCAL_MACHINE\SOFTWARE\WINWDM\Supplicant`, in
+`configs\default\networks`. A WPA key is kept as its derived PMK, never
+its passphrase; WEP keys are kept as given. On NT only Administrators and
+LocalSystem have access through the running system; someone who can read
+the hive from another system can still read the keys. On Windows 95 any
+program or anyone with the disk can read them. "Forget" removes a network.
+
+Remove "WINWDM WPA supplicant" in Add/Remove Programs to remove it alone,
+including every saved network and key. WDM and NDIS stay installed. Removing
+the kit or its NDIS layer removes the supplicant first. A failed NT service
+removal retains its files for a retry; a file in use may need a restart to
+finish removal. Windows 98, ME, 2000 and XP are refused by this setup;
+the protocol doors for 98, ME and 2000 belong to a later installer.

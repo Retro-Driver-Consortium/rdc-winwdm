@@ -9,6 +9,7 @@ ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExInterlockedInsertHeadList
 ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!IoAcquireCancelSpinLock
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
 ntoskrnl.exe!IoCreateDevice
@@ -19,6 +20,7 @@ ntoskrnl.exe!IoDetachDevice
 ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoInvalidateDeviceRelations
 ntoskrnl.exe!IoOpenDeviceRegistryKey
+ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest
 ntoskrnl.exe!KeCancelTimer
@@ -47,6 +49,7 @@ ntoskrnl.exe!PoStartNextPowerIrp
 ntoskrnl.exe!RtlAnsiStringToUnicodeString
 ntoskrnl.exe!RtlInitAnsiString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!SeSinglePrivilegeCheck
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwOpenKey

@@ -34,6 +34,9 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
+    wpavxd    WKNWPA.VXD, the supplicant's door on Windows 98 and ME (design
+              record 0036, section 3.3): its C by MSVC 6.0, laid out by
+              coff_res.py, its assembly by NASM, linked by JWlink
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
@@ -80,7 +83,7 @@ from kits import tools_kit, tools_file  # noqa: E402
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
 ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32']
-WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32']
+WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'wpavxd', 'w32']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -610,6 +613,9 @@ class Build:
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
                 self.cc('ndis/wkndisnode', 'ndis/wkndisnode.c', self.ddk()),
                 self.cc('ndis/ndispure', 'ndis/ndispure.c', self.ddk()),
+                # The supplicant's door (design record 0036, section 3.3).
+                self.cc('ndis/wkndwpa', 'ndis/wkndwpa.c', self.ddk()),
+                self.cc('ndis/wknwpa', 'ndis/wknwpa.c', self.ddk()),
                 self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
                 # The timers' 64-bit due times: MSVC calls _allmul, which GCC
                 # does inline; the driver host's helpers, as WKGATE.SYS links.
@@ -624,6 +630,7 @@ class Build:
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
         self.group_ndis95()
         self.group_ndis_nt()
+        self.group_wpap()
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -665,6 +672,24 @@ class Build:
         self.link('WKNDIS31.SYS', mac + shared, nt4, ['-merge:.bss=.data'])
 
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
+    def group_wpap(self):
+        """WKNWPAP.SYS, the supplicant's door on Windows 2000 (design record
+        0036, section 3.3): an NDIS 5.0 protocol driver, src/ndis/wknwpap.c
+        with the door's shared files built with WKN_DOOR_PROTOCOL, the local
+        fill routine and the 64-bit helpers as WKNDIS.SYS links them; entry
+        DriverEntry, against the 2000 DDK's ndis.lib, ntoskrnl.lib and
+        hal.lib. Held to scripts/imports/wknwpap.sys.allow by make imports."""
+        flags = self.ddk(['-DNDIS50=1', '-DWKN_DOOR_PROTOCOL'])
+        objs = [self.cc('ndis/wknwpap', 'ndis/wknwpap.c', flags),
+                self.cc('ndis/wkndwpap', 'ndis/wkndwpa.c', flags),
+                self.cc('ndis/wknwpap_pure', 'ndis/wknwpa.c', flags),
+                self.cc('ndis/memoryp', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
+                self.cc('ndis/hmathcp', 'host/hmathc.c', self.driver())]
+        self.check_compiled()
+        objs.append(self.asm('ndis/hmathp', 'host/hmath.asm'))
+        w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib', 'hal.lib')]
+        self.link('WKNWPAP.SYS', objs, w2k)
+
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
             ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
             ('vxd_resident', 'kernel/resident.c'), ('vxd_worker', 'kernel/vxd_worker.c'),
@@ -819,9 +844,43 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+    def group_wpavxd(self):
+        """WKNWPA.VXD, the supplicant's door on Windows 98 first edition, SE
+        and ME (design record 0036, section 3.3): a dynamic VxD, an NDIS 3.1
+        protocol of the Windows 98 DDK's packet sample's form; src/ndis/wknwpav.c
+        and the session's src/ndis/wknwpa.c by MSVC 6.0 with the driver flags
+        and no COMDAT, laid out by coff_res.py as the VMM images' objects are,
+        src/ndis/wknwpavx.asm (its descriptor block, control procedure and
+        service calls) by NASM, linked by JWlink as a dynamic VxD. Held to
+        scripts/imports/wknwpa.vxd.allow by make imports (src/mk/wpavxd.mk)."""
+        self.vmm_tools()
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'wpavxd'), exist_ok=True)
+        flags = self.driver([NO_COMDAT])
+        objs = [self.cc(os.path.join('wpavxd', 'wknwpav'), 'ndis/wknwpav.c', flags),
+                self.cc(os.path.join('wpavxd', 'wknwpa'), 'ndis/wknwpa.c', flags)]
+        self.check_compiled()
+        res = [self.res(o) for o in objs]
+        asm = self.asm(os.path.join('wpavxd', 'wknwpavx'), 'ndis/wknwpavx.asm')
+        self.check_compiled()
+        # JWlink runs in the object folder; the objects named relative to it.
+        lnk = os.path.join(self.obj, 'wpavxd', 'wknwpa.lnk')
+        with open(lnk, 'w', encoding='ascii', newline='\r\n') as f:
+            f.write('format windows vxd dynamic\n'
+                    'option quiet, modname=WKNWPA\n'
+                    'segment type code preload nondiscardable resident\n'
+                    'segment type data preload nondiscardable resident\n'
+                    'export _WkvDdb.1\n'
+                    'file ' + ','.join(os.path.relpath(o, self.obj) for o in [asm] + res) + '\n')
+        path = os.path.join(self.out, 'WKNWPA.VXD')
+        self.run('WKNWPA.VXD', [self.jwlink, '@' + lnk, 'name', path, 'option',
+                                'map=' + os.path.splitext(path)[0] + '.map'])
+
 
 # The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
 ASSEMBLING.append('vmm')
+# The wpavxd group assembles ndis/wknwpavx.asm.
+ASSEMBLING.append('wpavxd')
 
 
 def finish_image(path):
@@ -869,7 +928,7 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32'])
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'wpavxd', 'w32'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)

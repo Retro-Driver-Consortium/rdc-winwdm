@@ -1,0 +1,42 @@
+# wknwpap.sys.allow: the imports of src/build/WKNWPAP.SYS, the supplicant's door on Windows 2000 (design record 0036, section 3.3; scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
+# Whether Windows 2000 exports each name is not read by this check (README.md here); every name is of its NDIS.SYS, NTOSKRNL.EXE or HAL.DLL as the 2000 DDK's libraries give them.
+
+hal.dll!KfAcquireSpinLock
+hal.dll!KfReleaseSpinLock
+ndis.sys!NdisAllocateBuffer
+ndis.sys!NdisAllocateBufferPool
+ndis.sys!NdisAllocatePacket
+ndis.sys!NdisAllocatePacketPool
+ndis.sys!NdisCloseAdapter
+ndis.sys!NdisFreeBufferPool
+ndis.sys!NdisFreePacket
+ndis.sys!NdisFreePacketPool
+ndis.sys!NdisOpenAdapter
+ndis.sys!NdisRegisterProtocol
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoAcquireCancelSpinLock
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IoReleaseCancelSpinLock
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeQueryTimeIncrement
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeTickCount
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
+ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!SeSinglePrivilegeCheck

@@ -1,0 +1,52 @@
+# The supplicant's programs: host tests, altered copies and builds
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+What was run for design record 0036, sections 3.6 to 3.8 and 3.13 (roadmap task 6.9; questions 387 and 392), on the build host only. Nothing here was read in a guest: no window was drawn, no service was started, no pipe was opened and no network was joined by these programs. Every string they show is a draft for the maintainers.
+
+## 1. What the programs are
+
+`src/wpa/prog` holds `WKWPASVC.EXE`, the supplicant as a service of the account LocalSystem for NT 3.1 to 4.0 and 2000, and `WKWPA.EXE`, the window "Wireless networks". They call the supplicant only through the functions of `src/wpa/port/wkwpa.h`.
+
+| File | Holds |
+|---|---|
+| `wkwpaui.c`, `wkwpaui.h` | The part that needs no window and no system call: the checks of a key (8 to 63 characters of 20h to 7Eh, or 64 hexadecimal digits; WEP in its four forms), the PMK taken once through `WkWpaPmk`, the `SET_NETWORK` commands that make a network, the allow-list of commands the service forwards, the parsers of `SCAN_RESULTS`, `LIST_NETWORKS` and `STATUS`, the wording, and the ring of the last 32 events |
+| `wkwpasd.c`, `wkwpasd.h` | The security descriptor of the service's registry key and named pipe: LocalSystem and the Administrators group, full access, no other entry, built with `InitializeSecurityDescriptor`, `InitializeAcl` and `AddAccessAllowedAce` (not SDDL, which needs Windows 2000) over a table of the system's calls |
+| `wkwpahost.c`, `wkwpahost.h` | The supplicant's host in a program: the library started with a monitor that fills the ring, the commands, and the request for a new address after a join (`GetInterfaceInfo` and `IpRenewAddress` of `IPHLPAPI.DLL`, found at run time; where either is missing the window is told to renew by hand) |
+| `wkwpasvc.c` | `WKWPASVC.EXE`: `reg` creates the service (own process, started with the system, LocalSystem) and `HKEY_LOCAL_MACHINE\SOFTWARE\WINWDM\Supplicant` with the descriptor above (applied to a key that exists already); `unreg` stops and deletes the service; both exit 0 on success and 2 on failure, 1 for another command line; with no argument it runs as the service, serving the named pipe `\\.\pipe\WKWPA` (message mode, one instance) with the same two-entry descriptor |
+| `wkwpa.c` | `WKWPA.EXE`: the window, a client of the pipe on the NT family and, on Windows 95, 98 and ME, the one program holding the supplicant (`/background`, started by `RunServices`, keeps it running with an icon in the notification area) |
+
+The command lines `reg`, `unreg` and `/background` are what the installer calls.
+
+## 2. What the host test holds
+
+`src/qa/wpaprog_test.c` (built by `src/mk/wpaprog.mk`, run by `make check`) links `wkwpaui.c` and `wkwpasd.c` with a stand-in `WkWpaPmk` that checks its input as the port's does and computes the key with wpa_supplicant's own `pbkdf2_sha1` (the objects of `src/mk/wpa.mk`'s crypto list). It holds:
+
+- the IEEE 802.11 passphrase vectors through `WkUiPskHex`, `WkWpaPmk` called exactly once for a passphrase and never for a 64-digit key;
+- the key checks at every boundary, the WEP forms, and every command `WkUiBuildNetwork` makes for an open, a WEP, a WPA and a WPA2 network, hidden or not, joined automatically or not, with its refusals;
+- the allow-list: each word it holds, and words with a prefix or a suffix, `TERMINATE`, `SET`, `LOG_LEVEL`, `GET_NETWORK`, an overlong command, control and non-ASCII bytes;
+- the security of a scan result's flags (WPA2, WPA, a transition-mode network, an SAE-only network, 802.1X, WEP, open), and the three parsers over realistic replies, including the escapes of an SSID, a duplicate taking the strongest signal, short and empty lines, CRLF, more lines than the caller holds and SSIDs of 32 and 33 bytes;
+- the texts of each state, family and failure, the ring (40 lines pushed into 32, each form of the reply) and the wiping of a buffer;
+- the descriptor over a model table of the system's calls that records every call: the two SIDs, the ACL, the two entries in the order LocalSystem then Administrators with the given access and the inheritance flag, no third entry, the descriptor's DACL present and not defaulted, and each failing call (and a SID too long, and a missing member) freeing every SID once;
+- that the registry names of `wkwpa.h` compose `SOFTWARE\WINWDM\Supplicant\configs\default\networks`.
+
+`src/qa/wpaprog_alter.py` (`make wpaprog-alter`) changes one rule of `wkwpaui.c` or `wkwpasd.c` in a copy and requires the test to fail.
+
+## 3. Results
+
+Under WSL 2 (`gcc` 15.2.0), in the branch's `src`:
+
+| Run | Result |
+|---|---|
+| `make build/wpaprog_test`, then `./build/wpaprog_test` | `wpaprog_test: 1457 checks, 0 failures` |
+| `python3 qa/wpaprog_alter.py` | `28 of 28 altered copies caught` |
+
+The programs were built with Open Watcom 2 and the run time of `src/rt` (`src/installer/build_w32.py`, `wpa_programs`), with warnings as errors, and read by `scripts/check-imports.py` against `scripts/imports/wkwpasvc.exe.allow` and `wkwpa.exe.allow`: 2 images, 0 failed (56 and 62 imports). They are linked against `src/qa/wpaprog_stub.c`, a stand-in for the port's library that is never part of a release; the rows that the library itself imports join the two lists when the library is linked in.
+
+## 4. Not run
+
+- No guest: the pipe, the service's start and stop, the registry key's descriptor on a real system, the window, the notification-area icon (`Shell_NotifyIconA` is looked up at run time; NT 3.1 to 3.51 have none and the window then works as a window), the `RunServices` start before the logon (a taskbar that does not exist yet is tried again with every tick) and the renewal of addresses after a join (the design's R5) have not been read.
+- `check-imports.py` does not read whether a system exports each name. Read once on the build host from the export tables of the oldest systems' DLLs (no guest): every name of `wkwpa.exe.allow` and `wkwpasvc.exe.allow` is exported by Windows NT 3.1 Workstation 3.10.511.1 (`KERNEL32.DLL` SHA-256 `640af46e83aafb1d75f6cd5de9a603fd1a9ac878e51f65586a706f6036ba156f`, `USER32.DLL` `a2908597e1cb49c8fb5a18d24206bd5c740f0b50e83d825d56e74d8ef62c27fe`, `ADVAPI32.DLL` `143285c00de713b9b95dbd8a59db8eb5cb780088e7ed79584a0cffaafc992ebc`, `GDI32.DLL` `32d1ea06e52d661cc09dce3d43fe07b1b4abadfcf9b00ef01a10271b0f5cc16b`; `HeapAlloc` and `HeapFree` forwarded to `NTDLL.DLL` there) and by Windows 95 4.00.950 (`KERNEL32.DLL` `fb1a1fd3964711aced753c6fb921023066579c792be42ec3b30da4d20f372888`, `USER32.DLL` `3ae9886657bc4ab0f761ee5554645202fbf9806d27b22c2f4edb2c8621f235f2`, `ADVAPI32.DLL` `3f5fa2a030f5c6d4f047658efded2bb5db83d433116f642e1ab00ef85d4a7acd`, `GDI32.DLL` `94047c1c14c974ce57dd380195ea031a201aef786c903827ad9e34b9ee608d13`); no name is imported by ordinal. The lists are of the programs linked against the stand-in of the port's library; the port's own rows join them when it is linked.
+- The window's handling of a service that stops while it is open, and of a second launch while the first is starting, is written and not exercised.
+- Windows 95 RTM's `GetStockObject(DEFAULT_GUI_FONT)` and NT 3.1's lack of it are handled by a fall back to the system font and are not read.
+- The programs are not yet linked with the port's library (`WkWpaStart` and the rest are the stand-in's), so the supplicant itself is not run by them.

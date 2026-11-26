@@ -1237,3 +1237,131 @@ unsigned kern_logged(const char *text)
     for (i = 0; i < last; ++i) if (strstr(logLines[i], text)) ++n;
     return n;
 }
+
+/* ------------------------------------------------------------ the supplicant's door (record 0036, section 3.3) */
+
+static int privilegeHeld = 1;
+static KSPIN_LOCK cancelLock;
+
+void kern_set_privilege(int held) { privilegeHeld = held; }
+
+BOOLEAN SeSinglePrivilegeCheck(LUID privilege, KPROCESSOR_MODE mode)
+{
+    kern_point();
+    if (thr[me].Irql != PASSIVE_LEVEL) kern_fail("SeSinglePrivilegeCheck at IRQL %d", thr[me].Irql);
+    if (privilege.LowPart != 7 || privilege.HighPart) kern_fail("a privilege other than SeTcbPrivilege asked");
+    return mode == KernelMode ? TRUE : (BOOLEAN)privilegeHeld;
+}
+
+VOID IoAcquireCancelSpinLock(PKIRQL irql) { KeAcquireSpinLock(&cancelLock, irql); }
+VOID IoReleaseCancelSpinLock(KIRQL irql) { KeReleaseSpinLock(&cancelLock, irql); }
+
+PFILE_OBJECT kern_file(void) { return calloc(1, sizeof(FILE_OBJECT)); }
+
+/* A control's IRP with its system buffer, the IRP first. */
+typedef struct {
+    IRP Irp;
+    NTSTATUS Returned;
+    PUCHAR Buffer;
+} KIOCTL;
+
+static KIOCTL *newIrp(PDEVICE_OBJECT top, PFILE_OBJECT file, UCHAR major, KPROCESSOR_MODE mode, ULONG bytes)
+{
+    KIOCTL *k = calloc(1, sizeof(*k));
+    PIRP irp = &k->Irp;
+    irp->StackCount = top->StackSize;
+    irp->CurrentLocation = (CCHAR)(irp->StackCount + 1);
+    irp->Current = &irp->Stack[(int)irp->StackCount];
+    irp->Stack[irp->StackCount - 1].MajorFunction = major;
+    irp->Stack[irp->StackCount - 1].FileObject = file;
+    irp->IoStatus.Status = (NTSTATUS)0xC00000BB;
+    irp->RequestorMode = mode;
+    if (bytes) {
+        k->Buffer = calloc(1, bytes);
+        irp->AssociatedIrp.SystemBuffer = k->Buffer;
+    }
+    return k;
+}
+
+/* Its end: a pending answer only for an IRP marked pending, a final one only
+ * for an IRP completed with that status. */
+static NTSTATUS endIrp(KIOCTL *k)
+{
+    PIRP irp = &k->Irp;
+    NTSTATUS s = k->Returned;
+    if (s == STATUS_PENDING) {
+        if (!irp->MarkedPending) kern_fail("STATUS_PENDING returned for an IRP not marked pending");
+        while (irp->PendingReturned != 2) kern_sleep(1);
+        s = irp->IoStatus.Status;
+    } else if (irp->PendingReturned != 2) {
+        kern_fail("IRP %u returned %08x without being completed", irp->Stack[irp->StackCount - 1].MajorFunction, (unsigned)s);
+    } else if (s != irp->IoStatus.Status) {
+        kern_fail("IRP returned %08x but completed with %08x", (unsigned)s, (unsigned)irp->IoStatus.Status);
+    }
+    if (irp->CancelRoutine) kern_fail("IRP completed with its cancel routine still set");
+    return s;
+}
+
+static NTSTATUS simple(PDEVICE_OBJECT device, PFILE_OBJECT file, UCHAR major, KPROCESSOR_MODE mode)
+{
+    KIOCTL *k = newIrp(device, file, major, mode, 0);
+    NTSTATUS s;
+    k->Returned = IofCallDriver(device, &k->Irp);
+    s = endIrp(k);
+    free(k);
+    return s;
+}
+
+NTSTATUS kern_open(PDEVICE_OBJECT device, PFILE_OBJECT file, KPROCESSOR_MODE mode) { return simple(device, file, IRP_MJ_CREATE, mode); }
+NTSTATUS kern_cleanup(PDEVICE_OBJECT device, PFILE_OBJECT file) { return simple(device, file, IRP_MJ_CLEANUP, UserMode); }
+NTSTATUS kern_close(PDEVICE_OBJECT device, PFILE_OBJECT file) { return simple(device, file, IRP_MJ_CLOSE, KernelMode); }
+
+PIRP kern_ioctl_start(PDEVICE_OBJECT device, PFILE_OBJECT file, ULONG code, const void *in, ULONG inLength,
+    ULONG outLength)
+{
+    KIOCTL *k = newIrp(device, file, IRP_MJ_DEVICE_CONTROL, UserMode, inLength > outLength ? inLength : outLength);
+    PIO_STACK_LOCATION sl = &k->Irp.Stack[k->Irp.StackCount - 1];
+    if (inLength) memcpy(k->Buffer, in, inLength);
+    sl->Parameters.DeviceIoControl.IoControlCode = code;
+    sl->Parameters.DeviceIoControl.InputBufferLength = inLength;
+    sl->Parameters.DeviceIoControl.OutputBufferLength = outLength;
+    k->Returned = IofCallDriver(device, &k->Irp);
+    return &k->Irp;
+}
+
+int kern_ioctl_done(PIRP irp) { return irp->PendingReturned == 2; }
+
+NTSTATUS kern_ioctl_end(PIRP irp, void *out, ULONG outLength, ULONG_PTR *information)
+{
+    KIOCTL *k = (KIOCTL *)irp;
+    NTSTATUS s = endIrp(k);
+    ULONG n = (ULONG)irp->IoStatus.Information;
+    if (NT_SUCCESS(s) && n > outLength) kern_fail("a control's answer of %lu bytes in an output of %lu", (unsigned long)n, (unsigned long)outLength);
+    if (out && NT_SUCCESS(s)) memcpy(out, k->Buffer, n < outLength ? n : outLength);
+    if (information) *information = irp->IoStatus.Information;
+    free(k->Buffer);
+    free(k);
+    return s;
+}
+
+void kern_cancel(PIRP irp)
+{
+    KIRQL irql;
+    PDRIVER_CANCEL routine;
+    IoAcquireCancelSpinLock(&irql);
+    irp->Cancel = TRUE;
+    routine = irp->CancelRoutine;
+    if (routine) {
+        irp->CancelRoutine = NULL;
+        irp->CancelIrql = irql;
+        routine(irp->Current->DeviceObject, irp);   /* it releases the cancel spin lock */
+    } else {
+        IoReleaseCancelSpinLock(irql);
+    }
+}
+
+NTSTATUS kern_ioctl(PDEVICE_OBJECT device, PFILE_OBJECT file, ULONG code, const void *in, ULONG inLength,
+    void *out, ULONG outLength, ULONG_PTR *information)
+{
+    return kern_ioctl_end(kern_ioctl_start(device, file, code, in, inLength, outLength), out, outLength, information);
+}

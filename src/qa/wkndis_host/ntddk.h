@@ -70,6 +70,7 @@ typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef enum { NotificationEvent, SynchronizationEvent } EVENT_TYPE;
 typedef enum { Executive } KWAIT_REASON;
 #define KernelMode 0
+#define UserMode 1
 
 /* ---------------------------------------------------------- the kernel */
 
@@ -128,6 +129,9 @@ struct _DRIVER_OBJECT;
 typedef NTSTATUS (*PDRIVER_DISPATCH)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
 typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct _DRIVER_OBJECT *driver, struct _DEVICE_OBJECT *pdo);
 typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *device, struct _IRP *irp, PVOID context);
+typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
+/* What the supplicant's door (src/ndis/wkndwpa.c) reads of a file object. */
+typedef struct _FILE_OBJECT { PVOID FsContext, FsContext2; } FILE_OBJECT, *PFILE_OBJECT;
 
 #define IRP_MJ_CREATE 0x00
 #define IRP_MJ_CLOSE 0x02
@@ -180,8 +184,10 @@ typedef struct _IO_STACK_LOCATION {
         struct { DEVICE_RELATION_TYPE Type; } QueryDeviceRelations;
         struct { BUS_QUERY_ID_TYPE IdType; } QueryId;
         struct { DEVICE_TEXT_TYPE DeviceTextType; ULONG LocaleId; } QueryDeviceText;
+        struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
     } Parameters;
     PDEVICE_OBJECT DeviceObject;
+    PFILE_OBJECT FileObject;
     PIO_COMPLETION_ROUTINE CompletionRoutine;
     PVOID Context;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
@@ -197,9 +203,17 @@ typedef struct _IRP {
     CCHAR StackCount, CurrentLocation;
     BOOLEAN PendingReturned;
     PIO_STACK_LOCATION Current;
+    union { PVOID SystemBuffer; } AssociatedIrp;
+    KPROCESSOR_MODE RequestorMode;
+    BOOLEAN Cancel;
+    KIRQL CancelIrql;
+    PDRIVER_CANCEL CancelRoutine;
+    struct { struct { PVOID DriverContext[4]; } Overlay; } Tail;
+    int MarkedPending;
     IO_STACK_LOCATION Stack[8];
 } IRP, *PIRP;
 #define IO_NO_INCREMENT 0
+#define IoMarkIrpPending(i) ((i)->MarkedPending = 1)
 
 #define IoGetCurrentIrpStackLocation(i) ((i)->Current)
 #define IoGetNextIrpStackLocation(i) ((i)->Current - 1)
@@ -339,5 +353,13 @@ NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device);
 NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
 BOOLEAN KeReadStateTimer(PKTIMER timer);
 PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address);
+
+/* ---------------------------------------------------------- the supplicant's door (record 0036, section 3.3) */
+
+typedef struct { ULONG LowPart; LONG HighPart; } LUID;
+BOOLEAN SeSinglePrivilegeCheck(LUID privilege, KPROCESSOR_MODE mode);
+VOID IoAcquireCancelSpinLock(PKIRQL irql);
+VOID IoReleaseCancelSpinLock(KIRQL irql);
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120)
 
 #endif
