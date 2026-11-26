@@ -45,6 +45,14 @@ WKNWPAP.SYS
 [WKNWPAP.ndi.Services]
 AddService = WKNWPAP, 2, WKNWPAP.Service
 
+; Removed in the network settings: the service deleted and the file with
+; it, at the next start when the protocol is still loaded.
+[WKNWPAP.ndi.Remove]
+DelFiles = WKNWPAP.CopyFiles
+
+[WKNWPAP.ndi.Remove.Services]
+DelService = WKNWPAP
+
 [WKNWPAP.Service]
 DisplayName  = %WKNWPAP.Desc%
 ServiceType  = 1

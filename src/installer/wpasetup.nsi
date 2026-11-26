@@ -17,6 +17,7 @@ UninstPage instfiles
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKitWpa"
 !define SAVED "SOFTWARE\WINWDM\Supplicant"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\RunServices"
+!define NETTRANS "SYSTEM\CurrentControlSet\Control\Class\{4D36E975-E325-11CE-BFC1-08002BE10318}"
 Var Started
 Var Registered
 Var Door
@@ -233,9 +234,22 @@ Function un.onInit
   StrCpy $INSTDIR $0
   ; On 98, ME and 2000 the door is removed in the network settings first, so
   ; that no file is deleted under a bound protocol (question 484): a door the
-  ; system installed, in its own folder, refuses the removal.
+  ; system installed refuses the removal. On 2000 that is the protocol's
+  ; registration, an instance of the NetTrans class whose ComponentId is
+  ; WKNWPAP, which the network settings delete with the protocol; its file
+  ; may stay in System32\Drivers until the system restarts. A class key that
+  ; cannot be read refuses as well.
   ${If} ${IsWin2000}
-    IfFileExists "$SYSDIR\drivers\WKNWPAP.SYS" door_installed
+    StrCpy $1 0
+    door_loop:
+      ClearErrors
+      EnumRegKey $2 HKLM "${NETTRANS}" $1
+      IfErrors door_installed
+      StrCmp $2 "" door_clear
+      ReadRegStr $3 HKLM "${NETTRANS}\$2" "ComponentId"
+      StrCmp $3 "WKNWPAP" door_installed
+      IntOp $1 $1 + 1
+      Goto door_loop
   ${ElseIf} ${IsWin98}
   ${OrIf} ${IsWinME}
     IfFileExists "$SYSDIR\WKNWPA.VXD" door_installed
