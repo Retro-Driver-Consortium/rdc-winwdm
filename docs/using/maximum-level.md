@@ -64,4 +64,4 @@ The layer reports NDIS 5.0 and, by default, takes the characteristics of a drive
 
 ## What it does not change
 
-The setting changes the WDM and NDIS version numbers reported, and nothing else. What a driver imports is still supplied; `PsGetVersion` still says the system's version; `USBD_GetUSBDIVersion` still says the USB driver interface supplied; a driver built for a version keeps what it was built with.
+The setting limits the WDM and NDIS versions reported and the NDIS version accepted when a miniport registers, and nothing else. What a driver imports is still supplied; `PsGetVersion` still says the system's version; `USBD_GetUSBDIVersion` still says the USB driver interface supplied; a driver built for a version keeps what it was built with.

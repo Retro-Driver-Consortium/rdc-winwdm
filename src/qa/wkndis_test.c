@@ -3208,6 +3208,14 @@ static void sMaxLevel(void *x)
     /* Registration takes 5.1 characteristics, which NdisGetVersion does not yet report: with no
      * cap, and with a cap of 5.1; a cap of 5.0 refuses them as a bad version, and the same
      * miniport registered as 5.0 is taken; IgnoreLevels = 1 ignores the cap. */
+    kern_host_key(hostPath);             /* the key again, with no setting in it */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
+    conf.Ndis51 = 0;
     v = 0; kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
     v = 0x501; kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
