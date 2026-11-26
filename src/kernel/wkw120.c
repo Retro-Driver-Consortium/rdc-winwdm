@@ -23,6 +23,7 @@
 #include "wdmext.h"
 #include "wdmsd.h"
 #include "wdmpages.h"
+#include "wdmcpu.h"
 #include "wkcc.h"
 
 /* The tag of the pool this image takes. */
@@ -38,8 +39,11 @@ extern PVOID W120Target[];
 typedef struct { const char *Name; ULONG Module; PVOID *Slot; } WK_W120_IMPORT;
 extern const WK_W120_IMPORT WkW120Imports[];
 
-/* The names the VxD registered (record 0042, section 4.9). */
+/* The names the VxD registered (record 0042, section 4.9); the host test's
+ * ntddk.h declares the type for its callers, so it is defined once. */
+#ifndef WK_W120_REGISTERED_DECLARED
 typedef struct { const char *Module; const char *Name; PVOID Address; } WK_W120_REGISTERED;
+#endif
 
 /* The remove-lock names of kernel/remove_lock.c, its forms as they stand. */
 VOID NTAPI WkIoInitializeRemoveLockEx(PIO_REMOVE_LOCK lock, ULONG poolTag,
@@ -50,7 +54,12 @@ VOID NTAPI WkIoReleaseRemoveLockEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size);
 
 /* The build's freestanding memset (kernel/memory.c). */
-void *WK_CDECL memset(void *destination, int value, SIZE_T count);
+void *WK_CDECL memset(void *destination, int value, size_t count);
+
+/* ZwCreateEvent, which the 2000 DDK's ntddk.h does not declare (it is
+ * ntifs.h's), for W120_IoCreate*Event (design record 0041, section 4.2). */
+NTSTATUS NTAPI ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    EVENT_TYPE type, BOOLEAN state);
 
 /* ------------------------------------------------------------------ */
 /* The private state                                                  */
@@ -67,8 +76,11 @@ volatile NTSTATUS WkW120InitStatus;
 volatile LONG WkW120Cx8;                /* 1: the processor has CMPXCHG8B */
 static PVOID WkW120SystemLookup;        /* the 2000 stub's MmGetSystemRoutineAddress */
 static ULONG WkW120Options;             /* WkW120SetOptions's value, kept only */
-static const WK_W120_REGISTERED *WkW120Registered;
-static ULONG WkW120RegisteredCount;
+/* The registered names and count, published to the lookup as one snapshot
+ * record by one interlocked exchange (record 0042, section 4.9). */
+typedef struct { const WK_W120_REGISTERED *Names; ULONG Count; } WK_W120_REGISTERED_SNAPSHOT;
+static WK_W120_REGISTERED_SNAPSHOT WkW120Registered;
+static void *volatile WkW120RegisteredPtr;
 static ULONG WkW120Suites;              /* the 2000 ProductSuite bits */
 static KSPIN_LOCK WkW120SvcLock;        /* wdmsvc.c's spin lock */
 static FAST_MUTEX WkW120SdMutex;        /* wdmsd.c's fast mutex */
@@ -192,9 +204,103 @@ static void WkW120DetectCx8(void)
 #endif
 }
 
+/* The CPUID leaves and CR4 ExIsProcessorFeaturePresent answers from, read
+ * once per call (design record 0040, section 3.3; record 0042, section 3.4),
+ * the form of src/host/hkernel2.c's cpuInfo: CPUID only when the EFLAGS ID
+ * bit toggles, and CR4 only where leaf 1 reports a feature it controls. */
+static void WkW120CpuInfo(WK_CPU_INFO *info)
+{
+    ULONG before = 0, after = 0, max = 0, features = 0, featuresEcx = 0, extended = 0, cr4val = 0;
+    info->Features = 0;
+    info->FeaturesEcx = 0;
+    info->Extended = 0;
+    info->Cr4 = 0;
+#if defined(_MSC_VER)
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { mov ecx, eax }
+    __asm { xor eax, 0x200000 }
+    __asm { push eax }
+    __asm { popfd }
+    __asm { pushfd }
+    __asm { pop eax }
+    __asm { push ecx }
+    __asm { popfd }
+    __asm { mov before, ecx }
+    __asm { mov after, eax }
+    if (!((before ^ after) & 0x200000)) return;
+    /* CPUID as its two bytes, EBX kept by hand: the compiler does not see
+     * what an _emit changes. */
+    __asm { push ebx }
+    __asm { xor eax, eax }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { pop ebx }
+    __asm { mov max, eax }
+    if (max < 1) return;
+    __asm { push ebx }
+    __asm { mov eax, 1 }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { mov features, edx }
+    __asm { mov featuresEcx, ecx }
+    __asm { pop ebx }
+    info->Features = features;
+    info->FeaturesEcx = featuresEcx;
+    __asm { push ebx }
+    __asm { mov eax, 0x80000000 }
+    __asm { xor ecx, ecx }
+    __asm { _emit 0x0f } __asm { _emit 0xa2 }
+    __asm { pop ebx }
+    __asm { mov max, eax }
+    if (max >= 0x80000001UL) {
+        __asm { push ebx }
+        __asm { mov eax, 0x80000001 }
+        __asm { xor ecx, ecx }
+        __asm { _emit 0x0f } __asm { _emit 0xa2 }
+        __asm { mov extended, edx }
+        __asm { pop ebx }
+        info->Extended = extended;
+    }
+    /* MOV EAX, CR4 as its bytes: MSVC 6.0's inline assembler has no CR4. */
+    if (features & 0x4EUL) {
+        __asm { _emit 0x0f } __asm { _emit 0x20 } __asm { _emit 0xe0 }
+        __asm { mov cr4val, eax }
+        info->Cr4 = cr4val;
+    }
+#elif defined(__GNUC__) && defined(__i386__)
+    {
+        unsigned long ecx = 0;
+        (void)features; (void)featuresEcx; (void)extended; (void)cr4val;
+        __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
+                          : "=&r"(before), "=&r"(after));
+        if (!((before ^ after) & 0x200000)) return;
+        __asm__ volatile ("cpuid" : "=a"(max) : "a"(0) : "ebx", "ecx", "edx");
+        if (max < 1) return;
+        __asm__ volatile ("cpuid" : "=d"(info->Features), "+c"(ecx) : "a"(1) : "ebx");
+        info->FeaturesEcx = ecx;
+        __asm__ volatile ("cpuid" : "=a"(max) : "a"(0x80000000) : "ebx", "ecx", "edx");
+        if (max >= 0x80000001U)
+            __asm__ volatile ("cpuid" : "=d"(info->Extended) : "a"(0x80000001), "c"(0) : "ebx");
+        if (info->Features & 0x4EUL) __asm__ volatile ("movl %%cr4, %0" : "=r"(info->Cr4));
+    }
+#else
+    (void)before; (void)after; (void)max; (void)features; (void)featuresEcx; (void)extended; (void)cr4val;
+#endif
+}
+
 /* ------------------------------------------------------------------ */
 /* The forms of design record 0041, section 4 (each W120_<Name>)      */
 /* ------------------------------------------------------------------ */
+
+/* 4.1: the shared processor-feature core over the CPUID and CR4 read once
+ * per call (record 0040, section 3.3; record 0042, section 3.4). */
+static BOOLEAN NTAPI W120_ExIsProcessorFeaturePresent(ULONG feature)
+{
+    WK_CPU_INFO info;
+    WkW120CpuInfo(&info);
+    return (BOOLEAN)WkCpuFeature(feature, &info);
+}
 
 /* 4.1: the tag is not checked, as no free build checks it. */
 static VOID NTAPI W120_ExFreePoolWithTag(PVOID block, ULONG tag)
@@ -338,14 +444,13 @@ typedef struct {
     PVOID Structure;
     PDEVICE_CHANGE_COMPLETE_CALLBACK Callback;
     PVOID Context;
-    NTSTATUS Status;
 } WK_W120_REPORT;
 
 static void WkW120Report(PVOID parameter)
 {
     WK_W120_REPORT *report = parameter;
-    report->Status = IoReportTargetDeviceChange(report->Device, report->Structure);
-    report->Callback(report->Device, report->Context, report->Status);
+    (void)IoReportTargetDeviceChange(report->Device, report->Structure);
+    report->Callback(report->Context);
     ObfDereferenceObject(report->Device);
     ExFreePool(report);
 }
@@ -362,7 +467,6 @@ static NTSTATUS NTAPI W120_IoReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT
     report->Structure = structure;
     report->Callback = callback;
     report->Context = context;
-    report->Status = STATUS_UNSUCCESSFUL;
     ObfReferenceObject(device);
     ExQueueWorkItem(&report->Item, CriticalWorkQueue);
     return STATUS_SUCCESS;
@@ -411,7 +515,7 @@ static PKDEVICE_QUEUE_ENTRY NTAPI W120_KeRemoveByKeyDeviceQueueIfBusy(PKDEVICE_Q
 /* 4.1: the build's freestanding memset. */
 static VOID NTAPI W120_RtlFillMemory(PVOID destination, SIZE_T length, UCHAR fill)
 {
-    (void)memset(destination, fill, length);
+    (void)memset(destination, fill, (size_t)length);
 }
 
 /* 4.2: IoInitializeIrp keeping AllocationFlags, as kernel/irp.c does. */
@@ -435,7 +539,7 @@ static NTSTATUS WkW120CreateEvent(PUNICODE_STRING name, PRKEVENT event, BOOLEAN 
         notification ? NotificationEvent : SynchronizationEvent, FALSE);
     if (!NT_SUCCESS(status))
         return status;
-    status = ObReferenceObjectByHandle(handle, EVENT_ALL_ACCESS, ExEventObjectType,
+    status = ObReferenceObjectByHandle(handle, EVENT_ALL_ACCESS, *ExEventObjectType,
         KernelMode, (PVOID *)event, NULL);
     ZwClose(handle);
     return status;
@@ -506,8 +610,11 @@ static PMDL NTAPI W120_MmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDR
     }
     while (taken < want && WkPageRangesNext(&ranges)) {
         while (taken < want) {
-            PVOID page = MmAllocateContiguousMemory(PAGE_SIZE, ranges.High);
+            PHYSICAL_ADDRESS highest;
+            PVOID page;
             ULONG frame;
+            highest.QuadPart = (LONGLONG)ranges.High;
+            page = MmAllocateContiguousMemory(PAGE_SIZE, highest);
             if (!page)
                 break;
             frame = (ULONG)(MmGetPhysicalAddress(page).QuadPart >> 12);
@@ -591,10 +698,14 @@ static PVOID WkW120LookupCommon(PCUNICODE_STRING name)
 
 static PVOID WkW120LookupRegistered(PCUNICODE_STRING name)
 {
+    const WK_W120_REGISTERED_SNAPSHOT *snapshot =
+        (const WK_W120_REGISTERED_SNAPSHOT *)WK_LOAD_PTR(&WkW120RegisteredPtr);
     ULONG i;
-    for (i = 0; i < WkW120RegisteredCount; ++i)
-        if (WkW120NameIs(name, WkW120Registered[i].Name))
-            return WkW120Registered[i].Address;
+    if (!snapshot)
+        return NULL;
+    for (i = 0; i < snapshot->Count; ++i)
+        if (WkW120NameIs(name, snapshot->Names[i].Name))
+            return snapshot->Names[i].Address;
     return NULL;
 }
 
@@ -646,7 +757,10 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 
 /* The system's answer, on both families; the option of record 0042 is a
  * later step. */
-static BOOLEAN NTAPI W120_IoIsWdmVersionAvailable(USHORT major, USHORT minor)
+#if defined(__GNUC__)
+__attribute__((unused))
+#endif
+static BOOLEAN NTAPI W120_IoIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
     return IoIsWdmVersionAvailable(major, minor);
 }
@@ -673,6 +787,7 @@ static PVOID WkW120LookupTable(const char *name)
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
+    { "ExIsProcessorFeaturePresent", (PVOID)W120_ExIsProcessorFeaturePresent },
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
     { "InterlockedPopEntrySList", (PVOID)W120_InterlockedPopEntrySList },
     { "InterlockedPushEntrySList", (PVOID)W120_InterlockedPushEntrySList },
@@ -716,22 +831,24 @@ static PVOID WkW120LookupForm(const char *name)
 /* The 2000 ProductSuite strings mapped to SUITE_TYPE bits             */
 /* ------------------------------------------------------------------ */
 
-typedef struct { const WCHAR *Text; ULONG Bit; } WK_W120_SUITE;
+/* The suite names are pure ASCII, kept as char so that the host test needs
+ * no wide literal; the registry's WCHAR text is compared to each. */
+typedef struct { const char *Text; ULONG Bit; } WK_W120_SUITE;
 
 static const WK_W120_SUITE WkW120SuiteMap[] = {
-    { L"Small Business", 0x0001 },
-    { L"Enterprise", 0x0002 },
-    { L"BackOffice", 0x0004 },
-    { L"Communication Server", 0x0008 },
-    { L"Terminal Server", 0x0010 },
-    { L"Small Business(Restricted)", 0x0020 },
-    { L"EmbeddedNT", 0x0040 },
-    { L"DataCenter", 0x0080 },
-    { L"Personal", 0x0200 },
-    { L"Blade", 0x0400 },
-    { L"Storage Server", 0x2000 },
-    { L"Compute Server", 0x4000 },
-    { L"WH Server", 0x8000 },
+    { "Small Business", 0x0001 },
+    { "Enterprise", 0x0002 },
+    { "BackOffice", 0x0004 },
+    { "Communication Server", 0x0008 },
+    { "Terminal Server", 0x0010 },
+    { "Small Business(Restricted)", 0x0020 },
+    { "EmbeddedNT", 0x0040 },
+    { "DataCenter", 0x0080 },
+    { "Personal", 0x0200 },
+    { "Blade", 0x0400 },
+    { "Storage Server", 0x2000 },
+    { "Compute Server", 0x4000 },
+    { "WH Server", 0x8000 },
     { 0, 0 }
 };
 
@@ -740,12 +857,21 @@ static ULONG WkW120SuiteBit(PWSTR text)
     const WK_W120_SUITE *s;
     for (s = WkW120SuiteMap; s->Text; ++s) {
         ULONG i;
-        for (i = 0; text[i] && text[i] == s->Text[i]; ++i) ;
+        for (i = 0; text[i] && text[i] == (WCHAR)(unsigned char)s->Text[i]; ++i) ;
         if (!text[i] && !s->Text[i])
             return s->Bit;
     }
     return 0;
 }
+
+/* The registry paths, as WCHAR arrays so that no host needs a wide literal. */
+static const WCHAR WkW120ProductOptionsPath[] = {
+    '\\', 'R', 'e', 'g', 'i', 's', 't', 'r', 'y', '\\', 'M', 'a', 'c', 'h', 'i', 'n', 'e',
+    '\\', 'S', 'y', 's', 't', 'e', 'm', '\\', 'C', 'u', 'r', 'r', 'e', 'n', 't', 'C', 'o',
+    'n', 't', 'r', 'o', 'l', 'S', 'e', 't', '\\', 'C', 'o', 'n', 't', 'r', 'o', 'l', '\\',
+    'P', 'r', 'o', 'd', 'u', 'c', 't', 'O', 'p', 't', 'i', 'o', 'n', 's', 0
+};
+static const WCHAR WkW120ProductSuiteValue[] = { 'P', 'r', 'o', 'd', 'u', 'c', 't', 'S', 'u', 'i', 't', 'e', 0 };
 
 static void WkW120ReadProductSuite(void)
 {
@@ -757,12 +883,12 @@ static void WkW120ReadProductSuite(void)
     KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
     ULONG bytes = sizeof(buffer);
     PWSTR p, end;
-    RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ProductOptions");
+    RtlInitUnicodeString(&path, WkW120ProductOptionsPath);
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = ZwOpenKey(&key, KEY_READ, &attributes);
     if (!NT_SUCCESS(status))
         return;
-    RtlInitUnicodeString(&value, L"ProductSuite");
+    RtlInitUnicodeString(&value, WkW120ProductSuiteValue);
     status = ZwQueryValueKey(key, &value, KeyValuePartialInformation, info, bytes, &bytes);
     ZwClose(key);
     if (!NT_SUCCESS(status))
@@ -796,8 +922,9 @@ VOID NTAPI WkW120SetOptions(ULONG options)
 VOID NTAPI WkW120SetRegistered(const WK_W120_REGISTERED *names, ULONG count)
 {
     if (WK_LOAD(&WkW120State) == WK_W120_NOT_BEGUN) {
-        WkW120Registered = names;
-        WkW120RegisteredCount = count;
+        WkW120Registered.Names = names;
+        WkW120Registered.Count = count;
+        (void)WK_XCHG_PTR(&WkW120RegisteredPtr, &WkW120Registered);
     }
 }
 

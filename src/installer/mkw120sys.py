@@ -28,9 +28,8 @@ writes, into build/W120/:
                   undecorated names, for build_msvc.py's lib_def
 
 The names the 2000 override groups of design record 0041, section 4.4, give
-on 2000 alone, and the name whose Tree is kernel/wdmcpu.c (design record
-0040, section 3.3), are not of this step and are refused if they would be
-exported. Every Over name of an exported name must be in the common set.
+on 2000 alone are not of this step and are refused if they would be exported.
+Every Over name of an exported name must be in the common set.
 
 The self-test runs over a synthetic native.csv and common set and checks the
 written files, and each refusal.
@@ -68,7 +67,7 @@ PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
 # The trees whose names are served by a form of wkw120.c (design record 0041,
 # section 4) or by a portable file's own non-static symbol (remove_lock.c).
 FORM_TREES = frozenset(("kernel/wkw120.c", "kernel/remove_lock.c", "kernel/irp.c",
-                        "kernel/devqueue.c", "kernel/wdmpages.h"))
+                        "kernel/devqueue.c", "kernel/wdmpages.h", "kernel/wdmcpu.c"))
 TABLE_TREES = frozenset(("kernel/wdmrtl.c", "kernel/wdmsvc.c", "kernel/bitmap.c",
                          "kernel/csq.c", "kernel/wdmsd.c"))
 
@@ -109,8 +108,8 @@ def read_common(path):
 
 def kind_of(name, tree):
     """1 for a form of wkw120.c, 0 for a portable export-table lookup, None
-    for a name not of this step (the section 4.4 groups, wdmcpu.c)."""
-    if name in SECTION44 or tree == "kernel/wdmcpu.c":
+    for a name not of this step (the section 4.4 groups)."""
+    if name in SECTION44:
         return None
     if tree == "kernel/wdmrtl.c":
         if name in ("InterlockedPopEntrySList", "InterlockedPushEntrySList"):
@@ -157,8 +156,7 @@ def write_file(path, text):
 def gen(rows, common, out):
     common_set = set(common)
     # The names this step supplies: exact or partial on some family, under
-    # ntoskrnl.exe or hal.dll, but not the 2000 override groups (section 4.4)
-    # nor the name served by wdmcpu.c (record 0040, section 3.3).
+    # ntoskrnl.exe or hal.dll, but not the 2000 override groups (section 4.4).
     pairs = [(name, r) for name, r in exported_rows(rows) if kind_of(name, r["Tree"]) is not None]
     names = [name for name, r in pairs]
     kinds = [kind_of(name, r["Tree"]) for name, r in pairs]
@@ -305,18 +303,19 @@ def selftest():
         if "LIBRARY ntoskrnl.exe" not in text("ntoskrnl.def") or \
            "LIBRARY hal.dll" not in text("hal.def"):
             return "import defs"
-        # The section 4.4 name and the wdmcpu.c name are not of this step:
-        # an export set that would hold them alone writes no export.
+        # The section 4.4 name is not of this step: an export set that would
+        # hold it alone writes no export.
         with open(native, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
                     "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,system-object,-,kernel/wkw120.c,exact,exact,exact,exact,e\r\n")
         if gen(read_native(native), common_rows, out) != (0, 2):
             return "exported a section 4.4 name"
+        # The wdmcpu.c name is a form of wkw120.c and is exported.
         with open(native, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
                     "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f\r\n")
-        if gen(read_native(native), common_rows, out) != (0, 2):
-            return "exported a wdmcpu.c name"
+        if gen(read_native(native), common_rows, out) != (1, 2):
+            return "did not export a wdmcpu.c name"
         # An Over name outside the common set is refused.
         with open(native, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
@@ -327,6 +326,24 @@ def selftest():
             pass
         else:
             return "took an Over name outside the common set"
+        # The tracked native.csv: the export set holds every name the VxD's
+        # list generator (src/installer/wkw120list.py) would register on the
+        # 98 family, and the whole set is the 76 of record 0042 (every exact
+        # or partial name on some family less the five of section 4.4).
+        # wkw120list.py is not on this branch; its rule is restated here: a
+        # name under ntoskrnl.exe or hal.dll whose State 98 FE, 98 SE or ME is
+        # exact or partial.
+        tracked = read_native(NATIVE)
+        tracked_common = read_common(COMMON)
+        exported = [n for n, r in exported_rows(tracked) if kind_of(n, r["Tree"]) is not None]
+        names98 = [r["Name"] for r in tracked
+                   if r["Module"].lower() in MODULES
+                   and any(r[s] in ("exact", "partial") for s in ("State 98 FE", "State 98 SE", "State ME"))]
+        if len(exported) != 76:
+            return "the export set is %d names, not 76" % len(exported)
+        if len(names98) != 75 or any(n not in exported for n in names98):
+            return "the 98-family names are not all exported"
+        gen(tracked, tracked_common, out)
     return None
 
 

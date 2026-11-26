@@ -156,6 +156,8 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
+static POBJECT_TYPE anyObjectType;    /* the object type ExEventObjectType names */
+POBJECT_TYPE *ExEventObjectType = &anyObjectType;
 NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
     KPROCESSOR_MODE mode, PVOID *object, PVOID info)
 {
@@ -183,6 +185,7 @@ static PWSTR deletedName;
 static ULONG deletedRelative;
 NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
+    (void)path;
     deletedRelative = relative;
     deletedName = (PWSTR)value;
     return STATUS_SUCCESS;
@@ -338,6 +341,16 @@ static void slist(void)
     munmap(entries, 4096);
 }
 
+static int workRan;
+static PDEVICE_OBJECT workRanDevice;
+static PVOID workRanContext;
+static VOID workRoutine(PDEVICE_OBJECT d, PVOID ctx)
+{
+    workRan = 1;
+    workRanDevice = d;
+    workRanContext = ctx;
+}
+
 static void workItem(void)
 {
     DEVICE_OBJECT *device = makeDevice();
@@ -345,23 +358,14 @@ static void workItem(void)
     typedef VOID (NTAPI *QUEUE)(PIO_WORKITEM, PIO_WORKITEM_ROUTINE, WORK_QUEUE_TYPE, PVOID);
     typedef VOID (NTAPI *FREE)(PIO_WORKITEM);
     PIO_WORKITEM item;
-    static int ran;
-    static PDEVICE_OBJECT ranDevice;
-    static PVOID ranContext;
-    static VOID routine(PDEVICE_OBJECT d, PVOID ctx)
-    {
-        ran = 1;
-        ranDevice = d;
-        ranContext = ctx;
-    }
     item = ((ALLOC)form("IoAllocateWorkItem"))(device);
     CHECK(item != NULL && refs(device) == 1);
-    ran = 0;
+    workRan = 0;
     queuedCount = 0;
-    ((QUEUE)form("IoQueueWorkItem"))(item, routine, CriticalWorkQueue, (PVOID)0xaa);
+    ((QUEUE)form("IoQueueWorkItem"))(item, workRoutine, CriticalWorkQueue, (PVOID)0xaa);
     CHECK(refs(device) == 2 && queuedCount == 1);
     queued.WorkerRoutine(queued.Parameter);
-    CHECK(ran && ranDevice == device && ranContext == (PVOID)0xaa && refs(device) == 1);
+    CHECK(workRan && workRanDevice == device && workRanContext == (PVOID)0xaa && refs(device) == 1);
     ((FREE)form("IoFreeWorkItem"))(item);
     CHECK(refs(device) == 0);
     freeDevice(device);
@@ -397,23 +401,21 @@ static void completionContext(void)
     freeDevice(device);
 }
 
+static PVOID reportContext;
+static VOID reportCallback(PVOID ctx)
+{
+    reportContext = ctx;
+}
+
 static void report(void)
 {
     DEVICE_OBJECT *device = makeDevice();
     typedef NTSTATUS (NTAPI *REPORT)(PDEVICE_OBJECT, PVOID, PDEVICE_CHANGE_COMPLETE_CALLBACK, PVOID);
-    static NTSTATUS gotStatus;
-    static PDEVICE_OBJECT gotDevice;
-    static PVOID gotContext;
-    static VOID cb(PDEVICE_OBJECT d, PVOID ctx, NTSTATUS status)
-    {
-        gotDevice = d;
-        gotContext = ctx;
-        gotStatus = status;
-    }
-    CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, (PVOID)0x11, cb, (PVOID)0x22) == STATUS_SUCCESS);
+    reportContext = NULL;
+    CHECK(((REPORT)form("IoReportTargetDeviceChangeAsynchronous"))(device, (PVOID)0x11, reportCallback, (PVOID)0x22) == STATUS_SUCCESS);
     CHECK(refs(device) == 1);
     queued.WorkerRoutine(queued.Parameter);
-    CHECK(gotStatus == STATUS_SUCCESS && gotDevice == device && gotContext == (PVOID)0x22 && refs(device) == 0);
+    CHECK(reportContext == (PVOID)0x22 && refs(device) == 0);
     freeDevice(device);
 }
 
@@ -449,17 +451,14 @@ static void deleteValue(void)
     CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, NULL) == STATUS_INVALID_PARAMETER);
 }
 
+static const WCHAR suiteEnterprise[] = { 'E', 'n', 't', 'e', 'r', 'p', 'r', 'i', 's', 'e', 0 };
+
 static void verifySuite(void)
 {
     typedef BOOLEAN (NTAPI *SUITE)(ULONG);
     SUITE suite = (SUITE)form("ExVerifySuite");
-    WCHAR data[4];
-    data[0] = 'E';
-    data[1] = 'n';
-    data[2] = 't';
-    data[3] = 0;
-    memcpy(suiteStrings, data, sizeof(data));
-    suiteBytes = sizeof(data) + sizeof(WCHAR);
+    memcpy(suiteStrings, suiteEnterprise, sizeof(suiteEnterprise));
+    suiteBytes = sizeof(suiteEnterprise) + sizeof(WCHAR);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
     WkW120SetRegistered(NULL, 0);
@@ -491,12 +490,16 @@ static void mapSpecifyCache(void)
     CHECK((mdl.MdlFlags & MDL_MAPPING_CAN_FAIL) == 0);
 }
 
+static const WCHAR sCommon[] = { 'E', 'x', 'F', 'r', 'e', 'e', 'P', 'o', 'o', 'l', 0 };
+static const WCHAR sReg[] = { 'R', 'e', 'g', 'N', 'a', 'm', 'e', 0 };
+static const WCHAR sReg2[] = { 'A', 'n', 'o', 't', 'h', 'e', 'r', 'R', 'e', 'g', 0 };
+static const WCHAR sAbsent[] = { 'N', 'o', 't', 'T', 'h', 'e', 'r', 'e', 0 };
+
 static void lookup(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    typedef struct { const char *Module; const char *Name; PVOID Address; } REG;
-    static REG regs[2] = {
+    static WK_W120_REGISTERED regs[2] = {
         { "ntoskrnl.exe", "RegName", (PVOID)0x7000 },
         { "hal.dll", "AnotherReg", (PVOID)0x7100 },
     };
@@ -504,10 +507,10 @@ static void lookup(void)
     UNICODE_STRING reg;
     UNICODE_STRING reg2;
     UNICODE_STRING absent;
-    RtlInitUnicodeString(&common, L"ExFreePool");
-    RtlInitUnicodeString(&reg, L"RegName");
-    RtlInitUnicodeString(&reg2, L"AnotherReg");
-    RtlInitUnicodeString(&absent, L"NotThere");
+    RtlInitUnicodeString(&common, sCommon);
+    RtlInitUnicodeString(&reg, sReg);
+    RtlInitUnicodeString(&reg2, sReg2);
+    RtlInitUnicodeString(&absent, sAbsent);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
     WkW120SetRegistered(regs, 2);
@@ -518,20 +521,21 @@ static void lookup(void)
     CHECK(lookup(&absent) == NULL);
 }
 
+static void *initCompleter(void *unused)
+{
+    (void)unused;
+    usleep(10000);
+    WkW120InitStatus = STATUS_UNSUCCESSFUL;
+    WkW120State = 2;
+    return NULL;
+}
+
 static void initStates(void)
 {
     pthread_t t;
-    static void *completer(void *unused)
-    {
-        (void)unused;
-        usleep(10000);
-        WkW120InitStatus = STATUS_UNSUCCESSFUL;
-        WkW120State = 2;
-        return NULL;
-    }
     WkW120InitStatus = STATUS_SUCCESS;
     WkW120State = 1;
-    pthread_create(&t, NULL, completer, NULL);
+    pthread_create(&t, NULL, initCompleter, NULL);
     CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
     pthread_join(t, NULL);
     CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);

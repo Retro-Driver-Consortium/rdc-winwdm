@@ -664,6 +664,7 @@ class Build:
         # common set does not have.
         ntddk_fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h')]
         objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt()),
+                self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
                 self.cc('W120/wkw120tab', 'build/W120/wkw120tab.c', self.nt()),
                 self.cc('W120/wdmrtl', 'kernel/wdmrtl.c', self.driver()),
                 self.cc('W120/wdmsvc', 'kernel/wdmsvc.c', self.nt()),

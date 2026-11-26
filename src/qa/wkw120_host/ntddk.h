@@ -69,6 +69,8 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xc0000001L)
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xc0000016L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
+#define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 
 #define OBJ_CASE_INSENSITIVE 0x00000040L
@@ -83,6 +85,7 @@ typedef enum { Executive } KWAIT_REASON;
 typedef enum { KernelMode, UserMode } MODE;
 typedef enum { DelayedWorkQueue, CriticalWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { MmCached, MmNonCached } MEMORY_CACHING_TYPE;
+typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 
 typedef struct {
     UCHAR Type;
@@ -101,6 +104,7 @@ typedef struct _FAST_MUTEX {
     ULONG OldIrql;
 } FAST_MUTEX, *PFAST_MUTEX;
 typedef struct _SINGLE_LIST_ENTRY { struct _SINGLE_LIST_ENTRY *Next; } SINGLE_LIST_ENTRY, *PSINGLE_LIST_ENTRY, *PSLIST_ENTRY;
+typedef SINGLE_LIST_ENTRY SLIST_ENTRY;
 typedef union _SLIST_HEADER {
     ULONGLONG Alignment;
     struct { SINGLE_LIST_ENTRY Next; USHORT Depth; USHORT Sequence; };
@@ -146,9 +150,10 @@ typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *, struct _IRP *);
 typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *, struct _IRP *, PVOID);
 typedef VOID (*PDRIVER_STARTIO)(struct _DEVICE_OBJECT *, struct _IRP *);
 typedef VOID (*PDRIVER_UNLOAD)(struct _DRIVER_OBJECT *);
-typedef VOID (*PDEVICE_CHANGE_COMPLETE_CALLBACK)(struct _DEVICE_OBJECT *, PVOID, NTSTATUS);
+typedef VOID (*PDEVICE_CHANGE_COMPLETE_CALLBACK)(PVOID);
 typedef PVOID POBJECT_TYPE;
 typedef intptr_t LONG_PTR;
+typedef struct _GUID { ULONG Data1; USHORT Data2; USHORT Data3; UCHAR Data4[8]; } GUID;
 
 #define IRP_MJ_MAXIMUM_FUNCTION 0x1b
 #define SL_PENDING_RETURNED 0x01
@@ -251,6 +256,7 @@ typedef enum { KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
 typedef struct _IO_CSQ IO_CSQ, *PIO_CSQ;
 #define IO_TYPE_CSQ_IRP_CONTEXT 1
 #define IO_TYPE_CSQ 2
+#define IO_TYPE_CSQ_EX 3
 typedef struct _IO_CSQ_IRP_CONTEXT {
     ULONG Type;
     PIRP Irp;
@@ -367,6 +373,17 @@ extern VOID IoReleaseCancelSpinLock(KIRQL irql);
 
 #define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
 #define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)
-#define ExEventObjectType ((POBJECT_TYPE)0)
+
+/* The object type WKW120.SYS dereferences for ObReferenceObjectByHandle
+ * (design record 0041, section 4.2); the test defines the variable. */
+extern POBJECT_TYPE *ExEventObjectType;
+
+/* WKW120.SYS's private interfaces (design record 0042, section 4.9). */
+#define WK_W120_REGISTERED_DECLARED 1
+typedef struct { const char *Module; const char *Name; PVOID Address; } WK_W120_REGISTERED;
+extern NTSTATUS NTAPI WkW120Initialize(void);
+extern VOID NTAPI WkW120SetOptions(ULONG options);
+extern VOID NTAPI WkW120SetSystemLookup(PVOID routine);
+extern VOID NTAPI WkW120SetRegistered(const WK_W120_REGISTERED *names, ULONG count);
 
 #endif
