@@ -23,29 +23,29 @@ This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap
 
 ## What works on which Windows
 
-For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is designed but not merged yet.
+For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target that is not in this release.
 
-The target of this release is NDIS 5.1 with WDM 1.20, the level of Windows XP. A later release is planned to support higher versions; the Windows 7 level, WDM 6.0 with NDIS 6.20, is being studied.
+The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.0; WDM 1.20 and NDIS 5.1 are planned for a later release.
 
 ### WDM levels
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM | none | 1.0 | 1.0 | reports 1.0; 1.20 once every name is exact (planned) |
-| Windows 95 OSR2 | none | 1.0 | 1.0 | reports 1.0; 1.20 once every name is exact (planned) |
-| Windows NT 3.1 | none | 1.10 | 1.10 | 1.20 user option, approximate (planned); default 1.10 |
-| Windows NT 3.5 | none | 1.10 | 1.10 | 1.20 user option, approximate (planned); default 1.10 |
-| Windows NT 3.51 | none | 1.10 | 1.10 | 1.20 user option, approximate (planned); default 1.10 |
-| Windows NT 4.0 | none | 1.10 | 1.10 | 1.20 user option, approximate (planned); default 1.10 |
-| Windows 98 first edition | 1.00 | none | 1.00 | WINWDM not required; a 1.20 supplement is planned |
-| Windows 98 Second Edition | 1.00 | none | 1.00 | WINWDM not required; a 1.20 supplement is planned |
-| Windows Millennium Edition | 1.05 | none | 1.05 | WINWDM not required; a 1.20 supplement is planned |
-| Windows 2000 | 1.10 | none | 1.10 | WINWDM not required; a 1.20 supplement is planned |
+| Windows 95 RTM | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 OSR2 | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows NT 3.1 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 3.5 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 3.51 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 4.0 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows 98 first edition | 1.00 | none | 1.00 | WINWDM not required |
+| Windows 98 Second Edition | 1.00 | none | 1.00 | WINWDM not required |
+| Windows Millennium Edition | 1.05 | none | 1.05 | WINWDM not required |
+| Windows 2000 | 1.10 | none | 1.10 | WINWDM not required |
 | Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
 
 Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
 
-On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). The WDM 1.20 work of design records 0039 and 0040 is planned.
+On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 on every host is the target and is release 2 (roadmap task 1.5).
 
 ### NDIS levels
 
@@ -57,15 +57,15 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 | Windows NT 3.5 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
 | Windows NT 3.51 | 3.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 5.1 planned |
 | Windows NT 4.0 | 4.0 | 5.0 | 5.0 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3; 5.1 planned |
-| Windows 98 first edition | 4.1 | none | native | NDIS 5.1 not yet served |
-| Windows 98 Second Edition | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
-| Windows Millennium Edition | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
-| Windows 2000 | 5.0 | none | 5.0 | NDIS 5.1 beside the system's own NDIS (planned) |
+| Windows 98 first edition | 4.1 | none | native | WINWDM not required |
+| Windows 98 Second Edition | 5.0 | none | 5.0 | WINWDM not required |
+| Windows Millennium Edition | 5.0 | none | 5.0 | WINWDM not required |
+| Windows 2000 | 5.0 | none | 5.0 | WINWDM not required |
 | Windows XP | 5.1 | none | 5.1 | reference only; not in scope |
 
 Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
 
-On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports 5.0 today; NDIS 5.1 is the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)") and is planned (design record 0043). On Windows 98 Second Edition, Millennium Edition and 2000, NDIS 5.1 is planned to sit beside the system's own NDIS 5.0 (design record 0044); Windows 98 first edition is not served yet; its native NDIS is 4.1.
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports 5.0 today; NDIS 5.1 is the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)") and is planned (roadmap Phase 6). Windows 98 first edition and later carry NDIS of their own and are not in scope, and WINWDM is not required there.
 
 ## Installation
 
@@ -81,7 +81,7 @@ Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 
 
 On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
 
-To uninstall, open the WINWDM group and run its Uninstall (Windows 3.x and NT 3.x, from Program Manager), or remove the kit through Control Panel, Add/Remove Programs (Explorer guests).
+To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then open the WINWDM group and run its Uninstall (Windows 3.x and NT 3.x, from Program Manager), or remove the kit through Control Panel, Add/Remove Programs (Explorer guests).
 
 ## Using it
 
