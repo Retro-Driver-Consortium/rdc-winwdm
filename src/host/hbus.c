@@ -22,6 +22,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "host.h"
+#include "hdevqueue.h"
 #include "htree.h"
 #include "hpure.h"
 #include "hrundown.h"
@@ -162,6 +163,7 @@ static void forgetName(PDEVICE_OBJECT device)
         if ((*link)->Device == device) { gone = *link; *link = gone->Next; break; }
     KeReleaseSpinLock(&treeLock, old);
     WhFree(gone);
+    WhForgetStartRecord(device);
 }
 
 /* Devices whose deletion waits for the devices attached above them: a

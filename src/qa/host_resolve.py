@@ -72,6 +72,16 @@ def host_table(name):
     raise SystemExit("host table %s not found under %s" % (name, HOST))
 
 
+def apc_identity(text, stamp, checksum):
+    """The conditional query's identified kernels; the startup probe may
+    still refuse one. No offset is inferred from the release number."""
+    table = re.search(r"apcIds\[\] = \{(.*?)\n\};", text, re.S)
+    if not table:
+        return False
+    entries = re.findall(r"\{\s*(0x[0-9a-f]+),\s*(0x[0-9a-f]+),\s*(0x[0-9a-f]+),\s*([14])\s*\}", table.group(1), re.I)
+    return any(int(a, 16) == stamp and int(b, 16) == checksum for a, b, _, _ in entries)
+
+
 def read_list(path):
     names = []
     for line in open(path):
@@ -83,7 +93,8 @@ def read_list(path):
 
 def resolve(exports, names):
     """{system: {name: "host", "system" or None}} for names given as "module!name"."""
-    first = host_table("WhKernelOverride") | host_table("halBusData")
+    first = (host_table("WhKernelOverride") | host_table("halBusData") | host_table("WhIo120Override") |
+             host_table("WhMdlOverride") | host_table("WkSdExports"))
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
@@ -96,19 +107,31 @@ def resolve(exports, names):
     for name in ("WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4", "WhKernelFallback5",
                  "WkSvcExports", "WkRtlExports", "WkExtExports", "WhHalFallback"):
         fallback |= host_table(name)
+    security = host_table("WhSecurityFallback")
+    apc_path = os.path.join(HOST, "hio120.c")
+    apc_text = open(apc_path).read() if os.path.isfile(apc_path) else ""
     result = {}
     for system in SYSTEMS:
         folder = os.path.join(exports, system)
         own = pe_exports(os.path.join(folder, "NTOSKRNL.EXE")) | pe_exports(os.path.join(folder, "HAL.DLL"))
+        kernel = open(os.path.join(folder, "NTOSKRNL.EXE"), "rb").read()
+        pe = struct.unpack_from("<I", kernel, 0x3c)[0]
+        stamp = struct.unpack_from("<I", kernel, pe + 8)[0]
+        checksum = struct.unpack_from("<I", kernel, pe + 24 + 64)[0]
+        apc = apc_identity(apc_text, stamp, checksum) and {"KeEnterCriticalRegion", "KeLeaveCriticalRegion"} <= own
         where = result[system] = {}
         for full in names:
             name = full.split("!", 1)[-1]
             if seh3 and name in seh and full.lower().startswith("ntoskrnl.exe!"):
                 where[full] = "host"
+            elif name == "KeAreApcsDisabled" and apc:
+                where[full] = "host"
             elif name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
                 where[full] = "host"
             elif name in own:
                 where[full] = "system"
+            elif name in security and {"ObOpenObjectByPointer", "ZwQuerySecurityObject"} <= own:
+                where[full] = "host"
             elif name in fallback:
                 where[full] = "host"
             else:

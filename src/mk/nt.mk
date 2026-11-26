@@ -35,8 +35,8 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 # (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
 # is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
 # Windows build host.
-build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 
 # The USBD routines of the host's table WhUsbdExports, as the host builds
 # them (design record 0024, section 3.6).
@@ -56,3 +56,7 @@ build/wdmext_test: qa/wdmext_test.c kernel/wdmext.c kernel/bitmap.c kernel/csq.c
 # The shared services over hooks that make paged memory unreadable under the lock.
 build/wdmsvc_test: qa/wdmsvc_test.c kernel/wdmsvc.c kernel/wdmnotify.c kernel/wdmsvc.h kernel/wdmnotify.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host -pthread $(filter %.c,$^) -o $@
+
+CHECK_TESTS += build/devqueue_test
+build/devqueue_test: qa/devqueue_test.c kernel/devqueue.c host/hdevqueue.h kernel/vxd_host.h qa/vmm_wdm_host/ntddk.h | build
+	$(CC) -DWK_HOST_TEST -Iqa/vmm_wdm_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@

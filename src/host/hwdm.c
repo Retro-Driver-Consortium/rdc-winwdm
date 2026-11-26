@@ -205,6 +205,7 @@ static void noticesTell(void *context)
 static const WH_OWN_THREAD_OPS noticesOps = { NULL, ownReference, noticesTell, ownWaitObject, ownWaitHandle, ownClose };
 
 /* At the host's start, before any hosted driver is loaded. */
+void WhIo120Init(ULONG stamp, ULONG checksum);
 NTSTATUS WhWdmInit(VOID)
 {
     CREATE_THREAD create = (CREATE_THREAD)WhSystemRoutine("PsCreateSystemThread");
@@ -213,6 +214,7 @@ NTSTATUS WhWdmInit(VOID)
     NTSTATUS status;
     ULONG i;
     sdInitialize();
+    WhIo120Init(nt->FileHeader.TimeDateStamp, nt->OptionalHeader.CheckSum);
     waitHandle = (WAIT_HANDLE)WhSystemRoutine("NtWaitForSingleObject");
     for (i = 0; i < sizeof(priorities) / sizeof(priorities[0]); ++i)
         if (nt->FileHeader.TimeDateStamp == priorities[i].Stamp && nt->OptionalHeader.CheckSum == priorities[i].Checksum &&
