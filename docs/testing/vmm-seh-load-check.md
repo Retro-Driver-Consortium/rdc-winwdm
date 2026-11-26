@@ -78,6 +78,12 @@ What it says: the switch reaches every entry hosted code was run from in this re
 
 After an independent review, the switch was changed: the entry macros keep the flags they find (`lea` in place of `sub` for their room), CONFIGMG's calls of stage 2's handlers come through assembly entries of `vxd_plat.asm` that take the ESP CONFIGMG called with before any C runs (`WkSehConfigThunk`, `WkSehEnumThunk`; the C handlers `WkPnpConfigHandler` and `WkPnpEnumHandler`), and `System_Exit` takes the selector and the block out of use and makes FS flat before it frees them. `WKSEHS.SYS` checks too that the base lies above `DriverEntry`'s frame and within 64 KB of it, keeps its work item, DPC and timer in static storage and bounds every wait of its two threads. Read again (single; as above, Windows shut down at the end; `kitload/WINWDM.386` `95b04352580ed43262f30fd7f2882d060b5df7b41027f035e3d1aba2e8baa3a9`, `WKSEHS.SYS` `a472bb815b06a25b1b8a9e2f3bc2173b272eefa3e8020011967614430789d150`, before step 4): the same lines, "16 checks, 1 failed", the one step 4's, the base above the frame, 5 of 5 interrupts, `WKLOADT.SYS` loaded, ran and unloaded, the shutdown at the end (`RUNDLL.EXE user.exe,exitwindows`) did not reach `System_Exit`'s line within the reading's time: not read. Evidence: `evidence/vmm-seh-osr2-switch2.txt`. `vmm_pnplife_test` 319 checks as before (the C handlers called directly).
 
-## 7. Not read
+## 7. A chain per thread (record 0007, section 4, step 4)
+
+Built as section 6's first build (before `c5bb7a5`'s packing and before the step-3 changes after review), `WkPlatSwitch` (`vxd_plat.c`) keeping the head and the base with each context: `kitload/WINWDM.386` `66fc3dfc11a915e8f2a3b8537d43a20ebe0ee6688aafcb329f866501e0dbfc70`, `WKSEHS.SYS` of section 6. No host test: the switch of stacks is assembly, and `WkPlatSwitch` is read in the guest only.
+
+- **Windows 95 OSR2 in QEMU** (single; as section 6): "WKSEHS: 16 checks, 0 failed; step 4: 3 checks, 0 failed": a second system thread started with the chain's end (FFFFFFFFh) while the first had a registration of its own on its chain; each thread, resumed after the other had run with its own registration, found its own at the head (C102CED8h and C1028E08h); `DriverEntry` found the chain's end again after both; every check of section 6 passed again. `WKLOADT.SYS` loaded, ran and unloaded. Evidence: `evidence/vmm-seh-osr2-threads.txt` (debug console).
+
+## 8. Not read
 
 Windows 95's first release; any machine; a driver compiled with `__try`; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.

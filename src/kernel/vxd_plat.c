@@ -279,11 +279,18 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
 
 /* ----------------------------------------------------------- contexts */
 
+/* Head and Base: the chain's head and the stack's base this context had in
+ * WINWDM's segment when it was left, put back when it is resumed (design
+ * record 0007, section 4, step 4). */
 typedef struct {
     ULONG Esp;
     PVOID Stack;
     ULONG Bytes;
+    ULONG Head;
+    ULONG Base;
 } WK_CONTEXT;
+
+extern volatile ULONG *WkSehBlock;
 
 /* An entry routine that returns would run off its stack: stop instead. */
 static VOID contextGuard(VOID)
@@ -296,6 +303,7 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
 {
     WK_CONTEXT *context = WkPlatAllocate(sizeof(*context));
     PULONG top;
+    if (context) context->Head = 0xffffffffUL;   /* a thread starts with the end of a chain */
     if (!context || !stackBytes) return context;
     context->Bytes = (stackBytes + 15) & ~15UL;
     context->Stack = WkPlatAllocate(context->Bytes);
@@ -306,6 +314,7 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
     /* What WkPlatSwitchStacks pops: EFLAGS (interrupts enabled), EDI,
      * ESI, EBX, EBP, then the return into entry, then the guard. */
     top = (PULONG)((PUCHAR)context->Stack + context->Bytes);
+    context->Base = (ULONG)top;        /* its frames lie below its stack's top */
     *--top = 0;
     *--top = (ULONG)contextGuard;
     *--top = (ULONG)entry;
@@ -326,9 +335,19 @@ VOID WkPlatFreeContext(PVOID context)
     WkPlatFree(c);
 }
 
+/* The chain goes with the stack: what the context left had is kept with it,
+ * what the context resumed had is put back. */
 VOID WkPlatSwitch(PVOID from, PVOID to)
 {
-    WkPlatSwitchStacks(&((WK_CONTEXT *)from)->Esp, ((WK_CONTEXT *)to)->Esp);
+    WK_CONTEXT *f = from, *t = to;
+    volatile ULONG *block = WkSehBlock;
+    if (block) {
+        f->Head = block[0];
+        f->Base = block[1];
+        block[0] = t->Head;
+        block[1] = t->Base;
+    }
+    WkPlatSwitchStacks(&f->Esp, t->Esp);
 }
 
 /* ------------------------------------------------- files and the system */
@@ -481,7 +500,7 @@ ULONG WK_CDECL WkSehDescribe(ULONG selector, PULONG limit, PULONG access, PULONG
  * step 2). Zero where no segment is made: on VMM 3.x, or when a service
  * refuses; the steps that use it are idle then. Read by vxd_plat.asm. */
 ULONG WkSehSelector = 0;
-volatile ULONG *WkSehBlock = 0;
+volatile ULONG *WkSehBlock = 0;     /* declared above too, for WkPlatSwitch */
 static ULONG sehPage;
 
 
