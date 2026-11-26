@@ -134,7 +134,7 @@ def table_names(paths, kinds, skip=()):
 
 
 # The portable tables, linked by both backends.
-SHARED = [SRC / "kernel" / "wdmrtl.c", SRC / "kernel" / "wdmsvc.c", SRC / "kernel" / "wdmext.c"]
+SHARED = [SRC / "kernel" / "wdmrtl.c", SRC / "kernel" / "wdmsd.c", SRC / "kernel" / "wdmsvc.c", SRC / "kernel" / "wdmext.c"]
 
 
 def vmm_names():

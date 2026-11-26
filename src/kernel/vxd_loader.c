@@ -25,6 +25,7 @@
 #include "vxd_host.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
+#include "wdmsd.h"
 #include "vxd_seh.h"
 #include "wdmmodhook.h"
 #include "vxd_modlib.h"
@@ -210,7 +211,8 @@ static const EXPORT kernelExports[] = {
 static const WK_EXPORT *const stage2Exports[] = {
     WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
-    WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkExtExports, NULL
+    WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkSdExports,
+    (const WK_EXPORT *)WkExtExports, NULL
 };
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB

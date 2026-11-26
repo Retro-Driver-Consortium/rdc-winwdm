@@ -8,6 +8,7 @@
 #define WINWDM_HPURE_H
 
 #include "../kernel/wkcc.h"
+#include "../kernel/wdmpages.h"
 
 /* The number of an interface link, \DosDevices\WDMIF<number>, and nothing
  * else; FALSE (0) for any other text. */
@@ -264,6 +265,172 @@ static __inline int WhContiguousFits(WK_U64 physical, unsigned long bytes, WK_U6
     if (!boundary || boundary >= WK_U64C(0x100000000)) return 1;
     if (boundary & (boundary - 1)) return 0;
     return (physical & ~(boundary - 1)) == (last & ~(boundary - 1));
+}
+
+/* MmAllocatePagesForMdl on NT 3.1 to 4.0, which have none (design record
+ * 0040, section 4.4, question 441): pages one at a time by
+ * MmAllocateContiguousMemory with each range's highest address (ops'
+ * Allocate), each tested against the range's lowest by its physical
+ * address (ops' Physical), the refused ones held until the allocation ends,
+ * chained through their own first bytes, so that the allocator does not
+ * hand them back again (inference), then given back (ops' Free); each page
+ * taken zeroed here over its mapping (the NT 4.0 NTDDK.H does not say the
+ * allocator zeroes). The ranges by kernel/wdmpages.h. Up to want pages:
+ * their frames and addresses in frames and pages; the number taken. */
+typedef struct {
+    void *Context;
+    void *(*Allocate)(void *context, WK_U64 highest);
+    WK_U64 (*Physical)(void *context, void *page);
+    void (*Free)(void *context, void *page);
+} WH_PAGES_OPS;
+
+static __inline void WhZeroPage(void *page)
+{
+    volatile unsigned long *p = (volatile unsigned long *)page;
+    unsigned i;
+    for (i = 0; i < 4096 / sizeof(*p); ++i) p[i] = 0;
+}
+
+static __inline unsigned long WhPagesTake(const WH_PAGES_OPS *ops, WK_PAGE_RANGES *ranges, unsigned long want,
+    unsigned long *frames, void **pages)
+{
+    void *held = 0;
+    unsigned long taken = 0;
+    while (taken < want && WkPageRangesNext(ranges)) {
+        WK_U64 highest = ((WK_U64)ranges->Last + 1) * 4096 - 1;
+        while (taken < want) {
+            void *page = ops->Allocate(ops->Context, highest);
+            WK_U64 frame;
+            if (!page) break;
+            frame = ops->Physical(ops->Context, page) >> 12;
+            if (frame < ranges->First || frame > ranges->Last) {
+                *(void **)page = held;
+                held = page;
+                continue;
+            }
+            WhZeroPage(page);
+            frames[taken] = (unsigned long)frame;
+            pages[taken] = page;
+            ++taken;
+        }
+    }
+    while (held) {
+        void *next = *(void **)held;
+        ops->Free(ops->Context, held);
+        held = next;
+    }
+    return taken;
+}
+
+/* Windows XP's limit, APC_LEVEL (1): the host's allocator is not documented
+ * for a higher one, so a call above it is refused. */
+static __inline int WhPagesIrqlServed(unsigned irql) { return irql <= 1; }
+
+/* The table the free walks: each MDL the allocation made, with the address
+ * of each of its pages, by the order of its frames. */
+typedef struct WH_PAGES_RECORD {
+    struct WH_PAGES_RECORD *Next;
+    void *Mdl;
+    unsigned long Count;
+    void *Pages[1];
+} WH_PAGES_RECORD;
+
+static __inline void WhPagesRecordPut(WH_PAGES_RECORD **list, WH_PAGES_RECORD *record)
+{
+    record->Next = *list;
+    *list = record;
+}
+
+static __inline WH_PAGES_RECORD *WhPagesRecordFind(WH_PAGES_RECORD *list, const void *mdl)
+{
+    for (; list; list = list->Next) if (list->Mdl == mdl) return list;
+    return 0;
+}
+
+static __inline WH_PAGES_RECORD *WhPagesRecordTake(WH_PAGES_RECORD **list, const void *mdl)
+{
+    for (; *list; list = &(*list)->Next)
+        if ((*list)->Mdl == mdl) {
+            WH_PAGES_RECORD *found = *list;
+            *list = found->Next;
+            return found;
+        }
+    return 0;
+}
+
+/* MmAdvanceMdl's span (design record 0040, sections 3.6 and 4.4): the
+ * fields of an MDL it moves on, and the frames moved with them. 0, nothing
+ * moved, for an advance past the end. */
+typedef struct {
+    unsigned char *StartVa;
+    unsigned long ByteOffset, ByteCount;
+    unsigned char *MappedVa;
+} WH_SPAN;
+
+static __inline int WhSpanAdvance(WH_SPAN *s, unsigned long *frames, unsigned long bytes, int movesMapped)
+{
+    unsigned long offset, passed, count, pages, i;
+    if (bytes > s->ByteCount) return 0;
+    offset = s->ByteOffset + bytes;
+    passed = offset >> 12;
+    count = s->ByteCount - bytes;
+    pages = count ? ((offset & 4095) + count + 4095) >> 12 : 0;
+    for (i = 0; i < pages; ++i) frames[i] = frames[i + passed];
+    s->StartVa += passed * 4096;
+    s->ByteOffset = offset & 4095;
+    s->ByteCount = count;
+    if (movesMapped) s->MappedVa += bytes;
+    return 1;
+}
+
+/* NT 3.1 to 4.0 document no way to unlock some of an MDL's pages, so the
+ * host keeps the pages an advance passed locked and records the MDL as it
+ * was (question 433, partial): its span, its frames, and the mapping it had
+ * then (MappedVa, NULL for none), with the span it has now, by which a
+ * record is known for its MDL, so that an MDL freed by another than the
+ * host and a new one at the same address are not taken for each other.
+ * Put back, the system's MmUnlockPages unlocks every page once, and its
+ * MmUnmapLockedPages unmaps the mapping whole. */
+typedef struct WH_ADVANCED {
+    struct WH_ADVANCED *Next;
+    void *Mdl;
+    WH_SPAN Original, Now;
+    unsigned long Pages;
+    unsigned long Frames[1];
+} WH_ADVANCED;
+
+static __inline int WhSpanSame(const WH_SPAN *a, const WH_SPAN *b)
+{
+    return a->StartVa == b->StartVa && a->ByteOffset == b->ByteOffset && a->ByteCount == b->ByteCount;
+}
+
+static __inline WH_ADVANCED *WhAdvancedFind(WH_ADVANCED *list, const void *mdl, const WH_SPAN *now)
+{
+    for (; list; list = list->Next) if (list->Mdl == mdl && WhSpanSame(&list->Now, now)) return list;
+    return 0;
+}
+
+static __inline void WhAdvancedUnlink(WH_ADVANCED **list, const WH_ADVANCED *record)
+{
+    for (; *list; list = &(*list)->Next)
+        if (*list == record) {
+            *list = record->Next;
+            return;
+        }
+}
+
+/* The bytes advanced since the record was made. */
+static __inline unsigned long WhAdvancedBytes(const WH_ADVANCED *a)
+{
+    return (unsigned long)((a->Now.StartVa + a->Now.ByteOffset) - (a->Original.StartVa + a->Original.ByteOffset));
+}
+
+/* The MDL put back as the record has it: its span and every frame. */
+static __inline void WhAdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, unsigned long *frames)
+{
+    unsigned long i;
+    *s = a->Original;
+    for (i = 0; i < a->Pages; ++i) frames[i] = a->Frames[i];
 }
 
 static __inline int WhSehImageImports(const unsigned char *base, unsigned long importRva)

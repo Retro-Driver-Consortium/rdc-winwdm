@@ -2,10 +2,12 @@
 #include "host.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmext.h"
+#include "../kernel/wdmsd.h"
 #include "hmodules.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
+extern const WH_EXPORT WhMdlOverride[];
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -56,6 +58,10 @@ PVOID WhResolveImport(const char *module, const char *name)
     PVOID p;
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if ((p = lookup(WhKernelOverride, name))) return p;
+        if ((p = lookup(WhMdlOverride, name))) return p;      /* hwdm.c: advanced MDLs put back */
+        /* The cache's three names are the host's always, never mixed with a
+         * system's that would not know its copies (kernel/wdmsd.c). */
+        if ((p = lookup((const WH_EXPORT *)WkSdExports, name))) return p;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
         if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;

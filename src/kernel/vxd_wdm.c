@@ -9,6 +9,7 @@
  */
 #include "vxd_host.h"
 #include "wdmsvc.h"
+#include "wdmsd.h"
 
 /* ------------------------------------------------------------------ */
 /* Hooks of the portable routines                                      */
@@ -23,6 +24,28 @@ VOID WkSvcHoldDriver(PDRIVER_OBJECT driver) { WkObjectReference(driver); }
 VOID WkSvcReleaseDriver(PDRIVER_OBJECT driver) { WkObjectDereference(driver); }
 KIRQL WkSvcLock(VOID) { return WvKfRaiseIrql(DISPATCH_LEVEL); }
 VOID WkSvcUnlock(KIRQL old) { WvKfLowerIrql(old); }
+
+/* The security descriptor cache's memory and lock (kernel/wdmsd.c): the
+ * locked pool, and a fast mutex of the backend's own, made ready at its
+ * first use with interrupts masked, the one processor's whole lock. */
+static FAST_MUTEX sdMutex;
+static BOOLEAN sdMutexReady;
+void *WkSdAllocate(unsigned long bytes) { return WkPoolAllocate(bytes); }
+void WkSdFree(void *block) { WkPoolFree(block); }
+void WkSdLock(void)
+{
+    ULONG token = WkPlatDisable();
+    if (!sdMutexReady) {
+        sdMutex.Count = 1;
+        sdMutex.Owner = NULL;
+        sdMutex.Contention = 0;
+        WvKeInitializeEvent(&sdMutex.Event, SynchronizationEvent, FALSE);
+        sdMutexReady = TRUE;
+    }
+    WkPlatRestore(token);
+    WvExAcquireFastMutex(&sdMutex);
+}
+void WkSdUnlock(void) { WvExReleaseFastMutex(&sdMutex); }
 
 typedef VOID (NTAPI *BUG_CHECK)(ULONG code);
 void WkRtlPureCall(void)

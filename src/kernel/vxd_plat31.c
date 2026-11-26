@@ -188,30 +188,62 @@ VOID WkPlat31TestReset(VOID)
 
 /* ------------------------------------------------------------- frames */
 
-/* Scattered frames: one commit per frame, since PC_INCR only serves a
- * physically consecutive run. */
-PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
+/* System address space reserved, frames committed into it and taken out,
+ * the range given back (record 0040, section 3.6: the reserved mappings;
+ * and WkPlatMapFrames below). _PageReserve(PR_SYSTEM, pages, PR_FIXED)
+ * (VMM.H, 1965 and 2355), _PageCommitPhys (1976), _PageDecommit (1967),
+ * _PageFree of the reserved range. Refused on VMM 3.x, which has no
+ * _PageReserve (record 0009, question 71). */
+PVOID WkPlatReserve(ULONG count)
 {
-    ULONG linear, page, i;
-    /* Refused on VMM 3.x, which has no _PageReserve (record 0009, question 71). */
+    ULONG linear;
     if (!count || win3x()) return NULL;
     linear = WkVmmPageReserve(PR_SYSTEM, count, PR_FIXED);
     if (linear == 0xffffffffUL || !linear) return NULL;
-    page = linear >> 12;
+    return (PVOID)(ULONG_PTR)linear;
+}
+
+/* One commit per frame, since PC_INCR only serves a physically consecutive
+ * run; a refused commit takes out what was committed. */
+BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count)
+{
+    ULONG page = (ULONG)(ULONG_PTR)base >> 12, i;
+    if (!base || !count) return FALSE;
     for (i = 0; i < count; ++i)
         if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_FIXED | PC_WRITEABLE)) {
             if (i) WkVmmPageDecommit(page, i, 0);
-            WkVmmPageFree(linear, 0);
-            return NULL;
+            return FALSE;
         }
-    return (PVOID)(ULONG_PTR)linear;
+    return TRUE;
+}
+
+VOID WkPlatDecommit(PVOID base, ULONG count)
+{
+    if (base && count) WkVmmPageDecommit((ULONG)(ULONG_PTR)base >> 12, count, 0);
+}
+
+VOID WkPlatRelease(PVOID base)
+{
+    if (base) WkVmmPageFree((ULONG)(ULONG_PTR)base, 0);
+}
+
+/* Scattered frames mapped at a range of their own. */
+PVOID WkPlatMapFrames(const ULONG *frames, ULONG count)
+{
+    PVOID linear = WkPlatReserve(count);
+    if (!linear) return NULL;
+    if (!WkPlatCommitFrames(linear, frames, count)) {
+        WkPlatRelease(linear);
+        return NULL;
+    }
+    return linear;
 }
 
 VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 {
     if (!address) return;
-    WkVmmPageDecommit((ULONG)(ULONG_PTR)address >> 12, count, 0);
-    WkVmmPageFree((ULONG)(ULONG_PTR)address, 0);
+    WkPlatDecommit(address, count);
+    WkPlatRelease(address);
 }
 
 /* ----------------------------------------------------------- registry */

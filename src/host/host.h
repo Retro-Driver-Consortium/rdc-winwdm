@@ -189,6 +189,11 @@ PVOID WhLevelRoutine(unsigned level);
  * 4a): the host's routine of that set by name; which images get it, hpure.h. */
 PVOID WhSehRoutine(const char *name);
 extern unsigned WhSystemLevel;
+/* hkernel.c: the host's own fast mutex, the one hosted drivers get where the
+ * HAL has none, for the portable code that needs a lock that blocks
+ * (kernel/wdmsd.c), on every release alike. */
+VOID WhExAcquireFastMutex(PFAST_MUTEX mutex);
+VOID WhExReleaseFastMutex(PFAST_MUTEX mutex);
 
 /* hport.c */
 extern ULONG WhPortQuirks;

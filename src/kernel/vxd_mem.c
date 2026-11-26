@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "vxd_host.h"
+#include "wdmpages.h"
 
 #define WK_PAGE 4096UL
 #define WK_PAGE_MASK (WK_PAGE - 1)
@@ -398,14 +399,113 @@ PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLE
     return mdl;
 }
 
+/* The records of design record 0040, section 3.6, each list walked and
+ * changed with interrupts masked, the one processor's whole lock:
+ *
+ * the mapping of an MDL that MmAdvanceMdl moved on, kept from the first
+ * advance of a mapped MDL to its unmap, which frees the mapping by the base
+ * and page count mapLocked mapped, not by the moved address; */
+typedef struct WK_ADVANCED_MAP {
+    struct WK_ADVANCED_MAP *Next;
+    PMDL Mdl;
+    PVOID Base;
+    ULONG Pages;
+} WK_ADVANCED_MAP;
+static WK_ADVANCED_MAP *advancedMaps;
+
+/* the reserved mappings (MmAllocateMappingAddress): the range, its tag, and
+ * the MDL mapped into it with the pages committed, 0 while none is; */
+typedef struct WK_RESERVATION {
+    struct WK_RESERVATION *Next;
+    PUCHAR Base;
+    ULONG Pages, Tag, Mapped;
+    PMDL Mdl;
+} WK_RESERVATION;
+static WK_RESERVATION *reservations;
+
+/* and the pages of each MDL MmAllocatePagesForMdl made, by frame, with the
+ * handle that frees each. */
+typedef struct { ULONG Frame, Handle; } WK_PAGE_HANDLE;
+typedef struct WK_PAGES_RECORD {
+    struct WK_PAGES_RECORD *Next;
+    PMDL Mdl;
+    ULONG Count;
+    WK_PAGE_HANDLE Pages[1];
+} WK_PAGES_RECORD;
+static WK_PAGES_RECORD *pagesRecords;
+
+/* The advanced mapping of mdl, taken off its list; NULL for none. */
+static WK_ADVANCED_MAP *takeAdvancedMap(PMDL mdl)
+{
+    WK_ADVANCED_MAP **link, *found = NULL;
+    ULONG token = WkPlatDisable();
+    for (link = &advancedMaps; *link; link = &(*link)->Next)
+        if ((*link)->Mdl == mdl) {
+            found = *link;
+            *link = found->Next;
+            break;
+        }
+    WkPlatRestore(token);
+    return found;
+}
+
+static BOOLEAN hasAdvancedMap(PMDL mdl)
+{
+    WK_ADVANCED_MAP *m;
+    BOOLEAN found = FALSE;
+    ULONG token = WkPlatDisable();
+    for (m = advancedMaps; m && !found; m = m->Next)
+        found = m->Mdl == mdl;
+    WkPlatRestore(token);
+    return found;
+}
+
+/* The reservation at base, or the one mdl is mapped into (base NULL). */
+static WK_RESERVATION *findReservation(PVOID base, PMDL mdl)
+{
+    WK_RESERVATION *r;
+    ULONG token = WkPlatDisable();
+    for (r = reservations; r; r = r->Next)
+        if (base ? r->Base == base : (r->Mapped && r->Mdl == mdl))
+            break;
+    WkPlatRestore(token);
+    return r;
+}
+
+static BOOLEAN pagesOfMdl(PMDL mdl)
+{
+    WK_PAGES_RECORD *p;
+    BOOLEAN found = FALSE;
+    ULONG token = WkPlatDisable();
+    for (p = pagesRecords; p && !found; p = p->Next)
+        found = p->Mdl == mdl;
+    WkPlatRestore(token);
+    return found;
+}
+
 static VOID unmapOwn(PMDL mdl)
 {
-    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) {
+    WK_ADVANCED_MAP *moved;
+    WK_RESERVATION *reserved;
+    if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))
+        return;
+    moved = takeAdvancedMap(mdl);
+    reserved = findReservation(NULL, mdl);
+    if (reserved) {
+        /* The range stays the reservation's; only its pages are taken out. */
+        WkPlatDebug("WINWDM: a reserved mapping unmapped other than by MmUnmapReservedMapping\r\n");
+        WkPlatDecommit(reserved->Base, reserved->Mapped);
+        reserved->Mapped = 0;
+        reserved->Mdl = NULL;
+    } else if (moved) {
+        WkPlatUnmapFrames(moved->Base, moved->Pages);
+    } else {
         WkPlatUnmapFrames((PVOID)((ULONG_PTR)mdl->MappedSystemVa & ~(ULONG_PTR)WK_PAGE_MASK),
             spanPages((ULONG_PTR)mdl->ByteOffset, mdl->ByteCount));
-        mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
-        mdl->MappedSystemVa = NULL;
     }
+    WkPoolFree(moved);
+    mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
+    mdl->MappedSystemVa = NULL;
 }
 
 VOID NTAPI WvIoFreeMdl(PMDL mdl)
@@ -487,12 +587,21 @@ static VOID NTAPI wkMmProbeAndLockProcessPages(PMDL mdl, PVOID process, KPROCESS
     wkMmProbeAndLockPages(mdl, mode, operation);
 }
 
-/* Only what MmProbeAndLockPages locked is unlocked: not nonpaged pool, not
- * a partial MDL, which shares its source's pages. */
+/* Whether MmProbeAndLockPages locked the MDL's pages: not nonpaged pool,
+ * not a partial MDL, which shares its source's pages, not the pages of
+ * MmAllocatePagesForMdl, which have no address to unlock. */
+static BOOLEAN probeLocked(PMDL mdl)
+{
+    return (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
+        !pagesOfMdl(mdl);
+}
+
+/* Only what MmProbeAndLockPages locked is unlocked, by the MDL's span: an
+ * MDL that MmAdvanceMdl moved on has had the pages it passed unlocked. */
 static VOID NTAPI wkMmUnlockPages(PMDL mdl)
 {
     unmapOwn(mdl);
-    if ((mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)))
+    if (probeLocked(mdl))
         WkPlatUnlockPages((PUCHAR)mdl->StartVa + mdl->ByteOffset, mdl->ByteCount);
     mdl->MdlFlags &= ~(MDL_PAGES_LOCKED | MDL_WRITE_OPERATION);
 }
@@ -577,6 +686,271 @@ static VOID NTAPI wkMmUnmapLockedPages(PVOID base, PMDL mdl)
         unmapOwn(mdl);
 }
 
+/* ------------------------------------------------ WDM 1.20's MDLs */
+
+/* MmAdvanceMdl (XP wdm.h, 9657; design record 0040, section 3.6, question
+ * 433). The contract, from Microsoft's published description of the routine
+ * and not from a kit read here: the whole pages advanced past are unlocked
+ * at once, and an advance past the end is refused with
+ * STATUS_INVALID_PARAMETER_2. ByteOffset, StartVa, ByteCount and the frame
+ * array are moved on by the bytes asked; where MmProbeAndLockPages locked
+ * the pages, each page that leaves the MDL's span is unlocked, a page at a
+ * time, a page only partly passed staying locked while bytes of it remain;
+ * MmUnlockPages unlocks by the span, which no longer holds them, so none is
+ * unlocked twice. A mapped MDL's MappedSystemVa is moved on with it; its own
+ * mapping stays whole until its unmap, recorded here for it (unmapOwn). */
+static NTSTATUS NTAPI wkMmAdvanceMdl(PMDL mdl, ULONG bytes)
+{
+    ULONG oldPages, newPages, passed, offset, count, i;
+    PPFN_NUMBER frames = mdlFrames(mdl);
+    if (bytes > mdl->ByteCount)
+        return STATUS_INVALID_PARAMETER_2;
+    if ((mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && !findReservation(NULL, mdl) && !hasAdvancedMap(mdl)) {
+        WK_ADVANCED_MAP *map = WkPoolAllocate(sizeof(WK_ADVANCED_MAP));
+        ULONG token;
+        if (!map)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        map->Mdl = mdl;
+        map->Base = (PVOID)((ULONG_PTR)mdl->MappedSystemVa & ~(ULONG_PTR)WK_PAGE_MASK);
+        map->Pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
+        token = WkPlatDisable();
+        map->Next = advancedMaps;
+        advancedMaps = map;
+        WkPlatRestore(token);
+    }
+    /* The pages of the span; none for an empty one. */
+    oldPages = mdl->ByteCount ? spanPages(mdl->ByteOffset, mdl->ByteCount) : 0;
+    offset = mdl->ByteOffset + bytes;
+    passed = offset >> 12;
+    count = mdl->ByteCount - bytes;
+    newPages = count ? spanPages(offset & WK_PAGE_MASK, count) : 0;
+    if (probeLocked(mdl))
+        for (i = 0; i < oldPages - newPages; ++i)
+            WkPlatUnlockPages((PUCHAR)mdl->StartVa + i * WK_PAGE, 1);
+    for (i = 0; i < newPages; ++i)
+        frames[i] = frames[i + passed];
+    mdl->StartVa = (PUCHAR)mdl->StartVa + passed * WK_PAGE;
+    mdl->ByteOffset = offset & WK_PAGE_MASK;
+    mdl->ByteCount = count;
+    if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA))
+        mdl->MappedSystemVa = (PUCHAR)mdl->MappedSystemVa + bytes;
+    return STATUS_SUCCESS;
+}
+
+/* The reserved mappings (XP wdm.h, 9719 to 9739; question 433's section).
+ * The reservation is _PageReserve(PR_SYSTEM, pages, PR_FIXED), as
+ * WkPlatMapFrames makes it; the map commits the MDL's frames into it with
+ * _PageCommitPhys and returns the base plus the byte offset, NULL for an MDL
+ * larger than the reservation, as ReactOS 0.4.16's mm/ARM3/mdlsup.c does
+ * and WDK 7.1's __checkReturn (wdm.h, 19319) allows; the unmap decommits;
+ * the free gives the range back. A tag that is not the reservation's is
+ * logged and refused, where NT stops the system (a difference stated).
+ * _PageCommitPhys takes no cache type among its PC_ flags (VMM.H, 2369 to
+ * 2377), so MmCached alone is served and another type gets NULL, as
+ * question 369 decided for the contiguous memory. Refused on VMM 3.x, which
+ * has no _PageReserve (record 0009, question 71). */
+static PVOID NTAPI wkMmAllocateMappingAddress(SIZE_T bytes, ULONG tag)
+{
+    WK_RESERVATION *r;
+    ULONG pages, token;
+    PVOID base;
+    if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE)
+        return NULL;
+    pages = spanPages(0, bytes);
+    r = WkPoolAllocate(sizeof(WK_RESERVATION));
+    if (!r)
+        return NULL;
+    base = WkPlatReserve(pages);
+    if (!base) {
+        WkPoolFree(r);
+        return NULL;
+    }
+    r->Base = base;
+    r->Pages = pages;
+    r->Tag = tag;
+    token = WkPlatDisable();
+    r->Next = reservations;
+    reservations = r;
+    WkPlatRestore(token);
+    return base;
+}
+
+static VOID NTAPI wkMmFreeMappingAddress(PVOID base, ULONG tag)
+{
+    WK_RESERVATION **link, *r = NULL;
+    ULONG token = WkPlatDisable();
+    for (link = &reservations; *link; link = &(*link)->Next)
+        if ((*link)->Base == base) {
+            r = *link;
+            if (r->Tag == tag && !r->Mapped)
+                *link = r->Next;
+            break;
+        }
+    WkPlatRestore(token);
+    if (!r) {
+        WkPlatDebug("WINWDM: MmFreeMappingAddress of an address not reserved\r\n");
+        return;
+    }
+    if (r->Tag != tag) {
+        WkPlatDebug("WINWDM: MmFreeMappingAddress refused: not the reservation's tag\r\n");
+        return;
+    }
+    if (r->Mapped) {
+        WkPlatDebug("WINWDM: MmFreeMappingAddress refused: an MDL is still mapped there\r\n");
+        return;
+    }
+    WkPlatRelease(r->Base);
+    WkPoolFree(r);
+}
+
+static PVOID NTAPI wkMmMapLockedPagesWithReservedMapping(PVOID base, ULONG tag, PMDL mdl, MEMORY_CACHING_TYPE cache)
+{
+    WK_RESERVATION *r = findReservation(base, NULL);
+    ULONG pages, i, *frames;
+    BOOLEAN committed;
+    if (!r || r->Tag != tag) {
+        WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused: not a reservation of that tag\r\n");
+        return NULL;
+    }
+    if (cache != MmCached)
+        return NULL;
+    if (r->Mapped) {
+        WkPlatDebug("WINWDM: MmMapLockedPagesWithReservedMapping refused: the reservation is mapped\r\n");
+        return NULL;
+    }
+    /* Frames the MDL holds: locked or partial, not mapped already. */
+    if ((mdl->MdlFlags & WK_MDL_LOCK_FAILED) || !(mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_PARTIAL)) ||
+        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARTIAL_HAS_BEEN_MAPPED)))
+        return NULL;
+    pages = spanPages(mdl->ByteOffset, mdl->ByteCount);
+    if (!pages || pages > r->Pages)
+        return NULL;
+    frames = WkPoolAllocate(pages * sizeof(ULONG));
+    if (!frames)
+        return NULL;
+    for (i = 0; i < pages; ++i)
+        frames[i] = (ULONG)mdlFrames(mdl)[i];
+    committed = WkPlatCommitFrames(r->Base, frames, pages);
+    WkPoolFree(frames);
+    if (!committed)
+        return NULL;
+    r->Mapped = pages;
+    r->Mdl = mdl;
+    mdl->MappedSystemVa = r->Base + mdl->ByteOffset;
+    mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+    if (mdl->MdlFlags & MDL_PARTIAL)
+        mdl->MdlFlags |= MDL_PARTIAL_HAS_BEEN_MAPPED;
+    return mdl->MappedSystemVa;
+}
+
+static VOID NTAPI wkMmUnmapReservedMapping(PVOID base, ULONG tag, PMDL mdl)
+{
+    WK_RESERVATION *r = findReservation(base, NULL);
+    if (!r || r->Tag != tag || !r->Mapped || r->Mdl != mdl) {
+        WkPlatDebug("WINWDM: MmUnmapReservedMapping refused: not that tag's reservation with that MDL mapped\r\n");
+        return;
+    }
+    WkPlatDecommit(r->Base, r->Mapped);
+    r->Mapped = 0;
+    r->Mdl = NULL;
+    WkPoolFree(takeAdvancedMap(mdl));
+    mdl->MdlFlags &= ~(MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED);
+    mdl->MappedSystemVa = NULL;
+}
+
+/* MmAllocatePagesForMdl, MmFreePagesFromMdl (XP wdm.h, 9748, 9757;
+ * question 436). From the published description, not a kit: the pages are
+ * zero-filled, and on Windows XP the call is made at APC_LEVEL or below.
+ * Pages one at a time from _PageAllocate with PAGEFIXED, PAGEUSEALIGN and
+ * PAGEZEROINIT, the range as the minimum and maximum page, so that they
+ * need not be contiguous; the ranges by kernel/wdmpages.h. The MDL from the
+ * pool, with the frames, MDL_PAGES_LOCKED, no address; fewer bytes than
+ * asked when the ranges run out, NULL when no page was found. The handles
+ * by frame in a record of the MDL, which MmFreePagesFromMdl frees each page
+ * of, clearing MDL_PAGES_LOCKED, as ReactOS's MmFreePagesFromMdl ends; the
+ * MDL itself is the caller's to free (mdlsup.c frees no MDL there). The
+ * IRQL is a variable here and _PageAllocate is called as the contiguous
+ * memory calls it, so a call above APC_LEVEL is served and logged. */
+#define WK_PAGES_MDL_MAX ((0x7fffUL - sizeof(MDL)) / sizeof(PFN_NUMBER))
+
+static PMDL NTAPI wkMmAllocatePagesForMdl(PHYSICAL_ADDRESS low, PHYSICAL_ADDRESS high, PHYSICAL_ADDRESS skip, SIZE_T total)
+{
+    WK_PAGE_RANGES ranges;
+    WK_PAGES_RECORD *record;
+    ULONG want, taken = 0, token;
+    PMDL mdl;
+    if (WkIrql > APC_LEVEL)
+        WkPlatDebug("WINWDM: MmAllocatePagesForMdl above APC_LEVEL, served\r\n");
+    if (!total || !WkPageRangesStart(&ranges, (WK_U64)low.QuadPart, (WK_U64)high.QuadPart, (WK_U64)skip.QuadPart))
+        return NULL;
+    want = total > WK_PAGES_MDL_MAX * WK_PAGE ? (ULONG)WK_PAGES_MDL_MAX : (ULONG)((total + WK_PAGE_MASK) >> 12);
+    mdl = WkPoolAllocate(sizeof(MDL) + want * sizeof(PFN_NUMBER));
+    record = WkPoolAllocate(sizeof(WK_PAGES_RECORD) + want * sizeof(WK_PAGE_HANDLE));
+    if (!mdl || !record) {
+        WkPoolFree(mdl);
+        WkPoolFree(record);
+        return NULL;
+    }
+    while (taken < want && WkPageRangesNext(&ranges)) {
+        while (taken < want) {
+            ULONG handle = 0, frame = 0;
+            if (!WkPlatAllocatePage(ranges.First, ranges.Last, &handle, &frame))
+                break;
+            /* The platform is asked for the range; its answer is checked. */
+            if (frame < ranges.First || frame > ranges.Last) {
+                WkPlatFreePages(handle);
+                break;
+            }
+            record->Pages[taken].Frame = frame;
+            record->Pages[taken].Handle = handle;
+            mdlFrames(mdl)[taken] = frame;
+            ++taken;
+        }
+    }
+    if (!taken) {
+        WkPoolFree(mdl);
+        WkPoolFree(record);
+        return NULL;
+    }
+    mdl->Size = (CSHORT)(sizeof(MDL) + want * sizeof(PFN_NUMBER));
+    mdl->MdlFlags = MDL_PAGES_LOCKED;
+    mdl->ByteCount = taken * WK_PAGE;
+    record->Mdl = mdl;
+    record->Count = taken;
+    token = WkPlatDisable();
+    record->Next = pagesRecords;
+    pagesRecords = record;
+    WkPlatRestore(token);
+    return mdl;
+}
+
+static VOID NTAPI wkMmFreePagesFromMdl(PMDL mdl)
+{
+    WK_PAGES_RECORD **link, *record = NULL;
+    ULONG i, token = WkPlatDisable();
+    for (link = &pagesRecords; *link; link = &(*link)->Next)
+        if ((*link)->Mdl == mdl) {
+            record = *link;
+            *link = record->Next;
+            break;
+        }
+    WkPlatRestore(token);
+    if (!record) {
+        WkPlatDebug("WINWDM: MmFreePagesFromMdl of an MDL whose frames are not of the table\r\n");
+        return;
+    }
+    /* A mapping left over the pages would outlive them. */
+    if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) {
+        WkPlatDebug("WINWDM: MmFreePagesFromMdl of a mapped MDL: unmapped first\r\n");
+        unmapOwn(mdl);
+    }
+    /* Every page of the record, those an advance passed included. */
+    for (i = 0; i < record->Count; ++i)
+        WkPlatFreePages(record->Pages[i].Handle);
+    WkPoolFree(record);
+    mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+}
+
 /* --------------------------------------------------- register access */
 
 /* The _BUFFER_ forms copy a range of registers, as NT's x86 HAL does with
@@ -639,6 +1013,13 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmMapLockedPages", (PVOID)wkMmMapLockedPages },
     { "MmMapLockedPagesSpecifyCache", (PVOID)wkMmMapLockedPagesSpecifyCache },
     { "MmUnmapLockedPages", (PVOID)wkMmUnmapLockedPages },
+    { "MmAdvanceMdl", (PVOID)wkMmAdvanceMdl },
+    { "MmAllocateMappingAddress", (PVOID)wkMmAllocateMappingAddress },
+    { "MmFreeMappingAddress", (PVOID)wkMmFreeMappingAddress },
+    { "MmMapLockedPagesWithReservedMapping", (PVOID)wkMmMapLockedPagesWithReservedMapping },
+    { "MmUnmapReservedMapping", (PVOID)wkMmUnmapReservedMapping },
+    { "MmAllocatePagesForMdl", (PVOID)wkMmAllocatePagesForMdl },
+    { "MmFreePagesFromMdl", (PVOID)wkMmFreePagesFromMdl },
     { "MmGetPhysicalAddress", (PVOID)WvMmGetPhysicalAddress },
     { "MmAllocateContiguousMemory", (PVOID)wkMmAllocateContiguousMemory },
     { "MmAllocateContiguousMemorySpecifyCache", (PVOID)wkMmAllocateContiguousMemorySpecifyCache },
