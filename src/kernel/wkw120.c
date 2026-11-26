@@ -816,6 +816,7 @@ typedef struct WK_W120_IRQ {
     PKSPIN_LOCK Lock;
     KSPIN_LOCK OwnLock;
     volatile LONG Busy;                /* 0, or held: WK_W120_CONNECTING or WK_W120_DISCONNECTING */
+    volatile LONG Generation;          /* counted up before each change of Busy */
     KIRQL SynchronizeIrql;
     PKSERVICE_ROUTINE Routine;         /* the driver's, called by WkW120Isr */
     PVOID Context;
@@ -853,6 +854,22 @@ static void WkW120IrqForget(WK_W120_IRQ *e)
     (void)WK_XCHG_PTR(&e->Interrupt, NULL);
 }
 
+/* A change of a record's state, under WkW120IrqLock: the generation is
+ * counted first, so that a reader that sees the same generation and the
+ * same state on both sides of its reading of the objects read them in one
+ * state (WkW120IrqFind). */
+static void WkW120IrqSetBusy(WK_W120_IRQ *e, LONG busy)
+{
+    (void)WK_ADD_FETCH(&e->Generation, 1);
+    WK_STORE(&e->Busy, busy);
+}
+
+#ifdef WKW120_TEST_HOOKS
+/* The host test's hook, called between a reader's reading of a record's
+ * objects and its second reading of the state. */
+void (*WkW120IrqFindHook)(void);
+#endif
+
 /* A record no call holds first, then one a connect holds, then one a
  * disconnect holds, wherever each stands in the table: once the system's
  * disconnect has freed an interrupt object, a new connect may be given its
@@ -863,9 +880,25 @@ static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
     WK_W120_IRQ *e, *connecting = NULL, *disconnecting = NULL;
     WkW120IrqEnter();
     for (e = (WK_W120_IRQ *)WK_LOAD_PTR(&WkW120Irqs); e;
-         e = (WK_W120_IRQ *)WK_LOAD_PTR(&e->Next))
-        if (WkW120IrqHas(e, object)) {
-            LONG busy = WK_LOAD(&e->Busy);
+         e = (WK_W120_IRQ *)WK_LOAD_PTR(&e->Next)) {
+        LONG generation, busy;
+        int has;
+        /* The state and the objects read as one: the generation and the
+         * state the same before and after the objects, else read again. A
+         * disconnect ending between the readings would otherwise pass off
+         * its record, its objects read before it cleared them and its state
+         * after, as one no call holds. */
+        for (;;) {
+            generation = WK_LOAD(&e->Generation);
+            busy = WK_LOAD(&e->Busy);
+            has = WkW120IrqHas(e, object);
+#ifdef WKW120_TEST_HOOKS
+            if (WkW120IrqFindHook) WkW120IrqFindHook();
+#endif
+            if (WK_LOAD(&e->Busy) == busy && WK_LOAD(&e->Generation) == generation)
+                break;
+        }
+        if (has) {
             if (!busy) {
                 WkW120IrqLeave();
                 return e;
@@ -876,6 +909,7 @@ static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
                 disconnecting = e;
             }
         }
+    }
     WkW120IrqLeave();
     return connecting ? connecting : disconnecting;
 }
@@ -945,12 +979,12 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
         if (!WK_LOAD(&entry->Busy) && !WK_LOAD_PTR(&entry->Interrupt))
             break;
     if (entry)
-        WK_STORE(&entry->Busy, WK_W120_CONNECTING);
+        WkW120IrqSetBusy(entry, WK_W120_CONNECTING);
     else if (fresh) {
         entry = fresh;
         fresh = NULL;
         (void)memset(entry, 0, sizeof(*entry));
-        WK_STORE(&entry->Busy, WK_W120_CONNECTING);
+        WkW120IrqSetBusy(entry, WK_W120_CONNECTING);
         entry->Next = WkW120Irqs;
         (void)WK_XCHG_PTR(&WkW120Irqs, entry);
         (void)WK_ADD_FETCH(&WkW120IrqCount, 1);
@@ -972,7 +1006,7 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
         (void)WK_XCHG_PTR(&entry->Interrupt, *object);
     else
         WkW120IrqForget(entry);
-    WK_STORE(&entry->Busy, 0);
+    WkW120IrqSetBusy(entry, 0);
     KfReleaseSpinLock(&WkW120IrqLock, old);
     if (!NT_SUCCESS(status))
         WkW120IrqFreeDead();
@@ -989,7 +1023,7 @@ static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
     old = KfAcquireSpinLock(&WkW120IrqLock);
     for (e = WkW120Irqs; e; e = e->Next)
         if (!WK_LOAD(&e->Busy) && (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
-            WK_STORE(&e->Busy, WK_W120_DISCONNECTING);
+            WkW120IrqSetBusy(e, WK_W120_DISCONNECTING);
             mine = e;
             break;
         }
@@ -1001,7 +1035,7 @@ static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
          * address, which a new connect may already have been given. */
         old = KfAcquireSpinLock(&WkW120IrqLock);
         WkW120IrqForget(mine);
-        WK_STORE(&mine->Busy, 0);
+        WkW120IrqSetBusy(mine, 0);
         KfReleaseSpinLock(&WkW120IrqLock, old);
     }
     WkW120IrqFreeDead();

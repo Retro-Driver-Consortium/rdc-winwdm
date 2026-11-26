@@ -68,7 +68,7 @@ build/fileclass_test: qa/fileclass_test.c kernel/wdmfile.h qa/vmm_file_host/ntdd
 CHECK_TESTS += build/wkw120_test
 build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wdmcpu.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
 	python3 -I -B installer/mkw120sys.py --out build/W120
-	$(CC) -D_NTDDK_ -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
+	$(CC) -D_NTDDK_ -DWKW120_TEST_HOOKS -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
 	    qa/wkw120_test.c kernel/wkw120.c kernel/wdmcpu.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c -o $@
 
 # The Windows 2000 loader stubs (design record 0039, sections 3.2 and 3.4),

@@ -1146,6 +1146,19 @@ static BOOLEAN isrTakesLock(PKINTERRUPT interrupt, PVOID context)
     return TRUE;
 }
 
+/* The reader's hook: once armed, the held disconnect is let finish between
+ * a reader's reading of a record's objects and its second reading of the
+ * state. */
+extern void (*WkW120IrqFindHook)(void);
+static int findHookArmed;
+static void finishHeldDisconnect(void)
+{
+    if (!findHookArmed) return;
+    findHookArmed = 0;
+    __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+    while (!__atomic_load_n(&irqFreeDone, __ATOMIC_SEQ_CST)) sched_yield();
+}
+
 static void interruptTable(void)
 {
     typedef NTSTATUS (NTAPI *CONNECT)(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID, PKSPIN_LOCK,
@@ -1323,6 +1336,40 @@ static void interruptTable(void)
         CHECK(c == old && isrCalls == 1 && isrLevel == 5);
         CHECK(WkW120IrqCount == 2);
         __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+        pthread_join(t, NULL);
+        holdDisconnect = NULL;
+        irql = 0;
+        (void)acquire(c);
+        CHECK(irql == 5);
+        disconnect(c);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+        /* The same, but the held disconnect ends while the new connection's
+         * routine is reading the old record: between its reading of the
+         * record's objects and its second reading of the state. */
+        fakeInterruptNext = 0;
+        a = b = c = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        disconnect(a);
+        holdDisconnect = b;
+        disconnectHeld = disconnectGo = 0;
+        lastIrq = b;
+        irqFreeDone = 0;
+        pthread_create(&t, NULL, irqFreeFn, NULL);
+        while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+        old = b;
+        fakeInterruptNext = (int)(old - fakeInterrupts);
+        isrCalls = 0;
+        isrLevel = 0;
+        findHookArmed = 1;
+        WkW120IrqFindHook = finishHeldDisconnect;
+        interruptEarly = 1;
+        CHECK(connect(&c, isrTakesLock, NULL, NULL, 0, 0, 5, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        interruptEarly = 0;
+        WkW120IrqFindHook = NULL;
+        CHECK(findHookArmed == 0 && irqFreeDone == 1);
+        CHECK(c == old && isrCalls == 1 && isrLevel == 5);
         pthread_join(t, NULL);
         holdDisconnect = NULL;
         irql = 0;
