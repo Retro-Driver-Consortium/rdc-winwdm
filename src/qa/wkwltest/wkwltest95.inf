@@ -23,12 +23,22 @@ Provider=%RDC%
 %WKWLTEST.Desc%=WKWLTEST.ndi, USB\VID_0525&PID_A4A2
 
 [WKWLTEST.ndi]
-AddReg=WKWLTEST.reg
+AddReg=WKWLTEST.reg, WKWLTEST.params
 CopyFiles=WKWLTEST.files
 
 [WKWLTEST.reg]
 HKR,,DevLoader,,*WDMKIT
 HKR,,NTMPDriver,,WKWLTEST.SYS
+
+; The test knob AutoJoin: 0, none; N, network N of wkwlpure.c's table joined
+; at once (5 is wkwl-open), for a reading with no supplicant.
+[WKWLTEST.params]
+HKR,Ndi\params\AutoJoin,ParamDesc,,%AutoJoin%
+HKR,Ndi\params\AutoJoin,type,,int
+HKR,Ndi\params\AutoJoin,default,,"0"
+HKR,Ndi\params\AutoJoin,min,,"0"
+HKR,Ndi\params\AutoJoin,max,,"6"
+HKR,,AutoJoin,0,"0"
 
 [WKWLTEST.files]
 WKWLTEST.SYS
@@ -48,4 +58,5 @@ WKWLTEST.SYS=1
 [Strings]
 RDC="Retro Driver Consortium"
 WKWLTEST.Desc="WINWDM test 802.11 adapter (WKWLTEST)"
+AutoJoin="Join at start (test)"
 Disk="WINWDM test miniport"
