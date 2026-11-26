@@ -298,6 +298,16 @@ static unsigned char *libRead(void *context, const char *path, unsigned long lim
     return bytes;
 }
 
+/* An image's pages given back: its range of record 0007, step 7, taken
+ * back first. */
+VOID WkSehUncover(ULONG handle);
+BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
+static void returnImage(ULONG handle)
+{
+    WkSehUncover(handle);
+    WkReturnSystemPages(handle);
+}
+
 /* Refused by record 0007's check: whole, any structured exceptions; narrowed
  * (step 8), only an image the check cannot look through. */
 static int libExceptions(void *context, const unsigned char *bytes, unsigned long size)
@@ -332,16 +342,6 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
     *pages = handle;
     *missing = absent;
     return status;
-}
-
-/* An image's pages given back: its range of record 0007, step 7, taken
- * back first. */
-VOID WkSehUncover(ULONG handle);
-BOOLEAN WkSehCover(ULONG start, ULONG bytes, ULONG handle, const char *name);
-static void returnImage(ULONG handle)
-{
-    WkSehUncover(handle);
-    WkReturnSystemPages(handle);
 }
 
 static void libUnmap(void *context, unsigned long pages) { (void)context; returnImage(pages); }
