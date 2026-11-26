@@ -15,3 +15,9 @@ build/wpaport_test: qa/wpaport_test.c wpa/port/wkwpadr.c wpa/port/wkwpadr.h incl
 .PHONY: wpaport-alter
 wpaport-alter:
 	python3 qa/wpaport_alter.py
+
+# Win32 library sources. Force-include wkwpacfg.h for all sources and
+# wkwpaws.h additionally for upstream src/utils/eloop_win.c alone.
+WPA_PORT_SRC = wpa/port/wkwpadr.c wpa/port/wkwpa.c wpa/port/wkwpapk.c \
+               wpa/port/wkwpaev.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
+               wpa/port/wkwpaws.c wpa/port/wkwpactl.c wpa/port/wkwpaw32.c
