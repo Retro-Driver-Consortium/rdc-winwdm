@@ -5,7 +5,7 @@
 # wpa_supplicant 2.11's files arrived unchanged but for CRLF line endings in
 # wpa/upstream (docs/legal-provenance.md, "The supplicant"); they are built
 # with the defines of their own internal crypto and with the host compiler's
-# warnings, not as errors, since they are third-party code kept as it came.
+# warnings off (-w), since they are third-party code kept as it came.
 
 WPA_UP = wpa/upstream/src
 WPA_DEFS = -DCONFIG_CRYPTO_INTERNAL -DINTERNAL_SHA1 -DINTERNAL_MD5 -DINTERNAL_AES
@@ -24,7 +24,8 @@ WPA_CRYPTO = $(WPA_UP)/crypto/sha1.c $(WPA_UP)/crypto/sha1-internal.c \
 WPA_UTILS_HOST = $(WPA_UP)/utils/common.c $(WPA_UP)/utils/wpa_debug.c $(WPA_UP)/utils/os_unix.c
 
 CHECK_TESTS += build/wpa_crypto_test
-build/wpa_crypto_test: qa/wpa_crypto_test.c $(WPA_CRYPTO) $(WPA_UTILS_HOST) | build
+WPA_HEADERS = $(wildcard $(WPA_UP)/crypto/*.h $(WPA_UP)/utils/*.h $(WPA_UP)/common/*.h)
+build/wpa_crypto_test: qa/wpa_crypto_test.c $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WPA_HEADERS) mk/wpa.mk | build
 	$(CC) $(WPA_DEFS) $(WPA_SYSINC) -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpa_crypto_test.c -o build/wpa_crypto_test.o
 	$(CC) $(WPA_DEFS) $(WPA_INC) -std=gnu99 -O2 -w $(WPA_CRYPTO) $(WPA_UTILS_HOST) build/wpa_crypto_test.o -o $@
 

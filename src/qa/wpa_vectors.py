@@ -9,7 +9,7 @@ The published vectors the test carries (RFC 2202, RFC 6070, RFC 3394, RFC
 6229 and the IEEE 802.11 PRF and passphrase vectors) are checked here too
 where Python's library computes them, so that a vector typed wrong is caught
 by a second implementation. The derived ones (the PTK of a 4-way handshake
-and the two EAPOL-Key MICs) follow IEEE 802.11's definitions as wpa_supplicant
+and the two EAPOL-Key MICs, over a synthetic buffer) follow IEEE 802.11's definitions as wpa_supplicant
 implements them (src/common/wpa_common.c, wpa_pmk_to_ptk and
 wpa_eapol_key_mic): the PTK is PRF-SHA1(PMK, "Pairwise key expansion",
 min(AA, SPA) || max(AA, SPA) || min(ANonce, SNonce) || max(ANonce, SNonce)),
@@ -108,9 +108,11 @@ def ptk(n):
     return prf_sha1(PMK, b"Pairwise key expansion", data, n)
 
 
-# An EAPOL-Key frame of 99 bytes, as the C test builds it: byte i is i & 0xFF
-# but bytes 81 to 96, the MIC field (the 4-byte EAPOL header, then the key
-# descriptor, whose MIC field begins at its byte 77), which are zero.
+# A synthetic buffer of 99 bytes with the EAPOL-Key MIC position zeroed, as
+# the C test builds it: byte i is i & 0xFF but bytes 81 to 96, where an
+# EAPOL-Key frame's MIC field is (the 4-byte EAPOL header, then the key
+# descriptor, whose MIC field begins at its byte 77). It is not a valid frame;
+# the MIC is computed over it as over one.
 FRAME = bytearray(i & 0xFF for i in range(99))
 FRAME[81:97] = b"\x00" * 16
 FRAME = bytes(FRAME)

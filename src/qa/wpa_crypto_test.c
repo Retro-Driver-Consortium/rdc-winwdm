@@ -10,12 +10,13 @@
  * vectors of IEEE 802.11 as wpa_supplicant's own crypto_module_tests.c
  * carries them, AES key unwrap (RFC 3394, 4.1), RC4 (RFC 6229, the 40-bit
  * key at offset 0). Derived vectors: the PTK of a 4-way handshake, the two
- * EAPOL-Key MICs and RC4 past its first 256 bytes, made by
+ * EAPOL-Key MICs (over a synthetic buffer with the MIC position zeroed) and RC4 past its first 256 bytes, made by
  * src/qa/wpa_vectors.py with Python's own hashlib and hmac, independent of
- * this code; that script also checks every published vector above.
+ * this code; that script also checks every published vector above but the
+ * AES unwrap, which Python's library does not compute.
  *
- * Each case is also run altered (one byte of its input changed), which must
- * not give the same answer, so that a comparison that passes everything is
+ * Each group also runs one case altered (one byte of its input changed),
+ * which must not give the same answer, so that a comparison that passes everything is
  * caught here as well as by src/qa/wpa_crypto_alter.py's altered copies.
  */
 #include "includes.h"
