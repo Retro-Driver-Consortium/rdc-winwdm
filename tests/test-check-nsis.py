@@ -195,7 +195,7 @@ class Supplement2000(unittest.TestCase):
             '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs')
         self.assertTrue(cn.supplement2000_source(moved))
         self.assertTrue(cn.supplement2000_source(text.replace('    StrCpy $Wdm120Record "2"\n', '')))
-        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_done\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_clear\n', '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
         # The error going on, the keep block not stopping, a stub deleted
@@ -203,8 +203,10 @@ class Supplement2000(unittest.TestCase):
         # delete not bounded by the kit's count.
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    IfErrors wdm120_scan_keep\n', '    IfErrors wdm120_scan_done\n')))
-        self.assertTrue(cn.supplement2000_source(text.replace(
-            '      SetErrorLevel 2\n      Abort\n    wdm120_scan_done:', '      SetErrorLevel 2\n    wdm120_scan_done:')))
+        self.assertIn("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record",
+                      cn.supplement2000_source(text.replace(
+                          '      SetErrorLevel 2\n      Abort\n    wdm120_scan_clear:',
+                          '      SetErrorLevel 2\n    wdm120_scan_clear:')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             'Section "Uninstall"\n', 'Section "Uninstall"\n  Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120L.SYS"\n')))
         scan_block = text[text.index('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed'):
@@ -212,12 +214,12 @@ class Supplement2000(unittest.TestCase):
         late = text.replace(scan_block, '').replace('  info_closed:\n', '  info_closed:\n' + scan_block)
         self.assertTrue(cn.supplement2000_source(late))
         self.assertTrue(cn.supplement2000_source(text.replace(
-            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n', '')))
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n', '')))
         # The count read again after the scan; the record's read error
         # going on; the count's read error going on.
-        self.assertTrue(cn.supplement2000_source(text.replace(
-            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n',
-            '    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept\n    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"\n')))
+        self.assertIn("the uninstaller deletes WKW120.SYS without its record", cn.supplement2000_source(text.replace(
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n',
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    IfErrors wdm120_record_unread\n', '    IfErrors wdm120_scan_done\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
@@ -230,14 +232,10 @@ class Supplement2000(unittest.TestCase):
             "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             '      SetErrorLevel 2\n      Abort\n    wdm120_count_read:', '      SetErrorLevel 2\n    wdm120_count_read:')))
-        # The scan made again before the deletes: removed, or its answer
-        # not stopping them.
-        again = ("    ClearErrors\n    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1\n"
-                 "    IfErrors wdm120_2000_late\n    StrCmp $1 0 0 wdm120_2000_late\n")
-        self.assertIn(again, text)
-        self.assertTrue(cn.supplement2000_source(text.replace(again, '')))
+        # Something else done between the scan and the deletes.
         self.assertTrue(cn.supplement2000_source(text.replace(
-            '    StrCmp $1 0 0 wdm120_2000_late\n', '    StrCmp $1 0 0 0\n')))
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n',
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n    Sleep 1000\n')))
         # Each count guard removed or its threshold changed.
         for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
             line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)

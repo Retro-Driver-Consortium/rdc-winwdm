@@ -864,11 +864,23 @@ Section "Uninstall"
     ClearErrors
     ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
     IfErrors wdm120_scan_keep
-    StrCmp $1 0 wdm120_scan_done
+    StrCmp $1 0 wdm120_scan_clear
     wdm120_scan_keep:
       MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
+    wdm120_scan_clear:
+    ; No driver adopted: the stubs the kit moved there (by the count read
+    ; above) are deleted at once, right after the scan, so that none can be
+    ; adopted in between; a step of the uninstall that fails later leaves
+    ; the kit without them, and removing it again finishes.
+    StrCmp $Wdm120Record "2" 0 wdm120_scan_done
+    IntCmp $Wdm120Count 3 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
+    IntCmp $Wdm120Count 2 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
+    IntCmp $Wdm120Count 1 0 +2 0
+      Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
     wdm120_scan_done:
   ${EndIf}
 !ifdef WITH_WPA
@@ -986,28 +998,6 @@ Section "Uninstall"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:
-  ${ElseIf} ${IsWin2000}
-    ; The supplement and the stubs, placed by this kit (its record), and the
-    ; scan above found no driver adopted through them.
-    ; Only the files the kit moved there, by the count read before anything
-    ; was removed, never read again.
-    StrCmp $Wdm120Record "2" 0 wdm120_2000_kept
-    ; A driver adopted while the kit was being removed keeps the stubs: the
-    ; scan is made again just before they are deleted.
-    ClearErrors
-    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
-    IfErrors wdm120_2000_late
-    StrCmp $1 0 0 wdm120_2000_late
-    IntCmp $Wdm120Count 3 0 +2 0
-      Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
-    IntCmp $Wdm120Count 2 0 +2 0
-      Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
-    IntCmp $Wdm120Count 1 0 +2 0
-      Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
-    Goto wdm120_2000_kept
-    wdm120_2000_late:
-      MessageBox MB_OK|MB_ICONEXCLAMATION "A driver was adopted through the WDM 1.20 loader stubs while the kit was being removed, or the services could not be read, so WKW120.SYS, WKW120L.SYS and WKW120U.SYS were left in the system's DRIVERS folder for it." /SD IDOK
-    wdm120_2000_kept:
   ${EndIf}
   ${If} ${IsWin95}
     ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key

@@ -438,17 +438,14 @@ def supplement2000_source(text):
                 '"Wdm120Moved"' in before[at:]:
             faults.append("the uninstaller deletes %s without its record" % name)
             continue
-        # The scan made again after the record's test and before the delete,
-        # its error and any exit but 0 jumping past the deletes.
-        record = re.search(r'StrCmp \$Wdm120Record "2" 0 \w+', before[at:]).end() + at
-        again = before.find(scan, record)
-        follow = [x.strip() for x in before[again:].split("\n")[1:3]] if again >= 0 else []
-        m1 = re.fullmatch(r'IfErrors (\w+)', follow[0]) if len(follow) == 2 else None
-        m2 = re.fullmatch(r'StrCmp \$1 0 0 (\w+)', follow[1]) if len(follow) == 2 else None
-        if not (m1 and m2 and m1.group(1) == m2.group(1) and
-                body.find(m1.group(1) + ':', delete) > delete):
-            faults.append("the uninstaller deletes %s without scanning again" % name)
-            continue
+        # The deletes right after the scan: nothing but the record's test
+        # and the count guards between the scan's label and them.
+        between = [x.strip() for x in body[at:delete].split("\n")]
+        between = [x for x in between if x and not x.startswith(";")]
+        tail = between[between.index('Abort') + 1:] if 'Abort' in between else between
+        if any(not (x.endswith(':') or x.startswith('StrCmp $Wdm120Record') or x.startswith('IntCmp $Wdm120Count')
+                    or x.startswith('Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120')) for x in tail):
+            faults.append("the uninstaller does not delete %s right after its scan" % name)
         # Each delete behind its own count: the file the kit moved first,
         # second or third, deleted only when the count reaches it.
         count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
