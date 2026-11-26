@@ -21,3 +21,10 @@ wpaport-alter:
 WPA_PORT_SRC = wpa/port/wkwpadr.c wpa/port/wkwpa.c wpa/port/wkwpapk.c \
                wpa/port/wkwpaev.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
                wpa/port/wkwpaws.c wpa/port/wkwpactl.c wpa/port/wkwpaw32.c
+
+# Extra Win32 runtime sources of build_wpalib.py (build_w32.py stays shared).
+RT32_WPA = rt/rtwpa.c rt/rtfd32.c
+CHECK_TESTS += build/rt_wpa_test
+RT_WPA_HOST = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtwpa.c qa/rt_host/wkos.c qa/rt_wpa_test.c
+build/rt_wpa_test: $(RT_WPA_HOST) rt/wkrt.h rt/rtfmt32.h qa/rt_host/wpa_names.h | build
+	$(CC) -m32 -std=gnu99 -O1 -fno-builtin -Wall -Wextra -Werror -D__NO_CTYPE -include qa/rt_host/wpa_names.h -Irt $(RT_WPA_HOST) -o $@
