@@ -84,10 +84,12 @@ rt-check: build/WPADET.EXE
 
 # The supplicant programs WKWPASVC.EXE (the LocalSystem service of the NT
 # family) and WKWPA.EXE (the Wireless networks window), record 0036, sections
-# 3.6 and 3.7, built with Open Watcom as gui.mk's programs are and linked
-# against the build-only port stub (qa/wpaprog_stub.c) until the port library
-# is merged (never a release input). build_w32.py builds the same objects by
-# the same rules.
+# 3.6 and 3.7, built with Open Watcom as gui.mk's programs are. The port
+# library (wpa/port) is not merged yet (record 0036, step 4), so the build
+# checks link the build-only port stub (qa/wpaprog_stub.c) under .CHK names
+# that are never a release input; the release names below are the port-linked
+# programs, not built here. build_w32.py builds the same objects by the same
+# rules.
 WPA_PROG_CC = $(W32CC) -i=include -i=wpa/port -i=wpa/prog -wx -we
 build/wkwpaui.obj: wpa/prog/wkwpaui.c wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
 	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpaui.c
@@ -102,19 +104,28 @@ build/wkwpa.obj: wpa/prog/wkwpa.c wpa/prog/wkwpahost.h wpa/prog/wkwpaui.h wpa/po
 build/wpaprog_stub.obj: qa/wpaprog_stub.c wpa/port/wkwpa.h rt/wkrt.h | build
 	$(WPA_PROG_CC) -fo=$@ qa/wpaprog_stub.c
 
-RT_PROGRAMS += build/WKWPASVC.EXE build/WKWPA.EXE
-build/WKWPASVC.EXE: build/wkwpasvc.obj build/wkwpasd.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_CON32) | build
-	$(W32_CON) name $@ option map=build/WKWPASVC.map \
+RT_PROGRAMS += build/WKWPASVC.CHK.EXE build/WKWPA.CHK.EXE
+build/WKWPASVC.CHK.EXE: build/wkwpasvc.obj build/wkwpasd.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_CON32) | build
+	$(W32_CON) name $@ option map=build/WKWPASVC.CHK.map \
 	    file build/wkwpasvc.obj,build/wkwpasd.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
 	    library $(RT32),advapi32
-build/WKWPA.EXE: build/wkwpa.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_GUI32) | build
-	$(W32_WIN) name $@ option map=build/WKWPA.map \
+build/WKWPA.CHK.EXE: build/wkwpa.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_GUI32) | build
+	$(W32_WIN) name $@ option map=build/WKWPA.CHK.map \
 	    file build/wkwpa.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
 	    library $(RT32),advapi32,user32
-rt-check: build/WKWPASVC.EXE build/WKWPA.EXE
+rt-check: build/WKWPASVC.CHK.EXE build/WKWPA.CHK.EXE
+
+# The programs the package and the release carry are the port-linked ones.
+# The port library is not merged yet (record 0036, step 4), so a target that
+# needs a release program stops here rather than carry the stub-linked check
+# builds above.
+PORT_PROGRAMS = build/WKWPASVC.EXE build/WKWPA.EXE
+$(PORT_PROGRAMS):
+	@echo "$@ is missing: the supplicant's port (wpa/port) is not merged yet (record 0036, step 4), and the stub-linked check builds must not be released" >&2; exit 1
 
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
-build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE
+build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE \
+    build/WKNWPAP.SYS build/WKNWPA.VXD ndis/wknwpap.inf ndis/wknwpa.inf
 	mkdir -p build/DESKTOP/WPA
 	makensis installer/wpasetup.nsi

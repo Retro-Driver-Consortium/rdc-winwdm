@@ -24,7 +24,7 @@ Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     STRMTEST.EXE                            built here
     KITCHK.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
-    WKWPASVC.EXE WKWPA.EXE                  built against the stub until the port library is merged
+    WKWPASVC.CHK.EXE WKWPA.CHK.EXE          built against the stub, for the build checks only
     W16CHECK.EXE                            built here (Win16)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
     QAAGENT RTTEST                          (gui.mk's other Win32 programs)
@@ -264,7 +264,9 @@ class W32:
 
 
     def wpa_programs(self):
-        """The supplicant programs, linked against the build-only port stub."""
+        """The supplicant programs' check builds, linked against the build-only
+        port stub; never a release input (the release programs are the
+        port-linked ones, not built until the port library is merged)."""
         lib = os.path.join(self.out, 'rt', 'wkrt32.lib')
         if not os.path.isfile(lib):
             lib = self.runtime()
@@ -278,7 +280,7 @@ class W32:
         # Always the stub until the port library is merged; never a release input.
         self.cc('wpaprog_stub', os.path.join('qa', 'wpaprog_stub.c'), stub, flags)
         common = [objects['wkwpaui'], objects['wkwpahost'], stub]
-        exe = os.path.join(self.out, 'WKWPASVC.EXE')
+        exe = os.path.join(self.out, 'WKWPASVC.CHK.EXE')
         self.link_con('WKWPASVC', exe, [objects['wkwpasvc'], objects['wkwpasd']] + common,
                       [lib, 'advapi32'])
         built = [exe]
@@ -286,11 +288,11 @@ class W32:
         if os.path.isfile(os.path.join(self.src, source)):
             obj = os.path.join(self.out, 'wkwpa.obj')
             self.cc('wkwpa', source, obj, flags)
-            exe = os.path.join(self.out, 'WKWPA.EXE')
+            exe = os.path.join(self.out, 'WKWPA.CHK.EXE')
             self.link_win('WKWPA', exe, [obj] + common, [lib, 'advapi32', 'user32'])
             built.append(exe)
         else:
-            print('build_w32: WKWPA.EXE not built, wpa/prog/wkwpa.c is not present')
+            print('build_w32: WKWPA.CHK.EXE not built, wpa/prog/wkwpa.c is not present')
         return built
 
 
