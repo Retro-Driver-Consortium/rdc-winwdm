@@ -348,6 +348,13 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
     return context;
 }
 
+VOID WkPlatContextLimits(PVOID context, ULONG_PTR *low, ULONG_PTR *high)
+{
+    WK_CONTEXT *c = context;
+    *low = c ? (ULONG_PTR)c->Stack : 0;
+    *high = c ? (ULONG_PTR)c->Stack + c->Bytes : 0;
+}
+
 VOID WkPlatFreeContext(PVOID context)
 {
     WK_CONTEXT *c = context;
@@ -608,9 +615,19 @@ int WK_CDECL WkStage2Init(void)
 /* W32_DEVICEIOCONTROL, DIOC_OPEN and DIOC_CLOSEHANDLE included, offered
  * to the gateway first; without stage 2 everything is the kit's. Called
  * from vxd.asm. */
+ULONG_PTR WK_CDECL WkVmmCurrentThread(VOID);
+ULONG_PTR WkPlatCurrentThread(VOID)
+{
+    /* VMM 3.x has no threads of its own. */
+    return WkPlatKind() == WK_PLATFORM_3X ? 1 : WkVmmCurrentThread();
+}
+
+static ULONG gatewayControl(PVOID p) { return WkGateControl((WK_DIOC *)p); }
+
 ULONG WK_CDECL WkStage2Control(WK_DIOC *p)
 {
-    return started ? WkGateControl(p) : WK_GATE_PASS;
+    ULONG result = started ? WkSchedEntry(gatewayControl, p) : WK_GATE_PASS;
+    return result == (ULONG)STATUS_INSUFFICIENT_RESOURCES ? 8 : result; /* ERROR_NOT_ENOUGH_MEMORY */
 }
 
 WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadType)

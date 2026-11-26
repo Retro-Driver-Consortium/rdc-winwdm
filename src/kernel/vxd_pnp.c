@@ -1158,6 +1158,7 @@ static VOID shutdownAll(VOID)
     WK_NODE *node;
     if (shutDown) return;              /* CONFIG_SHUTDOWN and System_Exit both ask */
     shutDown = TRUE;
+    WkSchedShutdown();
     WkIoShutdown();
     /* Newest first: a child is always made after its parent. */
     for (node = nodes; node; node = node->Next)

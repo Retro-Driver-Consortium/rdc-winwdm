@@ -31,8 +31,8 @@ NTOSKRNL.EXE,IoCsqRemoveIrp,yes,supplied,host,host,host,host,supplied,as IoCsqIn
 NTOSKRNL.EXE,IoCsqRemoveNextIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,IoForwardIrpSynchronously,yes,supplied,host,host,host,host,supplied,"an event, a completion routine and a wait; closed on wt/w120triv: VMM"
 NTOSKRNL.EXE,IoFreeErrorLogEntry,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
-NTOSKRNL.EXE,IoGetInitialStack,missing,moderate,host,system,system,system,supplied,the current stack's base; deferred on the VMM backend: a thread of this backend has a stack of its own that the platform does not give the bounds of; reclassed moderate there
-NTOSKRNL.EXE,IoGetStackLimits,missing,moderate,host,host,host,system,supplied,the current thread's stack bounds; deferred on the VMM backend: as IoGetInitialStack; reclassed moderate there
+NTOSKRNL.EXE,IoGetInitialStack,yes,supplied,host,system,system,system,supplied,"backend-owned thread, gateway and dispatch stacks; partial pending the stack execution tests; closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,IoGetStackLimits,yes,supplied,host,host,host,system,supplied,"backend-owned thread, gateway and dispatch stacks; partial pending the stack execution tests; closed on wt/wdm120: VMM"
 NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,yes,supplied,host,host,host,host,supplied,the notice queue and PnP thread winwdm already has; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,IoReuseIrp,yes,supplied,host,host,host,host,supplied,kernel/irp.c exists; link and table entry; closed on wt/w120triv: host
 NTOSKRNL.EXE,IoSetCompletionRoutineEx,yes,supplied,host,host,host,host,supplied,no unload on the VMM; a wrapper over the completion routine; closed on wt/w120triv: VMM
@@ -52,7 +52,7 @@ NTOSKRNL.EXE,KeAcquireInterruptSpinLock,yes,supplied,host,host,host,host,supplie
 NTOSKRNL.EXE,KeAreApcsDisabled,yes,supplied,missing,host,host,host,moderate,Partial on the host: an identified kernel and a successful nested-region check only; unavailable on NT 3.1 and unknown kernels; wdm-120-s4.md
 NTOSKRNL.EXE,KeDeregisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,a list kept for the backend's fatal path; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,yes,supplied,host,host,host,host,supplied,a constant; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,KeQueryRuntimeThread,yes,supplied,missing,missing,missing,missing,hard,"partial on the VMM: the elapsed time of the thread's slices of the pass in 10 ms ticks, not the processor's time (record 0040, section 3.7); the host needs per-thread runtime accounting no kernel here keeps; closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,KeQueryRuntimeThread,yes,supplied,missing,missing,missing,host,partial,"partial: elapsed slices on the VMM; on the host the counters of the identified NT 4.0 kernels, unavailable on any other image (NT 3.x not read); closed on wt/wdm120: both"
 NTOSKRNL.EXE,KeReadStateEvent,yes,supplied,system,system,system,system,supplied,supplied by the system and the VMM backend
 NTOSKRNL.EXE,KeRegisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,as KeDeregisterBugCheckCallback; closed on wt/w120mod: VMM
 NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
@@ -73,7 +73,7 @@ NTOSKRNL.EXE,ObGetObjectSecurity,yes,supplied,missing,missing,host,system,modera
 NTOSKRNL.EXE,ObLogSecurityDescriptor,yes,supplied,host,host,host,host,supplied,"the portable descriptor cache (kernel/wdmsd.c, question 435); closed on wt/wdm120: both"
 NTOSKRNL.EXE,ObReferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,as ObLogSecurityDescriptor; closed on wt/wdm120: both
 NTOSKRNL.EXE,ObReleaseObjectSecurity,yes,supplied,missing,missing,host,system,moderate,Partial on the host: the handle-query fallback on NT 3.51; NT 3.1 and 3.5 lack ZwQuerySecurityObject; NT 4.0 native; wdm-120-s4.md
-NTOSKRNL.EXE,PoRequestShutdownEvent,missing,moderate,missing,missing,missing,missing,moderate,the shutdown notification the backends already have
+NTOSKRNL.EXE,PoRequestShutdownEvent,yes,supplied,host,host,host,host,supplied,"referenced callers and one notification event, one 3 s deadline for all thread groups; closed on wt/wdm120: both"
 NTOSKRNL.EXE,RtlAreBitsClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c exists and is host-tested; closed on wt/w120triv: VMM
 NTOSKRNL.EXE,RtlAreBitsSet,yes,supplied,system,system,system,system,supplied,as RtlAreBitsClear; closed on wt/w120triv: VMM
 NTOSKRNL.EXE,RtlClearAllBits,yes,supplied,system,system,system,system,supplied,as RtlAreBitsClear; closed on wt/w120triv: VMM

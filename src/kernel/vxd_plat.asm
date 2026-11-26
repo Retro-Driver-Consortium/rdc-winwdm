@@ -582,3 +582,12 @@ _WkFsEntries dd 0, 0, 0, 0
 _WkFsOther dd 0, 0, 0, 0
 _WkFsLast dd 0, 0, 0, 0
 %endif
+
+; VMM.H's Get_Cur_Thread_Handle gives EDI (the current thread).
+global _WkVmmCurrentThread
+_WkVmmCurrentThread:
+    push edi
+    VMMINT 00010108h
+    mov eax, edi
+    pop edi
+    ret

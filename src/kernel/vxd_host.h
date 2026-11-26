@@ -115,6 +115,11 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value);
 PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID));
 VOID WkPlatFreeContext(PVOID context);
 VOID WkPlatSwitch(PVOID from, PVOID to);
+VOID WkPlatContextLimits(PVOID context, ULONG_PTR *low, ULONG_PTR *high);
+ULONG_PTR WkPlatCurrentThread(VOID);
+ULONG WkSchedEntry(ULONG (*action)(PVOID), PVOID argument);
+VOID WK_CDECL WkSchedDestroyThread(ULONG_PTR id);   /* called from vxd.asm */
+VOID WkSchedShutdown(VOID);
 
 /* The registry, in the shape of the VMM registry services: ANSI names,
  * Win32 error codes (0 is success), key handles of the platform's. */

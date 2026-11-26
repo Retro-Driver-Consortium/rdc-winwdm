@@ -10,6 +10,7 @@ extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
 extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[];
 PVOID WhApcRoutine(VOID);
+BOOLEAN WhRuntimeAvailable(VOID);
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -59,6 +60,7 @@ PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
+        if (!WhStrICmp(name, "KeQueryRuntimeThread") && !WhRuntimeAvailable()) return NULL;
         if (listed(WhApcExports, name)) return WhApcRoutine();
         if ((p = lookup(WhIo120Override, name))) return p;
         if ((p = lookup(WhRegistryOverride, name))) return p;
