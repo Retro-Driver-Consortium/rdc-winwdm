@@ -1,6 +1,7 @@
 # desktop-setup.exe.allow: the imports of src/build/DESKTOP/SETUP.EXE, the NSIS installer for Explorer (scripts/check-imports.py; the format in README.md here).
 # Drafted with check-imports.py --report from bin/DESKTOP/SETUP.EXE as placed, the build of docs/testing/import-lists.md having no NSIS.
 # Whether the systems it runs on export each name is not read by this check (README.md here).
+# The installer the stock Windows NSIS 3.11 stub builds imports InitCommonControls by ordinal 17; the release's cross-built stub imports the name, which this row keeps (docs/testing/import-lists.md, section 8).
 
 advapi32.dll!AdjustTokenPrivileges
 advapi32.dll!LookupPrivilegeValueA
