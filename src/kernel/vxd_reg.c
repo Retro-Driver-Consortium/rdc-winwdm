@@ -1030,6 +1030,27 @@ static WCHAR NTAPI wvRtlUpcaseUnicodeChar(WCHAR c)
     return c;
 }
 
+/* Each character as RtlUpcaseUnicodeChar folds it. An allocated target has
+ * room for the terminator too, as this file's other conversions give, and
+ * is freed by RtlFreeUnicodeString; a target given too short for the
+ * characters is refused. */
+static NTSTATUS NTAPI wvRtlUpcaseUnicodeString(PUNICODE_STRING target, PCUNICODE_STRING source, BOOLEAN allocate)
+{
+    ULONG chars = source->Length / sizeof(WCHAR), i;
+    if (allocate) {
+        if ((ULONG)source->Length + sizeof(WCHAR) > 0xfffe) return STATUS_INVALID_PARAMETER_2;
+        target->Buffer = WkPoolAllocate(source->Length + sizeof(WCHAR));
+        if (!target->Buffer) return STATUS_NO_MEMORY;
+        target->MaximumLength = (USHORT)(source->Length + sizeof(WCHAR));
+    } else if (source->Length > target->MaximumLength) {
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    for (i = 0; i < chars; ++i) target->Buffer[i] = wvRtlUpcaseUnicodeChar(source->Buffer[i]);
+    target->Length = (USHORT)(chars * sizeof(WCHAR));
+    terminateIfRoom(target);
+    return STATUS_SUCCESS;
+}
+
 static LONG NTAPI wvRtlCompareUnicodeString(PCUNICODE_STRING a, PCUNICODE_STRING b, BOOLEAN caseInsensitive)
 {
     ULONG na = a->Length / sizeof(WCHAR), nb = b->Length / sizeof(WCHAR), i;
@@ -1074,5 +1095,6 @@ const WK_EXPORT WkRegistryExports[] = {
     { "RtlCompareUnicodeString", (PVOID)wvRtlCompareUnicodeString },
     { "RtlEqualUnicodeString", (PVOID)wvRtlEqualUnicodeString },
     { "RtlUpcaseUnicodeChar", (PVOID)wvRtlUpcaseUnicodeChar },
+    { "RtlUpcaseUnicodeString", (PVOID)wvRtlUpcaseUnicodeString },
     { NULL, NULL }
 };

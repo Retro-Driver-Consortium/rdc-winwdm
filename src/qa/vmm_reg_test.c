@@ -582,6 +582,7 @@ static void testStrings(void)
     LONG (*compare)(PCUNICODE_STRING, PCUNICODE_STRING, BOOLEAN) = service("RtlCompareUnicodeString");
     BOOLEAN (*equal)(PCUNICODE_STRING, PCUNICODE_STRING, BOOLEAN) = service("RtlEqualUnicodeString");
     WCHAR (*upcase)(WCHAR) = service("RtlUpcaseUnicodeChar");
+    NTSTATUS (*upcaseU)(PUNICODE_STRING, PCUNICODE_STRING, BOOLEAN) = service("RtlUpcaseUnicodeString");
     ANSI_STRING a, b;
     UNICODE_STRING u, w, x;
     WCHAR buf[8];
@@ -596,6 +597,24 @@ static void testStrings(void)
 
     CHECK(a2u(&u, &a, TRUE) == STATUS_SUCCESS);
     CHECK(u.Length == 8 && u.MaximumLength == 10 && u.Buffer[3] == '?' && u.Buffer[4] == 0);
+    /* RtlUpcaseUnicodeString: each character as RtlUpcaseUnicodeChar folds
+     * it, into a string allocated (terminated) or given (too short refused). */
+    {
+        static WCHAR mixed[] = { 'a', 'B', 0xe9, 0x4e2d, '1', 0 };
+        UNICODE_STRING src, up, given;
+        WCHAR room[6];
+        int k;
+        src.Buffer = mixed; src.Length = 10; src.MaximumLength = 12;
+        CHECK(upcaseU(&up, &src, TRUE) == STATUS_SUCCESS && up.Length == 10 && up.MaximumLength == 12 && up.Buffer[5] == 0);
+        for (k = 0; k < 5; ++k) CHECK(up.Buffer[k] == upcase(mixed[k]));
+        CHECK(up.Buffer[0] == 'A' && up.Buffer[1] == 'B' && up.Buffer[4] == '1');
+        freeU(&up);
+        given.Buffer = room; given.Length = 0; given.MaximumLength = 8;
+        CHECK(upcaseU(&given, &src, FALSE) == STATUS_BUFFER_OVERFLOW && given.Length == 0);
+        given.MaximumLength = 10;
+        CHECK(upcaseU(&given, &src, FALSE) == STATUS_SUCCESS && given.Length == 10 && room[0] == 'A');
+        CHECK(upcaseU(&given, &given, FALSE) == STATUS_SUCCESS && room[1] == 'B');   /* in place */
+    }
     w.Buffer = buf; w.Length = 0; w.MaximumLength = 6;
     CHECK(a2u(&w, &a, FALSE) == STATUS_BUFFER_OVERFLOW);
     w.MaximumLength = sizeof(buf);

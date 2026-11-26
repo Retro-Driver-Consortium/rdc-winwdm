@@ -12,6 +12,9 @@
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+#ifndef STATUS_BUFFER_TOO_SMALL
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
+#endif
 static long blocksOut;
 static char debugText[1024];
 static int keysClosed;
@@ -269,6 +272,73 @@ int main(void)
         blocksOut -= 6 * 4;            /* NT's own six stay too */
     }
 
+    /* Symbolic links opened by name (WDM 1.20): the target as it was at the
+     * open, kept while the handle is; NT's two length rules of the query;
+     * a name of another kind, or none, refused. */
+    {
+        typedef NTSTATUS (*OPEN_LINK)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+        typedef NTSTATUS (*QUERY_LINK)(HANDLE, PUNICODE_STRING, PULONG);
+        typedef NTSTATUS (*ZCLOSE)(HANDLE);
+        typedef NTSTATUS (*GET_SECURITY)(PVOID, PVOID *, PBOOLEAN);
+        typedef VOID (*RELEASE_SECURITY)(PVOID, BOOLEAN);
+        OPEN_LINK open = (OPEN_LINK)find("ZwOpenSymbolicLinkObject");
+        QUERY_LINK query = (QUERY_LINK)find("ZwQuerySymbolicLinkObject");
+        ZCLOSE zclose = (ZCLOSE)find("ZwClose");
+        WCHAR b1[40], b2[40], b3[40], out[40];
+        UNICODE_STRING link, target, other, result;
+        OBJECT_ATTRIBUTES oa;
+        HANDLE h = NULL;
+        ULONG needed = 0;
+        long before = blocksOut;
+        PVOID sd = (PVOID)1;
+        BOOLEAN allocated = TRUE;
+        init(&link, "\\DosDevices\\WKLINK1", b1);
+        init(&target, "\\Device\\WkLink0", b2);
+        init(&other, "\\Device\\WkLinkDev", b3);
+        CHECK(WkNameInsert(&link, WK_NAME_LINK, &target) == STATUS_SUCCESS);
+        memset(&oa, 0, sizeof(oa));
+        oa.Length = sizeof(oa);
+        oa.ObjectName = &link;
+        CHECK(open(&h, 0, &oa) == STATUS_SUCCESS && h);
+        CHECK(WkNameRemove(&link, WK_NAME_LINK));          /* the name goes; the object stays */
+        result.Buffer = out;
+        result.Length = 0;
+        result.MaximumLength = target.Length;               /* the characters alone */
+        memset(out, 0xee, sizeof(out));
+        CHECK(query(h, &result, NULL) == STATUS_SUCCESS && result.Length == target.Length &&
+              !memcmp(out, b2, target.Length) && out[target.Length / 2] == 0xeeee);
+        CHECK(query(h, &result, &needed) == STATUS_BUFFER_TOO_SMALL && needed == target.Length + 2u);
+        result.MaximumLength = (USHORT)(target.Length + 2);
+        needed = 0;
+        CHECK(query(h, &result, &needed) == STATUS_SUCCESS && needed == target.Length + 2u && out[target.Length / 2] == 0);
+        result.MaximumLength = 2;
+        CHECK(query(h, &result, NULL) == STATUS_BUFFER_TOO_SMALL);
+        CHECK(zclose(h) == STATUS_SUCCESS && query(h, &result, NULL) == STATUS_INVALID_HANDLE);
+        CHECK(open(&h, 0, &oa) == STATUS_OBJECT_NAME_NOT_FOUND && !h);
+        CHECK(WkNameInsert(&other, WK_NAME_DEVICE, (PVOID)&oa) == STATUS_SUCCESS);
+        oa.ObjectName = &other;
+        CHECK(open(&h, 0, &oa) == STATUS_OBJECT_TYPE_MISMATCH && !h);
+        CHECK(WkNameRemove(&other, WK_NAME_DEVICE));
+        CHECK(blocksOut == before);
+        /* No object has security here. */
+        CHECK(((GET_SECURITY)find("ObGetObjectSecurity"))(&oa, &sd, &allocated) == STATUS_SUCCESS && !sd && !allocated);
+        ((RELEASE_SECURITY)find("ObReleaseObjectSecurity"))(sd, allocated);
+    }
+
+    /* One processor's bit; a hard error to the debug port, not queued. */
+    {
+        static WCHAR text[] = { 'D', 'i', 's', 'k', 0x4e2d, 0 };
+        UNICODE_STRING s;
+        s.Buffer = text; s.Length = 10; s.MaximumLength = 12;
+        CHECK(((ULONG_PTR (*)(VOID))find("KeQueryActiveProcessors"))() == 1);
+        debugText[0] = 0;
+        CHECK(!((BOOLEAN (*)(NTSTATUS, PUNICODE_STRING, PVOID))find("IoRaiseInformationalHardError"))((NTSTATUS)0xc0000185L, &s, NULL));
+        CHECK(!strcmp(debugText, "WINWDM: hard error C0000185 Disk?\r\n"));
+        debugText[0] = 0;
+        CHECK(!((BOOLEAN (*)(NTSTATUS, PUNICODE_STRING, PVOID))find("IoRaiseInformationalHardError"))((NTSTATUS)0xc0000185L, NULL, NULL));
+        CHECK(!strcmp(debugText, "WINWDM: hard error C0000185\r\n"));
+    }
+
     /* Bug check callbacks: registered once each, removed once, called by
      * KeBugCheckEx in the order registered after its line (the host build
      * returns where the VxD stops), a record overwritten since passed over. */
@@ -302,6 +372,6 @@ int main(void)
     }
     printf("PASS: %d object checks: references and removal, handles of both kinds and their table's limit, "
            "names and links with both DOS prefixes, directories, callback objects, DbgPrint formats, bug check "
-           "callbacks.\n", checks);
+           "callbacks, symbolic links opened and queried, no object security, the active processors, informational hard errors.\n", checks);
     return 0;
 }

@@ -359,6 +359,17 @@ int main(void)
     ((DETACH)find("IoDetachDevice"))(a);
     CHECK(!a->AttachedDevice && WkIoBottom(filter) == filter);
     filter->StackSize = 1;
+    /* The Safe form: the pointer below set with the attach, the status of
+     * it; a second attach refused, its pointer NULL. */
+    {
+        typedef NTSTATUS (*ATTACH_SAFE)(PDEVICE_OBJECT, PDEVICE_OBJECT, PDEVICE_OBJECT *);
+        PDEVICE_OBJECT below = (PDEVICE_OBJECT)1;
+        CHECK(((ATTACH_SAFE)find("IoAttachDeviceToDeviceStackSafe"))(filter, a, &below) == STATUS_SUCCESS);
+        CHECK(below == a && filter->StackSize == 2 && a->AttachedDevice == filter);
+        CHECK(((ATTACH_SAFE)find("IoAttachDeviceToDeviceStackSafe"))(filter, a2, &below) == STATUS_NO_SUCH_DEVICE && !below);
+        ((DETACH)find("IoDetachDevice"))(a);
+        filter->StackSize = 1;
+    }
     filterLower = WvIoAttachDeviceToDeviceStack(filter, a);
     CHECK(filterLower == a && filter->StackSize == 2);
 

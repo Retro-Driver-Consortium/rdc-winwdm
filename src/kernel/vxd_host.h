@@ -226,6 +226,7 @@ VOID FASTCALL WvKfLowerIrql(KIRQL irql);
 #define WK_OBJECT_OTHER    7
 #define WK_OBJECT_DIRECTORY 8
 #define WK_OBJECT_EVENT    9                  /* an event made by handle (vxd_sync.c) */
+#define WK_OBJECT_LINK     10                 /* a symbolic link opened by name (vxd_obj.c) */
 
 /* An object stage 2 makes: body zeroed, one reference held by the caller.
  * remove runs when the last reference goes, before the memory is freed. */

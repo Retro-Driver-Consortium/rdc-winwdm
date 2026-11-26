@@ -192,6 +192,20 @@ PDEVICE_OBJECT NTAPI WvIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVIC
     return top;
 }
 
+/* The form that sets the driver's pointer to the device below before any
+ * request can reach the device attached (declared from Windows XP in WDK
+ * 7.1's ntddk.h; STATUS_NO_SUCH_DEVICE where nothing was attached, as
+ * IoAttachDeviceByPointer answers here). One processor with
+ * interrupts masked: nothing runs between the attach and the store. */
+static NTSTATUS NTAPI ioAttachDeviceToDeviceStackSafe(PDEVICE_OBJECT source, PDEVICE_OBJECT target, PDEVICE_OBJECT *attached)
+{
+    ULONG token = WkPlatDisable();
+    PDEVICE_OBJECT top = WvIoAttachDeviceToDeviceStack(source, target);
+    *attached = top;
+    WkPlatRestore(token);
+    return top ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
+}
+
 static NTSTATUS NTAPI ioAttachDeviceByPointer(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
 {
     return WvIoAttachDeviceToDeviceStack(source, target) ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
@@ -924,6 +938,7 @@ const WK_EXPORT WkIoExports[] = {
     { "IoCreateDevice", (PVOID)WvIoCreateDevice },
     { "IoDeleteDevice", (PVOID)WvIoDeleteDevice },
     { "IoAttachDeviceToDeviceStack", (PVOID)WvIoAttachDeviceToDeviceStack },
+    { "IoAttachDeviceToDeviceStackSafe", (PVOID)ioAttachDeviceToDeviceStackSafe },
     { "IoAttachDeviceByPointer", (PVOID)ioAttachDeviceByPointer },
     { "IoDetachDevice", (PVOID)ioDetachDevice },
     { "IoGetAttachedDevice", (PVOID)WvIoGetAttachedDevice },

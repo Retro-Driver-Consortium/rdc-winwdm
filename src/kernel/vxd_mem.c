@@ -126,6 +126,69 @@ static VOID NTAPI wkExFreePoolWithTag(PVOID address, ULONG tag)
     WkPoolFree(address);
 }
 
+/* ------------------------------------------------------------ zones */
+
+/* The zone routines NT has exported since 3.1 and these systems' WDM did
+ * not: the DDK's ZONE_HEADER and ZONE_SEGMENT_HEADER (ntddk.h, facts only),
+ * whose free list the header's macros (ExAllocateFromZone, ExFreeToZone)
+ * take blocks from and give them back to in the driver's own code. A segment
+ * starts with its header; its blocks follow, each pushed on the free list,
+ * and the zone's total grows by the bytes the blocks and the header take
+ * (NT's sequence, read against ReactOS 0.4.16's ex/zone.c: facts only). The
+ * segment and its size must be 8-byte aligned and hold a block; a block
+ * size of 0 is refused too, where NT's loop would not end. */
+typedef struct _WK_SINGLE { struct _WK_SINGLE *Next; } WK_SINGLE;
+typedef struct { WK_SINGLE SegmentList; PVOID Reserved; } WK_ZONE_SEGMENT;
+typedef struct { WK_SINGLE FreeList; WK_SINGLE SegmentList; ULONG BlockSize; ULONG TotalSegmentSize; } WK_ZONE;
+
+static ULONG carveZone(WK_ZONE *zone, PVOID segment, ULONG bytes)
+{
+    WK_ZONE_SEGMENT *header = segment;
+    PUCHAR block = (PUCHAR)segment + sizeof(WK_ZONE_SEGMENT);
+    ULONG at;
+    header->SegmentList.Next = zone->SegmentList.Next;
+    zone->SegmentList.Next = &header->SegmentList;
+    for (at = sizeof(WK_ZONE_SEGMENT); at <= bytes - zone->BlockSize; at += zone->BlockSize) {
+        ((WK_SINGLE *)block)->Next = zone->FreeList.Next;
+        zone->FreeList.Next = (WK_SINGLE *)block;
+        block += zone->BlockSize;
+    }
+    return at;
+}
+
+static BOOLEAN zoneSegmentFits(PVOID segment, ULONG bytes, ULONG blockSize)
+{
+    return !((ULONG_PTR)segment & 7) && !(bytes & 7) && blockSize && blockSize <= bytes;
+}
+
+static NTSTATUS NTAPI wkExInitializeZone(WK_ZONE *zone, ULONG blockSize, PVOID segment, ULONG bytes)
+{
+    if (!zoneSegmentFits(segment, bytes, blockSize)) return STATUS_INVALID_PARAMETER;
+    zone->BlockSize = blockSize;
+    zone->FreeList.Next = NULL;
+    zone->SegmentList.Next = NULL;
+    ((WK_ZONE_SEGMENT *)segment)->Reserved = NULL;
+    zone->TotalSegmentSize = carveZone(zone, segment, bytes);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI wkExExtendZone(WK_ZONE *zone, PVOID segment, ULONG bytes)
+{
+    if (!zoneSegmentFits(segment, bytes, zone->BlockSize)) return STATUS_INVALID_PARAMETER;
+    zone->TotalSegmentSize += carveZone(zone, segment, bytes);
+    return STATUS_SUCCESS;
+}
+
+/* One processor: masking is the whole lock, as for the backend's spin locks. */
+static NTSTATUS NTAPI wkExInterlockedExtendZone(WK_ZONE *zone, PVOID segment, ULONG bytes, PVOID lock)
+{
+    ULONG token = WkPlatDisable();
+    NTSTATUS status = wkExExtendZone(zone, segment, bytes);
+    (void)lock;
+    WkPlatRestore(token);
+    return status;
+}
+
 /* ------------------------------------------------- contiguous memory */
 
 typedef struct {
@@ -578,6 +641,9 @@ const WK_EXPORT WkMemoryExports[] = {
     { "MmAllocateContiguousMemorySpecifyCache", (PVOID)wkMmAllocateContiguousMemorySpecifyCache },
     { "MmFreeContiguousMemory", (PVOID)wkMmFreeContiguousMemory },
     { "MmFreeContiguousMemorySpecifyCache", (PVOID)wkMmFreeContiguousMemorySpecifyCache },
+    { "ExInitializeZone", (PVOID)wkExInitializeZone },
+    { "ExExtendZone", (PVOID)wkExExtendZone },
+    { "ExInterlockedExtendZone", (PVOID)wkExInterlockedExtendZone },
     { "MmMapIoSpace", (PVOID)wkMmMapIoSpace },
     { "MmUnmapIoSpace", (PVOID)wkMmUnmapIoSpace },
     { "MmIsAddressValid", (PVOID)wkMmIsAddressValid },
