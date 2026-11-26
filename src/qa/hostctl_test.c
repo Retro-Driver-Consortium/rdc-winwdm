@@ -5,7 +5,9 @@
  * drivers folder between the check and the move. It also reads hostctl.c to
  * see that its install calls the placement with the file it installed.
  * NDIS 5.1 adoption and release run over a fake registry and PE files,
- * including exact type restoration and rollback of each failing write.
+ * including exact type restoration and rollback of each failing write, and
+ * the in-use scan runs over a fake registry where each key or value can
+ * fail to open or read.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -489,6 +491,13 @@ static void source(const char *path)
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
     CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
+    /* The in-use scan is dispatched and holds RegEnumKey's clean end apart from
+     * its failures, and RegQueryValueEx's absent value apart from its failures. */
+    CHECK(strstr(text, "HcNdis51InUse(&ops, names, sizeof(names), what, sizeof(what))") != NULL);
+    CHECK(strstr(text, "!stricmp(argv[2], \"inuse\")") != NULL);
+    CHECK(strstr(text, "r == ERROR_NO_MORE_ITEMS ? 0 : -1") != NULL);
+    CHECK(strstr(text, "r == ERROR_FILE_NOT_FOUND ? 0 : -1") != NULL);
+    CHECK(strstr(text, "RegQueryValueEx(k->parameters, \"WkNdis51Image\"") != NULL);
 }
 
 /* ------------------------------------------------------- adoption values */
@@ -638,11 +647,205 @@ static void adoption(void)
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
 }
 
+/* -------------------------------------------------------------- in-use scan */
+
+typedef struct {
+    const char *names[8];        /* the services, ended by NULL */
+    int open[8];                 /* per-service openService result */
+    int params[8];               /* per-service openParameters result */
+    int image[8];                /* per-service readImage result */
+    int path[8];                 /* per-service readImagePath result */
+    const char *paths[8];        /* its ImagePath when path is 1 */
+    int nextFailAt;              /* next() fails at this index, -1 never */
+    unsigned at;                 /* the service being examined */
+} Inuse;
+
+static void inuseInit(Inuse *s)
+{
+    memset(s, 0, sizeof(*s));
+    s->nextFailAt = -1;
+}
+
+static int inuseFakeNext(void *context, unsigned index, char *name, int capacity)
+{
+    Inuse *s = (Inuse *)context;
+    s->at = index;
+    if (s->nextFailAt >= 0 && (int)index == s->nextFailAt) return -1;
+    if (!s->names[index]) return 0;
+    snprintf(name, (size_t)capacity, "%s", s->names[index]);
+    return 1;
+}
+
+static int inuseFakeOpen(void *context, const char *name)
+{
+    (void)name;
+    return ((Inuse *)context)->open[((Inuse *)context)->at];
+}
+
+static int inuseFakePath(void *context, char *value, int capacity)
+{
+    Inuse *s = (Inuse *)context;
+    if (s->path[s->at] == 1 && capacity > 0) snprintf(value, (size_t)capacity, "%s", s->paths[s->at]);
+    return s->path[s->at];
+}
+
+static int inuseFakeParams(void *context)
+{
+    return ((Inuse *)context)->params[((Inuse *)context)->at];
+}
+
+static int inuseFakeImage(void *context, char *value, int capacity)
+{
+    Inuse *s = (Inuse *)context;
+    if (s->image[s->at] == 1 && capacity > 0) strcpy(value, "vendor.sys");
+    return s->image[s->at];
+}
+
+static void inuseFakeClose(void *context)
+{
+    (void)context;
+}
+
+static int runInuse(Inuse *s, char *names, int namesCap, char *what, int whatCap)
+{
+    HcInuse ops;
+    ops.context = s;
+    ops.next = inuseFakeNext;
+    ops.openService = inuseFakeOpen;
+    ops.readImagePath = inuseFakePath;
+    ops.openParameters = inuseFakeParams;
+    ops.readImage = inuseFakeImage;
+    ops.closeKeys = inuseFakeClose;
+    return HcNdis51InUse(&ops, names, namesCap, what, whatCap);
+}
+
+static void inuse(void)
+{
+    Inuse s;
+    char names[512], what[256];
+    int r;
+
+    /* None adopted: the clean end of the services, exit 0. */
+    inuseInit(&s);
+    s.names[0] = "svc1"; s.names[1] = "svc2";
+    s.open[0] = s.open[1] = 1;
+    s.params[0] = s.params[1] = 1;
+    s.image[0] = s.image[1] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && names[0] == 0 && what[0] == 0);
+
+    /* One adopted: exit 1, its name listed. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = 1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "svc1"));
+
+    /* Several adopted, a free service after them: every adopted name is
+     * listed, and the scan reads every service before deciding. */
+    inuseInit(&s);
+    s.names[0] = "a"; s.names[1] = "b"; s.names[2] = "free";
+    s.open[0] = s.open[1] = s.open[2] = 1;
+    s.params[0] = s.params[1] = s.params[2] = 1;
+    s.image[0] = 1; s.image[1] = 1; s.image[2] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "a b"));
+
+    /* A service with no Parameters key is free (openParameters returns 0). */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && what[0] == 0);
+
+    /* An empty Parameters key is free (openParameters opens, readImage finds
+     * no value). */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && what[0] == 0);
+
+    /* An enumeration error midway: exit 2, nothing taken as free. */
+    inuseInit(&s);
+    s.names[0] = "svc1"; s.names[1] = "svc2";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = 0;
+    s.nextFailAt = 1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "cannot enumerate the services"));
+
+    /* An open error on a service key: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = -1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot open the service key"));
+
+    /* An open error on Parameters: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = -1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot open Parameters"));
+
+    /* A value read error: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.params[0] = 1; s.image[0] = -1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot read WkNdis51Image"));
+
+    /* An adopted miniport found after free services: exit 1, only it listed. */
+    inuseInit(&s);
+    s.names[0] = "free"; s.names[1] = "adopted";
+    s.open[0] = s.open[1] = 1;
+    s.params[0] = s.params[1] = 1;
+    s.image[0] = 0; s.image[1] = 1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "adopted"));
+
+    /* A service still pointed at a loader stub with no WkNdis51Image, as a
+     * release whose undo failed half-way leaves it: adopted, exit 1. */
+    inuseInit(&s);
+    s.names[0] = "half"; s.names[1] = "usb";
+    s.open[0] = s.open[1] = 1;
+    s.path[0] = s.path[1] = 1;
+    s.paths[0] = "\\SystemRoot\\System32\\Drivers\\WKN51.SYS";
+    s.paths[1] = "system32\\drivers\\wkn51u.sys";
+    s.params[0] = s.params[1] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
+
+    /* An ImagePath naming another driver, its Parameters empty: free. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = 1; s.paths[0] = "System32\\Drivers\\XWKN51.SYS";
+    s.params[0] = 1; s.image[0] = 0;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_NONE && names[0] == 0);
+
+    /* An unreadable ImagePath: exit 2, the service named. */
+    inuseInit(&s);
+    s.names[0] = "svc1";
+    s.open[0] = 1; s.path[0] = -1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "svc1: cannot read ImagePath"));
+
+    /* An unreadable service after a found one: exit 2 wins over exit 1. */
+    inuseInit(&s);
+    s.names[0] = "adopted"; s.names[1] = "broken";
+    s.open[0] = 1; s.open[1] = -1;
+    s.params[0] = 1; s.image[0] = 1;
+    r = runInuse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_UNREADABLE && !strcmp(what, "broken: cannot open the service key"));
+}
+
 int main(int argc, char **argv)
 {
     imports();
     placement();
     adoption();
+    inuse();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
