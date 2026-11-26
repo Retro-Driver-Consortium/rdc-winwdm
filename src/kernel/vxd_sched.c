@@ -759,10 +759,12 @@ static VOID removeThread(PVOID body)
     thread->Context = NULL;
 }
 
-NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *result)
+/* A thread built but not yet runnable: everything that can fail happens
+   here, so a caller can still back out with one dereference. */
+static WK_THREAD *newThread(PKSTART_ROUTINE routine, PVOID context)
 {
     WK_THREAD *thread = WkObjectCreate(sizeof(WK_THREAD), WK_OBJECT_THREAD, removeThread);
-    if (!thread) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!thread) return NULL;
     initHeader(&thread->Header, WK_TYPE_THREAD, sizeof(WK_THREAD) / sizeof(LONG), 0);
     keInitializeTimerEx(&thread->Timeout, NotificationTimer);
     thread->Timeout.Header.Type = WK_TYPE_THREAD_TIMEOUT;
@@ -773,13 +775,26 @@ NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *resu
     thread->Context = WkPlatNewContext(WK_THREAD_STACK, threadEntry);
     if (!thread->Context) {
         WkObjectDereference(thread);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return NULL;
     }
+    return thread;
+}
+
+/* Makes it runnable; cannot fail. */
+static VOID startThread(WK_THREAD *thread)
+{
     /* One reference for running, released when the thread has ended. */
     WkObjectReference(thread);
     thread->State = THREAD_READY;
     listInsertTail(&readyQueue, &thread->ReadyEntry);
     WkPlatRequestPass();
+}
+
+NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *result)
+{
+    WK_THREAD *thread = newThread(routine, context);
+    if (!thread) return STATUS_INSUFFICIENT_RESOURCES;
+    startThread(thread);
     if (result) *result = thread;
     else WkObjectDereference(thread);
     return STATUS_SUCCESS;
@@ -792,17 +807,18 @@ PVOID WkSchedCurrentThread(VOID) { return current; }
 static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT_ATTRIBUTES attributes,
     HANDLE process, PCLIENT_ID client, PKSTART_ROUTINE routine, PVOID context)
 {
-    PVOID thread;
-    NTSTATUS status;
+    WK_THREAD *thread;
     (void)access; (void)attributes; (void)process;
-    status = WkSchedCreateThread(routine, context, &thread);
-    if (!NT_SUCCESS(status)) return status;
+    /* The handle is made before the thread can run: a failure here leaves
+       no running thread, so the caller may free what the thread would use. */
+    thread = newThread(routine, context);
+    if (!thread) return STATUS_INSUFFICIENT_RESOURCES;
     *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)thread);
     if (!*handle) {
-        /* Running, it holds its own reference; only the handle's goes. */
         WkObjectDereference(thread);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    startThread(thread);
     if (client) {
         client->UniqueProcess = NULL;
         client->UniqueThread = (HANDLE)thread;
