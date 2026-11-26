@@ -698,6 +698,7 @@ static void testInventory(void)
     static WH_INV v;
     WH_U32 root, a, b, x, y, z, i;
     memset(&v, 0, sizeof(v));
+    WhInvRoot(&v, 0);
     /* bus 0: a function and bridge A (to bus 1); bus 1: bridge B (to bus 2)
      * and a function; bus 2: a function; the walk's order. */
     root = WhInvAdd(&v, 0u << 8 | 2u << 3, 0, 0);
@@ -724,12 +725,13 @@ static void testInventory(void)
     CHECK(!WhInvMayConfigure(&v, y, drivenTest, NULL) && !WhInvMayConfigure(&v, b, drivenTest, NULL) &&
           !WhInvMayConfigure(&v, x, drivenTest, NULL));
     CHECK(WhInvMayConfigure(&v, root, drivenTest, NULL) && WhInvMayConfigure(&v, a, drivenTest, NULL));
-    /* An index outside, and a cycle, refused. */
+    /* An index outside refused; a cycle (A forwarding bus 1 from bus 2,
+     * B bus 2 from bus 1) refused. */
     drivenCount = 0;
     CHECK(!WhInvMayConfigure(&v, 5, drivenTest, NULL));
-    v.Entry[a].Parent = b;
+    v.Entry[a].Location = 2u << 8 | 1u << 3;
     CHECK(!WhInvMayConfigure(&v, x, drivenTest, NULL));
-    v.Entry[a].Parent = WH_INV_ROOT;
+    v.Entry[a].Location = 0u << 8 | 1u << 3;
     /* A bridge naming its own bus, and a function that is not a bridge,
      * forward nothing; a full inventory takes no more. */
     z = WhInvAdd(&v, 3u << 8, 1, 3);
@@ -737,6 +739,30 @@ static void testInventory(void)
     while (v.Count < WH_INV_MAX) WhInvAdd(&v, 0x10000u + v.Count, 0, 0);
     CHECK(WhInvAdd(&v, 0x20000u, 0, 0) == WH_INV_ROOT && v.Count == WH_INV_MAX);
     CHECK(WhInvAdd(&v, 2u << 8, 0, 0) == x);
+    {
+        /* The walk's real order with a HAL root bus behind a bridge: buses 0
+         * and 2 queued first, so bus 2 is walked before bus 1, whose bridge
+         * forwards it. The function on bus 2 still lies behind both bridges. */
+        static WH_INV w;
+        WH_U32 f2, p0, p1;
+        memset(&w, 0, sizeof(w));
+        WhInvRoot(&w, 0); WhInvRoot(&w, 2);
+        p0 = WhInvAdd(&w, 0u << 8 | 1u << 3, 1, 1);       /* bus 0: bridge to 1 */
+        f2 = WhInvAdd(&w, 2u << 8 | 0u << 3, 0, 0);       /* bus 2, walked second */
+        p1 = WhInvAdd(&w, 1u << 8 | 0u << 3, 1, 2);       /* bus 1: bridge to 2 */
+        CHECK(w.Entry[f2].Parent == WH_INV_ROOT);          /* not known when it was added */
+        drivenCount = 0;
+        CHECK(WhInvMayConfigure(&w, f2, drivenTest, NULL));
+        drivenAt[0] = w.Entry[p1].Location; drivenCount = 1;
+        CHECK(!WhInvMayConfigure(&w, f2, drivenTest, NULL));
+        drivenAt[0] = w.Entry[p0].Location;
+        CHECK(!WhInvMayConfigure(&w, f2, drivenTest, NULL) && WhInvMayConfigure(&w, p0, drivenTest, NULL));
+        /* A bus with no bridge in the inventory that the walk did not begin
+         * from (its bridge left out of a full inventory): refused. */
+        drivenCount = 0;
+        p1 = WhInvAdd(&w, 7u << 8, 0, 0);
+        CHECK(!WhInvMayConfigure(&w, p1, drivenTest, NULL));
+    }
 }
 
 int main(void)

@@ -338,7 +338,10 @@ WH_U32 WhWaitRelease(WH_U32 wait, WH_U32 *count);
  * a later start of new drivers (the boot provider's request, record 0035)
  * matches them against what was found then, with no walk of its own. Parent
  * is the index of the bridge entry whose secondary bus, as the first walk
- * read it, is the function's bus; WH_INV_ROOT for a function on a root bus. */
+ * read it, is the function's bus, where that bridge came first in the walk;
+ * WhInvMayConfigure finds the parents again over the whole inventory, so
+ * that the order the walk took (root buses queued before the buses behind
+ * bridges) does not matter. Root marks the buses the walk began from. */
 #define WH_INV_MAX 256u
 #define WH_INV_ROOT 0xffffffffu
 typedef struct {
@@ -349,7 +352,10 @@ typedef struct {
 typedef struct {
     WH_INV_ENTRY Entry[WH_INV_MAX];
     WH_U32 Count;
+    unsigned char Root[32];            /* one bit per bus the walk began from */
 } WH_INV;
+/* Marks a bus the walk began from (bus 0, a bus the HAL has a handler for). */
+void WhInvRoot(WH_INV *inventory, WH_U32 bus);
 /* Adds a function the walk visits, in the walk's order (a bridge before the
  * buses behind it): its index, the index it had where it is there already,
  * or WH_INV_ROOT when the inventory is full. header is its header type byte,
@@ -359,8 +365,11 @@ WH_U32 WhInvAdd(WH_INV *inventory, WH_U32 location, WH_U32 header, WH_U32 second
  * index after the first walk: not where any bridge it lies behind, however
  * far up, has a hosted driver running on it (driven answers for a bridge's
  * location), since that driver may own what is below it (record 0037,
- * section 3.7). A parent chain longer than the inventory is taken as a
- * cycle and refused. */
+ * section 3.7). Each bridge above is found over the whole inventory, as the
+ * bridge whose secondary bus is the bus below it; a bus with no such bridge
+ * that is not a bus the walk began from (its bridge not in a full
+ * inventory) is refused, and so is a chain longer than the inventory (a
+ * cycle). */
 int WhInvMayConfigure(const WH_INV *inventory, WH_U32 index, int (*driven)(void *context, WH_U32 location), void *context);
 
 #endif
