@@ -308,6 +308,62 @@ static void noMemory(void)
     CHECK(WkNoticeTell() && nonpagedOut == before);
 }
 
+/* The WDM 1.20 names of wdmsvc.c (docs/testing/wdm-120-trivial-names.md):
+ * each answers as the table of that note says, called through the table. */
+static void wdm120(void)
+{
+    typedef NTSTATUS (*OPEN)(GUID *, ULONG, PVOID *);
+    typedef NTSTATUS (*CALL3)(PVOID, PVOID, PVOID);
+    typedef NTSTATUS (*CALL4)(PVOID, PVOID, PVOID, PVOID);
+    typedef NTSTATUS (*CALL5)(PVOID, PVOID, PVOID, PVOID, PVOID);
+    typedef NTSTATUS (*CALL6)(PVOID, PVOID, PVOID, PVOID, PVOID, PVOID);
+    typedef NTSTATUS (*TRACE)(ULONGLONG, ULONG, PVOID, USHORT, ...);
+    typedef NTSTATUS (*TRACE_VA)(ULONGLONG, ULONG, PVOID, USHORT, PVOID);
+    typedef PVOID (*ALLOC)(ULONG, ULONG, ULONG, ULONG);
+    typedef NTSTATUS (*LOG)(PVOID, PVOID *, ULONG);
+    static const char *const blocks3[] = { "IoWMIQueryAllData", "IoWMISetNotificationCallback", "IoWMIHandleToInstanceName",
+                                           "IoWMIDeviceObjectToInstanceName", NULL };
+    GUID guid = { 1, 2, 3, { 4, 5, 6, 7, 8, 9, 10, 11 } };
+    PVOID object = (PVOID)&guid, p, q, logged = NULL;
+    ULONG flags = 7;
+    int i;
+    CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, &object) == (NTSTATUS)0xc0000295 && object == NULL);
+    CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, NULL) == (NTSTATUS)0xc0000295);
+    for (i = 0; blocks3[i]; ++i) CHECK(((CALL3)find(blocks3[i]))(NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL4)find("IoWMIQueryAllDataMultiple"))(NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL4)find("IoWMIQuerySingleInstance"))(NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL5)find("IoWMIQuerySingleInstanceMultiple"))(NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL5)find("IoWMISetSingleInstance"))(NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL6)find("IoWMISetSingleItem"))(NULL, NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL6)find("IoWMIExecuteMethod"))(NULL, NULL, NULL, NULL, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((TRACE)find("WmiTraceMessage"))(1, 2, NULL, 3, 4, 5) == STATUS_INVALID_HANDLE);
+    CHECK(((TRACE_VA)find("WmiTraceMessageVa"))(1, 2, NULL, 3, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(((CALL5)find("WmiQueryTraceInformation"))(NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);
+    CHECK(!((BOOLEAN (*)(ULONG))find("ExVerifySuite"))(4) && !((BOOLEAN (*)(ULONG))find("ExIsProcessorFeaturePresent"))(3));
+    CHECK(!((BOOLEAN (*)(VOID))find("KeAreApcsDisabled"))());
+    CHECK(((ULONG (*)(PVOID))find("MmIsDriverVerifying"))(NULL) == 0);
+    CHECK(((NTSTATUS (*)(PULONG))find("MmIsVerifierEnabled"))(&flags) == STATUS_NOT_SUPPORTED && flags == 0);
+    CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmAddVerifierThunks"))(NULL, 0) == STATUS_NOT_SUPPORTED);
+    CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmProtectMdlSystemAddress"))(NULL, 2) == STATUS_NOT_SUPPORTED);
+    CHECK(((ULONG (*)(VOID))find("KeGetRecommendedSharedDataAlignment"))() == 64);
+    ((VOID (*)(PVOID, ULONG))find("RtlPrefetchMemoryNonTemporal"))(&guid, sizeof(guid));
+    ((VOID (*)(PVOID, ULONG))find("ObReferenceSecurityDescriptor"))(&guid, 1);
+    ((VOID (*)(PVOID, ULONG))find("ObDereferenceSecurityDescriptor"))(&guid, 1);
+    CHECK(((LOG)find("ObLogSecurityDescriptor"))(&guid, &logged, 1) == STATUS_SUCCESS && logged == &guid);
+    CHECK(((LOG)find("ObLogSecurityDescriptor"))(&guid, NULL, 1) == STATUS_INVALID_PARAMETER);
+    /* The pool: paged for the odd types, the other for the even; both freed by WkSvcFree. */
+    nonpagedOut = 0;
+    p = ((ALLOC)find("ExAllocatePoolWithTagPriority"))(0, 24, 0x74736574, 16);
+    q = ((ALLOC)find("ExAllocatePoolWithTagPriority"))(1, 24, 0x74736574, 16);
+    CHECK(p && q && nonpagedOut == 1 && (unsigned char *)q >= paged && (unsigned char *)q < paged + ARENA);
+    WkSvcFree(p);
+    WkSvcFree(q);
+    CHECK(nonpagedOut == 0);
+    failAt = -1;
+    CHECK(((ALLOC)find("ExAllocatePoolWithTagPriority"))(0, 24, 0, 0) == NULL);
+    failAt = 0;
+}
+
 int main(void)
 {
     paged = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -315,6 +371,7 @@ int main(void)
     numbers();
     notification();
     noMemory();
+    wdm120();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the shared services over a spin lock that paged memory cannot be touched under: "
            "instance numbers, notification across threads, allocations that fail.\n", checks);
