@@ -105,6 +105,13 @@ NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE
     return IoCreateDevice(driver, extension, name, type, characteristics, exclusive, device);
 }
 
+/* The host defers a deletion under an attached device (src/host/hbus.c);
+ * the kernel's own IoDeleteDevice keeps no record to forget. */
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
+{
+    IoDeleteDevice(device);
+}
+
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,
     ULONG length, PVOID buffer, PULONG result)
 {
