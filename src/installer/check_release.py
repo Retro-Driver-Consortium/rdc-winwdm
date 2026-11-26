@@ -88,6 +88,8 @@ def build_tree(root, leave_out=None):
         names += [stem + os.path.splitext(driver)[1] for stem in ("W100", "W105", "W110", "W120", "W130")]
         for name in names:
             put(edition + "/" + name, stub(edition, name))
+    for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF"):
+        put("NT3/" + name, stub("NT3", name))
     put("DESKTOP/SETUP.EXE", stub("DESKTOP", "SETUP.EXE"))
     for relative in ("AUDIO/PORTCLS.SYS", "AUDIO/KS.SYS", "USB/USBD.SYS"):
         put(relative, b"fake")
