@@ -153,15 +153,25 @@ static WKS_SRB_ROUTINE routineOf(WKS_REQ *r)
     return r->Queue == WKS_Q_DATA ? r->Stream->Object.ReceiveDataPacket : r->Stream->Object.ReceiveControlPacket;
 }
 
+/* Under the lock: handed back for its completion, and no longer counted as
+ * the stream's, so that a close waiting for the stream's requests goes on
+ * only once no routine of the minidriver is still running with it. */
+static VOID handBack(WKS_REQ *r)
+{
+    if (r->Stream && r->Stream->Requests) --r->Stream->Requests;
+    listTail(&r->Device->Done, &r->Link);
+}
+
 /* Under the lock: the request is the class's again, to be completed. */
 static VOID markDone(WKS_REQ *r)
 {
     if (r->State == WKS_ST_QUEUED || r->State == WKS_ST_HELD) listRemove(&r->Link);
     r->State = WKS_ST_DONE;
-    if (r->Stream && r->Stream->Requests) --r->Stream->Requests;
-    /* A call with it is in progress: handed back when the call returns. */
+    /* A call with it is in progress (a request routine, a cancel or a
+     * time-out with the class's synchronization off): handed back, and
+     * counted out of its stream, when the call returns. */
     if (r->Busy) { r->DonePending = TRUE; return; }
-    listTail(&r->Device->Done, &r->Link);
+    handBack(r);
 }
 
 /* Under the lock, the last call with the request returned: a cancel that
@@ -179,7 +189,7 @@ static VOID afterBusy(HOLD *h, WKS_REQ *r)
     r->CancelDeferred = FALSE;
     if (r->DonePending) {
         r->DonePending = FALSE;
-        listTail(&r->Device->Done, &r->Link);
+        handBack(r);
     }
 }
 
