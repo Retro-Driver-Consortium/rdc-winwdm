@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
+#include <unistd.h>
 #include "vxd_host.h"
 
 static int failures, checks;
@@ -102,6 +103,7 @@ typedef NTSTATUS (*DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
 typedef VOID (*RES_RELEASE_FOR)(PERESOURCE, ULONG_PTR);
 typedef VOID (*RES_SET_OWNER)(PERESOURCE, PVOID);
 typedef PVOID (*CURRENT_THREAD)(VOID);
+typedef NTSTATUS (*WAIT_MULTIPLE)(ULONG, PVOID *, WAIT_TYPE, KWAIT_REASON, KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER, PKWAIT_BLOCK);
 
 #define CALL(type, name) ((type)find(name))
 
@@ -329,6 +331,94 @@ static VOID exclusiveOrdered(PVOID context)
     held[i] = 0;
 }
 
+/* ExConvertExclusiveToSharedLite's cases (design record 0040, section 3.2),
+ * on a resource of their own whose table starts at its first four slots.
+ * Each waiter of a form sets its own "in" event once it holds the resource;
+ * a converted holder waits for those. */
+static ERESOURCE cr;
+static KEVENT cgate[12], cin[12];
+static int cgot[12], cheld[12], ctakenAt[12], corder;
+static int cform[12];                  /* 0 Lite, 1 StarveExclusive, 2 WaitForExclusive, 3 exclusive */
+static ULONG csharedSeen[12];
+
+static VOID formTaker(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    static const char *const names[] = { "ExAcquireResourceSharedLite", "ExAcquireSharedStarveExclusive",
+        "ExAcquireSharedWaitForExclusive", "ExAcquireResourceExclusiveLite" };
+    cgot[i] = CALL(RES_ACQUIRE, names[cform[i]])(&cr, TRUE);
+    cheld[i] = 1;
+    ctakenAt[i] = ++corder;
+    WvKeSetEvent(&cin[i], 0, FALSE);
+    WvKeWaitForSingleObject(&cgate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&cr);
+    cheld[i] = 0;
+}
+
+/* Exclusive twice over (the second a shared request of its own, counted in
+ * the recursion); at its gate it converts, notes what it holds, waits up to
+ * 100 ms for the "in" events of threads 2 to 4, and at its gate again
+ * releases both holds. */
+static BOOLEAN convExclusive = TRUE;
+static ULONG convShared;
+static NTSTATUS convWait = -1;
+static VOID converter(PVOID context)
+{
+    int i = (int)(ULONG_PTR)context;
+    PVOID objects[3];
+    LARGE_INTEGER bound;
+    cgot[i] = CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite")(&cr, TRUE);
+    cgot[i] += CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&cr, TRUE);
+    cheld[i] = 1;
+    WvKeWaitForSingleObject(&cgate[i], Executive, KernelMode, FALSE, NULL);
+    WvKeClearEvent(&cgate[i]);
+    CALL(RES_RELEASE, "ExConvertExclusiveToSharedLite")(&cr);
+    convExclusive = CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite")(&cr);
+    convShared = CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&cr);
+    objects[0] = &cin[2];
+    objects[1] = &cin[3];
+    objects[2] = &cin[4];
+    bound.QuadPart = -1000000;
+    convWait = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects")(3, objects, WaitAll, Executive, KernelMode,
+        FALSE, &bound, NULL);
+    WvKeWaitForSingleObject(&cgate[i], Executive, KernelMode, FALSE, NULL);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&cr);
+    CALL(RES_RELEASE, "ExReleaseResourceLite")(&cr);
+    cheld[i] = 0;
+}
+
+/* Run in a pass while the caller outside the threads waits in the
+ * WaitForExclusive form with a share already held: its hold goes to an
+ * owner pointer, which releases it. */
+#define WK_OWNER_POINTER2 ((PVOID)(ULONG_PTR)0x5a5a5a5fUL)
+static int pointerDpcRan;
+static VOID pointerDpc(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)ctx; (void)a1; (void)a2;
+    CALL(RES_SET_OWNER, "ExSetResourceOwnerPointer")(&cr, WK_OWNER_POINTER2);
+    pointerDpcRan = 1 + (CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite")(&cr) == 0);
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&cr, (ULONG_PTR)WK_OWNER_POINTER2);
+}
+
+static VOID releaseDpc(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)ctx; (void)a1; (void)a2;
+    CALL(RES_RELEASE_FOR, "ExReleaseResourceForThreadLite")(&cr, (ULONG_PTR)CALL(CURRENT_THREAD, "KeGetCurrentThread")());
+    pointerDpcRan = 1;
+}
+
+static void resetCases(void)
+{
+    int k;
+    for (k = 0; k < 12; ++k) {
+        WvKeInitializeEvent(&cgate[k], NotificationEvent, FALSE);
+        WvKeInitializeEvent(&cin[k], NotificationEvent, FALSE);
+        cgot[k] = cheld[k] = ctakenAt[k] = cform[k] = 0;
+        csharedSeen[k] = 0;
+    }
+    corder = 0;
+}
+
 static HANDLE waitHandle;
 static NTSTATUS waitStatus = -1;
 static VOID handleWaiter(PVOID context)
@@ -342,6 +432,9 @@ int main(void)
     long baseline;
     int i;
 
+    /* The bound on the whole run: a resource case that deadlocks ends the
+     * test with SIGALRM instead of hanging. */
+    alarm(60);
     WkSchedInitialize();
     WkSchedPass();
 
@@ -551,6 +644,10 @@ int main(void)
     WkSchedCreateThread(sharedTaker, (PVOID)2, NULL);
     runPasses(2);
     CHECK(!held[2] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1);
+    /* Woken at its bound, it looks again and waits on: the slot it reserved
+     * is no hold (record 0040, section 3.2). */
+    runFor(30);
+    CHECK(!held[2] && !held[1] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1);
     CHECK(!CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, FALSE));   /* a new owner, Wait FALSE */
     WvKeSetEvent(&gate[0], 0, FALSE);
     runPasses(1);
@@ -606,7 +703,9 @@ int main(void)
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
 
     /* A shared request the table cannot take waits, and is granted once a
-     * slot is free: four owners fill the table, the fifth finds no pool. */
+     * slot is free: four owners fill the table, the fifth finds no pool.
+     * With no slot reserved it is not counted a shared waiter (record 0040,
+     * section 3.2) and comes in at its 10 ms bound. */
     for (i = 0; i < 8; ++i) { WvKeInitializeEvent(&gate[i], NotificationEvent, FALSE); got[i] = 0; held[i] = 0; }
     CHECK(CALL(RES_INIT, "ExReinitializeResourceLite")(&res) == STATUS_SUCCESS);
     {
@@ -623,11 +722,13 @@ int main(void)
         allocations = 0;
         runPasses(2);
         failFrom = -1;
-        CHECK(!held[4] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 1 && blocksOut == before);
+        CHECK(!held[4] && CALL(RES_COUNT, "ExGetSharedWaiterCount")(&res) == 0 && blocksOut == before);
     }
     WvKeSetEvent(&gate[0], 0, FALSE);
     runPasses(3);
-    CHECK(!held[0] && held[4] && got[4]);
+    CHECK(!held[0] && !held[4]);
+    runFor(30);
+    CHECK(held[4] && got[4]);
     for (i = 1; i < 5; ++i) WvKeSetEvent(&gate[i], 0, FALSE);
     runPasses(3);
     for (i = 0; i < 5; ++i) CHECK(!held[i]);
@@ -833,6 +934,224 @@ int main(void)
     CHECK(debugLines == 2 && CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite")(&res));
     CALL(RES_RELEASE, "ExReleaseResourceLite")(&res);
 
+    /* ------------------------- ExConvertExclusiveToSharedLite (record 0040) */
+    CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&cr) == STATUS_SUCCESS);
+    {
+        RES_RELEASE convert = CALL(RES_RELEASE, "ExConvertExclusiveToSharedLite");
+        RES_ACQUIRE exclusive = CALL(RES_ACQUIRE, "ExAcquireResourceExclusiveLite");
+        RES_ACQUIRE lite = CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite");
+        RES_TRY tryExclusive = CALL(RES_TRY, "ExTryToAcquireResourceExclusiveLite");
+        RES_RELEASE release = CALL(RES_RELEASE, "ExReleaseResourceLite");
+        RES_COUNT sharedWaiters = CALL(RES_COUNT, "ExGetSharedWaiterCount");
+        RES_COUNT exclusiveWaiters = CALL(RES_COUNT, "ExGetExclusiveWaiterCount");
+        RES_COUNT sharedHeld = CALL(RES_COUNT, "ExIsResourceAcquiredSharedLite");
+        RES_IS_EXCLUSIVE isExclusive = CALL(RES_IS_EXCLUSIVE, "ExIsResourceAcquiredExclusiveLite");
+        WAIT_MULTIPLE waitMany = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects");
+        int k;
+
+        /* A call without the exclusive hold changes nothing: on a free
+         * resource, by a shared owner. */
+        debugLines = 0;
+        convert(&cr);
+        CHECK(debugLines == 1 && tryExclusive(&cr));
+        release(&cr);
+        CHECK(lite(&cr, FALSE));
+        convert(&cr);
+        CHECK(debugLines == 2 && sharedHeld(&cr) == 1 && !isExclusive(&cr));
+        release(&cr);
+
+        /* A thread converts a hold of recursion 2 while an exclusive waiter
+         * (1) and a shared waiter of each form (2 Lite, 3 StarveExclusive,
+         * 4 WaitForExclusive) wait: the three are let in past the exclusive
+         * waiter, the hold is shared with its count, and the converted
+         * holder's wait for the three "in" events ends; the exclusive waiter
+         * comes in only once every share is released. */
+        resetCases();
+        WkSchedCreateThread(converter, (PVOID)0, NULL);
+        runPasses(2);
+        CHECK(cheld[0] && cgot[0] == 2);
+        convert(&cr);                                  /* by a caller that is not the owner */
+        CHECK(debugLines == 3 && !tryExclusive(&cr));
+        cform[1] = 3;
+        WkSchedCreateThread(formTaker, (PVOID)1, NULL);
+        runPasses(2);
+        for (k = 2; k <= 4; ++k) {
+            cform[k] = k - 2;
+            WkSchedCreateThread(formTaker, (PVOID)(ULONG_PTR)k, NULL);
+            runPasses(2);
+        }
+        CHECK(sharedWaiters(&cr) == 3 && exclusiveWaiters(&cr) == 1);
+        CHECK(!cheld[1] && !cheld[2] && !cheld[3] && !cheld[4]);
+        WvKeSetEvent(&cgate[0], 0, FALSE);
+        runPasses(2);                                  /* the clock still: the event let them in */
+        CHECK(!convExclusive && convShared == 2 && convWait == STATUS_SUCCESS);
+        CHECK(cheld[2] && cheld[3] && cheld[4] && cgot[2] && cgot[3] && cgot[4] && !cheld[1]);
+        CHECK(sharedWaiters(&cr) == 0 && exclusiveWaiters(&cr) == 1 && !tryExclusive(&cr));
+        WvKeSetEvent(&cgate[0], 0, FALSE);
+        runPasses(2);
+        CHECK(!cheld[0] && !cheld[1]);
+        for (k = 2; k <= 4; ++k) WvKeSetEvent(&cgate[k], 0, FALSE);
+        runFor(30);
+        CHECK(cheld[1] && ctakenAt[1] > ctakenAt[2] && ctakenAt[1] > ctakenAt[3] && ctakenAt[1] > ctakenAt[4]);
+        WvKeSetEvent(&cgate[1], 0, FALSE);
+        runPasses(2);
+        CHECK(!cheld[1] && tryExclusive(&cr));
+        release(&cr);
+
+        /* Six waiting readers, more than the table's first four slots, and
+         * an exclusive waiter, behind a caller outside the threads: it
+         * converts, every reader is let in, nobody else comes in, and its
+         * own wait for the six "in" events ends within its bound. */
+        resetCases();
+        CHECK(exclusive(&cr, FALSE));
+        cform[1] = 3;
+        WkSchedCreateThread(formTaker, (PVOID)1, NULL);
+        runPasses(2);
+        for (k = 2; k <= 7; ++k) WkSchedCreateThread(formTaker, (PVOID)(ULONG_PTR)k, NULL);
+        runPasses(2);
+        CHECK(sharedWaiters(&cr) == 6 && exclusiveWaiters(&cr) == 1);
+        convert(&cr);
+        CHECK(!isExclusive(&cr) && sharedHeld(&cr) == 1);
+        CHECK(sharedWaiters(&cr) == 0 && !tryExclusive(&cr));
+        CHECK(lite(&cr, FALSE) && sharedHeld(&cr) == 2);   /* its own request, granted past the waiter */
+        release(&cr);
+        {
+            PVOID objects[6];
+            LARGE_INTEGER bound;
+            for (k = 0; k < 6; ++k) objects[k] = &cin[k + 2];
+            bound.QuadPart = -10000000;
+            autoClock = 1;
+            CHECK(waitMany(6, objects, WaitAll, Executive, KernelMode, FALSE, &bound, NULL) == STATUS_SUCCESS);
+            autoClock = 0;
+        }
+        for (k = 2; k <= 7; ++k) CHECK(cheld[k] && cgot[k]);
+        CHECK(!cheld[1] && sharedHeld(&cr) == 1);
+        release(&cr);
+        runPasses(2);
+        CHECK(!cheld[1]);
+        for (k = 2; k <= 7; ++k) WvKeSetEvent(&cgate[k], 0, FALSE);
+        runFor(30);
+        CHECK(cheld[1] && ctakenAt[1] == 7);
+        WvKeSetEvent(&cgate[1], 0, FALSE);
+        runPasses(2);
+        CHECK(!cheld[1] && tryExclusive(&cr));
+        release(&cr);
+
+        /* The converted holder releases at once, before any reader runs:
+         * no exclusive request comes in ahead of the readers let in. */
+        resetCases();
+        CHECK(exclusive(&cr, FALSE));
+        cform[1] = 3;
+        WkSchedCreateThread(formTaker, (PVOID)1, NULL);
+        runPasses(2);
+        cform[2] = 0;
+        cform[3] = 2;
+        WkSchedCreateThread(formTaker, (PVOID)2, NULL);
+        WkSchedCreateThread(formTaker, (PVOID)3, NULL);
+        runPasses(2);
+        CHECK(sharedWaiters(&cr) == 2 && exclusiveWaiters(&cr) == 1);
+        convert(&cr);
+        release(&cr);
+        CHECK(!tryExclusive(&cr) && !lite(&cr, FALSE));
+        runPasses(2);
+        CHECK(cheld[2] && cheld[3] && !cheld[1] && ctakenAt[2] && ctakenAt[3]);
+        WvKeSetEvent(&cgate[2], 0, FALSE);
+        WvKeSetEvent(&cgate[3], 0, FALSE);
+        runFor(30);
+        CHECK(cheld[1] && ctakenAt[1] == 3);
+        WvKeSetEvent(&cgate[1], 0, FALSE);
+        runPasses(2);
+        CHECK(!cheld[1] && tryExclusive(&cr));
+        release(&cr);
+
+        /* The pool refuses the growth a fourth reservation needs: that reader
+         * is not counted, the conversion (the pool still refusing) lets in
+         * the three counted readers and allocates nothing, and the fourth
+         * comes in later at its bound, once the pool gives. */
+        CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&cr) == STATUS_SUCCESS);
+        CHECK(CALL(RES_INIT, "ExInitializeResourceLite")(&cr) == STATUS_SUCCESS);
+        resetCases();
+        CHECK(exclusive(&cr, FALSE));
+        for (k = 2; k <= 4; ++k) WkSchedCreateThread(formTaker, (PVOID)(ULONG_PTR)k, NULL);
+        runPasses(2);
+        CHECK(sharedWaiters(&cr) == 3);
+        WkSchedCreateThread(formTaker, (PVOID)5, NULL);
+        {
+            long before = blocksOut;
+            failFrom = 0;
+            allocations = 0;
+            runPasses(2);
+            CHECK(!cheld[5] && sharedWaiters(&cr) == 3 && blocksOut == before);
+            convert(&cr);
+            runPasses(2);
+            CHECK(cheld[2] && cheld[3] && cheld[4] && !cheld[5] && blocksOut == before);
+            CHECK(sharedHeld(&cr) == 1 && sharedWaiters(&cr) == 0);
+            failFrom = -1;
+        }
+        runFor(30);
+        CHECK(cheld[5] && cgot[5]);
+        release(&cr);
+        for (k = 2; k <= 5; ++k) WvKeSetEvent(&cgate[k], 0, FALSE);
+        runPasses(2);
+        for (k = 2; k <= 5; ++k) CHECK(!cheld[k]);
+        CHECK(tryExclusive(&cr));
+        release(&cr);
+
+        /* The caller outside the threads holds a share and asks again in the
+         * WaitForExclusive form behind an exclusive waiter: its request
+         * reserves the slot of its hold. A DPC in a pass it drives moves the
+         * hold to an owner pointer and releases it there; the reservation
+         * stays, the exclusive waiter comes and goes, and the request is let
+         * in by its reserved slot. */
+        resetCases();
+        CHECK(lite(&cr, TRUE));
+        cform[1] = 3;
+        WvKeSetEvent(&cgate[1], 0, FALSE);
+        WkSchedCreateThread(formTaker, (PVOID)1, NULL);
+        runPasses(2);
+        CHECK(!cheld[1] && exclusiveWaiters(&cr) == 1);
+        {
+            KDPC dpc;
+            BOOLEAN in;
+            WvKeInitializeDpc(&dpc, pointerDpc, NULL);
+            WvKeInsertQueueDpc(&dpc, NULL, NULL);
+            autoClock = 1;
+            in = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&cr, TRUE);
+            autoClock = 0;
+            CHECK(in && pointerDpcRan == 2 && ctakenAt[1] == 1 && sharedHeld(&cr) == 1);
+        }
+        release(&cr);
+        CHECK(sharedHeld(&cr) == 0 && tryExclusive(&cr));
+        release(&cr);
+        runPasses(2);
+
+        /* The same, the DPC releasing the hold itself by the outside
+         * callers' thread: the slot, still reserved, stays the owner's. */
+        resetCases();
+        pointerDpcRan = 0;
+        CHECK(lite(&cr, TRUE));
+        cform[1] = 3;
+        WvKeSetEvent(&cgate[1], 0, FALSE);
+        WkSchedCreateThread(formTaker, (PVOID)1, NULL);
+        runPasses(2);
+        CHECK(!cheld[1] && exclusiveWaiters(&cr) == 1);
+        {
+            KDPC dpc;
+            BOOLEAN in;
+            WvKeInitializeDpc(&dpc, releaseDpc, NULL);
+            WvKeInsertQueueDpc(&dpc, NULL, NULL);
+            autoClock = 1;
+            in = CALL(RES_ACQUIRE, "ExAcquireSharedWaitForExclusive")(&cr, TRUE);
+            autoClock = 0;
+            CHECK(in && pointerDpcRan == 1 && ctakenAt[1] == 1 && sharedHeld(&cr) == 1);
+        }
+        release(&cr);
+        CHECK(sharedHeld(&cr) == 0 && tryExclusive(&cr));
+        release(&cr);
+        runPasses(2);
+    }
+    CHECK(CALL(RES_INIT, "ExDeleteResourceLite")(&cr) == STATUS_SUCCESS);
+
     /* Reinitialized: free, no waiters; deleted: its table given back. */
     CHECK(CALL(RES_ACQUIRE, "ExAcquireResourceSharedLite")(&res, TRUE));
     CHECK(CALL(RES_INIT, "ExReinitializeResourceLite")(&res) == STATUS_SUCCESS);
@@ -860,6 +1179,11 @@ int main(void)
            "a request it cannot take waiting, a caller outside the threads, reinitialize and delete; WDM 1.20's "
            "StarveExclusive past an exclusive waiter and WaitForExclusive behind one (an owner's own request "
            "too), ExReleaseResourceForThreadLite by the current thread and by an owner pointer that "
-           "ExSetResourceOwnerPointer gave the hold; nothing leaked.\n", checks);
+           "ExSetResourceOwnerPointer gave the hold; WDM 1.20's ExConvertExclusiveToSharedLite (record 0040): "
+           "shared waiters of each form let in past an exclusive waiter, the recursion carried, six readers past "
+           "the table's first four slots, a converted holder that waits for its readers, one that releases at "
+           "once, a reader the pool could not give a slot not counted and coming in later with nothing "
+           "allocated at the conversion, a reservation kept under an owner pointer, calls without the hold "
+           "refused; nothing leaked, under a 60 s bound.\n", checks);
     return 0;
 }

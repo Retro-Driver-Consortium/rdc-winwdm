@@ -171,9 +171,14 @@ static NTSTATUS NTAPI zwSetEvent(HANDLE handle, PLONG previous)
 #define WK_RESOURCE_SIGNATURE 0x73655257UL   /* "WRes" */
 #define WK_SHARERS_FIRST 4
 
+/* A slot is free when Owner is NULL; then Count and Reserved are 0. A slot
+ * with Count 0 and Reserved above 0 is held for shared waiters of that owner
+ * (design record 0040, section 3.2): one let in becomes a holder in it
+ * without allocating. */
 typedef struct {
     PVOID Owner;                       /* NULL: a free slot */
-    ULONG Count;
+    ULONG Count;                       /* shared holds */
+    ULONG Reserved;                    /* waiting requests of the owner that hold the slot */
 } WK_SHARER;
 
 /* Kept in the caller's ERESOURCE. */
@@ -185,9 +190,9 @@ typedef struct {
     ULONG ExclusiveWaiters, SharedWaiters;
     WK_SHARER *Sharers;                /* in pool */
     ULONG Slots;
-    ULONG Granted;                     /* shared waiters let in by the last exclusive release, not yet in */
-    ULONG Epoch;                       /* counts those releases; a waiter keeps the value it waited at */
-    KEVENT Wake;                       /* notification: set and cleared at a release */
+    ULONG Granted;                     /* shared waiters let in by the last exclusive release or conversion, not yet in */
+    ULONG Epoch;                       /* counts those releases and conversions; a waiter keeps the value it waited at */
+    KEVENT Wake;                       /* notification: set and cleared at a release or conversion */
 } WK_RESOURCE;
 typedef char wkResourceFits[sizeof(WK_RESOURCE) <= sizeof(ERESOURCE) ? 1 : -1];
 
@@ -231,6 +236,7 @@ static NTSTATUS NTAPI exReinitializeResourceLite(PERESOURCE resource)
     for (i = 0; i < r->Slots; ++i) {
         r->Sharers[i].Owner = NULL;
         r->Sharers[i].Count = 0;
+        r->Sharers[i].Reserved = 0;
     }
     WvKeInitializeEvent(&r->Wake, NotificationEvent, FALSE);
     return STATUS_SUCCESS;
@@ -247,7 +253,9 @@ static NTSTATUS NTAPI exDeleteResourceLite(PERESOURCE resource)
     return STATUS_SUCCESS;
 }
 
-static WK_SHARER *sharerOf(WK_RESOURCE *r, PVOID who)
+/* The owner's slot, held or reserved (an owner has at most one); with
+ * NULL, a free slot. */
+static WK_SHARER *slotOf(WK_RESOURCE *r, PVOID who)
 {
     ULONG i;
     for (i = 0; i < r->Slots; ++i)
@@ -255,21 +263,74 @@ static WK_SHARER *sharerOf(WK_RESOURCE *r, PVOID who)
     return NULL;
 }
 
+/* The owner's slot only if it holds a share: a slot only reserved is never
+ * taken for a hold. */
+static WK_SHARER *sharerOf(WK_RESOURCE *r, PVOID who)
+{
+    WK_SHARER *s = slotOf(r, who);
+    return s && s->Count ? s : NULL;
+}
+
+/* The table doubled; FALSE when the pool refuses. */
+static BOOLEAN growSharers(WK_RESOURCE *r)
+{
+    WK_SHARER *grown = WkPoolAllocate(r->Slots * 2 * sizeof(WK_SHARER));
+    ULONG i;
+    if (!grown) return FALSE;
+    for (i = 0; i < r->Slots; ++i) grown[i] = r->Sharers[i];
+    WkPoolFree(r->Sharers);
+    r->Sharers = grown;
+    r->Slots *= 2;
+    return TRUE;
+}
+
 /* A free slot of the table, the table doubled when full; NULL when it
  * cannot grow. */
 static WK_SHARER *freeSharer(WK_RESOURCE *r)
 {
-    WK_SHARER *slot = sharerOf(r, NULL), *grown;
-    ULONG i;
+    WK_SHARER *slot = slotOf(r, NULL);
     if (slot) return slot;
-    grown = WkPoolAllocate(r->Slots * 2 * sizeof(WK_SHARER));
-    if (!grown) return NULL;
-    for (i = 0; i < r->Slots; ++i) grown[i] = r->Sharers[i];
-    WkPoolFree(r->Sharers);
-    r->Sharers = grown;
-    slot = &grown[r->Slots];
-    r->Slots *= 2;
-    return slot;
+    if (!growSharers(r)) return NULL;
+    return slotOf(r, NULL);
+}
+
+/* A slot made the owner's for one more waiting request, before the request
+ * counts itself a shared waiter. The table keeps a free slot beyond every
+ * reservation, grown when one would take the last: so while no share is
+ * held (an exclusive owner's state) a slot is free for the conversion, and
+ * each counted waiter already has the slot it comes in by. FALSE, nothing
+ * changed, when the pool refuses. */
+static BOOLEAN reserveSharer(WK_RESOURCE *r, PVOID who)
+{
+    WK_SHARER *s = slotOf(r, who);
+    if (!s) {
+        s = freeSharer(r);
+        if (!s) return FALSE;
+        s->Owner = who;
+        s->Count = 0;
+        s->Reserved = 0;
+    }
+    ++s->Reserved;
+    if (!slotOf(r, NULL) && !growSharers(r)) {
+        s = slotOf(r, who);            /* the table did not move */
+        if (!--s->Reserved && !s->Count) s->Owner = NULL;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* A reservation given back, or turned into a hold (hold TRUE). */
+static VOID unreserveSharer(WK_RESOURCE *r, PVOID who, BOOLEAN hold)
+{
+    WK_SHARER *s = slotOf(r, who);
+    if (!s || !s->Reserved) return;
+    --s->Reserved;
+    if (hold) {
+        ++s->Count;
+        ++r->Shared;
+    } else if (!s->Count && !s->Reserved) {
+        s->Owner = NULL;
+    }
 }
 
 /* Whether this caller may wait: in a WINWDM thread at APC_LEVEL or below,
@@ -345,7 +406,12 @@ static BOOLEAN NTAPI exTryToAcquireResourceExclusiveLite(PERESOURCE resource)
  * (ReactOS 0.4.16's ex/resource.c read for the sequence: facts only). Their
  * number is kept in Granted, and no exclusive request comes in until each
  * has come in; a waiter knows itself one of them by the Epoch it waited at.
- * One the table cannot take gives its place back and waits again. */
+ * ExConvertExclusiveToSharedLite lets them in the same way.
+ *
+ * A request that must wait first reserves its slot (reserveSharer) and only
+ * then counts itself in SharedWaiters, so one let in comes in without
+ * allocating. One whose slot the pool cannot give is not counted: it waits
+ * out its bound and asks again, coming in as any new request would. */
 #define WK_SHARED_LITE    0
 #define WK_SHARED_STARVE  1
 #define WK_SHARED_WAIT    2
@@ -354,53 +420,61 @@ static BOOLEAN acquireShared(PERESOURCE resource, BOOLEAN wait, int form)
 {
     WK_RESOURCE *r = resourceOf(resource);
     PVOID me = owner();
-    BOOLEAN waited = FALSE;
+    BOOLEAN waited = FALSE, reserved = FALSE, counted = FALSE;
     ULONG epoch = 0;
     if (!r) return FALSE;
     for (;;) {
         WK_SHARER *s;
         if (r->Owner == me) {
+            if (reserved) unreserveSharer(r, me, FALSE);
             ++r->Recursion;
             return TRUE;
         }
-        if (waited && r->Granted && epoch != r->Epoch) {
+        if (counted && r->Granted && epoch != r->Epoch) {
+            /* Let in: its reserved slot takes the hold. */
             --r->Granted;
-            s = sharerOf(r, me);
-            if (!s && (s = freeSharer(r)) != NULL) {
-                s->Owner = me;
-                s->Count = 0;
-            }
-            if (s) {
-                ++s->Count;
-                ++r->Shared;
-                return TRUE;
-            }
-        } else if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !r->Granted && !waited)) {
+            unreserveSharer(r, me, TRUE);
+            return TRUE;
+        }
+        if (form != WK_SHARED_WAIT || !r->ExclusiveWaiters || (!r->Shared && !r->Granted && !waited)) {
             s = sharerOf(r, me);
             if (s) {
                 ++s->Count;
                 ++r->Shared;
+                if (reserved) unreserveSharer(r, me, FALSE);
                 return TRUE;
             }
             /* A new shared owner comes in only with no exclusive owner, and
              * for the Lite form with no exclusive waiter; one the table cannot
              * take waits as if it had found one. */
-            if (!r->Owner && (form != WK_SHARED_LITE || !r->ExclusiveWaiters) && (s = freeSharer(r)) != NULL) {
-                s->Owner = me;
-                s->Count = 1;
-                ++r->Shared;
-                return TRUE;
+            if (!r->Owner && (form != WK_SHARED_LITE || !r->ExclusiveWaiters)) {
+                if (reserved) {
+                    unreserveSharer(r, me, TRUE);
+                    return TRUE;
+                }
+                if ((s = freeSharer(r)) != NULL) {
+                    s->Owner = me;
+                    s->Count = 1;
+                    s->Reserved = 0;
+                    ++r->Shared;
+                    return TRUE;
+                }
             }
         }
         if (!wait) return FALSE;
         if (!mayWait()) {
+            if (reserved) unreserveSharer(r, me, FALSE);
             WkPlatDebug("WINWDM: executive resource refused where no wait is possible\r\n");
             return FALSE;
         }
-        epoch = r->Epoch;
-        ++r->SharedWaiters;
+        if (!reserved) reserved = reserveSharer(r, me);
+        counted = reserved;
+        if (counted) {
+            epoch = r->Epoch;
+            ++r->SharedWaiters;
+        }
         waitForRelease(r);
-        --r->SharedWaiters;
+        if (counted) --r->SharedWaiters;
         waited = TRUE;
     }
 }
@@ -437,7 +511,7 @@ static VOID releaseFor(PERESOURCE resource, PVOID who)
         }
     } else if (who && (s = sharerOf(r, who)) != NULL) {
         --r->Shared;
-        if (!--s->Count) s->Owner = NULL;
+        if (!--s->Count && !s->Reserved) s->Owner = NULL;
     } else {
         WkPlatDebug("WINWDM: executive resource released by a caller that holds nothing\r\n");
         return;
@@ -476,8 +550,71 @@ static VOID NTAPI exSetResourceOwnerPointer(PERESOURCE resource, PVOID pointer)
         return;
     }
     if (r->Owner == me) r->Owner = pointer;
-    else if ((s = sharerOf(r, me)) != NULL) s->Owner = pointer;
-    else WkPlatDebug("WINWDM: executive resource owner pointer set by a caller that holds nothing\r\n");
+    else if ((s = sharerOf(r, me)) != NULL && !s->Reserved) s->Owner = pointer;
+    else if (s) {
+        /* The slot also holds a waiting request of the same owner (callers
+         * outside the threads share one): the hold moves to a slot of its
+         * own and the reservation stays. */
+        WK_SHARER *p = freeSharer(r);
+        if (!p) {
+            WkPlatDebug("WINWDM: executive resource owner pointer not set, no pool\r\n");
+            return;
+        }
+        s = slotOf(r, me);             /* the table may have moved */
+        p->Owner = pointer;
+        p->Count = s->Count;
+        p->Reserved = 0;
+        s->Count = 0;
+    } else WkPlatDebug("WINWDM: executive resource owner pointer set by a caller that holds nothing\r\n");
+}
+
+/* WDM 1.20 (the Windows XP DDK's wdm.h, 8896; design record 0040, section
+ * 3.2): the caller's exclusive hold, recursion and all, becomes a shared
+ * hold of the same count, and the shared waiters are let in at once, past
+ * any exclusive waiter, as an exclusive release lets them in. While an
+ * exclusive owner holds the resource no share is held and Granted is 0
+ * (acquireExclusive takes it only then, and neither grows while Owner is
+ * set), and reserveSharer keeps a slot free beyond the reservations, so the
+ * conversion finds a slot and allocates nothing; each waiter it lets in has
+ * its own reserved slot. The event is set whenever Granted is nonzero,
+ * whatever waits: releaseFor's own condition would not set it while an
+ * exclusive waiter waits and the resource is shared, which is the state a
+ * conversion leaves. Each waiter also wakes at its 10 ms bound. */
+static VOID NTAPI exConvertExclusiveToSharedLite(PERESOURCE resource)
+{
+    WK_RESOURCE *r = resourceOf(resource);
+    PVOID me = owner();
+    WK_SHARER *s;
+    if (!r) return;
+    if (!r->Owner || r->Owner != me) {
+        WkPlatDebug("WINWDM: executive resource converted by a caller that does not hold it exclusive\r\n");
+        return;
+    }
+    /* The owner's own reserved slot (a caller outside the threads that also
+     * waits), else the free one. */
+    s = slotOf(r, me);
+    if (!s) s = slotOf(r, NULL);
+    if (!s) {
+        WkPlatDebug("WINWDM: executive resource has no free slot at a conversion\r\n");
+        return;
+    }
+    if (!s->Owner) {
+        s->Owner = me;
+        s->Count = 0;
+        s->Reserved = 0;
+    }
+    s->Count += r->Recursion;
+    r->Shared += r->Recursion;
+    r->Owner = NULL;
+    r->Recursion = 0;
+    if (r->SharedWaiters) {
+        r->Granted = r->SharedWaiters;
+        ++r->Epoch;
+    }
+    if (r->Granted) {
+        WvKeSetEvent(&r->Wake, 0, FALSE);
+        WvKeClearEvent(&r->Wake);
+    }
 }
 
 static BOOLEAN NTAPI exIsResourceAcquiredExclusiveLite(PERESOURCE resource)
@@ -533,6 +670,7 @@ const WK_EXPORT WkSyncExports[] = {
     { "ExReleaseResourceLite", (PVOID)exReleaseResourceLite },
     { "ExReleaseResourceForThreadLite", (PVOID)exReleaseResourceForThreadLite },
     { "ExSetResourceOwnerPointer", (PVOID)exSetResourceOwnerPointer },
+    { "ExConvertExclusiveToSharedLite", (PVOID)exConvertExclusiveToSharedLite },
     { "ExIsResourceAcquiredExclusiveLite", (PVOID)exIsResourceAcquiredExclusiveLite },
     { "ExIsResourceAcquiredSharedLite", (PVOID)exIsResourceAcquiredSharedLite },
     { "ExGetExclusiveWaiterCount", (PVOID)exGetExclusiveWaiterCount },

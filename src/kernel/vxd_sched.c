@@ -53,6 +53,7 @@ typedef struct _WK_THREAD {
     WK_WAIT_BLOCK Inline[WK_WAIT_INLINE];
     KTIMER Timeout;
     LONG Priority;
+    ULONG RunMilliseconds;             /* its slices so far (KeQueryRuntimeThread) */
 } WK_THREAD;
 
 volatile KIRQL WkIrql = PASSIVE_LEVEL;
@@ -848,6 +849,29 @@ static KPRIORITY NTAPI keSetPriorityThread(PKTHREAD thread, KPRIORITY priority)
 
 static KPRIORITY NTAPI keQueryPriorityThread(PKTHREAD thread) { return ((WK_THREAD *)thread)->Priority; }
 
+/* KeQueryRuntimeThread (the Windows XP DDK's wdm.h, 7301; WDM 1.20):
+ * partial, an approximate accounting of elapsed time, not of the
+ * processor's time for the thread (design record 0040, section 3.7). A
+ * thread's count is the time of its slices of the pass, the one running
+ * included up to now, so a wait is not counted; a slice's time also holds
+ * the hardware interrupts and the VMM's own work during it. For a caller
+ * outside the threads the value is the passes' time outside the slices,
+ * every outside caller's together. The unit is keQueryTimeIncrement's clock
+ * tick of 10 ms (the kits read do not state the unit: inference). No WINWDM
+ * thread runs in user mode, so UserTime is 0. */
+static ULONG sliceStart;               /* when the running thread's slice began */
+
+static ULONG NTAPI keQueryRuntimeThread(PKTHREAD thread, PULONG userTime)
+{
+    WK_THREAD *t = (WK_THREAD *)thread;
+    ULONG ms;
+    if (userTime) *userTime = 0;
+    if (!t) return 0;
+    ms = t->RunMilliseconds;
+    if (t == current) ms += WkPlatMilliseconds() - sliceStart;
+    return ms / 10;
+}
+
 static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval)
 {
     WK_THREAD *thread = current;
@@ -1020,10 +1044,11 @@ VOID WkSchedInitialize(VOID)
 
 VOID WkSchedPass(VOID)
 {
-    ULONG slices = 0;
+    ULONG slices = 0, passStart, inSlices = 0;
     BOOLEAN work = TRUE;
     if (!initialized || inPass) return;
     inPass = TRUE;
+    passStart = WkPlatMilliseconds();
     updateTickCount();
     while (work && slices < WK_PASS_SLICES) {
         PLIST_ENTRY entry;
@@ -1037,13 +1062,20 @@ VOID WkSchedPass(VOID)
             current = thread;
             thread->State = THREAD_RUNNING;
             WkIrql = PASSIVE_LEVEL;
+            sliceStart = WkPlatMilliseconds();
             WkPlatSwitch(passContext, thread->Context);
+            {
+                ULONG slice = WkPlatMilliseconds() - sliceStart;
+                thread->RunMilliseconds += slice;
+                inSlices += slice;
+            }
             current = NULL;
             WkIrql = PASSIVE_LEVEL;
             if (thread->State == THREAD_ENDED)
                 WkObjectDereference(thread);   /* the running reference */
         }
     }
+    systemThread.RunMilliseconds += WkPlatMilliseconds() - passStart - inSlices;
     inPass = FALSE;
     if (!listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
         WkPlatRequestPass();
@@ -1132,6 +1164,7 @@ const WK_EXPORT WkSchedExports[] = {
     { "PsGetCurrentProcessId", (PVOID)psGetCurrentProcessId },
     { "KeSetPriorityThread", (PVOID)keSetPriorityThread },
     { "KeQueryPriorityThread", (PVOID)keQueryPriorityThread },
+    { "KeQueryRuntimeThread", (PVOID)keQueryRuntimeThread },
     { "ExQueueWorkItem", (PVOID)WvExQueueWorkItem },
     { "IoAllocateWorkItem", (PVOID)ioAllocateWorkItem },
     { "IoQueueWorkItem", (PVOID)ioQueueWorkItem },
