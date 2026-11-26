@@ -1,5 +1,9 @@
 /* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
  * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
+ * The ndis51 commands also configure miniport adoption on Windows 2000.
+ *
+ *   HOSTCTL ndis51 adopt SERVICE
+ *   HOSTCTL ndis51 release SERVICE
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -546,21 +550,117 @@ static int diskRemove(void *context, const char *path)
     return DeleteFile(path) != 0;
 }
 
-/* Whether the driver file imports MODULE; 0 when it cannot be read or is no PE image. */
-static int fileImports(const char *file, const char *module)
+/* Whether the driver file imports MODULE; -1 for an unreadable or invalid image. */
+static int fileImportScan(const char *file, const char *module)
 {
     HANDLE h = CreateFile(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     DWORD size, got = 0;
     unsigned char *data;
-    int result = 0;
-    if (h == INVALID_HANDLE_VALUE) return 0;
+    int result = -1;
+    if (h == INVALID_HANDLE_VALUE) return -1;
     size = GetFileSize(h, NULL);
     if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
-        if (ReadFile(h, data, size, &got, NULL) && got == size) result = HcImportsModule(data, size, module) == 1;
+        if (ReadFile(h, data, size, &got, NULL) && got == size) result = HcImportsModule(data, size, module);
         free(data);
     }
     CloseHandle(h);
     return result;
+}
+
+static int fileImports(const char *file, const char *module)
+{ return fileImportScan(file, module) == 1; }
+
+typedef struct { HKEY service, parameters; int madeParameters; } AdoptionKeys;
+static const char *adoptionValues[] = {"ImagePath", "WkNdis51OriginalImagePath", "WkNdis51Image"};
+
+static int adoptionRead(void *context, int which, HcValue *v)
+{
+    AdoptionKeys *k = (AdoptionKeys *)context;
+    DWORD size = sizeof(v->data), type = 0;
+    LONG r;
+    if (which && !k->parameters) return 0;
+    r = RegQueryValueEx(which ? k->parameters : k->service, adoptionValues[which],
+                        NULL, &type, v->data, &size);
+    if (r == ERROR_FILE_NOT_FOUND) return 0;
+    if (r != ERROR_SUCCESS) return -1;
+    v->type = type; v->size = size;
+    return 1;
+}
+
+static int adoptionWrite(void *context, int which, const HcValue *v)
+{
+    AdoptionKeys *k = (AdoptionKeys *)context;
+    HKEY key;
+    LONG r;
+    if (which && !k->parameters) {
+        if (!v->present) return 1;
+        if (RegCreateKey(k->service, "Parameters", &k->parameters)) return 0;
+        k->madeParameters = 1;
+    }
+    key = which ? k->parameters : k->service;
+    if (v->present) r = RegSetValueEx(key, adoptionValues[which], 0, v->type, v->data, v->size);
+    else r = RegDeleteValue(key, adoptionValues[which]);
+    return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
+}
+
+static int adoptionImports(void *context, const char *path)
+{
+    (void)context;
+    return fileImportScan(path, "usbd.sys");
+}
+
+static int adoptionStubExists(void *context, const char *path)
+{
+    DWORD attributes;
+    (void)context;
+    attributes = GetFileAttributes(path);
+    return attributes != 0xFFFFFFFF && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static int ndis51(int argc, char **argv)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int release, result;
+    if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
+        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n");
+        return 2;
+    }
+    release = !stricmp(argv[2], "release");
+    if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
+        printf("ndis51: invalid service name\n"); return 1;
+    }
+    memset(&keys, 0, sizeof(keys));
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
+    if (r) { printf("ndis51: cannot open service %s, error %ld\n", argv[3], r); return 1; }
+    r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
+    if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
+        printf("ndis51: cannot open Parameters, error %ld\n", r);
+        RegCloseKey(keys.service); return 1;
+    }
+    length = GetSystemDirectory(drivers, sizeof(drivers));
+    if (!length || length >= sizeof(drivers) - 9) {
+        printf("ndis51: cannot find System32\\Drivers\n");
+        if (keys.parameters) RegCloseKey(keys.parameters);
+        RegCloseKey(keys.service); return 1;
+    }
+    strcat(drivers, "\\Drivers");
+    ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
+    ops.imports = adoptionImports; ops.exists = adoptionStubExists;
+    result = HcNdis51(&ops, drivers, release, &why);
+    if (keys.parameters) RegCloseKey(keys.parameters);
+    if (!result && keys.madeParameters) {
+        r = RegDeleteKey(keys.service, "Parameters");
+        if (r) printf("ndis51: cannot remove new Parameters key, error %ld\n", r);
+    }
+    RegCloseKey(keys.service);
+    printf("ndis51 %s: %s\n", argv[3], why);
+    return result == 1 ? 0 : 1;
 }
 
 /* A driver that imports stream.sys needs it in System32\Drivers, where the
@@ -1691,7 +1791,9 @@ static int waveDriver(const char *action)
 
 static int usage(void)
 {
-    printf("HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
+    printf("HOSTCTL ndis51 adopt SERVICE\n"
+           "HOSTCTL ndis51 release SERVICE\n"
+           "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
            "  eject N     remove node N; restart N: stop and start it again\n"
@@ -1709,6 +1811,7 @@ static int usage(void)
 int main(int argc, char **argv)
 {
     if (argc < 2) return usage();
+    if (!stricmp(argv[1], "ndis51")) return ndis51(argc, argv);
     if (!stricmp(argv[1], "install")) return install(argc, argv);
     if (!stricmp(argv[1], "remove") && argc > 2) return removeDriver(argv[2]);
     if (!stricmp(argv[1], "start")) return startHost();

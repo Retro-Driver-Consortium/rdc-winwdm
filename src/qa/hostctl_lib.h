@@ -3,7 +3,8 @@
  * import scan of a PE image and the no-replace placement of the library in
  * System32\Drivers. Both are plain C over a buffer and a table of file
  * operations, so that the host test qa/hostctl_test.c runs them on a fake
- * disk and HOSTCTL.EXE runs them on the real one.
+ * disk and HOSTCTL.EXE runs them on the real one. The adoption transaction
+ * of record 0044 also runs over testable registry and file operations.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -179,6 +180,119 @@ static int HcPlaceLibrary(const HcFiles *files, const char *drivers, const char 
         return files->exists(files->context, dest) ? HC_PRESENT : HC_FAILED;
     }
     return HC_PLACED;
+}
+
+/* The adoption transaction (record 0044, section 3.4). Read returns 1 for
+ * present, 0 for absent, -1 for failure; write also removes absent values.
+ * Keep exact bytes and types so undo and rollback do not rewrite the INF's
+ * choice of ImagePath. Operations run with the service already open. */
+#define HC_VALUE_CAP 1024
+typedef struct {
+    int present;
+    unsigned long type, size;
+    unsigned char data[HC_VALUE_CAP];
+} HcValue;
+typedef struct {
+    void *context;
+    int (*read)(void *, int, HcValue *);
+    int (*write)(void *, int, const HcValue *);
+    int (*imports)(void *, const char *); /* usbd.sys: -1 unreadable, 0 no, 1 yes */
+    int (*exists)(void *, const char *);
+} HcAdoption;
+
+static int hcSame(const char *a, const char *b)
+{
+    while (*a && hcLower(*a) == hcLower(*b)) { ++a; ++b; }
+    return hcLower(*a) == hcLower(*b);
+}
+
+static int hcString(const HcValue *v)
+{
+    return v->present && (v->type == 1 || v->type == 2) && v->size > 1 &&
+           v->size <= HC_VALUE_CAP && v->data[v->size - 1] == 0 &&
+           strlen((const char *)v->data) == v->size - 1;
+}
+
+/* Only files in System32\Drivers can be loaded by the stub. Accept the
+ * three INF path forms without silently adopting a different same-name file. */
+static const char *hcDriverName(const char *path)
+{
+    static const char prefix[] = "System32\\Drivers\\";
+    unsigned i;
+    if (strlen(path) >= 12) {
+        char root[13];
+        memcpy(root, path, 12); root[12] = 0;
+        if (hcSame(root, "\\SystemRoot\\")) path += 12;
+    }
+    if (strchr(path, '\\')) {
+        for (i = 0; prefix[i]; ++i)
+            if (hcLower(path[i]) != hcLower(prefix[i])) return NULL;
+        path += i;
+    }
+    if (!*path || !strcmp(path, ".") || !strcmp(path, "..") ||
+        strchr(path, '\\') || strchr(path, '/') || strchr(path, ':') || strchr(path, '"')) return NULL;
+    return path;
+}
+
+/* 1 success, 0 refused/failed, -1 rollback failed. WHY is printable. */
+static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
+{
+    HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
+    int order[3], i, n = 0, usb = 0, rollback = 1;
+    const char *name, *stub;
+    char path[HC_PATH_CAP];
+    *why = "cannot read service values";
+    memset(before, 0, sizeof(before));
+    for (i = 0; i < 3; ++i) {
+        int r = ops->read(ops->context, i, &before[i]);
+        if (r < 0) return 0;
+        before[i].present = r;
+    }
+    memcpy(after, before, sizeof(after));
+    if (release) {
+        *why = "no saved WkNdis51OriginalImagePath";
+        if (!before[1].present) return 0;
+        *why = "saved ImagePath is not a string";
+        if (!hcString(&before[1])) return 0;
+        after[0] = before[1];
+        after[1].present = after[2].present = 0;
+        order[0] = 0; order[1] = 2; order[2] = 1;
+    } else {
+        *why = "ImagePath is not a supported driver path";
+        if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
+        *why = "service is already adopted";
+        if (hcSame(name, "WKN51.SYS") || hcSame(name, "WKN51U.SYS") || before[1].present) return 0;
+        *why = "driver image cannot be read as PE32";
+        if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
+        stub = usb ? "WKN51U.SYS" : "WKN51.SYS";
+        *why = "required loader stub is missing from System32\\Drivers";
+        if (!hcJoin(path, drivers, stub) || !ops->exists(ops->context, path)) return 0;
+        after[1] = before[0];
+        after[2].present = 1; after[2].type = 1;
+        after[2].size = (unsigned long)strlen(name) + 1;
+        memcpy(after[2].data, name, after[2].size);
+        after[0].present = 1; after[0].type = 2;
+        strcpy((char *)after[0].data, "System32\\Drivers\\");
+        strcat((char *)after[0].data, stub);
+        after[0].size = (unsigned long)strlen((char *)after[0].data) + 1;
+        order[0] = 1; order[1] = 2; order[2] = 0;
+    }
+    for (i = 0; i < 3; ++i) {
+        if (!ops->write(ops->context, order[i], &after[order[i]])) break;
+        ++n;
+    }
+    if (n == 3) {
+        *why = release ? "released; original ImagePath restored" :
+               (usb ? "adopted through WKN51U.SYS; original ImagePath saved" :
+                      "adopted through WKN51.SYS; original ImagePath saved");
+        return 1;
+    }
+    while (n) {
+        --n;
+        if (!ops->write(ops->context, order[n], &before[order[n]])) rollback = 0;
+    }
+    *why = rollback ? "registry write failed; service values restored" : "registry write and rollback failed; check service values";
+    return rollback ? 0 : -1;
 }
 
 #endif

@@ -2,7 +2,10 @@
 # Drafted with check-imports.py --report from the image built from source on the branch that adds it.
 # Whether the systems it runs on export each name is not read by this check (README.md here).
 
+hal.dll!KeGetCurrentIrql
 hal.dll!KfAcquireSpinLock
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
 hal.dll!KfReleaseSpinLock
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag

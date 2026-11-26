@@ -283,7 +283,7 @@ copy with no serial comparison failed all 24 on `c && c != b`. No alteration
 remains missed. The other scenarios and the pure binder tests needed no
 new cases to catch these alterations.
 
-**The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 62 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 62 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (21, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 62. Single readings, host only.
+**The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 65 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 65 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (23, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 65. Single readings, host only.
 ## 11. NDIS 5.1 on Windows 2000: the loader stub
 
 What was run for the Windows 2000 loader stub of design record 0044,

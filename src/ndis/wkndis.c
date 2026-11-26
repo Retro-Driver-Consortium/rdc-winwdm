@@ -3375,25 +3375,36 @@ static VOID restoreInterrupts(ULONG flags)
 #endif
 }
 
+/* The DDK's KeAcquireSpinLockAtDpcLevel requires at least DISPATCH_LEVEL
+ * even with interrupts masked. Raise before saving flags; a caller above
+ * DISPATCH_LEVEL must keep its level. */
 WKN_SINGLE *NDISAPI NdisInterlockedPopEntryList(WKN_SINGLE *h, WKN_SPIN_LOCK *l)
 {
     WKN_SINGLE *e;
-    ULONG flags = saveInterrupts();
+    KIRQL old = KeGetCurrentIrql();
+    ULONG flags;
+    if (old < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &old);
+    flags = saveInterrupts();
     KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
     e = h->Next; if (e) h->Next = e->Next;
     KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
     restoreInterrupts(flags);
+    if (old < DISPATCH_LEVEL) KeLowerIrql(old);
     return e;
 }
 /* Record 0043, section 3.1: return the former first entry. */
 WKN_SINGLE *NDISAPI NdisInterlockedPushEntryList(WKN_SINGLE *h, WKN_SINGLE *e, WKN_SPIN_LOCK *l)
 {
     WKN_SINGLE *prev;
-    ULONG flags = saveInterrupts();
+    KIRQL old = KeGetCurrentIrql();
+    ULONG flags;
+    if (old < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &old);
+    flags = saveInterrupts();
     KeAcquireSpinLockAtDpcLevel((PKSPIN_LOCK)&l->SpinLock);
     prev = h->Next; e->Next = prev; h->Next = e;
     KeReleaseSpinLockFromDpcLevel((PKSPIN_LOCK)&l->SpinLock);
     restoreInterrupts(flags);
+    if (old < DISPATCH_LEVEL) KeLowerIrql(old);
     return prev;
 }
 /* The executive additions preserve the caller's IRQL and mask interrupts. */

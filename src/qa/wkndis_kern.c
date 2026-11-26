@@ -334,6 +334,7 @@ int kern_map_flags(void) { return mapFlags; }
 void kern_fail_mapping(int on) { failMap = on; }
 ULONGLONG kern_now(void) { return now; }
 int kern_irql(void) { return thr[me].Irql; }
+KIRQL KeGetCurrentIrql(VOID) { return (KIRQL)thr[me].Irql; }
 int kern_locks(void) { return thr[me].Locks; }
 int kern_self(void) { return me; }
 unsigned kern_random(unsigned n) { return rnd(n); }
@@ -386,8 +387,8 @@ VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
     kern_point();
-    if (thr[me].Irql < DISPATCH_LEVEL && !thr[me].InterruptsDisabled)
-        kern_fail("KeAcquireSpinLockAtDpcLevel without DISPATCH_LEVEL or masked interrupts");
+    if (thr[me].Irql < DISPATCH_LEVEL)
+        kern_fail("KeAcquireSpinLockAtDpcLevel without DISPATCH_LEVEL");
     take(lock);
 }
 

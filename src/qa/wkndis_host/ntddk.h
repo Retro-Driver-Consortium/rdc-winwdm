@@ -234,6 +234,7 @@ VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old);
 VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old);
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock);
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock);
+KIRQL KeGetCurrentIrql(VOID);
 VOID KeRaiseIrql(KIRQL to, PKIRQL old);
 VOID KeLowerIrql(KIRQL to);
 LONG InterlockedIncrement(volatile LONG *p);
