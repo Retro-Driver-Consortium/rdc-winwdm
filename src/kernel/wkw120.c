@@ -670,6 +670,400 @@ static PVOID WkW120LookupTable(const char *name)
     return NULL;
 }
 
+/* ------------------------------------------------------------------ */
+/* The 2000 override groups (design record 0041, section 4.4)        */
+/* ------------------------------------------------------------------ */
+
+/* 4.4: the interrupt group. The supplement passes its own spin lock to
+ * IoConnectInterrupt unless the driver gave one, and records the synchronize
+ * level per interrupt object, so that KeAcquireInterruptSpinLock and
+ * KeReleaseInterruptSpinLock raise to the recorded level and take that lock. */
+typedef struct WK_W120_IRQ {
+    struct WK_W120_IRQ *Next;
+    PKINTERRUPT Interrupt;
+    PKSPIN_LOCK Lock;
+    KSPIN_LOCK OwnLock;
+    KIRQL SynchronizeIrql;
+} WK_W120_IRQ;
+static WK_W120_IRQ *WkW120Irqs;
+static KSPIN_LOCK WkW120IrqLock;
+
+static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
+{
+    WK_W120_IRQ *e;
+    for (e = WkW120Irqs; e; e = e->Next)
+        if (e->Interrupt == object) return e;
+    return NULL;
+}
+
+static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine,
+    PVOID context, PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize,
+    KINTERRUPT_MODE mode, BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
+{
+    WK_W120_IRQ *entry;
+    KIRQL old;
+    NTSTATUS status;
+    entry = ExAllocatePoolWithTag(NonPagedPool, sizeof(*entry), WK_W120_TAG);
+    if (!entry) return STATUS_INSUFFICIENT_RESOURCES;
+    entry->OwnLock = 0;
+    entry->SynchronizeIrql = synchronize;
+    entry->Lock = lock ? lock : &entry->OwnLock;
+    status = IoConnectInterrupt(object, routine, context, entry->Lock, vector, irql,
+                                synchronize, mode, share, mask, floating);
+    if (!NT_SUCCESS(status)) { ExFreePool(entry); return status; }
+    entry->Interrupt = *object;
+    old = KfAcquireSpinLock(&WkW120IrqLock);
+    entry->Next = WkW120Irqs; WkW120Irqs = entry;
+    KfReleaseSpinLock(&WkW120IrqLock, old);
+    return status;
+}
+
+static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
+{
+    WK_W120_IRQ **link, *entry = NULL;
+    KIRQL old;
+    old = KfAcquireSpinLock(&WkW120IrqLock);
+    for (link = &WkW120Irqs; *link; link = &(*link)->Next)
+        if ((*link)->Interrupt == object) { entry = *link; *link = entry->Next; break; }
+    KfReleaseSpinLock(&WkW120IrqLock, old);
+    IoDisconnectInterrupt(object);
+    if (entry) ExFreePool(entry);
+}
+
+static KIRQL NTAPI W120_KeAcquireInterruptSpinLock(PKINTERRUPT object)
+{
+    WK_W120_IRQ *entry = WkW120IrqFind(object);
+    KIRQL old;
+    if (!entry) return KeGetCurrentIrql();
+    old = KfRaiseIrql(entry->SynchronizeIrql);
+    KefAcquireSpinLockAtDpcLevel(entry->Lock);
+    return old;
+}
+
+static VOID NTAPI W120_KeReleaseInterruptSpinLock(PKINTERRUPT object, KIRQL old)
+{
+    WK_W120_IRQ *entry = WkW120IrqFind(object);
+    if (!entry) return;
+    KefReleaseSpinLockFromDpcLevel(entry->Lock);
+    KfLowerIrql(old);
+}
+
+/* 4.4: the packet start and device queue group, kernel/devqueue.c's forms,
+ * with the start record in a table of the supplement's by device object,
+ * entered at the first start and taken out at the bound IoDeleteDevice. */
+typedef struct DQ_START {
+    struct DQ_START *Next;
+    PDEVICE_OBJECT Device;
+    KSPIN_LOCK StartIoLock;
+    ULONG StartIoCount, StartIoKey;
+    UCHAR StartIoFlags;
+} DQ_START;
+static DQ_START *WkW120Starts;
+static KSPIN_LOCK WkW120StartsLock;
+
+static void WkW120StartInsert(DQ_START **list, PDEVICE_OBJECT device, DQ_START *record)
+{ record->Device = device; record->Next = *list; *list = record; }
+static DQ_START *WkW120StartFind(DQ_START *list, PDEVICE_OBJECT device)
+{ for (; list && list->Device != device; list = list->Next) ; return list; }
+
+static DQ_START *dqExtra(PDEVICE_OBJECT device)
+{
+    DQ_START *p;
+    KIRQL old;
+    old = KfAcquireSpinLock(&WkW120StartsLock);
+    p = WkW120StartFind(WkW120Starts, device);
+    if (!p) {
+        p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p), WK_W120_TAG);
+        if (p) { (void)memset(p, 0, sizeof(*p)); WkW120StartInsert(&WkW120Starts, device, p); }
+    }
+    KfReleaseSpinLock(&WkW120StartsLock, old);
+    return p;
+}
+static KIRQL dqRaise(VOID) { return KfRaiseIrql(DISPATCH_LEVEL); }
+static VOID dqLower(KIRQL old) { KfLowerIrql(old); }
+static ULONG dqQueueLock(PKDEVICE_QUEUE q, BOOLEAN raise)
+{
+    KIRQL old = DISPATCH_LEVEL;
+    if (raise) old = KfAcquireSpinLock(&q->Lock);
+    else KefAcquireSpinLockAtDpcLevel(&q->Lock);
+    return old;
+}
+static VOID dqQueueUnlock(PKDEVICE_QUEUE q, ULONG old, BOOLEAN raise)
+{
+    if (raise) KfReleaseSpinLock(&q->Lock, (KIRQL)old);
+    else KefReleaseSpinLockFromDpcLevel(&q->Lock);
+}
+static ULONG dqStateLock(DQ_START *s) { return KfAcquireSpinLock(&s->StartIoLock); }
+static VOID dqStateUnlock(DQ_START *s, ULONG old) { KfReleaseSpinLock(&s->StartIoLock, (KIRQL)old); }
+static KIRQL dqCancelLock(VOID) { KIRQL old; IoAcquireCancelSpinLock(&old); return old; }
+static VOID dqCancelUnlock(KIRQL old) { IoReleaseCancelSpinLock(old); }
+static VOID dqNoRecord(VOID) { DbgPrint("WKW120: IoSetStartIoAttributes on a device without a start record\n"); }
+#include "devqueue.c"
+
+static VOID NTAPI W120_IoDeleteDevice(PDEVICE_OBJECT device)
+{
+    DQ_START **link, *p = NULL;
+    KIRQL old;
+    old = KfAcquireSpinLock(&WkW120StartsLock);
+    for (link = &WkW120Starts; *link; link = &(*link)->Next)
+        if ((*link)->Device == device) { p = *link; *link = p->Next; break; }
+    KfReleaseSpinLock(&WkW120StartsLock, old);
+    if (p) ExFreePool(p);
+    IoDeleteDevice(device);
+}
+
+/* 4.4: the error log group. The supplement's own packets, copied to the
+ * system's at the write, so that no field of the system's packet is touched. */
+typedef struct { PVOID Object; UCHAR Size; } WK_W120_LOG_PACKET;
+
+static PVOID NTAPI W120_IoAllocateErrorLogEntry(PVOID object, UCHAR size)
+{
+    WK_W120_LOG_PACKET *p;
+    UCHAR i;
+    if (!size || size < sizeof(IO_ERROR_LOG_PACKET) || size > ERROR_LOG_MAXIMUM_SIZE)
+        return NULL;
+    p = ExAllocatePoolWithTag(NonPagedPool, sizeof(*p) + size, WK_W120_TAG);
+    if (!p) return NULL;
+    for (i = 0; i < size; ++i) ((PUCHAR)(p + 1))[i] = 0;
+    p->Object = object;
+    p->Size = size;
+    ObfReferenceObject(object);
+    return p + 1;
+}
+
+static VOID NTAPI W120_IoFreeErrorLogEntry(PVOID packet)
+{
+    WK_W120_LOG_PACKET *p;
+    if (!packet) return;
+    p = (WK_W120_LOG_PACKET *)packet - 1;
+    ObfDereferenceObject(p->Object);
+    ExFreePool(p);
+}
+
+static VOID NTAPI W120_IoWriteErrorLogEntry(PVOID packet)
+{
+    WK_W120_LOG_PACKET *p = (WK_W120_LOG_PACKET *)packet - 1;
+    PVOID system = IoAllocateErrorLogEntry(p->Object, p->Size);
+    if (system) {
+        UCHAR i;
+        for (i = 0; i < p->Size; ++i) ((PUCHAR)system)[i] = ((PUCHAR)packet)[i];
+        IoWriteErrorLogEntry(system);
+    }
+    W120_IoFreeErrorLogEntry(packet);
+}
+
+/* 4.4: the MDL group, by the driver host's MmAdvanceMdl record (host/hwdm.c,
+ * host/hpure.h). The helpers below are hpure.h's, verbatim. */
+typedef struct {
+    unsigned char *StartVa;
+    unsigned long ByteOffset, ByteCount;
+    unsigned char *MappedVa;
+} WH_SPAN;
+
+static __inline int WkW120SpanAdvance(WH_SPAN *s, unsigned long *frames, unsigned long bytes, int movesMapped)
+{
+    unsigned long offset, passed, count, pages, i;
+    if (bytes > s->ByteCount) return 0;
+    offset = s->ByteOffset + bytes;
+    passed = offset >> 12;
+    count = s->ByteCount - bytes;
+    pages = count ? ((offset & 4095) + count + 4095) >> 12 : 0;
+    for (i = 0; i < pages; ++i) frames[i] = frames[i + passed];
+    s->StartVa += passed * 4096;
+    s->ByteOffset = offset & 4095;
+    s->ByteCount = count;
+    if (movesMapped) s->MappedVa += bytes;
+    return 1;
+}
+
+typedef struct WH_ADVANCED {
+    struct WH_ADVANCED *Next;
+    void *Mdl;
+    WH_SPAN Original, Now, Mapping;
+    unsigned long Pages;
+    unsigned long Frames[1];
+} WH_ADVANCED;
+
+static __inline int WkW120SpanSame(const WH_SPAN *a, const WH_SPAN *b)
+{
+    return a->StartVa == b->StartVa && a->ByteOffset == b->ByteOffset && a->ByteCount == b->ByteCount;
+}
+
+static __inline WH_ADVANCED *WkW120AdvancedFind(WH_ADVANCED *list, const void *mdl, const WH_SPAN *now)
+{
+    for (; list; list = list->Next) if (list->Mdl == mdl && WkW120SpanSame(&list->Now, now)) return list;
+    return 0;
+}
+
+static __inline void WkW120AdvancedUnlink(WH_ADVANCED **list, const WH_ADVANCED *record)
+{
+    for (; *list; list = &(*list)->Next)
+        if (*list == record) {
+            *list = record->Next;
+            return;
+        }
+}
+
+static __inline unsigned long WkW120AdvancedBytes(const WH_ADVANCED *a)
+{
+    return (unsigned long)((a->Now.StartVa + a->Now.ByteOffset) - (a->Original.StartVa + a->Original.ByteOffset));
+}
+
+static __inline void WkW120AdvancedRestore(const WH_ADVANCED *a, WH_SPAN *s, unsigned long *frames)
+{
+    unsigned long i;
+    *s = a->Original;
+    for (i = 0; i < a->Pages; ++i) frames[i] = a->Frames[i];
+}
+
+static KSPIN_LOCK WkW120MdlLock;
+static WH_ADVANCED *WkW120Advanced;
+
+static WH_SPAN WkW120SpanOf(PMDL mdl)
+{
+    WH_SPAN s;
+    s.StartVa = (unsigned char *)mdl->StartVa;
+    s.ByteOffset = mdl->ByteOffset;
+    s.ByteCount = mdl->ByteCount;
+    s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
+    return s;
+}
+
+static VOID WkW120SpanTo(PMDL mdl, const WH_SPAN *s)
+{
+    mdl->StartVa = s->StartVa;
+    mdl->ByteOffset = s->ByteOffset;
+    mdl->ByteCount = s->ByteCount;
+    mdl->MappedSystemVa = s->MappedVa;
+}
+
+static ULONG WkW120SpanPages(const WH_SPAN *s)
+{
+    return s->ByteCount ? (s->ByteOffset + s->ByteCount + PAGE_SIZE - 1) >> 12 : 0;
+}
+
+static WH_ADVANCED *WkW120AdvancedOf(PMDL mdl, BOOLEAN take)
+{
+    WH_SPAN now = WkW120SpanOf(mdl);
+    WH_ADVANCED *a;
+    KIRQL old;
+    old = KfAcquireSpinLock(&WkW120MdlLock);
+    a = WkW120AdvancedFind(WkW120Advanced, mdl, &now);
+    if (a && take) WkW120AdvancedUnlink(&WkW120Advanced, a);
+    KfReleaseSpinLock(&WkW120MdlLock, old);
+    return a;
+}
+
+/* Whether the supplement's MmAllocatePagesForMdl made mdl (on 2000 the list
+ * is empty: that name binds to the system's). */
+static BOOLEAN WkW120PagesOfMdl(PMDL mdl)
+{
+    WKW120_PAGES *r;
+    BOOLEAN found = FALSE;
+    KIRQL old;
+    old = KfAcquireSpinLock(&WkW120MdlLock);
+    for (r = WkW120Pages; r; r = r->Next)
+        if (r->Mdl == mdl) { found = TRUE; break; }
+    KfReleaseSpinLock(&WkW120MdlLock, old);
+    return found;
+}
+
+static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
+{
+    WH_SPAN s = WkW120SpanOf(mdl);
+    WH_ADVANCED *a;
+    BOOLEAN probed = (mdl->MdlFlags & MDL_PAGES_LOCKED) && !(mdl->MdlFlags & (MDL_PARTIAL | MDL_SOURCE_IS_NONPAGED_POOL)) &&
+        !WkW120PagesOfMdl(mdl);
+    KIRQL old;
+    if (bytes > mdl->ByteCount) return STATUS_INVALID_PARAMETER_2;
+    a = WkW120AdvancedOf(mdl, FALSE);
+    if (!a && (probed || (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA))) {
+        ULONG pages = WkW120SpanPages(&s), i;
+        a = ExAllocatePoolWithTag(NonPagedPool, sizeof(WH_ADVANCED) + pages * sizeof(unsigned long), WK_W120_TAG);
+        if (!a) return STATUS_INSUFFICIENT_RESOURCES;
+        a->Mdl = mdl;
+        a->Original = s;
+        if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Original.MappedVa = NULL;
+        a->Pages = pages;
+        for (i = 0; i < pages; ++i) a->Frames[i] = MmGetMdlPfnArray(mdl)[i];
+        a->Now = s;
+        a->Mapping.MappedVa = NULL;
+        old = KfAcquireSpinLock(&WkW120MdlLock);
+        a->Next = WkW120Advanced; WkW120Advanced = a;
+        KfReleaseSpinLock(&WkW120MdlLock, old);
+    }
+    if (a && !a->Mapping.MappedVa && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) a->Mapping = s;
+    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes,
+        (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL | MDL_PARENT_MAPPED_SYSTEM_VA)) != 0);
+    WkW120SpanTo(mdl, &s);
+    if (a) {
+        old = KfAcquireSpinLock(&WkW120MdlLock);
+        a->Now = s;
+        KfReleaseSpinLock(&WkW120MdlLock, old);
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID WkW120UnmapAdvanced(PMDL mdl, WH_ADVANCED *a)
+{
+    WH_SPAN s;
+    KIRQL old;
+    ULONG bytes = WkW120AdvancedBytes(a);
+    if (!a->Mapping.MappedVa) {
+        MmUnmapLockedPages(mdl->MappedSystemVa, mdl);
+        return;
+    }
+    WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl),
+        a->Original.ByteCount - a->Mapping.ByteCount, FALSE);
+    s.MappedVa = a->Mapping.MappedVa;
+    WkW120SpanTo(mdl, &s);
+    MmUnmapLockedPages(a->Mapping.MappedVa, mdl);
+    WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+    WkW120SpanAdvance(&s, (unsigned long *)MmGetMdlPfnArray(mdl), bytes, FALSE);
+    s.MappedVa = NULL;
+    WkW120SpanTo(mdl, &s);
+    old = KfAcquireSpinLock(&WkW120MdlLock);
+    a->Mapping.MappedVa = NULL;
+    a->Now = s;
+    KfReleaseSpinLock(&WkW120MdlLock, old);
+}
+
+static VOID NTAPI W120_MmUnmapLockedPages(PVOID base, PMDL mdl)
+{
+    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
+    if (a && (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) && base == mdl->MappedSystemVa) WkW120UnmapAdvanced(mdl, a);
+    else MmUnmapLockedPages(base, mdl);
+}
+
+static VOID NTAPI W120_MmUnlockPages(PMDL mdl)
+{
+    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
+    WH_SPAN s;
+    if (a) {
+        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) WkW120UnmapAdvanced(mdl, a);
+        a = WkW120AdvancedOf(mdl, TRUE);
+        if (a) {
+            WkW120AdvancedRestore(a, &s, (unsigned long *)MmGetMdlPfnArray(mdl));
+            s.MappedVa = (unsigned char *)mdl->MappedSystemVa;
+            WkW120SpanTo(mdl, &s);
+            ExFreePool(a);
+        }
+    }
+    MmUnlockPages(mdl);
+}
+
+static VOID NTAPI W120_IoFreeMdl(PMDL mdl)
+{
+    WH_ADVANCED *a = WkW120AdvancedOf(mdl, FALSE);
+    if (a) {
+        if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) WkW120UnmapAdvanced(mdl, a);
+        a = WkW120AdvancedOf(mdl, TRUE);
+        if (a) ExFreePool(a);
+    }
+    IoFreeMdl(mdl);
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
@@ -691,10 +1085,33 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "IoSetCompletionRoutineEx", (PVOID)W120_IoSetCompletionRoutineEx },
     { "KeAcquireSpinLockAtDpcLevel", (PVOID)W120_KeAcquireSpinLockAtDpcLevel },
     { "KeFlushWriteBuffer", (PVOID)W120_KeFlushWriteBuffer },
+    { "IoAllocateErrorLogEntry", (PVOID)W120_IoAllocateErrorLogEntry },
+    { "IoConnectInterrupt", (PVOID)W120_IoConnectInterrupt },
+    { "IoDeleteDevice", (PVOID)W120_IoDeleteDevice },
+    { "IoDisconnectInterrupt", (PVOID)W120_IoDisconnectInterrupt },
+    { "IoFreeErrorLogEntry", (PVOID)W120_IoFreeErrorLogEntry },
+    { "IoFreeMdl", (PVOID)W120_IoFreeMdl },
+    { "IoIsWdmVersionAvailable", (PVOID)W120_IoIsWdmVersionAvailable },
+    { "IoSetStartIoAttributes", (PVOID)ioSetStartIoAttributes },
+    { "IoStartNextPacket", (PVOID)ioStartNextPacket },
+    { "IoStartNextPacketByKey", (PVOID)ioStartNextPacketByKey },
+    { "IoStartPacket", (PVOID)ioStartPacket },
+    { "IoWriteErrorLogEntry", (PVOID)W120_IoWriteErrorLogEntry },
+    { "KeAcquireInterruptSpinLock", (PVOID)W120_KeAcquireInterruptSpinLock },
+    { "KeInitializeDeviceQueue", (PVOID)keInitializeDeviceQueue },
+    { "KeInsertByKeyDeviceQueue", (PVOID)keInsertByKeyDeviceQueue },
+    { "KeInsertDeviceQueue", (PVOID)keInsertDeviceQueue },
     { "KeReadStateEvent", (PVOID)W120_KeReadStateEvent },
+    { "KeReleaseInterruptSpinLock", (PVOID)W120_KeReleaseInterruptSpinLock },
     { "KeReleaseSpinLockFromDpcLevel", (PVOID)W120_KeReleaseSpinLockFromDpcLevel },
-    { "KeRemoveByKeyDeviceQueueIfBusy", (PVOID)W120_KeRemoveByKeyDeviceQueueIfBusy },
+    { "KeRemoveByKeyDeviceQueue", (PVOID)keRemoveByKeyDeviceQueue },
+    { "KeRemoveByKeyDeviceQueueIfBusy", (PVOID)keRemoveByKeyDeviceQueueIfBusy },
+    { "KeRemoveDeviceQueue", (PVOID)keRemoveDeviceQueue },
+    { "KeRemoveEntryDeviceQueue", (PVOID)keRemoveEntryDeviceQueue },
+    { "MmAdvanceMdl", (PVOID)W120_MmAdvanceMdl },
     { "MmAllocatePagesForMdl", (PVOID)W120_MmAllocatePagesForMdl },
+    { "MmUnlockPages", (PVOID)W120_MmUnlockPages },
+    { "MmUnmapLockedPages", (PVOID)W120_MmUnmapLockedPages },
     { "MmFreePagesFromMdl", (PVOID)W120_MmFreePagesFromMdl },
     { "MmGetSystemRoutineAddress", (PVOID)W120_MmGetSystemRoutineAddress },
     { "MmMapLockedPagesSpecifyCache", (PVOID)W120_MmMapLockedPagesSpecifyCache },

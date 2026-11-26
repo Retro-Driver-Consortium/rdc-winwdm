@@ -28,9 +28,12 @@ writes, into build/W120/:
                   undecorated names, for build_msvc.py's lib_def
 
 The names the 2000 override groups of design record 0041, section 4.4, give
-on 2000 alone, and the name whose Tree is kernel/wdmcpu.c (design record
-0040, section 3.3), are not of this step and are refused if they would be
-exported. Every Over name of an exported name must be in the common set.
+are exported for the stub only, never in the VxD's 98-family list: the five
+whose native.csv rows are supplied on 2000 alone, and the names native.csv
+does not carry (present on 2000, and IoIsWdmVersionAvailable), each a form
+of wkw120.c. The name whose Tree is kernel/wdmcpu.c (design record 0040,
+section 3.3) is not of this step and is refused if it would be exported.
+Every Over name of an exported name must be in the common set.
 
 The self-test runs over a synthetic native.csv and common set and checks the
 written files, and each refusal.
@@ -56,10 +59,25 @@ OUT = os.path.join(SRC, "build", "W120")
 STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
 
-# The names of the 2000 override groups (design record 0041, section 4.4),
-# supplied on 2000 alone by the stub, not exported in this step.
+# The names of the 2000 override groups (design record 0041, section 4.4)
+# whose native.csv rows are supplied on 2000 alone (State 2000 exact or
+# partial, none on the 98 family): exported for the stub only, never in the
+# VxD's 98-family list.
 SECTION44 = frozenset(("IoFreeErrorLogEntry", "IoSetStartIoAttributes",
                        "KeAcquireInterruptSpinLock", "KeReleaseInterruptSpinLock", "MmAdvanceMdl"))
+
+# The override names native.csv does not carry: present on 2000, so absent
+# from the table, and IoIsWdmVersionAvailable. Exported for the stub only.
+OVERRIDE_EXTRA = frozenset((
+    "IoIsWdmVersionAvailable",
+    "IoConnectInterrupt", "IoDisconnectInterrupt",
+    "IoStartPacket", "IoStartNextPacket", "IoStartNextPacketByKey",
+    "KeInitializeDeviceQueue", "KeInsertDeviceQueue", "KeInsertByKeyDeviceQueue",
+    "KeRemoveDeviceQueue", "KeRemoveByKeyDeviceQueue", "KeRemoveEntryDeviceQueue",
+    "IoDeleteDevice",
+    "IoAllocateErrorLogEntry", "IoWriteErrorLogEntry",
+    "MmUnlockPages", "MmUnmapLockedPages", "IoFreeMdl",
+))
 
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
@@ -109,8 +127,8 @@ def read_common(path):
 
 def kind_of(name, tree):
     """1 for a form of wkw120.c, 0 for a portable export-table lookup, None
-    for a name not of this step (the section 4.4 groups, wdmcpu.c)."""
-    if name in SECTION44 or tree == "kernel/wdmcpu.c":
+    for a name not of this step (wdmcpu.c)."""
+    if tree == "kernel/wdmcpu.c":
         return None
     if tree == "kernel/wdmrtl.c":
         if name in ("InterlockedPopEntrySList", "InterlockedPushEntrySList"):
@@ -156,12 +174,14 @@ def write_file(path, text):
 
 def gen(rows, common, out):
     common_set = set(common)
-    # The names this step supplies: exact or partial on some family, under
-    # ntoskrnl.exe or hal.dll, but not the 2000 override groups (section 4.4)
-    # nor the name served by wdmcpu.c (record 0040, section 3.3).
+    # The names this step supplies: every native.csv row exact or partial on
+    # some family (the 2000-only section 4.4 names included) under
+    # ntoskrnl.exe or hal.dll, the name served by wdmcpu.c excepted, and the
+    # override names native.csv does not carry, for the stub only.
     pairs = [(name, r) for name, r in exported_rows(rows) if kind_of(name, r["Tree"]) is not None]
-    names = [name for name, r in pairs]
-    kinds = [kind_of(name, r["Tree"]) for name, r in pairs]
+    extra = sorted(OVERRIDE_EXTRA)
+    names = [name for name, r in pairs] + extra
+    kinds = [kind_of(name, r["Tree"]) for name, r in pairs] + [1] * len(extra)
     for name, r in pairs:
         for t in r["Over"].split():
             if t == "-":
@@ -208,8 +228,7 @@ def gen(rows, common, out):
              "typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;", "",
              "PVOID W120Target[%d];" % len(names), "",
              "WK_W120_TABENT WkW120Table[] = {"]
-    for name, kind, r in zip(names, kinds, [r for n, r in pairs]):
-        in2000 = 1 if r["State 2000"] in ("exact", "partial") else 0
+    for name, kind, in2000 in zip(names, kinds, [1 if r["State 2000"] in ("exact", "partial") else 0 for n, r in pairs] + [1] * len(extra)):
         lines.append("    { \"%s\", %d, %d }," % (name, kind, in2000))
     lines.append("};")
     lines.append("const ULONG WkW120Count = %d;" % len(names))
@@ -257,6 +276,23 @@ def gen(rows, common, out):
 # Self-test
 # ---------------------------------------------------------------------------
 
+def override_out_of_98(rows):
+    """None of the override names (the 2000-only groups) may be in the VxD's
+    98-family list: each row it has must record none there, and a name it
+    lacks is present on the 98 family (design record 0042, section 4.3)."""
+    by_name = {}
+    for r in rows:
+        by_name.setdefault(r["Name"], r)
+    for name in SECTION44 | OVERRIDE_EXTRA:
+        r = by_name.get(name)
+        if r is None:
+            continue
+        for s in STATES[:3]:
+            if r[s] in ("exact", "partial"):
+                return False
+    return True
+
+
 def selftest():
     import tempfile
     with tempfile.TemporaryDirectory() as t:
@@ -275,8 +311,10 @@ def selftest():
         os.makedirs(out)
         rows = read_native(native)
         common_rows = read_common(common)
+        if not override_out_of_98(rows):
+            return "an override name is in the 98-family list"
         got = gen(rows, common_rows, out)
-        if got != (4, 2):
+        if got != (4 + len(OVERRIDE_EXTRA), 2):
             return "counts %r" % (got,)
 
         def text(name):
@@ -285,18 +323,20 @@ def selftest():
 
         with open(os.path.join(out, "WKW120.EXP"), "rb") as f:
             exp = f.read()
-        if exp != b"HalForm\r\nIoForm\r\nIoLock\r\nIoTable\r\n":
-            return "export list %r" % exp
-        if "HalForm=W120X_HalForm @1" not in text("wkw120.def") or \
-           "IoTable=W120X_IoTable @4" not in text("wkw120.def") or \
-           "WkW120Initialize=_WkW120Initialize@0 @5" not in text("wkw120.def"):
+        for n in ("HalForm", "IoForm", "IoLock", "IoTable", "IoConnectInterrupt", "IoDeleteDevice"):
+            if (n + "\r\n").encode("ascii") not in exp:
+                return "export list missing " + n
+        if "HalForm=W120X_HalForm @" not in text("wkw120.def") or \
+           "IoConnectInterrupt=W120X_IoConnectInterrupt @" not in text("wkw120.def") or \
+           "WkW120Initialize=_WkW120Initialize@0 @" not in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*3]" not in text("wkw120x.asm"):
             return "thunks"
         if '    { "HalForm", 1, 0 },' not in text("wkw120tab.c") or \
            '    { "IoTable", 0, 0 },' not in text("wkw120tab.c") or \
-           "PVOID W120Target[4];" not in text("wkw120tab.c"):
+           '    { "IoConnectInterrupt", 1, 1 },' not in text("wkw120tab.c") or \
+           "PVOID W120Target[%d];" % (4 + len(OVERRIDE_EXTRA)) not in text("wkw120tab.c"):
             return "table"
         if "__imp__KeX" not in text("wkw120imp.asm") or \
            "dd      1" not in text("wkw120imp.asm") or \
@@ -305,17 +345,20 @@ def selftest():
         if "LIBRARY ntoskrnl.exe" not in text("ntoskrnl.def") or \
            "LIBRARY hal.dll" not in text("hal.def"):
             return "import defs"
-        # The section 4.4 name and the wdmcpu.c name are not of this step:
-        # an export set that would hold them alone writes no export.
+        # A section 4.4 name is exported with In2000 1 and stays out of the
+        # 98-family list; the wdmcpu.c name is not exported.
         with open(native, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
-                    "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,system-object,-,kernel/wkw120.c,exact,exact,exact,exact,e\r\n")
-        if gen(read_native(native), common_rows, out) != (0, 2):
-            return "exported a section 4.4 name"
+                    "NTOSKRNL.EXE,IoFreeErrorLogEntry,absent,absent,absent,absent,absent,absent,absent,system-object,-,kernel/wkw120.c,none,none,none,exact,e\r\n")
+        rows = read_native(native)
+        if not override_out_of_98(rows):
+            return "a section 4.4 name with a 98 state is in the 98-family list"
+        if gen(rows, common_rows, out) != (1 + len(OVERRIDE_EXTRA), 2):
+            return "did not export a section 4.4 name"
         with open(native, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why\r\n"
                     "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f\r\n")
-        if gen(read_native(native), common_rows, out) != (0, 2):
+        if gen(read_native(native), common_rows, out) != (len(OVERRIDE_EXTRA), 2):
             return "exported a wdmcpu.c name"
         # An Over name outside the common set is refused.
         with open(native, "w", newline="") as f:
