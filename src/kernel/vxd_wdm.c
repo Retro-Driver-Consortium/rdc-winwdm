@@ -158,11 +158,15 @@ static BOOLEAN NTAPI keInsertByKeyDeviceQueue(PKDEVICE_QUEUE queue, PKDEVICE_QUE
     return insertQueue(queue, entry, TRUE, key);
 }
 
-static PKDEVICE_QUEUE_ENTRY removeQueue(PKDEVICE_QUEUE queue, BOOLEAN keyed, ULONG key)
+static PKDEVICE_QUEUE_ENTRY removeQueue(PKDEVICE_QUEUE queue, BOOLEAN keyed, ULONG key, BOOLEAN onlyIfBusy)
 {
     ULONG token = WkPlatDisable();
     PLIST_ENTRY head = queueHead(queue), at = head->Flink;
     PKDEVICE_QUEUE_ENTRY entry = NULL;
+    if (onlyIfBusy && !queue->Busy) {
+        WkPlatRestore(token);
+        return NULL;
+    }
     if (at == head) queue->Busy = FALSE;
     else {
         /* The first at or past the key, else the lowest. */
@@ -178,8 +182,13 @@ static PKDEVICE_QUEUE_ENTRY removeQueue(PKDEVICE_QUEUE queue, BOOLEAN keyed, ULO
     return entry;
 }
 
-static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveDeviceQueue(PKDEVICE_QUEUE queue) { return removeQueue(queue, FALSE, 0); }
-static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key) { return removeQueue(queue, TRUE, key); }
+static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveDeviceQueue(PKDEVICE_QUEUE queue) { return removeQueue(queue, FALSE, 0, FALSE); }
+static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveByKeyDeviceQueue(PKDEVICE_QUEUE queue, ULONG key) { return removeQueue(queue, TRUE, key, FALSE); }
+/* A queue that is not busy has nothing to hand on: NULL, and it stays not busy. */
+static PKDEVICE_QUEUE_ENTRY NTAPI keRemoveByKeyDeviceQueueIfBusy(PKDEVICE_QUEUE queue, ULONG key)
+{
+    return removeQueue(queue, TRUE, key, TRUE);
+}
 
 static BOOLEAN NTAPI keRemoveEntryDeviceQueue(PKDEVICE_QUEUE queue, PKDEVICE_QUEUE_ENTRY entry)
 {
@@ -221,7 +230,7 @@ static VOID startNext(PDEVICE_OBJECT device, BOOLEAN keyed, ULONG key)
     KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
     PKDEVICE_QUEUE_ENTRY entry;
     device->CurrentIrp = NULL;
-    entry = removeQueue(&device->DeviceQueue, keyed, key);
+    entry = removeQueue(&device->DeviceQueue, keyed, key, FALSE);
     if (entry) {
         PIRP irp = CONTAINING_RECORD(entry, IRP, Tail.Overlay.DeviceQueueEntry);
         device->CurrentIrp = irp;
@@ -545,7 +554,10 @@ static VOID removeEvent(PVOID body)
         }
 }
 
-static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
+/* The name is one namespace for both kinds: a second call with the name of
+ * an event made as the other kind gets that event, with its own kind, as
+ * the object manager gives the name's object. */
+static PKEVENT createNamedEvent(PUNICODE_STRING name, PHANDLE handle, EVENT_TYPE type)
 {
     WK_NAMED_EVENT *event;
     ULONG chars, i;
@@ -560,7 +572,7 @@ static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE han
     else {
         event = WkObjectCreate((ULONG)(sizeof(*event) + chars * sizeof(WCHAR)), WK_OBJECT_OTHER, removeEvent);
         if (!event) return NULL;
-        WvKeInitializeEvent(&event->Event, NotificationEvent, TRUE);
+        WvKeInitializeEvent(&event->Event, type, TRUE);
         event->Chars = chars;
         for (i = 0; i < chars; ++i) event->Name[i] = name->Buffer[i];
         event->Next = namedEvents;
@@ -570,6 +582,16 @@ static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE han
     if (*handle) return &event->Event;
     WkObjectDereference(event);
     return NULL;
+}
+
+static PKEVENT NTAPI ioCreateNotificationEvent(PUNICODE_STRING name, PHANDLE handle)
+{
+    return createNamedEvent(name, handle, NotificationEvent);
+}
+
+static PKEVENT NTAPI ioCreateSynchronizationEvent(PUNICODE_STRING name, PHANDLE handle)
+{
+    return createNamedEvent(name, handle, SynchronizationEvent);
 }
 
 /* ------------------------------------------------------------------ */
@@ -582,6 +604,9 @@ static PVOID NTAPI ioAllocateErrorLogEntry(PVOID object, UCHAR size)
     if (size < sizeof(IO_ERROR_LOG_PACKET)) return NULL;
     return WkPoolAllocate(size);
 }
+
+/* An entry that is not to be written: nothing else holds it. */
+static VOID NTAPI ioFreeErrorLogEntry(PVOID entry) { WkPoolFree(entry); }
 
 static VOID NTAPI ioWriteErrorLogEntry(PVOID entry)
 {
@@ -768,6 +793,10 @@ static UCHAR typeBodies[3];
 static PVOID eventType = &typeBodies[0], semaphoreType = &typeBodies[1], fileType = &typeBodies[2];
 static BOOLEAN debuggerNotPresent = TRUE, multiByte = FALSE;
 
+/* The critical region is nothing here (no APC is delivered to a thread of
+ * this backend), so no thread has its APCs disabled. */
+static BOOLEAN NTAPI keAreApcsDisabled(VOID) { return FALSE; }
+
 const WK_EXPORT WkWdmExports[] = {
     { "IoInitializeRemoveLockEx", (PVOID)ioInitializeRemoveLockEx },
     { "IoAcquireRemoveLockEx", (PVOID)ioAcquireRemoveLockEx },
@@ -778,6 +807,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "KeInsertByKeyDeviceQueue", (PVOID)keInsertByKeyDeviceQueue },
     { "KeRemoveDeviceQueue", (PVOID)keRemoveDeviceQueue },
     { "KeRemoveByKeyDeviceQueue", (PVOID)keRemoveByKeyDeviceQueue },
+    { "KeRemoveByKeyDeviceQueueIfBusy", (PVOID)keRemoveByKeyDeviceQueueIfBusy },
     { "KeRemoveEntryDeviceQueue", (PVOID)keRemoveEntryDeviceQueue },
     { "IoStartPacket", (PVOID)ioStartPacket },
     { "IoStartNextPacket", (PVOID)ioStartNextPacket },
@@ -794,7 +824,9 @@ const WK_EXPORT WkWdmExports[] = {
     { "ExAllocateFromPagedLookasideList", (PVOID)exAllocateFromPagedLookasideList },
     { "ExFreeToPagedLookasideList", (PVOID)exFreeToPagedLookasideList },
     { "IoCreateNotificationEvent", (PVOID)ioCreateNotificationEvent },
+    { "IoCreateSynchronizationEvent", (PVOID)ioCreateSynchronizationEvent },
     { "IoAllocateErrorLogEntry", (PVOID)ioAllocateErrorLogEntry },
+    { "IoFreeErrorLogEntry", (PVOID)ioFreeErrorLogEntry },
     { "IoWriteErrorLogEntry", (PVOID)ioWriteErrorLogEntry },
     { "READ_PORT_BUFFER_UCHAR", (PVOID)readUchar },
     { "READ_PORT_BUFFER_USHORT", (PVOID)readUshort },
@@ -805,6 +837,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "KeFlushWriteBuffer", (PVOID)keFlushWriteBuffer },
     { "KeQueryPerformanceCounter", (PVOID)keQueryPerformanceCounter },
     { "KeEnterCriticalRegion", (PVOID)criticalRegion },
+    { "KeAreApcsDisabled", (PVOID)keAreApcsDisabled },
     { "KeLeaveCriticalRegion", (PVOID)criticalRegion },
     { "ExGetPreviousMode", (PVOID)exGetPreviousMode },
     { "ExAllocatePoolWithQuota", (PVOID)exAllocatePoolWithQuota },

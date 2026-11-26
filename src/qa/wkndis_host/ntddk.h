@@ -86,7 +86,7 @@ typedef struct _KTIMER {
     ULONGLONG Due;
     PKDPC Dpc;
     struct _KTIMER *Next;
-    int Set;
+    int Set, Signaled;
 } KTIMER, *PKTIMER;
 
 typedef struct { int Signaled, Type; } KEVENT, *PKEVENT;
@@ -217,6 +217,7 @@ typedef struct _IRP {
 /* ---------------------------------------------------------- the services */
 
 VOID KeInitializeSpinLock(PKSPIN_LOCK lock);
+struct _LIST_ENTRY *ExInterlockedInsertHeadList(struct _LIST_ENTRY *head, struct _LIST_ENTRY *entry, PKSPIN_LOCK lock);
 VOID KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old);
 VOID KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old);
 VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock);
@@ -236,6 +237,33 @@ VOID KeInitializeEvent(PKEVENT event, EVENT_TYPE type, BOOLEAN state);
 LONG KeSetEvent(PKEVENT event, LONG increment, BOOLEAN wait);
 NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout);
 NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval);
+VOID KeQuerySystemTime(PLARGE_INTEGER time);
+ULONG KeQueryTimeIncrement(void);
+#define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
+typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+static inline BOOLEAN IsListEmpty(PLIST_ENTRY head) { return head->Flink == head; }
+static inline void InsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry)
+{
+    entry->Flink = head->Flink;
+    entry->Blink = head;
+    head->Flink->Blink = entry;
+    head->Flink = entry;
+}
+#define KeClearEvent(e) ((e)->Signaled = 0)
+/* KeTickCount as an i386 image reads it: a KSYSTEM_TIME through its import slot. */
+typedef struct { ULONG LowPart; LONG High1Time; LONG High2Time; } KSYSTEM_TIME, *PKSYSTEM_TIME;
+extern const PKSYSTEM_TIME kernTickCountSlot __asm__("__imp__KeTickCount");
+#define KeQueryTickCount(c) do { (c)->QuadPart = (LONGLONG)(((ULONGLONG)kernTickCountSlot->High1Time << 32) | kernTickCountSlot->LowPart); } while (0)
+typedef VOID (NTAPI *PWORKER_THREAD_ROUTINE)(PVOID parameter);
+typedef struct _WORK_QUEUE_ITEM {
+    LIST_ENTRY List;
+    PWORKER_THREAD_ROUTINE WorkerRoutine;
+    PVOID Parameter;
+} WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
+typedef enum { CriticalWorkQueue, DelayedWorkQueue } WORK_QUEUE_TYPE;
+#define ExInitializeWorkItem(item, routine, context) \
+    do { (item)->WorkerRoutine = (routine); (item)->Parameter = (context); } while (0)
+VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
 
 PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag);
 VOID ExFreePool(PVOID p);
@@ -264,6 +292,52 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION
 NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG index, ULONG type, PVOID data, ULONG size);
 NTSTATUS ZwClose(HANDLE key);
 VOID RtlInitUnicodeString(PUNICODE_STRING s, PCWSTR text);
+typedef struct { USHORT Length, MaximumLength; char *Buffer; } ANSI_STRING, *PANSI_STRING;
+typedef const char *PCSZ;
+#define MDL_MAPPING_CAN_FAIL 0x2000
+VOID RtlInitAnsiString(PANSI_STRING s, PCSZ text);
+NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s, BOOLEAN allocate);
 ULONG DbgPrint(const char *format, ...);
+
+/* ---------------------------------------------------------- files, keys, links (record 0030, section 3.4d) */
+
+typedef struct {
+    ULONG Length;
+    HANDLE RootDirectory;
+    PUNICODE_STRING ObjectName;
+    ULONG Attributes;
+    PVOID SecurityDescriptor, SecurityQualityOfService;
+} OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;
+#define OBJ_CASE_INSENSITIVE 0x00000040L
+#define InitializeObjectAttributes(p, n, a, r, s) do { \
+    (p)->Length = sizeof(OBJECT_ATTRIBUTES); (p)->RootDirectory = (r); (p)->Attributes = (a); \
+    (p)->ObjectName = (n); (p)->SecurityDescriptor = (s); (p)->SecurityQualityOfService = NULL; } while (0)
+typedef IO_STATUS_BLOCK *PIO_STATUS_BLOCK;
+typedef VOID (*PIO_APC_ROUTINE)(PVOID context, PIO_STATUS_BLOCK iosb, ULONG reserved);
+typedef struct {
+    LARGE_INTEGER AllocationSize, EndOfFile;
+    ULONG NumberOfLinks;
+    BOOLEAN DeletePending, Directory;
+} FILE_STANDARD_INFORMATION;
+typedef enum { FileDirectoryInformation = 1, FileStandardInformation = 5 } FILE_INFORMATION_CLASS;
+#define FILE_READ_DATA 0x0001
+#define FILE_READ_ATTRIBUTES 0x0080
+#define SYNCHRONIZE 0x00100000L
+#define FILE_ATTRIBUTE_NORMAL 0x00000080
+#define FILE_SHARE_READ 0x00000001
+#define FILE_OPEN 0x00000001
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x00000020
+#define STATUS_END_OF_FILE ((NTSTATUS)0xC0000011)
+#define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035)
+NTSTATUS ZwCreateFile(PHANDLE file, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb,
+    PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition, ULONG options, PVOID ea, ULONG eaLength);
+NTSTATUS ZwReadFile(HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, PVOID apcContext, PIO_STATUS_BLOCK iosb,
+    PVOID buffer, ULONG length, PLARGE_INTEGER offset, PULONG key);
+NTSTATUS ZwQueryInformationFile(HANDLE file, PIO_STATUS_BLOCK iosb, PVOID info, ULONG length, FILE_INFORMATION_CLASS cls);
+NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device);
+NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
+BOOLEAN KeReadStateTimer(PKTIMER timer);
+PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address);
 
 #endif

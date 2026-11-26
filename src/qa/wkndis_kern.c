@@ -41,6 +41,9 @@ static SIM_THREAD thr[MAXT];
 static int nthr, cur = -1, finished;
 static __thread int me = -1;
 static ULONGLONG now;
+static int failMap;                          /* a mapping fails where its MDL allows it */
+static int mapFlags;                         /* the MDL flags MmMapLockedPages was called with */
+static KSYSTEM_TIME tickCount;               /* now in ticks of 100000 units */
 static unsigned long long rng;
 static unsigned preemptPercent, dpcCount;
 static PKTIMER timers;
@@ -79,7 +82,7 @@ static int runnable(int i)
     switch (thr[i].State) {
     case T_RUN: return 1;
     case T_SPIN: return *thr[i].Spin == 0;
-    case T_EVENT: return thr[i].Event->Signaled;
+    case T_EVENT: return thr[i].Event->Signaled || (thr[i].Wake && thr[i].Wake <= now);
     case T_SLEEP: return thr[i].Wake <= now;
     case T_DPCIDLE: return dpcHead != NULL;
     default: return 0;
@@ -96,6 +99,7 @@ static void fireTimers(void)
         if (t->Due <= now) {
             *p = t->Next;
             t->Set = 0;
+            t->Signaled = 1;
             t->Next = NULL;
             if (t->Dpc) insertDpc(t->Dpc, NULL, NULL);
         } else {
@@ -122,11 +126,12 @@ static int pick(int preferOther)
         }
         for (i = 0; i < nthr; ++i) if (!thr[i].Daemon && thr[i].State != T_DONE) break;
         if (i == nthr) return -1;
-        for (i = 0; i < nthr; ++i) if (thr[i].State == T_SLEEP && thr[i].Wake < next) next = thr[i].Wake;
+        for (i = 0; i < nthr; ++i) if ((thr[i].State == T_SLEEP || (thr[i].State == T_EVENT && thr[i].Wake)) && thr[i].Wake < next) next = thr[i].Wake;
         { PKTIMER t; for (t = timers; t; t = t->Next) if (t->Due < next) next = t->Due; }
         if (next == ~0ULL) kern_fail("deadlock: no processor can run and nothing is due");
         if (next > LIMIT_100NS) kern_fail("hang: nothing but waits past a virtual minute");
         now = next;
+        tickCount.LowPart = (ULONG)(now / 100000);
         fireTimers();
     }
 }
@@ -284,6 +289,8 @@ void kern_quiesce(void)
 }
 
 int kern_done(int thread) { return thr[thread].State == T_DONE; }
+int kern_map_flags(void) { return mapFlags; }
+void kern_fail_mapping(int on) { failMap = on; }
 ULONGLONG kern_now(void) { return now; }
 int kern_irql(void) { return thr[me].Irql; }
 int kern_locks(void) { return thr[me].Locks; }
@@ -339,6 +346,19 @@ VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 
 VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { give(lock); kern_point(); }
 
+/* Callable at any IRQL, as the executive's is: it takes the lock without
+ * the DISPATCH_LEVEL rule of KeAcquireSpinLock. */
+PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock)
+{
+    PLIST_ENTRY first;
+    kern_point();
+    take(lock);
+    first = IsListEmpty(head) ? NULL : head->Flink;
+    InsertHeadList(head, entry);
+    give(lock);
+    return first;
+}
+
 VOID KeRaiseIrql(KIRQL to, PKIRQL old)
 {
     if (to < thr[me].Irql) kern_fail("KeRaiseIrql to a lower IRQL");
@@ -390,6 +410,7 @@ BOOLEAN KeInsertQueueDpc(PKDPC dpc, PVOID a1, PVOID a2)
 VOID KeInitializeTimer(PKTIMER timer)
 {
     timer->Set = 0;
+    timer->Signaled = 0;
     timer->Next = NULL;
     timer->Dpc = NULL;
 }
@@ -410,12 +431,24 @@ BOOLEAN KeSetTimer(PKTIMER timer, LARGE_INTEGER due, PKDPC dpc)
     timer->Due = due.QuadPart < 0 ? now + (ULONGLONG)(-due.QuadPart) : (ULONGLONG)due.QuadPart;
     if (timer->Due <= now) timer->Due = now + 1;
     timer->Dpc = dpc;
+    timer->Signaled = 0;
     timer->Set = 1;
     timer->Next = timers;
     timers = timer;
     kern_point();
     return was;
 }
+
+/* An expiry made by the test: the timer leaves the queue with its state
+ * set, and its DPC is not queued, so that the test runs it when it chooses. */
+void kern_expire_timer(PKTIMER timer)
+{
+    unlinkTimer(timer);
+    timer->Signaled = 1;
+}
+
+/* The state the kernel sets at an expiry and clears at a set. */
+BOOLEAN KeReadStateTimer(PKTIMER timer) { kern_point(); return timer->Signaled != 0; }
 
 BOOLEAN KeCancelTimer(PKTIMER timer)
 {
@@ -444,13 +477,16 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     PKEVENT e = object;
     (void)reason; (void)mode; (void)alertable;
     if (timeout && timeout->QuadPart == 0) return e->Signaled ? STATUS_SUCCESS : 0x102;
-    if (timeout) kern_fail("timed waits are not modelled");
     if (thr[me].Irql >= DISPATCH_LEVEL) kern_fail("wait at IRQL %d", thr[me].Irql);
+    /* A timed wait: Wake is the time it gives up, 0 for one without end. */
+    thr[me].Wake = timeout ? now + (ULONGLONG)(timeout->QuadPart < 0 ? -timeout->QuadPart : timeout->QuadPart) : 0;
     while (!e->Signaled) {
+        if (thr[me].Wake && thr[me].Wake <= now) { thr[me].Wake = 0; return 0x102; }
         thr[me].State = T_EVENT;
         thr[me].Event = e;
         block();
     }
+    thr[me].Wake = 0;
     if (e->Type == SynchronizationEvent) e->Signaled = 0;
     return STATUS_SUCCESS;
 }
@@ -464,6 +500,32 @@ NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_
     thr[me].State = T_SLEEP;
     block();
     return STATUS_SUCCESS;
+}
+
+/* KeTickCount through its import slot, as an i386 image reads it, and the
+ * tick's length: 10 ms, a tick every 100000 units of the test clock. */
+const PKSYSTEM_TIME kernTickCountSlot __asm__("__imp__KeTickCount") = &tickCount;
+
+ULONG KeQueryTimeIncrement(void) { return 100000; }
+
+/* A work item runs on a processor of its own, at PASSIVE_LEVEL. */
+static void workRunner(void *arg)
+{
+    PWORK_QUEUE_ITEM item = arg;
+    item->WorkerRoutine(item->Parameter);
+}
+
+VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
+{
+    (void)type;
+    kern_spawn(workRunner, item, "work item");
+}
+
+/* The system time: a fixed base plus the test kernel's clock, in 100
+ * nanosecond units as the real call gives it. */
+VOID KeQuerySystemTime(PLARGE_INTEGER time)
+{
+    time->QuadPart = (LONGLONG)(0x01D0000000000000ULL + now);
 }
 
 /* ------------------------------------------------------------ memory */
@@ -553,14 +615,43 @@ VOID MmBuildMdlForNonPagedPool(PMDL mdl)
     mdl->MappedSystemVa = MmGetMdlVirtualAddress(mdl);
 }
 
-PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode) { (void)mode; return MmGetMdlVirtualAddress(mdl); }
+PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
+{
+    (void)mode;
+    mapFlags = mdl->MdlFlags;
+    if (failMap && (mdl->MdlFlags & MDL_MAPPING_CAN_FAIL)) return NULL;
+    return MmGetMdlVirtualAddress(mdl);
+}
+
+/* The system's conversion from its ANSI character set: Windows-1252's one
+ * difference in the range a test reads, 0x80, is the euro sign. */
+VOID RtlInitAnsiString(PANSI_STRING s, PCSZ text)
+{
+    size_t n = text ? strlen(text) : 0;
+    s->Buffer = (char *)text;
+    s->Length = (USHORT)n;
+    s->MaximumLength = (USHORT)(n + 1);
+}
+
+NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING d, PANSI_STRING s, BOOLEAN allocate)
+{
+    ULONG i, bytes = (ULONG)s->Length * sizeof(WCHAR);
+    if (allocate) kern_fail("the host does not ask for an allocated conversion");
+    if (bytes + sizeof(WCHAR) > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < s->Length; ++i) d->Buffer[i] = (UCHAR)s->Buffer[i] == 0x80 ? 0x20AC : (UCHAR)s->Buffer[i];
+    d->Buffer[s->Length] = 0;
+    d->Length = (USHORT)bytes;
+    return STATUS_SUCCESS;
+}
 
 /* ------------------------------------------------------------ devices, IRPs */
 
 typedef struct VALUE { struct VALUE *Next; char Name[64]; ULONG Type, Length; unsigned char Data[4096]; } VALUE;
-typedef struct { VALUE *Values; unsigned Seen[32]; unsigned Invalidated; } PDO_EXTENSION;
+typedef struct { VALUE *Values; unsigned Seen[32]; unsigned Invalidated; char Subkeys[8][64]; } PDO_EXTENSION;
 typedef struct { PDEVICE_OBJECT Device; char Name[64]; } NAMED;
 static NAMED named[8];
+static int failDevice;
+void kern_fail_device(void) { failDevice = 1; }
 static DRIVER_OBJECT busDriver;
 static DRIVER_EXTENSION busExtension;
 
@@ -577,6 +668,13 @@ NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING 
     PDEVICE_OBJECT d;
     (void)type; (void)characteristics; (void)exclusive;
     kern_point();
+    *device = NULL;
+    if (failDevice) { failDevice = 0; return STATUS_INSUFFICIENT_RESOURCES; }
+    if (name) {
+        char n[64];
+        narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+        if (kern_named(n)) return STATUS_OBJECT_NAME_COLLISION;
+    }
     d = allocate(sizeof(*d), KM_DEVICE);
     memset(d, 0, sizeof(*d));
     d->DriverObject = driver;
@@ -777,7 +875,43 @@ long kern_references(PVOID object)
 
 /* ------------------------------------------------------------ the registry */
 
-typedef struct { PDO_EXTENSION *Pdo; } KEY;
+typedef struct { int Kind; PDO_EXTENSION *Pdo; char Prefix[64]; } KEY;   /* Kind 1 */
+#define KEY_KIND 1
+#define FILE_KIND 2
+static unsigned filesOpen;
+
+static KEY *keyOf(HANDLE h)
+{
+    KEY *k = h;
+    if (!k || k->Kind != KEY_KIND) kern_fail("a registry call on a handle that is not a key");
+    return k;
+}
+
+/* The value's name with the key's path before it. */
+/* a then b into out, cut at its size. */
+static void join(char *out, size_t size, const char *a, const char *b)
+{
+    size_t i = 0;
+    while (*a && i + 1 < size) out[i++] = *a++;
+    while (*b && i + 1 < size) out[i++] = *b++;
+    out[i] = 0;
+}
+
+static void fullName(char *out, size_t size, KEY *k, PUNICODE_STRING name)
+{
+    char n[64];
+    narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+    join(out, size, k->Prefix, n);
+}
+
+void kern_reg_subkey(PDEVICE_OBJECT pdo, const char *path)
+{
+    PDO_EXTENSION *x = pdo->DeviceExtension;
+    unsigned i;
+    for (i = 0; i < 8 && x->Subkeys[i][0]; ++i) ;
+    if (i == 8) kern_fail("too many test subkeys");
+    snprintf(x->Subkeys[i], sizeof(x->Subkeys[i]), "%s", path);
+}
 
 static VALUE *findValue(PDO_EXTENSION *x, const char *name)
 {
@@ -814,24 +948,58 @@ NTSTATUS IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ACCESS_MASK ac
     kern_point();
     if (which != PLUGPLAY_REGKEY_DRIVER || pdo->DriverObject != &busDriver) return STATUS_INVALID_DEVICE_REQUEST;
     k = allocate(sizeof(*k), KM_KEY);
+    memset(k, 0, sizeof(*k));
+    k->Kind = KEY_KIND;
     k->Pdo = pdo->DeviceExtension;
     *key = k;
     return STATUS_SUCCESS;
 }
 
-NTSTATUS ZwClose(HANDLE key) { release(key, KM_KEY); return STATUS_SUCCESS; }
+NTSTATUS ZwClose(HANDLE key)
+{
+    int kind = *(int *)key;
+    if (kind != KEY_KIND && kind != FILE_KIND) kern_fail("ZwClose of a handle that is neither a key nor a file");
+    if (kind == FILE_KIND) --filesOpen;
+    *(int *)key = 0;
+    release(key, KM_KEY);
+    return STATUS_SUCCESS;
+}
+
+/* A subkey of an open key, by a name relative to it; only the subkeys the
+ * test made exist. */
+NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    KEY *root, *k;
+    char path[64];
+    unsigned i;
+    (void)access;
+    kern_point();
+    if (kern_irql() != PASSIVE_LEVEL) kern_fail("ZwOpenKey above PASSIVE_LEVEL");
+    if (!attributes->RootDirectory) kern_fail("ZwOpenKey with no root: the host opens subkeys only");
+    root = keyOf(attributes->RootDirectory);
+    fullName(path, sizeof(path), root, attributes->ObjectName);
+    for (i = 0; i < 8; ++i) if (!strcmp(root->Pdo->Subkeys[i], path)) break;
+    if (i == 8) return STATUS_OBJECT_NAME_NOT_FOUND;
+    k = allocate(sizeof(*k), KM_KEY);
+    memset(k, 0, sizeof(*k));
+    k->Kind = KEY_KIND;
+    k->Pdo = root->Pdo;
+    join(k->Prefix, sizeof(k->Prefix), path, "\\");
+    *key = k;
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS cls, PVOID info,
     ULONG length, PULONG result)
 {
-    KEY *k = key;
+    KEY *k = keyOf(key);
     char n[64];
     VALUE *v;
     PKEY_VALUE_PARTIAL_INFORMATION p = info;
     ULONG head = (ULONG)offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data), need;
     kern_point();
     if (cls != KeyValuePartialInformation) kern_fail("value class %d not modelled", (int)cls);
-    narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+    fullName(n, sizeof(n), k, name);
     v = findValue(k->Pdo, n);
     if (!v) return STATUS_OBJECT_NAME_NOT_FOUND;
     need = head + v->Length;
@@ -846,12 +1014,12 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, KEY_VALUE_INFORMATION
 
 NTSTATUS ZwSetValueKey(HANDLE key, PUNICODE_STRING name, ULONG index, ULONG type, PVOID data, ULONG size)
 {
-    KEY *k = key;
+    KEY *k = keyOf(key);
     char n[64];
     VALUE *v;
     (void)index;
     kern_point();
-    narrow(n, sizeof(n), name->Buffer, name->Length / 2);
+    fullName(n, sizeof(n), k, name);
     if (size > sizeof(v->Data)) return STATUS_INSUFFICIENT_RESOURCES;
     v = findValue(k->Pdo, n);
     if (!v) { v = calloc(1, sizeof(*v)); snprintf(v->Name, sizeof(v->Name), "%s", n); v->Next = k->Pdo->Values; k->Pdo->Values = v; }
@@ -868,6 +1036,152 @@ VOID RtlInitUnicodeString(PUNICODE_STRING s, PCWSTR text)
     s->Buffer = (PWSTR)text;
     s->Length = (USHORT)(n * 2);
     s->MaximumLength = (USHORT)(n * 2 + 2);
+}
+
+/* ------------------------------------------------------------ files, links, physical addresses */
+
+typedef struct KFILE { char Path[128]; unsigned char *Data; ULONG Length, Reported; int FailRead; } KFILE;
+typedef struct { int Kind; KFILE *File; } FHANDLE;   /* Kind 2 */
+static KFILE files[8];
+static ULONG readChunk;
+
+void kern_file_set(const char *path, const void *data, ULONG length, ULONG reported, int failRead)
+{
+    unsigned i;
+    for (i = 0; i < 8 && files[i].Path[0] && strcmp(files[i].Path, path); ++i) ;
+    if (i == 8) kern_fail("too many test files");
+    snprintf(files[i].Path, sizeof(files[i].Path), "%s", path);
+    files[i].Data = malloc(length + 1);
+    memcpy(files[i].Data, data, length);
+    files[i].Length = length;
+    files[i].Reported = reported;
+    files[i].FailRead = failRead;
+}
+void kern_file_chunk(ULONG bytes) { readChunk = bytes; }
+unsigned kern_files_open(void) { return filesOpen; }
+
+static void fileCall(const char *what)
+{
+    kern_point();
+    if (kern_irql() != PASSIVE_LEVEL) kern_fail("%s above PASSIVE_LEVEL", what);
+    if (kern_locks()) kern_fail("%s with a spin lock held", what);
+}
+
+NTSTATUS ZwCreateFile(PHANDLE file, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, PIO_STATUS_BLOCK iosb,
+    PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition, ULONG options, PVOID ea, ULONG eaLength)
+{
+    char path[128];
+    unsigned i;
+    FHANDLE *h;
+    (void)allocation; (void)fileAttributes; (void)share;
+    fileCall("ZwCreateFile");
+    *file = NULL;
+    if (attributes->RootDirectory) kern_fail("a file opened relative to a handle");
+    if (disposition != FILE_OPEN || !(options & FILE_SYNCHRONOUS_IO_NONALERT) || !(access & SYNCHRONIZE) ||
+        !(access & FILE_READ_DATA) || ea || eaLength)
+        kern_fail("a file opened other than for a synchronous read of a file that exists");
+    narrow(path, sizeof(path), attributes->ObjectName->Buffer, attributes->ObjectName->Length / 2);
+    for (i = 0; i < 8; ++i) if (files[i].Path[0] && !strcmp(files[i].Path, path)) break;
+    if (i == 8) { iosb->Status = STATUS_OBJECT_NAME_NOT_FOUND; return STATUS_OBJECT_NAME_NOT_FOUND; }
+    h = allocate(sizeof(*h), KM_KEY);
+    h->Kind = FILE_KIND;
+    h->File = &files[i];
+    ++filesOpen;
+    iosb->Status = STATUS_SUCCESS;
+    iosb->Information = 1;               /* FILE_OPENED */
+    *file = h;
+    return STATUS_SUCCESS;
+}
+
+static KFILE *fileOf(HANDLE h)
+{
+    FHANDLE *f = h;
+    if (!f || f->Kind != FILE_KIND) kern_fail("a file call on a handle that is not a file");
+    return f->File;
+}
+
+NTSTATUS ZwQueryInformationFile(HANDLE file, PIO_STATUS_BLOCK iosb, PVOID info, ULONG length, FILE_INFORMATION_CLASS cls)
+{
+    KFILE *f;
+    FILE_STANDARD_INFORMATION *i = info;
+    fileCall("ZwQueryInformationFile");
+    f = fileOf(file);
+    if (cls != FileStandardInformation || length < sizeof(*i)) kern_fail("file information class %d not modelled", (int)cls);
+    memset(i, 0, sizeof(*i));
+    i->EndOfFile.QuadPart = f->Reported;
+    i->AllocationSize.QuadPart = (f->Reported + 511) & ~511UL;
+    i->NumberOfLinks = 1;
+    iosb->Status = STATUS_SUCCESS;
+    iosb->Information = sizeof(*i);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS ZwReadFile(HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, PVOID apcContext, PIO_STATUS_BLOCK iosb,
+    PVOID buffer, ULONG length, PLARGE_INTEGER offset, PULONG key)
+{
+    KFILE *f;
+    ULONG at, n;
+    fileCall("ZwReadFile");
+    f = fileOf(file);
+    if (event || apc || apcContext || key || !offset) kern_fail("a read other than a plain read at an offset");
+    if (offset->QuadPart < 0) kern_fail("a read at a negative offset");
+    at = (ULONG)offset->QuadPart;
+    if (f->FailRead) { iosb->Status = (NTSTATUS)0xC0000185; return (NTSTATUS)0xC0000185; }   /* STATUS_IO_DEVICE_ERROR */
+    if (at >= f->Length) { iosb->Status = STATUS_END_OF_FILE; iosb->Information = 0; return STATUS_END_OF_FILE; }
+    n = f->Length - at < length ? f->Length - at : length;
+    if (readChunk && n > readChunk) n = readChunk;
+    memcpy(buffer, f->Data + at, n);
+    iosb->Status = STATUS_SUCCESS;
+    iosb->Information = n;
+    return STATUS_SUCCESS;
+}
+
+typedef struct { char Link[64], Target[64]; } LINK;
+static LINK links[8];
+
+void kern_link_set(const char *link, const char *target)
+{
+    unsigned i;
+    for (i = 0; i < 8 && links[i].Link[0]; ++i) ;
+    if (i == 8) kern_fail("too many test links");
+    snprintf(links[i].Link, sizeof(links[i].Link), "%s", link);
+    snprintf(links[i].Target, sizeof(links[i].Target), "%s", target);
+}
+
+const char *kern_link(const char *link)
+{
+    unsigned i;
+    for (i = 0; i < 8; ++i) if (links[i].Link[0] && !strcmp(links[i].Link, link)) return links[i].Target;
+    return NULL;
+}
+
+NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device)
+{
+    char l[64], t[64];
+    kern_point();
+    narrow(l, sizeof(l), link->Buffer, link->Length / 2);
+    narrow(t, sizeof(t), device->Buffer, device->Length / 2);
+    if (kern_link(l)) return STATUS_OBJECT_NAME_COLLISION;
+    kern_link_set(l, t);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link)
+{
+    char l[64];
+    unsigned i;
+    kern_point();
+    narrow(l, sizeof(l), link->Buffer, link->Length / 2);
+    for (i = 0; i < 8; ++i) if (links[i].Link[0] && !strcmp(links[i].Link, l)) { links[i].Link[0] = 0; return STATUS_SUCCESS; }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+/* The test's physical address of a byte: its virtual one. */
+PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address)
+{
+    PHYSICAL_ADDRESS a;
+    a.QuadPart = (LONGLONG)(ULONG_PTR)address;
+    return a;
 }
 
 /* ------------------------------------------------------------ the log */

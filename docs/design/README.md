@@ -26,14 +26,14 @@ A record carries no date, copies no code of another project, names no review too
 | [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | agreed | 1.4 |
 | [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed; NT implementation and readings in section 12 | 1.6 |
-| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | agreed | 1.4 |
+| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | sections 1 to 3 agreed; sections 4 and 4a carried on for the first release, proposed | 1.4 |
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
 | [0009](0009-vmm-windows-3x.md) | The VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11 | agreed (its merge condition the maintainers', question 107) | 2.2, 2.3 |
 | [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |
 | [0021](0021-file-worker-at-kernel32.md) | The file worker made once the Win32 kernel is up (issue 0001) | proposed | 1.3 |
 | [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1, 1.2 |
 | [0023](0023-programs-without-the-open-watcom-runtime.md) | The Win16 and Win32 programs without Open Watcom's runtime | proposed | 0.10 |
-| [0024](0024-usbd-file-before-table.md) | usbd.sys from a file before the host's own table, on both backends | proposed | 3.2, 4.6 |
+| [0024](0024-usbd-file-before-table.md) | usbd.sys from a file before the host's own table, on both backends | agreed | 3.2, 4.6 |
 | [0025](0025-vmm-stage-2-names.md) | The second stage's names beyond WDM 1.0: what Windows 98 Second Edition gives, in task 3.2's groups | proposed | 3.2 |
 | [0026](0026-winusb-beside-the-host.md) | WINUSB's NT driver beside the driver host: one controller, one stack | proposed | 4.4 |
 | [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | proposed | 0.7 |

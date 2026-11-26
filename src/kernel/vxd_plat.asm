@@ -71,6 +71,8 @@ VXDJMP _WkVmmRegDeleteValue,   0001014Fh    ; _RegDeleteValue
 VXDJMP _WkVmmRegEnumValue,     00010150h    ; _RegEnumValue
 VXDJMP _WkVmmRegQueryValueEx,  00010151h    ; _RegQueryValueEx
 VXDJMP _WkVmmRegSetValueEx,    00010152h    ; _RegSetValueEx
+VXDJMP _WkVmmAllocateGdtSelector, 00010076h ; _Allocate_GDT_Selector(DescDWORD1, DescDWORD2, flags)
+VXDJMP _WkVmmFreeGdtSelector,  00010077h    ; _Free_GDT_Selector(selector, flags)
 
 ; ------------------------------------------------------- CONFIGMG, cdecl
 VXDJMP _WkCmLocateDevNode,       00330002h  ; _CONFIGMG_Locate_DevNode
@@ -438,6 +440,36 @@ _WkVpicdHardwareThunk:
     ret
 .not_ours:
     stc
+    ret
+
+; ------------------------------------- the segment of the chain (0007)
+global _WkSehDescribe
+
+; WkSehDescribe(selector, &limit, &access, &head): what the processor holds
+; for the selector (LSL, LAR) and the first doubleword read through it, so
+; that the segment is read back as it was made (design record 0007, section
+; 4, step 2). Returns 0 when LSL or LAR refuses it. GS is put back.
+_WkSehDescribe:
+    push ebx
+    xor eax, eax
+    mov ecx, [esp+8]
+    lsl edx, ecx
+    jnz .done
+    mov ebx, [esp+12]
+    mov [ebx], edx
+    lar edx, ecx
+    jnz .done
+    mov ebx, [esp+16]
+    mov [ebx], edx
+    push gs
+    mov gs, cx
+    mov edx, [gs:0]
+    pop gs
+    mov ebx, [esp+20]
+    mov [ebx], edx
+    inc eax
+.done:
+    pop ebx
     ret
 
 ; ------------------------------------------------------ the stack switch

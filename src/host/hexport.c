@@ -1,6 +1,7 @@
 /* Import resolution for host-mapped images. */
 #include "host.h"
 #include "../kernel/wdmsvc.h"
+#include "../kernel/wdmext.h"
 #include "hmodules.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
@@ -68,6 +69,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhKernelFallback5, name))) return p;
         if ((p = lookup((const WH_EXPORT *)WkSvcExports, name))) return p;
         if ((p = lookup((const WH_EXPORT *)WkRtlExports, name))) return p;
+        if ((p = lookup((const WH_EXPORT *)WkExtExports, name))) return p;
         return lookup(WhHalFallback, name);
     }
     if (!WhStrICmp(module, "hal.dll")) {
@@ -78,7 +80,8 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhKernelOverride, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback4, name))) return p;
-        return lookup((const WH_EXPORT *)WkRtlExports, name);
+        if ((p = lookup((const WH_EXPORT *)WkRtlExports, name))) return p;
+        return lookup((const WH_EXPORT *)WkExtExports, name);
     }
     if (!WhStrICmp(module, "portcls.sys")) return lookup(WhPortClsExports, name);
     if (!WhStrICmp(module, "ks.sys")) return lookup(WhKsExports, name);

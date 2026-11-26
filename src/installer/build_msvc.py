@@ -13,9 +13,9 @@ GROUP is one of:
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
               arithmetic from host/hmath.asm and host/hmathc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, and WKGATE.SYS), STREAM.SYS's test
-              minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and its
-              kernel client (WKSTRMC.SYS), and the import
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS), STREAM.SYS's
+              test minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and
+              its kernel client (WKSTRMC.SYS), and the import
               libraries they link, against the 2000 DDK's libraries,
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
@@ -32,10 +32,13 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
-    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE and STRMTEST.EXE with
-              Open Watcom 2 (build_w32.py, by the rules of src/mk/gui.mk), and
-              WKBUS.INF, WKFILT.INF, WKSTRM.INF and the RUN-*.TXT files copied
-              from their tracked paths, all into the same folder as the images
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
+              WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
+              Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
+              build/NT3's programs (build_w32.py, by the rules of
+              src/mk/gui.mk), and WKBUS.INF, WKFILT.INF, WKSTRM.INF and the
+              RUN-*.TXT files copied from their tracked paths, all into the same
+              folder as the images
 
 With no GROUP the whole build runs: every group, in the order above with
 w32 last.
@@ -339,7 +342,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'husb', 'hksusb', 'hport', 'pcadapter',
                     'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl']
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'csq', 'irp']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -349,7 +352,13 @@ class Build:
         objs = [self.cc('host/' + n, 'host/%s.c' % n, host) for n in self.HOST_SOURCES]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
         objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
+        # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
         objs.append(self.asm('host/hmath', 'host/hmath.asm'))
+        # The compiler's handlers for hosted drivers built with __try, over the
+        # kernel's RtlUnwind (design record 0007, section 4a).
+        objs.append(self.cc('host/k_wkseh', 'kernel/wkseh.c', self.driver()))
+        objs.append(self.asm_def('host/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
         objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
         self.check_compiled()
         # The zero-initialized data in .data, so that no section of the image is
@@ -423,7 +432,11 @@ class Build:
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
+        o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
+        # Compiled with __try, importing _except_handler3 (design record 0007).
+        o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
+        o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
@@ -461,7 +474,10 @@ class Build:
             ('WKLOADT', [], lib('ntoskrnl.lib')),
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
+            ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
             # The 2000 DDK's stream.lib names STREAM.SYS's exports undecorated,
@@ -509,13 +525,41 @@ class Build:
         self.run('hmath_test-run', [exe])
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
+        self.sehw32()
+
+    def sehw32(self):
+        """qa/sehw32.c under the compiler's own handlers (sehcrt.exe) and under
+        kernel/wkseh.c's and kernel/wkseh.asm's, linked before the compiler's
+        library (sehw32.exe); each run, each must pass (design record 0007,
+        section 5)."""
+        cl = lambda name, source, extra: self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                                                         '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')] + extra +
+                                                  ['-Fo' + os.path.join(self.obj, name + '.obj'),
+                                                   source.replace('/', os.sep)], cwd=self.src)
+        libpath = '-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')
+        cl('sehcrt', 'qa/sehw32.c', ['-DWK_SEH_CRT'])
+        cl('sehw32', 'qa/sehw32.c', [])
+        cl('sehw32-c', 'kernel/wkseh.c', [])
+        ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
+                os.path.join(self.obj, 'sehw32-c.obj')]
+        # sehw32.exe links no C library, so that no handler of the compiler's
+        # is in it (qa/sehw32.c).
+        bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']
+        for exe, objs, extra in (('sehcrt', [os.path.join(self.obj, 'sehcrt.obj')], ['user32.lib']),
+                                 ('sehw32', ours + [os.path.join(self.obj, 'sehw32.obj')], bare)):
+            path = os.path.join(self.out, exe + '.exe')
+            self.run(exe + '-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + path] + objs +
+                     extra + [libpath])
+            self.run(exe + '-run', [path])
+            with open(os.path.join(self.logs, exe + '-run.log'), 'rb') as f:
+                sys.stdout.write(f.read().decode('ascii', 'replace'))
 
     def group_w32(self):
         """The Win32 programs of src/mk/gui.mk and the files of the guest rounds
         that need no compile, by build_w32.py (Open Watcom 2, not MSVC)."""
         import build_w32
         w = build_w32.W32(self.src, self.out, self.watcom, self.nasm)
-        for path in w.programs() + w.copies():
+        for path in w.all() + w.copies():
             print('build_msvc: wrote %s' % path)
 
     def group_ndis(self):
@@ -686,6 +730,7 @@ class Build:
         res += [self.cc('vxd2_' + m, 'kernel/vxd_%s.c' % m, vmm()) for m in self.VMM2]
         res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
         res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
+        res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
@@ -807,7 +852,7 @@ def main(argv):
         # Open Watcom only: no MSVC state to set up.
         import build_w32
         w = build_w32.W32(args.src, args.out, args.watcom, args.nasm)
-        for path in w.programs() + w.copies():
+        for path in w.all() + w.copies():
             print('build_msvc: wrote %s' % path)
         print('build_msvc: w32 done')
         return 0
