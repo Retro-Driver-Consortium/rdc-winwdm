@@ -2,17 +2,28 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-WINWDM brings a source-compatible subset of the Windows Driver Model to legacy x86 Windows. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager. The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526)
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows: Windows 3.0 and 3.1x in 386 enhanced mode, Windows 95 and Windows NT 3.1 to 4.0. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
 
-WINWDM implements 26 RTL bitmap routines, six cancel-safe queue routines, four remove-lock operations and IRP reuse. Its software driver has a buffered control device, an attached filter and a PCI function-driver example with local PnP and power dispatch. Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open. Windows 98 First Edition and Second Edition already provide native WDM 1.00. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
+The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00, and Windows 98 FE also has a native WDM loader in `NTKERN.VXD`; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)").
 
-The NT backend loads a native x86 PE driver (`WINWDM.SYS`). The enhanced-mode backend links the same function-driver source into a Windows VxD (`WINWDM.386`). Windows 98 FE also has a native WDM loader in `NTKERN.VXD`. The current Win9x installer uses the VxD backend. Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement.
+Supported:
 
-Installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages; the source tree holds none. The source, build scripts and QEMU evidence are in [src](src/). The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md).
+- **WDM levels:** one kernel image per target, reporting WDM **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0**, chosen at setup (6.0 is the default). The floor a release must complete is WDM 1.0; the target is WDM 1.20, the level of Windows XP, with 1.10 first (maintainers: "1.20 (XP) target, 1.10 first (Recommended)"). A host reports a level only once that level is implemented on it
+- **Source library:** 26 RTL bitmap routines, six cancel-safe queue routines, four remove-lock operations and IRP reuse; a software driver with a buffered control device, an attached filter and a PCI function-driver example with local PnP and power dispatch
+- **NT backend:** a native x86 PE driver (`WINWDM.SYS`). **Enhanced-mode backend:** the same function-driver source linked into a Windows VxD (`WINWDM.386`); the current Win9x installer uses the VxD backend
+- **WDM driver host on NT 3.1 to 4.0:** `WDMHOST.SYS` with its own PortCls and Kernel Streaming, `HOSTCTL.EXE` and the WinMM wave driver `WDMWAVE.DLL`; and hosted USB drivers through WINUSB's NT driver
+- **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
+- **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 3.51 with Program Manager) and `DESKTOP` (Windows 95, 98 FE and NT 4.0 with Explorer)
 
-## Install
+Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
-There is no installation disk. The kit comes from a release archive or from a build, never from the source tree. Copy the folder for the Windows guest, with everything in it, from the release archive's `bin/` (or from the `bin/` that a build stages, "Build on Linux") to the guest by any means, and run its installer there. The first column of the table names the folder. What each release held is recorded in [releases](releases/).
+This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
+
+**Contents:** [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
+
+## Installation
+
+There is no installation disk. The kit comes from a release archive or from a build, never from the source tree: installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages, and the source tree holds none. Copy the folder for the Windows guest, with everything in it, to the guest by any means, and run its installer there. What each release held is recorded in [releases](releases/).
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
@@ -20,83 +31,30 @@ There is no installation disk. The kit comes from a release archive or from a bu
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows 95, 98 FE or NT 4.0 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
 
-Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page. Setup installs one target-specific kernel image under the standard driver filename. Version 6.0 is the default. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. WINWDM Info queries the active kernel to display the selection.
+Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 6.0 is the default. Setup installs one target-specific kernel image under the standard driver filename. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
 
-On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which runs NDIS 5 network drivers beside the system's own NDIS. It is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter in the system's network settings from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes.
+On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
 
-The 1.x images use two devices with 64-byte extensions for the startup diagnostic and size probe IRPs to the attached stack. The 6.0 image exercises seven devices, a 5,000-byte extension and at least 12 IRP locations. The enhanced-mode 1.x builds reserve four data pages at startup. The 6.0 build reserves sixteen. All can grow the resident pool when the interrupt level permits. Each label identifies the chosen WINWDM target. Availability of individual DDIs and external driver support still depend on the implemented services.
+## Using it
 
-Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 3.x and 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
+WINWDM Info shows the active kernel's selection, with a **Refresh** button for another live request, and lists the drivers and the driver host's devices and log. To load an original x86 `.SYS` on native NT, open **WINWDM Info -> Drivers -> Load SYS**, or run `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"` (and `/unload`) with driver-management privileges. The registration is demand-start, and the image must be acceptable to that NT loader with its dependencies present. [docs/using/install.md](docs/using/install.md) has the details.
 
-### Loading a SYS on native NT
+Settings the host and the Windows 3.x host read are documented in [docs/using/wdmhost-keys.md](docs/using/wdmhost-keys.md) and [docs/using/win3x-driver-host.md](docs/using/win3x-driver-host.md). A Win32 program on Windows 95 reaches a hosted driver through [the VMM gateway](docs/using/vmm-gateway.md).
 
-Open **WINWDM Info -> Drivers -> Load SYS** and select the original x86 file. On NT 3.1, use the names shown by its FAT file picker. The Info application asks the Service Control Manager to start the driver from its existing path. The same operation is available as `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"`. **Unload SYS** and `/unload` use the same path. Run these commands with driver-management privileges. Each command returns the Windows error code to its caller.
+## The source interface
 
-The registration is demand-start. A driver without an unload entry can require a restart before its registration can be removed. The selected image must be acceptable to that NT loader and its dependencies must be present.
+The same PCI function-driver source builds for NT and VMM (`src/kernel/pci_device.c`, compiled into the NT and VMM images by `src/installer/build_msvc.py` with the rules of `src/mk`). The headers of the SDK, in `src/include`:
 
-## Source interface
+- `wdm_bitmap.h`: the 26 RTL bitmap routines; link the x86 COFF archive for your backend or compile `src/kernel/bitmap.c` into the driver
+- `wdm_csq.h`: the six cancel-safe queue routines (`IoCsqInitialize`, `IoCsqInitializeEx`, `IoCsqInsertIrp`, `IoCsqInsertIrpEx`, `IoCsqRemoveIrp`, `IoCsqRemoveNextIrp`); link `bin/winwdm.lib` for a native NT driver or `bin/winwdm-vmm.lib` for the VMM backend
+- `wdm_remove_lock.h` and `wdm_irp.h`: the four remove-lock operations and `IoReuseIrp`
+- `wdm_scsi.h`, `wdm_dma.h` and `wdm_interrupt.h`: native NT SCSI miniports (`WkScsiPortInitialize`), common-buffer DMA (`WkDmaAllocateCommonBuffer`) and line interrupts (`IoConnectInterruptEx`); scatter/gather DMA and the general `IoGetDmaAdapter` interface remain open
 
-The same PCI function-driver source builds for NT and VMM. It shows device-start and power requests, a removal lock and I/O against an assigned resource. In the Makefile, `build/nt_pci_device.o` and `build/vxd_pci_device.o` compile this file with the appropriate declarations. The NT output is a native SYS. Enhanced-mode Windows uses the VxD output. [PCI function-driver example](src/kernel/pci_device.c) - [Build rules](src/Makefile)
+Optional x86 modules for native NT, for a system with no provider of the same name: `bin/AUDIO/PORTCLS.SYS`, `bin/AUDIO/KS.SYS` and `bin/USB/USBD.SYS` (experimental). The full interface, each routine's contract and what remains unsupported: [docs/using/source-interface.md](docs/using/source-interface.md).
 
-`src/include/wdm_bitmap.h` maps the following WDM names to the kit's statically linked symbols. Define `WK_NATIVE_TYPES` before including the header in a WDM driver to use the DDK's type declarations. Link the x86 COFF archive for your backend, or compile `src/kernel/bitmap.c` into the driver. Keep the bitmap buffer DWORD-aligned and supply in-range indices to the update and count operations.
+## The WDM driver host on native NT
 
-| Operation | Available functions |
-| --- | --- |
-| Initialize, read and modify | RtlInitializeBitMap, RtlTestBit, RtlSetBit, RtlClearBit, RtlSetBits, RtlClearBits, RtlSetAllBits, RtlClearAllBits |
-| Test and count ranges | RtlAreBitsSet, RtlAreBitsClear, RtlNumberOfSetBits, RtlNumberOfClearBits, RtlNumberOfSetBitsInRange, RtlNumberOfClearBitsInRange |
-| Locate and claim bits | RtlFindSetBits, RtlFindClearBits, RtlFindClearBitsAndSet, RtlFindSetBitsAndClear |
-| Enumerate clear runs | RtlFindNextForwardRunClear, RtlFindLastBackwardRunClear, RtlFindFirstRunClear, RtlFindLongestRunClear, RtlFindClearRuns |
-| Scan integers | RtlFindLeastSignificantBit, RtlFindMostSignificantBit, RtlNumberOfSetBitsUlongPtr |
-
-Include `src/include/wdm_csq.h` after the DDK declarations. Link `bin/winwdm.lib` for a native NT driver or `bin/winwdm-vmm.lib` for the enhanced-mode VMM backend. The two archives provide the same 37 source-level routines using their host's synchronization primitives. The six queue routines are `IoCsqInitialize`, `IoCsqInitializeEx`, `IoCsqInsertIrp`, `IoCsqInsertIrpEx`, `IoCsqRemoveIrp` and `IoCsqRemoveNextIrp`. The queue uses the driver's locking callbacks. Cancellation and dequeue compete for ownership of each IRP.
-
-The software driver attaches an unnamed filter to its named base device. Both layers handle live I/O. The base sets one reply bit and the filter's completion routine sets the second bit while unwinding the IRP. The asynchronous path arms a cancel routine and returns `STATUS_PENDING`. NT completes requests on a system thread. The VMM completes them in a scheduled global event. The Win16 protected-mode API and the synchronous Win9x device-control entry point wait on a VMM semaphore for deferred work. NT also accepts overlapped I/O. The VMM backend uses locked system pages for variable-sized devices and extensions, per-request completion data and uncharged IRPs with 1 to 126 stack locations. On NT the I/O manager owns the underlying allocation. Include `wdm_remove_lock.h` for the four removal operations and `wdm_irp.h` for `IoReuseIrp`. Device removal closes admission to new I/O and waits for earlier requests to release their locks.
-
-### Native NT SCSI miniports
-
-Source-built x86 SCSI miniports can call `WkScsiPortInitialize` from DriverEntry. Include the NT DDK, `srb.h` and then `src/include/wdm_scsi.h`. Link `bin/winwdm.lib` and the platform SCSIPORT import library. The helper chooses a 64-byte descriptor for ISA, EISA, Micro Channel or internal adapters when their extended fields are unused. It retains the 76-byte layout for PCI matching, preserves an active adapter-control callback and passes unfamiliar descriptor sizes to the system unchanged. It leaves the caller's original descriptor intact.
-
-Existing vendor binaries continue to use the functions named in their import tables. [Microsoft miniport registration interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/srb/nf-srb-scsiportinitialize)
-
-### Native NT common-buffer DMA
-
-An x86 NT bus-master driver can obtain an adapter from the system HAL and pass it to `WkDmaAllocateCommonBuffer`. Include `ntddk.h` and `src/include/wdm_dma.h`, link `bin/winwdm.lib` and the HAL import library, and initialize a `WK_DMA_COMMON_BUFFER` to zero. Supply the transfer length, the highest bus address the hardware accepts and the cache setting. A successful allocation returns the CPU address and the device-visible logical address. The helper checks the full address range. Call at PASSIVE_LEVEL, stop device DMA before freeing, and release with `WkDmaFreeCommonBuffer`. The driver owns synchronization for its buffer.
-
-This interface supports source-built common-buffer users. Scatter/gather DMA and the general WDM `IoGetDmaAdapter` interface remain open. [DMA driver example](src/qa/edu_dma.c)
-
-### Native NT line interrupts
-
-Source-built x86 NT drivers can call `IoConnectInterruptEx` and `IoDisconnectInterruptEx` for a fully specified hardware interrupt. Include `src/include/wdm_interrupt.h` after the DDK and link `bin/winwdm.lib`. At PASSIVE_LEVEL, supply the device object, translated vector, IRQLs, affinity, sharing mode and resident interrupt service routine with `Version = CONNECT_FULLY_SPECIFIED`. Keep the service routine and its context resident until the device has stopped generating interrupts and disconnection completes. Other connection types return `STATUS_NOT_SUPPORTED` and the supported version.
-
-[Driver and source-level interface](src/kernel/interrupt.c)
-
-### PortCls on native NT
-
-The optional x86 driver `bin/AUDIO/PORTCLS.SYS` provides `PcGetTimeInterval`, `PcNewInterruptSync`, `PcNewResourceList` and `PcNewResourceSublist`. The resource objects copy raw and translated descriptors, preserve their association, and support bounded sublists.
-
-### Kernel Streaming on native NT
-
-The optional x86 module `bin/AUDIO/KS.SYS` implements seven static pin queries through `KsPinPropertyHandler` and three topology queries through `KsTopologyPropertyHandler`. A driver can query pin count, direction, communication type, category, interfaces, media and supported data ranges. The topology handler returns categories, node types and directed connections. Both handlers receive the captured property and system-mapped output from their caller. They report the required buffer size and leave IRP completion to the caller. Extended data ranges retain their format bytes and eight-byte alignment. Attribute lists, localized names and dynamic pin queries remain unsupported.
-
-`KsPinDataIntersection` matches a caller's ordered data ranges to the selected pin descriptor and invokes the minidriver's x86 callback. Attribute lists remain unsupported. [Microsoft KS intersection contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-kspindataintersection)
-
-The native `KsCreatePin` and `KsValidateConnectRequest` implementations open a pin relative to a filter handle and validate the interface, medium, communication type and format.
-
-General packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open. Use the optional class modules on a native NT test disk without an existing provider of the same name.
-
-### Native USB descriptor helpers
-
-`bin/USB/USBD.SYS` is an experimental x86 NT module for parsing USB configuration descriptors and constructing select-configuration requests. Setup leaves it in the optional USB directory of the distribution.
-
-## WDM driver host on native NT
-
-`WDMHOST.SYS` hosts unchanged WDM driver binaries on x86 NT 3.1 through 4.0. It maps each image itself, so NT 3.1's rejection of 32-byte section alignment (error 193) and missing kernel exports (error 127) no longer stop a driver before its entry point. Imports are linked against the running NTOSKRNL and HAL first. Names those kernels lack come from the host: WDM 1.10 kernel services (`IoGetDmaAdapter` with `DMA_OPERATIONS` and scatter/gather lists, `IoGetDeviceProperty`, `IoAttachDeviceToDeviceStack`, `IoAllocateDriverObjectExtension`, work items, `Po*`, periodic `KeSetTimerEx`, fast mutexes, `Kf*`/`Kef*` spin locks, `Interlocked*`, the Microsoft C 64-bit helpers and C runtime names). `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` imports resolve to the host's own implementations.
-
-The host gives each driver its own driver object and runs a small Plug and Play manager. It enumerates the PCI bus, creates a physical device object for every function whose ID matches the driver's INF, assigns raw and translated resources through the HAL (or the firmware BARs where NT 3.1 has no PCI bus handler), calls `AddDevice` and sends `IRP_MN_QUERY_CAPABILITIES`, `IRP_MN_START_DEVICE` and a system power IRP. The PDO answers the PCI bus driver's PnP and power requests, including `BUS_INTERFACE_STANDARD` and configuration space access. Device interfaces appear as `\\.\WDMIF<n>` links and are listed under the service's `Interfaces` key.
-
-The host's PortCls implements adapter initialization and registration (`PcInitializeAdapterDriver`, `PcAddAdapterDevice`, `PcRegisterSubdevice`, physical connections, adapter power management, registry keys, service groups, DMA channels, I/O timeouts, `PcDispatchIrp`, `PcCompleteIrp`, `PcForwardIrpSynchronous`, `PcGetDeviceProperty` and accepting DRM stubs) and the WavePci, WaveCyclic and Topology ports. Each subdevice is a KS filter with pin, topology and miniport automation properties, data intersection, pin creation, ordered state changes, `IOCTL_KS_WRITE_STREAM`/`READ_STREAM` packet queuing, WavePci mappings and the WaveCyclic buffer copy.
-
-Install with `HOSTCTL.EXE` from a directory that also holds `WDMHOST.SYS` (and `WDMWAVE.DLL` for WinMM programs):
+`WDMHOST.SYS` hosts unchanged WDM driver binaries on x86 NT 3.1 through 4.0. It maps each image itself, so NT 3.1's rejection of 32-byte section alignment (error 193) and missing kernel exports (error 127) no longer stop a driver before its entry point; names the kernels lack come from the host (WDM 1.10 kernel services, work items, `Po*`, fast mutexes, the C runtime helpers). It runs a small Plug and Play manager over the PCI bus, and its PortCls (WavePci, WaveCyclic and Topology ports) and Kernel Streaming objects serve audio drivers. Install with `HOSTCTL.EXE`:
 
 ```
 HOSTCTL install ICHAUD C:\DRIVERS\ICHAUD.SYS /inf C:\DRIVERS\WDMA_INT.INF
@@ -105,91 +63,58 @@ HOSTCTL wave install
 HOSTCTL boot
 ```
 
-`install` copies the host and the driver to `System32\Drivers`, creates the demand-start `WDMHOST` service, records the driver with the PCI hardware IDs of its INF and imports the INF's `HKR` settings (the install section's `AddReg`, its `.HW` section and the `AddReg` of every `AddInterface` line, preferring `.NTX86` and `.NT` sections). The host copies them to the device's driver and hardware keys and to its interfaces when it starts the device, so `IoOpenDeviceRegistryKey`, `PcNewRegistryKey` and interface names such as `FriendlyName` see the INF values. `/quirks N` sets the per-driver `PortQuirks` value (1 logs port writes, 2 writes bytes and words as read-modify-write DWORDs for QEMU's ES1370, 4 logs reads). `boot` changes the service to system start (`boot auto`: started by the Service Control Manager). `list` shows the registered interfaces, `play` and `record` render a test tone through or capture from the first PCM pin of the `Wave` filter, `kstest` exercises the KS clock, events, allocator and cancellation, and `log` prints the host's diagnostic log.
+`HOSTCTL wave install` registers `WDMWAVE.DLL` as a WinMM wave driver, so each render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device. With WINUSB's NT driver (`winusbnt.sys`, a separate package) installed, the host also gives a USB device whose ID a hosted driver's INF lists a USB physical device object and turns its URBs into WINUSB calls; not done are selective suspend, surprise removal of the stack and a fuller KS / AVStream layer. On Windows 95 and 98, `WINWDM.386` has a PE loader for WDM driver images whose first stage is in the test image only. Everything about the host, the commands and the loader: [docs/using/wdm-driver-host.md](docs/using/wdm-driver-host.md).
 
-### WinMM programs: WDMWAVE.DLL
+## Known limitations
 
-`HOSTCTL wave install` copies `WDMWAVE.DLL` to `System32` and registers it as a WinMM wave driver in the `[Drivers32]` section (NT 4.0: the first free `waveN` entry; NT 3.1, whose WinMM reads only `wave`, keeps the previous value in `wdmwave.prev` and restores it on `HOSTCTL wave remove`). Every render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device, named after the INF's interface `FriendlyName`. The driver converts the application's 8- or 16-bit mono or stereo PCM to the pin's format and rate, keeps eight 20 ms KS stream requests in flight, and supports loops, pause, restart, reset, positions and volume. The port reads the hardware position under its lock and continues writing at the hardware position after an underrun; WDMWAVE opens 16-bit stereo pins where offered and converts the client's format. Set `WDMWAVE_TRACE` to a file name to log stream events.
+- Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
+- The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
+- Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2. On Windows 3.x, `WINWDM.386` starts the WDM drivers named in `SYSTEM.INI` when Windows starts, but no program can open a hosted driver ([docs/using/win3x-driver-host.md](docs/using/win3x-driver-host.md)), and the `WK_IOCTL_LOAD` loader path has no Windows 3.1 client.
+- The NDIS 5.1 level, the WPA and WPA2 supplicant and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 are planned.
+- Known issues and field reports are in [docs/issues/](docs/issues/README.md); the parts not tried in release 1 are in [docs/testing/untested-release-1.md](docs/testing/untested-release-1.md); the release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
-The host's KS objects support `IOCTL_KS_ENABLE_EVENT`/`DISABLE_EVENT` (end of stream, looped-streaming positions, clock position and interval marks, and the events in miniport automation tables through `IPortEvents`), a clock (`KSNAME_Clock`) and a default allocator (`KSNAME_Allocator`) opened relative to a pin, `KSPROPSETID_Stream` allocator and master clock handles, capture through `IOCTL_KS_READ_STREAM` on WavePci and WaveCyclic pins, and cancel routines on queued stream requests (WavePci mappings are revoked from the miniport).
+## Building
 
-NT 3.1's `DRIVER_OBJECT` has 22 dispatch entries (up to `IRP_MJ_SET_SECURITY`); earlier host builds filled 28 and overwrote the next pool block, which stopped NT 3.1 intermittently right after `HOSTCTL start` and always when the host started at boot. The host now sizes the table from the object and gives its PCI device objects their own driver object with all 28 entries. `WDMWAVE.DLL` still starts a demand-start host the first time a program asks for wave devices.
-
-### USB drivers through WINUSB
-
-With WINUSB's NT driver (`winusbnt.sys`, a separate package) installed, the host registers as a client of its device interface. A USB device whose `USB\VID_xxxx&PID_yyyy` or `USB\Class_xx` a hosted driver's INF lists (`HOSTCTL install` now records USB IDs as well as PCI ones) gets a USB physical device object with usbhub-style hardware and compatible IDs, and the driver's stack is started on it. Its URBs (`IOCTL_INTERNAL_USB_SUBMIT_URB`) become WINUSB calls: device / configuration / string descriptors, `SELECT_CONFIGURATION` and `SELECT_INTERFACE` with pipe handles, standard, class and vendor requests, feature and status requests, `GET_CONFIGURATION` / `GET_INTERFACE` on endpoint 0 (from a worker when a URB comes above `PASSIVE_LEVEL`), bulk and interrupt transfers as asynchronous, cancellable submissions, `ABORT_PIPE`, `RESET_PIPE` and `GET_CURRENT_FRAME_NUMBER`; `IOCTL_INTERNAL_USB_GET_PORT_STATUS`, `RESET_PORT` and `CYCLE_PORT` are answered. Isochronous transfers (`URB_FUNCTION_ISOCH_TRANSFER`, up to 256 packets, started as soon as possible) go through WINUSB's `SubmitIso` (its client interface version 4) with each packet's length and status returned; with an older WINUSB they are refused. Not done: selective suspend, surprise removal of the stack (a removed device's URBs fail), and a fuller KS / AVStream layer that Microsoft's `usbaudio.sys` would need on top of the transfers. `HOSTCTL usb` lists WINUSB's devices and their INF matches.
-
-## WDM driver images on Windows 95 and 98 (first stage)
-
-`WINWDM.386` contains a PE loader for x86 WDM driver images. Its test path described here is built only into the test image `build/kitload/WINWDM.386`, which `build_msvc.py` builds ("Build on Linux"); `build/WINWDM.386`, the `W1xx.386` targets and so every release image answer `WK_IOCTL_LOAD` as an unknown control (design record 0029, section 8). Win32 programs reach the drivers the second stage hosts through the gateway of `docs/using/vmm-gateway.md`. With the test image, a Win32 program sends the bytes of a `.SYS` file with `DeviceIoControl` code `WK_IOCTL_LOAD` (`src/qa/load_client.c`, `LOADTEST.EXE file.sys [run]`); the VxD maps the image into locked system pages, relocates it, links its imports against the services of the VMM backend (I/O manager subset, pool, spin locks, interlocked operations, port I/O, stall, the Microsoft C 64-bit helpers) and lists every name it lacks. With nothing missing it runs `DriverEntry`, sends create, device control and close requests to the driver's first device and calls `DriverUnload`. Hosted PortCls drivers on Windows 95/98 and 3.1 still need PortCls/KS, DPCs, timers, events, PCI resources, VPICD interrupts, DMA adapters and a WinMM client on this backend; Windows 3.1 has no client for the loader yet.
-
-## PCI test device
-
-Attach QEMU's `pci-testdev` to the root PCI bus, then choose **PCI test** in WINWDM Info. The diagnostic finds PCI ID `1b36:0005`, reads its assigned I/O BAR, and supplies a translated port resource to the function driver in `src/kernel/pci_device.c`. The driver validates the device's test header and reads its counter after two writes. The legacy bus adapter sends start, stop, restart, remove and D3/D0 requests. The test checks that I/O is rejected while stopped, powered down, and after removal. Removal also waits for a protected asynchronous request to complete. These transitions belong to this device's private test bus. On a uniprocessor x86 PC whose NT HAL has no PCI bus handler, the explicit diagnostic reads PCI configuration mechanism 1 and restores the selector after each cycle. It translates the assigned I/O range through the PC's ISA port space. This path was exercised on Microsoft NT 3.1. [QEMU device specification](https://www.qemu.org/docs/master/specs/pci-testdev.html)
-
-The native QA executable `bin/KITCHK.EXE /pci=1.00` requires the named target and PCI result. Use `/pci` to accept any of the six targets. It records the active selection and writes `KITCHK.TXT` beside itself. On Win9x the VxD validates all return values internally. The Win32 caller receives a success code and zero output bytes. On NT the counter and filter bits are returned to the caller.
-
-## Build on Linux
-
-From the WINWDM directory in the provisioned cloud workspace, run `sh src/installer/cloud-build.sh` to rebuild the kit, verify the installer folders and stage the deliverables in `bin/`. Set `WDM_TOOLS` if the provisioned tool tree was moved.
-
-The kernel images (`WINWDM.SYS` and the `W1xx.SYS` targets, `WDMHOST.SYS`, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, the NDIS 5 miniport host `WKNDIS.SYS`, `WINWDM.386` and the `W1xx.386` targets) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script:
-
-```
-python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt class host tests selftest vmm ndis w32
-```
-
-With no group the script builds them all and, last, `w32`: every program that Open Watcom 2 builds (`--watcom`, `WATCOM` or `tools/watcom`), by the rules of `src/mk/gui.mk` and through `src/installer/build_gui.py` (the run time of `src/rt` in both word sizes; the Win32 programs of `gui.mk`, `HOSTCTL.EXE` and `WDMWAVE.DLL` among them; the Win16 `W16CHECK.EXE`; Setup, Info and Uninstall of `src/build/WIN3` (Win16) and of `src/build/NT3`, which `build_gui.py` writes beside the kernel images and, with no kernel images there, are not built), and copies `WKBUS.INF` and `WKFILT.INF` (from `src/qa`) and `RUN-LEVEL.TXT`, `RUN-NOTIFY.TXT` and `RUN-NOTIFY31.TXT` (from `docs/testing/reported-levels/run-level.txt` and `docs/testing/wdm-110-notify/run-notify.txt` and `run-notify31.txt`) into `src/build`, for the guest rounds.
-
-Each kit may be given instead by `WK_MSVC6`, `WK_W2KDDK`, `WK_NT4DDK`, `WK_NASM` and `WK_JWLINK`, and when neither is given the script looks in `tools/` (`MSVC600` or `msvc6`, `ntddk`, `nt4ddk`, `nasm/nasm.exe`, `jwlink/jwlink.exe`; `watcom` for Open Watcom 2's `WATCOM`), where a folder may be a link; a missing kit stops the script. The kits: MSVC 6.0 (`cl` 12.00.8804), the Windows 2000 DDK 5.00.2195, the Windows NT 4.0 DDK 4.00.1381, NASM 3.02 for Windows and JWlink 1.9beta 13 built for Windows with Open Watcom 2 from https://github.com/JWasm/JWlink at commit `0613199039ec83adab3a9422523eabb991b7131b`, with line 80 of `c/libr.c` changed from `unsigned long` to `size_t`; `docs/references/README.md` gives their hashes. The script writes the images into `src/build` under the names Make uses, the test image `src/build/kitload/WINWDM.386` among them; when Make runs on another host, copy that folder there before the next step. Make builds none of these images: a target that needs one that is missing stops with a message naming the script.
-
-The step that holds the Open Watcom programs to their import lists follows on the same Windows host, where the Open Watcom 2 kit is, since Make builds a Win16 program only where Open Watcom for Linux is installed: from the WINWDM directory,
-
-```
-python scripts/check-imports.py src/build/W16CHECK.EXE src/build/WIN3/SETUP.EXE src/build/WIN3/INFO.EXE src/build/WIN3/UNINST.EXE src/build/HOSTCTL.EXE src/build/KITCHK.EXE src/build/WAVETEST.EXE src/build/WDMWAVE.DLL src/build/NT3/SETUP.EXE src/build/NT3/INFO.EXE src/build/NT3/UNINST.EXE src/build/NT3/NTSVC.EXE
-```
-
-Every line must read `ok` and the last `0 failed`; a program over its list in `scripts/imports` stops the build (`scripts/imports/README.md` says how a list is drafted and when a row may be added). `make check` on the Linux host then reads the NE and LE images in the copied `src/build` again (`check-imports`), which needs no Open Watcom there.
-
-Then, on Linux, install GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC (for one compile-only check of the NDIS layouts), NASM, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
+The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, and the Windows 95 class library `WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script (`python src/installer/build_msvc.py`, with `--msvc`, `--w2kddk`, `--nt4ddk`, `--nasm`, `--jwlink` and `--watcom`, or the matching `WK_*` environment variables, `WATCOM` for Open Watcom 2, or `tools/`); the Win16 and Win32 programs are built with Open Watcom 2. The rest builds on Linux from the WINWDM directory in a provisioned cloud workspace:
 
 ```sh
-cd src
-make check
-make package build/KITCHK.EXE
-python3 qa/check_media.py
-python3 installer/release.py
+sh src/installer/cloud-build.sh
 ```
 
-`build/kitload/WINWDM.386` is the one image that answers `WK_IOCTL_LOAD`; `make kitload-check` reads the link maps `build_msvc.py` writes beside the images to show that no other VMM image carries it. Override `CC32` on the Make command line when the cross compiler lives outside the default. The version constants come from the Microsoft header. The kernel images are compiled against the Windows 2000 DDK's declarations, with this repository's own for what that DDK lacks. Intermediate build files appear under `src/build/`.
+rebuilds the kit, verifies the installer folders and stages the deliverables in `bin/`; by hand, from `src`, `make check`, `make package build/KITCHK.EXE`, `python3 qa/check_media.py` and `python3 installer/release.py`. Kits and tools: MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM, JWlink, Open Watcom 2, GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC, ANSI NSIS 3.11 and mtools. [docs/build.md](docs/build.md) has the full procedure, the i386 NSIS build, the PCI test device and the QEMU launcher (`src/qa/qemu_guest.py`); [docs/references/README.md](docs/references/README.md) gives the kits' hashes. The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md); operating system images and vendor driver packages are supplied separately by the tester.
 
-The bitmap library also has C linkage for C++ callers. When including the MinGW-w64 12 DDK in a C++ translation unit, define `__INTRINSIC_DEFINED_InterlockedBitTestAndSet` and `__INTRINSIC_DEFINED_InterlockedBitTestAndReset` on the compiler command line to avoid duplicate declarations in those headers. From the project directory run `python3 src/installer/release.py WINWDM-X86.zip` after the build to bundle the installers, library, source tree and test evidence.
+## Repository layout
 
-The i386 NSIS stub and plugins matter on a Pentium. Some packaged x86 ANSI builds emit CMOV instructions. On Linux with the NSIS 3.11 source, a MinGW-w64 cross compiler and SCons, apply `src/installer/nsis-i386.patch` in the NSIS source tree and run the following command.
-
-```sh
-scons -j4 NSIS_SCONS_GNU_ENVPATHHACK=1 SKIPUTILS=all SKIPMISC=all zlib nsDialogs System
+```
+src/kernel      The kernel library and its backends (NT and VMM images, PORTCLS, KS, USBD)
+src/include     The headers of the SDK and the private protocol with the programs
+src/host        WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0
+src/mmdrv       WDMWAVE.DLL, the WinMM wave driver
+src/ndis        The NDIS host and the translators
+src/gui         Setup, Info and Uninstall (Win16 and Win32)
+src/rt          The run time the programs link in place of Open Watcom's
+src/installer   The build's scripts, the NSIS installer and the release archive
+src/resources   Icons, the wizard bitmap and the resource script
+src/qa          Host tests, guest test programs, QEMU scripts, RESULTS.md and evidence
+src/Makefile, src/mk   The build, one fragment per part
+releases/       What each release held
+licenses/       The third-party notices of what the built files carry
+scripts/        The checks of this repository
+docs/           Roadmap, design records, test records, issues, provenance, references
+external/ tools/   Local reference mirrors and toolchains, made locally and git-ignored
+AGENTS.md       Maintainer and AI agent guide
 ```
 
-Copy the resulting ANSI zlib stub to `Stubs/zlib-x86-ansi` and the ANSI nsDialogs.dll and System.dll to `Plugins/x86-ansi/` in a private copy of the NSIS data tree. Set `NSISDIR` to that tree before running Make. [NSIS 3.11 source](https://deb.debian.org/debian/pool/main/n/nsis/nsis_3.11.orig.tar.gz) - [Open Watcom](https://github.com/open-watcom/open-watcom-v2/releases) - [JWlink](https://github.com/Baron-von-Riedesel/JWlink)
+## Documentation
 
-For NSIS 3.11 on a host without an i686 C++ cross compiler, put a wrapper named `i686-w64-mingw32-g++` that runs `i686-w64-mingw32-gcc` on PATH (the stubs and the two plugins are C), build the Linux `makensis` with `scons VERSION=3.11 SKIPSTUBS=all SKIPPLUGINS=all SKIPUTILS=all SKIPMISC=all SKIPDOC=all NSIS_CONFIG_CONST_DATA_PATH=no PREFIX=<tree> install-compiler`, the default stub with `scons zlib`, the ANSI stub and plugins with `UNICODE=no zlib nsDialogs System`, and the Modern UI resources with the `UIs` utility target. The data tree needs `Include`, `Contrib/Modern UI 2`, `Contrib/Graphics`, `Contrib/Language files`, `Contrib/UIs`, `Stubs/zlib-x86-ansi`, `Stubs/zlib-x86-unicode`, `Stubs/uninst` and `Plugins/x86-ansi`; set `NSISDIR` to it. The distributions in `bin/` were rebuilt this way with GCC 13 and MinGW-w64 11 headers, so their bytes differ from the v1.0 images. The folders and the Explorer installer also carry the WDM driver host (`HOST\WDMHOST.SYS`, `HOSTCTL.EXE`, `WDMWAVE.DLL`, `WAVETEST.EXE`); WINWDM Info shows the host's devices and log under **Drivers -> WDM driver host**.
+Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
 
-## QEMU
+## AI usage
 
-Use QEMU system emulation with an installed x86 OS image. The launcher creates a persistent qcow2 overlay for setup, restarts and uninstall. Pass the same overlay path on every launch. For a DOS-booted Win3 guest, supply the guest's boot floppy and its original CHS geometry when needed.
-
-```sh
-python3 src/qa/qemu_guest.py win95 win95-installed.img win95-test.qcow2 --pci-test
-python3 src/qa/qemu_guest.py win98fe win98FE_AHCI_test_1.vhd win98fe-test.qcow2 --pci-test --usb --headless
-python3 src/qa/qemu_guest.py win98fe win98FE_AHCI_test_1.vhd win98fe-test.qcow2 --pci-test --usb-audio playback.wav --headless
-python3 src/qa/qemu_guest.py win3 win31-installed.img win31-test.qcow2 --boot-floppy dos.img --chs 128 16 63
-```
-
-The launcher attaches a test floppy read-only to carry files into the guest: by default it makes one from the edition folder of the guest's system (`WIN3`, `NT3` or `DESKTOP`, `--edition` names another) in `src/build/`, beside the overlay, and `--media` names an image of your own. These images are test media and are not shipped. Add `--headless` to open the QEMU monitor in the terminal. Use `screendump screen.ppm` there to capture the guest and `quit` to close QEMU. The development archive contains the kit and its test evidence. Supply an OS disk for each guest. The [guest test matrix](src/qa/RESULTS.md) records which systems actually booted and which flows ran.
-
-For USB audio on Windows 98 FE, copy `bin/FEAUDIO/QEMUAUD.INF` into the guest's Windows INF directory before attaching QEMU's USB audio device. This optional file matches VID 46F4 and PID 0002 to the audio class driver on the original FE media. Supply that media if Windows asks for files. Boot with `--usb-audio playback.wav` using a new WAV filename for each run. To repeat the measurement, build `build/W9DEVS.EXE` and `build/ICHWAVE.EXE`, run each with `/usb` in the guest, close QEMU and run `python3 src/qa/ich_wave_capture.py playback.wav` on the host. [Guest report, binary checks and recording measurements](src/qa/evidence/win98fe-usb-audio.txt)
+This project is developed with substantial help from AI coding agents, under the guidance in [AGENTS.md](AGENTS.md). The maintainers direct the work and approve what goes in.
 
 ## License
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Original WINWDM source and artwork are under the GNU General Public License version 2 or (at your option) any later version, SPDX `GPL-2.0-or-later`; the licence's text is in [LICENSE](LICENSE). The documentation is under the Creative Commons Attribution 4.0 International License, SPDX `CC-BY-4.0`, as [LICENSE-docs.md](LICENSE-docs.md) says. The Windows applications are built with Open Watcom's compilers and linker and link none of its library. Its source is available from the [Open Watcom project](https://github.com/open-watcom/open-watcom-v2). The Explorer installer includes the NSIS zlib stub and plugins compiled for i386. The build uses MinGW-w64 DDK declarations. Their licensing and attribution notices are in [licenses](licenses/). Windows guest screenshots document interoperability. Operating system images and vendor driver packages are supplied separately by the tester.
+
+Third-party notices and what was taken from other projects are recorded in [docs/legal-provenance.md](docs/legal-provenance.md). No framework file of Windows is copied: `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` here are this project's own code with the framework's names and exports.
