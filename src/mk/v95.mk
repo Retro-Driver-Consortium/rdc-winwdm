@@ -36,7 +36,7 @@ kitload-check: $(VMM_IMAGES) build/kitload/WINWDM.386
 	@echo "kitload-check: no release VMM image holds WkVxdLoad; build/kitload/WINWDM.386 does"
 # pldrprobe-check: the same for the probe of design record 0039, step 0.
 pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
-	for m in $(VMM_IMAGES:.386=.map); do if grep -qw _WkPeldrProbe $$m; then echo "$$m holds WkPeldrProbe"; exit 1; fi; done
+	for m in $(VMM_IMAGES:.386=.map); do grep -qw _WkPeldrProbe "$$m"; status=$$?; case $$status in 1) ;; 0) echo "$$m holds WkPeldrProbe"; exit 1 ;; *) echo "$$m could not be checked (grep status $$status)"; exit 1 ;; esac; done
 	grep -qw _WkPeldrProbe build/pldrprobe/WINWDM.map
 	@echo "pldrprobe-check: no release VMM image holds WkPeldrProbe; build/pldrprobe/WINWDM.386 does"
 
@@ -44,7 +44,7 @@ pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
 CHECK_TESTS += $(VMM2_TESTS)
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
-CHECK_SELFTESTS += installer/coff_res.py
+CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 # The worker's event, cancel and lock glue (kernel/vxd_worker.c), over the
