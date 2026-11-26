@@ -13,7 +13,7 @@ NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDI
     ndis/oemsetup.inf ndis/wkndis95.inf
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
-    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE \
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
     $(NDIS_PACKAGE)
 	python3 installer/build_gui.py --ndis
 	mkdir -p build/DESKTOP

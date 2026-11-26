@@ -17,7 +17,7 @@ files = {"WIN3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "WINWDM.386"],
 for stem in TARGETS:
     files["WIN3"].append(stem + ".386")
     files["NT3"].append(stem + ".SYS")
-host = {"WDMHOST.SYS": 1, "HOSTCTL.EXE": 3, "WDMWAVE.DLL": 2, "WAVETEST.EXE": 3}
+host = {"WDMHOST.SYS": 1, "HOSTCTL.EXE": 3, "WDMWAVE.DLL": 2, "WAVETEST.EXE": 3, "STREAM.SYS": 1}
 
 
 def require(ok, message):
@@ -63,7 +63,7 @@ for name, subsystem in host.items():
     require(struct.unpack_from("<H", data, opt + 68)[0] == subsystem, name + " subsystem")
     shipped["HOST/" + name] = data
     count += 1
-require(count == 23, "expected 23 executable files, found %d" % count)
+require(count == 24, "expected 24 executable files, found %d" % count)
 
 for name in ("kit.ico", "remove.ico"):
     data = (root / "resources" / name).read_bytes()
@@ -83,4 +83,4 @@ if len(sys.argv) > 1:
         for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
     print("PASS: the archive holds all %d files of the three editions and the host, and the text beside them." % len(shipped))
-print("PASS: all twenty-three executable files of the three edition folders and the host are built, loader headers and 16-color icons.")
+print("PASS: all twenty-four executable files of the three edition folders and the host are built, loader headers and 16-color icons.")

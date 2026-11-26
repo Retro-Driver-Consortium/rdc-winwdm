@@ -54,6 +54,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include "hostctl_lib.h"
 
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST"
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -508,6 +509,85 @@ static void importInf(const char *inf, const char *name)
     infText = NULL;
 }
 
+/* The file operations of hostctl_lib.h on the real disk. */
+static int diskMakeTemp(void *context, const char *folder, char *out)
+{
+    (void)context;
+    return GetTempFileName(folder, "STR", 0, out) != 0;     /* creates the file, so the name is ours alone */
+}
+
+static int diskExists(void *context, const char *path)
+{
+    (void)context;
+    return GetFileAttributes(path) != 0xFFFFFFFF;
+}
+
+static int diskCopy(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return CopyFile(from, to, FALSE) != 0;
+}
+
+static int diskMoveNew(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return MoveFile(from, to) != 0;         /* no MOVEFILE_REPLACE_EXISTING: it fails when TO exists */
+}
+
+static int diskWritable(void *context, const char *path)
+{
+    (void)context;
+    return SetFileAttributes(path, FILE_ATTRIBUTE_NORMAL) != 0;     /* CopyFile keeps a read-only source's attribute */
+}
+
+static int diskRemove(void *context, const char *path)
+{
+    (void)context;
+    return DeleteFile(path) != 0;
+}
+
+/* Whether the driver file imports MODULE; 0 when it cannot be read or is no PE image. */
+static int fileImports(const char *file, const char *module)
+{
+    HANDLE h = CreateFile(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size, got = 0;
+    unsigned char *data;
+    int result = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    size = GetFileSize(h, NULL);
+    if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
+        if (ReadFile(h, data, size, &got, NULL) && got == size) result = HcImportsModule(data, size, module) == 1;
+        free(data);
+    }
+    CloseHandle(h);
+    return result;
+}
+
+/* A driver that imports stream.sys needs it in System32\Drivers, where the
+ * host's loader looks (design record 0033, section 3.9, question 327): put
+ * the STREAM.SYS beside HOSTCTL.EXE there when none is, and never over one
+ * that is. */
+static void placeStreamLibrary(const char *driverFile)
+{
+    static const HcFiles disk = {NULL, diskMakeTemp, diskExists, diskCopy, diskMoveNew, diskWritable, diskRemove};
+    char drivers[MAX_PATH], here[MAX_PATH], stray[HC_PATH_CAP];
+    int result;
+    if (!fileImports(driverFile, "stream.sys")) return;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 20)) return;
+    strcat(drivers, "\\drivers");
+    if (!GetModuleFileName(NULL, here, MAX_PATH) || !strrchr(here, '\\')) return;
+    *strrchr(here, '\\') = 0;
+    result = HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray);
+    switch (result) {
+    case HC_PLACED: printf("placed %s in %s\n", HC_STREAM_NAME, drivers); break;
+    case HC_PRESENT: printf("%s is already in %s and is left as it is\n", HC_STREAM_NAME, drivers); break;
+    case HC_NO_SOURCE: printf("the driver imports stream.sys; %s is not beside HOSTCTL.EXE and not in %s, copy it there\n",
+                              HC_STREAM_NAME, drivers); break;
+    default: printf("%s could not be placed in %s, error %lu\n", HC_STREAM_NAME, drivers, GetLastError()); break;
+    }
+    if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
+}
+
 static int install(int argc, char **argv)
 {
     SC_HANDLE scm, svc;
@@ -540,6 +620,7 @@ static int install(int argc, char **argv)
         strcat(target, "\\drivers\\");
         strcat(target, base);
         if (stricmp(full, target) && !CopyFile(full, target, FALSE)) return fail("copy driver");
+        placeStreamLibrary(full);
         sprintf(image, "\\SystemRoot\\System32\\drivers\\%s", base);
     }
     multi[0] = multi[1] = 0;

@@ -39,6 +39,7 @@ W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
 package: rt
 CHECK_SELFTESTS += installer/check_rt.py
+CHECK_SELFTESTS += installer/check_release.py
 CHECK_TESTS += build/rt_test
 
 # Every program of the package and of this fragment read by check_rt.py.
@@ -161,7 +162,11 @@ build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c | build
+CHECK_TESTS += build/hostctl_test
+build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl.c | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
+
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 

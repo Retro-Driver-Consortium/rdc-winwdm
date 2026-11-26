@@ -33,7 +33,7 @@ outputs.append(Path("AUDIO/PORTCLS.SYS"))
 outputs.append(Path("AUDIO/KS.SYS"))
 outputs.append(Path("USB/USBD.SYS"))
 outputs.append(Path("FEAUDIO/QEMUAUD.INF"))
-outputs += [Path("HOST") / name for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE")]
+outputs += [Path("HOST") / name for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE", "STREAM.SYS")]
 
 # DISK.TXT is the text beside the edition folders: copy a folder to the machine, run its SETUP.EXE.
 outputs.append(Path("README.TXT"))
