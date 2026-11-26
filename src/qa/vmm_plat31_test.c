@@ -99,7 +99,8 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
 
 /* The registry of VMM 4.x: a fixed answer per service, to tell routes apart. */
 /* regMode: 0 the distinct answers above, 1 success, 2 the key is not there, 3 the key is there and
- * deleting its value fails, 4 the key is there and the value is not. */
+     * deleting its value fails, 4 the key is there and the value is not, 5 the key is made and setting
+     * its value fails. */
 static int regMode;
 static char regPath[96], regValue[32];
 static ULONG regType, regData, regBytes;
@@ -113,7 +114,7 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
     (void)key; called("RegCreateKey"); *result = 0x96;
     strncpy(regPath, subkey, sizeof(regPath) - 1);
-    return regMode == 1 ? 0 : 1002;
+    return regMode == 1 || regMode == 5 ? 0 : 1002;
 }
 LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
@@ -393,7 +394,22 @@ static void caps(void)
     WkPlat31PublishCaps();
     CHECK(callsOf("RegCreateKey") == 3);
     WkPlat31Exit();
-    /* The value is refused: logged, asked again. */
+    /* The value is refused, the key made and closed: logged, asked again, and given once it is taken. */
+    regMode = 5; capNdisText = "5.0";
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 1 && callsOf("RegSetValueEx") == 1 && callsOf("RegCloseKey") == 1 && logged == 1);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 2 && callsOf("RegCloseKey") == 2 && logged == 2);
+    regMode = 1;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 3 && logged == 2);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 3);
+    WkPlat31Exit();
+    /* Neither the key nor the value is taken: logged, asked again. */
     regMode = 0;
     WkPlat31TestReset();
     CHECK(WkPlat31Start() == WK_PLATFORM_95);

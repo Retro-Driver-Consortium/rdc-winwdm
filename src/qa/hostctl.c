@@ -694,18 +694,26 @@ static int maxLevel(int argc, char **argv)
     LONG result;
     DWORD kind, level = 0, type, bytes, data;
     if (argc == 2) {
-        if (RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) { printf("maxlevel: the host's key is not there\n"); return 1; }
+        int failed = 0;
+        if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
+            printf("maxlevel: the host's key could not be opened, error %ld\n", result);
+            return 1;
+        }
         for (kind = 0; kind < 2; ++kind) {
+            DWORD above = kind == 0 ? 0x110 : 0x500;
             bytes = 4;
             data = 0;
             result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
             if (result == ERROR_FILE_NOT_FOUND) printf("%s: no maximum (the default)\n", kinds[kind]);
-            else if (result != ERROR_SUCCESS || type != REG_DWORD || bytes != 4) printf("%s: %s is not a level; it is ignored\n", kinds[kind], values[kind]);
-            else printf("%s: maximum %s%s\n", kinds[kind], maxName(kind, data),
-                        !strcmp(maxName(kind, data), "not a level") ? " (ignored)" : "");
+            else if (result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && (type != REG_DWORD || bytes != 4)))
+                printf("%s: %s is not a REG_DWORD level; it is ignored\n", kinds[kind], values[kind]);
+            else if (result != ERROR_SUCCESS) { printf("%s: %s could not be read, error %ld\n", kinds[kind], values[kind], result); failed = 1; }
+            else if (!strcmp(maxName(kind, data), "not a level")) printf("%s: %s is %lX, which is not a level; it is ignored\n", kinds[kind], values[kind], data);
+            else if (data > above) printf("%s: set to %s, above what is reported; it is ignored\n", kinds[kind], maxName(kind, data));
+            else printf("%s: maximum %s\n", kinds[kind], maxName(kind, data));
         }
         RegCloseKey(h);
-        return 0;
+        return failed;
     }
     if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
     kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;

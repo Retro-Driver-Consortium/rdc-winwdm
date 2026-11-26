@@ -189,6 +189,11 @@ unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE 
  * 5.0 is 0x500, 5.1 is 0x501. A host reports a level only once implemented
  * (AGENTS.md, "Purpose"); the lane that adds 5.1 raises this. */
 #define WKN_NDIS_IMPLEMENTED 0x500u
+/* The highest version a miniport may register, which is the level reported (NdisGetVersion's) until
+ * a level is taken in part: the lane that takes 5.1 characteristics while NdisGetVersion still
+ * answers 5.0 raises this to 0x501 and leaves WKN_NDIS_IMPLEMENTED at 0x500. NdisMaxLevel lowers
+ * each of the two (WkVerCapApply), so that a cap of 5.0 makes registration refuse 5.1. */
+#define WKN_NDIS_ACCEPTED WKN_NDIS_IMPLEMENTED
 
 /* The registration check with the maximum reported level (record 0006, section
  * 13): what WkNdisCheckCharacteristics answers, and a version above reported

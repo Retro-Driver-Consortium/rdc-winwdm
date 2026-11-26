@@ -2984,6 +2984,7 @@ static void sOtherNames(void *x)
  * starts from what is implemented. */
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path);
 unsigned WkNdisReported(void);
+unsigned WkNdisAccepted(void);
 static void sMaxLevel(void *x)
 {
     static const char hostPath[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
@@ -2999,7 +3000,8 @@ static void sMaxLevel(void *x)
     RtlInitUnicodeString(&other, otherPathW);
     kern_host_key(hostPath);
     /* No value: what is implemented, and nothing said. */
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
+          WkNdisAccepted() == WKN_NDIS_ACCEPTED);
     KCHECK(kern_logged("NdisMaxLevel") == 0);
     /* 5.0: the level implemented, so nothing to lower and nothing said. */
     v = 0x500;

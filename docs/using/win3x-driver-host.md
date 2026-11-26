@@ -12,7 +12,7 @@ It does not make a USB device usable by Windows 3.x or its programs: nothing in 
 
 ## The settings
 
-`WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`). Every line of `[WINWDM]` has the name `Entry` and the form
+`WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`). Every line of `[WINWDM]` that gives a device or a driver its settings has the name `Entry` and the form
 
 `Entry=<key path>\<value name>=<type>:<data>`
 

@@ -97,8 +97,11 @@ static void startOnce(void)
  * value that is no NDIS level, or above the level implemented, is ignored
  * and logged. */
 static unsigned reportedLevel = WKN_NDIS_IMPLEMENTED;
+static unsigned acceptedLevel = WKN_NDIS_ACCEPTED;
 
 unsigned WkNdisReported(void) { return reportedLevel; }
+/* The highest version NdisMRegisterMiniport takes: WKN_NDIS_ACCEPTED lowered by the setting. */
+unsigned WkNdisAccepted(void) { return acceptedLevel; }
 
 /* 1 and *value for a REG_DWORD, 0 when the value is not there, -1 when it is of another type. */
 static int readDword(HANDLE key, PCWSTR text, ULONG *value)
@@ -122,10 +125,11 @@ static void readCap(PUNICODE_STRING path)
     OBJECT_ATTRIBUTES oa;
     HANDLE key;
     ULONG value = 0, ignore = 0;
-    unsigned notes;
+    unsigned notes, unused;
     int found;
     BOOLEAN have;
     reportedLevel = WKN_NDIS_IMPLEMENTED;
+    acceptedLevel = WKN_NDIS_ACCEPTED;
     if (!path || !path->Buffer) return;
     InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_ALL_ACCESS, &oa))) return;
@@ -137,13 +141,14 @@ static void readCap(PUNICODE_STRING path)
         have = FALSE;
     }
     ZwClose(key);
-    reportedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_IMPLEMENTED, have, value, &notes);
+    reportedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_IMPLEMENTED, have, value, &unused);
+    acceptedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_ACCEPTED, have, value, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) DbgPrint("wkndis: NdisMaxLevel %lx is not 5.0 or 5.1, ignored\n", value);
     if (notes & WKVC_NOTE_ABOVE)
         DbgPrint("wkndis: NdisMaxLevel %s is above the NDIS level implemented (%s), ignored\n",
-                 WkVerCapName(WKVC_NDIS, value), WkVerCapName(WKVC_NDIS, WKN_NDIS_IMPLEMENTED));
+                 WkVerCapName(WKVC_NDIS, value), WkVerCapName(WKVC_NDIS, WKN_NDIS_ACCEPTED));
     if (notes & WKVC_NOTE_LOWERED)
-        DbgPrint("wkndis: maximum reported NDIS level %s (NdisMaxLevel)\n", WkVerCapName(WKVC_NDIS, reportedLevel));
+        DbgPrint("wkndis: maximum reported NDIS level %s (NdisMaxLevel)\n", WkVerCapName(WKVC_NDIS, acceptedLevel));
 }
 
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
@@ -2328,7 +2333,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     WKN_STATUS s;
     ULONG i;
     if (!d || !chars) return WKN_FAILURE;
-    s = WkNdisCheckCharacteristicsCapped(chars->MajorNdisVersion, chars->MinorNdisVersion, length, reportedLevel);
+    s = WkNdisCheckCharacteristicsCapped(chars->MajorNdisVersion, chars->MinorNdisVersion, length, acceptedLevel);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis: NDIS %u.%u characteristics (%u bytes) refused (%08lx)\n",
             chars->MajorNdisVersion, chars->MinorNdisVersion, length, s);
