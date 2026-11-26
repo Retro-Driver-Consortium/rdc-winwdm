@@ -1,0 +1,35 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# wpa.mk - the WPA and WPA2 supplicant (design record 0036; roadmap task 6.9).
+# wpa_supplicant 2.11's files arrived unchanged but for CRLF line endings in
+# wpa/upstream (docs/legal-provenance.md, "The supplicant"); they are built
+# with the defines of their own internal crypto and with the host compiler's
+# warnings, not as errors, since they are third-party code kept as it came.
+
+WPA_UP = wpa/upstream/src
+WPA_DEFS = -DCONFIG_CRYPTO_INTERNAL -DINTERNAL_SHA1 -DINTERNAL_MD5 -DINTERNAL_AES
+WPA_INC = -I$(WPA_UP) -I$(WPA_UP)/utils
+# The test includes the upstream headers as a system's, so that their own
+# unused parameters are not this repository's warnings.
+WPA_SYSINC = -isystem $(WPA_UP) -isystem $(WPA_UP)/utils
+
+# The crypto the supplicant needs for WPA-PSK and WPA2-PSK (record 0036,
+# section 3.9), and the utilities it rests on.
+WPA_CRYPTO = $(WPA_UP)/crypto/sha1.c $(WPA_UP)/crypto/sha1-internal.c \
+	$(WPA_UP)/crypto/sha1-pbkdf2.c $(WPA_UP)/crypto/sha1-prf.c \
+	$(WPA_UP)/crypto/md5.c $(WPA_UP)/crypto/md5-internal.c $(WPA_UP)/crypto/rc4.c \
+	$(WPA_UP)/crypto/aes-internal.c $(WPA_UP)/crypto/aes-internal-dec.c \
+	$(WPA_UP)/crypto/aes-unwrap.c
+WPA_UTILS_HOST = $(WPA_UP)/utils/common.c $(WPA_UP)/utils/wpa_debug.c $(WPA_UP)/utils/os_unix.c
+
+CHECK_TESTS += build/wpa_crypto_test
+build/wpa_crypto_test: qa/wpa_crypto_test.c $(WPA_CRYPTO) $(WPA_UTILS_HOST) | build
+	$(CC) $(WPA_DEFS) $(WPA_SYSINC) -std=gnu99 -O2 -Wall -Wextra -Werror -c qa/wpa_crypto_test.c -o build/wpa_crypto_test.o
+	$(CC) $(WPA_DEFS) $(WPA_INC) -std=gnu99 -O2 -w $(WPA_CRYPTO) $(WPA_UTILS_HOST) build/wpa_crypto_test.o -o $@
+
+# The altered copies of the crypto (qa/wpa_crypto_alter.py), each shown to fail
+# the test above; run by hand or by the batch, as the other altered copies are.
+.PHONY: wpa-alter
+wpa-alter:
+	python3 qa/wpa_crypto_alter.py

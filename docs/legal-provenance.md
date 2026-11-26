@@ -122,7 +122,44 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 
 ## The supplicant
 
-Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18). Nothing has come in yet. Design record 0036 read wpa_supplicant 2.11's release archive (`wpa_supplicant-2.11.tar.gz`, https://w1.fi/releases/, SHA-256 `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a`; its `README` states the BSD licence of three clauses) for facts only, and proposes which of its files come in and how (its questions 393 and 396).
+Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18).
+
+**What has come in** (design record 0036, questions 393 and 396): from wpa_supplicant 2.11's release archive, `wpa_supplicant-2.11.tar.gz`, https://w1.fi/releases/wpa_supplicant-2.11.tar.gz, SHA-256 `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a`, the 30 files below, under `src/wpa/upstream` at their paths in the archive's `wpa_supplicant-2.11` folder, unchanged but for their line endings, made CRLF by this repository's text rule: its `README`, whose "License" section states the BSD licence of three clauses, and its `COPYING`, which says the project "has chosen to use only the BSD license option for future distribution"; the internal crypto the supplicant needs for WPA-PSK and WPA2-PSK; and the utilities that crypto is built with, `os_unix.c` among them for the build host's tests only. Each source file keeps its own notice, "This software may be distributed under the terms of the BSD license. See README for more details.", with its copyright lines, as it came; `src/crypto/aes-internal.c` keeps its notice of the public-domain Rijndael code it was made from, by Vincent Rijmen, Antoon Bosselaers and Paulo Barreto, a date of that notice among it. `src/crypto/crypto.h` holds three UTF-8 en dashes in comments and is named in `scripts/check-text.py`'s exceptions. No file is changed; what the port writes is this repository's own, under `src/wpa`. They are built only by the host test `src/qa/wpa_crypto_test.c` so far; when a shipped image carries them, `licenses/` gains wpa_supplicant's notice.
+
+| File under `src/wpa/upstream` | SHA-256 in the archive | SHA-256 in the working tree (CRLF) | Bytes |
+|---|---|---|---|
+| `README` | `f1b5992bbdd015c3ccb7faaadd62ef58ed821e15b9329bf2ceb27511ccc3f562` | `1bb063c6474e4fbae41d8a358cc101bfd701b75a86bf033843fc2cb955841be4` | 2351 |
+| `COPYING` | `a87ac4e333d0f120408a9d814e40c3672cd27f365af89b4f2f6631f7a9338953` | `8c6f3a27cc3025636eb8f3019a3204953c74bb2a8dcab8fb89c0d63bf8b0e6f5` | 965 |
+| `src/common/ieee802_11_defs.h` | `b26d4cbcf627600ffdb38cb3c57ea195f4bed45f5abecf856f5ab602338f0721` | `c7cb23ede5efa1430115651c7eb8205ebc950f95043f1272e767805cfe4d272f` | 104685 |
+| `src/crypto/aes-internal-dec.c` | `cca1e63146f2b14f96aae6f7f0ec66fd180057585d950f78e339d200ff0de8bd` | `746b9c7ac3592e749b1f4facb44b23a402a84f9da1c3d84dbe80d9665800d2ff` | 3724 |
+| `src/crypto/aes-internal.c` | `9d5cd189f3564db33386c154a1312247396c2c687798121f6ff255322bcbcbb8` | `15420fed17e408c90e47e39ce7814b54930d693c52be4c634c296e6437d60342` | 42221 |
+| `src/crypto/aes-unwrap.c` | `3df86f1b5573998a49e09bcad1b5b6ccccefb86811160aad5b4659f85b2b3202` | `60725311bea6dee3bb94f38b839a254f3db179e2f55a46cdfab9b7035a70a46e` | 1818 |
+| `src/crypto/aes.h` | `710da4b2754b07e970e11947f6b59a9737fc2c4d675009e5ac8c96ce79d5c491` | `043b6cda3274fda305a9418cff282aba9fbbc393a14ab9f02a7c139dbfe4ec4b` | 548 |
+| `src/crypto/aes_i.h` | `8d0a22c836de2303ea5d5c1918ff5310cb37c7c0ad57b16113bfab4a982e52d6` | `7017df8472b080328046ddbef863250d872198fd1fe676d8e6d6c71b0ff9c1ab` | 4258 |
+| `src/crypto/aes_wrap.h` | `b8db43cb468039b0fe8dc25fa4c82473eeb490a5f87257c57fabb0a17641ea8e` | `09300cedaa31285edbf592a163a1818ba60a2fda0b399cdd6d070f33e44308a0` | 2975 |
+| `src/crypto/crypto.h` | `799f16a0c9e1858b0fd81b0c365990f0990b9ec167f860f1928ab1245d756101` | `7886fe0e44a56787ccff4b36ce9dd63a131a11102e31cdcbb2ab73b294e1f70d` | 45807 |
+| `src/crypto/md5-internal.c` | `0cddc78a4a108828a3ee724bc5aeb50d79d3ddcab07baa6c90c4936793ca89c2` | `bd61416eb4fcd59e14929c4d962e4fbd2b45f1c076125080a27c237c996f078e` | 8999 |
+| `src/crypto/md5.c` | `d797bec0545da21ef59ad4321f123723f69536528c873b60171b9c597450aecc` | `806543c8a882bf25a11e948d4f0076ced174f41027368f7ef44d453f00fe40fc` | 2705 |
+| `src/crypto/md5.h` | `be69fe50179b8a19ff2f9215e1fa19779c5e5cafd670ce0c16ffc7480f66cce8` | `78ae913d22ef5874df92385612ca8a2bc2e403641c96eb3cf9d581f64870074a` | 505 |
+| `src/crypto/md5_i.h` | `e1c2be601c934351bdcd0fdb774016d138dc42eb46d3ba21f479ad368836e2f4` | `fa616bd5d9c7dff409f378720749f859015bef5cbd5143919245314baef18a09` | 516 |
+| `src/crypto/rc4.c` | `f73882ee60b7c296d609dd3d57d62c71d5cfb3b1a414f89acf8b19d83098f892` | `a3f7ea21d69e5a12fb5c098f4a8ca931d8d735c61e91885144dffdc4ecd3844f` | 1009 |
+| `src/crypto/sha1-internal.c` | `5907d5f9ca7a5d26804d106f14e2bea84fc8e6c10a7b1aa09bab33dd4627a237` | `503a25e90d34ab365ffdade74ea2a7fdff140b8bf6beed4ef47cf850adb99d0f` | 9144 |
+| `src/crypto/sha1-pbkdf2.c` | `f826d1c54d71354b85153f87dac8e312b20b04fe172e2f23d3121e570a1c1693` | `fab325871d9f49ad99e2d74cd6ae759c4f82dedd3910200471f84830dbec0476` | 2505 |
+| `src/crypto/sha1-prf.c` | `47a71e33e3bca4bf41e302f441c023b8534efdf003aba241e1364887d374a890` | `846e595a6674759d33712d6db103b2721852db2a88b3990573e946412d089026` | 1620 |
+| `src/crypto/sha1.c` | `31624aef199f166128332ed92b9ec22afb21f78d996b0d3821ae3fc0531a86fc` | `a155ed47959b95bf0c0f742a25ba61e5f644d2edbcbadabc6776f96799b37224` | 2751 |
+| `src/crypto/sha1.h` | `f09d331edebc87573d1324f6be49b1df178f2883eef47d9545cb5e9d4db8983d` | `42b9ae893a59cdbd774c8dd3dd8673aaf07e76606092169521e7b3b977c5bc88` | 1050 |
+| `src/crypto/sha1_i.h` | `9645c3f5c56855192a32c63b907cbd37cb048ed0572c26b155dea975a1d8bcb4` | `6ea31b0d9e05cc9ae3cf2d4cc36de6aadfb2c45c27ce8e93084c9102e42fae93` | 590 |
+| `src/utils/build_config.h` | `fc8856529f91f068b31459958be9606dd4cc7dc43e5c9601a583504321d29066` | `a79e4d397c19a8476f3a292720e8e098d2451d17c362677bc7476b744821180f` | 1408 |
+| `src/utils/common.c` | `309edb4af12f5ddbb7b17e5f1f80d25304cdde4a985f314dc371a65b3a076ae3` | `61009dd8e056cc443f1aae7ec8fe98709a1f00ff336348567dba93e0f2ffa0fb` | 25735 |
+| `src/utils/common.h` | `3f53b4eb7af15e7b4d63bfad4ed7026ae1fb82296fbdf9c40821d5acf7d7b02d` | `c6613e22348be73d2fc1089e6b0a2e473eef1f037ae2dd4eba4ee2b756415806` | 16269 |
+| `src/utils/includes.h` | `bc840835cbf0b17058a42a43de657d9f4e9e5b33dff9d4473b3f8c76b49129cc` | `781fa18e6dba028b5937806395c2aa23b95234ce0260373c09113767af733d91` | 1137 |
+| `src/utils/os.h` | `13851ee2a53d406cb372095137bca408f25de9e574cd82a3702b46e2873b9ea9` | `32638a46694fb0c2f503cd570eeff729167682191bb0da35ddc721c98ad5c295` | 20635 |
+| `src/utils/os_unix.c` | `b92b2cd3503e4e837f31e0b95ca5329d2827dcb4bd3d58d4fea43546b9ea125d` | `98764beb8a892d399d381c5e12ebd000ed4550358bdb3d3b9a2c2592ec714e5a` | 16218 |
+| `src/utils/wpa_debug.c` | `f76e18e42eb960d8965dc24e10069b031b9c87d99d4871b50ab7cf71f59fe467` | `68c81ad54f9501746ff56c9435ede3038918e5c6024d722206993eba1e8b2085` | 19421 |
+| `src/utils/wpa_debug.h` | `bfe569700e9fa5c1d201de841af769e89b5c813dd1b55985a6c3f2524c24ddf1` | `28886e2f1bb73fbc8ff9a52f4c176e27b7e7695e13f39b83e1e3f533d0b8d325` | 12609 |
+| `src/utils/wpabuf.h` | `83a8aba6cd8cecb2580fc9117cbd0dc343610753ada6831f0b39ff4ffdfbb1e4` | `2e840904819944c1c079bfe79cfaabd8a46e5ee78c75112cbc3850e187a6d4f7` | 5052 |
+
+Design record 0036 also read wpa_supplicant 2.11's release archive (`wpa_supplicant-2.11.tar.gz`, https://w1.fi/releases/, SHA-256 `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a`; its `README` states the BSD licence of three clauses) for facts only, and proposes which of its files come in and how (its questions 393 and 396).
 
 ## The programs without Open Watcom's runtime
 

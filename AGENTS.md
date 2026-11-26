@@ -36,13 +36,14 @@ What exists now, as the tree arrived (`src`, `licenses`; its `bin` since removed
 | `src/host` | `WDMHOST.SYS`, the WDM driver host for NT 3.1 to 4.0: loader, kernel additions, Plug and Play manager, PortCls and KS, the bridge to WINUSB's NT client interface |
 | `src/mmdrv` | `WDMWAVE.DLL`, the WinMM wave driver over the host's KS filters |
 | `src/ndis` | `WKNDIS.SYS`, the NDIS 5 miniport host, and its translators: `WKNDIS95.SYS` for Windows 95, `WKNDIS3.SYS` and `WKNDIS31.SYS` for NT 3.1 to 4.0, with their INFs (design record 0030) |
+| `src/wpa` | The WPA and WPA2 supplicant (design record 0036): `upstream`, wpa_supplicant 2.11's files as they arrived (`docs/legal-provenance.md`, "The supplicant"); the port, this repository's own, as it is written |
 | `src/gui` | Setup, Info and Uninstall: Win16 for Windows 3.x, Win32 for NT 3.x's Program Manager and for Explorer |
 | `src/rt` | The run time the Win16 and Win32 programs link in place of Open Watcom's: start-ups, strings, formatted output, streams, files and folders, the compiler's helpers (design record 0023; roadmap question 132) |
 | `src/installer` | The build's scripts, the NSIS installer and the release archive |
 | `src/resources` | Icons, the wizard bitmap, the resource script and the script that draws them |
 | `src/qa` | Host tests, guest test programs, the QEMU scripts, `RESULTS.md` and the evidence |
 | `src/Makefile` | The build: what its parts share, and the fragments it includes |
-| `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`), each with that part's rules, images and host tests |
+| `src/mk` | The build's fragments, one per part of the work (`nt.mk`, `v95.mk`, `w3x.mk`, `ref.mk`, `w120.mk`, `ndis.mk`, `bld.mk`, `gui.mk`, `wpa.mk`), each with that part's rules, images and host tests |
 | `releases` | What each release held: each file's name, size and SHA-256 and the commit that holds it, the imported tree's `bin/` the first entry (task 0.11) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |

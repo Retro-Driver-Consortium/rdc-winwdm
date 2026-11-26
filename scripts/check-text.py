@@ -73,6 +73,9 @@ EXCEPTIONS = {
     "src/qa/w9x_boot.py": (LF, "has a #! line; a Linux host may run it directly"),
     "licenses/MinGW-w64.txt": (NON_ASCII, "a third-party notice; its contributors' "
                                           "names are written in UTF-8"),
+    "src/wpa/upstream/src/crypto/crypto.h": (NON_ASCII, "wpa_supplicant 2.11's file, kept as it "
+                                                     "arrived (design record 0036, question 396); "
+                                                     "three comments write an en dash in UTF-8"),
 }
 
 
