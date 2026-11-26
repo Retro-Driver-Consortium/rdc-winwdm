@@ -17,8 +17,9 @@
  *   HOSTCTL wdm120 placed      the kit's record of the stubs it placed on
  *                            Windows 2000, for the uninstaller: exit 0 none,
  *                            100 + the count of files moved, 2 unreadable
- *   HOSTCTL wdm120 mark        the uninstaller's removal mark, made only if
- *                            not there: exit 0 made, 1 there, 2 failed
+ *   HOSTCTL wdm120 mark        the uninstaller's take of the kit's mark for
+ *                            the stubs, made only if not there (adopt takes
+ *                            it too): exit 0 made, 1 there, 2 failed
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -957,69 +958,43 @@ static int wdm120Placed(void)
     return result;
 }
 
-/* Whether WKW120.SYS and both stubs are in System32\Drivers, the folder
- * given (HcWdm120Keep). */
-static int wdm120Present(const char *drivers)
-{
-    static const char *const files[] = { "WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS" };
-    char path[MAX_PATH];
-    DWORD attributes;
-    int i;
-    for (i = 0; i < 3; ++i) {
-        if (strlen(drivers) + strlen(files[i]) + 2 > sizeof(path)) return 0;
-        strcpy(path, drivers); strcat(path, "\\"); strcat(path, files[i]);
-        attributes = GetFileAttributes(path);
-        if (attributes == 0xFFFFFFFF || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
-    }
-    return 1;
-}
+#define WDM120_MARK_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Wdm120Busy"
 
-/* HcWdm120KeepAfter's two reads; the context is the drivers folder. */
-static int wdm120RemovingRead(void *context);
-static int wdm120PresentRead(void *context) { return wdm120Present((const char *)context); }
-
-#define WDM120_MARK_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Wdm120Removing"
-
-/* Whether the kit's uninstaller is removing the stubs (HcWdm120Removing). */
-static int wdm120Removing(void)
-{
-    HKEY h;
-    LONG r = RegOpenKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, &h);
-    if (r == ERROR_SUCCESS) RegCloseKey(h);
-    return HcWdm120Removing(r == ERROR_SUCCESS ? 0 : r == ERROR_FILE_NOT_FOUND ? 1 : -1);
-}
-
-/* HOSTCTL wdm120 mark: the uninstaller's removal mark, made only if it is
- * not there (HcWdm120Mark): exit 0 made, 1 there already, 2 failed. */
-static int wdm120Mark(void)
+/* The kit's mark for its WDM 1.20 stubs, made only if it is not there
+ * (HcWdm120Mark): taken by the uninstaller for its scan and deletes and by
+ * HOSTCTL wdm120 adopt for its checks and write, so that the two never run
+ * at once. ERROR gets the create's result. */
+static int wdm120Take(LONG *error)
 {
     HKEY h;
     DWORD disposition = 0;
     LONG r = RegCreateKeyEx(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, 0, NULL, REG_OPTION_NON_VOLATILE,
                             KEY_READ, NULL, &h, &disposition);
-    int result;
     if (r == ERROR_SUCCESS) RegCloseKey(h);
-    result = HcWdm120Mark(r == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY,
-                          r == ERROR_SUCCESS && disposition == REG_OPENED_EXISTING_KEY);
+    *error = r;
+    return HcWdm120Mark(r == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY,
+                        r == ERROR_SUCCESS && disposition == REG_OPENED_EXISTING_KEY);
+}
+
+/* HOSTCTL wdm120 mark: the uninstaller's take of the mark: exit 0 made, 1
+ * there already, 2 failed. */
+static int wdm120Mark(void)
+{
+    LONG r;
+    int result = wdm120Take(&r);
     if (result == HC_MARK_MADE) printf("wdm120 mark: made\n");
-    else if (result == HC_MARK_TAKEN) printf("wdm120 mark: another removal holds it\n");
+    else if (result == HC_MARK_TAKEN) printf("wdm120 mark: a removal or an adoption holds it\n");
     else printf("wdm120 mark: cannot be made, error %ld\n", r);
     return result;
 }
 
-static int wdm120RemovingRead(void *context) { (void)context; return wdm120Removing(); }
-
 /* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
  * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
+static int wdm120Apply(const char *name, int release);
 static int wdm120Stubs(int argc, char **argv)
 {
-    AdoptionKeys keys;
-    HcAdoption ops;
-    char service[512], drivers[MAX_PATH];
-    const char *why;
     LONG r;
-    UINT length;
-    int release, result;
+    int release, held, result;
     if ((GetVersion() & 0xff) != 5) {
         printf("wdm120 adopt, release and inuse are for Windows 2000\n");
         return 2;
@@ -1033,15 +1008,44 @@ static int wdm120Stubs(int argc, char **argv)
     if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
         printf("wdm120: invalid service name\n"); return 1;
     }
-    if (!release && wdm120Removing()) {
-        printf("wdm120 %s: the kit is removing the stubs; not adopted\n", argv[3]);
+    if (release) return wdm120Apply(argv[3], 1);
+    /* An adoption holds the kit's mark through its checks and its write, as
+     * the uninstaller holds it through its scan and deletes: an adoption
+     * either ends before the uninstaller's scan, which then finds it, or
+     * starts after the stubs are deleted, and HcWdm120 refuses it. */
+    held = wdm120Take(&r);
+    if (held != HC_MARK_MADE) {
+        if (held == HC_MARK_TAKEN)
+            printf("wdm120 %s: the kit is being removed, or another adoption is under way; not adopted\n", argv[3]);
+        else
+            printf("wdm120 %s: cannot make the kit's mark, error %ld; not adopted\n", argv[3], r);
         return 1;
     }
+    result = wdm120Apply(argv[3], 0);
+    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);
+    if (r != ERROR_SUCCESS) {
+        printf("wdm120: cannot take away the kit's mark, error %ld; delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor\n",
+               r, WDM120_MARK_KEY);
+        return 1;
+    }
+    return result;
+}
+
+/* The adoption or release of one service, its checks and its write. */
+static int wdm120Apply(const char *name, int release)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int result;
     memset(&keys, 0, sizeof(keys));
     keys.desc = &HcWdm120Desc;
-    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, name);
     r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
-    if (r) { printf("wdm120: cannot open service %s, error %ld\n", argv[3], r); return 1; }
+    if (r) { printf("wdm120: cannot open service %s, error %ld\n", name, r); return 1; }
     r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
     if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
         printf("wdm120: cannot open Parameters, error %ld\n", r);
@@ -1057,23 +1061,13 @@ static int wdm120Stubs(int argc, char **argv)
     ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
     ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = adoptionForeign;
     result = HcWdm120(&ops, drivers, release, &why);
-    /* The mark written while the values were: the adoption taken back, so
-     * that the uninstaller's scan, made after its mark, missed nothing. */
-    if (!release && result == 1 &&
-        !HcWdm120KeepAfter(wdm120RemovingRead, wdm120PresentRead, drivers)) {
-        const char *back;
-        int undone = HcWdm120(&ops, drivers, 1, &back);
-        why = undone == 1 ? "the kit is removing the stubs; adoption taken back"
-                          : "the kit is removing the stubs, and the adoption could not be taken back; release it by hand";
-        result = undone == 1 ? 0 : -1;
-    }
     if (keys.parameters) RegCloseKey(keys.parameters);
     if (!result && keys.madeParameters) {
         r = RegDeleteKey(keys.service, "Parameters");
         if (r) printf("wdm120: cannot remove new Parameters key, error %ld\n", r);
     }
     RegCloseKey(keys.service);
-    printf("wdm120 %s: %s\n", argv[3], why);
+    printf("wdm120 %s: %s\n", name, why);
     return result == 1 ? 0 : 1;
 }
 

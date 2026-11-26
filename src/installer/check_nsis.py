@@ -463,7 +463,7 @@ def supplement2000_source(text):
             faults.append("the uninstaller deletes %s outside its count" % name)
     # The removal's mark written before the scan, taken away on every abort
     # after it.
-    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Removing"'
+    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Busy"'
     marker = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5"
     mark = body.find(marker)
     if mark < 0 or at < 0 or mark > at:

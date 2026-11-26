@@ -83,22 +83,14 @@ static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
     return HC_PLACED_BASE + (int)count->value;
 }
 
-/* The kit's removal mark, the key Wdm120Removing under the kit's key, made
- * by the uninstaller (HOSTCTL wdm120 mark) before its scan for an adopted
- * driver: HOSTCTL wdm120 adopt refuses while it may be there, and an
- * adoption that wrote its values takes them back if it finds it then, so
- * that no driver is adopted through stubs being deleted. OPENED is the open
- * of the mark's key: 0 opened, 1 not there, -1 any other failure; 1 when
- * the mark is there or cannot be ruled out. */
-static int HcWdm120Removing(int opened)
-{
-    return opened != 1;
-}
-
-/* HOSTCTL wdm120 mark's exit from its create of the mark's key: 0 when this
- * call made it (the removal owns the mark), 1 when it was there already
- * (another removal owns it), 2 when the create failed. A key's create tells
- * the two apart in one step, which a value's write cannot. */
+/* The kit's mark for its WDM 1.20 stubs, the key Wdm120Busy under the
+ * kit's key, held by the uninstaller from before its scan for an adopted
+ * driver until the stubs are deleted, and by HOSTCTL wdm120 adopt through
+ * its checks and its write: one of them at a time. Its take, from the
+ * create of the key: 0 when this call made it (the caller holds the mark),
+ * 1 when it was there already (another holds it), 2 when the create failed.
+ * A key's create tells the two apart in one step, which a value's write
+ * cannot. */
 #define HC_MARK_MADE 0
 #define HC_MARK_TAKEN 1
 #define HC_MARK_FAILED 2
@@ -107,27 +99,6 @@ static int HcWdm120Mark(int created, int existed)
     if (created) return HC_MARK_MADE;
     if (existed) return HC_MARK_TAKEN;
     return HC_MARK_FAILED;
-}
-
-/* After an adoption has written its values: kept only when no removal could
- * have passed it. The uninstaller marks, scans, deletes the stubs and only
- * then takes the mark away, so an adoption its scan missed, checking after
- * its write, finds the mark there (REMOVING) or the supplement and a stub
- * gone (PRESENT 0); either takes it back. 1 kept, 0 to be taken back. */
-static int HcWdm120Keep(int removing, int present)
-{
-    return !removing && present;
-}
-
-/* The two reads in their order: the mark first, then the files. Read the
- * other way, the files could be seen before the uninstaller deletes them and
- * the mark after it takes it away, and an adoption the scan missed would be
- * kept with its stub gone. */
-static int HcWdm120KeepAfter(int (*removing)(void *), int (*present)(void *), void *context)
-{
-    int r = removing(context);
-    int p = present(context);
-    return HcWdm120Keep(r, p);
 }
 
 /* The byte a PE32 image has at a relative virtual address once loaded, as the

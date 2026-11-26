@@ -252,66 +252,78 @@ static void wdm120PlacedCases(void)
     CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
 }
 
-/* The kit's removal mark as HOSTCTL wdm120 adopt reads it: no key none,
- * the key or anything unreadable there; and as two uninstallers make it:
- * the first makes it and owns it, the second finds it there and stops, a
- * failed create stops too. */
-static void wdm120RemovingCases(void)
+/* The kit's mark taken twice: the first makes it and holds it, the second
+ * finds it there and stops; a failed create stops too. */
+static void wdm120MarkCases(void)
 {
     int marks = 0, first, second;
-    CHECK(HcWdm120Removing(1) == 0);
-    CHECK(HcWdm120Removing(0) == 1);
-    CHECK(HcWdm120Removing(-1) == 1);
     first = HcWdm120Mark(marks == 0, marks != 0); ++marks;
     second = HcWdm120Mark(marks == 0, marks != 0);
     CHECK(first == HC_MARK_MADE && second == HC_MARK_TAKEN);
     CHECK(HcWdm120Mark(0, 0) == HC_MARK_FAILED);
-    /* After the write: kept only with no mark and every file there. */
-    CHECK(HcWdm120Keep(0, 1) == 1);
-    CHECK(HcWdm120Keep(1, 1) == 0);
-    CHECK(HcWdm120Keep(0, 0) == 0);
-    CHECK(HcWdm120Keep(1, 0) == 0);
 }
 
-/* The uninstaller's steps as an adoption's reads see them: 0 before its
- * mark (no mark, files there), 1 marked (and scanned), 2 the stubs deleted,
- * 3 the mark taken away. Each read happens at the step the test gives it,
- * the second never before the first; the order of the reads is recorded. */
-typedef struct { int at[2]; int reads; char order[3]; } Timeline;
-static int timelineRemoving(void *context)
+/* An uninstaller and an adoption, and two uninstallers, in every order of
+ * their steps. The uninstaller: take the mark (stop if not made), scan
+ * (an adopted driver: take the mark away and stop), delete the stubs, take
+ * the mark away. The adoption: take the mark (stop if not made), check the
+ * stubs and write (HcWdm120 refuses when one is missing), take the mark
+ * away. A step fails to take the mark only through HcWdm120Mark. At the end
+ * no driver is adopted with its stubs gone, the mark is not left, and an
+ * adoption that ran found its stubs. */
+typedef struct { int mark, stubs, adopted; int step[2], held[2], done[2]; } World;
+
+static void uninstallStep(World *w, int who)
 {
-    Timeline *t = (Timeline *)context;
-    int step = t->at[t->reads < 2 ? t->reads : 1];
-    t->order[t->reads++ < 2 ? t->reads - 1 : 1] = 'm';
-    return step == 1 || step == 2;
-}
-static int timelinePresent(void *context)
-{
-    Timeline *t = (Timeline *)context;
-    int step = t->at[t->reads < 2 ? t->reads : 1];
-    t->order[t->reads++ < 2 ? t->reads - 1 : 1] = 'f';
-    return step <= 1;
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1:
+        if (w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
+        return;
+    case 2: w->stubs = 0; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
 }
 
-/* An adoption the uninstaller's scan missed wrote its values after the scan,
- * so its two reads come at step 1 or later: it must never be kept, whatever
- * the steps of its reads; and the mark is read first. */
+static void adoptStep(World *w, int who)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: if (w->stubs) w->adopted = 1; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+static void wdm120Orders(int adopting)
+{
+    unsigned order, orders = 1u << 7;
+    for (order = 0; order < orders; ++order) {
+        World w;
+        int i;
+        memset(&w, 0, sizeof(w));
+        w.stubs = 1;
+        for (i = 0; i < 7 && !(w.done[0] && w.done[1]); ++i) {
+            int who = (order >> i) & 1;
+            if (w.done[who]) who = !who;
+            if (who == 0) uninstallStep(&w, 0);
+            else if (adopting) adoptStep(&w, 1);
+            else uninstallStep(&w, 1);
+        }
+        while (!w.done[0]) uninstallStep(&w, 0);
+        while (!w.done[1]) { if (adopting) adoptStep(&w, 1); else uninstallStep(&w, 1); }
+        CHECK(!(w.adopted && !w.stubs));
+        CHECK(w.mark == 0);
+    }
+}
+
 static void wdm120Interleave(void)
 {
-    int first, second;
-    for (first = 1; first <= 3; ++first)
-        for (second = first; second <= 3; ++second) {
-            Timeline t;
-            memset(&t, 0, sizeof(t));
-            t.at[0] = first; t.at[1] = second;
-            CHECK(HcWdm120KeepAfter(timelineRemoving, timelinePresent, &t) == 0);
-            CHECK(t.order[0] == 'm' && t.order[1] == 'f');
-        }
-    {   /* With no removal at all, the adoption is kept. */
-        Timeline t;
-        memset(&t, 0, sizeof(t));
-        CHECK(HcWdm120KeepAfter(timelineRemoving, timelinePresent, &t) == 1);
-    }
+    wdm120Orders(1);
+    wdm120Orders(0);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,
@@ -648,8 +660,6 @@ static void source(const char *path)
     p = strstr(text, "placeStreamLibrary(full);");
     CHECK(p != NULL);                                        /* install passes the file it installed */
     CHECK(strstr(text, "MoveFile(from, to)") != NULL);
-    CHECK(strstr(text, "disposition == REG_CREATED_NEW_KEY") != NULL &&
-          strstr(text, "disposition == REG_OPENED_EXISTING_KEY") != NULL);
     CHECK(strstr(text, "MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)") != NULL);   /* the only MoveFileEx is a delete delayed to reboot */
     CHECK(strstr(text, "GetTempFileName(folder, \"STR\", 0, out)") != NULL);   /* a staging name that is ours alone */
     CHECK(strstr(text, "HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray)") != NULL);
@@ -671,14 +681,18 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
-    /* wdm120 adopt while the kit removes the stubs: refused before, and an
-     * adoption that finds the mark after writing its values taken back. */
-    CHECK(strstr(text, "if (!release && wdm120Removing()) {") != NULL);
-    CHECK(strstr(text, "static int wdm120PresentRead(void *context) { return wdm120Present((const char *)context); }") != NULL &&
-          strstr(text, "static int wdm120RemovingRead(void *context) { (void)context; return wdm120Removing(); }") != NULL);
-    CHECK(strstr(text, "    if (!release && result == 1 &&") != NULL &&
-          strstr(text, "!HcWdm120KeepAfter(wdm120RemovingRead, wdm120PresentRead, drivers)) {") != NULL &&
-          strstr(text, "int undone = HcWdm120(&ops, drivers, 1, &back);") != NULL);
+    /* wdm120 adopt holds the kit's mark through its checks and write, made
+     * only if not there, and takes it away after. */
+    CHECK(strstr(text, "disposition == REG_CREATED_NEW_KEY") != NULL &&
+          strstr(text, "disposition == REG_OPENED_EXISTING_KEY") != NULL);
+    {
+        const char *take = strstr(text, "    held = wdm120Take(&r);");
+        const char *refuse = strstr(text, "    if (held != HC_MARK_MADE) {");
+        const char *apply = strstr(text, "    result = wdm120Apply(argv[3], 0);");
+        const char *away = strstr(text, "    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);");
+        CHECK(take != NULL && refuse != NULL && apply != NULL && away != NULL &&
+              take < refuse && refuse < apply && apply < away);
+    }
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */
     CHECK(strstr(text, "if (result == ERROR_FILE_NOT_FOUND) { printf(\"WdmApproximate is off.\\n\"); return 0; }") != NULL);
@@ -1509,7 +1523,7 @@ int main(int argc, char **argv)
     imports();
     wdm120Key();
     wdm120PlacedCases();
-    wdm120RemovingCases();
+    wdm120MarkCases();
     wdm120Interleave();
     foreignImports();
     placement();
