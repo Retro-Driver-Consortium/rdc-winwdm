@@ -209,6 +209,44 @@ def nsi_block(text, start, end):
     return text[i:j] if i >= 0 and j >= 0 else ""
 
 
+def scan_flow(scan):
+    """The scan's branches, read from its own labels and jumps: for each
+    decision, the label it leads to, or None where the decision is missing.
+    A branch rerouted to the wrong label is caught, not just a dropped line.
+    EnumRegKey sets its error flag only when the key cannot be opened, so the
+    scan stops on the error flag and ends only on an empty name (clean end)."""
+    def branches(anchor):
+        i = scan.find(anchor)
+        if i < 0:
+            return None
+        out = []
+        for line in scan[i + len(anchor):].split("\r\n"):
+            s = line.strip()
+            if not s or s.startswith(";"):
+                continue
+            if s.endswith(":"):
+                break
+            parts = s.split()
+            if parts:
+                out.append((parts[0], parts[-1]))
+        return out
+
+    def target(anchor, op, index=0):
+        found = [t for o, t in (branches(anchor) or []) if o == op]
+        return found[index] if len(found) > index else None
+
+    return {
+        "services_error": target('EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', "IfErrors"),
+        "services_end": target('EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', "StrCmp"),
+        "service_error": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "IfErrors"),
+        "service_parameters": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "StrCmp", 0),
+        "service_end": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3', "StrCmp", 1),
+        "parameters_error": target('EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" 0', "IfErrors"),
+        "value_absent": target('ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"', "StrCmp"),
+        "value_found": target('ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"', "Goto"),
+    }
+
+
 def packed(block):
     names = set()
     for m in re.finditer(r'^\s*File\s+(?:/oname=(\S+)\s+)?"([^"]+)"', block, re.M):
@@ -278,17 +316,30 @@ def check_installers(t, fail):
     # writes under Parameters and release removes, and stops while an adopted
     # miniport is left, before the entry, HOSTCTL.EXE and the uninstaller are
     # deleted, so the user can release the rest and remove the kit again. The
-    # value is found by name, and a Parameters key whose values cannot be read
-    # is kept for, as a found adoption is.
+    # scan's branches are read, not just its lines: a service or the Services
+    # key that cannot be read stops the scan, the scan finishes only on a
+    # clean end of the Services enumeration, a found WkNdis51Image stops it,
+    # and an empty Parameters key is free.
     scan = nsi_block(uninstall_all, "ndis51_scan_loop:", "ndis51_scan_done:")
     if not scan:
         fail("desktop.nsi: the uninstaller does not scan for adopted services")
-    if 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1' not in scan:
-        fail("desktop.nsi: the scan does not walk the services")
-    if 'EnumRegValue $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" $3' not in scan:
-        fail("desktop.nsi: the scan does not read WkNdis51Image by its value name")
-    if 'IntCmp $3 0 ndis51_scan_keep' not in scan:
-        fail("desktop.nsi: the scan takes a Parameters key it cannot read for a free service")
+    flow = scan_flow(scan)
+    if flow["services_error"] != "ndis51_scan_keep":
+        fail("desktop.nsi: the Services key that cannot be read does not stop the scan")
+    if flow["services_end"] != "ndis51_scan_clear":
+        fail("desktop.nsi: the scan does not finish on a clean end of the Services")
+    if flow["service_error"] != "ndis51_scan_keep":
+        fail("desktop.nsi: a service whose key cannot be read does not stop the scan")
+    if flow["service_parameters"] != "ndis51_scan_values":
+        fail("desktop.nsi: a found Parameters key does not lead to the value read")
+    if flow["service_end"] != "ndis51_scan_next":
+        fail("desktop.nsi: a service with no Parameters key is not free")
+    if flow["parameters_error"] != "ndis51_scan_keep":
+        fail("desktop.nsi: a Parameters key that cannot be read does not stop the scan")
+    if flow["value_absent"] != "ndis51_scan_next":
+        fail("desktop.nsi: an empty Parameters key is not free")
+    if flow["value_found"] != "ndis51_scan_keep":
+        fail("desktop.nsi: a found WkNdis51Image does not stop the scan")
     keep = nsi_block(uninstall_all, "ndis51_scan_keep:", "ndis51_scan_done:")
     if 'Abort' not in keep:
         fail("desktop.nsi: an adopted miniport left does not stop the uninstall before it deletes the kit")
@@ -375,7 +426,11 @@ ALTERED = (
     ("a failed release no longer stops the uninstall", "nsi", '        Abort\r\n    ndis51_check:', '    ndis51_check:'),
     ("an already released miniport taken as stuck", "nsi", 'StrCmp $2 "" ndis51_check', ""),
     ("the stubs deleted without the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1', ""),
-    ("an unreadable Parameters key taken for a free service", "nsi", 'IntCmp $3 0 ndis51_scan_keep', ""),
+    ("a service skipped without scanning", "nsi", 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_keep', 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            Goto ndis51_scan_next'),
+    ("a found adoption skipped", "nsi", 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next\r\n            Goto ndis51_scan_keep', 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next\r\n            Goto ndis51_scan_next'),
+    ("an empty Parameters key kept", "nsi", 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_next', 'ReadRegStr $2 HKLM "System\\CurrentControlSet\\Services\\$0\\Parameters" "WkNdis51Image"\r\n            StrCmp $2 "" ndis51_scan_keep'),
+    ("a service that cannot be read skipped", "nsi", 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_keep', 'EnumRegKey $2 HKLM "System\\CurrentControlSet\\Services\\$0" $3\r\n            IfErrors ndis51_scan_next'),
+    ("the Services key that cannot be read finishes the scan", "nsi", 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1\r\n          IfErrors ndis51_scan_keep', 'EnumRegKey $0 HKLM "System\\CurrentControlSet\\Services" $1\r\n          IfErrors ndis51_scan_clear'),
     ("an adopted miniport left does not stop the uninstall", "nsi", '            Abort\r\n          ndis51_scan_done:', '          ndis51_scan_done:'),
     ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n'),
 )
