@@ -33,6 +33,12 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 # (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
 # is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
 # Windows build host.
+# The driver host's log formatter (host/hlog.c), DbgPrint's path: its
+# conversions and length modifiers, built 32-bit as the host is.
+CHECK_TESTS += build/hlog_test
+build/hlog_test: qa/hlog_test.c host/hlog.c | build
+	$(CC) -m32 -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
 build/hpure_test: qa/hpure_test.c host/hpure.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 

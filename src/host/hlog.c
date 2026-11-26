@@ -18,18 +18,23 @@ static void emitText(const char *text)
     while (*text) emit(*text++);
 }
 
-static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN negative)
+static void emitDigits(ULONG value, unsigned base, int width, char pad, BOOLEAN negative, BOOLEAN upper)
 {
     char digits[16];
     int count = 0;
     do {
         unsigned d = value % base;
-        digits[count++] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
+        digits[count++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
         value /= base;
     } while (value && count < 16);
     if (negative) emit('-');
     while (width-- > count) emit(pad);
     while (count) emit(digits[--count]);
+}
+
+static void emitNumber(ULONG value, unsigned base, int width, char pad, BOOLEAN negative)
+{
+    emitDigits(value, base, width, pad, negative, FALSE);
 }
 
 void WhLogV(const char *format, va_list args)
@@ -39,20 +44,40 @@ void WhLogV(const char *format, va_list args)
      * taking a spin lock (the host targets uniprocessor x86 NT). */
     flags = WkCcSaveDisable();
     for (; *format; ++format) {
-        int width = 0;
+        int width = 0, size = 32;
         char pad = ' ';
         if (*format != '%') { if (*format == '\n') emit('\r'); emit(*format); continue; }
         ++format;
         if (*format == '0') { pad = '0'; ++format; }
         while (*format >= '0' && *format <= '9') width = width * 10 + *format++ - '0';
+        /* Length modifiers, as DbgPrint takes them: l is the 32-bit long, the
+         * size of int on these targets, so %lu reads as %u; h takes the short
+         * the argument was promoted from; ll and I64 take a 64-bit argument,
+         * which this formatter does not print, so it is read past and shown as
+         * '?' to keep the later arguments in step. */
+        if (*format == 'l' && format[1] == 'l') { format += 2; size = 64; }
+        else if (*format == 'I' && format[1] == '6' && format[2] == '4') { format += 3; size = 64; }
+        else if (*format == 'l') ++format;
+        else if (*format == 'h') { ++format; size = 16; }
+        if (size == 64 && *format) {
+            if (*format == 'd' || *format == 'i' || *format == 'u' || *format == 'x' || *format == 'X')
+                (void)va_arg(args, ULONGLONG);
+            emit('?');
+            continue;
+        }
         switch (*format) {
-        case 'd': {
+        case 'd': case 'i': {
             LONG v = va_arg(args, LONG);
-            emitNumber(v < 0 ? (ULONG)-v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
+            if (size == 16) v = (SHORT)v;
+            emitNumber(v < 0 ? 0u - (ULONG)v : (ULONG)v, 10, width, pad, (BOOLEAN)(v < 0));
             break;
         }
-        case 'u': emitNumber(va_arg(args, ULONG), 10, width, pad, FALSE); break;
-        case 'x': emitNumber(va_arg(args, ULONG), 16, width, pad, FALSE); break;
+        case 'u': case 'x': case 'X': {
+            ULONG v = va_arg(args, ULONG);
+            if (size == 16) v &= 0xFFFFu;
+            emitDigits(v, *format == 'u' ? 10 : 16, width, pad, FALSE, (BOOLEAN)(*format == 'X'));
+            break;
+        }
         case 'p': emitNumber((ULONG)(ULONG_PTR)va_arg(args, PVOID), 16, 8, '0', FALSE); break;
         case 'c': emit((char)va_arg(args, int)); break;
         case 's': { const char *s = va_arg(args, const char *); emitText(s ? s : "(null)"); break; }
@@ -80,6 +105,7 @@ void WhLogV(const char *format, va_list args)
             break;
         }
         case '%': emit('%'); break;
+        case 0: --format; emit('?'); break;         /* a format ending in a lone % */
         default: emit('?'); break;
         }
     }
