@@ -147,6 +147,20 @@ Function ${prefix}Cleanup
     ${EndIf}
   ${Else}
     DeleteRegValue HKLM "${RUN}" "WINWDM WPA"
+    ; The window program holds the adapter's session: end it as a shutdown
+    ; does (WM_ENDSESSION, 0016h, with TRUE) and wait up to ten seconds for
+    ; its window to go; if it stays, keep the files so removal can be retried.
+    FindWindow $0 "WkWpaWindow"
+    StrCmp $0 0 stopped
+    SendMessage $0 0x0016 1 0 /TIMEOUT=5000
+    StrCpy $1 0
+    stop_wait:
+      Sleep 200
+      FindWindow $0 "WkWpaWindow"
+      StrCmp $0 0 stopped
+      IntOp $1 $1 + 1
+      IntCmp $1 50 keep stop_wait keep
+    stopped:
   ${EndIf}
   Delete "$DESKTOP\Wireless networks.lnk"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKWPA.EXE"

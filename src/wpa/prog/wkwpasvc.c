@@ -75,8 +75,10 @@ static int registerService(void)
     service = CreateServiceA(manager, WKUI_SERVICE_NAME, WKUI_SERVICE_DISPLAY,
         DELETE, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
         path, NULL, NULL, NULL, NULL, NULL);
+    /* A service of the name already there is not this install's: refuse it,
+     * so that a rollback or an uninstall never deletes what it did not make. */
     if (service) created = 1;
-    else if (GetLastError() != ERROR_SERVICE_EXISTS) goto done;
+    else goto done;
     if (!WkWpaBuildSd(&sdOps, &sd, 0x000F003FUL, WKSD_INHERIT_CONTAINER)) goto done;
     attributes.nLength = sizeof(attributes);
     attributes.lpSecurityDescriptor = sd.sd;

@@ -26,7 +26,10 @@ returns 0. Failed cleanup clears its started flag before aborting, so
 `.onInstFailed` does not attempt cleanup a second time.
 
 Failure takes back those steps. Failed service removal keeps the programs
-and uninstaller for retry. Removal stops the NT service first, deletes the
+and uninstaller for retry. Removal stops the NT service first, and on
+Windows 95 ends the running window program as a shutdown does
+(`WM_ENDSESSION` to its window class), waiting up to ten seconds for it and
+keeping the files for a retry if it stays; it then deletes the
 saved networks and removes only the supplicant. The supplicant uninstaller
 resolves the kit folder from the kit uninstall key's `InstallLocation`, falling
 back to the Windows WINWDM folder, and uses its NDIS and WPA subfolders even
