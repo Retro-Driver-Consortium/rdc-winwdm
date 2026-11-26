@@ -133,7 +133,7 @@ The native QA executable `bin/KITCHK.EXE /pci=1.00` requires the named target an
 
 From the WINWDM directory in the provisioned cloud workspace, run `sh src/installer/cloud-build.sh` to rebuild the kit, verify the installer folders and stage the deliverables in `bin/`. Set `WDM_TOOLS` if the provisioned tool tree was moved.
 
-The kernel images (`WINWDM.SYS` and the `W1xx.SYS` targets, `WDMHOST.SYS`, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, the Windows 95 library `PORTCLS.SYS` (`WIN95/PORTCLS.SYS`), the NDIS 5 miniport host `WKNDIS.SYS` and its translators `WKNDIS95.SYS`, `WKNDIS3.SYS` and `WKNDIS31.SYS`, `WINWDM.386` and the `W1xx.386` targets) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script:
+The kernel images (`WINWDM.SYS` and the `W1xx.SYS` targets, `WDMHOST.SYS`, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, the NDIS 5 miniport host `WKNDIS.SYS` and its translators `WKNDIS95.SYS`, `WKNDIS3.SYS` and `WKNDIS31.SYS`, `WINWDM.386` and the `W1xx.386` targets), the Windows 95 class library `PORTCLS.SYS` (`WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script:
 
 ```
 python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt class host tests selftest vmm ndis w32
