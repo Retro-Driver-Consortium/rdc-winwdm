@@ -41,6 +41,8 @@ NATIVE = ROOT / "docs/testing/wdm-120-surface/native.csv"
 USBD_EXP = ROOT / "scripts/imports/systems/w2k-rtm/usbd.exp"
 OUT = ROOT / "src/w120/wkw120stubsys.c"
 ASK_OUT = ROOT / "src/kernel/wkw120ask.h"
+# The supplement's private exports the stub calls (wkw120stub.c).
+PRIVATE_IMPORTS = ("WkW120Initialize", "WkW120SetSystemLookup", "WkW120SetOptions")
 CATALOGS = ROOT / "scripts/imports/systems"
 RELEASES_2000 = ("w2k-rtm", "w2k-sp1", "w2k-sp3", "w2k-sp4")
 
@@ -390,6 +392,26 @@ def selftest():
         first, below = asked(t, ("a", "b"))
         if (first, below) != ("Dd", ["Bb", "Cc"]):
             return "asked %r %r" % (first, below)
+    # The stubs' import lists: their wkw120.sys rows are the override and
+    # supplement names and the three private exports, each one WKW120.SYS
+    # exports (installer/mkw120sys.py), so that the systems line's pass over
+    # wkw120.sys (scripts/check-imports.py) leaves no row unchecked.
+    sys_spec = importlib.util.spec_from_file_location("mkw120sys", str(ROOT / "src/installer/mkw120sys.py"))
+    mkw120sys = importlib.util.module_from_spec(sys_spec)
+    sys_spec.loader.exec_module(mkw120sys)
+    rows = mkw120sys.read_native(str(NATIVE))
+    exported = set(n for n, r in mkw120sys.exported_rows(rows) if mkw120sys.kind_of(n, r["Tree"]) is not None)
+    exported |= set(mkw120sys.OVERRIDE_EXTRA) | set(n for n, _ in mkw120sys.PRIVATE)
+    wanted = set(OVERRIDE_NAMES) | set(supplement_names(NATIVE)) | set(PRIVATE_IMPORTS)
+    if not wanted <= exported:
+        return "a stub name WKW120.SYS does not export: %s" % sorted(wanted - exported)
+    for allow in ("wkw120l.sys.allow", "wkw120u.sys.allow"):
+        text = (ROOT / "scripts/imports" / allow).read_text(encoding="ascii")
+        if "# own: wkw120.sys" not in text.splitlines():
+            return allow + " does not name wkw120.sys its own"
+        listed = set(l.split("!", 1)[1] for l in text.splitlines() if l.startswith("wkw120.sys!"))
+        if listed != wanted:
+            return "%s: the wkw120.sys rows are not the stub's names: %s" % (allow, sorted(listed ^ wanted))
     # The tracked header is the catalogs' generation.
     if ASK_OUT.read_bytes().decode("ascii") != ask_text(*asked(CATALOGS, RELEASES_2000)):
         return "src/kernel/wkw120ask.h is not the catalogs' generation"

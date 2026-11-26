@@ -313,6 +313,8 @@ static KINTERRUPT fakeInterrupts[8];
 static int fakeInterruptNext;
 static NTSTATUS connectStatus = STATUS_SUCCESS;
 static int interruptEarly;
+static PKSERVICE_ROUTINE connectedRoutine;     /* what the system would call */
+static PVOID connectedContext;
 NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOID context,
     PKSPIN_LOCK lock, ULONG vector, KIRQL irql, KIRQL synchronize, KINTERRUPT_MODE mode,
     BOOLEAN share, KAFFINITY mask, BOOLEAN floating)
@@ -320,8 +322,12 @@ NTSTATUS IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROUTINE routine, PVOI
     PKINTERRUPT made = &fakeInterrupts[fakeInterruptNext++ & 7];
     (void)lock; (void)vector; (void)irql; (void)synchronize;
     (void)mode; (void)share; (void)mask; (void)floating;
-    if (interruptEarly) (void)routine(made, context);
+    /* interruptEarly 2: a second processor's object of the set, the next
+     * slot, the one the routine runs with. */
+    if (interruptEarly) (void)routine(interruptEarly == 2 ? &fakeInterrupts[fakeInterruptNext++ & 7] : made, context);
     *object = made;
+    connectedRoutine = routine;
+    connectedContext = context;
     return connectStatus;
 }
 /* The system's disconnect, which the test can hold inside the call for one
@@ -1257,6 +1263,34 @@ static void interruptTable(void)
     irql = 0;
     (void)acquire(a);
     CHECK(irql == 7);
+    disconnect(a);
+    CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* A connection of two objects, the routine run with the second
+     * processor's: the lock taken by either object raises to the recorded
+     * level, the object connect returned stays the connection's, and its
+     * disconnect frees the record. */
+    a = NULL;
+    isrCalls = 0;
+    isrLevel = 0;
+    fakeInterruptNext = 0;
+    interruptEarly = 2;
+    CHECK(connect(&a, isrTakesLock, (PVOID)0x5151, NULL, 0, 0, 6, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+    interruptEarly = 0;
+    CHECK(a == &fakeInterrupts[0] && isrCalls == 1 && isrLevel == 6);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 6);
+    irql = 0;
+    (void)acquire(&fakeInterrupts[1]);
+    CHECK(irql == 6);
+    /* An interrupt on a third processor after the connect returned: its
+     * object answers too, and the connection's own still does. */
+    (void)connectedRoutine(&fakeInterrupts[2], connectedContext);
+    CHECK(isrCalls == 2 && isrLevel == 6);
+    irql = 0;
+    (void)acquire(a);
+    CHECK(irql == 6);
     disconnect(a);
     CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
 }

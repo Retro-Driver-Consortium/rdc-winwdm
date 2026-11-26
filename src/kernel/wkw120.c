@@ -800,9 +800,17 @@ static PVOID WkW120LookupTable(const char *name)
  * writer path under the lock at PASSIVE_LEVEL, after the reader count has
  * reached zero. Readers traverse by interlocked reads of the next pointers,
  * which a reuse does not change. */
+/* The interrupt objects of one connection: on a multiprocessor system the
+ * system's IoConnectInterrupt makes one per processor of the affinity and
+ * returns the first (2000 wdm.h, 9626: InterruptObject "points to a set of
+ * interrupt objects"), and the service routine is called with the object of
+ * the processor it runs on. MAXIMUM_PROCESSORS is 32 on x86. */
+#define WK_W120_IRQ_SEEN 32
+
 typedef struct WK_W120_IRQ {
     struct WK_W120_IRQ *Next;
-    void *Interrupt;                   /* the KINTERRUPT, NULL while free */
+    void *Interrupt;                   /* the object connect returned, NULL while free */
+    void *Seen[WK_W120_IRQ_SEEN];      /* the objects the service routine was called with */
     PKSPIN_LOCK Lock;
     KSPIN_LOCK OwnLock;
     volatile LONG Busy;                /* held by a connect or a disconnect */
@@ -818,6 +826,31 @@ volatile LONG WkW120IrqCount;          /* the records held, for the host test */
 static void WkW120IrqEnter(void) { (void)WK_ADD_FETCH(&WkW120IrqReaders, 1); }
 static void WkW120IrqLeave(void) { (void)WK_ADD_FETCH(&WkW120IrqReaders, -1); }
 
+/* Whether the record answers object: the object connect returned, or one
+ * of the set the service routine was called with. */
+static int WkW120IrqHas(WK_W120_IRQ *e, PKINTERRUPT object)
+{
+    ULONG i;
+    if ((PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object)
+        return 1;
+    for (i = 0; i < WK_W120_IRQ_SEEN; ++i) {
+        PKINTERRUPT seen = (PKINTERRUPT)WK_LOAD_PTR(&e->Seen[i]);
+        if (!seen) break;
+        if (seen == object) return 1;
+    }
+    return 0;
+}
+
+/* The objects of a record no longer connected, cleared before the record
+ * is given up. */
+static void WkW120IrqForget(WK_W120_IRQ *e)
+{
+    ULONG i;
+    for (i = 0; i < WK_W120_IRQ_SEEN; ++i)
+        (void)WK_XCHG_PTR(&e->Seen[i], NULL);
+    (void)WK_XCHG_PTR(&e->Interrupt, NULL);
+}
+
 /* A record no call holds first; a record its disconnect holds answers only
  * when no other has the object, since a new connect may have been given the
  * address of an interrupt object whose disconnect has not yet marked its
@@ -828,7 +861,7 @@ static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
     WkW120IrqEnter();
     for (e = (WK_W120_IRQ *)WK_LOAD_PTR(&WkW120Irqs); e;
          e = (WK_W120_IRQ *)WK_LOAD_PTR(&e->Next))
-        if ((PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
+        if (WkW120IrqHas(e, object)) {
             if (!WK_LOAD(&e->Busy)) {
                 WkW120IrqLeave();
                 return e;
@@ -861,19 +894,31 @@ static void WkW120IrqFreeDead(void)
     while (list) { e = list; list = e->Next; ExFreePool(e); (void)WK_ADD_FETCH(&WkW120IrqCount, -1); }
 }
 
-/* The service routine given to the system: the record published before the
- * driver's routine first runs. The system may run the routine before its
- * IoConnectInterrupt returns and gives the object (ReactOS 0.4.16,
- * ntoskrnl/io/iomgr/irq.c, stores the object after KeConnectInterrupt), and
- * the routine may queue a DPC that takes the interrupt's spin lock by the
- * object it was called with, so the record must answer that object by then.
- * The store is of one aligned pointer, so it may be made at the interrupt's
- * level. */
+/* The service routine given to the system: the object it is called with
+ * entered in the record before the driver's routine first runs with it. The
+ * system may run the routine before its IoConnectInterrupt returns the
+ * object (ReactOS 0.4.16, ntoskrnl/io/iomgr/irq.c, stores the object after
+ * KeConnectInterrupt), and on a multiprocessor system with another
+ * processor's object of the set; the routine may queue a DPC that takes the
+ * interrupt's spin lock by the object it was called with, so the record must
+ * answer that object by then. The object connect returns is kept apart, the
+ * connection's identity for the disconnect. Each slot is taken by one
+ * interlocked compare-exchange, so that two processors at the interrupt's
+ * level may enter their objects at once. */
 static BOOLEAN NTAPI WkW120Isr(PKINTERRUPT interrupt, PVOID context)
 {
     WK_W120_IRQ *entry = (WK_W120_IRQ *)context;
-    if ((PKINTERRUPT)WK_LOAD_PTR(&entry->Interrupt) != interrupt)
-        (void)WK_XCHG_PTR(&entry->Interrupt, interrupt);
+    ULONG i;
+    for (i = 0; i < WK_W120_IRQ_SEEN; ++i) {
+        PKINTERRUPT seen = (PKINTERRUPT)WK_LOAD_PTR(&entry->Seen[i]);
+        if (seen == interrupt)
+            break;
+        if (!seen) {
+            seen = (PKINTERRUPT)WK_CMPXCHG(&entry->Seen[i], interrupt, NULL);
+            if (!seen || seen == interrupt)
+                break;
+        }
+    }
     return entry->Routine(interrupt, entry->Context);
 }
 
@@ -896,7 +941,7 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
     else if (fresh) {
         entry = fresh;
         fresh = NULL;
-        entry->Interrupt = NULL;
+        (void)memset(entry, 0, sizeof(*entry));
         WK_STORE(&entry->Busy, 1);
         entry->Next = WkW120Irqs;
         (void)WK_XCHG_PTR(&WkW120Irqs, entry);
@@ -915,7 +960,10 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
     old = KfAcquireSpinLock(&WkW120IrqLock);
     /* On a failure the system has disconnected what it connected: the
      * record is free, whatever the service routine published meanwhile. */
-    (void)WK_XCHG_PTR(&entry->Interrupt, NT_SUCCESS(status) ? (PVOID)*object : NULL);
+    if (NT_SUCCESS(status))
+        (void)WK_XCHG_PTR(&entry->Interrupt, *object);
+    else
+        WkW120IrqForget(entry);
     WK_STORE(&entry->Busy, 0);
     KfReleaseSpinLock(&WkW120IrqLock, old);
     if (!NT_SUCCESS(status))
@@ -944,7 +992,7 @@ static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
          * record itself is marked, not one found again by the object's
          * address, which a new connect may already have been given. */
         old = KfAcquireSpinLock(&WkW120IrqLock);
-        (void)WK_XCHG_PTR(&mine->Interrupt, NULL);
+        WkW120IrqForget(mine);
         WK_STORE(&mine->Busy, 0);
         KfReleaseSpinLock(&WkW120IrqLock, old);
     }

@@ -1,6 +1,10 @@
 # wkw120u.sys.allow: the imports of build/W120/WKW120U.SYS, the Windows 2000
 # WDM 1.20 loader stub with usbd.sys (design record 0039, section 3.2;
 # scripts/check-imports.py; the format in README.md here).
+# Every system row is held to the four Windows 2000 catalogs below; the rows of the supplement,
+# this project's own, to its exports by src/installer/mkw120stub.py's self-test.
+# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4
+# own: wkw120.sys
 
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
