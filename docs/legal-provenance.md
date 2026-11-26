@@ -169,6 +169,7 @@ Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded h
 | `src/crypto/aes-internal.c` | `9d5cd189f3564db33386c154a1312247396c2c687798121f6ff255322bcbcbb8` | `15420fed17e408c90e47e39ce7814b54930d693c52be4c634c296e6437d60342` | 42221 |
 | `src/crypto/aes-omac1.c` | `7aa7e111406394c81eed0ed70e68bebcba1c73886ac5674455c0b754d2caa3a8` | `a6029158338e787a6ddf5b77dcb82b6fd832386a5cc403aa7cdc05a1e05d3d2b` | 4571 |
 | `src/crypto/aes-unwrap.c` | `3df86f1b5573998a49e09bcad1b5b6ccccefb86811160aad5b4659f85b2b3202` | `60725311bea6dee3bb94f38b839a254f3db179e2f55a46cdfab9b7035a70a46e` | 1818 |
+| `src/crypto/aes-wrap.c` | `0ec94ce24727a4f6355c1aeba363485f233577e66acec39aede445b89014200b` | `e97d85327f92e9bf67dae138c219e90e98a692d1aa862ff8a36d0fa0d660dd04` | 1655 |
 | `src/crypto/aes.h` | `710da4b2754b07e970e11947f6b59a9737fc2c4d675009e5ac8c96ce79d5c491` | `043b6cda3274fda305a9418cff282aba9fbbc393a14ab9f02a7c139dbfe4ec4b` | 548 |
 | `src/crypto/aes_i.h` | `8d0a22c836de2303ea5d5c1918ff5310cb37c7c0ad57b16113bfab4a982e52d6` | `7017df8472b080328046ddbef863250d872198fd1fe676d8e6d6c71b0ff9c1ab` | 4258 |
 | `src/crypto/aes_siv.h` | `b1fb28abac83195ad6f9da2f17a40905d3ee809b18eb51f4ce4f6b8485ddfb5f` | `f6cf4a5b01a3d4eb4af9ccb0bd8e3411c7b9f462a62d524c9d384e3342c641a4` | 565 |

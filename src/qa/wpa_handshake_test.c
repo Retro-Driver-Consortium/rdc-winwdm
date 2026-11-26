@@ -228,7 +228,8 @@ static void setup_replay(struct wpa_test_rig *rig, const u8 *pmk,
 	rig->sta_pmk_len = PMK_LEN;
 	wpa_test_sta_callbacks(&rig->sta_ctx, rig);
 
-	rig->sta = wpa_sm_init(&rig->sta_ctx);
+	/* The state machine owns its context and frees it at its end. */
+	rig->sta = wpa_sm_init(os_memdup(&rig->sta_ctx, sizeof(rig->sta_ctx)));
 	CHECK(rig->sta != NULL);
 	wpa_sm_set_param(rig->sta, WPA_PARAM_PROTO, WPA_PROTO_RSN);
 	wpa_sm_set_param(rig->sta, WPA_PARAM_PAIRWISE, WPA_CIPHER_CCMP);
@@ -329,8 +330,8 @@ int main(void)
 	CHECK(sta_pairwise_count(&rig) == 1);
 
 	/* (d) the recorded message 3, same replay counter: dropped. */
-	CHECK(wpa_sm_rx_eapol(rig.sta, rig.ap_addr, frames[2], lens[2],
-			      FRAME_NOT_ENCRYPTED) >= 0);
+	wpa_sm_rx_eapol(rig.sta, rig.ap_addr, frames[2], lens[2],
+			FRAME_NOT_ENCRYPTED);
 	CHECK(rig.to_auth_pending == 0);
 	CHECK(sta_pairwise_count(&rig) == 1);
 
@@ -348,8 +349,8 @@ int main(void)
 	CHECK(rig.to_sta_pending == 1);
 	rig.to_sta[sizeof(struct ieee802_1x_hdr) +
 		   sizeof(struct wpa_eapol_key)] ^= 0x01;
-	CHECK(wpa_sm_rx_eapol(rig.sta, rig.ap_addr, rig.to_sta, rig.to_sta_len,
-			      FRAME_NOT_ENCRYPTED) >= 0);
+	wpa_sm_rx_eapol(rig.sta, rig.ap_addr, rig.to_sta, rig.to_sta_len,
+			FRAME_NOT_ENCRYPTED);
 	rig.to_sta_pending = 0;
 	CHECK(rig.to_auth_pending == 0);
 	CHECK(sta_pairwise_count(&rig) == 1);

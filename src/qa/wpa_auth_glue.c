@@ -87,7 +87,7 @@ int eloop_cancel_timeout(eloop_timeout_handler handler, void *eloop_data,
 	return 0;
 }
 
-void eloop_deplete_timeout(unsigned int secs, unsigned int usecs,
+int eloop_deplete_timeout(unsigned int secs, unsigned int usecs,
 			   eloop_timeout_handler handler, void *eloop_data,
 			   void *user_data)
 {
@@ -96,6 +96,7 @@ void eloop_deplete_timeout(unsigned int secs, unsigned int usecs,
 	(void) handler;
 	(void) eloop_data;
 	(void) user_data;
+	return -1;
 }
 
 /* ----------------------------------------------------------- PMKSA cache */
@@ -208,14 +209,6 @@ pmksa_cache_add_okc(struct rsn_pmksa_cache *pmksa,
 	return NULL;
 }
 
-void pmksa_cache_to_eapol_data(struct hostapd_data *hapd,
-			       struct rsn_pmksa_cache_entry *entry,
-			       struct eapol_state_machine *eapol)
-{
-	(void) hapd;
-	(void) entry;
-	(void) eapol;
-}
 
 void pmksa_cache_free_entry(struct rsn_pmksa_cache *pmksa,
 			    struct rsn_pmksa_cache_entry *entry)
@@ -362,9 +355,13 @@ static const u8 *auth_get_psk(void *ctx, const u8 *addr,
 
 	(void) addr;
 	(void) p2p_dev_addr;
-	(void) prev_psk;
-	*psk_len = rig->ap_pmk_len;
-	*vlan_id = 0;
+	/* One PSK: the walk over the next ones ends after it. */
+	if (prev_psk)
+		return NULL;
+	if (psk_len)
+		*psk_len = rig->ap_pmk_len;
+	if (vlan_id)
+		*vlan_id = 0;
 	return rig->ap_pmk;
 }
 
@@ -771,9 +768,17 @@ int wpa_test_rig_start(struct wpa_test_rig *rig)
 	const u8 *ap_ie;
 	size_t ap_ie_len, sta_ie_len;
 
-	rig->sta = wpa_sm_init(&rig->sta_ctx);
-	if (!rig->sta)
-		return -1;
+	/* The state machine owns its context and frees it at its end. */
+	{
+		struct wpa_sm_ctx *ctx = os_memdup(&rig->sta_ctx, sizeof(rig->sta_ctx));
+		if (!ctx)
+			return -1;
+		rig->sta = wpa_sm_init(ctx);
+		if (!rig->sta) {
+			os_free(ctx);
+			return -1;
+		}
+	}
 	wpa_sm_set_param(rig->sta, WPA_PARAM_PROTO, (unsigned int) rig->proto);
 	wpa_sm_set_param(rig->sta, WPA_PARAM_PAIRWISE, (unsigned int) rig->pairwise);
 	wpa_sm_set_param(rig->sta, WPA_PARAM_GROUP, (unsigned int) rig->group);
