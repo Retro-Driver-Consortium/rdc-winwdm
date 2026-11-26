@@ -24,11 +24,11 @@ build/ndis/layout.o: ndis/ndislayout.c ndis/wkndisabi.h ndis/ndispure.h | build/
 build/ndis:
 	mkdir -p $@
 
-build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h build/ndis/layout.o | build
+build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h include/wkvercap.h build/ndis/layout.o | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 WKNDIS_SEEDS ?= 24
 
-build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/wkndisnode.c ndis/wkndisnode.h | build
+build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/wkndisnode.c ndis/wkndisnode.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -Iqa/wkndis_host -Indis -Iqa $(filter %.c,$^) -o $@
 
 .PHONY: wkndis-check
@@ -37,7 +37,7 @@ wkndis-check: build/wkndis_test
 
 # The Windows 95 translator's host test (design record 0030, sections 3.5 to
 # 3.9): ndis/wkn95.c over a fake NDIS.VXD, VMM, CONFIGMG and host.
-build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h | build
+build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Indis $(filter %.c,$^) -o $@
 
 # The NT translators (design record 0030, section 3.7): the shared part
@@ -55,5 +55,6 @@ imports: build/WKNDIS95.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS
 # carry, checked against each other and the translators' sources.
 CHECK_SELFTESTS += qa/ndis_package.py
 
+build/wkntr_test: include/wkvercap.h
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@

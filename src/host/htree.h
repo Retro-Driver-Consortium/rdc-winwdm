@@ -127,7 +127,7 @@ int WhWdmVersionAvailable(unsigned major, unsigned minor);
 #define WH_LEVEL_110 0x110u
 #define WH_LEVEL_120 0x120u
 #define WH_LEVEL_HOST (WH_WDM_MAJOR << 8 | WH_WDM_MINOR)
-enum { WH_WHY_AUTOMATIC, WH_WHY_OWN, WH_WHY_SYSTEM };
+enum { WH_WHY_AUTOMATIC, WH_WHY_OWN, WH_WHY_SYSTEM, WH_WHY_CAP };
 #define WH_NOTE_OWN_NOT_UNDERSTOOD    1u
 #define WH_NOTE_SYSTEM_NOT_UNDERSTOOD 2u
 #define WH_NOTE_NOT_RAISED            4u     /* the value was above the host's level */
@@ -140,6 +140,19 @@ typedef struct {
 } WH_LEVEL_VALUE;
 unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
                        unsigned *why, unsigned *notes);
+/* A registry value as a level setting (REG_DWORD is 4): not found is none; found as a
+ * REG_DWORD of exactly four bytes it is its value; found as anything else it is there
+ * and not a level (0), so that the choice ignores it and says so. */
+/* The same with the maximum reported level (WdmMaxLevel, record 0006 section
+ * 13; src/include/wkvercap.h): the host's level is first lowered to cap when
+ * cap is a level at or below it, and every choice, the automatic one and a
+ * value above it, is made against that. A cap that is not a level, or is
+ * above the host's, changes nothing and says so in *capNotes (WKVC_NOTE_).
+ * With ignore the cap is ignored with the other settings (WH_NOTE_IGNORED).
+ * why is WH_WHY_CAP for an image that the cap alone lowered. */
+WH_LEVEL_VALUE WhLevelValueOf(int found, WH_U32 type, WH_U32 bytes, WH_U32 value);
+unsigned WhLevelChooseCapped(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, WH_LEVEL_VALUE cap,
+                             int ignore, unsigned *why, unsigned *notes, unsigned *capNotes);
 /* The level after the mark LevelsPending was asked for (record 0006, section
  * 12): the chosen one only when the mark was written and flushed; else the
  * host's, automatic, noted. */

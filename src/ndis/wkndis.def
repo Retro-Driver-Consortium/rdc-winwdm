@@ -14,6 +14,7 @@ EXPORTS
     NdisDprAcquireSpinLock@4
     NdisDprReleaseSpinLock@4
     NdisSystemProcessorCount@0
+    NdisGetVersion@0
     NdisMInitializeTimer@16
     NdisInitializeTimer@12
     NdisSetTimer@8

@@ -10,11 +10,11 @@ Named by the imported tree and not yet recorded with a SHA-256:
 |---|---|---|
 | `wdm.h` of the Microsoft.Windows.WDK.x64 package, version 10.0.28000.2526 (WDM 6.0), the tree's reference for its version constants | `README.md`, first paragraph | https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526 |
 | Microsoft's `IoIsWdmVersionAvailable` table of WDM versions | `README.md`, second paragraph | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable |
-| `ScsiPortInitialize` | `README.md`, "Native NT SCSI miniports" | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/srb/nf-srb-scsiportinitialize |
-| `KsPinDataIntersection` | `README.md`, "Kernel Streaming on native NT" | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-kspindataintersection |
-| QEMU's `pci-testdev` specification | `README.md`, "PCI test device" | https://www.qemu.org/docs/master/specs/pci-testdev.html |
+| `ScsiPortInitialize` | `docs/using/source-interface.md`, "Native NT SCSI miniports" | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/srb/nf-srb-scsiportinitialize |
+| `KsPinDataIntersection` | `docs/using/source-interface.md`, "Kernel Streaming on native NT" | https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-kspindataintersection |
+| QEMU's `pci-testdev` specification | `docs/build.md`, "PCI test device" | https://www.qemu.org/docs/master/specs/pci-testdev.html |
 
-The WDM 1.0 surface of roadmap task 1.1 and the NDIS documents of design record 0002 are recorded here, each with its SHA-256, when a record first cites a section of them. The toolchain's sources (NSIS 3.11, Open Watcom, JWlink) are named in `README.md`, "Build on Linux", and are recorded with their versions and hashes by roadmap task 0.7; the kits of the kernel images, below.
+The WDM 1.0 surface of roadmap task 1.1 and the NDIS documents of design record 0002 are recorded here, each with its SHA-256, when a record first cites a section of them. The toolchain's sources (NSIS 3.11, Open Watcom, JWlink) are named in `docs/build.md`, "Build on Linux", and are recorded with their versions and hashes by roadmap task 0.7; the kits of the kernel images, below.
 
 ## The Windows 98 Second Edition DDK, for the VMM backend's second stage
 
@@ -127,6 +127,8 @@ The NDIS documents of design record 0002 and the translators' records: NDIS 5.0 
 
 Three pages of the NDIS 5 documentation, archived on Microsoft Learn, are cited by design record 0030 for what NDIS promises a miniport, read for facts only: "NdisMIndicateReceivePacket function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff553533(v=vs.85) (when a miniport has an indicated packet back), and "W_SEND_HANDLER callback function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550518(v=vs.85) (a deserialized miniport's `NDIS_STATUS_RESOURCES` from its send handler), and "W_RESET_HANDLER callback function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550502(v=vs.85) (operations pending at a reset, and the time-outs that lead to one for a driver without a hang check). They are web pages, identified by their addresses; no copy is held.
 
+For NDIS 5.1 (design record 0030, section 3.4e): the Windows XP DDK's `inc/ddk/wxp/ndis.h` (5.1.2600.1106, the kit below), SHA-256 `f85b439db1e363bdd3238b168dddaa4200e150057dd164a5a244deca24dad052`, for `NDIS51_MINIPORT_CHARACTERISTICS`, `NDIS_DEVICE_PNP_EVENT`, `NDIS_POWER_PROFILE` and `NdisGetVersion`'s form; the `ndis.lib`s of that kit (`lib/w2k/i386`, `78f2264d685cc75ae2c99b16af230e1ec54224944bdb8298718db9dcfe09f311`; `lib/wxp/i386`, `7052f1fbe1cffb3f6256efe96d4f840b691e04f4fde9ccb8dd11e54e9c2f24c5`) and of WDK 7.1 (`lib/wxp/i386`, `3048c32f6409be39d609a75847df5195c11152ae6bf37d71d2a7c3218f533df4`; `lib/wnet/i386`, `cdf2ddf79f8fbcbf7de689cb968dd8aa6f0cd922577c460d05b334bc5d199c1a`; `lib/wlh/i386`, `c10525b85f48c75f1b1494da18d937ceac8d32f594fe5a694b169eafadc02d1f`) for which library carries each name, and WDK 7.1's `inc/ddk/ndis.h`, `37ff0dc9b015978834936b8a5dd5b1d9551a66341da1cc85279e1d0ae190867c`, for the forms of `NdisMGetBusData`, `NdisMSetBusData` and `NdisMDeregisterScatterGatherDma`; and two pages of the NDIS 5.1 documentation archived on Microsoft Learn, "W_PNP_EVENT_NOTIFY_HANDLER callback function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550487(v=vs.85) (when NDIS 5.1 calls the handler, at what level and with what buffer, and what a miniport with a WDM lower edge does at a surprise removal), and "NdisGetVersion (NDIS 5.1) function", https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff552120(v=vs.85) (the form of the version it answers). Web pages, identified by their addresses; no copy is held.
+
 Each host system's own NDIS documents are not held; the host versions of record 0030, section 3.6, are as RLTKLAN 1.1 states them, cited there with the hashes of its files.
 
 ## The stream class (roadmap task 5.3)
@@ -145,7 +147,7 @@ The Windows XP DDK is the archive `Microsoft Windows XP DDK (5.1.2600.1106).7z`,
 
 ## The kernel images' kits (design record 0028)
 
-The kernel images and the test drivers are built with these kits by `src/installer/build_msvc.py` on a Windows build host (`README.md`, "Build on Linux"). None is tracked; the files below are the ones whose hashes the record reads, each in the kit as rdc-usb-windows records it (file, version, SHA-256 and source in its `docs/build-and-test.md`).
+The kernel images and the test drivers are built with these kits by `src/installer/build_msvc.py` on a Windows build host (`docs/build.md`, "Build on Linux"). None is tracked; the files below are the ones whose hashes the record reads, each in the kit as rdc-usb-windows records it (file, version, SHA-256 and source in its `docs/build-and-test.md`).
 
 | File | Kit | SHA-256 |
 |---|---|---|

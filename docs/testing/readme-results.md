@@ -4,6 +4,10 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 The guest and host results the imported `README.md` stated, moved here at the maintainers' answer to roadmap question 14 (maintainers: "Accept all (Recommended)"), so that `README.md` says what the software does (`AGENTS.md`, "Commits and tracked text"). Each piece is the README's own text, word for word, under the README section it came from; only its links into `src/` are rewritten to be relative to this folder. Every reading is on QEMU, as `src/qa/RESULTS.md` says; none was taken again for this record.
 
+## From the section "PCI test device"
+
+The path through the PC's ISA port space on a uniprocessor x86 PC whose NT HAL has no PCI bus handler was exercised on Microsoft NT 3.1.
+
 ## From the opening paragraphs
 
 The original WDMHDA 0.26 audio driver failed to load on Microsoft NT 3.1, 3.50, 3.51 and 4.0 with WINWDM installed. It requires PortCls, the general WDM DMA adapter interface and other kernel services. [Guest loader results](../../src/qa/evidence/wdmhda-native-load.txt) - [Binary import audit](../../src/qa/evidence/wdmhda-imports.txt)

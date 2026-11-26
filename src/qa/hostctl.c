@@ -756,6 +756,76 @@ static int setLevel(const char *name, const char *value)
     return 0;
 }
 
+/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto]: the maximum reported level (design record 0006,
+ * section 13): WdmMaxLevel (1.0, 1.10) and NdisMaxLevel (5.0) in the host's key, which lower
+ * what the host and the NDIS layer report, from the next start of the system. A level above
+ * what is reported there (1.20, 5.1) is not written: it would be ignored and logged. With no
+ * arguments it prints the two settings. */
+static const char *maxName(DWORD kind, DWORD level)
+{
+    if (kind == 0) return level == 0x100 ? "1.0" : level == 0x110 ? "1.10" : level == 0x120 ? "1.20" : "not a level";
+    return level == 0x500 ? "5.0" : level == 0x501 ? "5.1" : "not a level";
+}
+
+static int maxLevel(int argc, char **argv)
+{
+    static const char *const values[2] = { "WdmMaxLevel", "NdisMaxLevel" };
+    static const char *const kinds[2] = { "WDM", "NDIS" };
+    HKEY h;
+    LONG result;
+    DWORD kind, level = 0, type, bytes, data;
+    if (argc == 2) {
+        int failed = 0;
+        if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
+            printf("maxlevel: the host's key could not be opened, error %ld\n", result);
+            return 1;
+        }
+        for (kind = 0; kind < 2; ++kind) {
+            DWORD above = kind == 0 ? 0x110 : 0x500;
+            bytes = 4;
+            data = 0;
+            result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
+            if (result == ERROR_FILE_NOT_FOUND) printf("%s: no maximum (the default)\n", kinds[kind]);
+            else if (result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && (type != REG_DWORD || bytes != 4)))
+                printf("%s: %s is not a REG_DWORD level; it is ignored\n", kinds[kind], values[kind]);
+            else if (result != ERROR_SUCCESS) { printf("%s: %s could not be read, error %ld\n", kinds[kind], values[kind], result); failed = 1; }
+            else if (!strcmp(maxName(kind, data), "not a level")) printf("%s: %s is %lX, which is not a level; it is ignored\n", kinds[kind], values[kind], data);
+            else if (data > above) printf("%s: set to %s, above what is reported; it is ignored\n", kinds[kind], maxName(kind, data));
+            else printf("%s: maximum %s\n", kinds[kind], maxName(kind, data));
+        }
+        RegCloseKey(h);
+        return failed;
+    }
+    if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
+    kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;
+    if (kind == 2) { printf("maxlevel: %s is not wdm or ndis\n", argv[2]); return 2; }
+    if (kind == 0) level = !strcmp(argv[3], "1.0") ? 0x100 : !strcmp(argv[3], "1.10") ? 0x110 : !strcmp(argv[3], "1.20") ? 0x120 : 0;
+    else level = !strcmp(argv[3], "5.0") ? 0x500 : !strcmp(argv[3], "5.1") ? 0x501 : 0;
+    if (!level && stricmp(argv[3], "auto")) {
+        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.10, 1.20" : "5.0, 5.1");
+        return 2;
+    }
+    if (kind == 0 && level > 0x110) { printf("%s is above what this host reports (1.10); nothing was changed.\n", argv[3]); return 1; }
+    if (kind == 1 && level > 0x500) { printf("%s is above what the NDIS layer supports (5.0); nothing was changed.\n", argv[3]); return 1; }
+    if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
+        printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
+        return 1;
+    }
+    if (level) result = RegSetValueEx(h, values[kind], 0, REG_DWORD, (BYTE *)&level, 4);
+    else {
+        result = RegDeleteValue(h, values[kind]);
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) {
+        printf("maxlevel: %s could not be changed, error %ld; nothing was changed.\n", values[kind], result);
+        return 1;
+    }
+    if (level) printf("The maximum reported %s level is %s from the next start of the system.\n", kinds[kind], argv[3]);
+    else printf("The maximum reported %s level is removed from the next start of the system.\n", kinds[kind]);
+    return 0;
+}
+
 /* A node named by its number, or by its device ID as the tree prints it, so
  * that a test script need not know the numbers a system's PCI walk gives:
  * the first line whose ID is the text. ~0 when there is none. */
@@ -1631,7 +1701,8 @@ static int usage(void)
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
-           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n");
+           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL maxlevel [wdm 1.0|1.10|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
     return 2;
 }
 
@@ -1647,6 +1718,7 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
     if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
     if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
+    if (!stricmp(argv[1], "maxlevel")) return maxLevel(argc, argv);
     /* Reject a failed device-ID lookup before submitting a node request; the
      * node is resolved once and that value is the one submitted. */
     if ((!stricmp(argv[1], "eject") || !stricmp(argv[1], "restart")) && argc > 2) {

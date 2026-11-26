@@ -6,6 +6,10 @@ The wording is a draft for the maintainers. What the optional NDIS layer install
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
+## Which NDIS 5 drivers it takes
+
+`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged, if the driver asks for that, and that the computer runs on mains power: it is told so on a portable computer running on its battery too, so a driver that saves power on battery does not save it here. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
+
 ## Installing it
 
 Setup offers the NDIS layer on its components page, not selected by default. Tick it to install it; WDM is installed either way. `DESKTOP\SETUP.EXE /S /NDIS` installs it without the pages. It cannot be added later: remove the kit and install it again with the box ticked.
@@ -45,6 +49,10 @@ Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentContr
 | `BusNumber` | REG_DWORD | 0 | for the system's NDIS; the adapter does not read it; leave it |
 
 The Windows 95 adapter has no values of its own to set.
+
+## Limiting the NDIS version reported
+
+The NDIS layer reports NDIS 5.0 to the NDIS 5 drivers it hosts, and takes the characteristics of a driver that registers 5.0 or 5.1. A setting, `NdisMaxLevel`, can only lower what it takes, for a driver that misbehaves when it registers the newer version: with 5.0 set, a driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION` (the reported version stays 5.0). The values are 5.0 and 5.1; nothing is below 5.0, since the layer hosts NDIS 5 drivers, and a value above what the layer supports, or that is no NDIS version, is ignored and logged. The value is `NdisMaxLevel` (REG_DWORD, 0x500 or 0x501; `HOSTCTL maxlevel ndis 5.0` writes it) in `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST` on Windows NT, and the line `NdisMaxLevel=5.0` of the `[WINWDM]` section of `SYSTEM.INI` on Windows 95. It is read when the system starts. `docs/using/maximum-level.md` describes it, with the one for the WDM level. It does not change the version of the system's own NDIS that each adapter is presented to (NDIS 3.0 or 4.0).
 
 ## Files an NDIS 5 driver reads
 

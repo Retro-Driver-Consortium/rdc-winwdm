@@ -67,6 +67,12 @@ long kern_references(PVOID object);
 void kern_reg_set(PDEVICE_OBJECT pdo, const char *name, ULONG type, const void *data, ULONG length);
 int kern_reg_get(PDEVICE_OBJECT pdo, const char *name, ULONG *type, void *data, ULONG *length);
 
+/* The driver host's own key, which ZwOpenKey finds by this absolute path (what
+ * DllInitialize is given), emptied of values; and a value of it. A path of NULL
+ * or another path finds nothing. */
+void kern_host_key(const char *path);
+void kern_host_set(const char *name, ULONG type, const void *data, ULONG length);
+
 /* A subkey of the driver key that ZwOpenKey finds ("Sub", "Sub\\Deeper"); its
  * values are set by kern_reg_set with the path before the name. */
 void kern_reg_subkey(PDEVICE_OBJECT pdo, const char *path);

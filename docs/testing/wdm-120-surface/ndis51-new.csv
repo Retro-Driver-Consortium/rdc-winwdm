@@ -12,7 +12,7 @@ NDIS.SYS,NdisGetPacketCancelId,missing,trivial,a field of the packet's reserved 
 NDIS.SYS,NdisGetPoolFromPacket,missing,trivial,the pool header before the packet
 NDIS.SYS,NdisGetRoutineAddress,missing,trivial,a lookup in the host's own export table
 NDIS.SYS,NdisGetSharedDataAlignment,missing,trivial,a constant
-NDIS.SYS,NdisGetVersion,missing,trivial,the level reported by name; a constant
+NDIS.SYS,NdisGetVersion,supplied,supplied,answers 5.0 on every system (record 0030 section 3.4e)
 NDIS.SYS,NdisIMGetCurrentPacketStack,missing,moderate,an intermediate-driver stack; the host has no IM support to read
 NDIS.SYS,NdisIMNotifyPnPEvent,missing,moderate,PnP for intermediate drivers; the host has no IM support
 NDIS.SYS,NdisMGetDmaAlignment,missing,trivial,a constant

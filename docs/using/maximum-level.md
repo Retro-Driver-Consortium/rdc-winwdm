@@ -1,0 +1,67 @@
+# The maximum reported level: limiting the WDM and NDIS version WINWDM reports
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+The wording is a draft for the maintainers. Setup gives no choice of which WDM or NDIS version WINWDM reports. Each part reports by default the highest version it fully supports, and a setting, the maximum reported level, lets you lower it, for a driver that misbehaves when it is told the newer version. It never raises a version above what WINWDM supports. The design is design record 0006, section 13.
+
+## What is reported by default
+
+| Part | System | Reports by default | Asked through |
+|---|---|---|---|
+| The driver host, `WDMHOST.SYS` | Windows NT 3.1, 3.50, 3.51 and 4.0 | WDM 1.10 | `IoIsWdmVersionAvailable` |
+| `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0 | `IoIsWdmVersionAvailable` |
+| The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
+
+A part reports a version only once it supports it. WDM 1.20 and NDIS 5.1 are not reported by any part of this release.
+
+## The setting
+
+There are two values, one for WDM and one for NDIS, and each is its own: a WDM value does not limit NDIS, and the other way round.
+
+| Setting | Meaning | Values |
+|---|---|---|
+| `WdmMaxLevel` | the highest WDM version a driver is told | `1.0`, `1.10`, `1.20` |
+| `NdisMaxLevel` | the highest NDIS version the NDIS layer reports and accepts from a network driver | `5.0`, `5.1` |
+
+- **It can only lower.** A value equal to what is reported changes nothing. A value above what the part supports is ignored: the part goes on reporting what it supports, and its log says that the value was ignored and why.
+- **A value that is not one of those** (`1.5`, `4.0`, a number that is not a level, text, a value of the wrong type) is ignored, and the log says so. NDIS 4.0 and 3.0 are not values: the NDIS layer hosts NDIS 5 drivers and nothing is below 5.0.
+- **It is read when the system starts** (when the driver host starts on NT, when `WINWDM.386` starts on Windows 95 and 3.x). A change takes effect at the next start of the system.
+- **Setup writes none.** There is no value until you make one, and removing it returns the default. On Windows NT `HOSTCTL maxlevel` makes and removes them; on Windows 95 and 3.x they are lines of `SYSTEM.INI` made by hand.
+
+### Windows NT 3.1 to 4.0
+
+The values are in the host's service key, `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`, as REG_DWORD, made with the registry editor:
+
+| Value | Type | Data |
+|---|---|---|
+| `WdmMaxLevel` | REG_DWORD | `0x100` for 1.0, `0x110` for 1.10, `0x120` for 1.20 |
+| `NdisMaxLevel` | REG_DWORD | `0x500` for 5.0, `0x501` for 5.1 |
+
+Or with `HOSTCTL`: `HOSTCTL maxlevel wdm 1.0`, `HOSTCTL maxlevel ndis 5.0`, `HOSTCTL maxlevel wdm auto` (removes the value), and `HOSTCTL maxlevel` alone to show both; it writes only a level at or below what is reported. `HOSTCTL level` shows the maximum reported WDM level in force and, for each driver, the level it is told and why. The host's log (`HOSTCTL log`) has one line for a value in force and one for a value ignored.
+
+**Setting `WdmMaxLevel` to 0x100 (1.0)** puts every driver the host loads on the paths it has for Windows 98, which may use what only Windows 98 has. rdc-usb-windows' drivers fail at the first stop of a device told 1.0. Use it only to find out whether a driver's fault is on its NT path. The WDM level settings (`WdmMaxLevel` and every `WdmLevel`) are protected as `docs/using/wdmhost-keys.md` describes: a start that did not finish is followed by one that ignores them, which the log and `HOSTCTL level` say. `NdisMaxLevel` is not part of that protection: a refused network driver stops no start. Setting `IgnoreLevels` to 1 in the same key ignores `WdmMaxLevel`, `NdisMaxLevel` and every `WdmLevel`.
+
+The maximum is a ceiling over the per-driver and system-wide `WdmLevel` values of `docs/using/wdmhost-keys.md`: a `WdmLevel` above it is lowered to it, one below it stands.
+
+### Windows 95, and Windows 3.1 and Windows for Workgroups 3.11
+
+The values are lines of the `[WINWDM]` section of `SYSTEM.INI`, read when Windows starts, given as the version:
+
+```
+[WINWDM]
+WdmMaxLevel=1.0
+NdisMaxLevel=5.0
+```
+
+The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The section is the one that holds the `Entry=` lines of `docs/using/win3x-driver-host.md`; these two lines are not `Entry` lines and are read separately.
+
+- **WDM:** these systems report 1.0 and nothing is below it, so no value lowers the answer; `1.10` and `1.20` are above what is reported and are ignored, with a line on the debug port (0E9h).
+- **NDIS:** on each start, `WINWDM.386` gives `NdisMaxLevel` to the NDIS layer through the key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WinWdm` (a value of that name, on Windows 95 in the registry, on Windows 3.x in the settings kept in memory), and takes away a value left there by an earlier start when `SYSTEM.INI` has none. Make the setting in `SYSTEM.INI` and not in that key.
+
+## What it does to NDIS
+
+The layer reports NDIS 5.0 and, by default, takes the characteristics of a driver that registers 5.1. With `NdisMaxLevel` set to 5.0, a network driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION`, as it is by a layer that implements 5.0 only, and a driver written for that falls back to 5.0. The version the system's own NDIS is told of each adapter (NDIS 3.0 or 4.0, by the translators) is the system's and is not changed.
+
+## What it does not change
+
+The setting limits the WDM and NDIS versions reported and the NDIS version accepted when a miniport registers, and nothing else. What a driver imports is still supplied; `PsGetVersion` still says the system's version; `USBD_GetUSBDIVersion` still says the USB driver interface supplied; a driver built for a version keeps what it was built with.

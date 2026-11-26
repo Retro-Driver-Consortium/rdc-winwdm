@@ -34,3 +34,9 @@ build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.
 CHECK_TESTS += build/stream_test
 build/stream_test: qa/stream_test.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h qa/stream_host/wks_types.h | build
 	$(CC) -DWK_HOST_TEST -Iqa/stream_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 qa/stream_test.c kernel/stream_core.c -o $@
+
+# The static pin and topology properties (kernel/ks_property.c), which KS.SYS
+# exports and the driver host links without an entry of its own (-DWK_HOST).
+CHECK_TESTS += build/ks_property_host_test
+build/ks_property_host_test: qa/ks_property_host_test.c kernel/ks_property.c qa/units_host/ks.h qa/units_host/ntifs.h qa/units_host/ntddk.h | build
+	$(CC) -DWK_HOST -Iqa/units_host -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

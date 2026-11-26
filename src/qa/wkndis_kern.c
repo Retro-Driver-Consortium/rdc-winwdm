@@ -967,15 +967,46 @@ NTSTATUS ZwClose(HANDLE key)
 
 /* A subkey of an open key, by a name relative to it; only the subkeys the
  * test made exist. */
+/* The driver host's own key, opened by its absolute path as DllInitialize is
+ * given it: one key with values of its own, set by the test. */
+static PDO_EXTENSION hostKey;
+static char hostKeyPath[128];
+
+void kern_host_key(const char *path)
+{
+    VALUE *v;
+    while ((v = hostKey.Values) != NULL) { hostKey.Values = v->Next; free(v); }
+    snprintf(hostKeyPath, sizeof(hostKeyPath), "%s", path ? path : "");
+}
+
+void kern_host_set(const char *name, ULONG type, const void *data, ULONG length)
+{
+    VALUE *v = findValue(&hostKey, name);
+    if (!v) { v = calloc(1, sizeof(*v)); snprintf(v->Name, sizeof(v->Name), "%s", name); v->Next = hostKey.Values; hostKey.Values = v; }
+    if (length > sizeof(v->Data)) kern_fail("test value too long");
+    v->Type = type;
+    v->Length = length;
+    memcpy(v->Data, data, length);
+}
+
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
     KEY *root, *k;
-    char path[64];
+    char path[128];
     unsigned i;
     (void)access;
     kern_point();
     if (kern_irql() != PASSIVE_LEVEL) kern_fail("ZwOpenKey above PASSIVE_LEVEL");
-    if (!attributes->RootDirectory) kern_fail("ZwOpenKey with no root: the host opens subkeys only");
+    if (!attributes->RootDirectory) {
+        narrow(path, sizeof(path), attributes->ObjectName->Buffer, attributes->ObjectName->Length / 2);
+        if (!hostKeyPath[0] || strcmp(path, hostKeyPath)) return STATUS_OBJECT_NAME_NOT_FOUND;
+        k = allocate(sizeof(*k), KM_KEY);
+        memset(k, 0, sizeof(*k));
+        k->Kind = KEY_KIND;
+        k->Pdo = &hostKey;
+        *key = k;
+        return STATUS_SUCCESS;
+    }
     root = keyOf(attributes->RootDirectory);
     fullName(path, sizeof(path), root, attributes->ObjectName);
     for (i = 0; i < 8; ++i) if (!strcmp(root->Pdo->Subkeys[i], path)) break;

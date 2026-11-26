@@ -18,6 +18,7 @@
  */
 #include "wkndis.h"
 #include "wkndisnode.h"
+#include "../include/wkvercap.h"
 
 /* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
  * NT 3.x does not export; the original, in every NT, is the one imported (the
@@ -38,6 +39,7 @@ NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIS
 #define NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT  0x01UL
 #define NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT 0x02UL
 #define NDIS_ATTRIBUTE_DESERIALIZE    0x20UL
+#define NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK 0x80UL   /* the Windows XP DDK's ndis.h */
 
 typedef WKN_STATUS (NDISAPI *INITIALIZE)(WKN_STATUS *openError, PUINT selected, int *media, UINT count,
     PVOID handle, PVOID configuration);
@@ -88,10 +90,72 @@ static void startOnce(void)
     WkNdisClaimsInit(&claims);
 }
 
+/* The maximum reported level (record 0006, section 13): NdisMaxLevel, a
+ * REG_DWORD (0x500, 0x501) in the key the host gives a library as its
+ * registry path: the driver host's service key on NT, WINWDM.386's key on
+ * Windows 95 and 3.x, which it fills from SYSTEM.INI. Only lowers; ignored
+ * with the host's other level settings when IgnoreLevels is 1 there. A
+ * value that is no NDIS level, or above the level implemented, is ignored
+ * and logged. */
+static unsigned reportedLevel = WKN_NDIS_IMPLEMENTED;
+static unsigned acceptedLevel = WKN_NDIS_ACCEPTED;
+
+unsigned WkNdisReported(void) { return reportedLevel; }
+/* The highest version NdisMRegisterMiniport takes: WKN_NDIS_ACCEPTED lowered by the setting. */
+unsigned WkNdisAccepted(void) { return acceptedLevel; }
+
+/* 1 and *value for a REG_DWORD, 0 when the value is not there, -1 when it is of another type. */
+static int readDword(HANDLE key, PCWSTR text, ULONG *value)
+{
+    UNICODE_STRING name;
+    UCHAR buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buffer;
+    ULONG got = 0;
+    NTSTATUS s;
+    RtlInitUnicodeString(&name, text);
+    s = ZwQueryValueKey(key, &name, KeyValuePartialInformation, buffer, sizeof(buffer), &got);
+    if (s == STATUS_OBJECT_NAME_NOT_FOUND) return 0;
+    if (s != STATUS_SUCCESS && s != STATUS_BUFFER_OVERFLOW) return -1;
+    if (s != STATUS_SUCCESS || info->Type != REG_DWORD || info->DataLength != sizeof(ULONG)) return -1;
+    *value = *(PULONG)info->Data;
+    return 1;
+}
+
+static void readCap(PUNICODE_STRING path)
+{
+    OBJECT_ATTRIBUTES oa;
+    HANDLE key;
+    ULONG value = 0, ignore = 0;
+    unsigned notes, unused;
+    int found;
+    BOOLEAN have;
+    reportedLevel = WKN_NDIS_IMPLEMENTED;
+    acceptedLevel = WKN_NDIS_ACCEPTED;
+    if (!path || !path->Buffer) return;
+    InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_ALL_ACCESS, &oa))) return;
+    found = readDword(key, L"NdisMaxLevel", &value);
+    have = found == 1;
+    if (found == -1) DbgPrint("wkndis: NdisMaxLevel is not a REG_DWORD, ignored\n");
+    if (found && readDword(key, L"IgnoreLevels", &ignore) == 1 && ignore == 1) {
+        DbgPrint("wkndis: NdisMaxLevel ignored (IgnoreLevels)\n");
+        have = FALSE;
+    }
+    ZwClose(key);
+    reportedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_IMPLEMENTED, have, value, &unused);
+    acceptedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_ACCEPTED, have, value, &notes);
+    if (notes & WKVC_NOTE_NOT_UNDERSTOOD) DbgPrint("wkndis: NdisMaxLevel %lx is not 5.0 or 5.1, ignored\n", value);
+    if (notes & WKVC_NOTE_ABOVE)
+        DbgPrint("wkndis: NdisMaxLevel %s is above the NDIS level implemented (%s), ignored\n",
+                 WkVerCapName(WKVC_NDIS, value), WkVerCapName(WKVC_NDIS, WKN_NDIS_ACCEPTED));
+    if (notes & WKVC_NOTE_LOWERED)
+        DbgPrint("wkndis: maximum reported NDIS level %s (NdisMaxLevel)\n", WkVerCapName(WKVC_NDIS, acceptedLevel));
+}
+
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
 {
-    (void)path;
     startOnce();
+    readCap(path);
     return STATUS_SUCCESS;
 }
 
@@ -162,6 +226,16 @@ extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
 #endif
 UINT NDISAPI NdisSystemProcessorCount(void) { return (UINT)(UCHAR)*processorCount; }
 
+/* The NDIS version, major in the high half and minor in the low (record
+ * 0030, section 3.4e; question 361): 5.0 on every system, NT 3.1 to 4.0 and
+ * Windows 95 alike, since the host implements NDIS 5.0 and of NDIS 5.1 only
+ * its miniport characteristics and NdisGetVersion itself; a level is
+ * reported only once implemented: WkNdisReported, WKN_NDIS_IMPLEMENTED
+ * (0x500) as the maximum reported level (design record 0006) leaves it, in
+ * the form NdisGetVersion answers (WkVerCapNdisApi). That setting can only
+ * lower it, and nothing is below 5.0. */
+UINT NDISAPI NdisGetVersion(void) { return (UINT)WkVerCapNdisApi(WkNdisReported()); }
+
 /* ------------------------------------------------------------ time, events, work items, strings
  *
  * The services an NDIS 4.0 or 5.0 miniport of the Windows 98 and 2000 era
@@ -219,7 +293,10 @@ PLIST_ENTRY NDISAPI NdisInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY 
 /* The shutdown handler of an adapter: a USB adapter has no state a system
  * shutdown must save, and the host does not register for the system's
  * shutdown notice, so the handler is accepted and never called (record
- * 0030, section 3.4). */
+ * 0030, section 3.4). A 5.1 miniport's AdapterShutdownHandler, which takes
+ * this registration's place, is kept in the host's copy of its
+ * characteristics and never called either, and its CancelSendPacketsHandler
+ * likewise, since no translator cancels a send (section 3.4e). */
 VOID NDISAPI NdisMRegisterAdapterShutdownHandler(PVOID handle, PVOID context, PVOID handler)
 {
     (void)handle; (void)context; (void)handler;
@@ -2263,6 +2340,11 @@ static void makeAnchor(PDRIVER_OBJECT driver)
     anchorDevice = device;
 }
 
+/* On x86 the host's copy is 5.1's structure (ndispure.h), its 5.0 part the
+ * 22 pointers after the version and reserved words; the host test's build
+ * is not x86. */
+typedef char wknChars51Size[sizeof(void *) != 4 || sizeof(WKN_CHARS) == WKN_CHARS51_SIZE ? 1 : -1];
+
 WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT length)
 {
     WKN_DRIVER *d = wrapper;
@@ -2270,7 +2352,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     WKN_STATUS s;
     ULONG i;
     if (!d || !chars) return WKN_FAILURE;
-    s = WkNdisCheckCharacteristics(chars->MajorNdisVersion, chars->MinorNdisVersion, length);
+    s = WkNdisCheckCharacteristicsCapped(chars->MajorNdisVersion, chars->MinorNdisVersion, length, acceptedLevel);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis: NDIS %u.%u characteristics (%u bytes) refused (%08lx)\n",
             chars->MajorNdisVersion, chars->MinorNdisVersion, length, s);
@@ -2279,7 +2361,13 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     if (!chars->InitializeHandler || !chars->HaltHandler || !chars->QueryInformationHandler ||
         !chars->SetInformationHandler || !chars->ResetHandler || (!chars->SendHandler && !chars->SendPacketsHandler))
         return WKN_BAD_CHARACTERISTICS;
-    copy(&d->Chars, chars, sizeof(d->Chars));
+    /* Only the version's own part is read: a 5.0 miniport's longer
+     * structure holds nothing of 5.1's handlers (question 360). */
+    zero(&d->Chars, sizeof(d->Chars));
+    copy(&d->Chars, chars, chars->MinorNdisVersion ? sizeof(d->Chars) :
+        (ULONG)((PUCHAR)&d->Chars.CancelSendPacketsHandler - (PUCHAR)&d->Chars));
+    if (chars->MinorNdisVersion)
+        DbgPrint("wkndis: NDIS 5.1 characteristics taken; NdisGetVersion answers 5.0\n");
     o = d->DriverObject;
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) o->MajorFunction[i] = dispatchOther;
     o->MajorFunction[IRP_MJ_PNP] = dispatchPnp;
@@ -2496,6 +2584,31 @@ static BOOLEAN readAddress(WKN_ADAPTER *a)
 static void waitFor(WKN_ADAPTER *a, BOOLEAN (*test)(WKN_ADAPTER *a));
 static BOOLEAN startDrained(WKN_ADAPTER *a);
 
+/* A 5.1 miniport's MiniportPnPEventNotify (record 0030, section 3.4e;
+ * question 362), called at PASSIVE_LEVEL in the thread of the Plug and Play
+ * IRP, as NDIS 5.1 calls it "synchronously at IRQL = PASSIVE_LEVEL and in
+ * the context of a system thread" (ff550487), so not by the adapter's
+ * loop, which runs at DISPATCH_LEVEL; each caller makes sure that no send,
+ * request, reset or hang check of the loop's runs beside it, only the
+ * miniport's timer functions, packet returns and the transfer handler its
+ * own receive indication calls, as beside its halt. The
+ * power profile is AC, a fallback the host assumes: it reads no power
+ * source on any of these systems. The surprise removal's buffer is NULL.
+ * Nothing for a 5.0 miniport, whose copy has no handler. */
+#define WKN_PNP_SURPRISE_REMOVED 2       /* NdisDevicePnPEventSurpriseRemoved */
+#define WKN_PNP_POWER_PROFILE_CHANGED 5  /* NdisDevicePnPEventPowerProfileChanged */
+typedef VOID (NDISAPI *PNPEVENTNOTIFY)(PVOID context, int event, PVOID buffer, ULONG length);
+static void pnpEvent(WKN_ADAPTER *a, int event)
+{
+    unsigned int profile = 1;            /* NdisPowerProfileAcOnLine, an x86 ULONG on every build */
+    WKN_CHARS *c = &a->Driver->Chars;
+    if (!c->PnPEventNotifyHandler) return;   /* a 5.0 miniport's copy has none */
+    if (event == WKN_PNP_POWER_PROFILE_CHANGED)
+        ((PNPEVENTNOTIFY)c->PnPEventNotifyHandler)(ctxOf(a), event, &profile, sizeof(profile));
+    else
+        ((PNPEVENTNOTIFY)c->PnPEventNotifyHandler)(ctxOf(a), event, NULL, 0);
+}
+
 static NTSTATUS startAdapter(WKN_ADAPTER *a)
 {
     int medium[1] = { 0 };               /* NdisMedium802_3 */
@@ -2516,6 +2629,7 @@ static NTSTATUS startAdapter(WKN_ADAPTER *a)
         return STATUS_UNSUCCESSFUL;
     }
     a->Block.MediaType = 0;
+    pnpEvent(a, WKN_PNP_POWER_PROFILE_CHANGED);
     WkNdisSendInit(&a->Sends, !serialized(a));
     KeInitializeDpc(&a->HangDpc, hangDpc, a);
     KeAcquireSpinLock(&a->Lock, &old);
@@ -2627,8 +2741,14 @@ static BOOLEAN finished(WKN_ADAPTER *a) { return quietLocked(a) && a->Entries ==
  * holds settled; then the instance told (Withdrawn, the last callback for
  * its handle; Returned at once after it if an adapter of the same address
  * is already back); then the halt; then the adapter out of the registry,
- * its loop and DPCs at rest and the miniport's calls into it over. */
-static void stopAdapter(WKN_ADAPTER *a)
+ * its loop and DPCs at rest and the miniport's calls into it over. At a
+ * surprise removal a 5.1 miniport is told of it once the withdrawal is
+ * queued and before the wait for its operations, so that it can cancel the
+ * IRPs those wait on (question 362), if its attributes say it handles a
+ * surprise removal, and once the loop has taken the withdrawal, after which
+ * the loop gives it no send, request, reset or hang check. */
+static BOOLEAN withdrawalTaken(WKN_ADAPTER *a) { return a->Phase == WKN_PHASE_WITHDRAWN; }
+static void stopAdapter(WKN_ADAPTER *a, BOOLEAN surprise)
 {
     KIRQL old;
     int index = -1;
@@ -2666,6 +2786,10 @@ static void stopAdapter(WKN_ADAPTER *a)
         KeReleaseSpinLock(&hostLock, old);
         waitFor(a, noCalls);
         post(a, &a->WithdrawItem, WKN_W_WITHDRAW);
+        if (surprise && (a->Attributes & NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK) && a->Driver->Chars.PnPEventNotifyHandler) {
+            waitFor(a, withdrawalTaken);
+            pnpEvent(a, WKN_PNP_SURPRISE_REMOVED);
+        }
         waitFor(a, settled);
         /* The instance: Withdrawn, then its handle dead. */
         if (index >= 0) {
@@ -2849,7 +2973,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
          * record made new, so that the start that follows (a restart, as
          * WINWDM's backends send after a stop) initializes it again
          * (question 265). */
-        stopAdapter(a);
+        stopAdapter(a, FALSE);
         {
             WKN_DRIVER *d = a->Driver;
             PDEVICE_OBJECT pdo = a->Pdo, lower = a->Lower;
@@ -2864,11 +2988,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT device, PIRP irp)
         break;
     case IRP_MN_SURPRISE_REMOVAL:
         WkNdisNodeGone(a);
-        stopAdapter(a);
+        stopAdapter(a, TRUE);
         break;
     case IRP_MN_REMOVE_DEVICE:
         WkNdisNodeGone(a);
-        stopAdapter(a);
+        stopAdapter(a, FALSE);
         IoSkipCurrentIrpStackLocation(irp);
         s = IoCallDriver(a->Lower, irp);
         IoDetachDevice(a->Lower);
