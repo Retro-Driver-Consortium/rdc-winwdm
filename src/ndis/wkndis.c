@@ -18,6 +18,7 @@
  */
 #include "wkndis.h"
 #include "wkndisnode.h"
+#include "../include/wkvercap.h"
 
 /* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
  * NT 3.x does not export; the original, in every NT, is the one imported (the
@@ -88,10 +89,67 @@ static void startOnce(void)
     WkNdisClaimsInit(&claims);
 }
 
+/* The maximum reported level (record 0006, section 13): NdisMaxLevel, a
+ * REG_DWORD (0x500, 0x501) in the key the host gives a library as its
+ * registry path: the driver host's service key on NT, WINWDM.386's key on
+ * Windows 95 and 3.x, which it fills from SYSTEM.INI. Only lowers; ignored
+ * with the host's other level settings when IgnoreLevels is 1 there. A
+ * value that is no NDIS level, or above the level implemented, is ignored
+ * and logged. */
+static unsigned reportedLevel = WKN_NDIS_IMPLEMENTED;
+
+unsigned WkNdisReported(void) { return reportedLevel; }
+
+/* 1 and *value for a REG_DWORD, 0 when the value is not there, -1 when it is of another type. */
+static int readDword(HANDLE key, PCWSTR text, ULONG *value)
+{
+    UNICODE_STRING name;
+    UCHAR buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buffer;
+    ULONG got = 0;
+    NTSTATUS s;
+    RtlInitUnicodeString(&name, text);
+    s = ZwQueryValueKey(key, &name, KeyValuePartialInformation, buffer, sizeof(buffer), &got);
+    if (s == STATUS_OBJECT_NAME_NOT_FOUND) return 0;
+    if (s != STATUS_SUCCESS && s != STATUS_BUFFER_OVERFLOW) return -1;
+    if (s != STATUS_SUCCESS || info->Type != REG_DWORD || info->DataLength != sizeof(ULONG)) return -1;
+    *value = *(PULONG)info->Data;
+    return 1;
+}
+
+static void readCap(PUNICODE_STRING path)
+{
+    OBJECT_ATTRIBUTES oa;
+    HANDLE key;
+    ULONG value = 0, ignore = 0;
+    unsigned notes;
+    int found;
+    BOOLEAN have;
+    reportedLevel = WKN_NDIS_IMPLEMENTED;
+    if (!path || !path->Buffer) return;
+    InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_ALL_ACCESS, &oa))) return;
+    found = readDword(key, L"NdisMaxLevel", &value);
+    have = found == 1;
+    if (found == -1) DbgPrint("wkndis: NdisMaxLevel is not a REG_DWORD, ignored\n");
+    if (found && readDword(key, L"IgnoreLevels", &ignore) == 1 && ignore == 1) {
+        DbgPrint("wkndis: NdisMaxLevel ignored (IgnoreLevels)\n");
+        have = FALSE;
+    }
+    ZwClose(key);
+    reportedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_IMPLEMENTED, have, value, &notes);
+    if (notes & WKVC_NOTE_NOT_UNDERSTOOD) DbgPrint("wkndis: NdisMaxLevel %lx is not 5.0 or 5.1, ignored\n", value);
+    if (notes & WKVC_NOTE_ABOVE)
+        DbgPrint("wkndis: NdisMaxLevel %s is above the NDIS level implemented (%s), ignored\n",
+                 WkVerCapName(WKVC_NDIS, value), WkVerCapName(WKVC_NDIS, WKN_NDIS_IMPLEMENTED));
+    if (notes & WKVC_NOTE_LOWERED)
+        DbgPrint("wkndis: maximum reported NDIS level %s (NdisMaxLevel)\n", WkVerCapName(WKVC_NDIS, reportedLevel));
+}
+
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
 {
-    (void)path;
     startOnce();
+    readCap(path);
     return STATUS_SUCCESS;
 }
 
@@ -2270,7 +2328,7 @@ WKN_STATUS NDISAPI NdisMRegisterMiniport(PVOID wrapper, WKN_CHARS *chars, UINT l
     WKN_STATUS s;
     ULONG i;
     if (!d || !chars) return WKN_FAILURE;
-    s = WkNdisCheckCharacteristics(chars->MajorNdisVersion, chars->MinorNdisVersion, length);
+    s = WkNdisCheckCharacteristicsCapped(chars->MajorNdisVersion, chars->MinorNdisVersion, length, reportedLevel);
     if (s != WKN_SUCCESS) {
         DbgPrint("wkndis: NDIS %u.%u characteristics (%u bytes) refused (%08lx)\n",
             chars->MajorNdisVersion, chars->MinorNdisVersion, length, s);

@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
@@ -18,7 +18,12 @@ CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsv
 # record 0006, sections 10 and 12: a library and two drivers that import it).
 MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS
 
-build/htree_test: qa/htree_test.c host/htree.c host/htree.h | build
+# The maximum reported level (record 0006, section 13): the header the driver host,
+# the VMM backend and WKNDIS.SYS share.
+build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build

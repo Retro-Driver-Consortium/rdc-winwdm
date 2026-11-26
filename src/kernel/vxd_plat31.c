@@ -11,6 +11,7 @@
  */
 #include "vxd_plat31.h"
 #include "vxd_ini31.h"
+#include "../include/wkvercap.h"
 
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PR_SYSTEM 0x80080000UL
@@ -77,6 +78,66 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
     return taken;
 }
 
+/* ------------------------------------------------ the maximum level */
+
+static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
+static ULONG ndisCap;
+static BOOLEAN capsPublished;
+
+ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
+ULONG WkPlat31NdisCap(VOID) { return ndisCap; }
+
+VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
+{
+    unsigned notes;
+    unsigned long value;
+    PCSTR text;
+    wdmLevel = WK_WDM_IMPLEMENTED;
+    ndisCap = 0;
+    text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_CAP_KEY);
+    wdmLevel = WkVerCapFromText(WKVC_WDM, WK_WDM_IMPLEMENTED, text, &notes);
+    if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.10 or 1.20, ignored: ");
+        WkPlatDebug(text);
+        WkPlatDebug("\r\n");
+    } else if (notes & WKVC_NOTE_ABOVE) {
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is above the level reported here (1.0), ignored\r\n");
+    } else if (notes & WKVC_NOTE_LOWERED) {
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel lowers the reported WDM level\r\n");
+    }
+    text = first(WK_PLAT31_SECTION, WK_PLAT31_NDIS_CAP_KEY);
+    if (text) {
+        if (WkVerCapParseText(WKVC_NDIS, text, &value)) {
+            ndisCap = (ULONG)value;
+        } else {
+            WkPlatDebug("WINWDM: [WINWDM] NdisMaxLevel is not 5.0 or 5.1, ignored: ");
+            WkPlatDebug(text);
+            WkPlatDebug("\r\n");
+        }
+    }
+}
+
+VOID WkPlat31PublishCaps(VOID)
+{
+    WK_HKEY key;
+    ULONG value;
+    if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
+    capsPublished = TRUE;
+    if (ndisCap) {
+        value = ndisCap;
+        if (WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key) != WK_ERROR_SUCCESS) {
+            WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS\r\n");
+            return;
+        }
+        if (WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, 4) != WK_ERROR_SUCCESS)
+            WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS\r\n");
+        WkPlatRegCloseKey(key);
+    } else if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key) == WK_ERROR_SUCCESS) {
+        WkPlatRegDeleteValue(key, WK_PLAT31_NDIS_CAP_KEY);
+        WkPlatRegCloseKey(key);
+    }
+}
+
 ULONG WkPlat31Start(VOID)
 {
     ULONG refused;
@@ -88,6 +149,9 @@ ULONG WkPlat31Start(VOID)
         WkPlatDebug("WINWDM: stage 2 not started: the VMM is not 3.x or 4.x\r\n");
         return WK_PLATFORM_NONE;
     }
+    /* Both platforms: Get_Profile_String is in VMM 3.0's table and Device_Init
+     * is the time it can be asked. */
+    WkPlat31ReadCaps(WkVmm31ProfileFirst);
     if (win3x()) {
         WkPlat31ReadSettings(WkVmm31ProfileFirst, WkVmm31ProfileNext, &refused);
         WkPlatDebug("WINWDM: the Windows 3.x platform, settings from [WINWDM]\r\n");
@@ -105,7 +169,11 @@ VOID WkPlat31Exit(VOID)
 
 #ifdef WK_HOST_TEST
 /* The host test starts the platform more than once. */
-VOID WkPlat31TestReset(VOID) { platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0; }
+VOID WkPlat31TestReset(VOID)
+{
+    platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
+    wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE;
+}
 #endif
 
 /* ------------------------------------------------------------- frames */

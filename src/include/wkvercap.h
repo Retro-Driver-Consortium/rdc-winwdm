@@ -1,0 +1,123 @@
+/*
+ * The maximum reported level (design record 0006, section 13): the pure
+ * part, shared by the driver host, the VMM backend and WKNDIS.SYS. A user
+ * sets a cap for the WDM level and, apart, for the NDIS level; the cap can
+ * only lower what a host reports, never raise it above what the host
+ * implements. A value that is not a level there is, or is above what is
+ * implemented, is ignored and the caller logs why. No kernel call and no
+ * C library: every routine is a plain function of its arguments, host-tested
+ * (qa/vercap_test.c), and static so that each image carries what it uses.
+ *
+ * A level is the version as the kits write it: major in the high byte, minor
+ * in the low (WDM 1.0 is 0x100, 1.10 0x110, 1.20 0x120; NDIS 5.0 is 0x500,
+ * 5.1 0x501). What a host reports below the lowest level of its kind does
+ * not exist: nothing is below WDM 1.0, and the NDIS host hosts NDIS 5
+ * miniports, so nothing is below NDIS 5.0.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WINWDM_WKVERCAP_H
+#define WINWDM_WKVERCAP_H
+
+#define WKVC_WDM  0u
+#define WKVC_NDIS 1u
+
+/* What was made of a setting (flags). */
+#define WKVC_NOTE_NOT_UNDERSTOOD 1u    /* not a level of its kind: ignored */
+#define WKVC_NOTE_ABOVE          2u    /* a level above what is implemented: ignored */
+#define WKVC_NOTE_LOWERED        4u    /* in force, below what is implemented */
+
+/* Whether value is one of the levels a cap can name for kind. */
+static __inline int WkVerCapIsLevel(unsigned kind, unsigned long value)
+{
+    if (kind == WKVC_WDM) return value == 0x100UL || value == 0x110UL || value == 0x120UL;
+    return value == 0x500UL || value == 0x501UL;
+}
+
+/* The level as text, "1.10" and so on; "?" for a value that is no level. */
+static __inline const char *WkVerCapName(unsigned kind, unsigned long level)
+{
+    if (!WkVerCapIsLevel(kind, level)) return "?";
+    if (kind == WKVC_WDM) return level == 0x100UL ? "1.0" : level == 0x110UL ? "1.10" : "1.20";
+    return level == 0x500UL ? "5.0" : "5.1";
+}
+
+/* A SYSTEM.INI value: the level as text ("1.0", "1.10", "1.20", "5.0",
+ * "5.1") or as the number the registry takes ("0x110"), with blanks round
+ * it. 1 and *value when it is a level of kind, else 0 and *value untouched. */
+static __inline int WkVerCapParseText(unsigned kind, const char *text, unsigned long *value)
+{
+    unsigned long v = 0, candidate;
+    unsigned digits = 0, i;
+    if (!text) return 0;
+    while (*text == ' ' || *text == '\t') ++text;
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        text += 2;
+        while (digits < 9) {
+            char c = text[digits];
+            unsigned d;
+            if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+            else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a') + 10u;
+            else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A') + 10u;
+            else break;
+            v = (v << 4) | d;
+            ++digits;
+        }
+        if (!digits || digits > 8) return 0;
+        for (i = digits; text[i] == ' ' || text[i] == '\t'; ++i) ;
+        if (text[i]) return 0;
+    } else {
+        for (candidate = kind == WKVC_WDM ? 0x100UL : 0x500UL; candidate <= (kind == WKVC_WDM ? 0x120UL : 0x501UL); ++candidate) {
+            const char *name, *p = text;
+            if (!WkVerCapIsLevel(kind, candidate)) continue;
+            for (name = WkVerCapName(kind, candidate); *name && *p == *name; ++name, ++p) ;
+            if (*name) continue;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p) continue;
+            v = candidate;
+            digits = 1;
+            break;
+        }
+        if (!digits) return 0;
+    }
+    if (!WkVerCapIsLevel(kind, v)) return 0;
+    *value = v;
+    return 1;
+}
+
+/* What a host reports with the setting in force: implemented, the highest
+ * level it implements, lowered to the setting when there is one, valid and
+ * below it. have says the setting is there; value is its number (a registry
+ * DWORD, or WkVerCapParseText's result, with parsed 0 for a text that was
+ * not a level, as WkVerCapFromText gives it). *notes says what was made of
+ * it. A setting that is not a level, or above implemented, changes nothing:
+ * a level is reported only once implemented. */
+static __inline unsigned WkVerCapApply(unsigned kind, unsigned implemented, int have, unsigned long value,
+    unsigned *notes)
+{
+    *notes = 0;
+    if (!have) return implemented;
+    if (!WkVerCapIsLevel(kind, value)) { *notes = WKVC_NOTE_NOT_UNDERSTOOD; return implemented; }
+    if (value > implemented) { *notes = WKVC_NOTE_ABOVE; return implemented; }
+    if (value < implemented) { *notes = WKVC_NOTE_LOWERED; return (unsigned)value; }
+    return implemented;
+}
+
+/* The same for a SYSTEM.INI text: text NULL is no setting. */
+static __inline unsigned WkVerCapFromText(unsigned kind, unsigned implemented, const char *text, unsigned *notes)
+{
+    unsigned long value = 0;
+    int ok;
+    if (!text) { *notes = 0; return implemented; }
+    ok = WkVerCapParseText(kind, text, &value);
+    return WkVerCapApply(kind, implemented, 1, ok ? value : 0UL, notes);
+}
+
+/* Whether a version asked for, major.minor, is within what is reported. */
+static __inline int WkVerCapAllows(unsigned major, unsigned minor, unsigned reported)
+{
+    return (major << 8 | (minor & 0xffu)) <= reported;
+}
+
+#endif

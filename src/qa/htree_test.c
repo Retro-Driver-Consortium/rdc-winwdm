@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../host/htree.h"
+#include "../include/wkvercap.h"
 
 static int failures, checks;
 
@@ -226,6 +227,64 @@ static void testLevels(void)
     CHECK(WhLevelAvailable(0x100, 0, 0xff) && !WhLevelAvailable(0x120, 2, 0));
 }
 
+/* Design record 0006, section 13: the maximum reported level, WdmMaxLevel. */
+static void testCap(void)
+{
+    WH_LEVEL_VALUE none = { 0, 0 }, own10 = { 1, 0x100 }, own110 = { 1, 0x110 }, own120 = { 1, 0x120 },
+                   cap10 = { 1, 0x100 }, cap110 = { 1, 0x110 }, cap120 = { 1, 0x120 }, capBad = { 1, 0x105 },
+                   capZero = { 1, 0 }, cap5 = { 1, 0x500 };
+    unsigned why, notes, capNotes;
+    /* No cap: exactly the choice without it. */
+    CHECK(WhLevelChooseCapped(none, none, 0x110, none, 0, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && !notes && !capNotes);
+    CHECK(WhLevelChooseCapped(own10, none, 0x110, none, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_OWN && !notes && !capNotes);
+    /* A cap lowers what is automatic: the image is told it, and why. */
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_CAP && !notes && capNotes == WKVC_NOTE_LOWERED);
+    /* A system-wide 1.0 beside a cap of 1.0 is honoured: it is the cap. */
+    CHECK(WhLevelChooseCapped(none, own10, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_SYSTEM && !notes);
+    /* The same without the cap is still not honoured (question 51). */
+    CHECK(WhLevelChooseCapped(none, own10, 0x110, none, 0, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && notes == WH_NOTE_SYSTEM_10);
+    /* An image's own value above the cap is lowered to it, noted; below it, its own. */
+    CHECK(WhLevelChooseCapped(own110, none, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_OWN && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChooseCapped(own120, none, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_OWN && notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChooseCapped(own10, none, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100 &&
+          why == WH_WHY_OWN && !notes);
+    /* With the host at 1.20 a cap of 1.10 lowers 1.20 and leaves 1.10 and 1.0. */
+    CHECK(WhLevelChooseCapped(none, none, 0x120, cap110, 0, &why, &notes, &capNotes) == 0x110 && why == WH_WHY_CAP);
+    CHECK(WhLevelChooseCapped(own120, none, 0x120, cap110, 0, &why, &notes, &capNotes) == 0x110 &&
+          notes == WH_NOTE_NOT_RAISED);
+    CHECK(WhLevelChooseCapped(own10, none, 0x120, cap110, 0, &why, &notes, &capNotes) == 0x100 && why == WH_WHY_OWN);
+    /* Never raised: a cap above the host's, or at it, changes nothing; one that is no level too. */
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap120, 0, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && capNotes == WKVC_NOTE_ABOVE);
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap110, 0, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && !capNotes);
+    CHECK(WhLevelChooseCapped(none, none, 0x110, capBad, 0, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && capNotes == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WhLevelChooseCapped(none, none, 0x110, capZero, 0, &why, &notes, &capNotes) == 0x110 &&
+          capNotes == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap5, 0, &why, &notes, &capNotes) == 0x110 &&
+          capNotes == WKVC_NOTE_NOT_UNDERSTOOD);
+    CHECK(WhLevelChooseCapped(own110, none, 0x110, cap120, 0, &why, &notes, &capNotes) == 0x110 && why == WH_WHY_OWN);
+    /* Ignored with the other level settings: the host's level, noted where a value was there. */
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap10, 1, &why, &notes, &capNotes) == 0x110 &&
+          why == WH_WHY_AUTOMATIC && notes == WH_NOTE_IGNORED && !capNotes);
+    CHECK(WhLevelChooseCapped(none, none, 0x110, none, 1, &why, &notes, &capNotes) == 0x110 && !notes);
+    /* The mark: a capped level is one that differs from the host's, so it needs the mark and is dropped without it. */
+    CHECK(WhLevelChooseCapped(none, none, 0x110, cap10, 0, &why, &notes, &capNotes) == 0x100);
+    CHECK(WhLevelAfterMark(0x100, 0x110, 1, 1, &why, &notes) == 0x100 && why == WH_WHY_CAP && !notes);
+    CHECK(WhLevelAfterMark(0x100, 0x110, 0, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC &&
+          notes == WH_NOTE_NO_MARK);
+    /* The answers a capped image gets: 1.10's names are asked for, 1.0 says no. */
+    CHECK(!WhLevelAvailable(0x100, 1, 0x10) && WhLevelAvailable(0x100, 1, 0));
+}
+
 /* WINUSB beside the host (design record 0026). */
 static WH_REG_READ reg(int kind, WH_U32 value) { WH_REG_READ r; r.Kind = kind; r.Value = value; return r; }
 
@@ -307,9 +366,10 @@ int main(void)
     testPostOrder();
     testVersion();
     testLevels();
+    testCap();
     testWinUsb();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"
-           "teardown order, the version answer, the choice of an image's level and WINUSB's controllers passed.\n", checks);
+           "teardown order, the version answer, the choice of an image's level, the maximum reported level and WINUSB's controllers passed.\n", checks);
     return 0;
 }

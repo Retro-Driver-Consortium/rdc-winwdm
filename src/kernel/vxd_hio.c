@@ -876,9 +876,18 @@ static VOID NTAPI poSetDeviceBusy(PULONG idle) { (void)idle; }
 /* Windows 98's answer, so that the drivers take their Windows 98 paths
  * (record 0004, section 3.3; maintainers: "keep IoIsWdmVersionAvailable
  * answering 1.0"). */
+static ULONG reportedLevel = WK_WDM_IMPLEMENTED;
+
+VOID WkIoSetReportedLevel(ULONG level)
+{
+    reportedLevel = level > WK_WDM_IMPLEMENTED ? WK_WDM_IMPLEMENTED : level;
+}
+
+ULONG WkIoReportedLevel(VOID) { return reportedLevel; }
+
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    return major < 1 || (major == 1 && minor == 0);
+    return major < (reportedLevel >> 8) || (major == (reportedLevel >> 8) && minor <= (reportedLevel & 0xffu));
 }
 
 static NTSTATUS NTAPI ioWMIRegistrationControl(PDEVICE_OBJECT device, ULONG action)

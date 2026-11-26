@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "htree.h"
+#include "../include/wkvercap.h"
 
 #ifndef NULL
 #define NULL ((void *)0)
@@ -224,6 +225,18 @@ unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host,
         return system.Value;
     }
     return host;
+}
+
+unsigned WhLevelChooseCapped(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, WH_LEVEL_VALUE cap,
+                             int ignore, unsigned *why, unsigned *notes, unsigned *capNotes)
+{
+    unsigned effective = host, chosen;
+    *capNotes = 0;
+    if (!ignore) effective = WkVerCapApply(WKVC_WDM, host, cap.Have, cap.Value, capNotes);
+    chosen = WhLevelChoose(own, system, effective, ignore, why, notes);
+    if (ignore && cap.Have) *notes |= WH_NOTE_IGNORED;
+    if (effective < host && *why == WH_WHY_AUTOMATIC) *why = WH_WHY_CAP;
+    return chosen;
 }
 
 unsigned WhLibraryEntryLength(const char *file)

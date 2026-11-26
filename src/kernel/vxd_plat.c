@@ -531,6 +531,7 @@ int WK_CDECL WkStage2Init(void)
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
+    WkIoSetReportedLevel(WkPlat31WdmLevel());
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
@@ -556,12 +557,14 @@ WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadT
 {
     /* No platform, no stage 2: the devnode is left to the system. */
     if (!WkStage2Init()) return WK_CR_DEFAULT;
+    WkPlat31PublishCaps();
     return WkPnpNewDevnode(devnode, loadType);
 }
 
 void WK_CDECL WkStage2InitComplete(void)
 {
     if (!WkStage2Init()) return;
+    WkPlat31PublishCaps();
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
     /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);

@@ -185,4 +185,15 @@ typedef struct {
 } WKN_PIECE;
 unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE *pieces, unsigned count);
 
+/* The highest NDIS level this host implements, as the version is written:
+ * 5.0 is 0x500, 5.1 is 0x501. A host reports a level only once implemented
+ * (AGENTS.md, "Purpose"); the lane that adds 5.1 raises this. */
+#define WKN_NDIS_IMPLEMENTED 0x500u
+
+/* The registration check with the maximum reported level (record 0006, section
+ * 13): what WkNdisCheckCharacteristics answers, and a version above reported
+ * (0x500 for 5.0, 0x501 for 5.1: what NdisGetVersion gives, the host's
+ * highest lowered by NdisMaxLevel) is a bad version too. */
+unsigned long WkNdisCheckCharacteristicsCapped(unsigned major, unsigned minor, unsigned length, unsigned reported);
+
 #endif

@@ -6,6 +6,7 @@
 #include "hmodules.h"
 #include "htree.h"
 #include "hpure.h"
+#include "../include/wkvercap.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -331,24 +332,31 @@ static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
  * mark LevelsPending and IgnoreLevels in the host's key. Set by
  * WhLevelForImage, read when the image is linked, as WhPortQuirks is. */
 static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
+/* WdmMaxLevel, the maximum reported level (record 0006, section 13): its value,
+ * and the level the host reports with it in force (WH_LEVEL_HOST without one).
+ * It is a level setting like the others: ignored when they are. */
+static WH_LEVEL_VALUE capValue;
+static unsigned capLevel = WH_LEVEL_HOST;
 static WH_LEVEL_VALUE systemValue;
 static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked, levelsMarkTried;
 static HANDLE levelsKey;               /* the host's key, between Begin and End */
 
-static WH_LEVEL_VALUE readLevel(HANDLE key)
+static WH_LEVEL_VALUE readNamed(HANDLE key, PCWSTR name)
 {
     WH_LEVEL_VALUE v;
     ULONG type, value = 0, bytes = 4;
-    v.Have = key && NT_SUCCESS(WhQueryValue(key, L"WdmLevel", &type, &value, &bytes)) && type == REG_DWORD;
+    v.Have = key && NT_SUCCESS(WhQueryValue(key, name, &type, &value, &bytes)) && type == REG_DWORD;
     v.Value = value;
     return v;
 }
+
+static WH_LEVEL_VALUE readLevel(HANDLE key) { return readNamed(key, L"WdmLevel"); }
 
 void WhLevelBegin(HANDLE hostKey)
 {
     WH_LEVEL_VALUE none = { 0, 0 };
     ULONG type, value = 0, bytes = 4;
-    unsigned why, notes;
+    unsigned why, notes, capNotes;
     levelsKey = hostKey;
     systemValue = readLevel(hostKey);
     levelsIgnored = NT_SUCCESS(WhQueryValue(hostKey, L"IgnoreLevels", &type, &value, &bytes)) && value == 1;
@@ -357,10 +365,20 @@ void WhLevelBegin(HANDLE hostKey)
     if (levelsMarkFound) WhLog("host: Level settings were ignored: the last start did not finish.\n");
     else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
     levelsIgnored = levelsIgnored || levelsMarkFound;
-    WhSystemLevel = WhLevelChoose(none, systemValue, WH_LEVEL_HOST, levelsIgnored, &why, &notes);
+    capValue = readNamed(hostKey, L"WdmMaxLevel");
+    WhSystemLevel = WhLevelChooseCapped(none, systemValue, WH_LEVEL_HOST, capValue, levelsIgnored, &why, &notes, &capNotes);
+    capLevel = (capNotes & WKVC_NOTE_LOWERED) ? (unsigned)capValue.Value : WH_LEVEL_HOST;
+    if (capValue.Have && levelsIgnored) WhLog("host: WdmMaxLevel ignored for this start\n");
+    if (capNotes & WKVC_NOTE_NOT_UNDERSTOOD) WhLog("host: WdmMaxLevel %x not understood, ignored\n", capValue.Value);
+    if (capNotes & WKVC_NOTE_ABOVE)
+        WhLog("host: WdmMaxLevel %s is above the level this host implements (%s), ignored\n",
+              WkVerCapName(WKVC_WDM, capValue.Value), WkVerCapName(WKVC_WDM, WH_LEVEL_HOST));
+    if (capNotes & WKVC_NOTE_LOWERED) WhLog("host: maximum reported WDM level %s (WdmMaxLevel)\n", WkVerCapName(WKVC_WDM, capLevel));
     if (notes & WH_NOTE_SYSTEM_NOT_UNDERSTOOD) WhLog("host: system-wide WdmLevel %x not understood, automatic\n", systemValue.Value);
     if (notes & WH_NOTE_SYSTEM_10) WhLog("host: system-wide WdmLevel 1.0 not honoured on NT, automatic\n");
-    if (notes & WH_NOTE_NOT_RAISED) WhLog("host: system-wide WdmLevel %x above the host's level, not raised\n", systemValue.Value);
+    if (notes & WH_NOTE_NOT_RAISED)
+        WhLog("host: system-wide WdmLevel %x above %s, not raised\n", systemValue.Value,
+              capLevel < WH_LEVEL_HOST ? "the maximum reported level" : "the host's level");
     if (why == WH_WHY_SYSTEM) WhLog("host: system-wide WDM level %x\n", WhSystemLevel);
 }
 
@@ -378,7 +396,10 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
     }
     value = readLevel(own);
     if (own && own != entry) ZwClose(own);
-    linkLevel = WhLevelChoose(value, systemValue, WH_LEVEL_HOST, levelsIgnored, &linkWhy, &linkNotes);
+    {
+        unsigned capNotes;
+        linkLevel = WhLevelChooseCapped(value, systemValue, WH_LEVEL_HOST, capValue, levelsIgnored, &linkWhy, &linkNotes, &capNotes);
+    }
     /* Before the first image that is told a level of its own is loaded, the
      * mark, written and flushed: found at the next start, it says this one
      * did not finish. Without it on the disk no image is told a level of its
@@ -399,9 +420,10 @@ void WhLevelForImage(HANDLE entry, PCWSTR name)
     }
     if (linkWhy == WH_WHY_AUTOMATIC && !linkNotes) return;
     WhLog("host: %S told WDM level %x (%s)%s%s%s%s%s\n", name, linkLevel,
-          linkWhy == WH_WHY_OWN ? "its own setting" : linkWhy == WH_WHY_SYSTEM ? "the system-wide setting" : "automatic",
+          linkWhy == WH_WHY_OWN ? "its own setting" : linkWhy == WH_WHY_SYSTEM ? "the system-wide setting" :
+          linkWhy == WH_WHY_CAP ? "the maximum reported level" : "automatic",
           linkNotes & WH_NOTE_OWN_NOT_UNDERSTOOD ? "; its value not understood" : "",
-          linkNotes & WH_NOTE_NOT_RAISED ? "; above the host's level, not raised" : "",
+          linkNotes & WH_NOTE_NOT_RAISED ? (capLevel < WH_LEVEL_HOST && !levelsIgnored ? "; above the maximum reported level, lowered to it" : "; above the host's level, not raised") : "",
           linkNotes & WH_NOTE_SYSTEM_10 ? "; a system-wide 1.0 is not honoured on NT" : "",
           linkNotes & WH_NOTE_IGNORED ? "; ignored for this start" : "",
           linkNotes & WH_NOTE_NO_MARK ? "; the mark could not be kept" : "");
@@ -452,12 +474,17 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
     WH_MODULE *m, *u;
     ULONG used = 0;
     if (levelsMarkFound) put(out, capacity, &used, "Level settings were ignored: the last start did not finish.\r\n");
+    else if (capLevel < WH_LEVEL_HOST && !levelsIgnored) {
+        put(out, capacity, &used, "Maximum reported WDM level: ");
+        put(out, capacity, &used, WkVerCapName(WKVC_WDM, capLevel));
+        put(out, capacity, &used, " (WdmMaxLevel)\r\n");
+    }
     for (m = WhModules; m; m = m->Next) {
         if (!m->Hosted) continue;
         put(out, capacity, &used, m->Name);
         put(out, capacity, &used, "   ");
         put(out, capacity, &used, levelName(m->Level));
-        put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : " (automatic");
+        put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : m->Why == WH_WHY_CAP ? " (the maximum reported level" : " (automatic");
         if (m->Level != WH_LEVEL_HOST) put(out, capacity, &used, "; the host reports 1.10");
         put(out, capacity, &used, ")\r\n");
         for (u = WhModules; u; u = u->Next)
@@ -602,7 +629,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 continue;
             }
             if (target->Hosted) {
-                if (module->Why != WH_WHY_AUTOMATIC)
+                if (module->Why != WH_WHY_AUTOMATIC && module->Why != WH_WHY_CAP)
                     WhLog("host: %s has a level of its own and imports %s, which answers for itself\n", module->Name, target->Name);
             }
         }

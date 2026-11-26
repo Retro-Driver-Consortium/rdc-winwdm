@@ -63,9 +63,11 @@ For troubleshooting only (design record 0006); none is there in ordinary use.
 
 | Value | Type | What it does |
 |---|---|---|
+| `WdmMaxLevel` | REG_DWORD | the maximum WDM level reported: 0x100, 0x110 or 0x120. It lowers what the host reports, 1.10, for every driver, and is a ceiling over every `WdmLevel`; a value above what the host reports, or another number, is ignored and logged. Unlike a system-wide `WdmLevel`, 0x100 is honoured. `docs/using/maximum-level.md` describes it |
+| `NdisMaxLevel` | REG_DWORD | the maximum NDIS level the NDIS layer reports and accepts: 0x500 or 0x501; a value above what it supports, or another number, is ignored and logged. `docs/using/maximum-level.md`, `docs/using/ndis.md` |
 | `WdmLevel` | REG_DWORD | the level told to every driver that has no `WdmLevel` of its own: 0x110 for 1.10. A system-wide 0x100, 1.0, is not honoured on NT: it would put every hosted driver on paths written for Windows 98 |
-| `IgnoreLevels` | REG_DWORD | 1: every `WdmLevel` is ignored and every driver is told what the host reports |
-| `LevelsPending` | REG_DWORD | written by the host while it starts drivers that are told a level of their own, and taken away once they have started. Found at a start, it means the last start did not get that far: the level settings are ignored for that start, and the log and `HOSTCTL level` say "Level settings were ignored: the last start did not finish." |
+| `IgnoreLevels` | REG_DWORD | 1: every `WdmLevel`, `WdmMaxLevel` and `NdisMaxLevel` is ignored and every driver is told what the host reports |
+| `LevelsPending` | REG_DWORD | written by the host while it starts drivers that are told a level of their own (or a level lowered by `WdmMaxLevel`), and taken away once they have started. Found at a start, it means the last start did not get that far: the level settings are ignored for that start, and the log and `HOSTCTL level` say "Level settings were ignored: the last start did not finish." |
 
 `HOSTCTL level` lists every driver the host has loaded with the level it is told and why, and for a library the drivers that use it. If the host cannot write and flush `LevelsPending` before the first driver told a level of its own, no driver is told a level of its own in that start, and the log says so.
 
