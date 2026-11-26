@@ -26,6 +26,9 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("arrival-while-withdrawn", "a return latched before a withdrawal that holds now still asks for the arrival",
+     "    if ((event->State & WKN_WPA_STATE_RETURNED) && !(event->State & WKN_WPA_STATE_WITHDRAWN)) {",
+     "    if (event->State & WKN_WPA_STATE_RETURNED) {"),
     ("no-removal-on-was-withdrawn", "a withdrawal latched with a return no longer asks for the removal",
      "    if (event->State & (WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_WAS_WITHDRAWN))",
      "    if (event->State & WKN_WPA_STATE_WITHDRAWN)"),

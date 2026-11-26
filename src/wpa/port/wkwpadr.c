@@ -359,7 +359,9 @@ unsigned long WkWpaLinkActions(const WKN_WPA_EVENT *event)
      * RETURNED, and the removal is applied before the arrival. */
     if (event->State & (WKN_WPA_STATE_WITHDRAWN | WKN_WPA_STATE_WAS_WITHDRAWN))
         actions |= WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_REMOVAL;
-    if (event->State & WKN_WPA_STATE_RETURNED) {
+    /* A return the door latched before a withdrawal that holds now: the
+     * adapter is away, so only the removal is taken. */
+    if ((event->State & WKN_WPA_STATE_RETURNED) && !(event->State & WKN_WPA_STATE_WITHDRAWN)) {
         actions |= WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL;
         if (event->State & WKN_WPA_STATE_CONNECTED)
             actions |= WKWPA_ACT_CONNECT;

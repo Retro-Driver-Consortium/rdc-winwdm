@@ -9,6 +9,7 @@
 #endif
 #include "drivers/driver.h"
 #include "drivers/driver_ndis.h"
+#include "eloop.h"
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif
@@ -92,11 +93,42 @@ struct ndis_events_data *ndis_events_init(HANDLE *read_pipe, HANDLE *event,
     return p;
 }
 
+static void port_arrival(struct wpa_driver_ndis_data *drv);
+
+static void arrival_retry(void *eloop_ctx, void *timeout_ctx)
+{
+    (void) timeout_ctx;
+    port_arrival(eloop_ctx);
+}
+
+/* A returned adapter is read again from the door's list before upstream
+ * takes its arrival: its number and current address may have changed, and
+ * upstream initializes its address and WPA state from it. Until the list
+ * holds it, the arrival waits and the read is tried again every second; a
+ * withdrawal or the end cancels it. */
+static void port_arrival(struct wpa_driver_ndis_data *drv)
+{
+    if (WkWpaLinkRefresh(&WkWpaPortLink) != WKN_WPA_OK) {
+        eloop_register_timeout(1, 0, arrival_retry, drv, NULL);
+        return;
+    }
+    /* the served adapter's record follows it, for the list's "served" mark
+     * and the next open */
+    WkWpaPortAdapter.Number = WkWpaPortLink.Adapter;
+    os_memcpy(WkWpaPortAdapter.Current, WkWpaPortLink.Current, 6);
+    /* Upstream reopens its Packet32 adapter on arrival. The door session
+     * already survived withdrawal and must stay the same. */
+    WkWpaPortReopening = 1;
+    wpa_driver_ndis_event_adapter_arrival(drv);
+    WkWpaPortReopening = 0;
+}
+
 void ndis_events_deinit(struct ndis_events_data *p)
 {
     HANDLE thread;
     if (!p)
         return;
+    eloop_cancel_timeout(arrival_retry, ELOOP_ALL_CTX, ELOOP_ALL_CTX);
     thread = p->thread;
     InterlockedExchange(&p->stop, 1);
     if (WaitForSingleObject(thread, 3 * WKN_WPA_WAIT_MS) != WAIT_OBJECT_0) {
@@ -144,24 +176,15 @@ void wpa_driver_ndis_event_pipe_cb(void *eloop_data, void *user_data)
             continue;
         if (actions & WKWPA_ACT_NEW_EPOCH)
             WkWpaLinkEpoch(&WkWpaPortLink);
-        if (actions & WKWPA_ACT_REMOVAL)
+        if (actions & WKWPA_ACT_REMOVAL) {
+            eloop_cancel_timeout(arrival_retry, drv, NULL);
             wpa_driver_ndis_event_adapter_removal(drv);
+        }
         if (actions & WKWPA_ACT_DISCONNECT)
             wpa_driver_ndis_event_disconnect(drv);
         if (actions & WKWPA_ACT_ARRIVAL) {
-            /* Upstream reopens its Packet32 adapter on arrival. The door
-             * session already survived withdrawal and must stay the same. */
-            /* Its current address may have changed while it was away, and
-             * the door holds the frames to the address it has now. */
-            if (WkWpaLinkRefresh(&WkWpaPortLink) == WKN_WPA_OK) {
-                /* the served adapter's record follows it, for the list's
-                 * "served" mark and the next open */
-                WkWpaPortAdapter.Number = WkWpaPortLink.Adapter;
-                os_memcpy(WkWpaPortAdapter.Current, WkWpaPortLink.Current, 6);
-            }
-            WkWpaPortReopening = 1;
-            wpa_driver_ndis_event_adapter_arrival(drv);
-            WkWpaPortReopening = 0;
+            eloop_cancel_timeout(arrival_retry, drv, NULL);
+            port_arrival(drv);
         }
         if (actions & WKWPA_ACT_CONNECT)
             wpa_driver_ndis_event_connect(drv);
