@@ -478,13 +478,15 @@ static void lookup(void)
     typedef struct { const char *Module; const char *Name; PVOID Address; } REG;
     static REG regs[2] = {
         { "ntoskrnl.exe", "RegName", (PVOID)0x7000 },
-        { "hal.dll", "KeFlushWriteBuffer", (PVOID)0x7100 },
+        { "hal.dll", "AnotherReg", (PVOID)0x7100 },
     };
     UNICODE_STRING common;
     UNICODE_STRING reg;
+    UNICODE_STRING reg2;
     UNICODE_STRING absent;
     RtlInitUnicodeString(&common, L"ExFreePool");
     RtlInitUnicodeString(&reg, L"RegName");
+    RtlInitUnicodeString(&reg2, L"AnotherReg");
     RtlInitUnicodeString(&absent, L"NotThere");
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
@@ -492,6 +494,7 @@ static void lookup(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(lookup(&common) == slotExFreePool);
     CHECK(lookup(&reg) == (PVOID)0x7000);
+    CHECK(lookup(&reg2) == (PVOID)0x7100);
     CHECK(lookup(&absent) == NULL);
 }
 
