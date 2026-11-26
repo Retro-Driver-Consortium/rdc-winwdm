@@ -90,7 +90,7 @@ NdisFreePacketPool,miniport,yes,4,supplied,yes
 NdisFreeSpinLock,miniport,yes,4,supplied,yes
 NdisFreeToBlockPool,miniport,no,4,supplied,yes
 NdisGeneratePartialCancelId,protocol,no,0,supplied,yes
-NdisGetBufferPhysicalArraySize,hardware,yes,8,failing,yes
+NdisGetBufferPhysicalArraySize,hardware,yes,8,supplied,yes
 NdisGetCurrentProcessorCounts,miniport,yes,12,supplied,yes
 NdisGetCurrentProcessorCpuUsage,miniport,yes,4,supplied,yes
 NdisGetCurrentSystemTime,miniport,yes,4,supplied,yes
@@ -175,7 +175,7 @@ NdisMFlushLog,miniport,yes,4,supplied,yes
 NdisMFreeMapRegisters,hardware,yes,4,failing,yes
 NdisMFreeSharedMemory,hardware,yes,24,failing,yes
 NdisMGetDeviceProperty,miniport,yes,24,supplied,yes
-NdisMGetDmaAlignment,hardware,no,4,failing,yes
+NdisMGetDmaAlignment,hardware,no,4,supplied,yes
 NdisMIndicateStatus,miniport,yes,16,supplied,yes
 NdisMIndicateStatusComplete,miniport,yes,4,supplied,yes
 NdisMInitializeScatterGatherDma,hardware,yes,12,failing,yes
