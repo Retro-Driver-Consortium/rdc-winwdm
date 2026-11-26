@@ -48,6 +48,7 @@ void WhLogV(const char *format, va_list args)
     flags = WkCcSaveDisable();
     for (; *format; ++format) {
         int width = 0, size = 32;
+        BOOLEAN wide = FALSE;
         char pad = ' ';
         if (*format != '%') { if (*format == '\n') emit('\r'); emit(*format); continue; }
         ++format;
@@ -58,7 +59,7 @@ void WhLogV(const char *format, va_list args)
          * the argument was promoted from; ll and I64 take a 64-bit argument. */
         if (*format == 'l' && format[1] == 'l') { format += 2; size = 64; }
         else if (*format == 'I' && format[1] == '6' && format[2] == '4') { format += 3; size = 64; }
-        else if (*format == 'l') ++format;
+        else if (*format == 'l' || *format == 'w') { ++format; wide = TRUE; }
         else if (*format == 'h') { ++format; size = 16; }
         if (size == 64 && (*format == 'd' || *format == 'i')) {
             LONGLONG v = va_arg(args, LONGLONG);
@@ -84,13 +85,19 @@ void WhLogV(const char *format, va_list args)
         }
         case 'p': emitNumber((ULONG)(ULONG_PTR)va_arg(args, PVOID), 16, 8, '0', FALSE); break;
         case 'c': emit((char)va_arg(args, int)); break;
-        case 's': { const char *s = va_arg(args, const char *); emitText(s ? s : "(null)"); break; }
-        case 'S': {                                   /* NUL-terminated wide string */
-            PCWSTR s = va_arg(args, PCWSTR);
-            if (!s) emitText("(null)");
-            else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
-            break;
-        }
+        /* %s is narrow and %S wide; l and w make either wide and h narrow,
+         * as in printf, so that the string is read in the width it has. */
+        case 's': case 'S':
+            if (size == 16 || (*format == 's' && !wide)) {
+                const char *s = va_arg(args, const char *);
+                emitText(s ? s : "(null)");
+                break;
+            } else {                                  /* NUL-terminated wide string */
+                PCWSTR s = va_arg(args, PCWSTR);
+                if (!s) emitText("(null)");
+                else while (*s) emit((char)(*s < 0x80 ? *s : '?')), ++s;
+                break;
+            }
         case 'Z': {                                   /* PUNICODE_STRING */
             PCUNICODE_STRING u = va_arg(args, PCUNICODE_STRING);
             ULONG i;

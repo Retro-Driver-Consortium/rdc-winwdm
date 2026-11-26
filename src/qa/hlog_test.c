@@ -92,7 +92,17 @@ int main(void)
     expect("?", "%q");
     expect("end?", "end%");
     expect("end?", "end%l");
-    expect("s=ab", "s=%s", "ab");
+    {
+        static const WCHAR wab[] = { 'A', 'B', 0 };
+        expect("s=ab", "s=%s", "ab");
+        expect("AB", "%S", wab);
+        expect("AB", "%ls", wab);
+        expect("AB", "%ws", wab);
+        expect("AB", "%lS", wab);
+        expect("ab", "%hs", "ab");
+        expect("ab 7", "%hS %u", "ab", 7UL);
+        expect("(null) 7", "%ls %u", (PCWSTR)0, 7UL);
+    }
     expect("\r\n", "\n");
     printf("hlog_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
