@@ -134,6 +134,44 @@ static __inline int WhDepAnswer(int fileFirst, int loaded, unsigned long status)
     return fileFirst && WhDepAbsent(status) ? WH_DEP_TABLE : WH_DEP_REFUSED;
 }
 
+/* Which hosted image's MmProbeAndLockPages the host links to its own
+ * WhStreamProbeAndLock (hstrlock.asm; design record 0033, section 3.10,
+ * question 348): a library loaded as stream.sys, the name in any case, whose
+ * export table names WinWdmStreamClass, the mark only this project's
+ * STREAM.SYS exports. The name alone is not enough: another's stream.sys
+ * keeps the kernel's routine, as every other image does, the mark's name
+ * included. exportRva is the export directory's (0 where the image has
+ * none); the image's own bytes are trusted as the loader trusts them. */
+static __inline unsigned long WhExpU32(const unsigned char *p)
+{
+    return (unsigned long)p[0] | (unsigned long)p[1] << 8 | (unsigned long)p[2] << 16 | (unsigned long)p[3] << 24;
+}
+static __inline int WhExportsName(const unsigned char *base, unsigned long exportRva, const char *want)
+{
+    const unsigned char *names;
+    unsigned long i, count;
+    if (!exportRva) return 0;
+    count = WhExpU32(base + exportRva + 24);           /* NumberOfNames */
+    names = base + WhExpU32(base + exportRva + 32);    /* AddressOfNames */
+    for (i = 0; i < count; ++i) {
+        const unsigned char *a = base + WhExpU32(names + 4 * i);
+        const char *b = want;
+        while (*a && *a == (unsigned char)*b) ++a, ++b;
+        if (!*a && !*b) return 1;
+    }
+    return 0;
+}
+static __inline int WhStreamLockImage(const char *name, const unsigned char *base, unsigned long exportRva)
+{
+    const char *want = "stream.sys";
+    for (; *name && *want; ++name, ++want) {
+        char c = *name >= 'A' && *name <= 'Z' ? (char)(*name + 32) : *name;
+        if (c != *want) return 0;
+    }
+    if (*name || *want) return 0;
+    return WhExportsName(base, exportRva, "WinWdmStreamClass");
+}
+
 /* Where a device's class name and class GUID (IoGetDeviceProperty's
  * DevicePropertyClassName and DevicePropertyClassGuid) come from (design
  * record 0003, section 3.4): the [Version] section of the INF that installed

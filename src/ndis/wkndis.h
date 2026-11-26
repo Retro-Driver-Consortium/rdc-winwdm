@@ -14,6 +14,13 @@
 #include "ndispure.h"
 #include "wkndisif.h"
 
+/* The level this host reports, NdisGetVersion's, and the highest a miniport
+ * may register, in the compact form (0x500): WKN_NDIS_IMPLEMENTED (ndispure.h)
+ * lowered by NdisMaxLevel (record 0006, section 13), read at DllInitialize.
+ * NdisGetVersion answers WkVerCapNdisApi (wkvercap.h) of it. */
+unsigned WkNdisReported(void);
+unsigned WkNdisAccepted(void);
+
 /* As kernel/wkddk.h has it for the other images: the Windows 2000 DDK
  * imports KeInitializeSpinLock, which the import list does not hold; a zero
  * lock is unlocked. */
@@ -25,7 +32,9 @@
 typedef unsigned int UINT, *PUINT;
 typedef ULONG WKN_STATUS;
 
-/* NDIS 5.0's miniport characteristics on x86 (record 0030, section 3.4). */
+/* NDIS 5.1's miniport characteristics on x86 (record 0030, sections 3.4 and
+ * 3.4e): 5.0's, then 5.1's three handlers and four reserved pointers. The
+ * host's copy of a 5.0 miniport's holds 5.0's part, the rest zero. */
 typedef struct {
     UCHAR MajorNdisVersion, MinorNdisVersion;
     USHORT Filler;
@@ -36,6 +45,8 @@ typedef struct {
     PVOID ReturnPacketHandler, SendPacketsHandler, AllocateCompleteHandler;
     PVOID CoCreateVcHandler, CoDeleteVcHandler, CoActivateVcHandler, CoDeactivateVcHandler,
         CoSendPacketsHandler, CoRequestHandler;
+    PVOID CancelSendPacketsHandler, PnPEventNotifyHandler, AdapterShutdownHandler;
+    PVOID Reserved51[4];
 } WKN_CHARS;
 
 typedef struct _WKN_DRIVER {

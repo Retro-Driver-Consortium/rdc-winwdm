@@ -1,0 +1,835 @@
+/* STRMTEST.EXE - the NT client of STREAM.SYS's guest readings (design record
+ * 0033, section 8, step 6; question 329): it reads WKSTRM.SYS or WKSTRMU.SYS
+ * (qa/stream_mini.c) through the class on NT 3.51 and 4.0 under the driver
+ * host, as a program would.
+ *
+ *   STRMTEST [/driver NAME] [TEST ...]
+ *
+ * The filter is the first enabled interface of KSCATEGORY_CAPTURE that the
+ * host lists under its Interfaces key (as WDMWAVE.DLL finds its filters)
+ * whose Driver is NAME, or begins with "wkstrm" when no NAME is given; it is
+ * opened by its \\.\WDMIF<n> link. The tests, all of them in this order when
+ * none is named:
+ *   info         the filter's pin properties: the pin count, data flow,
+ *                communication, instances, category, data ranges and their
+ *                size alone, and data intersections (a list with one range
+ *                that does not match first, a list with none that matches,
+ *                the size alone); a pin made with a format of no range, and
+ *                a second pin while one is open, refused
+ *   run          a pin made relative to the filter by NtCreateFile, as
+ *                WDMWAVE.DLL makes one, taken through ACQUIRE and PAUSE to
+ *                RUN; reads of one and of two headers, four at a time, each
+ *                header array and frame at an address that is not aligned
+ *                and that crosses a page, with sentinel bytes before and
+ *                after each; every frame's counted pattern
+ *                (qa/stream_pattern.h) checked, the frames numbered one
+ *                after another, DataUsed and each header's Data as given,
+ *                the sentinels whole; a frame shorter than the format's
+ *   cancel       a read held while the pin is paused, cancelled by its
+ *                thread's end (and by CancelIo where the system has it), each
+ *                answered STATUS_CANCELLED; a read after it filled
+ *   filterfirst  the filter's handle closed before the pin's, the pin
+ *                running and read after
+ *   pending      reads given back by a stop; reads made in the stop state;
+ *                the pin's handle closed with reads held while paused, and
+ *                again while running, every read answered
+ *   bad          from two threads at once, reads with a frame in memory
+ *                decommitted, reserved only, read-only and in the system's
+ *                half, and a header array in memory decommitted, each
+ *                refused
+ *                STATUS_INVALID_USER_BUFFER, and a read filled after
+ * Each check prints PASS or FAIL and a line of detail; the last line counts
+ * them. Exit 0 when every check passed. A read's storage is never used again
+ * while the read is pending: one not answered 10 seconds after it is needed
+ * again ends the program with exit 1, running no further test.
+ *
+ * The KS structures are declared here from the Windows 2000 DDK's inc/ks.h,
+ * as WDMWAVE.DLL declares them (src/mmdrv/wdmwave.c): each has the same
+ * size and offsets under any packing, having no member that a packing would
+ * move.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <windows.h>
+#include "wkrt.h"
+#include "stream_pattern.h"
+
+#define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0x000, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_KS_READ_STREAM CTL_CODE(0x2f, 0x005, METHOD_NEITHER, FILE_READ_ACCESS)
+
+typedef struct { GUID Set; ULONG Id; ULONG Flags; } KSPROPERTY;
+typedef struct { KSPROPERTY Property; ULONG PinId; ULONG Reserved; } KSP_PIN;
+typedef struct { ULONG Size; ULONG Count; } KSMULTIPLE_ITEM;
+typedef struct { ULONG PossibleCount; ULONG CurrentCount; } KSPIN_CINSTANCES;
+typedef struct { ULONG PriorityClass; ULONG PrioritySubClass; } KSPRIORITY;
+typedef struct { KSPROPERTY Interface; KSPROPERTY Medium; ULONG PinId; HANDLE PinToHandle; KSPRIORITY Priority; } KSPIN_CONNECT;
+typedef struct { ULONG FormatSize, Flags, SampleSize, Reserved; GUID MajorFormat, SubFormat, Specifier; } KSDATAFORMAT;
+typedef struct { LONGLONG Time; ULONG Numerator, Denominator; } KSTIME;
+typedef struct { ULONG Size, TypeSpecificFlags; KSTIME PresentationTime; LONGLONG Duration;
+                 ULONG FrameExtent, DataUsed; PVOID Data; ULONG OptionsFlags; } KSSTREAM_HEADER;
+typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } USTRING;
+typedef struct { ULONG Length; HANDLE RootDirectory; USTRING *ObjectName; ULONG Attributes; PVOID Sd, Qos; } OBJATTR;
+typedef struct { LONG Status; ULONG Information; } IOSB;
+typedef LONG (WINAPI *NTCREATEFILE)(PHANDLE, ACCESS_MASK, OBJATTR *, IOSB *, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef BOOL (WINAPI *CANCELIO)(HANDLE);
+
+static const GUID KSPROPSETID_Pin = {0x8C134960, 0x51AD, 0x11CF, {0x87, 0x8A, 0x94, 0xF8, 0x01, 0xC1, 0x00, 0x00}};
+static const GUID KSPROPSETID_Connection = {0x1D58C920, 0xAC9B, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSINTERFACESETID_Standard = {0x1A8766A0, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSMEDIUMSETID_Standard = {0x4747B320, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
+static const GUID KSCATEGORY_CAPTURE = {0x65E8773D, 0x8F56, 0x11D0, {0xA3, 0xB9, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96}};
+static const GUID PINNAME_VIDEO_CAPTURE = {0xFB6C4281, 0x0353, 0x11D1, {0x90, 0x5F, 0x00, 0x00, 0xC0, 0xCC, 0x16, 0xBA}};
+static const GUID KSDATAFORMAT_SPECIFIER_NONE = {0x0F6417D6, 0xC318, 0x11D0, {0xA4, 0x3F, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96}};
+static const GUID GUID_ZERO = {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};
+static const GUID FORMAT_MAJOR = { WKSP_MAJOR_GUID };
+static const GUID FORMAT_SUB = { WKSP_SUB_GUID };
+static const GUID FORMAT_OTHER = {0x7A1C5EFF, 0x3B2D, 0x4A6E, {0x91, 0x0F, 0x57, 0x4B, 0x53, 0x54, 0x52, 0x4D}};
+static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
+
+#define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST\\Interfaces"
+#define KSPROPERTY_TYPE_GET 1
+#define KSPROPERTY_TYPE_SET 2
+#define PIN_CINSTANCES 0
+#define PIN_CTYPES 1
+#define PIN_DATAFLOW 2
+#define PIN_DATARANGES 3
+#define PIN_DATAINTERSECTION 4
+#define PIN_COMMUNICATION 7
+#define PIN_CATEGORY 11
+#define KSSTATE_STOP 0
+#define KSSTATE_ACQUIRE 1
+#define KSSTATE_PAUSE 2
+#define KSSTATE_RUN 3
+#define ST_SUCCESS 0L
+#define ST_PENDING 0x00000103L
+#define ST_CANCELLED ((LONG)0xC0000120L)
+#define ST_INVALID_USER_BUFFER ((LONG)0xC00000E8L)
+#define ERR_INVALID_USER_BUFFER 1784UL
+#define ERR_MORE_DATA 234UL
+
+#define HEADER_BYTES ((ULONG)sizeof(KSSTREAM_HEADER))
+#define SLOTS 16
+#define SLOT_BYTES 0x10000UL
+#define MAX_PER_READ 2
+
+static NTCREATEFILE ntCreateFile;
+static CANCELIO cancelIo;
+static char driverName[32];
+static char filterPath[64];
+static unsigned long checks, failures;
+static CRITICAL_SECTION printLock;
+
+static void result(int ok, const char *what, const char *detail)
+{
+    EnterCriticalSection(&printLock);
+    ++checks;
+    if (!ok) ++failures;
+    printf("%s %s%s%s\n", ok ? "PASS" : "FAIL", what, detail && detail[0] ? ": " : "", detail ? detail : "");
+    LeaveCriticalSection(&printLock);
+}
+
+static int sameGuid(const GUID *a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
+
+/* ------------------------------------------------------------- the filter */
+
+static int findFilter(void)
+{
+    HKEY list, entry;
+    char name[32], path[64], driver[32];
+    GUID category;
+    DWORD i, bytes, type, enabled;
+    int found = 0;
+    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, HOST_KEY, 0, KEY_READ, &list)) return 0;
+    for (i = 0; !found && !RegEnumKey(list, i, name, sizeof(name)); ++i) {
+        if (RegOpenKeyEx(list, name, 0, KEY_READ, &entry)) continue;
+        path[0] = driver[0] = 0;
+        enabled = 0;
+        memset(&category, 0, sizeof(category));
+        bytes = sizeof(path); RegQueryValueEx(entry, "Path", NULL, &type, (BYTE *)path, &bytes);
+        bytes = sizeof(driver); RegQueryValueEx(entry, "Driver", NULL, &type, (BYTE *)driver, &bytes);
+        bytes = sizeof(enabled); RegQueryValueEx(entry, "Enabled", NULL, &type, (BYTE *)&enabled, &bytes);
+        bytes = sizeof(category); RegQueryValueEx(entry, "CategoryGuid", NULL, &type, (BYTE *)&category, &bytes);
+        RegCloseKey(entry);
+        path[sizeof(path) - 1] = driver[sizeof(driver) - 1] = 0;
+        if (!enabled || !path[0] || !sameGuid(&category, &KSCATEGORY_CAPTURE)) continue;
+        if (driverName[0] ? stricmp(driver, driverName) : strnicmp(driver, "wkstrm", 6)) continue;
+        strcpy(filterPath, path);
+        printf("filter %s (interface %s, driver %s)\n", path, name, driver);
+        found = 1;
+    }
+    RegCloseKey(list);
+    return found;
+}
+
+static HANDLE openFilter(void)
+{
+    HANDLE h = CreateFile(filterPath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        char d[48];
+        sprintf(d, "error %lu", GetLastError());
+        result(0, "open the filter", d);
+    }
+    return h;
+}
+
+/* One IOCTL_KS_PROPERTY: TRUE when it succeeded; *error the Win32 error
+ * when it did not, *got the bytes it gave. */
+static BOOL property(HANDLE h, const GUID *set, ULONG id, ULONG flags, void *in, ULONG inBytes, void *out,
+                     ULONG outBytes, DWORD *got, DWORD *error)
+{
+    KSPROPERTY *p = in;
+    OVERLAPPED ov;
+    DWORD n = 0;
+    BOOL ok;
+    p->Set = *set;
+    p->Id = id;
+    p->Flags = flags;
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+    ok = DeviceIoControl(h, IOCTL_KS_PROPERTY, in, inBytes, out, outBytes, &n, &ov);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(h, &ov, &n, TRUE);
+    *error = ok ? 0 : GetLastError();
+    /* A warning (STATUS_BUFFER_OVERFLOW, the size alone) still carries its
+     * Information, which the request has written by now. */
+    if (*error == ERR_MORE_DATA) n = ov.InternalHigh;
+    CloseHandle(ov.hEvent);
+    *got = n;
+    return ok;
+}
+
+static BOOL pinProperty(HANDLE h, ULONG pin, ULONG id, void *out, ULONG bytes, DWORD *got, DWORD *error)
+{
+    KSP_PIN p;
+    memset(&p, 0, sizeof(p));
+    p.PinId = pin;
+    return property(h, &KSPROPSETID_Pin, id, KSPROPERTY_TYPE_GET, &p, sizeof(p), out, bytes, got, error);
+}
+
+static ULONG pinUlong(HANDLE h, ULONG id, const char *what, ULONG want)
+{
+    ULONG value = 0xffffffffUL;
+    DWORD got, error;
+    char d[80];
+    BOOL ok = pinProperty(h, 0, id, &value, sizeof(value), &got, &error);
+    sprintf(d, "%lu (want %lu), %lu bytes, error %lu", value, want, got, error);
+    result(ok && got == sizeof(value) && value == want, what, d);
+    return value;
+}
+
+static ULONG openInstances(HANDLE filter)
+{
+    KSPIN_CINSTANCES c;
+    DWORD got, error;
+    memset(&c, 0xff, sizeof(c));
+    if (!pinProperty(filter, 0, PIN_CINSTANCES, &c, sizeof(c), &got, &error)) return 0xffffffffUL;
+    return c.CurrentCount;
+}
+
+static void ourRange(KSDATAFORMAT *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->FormatSize = sizeof(*r);
+    r->SampleSize = WKSP_FRAME_BYTES;
+    r->MajorFormat = FORMAT_MAJOR;
+    r->SubFormat = FORMAT_SUB;
+    r->Specifier = KSDATAFORMAT_SPECIFIER_NONE;
+}
+
+/* ------------------------------------------------------------- the pin */
+
+/* A pin of pin 0 made relative to the filter, with the format given. */
+static LONG createPin(HANDLE filter, const KSDATAFORMAT *format, HANDLE *pin)
+{
+    struct { KSPIN_CONNECT c; KSDATAFORMAT f; } connect;
+    BYTE name[sizeof(pinName) + sizeof(connect) + 2];
+    USTRING u;
+    OBJATTR oa;
+    IOSB io;
+    LONG status;
+    *pin = NULL;
+    if (!ntCreateFile) return -1;
+    memset(&connect, 0, sizeof(connect));
+    connect.c.Interface.Set = KSINTERFACESETID_Standard;
+    connect.c.Medium.Set = KSMEDIUMSETID_Standard;
+    connect.c.PinId = 0;
+    connect.c.Priority.PriorityClass = 0x40000000;
+    connect.c.Priority.PrioritySubClass = 1;
+    connect.f = *format;
+    memcpy(name, pinName, sizeof(pinName) - 2);
+    memcpy(name + sizeof(pinName) - 2, &connect, sizeof(connect));
+    u.Length = u.MaximumLength = (USHORT)((sizeof(pinName) - 2 + sizeof(connect) + 1) & ~1u);
+    u.Buffer = (PWSTR)name;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.RootDirectory = filter;
+    oa.ObjectName = &u;
+    oa.Attributes = 0x40;                      /* OBJ_CASE_INSENSITIVE */
+    /* No FILE_SYNCHRONOUS_IO_* option: the pin is used with overlapped I/O. */
+    status = ntCreateFile(pin, GENERIC_WRITE | GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    if (status < 0) *pin = NULL;
+    return status;
+}
+
+static BOOL setState(HANDLE pin, ULONG state)
+{
+    KSPROPERTY p;
+    DWORD got, error;
+    char d[48];
+    BOOL ok;
+    memset(&p, 0, sizeof(p));
+    ok = property(pin, &KSPROPSETID_Connection, 0, KSPROPERTY_TYPE_SET, &p, sizeof(p), &state, sizeof(state), &got, &error);
+    if (!ok) {
+        sprintf(d, "state %lu: error %lu", state, error);
+        result(0, "set the pin's state", d);
+    }
+    return ok;
+}
+
+static ULONG getState(HANDLE pin)
+{
+    KSPROPERTY p;
+    ULONG state = 0xffffffffUL;
+    DWORD got, error;
+    memset(&p, 0, sizeof(p));
+    property(pin, &KSPROPSETID_Connection, 0, KSPROPERTY_TYPE_GET, &p, sizeof(p), &state, sizeof(state), &got, &error);
+    return state;
+}
+
+/* The filter and a running pin; FALSE (each closed) when either fails. */
+static BOOL runningPin(HANDLE *filter, HANDLE *pin, ULONG state)
+{
+    KSDATAFORMAT f;
+    LONG status;
+    char d[48];
+    *filter = openFilter();
+    if (*filter == INVALID_HANDLE_VALUE) return FALSE;
+    ourRange(&f);
+    status = createPin(*filter, &f, pin);
+    if (status < 0) {
+        sprintf(d, "status %08lx", (ULONG)status);
+        result(0, "create the pin", d);
+        CloseHandle(*filter);
+        return FALSE;
+    }
+    if (state >= KSSTATE_ACQUIRE && !setState(*pin, KSSTATE_ACQUIRE)) goto fail;
+    if (state >= KSSTATE_PAUSE && !setState(*pin, KSSTATE_PAUSE)) goto fail;
+    if (state >= KSSTATE_RUN && !setState(*pin, KSSTATE_RUN)) goto fail;
+    return TRUE;
+fail:
+    CloseHandle(*pin);
+    CloseHandle(*filter);
+    return FALSE;
+}
+
+static void stopPin(HANDLE pin)
+{
+    ULONG state = getState(pin);
+    while (state > KSSTATE_STOP && state <= KSSTATE_RUN) setState(pin, --state);
+}
+
+/* ------------------------------------------------------------- reads */
+
+/* A read in a slot of the buffer: its header array and its frames, each at
+ * an odd offset, the header array across a page bound, each with sentinel
+ * bytes before and after. */
+typedef struct {
+    OVERLAPPED Ov;
+    BYTE *Headers;
+    ULONG Count;
+    ULONG Extent[MAX_PER_READ];
+    BYTE *Frame[MAX_PER_READ];
+    ULONG Seed;
+    BOOL Busy;
+} READ;
+
+static BYTE *buffer;
+static READ reads[SLOTS];
+
+static KSSTREAM_HEADER *header(READ *r, ULONG i) { return (KSSTREAM_HEADER *)(r->Headers + i * HEADER_BYTES); }
+
+static LONG await(ULONG slot, DWORD ms);
+
+static void prepare(ULONG slot, ULONG count, ULONG extent, ULONG seed)
+{
+    READ *r = &reads[slot];
+    BYTE *base = buffer + slot * SLOT_BYTES;
+    ULONG i;
+    /* A pending read still owns its OVERLAPPED, headers and frames. */
+    if (r->Busy && await(slot, 10000) == ST_PENDING) {
+        printf("FAIL read slot %lu still pending 10 s after it was needed again; stopping\n", slot);
+        printf("STRMTEST: %lu checks, %lu failed, stopped\n", checks, failures + 1);
+        ExitProcess(1);
+    }
+    memset(r, 0, sizeof(*r));
+    r->Count = count;
+    r->Seed = seed;
+    r->Headers = base + 0x0fe5;
+    wkspGuardSet(r->Headers - WKSP_GUARD_BYTES, seed);
+    wkspGuardSet(r->Headers + count * HEADER_BYTES, seed + 1);
+    for (i = 0; i < count; ++i) {
+        KSSTREAM_HEADER *h = header(r, i);
+        r->Extent[i] = extent;
+        r->Frame[i] = base + 0x2003 + i * 0x3002;
+        wkspGuardSet(r->Frame[i] - WKSP_GUARD_BYTES, seed + 2 + 2 * i);
+        wkspGuardSet(r->Frame[i] + extent, seed + 3 + 2 * i);
+        memset(r->Frame[i], 0x5a, extent);
+        memset(h, 0, HEADER_BYTES);
+        h->Size = HEADER_BYTES;
+        h->FrameExtent = extent;
+        h->Data = r->Frame[i];
+    }
+}
+
+/* The read sent: TRUE when pending or done; its status in Ov.Internal. */
+static BOOL submit(HANDLE pin, ULONG slot)
+{
+    READ *r = &reads[slot];
+    DWORD n = 0;
+    r->Ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+    r->Busy = TRUE;
+    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, r->Headers, r->Count * HEADER_BYTES, &n, &r->Ov)) return TRUE;
+    if (GetLastError() == ERROR_IO_PENDING) return TRUE;
+    r->Ov.Internal = (DWORD)GetLastError() | 0x80000000UL;
+    SetEvent(r->Ov.hEvent);
+    return FALSE;
+}
+
+/* Waited for up to ms, the status it ended with, or ST_PENDING. */
+static LONG await(ULONG slot, DWORD ms)
+{
+    READ *r = &reads[slot];
+    LONG status;
+    if (WaitForSingleObject(r->Ov.hEvent, ms) != WAIT_OBJECT_0) return ST_PENDING;
+    status = (LONG)r->Ov.Internal;
+    CloseHandle(r->Ov.hEvent);
+    r->Busy = FALSE;
+    return status;
+}
+
+/* The read as done: its status, the header array's length, each header's
+ * DataUsed and Data, every sentinel, and with frames the frames' pattern,
+ * numbered from *next on where next is given; without, no data. */
+static void checkRead(ULONG slot, LONG status, int frames, ULONG *next, const char *what)
+{
+    READ *r = &reads[slot];
+    char d[160];
+    ULONG i;
+    int ok = status == ST_SUCCESS;
+    sprintf(d, "status %08lx, %lu bytes", (ULONG)status, r->Ov.InternalHigh);
+    if (ok && r->Ov.InternalHigh != r->Count * HEADER_BYTES) ok = 0;
+    if (ok && (wkspGuardCheck(r->Headers - WKSP_GUARD_BYTES, r->Seed) != WKSP_GOOD ||
+               wkspGuardCheck(r->Headers + r->Count * HEADER_BYTES, r->Seed + 1) != WKSP_GOOD)) {
+        ok = 0;
+        strcat(d, ", a header array's sentinel changed");
+    }
+    for (i = 0; ok && i < r->Count; ++i) {
+        KSSTREAM_HEADER *h = header(r, i);
+        ULONG want = frames ? (r->Extent[i] < WKSP_FRAME_BYTES ? r->Extent[i] : WKSP_FRAME_BYTES) : 0, frame = 0;
+        long bad;
+        if (h->Data != r->Frame[i] || h->FrameExtent != r->Extent[i] || h->Size != HEADER_BYTES) {
+            ok = 0;
+            sprintf(d + strlen(d), ", header %lu changed (Data %08lx)", i, (DWORD)h->Data);
+        } else if (h->DataUsed != want) {
+            ok = 0;
+            sprintf(d + strlen(d), ", header %lu DataUsed %lu, want %lu", i, h->DataUsed, want);
+        } else if (wkspGuardCheck(r->Frame[i] - WKSP_GUARD_BYTES, r->Seed + 2 + 2 * i) != WKSP_GOOD ||
+                   wkspGuardCheck(r->Frame[i] + r->Extent[i], r->Seed + 3 + 2 * i) != WKSP_GOOD) {
+            ok = 0;
+            sprintf(d + strlen(d), ", frame %lu's sentinel changed", i);
+        } else if (frames && (bad = wkspCheck(r->Frame[i], want, &frame)) != WKSP_GOOD) {
+            ok = 0;
+            sprintf(d + strlen(d), ", frame %lu's pattern wrong at byte %ld", i, bad);
+        } else if (frames && next && *next != 0xffffffffUL && frame != *next) {
+            ok = 0;
+            sprintf(d + strlen(d), ", frame number %lu, want %lu", frame, *next);
+        } else if (frames) {
+            if (next) *next = frame + 1;
+            sprintf(d + strlen(d), ", frame %lu", frame);
+        }
+    }
+    result(ok, what, d);
+}
+
+/* ------------------------------------------------------------- the tests */
+
+static void testInfo(void)
+{
+    HANDLE filter = openFilter(), pin, pin2;
+    BYTE out[512];
+    struct { KSP_PIN p; KSMULTIPLE_ITEM m; KSDATAFORMAT r[2]; } q;
+    KSMULTIPLE_ITEM *items = (KSMULTIPLE_ITEM *)out;
+    KSDATAFORMAT *f = (KSDATAFORMAT *)out, mine;
+    KSPIN_CINSTANCES c;
+    DWORD got, error;
+    LONG status;
+    char d[120];
+    BOOL ok;
+    if (filter == INVALID_HANDLE_VALUE) return;
+    pinUlong(filter, PIN_CTYPES, "pin count", 1);
+    pinUlong(filter, PIN_DATAFLOW, "pin 0's data flow (KSPIN_DATAFLOW_OUT)", 2);
+    pinUlong(filter, PIN_COMMUNICATION, "pin 0's communication (KSPIN_COMMUNICATION_SINK)", 1);
+    memset(&c, 0xff, sizeof(c));
+    ok = pinProperty(filter, 0, PIN_CINSTANCES, &c, sizeof(c), &got, &error);
+    sprintf(d, "possible %lu, current %lu, error %lu", c.PossibleCount, c.CurrentCount, error);
+    result(ok && c.PossibleCount == 1 && c.CurrentCount == 0, "pin 0's instances", d);
+    memset(out, 0, sizeof(out));
+    ok = pinProperty(filter, 0, PIN_CATEGORY, out, sizeof(GUID), &got, &error);
+    sprintf(d, "%lu bytes, error %lu", got, error);
+    result(ok && got == sizeof(GUID) && sameGuid((GUID *)out, &PINNAME_VIDEO_CAPTURE), "pin 0's category", d);
+    ok = pinProperty(filter, 0, PIN_DATARANGES, NULL, 0, &got, &error);
+    sprintf(d, "%lu bytes, error %lu", got, error);
+    result(!ok && error == ERR_MORE_DATA && got == sizeof(KSMULTIPLE_ITEM) + sizeof(KSDATAFORMAT),
+           "pin 0's data ranges, the size alone", d);
+    memset(out, 0, sizeof(out));
+    ok = pinProperty(filter, 0, PIN_DATARANGES, out, sizeof(out), &got, &error);
+    ourRange(&mine);
+    sprintf(d, "%lu bytes, %lu ranges, error %lu", got, items->Count, error);
+    result(ok && items->Count == 1 && items->Size == sizeof(KSMULTIPLE_ITEM) + sizeof(KSDATAFORMAT) &&
+           !memcmp(items + 1, &mine, sizeof(mine)), "pin 0's data ranges", d);
+
+    /* Intersections: the first range of the list matches nothing. */
+    memset(&q, 0, sizeof(q));
+    q.p.PinId = 0;
+    q.m.Size = sizeof(q.m) + sizeof(q.r);
+    q.m.Count = 2;
+    ourRange(&q.r[0]);
+    q.r[0].MajorFormat = FORMAT_OTHER;
+    ourRange(&q.r[1]);
+    q.r[1].SubFormat = GUID_ZERO;               /* the wildcard */
+    memset(out, 0, sizeof(out));
+    ok = property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET, &q, sizeof(q), out, sizeof(out),
+                  &got, &error);
+    sprintf(d, "%lu bytes, error %lu", got, error);
+    result(ok && got == sizeof(KSDATAFORMAT) && !memcmp(f, &mine, sizeof(mine)),
+           "intersection, the second of two ranges matching", d);
+    ok = property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET, &q, sizeof(q), NULL, 0, &got,
+                  &error);
+    sprintf(d, "%lu bytes, error %lu", got, error);
+    result(!ok && error == ERR_MORE_DATA && got == sizeof(KSDATAFORMAT), "intersection, the size alone", d);
+    q.m.Size = sizeof(q.m) + sizeof(q.r[0]);
+    q.m.Count = 1;
+    ok = property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET, &q,
+                  sizeof(q) - sizeof(q.r[1]), out, sizeof(out), &got, &error);
+    sprintf(d, "%lu bytes, error %lu", got, error);
+    result(!ok, "intersection, no range matching, refused", d);
+
+    /* Pins refused: a format of no range; a second pin. */
+    ourRange(&mine);
+    mine.SubFormat = FORMAT_OTHER;
+    status = createPin(filter, &mine, &pin);
+    sprintf(d, "status %08lx", (ULONG)status);
+    result(status < 0, "a pin of a format of no range, refused", d);
+    if (pin) CloseHandle(pin);
+    ourRange(&mine);
+    status = createPin(filter, &mine, &pin);
+    sprintf(d, "status %08lx", (ULONG)status);
+    result(status >= 0, "a pin", d);
+    if (status >= 0) {
+        sprintf(d, "%lu", openInstances(filter));
+        result(openInstances(filter) == 1, "pin 0's instances, one open", d);
+        status = createPin(filter, &mine, &pin2);
+        sprintf(d, "status %08lx", (ULONG)status);
+        result(status < 0, "a second pin while one is open, refused", d);
+        if (pin2) CloseHandle(pin2);
+        sprintf(d, "state %lu", getState(pin));
+        result(getState(pin) == KSSTATE_STOP, "a new pin's state (KSSTATE_STOP)", d);
+        CloseHandle(pin);
+    }
+    CloseHandle(filter);
+}
+
+static void testRun(void)
+{
+    HANDLE filter, pin;
+    ULONG next = 0xffffffffUL, done = 0, sent = 0, slot;
+    char what[48];
+    if (!runningPin(&filter, &pin, KSSTATE_RUN)) return;
+    result(getState(pin) == KSSTATE_RUN, "the pin's state (KSSTATE_RUN)", "");
+    /* Four reads at a time, of one and of two headers, 24 in all. */
+    for (slot = 0; slot < 4; ++slot) {
+        prepare(slot, 1 + (sent & 1), WKSP_FRAME_BYTES, 100 + sent);
+        submit(pin, slot);
+        ++sent;
+    }
+    while (done < sent) {
+        LONG status;
+        slot = done % 4;
+        status = await(slot, 10000);
+        sprintf(what, "read %lu (%lu header%s)", done, reads[slot].Count, reads[slot].Count > 1 ? "s" : "");
+        if (status == ST_PENDING) { result(0, what, "not answered in 10 s"); break; }
+        checkRead(slot, status, 1, &next, what);
+        ++done;
+        if (sent < 24) {
+            prepare(slot, 1 + (sent & 1), WKSP_FRAME_BYTES, 100 + sent);
+            submit(pin, slot);
+            ++sent;
+        }
+    }
+    /* A frame shorter than the format's: DataUsed its length, the sentinel after it whole. */
+    prepare(5, 1, 100, 7);
+    submit(pin, 5);
+    if (await(5, 10000) == ST_PENDING) result(0, "a short frame", "not answered in 10 s");
+    else checkRead(5, (LONG)reads[5].Ov.Internal, 1, &next, "a short frame (100 bytes)");
+    stopPin(pin);
+    CloseHandle(pin);
+    CloseHandle(filter);
+}
+
+static DWORD WINAPI readAndEnd(LPVOID context)
+{
+    HANDLE pin = context;
+    prepare(1, 1, WKSP_FRAME_BYTES, 31);
+    submit(pin, 1);
+    /* The thread's end cancels its pending I/O. */
+    return 0;
+}
+
+static void testCancel(void)
+{
+    HANDLE filter, pin, thread;
+    DWORD id;
+    LONG status;
+    char d[64];
+    if (!runningPin(&filter, &pin, KSSTATE_PAUSE)) return;
+    thread = CreateThread(NULL, 0, readAndEnd, pin, 0, &id);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    status = await(1, 10000);
+    sprintf(d, "status %08lx", (ULONG)status);
+    result(status == ST_CANCELLED, "a held read cancelled by its thread's end", d);
+    if (cancelIo) {
+        prepare(2, 1, WKSP_FRAME_BYTES, 41);
+        submit(pin, 2);
+        Sleep(200);
+        status = await(2, 0);
+        sprintf(d, "status %08lx", (ULONG)status);
+        result(status == ST_PENDING, "a read held while paused", d);
+        cancelIo(pin);
+        status = await(2, 10000);
+        sprintf(d, "status %08lx", (ULONG)status);
+        result(status == ST_CANCELLED, "a held read cancelled by CancelIo", d);
+    } else {
+        printf("CancelIo: not on this system\n");
+    }
+    if (setState(pin, KSSTATE_RUN)) {
+        prepare(3, 1, WKSP_FRAME_BYTES, 51);
+        submit(pin, 3);
+        status = await(3, 10000);
+        if (status == ST_PENDING) result(0, "a read after the cancels", "not answered in 10 s");
+        else checkRead(3, status, 1, NULL, "a read after the cancels");
+    }
+    stopPin(pin);
+    CloseHandle(pin);
+    CloseHandle(filter);
+}
+
+static void testFilterFirst(void)
+{
+    HANDLE filter, pin;
+    LONG status;
+    char d[48];
+    if (!runningPin(&filter, &pin, KSSTATE_STOP)) return;
+    result(CloseHandle(filter), "the filter's handle closed before the pin's", "");
+    if (setState(pin, KSSTATE_ACQUIRE) && setState(pin, KSSTATE_PAUSE) && setState(pin, KSSTATE_RUN)) {
+        prepare(0, 2, WKSP_FRAME_BYTES, 61);
+        submit(pin, 0);
+        status = await(0, 10000);
+        if (status == ST_PENDING) result(0, "a read with the filter's handle closed", "not answered in 10 s");
+        else checkRead(0, status, 1, NULL, "a read with the filter's handle closed");
+    }
+    stopPin(pin);
+    CloseHandle(pin);
+    filter = openFilter();
+    if (filter == INVALID_HANDLE_VALUE) return;
+    sprintf(d, "%lu", openInstances(filter));
+    result(openInstances(filter) == 0, "pin 0's instances after both closed", d);
+    CloseHandle(filter);
+}
+
+/* Reads in slots [0, n) answered within 10 s, each by one of the two statuses. */
+static void awaitAll(ULONG n, LONG a, LONG b, const char *what)
+{
+    ULONG i, late = 0, other = 0, first = 0;
+    char d[96];
+    for (i = 0; i < n; ++i) {
+        LONG status = await(i, 10000);
+        if (status == ST_PENDING) ++late;
+        else if (status != a && status != b) { if (!other++) first = (ULONG)status; }
+    }
+    sprintf(d, "%lu reads, %lu not answered, %lu otherwise (first %08lx)", n, late, other, first);
+    result(!late && !other, what, d);
+}
+
+static void testPending(void)
+{
+    HANDLE filter, pin;
+    ULONG i;
+    char d[48];
+    /* Given back by a stop, with no data. */
+    if (!runningPin(&filter, &pin, KSSTATE_PAUSE)) return;
+    for (i = 0; i < 4; ++i) { prepare(i, 1, WKSP_FRAME_BYTES, 200 + i); submit(pin, i); }
+    Sleep(200);
+    setState(pin, KSSTATE_ACQUIRE);
+    setState(pin, KSSTATE_STOP);
+    for (i = 0; i < 4; ++i) {
+        LONG status = await(i, 10000);
+        if (status == ST_PENDING) result(0, "a held read given back by a stop", "not answered in 10 s");
+        else checkRead(i, status, 0, NULL, "a held read given back by a stop");
+    }
+    /* Made in the stop state: answered at once, with no data. */
+    prepare(4, 1, WKSP_FRAME_BYTES, 210);
+    submit(pin, 4);
+    if (await(4, 10000) == ST_PENDING) result(0, "a read in the stop state", "not answered in 10 s");
+    else checkRead(4, (LONG)reads[4].Ov.Internal, 0, NULL, "a read in the stop state");
+    /* The pin's handle closed with reads held while paused. */
+    setState(pin, KSSTATE_ACQUIRE);
+    setState(pin, KSSTATE_PAUSE);
+    for (i = 0; i < 4; ++i) { prepare(i, 1, WKSP_FRAME_BYTES, 220 + i); submit(pin, i); }
+    Sleep(200);
+    CloseHandle(pin);
+    awaitAll(4, ST_CANCELLED, ST_CANCELLED, "the pin closed with reads held while paused");
+    CloseHandle(filter);
+    /* And while running: each read filled or cancelled. */
+    if (!runningPin(&filter, &pin, KSSTATE_RUN)) return;
+    for (i = 0; i < 8; ++i) { prepare(i, 1, WKSP_FRAME_BYTES, 230 + i); submit(pin, i); }
+    CloseHandle(pin);
+    awaitAll(8, ST_SUCCESS, ST_CANCELLED, "the pin closed with reads held while running");
+    sprintf(d, "%lu", openInstances(filter));
+    result(openInstances(filter) == 0, "pin 0's instances after the closes", d);
+    CloseHandle(filter);
+}
+
+/* ------------------------------------------------------------- bad buffers */
+
+/* decommitted: committed and then decommitted, its range kept reserved so
+ * that no later allocation of the program takes it again. */
+static BYTE *decommitted, *reserved, *readOnly;
+static HANDLE badPin;
+
+/* One read with a bad frame (kind 0 to 3) or a bad header array (kind 4):
+ * the Win32 error it ended with, 0 when it succeeded. */
+static DWORD badRead(ULONG kind, KSSTREAM_HEADER *h)
+{
+    OVERLAPPED ov;
+    DWORD n = 0, error = 0;
+    void *headers = h;
+    memset(h, 0, HEADER_BYTES);
+    h->Size = HEADER_BYTES;
+    h->FrameExtent = WKSP_FRAME_BYTES;
+    switch (kind) {
+    case 0: h->Data = decommitted + 3; break;
+    case 1: h->Data = reserved + 3; break;
+    case 2: h->Data = readOnly + 3; break;
+    case 3: h->Data = (PVOID)0x80001003UL; break;
+    default: h->Data = readOnly; headers = decommitted + 0x100; break;
+    }
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (!DeviceIoControl(badPin, IOCTL_KS_READ_STREAM, NULL, 0, headers, HEADER_BYTES, &n, &ov)) {
+        error = GetLastError();
+        if (error == ERROR_IO_PENDING) error = GetOverlappedResult(badPin, &ov, &n, TRUE) ? 0 : GetLastError();
+    }
+    CloseHandle(ov.hEvent);
+    return error;
+}
+
+static DWORD WINAPI badThread(LPVOID context)
+{
+    ULONG which = (ULONG)context, i, wrong = 0, kind = 0;
+    DWORD first = 0;
+    KSSTREAM_HEADER *h = VirtualAlloc(NULL, 4096, MEM_COMMIT, PAGE_READWRITE);
+    char what[48], d[96];
+    if (!h) return 1;
+    for (i = 0; i < 100; ++i) {
+        DWORD error = badRead(i % 5, h);
+        if (error != ERR_INVALID_USER_BUFFER && !wrong++) { first = error; kind = i % 5; }
+    }
+    VirtualFree(h, 0, MEM_RELEASE);
+    sprintf(what, "thread %lu: 100 reads with bad buffers", which);
+    sprintf(d, "%lu not refused ERROR_INVALID_USER_BUFFER (first: kind %lu, error %lu)", wrong, kind, first);
+    result(!wrong, what, d);
+    return 0;
+}
+
+static void testBad(void)
+{
+    HANDLE filter, thread[2];
+    DWORD id, old;
+    LONG status;
+    ULONG i;
+    if (!runningPin(&filter, &badPin, KSSTATE_RUN)) return;
+    decommitted = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+    reserved = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+    readOnly = VirtualAlloc(NULL, 0x10000, MEM_COMMIT, PAGE_READWRITE);
+    if (!decommitted || !reserved || !readOnly || !VirtualAlloc(decommitted, 0x10000, MEM_COMMIT, PAGE_READWRITE) ||
+        !VirtualFree(decommitted, 0x10000, MEM_DECOMMIT) || !VirtualProtect(readOnly, 0x10000, PAGE_READONLY, &old)) {
+        result(0, "bad buffers", "the memory could not be set up");
+        stopPin(badPin);
+        CloseHandle(badPin);
+        CloseHandle(filter);
+        return;
+    }
+    for (i = 0; i < 2; ++i) {
+        thread[i] = CreateThread(NULL, 0, badThread, (LPVOID)i, 0, &id);
+        if (!thread[i]) result(0, "bad buffers", "no thread");
+    }
+    for (i = 0; i < 2; ++i)
+        if (thread[i]) { WaitForSingleObject(thread[i], INFINITE); CloseHandle(thread[i]); }
+    prepare(0, 1, WKSP_FRAME_BYTES, 301);
+    submit(badPin, 0);
+    status = await(0, 10000);
+    if (status == ST_PENDING) result(0, "a read after the bad buffers", "not answered in 10 s");
+    else checkRead(0, status, 1, NULL, "a read after the bad buffers");
+    stopPin(badPin);
+    CloseHandle(badPin);
+    CloseHandle(filter);
+    VirtualFree(decommitted, 0, MEM_RELEASE);
+    VirtualFree(reserved, 0, MEM_RELEASE);
+    VirtualFree(readOnly, 0, MEM_RELEASE);
+}
+
+/* ------------------------------------------------------------- main */
+
+static const struct { const char *Name; void (*Run)(void); } tests[] = {
+    { "info", testInfo }, { "run", testRun }, { "cancel", testCancel }, { "filterfirst", testFilterFirst },
+    { "pending", testPending }, { "bad", testBad },
+};
+#define TESTS (sizeof(tests) / sizeof(tests[0]))
+
+int main(int argc, char **argv)
+{
+    int i, named = 0, first = 1;
+    unsigned t;
+    InitializeCriticalSection(&printLock);
+    if (argc > 2 && !stricmp(argv[1], "/driver")) {
+        size_t n = strlen(argv[2]);
+        if (n >= sizeof(driverName)) n = sizeof(driverName) - 1;
+        memcpy(driverName, argv[2], n);
+        first = 3;
+    }
+    ntCreateFile = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    cancelIo = (CANCELIO)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "CancelIo");
+    buffer = VirtualAlloc(NULL, SLOTS * SLOT_BYTES, MEM_COMMIT, PAGE_READWRITE);
+    if (!ntCreateFile || !buffer) { printf("STRMTEST: no NtCreateFile or no memory\n"); return 1; }
+    if (!findFilter()) {
+        printf("STRMTEST: no enabled capture interface of %s under HKLM\\%s\n", driverName[0] ? driverName : "wkstrm*",
+               HOST_KEY);
+        return 1;
+    }
+    for (i = first; i < argc; ++i) {
+        for (t = 0; t < TESTS; ++t)
+            if (!stricmp(argv[i], tests[t].Name)) break;
+        if (t == TESTS) { printf("STRMTEST: no test %s\n", argv[i]); return 2; }
+        printf("-- %s\n", tests[t].Name);
+        tests[t].Run();
+        named = 1;
+    }
+    if (!named)
+        for (t = 0; t < TESTS; ++t) {
+            printf("-- %s\n", tests[t].Name);
+            tests[t].Run();
+        }
+    printf("STRMTEST: %lu checks, %lu failed\n", checks, failures);
+    return failures ? 1 : 0;
+}

@@ -85,11 +85,13 @@ void NdisCloseConfiguration(PVOID h);
 void NdisReadNetworkAddress(NST *s, PVOID *address, UINT *length, PVOID h);
 extern const WKN_ANCHOR WkNdisAnchor;
 void WkNdisNodes(void);
+UINT NdisGetVersion(void);
 
 /* NDIS_CONFIGURATION_PARAMETER as the host gives it on the build host. */
 typedef struct { ULONG Type; union { ULONG Integer; UNICODE_STRING String; } Data; } CPARAM;
 
-/* NDIS 5.0's characteristics, the miniport's copy. */
+/* NDIS 5.1's characteristics, the miniport's copy; a 5.0 miniport's ends
+ * at Co. */
 typedef struct {
     UCHAR MajorNdisVersion, MinorNdisVersion;
     USHORT Filler;
@@ -99,6 +101,8 @@ typedef struct {
         ReconfigureHandler, ResetHandler, SendHandler, SetInformationHandler, TransferDataHandler;
     PVOID ReturnPacketHandler, SendPacketsHandler, AllocateCompleteHandler;
     PVOID Co[6];
+    PVOID CancelSendPacketsHandler, PnPEventNotifyHandler, AdapterShutdownHandler;
+    PVOID Reserved51[4];
 } CHARS;
 
 #define OID_PERMANENT 0x01010101UL
@@ -125,6 +129,8 @@ typedef struct {
     BOOLEAN (*OnHang)(MPA *a);
     NST (*OnReset)(MPA *a, PBOOLEAN addressing);
     void (*OnInitialize)(MPA *a, PVOID config);
+    int Ndis51;                          /* registers NDIS 5.1 characteristics */
+    int Junk51;                          /* a 5.0 miniport whose longer structure holds 5.1 handlers */
 } MPCONF;
 
 struct MPA {
@@ -150,6 +156,8 @@ struct MPA {
     WKN_PACKET *Td[8];
     unsigned TdCount;
     unsigned char Payload[8][64];
+    int Events[8];                       /* MiniportPnPEventNotify's, in order */
+    unsigned EventCount, RequestsAtEvent[8], HaltsAtEvent[8];
 };
 
 static MPCONF conf;
@@ -413,10 +421,54 @@ static void mpCompleteTransfer(MPA *a, WKN_PACKET *p, unsigned bytes)
     ((void (*)(PVOID, WKN_PACKET *, NST, UINT))a->Block->TDCompleteHandler)(a->Handle, p, WKN_SUCCESS, bytes);
 }
 
+/* MiniportPnPEventNotify (record 0030, section 3.4e): at PASSIVE_LEVEL, no
+ * host lock held, never after the halt, and for this serialized miniport
+ * never beside another of its handlers; the power profile AC in a ULONG of
+ * four bytes, the surprise removal with no buffer. At the surprise removal
+ * the miniport fails the sends it holds, as one with a WDM lower edge
+ * cancels the IRPs they wait on: without the event they would never
+ * complete. */
+static void mpPnpEvent(PVOID context, int event, PVOID buffer, ULONG length)
+{
+    MPA *a = context;
+    KIRQL old;
+    int k;
+    enter(a, PASSIVE_LEVEL);
+    for (k = 0; k < 10; ++k) kern_point();   /* room for another handler to come in */
+    if (a->EventCount < 8) {
+        a->RequestsAtEvent[a->EventCount] = a->Requests;
+        a->HaltsAtEvent[a->EventCount] = a->Halts;
+        a->Events[a->EventCount] = event;
+    }
+    ++a->EventCount;
+    if (event == 5) {                    /* NdisDevicePnPEventPowerProfileChanged */
+        if (!buffer || length != 4 || *(unsigned *)buffer != 1) kern_fail("power profile not AC in four bytes");
+    } else if (event == 2) {             /* NdisDevicePnPEventSurpriseRemoved */
+        if (buffer || length) kern_fail("surprise removal with a buffer");
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        while (mpCompleteSend(a, WKN_FAILURE)) ;
+        KeLowerIrql(old);
+    } else kern_fail("PnP event %d not sent by NDIS 5.1", event);
+    leave(a);
+}
+static void mpCancelNever(PVOID context, PVOID id) { (void)context; (void)id; kern_fail("CancelSendPacketsHandler called"); }
+static void mpShutdownNever(PVOID context) { (void)context; kern_fail("AdapterShutdownHandler called"); }
+static void mpPnpNever(PVOID c, int e, PVOID b, ULONG l) { (void)c; (void)e; (void)b; (void)l; kern_fail("a 5.0 miniport's PnP event called"); }
+
 static void mpCharacteristics(CHARS *c)
 {
     memset(c, 0, sizeof(*c));
     c->MajorNdisVersion = 5;
+    if (conf.Ndis51) {
+        c->MinorNdisVersion = 1;
+        c->PnPEventNotifyHandler = (PVOID)mpPnpEvent;
+        c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
+        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+    } else if (conf.Junk51) {
+        c->PnPEventNotifyHandler = (PVOID)mpPnpNever;
+        c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
+        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+    }
     if (!conf.NoHang) c->CheckForHangHandler = (PVOID)mpHang;
     c->HaltHandler = (PVOID)mpHalt;
     c->InitializeHandler = (PVOID)mpInitialize;
@@ -587,7 +639,7 @@ static void loadMiniport(void)
     NdisInitializeWrapper(&wrapper, driver, NULL, NULL);
     KCHECK(wrapper != NULL);
     mpCharacteristics(&c);
-    s = NdisMRegisterMiniport(wrapper, &c, 0x60);
+    s = NdisMRegisterMiniport(wrapper, &c, conf.Ndis51 || conf.Junk51 ? 0x7C : 0x60);
     if (s != WKN_SUCCESS) kern_fail("registration answered %08lx", s);
     KCHECK(driver->DriverExtension->AddDevice != NULL);
     host = WkNdisAnchor.Table;
@@ -699,8 +751,9 @@ static void sBasic(void *x)
     noLeaks();
 }
 
-/* Registration: 5.1 and 4.0 refused as a bad version, a short 5.0 and one
- * without its required handlers as bad characteristics. */
+/* Registration: 5.2 and 4.0 refused as a bad version, a short 5.0 or 5.1
+ * and one without its required handlers as bad characteristics; 5.1 of its
+ * length taken. */
 static void sRegistration(void *x)
 {
     CHARS c;
@@ -710,8 +763,11 @@ static void sRegistration(void *x)
     driver = kern_make_driver();
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
+    c.MinorNdisVersion = 2;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_VERSION);
     c.MinorNdisVersion = 1;
-    KCHECK(NdisMRegisterMiniport(w, &c, 0x6C) == WKN_BAD_VERSION);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x6C) == WKN_BAD_CHARACTERISTICS);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
     c.MajorNdisVersion = 4; c.MinorNdisVersion = 0;
     KCHECK(NdisMRegisterMiniport(w, &c, 0x48) == WKN_BAD_VERSION);
     c.MajorNdisVersion = 5;
@@ -721,6 +777,11 @@ static void sRegistration(void *x)
     mpCharacteristics(&c);
     c.ResetHandler = NULL;               /* required in NDIS 5 */
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_BAD_CHARACTERISTICS);
+    c.MinorNdisVersion = 1;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_CHARACTERISTICS);
+    mpCharacteristics(&c);
+    c.MinorNdisVersion = 1;
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
 }
 
 /* Sends pending in the miniport, completed by another
@@ -2976,6 +3037,213 @@ static void sOtherNames(void *x)
     noLeaks();
 }
 
+/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.0; a 5.1
+ * miniport is told the power profile after its initialization and before
+ * the address read, and, its attributes saying it handles one, of a
+ * surprise removal once, at PASSIVE_LEVEL, before the host waits for the
+ * sends it holds (which only the event makes it fail), never beside its
+ * send handler, which another processor is giving sends to, and before its
+ * halt; its cancel and shutdown handlers are never called. */
+static NST slowPendSend(MPA *a, WKN_PACKET *p)
+{
+    int k;
+    (void)a; (void)p;
+    for (k = 0; k < 10; ++k) kern_point();
+    return WKN_PENDING;
+}
+static void sNdis51(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    int i, n = 0;
+    (void)x;
+    defaults();
+    KCHECK(NdisGetVersion() == 0x00050000U);
+    conf.Ndis51 = 1;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    conf.OnSend = slowPendSend;
+    loadMiniport();
+    startAdapter(&r);
+    KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5 && r.A->RequestsAtEvent[0] == 0);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    for (i = 1; i <= 8; ++i) n += sendFrame(c, (unsigned)i, (unsigned char)i);
+    KCHECK(n == 8);
+    for (i = 0; i < 1000 && !r.A->PendingCount; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount >= 1);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_SURPRISE_REMOVAL)));
+    KCHECK(r.A->EventCount == 2 && r.A->Events[1] == 2 && r.A->HaltsAtEvent[1] == 0 && r.A->Halts == 1);
+    for (i = 1; i <= 8; ++i) KCHECK(c->Done[(ULONG_PTR)cookie(c, (unsigned)i)] == 1);
+    KCHECK(c->Withdrawn);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(r.A->EventCount == 2 && r.A->Halts == 1);
+    host->Release(1);
+    noLeaks();
+}
+
+/* A 5.1 miniport whose attributes do not say it handles a surprise removal
+ * is not told of one: halted alone, as NDIS 5.1 does. */
+static void sNdis51NoSurprise(void *x)
+{
+    RIG r;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    loadMiniport();
+    startAdapter(&r);
+    removeAdapter(&r, 1);
+    KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5);
+    noLeaks();
+}
+
+/* NDIS 5.1 without a surprise: a stop and a start tell the profile again
+ * and nothing of a removal; an orderly removal is a halt alone. A 5.0
+ * miniport whose structure is 5.1's length, its 5.1 handlers set, is never
+ * given one of them. */
+static void sNdis51Orderly(void *x)
+{
+    RIG r;
+    MPA *first;
+    (void)x;
+    defaults();
+    conf.Ndis51 = (int)(ULONG_PTR)x == 0;
+    conf.Junk51 = !conf.Ndis51;
+    conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
+    loadMiniport();
+    startAdapter(&r);
+    first = r.A;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_QUERY_STOP_DEVICE)));
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_STOP_DEVICE)));
+    KCHECK(first->Halts == 1);
+    if (!NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))) kern_fail("the start after a stop failed");
+    r.A = adapters[1];
+    removeAdapter(&r, 0);
+    if (conf.Ndis51) {
+        KCHECK(first->EventCount == 1 && first->Events[0] == 5);
+        KCHECK(r.A->EventCount == 1 && r.A->Events[0] == 5);
+    } else {
+        KCHECK(first->EventCount == 0 && r.A->EventCount == 0);
+        /* and its surprise removal gives it nothing either */
+        startAdapter(&r);
+        removeAdapter(&r, 1);
+        KCHECK(r.A->EventCount == 0);
+    }
+    noLeaks();
+}
+static void sNdis51Orderly50(void *x) { (void)x; sNdis51Orderly((void *)1); }
+static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
+
+/* Design record 0006, section 13: NdisMaxLevel, the maximum reported level, read
+ * at DllInitialize from the key the host gives the library. It can only
+ * lower what WKNDIS.SYS implements (NdisGetVersion's 5.0, so only what a
+ * registration takes, 5.1, is lowered here);
+ * a value that is no NDIS level, is above what is implemented or is not a
+ * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
+ * starts from what is implemented. */
+NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path);
+unsigned WkNdisReported(void);
+unsigned WkNdisAccepted(void);
+static void sMaxLevel(void *x)
+{
+    static const char hostPath[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const WCHAR hostPathW[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
+    static const WCHAR otherPathW[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Other";
+    UNICODE_STRING path, other;
+    ULONG v;
+    CHARS c;
+    PVOID w;
+    (void)x;
+    defaults();
+    RtlInitUnicodeString(&path, hostPathW);
+    RtlInitUnicodeString(&other, otherPathW);
+    kern_host_key(hostPath);
+    /* No value: what is implemented, and nothing said. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
+          WkNdisAccepted() == WKN_NDIS_ACCEPTED);
+    KCHECK(kern_logged("NdisMaxLevel") == 0);
+    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050000U);
+    /* 5.0: the level reported is already that, so NdisGetVersion keeps its answer; what a
+     * registration takes is lowered from 5.1 to 5.0, and said. */
+    v = 0x500;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x500 &&
+          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level 5.0") == 1);
+    /* 5.1 is what a registration takes, and above what NdisGetVersion reports (5.0): the report is
+     * not raised, nothing is lowered. */
+    v = 0x501;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x501 &&
+          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level") == 1);
+    /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
+    v = 0x400;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 1);
+    v = 0;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 2);
+    v = 0x110;                         /* a WDM level is not an NDIS one */
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 3);
+    /* Another type: ignored, logged. */
+    kern_host_set("NdisMaxLevel", REG_SZ, "5.0", 4);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("not a REG_DWORD") == 1);
+    /* IgnoreLevels = 1 ignores it with the host's other level settings, and says so. */
+    v = 0x400;
+    kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    v = 1;
+    kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("ignored (IgnoreLevels)") == 1);
+    KCHECK(kern_logged("is not 5.0 or 5.1") == 3);
+    v = 0;                             /* IgnoreLevels not 1: not ignored */
+    kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not 5.0 or 5.1") == 4);
+    /* A key that is not there, a path of nothing: what is implemented, no key left open. */
+    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    /* A registration still takes what it took, under a cap setting that is no level. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
+    /* Registration takes 5.1 characteristics, which NdisGetVersion does not yet report: with no
+     * cap, and with a cap of 5.1; a cap of 5.0 refuses them as a bad version, and the same
+     * miniport registered as 5.0 is taken; IgnoreLevels = 1 ignores the cap. */
+    kern_host_key(hostPath);             /* the key again, with no setting in it */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
+    conf.Ndis51 = 0;
+    v = 0; kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    v = 0x501; kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
+    v = 0x500; kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x500);
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_BAD_VERSION);
+    conf.Ndis51 = 0;
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
+    v = 1; kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x501);
+    conf.Ndis51 = 1;
+    driver = kern_make_driver();
+    NdisInitializeWrapper(&w, driver, NULL, NULL);
+    mpCharacteristics(&c);
+    KCHECK(NdisMRegisterMiniport(w, &c, 0x7C) == WKN_SUCCESS);
+    kern_host_key(NULL);
+    if (kern_outstanding(KM_KEY) != 0) kern_fail("%ld registry keys left open", kern_outstanding(KM_KEY));
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
@@ -3023,6 +3291,11 @@ static const SCENARIO scenarios[] = {
     { "config-subkey", sSubkey, 0, 1 },
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
+    { "ndis51", sNdis51, 35, 0 },
+    { "ndis51-no-surprise", sNdis51NoSurprise, 20, 4 },
+    { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
+    { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
+    { "max-level", sMaxLevel, 0, 1 },
 };
 
 int main(int argc, char **argv)

@@ -34,6 +34,11 @@ import wdm_level_surface  # noqa: E402  (vmm_names: WINWDM.386's tables)
 
 SRC = Path(__file__).resolve().parents[1]
 ALLOW = SRC.parent / "scripts" / "imports" / "win95-portcls.sys.allow"
+STREAM_ALLOW = SRC.parent / "scripts" / "imports" / "stream.sys.allow"
+# STREAM.SYS (design record 0033, section 4): the eight names and the mark.
+STREAM = ("StreamClassRegisterAdapter", "StreamClassDeviceNotification", "StreamClassStreamNotification",
+          "StreamClassCompleteRequestAndMarkQueueReady", "StreamClassScheduleTimer", "StreamClassCallAtNewPriority",
+          "StreamClassDebugPrint", "StreamClassDebugAssert", "WinWdmStreamClass", "DllInitialize")
 
 # rdc-usb-windows src/wdm/usbd/rdcu_usbd.def (e774189a): the undecorated names.
 RDCUUSBD = ("USBD_CalculateUsbBandwidth", "USBD_CreateConfigurationRequest", "USBD_CreateConfigurationRequestEx",
@@ -64,6 +69,8 @@ def def_exports(text):
         line = line.strip()
         if not line or line.upper().startswith(("LIBRARY", "EXPORTS")):
             continue
+        if line.endswith(" DATA"):
+            line = line[:-len(" DATA")].rstrip()
         names.add(line.split("=", 1)[0].strip('"') if "=" in line else line.split("@", 1)[0])
     return names
 
@@ -89,12 +96,17 @@ def check():
     vmm = wdm_level_surface.vmm_names()
     imports = allow_names(read(ALLOW))
     failures += ["WINWDM.386 does not give %s" % n for n in sorted(imports - vmm)]
+    stream = def_exports(read(SRC / "kernel" / "stream.def"))
+    failures += ["stream.def lacks %s" % n for n in STREAM if n not in stream]
+    failures += ["stream.def has %s, not in record 0033" % n for n in sorted(stream - set(STREAM))]
+    stream_imports = allow_names(read(STREAM_ALLOW))
+    failures += ["WINWDM.386 does not give %s (STREAM.SYS)" % n for n in sorted(stream_imports - vmm)]
     for f in failures:
         print("FAIL: " + f)
     print("standin_names: usbd.sys %d of %d, portcls.sys %d exports (%d of rdcuuac1.sys's %d), "
-          "%d imports against WINWDM.386's %d names, %d failures" % (
+          "%d imports against WINWDM.386's %d names; stream.sys %d exports, %d imports; %d failures" % (
               len(set(RDCUUSBD) & usbd), len(RDCUUSBD), len(exports), len(set(RDCUUAC1) & exports),
-              len(RDCUUAC1), len(imports), len(vmm), len(failures)))
+              len(RDCUUAC1), len(imports), len(vmm), len(stream), len(stream_imports), len(failures)))
     return not failures
 
 
@@ -103,7 +115,7 @@ def selftest():
             '    { NULL, NULL }\n};\nconst WH_EXPORT U[] = {\n    E(Other),\n};\n')
     assert table(text, "T") == {"KsOne", "PcTwo", "_Three@8"}, table(text, "T")
     assert table(text, "U") == {"Other"}
-    assert def_exports("LIBRARY X.SYS\nEXPORTS\n    PcA@8\n    PcB=x_PcB@12\n    \"_C@4\"=C@4\n") == {"PcA", "PcB", "_C@4"}
+    assert def_exports("LIBRARY X.SYS\nEXPORTS\n    PcA@8\n    PcB=x_PcB@12\n    \"_C@4\"=C@4\n    D DATA\n") == {"PcA", "PcB", "_C@4", "D"}
     assert allow_names("# c\n\nhal.dll!KeA\nntoskrnl.exe!IoB   note\n") == {"KeA", "IoB"}
     ok = check()
     print("standin_names selftest %s" % ("passed" if ok else "FAILED"))

@@ -11,15 +11,19 @@ GROUP is one of:
               interfaces, the 2000 DDK's portcls.h declaring them for C++ only),
               and WIN95/PORTCLS.SYS, the driver host's PortCls for Windows 95
     host      WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0, its 64-bit
-              arithmetic from host/hmath.asm and host/hmathc.c
+              arithmetic from host/hmath.asm and host/hmathc.c, STREAM.SYS's
+              locking routine from host/hstrlock.asm and host/hstrlockc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS) and the import
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS), STREAM.SYS's
+              test minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and
+              its kernel client (WKSTRMC.SYS), and the import
               libraries they link, against the 2000 DDK's libraries,
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
               group's memory object first
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
-              helpers of host/hmath.asm, by qa/hmath_test.c, each built as a
+              helpers of host/hmath.asm, by qa/hmath_test.c, and the exception
+              frame of host/hstrlock.asm, by qa/strlock_w32.c, each built as a
               console program of the build host and run there
     vmm       WINWDM.386, W100.386 to W130.386, fsdiag/WINWDM.386, the test
               image kitload/WINWDM.386 (WK_KIT_LOAD, with kitload-check over
@@ -30,12 +34,13 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
-    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, KITCHK.EXE, WAVETEST.EXE,
-              WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open Watcom 2, and,
-              through build_gui.py, build/WIN3 (Win16) and build/NT3's programs
-              (build_w32.py, by the rules of src/mk/gui.mk), and WKBUS.INF,
-              WKFILT.INF and the RUN-*.TXT files copied from their tracked
-              paths, all into the same folder as the images
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
+              WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
+              Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
+              build/NT3's programs (build_w32.py, by the rules of
+              src/mk/gui.mk), and WKBUS.INF, WKFILT.INF, WKSTRM.INF and the
+              RUN-*.TXT files copied from their tracked paths, all into the same
+              folder as the images
 
 With no GROUP the whole build runs: every group, in the order above with
 w32 last.
@@ -287,6 +292,26 @@ class Build:
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
         self.group_win95_portcls(portcls + [ks_memory])
+        self.group_stream(ks_memory)
+
+    def group_stream(self, memory):
+        """STREAM.SYS, the stream class as a library for hosted minidrivers on
+        both backends (design record 0033): its core and its WDM side, KS.SYS's
+        property handlers and pin creation compiled in again without KS.SYS's
+        entry (WK_PCLIB), the layout check of stream_layout.c compiled and
+        not linked. Linked with the 2000 DDK's import libraries: its names are
+        WDM's, which WINWDM.386 and the driver host both give."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'STREAM'), exist_ok=True)
+        flags = self.ddk(['-DWK_PCLIB'])
+        objs = [self.cc('STREAM/stream', 'kernel/stream.c', flags),
+                self.cc('STREAM/stream_core', 'kernel/stream_core.c', flags)]
+        objs += [self.cc('STREAM/' + n, 'kernel/%s.c' % n, flags) for n in ('ks_property', 'ks_connect')]
+        self.cc('STREAM/stream_layout', 'kernel/stream_layout.c', flags)
+        self.check_compiled()
+        w2k = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
+        self.link_exports('STREAM.SYS', objs + [memory], w2k('ntoskrnl.lib', 'hal.lib'),
+                          self.exports_def('kernel/stream.def', 'stream-msvc.def'))
 
     # The driver host's PortCls (HOST_SOURCES' pc* files) as the Windows 95
     # PORTCLS.SYS builds it.
@@ -317,7 +342,7 @@ class Build:
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'husb', 'hksusb', 'hport', 'pcadapter',
-                    'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert']
+                    'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'csq', 'irp']
 
@@ -336,6 +361,9 @@ class Build:
         # kernel's RtlUnwind (design record 0007, section 4a).
         objs.append(self.cc('host/k_wkseh', 'kernel/wkseh.c', self.driver()))
         objs.append(self.asm_def('host/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
+        # STREAM.SYS's MmProbeAndLockPages under an exception frame (design
+        # record 0033, section 3.10).
+        objs.append(self.asm('host/hstrlock', 'host/hstrlock.asm'))
         objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
         self.check_compiled()
         # The zero-initialized data in .data, so that no section of the image is
@@ -372,8 +400,10 @@ class Build:
         return self.link(image, objs, libs, ['-def:' + deffile])
 
     def group_tests(self):
-        """The test drivers (src/mk/nt.mk, ref.mk, w120.mk, v95.mk), linked
-        with the 2000 DDK's import libraries (design record 0028, section 4.1)."""
+        """The test drivers (src/mk/nt.mk, ref.mk, w120.mk, v95.mk) and
+        STREAM.SYS's test minidriver and kernel client (design record 0033,
+        section 8, step 6), linked with the 2000 DDK's import libraries
+        (design record 0028, section 4.1)."""
         lib = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
         winwdm = os.path.join(self.out, 'winwdm.lib')
         ks_memory = os.path.join(self.obj, 'ks_memory.obj')
@@ -412,9 +442,15 @@ class Build:
         # Compiled with __try, importing _except_handler3 (design record 0007).
         o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
         o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
+        o['WKSEHS'] = [d('wksehs', 'qa/sehs_test.c')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
+        # STREAM.SYS's test minidriver, with the class's synchronization on
+        # and off, and its kernel client (design record 0033, section 8, step 6).
+        o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
+        o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
+        o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
         # wdm110_test.c's 64-bit multiply and divide and gate_drv.c's multiply:
         # MSVC calls _allmul and _alldiv, which GCC does inline; the driver
         # host's helpers.
@@ -448,8 +484,14 @@ class Build:
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHS', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
+            # The 2000 DDK's stream.lib names STREAM.SYS's exports undecorated,
+            # as STREAM.SYS exports them.
+            ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
         ]
         for image, extra, libs in links:
             self.link(image + '.SYS', o[image] + extra, libs)
@@ -464,6 +506,7 @@ class Build:
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
         A test program, not an image: it links MSVC 6.0's own C library."""
+        self.strlock_w32()
         obj = os.path.join(self.obj, 'wkcc_test.obj')
         exe = os.path.join(self.out, 'wkcc_test.exe')
         self.run('wkcc_test', [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
@@ -505,8 +548,9 @@ class Build:
         cl('sehcrt', 'qa/sehw32.c', ['-DWK_SEH_CRT'])
         cl('sehw32', 'qa/sehw32.c', [])
         cl('sehw32-c', 'kernel/wkseh.c', [])
+        cl('sehw32-disp', 'kernel/wkseh_disp.c', [])
         ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
-                os.path.join(self.obj, 'sehw32-c.obj')]
+                os.path.join(self.obj, 'sehw32-c.obj'), os.path.join(self.obj, 'sehw32-disp.obj')]
         # sehw32.exe links no C library, so that no handler of the compiler's
         # is in it (qa/sehw32.c).
         bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']
@@ -518,6 +562,23 @@ class Build:
             self.run(exe + '-run', [path])
             with open(os.path.join(self.logs, exe + '-run.log'), 'rb') as f:
                 sys.stdout.write(f.read().decode('ascii', 'replace'))
+
+    def strlock_w32(self):
+        """host/hstrlock.asm's frame with the probe and RtlUnwind by pointer
+        (WK_STRLOCK_POINTER), under qa/strlock_w32.c on the build host
+        (design record 0033, section 3.10)."""
+        test = [self.asm_def('strlock_w32-asm', 'host/hstrlock.asm', 'WK_STRLOCK_POINTER')]
+        obj = os.path.join(self.obj, 'strlock_w32.obj')
+        self.run('strlock_w32', [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                                 '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE'), '-Fo' + obj,
+                                 os.path.join('qa', 'strlock_w32.c')], cwd=self.src)
+        test.append(obj)
+        exe = os.path.join(self.out, 'strlock_w32.exe')
+        self.run('strlock_w32-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + exe] + test +
+                 ['-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')])
+        self.run('strlock_w32-run', [exe])
+        with open(os.path.join(self.logs, 'strlock_w32-run.log'), 'rb') as f:
+            sys.stdout.write(f.read().decode('ascii', 'replace'))
 
     def group_w32(self):
         """The Win32 programs of src/mk/gui.mk and the files of the guest rounds

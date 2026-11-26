@@ -279,11 +279,18 @@ PVOID WkPlatMapPhysical(ULONG physical, ULONG bytes)
 
 /* ----------------------------------------------------------- contexts */
 
+/* Head and Base: the chain's head and the stack's base this context had in
+ * WINWDM's segment when it was left, put back when it is resumed (design
+ * record 0007, section 4, step 4). */
 typedef struct {
     ULONG Esp;
     PVOID Stack;
     ULONG Bytes;
+    ULONG Head;
+    ULONG Base;
 } WK_CONTEXT;
+
+extern volatile ULONG *WkSehBlock;
 
 /* An entry routine that returns would run off its stack: stop instead. */
 static VOID contextGuard(VOID)
@@ -296,6 +303,7 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
 {
     WK_CONTEXT *context = WkPlatAllocate(sizeof(*context));
     PULONG top;
+    if (context) context->Head = 0xffffffffUL;   /* a thread starts with the end of a chain */
     if (!context || !stackBytes) return context;
     context->Bytes = (stackBytes + 15) & ~15UL;
     context->Stack = WkPlatAllocate(context->Bytes);
@@ -306,6 +314,7 @@ PVOID WkPlatNewContext(ULONG stackBytes, VOID (*entry)(VOID))
     /* What WkPlatSwitchStacks pops: EFLAGS (interrupts enabled), EDI,
      * ESI, EBX, EBP, then the return into entry, then the guard. */
     top = (PULONG)((PUCHAR)context->Stack + context->Bytes);
+    context->Base = (ULONG)top;        /* its frames lie below its stack's top */
     *--top = 0;
     *--top = (ULONG)contextGuard;
     *--top = (ULONG)entry;
@@ -326,9 +335,19 @@ VOID WkPlatFreeContext(PVOID context)
     WkPlatFree(c);
 }
 
+/* The chain goes with the stack: what the context left had is kept with it,
+ * what the context resumed had is put back. */
 VOID WkPlatSwitch(PVOID from, PVOID to)
 {
-    WkPlatSwitchStacks(&((WK_CONTEXT *)from)->Esp, ((WK_CONTEXT *)to)->Esp);
+    WK_CONTEXT *f = from, *t = to;
+    volatile ULONG *block = WkSehBlock;
+    if (block) {
+        f->Head = block[0];
+        f->Base = block[1];
+        block[0] = t->Head;
+        block[1] = t->Base;
+    }
+    WkPlatSwitchStacks(&f->Esp, t->Esp);
 }
 
 /* ------------------------------------------------- files and the system */
@@ -481,7 +500,7 @@ ULONG WK_CDECL WkSehDescribe(ULONG selector, PULONG limit, PULONG access, PULONG
  * step 2). Zero where no segment is made: on VMM 3.x, or when a service
  * refuses; the steps that use it are idle then. Read by vxd_plat.asm. */
 ULONG WkSehSelector = 0;
-volatile ULONG *WkSehBlock = 0;
+volatile ULONG *WkSehBlock = 0;     /* declared above too, for WkPlatSwitch */
 static ULONG sehPage;
 
 
@@ -514,13 +533,23 @@ static VOID sehStart(VOID)
     WkPlatDebug(line);
 }
 
+VOID WK_CDECL WkSehFlatFs(VOID);
+
+/* At System_Exit, inside the control procedure's entry, which has WINWDM's
+ * selector in FS: the selector and the block are taken out of use first and
+ * FS made the flat selector, so that no switch puts the freed selector back
+ * or writes into the freed page; the entry then gives back the caller's. */
 static VOID sehStop(VOID)
 {
-    if (WkSehSelector) WkVmmFreeGdtSelector(WkSehSelector, 0);
-    if (sehPage) WkVmmPageFree(sehPage, 0);
+    ULONG selector = WkSehSelector, page = sehPage, token = WkPlatDisable();
     WkSehSelector = 0;
     WkSehBlock = NULL;
     sehPage = 0;
+    if (selector) WkSehFlatFs();
+    WkPlatRestore(token);
+    if (selector) WkVmmFreeGdtSelector(selector, 0);
+    if (page) WkVmmPageFree(page, 0);
+    if (selector) WkPlatDebug("WINWDM: structured exceptions: the segment freed\r\n");
 }
 
 /* --------------------------------------------- stage 2's entry points */
@@ -531,6 +560,7 @@ int WK_CDECL WkStage2Init(void)
     /* The platform first: nothing outside VMM 3.0's table is called
      * before it is chosen (record 0009, section 3.1). */
     if (WkPlat31Start() == WK_PLATFORM_NONE) return 0;
+    WkIoSetReportedLevel(WkPlat31WdmLevel());
     keepWindowsDirectory();
     readBootTime();
     started = TRUE;
@@ -556,12 +586,14 @@ WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadT
 {
     /* No platform, no stage 2: the devnode is left to the system. */
     if (!WkStage2Init()) return WK_CR_DEFAULT;
+    WkPlat31PublishCaps();
     return WkPnpNewDevnode(devnode, loadType);
 }
 
 void WK_CDECL WkStage2InitComplete(void)
 {
     if (!WkStage2Init()) return;
+    WkPlat31PublishCaps();
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
     /* VMM 3.x: the tree walked and every image read now (record 0009, 3.5). */
     if (WkPlatKind() == WK_PLATFORM_3X) WkTree31Start(WkPlat31ReadFile);

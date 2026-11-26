@@ -76,10 +76,15 @@ ULONG WkVmmGetVersion(VOID) { called("GetVersion"); return version; }
 /* The section SYSTEM.INI would give, as WkVmm31ProfileFirst and Next. */
 static const char *section[4];
 static int sectionCount;
+/* [WINWDM] WdmMaxLevel= and NdisMaxLevel= (record 0006, section 13); NULL: not there. */
+static const char *capWdmText, *capNdisText;
 PCSTR WkVmm31ProfileFirst(PCSTR s, PCSTR key)
 {
+    CHECK(!strcmp(s, "WINWDM"));
+    if (!strcmp(key, "WdmMaxLevel")) { called("CapFirst"); return capWdmText; }
+    if (!strcmp(key, "NdisMaxLevel")) { called("CapFirst"); return capNdisText; }
     called("ProfileFirst");
-    CHECK(!strcmp(s, "WINWDM") && !strcmp(key, "Entry"));
+    CHECK(!strcmp(key, "Entry"));
     return sectionCount ? section[0] : NULL;
 }
 PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
@@ -93,11 +98,32 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
 }
 
 /* The registry of VMM 4.x: a fixed answer per service, to tell routes apart. */
-LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result) { (void)key; (void)subkey; called("RegOpenKey"); *result = 0x95; return 1001; }
-LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result) { (void)key; (void)subkey; called("RegCreateKey"); *result = 0x96; return 1002; }
-LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return 1003; }
+/* regMode: 0 the distinct answers above, 1 success, 2 the key is not there, 3 the key is there and
+     * deleting its value fails, 4 the key is there and the value is not, 5 the key is made and setting
+     * its value fails. */
+static int regMode;
+static char regPath[96], regValue[32];
+static ULONG regType, regData, regBytes;
+LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
+{
+    (void)key; called("RegOpenKey"); *result = 0x95;
+    strncpy(regPath, subkey, sizeof(regPath) - 1);
+    return regMode == 1 || regMode == 3 || regMode == 4 ? 0 : regMode == 2 ? 2 : 1001;
+}
+LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
+{
+    (void)key; called("RegCreateKey"); *result = 0x96;
+    strncpy(regPath, subkey, sizeof(regPath) - 1);
+    return regMode == 1 || regMode == 5 ? 0 : 1002;
+}
+LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
-LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name) { (void)key; (void)name; called("RegDeleteValue"); return 1005; }
+LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
+{
+    (void)key; called("RegDeleteValue");
+    strncpy(regValue, name, sizeof(regValue) - 1);
+    return regMode == 1 ? 0 : regMode == 4 ? 2 : 1005;
+}
 LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey) { (void)key; (void)subkey; called("RegDeleteKey"); return 1006; }
 LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
     PULONG type, PVOID data, PULONG bytes)
@@ -112,8 +138,11 @@ LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type,
 }
 LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes)
 {
-    (void)key; (void)name; (void)type; (void)data; (void)bytes;
-    called("RegSetValueEx"); CHECK(reserved == 0); return 1009;
+    (void)key;
+    called("RegSetValueEx"); CHECK(reserved == 0);
+    strncpy(regValue, name, sizeof(regValue) - 1);
+    regType = type; regBytes = bytes; regData = bytes == 4 ? *(const ULONG *)data : 0;
+    return regMode == 1 ? 0 : 1009;
 }
 
 /* The pages of VMM 4.x. */
@@ -188,7 +217,7 @@ static void routing(void)
     WkPlat31TestReset();
     forget(); version = 0x0400;
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
-    CHECK(callCount == 1 && !strcmp(calls[0], "GetVersion"));
+    CHECK(callCount == 3 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 2);
     forget();
     everyRoute(results);
     CHECK(callCount == 9);
@@ -219,8 +248,8 @@ static void routing(void)
     section[1] = "not a line";
     sectionCount = 2;
     CHECK(WkPlat31Start() == WK_PLATFORM_3X && WkPlatKind() == WK_PLATFORM_3X);
-    CHECK(callCount == 5 && !strcmp(calls[0], "GetVersion") && !strcmp(calls[1], "ProfileFirst")
-        && !strcmp(calls[2], "ProfileNext") && !strcmp(calls[3], "ProfileNext") && !strcmp(calls[4], "GlobalV86"));
+    CHECK(callCount == 7 && !strcmp(calls[0], "GetVersion") && callsOf("CapFirst") == 2 && !strcmp(calls[3], "ProfileFirst")
+        && !strcmp(calls[4], "ProfileNext") && !strcmp(calls[5], "ProfileNext") && !strcmp(calls[6], "GlobalV86"));
     CHECK(areaAsked == WK_DOS31_AREA && areaFlags == (WK_GVDA_PARA_ALIGN | WK_GVDA_ZERO_INIT));
     CHECK(logged >= 2);   /* the refused line, the platform */
     forget();
@@ -252,6 +281,190 @@ static void routing(void)
     WkPlat31Exit();
     CHECK(outstanding == 0 && callCount == 0 && WkPlatKind() == WK_PLATFORM_3X);
     CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\Kept", &k) == WK_ERROR_FILE_NOT_FOUND && callCount == 0);
+}
+
+/* ------------------------------------ the maximum reported level */
+
+/* Design record 0006, section 13: [WINWDM] WdmMaxLevel= and NdisMaxLevel=,
+ * read at Device_Init on both platforms; a value that is no level, or above
+ * what is implemented, ignored and logged; the NDIS value given to WKNDIS.SYS
+ * where it reads it. */
+static void caps(void)
+{
+    WK_HKEY k = 0;
+    ULONG type, bytes, dword;
+    unsigned platform;
+    static const ULONG versions[2] = { 0x0400, 0x030A };
+    for (platform = 0; platform < 2; ++platform) {
+        ULONG kind = platform ? WK_PLATFORM_3X : WK_PLATFORM_95;
+        version = versions[platform];
+        sectionCount = 0;
+        /* No setting: what is implemented, nothing logged for it, nothing set. */
+        WkPlat31TestReset(); forget(); logged = 0; capWdmText = capNdisText = NULL;
+        CHECK(WkPlat31Start() == kind);
+        CHECK(WkPlat31WdmLevel() == WK_WDM_IMPLEMENTED && WkPlat31NdisCap() == 0);
+        CHECK(callsOf("CapFirst") == 2);
+        WkPlat31Exit();
+        /* WDM: 1.0 is the level reported here, so it lowers nothing and says nothing. */
+        WkPlat31TestReset(); logged = 0; capWdmText = "1.0"; capNdisText = NULL;
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged == (platform ? 1 : 0) + 0);
+        WkPlat31Exit();
+        /* Above what is implemented (1.10, 1.20, the registry's numbers): ignored and logged. */
+        WkPlat31TestReset(); forget(); logged = 0; capWdmText = "1.10";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+        WkPlat31Exit();
+        WkPlat31TestReset(); logged = 0; capWdmText = "0x120";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+        WkPlat31Exit();
+        /* Not a level: ignored and logged. */
+        WkPlat31TestReset(); logged = 0; capWdmText = "banana";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+        WkPlat31Exit();
+        WkPlat31TestReset(); logged = 0; capWdmText = "";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && logged >= 1);
+        WkPlat31Exit();
+        /* NDIS: 5.0 and 5.1 are taken (WKNDIS.SYS judges them against what it implements); the rest ignored, logged. */
+        WkPlat31TestReset(); logged = 0; capWdmText = NULL; capNdisText = "5.0";
+        CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0x500);
+        WkPlat31Exit();
+        WkPlat31TestReset(); capNdisText = "5.1";
+        CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0x501);
+        WkPlat31Exit();
+        WkPlat31TestReset(); capNdisText = " 0x500 ";
+        CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0x500);
+        WkPlat31Exit();
+        WkPlat31TestReset(); logged = 0; capNdisText = "4.0";
+        CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0 && logged >= 1);
+        WkPlat31Exit();
+        WkPlat31TestReset(); logged = 0; capNdisText = "1.10";
+        CHECK(WkPlat31Start() == kind && WkPlat31NdisCap() == 0 && logged >= 1);
+        WkPlat31Exit();
+        /* The two are separate: a WDM value does not reach NDIS and the other way. */
+        WkPlat31TestReset(); capWdmText = "1.0"; capNdisText = "5.1";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && WkPlat31NdisCap() == 0x501);
+        WkPlat31Exit();
+        WkPlat31TestReset(); capWdmText = "5.0"; capNdisText = "1.0";
+        CHECK(WkPlat31Start() == kind && WkPlat31WdmLevel() == 0x100 && WkPlat31NdisCap() == 0);
+        WkPlat31Exit();
+    }
+
+    /* Windows 95 gives the NDIS value through the VMM's registry, once. */
+    version = 0x0400; regMode = 1; capWdmText = NULL; capNdisText = "5.1";
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 3 && !strcmp(calls[0], "RegCreateKey") && !strcmp(calls[1], "RegSetValueEx") && !strcmp(calls[2], "RegCloseKey"));
+    CHECK(!strcmp(regPath, "System\\CurrentControlSet\\Services\\WinWdm") && !strcmp(regValue, "NdisMaxLevel"));
+    CHECK(regType == 4 && regBytes == 4 && regData == 0x501);
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 0);
+    WkPlat31Exit();
+    /* Not set: a value an earlier start left is taken away, and no key is made. */
+    capNdisText = NULL; regMode = 1;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 3 && !strcmp(calls[0], "RegOpenKey") && !strcmp(calls[1], "RegDeleteValue") && !strcmp(calls[2], "RegCloseKey"));
+    CHECK(!strcmp(regValue, "NdisMaxLevel") && callsOf("RegCreateKey") == 0);
+    WkPlat31Exit();
+    /* Not set and no key: nothing made, nothing deleted. */
+    regMode = 2;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 1 && !strcmp(calls[0], "RegOpenKey"));
+    WkPlat31Exit();
+    /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
+     * (the next devnode, Init_Complete) until it is given. */
+    regMode = 0; capNdisText = "5.0";
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 1 && callsOf("RegSetValueEx") == 0 && logged == 1 && WkPlat31NdisCap() == 0x500);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
+    regMode = 1;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 2);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 3);
+    WkPlat31Exit();
+    /* The value is refused, the key made and closed: logged, asked again, and given once it is taken. */
+    regMode = 5; capNdisText = "5.0";
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 1 && callsOf("RegSetValueEx") == 1 && callsOf("RegCloseKey") == 1 && logged == 1);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 2 && callsOf("RegCloseKey") == 2 && logged == 2);
+    regMode = 1;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 3 && logged == 2);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegSetValueEx") == 3);
+    WkPlat31Exit();
+    /* Neither the key nor the value is taken: logged, asked again. */
+    regMode = 0;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
+    WkPlat31Exit();
+    /* Not set, and the stale value cannot be taken away: logged, asked again; where it is already
+     * not there, that is as good as taking it away and nothing is logged. */
+    capNdisText = NULL; regMode = 3;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 1 && logged == 1);
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 2 && logged == 2);
+    WkPlat31Exit();
+    regMode = 4;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    WkPlat31PublishCaps();
+    WkPlat31PublishCaps();
+    CHECK(callsOf("RegDeleteValue") == 1 && logged == 0);
+    WkPlat31Exit();
+    regMode = 0;
+    /* Before any platform is chosen: nothing. */
+    WkPlat31TestReset();
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 0);
+
+    /* Windows 3.x: into the settings, where WKNDIS.SYS's registry reads find it; the VMM's registry is not touched. */
+    version = 0x030A; regMode = 0; capNdisText = "5.0"; sectionCount = 0;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_3X);
+    forget();
+    WkPlat31PublishCaps();
+    CHECK(callCount == 0);
+    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\WinWdm", &k) == WK_ERROR_SUCCESS);
+    bytes = sizeof(dword);
+    CHECK(WkPlatRegQueryValue(k, "NdisMaxLevel", &type, &dword, &bytes) == WK_ERROR_SUCCESS && type == 4 && dword == 0x500);
+    CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS);
+    WkPlat31Exit();
+    /* Unset on 3.x: no key made. */
+    capNdisText = NULL;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_3X);
+    WkPlat31PublishCaps();
+    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\WinWdm", &k) == WK_ERROR_FILE_NOT_FOUND);
+    WkPlat31Exit();
+    capWdmText = capNdisText = NULL;
+    CHECK(outstanding == 0);
 }
 
 /* ------------------------------------------- the image reads (3.5) */
@@ -415,12 +628,13 @@ int main(void)
     CHECK(outstanding == 0);
 
     routing();
+    caps();
     reads();
 
     if (failures) { printf("%d of %d platform checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the Windows 3.x platform: the platform chosen by the VMM's version, "
            "[WINWDM]'s Entry lines read in order into the settings, a bad line refused and logged, "
            "the number of lines read bounded, Get_VMM_Version first and once, every registry function "
-           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
+           "routed by the platform, scattered frames refused on VMM 3.x, the settings freed at exit, the maximum reported level of both kinds read on both platforms and given to WKNDIS.SYS, the V86 area reserved at Device_Init and whole files read through MS-DOS, each failure closing the file and keeping nothing.\n", checks);
     return 0;
 }

@@ -41,12 +41,18 @@ build:
 MSVC_IMAGES = $(NT_IMAGES) $(VMM_IMAGES)
 
 # The host tests of the libraries the parts share, run first by check.
-CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/wkseh_test
+CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/wkseh_test build/wkseh_disp_test
 # The scripts whose own cases check runs, each as "python3 <script> selftest".
 CHECK_SELFTESTS =
 
 build/dma_test: qa/dma_test.c kernel/dma.c include/wdm_dma.h qa/dma_host/ntddk.h | build
 	$(CC) -Iqa/dma_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The IRP reuse the NT and VMM backends share (kernel/irp.c); IoInitializeIrp,
+# which the kernel and the VMM adapter supply, is the test's.
+CHECK_TESTS += build/irp_test
+build/irp_test: qa/irp_test.c kernel/irp.c include/wdm_irp.h qa/units_host/ntddk.h | build
+	$(CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/vmm_remove_test: REMOVE_TARGET = -DWK_VMM
 build/remove_test build/vmm_remove_test: qa/remove_lock_test.c kernel/remove_lock.c kernel/vmm_event.h include/wdm_remove_lock.h qa/remove_host/wdm.h | build
@@ -62,6 +68,9 @@ build/csq_test: qa/csq_test.c kernel/csq.c include/wdm_csq.h qa/csq_host/wdm.h |
 # (design record 0007, section 5); wkseh.asm's part stubbed by the test.
 build/wkseh_test: qa/wkseh_test.c kernel/wkseh.c kernel/wkseh.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+# The dispatcher and the unwinding of the VMM backend (record 0007, step 5).
+build/wkseh_disp_test: qa/wkseh_disp_test.c kernel/wkseh_disp.c kernel/wkseh_disp.h kernel/wkseh.h | build
+	$(CC) -DWK_HOST_TEST -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_bitmap.h | build
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

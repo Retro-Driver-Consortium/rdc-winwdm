@@ -13,7 +13,7 @@ NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDI
     ndis/oemsetup.inf ndis/wkndis95.inf
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
-    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE \
+    build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
     $(NDIS_PACKAGE)
 	python3 installer/build_gui.py --ndis
 	mkdir -p build/DESKTOP
@@ -52,7 +52,7 @@ NE_LE_IMAGES = build/W16CHECK.EXE build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build
     $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/W16CHECK.EXE \
-    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
+    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^

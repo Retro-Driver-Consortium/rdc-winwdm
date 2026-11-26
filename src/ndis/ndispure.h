@@ -38,16 +38,18 @@
 
 /* The sizes of the miniport characteristics on x86 (record 0030, section
  * 3.4): NDIS 3.0's two version bytes, a filler, a reserved UINT and 13
- * handlers; 4.0 adds 3 handlers, 5.0 adds 6. */
+ * handlers; 4.0 adds 3 handlers, 5.0 adds 6; 5.1 adds 3 handlers and 4
+ * reserved pointers (the Windows XP DDK's ndis.h; record 0030, section 3.4e). */
 #define WKN_CHARS30_SIZE 0x3CU
 #define WKN_CHARS40_SIZE 0x48U
 #define WKN_CHARS50_SIZE 0x60U
+#define WKN_CHARS51_SIZE 0x7CU
 
 /* What NdisMRegisterMiniport answers for characteristics of this version and
- * length (record 0030, section 3.4; question 204): NDIS 5.0 with at least
- * 5.0's length is taken; 5.1 and every other version are refused as a bad
- * version until implemented; 5.0 shorter than its structure is refused as
- * bad characteristics. */
+ * length (record 0030, sections 3.4 and 3.4e; questions 204 and 360): NDIS
+ * 5.0 with at least 5.0's length, and 5.1 with at least 5.1's, are taken;
+ * every other version is refused as a bad version; 5.0 or 5.1 shorter than
+ * its structure is refused as bad characteristics. */
 unsigned long WkNdisCheckCharacteristics(unsigned major, unsigned minor, unsigned length);
 
 /* ------------------------------------------------------------ the claim */
@@ -184,5 +186,22 @@ typedef struct {
     unsigned Length;
 } WKN_PIECE;
 unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE *pieces, unsigned count);
+
+/* The highest NDIS level this host implements, as the version is written:
+ * 5.0 is 0x500, 5.1 is 0x501. A host reports a level only once implemented
+ * (AGENTS.md, "Purpose"); the lane that adds 5.1 raises this. */
+#define WKN_NDIS_IMPLEMENTED 0x500u
+/* The highest version a miniport may register. It is the level reported (NdisGetVersion's) until
+ * a level is taken in part; 5.1 characteristics are taken while NdisGetVersion still answers 5.0,
+ * so this is 0x501 and WKN_NDIS_IMPLEMENTED stays 0x500. NdisMaxLevel lowers each of the two
+ * (WkVerCapApply), so that a cap of 5.0 makes registration refuse 5.1. */
+#define WKN_NDIS_ACCEPTED 0x501u
+
+/* The registration check with the maximum reported level (record 0006, section
+ * 13): what WkNdisCheckCharacteristics answers, and a version above reported
+ * (0x500 for 5.0, 0x501 for 5.1, the compact form of src/include/wkvercap.h:
+ * the host's highest lowered by NdisMaxLevel) is a bad version too.
+ * NdisGetVersion's own UINT, 0x00050000 for 5.0, is WkVerCapNdisApi of it. */
+unsigned long WkNdisCheckCharacteristicsCapped(unsigned major, unsigned minor, unsigned length, unsigned reported);
 
 #endif

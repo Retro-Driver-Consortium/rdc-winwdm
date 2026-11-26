@@ -3,7 +3,8 @@ Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
 time (both word sizes), the Win32 programs HOSTCTL.EXE, LOADTEST.EXE,
-GATETEST.EXE, KITCHK.EXE, WAVETEST.EXE and WDMWAVE.DLL, the Win16 program
+GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE, WAVETEST.EXE and WDMWAVE.DLL, the
+Win16 program
 W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
 build/WIN3 and the Win32 programs of build/NT3.
 
@@ -21,6 +22,7 @@ installer/kits.py).
 
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
+    STRMTEST.EXE                            built here
     KITCHK.EXE WAVETEST.EXE WDMWAVE.DLL     built here
     W16CHECK.EXE                            built here (Win16)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
@@ -28,7 +30,7 @@ Written into <out> (default <src>/build), beside the kernel images:
     WIN3/*.EXE NT3/*.EXE                    by installer/build_gui.py, which copies the kernel
                                             images from <out> and so is not run (and says so)
                                             when they are not there
-    WKBUS.INF WKFILT.INF                    copied from src/qa/wkbus.inf and wkfilt.inf
+    WKBUS.INF WKFILT.INF WKSTRM.INF         copied from src/qa/wkbus.inf, wkfilt.inf and wkstrm.inf
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
     RUN-NOTIFY.TXT RUN-NOTIFY31.TXT         copied from docs/testing/wdm-110-notify/run-notify.txt, run-notify31.txt
 The run time libraries and their objects are written to <out>/rt, the objects
@@ -56,6 +58,7 @@ RT_WARN = ['-wx', '-we', '-os']
 PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], [], True),
             ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [], True),
+            ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'], True),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
@@ -75,6 +78,7 @@ W16CHECK_C = ['qa/win16_target_check.c', 'gui/probe.c', 'gui/target.c']
 # (published name, path from the repository root)
 COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKFILT.INF', 'src/qa/wkfilt.inf'),
+          ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]

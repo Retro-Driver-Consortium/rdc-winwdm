@@ -12,11 +12,13 @@ It does not make a USB device usable by Windows 3.x or its programs: nothing in 
 
 ## The settings
 
-`WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`). Every line of `[WINWDM]` has the name `Entry` and the form
+`WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`). Every line of `[WINWDM]` that gives a device or a driver its settings has the name `Entry` and the form
 
 `Entry=<key path>\<value name>=<type>:<data>`
 
 with the type `sz` (text), `dword` (hexadecimal) or `binary` (hexadecimal bytes). A line that does not have this form is skipped, and its text is written to the debug port.
+
+Two lines of the section are not `Entry` lines: `WdmMaxLevel=` and `NdisMaxLevel=`, which lower the WDM and NDIS versions reported (`docs/using/maximum-level.md`).
 
 A PCI device is given a driver by two lines: its hardware key, `Enum\<hardware ID>\BUS_<bb>&DEV_<dd>&FUNC_<ff>` (bus, device and function in two hexadecimal digits), with `Driver` naming a software key; and that software key, under `System\CurrentControlSet\Services\Class`, with `NTMPDriver` naming the driver's file in `<Windows folder>\SYSTEM`. The hardware ID is tried as `PCI\VEN_xxxx&DEV_xxxx&SUBSYS_xxxxxxxx&REV_xx`, then with `SUBSYS` alone, then with `REV` alone, then as `PCI\VEN_xxxx&DEV_xxxx`. A device a driver reports (a USB controller's root hub, for instance) is given a driver the same way, its hardware key `Enum\<its device ID>`; a driver file that only such a device uses is named by `Preload\<n>\NTMPDriver`, so that it is read when Windows starts.
 
