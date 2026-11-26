@@ -30,17 +30,23 @@
 #endif
 
 /* One name of an entry's list. Detect is the number of its detector image,
- * WKDnnnnn.SYS (1-based, across every entry, 0041, section 6). Wait marks
- * a name of question 502: detected, but not registered while the reading
- * that question owes has not been recorded. Requires is the index, within
- * the same entry's Names, of a name that must be detected absent for this
- * one to be registered, or -1: the one split name, IoReleaseRemoveLockAndWaitEx,
- * which is supplied on 98 first edition alone, told apart by the detection
- * of IoAcquireRemoveLockEx (0041, section 7). */
+ * WKDnnnnn.SYS (1-based, across every entry, 0041, section 6), or 0 for the
+ * one level name, which has no detector. Flags is the bits below. Requires
+ * is the index, within the same entry's Names, of a name that must be
+ * detected absent for this one to be registered, or -1: the one split name,
+ * IoReleaseRemoveLockAndWaitEx, which is supplied on 98 first edition alone,
+ * told apart by the detection of IoAcquireRemoveLockEx (0041, section 7). */
+#define WKW120_FLAG_HELD   1u    /* a name of question 502: detected, never
+                                  * registered while its reading is owed */
+#define WKW120_FLAG_OPTION 2u    /* detected and registered only with the
+                                  * WDM 1.20 option (0042, section 4.3) */
+#define WKW120_FLAG_LEVEL  4u    /* IoIsWdmVersionAvailable: registered last,
+                                  * only with the option and a complete set
+                                  * (0042, sections 4.2 and 4.6) */
 typedef struct {
     const char *Name;
     unsigned short Detect;
-    unsigned short Wait;
+    unsigned short Flags;
     short Requires;
 } WKW120_NAME;
 
@@ -62,6 +68,9 @@ extern const unsigned short WkW120EntryCount;
 /* The private export the VxD calls once its tables are in (0042, section
  * 4.9), in no list and never registered. */
 #define WKW120_SET_REGISTERED "WkW120SetRegistered"
+/* The option the VxD gives the supplement before its initializer (0042,
+ * section 4.1): WKW120.SYS must export it, another library may. */
+#define WKW120_SET_OPTIONS "WkW120SetOptions"
 /* The supplement, whose entries must have WkW120SetRegistered. */
 #define WKW120_SUPPLEMENT "WKW120.SYS"
 
@@ -76,13 +85,16 @@ typedef struct {
  * neither is in any list, each resolved from the library by name. */
 typedef long (WKW120_STDCALL *WKW120_INITIALIZER)(void);
 typedef void (WKW120_STDCALL *WKW120_SET_REGISTERED_FN)(const WKW120_REGISTERED *names, unsigned long count);
+typedef void (WKW120_STDCALL *WKW120_SET_OPTIONS_FN)(unsigned long options);
 
 /* The platform services the core asks for. Every answer is as VXDLDR's
  * (device 27h) and the VMM's cdecl services give it: 0 is success for the
  * loads, the tables and the frees, a load of a detector answers 0 when its
  * image was refused with PELDR_ERR_IMAGE_UNDEFINEDIMPORT (the name absent)
  * and 1 when it bound (the name present), Resolve answers the address or 0,
- * Allocate answers locked zeroed memory or NULL. */
+ * Allocate answers locked zeroed memory or NULL, ReadOption answers 1 when
+ * the WDM 1.20 option is in force after the mark's rule (0042, sections 4.1
+ * and 4.5) and 0 otherwise. */
 typedef struct {
     void *Ctx;
     void *(WK_CDECL *Allocate)(void *ctx, unsigned long bytes);
@@ -96,6 +108,7 @@ typedef struct {
     long (WK_CDECL *RemoveTable)(void *ctx, unsigned long table);
     long (WK_CDECL *FreeLibrary)(void *ctx, unsigned long module);
     void (WK_CDECL *Log)(void *ctx, const char *text);
+    long (WK_CDECL *ReadOption)(void *ctx);
 } WKW120_LOADER;
 
 /* Run the table list over the loader. Nothing is returned: the VxD's
