@@ -12,8 +12,9 @@ int Wk51PoolValid(unsigned blockSize, unsigned linkOffset)
     return linkOffset <= blockSize - sizeof(void *);
 }
 
-void Wk51PoolInit(WK51_BLOCK_POOL *pool, unsigned blockSize, unsigned linkOffset, unsigned long tag, void *init)
+void Wk51PoolInit(WK51_BLOCK_POOL *pool, unsigned blockSize, unsigned linkOffset, unsigned long tag, void *init, unsigned long serial)
 {
+    pool->Serial = serial;
     pool->BlockSize = blockSize;
     pool->LinkOffset = linkOffset;
     pool->Tag = tag;
@@ -60,7 +61,7 @@ unsigned char *Wk51PoolAdopt(WK51_BLOCK_POOL *pool, void *allocation)
 {
     WK51_BLOCK_HEAD *head = allocation;
     head->Pool = pool;
-    head->Spare = 0;
+    head->Serial = pool->Serial;
     ++pool->Out;
     return (unsigned char *)allocation + WK51_HEAD_SIZE;
 }
@@ -68,6 +69,11 @@ unsigned char *Wk51PoolAdopt(WK51_BLOCK_POOL *pool, void *allocation)
 WK51_BLOCK_POOL *Wk51BlockPool(const unsigned char *block)
 {
     return ((const WK51_BLOCK_HEAD *)(block - WK51_HEAD_SIZE))->Pool;
+}
+
+unsigned long Wk51BlockSerial(const unsigned char *block)
+{
+    return ((const WK51_BLOCK_HEAD *)(block - WK51_HEAD_SIZE))->Serial;
 }
 
 void Wk51PoolPut(WK51_BLOCK_POOL *pool, unsigned char *block)

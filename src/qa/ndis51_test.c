@@ -31,7 +31,7 @@ static void pool(unsigned linkOffset)
     unsigned char *b[3], *t;
     void *a[3];
     int i, drained = 0;
-    Wk51PoolInit(&p, 40, linkOffset, 0x31354B57UL, 0);
+    Wk51PoolInit(&p, 40, linkOffset, 0x31354B57UL, 0, 77);
     CHECK(Wk51BlockBytes(&p) == WK51_HEAD_SIZE + 40);
     CHECK(WK51_HEAD_SIZE % 8 == 0);
     CHECK(Wk51PoolTake(&p) == 0);
@@ -40,6 +40,7 @@ static void pool(unsigned linkOffset)
         b[i] = Wk51PoolAdopt(&p, a[i]);
         CHECK(b[i] == (unsigned char *)a[i] + WK51_HEAD_SIZE);
         CHECK(Wk51BlockPool(b[i]) == &p);
+        CHECK(Wk51BlockSerial(b[i]) == 77);
         CHECK(Wk51BlockAllocation(b[i]) == a[i]);
         memset(b[i], 0xA5, 40);
     }

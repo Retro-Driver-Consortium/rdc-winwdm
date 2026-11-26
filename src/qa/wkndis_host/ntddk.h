@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NTKERNELAPI
 #define NTAPI
 #define FASTCALL
 #define __stdcall
@@ -152,6 +153,10 @@ typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *device, struct
 #define IRP_MN_SET_POWER 0x02
 #define IRP_MN_QUERY_POWER 0x03
 
+typedef enum { SystemPowerState, DevicePowerState } POWER_STATE_TYPE;
+typedef enum { PowerSystemUnspecified, PowerSystemWorking, PowerSystemSleeping1, PowerSystemSleeping2, PowerSystemSleeping3, PowerSystemHibernate, PowerSystemShutdown } SYSTEM_POWER_STATE;
+typedef union { SYSTEM_POWER_STATE SystemState; int DeviceState; } POWER_STATE;
+
 typedef enum { BusRelations, EjectionRelations, PowerRelations, RemovalRelations, TargetDeviceRelation } DEVICE_RELATION_TYPE;
 typedef enum { BusQueryDeviceID, BusQueryHardwareIDs, BusQueryCompatibleIDs, BusQueryInstanceID } BUS_QUERY_ID_TYPE;
 typedef enum { DeviceTextDescription, DeviceTextLocationInformation } DEVICE_TEXT_TYPE;
@@ -177,6 +182,7 @@ typedef struct _DEVICE_OBJECT {
 typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Control;
     union {
+        struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; ULONG ShutdownType; } Power;
         struct { DEVICE_RELATION_TYPE Type; } QueryDeviceRelations;
         struct { BUS_QUERY_ID_TYPE IdType; } QueryId;
         struct { DEVICE_TEXT_TYPE DeviceTextType; ULONG LocaleId; } QueryDeviceText;
@@ -339,5 +345,16 @@ NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING device);
 NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING link);
 BOOLEAN KeReadStateTimer(PKTIMER timer);
 PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address);
+
+NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING d, PUNICODE_STRING s, BOOLEAN allocate);
+NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s, BOOLEAN allocate);
+LONG RtlCompareUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive);
+BOOLEAN RtlEqualUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive);
+PLIST_ENTRY ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, PKSPIN_LOCK l);
+PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY h, PKSPIN_LOCK l);
+ULONG KeGetRecommendedSharedDataAlignment(void);
+typedef enum { KeyBasicInformation } KEY_INFORMATION_CLASS;
+typedef struct { LARGE_INTEGER LastWriteTime; ULONG TitleIndex, NameLength; WCHAR Name[1]; } KEY_BASIC_INFORMATION, *PKEY_BASIC_INFORMATION;
+NTSTATUS ZwEnumerateKey(HANDLE key, ULONG index, KEY_INFORMATION_CLASS cls, PVOID info, ULONG length, PULONG result);
 
 #endif

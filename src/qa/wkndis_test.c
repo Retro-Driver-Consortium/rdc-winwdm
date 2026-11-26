@@ -13,8 +13,10 @@
  */
 #define _GNU_SOURCE
 #include "wkndis_kern.h"
+#include "wkndis.h"
 #include "wkndisabi.h"
 #include "ndispure.h"
+#include "ndis51.h"
 #include "wkndisif.h"
 #include <signal.h>
 #include <stdio.h>
@@ -129,6 +131,7 @@ typedef struct {
     BOOLEAN (*OnHang)(MPA *a);
     NST (*OnReset)(MPA *a, PBOOLEAN addressing);
     void (*OnInitialize)(MPA *a, PVOID config);
+    void (*OnShutdown)(MPA *a);
     int Ndis51;                          /* registers NDIS 5.1 characteristics */
     int Junk51;                          /* a 5.0 miniport whose longer structure holds 5.1 handlers */
 } MPCONF;
@@ -463,11 +466,11 @@ static void mpCharacteristics(CHARS *c)
         c->MinorNdisVersion = 1;
         c->PnPEventNotifyHandler = (PVOID)mpPnpEvent;
         c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
-        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+        c->AdapterShutdownHandler = conf.OnShutdown ? (PVOID)conf.OnShutdown : (PVOID)mpShutdownNever;
     } else if (conf.Junk51) {
         c->PnPEventNotifyHandler = (PVOID)mpPnpNever;
         c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
-        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+        c->AdapterShutdownHandler = conf.OnShutdown ? (PVOID)conf.OnShutdown : (PVOID)mpShutdownNever;
     }
     if (!conf.NoHang) c->CheckForHangHandler = (PVOID)mpHang;
     c->HaltHandler = (PVOID)mpHalt;
@@ -3037,7 +3040,7 @@ static void sOtherNames(void *x)
     noLeaks();
 }
 
-/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.0; a 5.1
+/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.1; a 5.1
  * miniport is told the power profile after its initialization and before
  * the address read, and, its attributes saying it handles one, of a
  * surprise removal once, at PASSIVE_LEVEL, before the host waits for the
@@ -3058,7 +3061,7 @@ static void sNdis51(void *x)
     int i, n = 0;
     (void)x;
     defaults();
-    KCHECK(NdisGetVersion() == 0x00050000U);
+    KCHECK(NdisGetVersion() == 0x00050001U);
     conf.Ndis51 = 1;
     conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
     conf.OnSend = slowPendSend;
@@ -3134,8 +3137,7 @@ static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
 
 /* Design record 0006, section 13: NdisMaxLevel, the maximum reported level, read
  * at DllInitialize from the key the host gives the library. It can only
- * lower what WKNDIS.SYS implements (NdisGetVersion's 5.0, so only what a
- * registration takes, 5.1, is lowered here);
+ * lower the implemented 5.1 for both reporting and registration;
  * a value that is no NDIS level, is above what is implemented or is not a
  * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
  * starts from what is implemented. */
@@ -3157,55 +3159,53 @@ static void sMaxLevel(void *x)
     RtlInitUnicodeString(&other, otherPathW);
     kern_host_key(hostPath);
     /* No value: what is implemented, and nothing said. */
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x501 &&
           WkNdisAccepted() == WKN_NDIS_ACCEPTED);
     KCHECK(kern_logged("NdisMaxLevel") == 0);
-    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050000U);
-    /* 5.0: the level reported is already that, so NdisGetVersion keeps its answer; what a
-     * registration takes is lowered from 5.1 to 5.0, and said. */
+    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050001U);
+    /* Record 0043: a cap of 5.0 lowers both report and registration. */
     v = 0x500;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x500 &&
           NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level 5.0") == 1);
-    /* 5.1 is what a registration takes, and above what NdisGetVersion reports (5.0): the report is
-     * not raised, nothing is lowered. */
+    /* A cap of 5.1 leaves the implemented level unchanged. */
     v = 0x501;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x501 &&
-          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && WkNdisAccepted() == 0x501 &&
+          NdisGetVersion() == 0x00050001U && kern_logged("maximum reported NDIS level") == 1);
     /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 1);
     v = 0;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 2);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 2);
     v = 0x110;                         /* a WDM level is not an NDIS one */
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 3);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 3);
     /* Another type: ignored, logged. */
     kern_host_set("NdisMaxLevel", REG_SZ, "5.0", 4);
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("not a REG_DWORD") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("not a REG_DWORD") == 1);
     /* IgnoreLevels = 1 ignores it with the host's other level settings, and says so. */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     v = 1;
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("ignored (IgnoreLevels)") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("ignored (IgnoreLevels)") == 1);
     KCHECK(kern_logged("is not 5.0 or 5.1") == 3);
     v = 0;                             /* IgnoreLevels not 1: not ignored */
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not 5.0 or 5.1") == 4);
     /* A key that is not there, a path of nothing: what is implemented, no key left open. */
-    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x500);
-    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x501);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x501);
     /* A registration still takes what it took, under a cap setting that is no level. */
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
     driver = kern_make_driver();
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
-    /* Registration takes 5.1 characteristics, which NdisGetVersion does not yet report: with no
+    /* Registration takes the reported 5.1 characteristics: with no
      * cap, and with a cap of 5.1; a cap of 5.0 refuses them as a bad version, and the same
      * miniport registered as 5.0 is taken; IgnoreLevels = 1 ignores the cap. */
     kern_host_key(hostPath);             /* the key again, with no setting in it */
@@ -3244,10 +3244,591 @@ static void sMaxLevel(void *x)
     if (kern_outstanding(KM_KEY) != 0) kern_fail("%ld registry keys left open", kern_outstanding(KM_KEY));
 }
 
+
+/* Record 0043: looking up each new name also checks the runtime export
+ * surface rather than keeping a second list of declarations in this test. */
+PVOID NdisGetRoutineAddress(PUNICODE_STRING name);
+static PVOID name51(const char *text)
+{
+    WCHAR buffer[96];
+    UNICODE_STRING name;
+    unsigned i;
+    PVOID fn;
+    for (i = 0; text[i]; ++i) { KCHECK(i < 95); buffer[i] = (WCHAR)(UCHAR)text[i]; }
+    buffer[i] = 0; RtlInitUnicodeString(&name, buffer);
+    fn = NdisGetRoutineAddress(&name); KCHECK(fn != NULL); return fn;
+}
+#define CALL51(ret, name, types, args) (((ret (*) types)name51(#name)) args)
+static void s51Strings(void *x)
+{
+    ANSI_STRING a, b, out;
+    UNICODE_STRING u, v, upper;
+    WCHAR wide[16], up[16];
+    char bytes[16];
+    struct { ULONG Type, Digits; UCHAR Address[20]; } atm;
+    NST status;
+    (void)x; defaults(); loadMiniport();
+    CALL51(void, NdisInitAnsiString, (PANSI_STRING, PCSZ), (&a, "a\x80z"));
+    KCHECK(a.Length == 3 && a.MaximumLength == 4);
+    u.Buffer = wide; u.Length = 0; u.MaximumLength = sizeof(wide);
+    KCHECK(CALL51(NST, NdisAnsiStringToUnicodeString, (PUNICODE_STRING, PANSI_STRING), (&u, &a)) == 0);
+    KCHECK(u.Length == 6 && wide[1] == 0x20AC);
+    out.Buffer = bytes; out.Length = 0; out.MaximumLength = sizeof(bytes);
+    KCHECK(CALL51(NST, NdisUnicodeStringToAnsiString, (PANSI_STRING, PUNICODE_STRING), (&out, &u)) == 0);
+    KCHECK(out.Length == 3 && !memcmp(bytes, a.Buffer, 3));
+    out.MaximumLength = 1;
+    KCHECK(CALL51(NST, NdisUnicodeStringToAnsiString, (PANSI_STRING, PUNICODE_STRING), (&out, &u)) != 0);
+    u.MaximumLength = 2;
+    KCHECK(CALL51(NST, NdisAnsiStringToUnicodeString, (PUNICODE_STRING, PANSI_STRING), (&u, &a)) != 0);
+    RtlInitUnicodeString(&u, L"abc"); RtlInitUnicodeString(&v, L"ABC");
+    upper.Buffer = up; upper.MaximumLength = sizeof(up); upper.Length = 0;
+    KCHECK(CALL51(NST, NdisUpcaseUnicodeString, (PUNICODE_STRING, PUNICODE_STRING), (&upper, &u)) == 0);
+    KCHECK(upper.Length == 6 && up[0] == 'A' && up[2] == 'C');
+    KCHECK(CALL51(LONG, NdisCompareUnicodeString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, TRUE)) == 0);
+    KCHECK(CALL51(LONG, NdisCompareUnicodeString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, FALSE)) > 0);
+    KCHECK(CALL51(BOOLEAN, NdisEqualString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, TRUE)));
+    KCHECK(!CALL51(BOOLEAN, NdisEqualString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, FALSE)));
+    RtlInitAnsiString(&a, "Abc"); RtlInitAnsiString(&b, "abc");
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, TRUE)) == 0);
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, FALSE)) < 0);
+    b.Length = 2;
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, TRUE)) > 0);
+    RtlInitUnicodeString(&u, L"+123.456");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status == WKN_SUCCESS && atm.Type == 1 && atm.Digits == 6 && !memcmp(atm.Address, "123456", 6));
+    RtlInitUnicodeString(&u, L"00112233445566778899.AaBbCcDdEeFf00112233");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status == WKN_SUCCESS && atm.Type == 0 && atm.Digits == 20 && atm.Address[10] == 0xAA && atm.Address[19] == 0x33);
+    RtlInitUnicodeString(&u, L"+1x");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status != WKN_SUCCESS); noLeaks();
+}
+static void s51Lists(void *x)
+{
+    LIST_ENTRY h, a, b;
+    struct SINGLE51 { struct SINGLE51 *Next; } sh = { NULL }, sa, sb;
+    WKN_SPIN_LOCK lock;
+    KSPIN_LOCK largeLock;
+    LARGE_INTEGER value, add, previous;
+    ULONG n = 9;
+    (void)x; defaults(); loadMiniport(); NdisAllocateSpinLock(&lock); KeInitializeSpinLock(&largeLock);
+    h.Flink = h.Blink = &h;
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedInsertTailList, (PLIST_ENTRY, PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &a, &lock)) == NULL);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedInsertTailList, (PLIST_ENTRY, PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &b, &lock)) == &a);
+    KCHECK(h.Flink == &a && h.Blink == &b && a.Flink == &b && b.Blink == &a);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == &a);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == &b);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&sh, &sa, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&sh, &sb, &lock)) == &sa);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == &sb);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == &sa);
+    CALL51(void, NdisInterlockedAddUlong, (PULONG, ULONG, WKN_SPIN_LOCK *), (&n, 4, &lock)); KCHECK(n == 13);
+    value.QuadPart = 0xFFFFFFFFLL; add.QuadPart = 3;
+    previous = CALL51(LARGE_INTEGER, NdisInterlockedAddLargeInterger, (PLARGE_INTEGER, LARGE_INTEGER, PKSPIN_LOCK), (&value, add, &largeLock));
+    KCHECK(previous.QuadPart == 0xFFFFFFFFLL && value.QuadPart == 0x100000002LL); noLeaks();
+}
+static UCHAR rw51[16 + 32 * 16];
+static volatile unsigned readers51, writer51, sawReaders51;
+static void reader51(void *x)
+{
+    struct { USHORT State; KIRQL Old; } a, b;
+    unsigned i;
+    (void)x;
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, FALSE, &a));
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, FALSE, &b));
+    ++readers51;
+    for (i = 0; i < 20; ++i) { KCHECK(!writer51); if (readers51 > 1) sawReaders51 = 1; kern_point(); }
+    --readers51;
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &b));
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &a));
+    KCHECK(kern_irql() == PASSIVE_LEVEL);
+}
+static void writerBody51(void *x)
+{
+    struct { USHORT State; KIRQL Old; } a;
+    unsigned i;
+    (void)x;
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, TRUE, &a));
+    writer51 = 1;
+    for (i = 0; i < 20; ++i) { KCHECK(!readers51); kern_point(); }
+    writer51 = 0;
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &a));
+}
+static void s51ReadWrite(void *x)
+{
+    int a, b, c;
+    (void)x; defaults(); loadMiniport();
+    CALL51(void, NdisInitializeReadWriteLock, (PVOID), (rw51));
+    a = kern_spawn(reader51, NULL, "reader-a"); b = kern_spawn(reader51, NULL, "reader-b");
+    c = kern_spawn(writerBody51, NULL, "writer");
+    while (!kern_done(a) || !kern_done(b) || !kern_done(c)) kern_sleep(1);
+    KCHECK(!readers51 && !writer51); noLeaks();
+}
+static unsigned blockInit51;
+static void initBlock51(PUCHAR b, SIZE_T bytes) { KCHECK(bytes == 32); memset(b, 0xA7, bytes); ++blockInit51; }
+static void s51Blocks(void *x)
+{
+    PVOID pool; PUCHAR a, b;
+    (void)x; defaults(); loadMiniport();
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (1, 0, 0, NULL)) == NULL);
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 31, 0, NULL)) == NULL);
+    pool = CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 3, 7, (PVOID)initBlock51)); KCHECK(pool);
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    b = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(a && b && a != b && a[0] == 0xA7 && blockInit51 == 2);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    KCHECK(CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool)) == a && blockInit51 == 2);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    CALL51(void, NdisDestroyBlockPool, (PVOID), (pool));
+    /* b is still out at the destroy: given back after another pool is made,
+     * it joins neither pool, even one at the freed pool's address. */
+    pool = CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (64, 0, 7, NULL)); KCHECK(pool);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (b));
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(a && a != b);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    CALL51(void, NdisDestroyBlockPool, (PVOID), (pool));
+    ExFreePool(Wk51BlockAllocation(b));   /* the late block the host does not free */
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 0, 0, NULL)) == NULL);
+    noLeaks();
+}
+static void s51Packets(void *x)
+{
+    PVOID pool, id = (PVOID)0x12345;
+    WKN_PACKET *p, *q;
+    NST status; UINT i, reserved;
+    UCHAR last = 0;
+    (void)x; defaults(); loadMiniport();
+    for (reserved = 0; reserved < 33; ++reserved) {
+        PVOID *extension;
+        NdisAllocatePacketPool(&status, &pool, 1, reserved); KCHECK(status == WKN_SUCCESS);
+        CALL51(void, NdisSetPacketPoolProtocolId, (PVOID, UINT), (pool, 5));
+        CALL51(void, NdisDprAllocatePacket, (NST *, WKN_PACKET **, PVOID), (&status, &p, pool)); KCHECK(status == WKN_SUCCESS);
+        KCHECK((p->Private.Flags & 15) == 5);
+        KCHECK(CALL51(UINT, NdisPacketSize, (UINT), (reserved)) == p->Private.NdisPacketOobOffset + sizeof(WKN_PACKET_OOB) + 10 * sizeof(PVOID));
+        KCHECK(CALL51(PVOID, NdisGetPoolFromPacket, (WKN_PACKET *), (p)) == pool);
+        KCHECK(CALL51(UINT, NdisPacketPoolUsage, (PVOID), (pool)) == 1);
+        CALL51(void, NdisDprAllocatePacketNonInterlocked, (NST *, WKN_PACKET **, PVOID), (&status, &q, pool)); KCHECK(status == WKN_RESOURCES && !q);
+        extension = (PVOID *)((PUCHAR)oobOf(p) + sizeof(WKN_PACKET_OOB));
+        for (i = 0; i < 10; ++i) extension[i] = (PVOID)(ULONG_PTR)(i + 10);
+        CALL51(void, NdisSetPacketCancelId, (WKN_PACKET *, PVOID), (p, id));
+        KCHECK(extension[8] == id && CALL51(PVOID, NdisGetPacketCancelId, (WKN_PACKET *), (p)) == id);
+        for (i = 0; i < 10; ++i) if (i != 8) KCHECK(extension[i] == (PVOID)(ULONG_PTR)(i + 10));
+        CALL51(void, NdisCancelSendPackets, (PVOID, PVOID), ((PVOID)1, id));
+        CALL51(void, NdisSetPacketStatus, (WKN_PACKET *, NST, PVOID, ULONG), (p, WKN_FAILURE, NULL, 12)); KCHECK(oobOf(p)->Status == (long)WKN_FAILURE);
+        CALL51(void, NdisDprFreePacket, (WKN_PACKET *), (p));
+        KCHECK(CALL51(UINT, NdisPacketPoolUsage, (PVOID), (pool)) == 0);
+        CALL51(void, NdisDprAllocatePacketNonInterlocked, (NST *, WKN_PACKET **, PVOID), (&status, &q, pool)); KCHECK(status == WKN_SUCCESS);
+        CALL51(void, NdisDprFreePacketNonInterlocked, (WKN_PACKET *), (q)); NdisFreePacketPool(pool);
+    }
+    for (i = 0; i < 520; ++i) {
+        UCHAR next = CALL51(UCHAR, NdisGeneratePartialCancelId, (void), ());
+        KCHECK(next && next == (UCHAR)(last == 255 ? 1 : last + 1)); last = next;
+    }
+    noLeaks();
+}
+static void s51Buffers(void *x)
+{
+    WKN_PACKET source, dest;
+    UCHAR bytes[13] = "abcdefghijkl", target[12] = { 0 };
+    PMDL a, b, d, first, part;
+    PVOID va; UINT len, total, done; NST status;
+    (void)x; defaults(); loadMiniport();
+    memset(&source, 0, sizeof(source)); memset(&dest, 0, sizeof(dest));
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(!first && !va && !len && !total);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(!first && !va && !len && !total);
+    NdisAllocateBuffer(&status, &a, NULL, bytes, 4); KCHECK(status == WKN_SUCCESS);
+    NdisAllocateBuffer(&status, &b, NULL, bytes + 4, 8); KCHECK(status == WKN_SUCCESS);
+    NdisAllocateBuffer(&status, &d, NULL, target, 12); KCHECK(status == WKN_SUCCESS);
+    a->Next = b; source.Private.Head = a; source.Private.Tail = b; dest.Private.Head = dest.Private.Tail = d;
+    KCHECK(CALL51(ULONG, NdisBufferLength, (PMDL), (b)) == 8);
+    KCHECK(CALL51(PVOID, NdisBufferVirtualAddress, (PMDL), (b)) == bytes + 4);
+    b->MappedSystemVa = target;
+    KCHECK(CALL51(PVOID, NdisBufferVirtualAddress, (PMDL), (b)) == target);
+    b->MappedSystemVa = bytes + 4;
+    CALL51(void, NdisCopyBuffer, (NST *, PMDL *, PVOID, PVOID, UINT, UINT), (&status, &part, NULL, b, 2, 3));
+    KCHECK(status == WKN_SUCCESS && part->ByteCount == 3 && MmGetMdlVirtualAddress(part) == bytes + 6); NdisFreeBuffer(part);
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(first == a && va == bytes && len == 4 && total == 12);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(first == a && va == bytes && len == 4 && total == 12);
+    a->MdlFlags = MDL_MAPPING_CAN_FAIL; kern_fail_mapping(1);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(first == a && !va && len == 4 && total == 12);
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(first == a && !va && len == 4 && total == 12);
+    a->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL; b->MdlFlags = 0;
+    CALL51(void, NdisCopyFromPacketToPacketSafe, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *, UINT), (&dest, 1, 10, &source, 1, &done, 0));
+    KCHECK(done == 3 && !memcmp(target + 1, bytes + 1, 3) && target[4] == 0);
+    kern_fail_mapping(0);
+    CALL51(void, NdisCopyFromPacketToPacket, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *), (&dest, 2, 8, &source, 3, &done));
+    KCHECK(done == 8 && !memcmp(target + 2, bytes + 3, 8));
+    NdisFreeBuffer(a); NdisFreeBuffer(b); NdisFreeBuffer(d); noLeaks();
+}
+
+
+static void s51General(void *x)
+{
+    RIG r; UNICODE_STRING name, missing; WCHAR expected[] = L"WKNDIS adapter 0";
+    ULONG idle, kernel, index, usage, pending = 99; BOOLEAN remaining = TRUE;
+    unsigned i;
+    (void)x; defaults(); conf.Ndis51 = 1; loadMiniport(); startAdapter(&r);
+    CALL51(void, NdisCancelSendPackets, (PVOID, PVOID), (r.A->Handle, (PVOID)123));
+    KCHECK(CALL51(ULONG, NdisGetSharedDataAlignment, (void), ()) == 64);
+    CALL51(void, NdisGetCurrentProcessorCounts, (PULONG, PULONG, PULONG), (&idle, &kernel, &index)); KCHECK(idle == kernel && index == 0);
+    CALL51(void, NdisGetCurrentProcessorCpuUsage, (PULONG), (&usage)); KCHECK(usage == 0);
+    KCHECK(CALL51(NST, NdisMPromoteMiniport, (PVOID), (r.A->Handle)) == WKN_NOT_SUPPORTED);
+    KCHECK(CALL51(NST, NdisMSetMiniportSecondary, (PVOID, PVOID), (r.A->Handle, NULL)) == WKN_NOT_SUPPORTED);
+    KCHECK(CALL51(PVOID, NdisIMGetCurrentPacketStack, (PVOID, PBOOLEAN), (NULL, &remaining)) == NULL && !remaining);
+    KCHECK(CALL51(NST, NdisIMNotifyPnPEvent, (PVOID, PVOID), (r.A->Handle, NULL)) == WKN_SUCCESS);
+    KCHECK(CALL51(NST, NdisQueryPendingIOCount, (PVOID, PULONG), ((PVOID)1, &pending)) == WKN_FAILURE && pending == 0);
+    CALL51(void, NdisRegisterTdiCallBack, (PVOID, PVOID), ((PVOID)mpShutdownNever, (PVOID)mpShutdownNever));
+    CALL51(void, NdisDeregisterTdiCallBack, (void), ());
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, r.A->Handle)) == WKN_SUCCESS);
+    KCHECK(name.Length == sizeof(expected) - 2 && name.MaximumLength == sizeof(expected));
+    for (i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) KCHECK(name.Buffer[i] == expected[i]);
+    NdisFreeMemory(name.Buffer, name.MaximumLength, 0);
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, r.A->Handle)) == WKN_RESOURCES && !name.Buffer);
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, (PVOID)1)) == WKN_FAILURE && !name.Buffer);
+    RtlInitUnicodeString(&missing, L"NdisGetVersion"); KCHECK(NdisGetRoutineAddress(&missing) == (PVOID)NdisGetVersion);
+    RtlInitUnicodeString(&missing, L"ndisGetVersion"); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    RtlInitUnicodeString(&missing, L"NdisMRegisterMiniportDriver"); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    RtlInitUnicodeString(&missing, L""); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    KCHECK(NdisGetVersion() == 0x00050001U);
+    removeAdapter(&r, 0); noLeaks();
+}
+static unsigned complete51[3];
+static PVOID completeHandle51, completePacket51;
+static void query51(PVOID h, NST s) { KCHECK(h == completeHandle51 && s == WKN_FAILURE); ++complete51[0]; }
+static void set51(PVOID h, NST s) { KCHECK(h == completeHandle51 && s == WKN_SUCCESS); ++complete51[1]; }
+static void transfer51(PVOID h, WKN_PACKET *p, NST s, UINT n)
+{ KCHECK(h == completeHandle51 && p == completePacket51 && s == WKN_SUCCESS && n == 17); ++complete51[2]; }
+static void s51Completions(void *x)
+{
+    RIG r; PVOID q, s, t; WKN_PACKET packet;
+    (void)x; defaults(); loadMiniport(); startAdapter(&r);
+    completeHandle51 = r.A->Handle; completePacket51 = &packet;
+    q = r.A->Block->QueryCompleteHandler; s = r.A->Block->SetCompleteHandler; t = r.A->Block->TDCompleteHandler;
+    r.A->Block->QueryCompleteHandler = (PVOID)query51; r.A->Block->SetCompleteHandler = (PVOID)set51; r.A->Block->TDCompleteHandler = (PVOID)transfer51;
+    CALL51(void, NdisMQueryInformationComplete, (PVOID, NST), (r.A->Handle, WKN_FAILURE));
+    CALL51(void, NdisMSetInformationComplete, (PVOID, NST), (r.A->Handle, WKN_SUCCESS));
+    CALL51(void, NdisMTransferDataComplete, (PVOID, WKN_PACKET *, NST, UINT), (r.A->Handle, &packet, WKN_SUCCESS, 17));
+    KCHECK(complete51[0] == 1 && complete51[1] == 1 && complete51[2] == 1);
+    r.A->Block->QueryCompleteHandler = q; r.A->Block->SetCompleteHandler = s; r.A->Block->TDCompleteHandler = t;
+    removeAdapter(&r, 0); noLeaks();
+}
+static void indexInit51(MPA *a, PVOID config)
+{
+    NST status; PVOID root, sub, deep; UNICODE_STRING name, n; CPARAM *p;
+    (void)a;
+    NdisOpenConfiguration(&status, &root, config); KCHECK(status == WKN_SUCCESS);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, root, 0, &name, &sub));
+    KCHECK(status == WKN_SUCCESS && name.Length == 6 && name.Buffer[0] == 'S' && name.Buffer[2] == 'b' && name.Buffer[3] == 0);
+    RtlInitUnicodeString(&n, L"Val"); NdisReadConfiguration(&status, (PVOID *)&p, sub, &n, 0); KCHECK(status == WKN_SUCCESS && p->Data.Integer == 7);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, sub, 0, &name, &deep));
+    KCHECK(status == WKN_SUCCESS && name.Length == 8 && name.Buffer[0] == 'D'); NdisCloseConfiguration(deep);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, root, 8, &name, &deep));
+    KCHECK(status == WKN_FAILURE && !deep && !name.Buffer);
+    NdisCloseConfiguration(sub); NdisCloseConfiguration(root);
+}
+static void s51ConfigLog(void *x)
+{
+    RIG r; ULONG seven = 7; PVOID log; UCHAR bytes[4] = { 0, 1, 2, 3 };
+    (void)x; defaults(); conf.OnInitialize = indexInit51; loadMiniport();
+    r.Pdo = kern_make_pdo(); kern_reg_subkey(r.Pdo, "Sub"); kern_reg_subkey(r.Pdo, "Sub\\Deep");
+    kern_reg_set(r.Pdo, "Sub\\Val", REG_DWORD, &seven, sizeof(seven));
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo))); r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))); r.A = adapters[0];
+    KCHECK(CALL51(NST, NdisMCreateLog, (PVOID, UINT, PVOID *), (r.A->Handle, 4, &log)) == WKN_SUCCESS && log);
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 4)) == WKN_SUCCESS);
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 5)) == 0x80000005UL);
+    CALL51(void, NdisMFlushLog, (PVOID), (log)); KCHECK(kern_logged("miniport log") == 1);   /* 4 bytes, one line */
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 1)) == WKN_SUCCESS);
+    CALL51(void, NdisMCloseLog, (PVOID), (log)); KCHECK(kern_logged("miniport log") == 2);
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(NST, NdisMCreateLog, (PVOID, UINT, PVOID *), (r.A->Handle, 4, &log)) == WKN_RESOURCES && !log);
+    KCHECK(CALL51(NST, NdisWriteEventLogEntry, (PVOID, NST, ULONG, USHORT, PVOID, ULONG, PVOID), (r.A->Handle, 123, 2, 0, NULL, 4, bytes)) == WKN_SUCCESS);
+    KCHECK(kern_logged("miniport event log entry") == 1);
+    removeAdapter(&r, 0); noLeaks();
+}
+
+
+static void s51Hardware(void *x)
+{
+    NST status; UINT count, slot; PVOID out; UCHAR data8; USHORT data16; ULONG data32;
+    PHYSICAL_ADDRESS physical; UCHAR bytes[32]; PMDL mdl;
+    (void)x; defaults(); loadMiniport(); physical.QuadPart = 0;
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisCompleteDmaTransfer, (WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w), (&status, NULL, NULL, 0, 0, 0));
+    KCHECK(status == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisSetupDmaTransfer, (WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w), (&status, NULL, NULL, 0, 0, 0));
+    KCHECK(status == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisImmediateReadPciSlotInformation, (PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n), (NULL, 0, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisImmediateWritePciSlotInformation, (PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n), (NULL, 0, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadSharedMemory, (PVOID h, ULONG a, PUCHAR b, ULONG n), (NULL, 0, bytes, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWriteSharedMemory, (PVOID h, ULONG a, PUCHAR b, ULONG n), (NULL, 0, bytes, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMAllocateSharedMemoryAsync, (PVOID h, ULONG n, BOOLEAN c, PVOID context), (NULL, 0, 0, NULL)) == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisMDeregisterDmaChannel, (PVOID h), (NULL));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMInitializeScatterGatherDma, (PVOID h, BOOLEAN wide, ULONG max), (NULL, 0, 0)) == WKN_NOT_SUPPORTED);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMPciAssignResources, (PVOID h, ULONG slot, PVOID *out), (NULL, 0, &out)) == WKN_RESOURCES);
+    KCHECK(out == NULL);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisMReadDmaCounter, (PVOID h), (NULL)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMRegisterDmaChannel, (PVOID *out, PVOID h, UINT channel, BOOLEAN wide, PVOID desc, ULONG max), (&out, NULL, 0, 0, bytes, 0)) == WKN_RESOURCES);
+    KCHECK(out == NULL);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisMStartBufferPhysicalMapping, (PVOID h, PMDL b, ULONG reg, BOOLEAN w, PVOID array, PUINT count), (NULL, NULL, 0, 0, bytes, &count));
+    KCHECK(count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisOverrideBusNumber, (PVOID h, PVOID config, UINT number), (NULL, NULL, 0)) == WKN_NOT_SUPPORTED);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisQueryMapRegisterCount, (int bus, PUINT count), (0, &count)) == WKN_NOT_SUPPORTED);
+    KCHECK(count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadEisaSlotInformation, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID data), (&status, NULL, &slot, NULL));
+    KCHECK(status == WKN_RESOURCES && slot == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadEisaSlotInformationEx, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID *data, PUINT count), (&status, NULL, &slot, &out, &count));
+    KCHECK(status == WKN_RESOURCES && slot == 0 && out == NULL && count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadMcaPosInformation, (WKN_STATUS *s, PVOID h, PUINT channel, PVOID data), (&status, NULL, &slot, NULL));
+    KCHECK(status == WKN_RESOURCES && slot == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisReadPcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisWritePcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisUpdateSharedMemory, (PVOID h, ULONG n, PVOID v, PHYSICAL_ADDRESS p), (NULL, 0, NULL, physical));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUchar, (PVOID h, ULONG port, UCHAR *data), (NULL, 0, &data8));
+    KCHECK(data8 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUchar, (PVOID h, ULONG port, UCHAR data), (NULL, 0, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUshort, (PVOID h, ULONG port, USHORT *data), (NULL, 0, &data16));
+    KCHECK(data16 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUshort, (PVOID h, ULONG port, USHORT data), (NULL, 0, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUlong, (PVOID h, ULONG port, ULONG *data), (NULL, 0, &data32));
+    KCHECK(data32 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUlong, (PVOID h, ULONG port, ULONG data), (NULL, 0, 0));
+    NdisAllocateBuffer(&status, &mdl, NULL, bytes + 1, 15); KCHECK(status == WKN_SUCCESS);
+    CALL51(void, NdisGetBufferPhysicalArraySize, (PMDL, UINT *), (mdl, &count));
+    KCHECK(count == ADDRESS_AND_SIZE_TO_SPAN_PAGES(bytes + 1, 15));
+    mdl->ByteCount = 0; CALL51(void, NdisGetBufferPhysicalArraySize, (PMDL, UINT *), (mdl, &count)); KCHECK(count == 1);
+    KCHECK(CALL51(ULONG, NdisMGetDmaAlignment, (PVOID), (NULL)) == 1);
+    NdisFreeBuffer(mdl); noLeaks();
+}
+
+
+/* Record 0043, section 3.1: the firing records the context it received,
+ * and a second processor changes it while that first firing is inside. */
+static WKN_NDIS_TIMER ordinary51;
+static WKN_MINIPORT_TIMER miniTimer51;
+static volatile unsigned timerOld51, timerNew51, timerSet51;
+static int oldContext51, newContext51;
+static int isMiniTimer51;
+static void contextTimer51(PVOID s1, PVOID context, PVOID s2, PVOID s3)
+{
+    (void)s1; (void)s2; (void)s3;
+    KCHECK(kern_irql() == DISPATCH_LEVEL && !kern_locks());
+    if (context == &oldContext51) { ++timerOld51; kern_stall(10); }
+    else { KCHECK(context == &newContext51); ++timerNew51; }
+}
+static void changeTimer51(void *x)
+{
+    WKN_NDIS_TIMER *t = x;
+    while (!timerOld51) kern_sleep(1);
+    CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 2, &newContext51));
+    timerSet51 = 1;
+}
+static void timerScenario51(int miniport)
+{
+    RIG r; WKN_NDIS_TIMER *t; BOOLEAN cancelled; int setter; unsigned before;
+    defaults(); loadMiniport(); startAdapter(&r); isMiniTimer51 = miniport;
+    if (miniport) {
+        NdisMInitializeTimer(&miniTimer51, r.A->Handle, (PVOID)contextTimer51, &oldContext51);
+        t = (WKN_NDIS_TIMER *)&miniTimer51;
+    } else { NdisInitializeTimer(&ordinary51, (PVOID)contextTimer51, &oldContext51); t = &ordinary51; }
+    setter = kern_spawn(changeTimer51, t, "timer-context-setter");
+    NdisSetTimer(t, 1);
+    while (!kern_done(setter) || !timerNew51) kern_sleep(1);
+    kern_quiesce();
+    KCHECK(timerSet51 && timerOld51 == 1 && timerNew51 == 1);
+    /* An earlier firing is queued before this set. If it samples after
+     * the write it must get the new context; no never-set context is legal. */
+    before = timerNew51;
+    if (isMiniTimer51) {
+        KIRQL old;
+        WKN_ADAPTER *a = r.A->Handle;
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = TRUE; KeReleaseSpinLock(&a->Lock, old);
+        NdisMSetTimer(&miniTimer51, 1); kern_sleep(2);
+        CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = FALSE; KeReleaseSpinLock(&a->Lock, old);
+        KeInsertQueueDpc(&a->LoopDpc, NULL, NULL);
+        kern_sleep(2); KCHECK(timerNew51 == before + 1);
+    } else {
+        PKDPC dpc = (PKDPC)&t->Dpc;
+        KeInsertQueueDpc(dpc, NULL, NULL);
+        CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
+        kern_quiesce(); KCHECK(timerNew51 == before + 1);
+    }
+    KCHECK(timerOld51 == 1);
+    NdisCancelTimer(t, &cancelled); KCHECK(cancelled); kern_sleep(40);
+    KCHECK(timerNew51 == before + 1);
+    removeAdapter(&r, 0); noLeaks();
+}
+static void s51TimerOrdinary(void *x) { (void)x; timerScenario51(0); }
+static void s51TimerMiniport(void *x) { (void)x; timerScenario51(1); }
+
+/* Record 0043, section 3.2: inspect the real loop mark in the callback,
+ * then let competing traffic and a duplicate power IRP run beside it. */
+static unsigned shutdownCalls51, shutdownFallback51;
+static volatile int shutdownInside51, shutdownDone51;
+static ULONG shutdownAnswer51, shutdownBytes51, shutdownNeeded51;
+static volatile int shutdownSendInside51, shutdownSendHold51;
+static NST shutdownSend51(MPA *a, WKN_PACKET *packet)
+{
+    (void)packet;
+    KCHECK(!((WKN_ADAPTER *)a->Handle)->ShutdownTaken && !shutdownInside51);
+    shutdownSendInside51 = 1;
+    while (shutdownSendHold51) kern_point();
+    shutdownSendInside51 = 0;
+    return WKN_PENDING;
+}
+static void releaseShutdownSend51(void *x)
+{
+    WKN_ADAPTER *a = x;
+    while (!a->Shutdown) kern_point();
+    shutdownSendHold51 = 0;
+}
+static void shutdownBody51(MPA *a)
+{
+    WKN_ADAPTER *hostAdapter = a->Handle;
+    unsigned sends = a->SendCalls, requests = a->Requests, resets = a->Resets, hangs = a->Hangs;
+    KCHECK(kern_irql() == PASSIVE_LEVEL && !kern_locks() && !a->Inside && !a->Halted);
+    KCHECK(hostAdapter->Shutdown && hostAdapter->ShutdownTaken && !shutdownSendInside51);
+    ++shutdownCalls51; shutdownInside51 = 1;
+    kern_sleep(15);
+    KCHECK(a->SendCalls == sends && a->Requests == requests && a->Resets == resets && a->Hangs == hangs);
+    shutdownInside51 = 0; shutdownDone51 = 1;
+}
+static void shutdownFallbackBody51(PVOID context) { ++shutdownFallback51; shutdownBody51(context); }
+static void shutdownNever51(PVOID context) { (void)context; kern_fail("registered fallback called in place of 5.1 handler"); }
+static void shutdownTraffic51(void *x)
+{
+    RIG *r = x; CLIENT *c = &clients[0];
+    while (!shutdownInside51) kern_sleep(1);
+    KCHECK(sendFrame(c, 2, 2));
+    KCHECK(host->Request(c->Handle, 0, OID_SPEED, &shutdownAnswer51, sizeof(shutdownAnswer51), &shutdownBytes51, &shutdownNeeded51, cookie(c, 3)) == WKN_PENDING);
+    KCHECK(host->Reset(c->Handle) == WKN_PENDING);
+    KCHECK(NT_SUCCESS(kern_power(r->Fdo, PowerSystemShutdown)));
+    while (!shutdownDone51) kern_sleep(1);
+    KCHECK(shutdownCalls51 == 1);
+}
+static void shutdownScenario51(int minor)
+{
+    RIG r; CLIENT *c = &clients[0]; int traffic, releaser; unsigned sends, requests, resets, hangs;
+    defaults(); conf.Ndis51 = minor; conf.OnShutdown = shutdownBody51; conf.OnSend = shutdownSend51;
+    loadMiniport(); startAdapter(&r); KCHECK(claim(c, 1) == WKN_SUCCESS);
+    NdisMRegisterAdapterShutdownHandler(r.A->Handle, r.A, minor ? (PVOID)shutdownNever51 : (PVOID)shutdownFallbackBody51);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemWorking)) && shutdownCalls51 == 0);
+    shutdownSendHold51 = 1;
+    KCHECK(sendFrame(c, 1, 1));
+    releaser = kern_spawn(releaseShutdownSend51, r.A->Handle, "release-shutdown-send");
+    while (!shutdownSendInside51) kern_point();
+    traffic = kern_spawn(shutdownTraffic51, &r, "shutdown-traffic");
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)));
+    while (!kern_done(traffic) || !kern_done(releaser)) kern_sleep(1);
+    KCHECK(shutdownCalls51 == 1 && shutdownFallback51 == (unsigned)!minor);
+    sends = r.A->SendCalls; requests = r.A->Requests; resets = r.A->Resets; hangs = r.A->Hangs;
+    kern_sleep(2100);
+    KCHECK(r.A->SendCalls == sends && r.A->Requests == requests && r.A->Resets == resets && r.A->Hangs == hangs);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 1);
+    { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); while (mpCompleteSend(r.A, WKN_FAILURE)) ; KeLowerIrql(old); }
+    removeAdapter(&r, 0); host->Release(1); noLeaks();
+}
+static void s51Shutdown50(void *x) { (void)x; shutdownScenario51(0); }
+static void s51Shutdown51(void *x) { (void)x; shutdownScenario51(1); }
+static void withdrawShutdown51(void *x)
+{ RIG *r = x; KCHECK(NT_SUCCESS(kern_pnp(r->Fdo, IRP_MN_SURPRISE_REMOVAL))); }
+static void s51ShutdownWithdrawn(void *x)
+{
+    RIG r; CLIENT *c = &clients[0]; int withdrawing;
+    (void)x; defaults(); conf.Ndis51 = 1; conf.OnShutdown = shutdownBody51; conf.OnSend = slowPendSend;
+    loadMiniport(); startAdapter(&r); KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(c, 1, 1));
+    while (!r.A->PendingCount) kern_sleep(1);
+    withdrawing = kern_spawn(withdrawShutdown51, &r, "withdrawing");
+    while (((WKN_ADAPTER *)r.A->Handle)->Admit) kern_sleep(1);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && !shutdownCalls51);
+    { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); while (mpCompleteSend(r.A, WKN_FAILURE)) ; KeLowerIrql(old); }
+    while (!kern_done(withdrawing)) kern_sleep(1);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && !shutdownCalls51);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE))); host->Release(1); noLeaks();
+}
+static void s51ShutdownAdapters(void *x)
+{
+    RIG a, b;
+    (void)x; defaults(); conf.Ndis51 = 1; conf.OnShutdown = shutdownBody51;
+    loadMiniport(); startAdapter(&a); conf.Mac[5] ^= 1; startAdapter(&b);
+    KCHECK(NT_SUCCESS(kern_power(a.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 1);
+    KCHECK(NT_SUCCESS(kern_power(b.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    KCHECK(NT_SUCCESS(kern_power(a.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    KCHECK(NT_SUCCESS(kern_power(b.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    removeAdapter(&a, 0); removeAdapter(&b, 0); noLeaks();
+}
+static void s51ShutdownDeregistered(void *x)
+{
+    RIG r;
+    (void)x; defaults(); loadMiniport(); startAdapter(&r);
+    NdisMRegisterAdapterShutdownHandler(r.A->Handle, r.A, (PVOID)shutdownNever51);
+    NdisMDeregisterAdapterShutdownHandler(r.A->Handle);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)));
+    KCHECK(((WKN_ADAPTER *)r.A->Handle)->ShutdownTaken && !shutdownCalls51);
+    removeAdapter(&r, 0); noLeaks();
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
 static const SCENARIO scenarios[] = {
+    { "ndis51-strings", s51Strings, 35, 0 },
+    { "ndis51-lists", s51Lists, 35, 0 },
+    { "ndis51-read-write-lock", s51ReadWrite, 35, 0 },
+    { "ndis51-block-pools", s51Blocks, 35, 0 },
+    { "ndis51-packets", s51Packets, 35, 0 },
+    { "ndis51-buffers", s51Buffers, 35, 0 },
+    { "ndis51-general", s51General, 35, 0 },
+    { "ndis51-completions", s51Completions, 35, 0 },
+    { "ndis51-config-log", s51ConfigLog, 35, 0 },
+    { "ndis51-hardware", s51Hardware, 35, 0 },
+    { "ndis51-timer-ordinary", s51TimerOrdinary, 35, 0 },
+    { "ndis51-timer-miniport", s51TimerMiniport, 35, 0 },
+    { "ndis51-shutdown-adapters", s51ShutdownAdapters, 35, 0 },
+    { "ndis51-shutdown-50", s51Shutdown50, 35, 0 },
+    { "ndis51-shutdown-51", s51Shutdown51, 35, 0 },
+    { "ndis51-shutdown-withdrawn", s51ShutdownWithdrawn, 35, 0 },
+    { "ndis51-shutdown-deregistered", s51ShutdownDeregistered, 35, 0 },
+
     { "basic", sBasic, 20, 4 },
     { "registration", sRegistration, 0, 1 },
     { "send-completion-race", sSendRace, 35, 0 },

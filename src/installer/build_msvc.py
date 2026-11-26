@@ -371,7 +371,7 @@ class Build:
         self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
                                         os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
 
-    def import_lib(self, name, dll, names):
+    def import_lib(self, name, dll, names, undecorate=False):
         """An import library from a .def that LIBRARY dll and EXPORTS names
         give, written into the object folder: each name imported by itself,
         the symbol its name with the C underscore (lib /def), as GCC's
@@ -381,7 +381,24 @@ class Build:
             f.write('LIBRARY %s\nEXPORTS\n' % dll)
             for n in names:
                 f.write('    %s\n' % n)
-        return self.lib_def(name, deffile)
+        path = self.lib_def(name, deffile)
+        if undecorate:
+            # LIB keeps @n in the imported name even when it knows the
+            # stdcall symbol. WINWDM exports plain names: mark the short
+            # import objects IMPORT_OBJECT_NAME_UNDECORATE (PE/COFF).
+            with open(path, 'rb') as f:
+                data = bytearray(f.read())
+            pos = 8
+            while pos + 60 <= len(data):
+                size = int(data[pos + 48:pos + 58])
+                body = pos + 60
+                if size >= 20 and data[body:body + 4] == b'\0\0\xff\xff':
+                    kind, = struct.unpack_from('<H', data, body + 18)
+                    struct.pack_into('<H', data, body + 18, (kind & ~28) | 12)
+                pos = body + size + (size & 1)
+            with open(path, 'wb') as f:
+                f.write(data)
+        return path
 
     def lib_def(self, name, deffile):
         path = os.path.join(self.obj, name + '.lib')
@@ -610,6 +627,7 @@ class Build:
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
                 self.cc('ndis/wkndisnode', 'ndis/wkndisnode.c', self.ddk()),
                 self.cc('ndis/ndispure', 'ndis/ndispure.c', self.ddk()),
+                self.cc('ndis/ndis51', 'ndis/ndis51.c', self.ddk()),
                 self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
                 # The timers' 64-bit due times: MSVC calls _allmul, which GCC
                 # does inline; the driver host's helpers, as WKGATE.SYS links.
@@ -621,6 +639,10 @@ class Build:
         # (IoOpenDeviceRegistryKey, PoCallDriver, PoStartNextPowerIrp),
         # which WINWDM provides.
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
+        # Record 0043: WINWDM supplies the alignment service on both
+        # backends; the 2000 DDK's library predates its declaration.
+        w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
+                                  ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
         self.group_ndis95()
         self.group_ndis_nt()

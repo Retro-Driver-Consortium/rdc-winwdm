@@ -8,6 +8,8 @@ ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExInterlockedInsertHeadList
+ntoskrnl.exe!ExInterlockedInsertTailList   0043 section 3.1; executive list, VMM vxd_sched and NT
+ntoskrnl.exe!ExInterlockedRemoveHeadList   0043 section 3.1; executive list, VMM vxd_sched and NT
 ntoskrnl.exe!ExQueueWorkItem
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
@@ -24,6 +26,7 @@ ntoskrnl.exe!IofCompleteRequest
 ntoskrnl.exe!KeCancelTimer
 ntoskrnl.exe!KeClearEvent
 ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeGetRecommendedSharedDataAlignment   0043 section 3.1; shared fallback, WINWDM wdmsvc on both backends
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
@@ -45,10 +48,15 @@ ntoskrnl.exe!ObfReferenceObject
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
 ntoskrnl.exe!RtlAnsiStringToUnicodeString
+ntoskrnl.exe!RtlCompareUnicodeString   0043 section 3.1; comparison, VMM vxd_reg and NT
+ntoskrnl.exe!RtlEqualUnicodeString   0043 section 3.1; equality, VMM vxd_reg and NT
 ntoskrnl.exe!RtlInitAnsiString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlUnicodeStringToAnsiString   0043 section 3.1; conversion, VMM vxd_reg and NT
+ntoskrnl.exe!RtlUpcaseUnicodeString   0043 section 3.1; conversion, VMM vxd_reg and NT
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwEnumerateKey   0043 section 3.1; configuration index, VMM vxd_reg and NT
 ntoskrnl.exe!ZwOpenKey
 ntoskrnl.exe!ZwQueryInformationFile
 ntoskrnl.exe!ZwQueryValueKey

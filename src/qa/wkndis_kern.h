@@ -50,6 +50,7 @@ void kern_fail_pool_after(unsigned n);
  * top of a stack. */
 PDEVICE_OBJECT kern_make_pdo(void);
 unsigned kern_pdo_seen(PDEVICE_OBJECT pdo, UCHAR minor);
+NTSTATUS kern_power(PDEVICE_OBJECT top, SYSTEM_POWER_STATE state);
 NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor);
 NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor);
 PDEVICE_OBJECT kern_named(const char *name);

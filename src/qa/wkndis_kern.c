@@ -840,6 +840,26 @@ VOID IoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_TYPE typ
     if (type == BusRelations) ++((PDO_EXTENSION *)device->DeviceExtension)->Invalidated;
 }
 
+/* A system-power IRP with the real union fields filled, rather than the
+ * query-parameter convenience of kern_irp_info. */
+NTSTATUS kern_power(PDEVICE_OBJECT top, SYSTEM_POWER_STATE state)
+{
+    PIRP irp = calloc(1, sizeof(IRP));
+    PIO_STACK_LOCATION stack;
+    NTSTATUS s;
+    irp->StackCount = top->StackSize;
+    irp->CurrentLocation = (CCHAR)(irp->StackCount + 1);
+    irp->Current = &irp->Stack[(int)irp->StackCount];
+    stack = &irp->Stack[irp->StackCount - 1];
+    stack->MajorFunction = IRP_MJ_POWER; stack->MinorFunction = IRP_MN_SET_POWER;
+    stack->Parameters.Power.Type = SystemPowerState;
+    stack->Parameters.Power.State.SystemState = state;
+    s = IofCallDriver(top, irp);
+    if (s == STATUS_PENDING) { while (irp->PendingReturned != 2) kern_sleep(1); s = irp->IoStatus.Status; }
+    else if (irp->PendingReturned != 2) kern_fail("power IRP not completed");
+    return s;
+}
+
 unsigned kern_pdo_invalidated(PDEVICE_OBJECT pdo) { return ((PDO_EXTENSION *)pdo->DeviceExtension)->Invalidated; }
 
 /* References taken by ObReferenceObject and not yet dropped, per object. */
@@ -1236,4 +1256,77 @@ unsigned kern_logged(const char *text)
     unsigned i, n = 0, last = logCount < 256 ? logCount : 256;
     for (i = 0; i < last; ++i) if (strstr(logLines[i], text)) ++n;
     return n;
+}
+
+/* Record 0043, section 3.1: the same scheduler-visible locks as the
+ * existing executive insert, including callers above DISPATCH_LEVEL. */
+PLIST_ENTRY ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, PKSPIN_LOCK l)
+{
+    PLIST_ENTRY prev;
+    kern_point(); take(l);
+    prev = IsListEmpty(h) ? NULL : h->Blink;
+    e->Flink = h; e->Blink = h->Blink; h->Blink->Flink = e; h->Blink = e;
+    give(l); return prev;
+}
+PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY h, PKSPIN_LOCK l)
+{
+    PLIST_ENTRY e;
+    kern_point(); take(l);
+    e = IsListEmpty(h) ? NULL : h->Flink;
+    if (e) { e->Flink->Blink = h; h->Flink = e->Flink; }
+    give(l); return e;
+}
+ULONG KeGetRecommendedSharedDataAlignment(void) { kern_point(); return 64; }
+NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING d, PUNICODE_STRING s, BOOLEAN allocate)
+{
+    unsigned i, n = s->Length / sizeof(WCHAR);
+    if (allocate) kern_fail("unexpected allocated conversion");
+    if (n + 1 > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < n; ++i) d->Buffer[i] = s->Buffer[i] == 0x20AC ? (char)0x80 : (char)s->Buffer[i];
+    d->Buffer[n] = 0; d->Length = (USHORT)n; return STATUS_SUCCESS;
+}
+static WCHAR upperWide(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 'a' + 'A') : c; }
+NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING d, PUNICODE_STRING s, BOOLEAN allocate)
+{
+    unsigned i, n = s->Length / sizeof(WCHAR);
+    if (allocate) kern_fail("unexpected allocated uppercase");
+    if (s->Length > d->MaximumLength) return STATUS_BUFFER_OVERFLOW;
+    for (i = 0; i < n; ++i) d->Buffer[i] = upperWide(s->Buffer[i]);
+    d->Length = s->Length; return STATUS_SUCCESS;
+}
+LONG RtlCompareUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{
+    unsigned i, n = (a->Length < b->Length ? a->Length : b->Length) / sizeof(WCHAR);
+    for (i = 0; i < n; ++i) {
+        WCHAR x = a->Buffer[i], y = b->Buffer[i];
+        if (insensitive) { x = upperWide(x); y = upperWide(y); }
+        if (x != y) return (LONG)x - y;
+    }
+    return (LONG)a->Length - b->Length;
+}
+BOOLEAN RtlEqualUnicodeString(PUNICODE_STRING a, PUNICODE_STRING b, BOOLEAN insensitive)
+{ return a->Length == b->Length && !RtlCompareUnicodeString(a, b, insensitive); }
+NTSTATUS ZwEnumerateKey(HANDLE key, ULONG index, KEY_INFORMATION_CLASS cls, PVOID info, ULONG length, PULONG result)
+{
+    KEY *k = keyOf(key);
+    unsigned i, found = 0;
+    size_t prefix = strlen(k->Prefix);
+    PKEY_BASIC_INFORMATION out = info;
+    (void)cls; kern_point();
+    if (kern_irql() != PASSIVE_LEVEL) kern_fail("enumerate key above PASSIVE_LEVEL");
+    for (i = 0; i < 8; ++i) {
+        const char *s = k->Pdo->Subkeys[i];
+        unsigned j, n;
+        if (!s[0] || strncmp(s, k->Prefix, prefix)) continue;
+        s += prefix;
+        if (!s[0] || strchr(s, '\\')) continue;
+        if (found++ != index) continue;
+        n = (unsigned)strlen(s);
+        *result = (ULONG)offsetof(KEY_BASIC_INFORMATION, Name) + n * sizeof(WCHAR);
+        if (length < *result) return STATUS_BUFFER_TOO_SMALL;
+        memset(out, 0, *result); out->NameLength = n * sizeof(WCHAR);
+        for (j = 0; j < n; ++j) out->Name[j] = (WCHAR)(UCHAR)s[j];
+        return STATUS_SUCCESS;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }

@@ -20,20 +20,21 @@ typedef struct WK51_BLOCK_POOL {
     void *Init;                     /* the initializer, or 0 */
     void *Free;                     /* the first free block, or 0 */
     unsigned long Out;              /* blocks taken and not given back */
+    unsigned long Serial;           /* the caller's number for this pool, never reused while blocks may be out */
 } WK51_BLOCK_POOL;
 
 /* The header before each block, its size a multiple of 8 so that the block
  * keeps the alignment of the allocation it is in. */
 typedef struct WK51_BLOCK_HEAD {
     WK51_BLOCK_POOL *Pool;
-    void *Spare;
+    unsigned long Serial;           /* the pool's serial when the block was made */
 } WK51_BLOCK_HEAD;
 #define WK51_HEAD_SIZE ((sizeof(WK51_BLOCK_HEAD) + 7u) & ~7u)
 
 /* Whether a pool of that block size and link offset can be made: the link,
  * a pointer, must lie inside the block. */
 int Wk51PoolValid(unsigned blockSize, unsigned linkOffset);
-void Wk51PoolInit(WK51_BLOCK_POOL *pool, unsigned blockSize, unsigned linkOffset, unsigned long tag, void *init);
+void Wk51PoolInit(WK51_BLOCK_POOL *pool, unsigned blockSize, unsigned linkOffset, unsigned long tag, void *init, unsigned long serial);
 /* The bytes one allocation of a block takes, header included. */
 unsigned long Wk51BlockBytes(const WK51_BLOCK_POOL *pool);
 /* A block from the free list, or 0 when it is empty; counted as out. */
@@ -41,8 +42,11 @@ unsigned char *Wk51PoolTake(WK51_BLOCK_POOL *pool);
 /* A block newly allocated (allocation of Wk51BlockBytes bytes): its header
  * written, counted as out; gives the block's address. */
 unsigned char *Wk51PoolAdopt(WK51_BLOCK_POOL *pool, void *allocation);
-/* The pool a block came from, by its header. */
+/* The pool a block came from, by its header, and the pool's serial then: a
+ * caller that may see a block after its pool is gone compares both with a
+ * live pool before it touches the pool. */
 WK51_BLOCK_POOL *Wk51BlockPool(const unsigned char *block);
+unsigned long Wk51BlockSerial(const unsigned char *block);
 /* A block given back to its pool's free list. */
 void Wk51PoolPut(WK51_BLOCK_POOL *pool, unsigned char *block);
 /* The allocation a block is in, for its free. */
@@ -58,7 +62,5 @@ unsigned char Wk51PartialCancelId(unsigned long n);
  * the Windows XP DDK's ndis.h). */
 #define WK51_PACKET_CANCEL_ID_SLOT 8u
 
-/* NdisGetSharedDataAlignment and NdisMGetDmaAlignment (question 455). */
-#define WK51_SHARED_ALIGNMENT 32u
 
 #endif
