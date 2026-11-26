@@ -12,7 +12,9 @@
 #include "../include/wkdevcap.h"
 
 static int failures, checks;
-#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define CHECK(c) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+#include "hpure_io_tests.h"
 
 static int number(const char *text, unsigned long *value)
 {
@@ -682,6 +684,7 @@ static void advancedMdls(void)
 int main(void)
 {
     unsigned long v = 77;
+    ioPureTests();
     CHECK(number("\\DosDevices\\WDMIF0", &v) && v == 0);
     CHECK(number("\\dosdevices\\wdmif123456789", &v) && v == 123456789);
     v = 77;

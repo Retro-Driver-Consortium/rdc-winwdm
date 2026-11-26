@@ -205,7 +205,7 @@ PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJ
         ATTACH attach = (ATTACH)WhResolveImport("ntoskrnl.exe", "IoAttachDeviceToDeviceStack");
         dev->Next = attach ? attach(fdo, pdo) : NULL;
     }
-    if (!dev->Next) { IoDeleteDevice(fdo); WhFree(dev); return STATUS_NO_SUCH_DEVICE; }
+    if (!dev->Next) { WhIoDeleteDevice(fdo); WhFree(dev); return STATUS_NO_SUCH_DEVICE; }
     fdo->StackSize = (CCHAR)(dev->Next->StackSize + 1);
     fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;

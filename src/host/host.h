@@ -217,6 +217,7 @@ WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object);
 PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,
     DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device);
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);     /* hbus.c: forgets what WhIoCreateDevice recorded */
 NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhMajorFunctions(PDRIVER_OBJECT object);
 extern PDRIVER_OBJECT WhBusDriver;

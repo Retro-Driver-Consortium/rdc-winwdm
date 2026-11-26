@@ -27,7 +27,9 @@ ntoskrnl.exe!ExAllocatePoolWithQuota
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExInterlockedAddUlong
 ntoskrnl.exe!ExQueueWorkItem
+ntoskrnl.exe!IoAcquireCancelSpinLock
 ntoskrnl.exe!IoAllocateAdapterChannel
+ntoskrnl.exe!IoAllocateErrorLogEntry
 ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoCallDriver
@@ -48,6 +50,7 @@ ntoskrnl.exe!IoInitializeIrp
 ntoskrnl.exe!IoRegisterShutdownNotification
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IoReportResourceUsage
+ntoskrnl.exe!IoWriteErrorLogEntry
 ntoskrnl.exe!KeAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KeBugCheckEx
 ntoskrnl.exe!KeCancelTimer

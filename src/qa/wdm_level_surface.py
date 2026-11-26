@@ -564,7 +564,7 @@ def _table(kind, name, entries):
         kind, name, "".join('    { "%s", (PVOID)0 },\n' % e for e in entries))
 
 
-HOST_RESOLVE_TABLES = ("WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt31Override",
+HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
                        "WhKernelFallback5", "WhHalFallback")
 
@@ -659,6 +659,12 @@ def _expect(failures, *parts):
 
 
 def selftest():
+    import host_resolve
+    probe = "apcIds[] = { { 0x10, 0x20, 0x30, 1 }\n};"
+    assert host_resolve.apc_identity(probe, 0x10, 0x20)
+    assert not host_resolve.apc_identity(probe, 0x10, 0x21)
+    assert not host_resolve.apc_identity(probe, 0x11, 0x20)
+    assert not host_resolve.apc_identity("", 0x10, 0x20)
     # The library readers.
     short = _short_import("_KeFoo@8", "NTOSKRNL.EXE")
     assert import_of(short) == ("NTOSKRNL.EXE", "KeFoo"), import_of(short)
