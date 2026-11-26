@@ -1,0 +1,12 @@
+LIBRARY STREAM.SYS
+EXPORTS
+    DllInitialize@4
+    StreamClassCallAtNewPriority@20
+    StreamClassCompleteRequestAndMarkQueueReady@4
+    StreamClassDebugAssert@16
+    StreamClassDebugPrint
+    StreamClassDeviceNotification
+    StreamClassRegisterAdapter@12
+    StreamClassScheduleTimer@20
+    StreamClassStreamNotification
+    WinWdmStreamClass DATA

@@ -41,7 +41,7 @@ build:
 MSVC_IMAGES = $(NT_IMAGES) $(VMM_IMAGES)
 
 # The host tests of the libraries the parts share, run first by check.
-CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/wkseh_test
+CHECK_TESTS = build/bitmap_test build/csq_test build/remove_test build/vmm_remove_test build/resident_test build/dma_test build/wkseh_test build/wkseh_disp_test
 # The scripts whose own cases check runs, each as "python3 <script> selftest".
 CHECK_SELFTESTS =
 
@@ -62,6 +62,9 @@ build/csq_test: qa/csq_test.c kernel/csq.c include/wdm_csq.h qa/csq_host/wdm.h |
 # (design record 0007, section 5); wkseh.asm's part stubbed by the test.
 build/wkseh_test: qa/wkseh_test.c kernel/wkseh.c kernel/wkseh.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+# The dispatcher and the unwinding of the VMM backend (record 0007, step 5).
+build/wkseh_disp_test: qa/wkseh_disp_test.c kernel/wkseh_disp.c kernel/wkseh_disp.h kernel/wkseh.h | build
+	$(CC) -DWK_HOST_TEST -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/bitmap_test: qa/bitmap_test.c kernel/bitmap.c kernel/check.c include/wdm_bitmap.h | build
 	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

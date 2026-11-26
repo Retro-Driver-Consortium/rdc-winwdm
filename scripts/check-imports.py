@@ -31,8 +31,11 @@ forms are read too (docs/roadmap.md, question 123):
   lower-case hexadecimal digits, but where a fixup of the image writes any
   of its six bytes: those are the bytes of an instruction whose relocated
   address holds CD 20 (design record 0025, section 5), since a VxD call's
-  dword is never relocated. The fixups are the internal references of the
-  fixup record table; a record of another form fails. An LE image that
+  dword is never relocated, and where the int 20h is the low half of the
+  displacement of a backward near call or jump (E8 or E9 before it, FF FF
+  after the int 20h) that lands in the same object: the linker resolves such a
+  branch with no fixup, and anything else is still read as a call. The fixups
+  are the internal references of the fixup record table; a record of another form fails. An LE image that
   names an imported module fails, since its fixups to it are not read.
 
 The check fails closed: an LX image, an amd64 image, an image it cannot
@@ -305,6 +308,22 @@ def le_fixed(data, le, npages):
     return result
 
 
+def near_branch(code, at):
+    """True when the CD 20 at AT is the low half of the 32-bit displacement of
+    a near call or jump (E8 or E9 just before it) that lands inside the object:
+    the linker resolves such a branch with no fixup, and a layout can make its
+    displacement read CD 20. Only a backward branch is taken so: the two bytes
+    after CD 20 are FF FF, the service word FFFF that no VxD has. Any other
+    bytes, a forward branch included, stay read as a call, so that the check
+    fails closed on what it cannot tell from a call."""
+    if at < 1 or code[at - 1] not in (0xE8, 0xE9) or at + 6 > len(code):
+        return False
+    if code[at + 2:at + 4] != bytes((0xFF, 0xFF)):
+        return False
+    target = at + 4 + struct.unpack_from("<i", code, at)[0]
+    return 0 <= target < len(code)
+
+
 def le_imports(data, le):
     """The (vxd-DDDD, SSSS) services an LE VxD calls by int 20h."""
     if u32(data, le + 0x74):
@@ -345,7 +364,7 @@ def le_imports(data, le):
             code += data[start:start + size]
         at = code.find(b"\xcd\x20")
         while at >= 0:
-            if at + 6 <= len(code) and not written.intersection(range(at, at + 6)):
+            if at + 6 <= len(code) and not written.intersection(range(at, at + 6))                     and not near_branch(code, at):
                 service, device = struct.unpack_from("<HH", code, at + 2)
                 result.add(("vxd-{:04x}".format(device), "{:04x}".format(service & 0x7FFF)))
             at = code.find(b"\xcd\x20", at + 1)
@@ -625,6 +644,11 @@ def self_test():
          lambda: imports(make_le(relocated, fixups=at_address)), two),
         ("the same bytes with no fixup there are read as a call",
          lambda: imports(make_le(relocated)), two | {("vxd-c300", "02bc")}),
+        ("an int 20h that is the displacement of a near call into the object is no call",
+         lambda: imports(make_le(bytes(0xE000) + calls + bytes((0xE8, 0xCD, 0x20, 0xFF, 0xFF, 0x39, 0x5D)) + bytes(0x100), psize=0x10000, pad=0x10000)), two),
+        ("an int 20h after an E8 byte that is the end of an immediate and whose service is 0 is read as a call",
+         lambda: imports(make_le(bytes((0xB8, 0, 0, 0, 0xE8, 0xCD, 0x20, 0, 0, 0xEF, 0xBE)) + bytes(0x2100), psize=0x4000, pad=0x4000)),
+         {("vxd-beef", "0000")}),
         ("a fixup in a source list is read",
          lambda: imports(make_le(relocated, fixups=as_list)), two),
         ("an LE fixup to an imported module fails",
