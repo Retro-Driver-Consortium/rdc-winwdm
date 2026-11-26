@@ -627,6 +627,7 @@ class Build:
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
         self.group_ndis95()
         self.group_ndis_nt()
+        self.group_wpap()
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -668,6 +669,24 @@ class Build:
         self.link('WKNDIS31.SYS', mac + shared, nt4, ['-merge:.bss=.data'])
 
     # The VMM images (design record 0028, sections 4.6 and 7, step 5).
+    def group_wpap(self):
+        """WKNWPAP.SYS, the supplicant's door on Windows 2000 (design record
+        0036, section 3.3): an NDIS 5.0 protocol driver, src/ndis/wknwpap.c
+        with the door's shared files built with WKN_DOOR_PROTOCOL, the local
+        fill routine and the 64-bit helpers as WKNDIS.SYS links them; entry
+        DriverEntry, against the 2000 DDK's ndis.lib, ntoskrnl.lib and
+        hal.lib. Held to scripts/imports/wknwpap.sys.allow by make imports."""
+        flags = self.ddk(['-DNDIS50=1', '-DWKN_DOOR_PROTOCOL'])
+        objs = [self.cc('ndis/wknwpap', 'ndis/wknwpap.c', flags),
+                self.cc('ndis/wkndwpap', 'ndis/wkndwpa.c', flags),
+                self.cc('ndis/wknwpap_pure', 'ndis/wknwpa.c', flags),
+                self.cc('ndis/memoryp', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
+                self.cc('ndis/hmathcp', 'host/hmathc.c', self.driver())]
+        self.check_compiled()
+        objs.append(self.asm('ndis/hmathp', 'host/hmath.asm'))
+        w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib', 'hal.lib')]
+        self.link('WKNWPAP.SYS', objs, w2k)
+
     VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
             ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
             ('vxd_resident', 'kernel/resident.c'), ('vxd_worker', 'kernel/vxd_worker.c'),

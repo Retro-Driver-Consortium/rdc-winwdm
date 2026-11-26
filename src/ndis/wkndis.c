@@ -1563,7 +1563,10 @@ static void settleReset(WKN_ADAPTER *a, WKN_RESET_WAITER *done, WKN_SEND *sends,
     }
     if (request) finishRequest(a, request);
     if (done) finishReset(a, done, status);
-    WkNdisDoorStatus(a, WKN_RESET_END, &status, sizeof(status));   /* the reset's end, to the door's session */
+    /* The reset's end, to the door's session, with no status: the host goes
+     * on taking calls after a failed reset, so the session's admission
+     * reopens either way. */
+    WkNdisDoorStatus(a, WKN_RESET_END, NULL, 0);
 }
 
 /* ------------------------------------------------------------ the loop's work */

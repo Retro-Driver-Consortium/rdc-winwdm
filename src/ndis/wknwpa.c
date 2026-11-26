@@ -342,7 +342,17 @@ void WkWpaStatus(WKN_WPA_SESSION *s, unsigned long status, const void *buffer, u
         WkWpaResetBegun(s);
         return;
     case WKN_RESET_END:
-        WkWpaResetEnded(s, 1);
+        /* A failed reset is one whose end carries a failure status in its
+         * buffer (record 0036, section 3.3, "The protocol's contract"). */
+        {
+            unsigned long result = 0;
+            if (buffer && length >= 4) {
+                const unsigned char *b = buffer;
+                result = (unsigned long)b[0] | ((unsigned long)b[1] << 8) | ((unsigned long)b[2] << 16) |
+                    ((unsigned long)b[3] << 24);
+            }
+            WkWpaResetEnded(s, result == WKN_SUCCESS);
+        }
         return;
     }
     e = room(s);

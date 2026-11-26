@@ -31,9 +31,11 @@
 #define STATUS_INVALID_PARAMETER_ ((NTSTATUS)0xC000000DL)
 #define STATUS_CANCELLED_ ((NTSTATUS)0xC0000120L)
 
+#ifndef WKN_DOOR_PROTOCOL
 /* NdisMRegisterDevice, wkndis.c's export. */
 ULONG __stdcall NdisMRegisterDevice(PVOID wrapper, PUNICODE_STRING name, PUNICODE_STRING link,
     PDRIVER_DISPATCH *major, PDEVICE_OBJECT *device, PVOID *handle);
+#endif
 
 static void zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 static void copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
@@ -945,6 +947,41 @@ static NTSTATUS NTAPI doorControl(PDEVICE_OBJECT device, PIRP irp)
     }
 }
 
+#ifdef WKN_DOOR_PROTOCOL
+/* WKNWPAP.SYS (wknwpap.c): the device is the protocol driver's own,
+ * \Device\WkNdisWpa with the link WKNWPA, made by the system's
+ * IoCreateDevice and IoCreateSymbolicLink, its driver object's dispatch
+ * routines the door's. */
+void WkNdisDoorMake(PVOID driverObject)
+{
+    PDRIVER_OBJECT driver = driverObject;
+    UNICODE_STRING name, link;
+    PDEVICE_OBJECT device;
+    unsigned i;
+    if (made) return;
+    made = TRUE;
+    for (i = 0; i < SESSIONS; ++i) {
+        KeInitializeTimer(&sessions[i].Timer);
+        KeInitializeDpc(&sessions[i].Dpc, waitTimeout, &sessions[i]);
+    }
+    driver->MajorFunction[IRP_MJ_CREATE] = doorCreate;
+    driver->MajorFunction[IRP_MJ_CLEANUP] = doorCleanup;
+    driver->MajorFunction[IRP_MJ_CLOSE] = doorClose;
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = doorControl;
+    RtlInitUnicodeString(&name, L"\\Device\\WkNdisWpa");
+    RtlInitUnicodeString(&link, L"\\DosDevices\\WKNWPA");
+    if (!NT_SUCCESS(IoCreateDevice(driver, 0, &name, FILE_DEVICE_NETWORK, 0, FALSE, &device))) {
+        DbgPrint("wknwpap: the supplicant's door not made\n");
+        return;
+    }
+    if (!NT_SUCCESS(IoCreateSymbolicLink(&link, &name))) {
+        DbgPrint("wknwpap: the door's link not made\n");
+        IoDeleteDevice(device);
+        return;
+    }
+    device->Flags &= ~DO_DEVICE_INITIALIZING;
+}
+#else
 void WkNdisDoorMake(PVOID wrapper)
 {
     static PDRIVER_DISPATCH major[IRP_MJ_MAXIMUM_FUNCTION + 1];
@@ -967,3 +1004,4 @@ void WkNdisDoorMake(PVOID wrapper)
     if (NdisMRegisterDevice(wrapper, &name, &link, major, &device, &handle) != WKN_SUCCESS)
         DbgPrint("wkndis: the supplicant's door not made\n");
 }
+#endif

@@ -331,7 +331,23 @@ static void latched(void)
     WkWpaReturned(&session, 0);
     st = takeState();
     CHECK((st & WKN_WPA_STATE_RETURNED) && !(st & WKN_WPA_STATE_WITHDRAWN));
-    /* A failed reset. */
+    /* A failed reset: told by its end's status, as a protocol is. */
+    {
+        static const unsigned char failed[4] = { 0x01, 0x00, 0x00, 0xC0 };   /* NDIS_STATUS_FAILURE */
+        static const unsigned char fine[4] = { 0, 0, 0, 0 };
+        WkWpaStatus(&session, WKN_RESET_START, 0, 0);
+        WkWpaStatus(&session, WKN_RESET_END, fine, 4);
+        CHECK(WkWpaAdmit(&session) == WKN_WPA_OK);
+        st = takeState();
+        CHECK((st & WKN_WPA_STATE_RESET_ENDED) && !(st & WKN_WPA_STATE_RESET_FAILED));
+        WkWpaStatus(&session, WKN_RESET_START, 0, 0);
+        WkWpaStatus(&session, WKN_RESET_END, failed, 4);
+        CHECK(WkWpaAdmit(&session) == WKN_WPA_RESETTING);
+        st = takeState();
+        CHECK((st & WKN_WPA_STATE_RESET_FAILED) && !(st & WKN_WPA_STATE_RESET_ENDED));
+        WkWpaReturned(&session, 0);
+        takeState();
+    }
     WkWpaResetBegun(&session);
     WkWpaResetEnded(&session, 0);
     st = takeState();

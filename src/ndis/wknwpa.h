@@ -172,7 +172,8 @@ unsigned long WkWpaNewEpoch(WKN_WPA_SESSION *s, WKN_WPA_REQ **failed);
 /* A received EAPOL frame, a status indication (its buffer, up to
  * WKN_WPA_MAX_STATUS kept), and the adapter's events. Media connect and
  * disconnect and the reset's start and end go into the latched state; every
- * other status is queued. */
+ * other status is queued. A reset's end whose buffer holds a 4-byte failure
+ * status is a failed reset. */
 void WkWpaFrame(WKN_WPA_SESSION *s, const unsigned char *frame, unsigned long length);
 void WkWpaStatus(WKN_WPA_SESSION *s, unsigned long status, const void *buffer, unsigned long length);
 void WkWpaWithdrawn(WKN_WPA_SESSION *s);
