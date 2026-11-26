@@ -22,7 +22,7 @@
 /* Also read by the user-mode controller, which needs no kernel types. */
 #define WH_WDM_MAJOR 1u
 #define WH_WDM_MINOR 0x10u
-#define WH_WDM_MINOR_OPTED 0x10u
+#define WH_WDM_MINOR_OPTED 0x20u
 
 #ifndef WH_LEVEL_CONSTANTS_ONLY
 #include "../kernel/wkcc.h"

@@ -793,7 +793,8 @@ static DWORD configuredWdmLevel(void)
 /* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
  * entry (design record 0006; the names and the wording are section 9's
  * drafts). It takes effect at the driver's next load. The host reports
- * 1.10; a higher value would not be honoured, so it is not written. A
+ * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
+ * so it is not written. A
  * library a hosted image imports has an entry of its own by its file name
  * without the extension (section 12); it is made here when the library is
  * in System32\Drivers and has none yet. */
@@ -1779,9 +1780,9 @@ static int usage(void)
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
-           "HOSTCTL level [NAME 1.0|1.10|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL level [NAME 1.0|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
            "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
-           "HOSTCTL maxlevel [wdm 1.0|1.10|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
+           "HOSTCTL maxlevel [wdm 1.0|1.10|1.20|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
     return 2;
 }
 

@@ -12,7 +12,7 @@ The wording is a draft for the maintainers. Setup offers an approximate WDM opti
 | `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0 | `IoIsWdmVersionAvailable` |
 | The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
 
-A part reports a version only once it supports it. WDM 1.20 and NDIS 5.1 are not reported by any part of this release, on NT not even with the approximate option ("The approximate WDM option on NT" below).
+A part reports a version only once it supports it. NDIS 5.1 is not reported by any part of this release, and WDM 1.20 only by the driver host with the approximate option on NT ("The approximate WDM option on NT" below).
 
 ## The setting
 
@@ -75,7 +75,7 @@ The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappin
 | Host start | WDM level the host implements | `WdmMaxLevel` 1.0 or 1.10 | `WdmMaxLevel` 1.20 |
 |---|---|---|---|
 | without the option (the default) | 1.10 | lowers to it | above what is implemented: ignored, and logged |
-| with the option | 1.20 once every name is exact or covered by the option; 1.10 in this release | lowers to it | 1.20: changes nothing; in this release ignored, and logged, as above |
+| with the option | 1.20 | lowers to it | 1.20: changes nothing |
 | with the option, not in force: `IgnoreLevels`, a `LevelsPending` mark found, or the mark not written | 1.10, the four names not supplied | ignored, with every level setting | ignored |
 
 - **The mark.** At every start with the option the host writes `LevelsPending` and makes sure it is on the disk before it tells any driver the level or binds the four names, and takes it away once its drivers are loaded and their devices started. Found at the next start, it means that start did not finish, and the option and the other level settings are ignored once. If the mark cannot be written, the option is not in force for that start.

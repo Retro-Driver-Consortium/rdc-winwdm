@@ -419,28 +419,51 @@ static void testOptIn(void)
     WH_LEVEL_VALUE none = {0, 0}, cap = {1, 0x120};
     unsigned why, notes, cn;
     int opted, ignore, written, flushed;
-    CHECK(WhLevelImplemented(0) == 0x110 && WhLevelImplemented(1) == 0x110);
+    /* Step 12 of record 0040: the opt-in reports 1.20, the default 1.10. */
+    CHECK(WH_WDM_MINOR == 0x10 && WH_WDM_MINOR_OPTED == 0x20);
+    CHECK(WhLevelImplemented(0) == 0x110 && WhLevelImplemented(1) == 0x120);
     for (ignore = 0; ignore < 2; ++ignore)
         for (written = 0; written < 2; ++written)
             for (flushed = 0; flushed < 2; ++flushed) {
                 opted = WhLevelOptIn(1, ignore, written, flushed);
                 CHECK(opted == (!ignore && written && flushed));
                 CHECK(!WhLevelOptIn(0, ignore, written, flushed));
+                /* Only a durable mark and no leftover one give 1.20; a
+                 * failed LevelsPending write or flush, or a mark found,
+                 * gives 1.10. */
+                CHECK(WhLevelImplemented(opted) == (opted ? 0x120u : 0x110u));
+                CHECK(WhLevelImplemented(WhLevelOptIn(0, ignore, written, flushed)) == 0x110);
             }
     CHECK(WhLevelNeedsMark(1, 0x110, 0x110));
     CHECK(WhLevelNeedsMark(1, 0x100, 0x110));
+    CHECK(WhLevelNeedsMark(1, 0x120, 0x120));
     CHECK(!WhLevelNeedsMark(0, 0x110, 0x110));
     CHECK(WhLevelNeedsMark(0, 0x100, 0x110));
+    /* Without the opt-in a cap of 1.20 is above what is implemented. */
     CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(0), cap, 0, &why, &notes, &cn) == 0x110);
     CHECK(cn == WKVC_NOTE_ABOVE);
-    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x110);
-    CHECK(cn == WKVC_NOTE_ABOVE);
+    /* With it 1.20 is reported, and WdmMaxLevel still only lowers. */
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x120);
+    CHECK(!(cn & WKVC_NOTE_ABOVE) && !(cn & WKVC_NOTE_LOWERED));
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), none, 0, &why, &notes, &cn) == 0x120 && !cn);
     cap.Value = 0x110;
-    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x110 && !cn);
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x110);
+    CHECK(cn == WKVC_NOTE_LOWERED);
     cap.Value = 0x100;
     CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 0, &why, &notes, &cn) == 0x100);
     CHECK(cn == WKVC_NOTE_LOWERED);
-    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(1), cap, 1, &why, &notes, &cn) == 0x110);
+    /* An image's own 1.10 lowers the opted 1.20; its 1.20 is taken. */
+    {
+        WH_LEVEL_VALUE own110 = {1, 0x110}, own120 = {1, 0x120};
+        CHECK(WhLevelChooseCapped(own110, none, WhLevelImplemented(1), none, 0, &why, &notes, &cn) == 0x110);
+        CHECK(WhLevelChooseCapped(own120, none, WhLevelImplemented(1), none, 0, &why, &notes, &cn) == 0x120 && !notes);
+        CHECK(WhLevelChooseCapped(own120, none, WhLevelImplemented(0), none, 0, &why, &notes, &cn) == 0x110 &&
+              notes == WH_NOTE_NOT_RAISED);
+    }
+    /* A start whose levels are ignored (a mark found) never opts in, so
+     * the cap is ignored at 1.10. */
+    CHECK(WhLevelChooseCapped(none, none, WhLevelImplemented(WhLevelOptIn(1, 1, 1, 1)), cap, 1, &why, &notes, &cn) ==
+          0x110);
 }
 
 int main(void)
