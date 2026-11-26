@@ -24,7 +24,9 @@ Run from src/, as make check runs it. The checks:
    desktop.nsi's NDIS section and build_gui.py's staging name the same
    files; desktop.nsi writes the host under a staged name and moves it with
    Rename to the system's DRIVERS folder on NT and beside WINWDM.386 on
-   Windows 95;
+   Windows 95, and on Windows 2000 writes the NDIS 5.1 loader stubs
+   WKN51.SYS and WKN51U.SYS under staged names and moves them to the
+   system's DRIVERS folder (record 0044, question 466);
    its uninstaller and its NdisCleanup delete by name every file its NDIS
    section packs.
 
@@ -228,13 +230,24 @@ def check_installers(t, fail):
     section = nsi_block(t["nsi"], 'Section /o "NDIS layer', "SectionEnd")
     cleanup = nsi_block(t["nsi"], "Function NdisCleanup", "FunctionEnd")
     uninstall = nsi_block(t["nsi"], 'Section "Uninstall"', "SectionEnd")
-    uninstall = nsi_block(uninstall, "!ifdef WITH_NDIS", "!endif")
+    uninstall = nsi_block(uninstall, "; The optional NDIS layer", "!endif")
+    w2k = nsi_block(section, "File /oname=WKN51.TMP", "${ElseIf}")
     nt = nsi_block(section, "File /oname=OEMSETUP.INF", "${Else}")
     w95 = nsi_block(section, "File /oname=WKNDIS95.INF", "${EndIf}")
+    if packed(w2k) != {"WKN51.TMP", "WKN51U.TMP"}:
+        fail("desktop.nsi: packs %s on Windows 2000" % sorted(packed(w2k)))
     if packed(nt) != NT_FOLDER | {"WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on NT" % sorted(packed(nt)))
     if packed(w95) != {"WKNDIS95.INF", "WKNDIS95.SYS", "WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on Windows 95" % sorted(packed(w95)))
+    if 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"' not in w2k:
+        fail("desktop.nsi: the Windows 2000 stub WKN51.SYS is not moved to System32\\Drivers")
+    if 'Rename "$INSTDIR\\NDIS\\WKN51U.TMP" "$SYSDIR\\drivers\\WKN51U.SYS"' not in w2k:
+        fail("desktop.nsi: the Windows 2000 stub WKN51U.SYS is not moved to System32\\Drivers")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not delete the 2000 stub WKN51.SYS")
+    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in uninstall:
+        fail("desktop.nsi: the uninstaller does not delete the 2000 stub WKN51U.SYS")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"' not in nt:
         fail("desktop.nsi: the NT host is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$INSTDIR\\WKNDIS.SYS"' not in w95:
@@ -295,6 +308,10 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
+    ("a 2000 stub dropped", "nsi", '    File /oname=WKN51U.TMP "../build/WKN51U.SYS"\r\n', ""),
+    ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
+    ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
+    ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
 )
 
 
