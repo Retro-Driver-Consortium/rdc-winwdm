@@ -3,7 +3,7 @@ Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
 time (both word sizes), the Win32 programs HOSTCTL.EXE, LOADTEST.EXE,
-GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE, WAVETEST.EXE and WDMWAVE.DLL, the
+GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the
 Win16 program
 W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
 build/WIN3 and the Win32 programs of build/NT3.
@@ -23,7 +23,7 @@ installer/kits.py).
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     STRMTEST.EXE                            built here
-    KITCHK.EXE WAVETEST.EXE WDMWAVE.DLL     built here
+    KITCHK.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
     W16CHECK.EXE                            built here (Win16)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
     QAAGENT RTTEST                          (gui.mk's other Win32 programs)
@@ -193,6 +193,14 @@ class W32:
             self.cc(name, source.replace('/', os.sep), obj, flags)
             (self.link_con if console else self.link_win)(name, exe, [obj], [lib] + libs)
             built.append(exe)
+        objs = []
+        for stem in ('wpadet_main', 'wpadet'):
+            obj = os.path.join(self.out, stem + '.obj')
+            self.cc(stem, os.path.join('wpa', stem + '.c'), obj, ['-wx', '-we'])
+            objs.append(obj)
+        exe = os.path.join(self.out, 'WPADET.EXE')
+        self.link_con('WPADET', exe, objs, [lib])
+        built.append(exe)
         # WDMWAVE.DLL, by gui.mk's rule: its link file, then the PE checksum
         obj = os.path.join(self.out, 'wdmwave.obj')
         dll = os.path.join(self.out, 'WDMWAVE.DLL')
