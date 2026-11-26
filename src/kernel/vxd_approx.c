@@ -45,13 +45,15 @@ const WK_EXPORT WkApproximateExports[] = {
 
 /* The loader's lookup in the table above, only with the option (record
  * 0042, section 3.4): NULL without it, and NULL for a name not there. */
+static char approxLower(char c) { return (char)(c >= 'A' && c <= 'Z' ? c + 32 : c); }
 PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name)
 {
     const WK_EXPORT *x;
     for (x = optedIn ? WkApproximateExports : NULL; x && x->Name; ++x) {
         const char *a = x->Name, *b = name;
-        while (*a && *a == *b) { ++a; ++b; }
-        if (*a == *b) return x->Address;
+        /* ASCII case folded, as the loader matches every kernel name. */
+        while (*a && approxLower(*a) == approxLower(*b)) { ++a; ++b; }
+        if (approxLower(*a) == approxLower(*b)) return x->Address;
     }
     return NULL;
 }

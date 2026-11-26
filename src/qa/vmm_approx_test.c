@@ -45,6 +45,9 @@ int main(void)
      * three approximations only with the option. */
     CHECK(WkLoaderLookupTables(tables, FALSE, "KeStageTwo") == (PVOID)stage2Name);
     CHECK(WkLoaderLookupTables(tables, TRUE, "KeStageTwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "kestagetwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "exsystemtimetolocaltime") != NULL);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeStageTwoX") == NULL);
     CHECK(WkLoaderLookupTables(tables, FALSE, "ExSystemTimeToLocalTime") == NULL);
     CHECK(WkLoaderLookupTables(tables, FALSE, "ExIsProcessorFeaturePresent") == NULL);
     CHECK(WkLoaderLookupTables(tables, TRUE, "KeNone") == NULL);

@@ -861,6 +861,13 @@ def selftest():
         _expect(t.check(), "WK_WDM_IMPLEMENTED_OPTED states 1.20, with rows not ready: IoThree")
         t.state_rows(IoThree=["partial", "0040", "option", "exact", "0040", ""])
         assert t.check() == [], t.check()
+        # The default constant at 1.20 is held to exact rows alone: an option
+        # row does not let it pass.
+        t.levels["WK_WDM_IMPLEMENTED"] = "0x120u"
+        t.write_tree()
+        _expect(t.check(), "WK_WDM_IMPLEMENTED states 1.20", "IoThree")
+        t.levels["WK_WDM_IMPLEMENTED"] = "0x100u"
+        t.write_tree()
         t.state_rows()
         # An exact host name the systems supply and no host table has passes;
         # one release's evidence taken away fails.

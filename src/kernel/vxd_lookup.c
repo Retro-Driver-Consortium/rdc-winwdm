@@ -10,10 +10,13 @@
  */
 #include "vxd_host.h"
 
+/* The loader's comparison (vxd_loader.c's same): ASCII case folded, as the
+ * stage-2 names have always been matched. */
+static char lookupLower(char c) { return (char)(c >= 'A' && c <= 'Z' ? c + 32 : c); }
 static int lookupSame(const char *a, const char *b)
 {
-    while (*a && *a == *b) { ++a; ++b; }
-    return *a == *b;
+    while (*a && lookupLower(*a) == lookupLower(*b)) { ++a; ++b; }
+    return lookupLower(*a) == lookupLower(*b);
 }
 
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name)

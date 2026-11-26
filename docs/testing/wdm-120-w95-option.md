@@ -19,14 +19,14 @@ What step 1 of design record 0042 built (section 3, the option on Windows 95), w
 - `vercap_test`: `WkVerCapOptInIni`'s forms: NULL, `0`, `1`, and the ignored texts, each with its note.
 - `vmm_plat31_test`: the entry `1`, absent, `0` and other text on Windows 95 and on Windows 3.x (the last two ignored and logged); `WkPlat31WdmImplemented` both ways; `WkPlat31ApproximateTable` both ways; `WdmMaxLevel` 1.20, 1.10 and 1.0 with and without the option.
 - `vmm_hio_test`: `WkIoSetReportedLevel` clamps to the level implemented for the start, which its caller gives (`WkPlat31WdmImplemented` of the option): 1.20 asked without the option gives 1.0, and with it 1.10 and 1.20 pass.
-- `vmm_approx_test`: the loader's lookup `WkLoaderLookupTables` over stand-in stage-2 tables: a stage-2 name either way, the approximations only with the option; `WkApproximateLookup` answers nothing without the option; with it the three names, each called through the address returned: the time conversions the identity, the processor features from the gathered leaves and CR4, gathered once.
+- `vmm_approx_test`: the loader's lookup `WkLoaderLookupTables` over stand-in stage-2 tables: a stage-2 name either way and in any case, the approximations only with the option; `WkApproximateLookup` answers nothing without the option; with it the three names, each called through the address returned: the time conversions the identity, the processor features from the gathered leaves and CR4, gathered once.
 - `wdmcpu_test`: each `PF_` feature over a fake CPUID/CR4 info; the SSE forms and PAE by CR4, 3DNow by the extended leaf, the errata always false, a NULL info.
 - `wdm_level_surface.py` selftest: the opted VMM constant passing with option rows and failing with a row unmarked and when an approximation name is taken out of the table.
 - `nsis_option_test.py` and `tests/test-check-nsis.py`: the section's code writing the `SYSTEM.INI` entry, the compiled reader holding the write to the section, and the uninstaller's removal under the kit's record and before the key.
 
 ## 3. Altered copies
 
-Each is a copy of `src` (and `tests` for the last two) with one change, its one test run under a 60 s bound; caught when the run fails. 16 of 16 caught (rows 9 and 10 run again on the source check as it now stands). Rows 6 to 8 were caught by the self-test's own checks; the installer's rows by `tests/test-check-nsis.py`, which holds `check_nsis.py`'s source checks.
+Each is a copy of `src` (and `tests` for the last two) with one change, its one test run under a 60 s bound; caught when the run fails. 17 of 17 caught; rows 6 to 8 were run again with the self-test as `make check` runs it, each failing on the gate's own expectation (the default constant at 1.20 with an option row is now one of them) (rows 9 and 10 run again on the source check as it now stands). Rows 6 to 8 were caught by the self-test's own checks; the installer's rows by `tests/test-check-nsis.py`, which holds `check_nsis.py`'s source checks.
 
 | # | test | alteration | Caught |
 |---|---|---|---|
@@ -46,6 +46,7 @@ Each is a copy of `src` (and `tests` for the last two) with one change, its one 
 | 14 | tests/test-check-nsis.py | the INI write's Windows 95 block not checked | check |
 | 15 | vmm_approx_test | the loader's lookup without the approximations | check |
 | 16 | tests/test-check-nsis.py | the INI write in the Else arm taken | check |
+| 17 | vmm_approx_test | the loader's lookup without its case folding | check |
 
 ## 4. Not run, and owed
 
