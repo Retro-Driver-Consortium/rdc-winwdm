@@ -101,7 +101,7 @@ python tests/test-check-nsis.py
 - The Linux build was not read: neither the script as it stands under the Linux `makensis`, nor the check's branch for Linux, was run. Question 239's decision (a) leaves the paths as they are until that reading is made; the Windows check rewrites only a scratch copy.
 - The patched i386 NSIS build `README.md` describes was not used (stock stubs and plugins, as in section 1).
 - Not read: any run of the installer or the uninstaller in a guest; the components page as shown and the NDIS box's off-by-default state; `/NDIS`; the NDIS section's branches for NT and Windows 95 and its messages; `.onInstFailed` and the rollback; the uninstaller; what the systems' network setup does with the INFs.
-- The WPA supplicant component (task 6.9) is not in either build; under the maintainers' scope it is release 2, and the installer is to offer it only with the NDIS component when it lands.
+- The WPA supplicant component (task 6.9) has since been added. Section 6 describes its current host check; it was not part of the two earlier builds above.
 
 ## 6. WPA component: current host check
 
@@ -114,13 +114,8 @@ checks all four outputs' payloads by the same reader as the earlier
 checks. Earlier sections describe the earlier scripts, not a compile of
 these additions.
 
-Ran `python3 src/build/run_local.py tests/test-check-nsis.py`: final line
-`OK`, seven tests, exit 0. Ran
-`python3 src/build/run_local.py src/installer/check_nsis.py --dummy`: final
-line `check_nsis: 4 fault(s)`, exit 1. Each of its four variants reported
-`makensis is not installed or not on PATH` with compiler exit 127. NSIS was
-not installed, so no compile was performed. The self-tests used a stub
-compiler. `wpa-installer.md` gives the full exact compiler-check output,
-the local temporary-folder helper, other commands and their outputs, and
-what still could not run. No installer or uninstaller was read in a guest;
+The current commands and their outputs are recorded in `wpa-installer.md`.
+The installer self-tests use a stub compiler. NSIS compiles were not run:
+`check_nsis.py --dummy` reported `makensis is not installed or not on PATH`
+for all four variants. No installer or uninstaller was read in a guest;
 record 0036 R10 still owes that reading.

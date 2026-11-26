@@ -23,14 +23,18 @@ Function .onInit
   ; Refuse before writing anything, including on an unattended run.
   ${If} ${IsNT}
     ReadRegStr $0 HKLM "Software\Microsoft\Windows NT\CurrentVersion" "CurrentVersion"
-    StrCmp $0 "3.1" supported
-    StrCmp $0 "3.10" supported
-    StrCmp $0 "3.5" supported
-    StrCmp $0 "3.50" supported
-    StrCmp $0 "3.51" supported
+    StrCmp $0 "3.1" nt3
+    StrCmp $0 "3.10" nt3
+    StrCmp $0 "3.5" nt3
+    StrCmp $0 "3.50" nt3
+    StrCmp $0 "3.51" nt3
     StrCmp $0 "4.0" supported
     MessageBox MB_OK|MB_ICONSTOP \
-      "This setup needs NT 3.1 to 4.0. Windows 2000 and XP need another setup." /SD IDOK
+      "This setup needs NT 4.0. Windows 2000 and XP need another setup." /SD IDOK
+    Goto refuse
+  nt3:
+    MessageBox MB_OK|MB_ICONSTOP \
+      "The NT 3.x wizard's supplicant component is a later step." /SD IDOK
     Goto refuse
   ${ElseIfNot} ${IsWin95}
     MessageBox MB_OK|MB_ICONSTOP \
@@ -105,11 +109,11 @@ Section "Supplicant"
   ${If} ${IsNT}
     File "../build/WKWPASVC.EXE"
     IfErrors failed
-    StrCpy $Registered 1
     ExecWait '"$INSTDIR\NDIS\WKWPASVC.EXE" reg' $0
     IfErrors failed
     StrCmp $0 0 +2
       Goto failed
+    StrCpy $Registered 1
   ${Else}
     WriteRegStr HKLM "${SAVED}" "" ""
     WriteRegStr HKLM "${RUN}" "WINWDM WPA" '"$INSTDIR\NDIS\WKWPA.EXE" /background'
@@ -156,6 +160,7 @@ Function ${prefix}Cleanup
   StrCpy $Started ""
   Return
   keep:
+    StrCpy $Started ""
     MessageBox MB_OK|MB_ICONSTOP \
       "The WPA service could not be removed. Retry its uninstaller." /SD IDOK
     SetErrorLevel 2

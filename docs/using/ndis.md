@@ -64,13 +64,17 @@ Remove the WINWDM network adapters in the network settings first (NT: Control Pa
 
 ## WPA supplicant (draft wording)
 
-On Windows 95 and NT 3.1 to 4.0, a kit built with the supplicant offers
+On Windows 95 and NT 4.0, a kit built with the supplicant offers
 "WPA and WPA2 for Wi-Fi (optional)" below the NDIS box. It starts unticked
 and needs NDIS selected. The driver search changes only its description;
 a match is advice, not proof that an adapter supports WPA. You can tick it
 for an adapter you will add later. For an unattended installation, use
 `/S /NDIS /WPA`. `/WPA` without selected or installed NDIS is refused
 before installation. Omitting `/WPA` installs no supplicant.
+
+The supplicant setup refuses NT 3.1, 3.5 and 3.51 for now: the NT 3.x
+wizard writes no `WdmKit` uninstall key for it to find. The NT 3.x wizard's
+supplicant component is a later step.
 
 To add it to an installed kit with NDIS, run `WPA\SETUP.EXE` from the kit's
 installation files (`/S` for silence). It finds the installed kit from its

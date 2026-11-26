@@ -281,6 +281,9 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   IfErrors wpa_failed
   StrCmp $0 0 wpa_done
   wpa_failed:
+    SetOutPath "$INSTDIR"
+    Delete /REBOOTOK "$INSTDIR\WPA\SETUP.EXE"
+    RMDir /REBOOTOK "$INSTDIR\WPA"
     MessageBox MB_OK|MB_ICONSTOP \
       "WPA setup failed. WDM and the installed NDIS layer were kept." /SD IDOK
     SetErrorLevel 2
@@ -350,8 +353,9 @@ Function WpaClassValues
   Push $5
   StrCpy $0 0
   values:
+    ClearErrors
     EnumRegValue $1 HKLM "$6" $0
-    StrCmp $1 "" done
+    IfErrors done
     IntOp $0 $0 + 1
     ReadRegStr $2 HKLM "$6" "$1"
     StrCpy $3 ""
@@ -371,6 +375,8 @@ Function WpaClassValues
     StrCmp $1 ".sys" 0 next
     ${GetFileName} "$3" $1
     StrCpy $WpaFolder "$SYSDIR\drivers\$1"
+    Call WpaProbe
+    StrCpy $WpaFolder "$SYSDIR\$1"
     Call WpaProbe
   next:
     StrCpy $3 ""
@@ -429,8 +435,11 @@ Function WpaDetect
     FindFirst $0 $1 "$2\NDIS\*.*"
   files:
     StrCmp $1 "" finished
+    StrCmp $1 "WKWPA.EXE" next_file
+    StrCmp $1 "WKWPASVC.EXE" next_file
     StrCpy $WpaFolder "$2\NDIS\$1"
     Call WpaProbe
+  next_file:
     FindNext $0 $1
     Goto files
   finished:
@@ -445,6 +454,7 @@ Function NdisCleanup
   ; Take back only the NDIS files; the WDM component stays as installed. The
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
+!ifdef WITH_WPA
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
     ClearErrors
     ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
@@ -453,6 +463,10 @@ Function NdisCleanup
     wpa_keep:
       Abort "The supplicant could not be removed. NDIS files were retained."
   wpa_removed:
+  Delete "$INSTDIR\WPA\UNINST.EXE"
+  Delete "$INSTDIR\WPA\SETUP.EXE"
+  RMDir "$INSTDIR\WPA"
+!endif
   ${If} $NdisHostWritten == "1"
     ${If} ${IsNT}
       Delete "$SYSDIR\drivers\WKNDIS.SYS"
@@ -486,6 +500,7 @@ Function NdisOption
 FunctionEnd
 !endif
 Section "Uninstall"
+!ifdef WITH_WPA
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
     ClearErrors
     ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
@@ -495,6 +510,10 @@ Section "Uninstall"
       SetErrorLevel 2
       Abort "The supplicant could not be removed. The kit was retained."
   wpa_removed:
+  Delete "$INSTDIR\WPA\UNINST.EXE"
+  Delete "$INSTDIR\WPA\SETUP.EXE"
+  RMDir "$INSTDIR\WPA"
+!endif
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
   close_info:
     FindWindow $0 "WINWDM Info" "WINWDM Info"
