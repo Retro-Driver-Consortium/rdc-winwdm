@@ -140,6 +140,25 @@ int main(void)
         wide("a b,c\\d", b);
         CHECK(WkPnpDevnodeId(a, b, out, sizeof(out)) && !strcmp(out, "USB\\VID_0627&PID_0001\\A_B_C_D"));
         CHECK(!WkPnpDevnodeId(a, b, out, 10));
+        /* A child's: the three UHCI companions of an ICH9 each give a root
+         * hub with instance id 0, unique among its siblings only; each is
+         * qualified with its controller's devnode id, so CONFIGMG gets
+         * three ids, not one id three times (Create_DevNode 10). */
+        CHECK(WkPnpIdHash("A") == 0xc40bf6ccUL);
+        CHECK(WkPnpIdHash("pci\\ven_8086") == WkPnpIdHash("PCI\\VEN_8086"));
+        wide("USB\\RDCUUHCI_ROOT_HUB", a);
+        wide("0", b);
+        CHECK(WkPnpChildDevnodeId(a, b, "PCI\\VEN_8086&DEV_2934\\BUS_00&DEV_1D&FUNC_00", out, sizeof(out))
+              && !strcmp(out, "USB\\RDCUUHCI_ROOT_HUB\\1EE63734&0"));
+        CHECK(WkPnpChildDevnodeId(a, b, "PCI\\VEN_8086&DEV_2935\\BUS_00&DEV_1D&FUNC_01", out, sizeof(out))
+              && !strcmp(out, "USB\\RDCUUHCI_ROOT_HUB\\06387270&0"));
+        /* unique on the machine (a device's serial number): as it is */
+        CHECK(WkPnpChildDevnodeId(a, b, NULL, out, sizeof(out)) && !strcmp(out, "USB\\RDCUUHCI_ROOT_HUB\\0"));
+        /* the prefix counts toward the room: 21 + 1 + 9 + 1 characters, NUL included 33 */
+        CHECK(!WkPnpChildDevnodeId(a, b, "X", out, 32));
+        CHECK(WkPnpChildDevnodeId(a, b, "X", out, 33) && strlen(out) == 32);
+        wide("a\\b", b);
+        CHECK(WkPnpChildDevnodeId(a, b, "A", out, sizeof(out)) && !strcmp(out, "USB\\RDCUUHCI_ROOT_HUB\\C40BF6CC&A_B"));
         memcpy(m, (WCHAR[]){ 'U','S','B','\\','A',0,'U','S','B','\\','B',0,0 }, 13 * sizeof(WCHAR));
         CHECK(WkPnpMultiLength(m) == 13);
         CHECK(WkPnpMultiToComma(m, out, sizeof(out)) && !strcmp(out, "USB\\A,USB\\B"));

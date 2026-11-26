@@ -956,7 +956,12 @@ static VOID newChild(WK_NODE *parent, PDEVICE_OBJECT pdo)
     node->Description = queryText(node);
     queryCapabilities(node);
     if (!node->IdInstance) node->IdInstance = widen("0");
-    if (!node->IdDevice || !WkPnpDevnodeId(node->IdDevice, node->IdInstance, node->DeviceId, sizeof(node->DeviceId))) {
+    /* An instance id unique only among its siblings is qualified with the
+     * parent, as NT's PnP manager and WDMHOST.SYS do: CONFIGMG keeps one
+     * devnode per id, and two controllers' root hubs both answer 0. */
+    if (!node->IdDevice || !WkPnpChildDevnodeId(node->IdDevice, node->IdInstance,
+            (node->HaveCaps && node->Capabilities.UniqueID) ? NULL : parent->DeviceId,
+            node->DeviceId, sizeof(node->DeviceId))) {
         plog("child of %s gave no device id", parent->DeviceId);
         node->DeviceId[0] = 0;
         return;

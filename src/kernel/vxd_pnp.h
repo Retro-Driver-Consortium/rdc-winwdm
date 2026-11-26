@@ -37,6 +37,22 @@ ULONG WkPnpPciIds(const UCHAR *config, BOOLEAN hardware, PWSTR buffer, ULONG cha
  * FALSE when it does not fit. */
 BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes);
 
+/* The 32-bit FNV-1a hash of a devnode id, its letters taken upper case, as
+ * WDMHOST.SYS's WhKeyHash takes a key's (src/host/htree.c). */
+ULONG WkPnpIdHash(const char *text);
+
+/* A hosted child's devnode id. A child whose instance id is unique only
+ * among its siblings (its capabilities' UniqueID FALSE, or no answer to
+ * IRP_MN_QUERY_CAPABILITIES) is named with parentId, its parent's devnode
+ * id: the instance id is qualified as HHHHHHHH&INSTANCE, HHHHHHHH the
+ * parent's WkPnpIdHash in hexadecimal, as Windows 2000 qualifies such an
+ * id with its parent and WDMHOST.SYS folds the parent's key into the
+ * child's (src/host/hbus.c, childKey); so the root hubs of two controllers
+ * of one driver, each answering instance id 0, are two devnodes. parentId
+ * NULL: the id of WkPnpDevnodeId, for a child whose instance id is unique
+ * on the machine. FALSE when it does not fit. */
+BOOLEAN WkPnpChildDevnodeId(PCWSTR deviceId, PCWSTR instanceId, const char *parentId, PSTR out, ULONG bytes);
+
 /* A REG_MULTI_SZ as Windows 95's comma-separated HardwareID value. */
 BOOLEAN WkPnpMultiToComma(PCWSTR multi, PSTR out, ULONG bytes);
 
