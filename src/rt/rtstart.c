@@ -18,22 +18,13 @@
 #if defined(WK_GUI)
 int PASCAL WinMain(HINSTANCE, HINSTANCE, LPSTR, int);
 
-/* The command line after the program's name and the blanks after it. */
-static char *arguments(char *c)
-{
-    if (*c == '"') { for (++c; *c && *c != '"'; ++c) ; if (*c) ++c; }
-    else while (*c && *c != ' ' && *c != '\t') ++c;
-    while (*c == ' ' || *c == '\t') ++c;
-    return c;
-}
-
 /* The entry point of a windowed program. The show command is SW_SHOWNORMAL:
  * Windows takes the one its launcher gave in the process's start-up
  * information in place of it at the program's first ShowWindow, so no
  * GetStartupInfoA (an import the programs did not have) is needed. */
 void _wstart(void)
 {
-    ExitProcess((UINT)WinMain(GetModuleHandleA(NULL), NULL, arguments(GetCommandLineA()), SW_SHOWNORMAL));
+    ExitProcess((UINT)WinMain(GetModuleHandleA(NULL), NULL, WkCmdTail(GetCommandLineA()), SW_SHOWNORMAL));
 }
 
 #elif defined(WK_CONSOLE)

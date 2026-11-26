@@ -57,3 +57,17 @@ int WkSplitArgs(const char *c, char **argv, char *text)
     if (argv) argv[argc] = NULL;
     return argc;
 }
+
+/* The windowed start-up's command line for WinMain: what follows the
+ * program's name and the blanks after it, untouched. The name is found by
+ * argv[0]'s rule above, so that a path with a quoted part anywhere in it
+ * (a quoted folder, then \SETUP.EXE) ends where WkSplitArgs ends it. */
+char *WkCmdTail(char *c)
+{
+    int quoted = 0;
+    while (*c == ' ' || *c == '\t') ++c;
+    for (; *c && (quoted || (*c != ' ' && *c != '\t')); ++c)
+        if (*c == '"') quoted = !quoted;
+    while (*c == ' ' || *c == '\t') ++c;
+    return c;
+}
