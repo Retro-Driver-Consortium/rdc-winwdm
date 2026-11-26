@@ -1,4 +1,5 @@
-"""The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
+"""The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2),
+and the per-name native table of design record 0041.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -20,19 +21,51 @@ The module is compared case-insensitively, by its name without the
 extension for the 2000 lists. For each system it prints the number of the
 surface's pairs that system lacks.
 
+The operation "table" also reads src/qa/native_kinds.csv, the tracked
+analysis of record 0041: for each pair at least one system lacks, its kind
+(portable, system-object, hard), the system names it is written over
+("Over", ntoskrnl.exe unless written hal:Name), the tree file whose code
+serves it ("Tree") and the state planned on each of 98 FE, 98 SE, ME and
+2000 (exact, partial, none, or "-" where that system has the name; for
+2000, "-" only where all four builds have it), with a line of why. It
+checks that the kinds cover exactly the absent pairs, that each "-" stands
+where the system has the name and only there, that a row supplies nothing
+exactly when its Tree is "-", and that every Over name is a pair all seven
+systems have (the supplement's import set, record 0041, section 3), then
+writes docs/testing/wdm-120-surface/native.csv and prints the counts by
+kind and state for each system. The operation "verify", which needs no
+catalog, checks that the tracked native.csv agrees with the kinds table.
+
 Usage, from src/:
   python3 qa/native_surface.py --catalog9x WDM9X.CSV --catalog2k DIR [--surface CSV]
+  python3 qa/native_surface.py table --catalog9x WDM9X.CSV --catalog2k DIR [--surface CSV] [--kinds CSV] [--out CSV]
+  python3 qa/native_surface.py verify [--kinds CSV] [--native CSV]
   python3 qa/native_surface.py selftest      (or --self-test)
 """
 import argparse
 import csv
+import io
 import os
 import sys
 
 SYSTEMS_9X = ("98 FE", "98 SE", "ME")
 BUILDS_2K = ("w2k-rtm", "w2k-sp1", "w2k-sp3", "w2k-sp4")
+COLUMNS_2K = ("2000 RTM", "2000 SP1", "2000 SP3", "2000 SP4")
+FAMILIES = ("98 FE", "98 SE", "ME", "2000")
+KINDS = ("portable", "system-object", "hard")
+STATES = ("exact", "partial", "none")
 HERE = os.path.dirname(os.path.abspath(__file__))
-SURFACE = os.path.join(HERE, "..", "..", "docs", "testing", "wdm-120-surface", "wdm120-surface.csv")
+SURFACE_DIR = os.path.join(HERE, "..", "..", "docs", "testing", "wdm-120-surface")
+SURFACE = os.path.join(SURFACE_DIR, "wdm120-surface.csv")
+NATIVE = os.path.join(SURFACE_DIR, "native.csv")
+KINDS_CSV = os.path.join(HERE, "native_kinds.csv")
+KIND_COLUMNS = ["Module", "Name", "Kind", "Over", "Tree"] + list(FAMILIES) + ["Why"]
+NATIVE_COLUMNS = (["Module", "Name"] + list(SYSTEMS_9X) + list(COLUMNS_2K) + ["Kind", "Over", "Tree"]
+                  + ["State " + f for f in FAMILIES] + ["Why"])
+
+
+class TableError(Exception):
+    pass
 
 
 def stem(module):
@@ -42,6 +75,12 @@ def stem(module):
 def read_surface(path):
     with open(path, newline="", encoding="ascii") as f:
         return [(r["Module"].lower(), r["Name"]) for r in csv.DictReader(f)]
+
+
+def read_surface_named(path):
+    """[(module as written, name)]"""
+    with open(path, newline="", encoding="ascii") as f:
+        return [(r["Module"], r["Name"]) for r in csv.DictReader(f)]
 
 
 def read_9x(path):
@@ -88,6 +127,261 @@ def report(surface, have9x, have2k):
     return lines
 
 
+# ---------------------------------------------------------------------------
+# The per-name native table (design record 0041)
+# ---------------------------------------------------------------------------
+
+def read_kinds(path):
+    with open(path, newline="", encoding="ascii") as f:
+        rd = csv.DictReader(f)
+        if rd.fieldnames != KIND_COLUMNS:
+            raise TableError("%s: columns %r, wanted %r" % (path, rd.fieldnames, KIND_COLUMNS))
+        rows = {}
+        for r in rd:
+            key = (r["Module"].lower(), r["Name"])
+            if key in rows:
+                raise TableError("kinds: %s %s twice" % key)
+            rows[key] = r
+    return rows
+
+
+def over_pair(token):
+    """An Over name as (module, name): hal:Name under hal.dll, else ntoskrnl.exe."""
+    if token.startswith("hal:"):
+        return ("hal.dll", token[4:])
+    return ("ntoskrnl.exe", token)
+
+
+def presence(surface, have9x, have2k):
+    """{(module lower, name): {column: True if present}} for every surface pair."""
+    out = {}
+    for m, n in surface:
+        p = {}
+        for s in SYSTEMS_9X:
+            p[s] = (m.lower(), n) in have9x[s]
+        for b, c in zip(BUILDS_2K, COLUMNS_2K):
+            p[c] = (stem(m), n) in have2k[b]
+        out[(m.lower(), n)] = p
+    return out
+
+
+def family_present(p):
+    """{family: True if the system has the name}; 2000 only where all four builds do."""
+    f = {s: p[s] for s in SYSTEMS_9X}
+    f["2000"] = all(p[c] for c in COLUMNS_2K)
+    return f
+
+
+def check_row(key, k, fam):
+    """The rules each kinds row is held to, given which families have the name."""
+    where = "%s %s" % key
+    if k["Kind"] not in KINDS:
+        raise TableError("%s: kind %r" % (where, k["Kind"]))
+    supplied = False
+    for f in FAMILIES:
+        v = k[f]
+        if fam[f]:
+            if v != "-":
+                raise TableError("%s: %s has the name, state %r should be -" % (where, f, v))
+        else:
+            if v not in STATES:
+                raise TableError("%s: %s lacks the name, state %r" % (where, f, v))
+            supplied = supplied or v != "none"
+    if supplied == (k["Tree"] == "-"):
+        raise TableError("%s: Tree %r with %s" % (where, k["Tree"], "a name supplied" if supplied else "nothing supplied"))
+    if not k["Why"].strip():
+        raise TableError("%s: no why" % where)
+
+
+def build_table(surface_named, have9x, have2k, kinds):
+    """The rows of native.csv, and the counts {family: {(kind, state): n}}."""
+    surface = [(m.lower(), n) for m, n in surface_named]
+    pres = presence(surface, have9x, have2k)
+    common = set()
+    for m, n in set(pres) | set(over_pair(t) for k in kinds.values() for t in k["Over"].split() if t != "-"):
+        p9 = all((m, n) in have9x[s] for s in SYSTEMS_9X)
+        p2 = all((stem(m), n) in have2k[b] for b in BUILDS_2K)
+        if p9 and p2:
+            common.add((m, n))
+    rows, seen = [], set()
+    counts = {f: {} for f in FAMILIES}
+    for m, n in surface_named:
+        key = (m.lower(), n)
+        p = pres[key]
+        if all(p.values()):
+            continue
+        if key not in kinds:
+            raise TableError("kinds: no row for %s %s, which a system lacks" % key)
+        k = kinds[key]
+        seen.add(key)
+        fam = family_present(p)
+        check_row(key, k, fam)
+        for t in k["Over"].split():
+            if t == "-":
+                continue
+            if over_pair(t) not in common:
+                raise TableError("%s %s: Over name %s is not a pair all seven systems have" % (key + (t,)))
+        for f in FAMILIES:
+            if not fam[f]:
+                c = counts[f]
+                c[(k["Kind"], k[f])] = c.get((k["Kind"], k[f]), 0) + 1
+        rows.append([m, n] + ["present" if p[s] else "absent" for s in SYSTEMS_9X]
+                    + ["present" if p[c] else "absent" for c in COLUMNS_2K]
+                    + [k["Kind"], k["Over"], k["Tree"]] + [k[f] for f in FAMILIES] + [k["Why"]])
+    extra = sorted(set(kinds) - seen)
+    if extra:
+        raise TableError("kinds: rows for pairs every system has or not in the surface: %s" % ", ".join("%s %s" % e for e in extra))
+    return rows, counts
+
+
+def write_csv(path, header, rows):
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(header)
+    w.writerows(rows)
+    with open(path, "w", newline="", encoding="ascii") as f:
+        f.write(buf.getvalue())
+
+
+def count_lines(rows, counts):
+    lines = ["rows %d" % len(rows)]
+    for f in FAMILIES:
+        c = counts[f]
+        lines.append("%s absent %d: " % (f, sum(c.values())) + ", ".join(
+            "%s %s %d" % (kd, st, c[(kd, st)]) for kd in KINDS for st in STATES if c.get((kd, st))))
+    return lines
+
+
+def verify(kinds_path, native_path):
+    """native.csv as the kinds table and its own presence columns make it."""
+    kinds = read_kinds(kinds_path)
+    with open(native_path, newline="", encoding="ascii") as f:
+        rd = csv.DictReader(f)
+        if rd.fieldnames != NATIVE_COLUMNS:
+            raise TableError("%s: columns %r" % (native_path, rd.fieldnames))
+        rows = list(rd)
+    seen = set()
+    for r in rows:
+        key = (r["Module"].lower(), r["Name"])
+        if key in seen:
+            raise TableError("native: %s %s twice" % key)
+        seen.add(key)
+        if key not in kinds:
+            raise TableError("native: %s %s not in the kinds table" % key)
+        k = kinds[key]
+        for c in SYSTEMS_9X + COLUMNS_2K:
+            if r[c] not in ("present", "absent"):
+                raise TableError("native: %s %s %s %r" % (key + (c, r[c])))
+        p = {c: r[c] == "present" for c in SYSTEMS_9X + COLUMNS_2K}
+        if all(p.values()):
+            raise TableError("native: %s %s is present everywhere" % key)
+        check_row(key, k, family_present(p))
+        for col, kc in (("Kind", "Kind"), ("Over", "Over"), ("Tree", "Tree"), ("Why", "Why")):
+            if r[col] != k[kc]:
+                raise TableError("native: %s %s %s differs from the kinds table: run table" % (key + (col,)))
+        for f in FAMILIES:
+            if r["State " + f] != k[f]:
+                raise TableError("native: %s %s state on %s differs from the kinds table: run table" % (key + (f,)))
+    missing = sorted(set(kinds) - seen)
+    if missing:
+        raise TableError("native: no row for %s: run table" % ", ".join("%s %s" % m for m in missing))
+    return len(rows)
+
+
+def selftest_table(t):
+    """The table and verify operations over a synthetic surface, catalogs and kinds."""
+    sur = os.path.join(t, "s.csv")
+    with open(sur, "w", newline="") as f:
+        f.write("Module,Name\r\nNTOSKRNL.EXE,IoA\r\nNTOSKRNL.EXE,IoB\r\nHAL.DLL,KeF\r\nNTOSKRNL.EXE,IoC\r\n")
+    c9 = os.path.join(t, "9x.csv")
+    with open(c9, "w", newline="") as f:
+        f.write("module,name,98 FE,98 SE,ME\r\n"
+                "ntoskrnl.exe,IoA,ntkern.vxd,ntkern.vxd,ntkern.vxd\r\n"
+                "ntoskrnl.exe,IoB,missing,ntkern.vxd,ntkern.vxd\r\n"
+                "ntoskrnl.exe,IoC,ntkern.vxd,ntkern.vxd,ntkern.vxd\r\n"
+                "ntoskrnl.exe,KeX,ntkern.vxd,ntkern.vxd,ntkern.vxd\r\n"
+                "ntoskrnl.exe,KeY,missing,ntkern.vxd,ntkern.vxd\r\n"
+                "hal.dll,KfL,vmm.vxd,vmm.vxd,vmm.vxd\r\n"
+                "hal.dll,KeF,missing,missing,missing\r\n")
+    d2 = os.path.join(t, "2k")
+    for b in BUILDS_2K:
+        os.makedirs(os.path.join(d2, b))
+        with open(os.path.join(d2, b, "ntoskrnl.exp"), "w") as f:
+            f.write("IoA\nIoB\nKeX\nKeY\n" + ("IoC\n" if b in ("w2k-sp3", "w2k-sp4") else ""))
+        with open(os.path.join(d2, b, "hal.exp"), "w") as f:
+            f.write("KfL\nKeF\n")
+    head = ",".join(KIND_COLUMNS) + "\r\n"
+    good = (head + "NTOSKRNL.EXE,IoB,portable,KeX hal:KfL,kernel/a.c,exact,-,-,-,a reason\r\n"
+            "HAL.DLL,KeF,portable,-,kernel/b.c,exact,partial,exact,-,\"a reason, with a comma\"\r\n"
+            "NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another\r\n")
+    kp = os.path.join(t, "k.csv")
+    out = os.path.join(t, "native.csv")
+
+    def run(kinds_text):
+        with open(kp, "w", newline="") as f:
+            f.write(kinds_text)
+        rows, counts = build_table(read_surface_named(sur), read_9x(c9), read_2k(d2), read_kinds(kp))
+        write_csv(out, NATIVE_COLUMNS, rows)
+        return count_lines(rows, counts)
+
+    got = run(good)
+    want = ["rows 3",
+            "98 FE absent 2: portable exact 2",
+            "98 SE absent 1: portable partial 1",
+            "ME absent 1: portable exact 1",
+            "2000 absent 1: system-object none 1"]
+    if got != want:
+        return "table counts %r != %r" % (got, want)
+    with open(out, newline="") as f:
+        text = f.read()
+    if "\r\n" not in text or "\n" in text.replace("\r\n", ""):
+        return "native.csv not CRLF"
+    if not text.startswith(",".join(NATIVE_COLUMNS) + "\r\nNTOSKRNL.EXE,IoB,absent,present,present,present,present,present,present,portable"):
+        return "native.csv first row %r" % text[:200]
+    if "NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another" not in text:
+        return "native.csv IoC row"
+    if verify(kp, out) != 3:
+        return "verify count"
+    bad = {
+        "a row missing": good.replace("NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another\r\n", ""),
+        "a row too many": good + "NTOSKRNL.EXE,IoA,portable,-,kernel/a.c,exact,-,-,-,x\r\n",
+        "- where absent": good.replace("IoB,portable,KeX hal:KfL,kernel/a.c,exact", "IoB,portable,KeX hal:KfL,kernel/a.c,-"),
+        "a state where present": good.replace("kernel/a.c,exact,-,", "kernel/a.c,exact,exact,"),
+        "an Over name not common": good.replace("KeX hal:KfL", "KeY"),
+        "an Over name of no system": good.replace("KeX hal:KfL", "hal:KeZ"),
+        "a Tree with nothing supplied": good.replace("system-object,-,-,", "system-object,-,kernel/c.c,"),
+        "no Tree with a name supplied": good.replace("kernel/b.c", "-"),
+        "a bad kind": good.replace("system-object", "systemobject"),
+        "a bad state": good.replace("exact,partial", "exact,approximate"),
+    }
+    for what, text_k in bad.items():
+        try:
+            run(text_k)
+        except TableError:
+            continue
+        return "table took %s" % what
+    run(good)
+    with open(out, newline="") as f:
+        text = f.read()
+    with open(out, "w", newline="") as f:
+        f.write(text.replace(",none,another", ",partial,another"))
+    try:
+        verify(kp, out)
+    except TableError:
+        pass
+    else:
+        return "verify took a state that differs"
+    with open(out, "w", newline="") as f:
+        f.write(text.replace("NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another\r\n", ""))
+    try:
+        verify(kp, out)
+    except TableError:
+        pass
+    else:
+        return "verify took a row missing"
+    return None
+
+
 def selftest():
     import tempfile
     with tempfile.TemporaryDirectory() as t:
@@ -108,10 +402,15 @@ def selftest():
                 with open(os.path.join(t, b, m + ".exp"), "w") as f:
                     f.write(text + "\n")
         got = report(read_surface(sur), read_9x(c9), read_2k(t))
+        os.makedirs(os.path.join(t, "table"))
+        failed = selftest_table(os.path.join(t, "table"))
     want = ["pairs 3", "98 FE absent 2", "98 SE absent 1", "ME absent 0",
             "w2k-rtm absent 2", "w2k-sp1 absent 0", "w2k-sp3 absent 1", "w2k-sp4 absent 1"]
     if got != want:
         print("native_surface selftest FAILED: %r != %r" % (got, want))
+        sys.exit(1)
+    if failed:
+        print("native_surface selftest FAILED: %s" % failed)
         sys.exit(1)
     print("native_surface selftest passed")
 
@@ -120,11 +419,32 @@ def main(argv):
     if argv[1:] in (["selftest"], ["--self-test"]):
         selftest()
         return 0
+    op = None
+    if len(argv) > 1 and argv[1] in ("table", "verify"):
+        op = argv[1]
+        argv = argv[:1] + argv[2:]
     ap = argparse.ArgumentParser(description="WDM 1.20 pairs absent on each system")
-    ap.add_argument("--catalog9x", required=True)
-    ap.add_argument("--catalog2k", required=True)
+    ap.add_argument("--catalog9x", required=op != "verify")
+    ap.add_argument("--catalog2k", required=op != "verify")
     ap.add_argument("--surface", default=SURFACE)
+    ap.add_argument("--kinds", default=KINDS_CSV)
+    ap.add_argument("--out", default=NATIVE)
+    ap.add_argument("--native", default=NATIVE)
     a = ap.parse_args(argv[1:])
+    try:
+        if op == "verify":
+            print("native_surface verify: %d rows agree with the kinds table" % verify(a.kinds, a.native))
+            return 0
+        if op == "table":
+            rows, counts = build_table(read_surface_named(a.surface), read_9x(a.catalog9x), read_2k(a.catalog2k),
+                                       read_kinds(a.kinds))
+            write_csv(a.out, NATIVE_COLUMNS, rows)
+            for line in count_lines(rows, counts):
+                print(line)
+            return 0
+    except TableError as e:
+        print("native_surface %s FAILED: %s" % (op, e))
+        return 1
     for line in report(read_surface(a.surface), read_9x(a.catalog9x), read_2k(a.catalog2k)):
         print(line)
     return 0

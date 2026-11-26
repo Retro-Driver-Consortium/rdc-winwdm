@@ -17,6 +17,12 @@ check: levelcheck
 CHECK_SELFTESTS += qa/vxd_export_tables.py
 # The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
 CHECK_SELFTESTS += qa/native_surface.py
+# The per-name native table of design record 0041: the tracked native.csv
+# held to the kinds table it was generated from (no catalog is read here).
+.PHONY: nativecheck
+nativecheck:
+	python3 -I -B qa/native_surface.py verify
+check: nativecheck
 
 # Every name of WDM 1.10's wdm.lib imported, a selection called (design record
 # 0005): WKW110.SYS and WKW110V.SYS, built by installer/build_msvc.py (group
