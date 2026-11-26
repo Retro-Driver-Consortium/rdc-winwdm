@@ -68,6 +68,7 @@ typedef struct _WK_NODE {
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
+    volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     ULONG Number;
     /* Power (design record 0038). */
     BOOLEAN PowerAgreed;               /* agreed to the APM query outstanding */
@@ -248,6 +249,10 @@ static VOID noticesPending(VOID)
 }
 
 static VOID queue(UCHAR kind, WK_NODE *node) { queueWithResult(kind, node, 0, NULL); }
+
+/* Nodes whose removal is owed (RemoveOwed): the PnP thread serves them.
+ * A flag, which takes no memory. */
+static volatile BOOLEAN removalsOwed;
 
 static VOID releaseSync(WK_SYNC *sync)
 {
@@ -1696,6 +1701,17 @@ static VOID NTAPI pnpThread(PVOID context)
             telling = FALSE;
             if (untold) noticesDue = TRUE;       /* no memory: the requests first, then again */
         }
+        if (removalsOwed && !shutdownBegun) {
+            WK_NODE *owed;
+            removalsOwed = FALSE;
+            servingAny = TRUE;
+            for (owed = nodes; owed; owed = owed->Next)
+                if (owed->RemoveOwed) {
+                    owed->RemoveOwed = FALSE;
+                    plog("%s: owed removal served, %08lx", owed->DeviceId, serve(REQUEST_REMOVE, owed, 0));
+                }
+            servingAny = FALSE;
+        }
         if (reconcileDue && !shutdownBegun) {
             servingAny = TRUE;
             reconcileAll();
@@ -2558,7 +2574,7 @@ NTSTATUS WkPnpGateInterfaces(const VOID *class, ULONG flags, PCHAR list, ULONG b
 /* A node stage 2 hosts: not removed, and a child its bus still reports. */
 static BOOLEAN gateHosted(const WK_NODE *node)
 {
-    return node->State != NODE_REMOVED && (!node->Parent || node->Present);
+    return node->State != NODE_REMOVED && !node->RemoveOwed && (!node->Parent || node->Present);
 }
 
 static ULONG gateState(UCHAR state)
@@ -2706,9 +2722,14 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
         if (node->State != NODE_REMOVED) {
             NTSTATUS status = runSync(REQUEST_REMOVE, node, 0);
             plog("%s: removed with no handler of its own, %08lx", deviceId, status);
-            /* Not served (no memory, or not within 10 s): left queued for
-             * the PnP thread, since no later removal could name it now. */
-            if (!NT_SUCCESS(status) && !shutdownBegun) queue(REQUEST_REMOVE, node);
+            /* Not served (no memory, or not within 10 s): owed, for the
+             * PnP thread to serve, since no later removal could name it
+             * now; a flag, so that no memory is needed for it. */
+            if (!NT_SUCCESS(status) && node->State != NODE_REMOVED && !shutdownBegun) {
+                node->RemoveOwed = TRUE;
+                removalsOwed = TRUE;
+                WvKeSetEvent(&requestEvent, 0, FALSE);
+            }
         }
     }
     gateRemoving = FALSE;
