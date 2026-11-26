@@ -240,7 +240,7 @@ NdisReadNetworkAddress,miniport,yes,16,supplied,yes
 NdisReadPciSlotInformation,hardware,yes,20,failing,yes
 NdisReadPcmciaAttributeMemory,hardware,yes,16,to supply failing,yes
 NdisRegisterProtocol,protocol,yes,16,absent,no
-NdisRegisterTdiCallBack,protocol,yes,8,absent,no
+NdisRegisterTdiCallBack,protocol,yes,8,to supply,yes
 NdisReleaseReadWriteLock,miniport,yes,8,to supply,yes
 NdisReleaseSpinLock,miniport,yes,4,supplied,yes
 NdisRequest,protocol,yes,12,absent,no
@@ -275,4 +275,3 @@ NdisWritePciSlotInformation,hardware,yes,20,failing,yes
 NdisWritePcmciaAttributeMemory,hardware,yes,16,to supply failing,yes
 TrFilterDprIndicateReceive,filter,yes,28,absent,no
 TrFilterDprIndicateReceiveComplete,filter,yes,4,absent,no
-NdisRegisterTdiCallBack,protocol,yes,8,to supply,yes
