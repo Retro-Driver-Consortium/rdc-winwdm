@@ -618,22 +618,24 @@ int main(void)
         WDM_VERSION v = (WDM_VERSION)find("IoIsWdmVersionAvailable");
         CHECK(v(1, 0) && v(0, 5) && !v(1, 0x10) && !v(6, 0) && !v(1, 5));
         CHECK(WkIoReportedLevel() == 0x100 && WK_WDM_IMPLEMENTED == 0x100);
-        /* The maximum reported level (record 0006, section 13): the setting may
-         * only lower what is implemented here, and nothing is below 1.0, so
-         * every setting leaves the answer as it is; one above is not taken. */
-        WkIoSetReportedLevel(0x100);
+        /* The maximum reported level (record 0006, section 13): the ceiling is
+         * what is implemented for the start (record 0042, section 3.2), 1.0
+         * without the option and 1.20 with it. */
+        WkIoSetReportedLevel(0x120, WK_WDM_IMPLEMENTED);
+        CHECK(WkIoReportedLevel() == 0x100 && v(1, 0) && !v(1, 0x10));
+        WkIoSetReportedLevel(0x100, WK_WDM_IMPLEMENTED_OPTED);
         CHECK(v(1, 0) && !v(1, 0x10));
-        WkIoSetReportedLevel(0x110);
-        CHECK(WkIoReportedLevel() == 0x100 && v(1, 0) && !v(1, 0x10) && !v(1, 5));
-        WkIoSetReportedLevel(0x120);
-        CHECK(WkIoReportedLevel() == 0x100 && !v(1, 0x10) && !v(1, 0x20));
-        WkIoSetReportedLevel(0xFFFFFFFFUL);
-        CHECK(WkIoReportedLevel() == 0x100 && !v(2, 0) && !v(6, 0));
+        WkIoSetReportedLevel(0x110, WK_WDM_IMPLEMENTED_OPTED);
+        CHECK(WkIoReportedLevel() == 0x110 && v(1, 0) && v(1, 0x10) && !v(1, 0x20));
+        WkIoSetReportedLevel(0x120, WK_WDM_IMPLEMENTED_OPTED);
+        CHECK(WkIoReportedLevel() == 0x120 && v(1, 0x20) && !v(1, 0x30));
+        WkIoSetReportedLevel(0xFFFFFFFFUL, WK_WDM_IMPLEMENTED_OPTED);
+        CHECK(WkIoReportedLevel() == WK_WDM_IMPLEMENTED_OPTED && !v(2, 0) && !v(6, 0));
         /* The routine follows the level it is given, so that a backend that implements more
          * gets the setting with no change (no setting gives a level below 1.0 here). */
-        WkIoSetReportedLevel(0x0F0);
+        WkIoSetReportedLevel(0x0F0, WK_WDM_IMPLEMENTED_OPTED);
         CHECK(WkIoReportedLevel() == 0x0F0 && v(0, 0xF0) && !v(0, 0xF1) && !v(1, 0));
-        WkIoSetReportedLevel(0x100);
+        WkIoSetReportedLevel(0x100, WK_WDM_IMPLEMENTED);
         CHECK(v(1, 0) && !v(1, 1));
     }
 

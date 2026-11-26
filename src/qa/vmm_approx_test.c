@@ -1,0 +1,72 @@
+/* Host test of the VMM opt-in's approximations and their lookup
+ * (src/kernel/vxd_approx.c; design record 0042, section 3.4): nothing
+ * without the option; with it, the three names, each answering through the
+ * address the loader would bind: the time conversions the identity, the
+ * processor features from the gathered CPUID leaves and CR4.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <string.h>
+#include "vxd_host.h"
+#include "wdmcpu.h"
+
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+static int gathers;
+VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info)
+{
+    ++gathers;
+    info->Features = (1u << 4) | (1u << 25) | 1u;   /* RDTSC, SSE, an FPU */
+    info->FeaturesEcx = 0;
+    info->Extended = 0;
+    info->Cr4 = 0x200u;                             /* OSFXSR */
+}
+
+static VOID NTAPI stage2Name(VOID) { }
+static const WK_EXPORT stage2[] = { { "KeStageTwo", (PVOID)stage2Name }, { NULL, NULL } };
+static const WK_EXPORT *const tables[] = { stage2, NULL };
+
+typedef VOID (NTAPI *CONVERT)(PLARGE_INTEGER, PLARGE_INTEGER);
+typedef BOOLEAN (NTAPI *FEATURE)(ULONG);
+
+int main(void)
+{
+    LARGE_INTEGER a, b;
+    CONVERT toLocal, toSystem;
+    FEATURE feature;
+    CHECK(WkApproximateLookup(FALSE, "ExSystemTimeToLocalTime") == NULL);
+    CHECK(WkApproximateLookup(FALSE, "ExIsProcessorFeaturePresent") == NULL);
+    CHECK(WkApproximateLookup(TRUE, "ExSystemTimeToLocalTimeX") == NULL);
+    CHECK(WkApproximateLookup(TRUE, "ExSystemTime") == NULL);
+    /* The loader's lookup (vxd_lookup.c): the stage-2 names either way, the
+     * three approximations only with the option. */
+    CHECK(WkLoaderLookupTables(tables, FALSE, "KeStageTwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeStageTwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "kestagetwo") == (PVOID)stage2Name);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "exsystemtimetolocaltime") != NULL);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeStageTwoX") == NULL);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "ExSystemTimeToLocalTime") == NULL);
+    CHECK(WkLoaderLookupTables(tables, FALSE, "ExIsProcessorFeaturePresent") == NULL);
+    CHECK(WkLoaderLookupTables(tables, TRUE, "KeNone") == NULL);
+    toLocal = (CONVERT)WkLoaderLookupTables(tables, TRUE, "ExSystemTimeToLocalTime");
+    toSystem = (CONVERT)WkLoaderLookupTables(tables, TRUE, "ExLocalTimeToSystemTime");
+    feature = (FEATURE)WkLoaderLookupTables(tables, TRUE, "ExIsProcessorFeaturePresent");
+    CHECK(toLocal && toSystem && feature);
+    if (toLocal && toSystem && feature) {
+        a.QuadPart = 0x01D2345678ABCDEFLL; b.QuadPart = 0;
+        toLocal(&a, &b);
+        CHECK(b.QuadPart == a.QuadPart);
+        b.QuadPart = 0;
+        toSystem(&a, &b);
+        CHECK(b.QuadPart == a.QuadPart);
+        CHECK(feature(8) && feature(6) && !feature(1) && !feature(0) && !feature(9));
+        CHECK(gathers == 1);
+    }
+    if (failures) { printf("FAIL: %d of %d checks of the VMM approximations\n", failures, checks); return 1; }
+    printf("PASS: %d checks of the VMM approximations: none without the option, the three with it, the time\n"
+        "conversions the identity, the processor features from CPUID and CR4 gathered once.\n", checks);
+    return 0;
+}

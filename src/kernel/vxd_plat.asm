@@ -591,3 +591,67 @@ _WkVmmCurrentThread:
     mov eax, edi
     pop edi
     ret
+
+; -------------------------------------------------- CPUID and CR4 (0042)
+global _WkPlatCpuInfo
+
+; WkPlatCpuInfo(info): the CPUID leaves and CR4 ExIsProcessorFeaturePresent
+; answers from (record 0042, section 3.4), as four doublewords at [info]:
+; leaf 1 EDX, leaf 1 ECX, leaf 80000001h EDX, CR4. CPUID is read only when
+; the ID flag of EFLAGS can be toggled, CR4 only on a processor with CPUID.
+_WkPlatCpuInfo:
+    push ebx
+    push esi
+    mov esi, [esp+12]           ; the WK_CPU_INFO
+    xor eax, eax
+    mov [esi], eax
+    mov [esi+4], eax
+    mov [esi+8], eax
+    mov [esi+12], eax
+    ; EFLAGS.ID toggled: the processor has CPUID if the bit takes.
+    pushfd
+    pop eax
+    mov ecx, eax
+    xor eax, 0x200000
+    push eax
+    popfd
+    pushfd
+    pop eax
+    push ecx
+    popfd
+    xor eax, ecx
+    test eax, 0x200000
+    jz .done
+    ; The maximum leaf, then leaf 1's EDX and ECX.
+    xor eax, eax
+    xor ecx, ecx
+    cpuid
+    cmp eax, 1
+    jb .done
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    mov [esi], edx
+    mov [esi+4], ecx
+    ; The extended leaf, where the processor has one.
+    mov eax, 0x80000000
+    xor ecx, ecx
+    cpuid
+    cmp eax, 0x80000001
+    jb .cr4
+    mov eax, 0x80000001
+    xor ecx, ecx
+    cpuid
+    mov [esi+8], edx
+.cr4:
+    ; CR4 exists where leaf 1 reports one of the features it controls (VME,
+    ; DE, PSE or PAE, EDX bits 1, 2, 3 and 6); a 486 with CPUID may have none,
+    ; and MOV from CR4 there is an invalid opcode.
+    test dword [esi], 4Eh
+    jz .done
+    mov eax, cr4
+    mov [esi+12], eax
+.done:
+    pop esi
+    pop ebx
+    ret

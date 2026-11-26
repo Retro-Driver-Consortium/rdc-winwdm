@@ -6,6 +6,9 @@ Unicode false
 !include "FileFunc.nsh"
 Var Target
 Var TargetBox
+; The section's description, chosen by the system in Wdm120Option: the
+; description macro expands to an If of its own and cannot sit in one.
+Var Wdm120Text
 !include "Sections.nsh"
 !ifdef WITH_NDIS
 Var NdisStarted
@@ -296,24 +299,36 @@ Function NdisOption
 FunctionEnd
 !endif
 
-; Draft wording for the maintainers, record 0040 section 5.2.
+; Draft wording for the maintainers, record 0040 section 5.2 (NT) and record
+; 0042 section 3.6 (Windows 95). On Windows 95 the choice is a line of
+; SYSTEM.INI and a record of the kit's key, which the uninstaller reads.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
-  ${If} ${IsWinNT4}
+  ${If} ${IsWin95}
     ClearErrors
-    WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+    WriteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate" "1"
     IfErrors 0 +2
       Abort "The approximate WDM choice could not be saved."
   ${EndIf}
+  ClearErrors
+  WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+  IfErrors 0 +2
+    Abort "The approximate WDM choice could not be saved."
 SectionEnd
 
 Function Wdm120Option
+  ${If} ${IsWin95}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
+  ${Else}
+    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+  ${EndIf}
   ${IfNot} ${IsWinNT4}
+  ${AndIfNot} ${IsWin95}
     SectionSetText ${SecWdm120} ""
     SectionSetFlags ${SecWdm120} 0
   ${EndIf}
 FunctionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
   ; Info has no editable data. Close its windows so Win9x can release INFO.EXE.
@@ -335,6 +350,16 @@ Section "Uninstall"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
   Delete "$DESKTOP\WINWDM Info.lnk"
+  ${If} ${IsWin95}
+    ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key
+    ; records that it wrote it (record 0042, section 3.6), before the key goes.
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"
+    IfErrors wdm120_ini_kept
+    StrCmp $0 1 0 wdm120_ini_kept
+    DeleteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate"
+    wdm120_ini_kept:
+  ${EndIf}
   DeleteRegKey HKLM "${ARP}"
   ClearErrors
   Delete "$INSTDIR\INFO.EXE"
