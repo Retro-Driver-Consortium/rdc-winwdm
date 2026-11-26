@@ -806,6 +806,8 @@ static PVOID WkW120LookupTable(const char *name)
  * interrupt objects"), and the service routine is called with the object of
  * the processor it runs on. MAXIMUM_PROCESSORS is 32 on x86. */
 #define WK_W120_IRQ_SEEN 32
+#define WK_W120_CONNECTING 1
+#define WK_W120_DISCONNECTING 2
 
 typedef struct WK_W120_IRQ {
     struct WK_W120_IRQ *Next;
@@ -813,7 +815,7 @@ typedef struct WK_W120_IRQ {
     void *Seen[WK_W120_IRQ_SEEN];      /* the objects the service routine was called with */
     PKSPIN_LOCK Lock;
     KSPIN_LOCK OwnLock;
-    volatile LONG Busy;                /* held by a connect or a disconnect */
+    volatile LONG Busy;                /* 0, or held: WK_W120_CONNECTING or WK_W120_DISCONNECTING */
     KIRQL SynchronizeIrql;
     PKSERVICE_ROUTINE Routine;         /* the driver's, called by WkW120Isr */
     PVOID Context;
@@ -851,25 +853,31 @@ static void WkW120IrqForget(WK_W120_IRQ *e)
     (void)WK_XCHG_PTR(&e->Interrupt, NULL);
 }
 
-/* A record no call holds first; a record its disconnect holds answers only
- * when no other has the object, since a new connect may have been given the
- * address of an interrupt object whose disconnect has not yet marked its
- * record free. */
+/* A record no call holds first, then one a connect holds, then one a
+ * disconnect holds, wherever each stands in the table: once the system's
+ * disconnect has freed an interrupt object, a new connect may be given its
+ * address, and its service routine may enter it, before the disconnect
+ * marks the old record free; the new connection's record must answer. */
 static WK_W120_IRQ *WkW120IrqFind(PKINTERRUPT object)
 {
-    WK_W120_IRQ *e, *held = NULL;
+    WK_W120_IRQ *e, *connecting = NULL, *disconnecting = NULL;
     WkW120IrqEnter();
     for (e = (WK_W120_IRQ *)WK_LOAD_PTR(&WkW120Irqs); e;
          e = (WK_W120_IRQ *)WK_LOAD_PTR(&e->Next))
         if (WkW120IrqHas(e, object)) {
-            if (!WK_LOAD(&e->Busy)) {
+            LONG busy = WK_LOAD(&e->Busy);
+            if (!busy) {
                 WkW120IrqLeave();
                 return e;
             }
-            if (!held) held = e;
+            if (busy == WK_W120_CONNECTING) {
+                if (!connecting) connecting = e;
+            } else if (!disconnecting) {
+                disconnecting = e;
+            }
         }
     WkW120IrqLeave();
-    return held;
+    return connecting ? connecting : disconnecting;
 }
 
 static void WkW120IrqFreeDead(void)
@@ -937,12 +945,12 @@ static NTSTATUS NTAPI W120_IoConnectInterrupt(PKINTERRUPT *object, PKSERVICE_ROU
         if (!WK_LOAD(&entry->Busy) && !WK_LOAD_PTR(&entry->Interrupt))
             break;
     if (entry)
-        WK_STORE(&entry->Busy, 1);
+        WK_STORE(&entry->Busy, WK_W120_CONNECTING);
     else if (fresh) {
         entry = fresh;
         fresh = NULL;
         (void)memset(entry, 0, sizeof(*entry));
-        WK_STORE(&entry->Busy, 1);
+        WK_STORE(&entry->Busy, WK_W120_CONNECTING);
         entry->Next = WkW120Irqs;
         (void)WK_XCHG_PTR(&WkW120Irqs, entry);
         (void)WK_ADD_FETCH(&WkW120IrqCount, 1);
@@ -981,7 +989,7 @@ static VOID NTAPI W120_IoDisconnectInterrupt(PKINTERRUPT object)
     old = KfAcquireSpinLock(&WkW120IrqLock);
     for (e = WkW120Irqs; e; e = e->Next)
         if (!WK_LOAD(&e->Busy) && (PKINTERRUPT)WK_LOAD_PTR(&e->Interrupt) == object) {
-            WK_STORE(&e->Busy, 1);
+            WK_STORE(&e->Busy, WK_W120_DISCONNECTING);
             mine = e;
             break;
         }

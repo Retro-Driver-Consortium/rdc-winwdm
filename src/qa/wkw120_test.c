@@ -1293,6 +1293,44 @@ static void interruptTable(void)
     CHECK(irql == 6);
     disconnect(a);
     CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+
+    /* An address given again while its old record is still held: b's
+     * disconnect is held inside the system's call, its record at the head,
+     * and a new connect takes the free record behind it and is given b's
+     * address, its service routine running inside the connect. The lock
+     * taken by that address is the new connection's. */
+    {
+        PKINTERRUPT c = NULL, old;
+        fakeInterruptNext = 0;
+        a = b = NULL;
+        CHECK(connect(&a, NULL, NULL, NULL, 0, 0, 8, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        CHECK(connect(&b, NULL, NULL, NULL, 0, 0, 9, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        disconnect(a);                          /* a's record, behind b's, free */
+        CHECK(WkW120IrqCount == 2);
+        holdDisconnect = b;
+        disconnectHeld = disconnectGo = 0;
+        lastIrq = b;
+        irqFreeDone = 0;
+        pthread_create(&t, NULL, irqFreeFn, NULL);
+        while (!__atomic_load_n(&disconnectHeld, __ATOMIC_SEQ_CST)) sched_yield();
+        old = b;
+        fakeInterruptNext = (int)(old - fakeInterrupts);  /* b's address again */
+        isrCalls = 0;
+        isrLevel = 0;
+        interruptEarly = 1;
+        CHECK(connect(&c, isrTakesLock, NULL, NULL, 0, 0, 5, 0, FALSE, 0, FALSE) == STATUS_SUCCESS);
+        interruptEarly = 0;
+        CHECK(c == old && isrCalls == 1 && isrLevel == 5);
+        CHECK(WkW120IrqCount == 2);
+        __atomic_store_n(&disconnectGo, 1, __ATOMIC_SEQ_CST);
+        pthread_join(t, NULL);
+        holdDisconnect = NULL;
+        irql = 0;
+        (void)acquire(c);
+        CHECK(irql == 5);
+        disconnect(c);
+        CHECK(WkW120IrqCount == 0 && WkW120Irqs == NULL);
+    }
 }
 
 static void mdlAdvance(void)
