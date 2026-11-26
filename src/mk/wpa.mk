@@ -118,10 +118,15 @@ rt-check: build/WKWPASVC.CHK.EXE build/WKWPA.CHK.EXE
 # The programs the package and the release carry are the port-linked ones.
 # The port library is not merged yet (record 0036, step 4), so a target that
 # needs a release program stops here rather than carry the stub-linked check
-# builds above.
+# builds above. The names are phony, so the stop is unconditional: a build
+# folder that still holds a stub-linked program under a release name, from
+# before the .CHK split, cannot slip it into the package. qa/wpa_port_guard.py
+# is the regression test.
 PORT_PROGRAMS = build/WKWPASVC.EXE build/WKWPA.EXE
+.PHONY: $(PORT_PROGRAMS)
+CHECK_SELFTESTS += qa/wpa_port_guard.py
 $(PORT_PROGRAMS):
-	@echo "$@ is missing: the supplicant's port (wpa/port) is not merged yet (record 0036, step 4), and the stub-linked check builds must not be released" >&2; exit 1
+	@echo "$@ is not built: the supplicant's port (wpa/port) is not merged yet (record 0036, step 4), and the stub-linked check builds must not be released" >&2; exit 1
 
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
