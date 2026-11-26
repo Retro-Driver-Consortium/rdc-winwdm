@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+CHECK_TESTS += build/wpaprog_test
+WPAPROG = wpa/prog/wkwpaui.c wpa/prog/wkwpasd.c
+WPAPROG_HEADERS = wpa/prog/wkwpaui.h wpa/prog/wkwpasd.h wpa/port/wkwpa.h
+WPAPROG_FLAGS = $(WPA_DEFS) $(WPA_SYSINC) -Iwpa/port -Iwpa/prog -std=gnu99 -O2 -Wall -Wextra -Werror
+build/wpaprog_test: qa/wpaprog_test.c $(WPAPROG) $(WPAPROG_HEADERS) $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WPA_HEADERS) mk/wpaprog.mk | build
+	$(CC) $(WPAPROG_FLAGS) -c qa/wpaprog_test.c -o build/wpaprog_test.o
+	$(CC) $(WPAPROG_FLAGS) -c wpa/prog/wkwpaui.c -o build/wkwpaui.o
+	$(CC) $(WPAPROG_FLAGS) -c wpa/prog/wkwpasd.c -o build/wkwpasd.o
+	$(CC) $(WPA_DEFS) $(WPA_INC) -std=gnu99 -O2 -w $(WPA_CRYPTO) $(WPA_UTILS_HOST) build/wpaprog_test.o build/wkwpaui.o build/wkwpasd.o -o $@
+
+.PHONY: wpaprog-alter
+wpaprog-alter:
+	python3 qa/wpaprog_alter.py

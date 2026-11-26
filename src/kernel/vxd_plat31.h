@@ -21,6 +21,10 @@ ULONG WkPlat31Choose(ULONG version);
 /* The platform chosen at stage 2's start; WK_PLATFORM_NONE before, and
  * after a version that is neither. */
 ULONG WkPlatKind(VOID);
+/* The VMM's version as Get_VMM_Version gave it at that start (AH.AL), 0
+ * before; Windows 95 is 4.00, Windows 98's CONFIGMG 4.10 (design record
+ * 0038, section 3.1). */
+ULONG WkPlat31VmmVersion(VOID);
 
 /* Stage 2's first step (Device_Init): Get_VMM_Version, the platform for it,
  * and on VMM 3.x the settings read from SYSTEM.INI. Asked once: a later call

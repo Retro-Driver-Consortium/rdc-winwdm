@@ -101,4 +101,21 @@ python tests/test-check-nsis.py
 - The Linux build was not read: neither the script as it stands under the Linux `makensis`, nor the check's branch for Linux, was run. Question 239's decision (a) leaves the paths as they are until that reading is made; the Windows check rewrites only a scratch copy.
 - The patched i386 NSIS build `README.md` describes was not used (stock stubs and plugins, as in section 1).
 - Not read: any run of the installer or the uninstaller in a guest; the components page as shown and the NDIS box's off-by-default state; `/NDIS`; the NDIS section's branches for NT and Windows 95 and its messages; `.onInstFailed` and the rollback; the uninstaller; what the systems' network setup does with the INFs.
-- The WPA supplicant component (task 6.9) is not in either build; under the maintainers' scope it is release 2, and the installer is to offer it only with the NDIS component when it lands.
+- The WPA supplicant component (task 6.9) has since been added. Section 6 describes its current host check; it was not part of the two earlier builds above.
+
+## 6. WPA component: current host check
+
+The check now builds `wpasetup.nsi` first and reads it back, then builds
+the desktop installer plain, with `/DWITH_NDIS`, and with both
+`/DWITH_NDIS /DWITH_WPA`. `--dummy` makes stand-in input images, including
+`WKWPA.EXE`, `WKWPASVC.EXE` and `WPADET.EXE`, in its scratch child. The WPA
+setup it compiles is then the input of the combined desktop build. It
+checks all four outputs' payloads by the same reader as the earlier
+checks. Earlier sections describe the earlier scripts, not a compile of
+these additions.
+
+The current commands and their outputs are recorded in `wpa-installer.md`.
+The installer self-tests use a stub compiler. NSIS compiles were not run:
+`check_nsis.py --dummy` reported `makensis is not installed or not on PATH`
+for all four variants. No installer or uninstaller was read in a guest;
+record 0036 R10 still owes that reading.
