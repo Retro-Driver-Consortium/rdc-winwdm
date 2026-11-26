@@ -158,7 +158,12 @@ def collect(src, build, out, media):
     if os.path.exists(out) and not os.path.isdir(out):
         raise SystemExit('collect_rc: --out %s is a file' % out)
     for name, path in pairs:
-        if within(cout, canon(path)) or within(os.path.normcase(out), os.path.normcase(os.path.abspath(path))):
+        # The file's resolved target, its own entry as named, and its entry in
+        # the folder as that folder is resolved (a link to a folder, a link as
+        # the file).
+        entry = os.path.join(canon(os.path.dirname(os.path.abspath(path))), os.path.basename(path))
+        if (within(cout, canon(path)) or within(os.path.normcase(out), os.path.normcase(os.path.abspath(path)))
+                or within(cout, os.path.normcase(entry))):
             raise SystemExit('collect_rc: --out %s holds %s, which is collected' % (out, path))
     if os.path.isdir(out):
         shutil.rmtree(out)

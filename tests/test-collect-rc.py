@@ -247,25 +247,31 @@ class CollectRc(unittest.TestCase):
 
     def test_out_holds_a_linked_medium(self):
         folder = os.path.join(self.tmp, "media")
+        alias = os.path.join(self.tmp, "mediaalias")
         elsewhere = os.path.join(self.tmp, "elsewhere.img")
         with open(elsewhere, "wb") as f:
             f.write(b"x")
         os.makedirs(folder)
         self.link(elsewhere, os.path.join(folder, "m.img"))
-        code, so, se = self.run_main("--build", self.build, "--out", folder,
-                                     "--medium", "M.IMG=" + os.path.join(folder, "m.img"))
-        self.assertEqual(code, 1)
-        self.assertTrue(os.path.islink(os.path.join(folder, "m.img")))
+        self.link(folder, alias)
+        for source in (os.path.join(folder, "m.img"), os.path.join(alias, "m.img")):
+            code, so, se = self.run_main("--build", self.build, "--out", folder, "--medium", "M.IMG=" + source)
+            self.assertEqual(code, 1, source)
+            self.assertTrue(os.path.islink(os.path.join(folder, "m.img")), source)
 
     def test_out_holds_a_linked_build_file(self):
-        outside = os.path.join(self.tmp, "outside.sys")
+        outside = os.path.join(self.tmp, "outside.386")
         with open(outside, "wb") as f:
             f.write(b"x")
-        os.remove(os.path.join(self.build, "WDMHOST.SYS"))
-        self.link(outside, os.path.join(self.build, "WDMHOST.SYS"))
-        code, so, se = self.run_main("--build", self.build, "--out", self.build)
-        self.assertEqual(code, 1)
-        self.assertTrue(os.path.islink(os.path.join(self.build, "WDMHOST.SYS")))
+        link = os.path.join(self.build, "kitload", "WINWDM.386")
+        os.remove(link)
+        self.link(outside, link)
+        alias = os.path.join(self.tmp, "buildalias")
+        self.link(self.build, alias)
+        for out in (os.path.join(self.build, "kitload"), os.path.join(alias, "kitload")):
+            code, so, se = self.run_main("--build", self.build, "--out", out)
+            self.assertEqual(code, 1, out)
+            self.assertTrue(os.path.islink(link), out)
 
     def test_out_holds_build(self):
         code, so, se = self.run_main("--build", self.build, "--out", self.src)
