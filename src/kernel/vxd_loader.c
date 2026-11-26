@@ -23,6 +23,7 @@
 #include "protocol.h"
 #include "resident.h"
 #include "vxd_host.h"
+#include "vxd_plat31.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
 #include "wdmsd.h"
@@ -240,14 +241,13 @@ static const WK_MODULE_HOOK loaderModules[] = {
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
-    ULONG t;
     if (!same(module, "ntoskrnl.exe") && !same(module, "hal.dll")) {
         const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(loaderModules) ? WkModuleHookFind(loaderModules, module, same) : NULL;
         return hook ? hook->Lookup(name) : NULL;
     }
-    for (t = 0; stage2Exports[t]; ++t) {
-        const WK_EXPORT *x;
-        for (x = stage2Exports[t]; x->Name; ++x) if (same(x->Name, name)) return x->Address;
+    {
+        PVOID a = WkLoaderLookupTables(stage2Exports, WkPlat31WdmOptedIn(), name);
+        if (a) return a;
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;

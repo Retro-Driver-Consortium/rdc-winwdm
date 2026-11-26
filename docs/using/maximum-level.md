@@ -9,10 +9,10 @@ The wording is a draft for the maintainers. Setup offers an approximate WDM opti
 | Part | System | Reports by default | Asked through |
 |---|---|---|---|
 | The driver host, `WDMHOST.SYS` | Windows NT 3.1, 3.50, 3.51 and 4.0 | WDM 1.10 | `IoIsWdmVersionAvailable` |
-| `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0 | `IoIsWdmVersionAvailable` |
+| `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0, or 1.20 with the option | `IoIsWdmVersionAvailable` |
 | The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
 
-A part reports a version only once it supports it. NDIS 5.1 is not reported by any part of this release, and WDM 1.20 only by the driver host with the approximate option on NT ("The approximate WDM option on NT" below).
+A part reports a version only once it supports it. NDIS 5.1 is not reported by any part of this release, and WDM 1.20 only with the approximate option, on the driver host on NT and on `WINWDM.386` on Windows 95 ("The approximate WDM option" below).
 
 ## The setting
 
@@ -55,7 +55,7 @@ NdisMaxLevel=5.0
 
 The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The section is the one that holds the `Entry=` lines of `docs/using/win3x-driver-host.md`; these two lines are not `Entry` lines and are read separately.
 
-- **WDM:** these systems report 1.0 and nothing is below it, so no value lowers the answer; `1.10` and `1.20` are above what is reported and are ignored, with a line on the debug port (0E9h).
+- **WDM:** these systems report 1.0 by default, and with the option `[WINWDM] WdmApproximate=1` (below) 1.20 is reported; `WdmMaxLevel` then lowers it. Without the option nothing is below 1.0, so no value lowers the answer, and `1.10` and `1.20` are above what is reported and are ignored, with a line on the debug port (0E9h).
 - **NDIS:** on each start, `WINWDM.386` gives `NdisMaxLevel` to the NDIS layer through the key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WinWdm` (a value of that name, on Windows 95 in the registry, on Windows 3.x in the settings kept in memory), and takes away a value left there by an earlier start when `SYSTEM.INI` has none. Make the setting in `SYSTEM.INI` and not in that key.
 
 ## What it does to NDIS
@@ -80,3 +80,24 @@ The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappin
 
 - **The mark.** At every start with the option the host writes `LevelsPending` and makes sure it is on the disk before it tells any driver the level or binds the four names, and takes it away once its drivers are loaded and their devices started. Found at the next start, it means that start did not finish, and the option and the other level settings are ignored once. If the mark cannot be written, the option is not in force for that start.
 - **`HOSTCTL maxlevel wdm 1.20`** is written only while the option is on and the host implements 1.20 with it. `HOSTCTL level` and `HOSTCTL maxlevel` show the level implemented for the running start and whether the option is in force, off or ignored.
+
+## The approximate WDM option on Windows 95
+
+The wording is a draft for the maintainers (design record 0042, section 3.6). On Windows 95 `WINWDM.386` has the same setting as the host's, `WdmApproximate`, but as a line of `SYSTEM.INI` beside `WdmMaxLevel`, made by setup's **Report WDM 1.20 (approximate)** ([install.md](install.md)) or by hand. It is the one setting that raises what the backend implements, and only to what it has with its approximations; `WdmMaxLevel` stays a ceiling that only lowers.
+
+```
+[WINWDM]
+WdmApproximate=1
+```
+
+`1` opts in; no entry and `0` are the default; any other text is ignored with a line on the debug port (0E9h). On Windows 3.x the entry is ignored. Without the option a driver that imports one of the three names below is not loaded.
+
+The option supplies three names that Windows 95 does not have, as approximations:
+
+- **`ExSystemTimeToLocalTime`, `ExLocalTimeToSystemTime`:** the identity. The VMM backend's system time is the CMOS clock's, which Windows 95 keeps in local time, so a time the backend gave converts to itself; a UTC time from elsewhere is off by the bias.
+- **`ExIsProcessorFeaturePresent`:** the processor's own answer from CPUID and CR4, except that `PF_FLOATING_POINT_PRECISION_ERRATA` is always false (the division test is not made).
+
+The names `WINWDM.386` supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
+
+- **Recovery.** Windows 95 has no level mark. If a start with the option fails, take the line out: start the machine to the start menu's "Command prompt only", edit `SYSTEM.INI`, and remove the `WdmApproximate=1` line, then start Windows again.
+- **`WdmMaxLevel`:** with the option in force, `1.10` and `1.0` lower the reported level; without it, `1.20` and `1.10` are above what is reported and are ignored.

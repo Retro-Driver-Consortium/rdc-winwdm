@@ -353,7 +353,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'csq', 'irp']
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -701,7 +701,7 @@ class Build:
             ('vxd_wkseh', 'kernel/wkseh.c'), ('vxd_wkseh_disp', 'kernel/wkseh_disp.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
     VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
-            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx']
+            'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'lookup']
 
     def vmm_tools(self):
         if not self.jwlink or not os.path.isfile(self.jwlink):
@@ -810,6 +810,7 @@ class Build:
         res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
         res.append(self.cc('vxd_wdmsd', 'kernel/wdmsd.c', drv('-DWK_VMM')))
         res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
+        res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
