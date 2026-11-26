@@ -397,6 +397,8 @@ static BOOLEAN levelsFoundAtStart;
 /* A mark that could not be written and flushed: no later load of that
  * system start is told a level of its own either. */
 static BOOLEAN levelsNoMark;
+/* WdmApproximate as the first loading cycle read it. */
+static BOOLEAN approximateTaken;
 static HANDLE levelsKey;               /* the host's key, between Begin and End */
 
 static WH_LEVEL_VALUE readNamed(HANDLE key, PCWSTR name)
@@ -448,12 +450,20 @@ void WhLevelBegin(HANDLE hostKey)
     else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
     levelsIgnored = levelsIgnored || levelsMarkFound || levelsNoMark;
     levelsMarked = levelsMarkTried = FALSE;
-    bytes = 4; type = 0; value = 0;
-    optionStatus = WhQueryValue(hostKey, L"WdmApproximate", &type, &value, &bytes);
-    requested = WkVerCapOptIn(optionStatus != STATUS_OBJECT_NAME_NOT_FOUND,
-        NT_SUCCESS(optionStatus) ? type : 0, NT_SUCCESS(optionStatus) ? bytes : 0, value, &optionNotes);
-    approximateRequested = (BOOLEAN)requested;
-    if (optionNotes) WhLog("host: WdmApproximate not understood, ignored\n");
+    /* The setting is read once, at the host's first loading cycle: a later
+     * cycle of the same system start (a boot provider's request, record
+     * 0035) keeps that answer, so that a change takes effect at the next
+     * start, as the user documents say. */
+    if (!approximateTaken) {
+        bytes = 4; type = 0; value = 0;
+        optionStatus = WhQueryValue(hostKey, L"WdmApproximate", &type, &value, &bytes);
+        requested = WkVerCapOptIn(optionStatus != STATUS_OBJECT_NAME_NOT_FOUND,
+            NT_SUCCESS(optionStatus) ? type : 0, NT_SUCCESS(optionStatus) ? bytes : 0, value, &optionNotes);
+        approximateRequested = (BOOLEAN)requested;
+        approximateTaken = TRUE;
+        if (optionNotes) WhLog("host: WdmApproximate not understood, ignored\n");
+    }
+    requested = approximateRequested;
     /* Every opt-in start needs a mark, including uncapped and capped starts.
      * Nothing is published to the resolver until both operations succeed. */
     if (requested && !levelsIgnored && WhLevelNeedsMark(requested, WH_LEVEL_HOST, WH_LEVEL_HOST)) {

@@ -290,9 +290,11 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
          * the choice). */
         f=fopen(optionPath,"wb");
         if (!f) goto failed;
+        /* Owned from its creation: a short write or a failed close still
+         * leaves a file that the rollback removes. */
+        optionMarked=TRUE;
         i=(fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1);
         if (fclose(f) || !i) goto failed;
-        optionMarked=TRUE;
         if (!WkApproximateChoice(TRUE)) goto failed;
         optionWritten=TRUE;
     }

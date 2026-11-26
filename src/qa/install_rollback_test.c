@@ -84,6 +84,7 @@ BOOL WkApproximateChoice(BOOL install)
     optionSaved=install; return TRUE;
 }
 static char failWriteName[PATH_CAP];
+static char shortWriteName[PATH_CAP];   /* opened, then its write falls short */
 static char failMkdirName[PATH_CAP];
 static char failRemoveName[PATH_CAP];
 static char failMoveName[PATH_CAP];
@@ -209,7 +210,7 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
-    failWriteName[0]=0; failMkdirName[0]=0;
+    failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0;
     failRemoveName[0]=0; failMoveName[0]=0;
     appearWhen[0]=0; appearFile[0]=0;
     driverCalls=0; groupCalls=0; groupItemCount=0;
@@ -286,6 +287,7 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *s)
     if (!s || !s->writing || !size) return 0;
     file=findFile(s->path);
     if (!file) { s->bad=1; return 0; }
+    if (shortWriteName[0] && samePath(s->path,shortWriteName)) { s->bad=1; return 0; }
     want=size*count;
     if (file->size+want>sizeof(file->data)) { s->bad=1; return 0; }
     memcpy(file->data+file->size,data,want);
@@ -1045,6 +1047,12 @@ static void optionCases(void)
     check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
     check(!optionSaved,"no choice saved before its marker");
     optionDeleteFail=0;
+    /* A marker opened and then written short: the rollback removes it. */
+    reset(); optionSaved=0;
+    strcpy(shortWriteName,KITDIR "\\WDM120.ID");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"a short marker write rolls back");
+    check(findFile(KITDIR "\\WDM120.ID")==0,"a short marker write leaves no marker");
+    check(!optionSaved,"a short marker write saves no choice");
     reset(); optionSaved=0; failGroup=TRUE; optionDeleteFail=1;
     check(!WkInstall(0,0,FALSE,FALSE,TRUE),"choice rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed rollback retains kit marker");

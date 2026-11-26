@@ -72,7 +72,7 @@ The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decid
 
 - **The rest of Windows 3.x.** Windows 3.0 in 386 enhanced mode, and the standard Windows 3.11, with unchanged WDM 1.0 binaries started on each (`docs/roadmap-release-2.md`, task 2.3).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
-- **WDM 1.20 on Windows 3.x** (`docs/roadmap-release-2.md`, task 1.5; question 420). Elsewhere WDM 1.20 is in this release, by the user's choice (above).
+- **WDM 1.20 on Windows 3.x** (`docs/roadmap.md`, task 1.5; question 420). On Windows NT 4.0 and Windows 95 WDM 1.20 is in this release by the user's choice (above); the supplement for Windows 98, 98 Second Edition, Millennium Edition and 2000 is not installed by it.
 - **NDIS on Windows 3.x:** the translator for Windows for Workgroups 3.11, and the full NDIS layer for Windows 3.0 in 386 enhanced mode and plain Windows 3.1 (task 6.3 in `docs/roadmap.md`; tasks 6.6 and 6.8 in `docs/roadmap-release-2.md`).
 
 The NDIS 5.1 level and the WPA and WPA2 supplicant planned with it are not part of this release yet; the roadmap now places the supplicant in release 1 (task 6.9 and task 7.4 in `docs/roadmap.md`; design record 0036), its doors for Windows 95, 98, ME, NT 3.1 to 4.0 and 2000, its programs, its desktop installer component for Windows 95 and NT 4.0 and its port of wpa_supplicant written, with a test miniport for its emulator readings. The supplicant targets WPA and WPA2; a WPA3-only network cannot be joined through a hosted driver, and a network in WPA3 transition mode is joined over WPA2.
