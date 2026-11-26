@@ -41,6 +41,8 @@ For each Windows release, the table lists the level the system shipped with, the
 | Windows 2000 | 1.10 | none | 1.10 | WINWDM not required; a 1.20 supplement is planned |
 | Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
 
+Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
+
 On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). The WDM 1.20 work of design records 0039 and 0040 is planned.
 
 ### NDIS levels
