@@ -34,6 +34,9 @@ GROUP is one of:
               its exports from ndis/wkndis.def and host/hmath.asm's helpers;
               WKNDIS95.SYS, its translator for Windows 95,
               WKNDIS3.SYS and WKNDIS31.SYS, the NT translators
+    wkwltest  WKWLTEST.SYS, the test miniport of the supplicant's emulator
+              readings (design record 0036, section 5), a test build only and
+              not part of the whole build
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
@@ -821,6 +824,21 @@ class Build:
         self.kitload_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
+    def group_wkwltest(self):
+        """WKWLTEST.SYS, the test miniport of the supplicant's emulator
+        readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
+        a test build only, never part of a release, so not in the whole build:
+        src/qa/wkwltest/wkwltest.c with the DDK flags (NDIS_WDM, its own
+        defines) and its radio, src/qa/wkwltest/wkwlpure.c, against the 2000
+        DDK's ndis.lib and ntoskrnl.lib, entry DriverEntry. Held to
+        scripts/imports/wkwltest.sys.allow by naming it to check-imports.py."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'wkwltest'), exist_ok=True)
+        objs = [self.cc('wkwltest/wkwltest', 'qa/wkwltest/wkwltest.c', self.ddk()),
+                self.cc('wkwltest/wkwlpure', 'qa/wkwltest/wkwlpure.c', self.driver())]
+        self.check_compiled()
+        libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
+        self.link('WKWLTEST.SYS', objs, libs)
 
 
 # The vmm group assembles vxd.asm, vxd_plat.asm, vxd_plat31.asm and hmath.asm.
@@ -872,7 +890,8 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32'])
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'w32',
+                                                 'wkwltest'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
