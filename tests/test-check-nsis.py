@@ -230,6 +230,14 @@ class Supplement2000(unittest.TestCase):
             "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             '      SetErrorLevel 2\n      Abort\n    wdm120_count_read:', '      SetErrorLevel 2\n    wdm120_count_read:')))
+        # The scan made again before the deletes: removed, or its answer
+        # not stopping them.
+        again = ("    ClearErrors\n    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1\n"
+                 "    IfErrors wdm120_2000_late\n    StrCmp $1 0 0 wdm120_2000_late\n")
+        self.assertIn(again, text)
+        self.assertTrue(cn.supplement2000_source(text.replace(again, '')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    StrCmp $1 0 0 wdm120_2000_late\n', '    StrCmp $1 0 0 0\n')))
         # Each count guard removed or its threshold changed.
         for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
             line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)

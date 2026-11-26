@@ -381,7 +381,7 @@ def supplement2000_source(text):
     scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"
     placed = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0"
     ok = False
-    if lines.count(scan) == 1:
+    if scan in lines:
         i = lines.index(scan)
         guard = lines[max(0, i - 24):i]
         m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
@@ -437,6 +437,17 @@ def supplement2000_source(text):
         if not re.search(r'StrCmp \$Wdm120Record "2" 0 \w+', before[at:]) or \
                 '"Wdm120Moved"' in before[at:]:
             faults.append("the uninstaller deletes %s without its record" % name)
+            continue
+        # The scan made again after the record's test and before the delete,
+        # its error and any exit but 0 jumping past the deletes.
+        record = re.search(r'StrCmp \$Wdm120Record "2" 0 \w+', before[at:]).end() + at
+        again = before.find(scan, record)
+        follow = [x.strip() for x in before[again:].split("\n")[1:3]] if again >= 0 else []
+        m1 = re.fullmatch(r'IfErrors (\w+)', follow[0]) if len(follow) == 2 else None
+        m2 = re.fullmatch(r'StrCmp \$1 0 0 (\w+)', follow[1]) if len(follow) == 2 else None
+        if not (m1 and m2 and m1.group(1) == m2.group(1) and
+                body.find(m1.group(1) + ':', delete) > delete):
+            faults.append("the uninstaller deletes %s without scanning again" % name)
             continue
         # Each delete behind its own count: the file the kit moved first,
         # second or third, deleted only when the count reaches it.

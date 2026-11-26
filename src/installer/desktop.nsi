@@ -857,7 +857,7 @@ Section "Uninstall"
     IntOp $Wdm120Count $0 - 100
     Goto wdm120_count_read
     wdm120_record_unread:
-      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, if no driver is adopted through them, then remove the kit again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
     wdm120_count_read:
@@ -992,12 +992,21 @@ Section "Uninstall"
     ; Only the files the kit moved there, by the count read before anything
     ; was removed, never read again.
     StrCmp $Wdm120Record "2" 0 wdm120_2000_kept
+    ; A driver adopted while the kit was being removed keeps the stubs: the
+    ; scan is made again just before they are deleted.
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
+    IfErrors wdm120_2000_late
+    StrCmp $1 0 0 wdm120_2000_late
     IntCmp $Wdm120Count 3 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120U.SYS"
     IntCmp $Wdm120Count 2 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120L.SYS"
     IntCmp $Wdm120Count 1 0 +2 0
       Delete /REBOOTOK "$SYSDIR\drivers\WKW120.SYS"
+    Goto wdm120_2000_kept
+    wdm120_2000_late:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "A driver was adopted through the WDM 1.20 loader stubs while the kit was being removed, or the services could not be read, so WKW120.SYS, WKW120L.SYS and WKW120U.SYS were left in the system's DRIVERS folder for it." /SD IDOK
     wdm120_2000_kept:
   ${EndIf}
   ${If} ${IsWin95}
