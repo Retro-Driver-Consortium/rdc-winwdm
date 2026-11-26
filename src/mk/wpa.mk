@@ -50,3 +50,8 @@ build/wkndis_test: ndis/wkndwpa.c ndis/wkndwpa.h ndis/wknwpa.c ndis/wknwpa.h inc
 .PHONY: wpa-door-alter
 wpa-door-alter:
 	python3 qa/wpa_door_alter.py
+
+# WKNWPAP.SYS, the door on Windows 2000 (build_msvc.py's ndis group), held to
+# its import list as the NDIS translators are.
+MSVC_IMAGES += build/WKNWPAP.SYS
+imports: build/WKNWPAP.SYS

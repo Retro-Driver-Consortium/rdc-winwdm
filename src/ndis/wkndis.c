@@ -19,6 +19,7 @@
 #include "wkndis.h"
 #include "wkndisnode.h"
 #include "wkndwpa.h"
+#include "wknwpa.h"
 #include "../include/wkvercap.h"
 
 /* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
@@ -1598,8 +1599,6 @@ static void doStatus(WKN_ADAPTER *a, WKN_STATUS_ITEM *st)
         else if (c.StatusComplete) c.StatusComplete(c.Context);
         endCallback(o);
     }
-    /* Every status to the door's session, before any system's filter (record 0036, section 3.3). */
-    if (a->Phase == WKN_PHASE_READY && st->Item.Kind == WKN_W_STATUS) WkNdisDoorStatus(a, st->Status, st->Data, st->Length);
     ExFreePool(st);
 }
 
@@ -2126,6 +2125,11 @@ static void postStatus(PVOID handle, UCHAR kind, WKN_STATUS status, PVOID buffer
     WKN_ADAPTER *a = enterMiniport(handle);
     WKN_STATUS_ITEM *st;
     if (!a) return;
+    /* Every status to the door's session, before any system's filter, from
+     * the indication itself, so that the door sees them in the order they
+     * were indicated whatever the pool (record 0036, section 3.3, question
+     * 488); the door keeps its own copy. */
+    if (kind == WKN_W_STATUS && a->Phase == WKN_PHASE_READY) WkNdisDoorStatus(a, status, buffer, length);
     st = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(WKN_STATUS_ITEM, Data) + length + 1, TAG);
     if (st) {
         zero(st, FIELD_OFFSET(WKN_STATUS_ITEM, Data));
@@ -2135,9 +2139,6 @@ static void postStatus(PVOID handle, UCHAR kind, WKN_STATUS status, PVOID buffer
         post(a, &st->Item, kind);
     } else {
         DbgPrint("wkndis: status %08lx dropped, no pool\n", status);
-        /* The door keeps its own copy, with no pool: given it now, out of
-         * the loop's order, rather than lost (record 0036, question 488). */
-        if (kind == WKN_W_STATUS && a->Phase == WKN_PHASE_READY) WkNdisDoorStatus(a, status, buffer, length);
     }
     exitMiniport(a);
 }
@@ -3379,4 +3380,12 @@ ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, 
         taken = r;
     }
     return n;
+}
+
+/* The host's adapter is always admitted for a new session: the host takes
+ * calls through its own resets (wkndwpa.h). */
+ULONG WkNdisDoorAdmission(struct _WKN_ADAPTER *a)
+{
+    (void)a;
+    return WKN_WPA_LIVE;
 }

@@ -66,7 +66,7 @@ typedef struct {
     PFILE_OBJECT Control, Events;
     PIRP Wait;
     ULONG WaitSerial;                    /* moves with each Wait, kept in its IRP's DriverContext[0] */
-    LONGLONG WaitDue;                    /* the system time its second ends */
+    LONGLONG WaitDue;                    /* the interrupt time its second ends (now100ns) */
     KTIMER Timer;
     KDPC Dpc;
     WKN_WPA_SESSION *Pure;
@@ -102,7 +102,20 @@ static DOOR doors[DOORS];
 static SESSION sessions[SESSIONS];
 static ULONG nextGeneration;
 static ULONG nextSerial;
-static BOOLEAN made;
+static BOOLEAN made, timersReady;
+#ifdef WKN_DOOR_PROTOCOL
+static PDEVICE_OBJECT doorDevice;
+static UNICODE_STRING doorLink;
+#endif
+
+/* The time since the system started, in 100 ns units: the tick count by its
+ * increment, which no one sets back, unlike the system time. */
+static LONGLONG now100ns(void)
+{
+    LARGE_INTEGER ticks;
+    KeQueryTickCount(&ticks);
+    return ticks.QuadPart * (LONGLONG)KeQueryTimeIncrement();
+}
 
 static SESSION *sessionOfLocked(ULONG generation)
 {
@@ -318,7 +331,7 @@ static VOID NTAPI waitTimeout(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     PIRP irp = NULL;
     LARGE_INTEGER now;
     (void)dpc; (void)a1; (void)a2;
-    KeQuerySystemTime(&now);
+    now.QuadPart = now100ns();
     KeAcquireSpinLockAtDpcLevel(&doorLock);
     /* A firing whose DPC was already queued when its Wait ended may come for
      * a later Wait of the slot: that one is answered only once its own
@@ -662,6 +675,15 @@ static NTSTATUS doOpen(PIRP irp, HANDLE_RECORD *h)
         s->Pure = pure;
         pure = NULL;
         WkWpaSessionBegin(s->Pure, s->Generation, 0);
+        switch (WkNdisDoorAdmission(doors[door].Adapter)) {
+        case WKN_WPA_IN_RESET:
+            WkWpaResetBegun(s->Pure);
+            break;
+        case WKN_WPA_RESET_DEAD:
+            WkWpaResetBegun(s->Pure);
+            WkWpaResetEnded(s->Pure, 0);
+            break;
+        }
         doors[door].Session = slot + 1;
         h->Kind = H_CONTROL;
         h->Session = slot;
@@ -833,7 +855,6 @@ static NTSTATUS doWait(PIRP irp, HANDLE_RECORD *h)
     else if (s->Wait) result = WKN_WPA_NONE;             /* one Wait at a time */
     else {
         LARGE_INTEGER due;
-        LARGE_INTEGER t;
         s->Wait = irp;
         ++s->WaitSerial;
         irp->Tail.Overlay.DriverContext[0] = (PVOID)(ULONG_PTR)s->WaitSerial;
@@ -841,8 +862,7 @@ static NTSTATUS doWait(PIRP irp, HANDLE_RECORD *h)
         irp->CancelRoutine = cancelWait;
         now = takeWaitLocked(s, FALSE);
         if (!now) {
-            KeQuerySystemTime(&t);
-            s->WaitDue = t.QuadPart + (LONGLONG)WKN_WPA_WAIT_MS * 10000;
+            s->WaitDue = now100ns() + (LONGLONG)WKN_WPA_WAIT_MS * 10000;
             due.QuadPart = -(LONGLONG)WKN_WPA_WAIT_MS * 10000;
             KeSetTimer(&s->Timer, due, &s->Dpc);
         }
@@ -1000,48 +1020,64 @@ static NTSTATUS NTAPI doorControl(PDEVICE_OBJECT device, PIRP irp)
  * \Device\WkNdisWpa with the link WKNWPA, made by the system's
  * IoCreateDevice and IoCreateSymbolicLink, its driver object's dispatch
  * routines the door's. */
-void WkNdisDoorMake(PVOID driverObject)
+BOOLEAN WkNdisDoorMake(PVOID driverObject)
 {
     PDRIVER_OBJECT driver = driverObject;
-    UNICODE_STRING name, link;
+    UNICODE_STRING name;
     PDEVICE_OBJECT device;
     unsigned i;
-    if (made) return;
-    made = TRUE;
-    for (i = 0; i < SESSIONS; ++i) {
-        KeInitializeTimer(&sessions[i].Timer);
-        KeInitializeDpc(&sessions[i].Dpc, waitTimeout, &sessions[i]);
+    if (made) return TRUE;
+    if (!timersReady) {
+        timersReady = TRUE;
+        for (i = 0; i < SESSIONS; ++i) {
+            KeInitializeTimer(&sessions[i].Timer);
+            KeInitializeDpc(&sessions[i].Dpc, waitTimeout, &sessions[i]);
+        }
     }
     driver->MajorFunction[IRP_MJ_CREATE] = doorCreate;
     driver->MajorFunction[IRP_MJ_CLEANUP] = doorCleanup;
     driver->MajorFunction[IRP_MJ_CLOSE] = doorClose;
     driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = doorControl;
     RtlInitUnicodeString(&name, L"\\Device\\WkNdisWpa");
-    RtlInitUnicodeString(&link, L"\\DosDevices\\WKNWPA");
+    RtlInitUnicodeString(&doorLink, L"\\DosDevices\\WKNWPA");
     if (!NT_SUCCESS(IoCreateDevice(driver, 0, &name, FILE_DEVICE_NETWORK, 0, FALSE, &device))) {
         DbgPrint("wknwpap: the supplicant's door not made\n");
-        return;
+        return FALSE;
     }
-    if (!NT_SUCCESS(IoCreateSymbolicLink(&link, &name))) {
+    if (!NT_SUCCESS(IoCreateSymbolicLink(&doorLink, &name))) {
         DbgPrint("wknwpap: the door's link not made\n");
         IoDeleteDevice(device);
-        return;
+        return FALSE;
     }
     device->Flags &= ~DO_DEVICE_INITIALIZING;
+    doorDevice = device;
+    made = TRUE;
+    return TRUE;
+}
+
+void WkNdisDoorUnmake(void)
+{
+    if (!made) return;
+    IoDeleteSymbolicLink(&doorLink);
+    IoDeleteDevice(doorDevice);
+    doorDevice = NULL;
+    made = FALSE;
 }
 #else
-void WkNdisDoorMake(PVOID wrapper)
+BOOLEAN WkNdisDoorMake(PVOID wrapper)
 {
     static PDRIVER_DISPATCH major[IRP_MJ_MAXIMUM_FUNCTION + 1];
     UNICODE_STRING name, link;
     PDEVICE_OBJECT device;
     PVOID handle;
     unsigned i;
-    if (made) return;
-    made = TRUE;
-    for (i = 0; i < SESSIONS; ++i) {
-        KeInitializeTimer(&sessions[i].Timer);
-        KeInitializeDpc(&sessions[i].Dpc, waitTimeout, &sessions[i]);
+    if (made) return TRUE;
+    if (!timersReady) {
+        timersReady = TRUE;
+        for (i = 0; i < SESSIONS; ++i) {
+            KeInitializeTimer(&sessions[i].Timer);
+            KeInitializeDpc(&sessions[i].Dpc, waitTimeout, &sessions[i]);
+        }
     }
     major[IRP_MJ_CREATE] = doorCreate;
     major[IRP_MJ_CLEANUP] = doorCleanup;
@@ -1049,8 +1085,14 @@ void WkNdisDoorMake(PVOID wrapper)
     major[IRP_MJ_DEVICE_CONTROL] = doorControl;
     RtlInitUnicodeString(&name, L"\\Device\\WkNdisWpa");
     RtlInitUnicodeString(&link, L"\\DosDevices\\WKNWPA");
-    if (NdisMRegisterDevice(wrapper, &name, &link, major, &device, &handle) != WKN_SUCCESS)
+    /* Not made, the door is asked again at the next miniport's registration;
+     * the host serves its translators either way. */
+    if (NdisMRegisterDevice(wrapper, &name, &link, major, &device, &handle) != WKN_SUCCESS) {
         DbgPrint("wkndis: the supplicant's door not made\n");
+        return FALSE;
+    }
+    made = TRUE;
+    return TRUE;
 }
 #endif
 

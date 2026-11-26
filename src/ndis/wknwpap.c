@@ -54,6 +54,7 @@ typedef struct _BINDING {
     LONG Outstanding;                    /* operations queued or with NDIS */
     POP *Head, *Tail;
     POP *RequestOut;
+    ULONG Admission;                     /* WKN_WPA_LIVE, _IN_RESET or _RESET_DEAD, kept across sessions */
     KDPC Dpc;
     KEVENT OpenDone, CloseDone;
     NDIS_STATUS OpenStatus, CloseStatus;
@@ -130,6 +131,19 @@ static VOID NTAPI issue(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
         p->Next = NULL;
         if (p->Kind != P_SEND) b->RequestOut = p;
         KeReleaseSpinLockFromDpcLevel(&b->Lock);
+        /* A door's operation of an epoch or session that ended while it was
+         * queued is settled, not given (question 491): an old handshake
+         * frame never goes out in a later association. */
+        if (p->Kind != P_BIND && !WkNdisDoorCurrent(p->Cookie, p->Generation)) {
+            if (p->Kind == P_REQUEST) {
+                KeAcquireSpinLockAtDpcLevel(&b->Lock);
+                if (b->RequestOut == p) b->RequestOut = NULL;
+                KeReleaseSpinLockFromDpcLevel(&b->Lock);
+            }
+            finish(b, p, NDIS_STATUS_REQUEST_ABORTED);
+            KeAcquireSpinLockAtDpcLevel(&b->Lock);
+            continue;
+        }
         if (p->Kind == P_SEND) {
             NdisSend(&st, b->Handle, p->Packet);
             if (st != NDIS_STATUS_PENDING) finish(b, p, st);
@@ -294,6 +308,20 @@ static VOID NTAPI receiveComplete(NDIS_HANDLE context) { (void)context; }
 
 static VOID NTAPI status(NDIS_HANDLE context, NDIS_STATUS code, PVOID buffer, UINT size)
 {
+    BINDING *b = context;
+    KIRQL old;
+    /* The binding's own admission, for a session opened later: a reset's
+     * start closes it, a good end reopens it, a failed end keeps it closed
+     * until an unbinding and a new binding (record 0036, "The protocol's
+     * contract"). */
+    if (code == NDIS_STATUS_RESET_START || code == NDIS_STATUS_RESET_END) {
+        KeAcquireSpinLock(&b->Lock, &old);
+        if (code == NDIS_STATUS_RESET_START && b->Admission == WKN_WPA_LIVE) b->Admission = WKN_WPA_IN_RESET;
+        else if (code == NDIS_STATUS_RESET_END && b->Admission == WKN_WPA_IN_RESET)
+            b->Admission = buffer && size >= 4 && *(NDIS_STATUS *)buffer != NDIS_STATUS_SUCCESS ?
+                WKN_WPA_RESET_DEAD : WKN_WPA_LIVE;
+        KeReleaseSpinLock(&b->Lock, old);
+    }
     WkNdisDoorStatus((struct _WKN_ADAPTER *)context, code, buffer, size);
 }
 
@@ -417,9 +445,11 @@ static VOID NTAPI bindAdapter(PNDIS_STATUS result, NDIS_HANDLE bindContext, PNDI
     }
     if (st == NDIS_STATUS_SUCCESS) {
         value = LOOKAHEAD;
-        ownRequest(b, TRUE, 0x0001010FUL, &value, 4, &done);   /* OID_GEN_CURRENT_LOOKAHEAD */
-        value = 0x00000001UL;                                  /* NDIS_PACKET_TYPE_DIRECTED */
-        st = ownRequest(b, TRUE, 0x0001010EUL, &value, 4, &done);   /* OID_GEN_CURRENT_PACKET_FILTER */
+        st = ownRequest(b, TRUE, 0x0001010FUL, &value, 4, &done);   /* OID_GEN_CURRENT_LOOKAHEAD */
+        if (st == NDIS_STATUS_SUCCESS) {
+            value = 0x00000001UL;                                  /* NDIS_PACKET_TYPE_DIRECTED */
+            st = ownRequest(b, TRUE, 0x0001010EUL, &value, 4, &done);   /* OID_GEN_CURRENT_PACKET_FILTER */
+        }
     }
     if (st != NDIS_STATUS_SUCCESS) {
         closeBinding(b);
@@ -483,9 +513,15 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     c.UnbindAdapterHandler = unbindAdapter;
     c.PnPEventHandler = pnpEvent;
     RtlInitUnicodeString(&c.Name, L"WKNWPAP");
-    WkNdisDoorMake(driver);              /* the door's device first, so a binding finds it */
+    /* The door's device first, so that a binding finds it. */
+    if (!WkNdisDoorMake(driver)) {
+        NdisFreeBufferPool(bufferPool);
+        NdisFreePacketPool(packetPool);
+        return STATUS_UNSUCCESSFUL;
+    }
     NdisRegisterProtocol(&st, &protocol, &c, sizeof(c));
     if (st != NDIS_STATUS_SUCCESS) {
+        WkNdisDoorUnmake();
         NdisFreeBufferPool(bufferPool);
         NdisFreePacketPool(packetPool);
         return STATUS_UNSUCCESSFUL;
@@ -521,4 +557,15 @@ ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, 
         taken = p;
     }
     return n;
+}
+
+ULONG WkNdisDoorAdmission(struct _WKN_ADAPTER *a)
+{
+    BINDING *b = (BINDING *)a;
+    KIRQL old;
+    ULONG admission;
+    KeAcquireSpinLock(&b->Lock, &old);
+    admission = b->Admission;
+    KeReleaseSpinLock(&b->Lock, old);
+    return admission;
 }

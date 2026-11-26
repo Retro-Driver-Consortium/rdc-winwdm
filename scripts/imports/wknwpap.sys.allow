@@ -21,6 +21,7 @@ ntoskrnl.exe!IoAcquireCancelSpinLock
 ntoskrnl.exe!IoCreateDevice
 ntoskrnl.exe!IoCreateSymbolicLink
 ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
 ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IofCompleteRequest
@@ -30,9 +31,10 @@ ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
-ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeTickCount
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel

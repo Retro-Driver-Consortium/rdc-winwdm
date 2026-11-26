@@ -3575,6 +3575,7 @@ static void sDoorBasic(void *x)
         KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.H.Status == 0x40010012UL);
         KCHECK(e.H.Length == 8 && e.Data[4] == 6 && !e.H.Truncated);
     }
+    for (i = 0; i < 1000 && c->Statuses < 2; ++i) kern_sleep(1);   /* the translator's come by the loop */
     KCHECK(c->Statuses == 2);
     /* A Wait on the control handle is refused; nothing more queued. */
     KCHECK(dwait(control, &e) == WKN_WPA_WRONG_HANDLE);
@@ -4009,7 +4010,8 @@ static void sDoorNotWireless(void *x)
 /* Recovery and loss: the current address not answered at first, an Open
  * then failing and the next one asking again and taking it; an EAPOL frame
  * the host has no pool for, counted lost and the association taken as lost;
- * a status the host has no pool for given to the session all the same; and a
+ * a status the host has no pool for given to the session all the same, and a
+ * connect then a disconnect without pool ending disconnected; and a
  * key set queued in the host behind another when the epoch ends, failed at
  * once, not when the miniport reaches it (question 491). */
 static void sDoorRecover(void *x)
@@ -4050,6 +4052,14 @@ static void sDoorRecover(void *x)
         wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
         KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.Data[0] == 9);
     }
+    /* A connect queued for the translators, then a disconnect the host has no
+     * pool for: the session ends disconnected, in the order indicated. */
+    wifiStatus(r.A, WKN_MEDIA_CONNECT, NULL, 0);
+    kern_fail_pool_after(1);
+    wifiStatus(r.A, WKN_MEDIA_DISCONNECT, NULL, 0);
+    for (i = 0; i < 50; ++i) kern_sleep(1);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_MEDIA_CHANGED) && !(e.H.State & WKN_WPA_STATE_CONNECTED));
     /* A set queued in the host when the epoch ends. */
     wifiPendSets = 1;
     key = dsetStart(control, 1, T_OID_ADD_KEY, 0x41);

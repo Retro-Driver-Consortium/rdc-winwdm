@@ -21,7 +21,10 @@ struct _WKN_ADAPTER;
 /* wkndwpa.c's, called by wkndis.c. */
 /* The door's device, made once, with the first registering miniport's
  * wrapper (NdisMRegisterDevice's first argument). */
-void WkNdisDoorMake(PVOID wrapper);
+BOOLEAN WkNdisDoorMake(PVOID wrapper);
+/* WKNWPAP.SYS: the door's device and link taken away again (its protocol
+ * not registered). */
+void WkNdisDoorUnmake(void);
 /* An adapter ready (PASSIVE_LEVEL, the end of its start) with its number in
  * the claims and its permanent address, or withdrawn (PASSIVE_LEVEL, once
  * its translators' calls are refused and before its withdrawal is queued to
@@ -56,5 +59,10 @@ ULONG WkNdisDoorSend(struct _WKN_ADAPTER *a, ULONG generation, const UCHAR *fram
 /* The session's requests queued and not yet given, taken back (up to max,
  * their cookies in cookies): at a new epoch and at the session's end. */
 ULONG WkNdisDoorPurge(struct _WKN_ADAPTER *a, ULONG generation, PVOID *cookies, ULONG max);
+/* The adapter's admission as a new session starts with it: WKN_WPA_LIVE,
+ * WKN_WPA_IN_RESET or WKN_WPA_RESET_DEAD (wknwpa.h). A protocol binding
+ * keeps it across sessions, so that a reset begun, or failed, before a
+ * session opens holds for it. The door's lock is held. */
+ULONG WkNdisDoorAdmission(struct _WKN_ADAPTER *a);
 
 #endif
