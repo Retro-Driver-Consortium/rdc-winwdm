@@ -208,7 +208,7 @@ class Supplement2000(unittest.TestCase):
                           '      SetErrorLevel 2\n      Abort\n    wdm120_scan_clear:',
                           '      SetErrorLevel 2\n    wdm120_scan_clear:')))
         self.assertTrue(cn.supplement2000_source(text.replace(
-            'Section "Uninstall"\n', 'Section "Uninstall"\n  Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120L.SYS"\n')))
+            'Section "Uninstall"\n', 'Section "Uninstall"\n  Delete "$SYSDIR\\drivers\\WKW120L.SYS"\n')))
         scan_block = text[text.index('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed'):
                           text.index('    wdm120_scan_done:\n  ${EndIf}\n') + len('    wdm120_scan_done:\n  ${EndIf}\n')]
         late = text.replace(scan_block, '').replace('  info_closed:\n', '  info_closed:\n' + scan_block)
@@ -236,12 +236,24 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n',
             '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n    Sleep 1000\n')))
+        # The removal's mark not written, written after the scan, or kept on
+        # an abort; a stub's deletion not confirmed.
+        self.assertIn("the uninstaller does not mark the removal before its scan", cn.supplement2000_source(
+            text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Removing" 1\n', '')))
+        self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
+            text.replace('    wdm120_scan_keep:\n      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n',
+                         '    wdm120_scan_keep:\n')))
+        self.assertIn("the uninstaller keeps the removal's mark on an abort", cn.supplement2000_source(
+            text.replace('    wdm120_delete_kept:\n      DeleteRegValue HKLM "${ARP}" "Wdm120Removing"\n',
+                         '    wdm120_delete_kept:\n')))
+        self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
+            text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
         # Each count guard removed or its threshold changed.
         for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
-            line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % (count, name)
+            line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)
             self.assertIn(line, text)
             self.assertTrue(cn.supplement2000_source(text.replace(
-                line, '      Delete /REBOOTOK "$SYSDIR\\drivers\\%s"\n' % name)))
+                line, '      Delete "$SYSDIR\\drivers\\%s"\n' % name)))
             self.assertTrue(cn.supplement2000_source(text.replace(
                 line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 3 + 1)))))
 

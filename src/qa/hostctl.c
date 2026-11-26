@@ -955,6 +955,23 @@ static int wdm120Placed(void)
     return result;
 }
 
+/* Whether the kit's uninstaller is removing the stubs (HcWdm120Removing). */
+static int wdm120Removing(void)
+{
+    HKEY h;
+    HcDword mark;
+    LONG r;
+    int key;
+    memset(&mark, 0, sizeof(mark));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &h);
+    key = r == ERROR_SUCCESS ? 0 : r == ERROR_FILE_NOT_FOUND ? 1 : -1;
+    if (key == 0) {
+        readDword(h, "Wdm120Removing", &mark);
+        RegCloseKey(h);
+    }
+    return HcWdm120Removing(key, &mark);
+}
+
 /* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
  * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
 static int wdm120Stubs(int argc, char **argv)
@@ -979,6 +996,10 @@ static int wdm120Stubs(int argc, char **argv)
     if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
         printf("wdm120: invalid service name\n"); return 1;
     }
+    if (!release && wdm120Removing()) {
+        printf("wdm120 %s: the kit is removing the stubs; not adopted\n", argv[3]);
+        return 1;
+    }
     memset(&keys, 0, sizeof(keys));
     keys.desc = &HcWdm120Desc;
     strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
@@ -999,6 +1020,15 @@ static int wdm120Stubs(int argc, char **argv)
     ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
     ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = adoptionForeign;
     result = HcWdm120(&ops, drivers, release, &why);
+    /* The mark written while the values were: the adoption taken back, so
+     * that the uninstaller's scan, made after its mark, missed nothing. */
+    if (!release && result == 1 && wdm120Removing()) {
+        const char *back;
+        int undone = HcWdm120(&ops, drivers, 1, &back);
+        why = undone == 1 ? "the kit is removing the stubs; adoption taken back"
+                          : "the kit is removing the stubs, and the adoption could not be taken back; release it by hand";
+        result = undone == 1 ? 0 : -1;
+    }
     if (keys.parameters) RegCloseKey(keys.parameters);
     if (!result && keys.madeParameters) {
         r = RegDeleteKey(keys.service, "Parameters");

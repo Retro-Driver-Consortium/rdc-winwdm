@@ -83,6 +83,19 @@ static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
     return HC_PLACED_BASE + (int)count->value;
 }
 
+/* The kit's removal mark (Wdm120Removing in the kit's key), written by the
+ * uninstaller before its scan for an adopted driver: HOSTCTL wdm120 adopt
+ * refuses while it may be there, and an adoption that wrote its values takes
+ * them back if it finds it then, so that no driver is adopted through stubs
+ * being deleted. KEY and MARK as HcWdm120Placed takes them; 1 when the mark
+ * is there or cannot be ruled out. */
+static int HcWdm120Removing(int key, const HcDword *mark)
+{
+    if (key == 1) return 0;
+    if (key != 0) return 1;
+    return mark->found != 0;
+}
+
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
  * loader maps it: a section covers its virtual size (its raw size when that
  * is zero); the first raw-size bytes of it come from the file and the rest,

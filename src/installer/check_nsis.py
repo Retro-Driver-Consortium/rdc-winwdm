@@ -429,7 +429,7 @@ def supplement2000_source(text):
     if at < 0 or (firsts and at > min(firsts)):
         faults.append("the uninstaller removes something before its scan for an adopted driver")
     for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS"):
-        delete = body.find('Delete /REBOOTOK "$SYSDIR\\drivers\\%s"' % name)
+        delete = body.find('Delete "$SYSDIR\\drivers\\%s"' % name)
         if delete < 0 or at < 0 or at > delete:
             faults.append("the uninstaller deletes %s before its scan" % name)
             continue
@@ -444,14 +444,36 @@ def supplement2000_source(text):
         between = [x for x in between if x and not x.startswith(";")]
         tail = between[between.index('Abort') + 1:] if 'Abort' in between else between
         if any(not (x.endswith(':') or x.startswith('StrCmp $Wdm120Record') or x.startswith('IntCmp $Wdm120Count')
-                    or x.startswith('Delete /REBOOTOK "$SYSDIR\\drivers\\WKW120')) for x in tail):
+                    or x.startswith('Delete "$SYSDIR\\drivers\\WKW120')) for x in tail):
             faults.append("the uninstaller does not delete %s right after its scan" % name)
+        # Deleted at once, its removal confirmed: a file still there jumps
+        # to a block that aborts, before the kit's key goes.
+        check = body.find('IfFileExists "$SYSDIR\\drivers\\%s" ' % name, delete)
+        m = re.match(r'IfFileExists "[^"]+" (\w+)', body[check:]) if check >= 0 else None
+        kept = body.find(m.group(1) + ':', check) if m else -1
+        block = [x.strip() for x in body[kept:].split("\n")[1:6]] if kept >= 0 else []
+        if not m or not any(x == 'Abort' or x.startswith('Abort ') for x in block) or \
+                body.find('DeleteRegKey HKLM "${ARP}"') < kept:
+            faults.append("the uninstaller does not keep the kit when %s cannot be deleted" % name)
         # Each delete behind its own count: the file the kit moved first,
         # second or third, deleted only when the count reaches it.
         count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
         guard = before.rstrip().split("\n")[-1].strip()
         if guard != 'IntCmp $Wdm120Count %d 0 +2 0' % count:
             faults.append("the uninstaller deletes %s outside its count" % name)
+    # The removal's mark written before the scan, taken away on every abort
+    # after it.
+    mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Removing" 1')
+    if mark < 0 or at < 0 or mark > at:
+        faults.append("the uninstaller does not mark the removal before its scan")
+    else:
+        after = [x.strip() for x in body[mark:].split("\n")]
+        stop = after.index('wdm120_scan_done:') if 'wdm120_scan_done:' in after else len(after)
+        for k, x in enumerate(after[:stop]):
+            if x == 'Abort' or x.startswith('Abort '):
+                if 'DeleteRegValue HKLM "${ARP}" "Wdm120Removing"' not in after[max(0, k - 4):k]:
+                    faults.append("the uninstaller keeps the removal's mark on an abort")
+                    break
     return faults
 
 

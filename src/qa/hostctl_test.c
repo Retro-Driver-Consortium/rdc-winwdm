@@ -252,6 +252,20 @@ static void wdm120PlacedCases(void)
     CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
 }
 
+/* The kit's removal mark as HOSTCTL wdm120 adopt reads it: no key or no
+ * value none; a value, or anything unreadable, there. */
+static void wdm120RemovingCases(void)
+{
+    HcDword mark = { 0, 0, 0, 0 };
+    CHECK(HcWdm120Removing(1, &mark) == 0);
+    CHECK(HcWdm120Removing(-1, &mark) == 1);
+    CHECK(HcWdm120Removing(0, &mark) == 0);
+    mark.found = 1; mark.type = 4; mark.size = 4; mark.value = 1;
+    CHECK(HcWdm120Removing(0, &mark) == 1);
+    mark.found = -1;
+    CHECK(HcWdm120Removing(0, &mark) == 1);
+}
+
 /* The import walk and the first-import-outside-a-list rule (record 0039,
  * section 3.2) over the same synthetic images. */
 typedef struct { char names[4][32]; int count; } Walk;
@@ -607,6 +621,11 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
+    /* wdm120 adopt while the kit removes the stubs: refused before, and an
+     * adoption that finds the mark after writing its values taken back. */
+    CHECK(strstr(text, "if (!release && wdm120Removing()) {") != NULL);
+    CHECK(strstr(text, "if (!release && result == 1 && wdm120Removing()) {") != NULL &&
+          strstr(text, "int undone = HcWdm120(&ops, drivers, 1, &back);") != NULL);
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */
     CHECK(strstr(text, "if (result == ERROR_FILE_NOT_FOUND) { printf(\"WdmApproximate is off.\\n\"); return 0; }") != NULL);
@@ -1437,6 +1456,7 @@ int main(int argc, char **argv)
     imports();
     wdm120Key();
     wdm120PlacedCases();
+    wdm120RemovingCases();
     foreignImports();
     placement();
     adoption();
