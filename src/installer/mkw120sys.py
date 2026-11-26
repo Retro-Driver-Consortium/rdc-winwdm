@@ -15,9 +15,9 @@ writes, into build/W120/:
                   private exports WkW120Initialize, WkW120SetOptions,
                   WkW120SetRegistered and WkW120SetSystemLookup by their
                   decorated names
-  wkw120tab.c     _W120Target, the table of (name, Form) that
-                  WkW120Initialize fills _W120Target from (Form 1 a form of
-                  wkw120.c, Form 0 a name looked up in the portable export
+  wkw120tab.c     _W120Target, the table of (name, Form, In2000, Override)
+                  that WkW120Initialize fills _W120Target from (Form 1 a form
+                  of wkw120.c, Form 0 a name looked up in the portable export
                   tables), and the count
   wkw120-exports.txt  one exported name a line, the list the VxD's list
                   generator checks against
@@ -223,13 +223,16 @@ def gen(rows, common, out):
              " * src/installer/mkw120sys.py (design record 0041, section 10). Form 1",
              " * is a form of wkw120.c, Form 0 a name looked up in the portable",
              " * export tables by WkW120Initialize; In2000 marks a name supplied on",
-             " * 2000.", " */",
+             " * 2000; Override marks a name of the stub's 2000 override set (section",
+             " * 4.4, SECTION44 and OVERRIDE_EXTRA).", " */",
              "#include <ntddk.h>", "",
-             "typedef struct { const char *Name; ULONG Form; ULONG In2000; } WK_W120_TABENT;", "",
+             "typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Override; } WK_W120_TABENT;", "",
              "PVOID W120Target[%d];" % len(names), "",
              "WK_W120_TABENT WkW120Table[] = {"]
-    for name, kind, in2000 in zip(names, kinds, [1 if r["State 2000"] in ("exact", "partial") else 0 for n, r in pairs] + [1] * len(extra)):
-        lines.append("    { \"%s\", %d, %d }," % (name, kind, in2000))
+    in2000 = [1 if r["State 2000"] in ("exact", "partial") else 0 for n, r in pairs] + [1] * len(extra)
+    override = [1 if name in (SECTION44 | OVERRIDE_EXTRA) else 0 for name, r in pairs] + [1] * len(extra)
+    for name, kind, in2, ov in zip(names, kinds, in2000, override):
+        lines.append("    { \"%s\", %d, %d, %d }," % (name, kind, in2, ov))
     lines.append("};")
     lines.append("const ULONG WkW120Count = %d;" % len(names))
     write_file(os.path.join(out, "wkw120tab.c"), "\n".join(lines) + "\n")
@@ -335,9 +338,9 @@ def selftest():
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*3]" not in text("wkw120x.asm"):
             return "thunks"
-        if '    { "HalForm", 1, 0 },' not in text("wkw120tab.c") or \
-           '    { "IoTable", 0, 0 },' not in text("wkw120tab.c") or \
-           '    { "IoConnectInterrupt", 1, 1 },' not in text("wkw120tab.c") or \
+        if '    { "HalForm", 1, 0, 0 },' not in text("wkw120tab.c") or \
+           '    { "IoTable", 0, 0, 0 },' not in text("wkw120tab.c") or \
+           '    { "IoConnectInterrupt", 1, 1, 1 },' not in text("wkw120tab.c") or \
            "PVOID W120Target[%d];" % (4 + len(OVERRIDE_EXTRA)) not in text("wkw120tab.c"):
             return "table"
         if "__imp__KeX" not in text("wkw120imp.asm") or \
