@@ -332,6 +332,10 @@ class Build:
         # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
         objs.append(self.asm('host/hmath', 'host/hmath.asm'))
+        # The compiler's handlers for hosted drivers built with __try, over the
+        # kernel's RtlUnwind (design record 0007, section 4a).
+        objs.append(self.cc('host/k_wkseh', 'kernel/wkseh.c', self.driver()))
+        objs.append(self.asm_def('host/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
         objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
         self.check_compiled()
         # The zero-initialized data in .data, so that no section of the image is
@@ -405,6 +409,9 @@ class Build:
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
+        # Compiled with __try, importing _except_handler3 (design record 0007).
+        o['WKSEHC'] = [d('wksehc', 'qa/sehc_test.c')]
+        o['WKSEHF'] = [d('wksehf', 'qa/sehc_test.c', '-DWK_SEHC_FAULTS')]
         o['WKLIBT'] = [d('wklibt', 'qa/vmm_lib_drv.c', '-DWK_LIB_LIBRARY')]
         o['WKLIBU'] = [d('wklibu', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=1')]
         o['WKLIBV'] = [d('wklibv', 'qa/vmm_lib_drv.c', '-DWK_LIB_USER=2')]
@@ -439,6 +446,8 @@ class Build:
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLIBU', [wklibt], lib('ntoskrnl.lib')),
             ('WKLIBV', [wklibt, wklibx], lib('ntoskrnl.lib')),
         ]
@@ -481,6 +490,34 @@ class Build:
         self.run('hmath_test-run', [exe])
         with open(os.path.join(self.logs, 'hmath_test-run.log'), 'rb') as f:
             sys.stdout.write(f.read().decode('ascii', 'replace'))
+        self.sehw32()
+
+    def sehw32(self):
+        """qa/sehw32.c under the compiler's own handlers (sehcrt.exe) and under
+        kernel/wkseh.c's and kernel/wkseh.asm's, linked before the compiler's
+        library (sehw32.exe); each run, each must pass (design record 0007,
+        section 5)."""
+        cl = lambda name, source, extra: self.run(name, [self.tool['cl'], '-nologo', '-c', '-W3', '-WX', '-O1', '-Gz',
+                                                         '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')] + extra +
+                                                  ['-Fo' + os.path.join(self.obj, name + '.obj'),
+                                                   source.replace('/', os.sep)], cwd=self.src)
+        libpath = '-libpath:' + os.path.join(self.msvc, 'VC98', 'LIB')
+        cl('sehcrt', 'qa/sehw32.c', ['-DWK_SEH_CRT'])
+        cl('sehw32', 'qa/sehw32.c', [])
+        cl('sehw32-c', 'kernel/wkseh.c', [])
+        ours = [self.asm_def('sehw32-asm', 'kernel/wkseh.asm', 'WK_SEH_POINTER'),
+                os.path.join(self.obj, 'sehw32-c.obj')]
+        # sehw32.exe links no C library, so that no handler of the compiler's
+        # is in it (qa/sehw32.c).
+        bare = ['-nodefaultlib', '-entry:sehEntry', 'kernel32.lib', 'user32.lib']
+        for exe, objs, extra in (('sehcrt', [os.path.join(self.obj, 'sehcrt.obj')], ['user32.lib']),
+                                 ('sehw32', ours + [os.path.join(self.obj, 'sehw32.obj')], bare)):
+            path = os.path.join(self.out, exe + '.exe')
+            self.run(exe + '-link', [self.tool['link'], '-nologo', '-subsystem:console', '-out:' + path] + objs +
+                     extra + [libpath])
+            self.run(exe + '-run', [path])
+            with open(os.path.join(self.logs, exe + '-run.log'), 'rb') as f:
+                sys.stdout.write(f.read().decode('ascii', 'replace'))
 
     def group_w32(self):
         """The Win32 programs of src/mk/gui.mk and the files of the guest rounds

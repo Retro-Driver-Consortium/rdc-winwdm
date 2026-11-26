@@ -1,0 +1,31 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fbd00000
+host: ntoskrnl.exe found at 80100000 by address scan
+host: hal.dll found at 80400000 by address scan
+host: kernel 3.10 at 80100000, HAL at 80400000
+host: kernel image 2c921d20 000c519c, a thread's priority is its byte 1cd
+host: KeTickCount kept by the host
+host: loading wksehf from \SystemRoot\System32\drivers\wksehf.sys
+host: mapped wksehf.sys at fe725000 (24576 bytes, alignment 1000/1000)
+WKSEHF: __try compiled by the compiler, _except_handler3 imported
+WKSEHF: ok   raise, execute handler: tfhe (expected tfhe)
+WKSEHF: note continue execution: the raise was not continuable on this system (ffN: the filter asked again for STATUS_NONCONTINUABLE_EXCEPTION, which it passes on); not counted
+WKSEHF: ok   levels: inner search, finally, outer handler: ioFh (expected ioFh)
+WKSEHF: ok   callee's finally by the global unwind: cfFh (expected cfFh)
+WKSEHF: ok   finally on the normal path: tn (expected tn)
+WKSEHF: ok   return out of a __try: tF (expected tF)
+WKSEHF: ok   raise inside a filter: fnoFh (expected fnoFh)
+WKSEHF: ok   raise inside a finally run by an unwind: a1abh (expected a1abh)
+WKSEHF: ok   an exception taken inside a finally run by an unwind: a1ij2h (expected a1ij2h)
+WKSEHF: ok   raise at DISPATCH_LEVEL: tfh (expected tfh)
+WKSEHF: ok   the handler ran at IRQL 2
+WKSEHF: ok   fault in the body: tfh (expected tfh)
+WKSEHF: ok   fault in a callee: cfFh (expected cfFh)
+WKSEHF: ok   fault inside a handler: fhog (expected fhog)
+WKSEHF: 13 checks, 0 failed
+host: wksehf DriverEntry -> 0
+host: HAL has no PCI handler, using configuration mechanism 1
+host: PCI walk: 1 bus(es), 6 function(s), 0 stack(s) started
+host: wksehf in 0 stack(s) (c000000e)
+host: WINUSB not present (c0000034)
+host: shutdown: 0 stack(s) told
