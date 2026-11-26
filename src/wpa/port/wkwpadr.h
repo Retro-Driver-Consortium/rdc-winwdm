@@ -127,11 +127,12 @@ void WkWpaLinkClose(WKWPA_LINK *link);
 
 /* The actions an event asks of the glue (section 3.3, "Events, loss and
  * reset", and the epoch rules). A state event: WITHDRAWN adds NEW_EPOCH and
- * REMOVAL; RETURNED adds NEW_EPOCH and ARRIVAL (and CONNECT when CONNECTED);
+ * REMOVAL; RETURNED adds NEW_EPOCH and ARRIVAL;
  * ASSOC_LOST, a reset's start, end or failure, or a nonzero count of lost
  * frames or statuses adds NEW_EPOCH and DISCONNECT; MEDIA_CHANGED adds CONNECT
  * when CONNECTED, else NEW_EPOCH and DISCONNECT. Several may combine; NEW_EPOCH
- * is set at most once. A frame event answers FRAME; a status event
+ * is set at most once, and where it is set CONNECT is not (a fresh join waits
+ * for the next media connect). A frame event answers FRAME; a status event
  * MEDIA_SPECIFIC for NDIS_STATUS_MEDIA_SPECIFIC_INDICATION, CONNECT for
  * NDIS_STATUS_MEDIA_CONNECT, NEW_EPOCH and DISCONNECT for
  * NDIS_STATUS_MEDIA_DISCONNECT, else NONE. */

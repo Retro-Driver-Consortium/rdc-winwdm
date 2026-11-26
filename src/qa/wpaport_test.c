@@ -46,6 +46,7 @@ typedef struct {
     WKN_WPA_ADAPTER adapters[WKN_WPA_MAX_ADAPTERS];
     unsigned adapterCount;
     unsigned adapterTotal;
+    unsigned countExtra;                 /* LIST: a Count above the records returned */
 
     unsigned long openResult;            /* 0 answers WKN_WPA_OK */
     unsigned long attachResult;          /* 0 answers WKN_WPA_OK */
@@ -154,7 +155,7 @@ static int modelControl(void *ctx, void *handle, unsigned long code, const void 
             memcpy((unsigned char *)out + sizeof r + n * sizeof(WKN_WPA_ADAPTER), &m->adapters[i], sizeof(WKN_WPA_ADAPTER));
             ++n;
         }
-        r.Count = n;
+        r.Count = n + m->countExtra;
         memcpy(out, &r, sizeof r);
         *outLength = sizeof r + n * sizeof(WKN_WPA_ADAPTER);
         return 1;
@@ -376,6 +377,12 @@ static void testList(void)
     CHECK(memcmp(out[0].Permanent, m.permanent, 6) == 0);
     CHECK(strcmp(out[0].Description, "test") == 0);
     CHECK(m.handleCount == 1 && m.closeCount == 1);
+
+    /* A Count above the records returned: only those returned are taken. */
+    m.countExtra = 3;
+    count = 0;
+    CHECK(WkWpaLinkList(&modelOps, &m, out, WKN_WPA_MAX_ADAPTERS, &count) == WKN_WPA_OK);
+    CHECK(count == 2);
 
     /* No door, and a failed control. */
     modelReset(&m);
@@ -653,7 +660,9 @@ static void testActions(void)
     e.State = WKN_WPA_STATE_RETURNED;
     CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL));
     e.State = WKN_WPA_STATE_RETURNED | WKN_WPA_STATE_CONNECTED;
-    CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL | WKWPA_ACT_CONNECT));
+    CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_ARRIVAL));
+    e.State = WKN_WPA_STATE_MEDIA_CHANGED | WKN_WPA_STATE_CONNECTED | WKN_WPA_STATE_RESET_ENDED;
+    CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_DISCONNECT));
     e.State = WKN_WPA_STATE_ASSOC_LOST;
     CHECK(WkWpaLinkActions(&e) == (WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_DISCONNECT));
     e.State = WKN_WPA_STATE_RESET_BEGUN;

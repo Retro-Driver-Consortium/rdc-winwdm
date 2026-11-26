@@ -37,6 +37,8 @@ unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
     n = reply.Count;
     if (n > max)
         n = max;
+    if (n > (outLength - sizeof reply) / sizeof(WKN_WPA_ADAPTER))
+        n = (unsigned)((outLength - sizeof reply) / sizeof(WKN_WPA_ADAPTER));
     if (n)
         memcpy(out, buf + sizeof reply, n * sizeof(WKN_WPA_ADAPTER));
     *count = n;
@@ -317,5 +319,11 @@ unsigned long WkWpaLinkActions(const WKN_WPA_EVENT *event)
         else
             actions |= WKWPA_ACT_NEW_EPOCH | WKWPA_ACT_DISCONNECT;
     }
+    /* A new epoch is a fresh join: the connect that may come with it is
+     * not taken, since a loss, a reset or a return may have left the
+     * miniport without the keys; the supplicant associates afresh and the
+     * miniport's next media connect (or driver_ndis.c's poll) tells it. */
+    if (actions & WKWPA_ACT_NEW_EPOCH)
+        actions &= ~WKWPA_ACT_CONNECT;
     return actions;
 }

@@ -25,6 +25,12 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("connect-with-new-epoch", "a connect is taken with a new epoch",
+     "    if (actions & WKWPA_ACT_NEW_EPOCH)\n        actions &= ~WKWPA_ACT_CONNECT;",
+     "    if (0)\n        actions &= ~WKWPA_ACT_CONNECT;"),
+    ("list-count-unbounded", "the list's count is not bounded by the bytes returned",
+     "    if (n > (outLength - sizeof reply) / sizeof(WKN_WPA_ADAPTER))\n",
+     "    if (0)\n"),
     ("oid-epoch-zero", "a Query or Set carries epoch 0",
      "    req.Epoch = link->Epoch;\n    req.Oid = oid;",
      "    req.Epoch = 0;\n    req.Oid = oid;"),
