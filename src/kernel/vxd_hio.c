@@ -389,6 +389,10 @@ static NTSTATUS sendTo(PDEVICE_OBJECT target, PIRP irp)
  * with nothing sent. */
 static BOOLEAN NTAPI ioForwardIrpSynchronously(PDEVICE_OBJECT device, PIRP irp)
 {
+    if (irp->CurrentLocation <= 1) {
+        WkPlatDebug("WINWDM: IoForwardIrpSynchronously without a stack location left\r\n");
+        return FALSE;
+    }
     if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
         WkPlatDebug("WINWDM: IoForwardIrpSynchronously refused where no wait is possible\r\n");
         return FALSE;

@@ -237,6 +237,7 @@ static void queues(void)
           !CALL(BOOLEAN (*)(PKDEVICE_QUEUE, PKDEVICE_QUEUE_ENTRY), "KeRemoveEntryDeviceQueue")(&q, &e[3]));
     CHECK(CALL(REMOVE, "KeRemoveDeviceQueue")(&q) == &e[4] && q.Busy && !CALL(REMOVE, "KeRemoveDeviceQueue")(&q) && !q.Busy);
 
+    CHECK(!CALL(BOOLEAN (*)(VOID), "KeAreApcsDisabled")());
     /* KeRemoveByKeyDeviceQueueIfBusy: nothing from a queue that is not busy, the key's entry from one that is. */
     CHECK(!CALL(REMOVE_KEY, "KeRemoveByKeyDeviceQueueIfBusy")(&q, 0) && !q.Busy);
     CHECK(!CALL(INSERT, "KeInsertDeviceQueue")(&q, &e[0]) && q.Busy);

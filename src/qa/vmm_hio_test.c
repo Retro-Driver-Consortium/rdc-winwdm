@@ -473,6 +473,7 @@ int main(void)
      * completes it; at DISPATCH_LEVEL nothing is sent and the answer is FALSE. */
     {
         typedef BOOLEAN (*FORWARD)(PDEVICE_OBJECT, PIRP);
+        CCHAR saved;
         ULONG value = 0;
         PIO_STACK_LOCATION c;
         KIRQL old;
@@ -490,6 +491,11 @@ int main(void)
         trace[0] = 0;
         CHECK(!((FORWARD)find("IoForwardIrpSynchronously"))(a, irp) && trace[0] == 0);
         WvKfLowerIrql(old);
+        /* The last location of the IRP is the caller's: there is none to copy to. */
+        saved = irp->CurrentLocation;
+        irp->CurrentLocation = 1;
+        CHECK(!((FORWARD)find("IoForwardIrpSynchronously"))(a, irp) && trace[0] == 0);
+        irp->CurrentLocation = saved;
         ++irp->CurrentLocation;
         ++irp->Tail.Overlay.CurrentStackLocation;
         WvIoFreeIrp(irp);

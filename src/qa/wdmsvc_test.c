@@ -320,11 +320,10 @@ static void wdm120(void)
     typedef NTSTATUS (*TRACE)(ULONGLONG, ULONG, PVOID, USHORT, ...);
     typedef NTSTATUS (*TRACE_VA)(ULONGLONG, ULONG, PVOID, USHORT, PVOID);
     typedef PVOID (*ALLOC)(ULONG, ULONG, ULONG, ULONG);
-    typedef NTSTATUS (*LOG)(PVOID, PVOID *, ULONG);
     static const char *const blocks3[] = { "IoWMIQueryAllData", "IoWMISetNotificationCallback", "IoWMIHandleToInstanceName",
                                            "IoWMIDeviceObjectToInstanceName", NULL };
     GUID guid = { 1, 2, 3, { 4, 5, 6, 7, 8, 9, 10, 11 } };
-    PVOID object = (PVOID)&guid, p, q, logged = NULL;
+    PVOID object = (PVOID)&guid, p, q;
     ULONG flags = 7;
     int i;
     CHECK(((OPEN)find("IoWMIOpenBlock"))(&guid, 1, &object) == (NTSTATUS)0xc0000295 && object == NULL);
@@ -340,17 +339,12 @@ static void wdm120(void)
     CHECK(((TRACE_VA)find("WmiTraceMessageVa"))(1, 2, NULL, 3, NULL) == STATUS_INVALID_HANDLE);
     CHECK(((CALL5)find("WmiQueryTraceInformation"))(NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);
     CHECK(!((BOOLEAN (*)(ULONG))find("ExVerifySuite"))(4) && !((BOOLEAN (*)(ULONG))find("ExIsProcessorFeaturePresent"))(3));
-    CHECK(!((BOOLEAN (*)(VOID))find("KeAreApcsDisabled"))());
     CHECK(((ULONG (*)(PVOID))find("MmIsDriverVerifying"))(NULL) == 0);
     CHECK(((NTSTATUS (*)(PULONG))find("MmIsVerifierEnabled"))(&flags) == STATUS_NOT_SUPPORTED && flags == 0);
     CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmAddVerifierThunks"))(NULL, 0) == STATUS_NOT_SUPPORTED);
     CHECK(((NTSTATUS (*)(PVOID, ULONG))find("MmProtectMdlSystemAddress"))(NULL, 2) == STATUS_NOT_SUPPORTED);
     CHECK(((ULONG (*)(VOID))find("KeGetRecommendedSharedDataAlignment"))() == 64);
     ((VOID (*)(PVOID, ULONG))find("RtlPrefetchMemoryNonTemporal"))(&guid, sizeof(guid));
-    ((VOID (*)(PVOID, ULONG))find("ObReferenceSecurityDescriptor"))(&guid, 1);
-    ((VOID (*)(PVOID, ULONG))find("ObDereferenceSecurityDescriptor"))(&guid, 1);
-    CHECK(((LOG)find("ObLogSecurityDescriptor"))(&guid, &logged, 1) == STATUS_SUCCESS && logged == &guid);
-    CHECK(((LOG)find("ObLogSecurityDescriptor"))(&guid, NULL, 1) == STATUS_INVALID_PARAMETER);
     /* The pool: paged for the odd types, the other for the even; both freed by WkSvcFree. */
     nonpagedOut = 0;
     p = ((ALLOC)find("ExAllocatePoolWithTagPriority"))(0, 24, 0x74736574, 16);

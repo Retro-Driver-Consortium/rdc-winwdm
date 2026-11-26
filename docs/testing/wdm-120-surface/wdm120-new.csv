@@ -30,7 +30,7 @@ NTOSKRNL.EXE,IoCsqInsertIrp,yes,supplied,host,host,host,host,supplied,as IoCsqIn
 NTOSKRNL.EXE,IoCsqRemoveIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,IoCsqRemoveNextIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,IoForwardIrpSynchronously,yes,supplied,host,host,host,host,supplied,"an event, a completion routine and a wait; closed on wt/w120triv: VMM"
-NTOSKRNL.EXE,IoFreeErrorLogEntry,yes,supplied,missing,missing,missing,missing,moderate,the VMM allocates error-log entries; the host's log is a line; closed on wt/w120triv: VMM; deferred on the host: a packet of the system's IoAllocateErrorLogEntry is freed only by writing it; reclassed moderate there
+NTOSKRNL.EXE,IoFreeErrorLogEntry,yes,supplied,missing,missing,missing,missing,moderate,the VMM allocates error-log entries; the host's log is a line; closed on wt/w120triv: VMM; deferred on the host: a packet of the system IoAllocateErrorLogEntry is freed only by writing it; reclassed moderate there
 NTOSKRNL.EXE,IoGetInitialStack,missing,moderate,host,system,system,system,supplied,the current stack's base; deferred on the VMM backend: a thread of this backend has a stack of its own that the platform does not give the bounds of; reclassed moderate there
 NTOSKRNL.EXE,IoGetStackLimits,missing,moderate,host,host,host,system,supplied,the current thread's stack bounds; deferred on the VMM backend: as IoGetInitialStack; reclassed moderate there
 NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,missing,moderate,host,host,host,host,supplied,the notice queue and PnP thread winwdm already has
@@ -49,14 +49,14 @@ NTOSKRNL.EXE,IoWMISetNotificationCallback,yes,supplied,host,host,host,host,suppl
 NTOSKRNL.EXE,IoWMISetSingleInstance,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,IoWMISetSingleItem,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,KeAcquireInterruptSpinLock,yes,supplied,missing,missing,missing,missing,moderate,the interrupt object's lock at its DIRQL
-NTOSKRNL.EXE,KeAreApcsDisabled,yes,supplied,host,host,host,host,supplied,a query of the current thread's APC state; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,KeAreApcsDisabled,yes,supplied,missing,missing,missing,missing,moderate,"a query of the current thread's APC state; closed on wt/w120triv: VMM; deferred on the host: on NT 3.5 and later a hosted driver critical region is the system own, so the answer is the system own; reclassed moderate there (the VMM backend answers FALSE, its critical region being nothing)"
 NTOSKRNL.EXE,KeDeregisterBugCheckCallback,missing,moderate,host,system,system,system,supplied,a list kept for the backend's fatal path
 NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,yes,supplied,host,host,host,host,supplied,a constant; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,KeQueryRuntimeThread,missing,hard,missing,missing,missing,missing,hard,needs per-thread runtime accounting no kernel here keeps
 NTOSKRNL.EXE,KeReadStateEvent,yes,supplied,system,system,system,system,supplied,supplied by the system and the VMM backend
 NTOSKRNL.EXE,KeRegisterBugCheckCallback,missing,moderate,host,system,system,system,supplied,as KeDeregisterBugCheckCallback
 NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,missing,missing,missing,missing,moderate,as KeAcquireInterruptSpinLock
-NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,yes,supplied,host,host,host,host,supplied,the device queue the backend already has; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,yes,supplied,missing,missing,missing,missing,moderate,"the device queue the backend already has; closed on wt/w120triv: VMM; deferred on the host: the busy test and the removal must be one step under the queue lock, which the system removal does not allow from outside; reclassed moderate there"
 NTOSKRNL.EXE,MmAddVerifierThunks,yes,supplied,host,host,host,host,supplied,no verifier; a stub; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmAdvanceMdl,missing,moderate,missing,missing,missing,missing,moderate,"MDL byte offset and length, page arithmetic"
 NTOSKRNL.EXE,MmAllocateMappingAddress,missing,hard,missing,missing,missing,missing,hard,reserved system address space neither kernel exposes
@@ -68,10 +68,10 @@ NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no ve
 NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,missing,hard,missing,missing,missing,missing,hard,needs the reserved mapping address space
 NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
 NTOSKRNL.EXE,MmUnmapReservedMapping,missing,hard,missing,missing,missing,missing,hard,as MmAllocateMappingAddress
-NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,no security on these systems; a stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,no security on these systems; a stub; deferred: as ObReferenceSecurityDescriptor; reclassed moderate
 NTOSKRNL.EXE,ObGetObjectSecurity,missing,moderate,missing,missing,missing,system,moderate,object security is absent below NT 4.0; a null answer
-NTOSKRNL.EXE,ObLogSecurityDescriptor,yes,supplied,host,host,host,host,supplied,no security; a stub; closed on wt/w120triv: VMM and host
-NTOSKRNL.EXE,ObReferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,no security; a stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,ObLogSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,no security; a stub; deferred: as ObReferenceSecurityDescriptor; reclassed moderate
+NTOSKRNL.EXE,ObReferenceSecurityDescriptor,missing,moderate,missing,missing,missing,missing,moderate,"no security; a stub; deferred: a descriptor logged and counted by the system outlives its caller, which no stub can give; part of the security descriptor group, reclassed moderate"
 NTOSKRNL.EXE,ObReleaseObjectSecurity,missing,moderate,missing,missing,missing,system,moderate,as ObGetObjectSecurity
 NTOSKRNL.EXE,PoRequestShutdownEvent,missing,moderate,missing,missing,missing,missing,moderate,the shutdown notification the backends already have
 NTOSKRNL.EXE,RtlAreBitsClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c exists and is host-tested; closed on wt/w120triv: VMM

@@ -793,6 +793,10 @@ static UCHAR typeBodies[3];
 static PVOID eventType = &typeBodies[0], semaphoreType = &typeBodies[1], fileType = &typeBodies[2];
 static BOOLEAN debuggerNotPresent = TRUE, multiByte = FALSE;
 
+/* The critical region is nothing here (no APC is delivered to a thread of
+ * this backend), so no thread has its APCs disabled. */
+static BOOLEAN NTAPI keAreApcsDisabled(VOID) { return FALSE; }
+
 const WK_EXPORT WkWdmExports[] = {
     { "IoInitializeRemoveLockEx", (PVOID)ioInitializeRemoveLockEx },
     { "IoAcquireRemoveLockEx", (PVOID)ioAcquireRemoveLockEx },
@@ -833,6 +837,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "KeFlushWriteBuffer", (PVOID)keFlushWriteBuffer },
     { "KeQueryPerformanceCounter", (PVOID)keQueryPerformanceCounter },
     { "KeEnterCriticalRegion", (PVOID)criticalRegion },
+    { "KeAreApcsDisabled", (PVOID)keAreApcsDisabled },
     { "KeLeaveCriticalRegion", (PVOID)criticalRegion },
     { "ExGetPreviousMode", (PVOID)exGetPreviousMode },
     { "ExAllocatePoolWithQuota", (PVOID)exAllocatePoolWithQuota },

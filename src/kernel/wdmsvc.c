@@ -169,13 +169,12 @@ static NTSTATUS NTAPI wmiQueryTraceInformation(ULONG information, PVOID buffer, 
 /* Constant answers: the checked build, the verifier, the suites       */
 /* ------------------------------------------------------------------ */
 
-/* No driver verifier and no product suite (a driver that asks for one
- * does without), no processor feature (the driver takes its plain path),
- * no APC state to speak of (nothing here suspends a thread inside a
- * critical region). */
+/* No driver verifier and no product suite, and no processor feature: a
+ * driver that asks for one does without, and takes its plain path. (No
+ * answer is given for the APCs: on a system whose critical regions are its
+ * own the answer is the system's, so each backend gives it.) */
 static BOOLEAN NTAPI exVerifySuite(ULONG suite) { (void)suite; return FALSE; }
 static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature) { (void)feature; return FALSE; }
-static BOOLEAN NTAPI keAreApcsDisabled(VOID) { return FALSE; }
 static ULONG NTAPI mmIsDriverVerifying(PDRIVER_OBJECT driver) { (void)driver; return 0; }
 static NTSTATUS NTAPI mmIsVerifierEnabled(PULONG flags)
 {
@@ -197,19 +196,6 @@ static NTSTATUS NTAPI mmProtectMdlSystemAddress(PVOID mdl, ULONG protect)
 static ULONG NTAPI keGetRecommendedSharedDataAlignment(VOID) { return 64; }
 /* The processor is not asked to bring memory in ahead. */
 static VOID FASTCALL rtlPrefetchMemoryNonTemporal(PVOID source, ULONG bytes) { (void)source; (void)bytes; }
-
-/* Security descriptors are not shared and counted here: a descriptor is its
- * owner's, so the references are the owner's too and the log gives back
- * the descriptor it was given. */
-static VOID NTAPI obReferenceSecurityDescriptor(PVOID descriptor, ULONG count) { (void)descriptor; (void)count; }
-static VOID NTAPI obDereferenceSecurityDescriptor(PVOID descriptor, ULONG count) { (void)descriptor; (void)count; }
-static NTSTATUS NTAPI obLogSecurityDescriptor(PVOID descriptor, PVOID *logged, ULONG bias)
-{
-    (void)bias;
-    if (!logged) return STATUS_INVALID_PARAMETER;
-    *logged = descriptor;
-    return STATUS_SUCCESS;
-}
 
 /* The pool, by the type's low bit (the DDK's paged types are the odd ones);
  * the tag and the priority are not kept, and a low-priority request is not
@@ -284,16 +270,12 @@ const WK_RTL_EXPORT WkSvcExports[] = {
     { "WmiQueryTraceInformation", (void *)wmiQueryTraceInformation },
     { "ExVerifySuite", (void *)exVerifySuite },
     { "ExIsProcessorFeaturePresent", (void *)exIsProcessorFeaturePresent },
-    { "KeAreApcsDisabled", (void *)keAreApcsDisabled },
     { "MmIsDriverVerifying", (void *)mmIsDriverVerifying },
     { "MmIsVerifierEnabled", (void *)mmIsVerifierEnabled },
     { "MmAddVerifierThunks", (void *)mmAddVerifierThunks },
     { "MmProtectMdlSystemAddress", (void *)mmProtectMdlSystemAddress },
     { "KeGetRecommendedSharedDataAlignment", (void *)keGetRecommendedSharedDataAlignment },
     { "RtlPrefetchMemoryNonTemporal", (void *)rtlPrefetchMemoryNonTemporal },
-    { "ObReferenceSecurityDescriptor", (void *)obReferenceSecurityDescriptor },
-    { "ObDereferenceSecurityDescriptor", (void *)obDereferenceSecurityDescriptor },
-    { "ObLogSecurityDescriptor", (void *)obLogSecurityDescriptor },
     { "ExAllocatePoolWithTagPriority", (void *)exAllocatePoolWithTagPriority },
     { "KeSaveFloatingPointState", (void *)keSaveFloatingPointState },
     { "KeRestoreFloatingPointState", (void *)keRestoreFloatingPointState },

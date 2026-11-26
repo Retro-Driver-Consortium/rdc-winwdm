@@ -192,7 +192,7 @@ NTOSKRNL.EXE,isxdigit,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,KdDebuggerNotPresent,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeAcquireInterruptSpinLock,,yes,,missing,missing,missing,missing
 NTOSKRNL.EXE,KeAcquireSpinLockAtDpcLevel,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,KeAreApcsDisabled,,yes,yes,host,host,host,host
+NTOSKRNL.EXE,KeAreApcsDisabled,,yes,,missing,missing,missing,missing
 NTOSKRNL.EXE,KeBugCheckEx,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeCancelTimer,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,KeClearEvent,yes,yes,yes,host,system,system,system
@@ -232,7 +232,7 @@ NTOSKRNL.EXE,KeReleaseMutex,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeReleaseSemaphore,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeReleaseSpinLockFromDpcLevel,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeRemoveByKeyDeviceQueue,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,,yes,yes,host,host,host,host
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,,yes,,missing,missing,missing,missing
 NTOSKRNL.EXE,KeRemoveDeviceQueue,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeRemoveEntryDeviceQueue,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeRemoveQueueDpc,yes,yes,,system,system,system,system
@@ -289,14 +289,14 @@ NTOSKRNL.EXE,MmUnmapLockedPages,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmUnmapReservedMapping,,,,missing,missing,missing,missing
 NTOSKRNL.EXE,NlsMbCodePageTag,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,NtClose,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,,yes,yes,host,host,host,host
+NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,,,,missing,missing,missing,missing
 NTOSKRNL.EXE,ObfDereferenceObject,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,ObfReferenceObject,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,ObGetObjectSecurity,,,,missing,missing,missing,system
-NTOSKRNL.EXE,ObLogSecurityDescriptor,,yes,yes,host,host,host,host
+NTOSKRNL.EXE,ObLogSecurityDescriptor,,,,missing,missing,missing,missing
 NTOSKRNL.EXE,ObReferenceObjectByHandle,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ObReferenceObjectByPointer,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,ObReferenceSecurityDescriptor,,yes,yes,host,host,host,host
+NTOSKRNL.EXE,ObReferenceSecurityDescriptor,,,,missing,missing,missing,missing
 NTOSKRNL.EXE,ObReleaseObjectSecurity,,,,missing,missing,missing,system
 NTOSKRNL.EXE,PoCallDriver,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoRegisterDeviceForIdleDetection,yes,yes,yes,host,host,system,host
