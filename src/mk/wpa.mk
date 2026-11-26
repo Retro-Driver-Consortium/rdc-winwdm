@@ -82,7 +82,37 @@ build/WPADET.EXE: wpa/wpadet_main.c wpa/wpadet.c wpa/wpadet.h $(RT32) $(RT_CON32
 
 rt-check: build/WPADET.EXE
 
-# Optional until the supplicant programs are supplied by their own build.
+# The supplicant programs WKWPASVC.EXE (the LocalSystem service of the NT
+# family) and WKWPA.EXE (the Wireless networks window), record 0036, sections
+# 3.6 and 3.7, built with Open Watcom as gui.mk's programs are and linked
+# against the build-only port stub (qa/wpaprog_stub.c) until the port library
+# is merged (never a release input). build_w32.py builds the same objects by
+# the same rules.
+WPA_PROG_CC = $(W32CC) -i=include -i=wpa/port -i=wpa/prog -wx -we
+build/wkwpaui.obj: wpa/prog/wkwpaui.c wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpaui.c
+build/wkwpasd.obj: wpa/prog/wkwpasd.c wpa/prog/wkwpasd.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpasd.c
+build/wkwpahost.obj: wpa/prog/wkwpahost.c wpa/prog/wkwpahost.h wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpahost.c
+build/wkwpasvc.obj: wpa/prog/wkwpasvc.c wpa/prog/wkwpahost.h wpa/prog/wkwpasd.h wpa/port/wkwpa.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpasvc.c
+build/wkwpa.obj: wpa/prog/wkwpa.c wpa/prog/wkwpahost.h wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpa.c
+build/wpaprog_stub.obj: qa/wpaprog_stub.c wpa/port/wkwpa.h rt/wkrt.h | build
+	$(WPA_PROG_CC) -fo=$@ qa/wpaprog_stub.c
+
+RT_PROGRAMS += build/WKWPASVC.EXE build/WKWPA.EXE
+build/WKWPASVC.EXE: build/wkwpasvc.obj build/wkwpasd.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_CON32) | build
+	$(W32_CON) name $@ option map=build/WKWPASVC.map \
+	    file build/wkwpasvc.obj,build/wkwpasd.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
+	    library $(RT32),advapi32
+build/WKWPA.EXE: build/wkwpa.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_GUI32) | build
+	$(W32_WIN) name $@ option map=build/WKWPA.map \
+	    file build/wkwpa.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
+	    library $(RT32),advapi32,user32
+rt-check: build/WKWPASVC.EXE build/WKWPA.EXE
+
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
 build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE
