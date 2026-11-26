@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Altered copies of src/kernel/stream.c, each shown to fail the host test of
+its WDM side (src/qa/stream_kern_test.c; design record 0033, section 8).
+
+Each copy changes one rule of the file in a copy outside the tree and builds
+the test against it (the test includes the image's source named by -DSTREAM_C);
+the unaltered file is built first and must pass. A copy the test does not fail
+is a survivor, and the run fails. Run it where the test builds, a Linux build
+host with GCC:
+
+    python3 src/qa/stream_kern_alter.py [--cc gcc] [name ...]
+
+With names, only those copies are run.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(HERE)
+
+# (name, what it alters, [(text of stream.c, its replacement)]); each text occurs once.
+COPIES = [
+    ("teardown-not-waited", "a close or the removal does not wait for the teardown mutex",
+     [("static VOID teardownEnter(STRM_DEV *d) { KeWaitForSingleObject(&d->Teardown, Executive, KernelMode, FALSE, NULL); }",
+       "static VOID teardownEnter(STRM_DEV *d) { (void)d; }")]),
+    ("teardown-not-released", "the teardown mutex is never let go",
+     [("static VOID teardownLeave(STRM_DEV *d) { KeSetEvent(&d->Teardown, IO_NO_INCREMENT, FALSE); }",
+       "static VOID teardownLeave(STRM_DEV *d) { (void)d; }")]),
+    ("completion-inline", "a read's IRP completed where its notification answered it, not by the device's thread",
+     [("""    KeAcquireSpinLock(&d->StateLock, &old);
+    InsertTailList(&d->Deferred, &r->DeferLink);
+    --d->CompletePending;
+    /* Signalled under the lock: once it is let go the thread may complete
+     * this request, end and free the device. */
+    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&d->StateLock, old);
+""", """    KeAcquireSpinLock(&d->StateLock, &old);
+    --d->CompletePending;
+    KeReleaseSpinLock(&d->StateLock, old);
+    IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+    reqRelease(r);
+""")]),
+    ("completion-not-signalled", "a listed IRP's thread is not signalled",
+     [("""    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&d->StateLock, old);
+}""", """    KeReleaseSpinLock(&d->StateLock, old);
+}""")]),
+    ("signal-after-unlock", "the thread signalled after the lock is let go, when it may have ended and freed the device",
+     [("""    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&d->StateLock, old);
+}""", """    KeReleaseSpinLock(&d->StateLock, old);
+    KeSetEvent(&d->CompleteEvent, IO_NO_INCREMENT, FALSE);
+}""")]),
+    ("thread-ends-with-reads-to-come", "the thread ends once asked, though a read sent is still to be listed",
+     [("exit = d->CompleteExit && !d->CompletePending;", "exit = d->CompleteExit;")]),
+    ("thread-not-stopped-at-removal", "removal does not ask the thread to end",
+     [("""        IoDeleteDevice(fdo);
+        stopCompleteThread(d);""", """        IoDeleteDevice(fdo);
+        (void)0;""")]),
+    ("thread-keeps-no-reference", "the device's reference for its thread is not taken",
+     [("""    HANDLE thread;
+    devRef(d);
+""", """    HANDLE thread;
+""")]),
+    ("thread-drops-no-reference", "the thread does not drop its reference when it ends",
+     [("""    devRelease(d);
+    PsTerminateSystemThread(STATUS_SUCCESS);""", """    PsTerminateSystemThread(STATUS_SUCCESS);""")]),
+    ("thread-failure-releases", "a failed thread creation drops the reference a thread already made still holds",
+     [("""        stopCompleteThread(d);
+        return FALSE;""", """        stopCompleteThread(d);
+        devRelease(d);
+        return FALSE;""")]),
+    ("attach-failure-leaves-thread", "a failed attach does not tell the thread to end",
+     [("if (!d->Lower) { stopCompleteThread(d); devRelease(d);", "if (!d->Lower) { devRelease(d);")]),
+    ("two-shares", "a read's IRP has two shares, not three (no dispatch's)",
+     [("r->IrpRefs = 3;", "r->IrpRefs = 2;")]),
+    ("cancel-routine-not-taken-off", "a completion does not take its cancel routine off",
+     [("if (!r->CancelRoutineGone && IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&r->IrpRefs);", "(void)0;")]),
+    ("cancel-before-ignored", "a cancel that came before the cancel routine was set is not seen",
+     [("if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) {", "if (0 && irp->Cancel && IoSetCancelRoutine(irp, NULL)) {")]),
+    ("cancel-lock-kept", "the cancel routine does not let go of the cancel lock",
+     [("    IoReleaseCancelSpinLock(irp->CancelIrql);\n", "")]),
+    ("admission-checked-first", "a create or control checks the device is not gone before it is counted in",
+     [("""    InterlockedIncrement(&d->Active);
+    if (!d->Gone) return TRUE;
+    InterlockedDecrement(&d->Active);
+    return FALSE;""", """    if (d->Gone) return FALSE;
+    InterlockedIncrement(&d->Active);
+    return TRUE;""")]),
+    ("removal-no-rundown", "removal does not wait for the creates and controls in progress",
+     [("while (d->Active) pPause(d);", "(void)0;")]),
+    ("stale-dpc-run", "a timer's DPC that was queued before the timer was set again is taken for the new expiry",
+     [("if (!KeReadStateTimer(&p->Timer)) generation ^= 0x80000000UL;", "(void)0;")]),
+    ("cancelled-timer-dpc-left", "a timer cancelled after it fired leaves its DPC queued",
+     [("return KeRemoveQueueDpc(&p->TimerDpc);", "return FALSE;")]),
+    ("filter-finished-with-pins", "a filter's instance closed at its own close, with pins still open on it",
+     [("done = f->Closed && !f->Pins && !f->Finishing;", "done = f->Closed && !f->Finishing;")]),
+    ("filter-not-finished-by-pin", "the last pin's close does not finish a filter closed before it",
+     [("    if (f) filterFinish(f);\n", "")]),
+    ("instance-closed-twice", "removal's close of a filter's instance is sent again at the filter's close",
+     [("if (f->InstanceOpen && !f->Dead) (void)deviceSrb(", "if (f->InstanceOpen) (void)deviceSrb(")]),
+    ("pin-closed-twice", "a pin closed by removal is closed again at its handle's close",
+     [("if (!pin->Dead) closeStream(pin);", "closeStream(pin);")]),
+    ("cleanup-keeps-held-reads", "a pin's cleanup does not ask the minidriver for the reads it holds",
+     [("""        WksCancelHeld(&d->Core, pin->Stream);
+        if (pin->LastState""", """        if (pin->LastState""")]),
+    ("close-not-waiting-for-reads", "a pin's close does not wait for its reads to come back",
+     [("while (WksStreamRequests(pin->Stream)) pPause(d);", "(void)0;")]),
+    ("surprise-keeps-queued", "a surprise removal leaves the SRBs queued in the class",
+     [("WksFailQueued(&d->Core, NULL, STATUS_DEVICE_REMOVED);", "(void)0;")]),
+    ("caller-chain-not-restored", "the caller's MDL chain is not put back before completion",
+     [("if (r->CallerMdlTaken) { irp->MdlAddress = r->CallerMdl; r->CallerMdlTaken = FALSE; }", "r->CallerMdlTaken = FALSE;")]),
+    ("mapped-address-not-restored", "an MDL unmapped with the class's MappedSystemVa, not the kernel's",
+     [("    b->Mdl->MappedSystemVa = b->KernelVa;\n", "")]),
+    ("direction-not-checked", "a read on a stream that takes data, and a write on one that gives it, are sent",
+     [("if ((write && info->DataFlow != KSPIN_DATAFLOW_IN) || (!write && info->DataFlow != KSPIN_DATAFLOW_OUT))", "if (0)")]),
+    ("instances-off-by-one", "one pin more than a stream's instances may be opened",
+     [("if (d->PinOpen[connect->PinId] >= info->NumberOfPossibleInstances) status = STATUS_TOO_MANY_NODES;",
+       "if (d->PinOpen[connect->PinId] > info->NumberOfPossibleInstances) status = STATUS_TOO_MANY_NODES;")]),
+    ("registration-null-receive", "a registration with no receive routine is accepted",
+     [("    if (!data->HwReceivePacket) return STATUS_INVALID_PARAMETER;\n", "")]),
+]
+
+
+def build(cc, source, out):
+    cmd = cc + ["-DSTREAM_C=\"%s\"" % source, "-Iqa/stream_kern_host", "-Ikernel", "-std=c11", "-fshort-wchar", "-w", "-O1",
+                "qa/stream_kern_test.c", "qa/stream_kern.c", "kernel/stream_core.c", "-o", out]
+    return subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
+
+
+def run(binary):
+    try:
+        r = subprocess.run([binary], capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+    lines = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+    return r.returncode, (lines[0] if lines else (r.stdout.strip().splitlines() or [""])[-1])
+
+
+def main(argv):
+    sys.stdout.reconfigure(line_buffering=True)
+    cc = ["gcc"]
+    names = []
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--cc":
+            cc = argv[i + 1].split()
+            i += 2
+        else:
+            names.append(argv[i])
+            i += 1
+    original = open(os.path.join(SRC, "kernel", "stream.c"), encoding="ascii", newline=None).read()
+    survivors = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "control")
+        r = build(cc, os.path.join(SRC, "kernel", "stream.c"), out)
+        if r.returncode:
+            print("the unaltered file does not build:\n" + r.stderr)
+            return 2
+        code, line = run(out)
+        print("unaltered: %s" % ("passes" if code == 0 else "FAILS: " + line))
+        if code:
+            return 2
+        for name, what, edits in COPIES:
+            if names and name not in names:
+                continue
+            text = original
+            for old, new in edits:
+                if text.count(old) != 1:
+                    print("%s: the text to alter occurs %d times: %r" % (name, text.count(old), old[:60]))
+                    return 2
+                text = text.replace(old, new)
+            source = os.path.join(tmp, name + ".c")
+            with open(source, "w", encoding="ascii", newline="\n") as f:
+                f.write(text)
+            r = build(cc, source, os.path.join(tmp, name))
+            if r.returncode:
+                print("%s: does not build:\n%s" % (name, r.stderr[:2000]))
+                return 2
+            code, line = run(os.path.join(tmp, name))
+            if code == 0:
+                survivors += 1
+                print("%-34s SURVIVED  (%s)" % (name, what))
+            else:
+                print("%-34s fails     %s" % (name, line[:90]))
+    print("%d altered copies, %d survived" % (len([c for c in COPIES if not names or c[0] in names]), survivors))
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

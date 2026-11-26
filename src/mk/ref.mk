@@ -34,3 +34,15 @@ build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.
 CHECK_TESTS += build/stream_test
 build/stream_test: qa/stream_test.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h qa/stream_host/wks_types.h | build
 	$(CC) -DWK_HOST_TEST -Iqa/stream_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 qa/stream_test.c kernel/stream_core.c -o $@
+
+# STREAM.SYS's WDM side, src/kernel/stream.c itself, over stand-in declarations
+# (qa/stream_kern_host/) and a test kernel of coroutine threads, a virtual clock
+# and checked locks (qa/stream_kern.c): registration, devices, filters, pins,
+# the completion thread, the teardown mutex, the shares of a read's IRP, cancel,
+# admission and rundown, the stale timer DPC (design record 0033, section 8,
+# step 3). It needs ucontext, so a Linux build host; the altered copies
+# (qa/stream_kern_alter.py) are each shown to fail it. -Wno-int-in-bool-context:
+# stream.c tests a product of two counts as a flag, which GCC 15 warns of.
+CHECK_TESTS += build/stream_kern_test
+build/stream_kern_test: qa/stream_kern_test.c qa/stream_kern.c kernel/stream.c kernel/stream_core.c kernel/stream_core.h kernel/stream_abi.h kernel/wkddk.h qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
+	$(CC) -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar -Wall -Wextra -Werror -Wno-missing-braces -Wno-int-in-bool-context -O2 qa/stream_kern_test.c qa/stream_kern.c kernel/stream_core.c -o $@
