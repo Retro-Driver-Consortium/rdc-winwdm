@@ -30,9 +30,9 @@ Under WSL 2 (`gcc` 15.2.0), in the branch's `src`, each with `-Wall -Wextra -Wer
 | `qa/wkndis_test.c` with the host, the door and its test kernel, 24 seeds | `PASS: wkndis_test: 983 scenario runs, 0 scenarios failing` (the 48 scenarios before the door's among them, unchanged) |
 | `qa/wdmext_test.c` | `wdmext_test: all passed` |
 | `qa/wknwpap_test.c` with `WKNWPAP.SYS`'s sources, 24 seeds (section 5) | `PASS: wknwpap_test: 32 scenario runs, 0 scenarios failing` (each scenario at its fixed 4 seeds) |
-| `installer/build_msvc.py ndis` (MSVC 6.0, the Windows 2000 and NT 4.0 DDKs) | `build_msvc: ndis done`, exit 0: `WKNDIS.SYS` with the door, its translators unchanged, and `WKNWPAP.SYS`; built again after the review fixes, exit 0 |
-| `scripts/check-imports.py` over the NDIS images | `check-imports: 4 images, 0 failed`, `WKNDIS.SYS` 55 imports; `WKNWPAP.SYS` 38 imports after the review fixes (the Wait's due time on the tick count, `KeTickCount` and `KeQueryTimeIncrement`; `IoDeleteSymbolicLink` for a registration that fails), 0 failed |
-| `make check` (WSL) | exit 0, `wknwpa: 375 checks`, `wkndis_test: 982 scenario runs, 0 scenarios failing` among its lines before the review fixes; exit 0 again after them, `wknwpa: 383 checks, 0 failures`, `wkndis_test: 983 scenario runs, 0 scenarios failing` |
+| `installer/build_msvc.py ndis` (MSVC 6.0, the Windows 2000 and NT 4.0 DDKs) | `build_msvc: ndis done`, exit 0: `WKNDIS.SYS` with the door, its translators unchanged, and `WKNWPAP.SYS`; built again after the later fixes, exit 0 |
+| `scripts/check-imports.py` over the NDIS images | `check-imports: 4 images, 0 failed`, `WKNDIS.SYS` 55 imports; `WKNWPAP.SYS` 38 imports after the later fixes (the Wait's due time on the tick count, `KeTickCount` and `KeQueryTimeIncrement`; `IoDeleteSymbolicLink` for a registration that fails), 0 failed |
+| `make check` (WSL) | exit 0, `wknwpa: 375 checks`, `wkndis_test: 982 scenario runs, 0 scenarios failing` among its lines before the later fixes; exit 0 again after them, `wknwpa: 383 checks, 0 failures`, `wkndis_test: 983 scenario runs, 0 scenarios failing` |
 
 ## 3. The altered copies
 

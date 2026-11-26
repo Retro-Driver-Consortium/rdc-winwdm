@@ -37,6 +37,9 @@ GROUP is one of:
     wpavxd    WKNWPA.VXD, the supplicant's door on Windows 98 and ME (design
               record 0036, section 3.3): its C by MSVC 6.0, laid out by
               coff_res.py, its assembly by NASM, linked by JWlink
+    wkwltest  WKWLTEST.SYS, the test miniport of the supplicant's emulator
+              readings (design record 0036, section 5), a test build only and
+              not part of the whole build
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
@@ -374,17 +377,37 @@ class Build:
         self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
                                         os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
 
-    def import_lib(self, name, dll, names):
+    def import_lib(self, name, dll, names, undecorate=False):
         """An import library from a .def that LIBRARY dll and EXPORTS names
         give, written into the object folder: each name imported by itself,
         the symbol its name with the C underscore (lib /def), as GCC's
-        dlltool gives it from the same names."""
+        dlltool gives it from the same names. With undecorate, imported names
+        lose their stdcall decoration so KeGetRecommendedSharedDataAlignment
+        is imported by its plain name, which WINWDM's loaders resolve on both
+        backends (record 0043, section 3.1)."""
         deffile = os.path.join(self.obj, name + '.def')
         with open(deffile, 'w', encoding='ascii', newline='\r\n') as f:
             f.write('LIBRARY %s\nEXPORTS\n' % dll)
             for n in names:
                 f.write('    %s\n' % n)
-        return self.lib_def(name, deffile)
+        path = self.lib_def(name, deffile)
+        if undecorate:
+            # LIB keeps @n in the imported name even when it knows the
+            # stdcall symbol. WINWDM exports plain names: mark the short
+            # import objects IMPORT_OBJECT_NAME_UNDECORATE (PE/COFF).
+            with open(path, 'rb') as f:
+                data = bytearray(f.read())
+            pos = 8
+            while pos + 60 <= len(data):
+                size = int(data[pos + 48:pos + 58])
+                body = pos + 60
+                if size >= 20 and data[body:body + 4] == b'\0\0\xff\xff':
+                    kind, = struct.unpack_from('<H', data, body + 18)
+                    struct.pack_into('<H', data, body + 18, (kind & ~28) | 12)
+                pos = body + size + (size & 1)
+            with open(path, 'wb') as f:
+                f.write(data)
+        return path
 
     def lib_def(self, name, deffile):
         path = os.path.join(self.obj, name + '.lib')
@@ -616,6 +639,7 @@ class Build:
                 # The supplicant's door (design record 0036, section 3.3).
                 self.cc('ndis/wkndwpa', 'ndis/wkndwpa.c', self.ddk()),
                 self.cc('ndis/wknwpa', 'ndis/wknwpa.c', self.ddk()),
+                self.cc('ndis/ndis51', 'ndis/ndis51.c', self.ddk()),
                 self.cc('ndis/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])),
                 # The timers' 64-bit due times: MSVC calls _allmul, which GCC
                 # does inline; the driver host's helpers, as WKGATE.SYS links.
@@ -627,10 +651,63 @@ class Build:
         # (IoOpenDeviceRegistryKey, PoCallDriver, PoStartNextPowerIrp),
         # which WINWDM provides.
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
+        # Record 0043: WINWDM supplies the alignment service on both
+        # backends; the 2000 DDK's library predates its declaration.
+        w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
+                                  ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
         self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
         self.group_ndis95()
         self.group_ndis_nt()
         self.group_wpap()
+        self.group_ndis51()
+
+    def ndis51_aliases(self, usb):
+        # Import spellings include a variadic NDIS name and USB names: raw
+        # cdecl symbols and decorated export names. COFF weak aliases
+        # connect the generated C identifiers to the DDK library's exact
+        # __imp_ symbols and function thunks (address-taking can use either),
+        # without a newer linker's /alternatename option.
+        with open(os.path.join(self.src, 'ndis', 'wkn51sys.c'), encoding='ascii') as f:
+            aliases = re.findall(r'/\* import-alias: (\S+) (\S+) \*/', f.read())
+        strings = bytearray(b'\0\0\0\0')
+        symbols = bytearray()
+        def symbol(name, storage, aux):
+            offset = len(strings)
+            strings.extend(name.encode('ascii') + b'\0')
+            return struct.pack('<IIIhHBB', 0, offset, 0, 0, 0, storage, aux)
+        for local, target in aliases:
+            if not usb and 'USBD_' in target:
+                continue
+            index = len(symbols) // 18
+            symbols.extend(symbol(local, 105, 1))
+            symbols.extend(struct.pack('<II10x', index + 2, 3))
+            symbols.extend(symbol(target, 2, 0))
+        struct.pack_into('<I', strings, 0, len(strings))
+        header = struct.pack('<HHIIIHH', 0x14c, 0, 0, 20, len(symbols) // 18, 0, 0)
+        path = os.path.join(self.obj, 'ndis', 'wkn51aliases' + ('u' if usb else '') + '.obj')
+        with open(path, 'wb') as f:
+            f.write(header + symbols + strings)
+        return path
+
+    def group_ndis51(self):
+        """Windows 2000 loader stubs (design record 0044, section 3.4).
+
+        The generated system tables are tracked; the build never regenerates
+        them. Only the USB form acquires a dependency on usbd.sys.
+        """
+        shared = [self.cc('ndis/pebind51', 'kernel/pebind.c', self.ddk()),
+                  self.cc('ndis/pure51', 'ndis/ndis51.c', self.ddk()),
+                  os.path.join(self.obj, 'ndis', 'memory.obj')]
+        for suffix, flags in (('', []), ('u', ['-DWK51_USBD'])):
+            objs = [self.cc('ndis/wkn51' + suffix, 'ndis/wkn51.c', self.ddk(flags)),
+                    self.cc('ndis/wkn51sys' + suffix, 'ndis/wkn51sys.c', self.ddk(flags))]
+            names = ['ndis.lib', 'ntoskrnl.lib', 'hal.lib']
+            if suffix:
+                names.append('usbd.lib')
+            objs.append(self.ndis51_aliases(bool(suffix)))
+            libs = [os.path.join(self.w2k, 'libfre', 'i386', n) for n in names]
+            self.check_compiled()
+            self.link('WKN51' + suffix.upper() + '.SYS', objs + shared, libs)
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -844,6 +921,22 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+    def group_wkwltest(self):
+        """WKWLTEST.SYS, the test miniport of the supplicant's emulator
+        readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
+        a test build only, never part of a release, so not in the whole build:
+        src/qa/wkwltest/wkwltest.c with the DDK flags (NDIS_WDM, its own
+        defines) and its radio, src/qa/wkwltest/wkwlpure.c, against the 2000
+        DDK's ndis.lib and ntoskrnl.lib, entry DriverEntry. Held to
+        scripts/imports/wkwltest.sys.allow by naming it to check-imports.py."""
+        for top in (self.obj, self.logs):
+            os.makedirs(os.path.join(top, 'wkwltest'), exist_ok=True)
+        objs = [self.cc('wkwltest/wkwltest', 'qa/wkwltest/wkwltest.c', self.ddk()),
+                self.cc('wkwltest/wkwlpure', 'qa/wkwltest/wkwlpure.c', self.driver())]
+        self.check_compiled()
+        libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
+        self.link('WKWLTEST.SYS', objs, libs)
+
     def group_wpavxd(self):
         """WKNWPA.VXD, the supplicant's door on Windows 98 first edition, SE
         and ME (design record 0036, section 3.3): a dynamic VxD, an NDIS 3.1
@@ -928,7 +1021,8 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
-    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'wpavxd', 'w32'])
+    p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'ndis', 'wpavxd', 'w32',
+                                                 'wkwltest'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)

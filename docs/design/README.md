@@ -48,3 +48,5 @@ A record carries no date, copies no code of another project, names no review too
 | [0036](0036-wpa-supplicant.md) | The WPA and WPA2 supplicant | agreed | 6.9 (6.6, 6.8 in part) |
 | [0037](0037-published-pci-functions.md) | Published PCI functions and the buses behind a walked bridge: the driver host's side of PCI hot plug on NT 3.1 to 4.0 | agreed | 4.7 |
 | [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 4.6 |
+| [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | agreed | 6.10 |
+| [0044](0044-ndis-51-beside-ndis-50.md) | NDIS 5.1 miniports on Windows 98, Me and 2000, beside the systems' own NDIS | agreed | 6.10 |

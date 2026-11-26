@@ -22,7 +22,7 @@ static void push(const char *text)
     LeaveCriticalSection(&ringLock);
 }
 
-static void monitor(void *context, const char *ifname, int level, const char *text)
+static void WKWPA_CALL monitor(void *context, const char *ifname, int level, const char *text)
 {
     (void)context;
     (void)ifname;

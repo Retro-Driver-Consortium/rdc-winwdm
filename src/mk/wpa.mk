@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # wpa.mk - the WPA and WPA2 supplicant (design record 0036; roadmap task 6.9).
-# wpa_supplicant 2.11's files arrived unchanged but for CRLF line endings in
+# wpa_supplicant 2.12's files arrived unchanged but for CRLF line endings in
 # wpa/upstream (docs/legal-provenance.md, "The supplicant"); they are built
 # with the defines of their own internal crypto and with the host compiler's
 # warnings off (-w), since they are third-party code kept as it came.
@@ -84,49 +84,10 @@ rt-check: build/WPADET.EXE
 
 # The supplicant programs WKWPASVC.EXE (the LocalSystem service of the NT
 # family) and WKWPA.EXE (the Wireless networks window), record 0036, sections
-# 3.6 and 3.7, built with Open Watcom as gui.mk's programs are. The port
-# library (wpa/port) is not merged yet (record 0036, step 4), so the build
-# checks link the build-only port stub (qa/wpaprog_stub.c) under .CHK names
-# that are never a release input; the release names below are the port-linked
-# programs, not built here. build_w32.py builds the same objects by the same
-# rules.
-WPA_PROG_CC = $(W32CC) -i=include -i=wpa/port -i=wpa/prog -wx -we
-build/wkwpaui.obj: wpa/prog/wkwpaui.c wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpaui.c
-build/wkwpasd.obj: wpa/prog/wkwpasd.c wpa/prog/wkwpasd.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpasd.c
-build/wkwpahost.obj: wpa/prog/wkwpahost.c wpa/prog/wkwpahost.h wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpahost.c
-build/wkwpasvc.obj: wpa/prog/wkwpasvc.c wpa/prog/wkwpahost.h wpa/prog/wkwpasd.h wpa/port/wkwpa.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpasvc.c
-build/wkwpa.obj: wpa/prog/wkwpa.c wpa/prog/wkwpahost.h wpa/prog/wkwpaui.h wpa/port/wkwpa.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ wpa/prog/wkwpa.c
-build/wpaprog_stub.obj: qa/wpaprog_stub.c wpa/port/wkwpa.h rt/wkrt.h | build
-	$(WPA_PROG_CC) -fo=$@ qa/wpaprog_stub.c
-
-RT_PROGRAMS += build/WKWPASVC.CHK.EXE build/WKWPA.CHK.EXE
-build/WKWPASVC.CHK.EXE: build/wkwpasvc.obj build/wkwpasd.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_CON32) | build
-	$(W32_CON) name $@ option map=build/WKWPASVC.CHK.map \
-	    file build/wkwpasvc.obj,build/wkwpasd.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
-	    library $(RT32),advapi32
-build/WKWPA.CHK.EXE: build/wkwpa.obj build/wkwpaui.obj build/wkwpahost.obj build/wpaprog_stub.obj $(RT32) $(RT_GUI32) | build
-	$(W32_WIN) name $@ option map=build/WKWPA.CHK.map \
-	    file build/wkwpa.obj,build/wkwpaui.obj,build/wkwpahost.obj,build/wpaprog_stub.obj \
-	    library $(RT32),advapi32,user32
-rt-check: build/WKWPASVC.CHK.EXE build/WKWPA.CHK.EXE
-
-# The programs the package and the release carry are the port-linked ones.
-# The port library is not merged yet (record 0036, step 4), so a target that
-# needs a release program stops here rather than carry the stub-linked check
-# builds above. The names are phony, so the stop is unconditional: a build
-# folder that still holds a stub-linked program under a release name, from
-# before the .CHK split, cannot slip it into the package. qa/wpa_port_guard.py
-# is the regression test.
-PORT_PROGRAMS = build/WKWPASVC.EXE build/WKWPA.EXE
-.PHONY: $(PORT_PROGRAMS)
-CHECK_SELFTESTS += qa/wpa_port_guard.py
-$(PORT_PROGRAMS):
-	@echo "$@ is not built: the supplicant's port (wpa/port) is not merged yet (record 0036, step 4), and the stub-linked check builds must not be released" >&2; exit 1
+# 3.6 and 3.7, are built by build_w32.py (build_msvc.py's w32 group) with
+# Open Watcom as gui.mk's programs are, linked with the port's library
+# build/wpa/libwkwpa.a (mk/wpaport.mk), and read from the build folder here as
+# the package's other images are.
 
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE

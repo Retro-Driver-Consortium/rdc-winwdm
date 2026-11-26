@@ -4,6 +4,8 @@
  * over a fake disk that can fail a copy or a move, or put a file in the
  * drivers folder between the check and the move. It also reads hostctl.c to
  * see that its install calls the placement with the file it installed.
+ * NDIS 5.1 adoption and release run over a fake registry and PE files,
+ * including exact type restoration and rollback of each failing write.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -134,14 +136,17 @@ static void imports(void)
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == -1);   /* the raw data is cut short at any size below 0x800 */
     put32(im.bytes + 0x178 + 16, 0x54);      /* with the raw data ending at 0x254, a file of that size is whole */
     CHECK(HcImportsModule(im.bytes, 0x254, "stream.sys") == 1);
-    /* The directory's size bounds the descriptors read: one descriptor declared, the second not read. */
+    /* The directory must include its all-zero terminator, even after a matching import. */
     build(&im, two, 2);
     put32(im.bytes + 0x98 + 108, 20);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     put32(im.bytes + 0x98 + 108, 39);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     put32(im.bytes + 0x98 + 108, 40);
-    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 1);
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
+    build(&im, two, 2);
+    put32(im.bytes + 0x200 + 40, 1);          /* a zero name alone is not a terminator */
+    CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
 
     /* The loader maps a section over its virtual size: the raw bytes first, zeros after. A name that
      * ends in the zero tail is whole (its NUL is the tail's), one the section does not map to its
@@ -190,13 +195,13 @@ static void imports(void)
     memset(im.bytes + 0x249, 'a', 300);                      /* a long name: no match, and the compare stops at the shorter name */
     CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == 0);
 
-    build(&im, two, 2);                      /* a table with no terminator stops */
+    build(&im, two, 2);                      /* a table with no terminator is invalid */
     {
         int i;
         for (i = 0; i < 40; ++i) put32(im.bytes + 0x200 + (unsigned long)i * 20 + 12, 0x3000 + 0x100);
         memcpy(im.bytes + 0x300, "other.sys", 10);
         put32(im.bytes + 0x98 + 108, 40 * 20);
-        CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") != 1);
+        CHECK(HcImportsModule(im.bytes, im.size, "stream.sys") == -1);
     }
 }
 
@@ -486,10 +491,158 @@ static void source(const char *path)
     CHECK(strstr(text, "fileImports(driverFile, \"stream.sys\")") != NULL);
 }
 
+/* ------------------------------------------------------- adoption values */
+typedef struct {
+    HcValue values[3];
+    Image image;
+    int hasDriver, hasStub, writes, failAt, readFail;
+    char expected[HC_PATH_CAP], stub[HC_PATH_CAP];
+} Adoption;
+
+static int adoptRead(void *context, int which, HcValue *v)
+{
+    Adoption *a = (Adoption *)context;
+    if (a->readFail) return -1;
+    *v = a->values[which];
+    return v->present;
+}
+
+static int adoptWrite(void *context, int which, const HcValue *v)
+{
+    Adoption *a = (Adoption *)context;
+    if (++a->writes == a->failAt) return 0;
+    a->values[which] = *v;
+    return 1;
+}
+
+static int adoptImports(void *context, const char *path)
+{
+    Adoption *a = (Adoption *)context;
+    CHECK(!strcmp(path, a->expected));
+    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, "usbd.sys") : -1;
+}
+
+static int adoptExists(void *context, const char *path)
+{
+    Adoption *a = (Adoption *)context;
+    CHECK(!strcmp(path, a->stub));
+    return a->hasStub;
+}
+
+static void value(HcValue *v, const char *text, unsigned long type)
+{
+    memset(v, 0, sizeof(*v));
+    v->present = 1; v->type = type; v->size = (unsigned long)strlen(text) + 1;
+    memcpy(v->data, text, v->size);
+}
+
+static HcAdoption adoptOps = {NULL, adoptRead, adoptWrite, adoptImports, adoptExists};
+static void adoptionInit(Adoption *a, const char *path, int usb, unsigned long type)
+{
+    static const char *modules[] = {"ndis.sys", "UsBd.SyS"};
+    memset(a, 0, sizeof(*a));
+    value(&a->values[0], path, type);
+    build(&a->image, modules, usb ? 2 : 1);
+    a->hasDriver = a->hasStub = 1;
+    strcpy(a->expected, DRIVERS "\\vendor.sys");
+    strcpy(a->stub, usb ? DRIVERS "\\WKN51U.SYS" : DRIVERS "\\WKN51.SYS");
+    adoptOps.context = a;
+}
+
+static int sameValues(const HcValue *a, const HcValue *b)
+{
+    int i;
+    for (i = 0; i < 3; ++i) {
+        if (a[i].present != b[i].present) return 0;
+        if (a[i].present && (a[i].type != b[i].type || a[i].size != b[i].size ||
+            memcmp(a[i].data, b[i].data, a[i].size))) return 0;
+    }
+    return 1;
+}
+
+static void adoption(void)
+{
+    static const char *paths[] = {"vendor.sys", "System32\\Drivers\\vendor.sys", "\\SystemRoot\\System32\\Drivers\\vendor.sys"};
+    Adoption a;
+    HcValue original[3], adopted[3];
+    const char *why;
+    int usb, form, type, stage;
+    for (usb = 0; usb < 2; ++usb) for (form = 0; form < 3; ++form) for (type = 1; type <= 2; ++type) {
+        adoptionInit(&a, paths[form], usb, (unsigned long)type);
+        memcpy(original, a.values, sizeof(original));
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 1);
+        CHECK(a.values[0].type == 2 && !strcmp((char *)a.values[0].data,
+              usb ? "System32\\Drivers\\WKN51U.SYS" : "System32\\Drivers\\WKN51.SYS"));
+        CHECK(a.values[1].type == (unsigned long)type && a.values[1].size == original[0].size &&
+              !memcmp(a.values[1].data, original[0].data, original[0].size));
+        CHECK(a.values[2].type == 1 && !strcmp((char *)a.values[2].data, "vendor.sys"));
+        memcpy(adopted, a.values, sizeof(adopted));
+        a.writes = 0;
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+        CHECK(a.writes == 0 && sameValues(a.values, adopted));
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 1, &why) == 1);
+        CHECK(sameValues(a.values, original));
+        a.writes = 0;
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 1, &why) == 0 && a.writes == 0);
+    }
+    for (stage = 1; stage <= 3; ++stage) {
+        adoptionInit(&a, paths[2], 1, 2);
+        memcpy(original, a.values, sizeof(original));
+        a.failAt = stage;
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+        CHECK(sameValues(a.values, original));
+        a.failAt = a.writes = 0;
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 1);
+        memcpy(adopted, a.values, sizeof(adopted));
+        a.writes = 0; a.failAt = stage;
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 1, &why) == 0);
+        CHECK(sameValues(a.values, adopted));
+    }
+    /* Refusals preserve every registry value and perform no writes. */
+    adoptionInit(&a, "\\SystemRoot\\vendor.sys", 0, 1);
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "ImagePath is not a supported driver path"));
+    adoptionInit(&a, paths[0], 1, 2);
+    value(&a.values[2], "previous.sys", 1);
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "service is already adopted"));
+    adoptionInit(&a, paths[0], 0, 1);
+    put32(a.image.bytes + 0x98 + 108, 20);   /* only ndis.sys, no terminating descriptor */
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    CHECK(!strcmp(why, "driver image cannot be read as PE32"));
+    adoptionInit(&a, paths[0], 1, 1);
+    a.hasStub = 0;
+    memcpy(original, a.values, sizeof(original));
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+    CHECK(a.writes == 0 && sameValues(a.values, original));
+    a.hasStub = 1; a.hasDriver = 0;
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    a.hasDriver = 1; a.image.bytes[0] = 0;
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    a.readFail = 1;
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    adoptionInit(&a, "System32\\Drivers\\wkn51u.sys", 0, 1);
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    adoptionInit(&a, "\\SystemRoot\\System32\\Drivers\\WKN51.SYS", 0, 1);
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    adoptionInit(&a, "Other\\vendor.sys", 0, 1);
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    adoptionInit(&a, paths[0], 0, 1);
+    a.values[0].data[a.values[0].size - 1] = 'x';
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+}
+
 int main(int argc, char **argv)
 {
     imports();
     placement();
+    adoption();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;

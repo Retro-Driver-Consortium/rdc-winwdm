@@ -187,14 +187,9 @@ typedef struct {
 } WKN_PIECE;
 unsigned WkNdisCopyFrame(unsigned char *out, unsigned capacity, const WKN_PIECE *pieces, unsigned count);
 
-/* The highest NDIS level this host implements, as the version is written:
- * 5.0 is 0x500, 5.1 is 0x501. A host reports a level only once implemented
- * (AGENTS.md, "Purpose"); the lane that adds 5.1 raises this. */
-#define WKN_NDIS_IMPLEMENTED 0x500u
-/* The highest version a miniport may register. It is the level reported (NdisGetVersion's) until
- * a level is taken in part; 5.1 characteristics are taken while NdisGetVersion still answers 5.0,
- * so this is 0x501 and WKN_NDIS_IMPLEMENTED stays 0x500. NdisMaxLevel lowers each of the two
- * (WkVerCapApply), so that a cap of 5.0 makes registration refuse 5.1. */
+/* Record 0043, section 3.3: the complete connectionless miniport surface
+ * is NDIS 5.1. NdisMaxLevel can lower both report and registration to 5.0. */
+#define WKN_NDIS_IMPLEMENTED 0x501u
 #define WKN_NDIS_ACCEPTED 0x501u
 
 /* The registration check with the maximum reported level (record 0006, section

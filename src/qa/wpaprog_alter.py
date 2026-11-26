@@ -77,7 +77,7 @@ def prepare(cc, work):
             raise RuntimeError(out)
         objs.append(obj)
     obj = work / 'test.o'
-    rc, out = run([cc] + flags + ['-I' + str(PROG), '-I' + str(SRC / 'wpa/port'),
+    rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
                                   '-Wall', '-Wextra', '-Werror', '-c', SRC / 'qa/wpaprog_test.c', '-o', obj])
     if rc:
         raise RuntimeError(out)
@@ -89,7 +89,7 @@ def build_and_run(cc, work, flags, objs, ui, sd):
     own = []
     for name, source in [('ui', ui), ('sd', sd)]:
         obj = work / (name + '.o')
-        rc, out = run([cc] + flags + ['-I' + str(PROG), '-I' + str(SRC / 'wpa/port'),
+        rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
                                     '-Wall', '-Wextra', '-Werror', '-c', source, '-o', obj])
         if rc:
             return None, out

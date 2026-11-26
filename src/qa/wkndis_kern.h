@@ -34,6 +34,10 @@ int kern_done(int thread);
 ULONGLONG kern_now(void);
 void kern_fail_mapping(int on);          /* MmMapLockedPages fails for an MDL with the can-fail flag */
 int kern_map_flags(void);                /* the MDL flags the last MmMapLockedPages was given */
+/* Queue a same-processor ISR at the next acquisition of this lock.
+ * Interrupt masking defers it until the saved interrupt flag is restored. */
+void kern_interrupt_on_lock(PKSPIN_LOCK lock, void (*fn)(void *), void *arg);
+int kern_interrupts_enabled(void);
 int kern_irql(void);
 int kern_locks(void);                    /* spin locks this processor holds */
 int kern_self(void);
@@ -50,6 +54,7 @@ void kern_fail_pool_after(unsigned n);
  * top of a stack. */
 PDEVICE_OBJECT kern_make_pdo(void);
 unsigned kern_pdo_seen(PDEVICE_OBJECT pdo, UCHAR minor);
+NTSTATUS kern_power(PDEVICE_OBJECT top, SYSTEM_POWER_STATE state);
 NTSTATUS kern_pnp(PDEVICE_OBJECT top, UCHAR minor);
 NTSTATUS kern_irp(PDEVICE_OBJECT top, UCHAR major, UCHAR minor);
 PDEVICE_OBJECT kern_named(const char *name);

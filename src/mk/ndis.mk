@@ -10,7 +10,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/ndis_pure_test build/wkndis_test build/wkn95_test
+CHECK_TESTS += build/pebind_test build/ndis51_test build/ndis_pure_test build/wkndis_test build/wkn95_test
 
 # WKNDIS.SYS, built by build_msvc.py (group ndis); held to its import list by
 # make imports (mk/bld.mk).
@@ -28,7 +28,7 @@ build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h includ
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 WKNDIS_SEEDS ?= 24
 
-build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/wkndisnode.c ndis/wkndisnode.h include/wkvercap.h | build
+build/wkndis_test: qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/ndis51.c ndis/ndis51.h ndis/wkndisnode.c ndis/wkndisnode.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -pthread -Iqa/wkndis_host -Indis -Iqa $(filter %.c,$^) -o $@
 
 .PHONY: wkndis-check
@@ -58,3 +58,19 @@ CHECK_SELFTESTS += qa/ndis_package.py
 build/wkntr_test: include/wkvercap.h
 build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis/wknimage.h ndis/wkndisif.h ndis/ndispure.c ndis/ndispure.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
+
+CHECK_SELFTESTS += qa/ndis51_inventory.py
+
+build/ndis51_test: qa/ndis51_test.c ndis/ndis51.c ndis/ndis51.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/pebind_test: qa/pebind_test.c kernel/pebind.c kernel/pebind.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+# The Windows 2000 loader stubs and their concurrent fake-system reading.
+MSVC_IMAGES += build/WKN51.SYS build/WKN51U.SYS
+imports: build/WKN51.SYS build/WKN51U.SYS
+CHECK_TESTS += build/wkn51_test
+
+build/wkn51_test: qa/wkn51_test.c qa/wkn51_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
