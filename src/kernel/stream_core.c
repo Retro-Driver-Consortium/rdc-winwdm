@@ -12,8 +12,11 @@
  * records what it says; the class acts on it when the routine returns. The
  * requests the minidriver gives back are completed with the lock released,
  * before the next SRB is given, so that a completion that sends more never
- * runs inside the minidriver. With the class's synchronization off, request
- * routines and Dispatch and Low routines are called with the lock released.
+ * runs inside the minidriver. With the class's synchronization off, every
+ * routine of the minidriver is called with the lock released (record 0033,
+ * section 3.7): a request routine in the sender's thread, a cancel, a
+ * time-out, a timer and a High routine at DISPATCH_LEVEL; the request is
+ * kept from completion's hand-back while such a call is in progress (Busy).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -72,6 +75,7 @@ static VOID enter(WKS_DEVICE *d, HOLD *h)
     h->Took = FALSE;
     h->Old = 0;
     if (nested(d)) return;          /* inside a routine the class called: the lock is held */
+    d->Plat->Ref(d->PlatContext);
     d->Plat->Lock(d->PlatContext, &h->Old);
     h->Took = TRUE;
 }
@@ -98,6 +102,38 @@ static VOID callContext(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID contex
     d->CallOwner = was;
 }
 
+static VOID afterBusy(HOLD *h, WKS_REQ *r);
+
+/* A routine of the minidriver with an SRB, called as the class's
+ * synchronization says: with the lock held when it is on; with it released,
+ * at DISPATCH_LEVEL, the request kept, when it is off. The lock is held on
+ * return either way. */
+static VOID callSrbAs(HOLD *h, WKS_SRB_ROUTINE routine, WKS_REQ *r)
+{
+    WKS_DEVICE *d = h->Dev;
+    UCHAR irql;
+    if (d->Sync || !h->Took) { callSrb(d, routine, &r->Srb); return; }
+    ++r->Busy;
+    d->Plat->Unlock(d->PlatContext, h->Old);
+    d->Plat->Raise(&irql);
+    routine(&r->Srb);
+    d->Plat->Lower(irql);
+    d->Plat->Lock(d->PlatContext, &h->Old);
+    if (!--r->Busy) afterBusy(h, r);
+}
+
+static VOID callContextAs(HOLD *h, WKS_CONTEXT_ROUTINE routine, PVOID context)
+{
+    WKS_DEVICE *d = h->Dev;
+    UCHAR irql;
+    if (d->Sync || !h->Took) { callContext(d, routine, context); return; }
+    d->Plat->Unlock(d->PlatContext, h->Old);
+    d->Plat->Raise(&irql);
+    routine(context);
+    d->Plat->Lower(irql);
+    d->Plat->Lock(d->PlatContext, &h->Old);
+}
+
 static VOID logOnce(WKS_DEVICE *d, ULONG bit, const char *text)
 {
     if (d->LoggedEvents & bit) return;
@@ -122,8 +158,29 @@ static VOID markDone(WKS_REQ *r)
 {
     if (r->State == WKS_ST_QUEUED || r->State == WKS_ST_HELD) listRemove(&r->Link);
     r->State = WKS_ST_DONE;
-    listTail(&r->Device->Done, &r->Link);
     if (r->Stream && r->Stream->Requests) --r->Stream->Requests;
+    /* A call with it is in progress: handed back when the call returns. */
+    if (r->Busy) { r->DonePending = TRUE; return; }
+    listTail(&r->Device->Done, &r->Link);
+}
+
+/* Under the lock, the last call with the request returned: a cancel that
+ * came meanwhile is given to the minidriver now, and a hand-back that came
+ * meanwhile is completed. */
+static VOID afterBusy(HOLD *h, WKS_REQ *r)
+{
+    WKS_SRB_ROUTINE cancel = r->Device->Init->HwCancelPacket;
+    if (r->CancelDeferred && r->State == WKS_ST_HELD && !r->CancelAsked && cancel) {
+        r->CancelDeferred = FALSE;
+        r->CancelAsked = TRUE;
+        callSrbAs(h, cancel, r);
+        return;                     /* callSrbAs came back through here */
+    }
+    r->CancelDeferred = FALSE;
+    if (r->DonePending) {
+        r->DonePending = FALSE;
+        listTail(&r->Device->Done, &r->Link);
+    }
 }
 
 static VOID hold(WKS_REQ *r)
@@ -184,6 +241,7 @@ static VOID leave(HOLD *h)
         break;
     }
     d->Plat->Unlock(d->PlatContext, h->Old);
+    d->Plat->Unref(d->PlatContext);
 }
 
 /* ------------------------------------------------------------- set-up */
@@ -256,6 +314,10 @@ VOID WksReqInit(WKS_REQ *req, WKS_DEVICE *dev, WKS_STREAM *stream, UCHAR queue, 
     req->State = WKS_ST_NEW;
     req->CancelAsked = FALSE;
     req->TimedOut = FALSE;
+    req->CancelPending = FALSE;
+    req->CancelDeferred = FALSE;
+    req->DonePending = FALSE;
+    req->Busy = 0;
     req->TickGeneration = 0;
     req->Done = done;
     req->Context = context;
@@ -274,8 +336,17 @@ VOID WksReqInit(WKS_REQ *req, WKS_DEVICE *dev, WKS_STREAM *stream, UCHAR queue, 
 VOID WksSubmit(WKS_REQ *req)
 {
     WKS_DEVICE *d = req->Device;
+    WKS_SRB_ROUTINE routine;
     HOLD h;
     enter(d, &h);
+    if (req->CancelPending) {
+        /* Cancelled before it was sent: answered, the minidriver never sees it. */
+        req->Srb.Status = STATUS_CANCELLED;
+        req->State = WKS_ST_DONE;
+        listTail(&d->Done, &req->Link);
+        leave(&h);
+        return;
+    }
     if (req->Stream) ++req->Stream->Requests;
     if (d->Sync) {
         req->State = WKS_ST_QUEUED;
@@ -283,10 +354,18 @@ VOID WksSubmit(WKS_REQ *req)
         leave(&h);
         return;
     }
+    /* Without the class's synchronization: at once, in the sender's thread,
+     * the request and the device kept until the routine has returned. */
     hold(req);
+    ++req->Busy;
+    routine = routineOf(req);
+    d->Plat->Ref(d->PlatContext);
     leave(&h);
-    /* Without the class's synchronization: at once, in the sender's thread. */
-    routineOf(req)(&req->Srb);
+    routine(&req->Srb);
+    enter(d, &h);
+    if (!--req->Busy) afterBusy(&h, req);
+    leave(&h);
+    d->Plat->Unref(d->PlatContext);
 }
 
 WKS_REQ *WksReqFromSrb(WKS_SRB *srb)
@@ -378,12 +457,19 @@ VOID WksCancel(WKS_REQ *req)
     WKS_DEVICE *d = req->Device;
     HOLD h;
     enter(d, &h);
-    if (req->Magic == WKS_REQ_MAGIC && req->State == WKS_ST_QUEUED) {
+    if (req->Magic != WKS_REQ_MAGIC) {
+        /* answered already: nothing to cancel */
+    } else if (req->State == WKS_ST_NEW) {
+        req->CancelPending = TRUE;          /* WksSubmit answers it */
+    } else if (req->State == WKS_ST_QUEUED) {
         req->Srb.Status = STATUS_CANCELLED;
         markDone(req);
-    } else if (req->Magic == WKS_REQ_MAGIC && req->State == WKS_ST_HELD && !req->CancelAsked && d->Init->HwCancelPacket) {
-        req->CancelAsked = TRUE;
-        callSrb(d, d->Init->HwCancelPacket, &req->Srb);
+    } else if (req->State == WKS_ST_HELD && !req->CancelAsked && d->Init->HwCancelPacket) {
+        if (req->Busy && !d->Sync) req->CancelDeferred = TRUE;  /* after the request routine returns */
+        else {
+            req->CancelAsked = TRUE;
+            callSrbAs(&h, d->Init->HwCancelPacket, req);
+        }
     }
     leave(&h);
 }
@@ -422,9 +508,14 @@ VOID WksCancelHeld(WKS_DEVICE *dev, WKS_STREAM *stream)
          * each time, every request asked once. */
         for (l = dev->Held.Next; l != &dev->Held;) {
             WKS_REQ *r = REQ_OF(l);
-            if (r->Stream == stream && !r->CancelAsked) {
+            if (r->Stream == stream && !r->CancelAsked && !r->CancelDeferred) {
+                if (r->Busy && !dev->Sync) {
+                    r->CancelDeferred = TRUE;   /* after its request routine returns */
+                    l = l->Next;
+                    continue;
+                }
                 r->CancelAsked = TRUE;
-                callSrb(dev, dev->Init->HwCancelPacket, &r->Srb);
+                callSrbAs(&h, dev->Init->HwCancelPacket, r);
                 l = dev->Held.Next;
                 continue;
             }
@@ -465,7 +556,7 @@ VOID WksTick(WKS_DEVICE *dev)
         r->TickGeneration = dev->TickGeneration;
         if (r->Srb.TimeoutCounter && !--r->Srb.TimeoutCounter && !r->TimedOut && dev->Init->HwRequestTimeoutHandler) {
             r->TimedOut = TRUE;
-            callSrb(dev, dev->Init->HwRequestTimeoutHandler, &r->Srb);
+            callSrbAs(&h, dev->Init->HwRequestTimeoutHandler, r);
             l = dev->Held.Next;     /* the list may have changed */
             continue;
         }
@@ -514,7 +605,7 @@ VOID WksTimerFire(WKS_CB *cb, ULONG generation)
         PVOID context = cb->TimerContext;
         cb->TimerSet = FALSE;
         ++cb->Running;
-        callContext(d, routine, context);
+        callContextAs(&h, routine, context);
         --cb->Running;
     }
     --cb->Outstanding;
@@ -553,7 +644,7 @@ VOID WksPriorityRun(WKS_CB *cb)
         cb->PriorityPending = FALSE;        /* the routine may ask for the next */
         ++cb->Running;
         if (priority == WKS_PRIORITY_HIGH || priority == WKS_PRIORITY_LOW_TO_HIGH) {
-            callContext(d, routine, context);
+            callContextAs(&h, routine, context);
         } else {
             /* Dispatch and Low: with no lock of the class's. */
             leave(&h);

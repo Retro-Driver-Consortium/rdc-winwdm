@@ -90,8 +90,13 @@ static int fireTimer(WKS_CB *cb)
 static VOID tPause(PVOID c) { (void)c; ++pauses; if (!runDefer()) { int i; for (i = 0; i < MAX_PEND; ++i) if (timers[i].Cb && timers[i].Armed) { fireTimer(timers[i].Cb); break; } } }
 static int logs;
 static VOID tLog(PVOID c, const char *t) { (void)c; (void)t; ++logs; }
+static int raised, refs;
+static VOID tRaise(PUCHAR old) { *old = (UCHAR)raised; raised = 1; }
+static VOID tLower(UCHAR old) { raised = old; }
+static VOID tRef(PVOID c) { (void)c; ++refs; }
+static VOID tUnref(PVOID c) { (void)c; CHECK(refs > 0); --refs; }
 
-static const WKS_PLAT plat = { tLock, tUnlock, tOwner, tSetTimer, tCancelTimer, tDefer, tPause, tLog };
+static const WKS_PLAT plat = { tLock, tUnlock, tOwner, tSetTimer, tCancelTimer, tDefer, tPause, tLog, tRaise, tLower, tRef, tUnref };
 
 /* ------------------------------------------------------------- the test minidriver */
 
@@ -135,8 +140,13 @@ static VOID WKS_STREAMAPI receive(WKS_SRB *s)
     }
     --inRoutineDepth;
 }
-static VOID WKS_STREAMAPI cancel(WKS_SRB *s) { cancelled[cancels++] = s; CHECK(lockDepth == 1); }
-static VOID WKS_STREAMAPI timeout(WKS_SRB *s) { timedOut[timeouts++] = s; CHECK(lockDepth == 1); }
+static int cancelLock, cancelRaised, timeoutLock, cancelCompletes;
+static VOID WKS_STREAMAPI cancel(WKS_SRB *s)
+{
+    cancelled[cancels++] = s; cancelLock = lockDepth; cancelRaised = raised;
+    if (cancelCompletes) { s->Status = STATUS_CANCELLED; WksCompleteAndReady(s); }
+}
+static VOID WKS_STREAMAPI timeout(WKS_SRB *s) { timedOut[timeouts++] = s; timeoutLock = lockDepth; }
 
 /* The requests the test sends. */
 typedef struct { WKS_REQ Req; int Done; NTSTATUS Status; int LockAtDone; int RoutineAtDone; } TREQ;
@@ -156,6 +166,7 @@ static VOID reset(BOOLEAN sync)
 {
     memset(timers, 0, sizeof(timers));
     nDefers = 0; nGot = 0; cancels = timeouts = 0; nDone = 0; doneDuringRoutine = 0; logs = 0;
+    CHECK(refs == 0); refs = 0; raised = 0; cancelCompletes = 0;
     lockDepth = 0; threadId = 1; action = DO_HOLD;
     memset(&init, 0, sizeof(init));
     init.HwInitializationDataSize = sizeof(init);
@@ -280,6 +291,9 @@ static void syncOff(void)
 }
 
 static int timerRuns, timerLock, timerRearm;
+static void syncOffTimer(void);
+static int prioLock[8], prioRuns;
+static VOID WKS_STREAMAPI prioHigh(PVOID c);
 static WKS_CB *rearmCb;
 static VOID WKS_STREAMAPI timerRoutine(PVOID c)
 {
@@ -332,7 +346,6 @@ static void timersCase(void)
     WksStreamRemove(&s);
 }
 
-static int prioLock[8], prioRuns;
 static WKS_CB *prioCb;
 static VOID WKS_STREAMAPI prioHigh(PVOID c) { (void)c; prioLock[prioRuns++] = lockDepth; }
 static VOID WKS_STREAMAPI prioLow(PVOID c)
@@ -369,6 +382,18 @@ static void priorities(void)
     CHECK(pauses == 1 && prioRuns == 4 && cb->Outstanding == 0);
 }
 
+static void syncOffTimer(void)
+{
+    reset(FALSE);
+    timerRuns = 0; timerRearm = 0;
+    WksScheduleTimer(&dev.Cb, 100, timerRoutine, NULL);
+    CHECK(fireTimer(&dev.Cb) && timerRuns == 1 && timerLock == 0);
+    prioRuns = 0;
+    WksCallAtPriority(&dev.Cb, WKS_PRIORITY_HIGH, prioHigh, NULL);
+    CHECK(runDefer() && prioRuns == 1 && prioLock[0] == 0);
+    CHECK(refs == 0);
+}
+
 static void timeoutsCase(void)
 {
     TREQ a, b;
@@ -400,9 +425,71 @@ static void cancels_(void)
     CHECK(b.Done == 1 && b.Status == STATUS_CANCELLED && nGot == 1);
     WksCancel(&a.Req);                      /* held: HwCancelPacket, once */
     WksCancel(&a.Req);
-    CHECK(cancels == 1 && cancelled[0] == &a.Req.Srb && a.Done == 0);
+    CHECK(cancels == 1 && cancelled[0] == &a.Req.Srb && a.Done == 0 && cancelLock == 1);
     WksCompleteAndReady(&a.Req.Srb);
     CHECK(a.Done == 1);
+    /* Cancelled before it was sent: answered at its submission, never seen. */
+    memset(&b, 0, sizeof(b));
+    WksReqInit(&b.Req, &dev, NULL, WKS_Q_DEVICE, WKS_SRB_GET_STREAM_INFO, onDone, (PVOID)(ULONG_PTR)3);
+    WksCancel(&b.Req);
+    CHECK(b.Done == 0);
+    WksSubmit(&b.Req);
+    CHECK(b.Done == 1 && b.Status == STATUS_CANCELLED && nGot == 1);
+}
+
+/* With synchronization off: the minidriver's routines with the lock released. */
+static int cancelInside;
+static WKS_REQ *cancelTarget;
+static VOID WKS_STREAMAPI receiveThenCancel(WKS_SRB *s)
+{
+    got[nGot++] = s;
+    sawLockInRoutine = lockDepth;
+    /* A cancel while the request routine runs: given to HwCancelPacket only
+     * once the routine has returned. */
+    if (cancelInside) { WksCancel(cancelTarget); CHECK(cancels == 0); }
+    if (action == DO_COMPLETE) { s->Status = STATUS_SUCCESS; WksDeviceNotify(&dev, WKS_DeviceRequestComplete, s); }
+}
+static void syncOffCallbacks(void)
+{
+    TREQ a, b;
+    reset(FALSE);
+    init.HwReceivePacket = receiveThenCancel;
+    /* Completed inside its own routine: handed back after the routine returns. */
+    action = DO_COMPLETE;
+    memset(&a, 0, sizeof(a));
+    WksReqInit(&a.Req, &dev, NULL, WKS_Q_DEVICE, WKS_SRB_INITIALIZE_DEVICE, onDone, (PVOID)(ULONG_PTR)1);
+    WksSubmit(&a.Req);
+    CHECK(a.Done == 1 && a.RoutineAtDone == 0 && a.LockAtDone == 0 && sawLockInRoutine == 0);
+    /* Cancelled during its routine: HwCancelPacket after it, with no lock, raised. */
+    action = DO_HOLD;
+    cancelInside = 1;
+    memset(&b, 0, sizeof(b));
+    WksReqInit(&b.Req, &dev, NULL, WKS_Q_DEVICE, WKS_SRB_GET_STREAM_INFO, onDone, (PVOID)(ULONG_PTR)2);
+    cancelTarget = &b.Req;
+    WksSubmit(&b.Req);
+    cancelInside = 0;
+    CHECK(cancels == 1 && cancelled[0] == &b.Req.Srb && cancelLock == 0 && cancelRaised == 1 && raised == 0);
+    CHECK(b.Done == 0);
+    /* A cancel routine that completes the SRB itself. */
+    cancelCompletes = 1;
+    WksCancelHeld(&dev, NULL);              /* b has been asked already: nothing */
+    CHECK(cancels == 1);
+    WksCompleteAndReady(&b.Req.Srb);
+    CHECK(b.Done == 1);
+    memset(&b, 0, sizeof(b));
+    WksReqInit(&b.Req, &dev, NULL, WKS_Q_DEVICE, WKS_SRB_GET_STREAM_INFO, onDone, (PVOID)(ULONG_PTR)3);
+    WksSubmit(&b.Req);
+    WksCancel(&b.Req);
+    CHECK(cancels == 2 && b.Done == 1 && b.Status == STATUS_CANCELLED && b.LockAtDone == 0);
+    /* Time-out and timer routines with no lock. */
+    memset(&b, 0, sizeof(b));
+    WksReqInit(&b.Req, &dev, NULL, WKS_Q_DEVICE, WKS_SRB_GET_STREAM_INFO, onDone, (PVOID)(ULONG_PTR)4);
+    WksSubmit(&b.Req);
+    { int i; for (i = 0; i < WKS_TIMEOUT_SECONDS; ++i) WksTick(&dev); }
+    CHECK(timeouts == 1 && timeoutLock == 0);
+    WksCompleteAndReady(&b.Req.Srb);
+    CHECK(b.Done == 1);
+    CHECK(refs == 0);
 }
 
 static void uninitAndReset(void)
@@ -465,9 +552,11 @@ int main(void)
     priorities();
     timeoutsCase();
     cancels_();
+    syncOffCallbacks();
+    syncOffTimer();
     uninitAndReset();
     lookups();
-    CHECK(lockDepth == 0);
+    CHECK(lockDepth == 0 && refs == 0);
     printf("stream_test: %u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;
 }

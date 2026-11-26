@@ -5,6 +5,8 @@
 
 hal.dll!KeGetCurrentIrql
 hal.dll!KfAcquireSpinLock
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
 hal.dll!KfReleaseSpinLock
 ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePool
@@ -37,10 +39,10 @@ ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeReadStateTimer
 ntoskrnl.exe!KeRemoveQueueDpc
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
-ntoskrnl.exe!KeSetTimerEx
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!MmProbeAndLockPages

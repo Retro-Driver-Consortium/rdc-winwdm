@@ -70,6 +70,10 @@ typedef struct WKS_REQ {
     UCHAR State;
     BOOLEAN CancelAsked;
     BOOLEAN TimedOut;
+    BOOLEAN CancelPending;          /* cancelled before it was sent */
+    BOOLEAN CancelDeferred;         /* cancelled while its routine was being called, synchronization off */
+    BOOLEAN DonePending;            /* given back while Busy: completed when Busy ends */
+    UCHAR Busy;                     /* calls of the minidriver with this SRB in progress, the lock released */
     ULONG TickGeneration;
     WKS_DONE Done;                  /* called once, outside the class's lock */
     PVOID Context;
@@ -103,6 +107,16 @@ typedef struct WKS_PLAT {
     /* Waits a little at PASSIVE_LEVEL, for a routine running elsewhere to end. */
     VOID (*Pause)(PVOID context);
     VOID (*Log)(PVOID context, const char *text);
+    /* To DISPATCH_LEVEL and back, around a routine called with the lock
+     * released (synchronization off). */
+    VOID (*Raise)(PUCHAR old);
+    VOID (*Lower)(UCHAR old);
+    /* A reference to the device the platform context belongs to, held by
+     * the core from before it takes the lock to after it lets it go, so that
+     * a completion that leads to the device's removal cannot free it under
+     * the core (record 0033, section 3.2). */
+    VOID (*Ref)(PVOID context);
+    VOID (*Unref)(PVOID context);
 } WKS_PLAT;
 
 typedef struct WKS_DEVICE {

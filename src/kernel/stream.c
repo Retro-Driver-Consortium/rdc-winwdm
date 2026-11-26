@@ -54,6 +54,7 @@ typedef struct STRM_PLATCB {
     PIO_WORKITEM Work;
     volatile ULONG ArmedGeneration;
     WKS_CB *Cb;
+    struct STRM_DEV *Dev;
 } STRM_PLATCB;
 
 typedef struct STRM_EXTHDR {
@@ -82,7 +83,8 @@ typedef struct STRM_DEV {
     KTIMER Tick;
     KDPC TickDpc;
     BOOLEAN Ticking;
-    LONG TickRunning;
+    LONG TickOutstanding;           /* the one-second timer set or its DPC to come, under Lock */
+    LONG Active;                    /* creates, controls and cleanups in progress (record 0033, section 3.3) */
     STRM_EXTHDR *ExtHeader;
     PVOID Ext;
 } STRM_DEV;
@@ -94,8 +96,8 @@ typedef struct STRM_FILTER {
     ULONG Type;
     STRM_DEV *Dev;
     LIST_ENTRY Link;
-    LONG Pins;
-    BOOLEAN Closed, InstanceOpen, Dead;
+    LONG Pins;                      /* pins opened on it and not yet freed, under StateLock */
+    BOOLEAN Closed, InstanceOpen, Dead, Finishing;
     PVOID InstanceExt;
 } STRM_FILTER;
 
@@ -108,7 +110,7 @@ typedef struct STRM_PIN {
     STRM_PLATCB *PlatCb;
     PKSDATAFORMAT Format;
     ULONG PinId;
-    BOOLEAN Closing, Dead;
+    BOOLEAN Closing, Dead, Claimed;  /* Claimed: its close is being made, by its own close or by removal */
     ULONG LastState;
 } STRM_PIN;
 
@@ -126,7 +128,10 @@ typedef struct STRM_REQ {
     STRM_PIN *Pin;
     PIRP Irp;
     LONG Refs;
-    /* A read or write. */
+    /* A read or write: the IRP is completed by the last of its completion and
+     * its cancel routine (IrpRefs), never while the cancel routine may read it. */
+    LONG IrpRefs;
+    BOOLEAN CancelRoutineGone;
     BOOLEAN Async, Write, CallerMdlTaken;
     PMDL CallerMdl;
     PMDL HeaderMdl;
@@ -201,11 +206,21 @@ static BOOLEAN pCancelTimer(PVOID c, WKS_CB *cb)
     return KeRemoveQueueDpc(&p->TimerDpc);
 }
 
+/* The generation of the expiry this DPC is for: read under the device's lock,
+ * under which every arming is made. A timer armed again after this DPC was
+ * taken off the queue is not signalled, and its DPC is not this one: such a
+ * DPC hands the core a generation that never matches. */
 static VOID NTAPI timerDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     STRM_PLATCB *p = context;
+    KIRQL k;
+    ULONG generation;
     (void)dpc; (void)a1; (void)a2;
-    WksTimerFire(p->Cb, p->ArmedGeneration);
+    KeAcquireSpinLock(&p->Dev->Lock, &k);
+    generation = p->ArmedGeneration;
+    if (!KeReadStateTimer(&p->Timer)) generation ^= 0x80000000UL;
+    KeReleaseSpinLock(&p->Dev->Lock, k);
+    WksTimerFire(p->Cb, generation);
 }
 
 static VOID NTAPI priorityDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
@@ -237,11 +252,17 @@ static VOID pPause(PVOID c)
 }
 
 static VOID pLog(PVOID c, const char *text) { (void)c; note(text); }
+static VOID pRaise(PUCHAR old) { KIRQL k; KeRaiseIrql(DISPATCH_LEVEL, &k); *old = k; }
+static VOID pLower(UCHAR old) { KeLowerIrql((KIRQL)old); }
+static VOID pRef(PVOID c) { devRef(c); }
+static VOID pUnref(PVOID c) { devRelease(c); }
 
-static const WKS_PLAT platform = { pLock, pUnlock, pOwner, pSetTimer, pCancelTimer, pDefer, pPause, pLog };
+static const WKS_PLAT platform = { pLock, pUnlock, pOwner, pSetTimer, pCancelTimer, pDefer, pPause, pLog,
+                                   pRaise, pLower, pRef, pUnref };
 
-static BOOLEAN platCbInit(STRM_PLATCB *p, WKS_CB *cb, PDEVICE_OBJECT fdo)
+static BOOLEAN platCbInit(STRM_PLATCB *p, WKS_CB *cb, PDEVICE_OBJECT fdo, struct STRM_DEV *d)
 {
+    p->Dev = d;
     KeInitializeTimer(&p->Timer);
     KeInitializeDpc(&p->TimerDpc, timerDpc, p);
     KeInitializeDpc(&p->Dpc, priorityDpc, p);
@@ -254,31 +275,73 @@ static BOOLEAN platCbInit(STRM_PLATCB *p, WKS_CB *cb, PDEVICE_OBJECT fdo)
 
 /* ------------------------------------------------------------- the one-second pass */
 
+static VOID armTick(STRM_DEV *d)
+{
+    LARGE_INTEGER due;
+    due.QuadPart = -10000000;           /* one second */
+    KeSetTimer(&d->Tick, due, &d->TickDpc);
+}
+
+/* Set again from its own DPC while the device ticks; every arming counted
+ * until its DPC has returned or it was taken off, so that stopTick waits out
+ * the last one. */
 static VOID NTAPI tickDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 {
     STRM_DEV *d = context;
+    KIRQL k;
+    BOOLEAN ticking;
     (void)dpc; (void)a1; (void)a2;
-    InterlockedIncrement(&d->TickRunning);
-    if (d->Ticking) WksTick(&d->Core);
-    InterlockedDecrement(&d->TickRunning);
+    KeAcquireSpinLock(&d->Lock, &k);
+    ticking = d->Ticking;
+    KeReleaseSpinLock(&d->Lock, k);
+    if (ticking) WksTick(&d->Core);
+    KeAcquireSpinLock(&d->Lock, &k);
+    if (d->Ticking) armTick(d);
+    else --d->TickOutstanding;
+    KeReleaseSpinLock(&d->Lock, k);
 }
 
 static VOID startTick(STRM_DEV *d)
 {
-    LARGE_INTEGER due;
-    due.QuadPart = -10000000;
-    d->Ticking = TRUE;
-    KeSetTimerEx(&d->Tick, due, 1000, &d->TickDpc);
+    KIRQL k;
+    KeAcquireSpinLock(&d->Lock, &k);
+    if (!d->Ticking) {
+        d->Ticking = TRUE;
+        ++d->TickOutstanding;
+        armTick(d);
+    }
+    KeReleaseSpinLock(&d->Lock, k);
 }
 
 static VOID stopTick(STRM_DEV *d)
 {
-    if (!d->Ticking) return;
-    d->Ticking = FALSE;
-    KeCancelTimer(&d->Tick);
-    KeRemoveQueueDpc(&d->TickDpc);
-    while (d->TickRunning) pPause(d);
+    KIRQL k;
+    LONG left;
+    KeAcquireSpinLock(&d->Lock, &k);
+    if (d->Ticking) {
+        d->Ticking = FALSE;
+        if (KeCancelTimer(&d->Tick) || KeRemoveQueueDpc(&d->TickDpc)) --d->TickOutstanding;
+    }
+    KeReleaseSpinLock(&d->Lock, k);
+    for (;;) {
+        KeAcquireSpinLock(&d->Lock, &k);
+        left = d->TickOutstanding;
+        KeReleaseSpinLock(&d->Lock, k);
+        if (!left) break;
+        pPause(d);
+    }
 }
+
+/* Creates, controls and cleanups are admitted only while the device is not
+ * gone; removal waits for those already admitted. */
+static BOOLEAN enterActive(STRM_DEV *d)
+{
+    InterlockedIncrement(&d->Active);
+    if (!d->Gone) return TRUE;
+    InterlockedDecrement(&d->Active);
+    return FALSE;
+}
+static VOID leaveActive(STRM_DEV *d) { InterlockedDecrement(&d->Active); }
 
 /* ------------------------------------------------------------- requests */
 
@@ -473,7 +536,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     d->ExtHeader->Magic = WKS_DEVICE_MAGIC;
     d->Ext = d->ExtHeader + 1;
     WksDeviceInit(&d->Core, &platform, d, &drv->Init, d->Ext);
-    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
+    if (!platCbInit(&d->DevCb, &d->Core.Cb, fdo, d)) { devRelease(d); IoDeleteDevice(fdo); return STATUS_INSUFFICIENT_RESOURCES; }
     *(STRM_DEV **)fdo->DeviceExtension = d;
     d->Lower = IoAttachDeviceToDeviceStack(fdo, pdo);
     if (!d->Lower) { devRelease(d); IoDeleteDevice(fdo); return STATUS_NO_SUCH_DEVICE; }
@@ -527,7 +590,8 @@ static NTSTATUS buildPins(STRM_DEV *d, ULONG size)
     WKS_STREAM_HEADER *h = &d->Desc->StreamHeader;
     ULONG i, stride = h->SizeOfHwStreamInformation;
     if (stride < sizeof(WKS_STREAM_INFORMATION) || h->NumberOfStreams > MAX_STREAMS ||
-        sizeof(WKS_STREAM_HEADER) + h->NumberOfStreams * stride > size) return STATUS_INVALID_PARAMETER;
+        stride > size - sizeof(WKS_STREAM_HEADER) ||
+        h->NumberOfStreams > (size - sizeof(WKS_STREAM_HEADER)) / stride) return STATUS_INVALID_PARAMETER;
     if (h->NumDevPropArrayEntries && !h->DevicePropertiesArray) return STATUS_INVALID_PARAMETER;
     d->PinCount = h->NumberOfStreams;
     d->Pins = alloc(sizeof(KSPIN_DESCRIPTOR) * (d->PinCount ? d->PinCount : 1));
@@ -713,12 +777,13 @@ static VOID pinFree(STRM_PIN *pin)
     KIRQL old;
     KeAcquireSpinLock(&d->StateLock, &old);
     RemoveEntryList(&pin->Link);
+    if (f) --f->Pins;
     KeReleaseSpinLock(&d->StateLock, old);
     if (pin->PlatCb && pin->PlatCb->Work) IoFreeWorkItem(pin->PlatCb->Work);
     release(pin->Stream);
     release(pin->Format);
     release(pin);
-    if (f && InterlockedDecrement(&f->Pins) == 0) filterFinish(f);
+    if (f) filterFinish(f);
     devRelease(d);
 }
 
@@ -728,8 +793,20 @@ static VOID filterFinish(STRM_FILTER *f)
 {
     STRM_DEV *d = f->Dev;
     KIRQL old;
-    if (!f->Closed || f->Pins) return;
-    if (f->InstanceOpen && !f->Dead) (void)deviceSrb(d, WKS_SRB_CLOSE_DEVICE_INSTANCE, NULL, NULL, f->InstanceExt);
+    BOOLEAN mine;
+    /* Claimed once: by the filter's close or by its last pin's, whichever comes last. */
+    KeAcquireSpinLock(&d->StateLock, &old);
+    mine = f->Closed && !f->Pins && !f->Finishing;
+    if (mine) f->Finishing = TRUE;
+    KeReleaseSpinLock(&d->StateLock, old);
+    if (!mine) return;
+    /* Dead: removal has sent its SRB_CLOSE_DEVICE_INSTANCE already, or is sending it. */
+    KeAcquireSpinLock(&d->StateLock, &old);
+    mine = !f->Dead;
+    f->Dead = TRUE;
+    KeReleaseSpinLock(&d->StateLock, old);
+    if (f->InstanceOpen && mine) (void)deviceSrb(d, WKS_SRB_CLOSE_DEVICE_INSTANCE, NULL, NULL, f->InstanceExt);
+    InterlockedDecrement(&d->OpenFilters);
     KeAcquireSpinLock(&d->StateLock, &old);
     RemoveEntryList(&f->Link);
     KeReleaseSpinLock(&d->StateLock, old);
@@ -749,7 +826,7 @@ static VOID closeEverything(STRM_DEV *d)
         KeAcquireSpinLock(&d->StateLock, &old);
         for (l = d->PinList.Flink; l != &d->PinList; l = l->Flink) {
             STRM_PIN *p = CONTAINING_RECORD(l, STRM_PIN, Link);
-            if (!p->Dead) { pin = p; break; }
+            if (!p->Dead && !p->Claimed) { p->Claimed = TRUE; pin = p; break; }
         }
         KeReleaseSpinLock(&d->StateLock, old);
         if (!pin) break;
@@ -761,12 +838,14 @@ static VOID closeEverything(STRM_DEV *d)
         KeAcquireSpinLock(&d->StateLock, &old);
         for (l = d->FilterList.Flink; l != &d->FilterList; l = l->Flink) {
             STRM_FILTER *x = CONTAINING_RECORD(l, STRM_FILTER, Link);
-            if (!x->Dead) { f = x; break; }
+            /* Claimed by setting Dead, under the lock its finishing reads. */
+            if (!x->Dead) { x->Dead = TRUE; f = x; break; }
         }
         KeReleaseSpinLock(&d->StateLock, old);
         if (!f) break;
+        /* The filter's record stays: its own close frees it (Closed and no pins
+         * are needed for that, and its pins are closed above). */
         if (f->InstanceOpen) (void)deviceSrb(d, WKS_SRB_CLOSE_DEVICE_INSTANCE, NULL, NULL, f->InstanceExt);
-        f->Dead = TRUE;
     }
 }
 
@@ -798,6 +877,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         return passDown(d, irp);
     case IRP_MN_REMOVE_DEVICE:
         d->Gone = TRUE;
+        /* Every create, control and cleanup already admitted ends first. */
+        while (d->Active) pPause(d);
         if (d->Started) closeEverything(d);
         stopDevice(d);
         irp->IoStatus.Status = STATUS_SUCCESS;
@@ -956,7 +1037,7 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     pin->Stream->Object.HwDeviceExtension = d->Ext;
     pin->Stream->Context = pin;
     WksStreamInit(&d->Core, pin->Stream);
-    if (!platCbInit(pin->PlatCb, &pin->Stream->Cb, d->Fdo)) { WksStreamRemove(pin->Stream); status = STATUS_INSUFFICIENT_RESOURCES; goto undo; }
+    if (!platCbInit(pin->PlatCb, &pin->Stream->Cb, d->Fdo, d)) { WksStreamRemove(pin->Stream); status = STATUS_INSUFFICIENT_RESOURCES; goto undo; }
     status = deviceSrb(d, WKS_SRB_OPEN_STREAM, pin->Format, pin, f->InstanceExt);
     if (NT_SUCCESS(status) && (!pin->Stream->Object.ReceiveDataPacket || !pin->Stream->Object.ReceiveControlPacket))
         status = STATUS_INVALID_DEVICE_REQUEST;
@@ -974,8 +1055,8 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     }
     ExFreePool(connect);
     devRef(d);
-    InterlockedIncrement(&f->Pins);
     KeAcquireSpinLock(&d->StateLock, &old);
+    ++f->Pins;
     InsertTailList(&d->PinList, &pin->Link);
     KeReleaseSpinLock(&d->StateLock, old);
     file->FsContext = pin;
@@ -1000,8 +1081,8 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     PFILE_OBJECT file = s->FileObject;
     NTSTATUS status;
-    if (d->Gone) return complete(irp, STATUS_DEVICE_REMOVED, 0);
-    if (!d->Started || !file) return complete(irp, STATUS_DEVICE_NOT_READY, 0);
+    if (!enterActive(d)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
+    if (!d->Started || !file) { leaveActive(d); return complete(irp, STATUS_DEVICE_NOT_READY, 0); }
     if (file->RelatedFileObject && file->RelatedFileObject->FsContext &&
         *(ULONG *)file->RelatedFileObject->FsContext == OBJ_FILTER)
         status = openPin(d, file->RelatedFileObject->FsContext, irp, file);
@@ -1009,6 +1090,7 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
         status = openFilter(d, file);
     else
         status = STATUS_OBJECT_NAME_NOT_FOUND;
+    leaveActive(d);
     return complete(irp, status, 0);
 }
 
@@ -1019,7 +1101,7 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
     PFILE_OBJECT file = IoGetCurrentIrpStackLocation(irp)->FileObject;
     STRM_PIN *pin = file ? file->FsContext : NULL;
     (void)fdo;
-    if (pin && pin->Type == OBJ_PIN && !pin->Dead) {
+    if (pin && pin->Type == OBJ_PIN && !pin->Dead && enterActive(pin->Dev)) {
         STRM_DEV *d = pin->Dev;
         pin->Closing = TRUE;
         WksFailQueued(&d->Core, pin->Stream, STATUS_CANCELLED);
@@ -1028,6 +1110,7 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
             (void)controlSrb(pin, WKS_SRB_SET_STREAM_STATE, KSSTATE_STOP, NULL, NULL);
             pin->LastState = KSSTATE_STOP;
         }
+        leaveActive(d);
     }
     return complete(irp, STATUS_SUCCESS, 0);
 }
@@ -1039,12 +1122,22 @@ static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
     (void)fdo;
     if (context && *(ULONG *)context == OBJ_PIN) {
         STRM_PIN *pin = context;
-        if (!pin->Dead) closeStream(pin);
+        STRM_DEV *d = pin->Dev;
+        KIRQL old;
+        BOOLEAN mine;
+        KeAcquireSpinLock(&d->StateLock, &old);
+        mine = !pin->Dead && !pin->Claimed;
+        if (mine) pin->Claimed = TRUE;
+        KeReleaseSpinLock(&d->StateLock, old);
+        if (mine) closeStream(pin);
+        else while (!pin->Dead) pPause(d);  /* removal is closing it */
         pinFree(pin);
     } else if (context && *(ULONG *)context == OBJ_FILTER) {
         STRM_FILTER *f = context;
-        InterlockedDecrement(&f->Dev->OpenFilters);
+        KIRQL old;
+        KeAcquireSpinLock(&f->Dev->StateLock, &old);
         f->Closed = TRUE;
+        KeReleaseSpinLock(&f->Dev->StateLock, old);
         filterFinish(f);
     }
     return complete(irp, STATUS_SUCCESS, 0);
@@ -1100,7 +1193,15 @@ static NTSTATUS basicSupport(const KSPROPERTY_ITEM *item, PROP *r)
         r->Information = sizeof(ULONG);
         return STATUS_SUCCESS;
     }
-    if (v) for (i = 0; i < v->MembersListCount; ++i) total += sizeof(KSPROPERTY_MEMBERSHEADER) + v->MembersList[i].MembersHeader.MembersSize;
+    if (v) for (i = 0; i < v->MembersListCount; ++i) {
+        /* Each list: its header, then MembersCount members of MembersSize bytes. */
+        const KSPROPERTY_MEMBERSHEADER *m = &v->MembersList[i].MembersHeader;
+        ULONG bytes;
+        if (m->MembersCount && m->MembersSize > (MAX_OUTPUT / m->MembersCount)) return STATUS_INVALID_PARAMETER;
+        bytes = m->MembersSize * m->MembersCount;
+        if (bytes > MAX_OUTPUT - total - sizeof(*m)) return STATUS_INVALID_PARAMETER;
+        total += sizeof(*m) + bytes;
+    }
     {
         PKSPROPERTY_DESCRIPTION desc = r->Output;
         desc->AccessFlags = flags;
@@ -1115,8 +1216,9 @@ static NTSTATUS basicSupport(const KSPROPERTY_ITEM *item, PROP *r)
                 const KSPROPERTY_MEMBERSLIST *m = &v->MembersList[i];
                 RtlCopyMemory(at, &m->MembersHeader, sizeof(m->MembersHeader));
                 at += sizeof(m->MembersHeader);
-                if (m->MembersHeader.MembersSize) RtlCopyMemory(at, m->Members, m->MembersHeader.MembersSize);
-                at += m->MembersHeader.MembersSize;
+                if (m->MembersHeader.MembersSize * m->MembersHeader.MembersCount)
+                    RtlCopyMemory(at, m->Members, m->MembersHeader.MembersSize * m->MembersHeader.MembersCount);
+                at += m->MembersHeader.MembersSize * m->MembersHeader.MembersCount;
             }
             r->Information = total;
         }
@@ -1349,13 +1451,22 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
 
 /* ------------------------------------------------------------- reads and writes */
 
+/* The last of the request's completion and its cancel routine completes the IRP. */
+static VOID finishIrp(STRM_REQ *r)
+{
+    if (InterlockedDecrement(&r->IrpRefs)) return;
+    IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
+    reqRelease(r);
+}
+
 static VOID streamDone(WKS_REQ *core)
 {
     STRM_REQ *r = (STRM_REQ *)core;
     PIRP irp = r->Irp;
     ULONG i;
     NTSTATUS status = r->Core.Srb.Status;
-    if (IoSetCancelRoutine(irp, NULL)) reqRelease(r);  /* the cancel's reference, never to be used */
+    /* Taken off before it ran: it never will, its share dropped here. */
+    if (!r->CancelRoutineGone && IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&r->IrpRefs);
     /* Each header's fields but Data back to the caller, DataUsed bounded. */
     for (i = 0; i < r->HeaderCount; ++i) {
         PKSSTREAM_HEADER mine = (PKSSTREAM_HEADER)((PUCHAR)r->Headers + i * r->HeaderSize);
@@ -1366,27 +1477,27 @@ static VOID streamDone(WKS_REQ *core)
         theirs->Data = data;
     }
     if (r->CallerMdlTaken) { irp->MdlAddress = r->CallerMdl; r->CallerMdlTaken = FALSE; }
-    for (i = 0; i < r->HeaderCount; ++i) giveBuffer(&r->Data[i]);
-    if (r->HeaderMdl) {
-        STRM_DATA *h = &r->Data[MAX_HEADERS - 1];
-        giveBuffer(h);
-        r->HeaderMdl = NULL;
+    for (i = 0; i < r->HeaderCount; ++i) {
+        if (r->Data[i].Mdl) r->Data[i].Mdl->Next = NULL;
+        giveBuffer(&r->Data[i]);
     }
+    giveBuffer(&r->Data[MAX_HEADERS - 1]);
+    r->HeaderMdl = NULL;
     release(r->Headers);
     r->Headers = NULL;
     irp->IoStatus.Status = status;
     irp->IoStatus.Information = NT_SUCCESS(status) ? r->HeaderBytes : 0;
-    IoCompleteRequest(irp, IO_NO_INCREMENT);
-    reqRelease(r);
+    finishIrp(r);
 }
 
 static VOID NTAPI cancelStream(PDEVICE_OBJECT device, PIRP irp)
 {
+    /* The IRP is not completed before finishIrp below: its fields stay readable. */
     STRM_REQ *r = irp->Tail.Overlay.DriverContext[0];
     (void)device;
     IoReleaseCancelSpinLock(irp->CancelIrql);
     WksCancel(&r->Core);
-    reqRelease(r);
+    finishIrp(r);
 }
 
 static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCATION s, BOOLEAN write)
@@ -1460,14 +1571,14 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
     r->Core.Srb.NumberOfBytesToTransfer = total;
     irp->Tail.Overlay.DriverContext[0] = r;
     IoMarkIrpPending(irp);
-    InterlockedIncrement(&r->Refs);             /* the cancel routine's */
+    r->IrpRefs = 2;                             /* the completion's and the cancel routine's */
     IoSetCancelRoutine(irp, cancelStream);
     if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) {
-        /* Cancelled before the routine was set: answered here. */
-        reqRelease(r);
-        r->Core.Srb.Status = STATUS_CANCELLED;
-        streamDone(&r->Core);
-        return STATUS_PENDING;
+        /* Cancelled before the routine was set: it will not run. The request
+         * is marked cancelled, and its submission answers it. */
+        r->CancelRoutineGone = TRUE;
+        InterlockedDecrement(&r->IrpRefs);
+        WksCancel(&r->Core);
     }
     WksSubmit(&r->Core);
     return STATUS_PENDING;
@@ -1491,22 +1602,28 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
     NTSTATUS status;
     if (!object || (*(ULONG *)object != OBJ_FILTER && *(ULONG *)object != OBJ_PIN))
         return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-    if (d->Gone || !d->Started) return complete(irp, STATUS_DEVICE_REMOVED, 0);
-    if (*(ULONG *)object == OBJ_PIN && (((STRM_PIN *)object)->Dead || ((STRM_PIN *)object)->Closing))
+    if (!enterActive(d)) return complete(irp, STATUS_DEVICE_REMOVED, 0);
+    if (!d->Started) { leaveActive(d); return complete(irp, STATUS_DEVICE_REMOVED, 0); }
+    if (*(ULONG *)object == OBJ_PIN && (((STRM_PIN *)object)->Dead || ((STRM_PIN *)object)->Closing)) {
+        leaveActive(d);
         return complete(irp, STATUS_CANCELLED, 0);
+    }
     switch (s->Parameters.DeviceIoControl.IoControlCode) {
     case IOCTL_KS_PROPERTY:
         status = propertyIoctl(d, irp, s, object);
         irp->IoStatus.Status = status;
+        leaveActive(d);
         IoCompleteRequest(irp, IO_NO_INCREMENT);
         return status;
     case IOCTL_KS_READ_STREAM:
     case IOCTL_KS_WRITE_STREAM:
-        if (*(ULONG *)object != OBJ_PIN) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+        if (*(ULONG *)object != OBJ_PIN) { leaveActive(d); return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0); }
         status = streamIoctl(d, object, irp, s, (BOOLEAN)(s->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM));
+        leaveActive(d);
         if (status == STATUS_PENDING) return status;
         return complete(irp, status, 0);
     default:
+        leaveActive(d);
         return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
     }
 }
