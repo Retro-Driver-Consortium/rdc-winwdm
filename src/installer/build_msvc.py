@@ -375,7 +375,10 @@ class Build:
         """An import library from a .def that LIBRARY dll and EXPORTS names
         give, written into the object folder: each name imported by itself,
         the symbol its name with the C underscore (lib /def), as GCC's
-        dlltool gives it from the same names."""
+        dlltool gives it from the same names. With undecorate, imported names
+        lose their stdcall decoration so KeGetRecommendedSharedDataAlignment
+        is imported by its plain name, which WINWDM's loaders resolve on both
+        backends (record 0043, section 3.1)."""
         deffile = os.path.join(self.obj, name + '.def')
         with open(deffile, 'w', encoding='ascii', newline='\r\n') as f:
             f.write('LIBRARY %s\nEXPORTS\n' % dll)

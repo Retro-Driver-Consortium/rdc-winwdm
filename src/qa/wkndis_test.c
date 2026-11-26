@@ -3370,7 +3370,7 @@ static unsigned blockInit51;
 static void initBlock51(PUCHAR b, SIZE_T bytes) { KCHECK(bytes == 32); memset(b, 0xA7, bytes); ++blockInit51; }
 static void s51Blocks(void *x)
 {
-    PVOID pool; PUCHAR a, b;
+    PVOID pool; PUCHAR a, b, c;
     (void)x; defaults(); loadMiniport();
     KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (1, 0, 0, NULL)) == NULL);
     KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 31, 0, NULL)) == NULL);
@@ -3386,6 +3386,17 @@ static void s51Blocks(void *x)
      * it joins neither pool, even one at the freed pool's address. */
     pool = CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (64, 0, 7, NULL)); KCHECK(pool);
     CALL51(void, NdisFreeToBlockPool, (PUCHAR), (b));
+    /* Freed allocations stay protected in this kernel, so their addresses
+     * are never reused. Give the old block the new owner's address to make
+     * that reuse deterministic, retaining the old generation in its header. */
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool)); KCHECK(a);
+    KCHECK(Wk51BlockSerial(a) != Wk51BlockSerial(b));
+    ((WK51_BLOCK_HEAD *)Wk51BlockAllocation(b))->Pool = Wk51BlockPool(a);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (b));
+    c = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(c && c != b);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (c));
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
     a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
     KCHECK(a && a != b);
     CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));

@@ -8,7 +8,9 @@ classes each name again by the record's patterns, so that a row classed by
 hand fails, and holds src/ndis/wkndis.def to the rows: a required row the
 host does not export, an export whose argument bytes differ from its row,
 and an export the inventory does not hold (the host's own three excepted)
-each fail. WKN_NDIS_IMPLEMENTED may be 5.1 only while this check passes.
+each fail. The ndisExports runtime table must hold the same names as the
+.def exports, except the three host-owned exports. WKN_NDIS_IMPLEMENTED
+may be 5.1 only while this check passes.
 
     python3 qa/ndis51_inventory.py selftest     the cases, then the tree
     python3 qa/ndis51_inventory.py check        the tree only
@@ -24,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs" / "testing" / "ndis-51-level" / "inventory.csv"
 DEF = ROOT / "src" / "ndis" / "wkndis.def"
+SOURCE = ROOT / "src" / "ndis" / "wkndis.c"
 PURE = ROOT / "src" / "ndis" / "ndispure.h"
 HOST_OWN = {"DllInitialize", "WkNdisAnchor", "WkNdisNodes"}
 
@@ -92,6 +95,24 @@ def read_def(text):
     return out
 
 
+def read_table(text):
+    """The names resolved at runtime by wkndis.c's ndisExports table."""
+    table = re.search(r"\bndisExports\s*\[\s*\]\s*=\s*\{(.*?)\n\};", text, re.S)
+    if not table:
+        raise ValueError("wkndis.c: no ndisExports table")
+    return set(re.findall(r'\{\s*"([^"\n]+)"\s*,\s*\(PVOID\)', table.group(1)))
+
+
+def check_table(exports, table):
+    """Both loaders and NdisGetRoutineAddress must reach the same names."""
+    faults = []
+    for name in sorted(table - set(exports)):
+        faults.append(f"{name}: in ndisExports and not exported")
+    for name in sorted(set(exports) - HOST_OWN - table):
+        faults.append(f"{name}: exported and not in ndisExports")
+    return faults
+
+
 def check(rows, exports):
     """The faults, as lines; none when the exports meet the inventory."""
     faults = []
@@ -143,7 +164,17 @@ def cases():
                           "NdisWriteErrorLogEntry,miniport,yes,cdecl,supplied,yes\n")
     exports = read_def("LIBRARY X\nEXPORTS\n    NdisAllocateMemory@20\n    NdisMMapIoSpace@20\n"
                        "    NdisWriteErrorLogEntry\n    DllInitialize@4\n")
+    table = read_table('static ENTRY ndisExports[] = {\n'
+                       '    { "NdisAllocateMemory", (PVOID)NdisAllocateMemory },\n'
+                       '    { "NdisMMapIoSpace", (PVOID)NdisMMapIoSpace },\n'
+                       '    { "NdisWriteErrorLogEntry", (PVOID)NdisWriteErrorLogEntry },\n};')
     results = []
+    results.append(check_table(exports, table) == [])
+    results.append(check_table(exports, table | {"NdisFoo"}) ==
+                   ["NdisFoo: in ndisExports and not exported"])
+    results.append(check_table(exports, table - {"NdisMMapIoSpace"}) ==
+                   ["NdisMMapIoSpace: exported and not in ndisExports"])
+    results.append(check_table(dict(exports, WkNdisAnchor=None, WkNdisNodes=None), table) == [])
     results.append(check(rows, exports)[0] == [])
     results.append(complete(rows))
     results.append(classify("NdisCloseConfiguration") == "miniport")
@@ -195,6 +226,7 @@ def main(argv):
     rows = read_inventory(INVENTORY.read_text(encoding="ascii"))
     exports = read_def(DEF.read_text(encoding="ascii"))
     faults, required = check(rows, exports)
+    faults.extend(check_table(exports, read_table(SOURCE.read_text(encoding="ascii"))))
     gate = complete(rows)
     level = re.search(r"#define WKN_NDIS_IMPLEMENTED (0x[0-9a-fA-F]+)u",
                       PURE.read_text(encoding="ascii"))

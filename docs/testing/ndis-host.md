@@ -201,3 +201,85 @@ What was run for section 3.4e (questions 360 to 366). Host only, single readings
 - **Altered copies:** section 4's last 14 rows, each caught, three of them copies of `src/ndis/ndispure.c` rather than `wkndis.c`.
 - **The build:** on the Windows build host, `python -I -B src/installer/build_msvc.py --msvc <MSVC600> --w2kddk <the 2000 DDK> --nt4ddk <the NT 4.0 DDK's ddk folder> --nasm <nasm.exe> --out <a folder> ndis`: `build_msvc: ndis done`, no warning under `-W3 -WX`. `scripts/check-imports.py` on the four images: `WKNDIS.SYS: 52 imports, list wkndis.sys.allow` (the list unchanged by this work), `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, `check-imports: 4 images, 0 failed`. `WKNDIS.SYS` exports 95 names (5Fh in its export table, read by binutils' `objdump -p`), `NdisGetVersion` among them.
 - **The images that now resolve.** Section 8's measure read again over the same 82 images, from this branch's tree and, for the count before, from `dev` as this branch left it, so that names other work had supplied since section 8 are counted on both sides: every `NDIS.SYS` name of 48 images is exported by `WKNDIS.SYS` (45 before). With each image's `ntoskrnl.exe` and `hal.dll` names and its `usbd.sys` names counted as section 8 counts them, 42 images resolve whole on Windows 95 (39 before) and 43 on each of NT 3.1, 3.5, 3.51 and 4.0 (40 before). The three new on every one of the five are usb-wdm-nonfree's Windows XP builds of Realtek's USB wireless driver: `non-free/wifi/rtl8192cu/wxp-7/WinXP/rtwlanu.sys` (SHA-256 beginning `62b33b8ddd851e90`), `non-free/wifi/rtwlanu/wxp-7/WinXP/rtwlanu_XP.sys` (`b41e4284c943737f`) and `non-free/wifi/rtwlanu17/wxp-7/WinXP/rtwlanu_XP.sys` (`f04600f73950fa25`), whose one missing name was `NdisGetVersion`; each registers 5.1 characteristics first (read in its disassembly), which section 3.4e now takes. The names still missing from the other images, classed by library as record 0030's section 2 lists them: `NdisMGetBusData` (4 images), `NdisMSetBusData` (2) and `NdisMDeregisterScatterGatherDma` (2), in no XP library, and NDIS 6's names; every image that lacks one imports `NdisMRegisterMiniportDriver`, NDIS 6's registration. The readers are those of section 8, not tracked; this is a reading of import tables only, and whether any of these images runs under the host is not read.
+
+## 10. NDIS 5.1, the level
+
+What was run for design record 0043, section 5, and the binder of record
+0044, section 5. Host only, single readings; not run in a guest; task
+6.10-R.
+
+`make check` on the build host's Linux subsystem (`make -C src check`) exited 0, every test of the tree passing; the lines of this work:
+
+```text
+pebind_test: 32 checks, 0 failures
+ndis51_test: 1344 checks, 0 failures
+PASS: wkndis_test: 1300 scenario runs, 0 scenarios failing
+ndis51_inventory: 24 cases passed
+ndis51_inventory: 276 rows, 184 required, 0 faults; level 5.1 complete
+```
+
+`wkndis_test`'s 1300 runs are every scenario of the file, each at its own seed count (24 by default, fewer for some older ones), the 17 scenarios of this work among them at 24:
+
+| Scenario |
+|---|
+| ndis51-strings |
+| ndis51-lists |
+| ndis51-read-write-lock |
+| ndis51-block-pools |
+| ndis51-packets |
+| ndis51-buffers |
+| ndis51-general |
+| ndis51-completions |
+| ndis51-config-log |
+| ndis51-hardware |
+| ndis51-timer-ordinary |
+| ndis51-timer-miniport |
+| ndis51-shutdown-adapters |
+| ndis51-shutdown-50 |
+| ndis51-shutdown-51 |
+| ndis51-shutdown-withdrawn |
+| ndis51-shutdown-deregistered |
+
+`ndis51_inventory` holds the host's export table and its runtime table of names (`NdisGetRoutineAddress`'s) to the inventory, and refuses `WKN_NDIS_IMPLEMENTED` 5.1 while a required row is not given.
+
+**Altered copies:** each row is a fresh copy of `src` outside the tree,
+one textual change to one rule, the affected test rebuilt with the flags of
+`src/mk/ndis.mk` by the Windows host's own compiler (a harness of the test
+kernel adapted to that host, in the copies only), then run as shown. The rows and failing check lines are
+transcribed from `alter51/RESULTS.txt`; paths in the check lines are
+relative to each copy's `src`. All 20 caught on the final runs.
+
+| Number | File | Change | Test run | Result | Failing check line |
+|---|---|---|---|---|---|
+| 1 | `src/ndis/wkndis.c` | shutdown admission mark not set, allowing a second call | `wkndis_test 24 ndis51-shutdown-adapters` | caught | `FAIL (processor 0 ndis51-shutdown-adapters, time 0 ms): qa/wkndis_test.c:3739: hostAdapter->Shutdown && hostAdapter->ShutdownTaken && !shutdownSendInside51` |
+| 2 | `src/ndis/wkndis.c` | loop still gives sends after taking shutdown | `wkndis_test 24 ndis51-shutdown-51` | caught | `FAIL (processor 2 dpc, time 2 ms): qa/wkndis_test.c:3711: !((WKN_ADAPTER *)a->Handle)->ShutdownTaken && !shutdownInside51` |
+| 3 | `src/ndis/wkndis.c` | shutdown callback before the loop takes it | `wkndis_test 24 ndis51-shutdown-51` | caught | `FAIL (processor 0 ndis51-shutdown-51, time 0 ms): qa/wkndis_test.c:3728: hostAdapter->Shutdown && hostAdapter->ShutdownTaken && !shutdownSendInside51` |
+| 4 | `src/ndis/wkndis.c` | 5.0 registered shutdown handler preferred to 5.1 | `wkndis_test 24 ndis51-shutdown-51` | caught | `FAIL (processor 0 ndis51-shutdown-51, time 1 ms): registered fallback called in place of 5.1 handler` |
+| 5 | `src/ndis/wkndis.c` | miniport timer context not written under adapter lock | `wkndis_test 24 ndis51-timer-miniport` | caught | `FAIL (processor 2 dpc, time 60000 ms): hang: nothing but waits past a virtual minute` |
+| 6 | `src/ndis/wkndis.c` | ordinary timer DPC context not written | `wkndis_test 24 ndis51-timer-ordinary` | caught | `FAIL (processor 2 dpc, time 60000 ms): hang: nothing but waits past a virtual minute` |
+| 7 | `src/ndis/wkndis.c` | block pool serial not compared | `wkndis_test 24 ndis51-block-pools` | caught | `FAIL (processor 0 ndis51-block-pools, time 0 ms): qa/wkndis_test.c:3397: c && c != b` |
+| 8 | `src/ndis/wkndis.c` | cancel id written to slot 7 | `wkndis_test 24 ndis51-packets` | caught | `FAIL (processor 0 ndis51-packets, time 0 ms): qa/wkndis_test.c:3418: extension[8] == id && CALL51(PVOID, NdisGetPacketCancelId, (WKN_PACKET *), (p)) == id` |
+| 9 | `src/ndis/wkndis.c` | safe first buffer gives zero lengths on failed mapping | `wkndis_test 24 ndis51-buffers` | caught | `FAIL (processor 0 ndis51-buffers, time 0 ms): qa/wkndis_test.c:3462: first == a && !va && len == 4 && total == 12` |
+| 10 | `src/ndis/wkndis.c` | safe packet copy continues after failed mapping | `wkndis_test 24 ndis51-buffers` | caught | `FAIL (processor 0 ndis51-buffers, time 0 ms): qa/wkndis_test.c:3478: done == 3 && !memcmp(target + 1, bytes + 1, 3) && target[4] == 0` |
+| 11 | `src/ndis/wkndis.c` | hardware scatter-gather stub answers success | `wkndis_test 24 ndis51-hardware` | caught | `FAIL (processor 0 ndis51-hardware, time 0 ms): qa/wkndis_test.c:3597: CALL51(NST, NdisMInitializeScatterGatherDma, (PVOID h, BOOLEAN wide, ULONG max), (NULL, 0, 0)) == WKN_NOT_SUPPORTED` |
+| 12 | `src/ndis/wkndis.c` | NdisGetVersion answers 5.0 | `wkndis_test 24 ndis51-general` | caught | `FAIL (processor 0 ndis51-general, time 0 ms): qa/wkndis_test.c:3514: NdisGetVersion() == 0x00050001U` |
+| 13 | `src/ndis/wkndis.c` | routine lookup accepts a different case in first letter | `wkndis_test 24 ndis51-general` | caught | `FAIL (processor 0 ndis51-general, time 0 ms): qa/wkndis_test.c:3511: NdisGetRoutineAddress(&missing) == NULL` |
+| 14 | `src/ndis/ndis51.c` | partial cancel id allows zero | `ndis51_test` | caught | `FAIL qa/ndis51_test.c:71 Wk51PartialCancelId(n) != 0` |
+| 15 | `src/ndis/ndis51.c` | free list returns blocks FIFO instead of LIFO | `ndis51_test` | caught | `FAIL qa/ndis51_test.c:52 t == b[2]` |
+| 16 | `src/kernel/pebind.c` | relocation delta not added | `pebind_test` | caught | `FAIL qa/pebind_test.c:110 r32(img + 0x1010) == 0x500000UL + 0x1100` |
+| 17 | `src/kernel/pebind.c` | resolvers tried last first | `pebind_test` | caught | `FAIL qa/pebind_test.c:112 r32(img + 0x2064) == 0x2222` |
+| 18 | `src/kernel/pebind.c` | unresolved import passed as zero | `pebind_test` | caught | `FAIL qa/pebind_test.c:128 WkPbBind(f, FILE_SIZE, img, IMAGE_SIZE, BASE, &v, 1, &r) == WKPB_UNRESOLVED` |
+| 19 | `src/kernel/pebind.c` | relocation type not checked | `pebind_test` | caught | `FAIL qa/pebind_test.c:158 bind(f, img, 0x500000UL, &r) == WKPB_BAD_RELOCATION` |
+| 20 | `src/qa/ndis51_inventory.py` | inventory class not compared | `ndis51_inventory selftest` | caught | `ndis51_inventory: case 17 of 24 failed` |
+
+Row 7 was initially missed: the test kernel keeps freed allocations
+protected and never reuses their addresses, so the old test reached a dead
+pool only. The block-pool scenario now gives the old block the new live
+pool's address in its allocation header, retaining its old serial, then
+requires a further allocation to differ from that stale block. It also
+keeps the dead-pool case. The unchanged driver passed all 24 seeds; the
+copy with no serial comparison failed all 24 on `c && c != b`. No alteration
+remains missed. The other scenarios and the pure binder tests needed no
+new cases to catch these alterations.
+
+**The MSVC build:** `src/installer/build_msvc.py ndis` with MSVC 6.0, the Windows 2000 DDK and the NT 4.0 DDK, exit 0, no warning, made `WKNDIS.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS` and `WKNDIS95.SYS`; `scripts/check-imports.py` over the four: self-test 55 cases, `WKNDIS.SYS` 60 imports, `WKNDIS3.SYS` 28, `WKNDIS31.SYS` 31, `WKNDIS95.SYS` 23, each within its list, 0 failed. `src/qa/host_resolve.py` resolves the 60 imports of `WKNDIS.SYS` on NT 3.1, 3.5, 3.51 and 4.0 with none missing (21, 12, 12 and 11 from the driver host's tables), and `src/qa/wdm_level_surface.py`'s tables of `WINWDM.386` hold all 60. Single readings, host only.

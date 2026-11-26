@@ -10,7 +10,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/ndis51_test build/ndis_pure_test build/wkndis_test build/wkn95_test
+CHECK_TESTS += build/pebind_test build/ndis51_test build/ndis_pure_test build/wkndis_test build/wkn95_test
 
 # WKNDIS.SYS, built by build_msvc.py (group ndis); held to its import list by
 # make imports (mk/bld.mk).
@@ -62,4 +62,7 @@ build/wkntr_test: qa/wkntr_test.c ndis/wkntr.c ndis/wkntr.h ndis/wknimage.c ndis
 CHECK_SELFTESTS += qa/ndis51_inventory.py
 
 build/ndis51_test: qa/ndis51_test.c ndis/ndis51.c ndis/ndis51.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/pebind_test: qa/pebind_test.c kernel/pebind.c kernel/pebind.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
