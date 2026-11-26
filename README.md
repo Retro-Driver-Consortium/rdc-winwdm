@@ -118,7 +118,7 @@ HOSTCTL boot
 - Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
 - Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2. On Windows 3.x, `WINWDM.386` starts the WDM drivers named in `SYSTEM.INI` when Windows starts, but no program can open a hosted driver ([docs/using/win3x-driver-host.md](docs/using/win3x-driver-host.md)), and the `WK_IOCTL_LOAD` loader path has no Windows 3.1 client.
-- The NDIS 5.1 level, the WPA and WPA2 supplicant and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 are planned.
+- NDIS 5.1 drivers beside the system's NDIS on Windows 98 Second Edition and Me, and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1, are planned; the WPA and WPA2 supplicant is not complete (roadmap task 6.9).
 - Known issues and field reports are in [docs/issues/](docs/issues/README.md); the parts not tried in release 1 are in [docs/testing/untested-release-1.md](docs/testing/untested-release-1.md); the release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
