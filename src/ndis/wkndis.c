@@ -19,6 +19,14 @@
 #include "wkndis.h"
 #include "wkndisnode.h"
 
+/* The Windows 2000 headers map the call to ExfInterlockedInsertHeadList, a name
+ * NT 3.x does not export; the original, in every NT, is the one imported (the
+ * same as portcls_x86.h does for ExInterlockedAddUlong). */
+#ifdef ExInterlockedInsertHeadList
+#undef ExInterlockedInsertHeadList
+NTKERNELAPI PLIST_ENTRY NTAPI ExInterlockedInsertHeadList(PLIST_ENTRY head, PLIST_ENTRY entry, PKSPIN_LOCK lock);
+#endif
+
 #define TAG 0x53444E57UL                 /* "WNDS" */
 #ifndef NDISAPI
 #define NDISAPI __stdcall
