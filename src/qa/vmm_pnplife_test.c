@@ -467,6 +467,7 @@ static char removals[32];               /* c: a child FDO removed, r: a root FDO
 static int entries, addDevices, children;
 static char entryPath[128];
 static PDEVICE_OBJECT fdos[64];
+static int fdoGone[64];                /* an FDO the model deleted */
 static int fdoCount;
 
 static EXT *ext(PDEVICE_OBJECT d) { return d->DeviceExtension; }
@@ -654,6 +655,7 @@ static NTSTATUS NTAPI modelPnp(PDEVICE_OBJECT device, PIRP irp)
         strncat(removals, e->Kind == ROOT_FDO ? "r" : "c", sizeof(removals) - strlen(removals) - 1);
         NTSTATUS status = down(device, irp);
         ((VOID (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoDetachDevice"))(lower);
+        { int g; for (g = 0; g < fdoCount; ++g) if (fdos[g] == device) fdoGone[g] = 1; }
         WvIoDeleteDevice(device);
         return status;
     }
@@ -1305,6 +1307,28 @@ static void apmCases(void)
     CHECK(apm(c, WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS);
     CHECK(r->Workings == w0 + 1 && k->Workings == k0 + 1 && r->WorkingSeq < k->WorkingSeq);
     CHECK(apm(childOf(c), WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS && r->Workings == w0 + 1);
+    /* A resume whose working state finds no memory: owed, and sent once
+     * there is, with no further APM call. */
+    CHECK(apm(c, WK_CONFIG_APM_TEST_STANDBY) == WK_CR_SUCCESS && apm(c, WK_CONFIG_APM_TEST_STANDBY_SUCCEEDED) == WK_CR_SUCCESS);
+    {
+        /* A resume during which one working state's IRP cannot be made:
+         * that stack owes it, and the PnP thread sends it as soon as there
+         * is memory, with no further APM call; every asleep FDO then has
+         * its working state. */
+        int i, missing = 0;
+        debugText[0] = 0;
+        poolFailAt = 4;                /* runSync's, then the first working state's */
+        CHECK(apm(c, WK_CONFIG_APM_RESUME_STANDBY) == WK_CR_SUCCESS);
+        poolFailAt = 0;
+        autoTick = 1;
+        drain();
+        autoTick = 0;
+        for (i = 0; i < fdoCount; ++i)
+            if (!fdoGone[i] && ext(fdos[i])->Sleeps && ext(fdos[i])->SleepSeq > ext(fdos[i])->WorkingSeq) ++missing;
+        CHECK(missing == 0 && strstr(debugText, "S0 c000009a") != NULL && strstr(debugText, "late power IRP completed, system power S0 00000000") != NULL);
+    }
+    w0 = r->Workings - 1;
+    k0 = k->Workings - 1;
     /* A suspend is S3; its test failed: the working state to those that agreed. */
     CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND) == WK_CR_SUCCESS && r->QueryState == PowerSystemSleeping3);
     CHECK(apm(c, WK_CONFIG_APM_TEST_SUSPEND_FAILED) == WK_CR_SUCCESS && r->Workings == w0 + 2 && k->Workings == k0 + 2);
@@ -1346,9 +1370,15 @@ static void apmCases(void)
     k->PowerHold = 0;
     w = k->Workings;
     q = r->Queries;
+    debugText[0] = 0;
     poolFailAt = -1;                   /* the late completion takes no memory, */
     releasePower(k);
-    drain();                           /* and its working state, with none, is tried again */
+    autoTick = 1;                      /* and its working state, with none, is tried again: past 500 tries */
+    {
+        int i;
+        for (i = 0; i < 40; ++i) drain();
+    }
+    autoTick = 0;
     CHECK(k->Workings == w && strstr(debugText, "late power IRP completed") == NULL);
     poolFailAt = 0;
     autoTick = 1;

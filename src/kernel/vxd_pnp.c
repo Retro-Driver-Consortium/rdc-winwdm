@@ -75,7 +75,6 @@ typedef struct _WK_NODE {
     volatile BOOLEAN PowerOut;         /* a power IRP given up on and not yet completed */
     volatile UCHAR Late;               /* what that IRP was: LATE_* */
     volatile UCHAR Owed;               /* a late IRP of that kind came back: reconciliation owed */
-    USHORT OwedTries;                  /* its working state not sent for want of memory, so many times */
     volatile BOOLEAN LateAgreed;       /* it came back with success */
     volatile BOOLEAN ShutdownOpen;     /* its shutdown not completed with success: contained at the exit */
     volatile BOOLEAN DeviceOff;        /* its own PDO sent D1 to D3 by its stack since the shutdown began */
@@ -1197,7 +1196,6 @@ static BOOLEAN containedDone;
 
 enum { LATE_NONE, LATE_QUERY, LATE_SLEEP, LATE_WORKING, LATE_SHUTDOWN };
 static volatile BOOLEAN reconcileDue;   /* a node owes reconciliation: the PnP thread looks, no memory taken */
-#define RECONCILE_TRIES 500             /* 20 ms apart: 10 s of tries for a reconciliation with no memory */
 
 static VOID settle(VOID)
 {
@@ -1331,6 +1329,13 @@ static VOID toWorking(VOID)
         node->PowerAgreed = node->Asleep = FALSE;
         if (node->State != NODE_STARTED || node->PowerOut) continue;
         status = apmPower(node, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone, LATE_WORKING, &late);
+        if (status == STATUS_INSUFFICIENT_RESOURCES && !late) {
+            /* Nothing was sent: the working state is owed, as after a
+             * late sleep, and the PnP thread tries again (section 3.1). */
+            node->Owed = LATE_SLEEP;
+            node->LateAgreed = TRUE;
+            reconcileDue = TRUE;
+        }
         plog("%s: system power S0 %08lx%s", node->DeviceId, status, late ? ", not answered in 10 s" : "");
     }
 }
@@ -1353,18 +1358,17 @@ static VOID reconcile(WK_NODE *node)
     if (apmPhase != APM_AWAKE) {
         if (late == LATE_QUERY) node->PowerAgreed = TRUE;
         else node->Asleep = TRUE;
-        node->OwedTries = 0;
         return;
     }
     status = apmPower(node, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionNone, LATE_WORKING, &givenUp);
-    if (status == STATUS_INSUFFICIENT_RESOURCES && !givenUp && ++node->OwedTries < RECONCILE_TRIES) {
-        /* Nothing was sent: still owed, tried again (section 3.1). */
+    if (status == STATUS_INSUFFICIENT_RESOURCES && !givenUp) {
+        /* Nothing was sent: still owed, tried again in 20 ms, for as long
+         * as there is no memory (section 3.1). */
         node->Owed = late;
         reconcileDue = TRUE;
         return;
     }
     plog("%s: late power IRP completed, system power S0 %08lx", node->DeviceId, status);
-    node->OwedTries = 0;
 }
 
 /* The query, children first, stopping at the first refusal; a refusal
