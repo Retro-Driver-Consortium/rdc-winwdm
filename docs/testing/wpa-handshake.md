@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was built for design record 0036, step 7 (roadmap task 6.9; section 5's handshake host tests), and what each check holds. Not run here: the lane's build host runs it; nothing here was read in a guest.
+What was built for design record 0036, step 7 (roadmap task 6.9; section 5's handshake host tests), and what each check holds. Run on the build host under WSL in `make check`: 66 checks pass, and the five altered copies of section 3 are each caught (`make wpa-handshake-alter`). Nothing here was read in a guest.
 
 ## 1. What is built
 
@@ -27,8 +27,8 @@ The authenticator is hostapd's `src/ap`, taken from the same wpa_supplicant 2.12
 
 | Copy | What it changes | Caught |
 |---|---|---|
-| `m3-replay-counter` | the supplicant's message 3 replay counter check removed | pending |
-| `ptk-reinstall-guard` | the key reinstallation guard removed | pending |
-| `m3-mic` | the MIC check of message 3 removed | pending |
-| `gtk-install-skip` | the GTK install skipped | pending |
-| `gtk-reinstall-guard` | the GTK reinstallation guard removed | pending |
+| `m3-replay-counter` | the supplicant's message 3 replay counter check removed | caught |
+| `ptk-reinstall-guard` | the key reinstallation guard removed | caught |
+| `m3-mic` | the MIC check of message 3 removed | caught |
+| `gtk-install-skip` | the GTK install skipped | caught |
+| `gtk-reinstall-guard` | the GTK reinstallation guard removed | caught |
