@@ -170,9 +170,10 @@ class Scratch(unittest.TestCase):
         return [n for n in os.listdir(self.parent) if n.startswith(cn.PREFIX)]
 
     def test_a_passing_check_keeps_the_callers_files(self):
-        def compile_(makensis, scratch, define):
-            data = installer([UNSELECTED, b"ABCD", b"uninstaller"])
-            with open(os.path.join(self.build, "DESKTOP", "SETUP.EXE"), "wb") as f:
+        def compile_(makensis, scratch, defines, script):
+            data = installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"ABCD", b"uninstaller"])
+            out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
+            with open(out, "wb") as f:
                 f.write(data)
             return 0, LOG % (len(deflate(b"ABCD")), 4)
         cn.compile = compile_
@@ -182,16 +183,35 @@ class Scratch(unittest.TestCase):
         self.assertEqual(self.sentinel(), CALLER)
         self.assertEqual(self.children(), [])
 
+    def test_two_trailing_blocks_are_the_uninstaller(self):
+        # NSIS 3.x appends the uninstaller as a deflated block then a stored
+        # one; the reader accepts any number of trailing uninstaller blocks.
+        def compile_(makensis, scratch, defines, script):
+            first = deflate(UNSELECTED) if script == "desktop.nsi" else b""
+            data = (b"\xef\xbe\xad\xde" + b"NullsoftInst" + b"\0" * 8
+                    + (struct.pack("<I", 0x80000000 | len(first)) + first if first else b"")
+                    + struct.pack("<I", 0x80000000 | len(deflate(b"ABCD"))) + deflate(b"ABCD")
+                    + struct.pack("<I", 0x80000000 | len(deflate(b"body"))) + deflate(b"body")
+                    + struct.pack("<I", len(b"\xef\xbe\xad\xdeNullsoftInst")) + b"\xef\xbe\xad\xdeNullsoftInst")
+            out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
+            with open(out, "wb") as f:
+                f.write(data)
+            return 0, LOG % (len(deflate(b"ABCD")), 4)
+        cn.compile = compile_
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("check_nsis: passed", out)
+
     def test_a_failing_check_keeps_the_callers_files(self):
-        cn.compile = lambda makensis, scratch, define: (3, "fake makensis: refused\n")
+        cn.compile = lambda makensis, scratch, defines, script: (3, "fake makensis: refused\n")
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
-        self.assertIn("2 fault(s)", out)
+        self.assertIn("4 fault(s)", out)
         self.assertEqual(self.sentinel(), CALLER)
         self.assertEqual(self.children(), [])
 
     def test_keep_leaves_the_child_beside_the_callers_files(self):
-        cn.compile = lambda makensis, scratch, define: (3, "fake makensis: refused\n")
+        cn.compile = lambda makensis, scratch, defines, script: (3, "fake makensis: refused\n")
         code, out = self.run_check("--keep")
         self.assertEqual(code, 1, out)
         self.assertEqual(self.sentinel(), CALLER)
@@ -199,6 +219,28 @@ class Scratch(unittest.TestCase):
         self.assertEqual(len(children), 1, children)
         self.assertTrue(os.path.isfile(os.path.join(self.parent, children[0], "plain.log")))
         cn.cleanup(os.path.join(self.parent, children[0]))
+
+    def test_reader_rejects_a_payload_not_in_the_build(self):
+        def compile_(makensis, scratch, defines, script):
+            out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
+            with open(out, "wb") as f:
+                f.write(installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"BAD!", b"uninstaller"]))
+            return 0, LOG % (len(deflate(b"BAD!")), 4)
+        cn.compile = compile_
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("4 fault(s)", out)
+        self.assertEqual(self.sentinel(), CALLER)
+
+    def test_variants_include_standalone_and_both_defines(self):
+        self.assertEqual(cn.BUILDS[0], ("wpa-setup", (), "wpasetup.nsi"))
+        self.assertIn(("wpa", ("-DWITH_NDIS", "-DWITH_WPA"), "desktop.nsi"), cn.BUILDS)
+
+    def test_dummy_inputs_include_all_wpa_programs(self):
+        cn.dummy_inputs(self.build)
+        for name in ("WKWPA.EXE", "WKWPASVC.EXE", "WPADET.EXE", "WKNWPAP.SYS", "WKNWPA.VXD"):
+            with open(os.path.join(self.build, name), "rb") as f:
+                self.assertEqual(f.read(), ("dummy input " + name).encode("ascii"))
 
     def test_cleanup_refuses_a_folder_the_check_did_not_make(self):
         with self.assertRaises(ValueError):

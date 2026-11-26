@@ -103,9 +103,14 @@ static __inline VOID WkShutdownBegin(WK_SHUTDOWN *state, const WK_SHUTDOWN_OPS *
         ops->Wait(count, group, &remaining);
     }
     while (head) {
+        WK_SHUTDOWN_THREAD *later;
+        BOOLEAN again = FALSE;
         entry = head;
         head = head->Next;
-        if (entry->Thread != self && !ops->Ended(entry->Thread)) ops->Log(entry->Thread);
+        /* A thread that asked twice is logged once, at its last entry. */
+        for (later = head; later && !again; later = later->Next)
+            again = (BOOLEAN)(later->Thread == entry->Thread);
+        if (!again && entry->Thread != self && !ops->Ended(entry->Thread)) ops->Log(entry->Thread);
         ops->Dereference(entry->Thread);
         ops->Free(entry);
     }

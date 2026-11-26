@@ -26,6 +26,8 @@ The other two forms (question 123):
 - **A Win16 program (NE):** its imports are the relocation records of its segments that name an imported ordinal or an imported name. The module is the name in its module reference table, in lower case and with no extension, as `kernel`, `user`, `gdi`: `user!#1` or `user!MessageBox`.
 - **A VMM image (LE):** a VxD has no import table. What it takes from the system are the services of the VMM and of other VxDs, each called by `int 20h` and a dword with the device id in its high word and the service number in its low word, bit 15 being the jump bit of a VxDJmp. Every `int 20h` in an executable object is read as one, and the row is `vxd-DDDD!SSSS`, both four lower-case hexadecimal digits, the jump bit taken off: `vxd-0001!000e` for the VMM's `Schedule_Global_Event`. The notes name the service, from the comment beside its call in `src/kernel/*.asm`. An LE image that names an imported module fails the check.
 
+An optional `# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4` line requires every row to occur in every named system's catalog under `systems/<system>/`. Modules map to `ndis.exp`, `usbd.exp`, `ntoskrnl.exp` and `hal.exp`. For `w98fe`, `w98se` and `me`, `ntkern.exp` serves `ntoskrnl.exe` and `hal.dll` until the module-qualified catalogs replace it. A missing module catalog or a missing name fails, including an unknown module. The image must still match its list exactly (design record 0044, section 3.6).
+
 There is no flavour column, as rdc-usb-windows's lists have: this build makes one image of each name.
 
 ## What the check does not read

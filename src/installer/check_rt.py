@@ -1,7 +1,7 @@
 """Check that WINWDM's Win16 and Win32 programs link nothing of Open Watcom's
 library (docs/roadmap.md, task 0.10; design record 0023, section 5.2).
 
-    python3 installer/check_rt.py [--root SRC] MAP...
+    python3 installer/check_rt.py [--root SRC] [--library NAME] MAP...
     python3 installer/check_rt.py selftest
 
 Reads each Open Watcom link map, as the linker wrote it from SRC (default:
@@ -34,11 +34,13 @@ def leaf(path):
     return posixpath.basename(path.replace("\\", "/")).lower()
 
 
-def check(text, base):
+def check(text, base, extra=()):
     """Return (modules, libraries, faults) for one map's text, its paths
-    resolved against base, the folder the linker ran in."""
+    resolved against base, the folder the linker ran in; extra are further
+    project libraries (--library) allowed beside the run time's."""
     faults = []
     build = posixpath.join(posixpath.normpath(base), "build") + "/"
+    allowed = RUNTIME | set(extra)
     modules = re.findall(r"^Module: (.*)\((.*)\)\s*$", text, re.M)
     used = []
     section = re.search(r"\|\s+Libraries Used\s+\|\s*\n\s*\+-+\+\s*\n(.*?)(?:\n\s*\+-|\Z)", text, re.S)
@@ -50,9 +52,9 @@ def check(text, base):
     for container, _ in modules:
         name = leaf(container)
         ours = norm(container, base).startswith(build)
-        if name.endswith(".lib"):
+        if name.endswith(".lib") or (name.endswith(".a") and name in allowed):
             taken.add(name)
-            if name not in RUNTIME or not ours:
+            if name not in allowed or not ours:
                 faults.append("module taken from library " + container)
         elif not name.endswith(".obj"):
             faults.append("module from " + container)
@@ -60,7 +62,7 @@ def check(text, base):
             faults.append("object from outside this build: " + container)
     for library in used:
         name = leaf(library)
-        if name not in RUNTIME and name in taken:
+        if name not in allowed and name in taken:
             faults.append("library gives modules: " + library)
     return modules, used, faults
 
@@ -108,6 +110,10 @@ def main(argv):
     root = "."
     if argv[:1] == ["--root"] and len(argv) > 1:
         root, argv = argv[1], argv[2:]
+    extra = []
+    while argv[:1] == ["--library"] and len(argv) > 1:
+        extra.append(argv[1])
+        argv = argv[2:]
     if not argv:
         print(__doc__.strip().splitlines()[2])
         return 2
@@ -116,7 +122,7 @@ def main(argv):
     failed = 0
     for path in argv:
         with open(path, encoding="latin-1") as f:
-            modules, used, faults = check(f.read(), base)
+            modules, used, faults = check(f.read(), base, extra)
         runtime = sum(1 for c, _ in modules if leaf(c) in RUNTIME)
         state = "FAIL" if faults else "ok"
         print("%s %s: %d modules (%d from the run time), libraries %s"

@@ -25,7 +25,7 @@ MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS
 build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
-build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h | build
+build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h include/wkpcipub.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
@@ -35,6 +35,12 @@ build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 # (design record 0033, section 3.10); the routine itself, host/hstrlock.asm,
 # is run by build_msvc.py's selftest group under qa/strlock_w32.c on the
 # Windows build host.
+# The driver host's log formatter (host/hlog.c), DbgPrint's path: its
+# conversions and length modifiers, built 32-bit as the host is.
+CHECK_TESTS += build/hlog_test
+build/hlog_test: qa/hlog_test.c host/hlog.c | build
+	$(CC) -m32 -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
 build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 

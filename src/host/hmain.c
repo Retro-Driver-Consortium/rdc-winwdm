@@ -1,6 +1,8 @@
 /* WDMHOST.SYS entry point: loads the WDM drivers listed under the service's
  * Drivers key, runs their entry points and starts their devices. */
 #include "host.h"
+#include "hpure.h"
+#include "../include/wk_boot.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -14,6 +16,9 @@
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_SAVED_LOG 16384
+/* wk_boot.h writes its two codes out; held here to CTL_CODE. */
+typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
+                              WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
 ULONG WhKernel2SelfTest(void);
 ULONG WhWdmSelfTest(void);
 NTSTATUS WhWdmInit(VOID);
@@ -123,6 +128,8 @@ static NTSTATUS nodeRequest(PIRP irp, PIO_STACK_LOCATION s, NTSTATUS (*action)(U
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS hostNewRequest(PIRP irp);
+
 static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -174,6 +181,12 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
          * the PnP lock, at most 10 s for each stack, and 120 s in all, after
          * which the system's shutdown goes on whatever is still running. */
         if (inSystem(shutdownAll, 0, 120) == STATUS_TIMEOUT) WhLog("host: shutdown: not done in 120 s, going on\n");
+    } else if (s->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL &&
+               s->Parameters.DeviceIoControl.IoControlCode == WK_BOOT_IOCTL_HOST) {
+        /* A boot provider's request (design record 0035, section 3), from a
+         * kernel driver: internal controls do not come from programs. Its
+         * Information is set there. */
+        status = hostNewRequest(irp);
     } else if (s->MajorFunction != IRP_MJ_CREATE && s->MajorFunction != IRP_MJ_CLOSE &&
                s->MajorFunction != IRP_MJ_CLEANUP) status = STATUS_INVALID_DEVICE_REQUEST;
     irp->IoStatus.Status = status;
@@ -257,6 +270,7 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     NTSTATUS status;
     WH_ENTRY entry;
     PIMAGE_NT_HEADERS nt;
+    PWCHAR ids;
     status = WhOpenKey(&key, drivers, service, FALSE);
     if (!NT_SUCCESS(status)) return status;
     if (NT_SUCCESS(WhQueryValue(key, L"Start", &type, &start, &startBytes)) && start == 4) { ZwClose(key); return STATUS_SUCCESS; }
@@ -269,7 +283,15 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     {
         ULONG total = (ULONG)(WhWcsLen(WhHostRegistryPath.Buffer) + WhWcsLen(service) + 16) * 2;
         PWCHAR rp = WhAlloc(NonPagedPool, total), dn = WhAlloc(NonPagedPool, (WhWcsLen(service) + 16) * 2);
-        if (!rp || !dn) { ZwClose(key); return STATUS_INSUFFICIENT_RESOURCES; }
+        if (!rp || !dn) {
+            /* Nothing of it is published: what was taken goes (design record
+             * 0035, section 3, a load tried again). */
+            WhFree(rp);
+            WhFree(dn);
+            WhFree(driver);
+            ZwClose(key);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
         WhWcsCopy(rp, WhHostRegistryPath.Buffer, total / 2);
         WhWcsAppend(rp, L"\\Drivers\\", total / 2);
         WhWcsAppend(rp, service, total / 2);
@@ -303,9 +325,25 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     WhLevelForImage(key, service);
     status = WhLoadImage(&image, name, &driver->Image);
     WhPortQuirks = 0;
-    if (!NT_SUCCESS(status)) { WhLog("host: %S image failed %x\n", service, status); report(key, status, 0); ZwClose(key); return status; }
-    status = WhCreateDriver(driver);
-    if (!NT_SUCCESS(status)) { report(key, status, 0); ZwClose(key); return status; }
+    if (NT_SUCCESS(status)) status = WhCreateDriver(driver);
+    else WhLog("host: %S image failed %x\n", service, status);
+    if (!NT_SUCCESS(status)) {
+        /* Not published: its names and IDs go; an image already mapped stays
+         * a module of the host, found by name at the next try. */
+        report(key, status, 0);
+        ZwClose(key);
+        WhFree(driver->HardwareIds);
+        WhFree(driver->RegistryPath.Buffer);
+        WhFree(driver->DriverName.Buffer);
+        WhFree(driver);
+        return status;
+    }
+    /* Published before its entry point runs, so that the routines it calls
+     * find its driver object; matched to a device only once that entry has
+     * returned success: its IDs are kept aside until then and Ready set
+     * (design record 0035, section 3). */
+    ids = driver->HardwareIds;
+    driver->HardwareIds = NULL;
     driver->Next = WhDrivers;
     WhDrivers = driver;
     nt = (PIMAGE_NT_HEADERS)(driver->Image->Base + ((PIMAGE_DOS_HEADER)driver->Image->Base)->e_lfanew);
@@ -314,17 +352,146 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
     status = entry(driver->Object, &driver->RegistryPath);
     WhLog("host: %S DriverEntry -> %x\n", service, status);
     driver->Status = status;
-    if (!NT_SUCCESS(status)) {
-        /* Not matched to any device: its entry point refused. */
-        WhFree(driver->HardwareIds);
-        driver->HardwareIds = NULL;
-    }
+    if (NT_SUCCESS(status)) {
+        driver->HardwareIds = ids;
+        driver->Ready = TRUE;
+    } else WhFree(ids);                /* not matched to any device: its entry point refused */
     report(key, status, 0);
     ZwClose(key);
     return status;
 }
 
-NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
+/* ------------------------------------------- the system's start (record 0035) */
+
+static KEVENT hostNewLock;             /* the start's loading, or one hostNew */
+static PKTHREAD hostNewOwner;          /* the thread holding it, against re-entry */
+
+static ULONG bootValue(HANDLE root, PCWSTR name)
+{
+    ULONG value = 0, bytes = 4, type;
+    if (!NT_SUCCESS(WhQueryValue(root, name, &type, &value, &bytes)) || type != REG_DWORD || bytes != 4) return 0;
+    return value;
+}
+
+/* After drivers were loaded at a start at which the class drivers come
+ * next (a boot start, text-mode Setup): until no node has been made and no
+ * PnP work is pending or running for BootQuietMs, at most BootWaitMs in
+ * all. A bounded heuristic: a device its controller has not reported yet
+ * is not seen. Both values read at each wait; either absent or 0, no wait.
+ * Elapsed time from the performance counter, which the system's clock
+ * being set does not move; each requested step at most 50 ms and no more
+ * than what is left of the total (the system may return from it later). */
+static ULONG elapsedMs(LARGE_INTEGER began, LARGE_INTEGER frequency)
+{
+    LARGE_INTEGER now = KeQueryPerformanceCounter(NULL);
+    LONGLONG delta, ms;
+    if (frequency.QuadPart <= 0 || now.QuadPart <= began.QuadPart) return 0;
+    /* Whole milliseconds, floor(delta * 1000 / frequency), without the
+     * product overflowing: the quotient and the remainder apart. */
+    delta = now.QuadPart - began.QuadPart;
+    ms = delta / frequency.QuadPart;
+    if (ms >= (LONGLONG)0xFFFFFFFFUL / 1000) return 0xFFFFFFFFUL;
+    ms = ms * 1000 + delta % frequency.QuadPart * 1000 / frequency.QuadPart;
+    return ms >= (LONGLONG)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (ULONG)ms;
+}
+
+static void bootWait(HANDLE root)
+{
+    ULONG quiet = bootValue(root, L"BootQuietMs"), total = bootValue(root, L"BootWaitMs");
+    ULONG now = 0, last = 0, made, seen, step;
+    BOOLEAN pending;
+    KEVENT never;
+    LARGE_INTEGER began, frequency, wait;
+    if (!quiet || !total) return;
+    KeInitializeEvent(&never, NotificationEvent, FALSE);
+    began = KeQueryPerformanceCounter(&frequency);
+    seen = WhNodesMade(&pending);
+    while (!WhBootWaitDone(quiet, total, 0, last, now, pending)) {
+        step = total - now < 50 ? total - now : 50;
+        wait.QuadPart = -WK_S64C(10) * 1000 * (LONGLONG)step;
+        KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &wait);
+        now = elapsedMs(began, frequency);
+        made = WhNodesMade(&pending);
+        if (made != seen || pending) { seen = made; last = now; }
+    }
+    WhLog("host: waited %u ms for the tree (%s)\n", now, now >= total ? "the total" : "quiet");
+}
+
+/* Every driver under Drivers that is not loaded: loaded, with no lock of
+ * the host's held across its entry point (a driver is matched to a device
+ * only once that entry has returned success, hostDriver's Ready), then,
+ * under the PnP lock, the nodes with no driver matched again, the new drivers'
+ * PCI functions started, and the wait (design record 0035, section 3). In
+ * the requesting driver's own thread, at PASSIVE_LEVEL, never a system
+ * worker: a hosted driver's start may need those. hostNewLock held by the
+ * caller. */
+static NTSTATUS hostNew(ULONG *loaded)
+{
+    HANDLE root, drivers;
+    ULONG index;
+    NTSTATUS status, one;
+    *loaded = 0;
+    status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
+    if (!NT_SUCCESS(status)) return status;
+    status = WhOpenKey(&drivers, root, L"Drivers", FALSE);
+    if (!NT_SUCCESS(status)) { ZwClose(root); return status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : status; }
+    WhLevelBegin(root);
+    for (index = 0;; ++index) {
+        UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];
+        KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;
+        WCHAR service[WH_MAX_NAME];
+        ULONG got, n;
+        one = ZwEnumerateKey(drivers, index, KeyBasicInformation, info, sizeof(buffer), &got);
+        if (one == STATUS_NO_MORE_ENTRIES) break;
+        if (!NT_SUCCESS(one) || info->NameLength / 2u >= WH_MAX_NAME) {
+            /* A name too long for a service is not one the host loads. */
+            if (NT_SUCCESS(status)) status = NT_SUCCESS(one) ? STATUS_NAME_TOO_LONG : one;
+            if (!NT_SUCCESS(one) && one != STATUS_BUFFER_OVERFLOW) break;
+            continue;
+        }
+        n = info->NameLength / 2u;
+        WhCopy(service, info->Name, n * 2);
+        service[n] = 0;
+        if (WhDriverByService(service)) continue;
+        one = hostDriver(drivers, service);
+        if (!NT_SUCCESS(one) && NT_SUCCESS(status)) status = one;
+        if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->Ready) ++*loaded;
+    }
+    if (*loaded) {
+        WhPnpLock();
+        WhNodeRetryNoDriver();
+        WhPnpUnlock();
+        WhPnpStartAll();
+        reportAll(drivers);
+    }
+    /* The mark goes once the new drivers' devices are started. */
+    WhLevelEnd();
+    if (*loaded) bootWait(root);
+    ZwClose(drivers);
+    ZwClose(root);
+    WhLog("host: boot provider's request: %u driver(s) loaded (%x)\n", *loaded, status);
+    return status;
+}
+
+/* WK_BOOT_IOCTL_HOST (design record 0035, section 3): from a kernel driver,
+ * in its thread; one at a time and never beside the start's own loading;
+ * refused to a hosted driver that sends it from inside one. */
+static NTSTATUS hostNewRequest(PIRP irp)
+{
+    ULONG loaded = 0;
+    NTSTATUS status;
+    if (irp->RequestorMode != KernelMode || KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_ACCESS_DENIED;
+    if (hostNewOwner == KeGetCurrentThread() || WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
+    KeWaitForSingleObject(&hostNewLock, Executive, KernelMode, FALSE, NULL);
+    hostNewOwner = KeGetCurrentThread();
+    status = hostNew(&loaded);
+    hostNewOwner = NULL;
+    KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    irp->IoStatus.Information = loaded;
+    return status;
+}
+
+static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
 {
     UNICODE_STRING name, link;
     HANDLE root, drivers;
@@ -376,7 +543,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
             n = info->NameLength / 2u < WH_MAX_NAME - 1 ? info->NameLength / 2u : WH_MAX_NAME - 1;
             WhCopy(service, info->Name, n * 2);
             service[n] = 0;
-            hostDriver(drivers, service);
+            if (!WhDriverByService(service)) hostDriver(drivers, service);
         }
         /* Every driver is loaded before any device is started, so that a
          * child a bus driver reports finds its driver whatever the order the
@@ -387,7 +554,23 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     }
     /* The drivers are loaded and their devices started: the mark goes. */
     WhLevelEnd();
+    /* Before the class drivers of a boot start look for the ports. */
+    if (WhDrivers) bootWait(root);
     ZwClose(root);
     WhUsbBridgeStart();
     return STATUS_SUCCESS;
+}
+
+/* The start runs with hostNewLock held from before the control device is
+ * there, so that no boot provider's request (WK_BOOT_IOCTL_HOST) runs
+ * beside or before its own loading (design record 0035, section 3). */
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
+{
+    NTSTATUS status;
+    KeInitializeEvent(&hostNewLock, SynchronizationEvent, FALSE);
+    hostNewOwner = KeGetCurrentThread();
+    status = hostStart(driver, registryPath);
+    hostNewOwner = NULL;
+    KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    return status;
 }

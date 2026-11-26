@@ -7,6 +7,7 @@
 #include "htree.h"
 #include "hpure.h"
 #include "../include/wkvercap.h"
+#include "../include/wk_boot.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 #ifndef IMAGE_REL_BASED_ABSOLUTE
@@ -249,6 +250,51 @@ PVOID WhSystemRoutine(const char *name)
     return p;
 }
 
+/* A file that does not open, asked of a boot provider by its base name
+ * (design record 0035, section 2): a driver that holds whole image files in
+ * memory for a start at which no file opens. PASSIVE_LEVEL, no lock held.
+ * STATUS_SUCCESS with a pool copy of the bytes, as a file's are read; else
+ * a failure, which the caller replaces with the file's own. */
+static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size)
+{
+    UNICODE_STRING name;
+    PFILE_OBJECT fileObject;
+    PDEVICE_OBJECT provider;
+    WK_BOOT_IMAGE request;
+    KEVENT done;
+    IO_STATUS_BLOCK io;
+    PIRP irp;
+    NTSTATUS status;
+    PVOID buffer;
+    if (!path || !path->Buffer || !WhBootName((const unsigned short *)path->Buffer, path->Length / 2u, request.Name, WK_BOOT_NAME_CHARS))
+        return STATUS_OBJECT_NAME_INVALID;
+    request.Base = NULL;
+    request.Size = 0;
+    RtlInitUnicodeString(&name, WK_BOOT_PROVIDER_NAME);
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &fileObject, &provider);
+    if (!NT_SUCCESS(status)) return status;
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    irp = IoBuildDeviceIoControlRequest(WK_BOOT_IOCTL_IMAGE, provider, &request, sizeof(request), NULL, 0, TRUE, &done, &io);
+    if (!irp) status = STATUS_INSUFFICIENT_RESOURCES;
+    else {
+        status = IoCallDriver(provider, irp);
+        if (status == STATUS_PENDING) {
+            KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+            status = io.Status;
+        }
+    }
+    ObDereferenceObject(fileObject);
+    if (!NT_SUCCESS(status)) return status;
+    if (!request.Base || !request.Size || request.Size > 64 * 1024 * 1024) return STATUS_INVALID_IMAGE_FORMAT;
+    buffer = WhAlloc(PagedPool, request.Size);
+    if (!buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    WhCopy(buffer, request.Base, request.Size);
+    *data = buffer;
+    *size = request.Size;
+    WhLog("host: %s from the boot provider (%u bytes)\n", request.Name, request.Size);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size)
 {
     OBJECT_ATTRIBUTES attributes;
@@ -261,7 +307,9 @@ NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size)
     InitializeObjectAttributes(&attributes, (PUNICODE_STRING)path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = ZwCreateFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL,
                           FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
-    if (!NT_SUCCESS(status)) return status;
+    /* Only where the file does not open: a system with files and no
+     * provider reads as before. */
+    if (!NT_SUCCESS(status)) return NT_SUCCESS(bootImage(path, data, size)) ? STATUS_SUCCESS : status;
     status = ZwQueryInformationFile(file, &io, &info, sizeof(info), FileStandardInformation);
     if (NT_SUCCESS(status) && (info.EndOfFile.HighPart || info.EndOfFile.LowPart > 64 * 1024 * 1024))
         status = STATUS_FILE_TOO_LARGE;
@@ -342,6 +390,13 @@ BOOLEAN WhApproximate;
 static BOOLEAN approximateRequested;
 static WH_LEVEL_VALUE systemValue;
 static BOOLEAN levelsIgnored, levelsMarkFound, levelsMarked, levelsMarkTried;
+/* A mark found at the host's start: the levels stay ignored for every later
+ * load of that system start too (a boot provider's request, design record
+ * 0035, section 3), whose WhLevelBegin no longer finds the mark. */
+static BOOLEAN levelsFoundAtStart;
+/* A mark that could not be written and flushed: no later load of that
+ * system start is told a level of its own either. */
+static BOOLEAN levelsNoMark;
 static HANDLE levelsKey;               /* the host's key, between Begin and End */
 
 static WH_LEVEL_VALUE readNamed(HANDLE key, PCWSTR name)
@@ -387,10 +442,11 @@ void WhLevelBegin(HANDLE hostKey)
     systemValue = readLevel(hostKey);
     levelsIgnored = NT_SUCCESS(WhQueryValue(hostKey, L"IgnoreLevels", &type, &value, &bytes)) && value == 1;
     bytes = 4;
-    levelsMarkFound = NT_SUCCESS(WhQueryValue(hostKey, L"LevelsPending", &type, &value, &bytes));
+    levelsMarkFound = NT_SUCCESS(WhQueryValue(hostKey, L"LevelsPending", &type, &value, &bytes)) || levelsFoundAtStart;
+    levelsFoundAtStart = levelsMarkFound;
     if (levelsMarkFound) WhLog("host: Level settings were ignored: the last start did not finish.\n");
     else if (levelsIgnored) WhLog("host: level settings ignored (IgnoreLevels)\n");
-    levelsIgnored = levelsIgnored || levelsMarkFound;
+    levelsIgnored = levelsIgnored || levelsMarkFound || levelsNoMark;
     levelsMarked = levelsMarkTried = FALSE;
     bytes = 4; type = 0; value = 0;
     optionStatus = WhQueryValue(hostKey, L"WdmApproximate", &type, &value, &bytes);
@@ -490,6 +546,9 @@ void WhLevelEnd(void)
         ZwFlushKey(levelsKey);
     }
     levelsKey = NULL;
+    /* Each loading cycle writes and flushes its own mark (record 0035). */
+    if (levelsMarkTried && !levelsMarked) levelsNoMark = TRUE;
+    levelsMarked = levelsMarkTried = FALSE;
     linkLevel = WH_LEVEL_HOST;
     linkWhy = linkNotes = 0;
 }

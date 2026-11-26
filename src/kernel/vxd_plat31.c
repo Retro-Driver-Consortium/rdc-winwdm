@@ -38,8 +38,10 @@ LONG WK_CDECL WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG 
 
 /* The platform, chosen once at stage 2's start (record 0009, section 3.1). */
 static ULONG platformKind = WK_PLATFORM_NONE;
+static ULONG vmmVersion;                /* Get_VMM_Version's AH.AL, 0 before it is asked */
 static BOOLEAN platformAsked;
 ULONG WkPlatKind(VOID) { return platformKind; }
+ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
 static BOOLEAN win3x(VOID) { return platformKind == WK_PLATFORM_3X; }
 
 /* The V86 area of the image reads, reserved at Device_Init on VMM 3.x. */
@@ -184,7 +186,8 @@ ULONG WkPlat31Start(VOID)
     if (platformAsked) return platformKind;
     platformAsked = TRUE;
     /* Get_VMM_Version is in VMM 3.0's table; it is the first call. */
-    platformKind = WkPlat31Choose(WkVmmGetVersion());
+    vmmVersion = WkVmmGetVersion() & 0xFFFF;
+    platformKind = WkPlat31Choose(vmmVersion);
     if (platformKind == WK_PLATFORM_NONE) {
         WkPlatDebug("WINWDM: stage 2 not started: the VMM is not 3.x or 4.x\r\n");
         return WK_PLATFORM_NONE;

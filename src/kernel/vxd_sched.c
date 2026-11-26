@@ -1305,11 +1305,33 @@ static NTSTATUS NTAPI poRequestShutdownEvent(PVOID *event)
     if (NT_SUCCESS(status) && event) *event = &shutdownEvent;
     return status;
 }
-VOID WkSchedShutdown(VOID)
+/* exempt: a thread that is told but never waited for (the PnP thread,
+ * whose drivers may ask from their DriverEntry, while the pass runs on a
+ * thread of its own); its requests are taken off before the wait. */
+VOID WkSchedShutdown(PVOID exempt)
 {
+    WK_SHUTDOWN_THREAD *kept = NULL, *dropped = NULL, *entry, *next;
+    ULONG token;
     if (!shutdownEventReady) {
         WvKeInitializeEvent(&shutdownEvent, NotificationEvent, FALSE);
         shutdownEventReady = TRUE;
+    }
+    if (exempt) {
+        token = WkPlatDisable();
+        if (!shutdownState.Begun) {
+            for (entry = shutdownState.Threads; entry; entry = next) {
+                next = entry->Next;
+                if (entry->Thread == exempt) { entry->Next = dropped; dropped = entry; }
+                else { entry->Next = kept; kept = entry; }
+            }
+            shutdownState.Threads = kept;
+        }
+        WkPlatRestore(token);
+        for (entry = dropped; entry; entry = next) {
+            next = entry->Next;
+            WkObjectDereference(entry->Thread);
+            WkPoolFree(entry);
+        }
     }
     WkShutdownBegin(&shutdownState, &shutdownOps, current, WK_WAIT_INLINE);
 }

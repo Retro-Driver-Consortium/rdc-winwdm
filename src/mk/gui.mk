@@ -146,21 +146,24 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 
 # Setup and Uninstall's failure paths, install.c read by a host test over a
 # fake disk (qa/install_host/shim.h): the WDM copies, the marker, the driver
-# and group registration, and the optional NDIS component, whose folder may
+# and group registration, the optional NDIS component, whose folder may
 # be named for removal only when the run reached it, and whose host in the
-# system's DRIVERS folder is removed only when this kit placed it. Both
-# branches of the file, as wcc and wcc386 compile them, plain, and the Win32
-# branch with -dWK_NDIS, the one build that offers the component (design
-# record 0031, question 298).
+# system's DRIVERS folder is removed only when this kit placed it, and the
+# optional WPA supplicant component over the NDIS one. Both branches of the
+# file, as wcc and wcc386 compile them, plain, and the Win32 branch with
+# -dWK_NDIS and with -dWK_NDIS -dWK_WPA, the builds that offer the components
+# (design record 0031, question 298; record 0036, section 3.13).
 INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
 CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
-    build/install_rollback16_test
+    build/install_rollback_wpa_test build/install_rollback16_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 qa/install_rollback_test.c -o $@
 build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
+build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c -o $@
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 

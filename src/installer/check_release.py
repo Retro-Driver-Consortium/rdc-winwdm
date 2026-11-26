@@ -90,6 +90,8 @@ def build_tree(root, leave_out=None):
             put(edition + "/" + name, stub(edition, name))
     for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF"):
         put("NT3/" + name, stub("NT3", name))
+    for name in ("WKWPA.EXE", "WKWPASVC.EXE"):
+        put("NT3/" + name, stub("NT3", name))
     put("DESKTOP/SETUP.EXE", stub("DESKTOP", "SETUP.EXE"))
     for relative in ("AUDIO/PORTCLS.SYS", "AUDIO/KS.SYS", "USB/USBD.SYS"):
         put(relative, b"fake")

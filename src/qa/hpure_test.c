@@ -800,6 +800,46 @@ static void reservedMappings(void)
     mapIncludesOffset = 0;
 }
 
+static int bootName(const char *path, char *out, unsigned long capacity)
+{
+    unsigned short wide[300];
+    unsigned long n = 0;
+    while (path[n]) { wide[n] = (unsigned char)path[n]; ++n; }
+    return WhBootName(wide, n, out, capacity);
+}
+
+/* The boot provider's name from a path and the host's wait for its tree
+ * (design record 0035, sections 2 and 4). */
+static void bootStart(void)
+{
+    static const unsigned short empty[1] = { 0 };
+    char name[32];
+    unsigned long base = 0xfffff000UL;
+    CHECK(bootName("\\SystemRoot\\System32\\drivers\\RDCUXHCI.SYS", name, sizeof(name)) && !strcmp(name, "rdcuxhci.sys"));
+    CHECK(bootName("hidclass.sys", name, sizeof(name)) && !strcmp(name, "hidclass.sys"));
+    CHECK(bootName("\\DosDevices\\A:WDMHOST.SYS", name, sizeof(name)) && !strcmp(name, "wdmhost.sys"));
+    CHECK(bootName("C:/x/usbd", name, sizeof(name)) && !strcmp(name, "usbd"));
+    CHECK(bootName("\\a\\12345678.123", name, 13) && !strcmp(name, "12345678.123"));
+    /* Not asked: no name, too long, not 8.3, a mark no 8.3 name holds, no room. */
+    strcpy(name, "kept");
+    CHECK(!bootName("\\SystemRoot\\System32\\drivers\\", name, sizeof(name)) && !strcmp(name, "kept"));
+    CHECK(!bootName("", name, sizeof(name)) && !bootName("\\a\\123456789.sys", name, sizeof(name)));
+    CHECK(!bootName("\\a\\12345678.1234", name, sizeof(name)) && !bootName("\\a\\a.b.c", name, sizeof(name)));
+    CHECK(!bootName("\\a\\.sys", name, sizeof(name)) && !bootName("\\a\\name.", name, sizeof(name)));
+    CHECK(!bootName("\\a\\na me.sys", name, sizeof(name)) && !bootName("\\a\\n*.sys", name, sizeof(name)));
+    CHECK(!bootName("\\a\\12345678.123", name, 12) && bootName("\\a\\x", name, 2) && !bootName("\\a\\xy", name, 2));
+    CHECK(!WhBootName(NULL, 4, name, sizeof(name)) && !WhBootName(empty, 0, NULL, 8));
+    /* The wait: none where either value is 0; the total ends it, pending or not; pending holds
+     * it past the quiet time; quiet reached ends it; the clock may wrap. */
+    CHECK(WhBootWaitDone(1500, 0, 0, 0, 0, 1));
+    CHECK(!WhBootWaitDone(1500, 10000, 0, 0, 1499, 0) && WhBootWaitDone(1500, 10000, 0, 0, 1500, 0));
+    CHECK(!WhBootWaitDone(1500, 10000, 0, 0, 5000, 1) && WhBootWaitDone(1500, 10000, 0, 0, 10000, 1));
+    CHECK(!WhBootWaitDone(1500, 10000, 0, 4000, 5000, 0) && WhBootWaitDone(1500, 10000, 0, 4000, 5500, 0));
+    CHECK(!WhBootWaitDone(1500, 10000, base, base + 4000, base + 5000, 0) && WhBootWaitDone(1500, 10000, base, base, base + 1500, 0));
+    CHECK(WhBootWaitDone(1500, 10000, base, base + 9000, base + 10000, 0) && !WhBootWaitDone(1500, 10000, base, base + 9000, base + 9999, 1));
+    CHECK(WhBootWaitDone(0, 10000, 0, 7, 7, 1) && WhBootWaitDone(0, 10000, 0, 0, 0, 1));
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -823,6 +863,7 @@ int main(void)
     pagesForMdl();
     advancedMdls();
     unmapSpans();
+    bootStart();
     /* A device's class: the INF's whenever it names one, a USB host
      * controller's included (it was MEDIA); MEDIA only for a multimedia
      * function of the host's without one; else none, a child's included. */
@@ -846,6 +887,6 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree.\n", checks);
     return 0;
 }

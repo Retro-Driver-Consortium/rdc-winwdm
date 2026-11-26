@@ -6,6 +6,10 @@
  * check, a fault (memory freed is made unreadable), a deadlock or a wait
  * past a virtual minute.
  *
+ * The door scenarios read the supplicant's door (src/ndis/wkndwpa.c, design
+ * record 0036, section 3.3) over the same host, the fake miniport answering
+ * the 802.11 OIDs.
+ *
  * Usage: wkndis_test [seeds [scenario]]
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -13,9 +17,12 @@
  */
 #define _GNU_SOURCE
 #include "wkndis_kern.h"
+#include "wkndis.h"
 #include "wkndisabi.h"
 #include "ndispure.h"
+#include "ndis51.h"
 #include "wkndisif.h"
+#include "../include/wknwpaif.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,6 +136,7 @@ typedef struct {
     BOOLEAN (*OnHang)(MPA *a);
     NST (*OnReset)(MPA *a, PBOOLEAN addressing);
     void (*OnInitialize)(MPA *a, PVOID config);
+    void (*OnShutdown)(MPA *a);
     int Ndis51;                          /* registers NDIS 5.1 characteristics */
     int Junk51;                          /* a 5.0 miniport whose longer structure holds 5.1 handlers */
 } MPCONF;
@@ -463,11 +471,11 @@ static void mpCharacteristics(CHARS *c)
         c->MinorNdisVersion = 1;
         c->PnPEventNotifyHandler = (PVOID)mpPnpEvent;
         c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
-        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+        c->AdapterShutdownHandler = conf.OnShutdown ? (PVOID)conf.OnShutdown : (PVOID)mpShutdownNever;
     } else if (conf.Junk51) {
         c->PnPEventNotifyHandler = (PVOID)mpPnpNever;
         c->CancelSendPacketsHandler = (PVOID)mpCancelNever;
-        c->AdapterShutdownHandler = (PVOID)mpShutdownNever;
+        c->AdapterShutdownHandler = conf.OnShutdown ? (PVOID)conf.OnShutdown : (PVOID)mpShutdownNever;
     }
     if (!conf.NoHang) c->CheckForHangHandler = (PVOID)mpHang;
     c->HaltHandler = (PVOID)mpHalt;
@@ -3037,7 +3045,7 @@ static void sOtherNames(void *x)
     noLeaks();
 }
 
-/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.0; a 5.1
+/* NDIS 5.1 (record 0030, section 3.4e): NdisGetVersion answers 5.1; a 5.1
  * miniport is told the power profile after its initialization and before
  * the address read, and, its attributes saying it handles one, of a
  * surprise removal once, at PASSIVE_LEVEL, before the host waits for the
@@ -3058,7 +3066,7 @@ static void sNdis51(void *x)
     int i, n = 0;
     (void)x;
     defaults();
-    KCHECK(NdisGetVersion() == 0x00050000U);
+    KCHECK(NdisGetVersion() == 0x00050001U);
     conf.Ndis51 = 1;
     conf.Attributes = 0x80;              /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
     conf.OnSend = slowPendSend;
@@ -3134,8 +3142,7 @@ static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
 
 /* Design record 0006, section 13: NdisMaxLevel, the maximum reported level, read
  * at DllInitialize from the key the host gives the library. It can only
- * lower what WKNDIS.SYS implements (NdisGetVersion's 5.0, so only what a
- * registration takes, 5.1, is lowered here);
+ * lower the implemented 5.1 for both reporting and registration;
  * a value that is no NDIS level, is above what is implemented or is not a
  * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
  * starts from what is implemented. */
@@ -3157,55 +3164,53 @@ static void sMaxLevel(void *x)
     RtlInitUnicodeString(&other, otherPathW);
     kern_host_key(hostPath);
     /* No value: what is implemented, and nothing said. */
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x500 &&
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == WKN_NDIS_IMPLEMENTED && WKN_NDIS_IMPLEMENTED == 0x501 &&
           WkNdisAccepted() == WKN_NDIS_ACCEPTED);
     KCHECK(kern_logged("NdisMaxLevel") == 0);
-    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050000U);
-    /* 5.0: the level reported is already that, so NdisGetVersion keeps its answer; what a
-     * registration takes is lowered from 5.1 to 5.0, and said. */
+    KCHECK(WkNdisAccepted() == 0x501 && NdisGetVersion() == 0x00050001U);
+    /* Record 0043: a cap of 5.0 lowers both report and registration. */
     v = 0x500;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x500 &&
           NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level 5.0") == 1);
-    /* 5.1 is what a registration takes, and above what NdisGetVersion reports (5.0): the report is
-     * not raised, nothing is lowered. */
+    /* A cap of 5.1 leaves the implemented level unchanged. */
     v = 0x501;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && WkNdisAccepted() == 0x501 &&
-          NdisGetVersion() == 0x00050000U && kern_logged("maximum reported NDIS level") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && WkNdisAccepted() == 0x501 &&
+          NdisGetVersion() == 0x00050001U && kern_logged("maximum reported NDIS level") == 1);
     /* Not an NDIS level: ignored, logged (4.0 and 3.0 are no cap: nothing is below 5.0). */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 1);
     v = 0;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 2);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 2);
     v = 0x110;                         /* a WDM level is not an NDIS one */
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("is not 5.0 or 5.1") == 3);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("is not 5.0 or 5.1") == 3);
     /* Another type: ignored, logged. */
     kern_host_set("NdisMaxLevel", REG_SZ, "5.0", 4);
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("not a REG_DWORD") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("not a REG_DWORD") == 1);
     /* IgnoreLevels = 1 ignores it with the host's other level settings, and says so. */
     v = 0x400;
     kern_host_set("NdisMaxLevel", REG_DWORD, &v, sizeof(v));
     v = 1;
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
-    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x500 && kern_logged("ignored (IgnoreLevels)") == 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisReported() == 0x501 && kern_logged("ignored (IgnoreLevels)") == 1);
     KCHECK(kern_logged("is not 5.0 or 5.1") == 3);
     v = 0;                             /* IgnoreLevels not 1: not ignored */
     kern_host_set("IgnoreLevels", REG_DWORD, &v, sizeof(v));
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS && kern_logged("is not 5.0 or 5.1") == 4);
     /* A key that is not there, a path of nothing: what is implemented, no key left open. */
-    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x500);
-    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x500);
+    KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x501);
+    KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x501);
     /* A registration still takes what it took, under a cap setting that is no level. */
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
     driver = kern_make_driver();
     NdisInitializeWrapper(&w, driver, NULL, NULL);
     mpCharacteristics(&c);
     KCHECK(NdisMRegisterMiniport(w, &c, 0x60) == WKN_SUCCESS);
-    /* Registration takes 5.1 characteristics, which NdisGetVersion does not yet report: with no
+    /* Registration takes the reported 5.1 characteristics: with no
      * cap, and with a cap of 5.1; a cap of 5.0 refuses them as a bad version, and the same
      * miniport registered as 5.0 is taken; IgnoreLevels = 1 ignores the cap. */
     kern_host_key(hostPath);             /* the key again, with no setting in it */
@@ -3244,10 +3249,1512 @@ static void sMaxLevel(void *x)
     if (kern_outstanding(KM_KEY) != 0) kern_fail("%ld registry keys left open", kern_outstanding(KM_KEY));
 }
 
+
+/* Record 0043: looking up each new name also checks the runtime export
+ * surface rather than keeping a second list of declarations in this test. */
+PVOID NdisGetRoutineAddress(PUNICODE_STRING name);
+static PVOID name51(const char *text)
+{
+    WCHAR buffer[96];
+    UNICODE_STRING name;
+    unsigned i;
+    PVOID fn;
+    for (i = 0; text[i]; ++i) { KCHECK(i < 95); buffer[i] = (WCHAR)(UCHAR)text[i]; }
+    buffer[i] = 0; RtlInitUnicodeString(&name, buffer);
+    fn = NdisGetRoutineAddress(&name); KCHECK(fn != NULL); return fn;
+}
+#define CALL51(ret, name, types, args) (((ret (*) types)name51(#name)) args)
+static void s51Strings(void *x)
+{
+    ANSI_STRING a, b, out;
+    UNICODE_STRING u, v, upper;
+    WCHAR wide[16], up[16];
+    char bytes[16];
+    struct { ULONG Type, Digits; UCHAR Address[20]; } atm;
+    NST status;
+    (void)x; defaults(); loadMiniport();
+    CALL51(void, NdisInitAnsiString, (PANSI_STRING, PCSZ), (&a, "a\x80z"));
+    KCHECK(a.Length == 3 && a.MaximumLength == 4);
+    u.Buffer = wide; u.Length = 0; u.MaximumLength = sizeof(wide);
+    KCHECK(CALL51(NST, NdisAnsiStringToUnicodeString, (PUNICODE_STRING, PANSI_STRING), (&u, &a)) == 0);
+    KCHECK(u.Length == 6 && wide[1] == 0x20AC);
+    out.Buffer = bytes; out.Length = 0; out.MaximumLength = sizeof(bytes);
+    KCHECK(CALL51(NST, NdisUnicodeStringToAnsiString, (PANSI_STRING, PUNICODE_STRING), (&out, &u)) == 0);
+    KCHECK(out.Length == 3 && !memcmp(bytes, a.Buffer, 3));
+    out.MaximumLength = 1;
+    KCHECK(CALL51(NST, NdisUnicodeStringToAnsiString, (PANSI_STRING, PUNICODE_STRING), (&out, &u)) != 0);
+    u.MaximumLength = 2;
+    KCHECK(CALL51(NST, NdisAnsiStringToUnicodeString, (PUNICODE_STRING, PANSI_STRING), (&u, &a)) != 0);
+    RtlInitUnicodeString(&u, L"abc"); RtlInitUnicodeString(&v, L"ABC");
+    upper.Buffer = up; upper.MaximumLength = sizeof(up); upper.Length = 0;
+    KCHECK(CALL51(NST, NdisUpcaseUnicodeString, (PUNICODE_STRING, PUNICODE_STRING), (&upper, &u)) == 0);
+    KCHECK(upper.Length == 6 && up[0] == 'A' && up[2] == 'C');
+    KCHECK(CALL51(LONG, NdisCompareUnicodeString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, TRUE)) == 0);
+    KCHECK(CALL51(LONG, NdisCompareUnicodeString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, FALSE)) > 0);
+    KCHECK(CALL51(BOOLEAN, NdisEqualString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, TRUE)));
+    KCHECK(!CALL51(BOOLEAN, NdisEqualString, (PUNICODE_STRING, PUNICODE_STRING, BOOLEAN), (&u, &v, FALSE)));
+    RtlInitAnsiString(&a, "Abc"); RtlInitAnsiString(&b, "abc");
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, TRUE)) == 0);
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, FALSE)) < 0);
+    b.Length = 2;
+    KCHECK(CALL51(LONG, NdisCompareAnsiString, (PANSI_STRING, PANSI_STRING, BOOLEAN), (&a, &b, TRUE)) > 0);
+    RtlInitUnicodeString(&u, L"+123.456");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status == WKN_SUCCESS && atm.Type == 1 && atm.Digits == 6 && !memcmp(atm.Address, "123456", 6));
+    RtlInitUnicodeString(&u, L"00112233445566778899.AaBbCcDdEeFf00112233");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status == WKN_SUCCESS && atm.Type == 0 && atm.Digits == 20 && atm.Address[10] == 0xAA && atm.Address[19] == 0x33);
+    RtlInitUnicodeString(&u, L"+1x");
+    CALL51(void, NdisConvertStringToAtmAddress, (NST *, PUNICODE_STRING, PVOID), (&status, &u, &atm));
+    KCHECK(status != WKN_SUCCESS); noLeaks();
+}
+static void s51Lists(void *x)
+{
+    LIST_ENTRY h, a, b;
+    struct SINGLE51 { struct SINGLE51 *Next; } sh = { NULL }, sa, sb;
+    WKN_SPIN_LOCK lock;
+    KSPIN_LOCK largeLock;
+    LARGE_INTEGER value, add, previous;
+    ULONG n = 9;
+    (void)x; defaults(); loadMiniport(); NdisAllocateSpinLock(&lock); KeInitializeSpinLock(&largeLock);
+    h.Flink = h.Blink = &h;
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedInsertTailList, (PLIST_ENTRY, PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &a, &lock)) == NULL);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedInsertTailList, (PLIST_ENTRY, PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &b, &lock)) == &a);
+    KCHECK(h.Flink == &a && h.Blink == &b && a.Flink == &b && b.Blink == &a);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == &a);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == &b);
+    KCHECK(CALL51(PLIST_ENTRY, NdisInterlockedRemoveHeadList, (PLIST_ENTRY, WKN_SPIN_LOCK *), (&h, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&sh, &sa, &lock)) == NULL);
+    KCHECK(CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&sh, &sb, &lock)) == &sa);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == &sb);
+    KCHECK(CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&sh, &lock)) == &sa);
+    CALL51(void, NdisInterlockedAddUlong, (PULONG, ULONG, WKN_SPIN_LOCK *), (&n, 4, &lock)); KCHECK(n == 13);
+    value.QuadPart = 0xFFFFFFFFLL; add.QuadPart = 3;
+    previous = CALL51(LARGE_INTEGER, NdisInterlockedAddLargeInterger, (PLARGE_INTEGER, LARGE_INTEGER, PKSPIN_LOCK), (&value, add, &largeLock));
+    KCHECK(previous.QuadPart == 0xFFFFFFFFLL && value.QuadPart == 0x100000002LL); noLeaks();
+}
+/* Interrupts use the same simulated processor, so interrupting a holder
+ * without masking interrupts would try to acquire its own lock and fail. */
+typedef struct SINGLE_INTERLOCK51 { struct SINGLE_INTERLOCK51 *Next; } SINGLE_INTERLOCK51;
+typedef struct {
+    WKN_SPIN_LOCK Lock;
+    KSPIN_LOCK LargeLock;
+    SINGLE_INTERLOCK51 Head, Nodes[2];
+    PVOID Result[2];
+    LARGE_INTEGER Value, Add, Previous[2];
+    ULONG Number;
+    unsigned Operation, Calls;
+} INTERLOCK51;
+static void interlocked51Call(void *arg)
+{
+    INTERLOCK51 *t = arg;
+    unsigned n = t->Calls++;
+    KCHECK(n < 2);
+    switch (t->Operation) {
+    case 0:
+        t->Result[n] = CALL51(PVOID, NdisInterlockedPushEntryList, (PVOID, PVOID, WKN_SPIN_LOCK *), (&t->Head, &t->Nodes[n], &t->Lock));
+        break;
+    case 1:
+        t->Result[n] = CALL51(PVOID, NdisInterlockedPopEntryList, (PVOID, WKN_SPIN_LOCK *), (&t->Head, &t->Lock));
+        break;
+    case 2:
+        CALL51(void, NdisInterlockedAddUlong, (PULONG, ULONG, WKN_SPIN_LOCK *), (&t->Number, 4, &t->Lock));
+        break;
+    case 3:
+        t->Previous[n] = CALL51(LARGE_INTEGER, NdisInterlockedAddLargeInterger, (PLARGE_INTEGER, LARGE_INTEGER, PKSPIN_LOCK), (&t->Value, t->Add, &t->LargeLock));
+        break;
+    }
+}
+static void interlocked51Isr(void *arg)
+{
+    KCHECK(kern_irql() == 10 && kern_locks() == 0 && kern_interrupts_enabled());
+    interlocked51Call(arg);
+}
+static void s51Interlocked(void *x)
+{
+    INTERLOCK51 t;
+    unsigned op, mode;
+    (void)x; defaults(); loadMiniport();
+    for (op = 0; op < 4; ++op) for (mode = 0; mode < 3; ++mode) {
+        KIRQL old = 0;
+        ULONG flags = 0;
+        memset(&t, 0, sizeof(t)); t.Operation = op;
+        NdisAllocateSpinLock(&t.Lock); KeInitializeSpinLock(&t.LargeLock);
+        t.Lock.OldIrql = 17;
+        t.Value.QuadPart = 0xFFFFFFFFLL; t.Add.QuadPart = 3;
+        if (op == 1) { t.Head.Next = &t.Nodes[0]; t.Nodes[0].Next = &t.Nodes[1]; }
+        if (mode == 0) KeRaiseIrql(10, &old);
+        if (mode == 1) kern_interrupt_on_lock(op == 3 ? &t.LargeLock : (PKSPIN_LOCK)&t.Lock.SpinLock, interlocked51Isr, &t);
+        if (mode == 2) flags = WknTestSaveFlags();
+        interlocked51Call(&t);
+        KCHECK(kern_irql() == (mode == 0 ? 10 : PASSIVE_LEVEL));
+        KCHECK(kern_locks() == 0 && t.Lock.OldIrql == 17);
+        KCHECK(kern_interrupts_enabled() == (mode != 2));
+        KCHECK(t.Calls == (mode == 1 ? 2u : 1u));
+        if (op == 0) {
+            KCHECK(t.Result[0] == NULL);
+            KCHECK(t.Head.Next == &t.Nodes[t.Calls - 1]);
+            if (mode == 1) KCHECK(t.Result[1] == &t.Nodes[0] && t.Nodes[1].Next == &t.Nodes[0]);
+        } else if (op == 1) {
+            KCHECK(t.Result[0] == &t.Nodes[0]);
+            if (mode == 1) KCHECK(t.Result[1] == &t.Nodes[1] && !t.Head.Next);
+            else KCHECK(t.Head.Next == &t.Nodes[1]);
+        } else if (op == 2) KCHECK(t.Number == 4 * t.Calls);
+        else {
+            KCHECK(t.Previous[0].QuadPart == 0xFFFFFFFFLL && t.Value.QuadPart == 0xFFFFFFFFLL + 3 * t.Calls);
+            if (mode == 1) KCHECK(t.Previous[1].QuadPart == 0x100000002LL);
+        }
+        if (mode == 0) KeLowerIrql(old);
+        if (mode == 2) WknTestRestoreFlags(flags);
+    }
+    noLeaks();
+}
+static UCHAR rw51[16 + 32 * 16];
+static volatile unsigned readers51, writer51, sawReaders51;
+static void reader51(void *x)
+{
+    struct { USHORT State; KIRQL Old; } a, b;
+    unsigned i;
+    (void)x;
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, FALSE, &a));
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, FALSE, &b));
+    ++readers51;
+    for (i = 0; i < 20; ++i) { KCHECK(!writer51); if (readers51 > 1) sawReaders51 = 1; kern_point(); }
+    --readers51;
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &b));
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &a));
+    KCHECK(kern_irql() == PASSIVE_LEVEL);
+}
+static void writerBody51(void *x)
+{
+    struct { USHORT State; KIRQL Old; } a;
+    unsigned i;
+    (void)x;
+    CALL51(void, NdisAcquireReadWriteLock, (PVOID, BOOLEAN, PVOID), (rw51, TRUE, &a));
+    writer51 = 1;
+    for (i = 0; i < 20; ++i) { KCHECK(!readers51); kern_point(); }
+    writer51 = 0;
+    CALL51(void, NdisReleaseReadWriteLock, (PVOID, PVOID), (rw51, &a));
+}
+static void s51ReadWrite(void *x)
+{
+    int a, b, c;
+    (void)x; defaults(); loadMiniport();
+    CALL51(void, NdisInitializeReadWriteLock, (PVOID), (rw51));
+    a = kern_spawn(reader51, NULL, "reader-a"); b = kern_spawn(reader51, NULL, "reader-b");
+    c = kern_spawn(writerBody51, NULL, "writer");
+    while (!kern_done(a) || !kern_done(b) || !kern_done(c)) kern_sleep(1);
+    KCHECK(!readers51 && !writer51); noLeaks();
+}
+static unsigned blockInit51;
+static void initBlock51(PUCHAR b, SIZE_T bytes) { KCHECK(bytes == 32); memset(b, 0xA7, bytes); ++blockInit51; }
+static void s51Blocks(void *x)
+{
+    PVOID pool; PUCHAR a, b, c;
+    (void)x; defaults(); loadMiniport();
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (1, 0, 0, NULL)) == NULL);
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 31, 0, NULL)) == NULL);
+    pool = CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 3, 7, (PVOID)initBlock51)); KCHECK(pool);
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    b = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(a && b && a != b && a[0] == 0xA7 && blockInit51 == 2);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    KCHECK(CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool)) == a && blockInit51 == 2);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    CALL51(void, NdisDestroyBlockPool, (PVOID), (pool));
+    /* b is still out at the destroy: given back after another pool is made,
+     * it joins neither pool, even one at the freed pool's address. */
+    pool = CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (64, 0, 7, NULL)); KCHECK(pool);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (b));
+    /* Freed allocations stay protected in this kernel, so their addresses
+     * are never reused. Give the old block the new owner's address to make
+     * that reuse deterministic, retaining the old generation in its header. */
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool)); KCHECK(a);
+    KCHECK(Wk51BlockSerial(a) != Wk51BlockSerial(b));
+    ((WK51_BLOCK_HEAD *)Wk51BlockAllocation(b))->Pool = Wk51BlockPool(a);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (b));
+    c = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(c && c != b);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (c));
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    a = CALL51(PUCHAR, NdisAllocateFromBlockPool, (PVOID), (pool));
+    KCHECK(a && a != b);
+    CALL51(void, NdisFreeToBlockPool, (PUCHAR), (a));
+    CALL51(void, NdisDestroyBlockPool, (PVOID), (pool));
+    ExFreePool(Wk51BlockAllocation(b));   /* the late block the host does not free */
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(PVOID, NdisCreateBlockPool, (USHORT, USHORT, ULONG, PVOID), (32, 0, 0, NULL)) == NULL);
+    noLeaks();
+}
+static void s51Packets(void *x)
+{
+    PVOID pool, id = (PVOID)0x12345;
+    WKN_PACKET *p, *q;
+    NST status; UINT i, reserved;
+    UCHAR last = 0;
+    (void)x; defaults(); loadMiniport();
+    for (reserved = 0; reserved < 33; ++reserved) {
+        PVOID *extension;
+        NdisAllocatePacketPool(&status, &pool, 1, reserved); KCHECK(status == WKN_SUCCESS);
+        CALL51(void, NdisSetPacketPoolProtocolId, (PVOID, UINT), (pool, 5));
+        CALL51(void, NdisDprAllocatePacket, (NST *, WKN_PACKET **, PVOID), (&status, &p, pool)); KCHECK(status == WKN_SUCCESS);
+        KCHECK((p->Private.Flags & 15) == 5);
+        KCHECK(CALL51(UINT, NdisPacketSize, (UINT), (reserved)) == p->Private.NdisPacketOobOffset + sizeof(WKN_PACKET_OOB) + 10 * sizeof(PVOID));
+        KCHECK(CALL51(PVOID, NdisGetPoolFromPacket, (WKN_PACKET *), (p)) == pool);
+        KCHECK(CALL51(UINT, NdisPacketPoolUsage, (PVOID), (pool)) == 1);
+        CALL51(void, NdisDprAllocatePacketNonInterlocked, (NST *, WKN_PACKET **, PVOID), (&status, &q, pool)); KCHECK(status == WKN_RESOURCES && !q);
+        extension = (PVOID *)((PUCHAR)oobOf(p) + sizeof(WKN_PACKET_OOB));
+        for (i = 0; i < 10; ++i) extension[i] = (PVOID)(ULONG_PTR)(i + 10);
+        CALL51(void, NdisSetPacketCancelId, (WKN_PACKET *, PVOID), (p, id));
+        KCHECK(extension[8] == id && CALL51(PVOID, NdisGetPacketCancelId, (WKN_PACKET *), (p)) == id);
+        for (i = 0; i < 10; ++i) if (i != 8) KCHECK(extension[i] == (PVOID)(ULONG_PTR)(i + 10));
+        CALL51(void, NdisCancelSendPackets, (PVOID, PVOID), ((PVOID)1, id));
+        CALL51(void, NdisSetPacketStatus, (WKN_PACKET *, NST, PVOID, ULONG), (p, WKN_FAILURE, NULL, 12)); KCHECK(oobOf(p)->Status == (long)WKN_FAILURE);
+        CALL51(void, NdisDprFreePacket, (WKN_PACKET *), (p));
+        KCHECK(CALL51(UINT, NdisPacketPoolUsage, (PVOID), (pool)) == 0);
+        CALL51(void, NdisDprAllocatePacketNonInterlocked, (NST *, WKN_PACKET **, PVOID), (&status, &q, pool)); KCHECK(status == WKN_SUCCESS);
+        CALL51(void, NdisDprFreePacketNonInterlocked, (WKN_PACKET *), (q)); NdisFreePacketPool(pool);
+    }
+    for (i = 0; i < 520; ++i) {
+        UCHAR next = CALL51(UCHAR, NdisGeneratePartialCancelId, (void), ());
+        KCHECK(next && next == (UCHAR)(last == 255 ? 1 : last + 1)); last = next;
+    }
+    noLeaks();
+}
+static void s51Buffers(void *x)
+{
+    WKN_PACKET source, dest;
+    UCHAR bytes[13] = "abcdefghijkl", target[12] = { 0 };
+    PMDL a, b, d, first, part;
+    PVOID va; UINT len, total, done; NST status;
+    (void)x; defaults(); loadMiniport();
+    memset(&source, 0, sizeof(source)); memset(&dest, 0, sizeof(dest));
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(!first && !va && !len && !total);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(!first && !va && !len && !total);
+    NdisAllocateBuffer(&status, &a, NULL, bytes, 4); KCHECK(status == WKN_SUCCESS);
+    NdisAllocateBuffer(&status, &b, NULL, bytes + 4, 8); KCHECK(status == WKN_SUCCESS);
+    NdisAllocateBuffer(&status, &d, NULL, target, 12); KCHECK(status == WKN_SUCCESS);
+    a->Next = b; source.Private.Head = a; source.Private.Tail = b; dest.Private.Head = dest.Private.Tail = d;
+    KCHECK(CALL51(ULONG, NdisBufferLength, (PMDL), (b)) == 8);
+    KCHECK(CALL51(PVOID, NdisBufferVirtualAddress, (PMDL), (b)) == bytes + 4);
+    b->MappedSystemVa = target;
+    KCHECK(CALL51(PVOID, NdisBufferVirtualAddress, (PMDL), (b)) == target);
+    b->MappedSystemVa = bytes + 4;
+    CALL51(void, NdisCopyBuffer, (NST *, PMDL *, PVOID, PVOID, UINT, UINT), (&status, &part, NULL, b, 2, 3));
+    KCHECK(status == WKN_SUCCESS && part->ByteCount == 3 && MmGetMdlVirtualAddress(part) == bytes + 6); NdisFreeBuffer(part);
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(first == a && va == bytes && len == 4 && total == 12);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(first == a && va == bytes && len == 4 && total == 12);
+    a->MdlFlags = MDL_MAPPING_CAN_FAIL; kern_fail_mapping(1);
+    CALL51(void, NdisGetFirstBufferFromPacketSafe, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *, UINT), (&source, &first, &va, &len, &total, 0));
+    KCHECK(first == a && !va && len == 4 && total == 12);
+    CALL51(void, NdisGetFirstBufferFromPacket, (WKN_PACKET *, PMDL *, PVOID *, UINT *, UINT *), (&source, &first, &va, &len, &total));
+    KCHECK(first == a && !va && len == 4 && total == 12);
+    a->MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL; b->MdlFlags = 0;
+    CALL51(void, NdisCopyFromPacketToPacketSafe, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *, UINT), (&dest, 1, 10, &source, 1, &done, 0));
+    KCHECK(done == 3 && !memcmp(target + 1, bytes + 1, 3) && target[4] == 0);
+    kern_fail_mapping(0);
+    CALL51(void, NdisCopyFromPacketToPacket, (WKN_PACKET *, UINT, UINT, WKN_PACKET *, UINT, UINT *), (&dest, 2, 8, &source, 3, &done));
+    KCHECK(done == 8 && !memcmp(target + 2, bytes + 3, 8));
+    NdisFreeBuffer(a); NdisFreeBuffer(b); NdisFreeBuffer(d); noLeaks();
+}
+
+
+static void s51General(void *x)
+{
+    RIG r; UNICODE_STRING name, missing; WCHAR expected[] = L"WKNDIS adapter 0";
+    ULONG idle, kernel, index, usage, pending = 99; BOOLEAN remaining = TRUE;
+    unsigned i;
+    (void)x; defaults(); conf.Ndis51 = 1; loadMiniport(); startAdapter(&r);
+    CALL51(void, NdisCancelSendPackets, (PVOID, PVOID), (r.A->Handle, (PVOID)123));
+    KCHECK(CALL51(ULONG, NdisGetSharedDataAlignment, (void), ()) == 64);
+    CALL51(void, NdisGetCurrentProcessorCounts, (PULONG, PULONG, PULONG), (&idle, &kernel, &index)); KCHECK(idle == kernel && index == 0);
+    CALL51(void, NdisGetCurrentProcessorCpuUsage, (PULONG), (&usage)); KCHECK(usage == 0);
+    KCHECK(CALL51(NST, NdisMPromoteMiniport, (PVOID), (r.A->Handle)) == WKN_NOT_SUPPORTED);
+    KCHECK(CALL51(NST, NdisMSetMiniportSecondary, (PVOID, PVOID), (r.A->Handle, NULL)) == WKN_NOT_SUPPORTED);
+    KCHECK(CALL51(PVOID, NdisIMGetCurrentPacketStack, (PVOID, PBOOLEAN), (NULL, &remaining)) == NULL && !remaining);
+    KCHECK(CALL51(NST, NdisIMNotifyPnPEvent, (PVOID, PVOID), (r.A->Handle, NULL)) == WKN_SUCCESS);
+    KCHECK(CALL51(NST, NdisQueryPendingIOCount, (PVOID, PULONG), ((PVOID)1, &pending)) == WKN_FAILURE && pending == 0);
+    CALL51(void, NdisRegisterTdiCallBack, (PVOID, PVOID), ((PVOID)mpShutdownNever, (PVOID)mpShutdownNever));
+    CALL51(void, NdisDeregisterTdiCallBack, (void), ());
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, r.A->Handle)) == WKN_SUCCESS);
+    KCHECK(name.Length == sizeof(expected) - 2 && name.MaximumLength == sizeof(expected));
+    for (i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) KCHECK(name.Buffer[i] == expected[i]);
+    NdisFreeMemory(name.Buffer, name.MaximumLength, 0);
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, r.A->Handle)) == WKN_RESOURCES && !name.Buffer);
+    KCHECK(CALL51(NST, NdisMQueryAdapterInstanceName, (PUNICODE_STRING, PVOID), (&name, (PVOID)1)) == WKN_FAILURE && !name.Buffer);
+    RtlInitUnicodeString(&missing, L"NdisGetVersion"); KCHECK(NdisGetRoutineAddress(&missing) == (PVOID)NdisGetVersion);
+    RtlInitUnicodeString(&missing, L"ndisGetVersion"); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    RtlInitUnicodeString(&missing, L"NdisMRegisterMiniportDriver"); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    RtlInitUnicodeString(&missing, L""); KCHECK(NdisGetRoutineAddress(&missing) == NULL);
+    KCHECK(NdisGetVersion() == 0x00050001U);
+    removeAdapter(&r, 0); noLeaks();
+}
+static unsigned complete51[3];
+static PVOID completeHandle51, completePacket51;
+static void query51(PVOID h, NST s) { KCHECK(h == completeHandle51 && s == WKN_FAILURE); ++complete51[0]; }
+static void set51(PVOID h, NST s) { KCHECK(h == completeHandle51 && s == WKN_SUCCESS); ++complete51[1]; }
+static void transfer51(PVOID h, WKN_PACKET *p, NST s, UINT n)
+{ KCHECK(h == completeHandle51 && p == completePacket51 && s == WKN_SUCCESS && n == 17); ++complete51[2]; }
+static void s51Completions(void *x)
+{
+    RIG r; PVOID q, s, t; WKN_PACKET packet;
+    (void)x; defaults(); loadMiniport(); startAdapter(&r);
+    completeHandle51 = r.A->Handle; completePacket51 = &packet;
+    q = r.A->Block->QueryCompleteHandler; s = r.A->Block->SetCompleteHandler; t = r.A->Block->TDCompleteHandler;
+    r.A->Block->QueryCompleteHandler = (PVOID)query51; r.A->Block->SetCompleteHandler = (PVOID)set51; r.A->Block->TDCompleteHandler = (PVOID)transfer51;
+    CALL51(void, NdisMQueryInformationComplete, (PVOID, NST), (r.A->Handle, WKN_FAILURE));
+    CALL51(void, NdisMSetInformationComplete, (PVOID, NST), (r.A->Handle, WKN_SUCCESS));
+    CALL51(void, NdisMTransferDataComplete, (PVOID, WKN_PACKET *, NST, UINT), (r.A->Handle, &packet, WKN_SUCCESS, 17));
+    KCHECK(complete51[0] == 1 && complete51[1] == 1 && complete51[2] == 1);
+    r.A->Block->QueryCompleteHandler = q; r.A->Block->SetCompleteHandler = s; r.A->Block->TDCompleteHandler = t;
+    removeAdapter(&r, 0); noLeaks();
+}
+static void indexInit51(MPA *a, PVOID config)
+{
+    NST status; PVOID root, sub, deep; UNICODE_STRING name, n; CPARAM *p;
+    (void)a;
+    NdisOpenConfiguration(&status, &root, config); KCHECK(status == WKN_SUCCESS);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, root, 0, &name, &sub));
+    KCHECK(status == WKN_SUCCESS && name.Length == 6 && name.Buffer[0] == 'S' && name.Buffer[2] == 'b' && name.Buffer[3] == 0);
+    RtlInitUnicodeString(&n, L"Val"); NdisReadConfiguration(&status, (PVOID *)&p, sub, &n, 0); KCHECK(status == WKN_SUCCESS && p->Data.Integer == 7);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, sub, 0, &name, &deep));
+    KCHECK(status == WKN_SUCCESS && name.Length == 8 && name.Buffer[0] == 'D'); NdisCloseConfiguration(deep);
+    CALL51(void, NdisOpenConfigurationKeyByIndex, (NST *, PVOID, ULONG, PUNICODE_STRING, PVOID *), (&status, root, 8, &name, &deep));
+    KCHECK(status == WKN_FAILURE && !deep && !name.Buffer);
+    NdisCloseConfiguration(sub); NdisCloseConfiguration(root);
+}
+static void s51ConfigLog(void *x)
+{
+    RIG r; ULONG seven = 7; PVOID log; UCHAR bytes[4] = { 0, 1, 2, 3 };
+    (void)x; defaults(); conf.OnInitialize = indexInit51; loadMiniport();
+    r.Pdo = kern_make_pdo(); kern_reg_subkey(r.Pdo, "Sub"); kern_reg_subkey(r.Pdo, "Sub\\Deep");
+    kern_reg_set(r.Pdo, "Sub\\Val", REG_DWORD, &seven, sizeof(seven));
+    KCHECK(NT_SUCCESS(driver->DriverExtension->AddDevice(driver, r.Pdo))); r.Fdo = r.Pdo->AttachedDevice;
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_START_DEVICE))); r.A = adapters[0];
+    KCHECK(CALL51(NST, NdisMCreateLog, (PVOID, UINT, PVOID *), (r.A->Handle, 4, &log)) == WKN_SUCCESS && log);
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 4)) == WKN_SUCCESS);
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 5)) == 0x80000005UL);
+    CALL51(void, NdisMFlushLog, (PVOID), (log)); KCHECK(kern_logged("miniport log") == 1);   /* 4 bytes, one line */
+    KCHECK(CALL51(NST, NdisMWriteLogData, (PVOID, PVOID, UINT), (log, bytes, 1)) == WKN_SUCCESS);
+    CALL51(void, NdisMCloseLog, (PVOID), (log)); KCHECK(kern_logged("miniport log") == 2);
+    kern_fail_pool_after(1);
+    KCHECK(CALL51(NST, NdisMCreateLog, (PVOID, UINT, PVOID *), (r.A->Handle, 4, &log)) == WKN_RESOURCES && !log);
+    KCHECK(CALL51(NST, NdisWriteEventLogEntry, (PVOID, NST, ULONG, USHORT, PVOID, ULONG, PVOID), (r.A->Handle, 123, 2, 0, NULL, 4, bytes)) == WKN_SUCCESS);
+    KCHECK(kern_logged("miniport event log entry") == 1);
+    removeAdapter(&r, 0); noLeaks();
+}
+
+
+static void s51Hardware(void *x)
+{
+    NST status; UINT count, slot; PVOID out; UCHAR data8; USHORT data16; ULONG data32;
+    PHYSICAL_ADDRESS physical; UCHAR bytes[32]; PMDL mdl;
+    (void)x; defaults(); loadMiniport(); physical.QuadPart = 0;
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisCompleteDmaTransfer, (WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w), (&status, NULL, NULL, 0, 0, 0));
+    KCHECK(status == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisSetupDmaTransfer, (WKN_STATUS *s, PVOID h, PMDL b, ULONG o, ULONG n, BOOLEAN w), (&status, NULL, NULL, 0, 0, 0));
+    KCHECK(status == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisImmediateReadPciSlotInformation, (PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n), (NULL, 0, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisImmediateWritePciSlotInformation, (PVOID h, ULONG slot, ULONG o, PVOID b, ULONG n), (NULL, 0, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadSharedMemory, (PVOID h, ULONG a, PUCHAR b, ULONG n), (NULL, 0, bytes, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWriteSharedMemory, (PVOID h, ULONG a, PUCHAR b, ULONG n), (NULL, 0, bytes, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMAllocateSharedMemoryAsync, (PVOID h, ULONG n, BOOLEAN c, PVOID context), (NULL, 0, 0, NULL)) == WKN_RESOURCES);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisMDeregisterDmaChannel, (PVOID h), (NULL));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMInitializeScatterGatherDma, (PVOID h, BOOLEAN wide, ULONG max), (NULL, 0, 0)) == WKN_NOT_SUPPORTED);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMPciAssignResources, (PVOID h, ULONG slot, PVOID *out), (NULL, 0, &out)) == WKN_RESOURCES);
+    KCHECK(out == NULL);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisMReadDmaCounter, (PVOID h), (NULL)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisMRegisterDmaChannel, (PVOID *out, PVOID h, UINT channel, BOOLEAN wide, PVOID desc, ULONG max), (&out, NULL, 0, 0, bytes, 0)) == WKN_RESOURCES);
+    KCHECK(out == NULL);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisMStartBufferPhysicalMapping, (PVOID h, PMDL b, ULONG reg, BOOLEAN w, PVOID array, PUINT count), (NULL, NULL, 0, 0, bytes, &count));
+    KCHECK(count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisOverrideBusNumber, (PVOID h, PVOID config, UINT number), (NULL, NULL, 0)) == WKN_NOT_SUPPORTED);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(NST, NdisQueryMapRegisterCount, (int bus, PUINT count), (0, &count)) == WKN_NOT_SUPPORTED);
+    KCHECK(count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadEisaSlotInformation, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID data), (&status, NULL, &slot, NULL));
+    KCHECK(status == WKN_RESOURCES && slot == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadEisaSlotInformationEx, (WKN_STATUS *s, PVOID h, PUINT slot, PVOID *data, PUINT count), (&status, NULL, &slot, &out, &count));
+    KCHECK(status == WKN_RESOURCES && slot == 0 && out == NULL && count == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisReadMcaPosInformation, (WKN_STATUS *s, PVOID h, PUINT channel, PVOID data), (&status, NULL, &slot, NULL));
+    KCHECK(status == WKN_RESOURCES && slot == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisReadPcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    KCHECK(CALL51(ULONG, NdisWritePcmciaAttributeMemory, (PVOID h, ULONG o, PVOID b, ULONG n), (NULL, 0, bytes, 0)) == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisUpdateSharedMemory, (PVOID h, ULONG n, PVOID v, PHYSICAL_ADDRESS p), (NULL, 0, NULL, physical));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUchar, (PVOID h, ULONG port, UCHAR *data), (NULL, 0, &data8));
+    KCHECK(data8 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUchar, (PVOID h, ULONG port, UCHAR data), (NULL, 0, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUshort, (PVOID h, ULONG port, USHORT *data), (NULL, 0, &data16));
+    KCHECK(data16 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUshort, (PVOID h, ULONG port, USHORT data), (NULL, 0, 0));
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateReadPortUlong, (PVOID h, ULONG port, ULONG *data), (NULL, 0, &data32));
+    KCHECK(data32 == 0);
+    status = 99; count = slot = 99; out = (PVOID)1; data8 = 99; data16 = 99; data32 = 99;
+    CALL51(void, NdisImmediateWritePortUlong, (PVOID h, ULONG port, ULONG data), (NULL, 0, 0));
+    NdisAllocateBuffer(&status, &mdl, NULL, bytes + 1, 15); KCHECK(status == WKN_SUCCESS);
+    CALL51(void, NdisGetBufferPhysicalArraySize, (PMDL, UINT *), (mdl, &count));
+    KCHECK(count == ADDRESS_AND_SIZE_TO_SPAN_PAGES(bytes + 1, 15));
+    mdl->ByteCount = 0; CALL51(void, NdisGetBufferPhysicalArraySize, (PMDL, UINT *), (mdl, &count)); KCHECK(count == 1);
+    KCHECK(CALL51(ULONG, NdisMGetDmaAlignment, (PVOID), (NULL)) == 1);
+    NdisFreeBuffer(mdl); noLeaks();
+}
+
+
+/* Record 0043, section 3.1: the firing records the context it received,
+ * and a second processor changes it while that first firing is inside. */
+static WKN_NDIS_TIMER ordinary51;
+static WKN_MINIPORT_TIMER miniTimer51;
+static volatile unsigned timerOld51, timerNew51, timerSet51;
+static int oldContext51, newContext51;
+static int isMiniTimer51;
+static void contextTimer51(PVOID s1, PVOID context, PVOID s2, PVOID s3)
+{
+    (void)s1; (void)s2; (void)s3;
+    KCHECK(kern_irql() == DISPATCH_LEVEL && !kern_locks());
+    if (context == &oldContext51) { ++timerOld51; kern_stall(10); }
+    else { KCHECK(context == &newContext51); ++timerNew51; }
+}
+static void changeTimer51(void *x)
+{
+    WKN_NDIS_TIMER *t = x;
+    while (!timerOld51) kern_sleep(1);
+    CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 2, &newContext51));
+    timerSet51 = 1;
+}
+static void timerScenario51(int miniport)
+{
+    RIG r; WKN_NDIS_TIMER *t; BOOLEAN cancelled; int setter; unsigned before;
+    defaults(); loadMiniport(); startAdapter(&r); isMiniTimer51 = miniport;
+    if (miniport) {
+        NdisMInitializeTimer(&miniTimer51, r.A->Handle, (PVOID)contextTimer51, &oldContext51);
+        t = (WKN_NDIS_TIMER *)&miniTimer51;
+    } else { NdisInitializeTimer(&ordinary51, (PVOID)contextTimer51, &oldContext51); t = &ordinary51; }
+    setter = kern_spawn(changeTimer51, t, "timer-context-setter");
+    NdisSetTimer(t, 1);
+    while (!kern_done(setter) || !timerNew51) kern_sleep(1);
+    kern_quiesce();
+    KCHECK(timerSet51 && timerOld51 == 1 && timerNew51 == 1);
+    /* An earlier firing is queued before this set. If it samples after
+     * the write it must get the new context; no never-set context is legal. */
+    before = timerNew51;
+    if (isMiniTimer51) {
+        KIRQL old;
+        WKN_ADAPTER *a = r.A->Handle;
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = TRUE; KeReleaseSpinLock(&a->Lock, old);
+        NdisMSetTimer(&miniTimer51, 1); kern_sleep(2);
+        CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
+        KeAcquireSpinLock(&a->Lock, &old); a->Running = FALSE; KeReleaseSpinLock(&a->Lock, old);
+        KeInsertQueueDpc(&a->LoopDpc, NULL, NULL);
+        kern_sleep(2); KCHECK(timerNew51 == before + 1);
+    } else {
+        PKDPC dpc = (PKDPC)&t->Dpc;
+        KeInsertQueueDpc(dpc, NULL, NULL);
+        CALL51(void, NdisSetTimerEx, (WKN_NDIS_TIMER *, UINT, PVOID), (t, 30, &newContext51));
+        kern_quiesce(); KCHECK(timerNew51 == before + 1);
+    }
+    KCHECK(timerOld51 == 1);
+    NdisCancelTimer(t, &cancelled); KCHECK(cancelled); kern_sleep(40);
+    KCHECK(timerNew51 == before + 1);
+    removeAdapter(&r, 0); noLeaks();
+}
+static void s51TimerOrdinary(void *x) { (void)x; timerScenario51(0); }
+static void s51TimerMiniport(void *x) { (void)x; timerScenario51(1); }
+
+/* Record 0043, section 3.2: inspect the real loop mark in the callback,
+ * then let competing traffic and a duplicate power IRP run beside it. */
+static unsigned shutdownCalls51, shutdownFallback51;
+static volatile int shutdownInside51, shutdownDone51;
+static ULONG shutdownAnswer51, shutdownBytes51, shutdownNeeded51;
+static volatile int shutdownSendInside51, shutdownSendHold51;
+static NST shutdownSend51(MPA *a, WKN_PACKET *packet)
+{
+    (void)packet;
+    KCHECK(!((WKN_ADAPTER *)a->Handle)->ShutdownTaken && !shutdownInside51);
+    shutdownSendInside51 = 1;
+    while (shutdownSendHold51) kern_point();
+    shutdownSendInside51 = 0;
+    return WKN_PENDING;
+}
+static void releaseShutdownSend51(void *x)
+{
+    WKN_ADAPTER *a = x;
+    while (!a->Shutdown) kern_point();
+    shutdownSendHold51 = 0;
+}
+static void shutdownBody51(MPA *a)
+{
+    WKN_ADAPTER *hostAdapter = a->Handle;
+    unsigned sends = a->SendCalls, requests = a->Requests, resets = a->Resets, hangs = a->Hangs;
+    KCHECK(kern_irql() == PASSIVE_LEVEL && !kern_locks() && !a->Inside && !a->Halted);
+    KCHECK(hostAdapter->Shutdown && hostAdapter->ShutdownTaken && !shutdownSendInside51);
+    ++shutdownCalls51; shutdownInside51 = 1;
+    kern_sleep(15);
+    KCHECK(a->SendCalls == sends && a->Requests == requests && a->Resets == resets && a->Hangs == hangs);
+    shutdownInside51 = 0; shutdownDone51 = 1;
+}
+static void shutdownFallbackBody51(PVOID context) { ++shutdownFallback51; shutdownBody51(context); }
+static void shutdownNever51(PVOID context) { (void)context; kern_fail("registered fallback called in place of 5.1 handler"); }
+static void shutdownTraffic51(void *x)
+{
+    RIG *r = x; CLIENT *c = &clients[0];
+    while (!shutdownInside51) kern_sleep(1);
+    KCHECK(sendFrame(c, 2, 2));
+    KCHECK(host->Request(c->Handle, 0, OID_SPEED, &shutdownAnswer51, sizeof(shutdownAnswer51), &shutdownBytes51, &shutdownNeeded51, cookie(c, 3)) == WKN_PENDING);
+    KCHECK(host->Reset(c->Handle) == WKN_PENDING);
+    KCHECK(NT_SUCCESS(kern_power(r->Fdo, PowerSystemShutdown)));
+    while (!shutdownDone51) kern_sleep(1);
+    KCHECK(shutdownCalls51 == 1);
+}
+static void shutdownScenario51(int minor)
+{
+    RIG r; CLIENT *c = &clients[0]; int traffic, releaser; unsigned sends, requests, resets, hangs;
+    defaults(); conf.Ndis51 = minor; conf.OnShutdown = shutdownBody51; conf.OnSend = shutdownSend51;
+    loadMiniport(); startAdapter(&r); KCHECK(claim(c, 1) == WKN_SUCCESS);
+    NdisMRegisterAdapterShutdownHandler(r.A->Handle, r.A, minor ? (PVOID)shutdownNever51 : (PVOID)shutdownFallbackBody51);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemWorking)) && shutdownCalls51 == 0);
+    shutdownSendHold51 = 1;
+    KCHECK(sendFrame(c, 1, 1));
+    releaser = kern_spawn(releaseShutdownSend51, r.A->Handle, "release-shutdown-send");
+    while (!shutdownSendInside51) kern_point();
+    traffic = kern_spawn(shutdownTraffic51, &r, "shutdown-traffic");
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)));
+    while (!kern_done(traffic) || !kern_done(releaser)) kern_sleep(1);
+    KCHECK(shutdownCalls51 == 1 && shutdownFallback51 == (unsigned)!minor);
+    sends = r.A->SendCalls; requests = r.A->Requests; resets = r.A->Resets; hangs = r.A->Hangs;
+    kern_sleep(2100);
+    KCHECK(r.A->SendCalls == sends && r.A->Requests == requests && r.A->Resets == resets && r.A->Hangs == hangs);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 1);
+    { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); while (mpCompleteSend(r.A, WKN_FAILURE)) ; KeLowerIrql(old); }
+    removeAdapter(&r, 0); host->Release(1); noLeaks();
+}
+static void s51Shutdown50(void *x) { (void)x; shutdownScenario51(0); }
+static void s51Shutdown51(void *x) { (void)x; shutdownScenario51(1); }
+static void withdrawShutdown51(void *x)
+{ RIG *r = x; KCHECK(NT_SUCCESS(kern_pnp(r->Fdo, IRP_MN_SURPRISE_REMOVAL))); }
+static void s51ShutdownWithdrawn(void *x)
+{
+    RIG r; CLIENT *c = &clients[0]; int withdrawing;
+    (void)x; defaults(); conf.Ndis51 = 1; conf.OnShutdown = shutdownBody51; conf.OnSend = slowPendSend;
+    loadMiniport(); startAdapter(&r); KCHECK(claim(c, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(c, 1, 1));
+    while (!r.A->PendingCount) kern_sleep(1);
+    withdrawing = kern_spawn(withdrawShutdown51, &r, "withdrawing");
+    while (((WKN_ADAPTER *)r.A->Handle)->Admit) kern_sleep(1);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && !shutdownCalls51);
+    { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); while (mpCompleteSend(r.A, WKN_FAILURE)) ; KeLowerIrql(old); }
+    while (!kern_done(withdrawing)) kern_sleep(1);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)) && !shutdownCalls51);
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE))); host->Release(1); noLeaks();
+}
+static void s51ShutdownAdapters(void *x)
+{
+    RIG a, b;
+    (void)x; defaults(); conf.Ndis51 = 1; conf.OnShutdown = shutdownBody51;
+    loadMiniport(); startAdapter(&a); conf.Mac[5] ^= 1; startAdapter(&b);
+    KCHECK(NT_SUCCESS(kern_power(a.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 1);
+    KCHECK(NT_SUCCESS(kern_power(b.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    KCHECK(NT_SUCCESS(kern_power(a.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    KCHECK(NT_SUCCESS(kern_power(b.Fdo, PowerSystemShutdown)) && shutdownCalls51 == 2);
+    removeAdapter(&a, 0); removeAdapter(&b, 0); noLeaks();
+}
+static void s51ShutdownDeregistered(void *x)
+{
+    RIG r;
+    (void)x; defaults(); loadMiniport(); startAdapter(&r);
+    NdisMRegisterAdapterShutdownHandler(r.A->Handle, r.A, (PVOID)shutdownNever51);
+    NdisMDeregisterAdapterShutdownHandler(r.A->Handle);
+    KCHECK(NT_SUCCESS(kern_power(r.Fdo, PowerSystemShutdown)));
+    KCHECK(((WKN_ADAPTER *)r.A->Handle)->ShutdownTaken && !shutdownCalls51);
+    removeAdapter(&r, 0); noLeaks();
+}
+
 /* ------------------------------------------------------------ the runner */
 
 typedef struct { const char *Name; void (*Body)(void *); unsigned Preempt, Seeds; } SCENARIO;
+/* ------------------------------------------------------------ the supplicant's door (record 0036, section 3.3) */
+
+/* The fake miniport as an 802.11 adapter: it answers the door's queries,
+ * takes every set, and logs each key set and each frame given to it in one
+ * order, so that the send fence shows. Its sends pend while wifiPend is set,
+ * completed by the scenario. */
+#define T_OID_CURRENT   0x01010102UL
+#define T_OID_VENDOR    0x0001010DUL
+#define T_OID_BSSID     0x0D010101UL
+#define T_OID_SSID      0x0D010102UL
+#define T_OID_ADD_KEY   0x0D01011DUL
+#define T_OID_AUTH      0x0D010118UL
+#define T_EAPOL         0x888E
+static const unsigned char wifiAp[6] = { 0x00, 0x0C, 0x41, 0x11, 0x22, 0x33 };
+static char wifiLog[256];                /* 'F' a frame given, 'K' a key set given */
+static unsigned wifiLogged;
+static int wifiPend, wifiPendSets, wifiNotWireless, wifiAddressBusy;
+static ULONG wifiAuth;
+
+static void wifiNote(char c) { if (wifiLogged < sizeof(wifiLog) - 1) wifiLog[wifiLogged++] = c; }
+
+static NST wifiSend(MPA *a, WKN_PACKET *p)
+{
+    (void)a; (void)p;
+    wifiNote('F');
+    return wifiPend ? WKN_PENDING : WKN_SUCCESS;
+}
+
+static NST wifiRequest(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, PULONG done)
+{
+    static const char name[] = "Test 802.11 adapter";
+    if (!set) {
+        if (oid == T_OID_CURRENT && wifiAddressBusy) {
+            --wifiAddressBusy;
+            return WKN_RESOURCES;
+        }
+        if (oid == OID_PERMANENT || oid == T_OID_CURRENT) {
+            if (length < 6) return WKN_FAILURE;
+            memcpy(buffer, a->Conf.Mac, 6);
+            *done = 6;
+        } else if (oid == T_OID_VENDOR) {
+            ULONG n = length < sizeof(name) ? length : sizeof(name);
+            memcpy(buffer, name, n);
+            *done = n;
+        } else if (oid == T_OID_BSSID) {
+            if (wifiNotWireless) return WKN_NOT_SUPPORTED;
+            if (length < 6) return WKN_FAILURE;
+            memcpy(buffer, wifiAp, 6);
+            *done = 6;
+        } else if (oid == T_OID_AUTH) {
+            if (length < 4) return WKN_FAILURE;
+            memcpy(buffer, &wifiAuth, 4);
+            *done = 4;
+        } else {
+            return WKN_NOT_SUPPORTED;
+        }
+        return WKN_SUCCESS;
+    }
+    if (oid == T_OID_ADD_KEY) wifiNote('K');
+    if (oid == T_OID_AUTH && length >= 4) memcpy(&wifiAuth, buffer, 4);
+    *done = length;
+    return wifiPendSets && oid == T_OID_ADD_KEY ? WKN_PENDING : WKN_SUCCESS;
+}
+
+static void wifiDefaults(void)
+{
+    defaults();
+    conf.OnSend = wifiSend;
+    conf.OnRequest = wifiRequest;
+    wifiLogged = 0;
+    memset(wifiLog, 0, sizeof(wifiLog));
+    wifiPend = wifiPendSets = wifiNotWireless = wifiAddressBusy = 0;
+    wifiAuth = 0;
+}
+
+static PDEVICE_OBJECT doorDevice;
+
+/* A control, answered at once or waited for: its reply's Result. */
+static ULONG dctl(PFILE_OBJECT f, ULONG code, const void *in, ULONG inLength, void *out, ULONG outLength)
+{
+    ULONG_PTR info = 0;
+    NTSTATUS s = kern_ioctl(doorDevice, f, code, in, inLength, out, outLength, &info);
+    if (!NT_SUCCESS(s)) kern_fail("control %08lx failed %08x", (unsigned long)code, (unsigned)s);
+    KCHECK(info >= sizeof(WKN_WPA_REPLY));
+    return ((WKN_WPA_REPLY *)out)->Result;
+}
+
+static PFILE_OBJECT dopen(void)
+{
+    PFILE_OBJECT f = kern_file();
+    KCHECK(kern_open(doorDevice, f, UserMode) == STATUS_SUCCESS);
+    return f;
+}
+
+static void dclose(PFILE_OBJECT f)
+{
+    KCHECK(kern_cleanup(doorDevice, f) == STATUS_SUCCESS);
+    KCHECK(kern_close(doorDevice, f) == STATUS_SUCCESS);
+    KCHECK(f->FsContext == NULL);
+    free(f);
+}
+
+/* A session on adapter 0: the control handle in *control, the event handle
+ * in *events; its token. */
+static ULONG dsession(PFILE_OBJECT *control, PFILE_OBJECT *events)
+{
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY r;
+    WKN_WPA_ATTACH_REQUEST at;
+    WKN_WPA_REPLY ar;
+    *control = dopen();
+    *events = dopen();
+    o.Adapter = 0;
+    KCHECK(dctl(*control, WKN_WPA_OPEN, &o, sizeof(o), &r, sizeof(r)) == WKN_WPA_OK);
+    KCHECK(r.Token != 0 && !memcmp(r.Current, conf.Mac, 6) && !memcmp(r.Permanent, conf.Mac, 6));
+    at.Token = r.Token;
+    KCHECK(dctl(*events, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_OK && ar.Epoch == 1);
+    return r.Token;
+}
+
+typedef struct { WKN_WPA_OID_REQUEST H; unsigned char Data[64]; } DOID;
+typedef struct { WKN_WPA_OID_REPLY H; unsigned char Data[64]; } DOIDR;
+typedef struct { WKN_WPA_SEND_REQUEST H; unsigned char Frame[64]; } DSEND;
+typedef struct { WKN_WPA_EVENT H; unsigned char Data[WKN_WPA_MAX_FRAME]; } DEVENT;
+
+static ULONG dquery(PFILE_OBJECT f, ULONG epoch, ULONG oid, ULONG length, DOIDR *r)
+{
+    DOID q;
+    memset(&q, 0, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Oid = oid;
+    q.H.Length = length;
+    return dctl(f, WKN_WPA_QUERY, &q, sizeof(q.H), r, sizeof(r->H) + length);
+}
+
+static PIRP dsetStart(PFILE_OBJECT f, ULONG epoch, ULONG oid, unsigned char tag)
+{
+    DOID q;
+    memset(&q, tag, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Oid = oid;
+    q.H.Length = 32;
+    q.H.Reserved = 0;
+    return kern_ioctl_start(doorDevice, f, WKN_WPA_SET, &q, sizeof(q.H) + 32, sizeof(WKN_WPA_OID_REPLY));
+}
+
+static ULONG dsetEnd(PIRP irp, WKN_WPA_OID_REPLY *r)
+{
+    ULONG_PTR info;
+    KCHECK(kern_ioctl_end(irp, r, sizeof(*r), &info) == STATUS_SUCCESS && info >= sizeof(WKN_WPA_REPLY));
+    return r->Reply.Result;
+}
+
+/* An EAPOL frame from the adapter's address; its sequence in *sequence. */
+static ULONG dsend(PFILE_OBJECT f, ULONG epoch, unsigned char tag, ULONG *sequence)
+{
+    DSEND q;
+    WKN_WPA_SEND_REPLY r;
+    ULONG result;
+    memset(&q, tag, sizeof(q));
+    q.H.Epoch = epoch;
+    q.H.Length = 60;
+    memcpy(q.Frame, wifiAp, 6);
+    memcpy(q.Frame + 6, conf.Mac, 6);
+    q.Frame[12] = 0x88;
+    q.Frame[13] = 0x8E;
+    result = dctl(f, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &r, sizeof(r));
+    if (sequence) *sequence = r.Sequence;
+    return result;
+}
+
+static ULONG dwait(PFILE_OBJECT events, DEVENT *e)
+{
+    return dctl(events, WKN_WPA_WAIT, NULL, 0, e, sizeof(*e));
+}
+
+/* Waits for the next event that is not "none", up to tries waits. */
+static ULONG dnext(PFILE_OBJECT events, DEVENT *e, unsigned tries)
+{
+    ULONG r = WKN_WPA_NONE;
+    while (tries-- && (r = dwait(events, e)) == WKN_WPA_NONE) ;
+    return r;
+}
+
+/* The miniport indicates a frame of this type and a status. */
+static void wifiIndicate(MPA *a, unsigned type, unsigned char tag)
+{
+    unsigned char f[60];
+    KIRQL old;
+    memset(f, tag, sizeof(f));
+    memcpy(f, conf.Mac, 6);
+    memcpy(f + 6, wifiAp, 6);
+    f[12] = (unsigned char)(type >> 8);
+    f[13] = (unsigned char)type;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    ((void (*)(PVOID, PVOID, PCHAR, PVOID, UINT, PVOID, UINT, UINT))a->Block->EthRxIndicateHandler)(
+        a->Block->EthDB, NULL, (PCHAR)f, f, 14, f + 14, 46, 46);
+    KeLowerIrql(old);
+}
+
+static void wifiStatus(MPA *a, NST status, PVOID buffer, UINT length)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    ((void (*)(PVOID, NST, PVOID, UINT))a->Block->StatusHandler)(a->Handle, status, buffer, length);
+    ((void (*)(PVOID))a->Block->StatusCompleteHandler)(a->Handle);
+    KeLowerIrql(old);
+}
+
+static void wifiCompleteSend(MPA *a, NST status)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KCHECK(mpCompleteSend(a, status));
+    KeLowerIrql(old);
+}
+
+/* The door's device and link; List; a session; the controls passed and
+ * refused before the miniport; a frame sent and received beside the
+ * translator, which still gets every frame; a status; the handles closed;
+ * nothing left over. */
+static void sDoorBasic(void *x)
+{
+    RIG r;
+    CLIENT *c = &clients[0];
+    PFILE_OBJECT f, control, events;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[2]; } list;
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY orp;
+    DOIDR qr;
+    DEVENT e;
+    ULONG seq, requests;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    KCHECK(doorDevice != NULL);
+    KCHECK(kern_link("\\DosDevices\\WKNWPA") && !strcmp(kern_link("\\DosDevices\\WKNWPA"), "\\Device\\WkNdisWpa"));
+    /* No adapter yet. */
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Total == 0 && list.H.Count == 0);
+    o.Adapter = 0;
+    KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_NO_ADAPTER);
+    dclose(f);
+    startAdapter(&r);
+    KCHECK(claim(c, 1) == WKN_SUCCESS);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(list.H.Level == WKN_WPA_LEVEL && list.H.Total == 1 && list.H.Count == 1);
+    KCHECK(list.A[0].Number == 0 && list.A[0].Wireless == WKN_WPA_YES && list.A[0].Flags == 0);
+    KCHECK(!memcmp(list.A[0].Permanent, conf.Mac, 6) && !memcmp(list.A[0].Current, conf.Mac, 6));
+    KCHECK(!strcmp(list.A[0].Description, "Test 802.11 adapter"));
+    /* A list that holds no record still says how many. */
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list.H)) == WKN_WPA_OK && list.H.Total == 1 && list.H.Count == 0);
+    /* A control of a session on a handle with none. */
+    KCHECK(dquery(f, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NO_SESSION);
+    dclose(f);
+    dsession(&control, &events);
+    /* The adapter has a session: a second is refused. */
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_IN_USE);
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.A[0].Flags == WKN_WPA_ADAPTER_SESSION);
+    {
+        WKN_WPA_ATTACH_REQUEST at;
+        WKN_WPA_REPLY ar;
+        at.Token = 12345;
+        KCHECK(dctl(f, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_NO_SESSION);
+    }
+    dclose(f);
+    /* Passed and refused. */
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS && qr.H.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(qr.H.Done == 6 && !memcmp(qr.Data, wifiAp, 6) && qr.H.Reply.Epoch == 1);
+    requests = r.A->Requests;
+    KCHECK(dquery(control, 1, T_OID_ADD_KEY, 32, &qr) == WKN_WPA_REFUSED);     /* no key read back */
+    KCHECK(dquery(control, 1, OID_MULTICAST, 12, &qr) == WKN_WPA_REFUSED);
+    KCHECK(dquery(control, 1, OID_FILTER, 4, &qr) == WKN_WPA_REFUSED);
+    KCHECK(dquery(control, 2, T_OID_BSSID, 6, &qr) == WKN_WPA_EPOCH_ENDED);    /* not the session's epoch */
+    KCHECK(dquery(events, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WRONG_HANDLE);
+    KCHECK(r.A->Requests == requests);
+    {
+        WKN_WPA_OID_REPLY sr;
+        KCHECK(dsetEnd(dsetStart(control, 1, OID_MULTICAST, 1), &sr) == WKN_WPA_REFUSED);
+        KCHECK(dsetEnd(dsetStart(control, 1, T_OID_AUTH, 0), &sr) == WKN_WPA_NDIS && sr.Reply.NdisStatus == WKN_SUCCESS);
+        KCHECK(dquery(control, 1, T_OID_AUTH, 4, &qr) == WKN_WPA_NDIS && qr.H.Done == 4 && !memcmp(qr.Data, "\0\0\0\0", 4));
+    }
+    KCHECK(r.A->SetsOf[1] == 0 && r.A->SetsOf[0] == 0);
+    /* A frame out, and its checks. */
+    KCHECK(dsend(control, 1, 0x31, &seq) == WKN_WPA_OK && seq == 1);
+    KCHECK(dsend(control, 1, 0x32, &seq) == WKN_WPA_OK && seq == 2);
+    {
+        DSEND q;
+        WKN_WPA_SEND_REPLY sr;
+        memset(&q, 0, sizeof(q));
+        q.H.Epoch = 1;
+        q.H.Length = 60;
+        memcpy(q.Frame + 6, conf.Mac, 6);
+        q.Frame[12] = 0x08;               /* not EAPOL */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_REFUSED);
+        q.Frame[12] = 0x88; q.Frame[13] = 0x8E; q.Frame[11] ^= 1;   /* another source */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_REFUSED);
+        q.Frame[11] ^= 1;
+        q.H.Length = 200;                 /* longer than the input */
+        KCHECK(dctl(control, WKN_WPA_SEND, &q, sizeof(q.H) + 60, &sr, sizeof(sr)) == WKN_WPA_BAD_REQUEST);
+    }
+    for (i = 0; i < 1000 && r.A->SentCount < 2; ++i) kern_sleep(1);
+    KCHECK(r.A->SentCount == 2 && r.A->Sent[0][14] == 0x31 && r.A->Sent[1][14] == 0x32);
+    /* Frames in: EAPOL to the session and the translator, another type to the translator alone. */
+    wifiIndicate(r.A, 0x0800, 0x41);
+    wifiIndicate(r.A, T_EAPOL, 0x42);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_FRAME && e.H.Length == 60 && e.Data[14] == 0x42);
+    for (i = 0; i < 1000 && c->Receives < 2; ++i) kern_sleep(1);
+    KCHECK(c->Receives == 2);
+    /* A status: the media's state latched; a media-specific one queued. */
+    wifiStatus(r.A, WKN_MEDIA_CONNECT, NULL, 0);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK(e.H.State == (WKN_WPA_STATE_CONNECTED | WKN_WPA_STATE_MEDIA_CHANGED));
+    {
+        unsigned char b[8] = { 0, 0, 0, 0, 6, 0, 0, 0 };
+        wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
+        KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.H.Status == 0x40010012UL);
+        KCHECK(e.H.Length == 8 && e.Data[4] == 6 && !e.H.Truncated);
+    }
+    for (i = 0; i < 1000 && c->Statuses < 2; ++i) kern_sleep(1);   /* the translator's come by the loop */
+    KCHECK(c->Statuses == 2);
+    /* A Wait on the control handle is refused; nothing more queued. */
+    KCHECK(dwait(control, &e) == WKN_WPA_WRONG_HANDLE);
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    /* A control buffer too short for its structure fails the call itself. */
+    {
+        ULONG_PTR info;
+        unsigned char small[8];
+        KCHECK(kern_ioctl(doorDevice, control, WKN_WPA_SEND, small, sizeof(small), small, sizeof(small), &info) != STATUS_SUCCESS);
+        KCHECK(kern_ioctl(doorDevice, control, 0x83392480UL, NULL, 0, small, sizeof(small), &info) != STATUS_SUCCESS);
+    }
+    dclose(events);
+    dclose(control);
+    /* The adapter free again for a session. */
+    dsession(&control, &events);
+    dclose(control);
+    KCHECK(dwait(events, &e) == WKN_WPA_ENDED);
+    dclose(events);
+    host->Release(1);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* The send fence (questions 389 and 491): a key set held behind message 4
+ * until its send completes, given after it; a failed message 4 spoiling the
+ * epoch's key sets; a new epoch failing what was held and joining again. */
+static void sDoorFence(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REPLY sr;
+    DOIDR qr;
+    PIRP key, held;
+    ULONG seq;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    /* Message 4 out and pending in the miniport; the key set waits for it. */
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK && seq == 1);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount == 1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x77);
+    /* A query is held behind it too, in order; frames still go. */
+    for (i = 0; i < 50; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key) && strchr(wifiLog, 'K') == NULL);
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_OK && seq == 2);
+    for (i = 0; i < 1000 && r.A->PendingCount < 2; ++i) kern_sleep(1);
+    KCHECK(r.A->PendingCount == 2 && !kern_ioctl_done(key));
+    wifiCompleteSend(r.A, WKN_SUCCESS);   /* message 4 done: the key goes */
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_NDIS && sr.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(!strcmp(wifiLog, "FFK"));
+    wifiCompleteSend(r.A, WKN_SUCCESS);
+    /* A failed frame spoils the epoch: the key set behind it is refused and
+     * never reaches the miniport, nor does a later one; queries still go. */
+    KCHECK(dsend(control, 1, 0x06, &seq) == WKN_WPA_OK && seq == 3);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x78);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    wifiCompleteSend(r.A, WKN_FAILURE);
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dsetEnd(dsetStart(control, 1, T_OID_ADD_KEY, 0x79), &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS);
+    KCHECK(!strcmp(wifiLog, "FFKF"));
+    /* A held set when the epoch ends answers "epoch ended"; the new epoch's
+     * frames and sets go. */
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+        KCHECK(dsend(control, 2, 0x07, &seq) == WKN_WPA_OK && seq == 1);
+        for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+        held = dsetStart(control, 2, T_OID_ADD_KEY, 0x7A);
+        for (i = 0; i < 20; ++i) kern_sleep(1);
+        KCHECK(!kern_ioctl_done(held));
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 3);
+        KCHECK(dsetEnd(held, &sr) == WKN_WPA_EPOCH_ENDED);
+        /* The old epoch's frame fails late: the new epoch is not spoiled. */
+        wifiCompleteSend(r.A, WKN_FAILURE);
+        KCHECK(dsetEnd(dsetStart(control, 3, T_OID_ADD_KEY, 0x7B), &sr) == WKN_WPA_NDIS && sr.Reply.Epoch == 3);
+        KCHECK(dsend(control, 2, 0x08, &seq) == WKN_WPA_EPOCH_ENDED);
+    }
+    KCHECK(!strcmp(wifiLog, "FFKFFK"));
+    /* The session ends with a key set held: answered "ended"; the frame in
+     * the miniport completes into the host's own record. */
+    KCHECK(dsend(control, 3, 0x09, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    held = dsetStart(control, 3, T_OID_ADD_KEY, 0x7C);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(dsetEnd(held, &sr) == WKN_WPA_ENDED);
+    wifiCompleteSend(r.A, WKN_SUCCESS);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    wifiPend = 0;
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* A key set pending in the miniport when the session ends: its answer comes
+ * later and is written to no one but its own IRP, "ended". */
+static void sDoorLateSet(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPendSets = 1;
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x55);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2 && !kern_ioctl_done(key));
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(!kern_ioctl_done(key));
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+        KeLowerIrql(old);
+    }
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    /* A key set pending in the miniport when the epoch ends: its answer is
+     * marked as of an ended epoch, and the new epoch's set goes after it. */
+    dsession(&control, &events);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x56);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2);
+    {
+        WKN_WPA_REPLY er;
+        PIRP next;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+        next = dsetStart(control, 2, T_OID_AUTH, 0);
+        for (i = 0; i < 20; ++i) kern_sleep(1);
+        KCHECK(!kern_ioctl_done(next));
+        {
+            KIRQL old;
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+            KeLowerIrql(old);
+        }
+        KCHECK(dsetEnd(key, &sr) == WKN_WPA_EPOCH_ENDED && sr.Reply.NdisStatus == WKN_SUCCESS);
+        KCHECK(dsetEnd(next, &sr) == WKN_WPA_NDIS && sr.Reply.Epoch == 2);
+    }
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Waits: "none" after its second with nothing, completed by a frame that
+ * comes while it waits, cancelled, ended by the control handle's cleanup and
+ * by its own handle's; one at a time. */
+static void sDoorWait(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    ULONG_PTR info;
+    PIRP w, w2;
+    ULONGLONG t0;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    t0 = kern_now();
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    KCHECK(kern_now() - t0 >= 900);
+    /* A frame while it waits. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(!kern_ioctl_done(w));
+    /* A second Wait meanwhile answers "none" at once. */
+    w2 = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    KCHECK(kern_ioctl_end(w2, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_NONE);
+    wifiIndicate(r.A, T_EAPOL, 0x61);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS);
+    KCHECK(e.H.Reply.Result == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_FRAME && info == sizeof(e.H) + 60);
+    /* Cancelled. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    kern_cancel(w);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_CANCELLED);
+    /* An output too short for an event and a frame fails the call. */
+    KCHECK(kern_ioctl(doorDevice, events, WKN_WPA_WAIT, NULL, 0, &e, sizeof(e.H), &info) != STATUS_SUCCESS);
+    /* Ended by the control handle's cleanup. */
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(!kern_ioctl_done(w));
+    KCHECK(kern_cleanup(doorDevice, control) == STATUS_SUCCESS);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, control) == STATUS_SUCCESS);
+    free(control);
+    dclose(events);
+    /* Ended by its own handle's cleanup. */
+    dsession(&control, &events);
+    w = kern_ioctl_start(doorDevice, events, WKN_WPA_WAIT, NULL, 0, sizeof(e));
+    kern_sleep(10);
+    KCHECK(kern_cleanup(doorDevice, events) == STATUS_SUCCESS);
+    KCHECK(kern_ioctl_end(w, &e, sizeof(e), &info) == STATUS_SUCCESS && e.H.Reply.Result == WKN_WPA_ENDED);
+    KCHECK(kern_close(doorDevice, events) == STATUS_SUCCESS);
+    free(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Waits and frames racing: many frames indicated while the event thread
+ * waits, every one told, in order, or counted lost. */
+static void doorIndicator(void *x)
+{
+    MPA *a = x;
+    unsigned i;
+    for (i = 0; i < 40; ++i) { wifiIndicate(a, T_EAPOL, (unsigned char)i); kern_sleep(kern_random(3)); }
+}
+
+static void sDoorRace(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    int t;
+    unsigned seen = 0, lost = 0, last = 0, tries = 0;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    t = kern_spawn(doorIndicator, r.A, "indicator");
+    while ((seen + lost < 40) && tries++ < 400) {
+        ULONG res = dwait(events, &e);
+        if (res == WKN_WPA_NONE) continue;
+        KCHECK(res == WKN_WPA_OK);
+        if (e.H.Kind == WKN_WPA_EVENT_STATE) { lost += e.H.LostFrames; continue; }
+        KCHECK(e.H.Kind == WKN_WPA_EVENT_FRAME);
+        KCHECK(!seen || e.Data[14] > last);
+        last = e.Data[14];
+        ++seen;
+    }
+    KCHECK(seen + lost == 40);
+    while (!kern_done(t)) kern_sleep(1);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Question 388: a user-mode caller without SeTcbPrivilege is refused; a
+ * kernel-mode one is not asked. */
+static void sDoorPrivilege(void *x)
+{
+    PFILE_OBJECT f = kern_file();
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    kern_set_privilege(0);
+    KCHECK(kern_open(doorDevice, f, UserMode) == (NTSTATUS)0xC0000061L && f->FsContext == NULL);
+    KCHECK(kern_open(doorDevice, f, KernelMode) == STATUS_SUCCESS && f->FsContext != NULL);
+    dclose(f);
+    kern_set_privilege(1);
+    noLeaks();
+}
+
+/* The adapter withdrawn under the session and given back by its address:
+ * the session told both, its controls answering "withdrawn" between; a frame
+ * and a key set out at the withdrawal settled; then a new epoch on the
+ * adapter that came back. A second adapter of another address is not given
+ * to it. */
+static void doorFailer(void *x)
+{
+    MPA *a = x;
+    kern_sleep(5);
+    while (a->PendingCount) wifiCompleteSend(a, WKN_FAILURE);
+}
+
+static void sDoorReturn(void *x)
+{
+    RIG r, r2, r3;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    DOIDR qr;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    ULONG seq;
+    unsigned i;
+    int t, surprise = (int)kern_random(2);
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x33);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    /* The miniport fails the frame it holds once the removal has begun, as
+     * one whose lower edge is gone does; the removal waits for it. */
+    t = kern_spawn(doorFailer, r.A, "failer");
+    KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, surprise ? IRP_MN_SURPRISE_REMOVAL : IRP_MN_REMOVE_DEVICE)));
+    while (!kern_done(t)) kern_sleep(1);
+    wifiPend = 0;
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED || sr.Reply.Result == WKN_WPA_WITHDRAWN);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_WITHDRAWN) && (e.H.State & WKN_WPA_STATE_ASSOC_LOST));
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WITHDRAWN);
+    KCHECK(dsend(control, 1, 0x05, &seq) == WKN_WPA_WITHDRAWN);
+    if (surprise) KCHECK(NT_SUCCESS(kern_pnp(r.Fdo, IRP_MN_REMOVE_DEVICE)));
+    KCHECK(r.A->Halts == 1);
+    /* Another address: not the session's. */
+    conf.Mac[5] ^= 0x01;
+    startAdapter(&r2);
+    KCHECK(dwait(events, &e) == WKN_WPA_NONE);
+    KCHECK(dquery(control, 1, T_OID_BSSID, 6, &qr) == WKN_WPA_WITHDRAWN);
+    /* The same address back. */
+    conf.Mac[5] ^= 0x01;
+    startAdapter(&r3);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_RETURNED) && !(e.H.State & WKN_WPA_STATE_WITHDRAWN));
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+    }
+    KCHECK(dquery(control, 2, T_OID_BSSID, 6, &qr) == WKN_WPA_NDIS && qr.H.Reply.NdisStatus == WKN_SUCCESS);
+    KCHECK(dsend(control, 2, 0x06, &seq) == WKN_WPA_OK && seq == 1);
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_ADD_KEY, 0x34), &sr) == WKN_WPA_NDIS);
+    for (i = 0; i < 1000 && r3.A->SentCount < 1; ++i) kern_sleep(1);
+    KCHECK(r3.A->SentCount == 1 && r3.A->Sent[0][14] == 0x06);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r2, 0);
+    removeAdapter(&r3, 0);
+    noLeaks();
+}
+
+/* A reset under the session: its start and end told, latched across two
+ * waits; a frame the reset abandons spoils its epoch. */
+static NST hangOnce(MPA *a, PBOOLEAN addressing) { (void)a; *addressing = FALSE; return WKN_SUCCESS; }
+static int doorHang;
+static BOOLEAN hangWhenAsked(MPA *a) { (void)a; if (doorHang) { doorHang = 0; return TRUE; } return FALSE; }
+
+static void sDoorReset(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    DEVENT e;
+    WKN_WPA_OID_REPLY sr;
+    PIRP key;
+    ULONG seq;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    conf.OnReset = hangOnce;
+    conf.OnHang = hangWhenAsked;
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    wifiPend = 1;
+    KCHECK(dsend(control, 1, 0x04, &seq) == WKN_WPA_OK);
+    for (i = 0; i < 1000 && r.A->PendingCount < 1; ++i) kern_sleep(1);
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x21);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(key));
+    doorHang = 1;
+    for (i = 0; i < 10000 && !r.A->Resets; ++i) kern_sleep(1);
+    KCHECK(r.A->Resets == 1);
+    /* The reset settled the frame as aborted: the key set is refused. */
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EARLIER_FAILED);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    {
+        ULONG st = e.H.State;
+        /* Both ends may come in one state or in two. */
+        if (!(st & WKN_WPA_STATE_RESET_ENDED)) {
+            KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+            st |= e.H.State;
+        }
+        KCHECK((st & WKN_WPA_STATE_RESET_BEGUN) && (st & WKN_WPA_STATE_RESET_ENDED) && (st & WKN_WPA_STATE_ASSOC_LOST));
+    }
+    wifiCompleteSend(r.A, WKN_SUCCESS);   /* the miniport's late completion of the abandoned frame */
+    wifiPend = 0;
+    {
+        WKN_WPA_REPLY er;
+        KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &er, sizeof(er)) == WKN_WPA_OK && er.Epoch == 2);
+    }
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_ADD_KEY, 0x22), &sr) == WKN_WPA_NDIS);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* An adapter that answers no 802.11 OID is listed as no 802.11 adapter. */
+static void sDoorNotWireless(void *x)
+{
+    RIG r;
+    PFILE_OBJECT f;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A[1]; } list;
+    (void)x;
+    wifiDefaults();
+    wifiNotWireless = 1;
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    f = dopen();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK && list.H.Count == 1);
+    KCHECK(list.A[0].Wireless == WKN_WPA_NO);
+    dclose(f);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+/* Recovery and loss: the current address not answered at first, an Open
+ * then failing and the next one asking again and taking it; an EAPOL frame
+ * the host has no pool for, counted lost and the association taken as lost;
+ * a status the host has no pool for given to the session all the same, and a
+ * connect then a disconnect without pool ending disconnected; and a
+ * key set queued in the host behind another when the epoch ends, failed at
+ * once, not when the miniport reaches it (question 491). */
+static void sDoorRecover(void *x)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OPEN_REQUEST o;
+    WKN_WPA_OPEN_REPLY orp;
+    WKN_WPA_ATTACH_REQUEST at;
+    WKN_WPA_REPLY ar;
+    WKN_WPA_OID_REPLY sr;
+    DEVENT e;
+    PIRP key, queued;
+    unsigned i;
+    (void)x;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    wifiAddressBusy = 1;
+    control = dopen();
+    o.Adapter = 0;
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_NDIS);
+    KCHECK(dctl(control, WKN_WPA_OPEN, &o, sizeof(o), &orp, sizeof(orp)) == WKN_WPA_OK);
+    KCHECK(!memcmp(orp.Current, conf.Mac, 6));
+    events = dopen();
+    at.Token = orp.Token;
+    KCHECK(dctl(events, WKN_WPA_ATTACH, &at, sizeof(at), &ar, sizeof(ar)) == WKN_WPA_OK);
+    /* A frame with no pool. */
+    kern_fail_pool_after(1);
+    wifiIndicate(r.A, T_EAPOL, 0x71);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_ASSOC_LOST) && e.H.LostFrames == 1);
+    /* A status with no pool. */
+    {
+        unsigned char b[4] = { 9, 0, 0, 0 };
+        kern_fail_pool_after(1);
+        wifiStatus(r.A, 0x40010012UL, b, sizeof(b));
+        KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATUS && e.Data[0] == 9);
+    }
+    /* A connect queued for the translators, then a disconnect the host has no
+     * pool for: the session ends disconnected, in the order indicated. */
+    wifiStatus(r.A, WKN_MEDIA_CONNECT, NULL, 0);
+    kern_fail_pool_after(1);
+    wifiStatus(r.A, WKN_MEDIA_DISCONNECT, NULL, 0);
+    for (i = 0; i < 50; ++i) kern_sleep(1);
+    KCHECK(dnext(events, &e, 3) == WKN_WPA_OK && e.H.Kind == WKN_WPA_EVENT_STATE);
+    KCHECK((e.H.State & WKN_WPA_STATE_MEDIA_CHANGED) && !(e.H.State & WKN_WPA_STATE_CONNECTED));
+    /* A set queued in the host when the epoch ends. */
+    wifiPendSets = 1;
+    key = dsetStart(control, 1, T_OID_ADD_KEY, 0x41);
+    for (i = 0; i < 1000 && !r.A->RequestPending; ++i) kern_sleep(1);
+    KCHECK(r.A->RequestPending == 2);
+    queued = dsetStart(control, 1, T_OID_AUTH, 0);
+    for (i = 0; i < 20; ++i) kern_sleep(1);
+    KCHECK(!kern_ioctl_done(queued));
+    KCHECK(dctl(control, WKN_WPA_EPOCH, NULL, 0, &ar, sizeof(ar)) == WKN_WPA_OK && ar.Epoch == 2);
+    KCHECK(kern_ioctl_done(queued) && dsetEnd(queued, &sr) == WKN_WPA_EPOCH_ENDED);
+    KCHECK(r.A->RequestPending == 2 && !kern_ioctl_done(key));
+    {
+        KIRQL old;
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+        KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+        KeLowerIrql(old);
+    }
+    KCHECK(dsetEnd(key, &sr) == WKN_WPA_EPOCH_ENDED);
+    wifiPendSets = 0;
+    KCHECK(dsetEnd(dsetStart(control, 2, T_OID_AUTH, 0), &sr) == WKN_WPA_NDIS);
+    dclose(events);
+    dclose(control);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static const SCENARIO scenarios[] = {
+    { "ndis51-strings", s51Strings, 35, 0 },
+    { "ndis51-lists", s51Lists, 35, 0 },
+    { "ndis51-read-write-lock", s51ReadWrite, 35, 0 },
+    { "ndis51-block-pools", s51Blocks, 35, 0 },
+    { "ndis51-packets", s51Packets, 35, 0 },
+    { "ndis51-buffers", s51Buffers, 35, 0 },
+    { "ndis51-general", s51General, 35, 0 },
+    { "ndis51-completions", s51Completions, 35, 0 },
+    { "ndis51-config-log", s51ConfigLog, 35, 0 },
+    { "ndis51-hardware", s51Hardware, 35, 0 },
+    { "ndis51-timer-ordinary", s51TimerOrdinary, 35, 0 },
+    { "ndis51-timer-miniport", s51TimerMiniport, 35, 0 },
+    { "ndis51-shutdown-adapters", s51ShutdownAdapters, 35, 0 },
+    { "ndis51-shutdown-50", s51Shutdown50, 35, 0 },
+    { "ndis51-shutdown-51", s51Shutdown51, 35, 0 },
+    { "ndis51-shutdown-withdrawn", s51ShutdownWithdrawn, 35, 0 },
+    { "ndis51-shutdown-deregistered", s51ShutdownDeregistered, 35, 0 },
+
     { "basic", sBasic, 20, 4 },
     { "registration", sRegistration, 0, 1 },
     { "send-completion-race", sSendRace, 35, 0 },
@@ -3291,11 +4798,22 @@ static const SCENARIO scenarios[] = {
     { "config-subkey", sSubkey, 0, 1 },
     { "control-device", sControlDevice, 0, 1 },
     { "other-names", sOtherNames, 0, 1 },
+    { "ndis51-interlocked", s51Interlocked, 50, 0 },
     { "ndis51", sNdis51, 35, 0 },
     { "ndis51-no-surprise", sNdis51NoSurprise, 20, 4 },
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
     { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
     { "max-level", sMaxLevel, 0, 1 },
+    { "door-basic", sDoorBasic, 20, 4 },
+    { "door-fence", sDoorFence, 35, 0 },
+    { "door-late-set", sDoorLateSet, 20, 4 },
+    { "door-wait", sDoorWait, 20, 4 },
+    { "door-race", sDoorRace, 35, 0 },
+    { "door-privilege", sDoorPrivilege, 0, 1 },
+    { "door-return", sDoorReturn, 35, 0 },
+    { "door-reset", sDoorReset, 20, 4 },
+    { "door-not-wireless", sDoorNotWireless, 0, 1 },
+    { "door-recover", sDoorRecover, 0, 1 },
 };
 
 int main(int argc, char **argv)

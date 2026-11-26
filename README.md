@@ -19,7 +19,53 @@ Independent hardware drivers may require interrupts, DMA, memory management, bus
 
 This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
-**Contents:** [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
+**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
+
+## What works on which Windows
+
+For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target not yet provided.
+
+The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, with NDIS 5.1 drivers loaded beside Windows 2000's own NDIS; WDM 1.20 is planned for a later release.
+
+### WDM levels
+
+| Windows | Native | Makes available | Recommended | Note |
+| --- | --- | --- | --- | --- |
+| Windows 95 RTM | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 OSR2 | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows NT 3.1 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 3.5 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 3.51 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows NT 4.0 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows 98 first edition | 1.00 | none | 1.00 | WINWDM not required |
+| Windows 98 Second Edition | 1.00 | none | 1.00 | WINWDM not required |
+| Windows Millennium Edition | 1.05 | none | 1.05 | WINWDM not required |
+| Windows 2000 | 1.10 | none | 1.10 | WINWDM not required |
+| Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
+
+Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
+
+On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 on every host is the target and is release 2 (roadmap task 1.5).
+
+### NDIS levels
+
+| Windows | Native | Makes available | Recommended | Note |
+| --- | --- | --- | --- | --- |
+| Windows 95 RTM | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 OSR2 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3 |
+| Windows 98 first edition | 4.1 | none | native | WINWDM not required |
+| Windows 98 Second Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
+| Windows Millennium Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
+| Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
+| Windows XP | 5.1 | none | 5.1 | reference only; not in scope |
+
+Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
+
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS` or `WKN51U.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me it is planned. Windows 98 first edition is not served. WINWDM is not otherwise required on these systems.
 
 ## Installation
 
@@ -34,6 +80,8 @@ There is no installation disk. The kit comes from a release archive or from a bu
 Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 6.0 is the default. Setup installs one target-specific kernel image under the standard driver filename. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
 
 On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
+
+To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then open the WINWDM group and run its Uninstall (Windows 3.x and NT 3.x, from Program Manager), or remove the kit through Control Panel, Add/Remove Programs (Explorer guests).
 
 ## Using it
 
@@ -70,7 +118,7 @@ HOSTCTL boot
 - Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
 - Hosted PortCls drivers on Windows 95/98 and 3.1: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2. On Windows 3.x, `WINWDM.386` starts the WDM drivers named in `SYSTEM.INI` when Windows starts, but no program can open a hosted driver ([docs/using/win3x-driver-host.md](docs/using/win3x-driver-host.md)), and the `WK_IOCTL_LOAD` loader path has no Windows 3.1 client.
-- The NDIS 5.1 level, the WPA and WPA2 supplicant and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 are planned.
+- NDIS 5.1 drivers beside the system's NDIS on Windows 98 Second Edition and Me, and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1, are planned; the WPA and WPA2 supplicant is not complete (roadmap task 6.9).
 - Known issues and field reports are in [docs/issues/](docs/issues/README.md); the parts not tried in release 1 are in [docs/testing/untested-release-1.md](docs/testing/untested-release-1.md); the release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
