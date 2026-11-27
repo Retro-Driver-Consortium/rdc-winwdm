@@ -998,6 +998,36 @@ static void systemModules(void)
     CHECK(WhScanImage(0x80000100UL, readFake, &m, &size) == 0);
 }
 
+/* NT 3.51's kernel as a boot start read it: the export directory at a0680
+ * in .edata, on a page shared with the pageable PAGEKD and PAGEPO; INIT
+ * discardable (the section table of its NTOSKRNL.EXE). */
+static void touchSections(void)
+{
+    static const WH_SECTION_SPAN kernel[] = {
+        { 0x340, 0x3d4d7, 0x68000020 },     /* .text */
+        { 0x9d6c0, 0x2f57, 0x60000020 },    /* PAGEKD */
+        { 0xa0640, 0x8, 0x60000020 },       /* PAGEPO */
+        { 0xa0680, 0x654c, 0x40000040 },    /* .edata */
+        { 0xa9300, 0x110ae, 0xe2000020 },   /* INIT */
+    };
+    const unsigned long n = sizeof(kernel) / sizeof(kernel[0]), size = 0xbbb80;
+    CHECK(WhTouchSection(0, 1, 0xa0680, 40, size, kernel, n) == 3);
+    CHECK(WhTouchSection(0, 1, 0xa0680 + 0x654c - 40, 40, size, kernel, n) == 3);
+    /* A hosted image, a raised IRQL: never. */
+    CHECK(WhTouchSection(1, 1, 0xa0680, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 0, 0xa0680, 40, size, kernel, n) == -1);
+    /* Discardable INIT; across the end of .edata; outside every section. */
+    CHECK(WhTouchSection(0, 1, 0xa9300, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680 + 0x654c - 39, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa7000, 4, size, kernel, n) == -1);
+    /* Past the image's end, a length past it, no bytes. */
+    CHECK(WhTouchSection(0, 1, 0xa0680, 40, 0xa0680 + 39, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680, 0xffffffffUL, 0xffffffffUL, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680, 0, size, kernel, n) == -1);
+    /* A pageable code section is read the same way. */
+    CHECK(WhTouchSection(0, 1, 0x9d6c0, 4, size, kernel, n) == 1);
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -1016,6 +1046,7 @@ int main(void)
     sehImages();
     streamLock();
     systemModules();
+    touchSections();
     treeFields();
     treeLines();
     pageRanges();
@@ -1046,6 +1077,6 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid.\n", checks);
     return 0;
 }

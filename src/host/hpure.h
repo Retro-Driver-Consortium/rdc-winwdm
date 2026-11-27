@@ -607,6 +607,25 @@ static __inline unsigned long WhScanImage(unsigned long routine, WH_READ_AT read
     return 0;
 }
 
+/* Whether bytes of a module that MmIsAddressValid calls not valid may be
+ * read all the same (hload.c, residentOnTouch): only a system module's, not
+ * a hosted image's, only at PASSIVE_LEVEL, where a read brings a pageable
+ * page in, and only bytes inside the image that lie wholly in one section
+ * that is not discardable. The section's index, else -1. */
+typedef struct { unsigned long Address, Size, Characteristics; } WH_SECTION_SPAN;
+static __inline int WhTouchSection(int hosted, int passive, unsigned long rva, unsigned long bytes,
+    unsigned long imageSize, const WH_SECTION_SPAN *sections, unsigned long count)
+{
+    unsigned long i;
+    if (hosted || !passive || !bytes || rva + bytes < rva || rva + bytes > imageSize) return -1;
+    for (i = 0; i < count; ++i) {
+        const WH_SECTION_SPAN *s = &sections[i];
+        if (rva < s->Address || rva + bytes > s->Address + s->Size || s->Address + s->Size < s->Address) continue;
+        return (s->Characteristics & 0x02000000UL) ? -1 : (int)i;   /* IMAGE_SCN_MEM_DISCARDABLE */
+    }
+    return -1;
+}
+
 /* How the host finds the kernel and the HAL (hload.c, WhFindSystemModules):
  * the loader's list through the host's own record, DriverSection, where
  * there is one that reads; then, for whichever of the two the list did not

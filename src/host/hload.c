@@ -10,9 +10,6 @@
 #include "../include/wk_boot.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
-#ifndef IMAGE_SCN_MEM_DISCARDABLE
-#define IMAGE_SCN_MEM_DISCARDABLE 0x02000000   /* winnt.h */
-#endif
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
 #define IMAGE_REL_BASED_HIGH 1
@@ -212,23 +209,27 @@ static BOOLEAN residentOnTouch(WH_MODULE *module, ULONG rva, ULONG bytes)
 {
     PIMAGE_NT_HEADERS nt;
     PIMAGE_SECTION_HEADER section;
+    WH_SECTION_SPAN spans[32];
     char name[9];
-    ULONG i;
-    if (module->Hosted || KeGetCurrentIrql() != PASSIVE_LEVEL || rva + bytes < rva || rva + bytes > module->Size) return FALSE;
+    ULONG i, count;
+    int found;
+    if (module->Hosted || KeGetCurrentIrql() != PASSIVE_LEVEL) return FALSE;
     nt = headers(module->Base);
     if (!nt) return FALSE;
     section = IMAGE_FIRST_SECTION(nt);
-    if (!readable(section, nt->FileHeader.NumberOfSections * sizeof(*section))) return FALSE;
-    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
-        ULONG size = section->Misc.VirtualSize ? section->Misc.VirtualSize : section->SizeOfRawData;
-        if (rva < section->VirtualAddress || rva + bytes > section->VirtualAddress + size) continue;
-        if (section->Characteristics & IMAGE_SCN_MEM_DISCARDABLE) return FALSE;
-        WhCopy(name, section->Name, 8);
-        name[8] = 0;
-        WhLog("host: %s: %x not valid, read in its section %s\n", module->Name, rva, name);
-        return TRUE;
+    count = nt->FileHeader.NumberOfSections < 32 ? nt->FileHeader.NumberOfSections : 32;
+    if (!readable(section, count * sizeof(*section))) return FALSE;
+    for (i = 0; i < count; ++i) {
+        spans[i].Address = section[i].VirtualAddress;
+        spans[i].Size = section[i].Misc.VirtualSize ? section[i].Misc.VirtualSize : section[i].SizeOfRawData;
+        spans[i].Characteristics = section[i].Characteristics;
     }
-    return FALSE;
+    found = WhTouchSection(module->Hosted, KeGetCurrentIrql() == PASSIVE_LEVEL, rva, bytes, module->Size, spans, count);
+    if (found < 0) return FALSE;
+    WhCopy(name, section[found].Name, 8);
+    name[8] = 0;
+    WhLog("host: %s: %x not valid, read in its section %s\n", module->Name, rva, name);
+    return TRUE;
 }
 
 /* follow: whether an export that is a forwarder is followed. A lookup that
