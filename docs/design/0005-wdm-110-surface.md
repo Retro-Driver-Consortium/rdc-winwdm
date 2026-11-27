@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the merge agreeing: it came, with every change it has had, by the merge `8521808`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 3.8 and the rows of section 3.6 that name it, its third part, are such a change, agreed so, an independent review agreeing with the design. Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third. Section 3.9 is a later change, proposed until agreed by independent review.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the merge agreeing: it came, with every change it has had, by the merge `8521808`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 3.8 and the rows of section 3.6 that name it, its third part, are such a change, agreed so, an independent review agreeing with the design. Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third. Section 3.9 is a later change, agreed so, an independent review agreeing with it.
 
 ## 1. What this record is
 
@@ -157,7 +157,7 @@ direct-I/O devices still reach MDL allocation and, on success, page probing.
 For a zero-length PnP or power request, pass a NULL buffer to the system
 builder on the bufferless flush path, even if the caller supplied a buffer.
 Restore the caller's major function in the next stack location on success.
-The synchronous builder adds its event and queues the IRP in the same way
+The synchronous builder records its event and the calling thread for the completion in the same way
 for these majors. The caller supplies the PnP or power parameters before
 sending the IRP.
 
