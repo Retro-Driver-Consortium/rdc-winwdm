@@ -3,7 +3,6 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 Design record: [0046](../design/0046-msi4nt-helper-device.md), proposed.
-Not read in a guest. No MSI delivery, kernel build or guest load is claimed.
 
 ## Native host test
 
@@ -35,9 +34,8 @@ The affinity test was also compiled with the same flags and run:
 `haffinity_test` passed all 60 checks.
 The native executable has 64-bit pointers;
 a separate GCC `-m32` compile-only check of hmsihlpr.h passed the
-16-byte query and 20-byte x86 reply assertions. The production adapter
-still awaits the kernel build. The changed build_msvc.py passed a Python
-AST syntax parse.
+16-byte query and 20-byte x86 reply assertions. The changed build_msvc.py
+passed a Python AST syntax parse.
 
 ## Repository checks and imports
 
@@ -49,16 +47,38 @@ collision policy; questions 539 and 540 remain open.
 No new external routine is called by the adapter: IoCreateDevice,
 IoDeleteDevice, IoCompleteRequest, RtlInitUnicodeString and
 KeGetCurrentIrql are already used by WDMHOST.SYS. Its allowed-import list
-`scripts/imports/wdmhost.sys.allow` therefore stays unchanged. The MSVC
-kernel build cannot be run in this task; checking the built binary's
-imports is owed with that build.
+`scripts/imports/wdmhost.sys.allow` therefore stays unchanged. The
+[FSD request builder record](host-fsd-request-builders.md#build-and-checks)
+records the host build and import check.
+
+## Guest readings
+
+Single emulator readings on each system used the unchanged msi4nt 1.0.0
+sample at `3596f53` and `WDMHOST.SYS` built from rdc-winwdm `290bb96`.
+On both guests, `hostctl start` and `START_DEVICE` passed. The sample used
+its own helper query path through the host-owned `\Device\Msi4Hlpr`.
+
+The fake-IRQ path is msi4nt's MSI-mode delivery on these systems.
+
+| Guest | Fake-IRQ interrupts | Fake IRQ and processor | INTx fallback interrupts | Lost / duplicate / late (each mode) |
+|---|---|---|---|---|
+| Windows NT 4.0 SP1, `halmps`, 2 CPUs | 1000/1000 | The fake IRQ at vector `b2`, CPU0 | 1000/1000 | 0 / 0 / 0 |
+| Windows NT 3.51, Standard PC HAL | 1000/1000 | The fake IRQ at vector `3a`, CPU0 | 1000/1000 | 0 / 0 / 0 |
+
+With WDMHOST from the earlier rdc-winwdm head `bc6a8cc`, which lacks
+design record 0005, section 3.9, both guests stopped with `STOP 0x1E`.
+See the [FSD request builder guest readings](host-fsd-request-builders.md#guest-readings).
+
+When the standalone `MSI4HLPR.SYS` was also installed, its `DriverEntry`
+failed with `STATUS_OBJECT_NAME_COLLISION` (`0xC0000035`) as expected.
+WDMHOST had already created `\Device\Msi4Hlpr` and served the endpoint.
 
 ## Owed readings
 
-The MSVC build with warnings fatal, import verification, startup failure
-and name collision skip, publication after level setup, actual dispatch
-at both IRQLs, and all NT
-3.1, 3.5, 3.51 and 4.0 guest rows of design record 0046, section 7 remain
-owed. In each guest no separate MSI4HLPR.SYS is installed. Read the
-callable reply, compare lookup with hosted imports, unknown NULL, MSI
-connect/delivery/disconnect and host residency for retained pointers.
+NT 3.1 and 3.5 guest runs remain owed. The reported runs exercise the
+callable reply through the sample and show interrupt delivery. Separate
+checks remain owed for reply fields, hosted and system addresses,
+unknown-name lookup, dispatch at both IRQLs, MSI teardown, and host
+residency while clients retain pointers. Startup rollback, publication
+after level setup, and the host's skip path when another provider owns
+the device name also remain owed.

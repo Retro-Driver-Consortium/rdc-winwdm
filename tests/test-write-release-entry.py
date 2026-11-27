@@ -50,17 +50,20 @@ class WriteReleaseEntry(unittest.TestCase):
         wr.ROOT = self.old_root
         shutil.rmtree(self.root)
 
-    def make_archive(self, corrupt=False, missing=False, sums=True, duplicate=False):
+    def make_archive(self, corrupt=False, missing=False, sums=True, duplicate=False,
+                     extra_line=None, separator="  "):
         with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
             lines = []
             for name, data in self.files.items():
                 archive.writestr("WINWDM/" + name, data + (b"bad" if corrupt else b""))
                 if not (missing and name == "bin/Z.SYS"):
-                    lines.append(hashlib.sha256(data).hexdigest() + "  " + name)
+                    lines.append(hashlib.sha256(data).hexdigest() + separator + name)
             archive.writestr("WINWDM/bin/empty/", b"")
             if sums:
                 if duplicate:
                     lines.append(lines[0])
+                if extra_line is not None:
+                    lines.append(extra_line)
                 archive.writestr("WINWDM/SHA256SUMS", "\n".join(lines) + "\n")
 
     def run_main(self, *args):
@@ -78,6 +81,7 @@ class WriteReleaseEntry(unittest.TestCase):
         self.assertNotIn(b"\r", rest)
 
     def test_entry_bytes_and_hashes(self):
+        self.make_archive(extra_line="0" * 64 + "  LICENSE.txt")
         before = self.archive.read_bytes()
         code, err = self.run_main()
         self.assertEqual(code, 0, err)
@@ -116,6 +120,30 @@ class WriteReleaseEntry(unittest.TestCase):
         code, err = self.run_main()
         self.assertEqual(code, 1)
         self.assertIn("bin/Z.SYS", err)
+        self.assertFalse(self.out.exists())
+
+    def test_checksum_without_bin_member(self):
+        self.make_archive(extra_line="0" * 64 + "  bin/MISSING.SYS")
+        code, err = self.run_main("--index")
+        self.assertEqual(code, 1)
+        self.assertIn("missing archive member: bin/MISSING.SYS", err)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.index.read_bytes(), self.original_index)
+
+    def test_binary_marker_checksum_line(self):
+        self.make_archive(separator=" *")
+        code, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("invalid SHA256SUMS line", err)
+        self.assertFalse(self.out.exists())
+
+    def test_duplicate_archive_member(self):
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            with self.assertWarnsRegex(UserWarning, "Duplicate name"):
+                archive.writestr("WINWDM/bin/Z.SYS", self.files["bin/Z.SYS"])
+        code, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate archive member", err)
         self.assertFalse(self.out.exists())
 
     def test_missing_checksum_member(self):

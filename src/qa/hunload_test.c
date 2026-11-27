@@ -377,7 +377,13 @@ static void removalAndRundown(void)
     WhUnloadSnapshot(&r, &b);
     CHECK(!WhUnloadClaim(&s, 1, 1, &b));
     r.ReferencesUnknown = 0;
-    r.IrpsUnknown = 1;                     /* pending completion may still execute */
+    /* The timed waiter can leave before dispatch and completion finish. */
+    WhUnloadHold(&r.PendingIrps, &r.IrpsUnknown);
+    WhUnloadSnapshot(&r, &b);
+    CHECK(b.PendingIrps && !WhUnloadClaim(&s, 1, 1, &b));
+    r.IrpsUnknown = 1;                     /* completion may still return to the driver */
+    WhUnloadDrop(&r.PendingIrps, &r.IrpsUnknown);
+    CHECK(!r.PendingIrps);
     WhUnloadSnapshot(&r, &b);
     CHECK(!WhUnloadClaim(&s, 1, 1, &b));
     r.IrpsUnknown = 0;

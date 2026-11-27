@@ -44,6 +44,10 @@ build/hlog_test: qa/hlog_test.c host/hlog.c | build
 build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 
+CHECK_TESTS += build/hshutdown_test
+build/hshutdown_test: qa/hshutdown_test.c host/hshutdown.h host/htree.c host/htree.h include/wkvercap.h include/wkpcipub.h kernel/wkcc.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
 # The affinity pure pieces of design record 0045.
 build/haffinity_test: qa/haffinity_test.c host/haffinity.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
@@ -78,3 +82,7 @@ build/hmsihlpr_test: qa/hmsihlpr_test.c host/hmsihlpr.h kernel/wkcc.h | build
 # The hosted unload policy (design record 0047).
 build/hunload_test: qa/hunload_test.c host/hunload.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
+
+CHECK_TESTS += build/hfsdpure_test
+build/hfsdpure_test: qa/hfsdpure_test.c host/hfsdpure.h qa/vmm_hio_host/ntddk.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
