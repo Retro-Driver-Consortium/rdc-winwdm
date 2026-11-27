@@ -17,6 +17,11 @@ static PVOID resolve(const char *name)
     return WhResolveImport("ntoskrnl.exe", name);
 }
 
+PVOID NTAPI WhMsiHostedRoutine(PUNICODE_STRING name)
+{
+    return WhMsiHostedLookup(name->Buffer, name->Length, resolve);
+}
+
 PVOID NTAPI WhMsiFindRoutine(PUNICODE_STRING name)
 {
     /* The loader reader may touch pageable export data. Do not even read
@@ -56,6 +61,11 @@ NTSTATUS WhMsiCreate(PDRIVER_OBJECT driver)
     NTSTATUS status;
     RtlInitUnicodeString(&name, WK_MSIHLPR_DEVICE_NAME);
     status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &helper);
+    if (WhMsiSkipCreate((unsigned int)status)) {
+        helper = NULL;
+        WhLog("host: Msi4Hlpr already exists; skipping helper device\n");
+        return STATUS_SUCCESS;
+    }
     return status;
 }
 
@@ -63,7 +73,7 @@ NTSTATUS WhMsiCreate(PDRIVER_OBJECT driver)
  * retain a pointer into an image whose DriverEntry then fails. */
 VOID WhMsiReady(VOID)
 {
-    helper->Flags &= ~DO_DEVICE_INITIALIZING;
+    if (helper) helper->Flags &= ~DO_DEVICE_INITIALIZING;
 }
 
 /* Startup rollback only. Clients retain code pointers after closing the

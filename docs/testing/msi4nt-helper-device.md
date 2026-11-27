@@ -16,7 +16,7 @@ gcc -std=c11 -Wall -Wextra -Werror -O2 src/qa/hmsihlpr_test.c -o src/build/hmsih
 src/build/hmsihlpr_test.exe
 ```
 
-Observed: `hmsihlpr: 168 checks, 0 failures`.
+Observed: `hmsihlpr: 250 checks, 0 failures`.
 
 The shared pure query/dispatch and Unicode lookup core was executed.
 It covers every query rejection class, unchanged buffer and zero bytes
@@ -26,7 +26,14 @@ resolver pointer, host/system table entries and unknown names. The fake
 IRQL supplies PASSIVE_LEVEL and DISPATCH_LEVEL queries, PASSIVE_LEVEL
 lookup success and elevated lookup refusal before the fake export table
 is called. No real IRP dispatch, device creation or kernel export table
-was exercised by this test. The native executable has 64-bit pointers;
+was exercised by this test. Separate hosted lookup tests cover the old
+MaximumLength tolerance, counted trailing and embedded NULs, odd lengths,
+byte casts, empty input and truncation to 63 characters, alongside strict
+helper rejection. The pure creation decision skips name collisions and
+rejects success and other failure statuses as skip candidates.
+The affinity test was also compiled with the same flags and run:
+`haffinity_test` passed all 60 checks.
+The native executable has 64-bit pointers;
 a separate GCC `-m32` compile-only check of hmsihlpr.h passed the
 16-byte query and 20-byte x86 reply assertions. The production adapter
 still awaits the kernel build. The changed build_msvc.py passed a Python
@@ -36,7 +43,8 @@ AST syntax parse.
 
 `python scripts/check-text.py` and `python scripts/check-lists.py` pass.
 The latter reads the roadmap with fragments gathered in memory; the
-shared roadmap file is not edited. The draft questions remain open.
+shared roadmap file is not edited. Question 538 records the implemented
+collision policy; questions 539 and 540 remain open.
 
 No new external routine is called by the adapter: IoCreateDevice,
 IoDeleteDevice, IoCompleteRequest, RtlInitUnicodeString and
@@ -48,7 +56,8 @@ imports is owed with that build.
 ## Owed readings
 
 The MSVC build with warnings fatal, import verification, startup failure
-and name collision rollback, actual dispatch at both IRQLs, and all NT
+and name collision skip, publication after level setup, actual dispatch
+at both IRQLs, and all NT
 3.1, 3.5, 3.51 and 4.0 guest rows of design record 0046, section 7 remain
 owed. In each guest no separate MSI4HLPR.SYS is installed. Read the
 callable reply, compare lookup with hosted imports, unknown NULL, MSI

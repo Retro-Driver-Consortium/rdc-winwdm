@@ -593,7 +593,7 @@ static PVOID NTAPI mmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, 
 
 static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
-    return WhMsiFindRoutine(name);
+    return WhMsiHostedRoutine(name);
 }
 
 static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR message)

@@ -530,7 +530,6 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = WhCreateBusDriver(hostDispatch);
     if (!NT_SUCCESS(status)) { WhMsiDelete(); IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
     /* Nothing below fails the host's load. */
-    WhMsiReady();
     WhTickInit();
     WhBusInit();
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
@@ -540,9 +539,14 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
-    if (!NT_SUCCESS(status)) return STATUS_SUCCESS;
+    if (!NT_SUCCESS(status)) {
+        /* No settings can be read; the initialized default tables apply. */
+        WhMsiReady();
+        return STATUS_SUCCESS;
+    }
     deleteTree(root, L"Interfaces");
     WhLevelBegin(root);
+    WhMsiReady();
     if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
         for (index = 0;; ++index) {
             UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];

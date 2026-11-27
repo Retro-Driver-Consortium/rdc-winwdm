@@ -9,6 +9,7 @@
 
 static int checks, failures, calls;
 static unsigned int irql;
+static char lastName[64];
 static int hostRoutine, systemRoutine;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -23,6 +24,7 @@ static void *table(const char *name)
     };
     unsigned int i;
     ++calls;
+    strcpy(lastName, name);
     for (i = 0; exports[i].Name; ++i)
         if (!strcmp(name, exports[i].Name)) return exports[i].Address;
     return NULL;
@@ -150,9 +152,45 @@ static void names(void)
     }
     CHECK(calls == before);
 }
+/* Hosted lookup deliberately keeps the old fallback's tolerance. */
+static void hostedNames(void)
+{
+    unsigned short wide[80];
+    const char *name = "KeQuerySystemTime";
+    unsigned long i, n = (unsigned long)strlen(name);
+    for (i = 0; i < n; ++i) wide[i] = (unsigned char)name[i];
+    wide[n] = 0;
+    CHECK(WhMsiHostedLookup(wide, n * 2, table) == &systemRoutine);
+    /* MaximumLength is not an input to the hosted conversion. */
+    CHECK(WhMsiLookup(wide, n * 2, 0, 0, table) == NULL);
+    CHECK(WhMsiHostedLookup(wide, (n + 1) * 2, table) == &systemRoutine);
+    CHECK(WhMsiLookup(wide, (n + 1) * 2, (n + 1) * 2, 0, table) == NULL);
+    CHECK(WhMsiHostedLookup(wide, n * 2 + 1, table) == &systemRoutine);
+    CHECK(WhMsiLookup(wide, n * 2 + 1, n * 2 + 1, 0, table) == NULL);
+    wide[n + 1] = 'x';
+    CHECK(WhMsiHostedLookup(wide, (n + 2) * 2, table) == &systemRoutine);
+    CHECK(WhMsiLookup(wide, (n + 2) * 2, (n + 2) * 2, 0, table) == NULL);
+    wide[0] |= 0x100;
+    CHECK(WhMsiHostedLookup(wide, n * 2, table) == &systemRoutine);
+    CHECK(WhMsiLookup(wide, n * 2, n * 2, 0, table) == NULL);
+    CHECK(WhMsiHostedLookup(wide, 0, table) == NULL);
+    CHECK(lastName[0] == 0);
+    for (i = 0; i < 80; ++i) wide[i] = 'x';
+    CHECK(WhMsiHostedLookup(wide, sizeof(wide), table) == NULL);
+    CHECK(strlen(lastName) == 63);
+    for (i = 0; i < 63; ++i) CHECK(lastName[i] == 'x');
+    CHECK(WhMsiLookup(wide, sizeof(wide), sizeof(wide), 0, table) == NULL);
+}
+static void creation(void)
+{
+    CHECK(WhMsiSkipCreate(0xC0000035U)); /* STATUS_OBJECT_NAME_COLLISION */
+    CHECK(!WhMsiSkipCreate(0));
+    CHECK(!WhMsiSkipCreate(0xC000009AU)); /* STATUS_INSUFFICIENT_RESOURCES */
+    CHECK(!WhMsiSkipCreate(0xC0000022U)); /* STATUS_ACCESS_DENIED */
+}
 int main(void)
 {
-    queries(); names();
+    queries(); names(); hostedNames(); creation();
     printf("hmsihlpr: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

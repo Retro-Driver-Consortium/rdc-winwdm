@@ -2,16 +2,19 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: **proposed**. Questions 538 to 540 remain open. The implementation
-is a draft for agreement, as requested; no agreement is claimed.
+Status: **proposed**. An independent review is to agree this record.
+Question 538 records the implemented collision policy; questions 539 and
+540 remain open.
 
 ## 1. What changes
 
-WDMHOST.SYS creates \Device\Msi4Hlpr before any hosted entry runs.
-It answers msi4nt's MSI4HLPR protocol itself, with no extra installed
+WDMHOST.SYS creates \Device\Msi4Hlpr before any hosted entry runs,
+unless the name already exists; then it logs through WhLog, skips its
+helper device and continues loading. It answers msi4nt's MSI4HLPR protocol itself, with no extra installed
 helper. New hmsihlpr.c/.h hold the adapter and pure validation and name
 conversion. The host build includes the new source. Its existing
-MmGetSystemRoutineAddress fallback uses the same Unicode adapter.
+MmGetSystemRoutineAddress fallback uses a separate tolerant Unicode
+adapter, preserving its previous conversion.
 
 ## 2. What stays
 
@@ -66,6 +69,11 @@ nonpaged adapter code does not make that reader safe at DISPATCH_LEVEL.
 Names are counted UTF-16, case-sensitive ASCII export names: reject NULL,
 empty, odd length, Length beyond MaximumLength, embedded NUL, non-ASCII
 or names of WH_MAX_NAME characters or more, without truncation.
+These strict checks apply to the helper's WhMsiFindRoutine only. The
+hosted MmGetSystemRoutineAddress fallback ignores MaximumLength, accepts
+a counted trailing NUL and truncates to WH_MAX_NAME minus one characters,
+as before. It also keeps the old byte casts, embedded NUL handling and
+rounding down of odd byte lengths; it gains no new IRQL rejection.
 
 ## 5. Lifetime and unload
 
@@ -73,19 +81,25 @@ The host has no DriverUnload callback and remains resident while its
 hosted images can retain pointers. Keep it that way: a file reference
 protects only a query, not the returned function or resolved host code.
 An unloadable helper with no pointer lifetime protocol would be unsafe.
-Helper creation failure fails host startup. If the next startup step
-fails, delete the helper and control devices and stop the notice thread.
+STATUS_OBJECT_NAME_COLLISION from IoCreateDevice is logged through
+WhLog and treated as a skipped helper: host startup continues without
+owning or changing the existing device. Other helper creation failures
+fail host startup. If the next startup step fails, delete any helper we
+created and the control device and stop the notice thread.
 The helper stays DO_DEVICE_INITIALIZING until the last fallible startup
-step has succeeded, before any hosted entry runs, so no resolver is
-published from a host that can still fail startup.
+step has succeeded and WhLevelBegin has set up the level policy, before
+any hosted entry runs. If the host registry key cannot be opened, publish
+using the already initialized default tables before returning success.
+WhMsiReady does nothing when helper creation was skipped. No resolver is
+published from a host that can still fail startup or before policy setup.
 The helper has a deletion function for that rollback, not an independent
 unload path. Successful startup retains both devices for host lifetime.
 
 ## 6. Which names are answered
 
 WhMsiFindRoutine converts the counted Unicode name and delegates to
-WhResolveImport("ntoskrnl.exe", name) in hexport.c, exactly as the host's
-MmGetSystemRoutineAddress fallback does. Host overrides win where that
+WhResolveImport("ntoskrnl.exe", name) in hexport.c, as the host's
+MmGetSystemRoutineAddress fallback does after its separate conversion. Host overrides win where that
 resolver puts them first; actual kernel/HAL exports win where it puts
 them first; hkernel.c, hkernel2.c, hkernel3.c and the remaining fallback
 tables supply missing names. The HAL bus-data wrappers, processor and
@@ -100,7 +114,10 @@ both input length directions, NULL storage, caller mode, short output,
 size, reserved, magic, version, rejection precedence and unchanged
 buffers/zero bytes; exact and excess output capacity, reply fields and
 callable resolver; create/close and unsupported majors/codes; counted,
-invalid and unknown names; PASSIVE and DISPATCH cases with a fake.
+invalid and unknown names; PASSIVE and DISPATCH cases with a fake;
+strict helper versus tolerant hosted conversion, including trailing NUL,
+MaximumLength, odd lengths, byte casts and truncation; the pure creation
+decision skips STATUS_OBJECT_NAME_COLLISION but not other failures.
 Compile it under CHECK_TESTS using the host compiler with warnings fatal.
 Run text and gathered-list checks. The MSVC kernel build and binary import
 verification remain owed. docs/testing/msi4nt-helper-device.md records
@@ -112,6 +129,7 @@ startup rollback; verify no host unload while pointers can remain.
 
 ## 8. Questions
 
-Open questions 538 to 540 in fragments/wwrel/docs/roadmap.md cover name
-collision, lookup IRQL and host lifetime. Recommended options guide this
-draft and are not maintainer decisions.
+Question 538 in fragments/wwrel/docs/roadmap.md records that name
+collisions now skip the helper and keep the host loading. Open questions
+539 and 540 cover lookup IRQL and host lifetime. Their recommended
+options are not maintainer decisions.

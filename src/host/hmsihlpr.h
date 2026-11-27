@@ -62,7 +62,26 @@ static __inline unsigned int WhMsiRequest(unsigned int major, unsigned long code
     return WhMsiQuery(buffer, input, output, kernel, find, bytes);
 }
 
+/* A name already owned by another provider is not a host load failure. */
+static __inline int WhMsiSkipCreate(unsigned int status)
+{
+    return status == 0xC0000035U; /* STATUS_OBJECT_NAME_COLLISION */
+}
+
 typedef void *(*WK_MSIHLPR_RESOLVE)(const char *name);
+/* Preserve hkernel.c's hosted fallback conversion, including byte casts,
+ * odd byte lengths, embedded NULs and truncation. MaximumLength was unused.
+ * A trailing NUL in the counted input is stripped by the C string result. */
+static __inline void *WhMsiHostedLookup(const unsigned short *name, unsigned long length,
+    WK_MSIHLPR_RESOLVE resolve)
+{
+    char text[64]; /* WH_MAX_NAME, held by the system adapter. */
+    unsigned long i;
+    for (i = 0; i < length / 2u && i + 1 < sizeof(text); ++i) text[i] = (char)name[i];
+    text[i] = 0;
+    return resolve(text);
+}
+
 /* No truncation or lossy Unicode conversion can alias another export.
  * IRQL is tested by the caller before reading the descriptor itself. */
 static __inline void *WhMsiLookup(const unsigned short *name, unsigned long length,
@@ -87,5 +106,6 @@ VOID WhMsiReady(VOID);
 BOOLEAN WhMsiDevice(PDEVICE_OBJECT device);
 NTSTATUS WhMsiDispatch(PIRP irp);
 PVOID NTAPI WhMsiFindRoutine(PUNICODE_STRING name);
+PVOID NTAPI WhMsiHostedRoutine(PUNICODE_STRING name);
 #endif
 #endif
