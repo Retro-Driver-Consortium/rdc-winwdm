@@ -40,6 +40,13 @@ wkndis-check: build/wkndis_test
 build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h include/wkvercap.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Indis $(filter %.c,$^) -o $@
 
+# The NT miniport translator's registration (design record 0030, section 3.7):
+# ndis/wkn3mini.c's DriverEntry over fakes of the system's NDIS names; no
+# interrupt handler may be given while no interrupt is registered.
+CHECK_TESTS += build/wkn3mini_test
+build/wkn3mini_test: qa/wkn3mini_test.c ndis/wkn3mini.c ndis/wkntrnt.h ndis/wkntr.h ndis/wkntrabi.h ndis/wkndisabi.h ndis/wkndisif.h qa/wkndis_host/ntddk.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkndis_host -Indis -Iqa $(filter %.c,$^) -o $@
+
 # The NT translators (design record 0030, section 3.7): the shared part
 # ndis/wkntr.c and the NT 3.1 translator's image copy ndis/wknimage.c, with
 # their host test; WKNDIS3.SYS (NT 3.50 to 4.0) and WKNDIS31.SYS (NT 3.1)

@@ -115,3 +115,9 @@ Altered copies of `src/ndis/wkntr.c`, each outside the tree, built with the tree
 | the rest of a share never given (the earlier copy of section 2, read again) | withdraw-return, and stop-race, where the run ended |
 
 Not read: whether the systems' NDIS runs a serialized miniport's timer during its initialization; the start no longer rests on it.
+
+## Registration without interrupt handlers
+
+On NT 4.0 (an emulator reading of a guest, single), the network set-up's start of the network stopped the system with STOP 0xA in `NDIS.SYS` with `WKNDIS3.SYS` on the stack: `NDIS.SYS` runs `KeSynchronizeExecution` on the miniport block's interrupt object, which is NULL for a miniport that never called `NdisMRegisterInterrupt`, for each non-NULL disable and enable handler, because `wkn3mini.c` had registered all four interrupt handlers as no-ops. The four are now left NULL in `wkn3mini.c` and `wkn95.c` (record 0030, section 3.7); `wkn51.c` already wraps a handler only when the hosted miniport supplied it.
+
+`src/qa/wkn3mini_test.c` builds `wkn3mini.c`'s `DriverEntry` for the build host over fakes of the system's NDIS names and fails when the characteristics it registers carry a disable, enable, handle-interrupt or ISR handler while no interrupt has been registered; against the code before the change it failed four checks. `wkn95_test`'s registration check holds the same for the Windows 95 build. That the system then runs on NT 4.0 is not read here.

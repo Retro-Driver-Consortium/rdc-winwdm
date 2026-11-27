@@ -690,16 +690,6 @@ static W95STATUS W95API mpTransfer(WKN_PACKET *packet, unsigned *transferred, vo
 /* The host watches the miniport for hangs and resets it (record 0030,
  * section 3.4): never one here. */
 static W95BOOL W95API mpCheckForHang(void *context) { (void)context; return 0; }
-/* No interrupt is registered: these are never called. */
-static void W95API mpInterruptOff(void *context) { (void)context; }
-static void W95API mpInterruptOn(void *context) { (void)context; }
-static void W95API mpHandleInterrupt(void *context) { (void)context; }
-static void W95API mpIsr(W95BOOL *recognized, W95BOOL *queue, void *context)
-{
-    (void)context;
-    *recognized = 0;
-    *queue = 0;
-}
 static W95STATUS W95API mpReconfigure(W95STATUS *openError, void *context, W95HANDLE wrapperContext)
 {
     (void)context; (void)wrapperContext;
@@ -716,12 +706,12 @@ unsigned long W95API DriverEntry(void *driver, void *registryPath)
     c.MajorNdisVersion = 3;
     c.MinorNdisVersion = 0;
     c.CheckForHangHandler = (void *)mpCheckForHang;
-    c.DisableInterruptHandler = (void *)mpInterruptOff;
-    c.EnableInterruptHandler = (void *)mpInterruptOn;
+    /* No interrupt is registered, so the four interrupt handlers stay NULL:
+     * an NDIS that finds a Disable or Enable handler synchronizes it with
+     * the miniport's interrupt object, which does not exist (record 0030,
+     * section 3.7). */
     c.HaltHandler = (void *)mpHalt;
-    c.HandleInterruptHandler = (void *)mpHandleInterrupt;
     c.InitializeHandler = (void *)mpInitialize;
-    c.ISRHandler = (void *)mpIsr;
     c.QueryInformationHandler = (void *)mpQuery;
     c.ReconfigureHandler = (void *)mpReconfigure;
     c.ResetHandler = (void *)mpReset;
