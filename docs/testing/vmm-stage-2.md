@@ -155,7 +155,41 @@ after reenumeration was queued. Both passed with the fix and started
 the replacement after restart. The standalone PnP model passed 56
 checks.
 
-The guest readings are still owed. In the delayed-appy case, leave the
+At `3baa636`, the Windows fiber harness passed 13 isolated unplug
+cases. The two added cases covered a parent stop before appy submission
+and successful gateway removal while a descendant's native removal
+was waiting to retry. Each case failed when its corresponding driver
+guard or state clearing was removed.
+
+A Windows fiber run with the CONFIG_REMOVE case passed 970 main-path
+checks, 14 isolated unplug cases, and all seven existing shutdown cases
+from the earlier fixture point. The new case retired a devnode during
+the retry interval, then checked that the parent's owed reenumeration
+started a same-ID replacement without another removal attempt. It failed
+when the removal flag and retry deadline were left set. The main path
+used per-check tracing after the untraced fiber run timed out. The
+standard POSIX target could not start because MSYS2 make could not
+create its signal pipe and WSL denied access. The standalone PnP model
+passed 56 checks. The MSVC 6.0 VMM rebuild, all nine import checks, the
+VMM entry test, check-text and check-lists passed.
+
+The first build (`3a4ca58`) was read in two single Windows 95 OSR2 QEMU
+runs.
+
+- `wwrel3-w95-usbnet-1` (xHCI USB networking). The earlier scheduler
+  stall did not recur during the replug. The unplug reached WINWDM,
+  the old WKNDIS95 miniport halted, and the hosted adapter came back
+  with a fresh devnode. The batch was still at DOS CHOICE when the rig
+  timed out, leaving the post-replug ping and TCP/IP rebind unread.
+- `wwrel3-w95-ser-uhci-1` (UHCI FTDI serial). The guest passed 26 of
+  27 rig checks. COM3 refused an open with error 31 while the adapter
+  was away, reopened and was served again after replug, and the session
+  reached SR RUN-END. The sole miss was the rig's pending-read check.
+  Replaying the saved output with the corrected check passed all 27.
+  A write while the adapter was away, bytes received before removal,
+  and Windows shutdown were unread.
+
+The remaining guest readings are owed. In the delayed-appy case, leave the
 device installation wizard open beyond three seconds, unplug and replug
 the same device, and verify that closing the wizard lets appy remove
 the retired devnode and lets the replacement start. On Windows 95 retail

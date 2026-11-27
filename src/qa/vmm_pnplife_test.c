@@ -2062,6 +2062,33 @@ static void unplugHandleRecycled(void)
     CHECK(removeAttempts == removals && !dn(unplugChild)->Removed);
 }
 
+static void unplugConfigRemoveDuringRetry(void)
+{
+    WK_DEVNODE replacement;
+    int attempts = appyAttempts, removals = removeAttempts, enums;
+
+    appyRefuse = 1;
+    submitUnplug();
+    WkSchedPass();
+    CHECK(!appyCount && appyAttempts == attempts + 1);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1 && !dn(unplugChild)->Removed);
+    checkStaleReplug();
+
+    CHECK(config_(unplugChild, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    dn(unplugChild)->Removed = 1;
+    appyRefuse = 0;
+    enums = reenumerations;
+    clockMs += 1001;
+    drain();
+    CHECK(reenumerations == enums + 1 && appyAttempts == attempts + 2);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+
+    CHECK(!appyCount && appyAttempts == attempts + 2 && removeAttempts == removals);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1 && childOf(unplugRoot) == replacement);
+}
+
 static void unplugTree31(void)
 {
     WK_TREE local = WkTreeCm95;
@@ -2335,6 +2362,7 @@ int main(void)
     inChild(unplugStopBeforeSubmit, "with parent stop before appy submission");
     inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
     inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
+    inChild(unplugConfigRemoveDuringRetry, "with CONFIG_REMOVE during a native removal retry");
     inChild(unplugTree31, "with the Windows 3.x in-process removal branch");
     inChild(unplugWhileGateQueued, "with gateway removal and surprise removal overlapping");
     inChild(unplugBeforeGateSuccess, "with gateway removal during a native removal retry");

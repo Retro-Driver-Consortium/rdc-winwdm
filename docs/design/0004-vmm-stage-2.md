@@ -202,7 +202,13 @@ For an orderly CONFIG_REMOVE initiated by
 CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
 stacks. The Windows 95 DDK INC32/CONFIGMG.H describes CONFIG_REMOVE as a
 notification for each node up the branch. CONFIGMG's synchronous callback
-therefore needs only to wait for WDM stack removal.
+therefore needs only to wait for WDM stack removal. When CONFIG_REMOVE
+retires a handle after surprise teardown, it clears the removal debt
+and lets any already owed parent reenumeration proceed. This orderly
+notification does not itself request a parent reenumeration. If a
+surviving parent has no outstanding request and its enumerator skipped a
+same-ID replacement while the old handle was still owed, a later bus
+change can request enumeration again.
 
 Shutdown stops publication of native work. A callback delivered after
 shutdown does no native work. A call already running keeps its slot
@@ -218,9 +224,13 @@ The host PnP life test models inline and deferred delivery, submission
 refusal, transient removal failure, a recycled handle, gateway overlap,
 callback re-entry, ordinary PnP progress while delivery is delayed,
 same-ID replug and shutdown before delivery and during a native call.
-It checks parent stop and restart both before child removal completes
-and after parent reenumeration is queued. It also exercises the Windows
-3.x in-process removal branch.
+It checks parent stop and restart before appy submission, before child
+removal completes, and after parent reenumeration is queued. It checks
+that CONFIG_REMOVE during a native removal retry lets the parent's owed
+reenumeration proceed without retrying child removal, and that a
+successful gateway removal clears a descendant's retry when CONFIGMG
+omits the child's handler. It also exercises the Windows 3.x in-process
+removal branch.
 
 Guest confirmation is owed on Windows 95 OSR2 and retail, and on Windows
 98 and Me when exercising the WINWDM CONFIGMG backend. Trace submission
