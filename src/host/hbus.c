@@ -1,5 +1,5 @@
 /* The host's device tree (design record 0003): bus relations, child
- * enumeration, filters, removal and restart for hosted stacks.
+ * enumeration, filters, removal, restart and shutdown for hosted stacks.
  *
  * NT 3.1 - 4.0 have no Plug and Play manager, so WDMHOST.SYS is one for the
  * stacks it hosts, in the manner of Windows 2000's: a stack that reports
@@ -24,6 +24,7 @@
 #include "host.h"
 #include "hdevqueue.h"
 #include "htree.h"
+#include "hshutdown.h"
 #include "hpure.h"
 #include "hrundown.h"
 #include "../kernel/wdmsvc.h"
@@ -1256,6 +1257,64 @@ NTSTATUS WhNodeRescan(ULONG number)
     WhPnpRun();
     WhPnpUnlock();
     return status;
+}
+
+/* --------------------------------------------------------------- shutdown */
+
+static void *shutdownNext(void *node) { return ((WH_NODE *)node)->NextAll; }
+static unsigned char *shutdownProtected(void *node) { return &((WH_NODE *)node)->ShutdownProtected; }
+
+static int shutdownStorage(void *node)
+{
+    WH_NODE *n = node;
+    PDEVICE_OBJECT d;
+    KIRQL old;
+    int storage = 0;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (d = n->Pdo; d; d = d->AttachedDevice) {
+        if (d->DeviceType == FILE_DEVICE_MASS_STORAGE || d->DeviceType == FILE_DEVICE_DISK ||
+            d->DeviceType == FILE_DEVICE_CD_ROM || d->DeviceType == FILE_DEVICE_TAPE) {
+            storage = 1;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return storage;
+}
+
+static int shutdownPower(void *context, void *node)
+{
+    WH_NODE *n = node;
+    ULONG *count = context;
+    POWER_STATE s;
+    NTSTATUS status;
+    if (n->State != WH_NODE_STARTED) return 1;
+    s.SystemState = PowerSystemShutdown;
+    status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
+    WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
+    ++*count;
+    /* A stack without a power handler is finished. A timed-out stack
+     * can still need its ancestors, even though STATUS_TIMEOUT is positive. */
+    return (NT_SUCCESS(status) && status != STATUS_TIMEOUT && status != STATUS_PENDING) ||
+           status == STATUS_NOT_SUPPORTED || status == STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static const WH_SHUTDOWN_OPS shutdownOps = {
+    shutdownNext, shutdownStorage, shutdownProtected, shutdownPower
+};
+
+void WhShutdownNonStorage(void)
+{
+    LARGE_INTEGER wait;
+    ULONG count = 0;
+    wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
+    if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait) != STATUS_SUCCESS) {
+        WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
+        return;
+    }
+    WhShutdownOrder(&treeOps, &shutdownOps, allNodes, &count);
+    WhLog("host: shutdown: %u stack(s) given shutdown power\n", count);
+    KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
 }
 
 /* ------------------------------------------------------------ the tree as text */

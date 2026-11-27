@@ -98,7 +98,13 @@ def check(src=SRC):
     assert "beginShutdown();" in body(pnp, "WkPnpShutdown")
     assert "WkSchedShutdown(pnpThreadObject);" in body(pnp, "shutdownAll")
     host = (src / "host/hmain.c").read_text()
-    assert "WhShutdownEvents();" in body(host, "shutdownEarly")
+    early = body(host, "shutdownEarly")
+    assert early.index("WhShutdownEvents();") < early.index("WhShutdownNonStorage();") < early.index("saveLog();")
+    bus = (src / "host/hbus.c").read_text()
+    walk = body(bus, "WhShutdownNonStorage")
+    assert "WhShutdownOrder(&treeOps, &shutdownOps, allNodes, &count);" in walk
+    assert re.search(r"shutdownOps\s*=\s*\{\s*shutdownNext, shutdownStorage, shutdownProtected, shutdownPower\s*\}", bus)
+    assert bus.count("WhSendPowerTimed(") == body(bus, "shutdownPower").count("WhSendPowerTimed(") == 1
     dispatch = body(host, "controlDispatch").split("IRP_MJ_SHUTDOWN", 1)[1]
     assert re.search(r"WhClaimShutdownNotice\(&shutdownClaimed\)\s*&&\s*inSystem\(shutdownEarly,", dispatch)
     assert "WhRuntimeAvailable()" in body((src / "host/hexport.c").read_text(), "WhResolveImport")

@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed by independent design review under the maintainers' blanket decision. Roadmap questions 541 to 543 and 550 to 551 are open.
+**Status:** proposed, pending independent re-review. Roadmap questions 541 to 543 and 550 to 551 are open.
+
+**Changes:** record 0003 section 3.6 (the NT shutdown walk), record 0038 section 4 (the NT shutdown sentence), and record 0043 section 3.2 (which NT stacks receive shutdown power).
 
 ## 1. Diagnosis
 
@@ -20,14 +22,60 @@ The same kernel export directories, including NT 4.0 SP6a UP and MP, carry `IoRe
 
 ## 3. Caller and rule
 
-On NT 3.1 to 4.0 there is no verified caller for a separate hosted controller power pass. Leave the hosted transport available through native storage shutdown and platform reset. The ordinary WDMHOST control-device dispatch still schedules the existing shutdown event signaling and saved log, once. Claim that work atomically before scheduling it, so a duplicate notice cannot queue a second worker even when the first is still running or its caller has timed out.
+The ordinary WDMHOST control-device notice claims its work atomically before
+queueing the worker. The worker signals shutdown events, runs a targeted power
+pass and saves the log. The caller waits at most 120 seconds. A second notice
+cannot queue another worker after that wait expires.
 
-The native shutdown and flush path stays in charge of storage I/O. WDMHOST sends no synthetic shutdown or shutdown power IRPs to the hosted stacks and does no controller firmware hand-back on this path. Remove the orphaned power pass. A disk that stops answering can leave I/O outstanding, so a timeout supplies no permission to stop its transport. No import or fallback resolver is added.
+A node is a storage node if an object in its attached stack, including the PDO,
+has device type `FILE_DEVICE_MASS_STORAGE`, `FILE_DEVICE_DISK`,
+`FILE_DEVICE_CD_ROM` or `FILE_DEVICE_TAPE` (Windows 2000 DDK's
+`inc/ddk/ntddk.h` DeviceType declaration and type definitions). The attached
+front end in `rdc-usb-class-drivers` at the commit in section 1 creates a
+`FILE_DEVICE_MASS_STORAGE` FDO in `src/basic/storage/rdcumswd.c`. Its separate
+native SCSI port uses `FILE_DEVICE_CONTROLLER` in `rdcumsnp.c`; a controller
+device type alone says nothing about whether the controller carries storage.
+Protect each storage node, every ancestor on which it depends, and every
+descendant below the storage node. A storage node's siblings are eligible.
+In particular, a NIC sharing a controller with a disk is told and their
+controller stays live. A NIC and controller in a storage-free tree are both
+told, NIC first.
 
-Any future host-generated controller power pass requires independent evidence of a post-flush caller and a dispatch path safe at that point. Firmware hand-back on restart remains a guest reading.
+For each eligible started node, send a system `IRP_MJ_POWER` /
+`IRP_MN_SET_POWER` for `PowerSystemShutdown` with `PowerActionShutdown`,
+children first, with the existing 10-second per-request bound. WKNDIS
+uses it to call the miniport shutdown handler as in record 0043 section 3.2.
+If a request fails or goes unanswered, keep its ancestors available and
+continue through independent branches. A driver with no power handler
+counts as finished. The pass is skipped if it cannot take the PnP lock in
+10 seconds. The native file system and disk class retain their own shutdown
+and flush path. The NT host adds no synthetic storage shutdown, controller
+firmware hand-back, import or fallback resolver.
+
+No supported NT 3.1 to 4.0 host exposes a reachable post-phase-1 caller, so
+there is no cheap point after the flush to stop the controller schedule,
+disable bus mastering or mask its interrupts. Keeping the storage transport
+live through the HAL reset on restart can leave in-flight bus-master DMA
+writing memory across reset and BIOS POST, and interrupts can arrive after
+the HAL resets. The proposal accepts that exposure pending a real-machine
+restart reading. It relies on successful native flush leaving the storage
+work quiescent and on restart firmware retaking the controller. Neither
+guarantees containment of outstanding DMA or interrupts. Record 0038's
+containment at the reachable Windows 95 exit is unaffected.
 
 ## 4. Tests
 
-Run the host test for the ordinary notice's one-shot decision, including a repeated notice while work is outstanding and after the first caller has timed out. Verify the legacy notification path has no controller stop after either completed or unanswered storage work. The once-only late-power cases require a post-flush caller and do not apply to the legacy fallback.
+Run the host test for the one-shot claim predicate and fake dispatch through
+the production shutdown walk. Check mixed storage and NIC branches,
+storage-free controllers, nested hubs, descendants of a storage node, and
+ancestor protection after an unanswered request. The source entry check
+verifies that the ordinary dispatch claims the work before queueing it.
 
-For the guest reading, repeat the two-start write on an NT 4.0 UHCI USB system disk and verify the file contents after reboot. Read the shutdown trace for native disk-class flush and continued controller service. Repeat on NT 3.1, 3.5 and 3.51 and exercise restart with firmware hand-back omitted.
+For the guest reading, repeat the two-start write on an NT 4.0 UHCI USB
+system disk and verify the file contents after reboot. Read the shutdown
+trace for native disk-class flush and continued controller service. Repeat on
+NT 3.1, 3.5 and 3.51. Task 6.10-R owes a reading of the miniport shutdown
+handler, including a NIC on a controller shared with storage. A real-machine
+warm restart from hosted USB storage is also owed. Check firmware retake
+without host hand-back through HAL reset and BIOS POST, including residual
+DMA or interrupts and the contents of the rebooted disk.

@@ -115,7 +115,7 @@ static NTSTATUS shutdownEarly(ULONG unused)
 {
     (void)unused;
     WhShutdownEvents();
-    WhLog("host: early shutdown: hosted stacks left available for disk flush\n");
+    WhShutdownNonStorage();
     saveLog();
     return STATUS_SUCCESS;
 }
