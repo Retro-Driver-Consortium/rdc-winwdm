@@ -527,6 +527,21 @@ def supplement2000_source(text):
         if ok_label not in after or after[after.index(ok_label) + 1:][:1] != ['StrCpy $Wdm120Held "1"']:
             faults.append("the uninstaller does not record that it holds the kit's mark")
         whole = 'DeleteRegKey HKLM "${ARP}"'
+        # The record's two values removed under the mark once the stubs are
+        # confirmed gone, the removal checked and its failure stopping the
+        # uninstall, so that the record never outlives the stubs unnoticed.
+        code = [x for x in after if x and not x.startswith(';')]
+        gone = ['ClearErrors', 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"',
+                'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"', 'IfErrors 0 wdm120_scan_done']
+        at_gone = [k for k in range(len(code)) if code[k:k + 4] == gone]
+        block = []
+        for x in code[at_gone[0] + 4:] if at_gone else []:
+            if x.endswith(':'):
+                break
+            block.append(x)
+        if not at_gone or not code[at_gone[0] - 1].startswith('IfFileExists "$SYSDIR\\drivers\\WKW120.SYS"') or \
+                not any(x == 'Abort' or x.startswith('Abort ') for x in block):
+            faults.append("the uninstaller does not remove and check the record once the stubs are gone")
         if unmark in body[:max(body.find(whole), 0)]:
             faults.append("the uninstaller gives back the kit's mark before it removes the record")
         ends = [x.strip() for x in body[body.find('wdm120_scan_done:'):].split("\n")]

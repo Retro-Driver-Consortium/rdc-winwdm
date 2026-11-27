@@ -282,6 +282,13 @@ class Supplement2000(unittest.TestCase):
         self.assertIn("a stopped uninstall does not give back the kit's mark", cn.supplement2000_source(
             text.replace('Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    DeleteRegKey HKLM "${W120MARK}"\n',
                          'Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    Nop\n')))
+        # The record's removal after the stubs: gone, unchecked, or not stopping.
+        for old, new in (('    DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n    IfErrors 0 wdm120_scan_done\n', '    IfErrors 0 wdm120_scan_done\n'),
+                         ('    IfErrors 0 wdm120_scan_done\n', '    Goto wdm120_scan_done\n'),
+                         ('      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 stubs were deleted, but the kit\'s record of them could not be removed, so the kit was kept. Remove the kit again." /SD IDOK\n      SetErrorLevel 2\n      Abort\n', '')):
+            self.assertIn(old, text)
+            self.assertIn("the uninstaller does not remove and check the record once the stubs are gone",
+                          cn.supplement2000_source(text.replace(old, new, 1)))
         # Setup's look for the three files before its hold.
         look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'
         self.assertIn(look, text)

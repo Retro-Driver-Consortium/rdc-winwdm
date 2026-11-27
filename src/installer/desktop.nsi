@@ -962,7 +962,16 @@ Section "Uninstall"
       IfFileExists "$SYSDIR\drivers\WKW120L.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 1 0 +2 0
       IfFileExists "$SYSDIR\drivers\WKW120.SYS" wdm120_delete_kept
-    Goto wdm120_scan_done
+    ; The stubs gone, their record goes, still under the mark and while
+    ; HOSTCTL and the uninstaller remain: a record that cannot be removed
+    ; keeps the kit, and removing it again finds the stubs gone and finishes.
+    ClearErrors
+    DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+    DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
+    IfErrors 0 wdm120_scan_done
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 stubs were deleted, but the kit's record of them could not be removed, so the kit was kept. Remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
     wdm120_delete_kept:
       MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement or a loader stub could not be deleted from the system's DRIVERS folder, so the kit and its record were kept. Remove the kit again after the next start." /SD IDOK
       SetErrorLevel 2

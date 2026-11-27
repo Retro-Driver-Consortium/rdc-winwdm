@@ -274,7 +274,7 @@ static void wdm120MarkCases(void)
  * only through HcWdm120Mark. At the end no driver is adopted with its stubs
  * gone, no stub is left without the record that names it, and the mark is
  * not left. */
-typedef struct { int mark, stubs, record, adopted; int step[2], held[2], done[2], read[2]; } World;
+typedef struct { int mark, stubs, record, adopted, fails; int step[2], held[2], done[2], read[2]; } World;
 
 static void uninstallStep(World *w, int who)
 {
@@ -287,7 +287,9 @@ static void uninstallStep(World *w, int who)
         if (w->read[who] && w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
         return;
     case 3: if (w->read[who]) w->stubs = 0; return;
-    case 4: w->record = 0; return;
+    case 4:   /* the record's removal; a failure stops it, the mark given back */
+        if (w->fails && who == 0) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; return; }
+        w->record = 0; return;
     default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
     }
 }
@@ -345,7 +347,8 @@ static void releaseStep(World *w, int who, int fails)
 
 /* The second party: 0 an uninstaller, 1 an adoption, 2 a release that
  * succeeds, 3 a release that fails and is rolled back, 4 and 5 setup (5
- * with a setup as the first party too). */
+ * with a setup as the first party too), 6 setup with an uninstaller whose
+ * removal of the record fails. */
 static void otherStep(World *w, int kind)
 {
     if (kind == 0) uninstallStep(w, 1);
@@ -361,7 +364,8 @@ static void wdm120Orders(int kind)
         World w;
         int i;
         memset(&w, 0, sizeof(w));
-        w.stubs = w.record = kind != 4 && kind != 5;
+        w.stubs = w.record = kind < 4;
+        w.fails = kind == 6;
         w.adopted = kind == 2 || kind == 3;
         for (i = 0; i < 12 && !(w.done[0] && w.done[1]); ++i) {
             int who = (order >> i) & 1;
@@ -380,7 +384,7 @@ static void wdm120Orders(int kind)
 static void wdm120Interleave(void)
 {
     int kind;
-    for (kind = 0; kind <= 5; ++kind) wdm120Orders(kind);
+    for (kind = 0; kind <= 6; ++kind) wdm120Orders(kind);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,
