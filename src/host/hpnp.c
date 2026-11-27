@@ -237,26 +237,45 @@ PDEVICE_OBJECT WhBottomDevice(PDEVICE_OBJECT device)
     return pdo;
 }
 
+typedef struct {
+    KEVENT Event;
+    BOOLEAN Completed;
+} WH_SYNC_IRP;
+
 static NTSTATUS NTAPI syncDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
+    WH_SYNC_IRP *sync = context;
     (void)device; (void)irp;
-    KeSetEvent((PKEVENT)context, IO_NO_INCREMENT, FALSE);
+    sync->Completed = TRUE;
+    KeSetEvent(&sync->Event, IO_NO_INCREMENT, FALSE);
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS callSync(PDEVICE_OBJECT device, PIRP irp, BOOLEAN *completed, BOOLEAN *pending)
+{
+    WH_SYNC_IRP sync;
+    WH_DRIVER *owner = WhHoldDriverIrp(device);
+    BOOLEAN waited;
+    KeInitializeEvent(&sync.Event, NotificationEvent, FALSE);
+    sync.Completed = FALSE;
+    IoSetCompletionRoutine(irp, syncDone, &sync, TRUE, TRUE, TRUE);
+    waited = (BOOLEAN)(IoCallDriver(device, irp) == STATUS_PENDING);
+    if (waited) KeWaitForSingleObject(&sync.Event, Executive, KernelMode, FALSE, NULL);
+    if (pending) *pending = waited;
+    if (completed) *completed = sync.Completed;
+    WhDropDriverIrp(owner, (BOOLEAN)(waited || !sync.Completed));
+    return irp->IoStatus.Status;
 }
 
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp)
 {
-    KEVENT event;
-    KeInitializeEvent(&event, NotificationEvent, FALSE);
-    IoSetCompletionRoutine(irp, syncDone, &event, TRUE, TRUE, TRUE);
-    if (IoCallDriver(device, irp) == STATUS_PENDING)
-        KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-    return irp->IoStatus.Status;
+    return callSync(device, irp, NULL, NULL);
 }
 
 static PDEVICE_OBJECT top(PDEVICE_OBJECT d) { while (d->AttachedDevice) d = d->AttachedDevice; return d; }
 
-NTSTATUS WhSendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information)
+static NTSTATUS sendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2,
+    ULONG_PTR *information, BOOLEAN *completed, BOOLEAN *pending)
 {
     PDEVICE_OBJECT t = top(device);
     PIRP irp = IoAllocateIrp((CCHAR)(t->StackSize + 1), FALSE);
@@ -270,10 +289,21 @@ NTSTATUS WhSendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2, U
     s->MinorFunction = minor;
     s->Parameters.Others.Argument1 = arg1;
     s->Parameters.Others.Argument2 = arg2;
-    status = WhCallSync(t, irp);
+    status = callSync(t, irp, completed, pending);
     if (information) *information = irp->IoStatus.Information;
     IoFreeIrp(irp);
     return status;
+}
+
+NTSTATUS WhSendPnp(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information)
+{
+    return sendPnp(device, minor, arg1, arg2, information, NULL, NULL);
+}
+
+NTSTATUS WhSendRemove(PDEVICE_OBJECT device, BOOLEAN *completed, BOOLEAN *pending)
+{
+    *completed = *pending = FALSE;
+    return sendPnp(device, IRP_MN_REMOVE_DEVICE, NULL, NULL, NULL, completed, pending);
 }
 
 NTSTATUS WhSendPower(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE_TYPE type, POWER_STATE state)
@@ -306,6 +336,7 @@ typedef struct {
     WORK_QUEUE_ITEM Item;
     KEVENT Event;
     PDEVICE_OBJECT Target;
+    WH_DRIVER *Owner;
     PIRP Irp;
     volatile LONG Parties;
 } WH_TIMED;
@@ -315,6 +346,8 @@ static void timedRelease(WH_TIMED *t)
     if (WK_ADD_FETCH(&t->Parties, -1) == 0) {
         IoFreeIrp(t->Irp);
         ObDereferenceObject(t->Target);
+        /* A completion on another processor can still return into the driver. */
+        WhDropDriverIrp(t->Owner, TRUE);
         WhFree(t);
     }
 }
@@ -347,6 +380,7 @@ static NTSTATUS sendTimed(PDEVICE_OBJECT target, PIRP irp, ULONG seconds, ULONG_
      * calls it. */
     ObReferenceObjectByPointer(target, 0, NULL, KernelMode);
     timed->Target = target;
+    timed->Owner = WhHoldDriverIrp(target);
     timed->Irp = irp;
     timed->Parties = 3;
     IoSetCompletionRoutine(irp, timedDone, timed, TRUE, TRUE, TRUE);
@@ -1836,11 +1870,11 @@ static WH_DRIVER *pciDriver(WH_PDO *probe)
         for (id = lists[l]; *id; id += WhWcsLen(id) + 1)
             for (d = WhDrivers; d; d = d->Next) {
                 PCWSTR p;
-                if (!d->Ready || !d->HardwareIds) continue;
+                if ((!d->Ready && !d->CanAdd) || !d->HardwareIds) continue;
                 for (p = d->HardwareIds; *p; p += WhWcsLen(p) + 1)
                     if (WhIdEqual((const WH_WCHAR *)p, (const WH_WCHAR *)id)) break;
                 if (!*p) continue;
-                if (WhDriverIsFunction(d, id) && d->Object->DriverExtension->AddDevice) return d;
+                if (WhDriverIsFunction(d, id) && d->CanAdd) return d;
                 if (!filter) filter = d;
             }
     return filter;

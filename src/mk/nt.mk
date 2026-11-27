@@ -8,7 +8,7 @@
 
 CHECK_SELFTESTS += qa/hwdm_test.py
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test build/hunload_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
@@ -78,6 +78,10 @@ build/devqueue_test: qa/devqueue_test.c kernel/devqueue.c host/hdevqueue.h kerne
 # MSI4HLPR query and Unicode lookup, design record 0046.
 build/hmsihlpr_test: qa/hmsihlpr_test.c host/hmsihlpr.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+# The hosted unload policy (design record 0047).
+build/hunload_test: qa/hunload_test.c host/hunload.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 
 CHECK_TESTS += build/hfsdpure_test
 build/hfsdpure_test: qa/hfsdpure_test.c host/hfsdpure.h qa/vmm_hio_host/ntddk.h | build
