@@ -41,7 +41,7 @@ CHECK_TESTS += build/hlog_test
 build/hlog_test: qa/hlog_test.c host/hlog.c | build
 	$(CC) -m32 -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
+build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h host/htree.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
 
 CHECK_TESTS += build/hshutdown_test

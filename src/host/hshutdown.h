@@ -14,23 +14,12 @@ static __inline int WhClaimShutdownNotice(volatile long *claimed)
     return WK_XCHG(claimed, 1) == 0;
 }
 
-/* Prefixes are lowercase ASCII. Return the first character after a match. */
-static __inline const WH_WCHAR *WhShutdownIdSuffix(const WH_WCHAR *id, const char *prefix)
-{
-    for (; *prefix; ++prefix, ++id) {
-        WH_WCHAR c = *id;
-        if (c >= 'A' && c <= 'Z') c = (WH_WCHAR)(c + ('a' - 'A'));
-        if (c != (unsigned char)*prefix) return 0;
-    }
-    return id;
-}
-
 static __inline int WhShutdownUsbStorage(const WH_WCHAR *ids)
 {
     const WH_WCHAR *suffix;
     if (!ids) return 0;
     while (*ids) {
-        suffix = WhShutdownIdSuffix(ids, "usb\\class_08");
+        suffix = WhIdSuffix(ids, "usb\\class_08");
         if (suffix && (!*suffix || *suffix == '&')) return 1;
         while (*ids++) ;
     }

@@ -60,7 +60,10 @@ For a system that starts from a disk behind a hosted driver, or that text-mode S
 | Value | Type | Who writes it | What it does |
 |---|---|---|---|
 | `BootQuietMs` | REG_DWORD | the installer of the boot case | after its start loaded drivers, and after a provider's request, the host waits until no hosted device has been added and no enumeration is pending for this long |
-| `BootWaitMs` | REG_DWORD | the same | the longest that wait lasts. Either value absent or 0, no wait. A device not ready by then may be unavailable when the system's disk and keyboard class drivers enumerate at that start |
+| `BootWaitMs` | REG_DWORD | the same | the longest tree wait. Either tree wait value absent or 0, no tree wait |
+| `BootDiskWaitMs` | REG_DWORD | the installer or boot provider for a system on a hosted USB boot disk | replaces the tree wait with a wait for a successfully started USB storage function whose driver has created a SCSI port. Recommended 25,000 ms, also the maximum. Absent or 0 selects the tree wait |
+
+The installer sets `BootDiskWaitMs` only on a system whose NT volume is on hosted USB storage and whose boot recipe supplies the storage driver and keys before the first wait. The boot disk's controller must be driven by a driver hosted by WDMHOST. Leave `BootDiskWaitMs` unset if WINUSB owns that controller, since the WINUSB bridge starts after the initial wait. Use a single hosted USB storage device for this boot route so a different device cannot end the wait. After either wait ends, a device that has yet to attach may be unavailable when the system's disk and keyboard class drivers enumerate.
 
 ## WINUSB's settings, read and not written
 

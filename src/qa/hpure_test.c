@@ -838,6 +838,45 @@ static void bootStart(void)
     CHECK(!WhBootWaitDone(1500, 10000, base, base + 4000, base + 5000, 0) && WhBootWaitDone(1500, 10000, base, base, base + 1500, 0));
     CHECK(WhBootWaitDone(1500, 10000, base, base + 9000, base + 10000, 0) && !WhBootWaitDone(1500, 10000, base, base + 9000, base + 9999, 1));
     CHECK(WhBootWaitDone(0, 10000, 0, 7, 7, 1) && WhBootWaitDone(0, 10000, 0, 0, 0, 1));
+
+    /* A USB boot can outlast both of the ordinary tree wait's limits. */
+    CHECK(WhBootDiskBudget(0) == 0 && WhBootDiskBudget(20000) == 20000);
+    CHECK(WhBootDiskBudget(25000) == 25000 && WhBootDiskBudget(0xffffffffUL) == 25000);
+    CHECK(WhBootDiskResult(25000, 0, 1) == WH_BOOT_DISK_STARTED);
+    CHECK(WhBootDiskResult(25000, 4000, 0) == WH_BOOT_DISK_WAIT);
+    CHECK(WhBootDiskResult(25000, 12000, 0) == WH_BOOT_DISK_WAIT);
+    CHECK(WhBootDiskResult(25000, 12000, 1) == WH_BOOT_DISK_STARTED);
+    CHECK(WhBootDiskResult(25000, 24999, 0) == WH_BOOT_DISK_WAIT);
+    CHECK(WhBootDiskResult(25000, 25000, 0) == WH_BOOT_DISK_TIMEOUT);
+    CHECK(WhBootDiskResult(25000, 25000, 1) == WH_BOOT_DISK_STARTED);
+    {
+        static const unsigned short zero[] = { '0', 0 };
+        static const unsigned short number[] = { '1', '2', 0 };
+        static const unsigned short trailing[] = { '1', 'a', 0 };
+        static const unsigned short signedNumber[] = { '-', '1', 0 };
+        CHECK(WhBootPortNumbered(zero) && WhBootPortNumbered(number));
+        CHECK(!WhBootPortNumbered(NULL) && !WhBootPortNumbered(empty));
+        CHECK(!WhBootPortNumbered(trailing) && !WhBootPortNumbered(signedNumber));
+    }
+    {
+        static const unsigned short usb[] = {
+            'U', 's', 'B', '\\', 'V', 'i', 'D', '_', '1', '2', '3', '4',
+            '&', 'P', 'I', 'D', '_', '5', '6', '7', '8', 0
+        };
+        static const unsigned short pci[] = {
+            'P', 'C', 'I', '\\', 'V', 'E', 'N', '_', '1', '2', '3', '4', 0
+        };
+        static const unsigned short prefixOnly[] = {
+            'U', 'S', 'B', '\\', 'V', 'I', 'D', '_', 0
+        };
+        CHECK(WhBootStorageStarted(usb, 1, 1));
+        CHECK(!WhBootStorageStarted(usb, 0, 1));
+        CHECK(!WhBootStorageStarted(usb, 1, 0));
+        CHECK(!WhBootStorageStarted(pci, 1, 1));
+        CHECK(!WhBootStorageStarted(prefixOnly, 1, 1));
+        CHECK(!WhBootStorageStarted(empty, 1, 1));
+        CHECK(!WhBootStorageStarted(NULL, 1, 1));
+    }
 }
 
 /* Memory as the system's high addresses: a span read from a buffer that

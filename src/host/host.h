@@ -75,6 +75,7 @@ typedef struct WH_DRIVER {
     BOOLEAN ReloadRequested;          /* under WhGlobalLock */
     BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
+    volatile long BootScsiPort;        /* created a numbered SCSI port */
     volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
 } WH_DRIVER;
 
@@ -330,6 +331,7 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);
 NTSTATUS WhNodeRescan(ULONG number);
+BOOLEAN WhBootStorageArrived(void);
 void WhShutdownNonStorage(void);
 /* Target device notification (design record 0005, section 3.8): the target a
  * registration on a device of a node's stack keeps, NULL for a device outside
