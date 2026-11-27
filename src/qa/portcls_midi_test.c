@@ -10,7 +10,8 @@ typedef int NTSTATUS;
 #define FALSE 0
 #define NT_SUCCESS(status) ((status) >= 0)
 enum { PC_PORT_MIDI, PC_PORT_WAVEPCI };
-enum { STATUS_SUCCESS, STATUS_DEVICE_BUSY = -1, STATUS_UNSUCCESSFUL = -2, STATUS_CANCELLED = -3 };
+#define STATUS_SHARING_VIOLATION ((NTSTATUS)0xc0000043UL)
+enum { STATUS_SUCCESS, STATUS_UNSUCCESSFUL = -2, STATUS_CANCELLED = -3 };
 
 typedef struct {
     struct { struct { void *DriverContext[1]; LIST_ENTRY ListEntry; } Overlay; } Tail;
@@ -85,7 +86,7 @@ static void checkRetire(unsigned kind, int capture, int head, NTSTATUS status, i
 
 int main(void)
 {
-    assert(pinLimitStatus(PC_PORT_MIDI) == STATUS_DEVICE_BUSY);
+    assert(pinLimitStatus(PC_PORT_MIDI) == STATUS_SHARING_VIOLATION);
     assert(pinLimitStatus(PC_PORT_WAVEPCI) == STATUS_UNSUCCESSFUL);
     checkRetire(PC_PORT_MIDI, 0, 1, STATUS_CANCELLED, 1);
     checkRetire(PC_PORT_MIDI, 0, 0, STATUS_CANCELLED, 0);

@@ -440,7 +440,7 @@ static void initHeader(MIDIHDR *h, void *data, DWORD len)
     h->dwFlags = MHDR_PREPARED | MHDR_DONE;
 }
 
-/* Windows 2000 DDK mmddk.h dispatch numbers. */
+/* Windows 2000 DDK mmddk.h defines GETPOS, PAUSE and RESTART as 17, 18 and 19. */
 enum {
     TEST_MODM_PREPARE = 5, TEST_MODM_UNPREPARE = 6, TEST_MODM_GETPOS = 17,
     TEST_MIDM_PREPARE = 57, TEST_MIDM_UNPREPARE = 58

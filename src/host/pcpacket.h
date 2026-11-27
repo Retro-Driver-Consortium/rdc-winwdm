@@ -4,7 +4,8 @@
  */
 static NTSTATUS pinLimitStatus(unsigned kind)
 {
-    return kind == PC_PORT_MIDI ? STATUS_DEVICE_BUSY : STATUS_UNSUCCESSFUL;
+    /* A refused MIDI pin create needs error severity. */
+    return kind == PC_PORT_MIDI ? STATUS_SHARING_VIOLATION : STATUS_UNSUCCESSFUL;
 }
 
 /* Caller holds pin->Lock. */
