@@ -68,6 +68,7 @@ typedef struct WH_DRIVER {
     NTSTATUS Status;                   /* written to HostStatus once every stack is started */
     BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
+    volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
 } WH_DRIVER;
 
 typedef struct WH_EXTENSION {
@@ -130,6 +131,7 @@ typedef struct WH_NODE {
     LONG Refs;                         /* the tree's, and each lookup's until released */
     BOOLEAN Gone;                      /* out of the tree, freed at the last release */
     UCHAR Wait;                        /* a removal held for open handles: WH_WAIT_* */
+    UCHAR ShutdownProtected;           /* scratch for the shutdown walk under the PnP lock */
     UCHAR AfterState;                  /* WH_WAIT_BELOW: the node's state once removed */
     ULONG Number;                      /* as HOSTCTL tree shows it */
     ULONG State;
@@ -244,8 +246,9 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp);
 WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);
 NTSTATUS WhSendPower(PDEVICE_OBJECT top, UCHAR minor, POWER_STATE_TYPE type, POWER_STATE state);
-NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
 NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
+NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
@@ -281,7 +284,7 @@ BOOLEAN WhPubPending(void);
 void WhPubRun(void);
 void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node);
 
-/* hbus.c: the device tree, bus relations, removal, restart and shutdown */
+/* hbus.c: the device tree, bus relations, removal and restart */
 NTSTATUS WhBusInit(void);
 WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);   /* any device of a stack; referenced */
 void WhNodeRelease(WH_NODE *node);
@@ -307,13 +310,13 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
 NTSTATUS WhNodeRemove(ULONG number);
 NTSTATUS WhNodeRestart(ULONG number);
 NTSTATUS WhNodeRescan(ULONG number);
+void WhShutdownNonStorage(void);
 /* Target device notification (design record 0005, section 3.8): the target a
  * registration on a device of a node's stack keeps, NULL for a device outside
  * the tree; and a custom event told later by the PnP work. */
 PVOID WhNodeTarget(PDEVICE_OBJECT device);
 NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
-void WhShutdown(void);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);

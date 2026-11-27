@@ -3,6 +3,7 @@
 #include "host.h"
 #include "hpure.h"
 #include "hmsihlpr.h"
+#include "hshutdown.h"
 #include "../include/wk_boot.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -36,9 +37,10 @@ WH_DRIVER *WhDrivers;
 ULONG WhNtVersion;
 KSPIN_LOCK WhGlobalLock;
 static PDEVICE_OBJECT control;
+static volatile long shutdownClaimed;
 
-/* The log as it stood after the shutdown requests, kept in the registry
- * (flushed after the drivers' shutdown notices) for HOSTCTL log /saved. */
+/* The log as it stood at the early shutdown notice, kept in the registry
+ * for HOSTCTL log /saved. */
 static void saveLog(void)
 {
     PCHAR text = WhAlloc(PagedPool, WH_SAVED_LOG);
@@ -110,11 +112,11 @@ static NTSTATUS inSystem(NTSTATUS (*action)(ULONG), ULONG argument, ULONG second
     return status;
 }
 
-static NTSTATUS shutdownAll(ULONG unused)
+static NTSTATUS shutdownEarly(ULONG unused)
 {
     (void)unused;
     WhShutdownEvents();
-    WhShutdown();
+    WhShutdownNonStorage();
     saveLog();
     return STATUS_SUCCESS;
 }
@@ -179,10 +181,10 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
             status = STATUS_INVALID_DEVICE_REQUEST;
         }
     } else if (s->MajorFunction == IRP_MJ_SHUTDOWN) {
-        /* The whole of the host's part in the shutdown is bounded: 10 s for
-         * the PnP lock, at most 10 s for each stack, and 120 s in all, after
-         * which the system's shutdown goes on whatever is still running. */
-        if (inSystem(shutdownAll, 0, 120) == STATUS_TIMEOUT) WhLog("host: shutdown: not done in 120 s, going on\n");
+        /* A worker can outlive its caller when the wait expires. */
+        if (WhClaimShutdownNotice(&shutdownClaimed) &&
+            inSystem(shutdownEarly, 0, 120) == STATUS_TIMEOUT)
+            WhLog("host: shutdown: not done in 120 s, going on\n");
     } else if (s->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL &&
                s->Parameters.DeviceIoControl.IoControlCode == WK_BOOT_IOCTL_HOST) {
         /* A boot provider's request (design record 0035, section 3), from a
@@ -535,7 +537,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;
-    /* The hosted stacks are told of the system's shutdown (design record 0003). */
+    /* Early notice for thread signaling and the log (design record 0048). */
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);

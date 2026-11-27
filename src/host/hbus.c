@@ -10,8 +10,8 @@
  * filters attached from the UpperFilters and LowerFilters values its INF
  * settings write, and a start; a child no longer reported is surprise-
  * removed and removed, its own children first. Removal and restart on
- * request (HOSTCTL eject and restart) and the system's shutdown walk the
- * tree the same way, children before parents.
+ * request (HOSTCTL eject and restart) walk the tree the same way, children
+ * before parents.
  *
  * Every PnP request is sent from a system thread at PASSIVE_LEVEL with the
  * PnP lock held, one at a time, as Windows 2000 serialises them; the tree's
@@ -24,6 +24,7 @@
 #include "host.h"
 #include "hdevqueue.h"
 #include "htree.h"
+#include "hshutdown.h"
 #include "hpure.h"
 #include "hrundown.h"
 #include "../kernel/wdmsvc.h"
@@ -1260,39 +1261,72 @@ NTSTATUS WhNodeRescan(ULONG number)
 
 /* --------------------------------------------------------------- shutdown */
 
-/* At the system's shutdown (the host's IRP_MJ_SHUTDOWN): every started
- * stack gets IRP_MN_SET_POWER for PowerSystemShutdown, children before
- * their parents, each waited for, so that a host controller driver halts
- * its controller and hands it back as on Windows 2000. A stack that does
- * not answer in time is passed over rather than holding the shutdown. */
-void WhShutdown(void)
+static void *shutdownNext(void *node) { return ((WH_NODE *)node)->NextAll; }
+static unsigned char *shutdownProtected(void *node) { return &((WH_NODE *)node)->ShutdownProtected; }
+
+static int shutdownStorage(void *node)
+{
+    WH_NODE *n = node;
+    PDEVICE_OBJECT d;
+    WH_DRIVER *driver;
+    KIRQL old;
+    ULONG i;
+    int storageType = 0, storageRole = n->Function && n->Function->ShutdownStorageRole;
+
+    for (i = 0; i < n->LowerCount && !storageRole; ++i)
+        storageRole = n->Lower[i]->ShutdownStorageRole != 0;
+    for (i = 0; i < n->UpperCount && !storageRole; ++i)
+        storageRole = n->Upper[i]->ShutdownStorageRole != 0;
+    KeAcquireSpinLock(&treeLock, &old);
+    for (d = n->Pdo; d; d = d->AttachedDevice) {
+        if (d->DeviceType == FILE_DEVICE_MASS_STORAGE || d->DeviceType == FILE_DEVICE_DISK ||
+            d->DeviceType == FILE_DEVICE_CD_ROM || d->DeviceType == FILE_DEVICE_TAPE) {
+            storageType = 1;
+            break;
+        }
+        /* The PDO's owner serves the parent bus, not this function. */
+        if (d != n->Pdo && (driver = WhDriverFromObject(d->DriverObject)) && driver->ShutdownStorageRole) {
+            storageRole = 1;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return WhShutdownIsStorage((const WH_WCHAR *)n->HardwareIds, (const WH_WCHAR *)n->CompatibleIds,
+                               storageType, storageRole);
+}
+
+static int shutdownPower(void *context, void *node)
+{
+    WH_NODE *n = node;
+    ULONG *count = context;
+    POWER_STATE s;
+    NTSTATUS status;
+    if (n->State != WH_NODE_STARTED) return 1;
+    s.SystemState = PowerSystemShutdown;
+    status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
+    WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
+    ++*count;
+    /* A stack without a power handler is finished. A timed-out stack
+     * can still need its ancestors, even though STATUS_TIMEOUT is positive. */
+    return (NT_SUCCESS(status) && status != STATUS_TIMEOUT && status != STATUS_PENDING) ||
+           status == STATUS_NOT_SUPPORTED || status == STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static const WH_SHUTDOWN_OPS shutdownOps = {
+    shutdownNext, shutdownStorage, shutdownProtected, shutdownPower
+};
+
+void WhShutdownNonStorage(void)
 {
     LARGE_INTEGER wait;
-    WH_NODE *root, *n;
-    NTSTATUS locked;
     ULONG count = 0;
     wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
-    locked = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait);
-    if (locked != STATUS_SUCCESS) {
-        /* The tree may be changing under a request that does not finish:
-         * walking it unlocked could reach freed nodes, so the power-down is
-         * left out rather than done unsafely. */
+    if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait) != STATUS_SUCCESS) {
         WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
         return;
     }
-    for (root = allNodes; root; root = root->NextAll) {
-        if (root->Parent) continue;
-        for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n)) {
-            POWER_STATE s;
-            NTSTATUS status;
-            if (n->State != WH_NODE_STARTED) continue;
-            s.SystemState = PowerSystemShutdown;
-            status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
-            WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
-            ++count;
-        }
-    }
-    WhLog("host: shutdown: %u stack(s) told\n", count);
+    WhShutdownOrder(&treeOps, &shutdownOps, allNodes, &count);
+    WhLog("host: shutdown: %u stack(s) given shutdown power\n", count);
     KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
 }
 
