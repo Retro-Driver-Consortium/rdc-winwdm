@@ -14,6 +14,9 @@ SHA-256 hashes of files from that archive.
 
 | DDK member | SHA-256 |
 |---|---|
+| MMEDIA/INC/MMSYSTEM.H | a04b3704c735aad7c454cb85450317ee3b18e4be764c2ed8de693b7ec8371026 |
+| MMEDIA/SAMPLES/MSMPU401/DRV/MIDIIN.C | a7e14beb8f8442b3846e73396fc4b3f6bbcaccc070d3a8b709df5e847e9d9efd |
+| MMEDIA/SAMPLES/MSMPU401/DRV/MIDIFIX.C | 86869985de62753fbf6ff25a69fa8dc028c51e0ca46bcedb0ad186e5a9bd7275 |
 | INC16/MMDDK.H | a0b3f93b48ec3da44de6c1a1d639f7a9f3e4e40ad7aa6940e9520f5d6d70ef66 |
 | INC32/VMM.H | 64a129ac1d08cd22a4ecd258404016a8891f8edb56827294dcbf347f5e597639 |
 | INC32/VMM.INC | ea693fa43c663dc4b3b8d02e162e15e6484402991bc6dbcdec49573fb586c3f1 |
@@ -26,13 +29,21 @@ SHA-256 hashes of files from that archive.
 MMDDK.H and MSSNDSYS WAVE.C agree on the notification numbers, the
 dwParam2 devnode in initialization and enable/disable/exit, dwParam1 in
 GETNUMDEVS, MDEVICECAPSEX and dwParam2 in GETDEVCAPS, and the open
-descriptor DevNode. MSSNDSYS.DEF specifies one preloaded data segment
+descriptor DevNode. The MSSNDSYS wave and MSMPU401 MIDI dispatchers take
+the prepared header from dwParam1 and read its length there for
+WODM_WRITE, WIDM_ADDBUFFER, MODM_LONGDATA and MIDM_ADDBUFFER.
+MMEDIA/INC/MMSYSTEM.H assigns WAVE_FORMAT_1S08 to 0002h and
+WAVE_FORMAT_1M16 to 0004h, with the same ordering for 22.05 and 44.1 kHz.
+MSSNDSYS.DEF specifies one preloaded data segment
 and a WEP. WAVE.INF contains a MEDIA example with mmdevldr.vxd, and
 MIDI.INF gives the Drivers subclass layout. Neither establishes a
 MMDEVLDR binding with an already static client VxD and no miniport. The
 draft INF places DevLoader in the hardware key and the two subclass
 values in the MEDIA software key. The legacy path is explicit for
 guest readings while the binding and owner lifetime are outstanding.
+Ordinary desktop Setup stages the driver and INF. The guest-only
+/Winmm95Test path performs the whole legacy registration directly.
+The INF software section remains staged for a Setup reading.
 
 The VMM service table gives 0003h (Get_Sys_VM_Handle), 0067h
 (_PageCheckLinRange), 006eh (_SelectorMapFlat) and 007bh
@@ -55,6 +66,25 @@ the build used for the Win16 reading.
 src/qa/winmm95_test.c covers the portable PM size, extent and segment
 checks, 16.16 PCM step equivalence, conversion across buffers, position
 carry and wrap, KS MIDI event extents and running-status timestamps.
+The Win16 dispatch fixture runs the real message entry points with a
+fake PM transport. It checks both caps layouts and all four sets of IDs,
+individual wave mask bits, format query and fallback replies, frozen IDs
+and stale slots, prepared headers with zero dwParam2, conversion and
+position across wave packets, busy close and exactly-once header
+retirement after PM contention. It also checks the message timestamp
+across polls for split MIDI and real-time bytes.
+The VMM entry source check verifies that the VM and V86 checks precede
+selector access and that PnP retires audio after its child loop and
+before REMOVE_DEVICE. The PnP lifecycle fixture checks real alias
+deduplication and that the retiring node is already hidden from audio
+enumeration when the audio hook runs. Its Windows fiber harness passed
+962 checks with isolated shutdown cases skipped. The three-way PnP
+source merge with the Windows 95 replug branch kept the child-loop
+shutdown guard, both audio-retirement calls and NativeRemoveOwed. The
+installer fixture checks staged INF sections and runs legacy install and
+removal with fake registry, profile and file operations, including a
+preexisting MEDIA devnode,
+alias preservation, partial install rollback and removal across restart.
 check_release.py exercises staging and missing-file rejection for the
 driver and INF. The import check reads the NE ordinals and the VMM
 service calls. The runtime map is checked for Open Watcom library
@@ -62,7 +92,14 @@ dependencies. The VMM entry and release/media fixture self-tests passed.
 The native Windows host harness had 51 passing tests, including the new
 WinMM test. The base tree had 50 passes. Both runs had the same 35 build
 failures, three tests requiring the absent 32-bit host C runtime, and one
-timeout. This was a native harness run of the host C rules.
+timeout. This was a native harness run of the host C rules. Rebuilding
+after the Win16 fixes reproduced those four counts. The fake installer
+fixture, VMM entry check, 29 image import allowlists, runtime maps,
+release/media, text and list checks passed. An additional package import
+check passed for 21 images after building the WPA-enabled NT3 Setup and
+Uninstall with prebuilt supplicant payloads in a separate output folder.
+The actual KS intersection and VMM page-lock operations still lack
+dedicated host fixtures. MEDIA Setup execution awaits a guest reading.
 
 ## Guest legs owed
 

@@ -3,17 +3,23 @@
  * Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#include "winmm16.h"
 #include "wk_audio.h"
+#ifdef WK_WINMM16_HOST_TEST
+#include "../qa/winmm95_win16.h"
+#else
+#include "winmm16.h"
+#include <i86.h>
+#endif
 #include "midibytes.h"
 #include "wavepos.h"
 #include <string.h>
-#include <i86.h>
 
 #define STREAMS 24
 #define PACKETS 8
 #define WAVE_PACKET_MS 20
 #define MIDI_BYTES 512
+#define CAPS_MANUFACTURER 0xffff  /* Same unregistered ID as WDMWAVE. */
+#define CAPS_PRODUCT 1
 
 typedef struct {
     WK_AUDIO_REQUEST R;
@@ -45,7 +51,7 @@ typedef struct {
     DWORD Id, Direction, Callback, Instance, Serial, HandleId;
     HANDLE Device;
     UINT Flags;
-    BOOL Live, Running, Busy, Draining;
+    BOOL Live, Running, Busy, Draining, Failed;
     WAVEFMT Client, Pin;
     RESAMPLER Convert;
     WK_WAVE_POSITION Position;
@@ -103,6 +109,7 @@ static void release(void *p)
     if (p) GlobalFree((HGLOBAL)FP_SEG(p));
 }
 
+#ifndef WK_WINMM16_HOST_TEST
 typedef void (FAR *PM_ENTRY)(void);
 
 static UINT pm(UINT code, WK_AUDIO_REQUEST *r)
@@ -130,7 +137,7 @@ static UINT pm(UINT code, WK_AUDIO_REQUEST *r)
         push ds
         mov ax, code
         lds si, r
-        ; The entry's pointer is in the stack frame, addressed through SS.
+        ; Address the entry pointer through SS.
         call dword ptr entry
         pop ds
         pop si
@@ -138,6 +145,7 @@ static UINT pm(UINT code, WK_AUDIO_REQUEST *r)
     }
     return result;
 }
+#endif
 
 static void request(WK_AUDIO_REQUEST *r, UINT direction, UINT bytes)
 {
@@ -287,7 +295,7 @@ static void captureWave(STREAM *s, const BYTE *data, DWORD bytes)
 {
     while (s->Head) {
         BUFFER *head = s->Head;
-        DWORD used = bytes, made;
+        WK_PCM_U32 used = bytes, made;
         DWORD room = head->Length - head->Used;
         if (s->Pin.nSamplesPerSec == s->Client.nSamplesPerSec &&
             s->Pin.nChannels == s->Client.nChannels && s->Pin.wBitsPerSample == s->Client.wBitsPerSample) {
@@ -344,7 +352,7 @@ static UINT render(STREAM *s)
     UINT packetBytes = midi ? MIDI_BYTES : wavePacketBytes(s);
     for (b = s->Head; b && b->Used == b->Length; b = b->Next) ;
     while (b && s->Count < PACKETS) {
-        DWORD used = b->Length - b->Used;
+        WK_PCM_U32 used = b->Length - b->Used;
         UINT made, answer;
         RESAMPLER before = s->Convert;
         if (midi) {
@@ -360,7 +368,7 @@ static UINT render(STREAM *s)
             made = (UINT)WkPcmConvert(&s->Convert, b->Data + b->Used, &used, &s->Client,
                                       io->Data, packetBytes, &s->Pin, 0xffffffffUL);
             if (!made && used && !b->Next) {
-                DWORD end = s->Client.nBlockAlign;
+                WK_PCM_U32 end = s->Client.nBlockAlign;
                 /* Supply the endpoint of the last interpolation interval. */
                 made = (UINT)WkPcmConvert(&s->Convert, b->Data + b->Length - end, &end, &s->Client,
                                           io->Data, s->Pin.nBlockAlign, &s->Pin, 0xffffffffUL);
@@ -402,14 +410,18 @@ static UINT cancel(STREAM *s, BOOL all, BOOL resume)
     UINT d = (UINT)s->Direction, answer;
     answer = s->Live ? control(s, WK_VXD_AUDIO_CANCEL, 0) : WK_AUDIO_STALE;
     if (answer == WK_AUDIO_BUSY) return status(answer);
+    if (answer != WK_AUDIO_OK && answer != WK_AUDIO_STALE && answer != WK_AUDIO_UNAVAILABLE) {
+        UINT closeResult = control(s, WK_VXD_AUDIO_CLOSE, 0);
+        if (closeResult != WK_AUDIO_OK && closeResult != WK_AUDIO_STALE &&
+            closeResult != WK_AUDIO_UNAVAILABLE) {
+            s->Failed = TRUE;
+            return status(closeResult);
+        }
+    }
     s->Running = FALSE;
     s->Draining = TRUE;
     if (answer != WK_AUDIO_OK) {
-        if (answer == WK_AUDIO_STALE || answer == WK_AUDIO_UNAVAILABLE) s->Live = FALSE;
-        else if (s->Live) {
-            UINT closeResult = control(s, WK_VXD_AUDIO_CLOSE, 0);
-            if (closeResult == WK_AUDIO_OK || closeResult == WK_AUDIO_STALE) s->Live = FALSE;
-        }
+        s->Live = FALSE;
         all = TRUE;
         resume = FALSE;
     }
@@ -419,7 +431,7 @@ static UINT cancel(STREAM *s, BOOL all, BOOL resume)
     if (isInput(d) && s->Head && s->Head->Used) finish(s, finished[d], s->SysExTime);
     while (all && s->Head) finish(s, finished[d], 0);
     memset(&s->Midi, 0, sizeof(s->Midi));
-    if (resume) {
+    if (resume && !s->Failed) {
         UINT run = control(s, WK_VXD_AUDIO_STATE, WK_AUDIO_RUN);
         if (run == WK_AUDIO_OK) {
             s->Running = TRUE;
@@ -435,26 +447,33 @@ static void pumpStream(STREAM *s)
     UINT answer = WK_AUDIO_OK, d = (UINT)s->Direction, n;
     if (!s->Id || !s->Live || s->Busy) return;
     s->Busy = TRUE;
-    for (n = 0; s->Count && n < 64; ++n) {
-        answer = retire(s);
-        if (answer != WK_AUDIO_OK) break;
-    }
-    if (!isInput(d))
-        while (s->Head && s->Head->Used == s->Head->Length && !s->Head->Pending)
-            finish(s, finished[d], 0);
-    if (answer == WK_AUDIO_OK || answer == WK_AUDIO_EMPTY || answer == WK_AUDIO_BUSY) {
-        if (s->Running) {
-            if (isInput(d)) {
-                while (s->Count < PACKETS) {
-                    answer = queue(s, s->Io, isMidi(d) ? MIDI_BYTES : wavePacketBytes(s), NULL, 0);
-                    if (answer != WK_AUDIO_OK) break;
-                }
-            } else answer = render(s);
+    if (!s->Failed) {
+        for (n = 0; s->Count && n < 64; ++n) {
+            answer = retire(s);
+            if (answer != WK_AUDIO_OK) break;
         }
+        if (!isInput(d))
+            while (s->Head && s->Head->Used == s->Head->Length && !s->Head->Pending)
+                finish(s, finished[d], 0);
+        if (answer == WK_AUDIO_OK || answer == WK_AUDIO_EMPTY || answer == WK_AUDIO_BUSY) {
+            if (s->Running) {
+                if (isInput(d)) {
+                    while (s->Count < PACKETS) {
+                        answer = queue(s, s->Io, isMidi(d) ? MIDI_BYTES : wavePacketBytes(s), NULL, 0);
+                        if (answer != WK_AUDIO_OK) break;
+                    }
+                } else answer = render(s);
+            }
+        }
+        s->Failed = answer == WK_AUDIO_IO_ERROR || answer == WK_AUDIO_STALE || answer == WK_AUDIO_UNAVAILABLE;
     }
-    if (answer == WK_AUDIO_IO_ERROR || answer == WK_AUDIO_STALE || answer == WK_AUDIO_UNAVAILABLE) {
-        cancel(s, TRUE, FALSE);
-        if (s->Live && control(s, WK_VXD_AUDIO_CLOSE, 0) == WK_AUDIO_OK) s->Live = FALSE;
+    if (s->Failed) {
+        /* BUSY leaves transport ownership intact. Retry on the next tick. */
+        answer = control(s, WK_VXD_AUDIO_CLOSE, 0);
+        if (answer == WK_AUDIO_OK || answer == WK_AUDIO_STALE || answer == WK_AUDIO_UNAVAILABLE) {
+            s->Live = FALSE;
+            cancel(s, TRUE, FALSE);
+        }
     }
     s->Busy = FALSE;
 }
@@ -560,6 +579,11 @@ static BOOL fillFormat(WAVEFMT *out, const WK_AUDIO_PCM *p)
 static UINT caps(UINT d, UINT dev, DWORD param, DWORD size)
 {
     static const DWORD rates[] = { 11025, 22050, 44100 };
+    static const DWORD masks[][2][2] = {
+        { { WAVE_FORMAT_1M08, WAVE_FORMAT_1M16 }, { WAVE_FORMAT_1S08, WAVE_FORMAT_1S16 } },
+        { { WAVE_FORMAT_2M08, WAVE_FORMAT_2M16 }, { WAVE_FORMAT_2S08, WAVE_FORMAT_2S16 } },
+        { { WAVE_FORMAT_4M08, WAVE_FORMAT_4M16 }, { WAVE_FORMAT_4S08, WAVE_FORMAT_4S16 } }
+    };
     union { WAVEOUTCAPS Wo; WAVEINCAPS Wi; MIDIOUTCAPS Mo; MIDIINCAPS Mi; } data;
     DIRECTION *c = &directions[d];
     WK_AUDIO_REQUEST r;
@@ -583,10 +607,14 @@ static UINT caps(UINT d, UINT dev, DWORD param, DWORD size)
         answer = pm(WK_VXD_AUDIO_FORMAT, &r);
         if (answer != WK_AUDIO_OK) return status(answer);
         if (isInput(d)) {
+            data.Mi.wMid = CAPS_MANUFACTURER;
+            data.Mi.wPid = CAPS_PRODUCT;
             data.Mi.vDriverVersion = 0x0100;
             memcpy(data.Mi.szPname, r.Pin.Name, MAXPNAMELEN);
             n = sizeof(data.Mi);
         } else {
+            data.Mo.wMid = CAPS_MANUFACTURER;
+            data.Mo.wPid = CAPS_PRODUCT;
             data.Mo.vDriverVersion = 0x0100;
             data.Mo.wTechnology = MOD_MIDIPORT;
             data.Mo.wChannelMask = 0xffff;
@@ -603,19 +631,23 @@ static UINT caps(UINT d, UINT dev, DWORD param, DWORD size)
                     answer = pm(WK_VXD_AUDIO_FORMAT, &r);
                     if (answer == WK_AUDIO_STALE || answer == WK_AUDIO_UNAVAILABLE) return status(answer);
                     if (answer == WK_AUDIO_OK) {
-                        formats |= 1UL << (4 * i + (channels - 1) + (bits == 16 ? 2 : 0));
+                        formats |= masks[i][channels - 1][bits == 16];
                         if (channels > bestChannels) bestChannels = channels;
                     }
                 }
             }
         }
         if (isInput(d)) {
+            data.Wi.wMid = CAPS_MANUFACTURER;
+            data.Wi.wPid = CAPS_PRODUCT;
             data.Wi.vDriverVersion = 0x0100;
             data.Wi.dwFormats = formats;
             data.Wi.wChannels = bestChannels;
             memcpy(data.Wi.szPname, r.Pin.Name, MAXPNAMELEN);
             n = sizeof(data.Wi);
         } else {
+            data.Wo.wMid = CAPS_MANUFACTURER;
+            data.Wo.wPid = CAPS_PRODUCT;
             data.Wo.vDriverVersion = 0x0100;
             data.Wo.dwFormats = formats;
             data.Wo.wChannels = bestChannels;
@@ -693,7 +725,7 @@ static UINT open(UINT d, UINT dev, DWORD user, DWORD param, DWORD options)
     return MMSYSERR_NOERROR;
 }
 
-static UINT add(STREAM *s, DWORD param, DWORD bytes, BOOL shortMessage)
+static UINT add(STREAM *s, DWORD param, BOOL shortMessage)
 {
     LPVOID h = (LPVOID)param;
     UINT d = (UINT)s->Direction, length = shortMessage ? WkMidiLength((BYTE)param) : 0;
@@ -702,12 +734,13 @@ static UINT add(STREAM *s, DWORD param, DWORD bytes, BOOL shortMessage)
     LPBYTE data = NULL;
     DWORD n = 0;
     BUFFER *b;
-    if (!s->Live) return MMSYSERR_NOTENABLED;
+    if (!s->Live || s->Failed) return MMSYSERR_NOTENABLED;
     if (s->Draining) return MMSYSERR_ALLOCATED;
     if (shortMessage) {
         if (!length) return MMSYSERR_INVALPARAM;
     } else {
-        if (!h || bytes < (midi ? sizeof(MIDIHDR) : sizeof(WAVEHDR))) return MMSYSERR_INVALPARAM;
+        /* The Win16 DDK wave sample takes the header and length from p1. */
+        if (!h) return MMSYSERR_INVALPARAM;
         f = flags(d, h);
         if (!(*f & (midi ? MHDR_PREPARED : WHDR_PREPARED)))
             return midi ? WK_MIDIERR_UNPREPARED : WAVERR_UNPREPARED;
@@ -755,7 +788,7 @@ static UINT add(STREAM *s, DWORD param, DWORD bytes, BOOL shortMessage)
 
 static UINT position(STREAM *s, LPMMTIME time, DWORD bytes)
 {
-    DWORD remainder;
+    WK_PCM_U32 remainder;
     if (!time || bytes < sizeof(*time)) return MMSYSERR_INVALPARAM;
     switch (time->wType) {
     case TIME_SAMPLES:
@@ -825,7 +858,7 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
     if (!s->Id || s->Direction != d || s->HandleId != user) return MMSYSERR_INVALHANDLE;
     if (action == MSG_ADD || action == MSG_DATA) {
         if (!c->Enabled) return MMSYSERR_NOTENABLED;
-        return add(s, p1, p2, action == MSG_DATA);
+        return add(s, p1, action == MSG_DATA);
     }
     if (action == MSG_POSITION) return position(s, (LPMMTIME)p1, p2);
     if (action == MSG_CLOSE && queuedHeaders(s))
@@ -846,7 +879,7 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
     case MSG_RESET: result = cancel(s, TRUE, !isInput(d) && c->Enabled); break;
     case MSG_STOP: result = cancel(s, FALSE, FALSE); break;
     case MSG_START: case MSG_PAUSE:
-        if (!c->Enabled || !s->Live) { result = MMSYSERR_NOTENABLED; break; }
+        if (!c->Enabled || !s->Live || s->Failed) { result = MMSYSERR_NOTENABLED; break; }
         result = status(control(s, WK_VXD_AUDIO_STATE, action == MSG_START ? WK_AUDIO_RUN : WK_AUDIO_PAUSE));
         if (!result) {
             s->Running = action == MSG_START;
@@ -869,7 +902,7 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
 #define MESSAGE_ENTRY(name, direction, first, table) \
     DWORD FAR PASCAL __loadds name(UINT dev, UINT msg, DWORD user, DWORD p1, DWORD p2) \
     { \
-        UINT action = msg >= first && msg - first < sizeof(table) ? table[msg - first] : MSG_OTHER; \
+        UINT action = msg >= first && (UINT)(msg - first) < sizeof(table) ? table[msg - first] : MSG_OTHER; \
         return dispatch(direction, dev, msg, action, user, p1, p2); \
     }
 

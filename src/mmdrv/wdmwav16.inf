@@ -1,8 +1,8 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ;
-; The MEDIA model is staged for guest verification. The desktop installer
-; uses the software section until the MMDEVLDR binding is established.
+; The MEDIA model and software section are staged for guest verification.
+; The desktop test switch registers the staged driver directly.
 [Version]
 Signature="$CHICAGO$"
 Class=MEDIA

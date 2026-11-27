@@ -126,12 +126,15 @@ static void midi(void)
     assert(WkMidiByte(&state, 5, 72) == WK_MIDI_ERROR);
 }
 
+void WkWinmm95Win16Test(void);
+
 int main(void)
 {
     pm();
     pcm();
     position();
     midi();
-    puts("winmm95_test: PM extents, PCM conversion, position and MIDI passed");
+    WkWinmm95Win16Test();
+    puts("winmm95_test: PM extents, PCM, MIDI and Win16 dispatch passed");
     return 0;
 }

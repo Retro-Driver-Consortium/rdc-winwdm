@@ -912,6 +912,13 @@ static VOID startNode(WK_NODE *node)
     queue(REQUEST_RELATIONS, node);
 }
 
+/* Hide the filter before waiting for its established streams to drain. */
+static VOID retireNodeAudio(WK_NODE *node)
+{
+    node->AudioRemoving = TRUE;
+    if (node->Pdo) WkAudioRemove(node->Pdo);
+}
+
 static VOID freeNodeIds(WK_NODE *node)
 {
     WkPoolFree(node->IdDevice);
@@ -929,14 +936,16 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
     WK_NODE *child;
     for (child = nodes; child; child = child->Next)
         if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
-    node->AudioRemoving = TRUE;
-    if (node->Pdo) WkAudioRemove(node->Pdo);
     if (node->State == NODE_STARTED || node->State == NODE_STOPPED) {
+        retireNodeAudio(node);
         if (surprise) plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
         if (node->Image && node->Image->Devices) --node->Image->Devices;
-    } else if (node->Pdo && !node->OwnPdo)
-        plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    } else {
+        retireNodeAudio(node);
+        if (node->Pdo && !node->OwnPdo)
+            plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    }
     nodeInterfacesGone(node);
     WkNoticeDrop(node);
     node->State = NODE_REMOVED;

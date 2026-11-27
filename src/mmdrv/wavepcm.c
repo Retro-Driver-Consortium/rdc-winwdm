@@ -84,7 +84,3 @@ out:
     *srcBytes = used;
     return made;
 }
-
-/* ------------------------------------------------------------ render */
-
-/* Fills one request from the queued headers. Caller holds the lock. */

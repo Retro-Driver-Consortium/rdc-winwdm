@@ -20,6 +20,7 @@
 #include <ucontext.h>
 #include "vxd_pnp.h"
 #include "wk_gate.h"
+#include "wk_audio.h"
 #include "../include/wkdevcap.h"
 
 static int failures, checks;
@@ -44,6 +45,30 @@ VOID WkPlatDebug(PCSTR text)
     if (used + strlen(text) + 1 < sizeof(debugText)) strcat(debugText, text);
 }
 VOID WkRegCloseKey(ULONG_PTR value) { (void)value; }
+BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes)
+{
+    (void)handle; (void)name; (void)out; (void)bytes;
+    return FALSE;
+}
+
+PDEVICE_OBJECT WkPnpAudioFilter(ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference);
+static PDEVICE_OBJECT audioRemoveProbe;
+static unsigned audioRemovals;
+
+VOID WkAudioRemove(PDEVICE_OBJECT pdo)
+{
+    WK_AUDIO_PIN pin;
+    UNICODE_STRING reference;
+    PDEVICE_OBJECT found;
+    ULONG after = 0;
+    if (pdo != audioRemoveProbe) return;
+    ++audioRemovals;
+    while ((found = WkPnpAudioFilter(after, &pin, &reference)) != NULL) {
+        CHECK(found != pdo);
+        WkObjectDereference(found);
+        after = pin.Instance;
+    }
+}
 /* vxd_plat31.c's: the VMM's version, Windows 95's unless a case sets it. */
 static ULONG vmmVersion = 0x0400;
 ULONG WkPlat31VmmVersion(VOID) { return vmmVersion; }
@@ -1294,6 +1319,19 @@ static void interfacesAndNotification(void)
     CHECK(s1.Arrivals == 2 && s2.Arrivals == 2 && !s1.Removals && !memcmp(s1.Last, l3.Buffer, l3.Length));
     CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && !memcmp(list, l1.Buffer, l1.Length + 2));
     WkPoolFree(list);
+    {
+        WK_AUDIO_PIN first = {0}, second = {0};
+        UNICODE_STRING reference;
+        PDEVICE_OBJECT found = WkPnpAudioFilter(0, &first, &reference);
+        CHECK(found == pdo && first.Instance && first.Generation && !reference.Length);
+        if (found) WkObjectDereference(found);
+        found = WkPnpAudioFilter(first.Instance, &second, &reference);
+        CHECK(found == pdo && second.Instance > first.Instance && !strcmp(second.Name, "sub"));
+        if (found) WkObjectDereference(found);
+        found = WkPnpAudioFilter(second.Instance, &first, &reference);
+        CHECK(!found);
+        if (found) WkObjectDereference(found);
+    }
     /* One that unregisters itself in its routine is called once. */
     s3.UnregisterSelf = 1;
     CHECK(add(2, 0, (PVOID)&one, NULL, (PVOID)seenCall, &s3, &e3) == STATUS_SUCCESS);
@@ -1412,7 +1450,10 @@ static void interfacesAndNotification(void)
     /* The removal: names gone before the PDO, its interfaces' removal and
      * its completion told, and nothing enabled on it again. */
     CHECK(drop(et2) == STATUS_SUCCESS);
+    audioRemoveProbe = pdo;
     CHECK(config_(root, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(audioRemovals == 1);
+    audioRemoveProbe = NULL;
     drain();
     CHECK(t1.Completes == 1 && !t2.Completes && s2.Removals == 3 && WkNameResolve(&l1) == NULL && set(&l1, TRUE) == STATUS_OBJECT_NAME_NOT_FOUND);
     CHECK(get(&one, NULL, 0, &list) == STATUS_SUCCESS && !list[0]);

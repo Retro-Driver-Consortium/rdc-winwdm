@@ -232,7 +232,9 @@ build/WIN95/WDMWAV16.INF: mmdrv/wdmwav16.inf | build
 	mkdir -p build/WIN95
 	cp $< $@
 
+CHECK_SELFTESTS += qa/winmm95_setup_test.py
 CHECK_TESTS += build/winmm95_test
-build/winmm95_test: qa/winmm95_test.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h \
+build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdrv/wdmwav16.c \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h \
     mmdrv/midibytes.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
-	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter-out mmdrv/wdmwav16.c,$(filter %.c,$^)) -o $@

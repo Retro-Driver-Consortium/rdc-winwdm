@@ -234,7 +234,7 @@ Section "WDM software driver and WINWDM Info"
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
     ${If} ${IsWin95}
-      ; Legacy registration is explicit until the client-exit reading.
+      ; The client-exit reading gates legacy registration in ordinary Setup.
       ${GetParameters} $0
       ClearErrors
       ${GetOptions} $0 "/Winmm95Test" $1
