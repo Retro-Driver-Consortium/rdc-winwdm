@@ -67,11 +67,8 @@ typedef char WkwlChars50Size[sizeof(NDIS_MINIPORT_CHARACTERISTICS) == 0x60 ? 1 :
 typedef char WkwlChars51Size[sizeof(WKWL_CHARS51) == 0x7c ? 1 : -1];
 
 __declspec(dllimport) UINT NdisGetVersion(VOID);
-#define WKWL_SURPRISE_REMOVE_OK 0x80 /* NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK */
 #define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
-#else
-#define WKWL_SURPRISE_REMOVE_OK 0
 #endif
 
 #define WKWL_TAG        'LWKW'
@@ -146,6 +143,12 @@ static void say(const char *what, ULONG value)
     for (bit = 28; bit >= 0; bit -= 4) WkCcOutByte(0xE9, (UCHAR)digits[(value >> bit) & 15]);
     WkCcOutByte(0xE9, (UCHAR)10);
 }
+
+#ifdef WKWLTEST_51
+#include "wkwlreg51.h"
+#else
+#define registrationAttributes 0
+#endif
 
 /* ----- USB ----- */
 
@@ -684,7 +687,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     zero(a, sizeof(*a));
     a->Handle = handle;
     NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT |
-                         NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT | WKWL_SURPRISE_REMOVE_OK, NdisInterfaceInternal);
+                         NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT | registrationAttributes, NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
     say("initialize, the device below", (ULONG)a->Next);
     if (!a->Next) {
@@ -931,14 +934,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 #endif
     NDIS_STATUS st;
 #ifdef WKWLTEST_51
-    say("NdisGetVersion", NdisGetVersion());
+    UINT version = NdisGetVersion();
+    say("NdisGetVersion", version);
 #endif
     NdisMInitializeWrapper(&wrapper, driver, path, NULL);
     if (!wrapper) return STATUS_UNSUCCESSFUL;
     zero(&chars, sizeof(chars));
     c->MajorNdisVersion = 5;
 #ifdef WKWLTEST_51
-    c->MinorNdisVersion = 1;
     chars.PnPEventNotifyHandler = pnpEvent;
     chars.AdapterShutdownHandler = shutdown;
 #endif
@@ -949,8 +952,12 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     c->SendHandler = send;
     c->SetInformationHandler = set;
     c->TransferDataHandler = transfer;
+#ifdef WKWLTEST_51
+    st = registerMiniport51(wrapper, &chars, version);
+#else
     st = NdisMRegisterMiniport(wrapper, c, sizeof(chars));
     say("registered", (ULONG)st);
+#endif
     if (st != NDIS_STATUS_SUCCESS) {
         NdisTerminateWrapper(wrapper, NULL);
         return STATUS_UNSUCCESSFUL;
