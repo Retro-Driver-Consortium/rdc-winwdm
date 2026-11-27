@@ -10,6 +10,9 @@
 #include "../include/wk_boot.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
+#ifndef IMAGE_SCN_MEM_DISCARDABLE
+#define IMAGE_SCN_MEM_DISCARDABLE 0x02000000   /* winnt.h */
+#endif
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
 #define IMAGE_REL_BASED_HIGH 1
@@ -187,6 +190,7 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
             WH_MODULE *kernel = WhFindModule("ntoskrnl.exe");
             PULONG build = WhModuleExport(kernel, "NtBuildNumber", 0, FALSE);
             ULONG number = build ? *build & 0x3fff : 0;
+            if (!build) WhLog("host: the kernel's NtBuildNumber not found\n");
             if (number >= 1381) WhNtVersion = 0x0400;
             else if (number >= 1057) WhNtVersion = 0x0351;
             else if (number) WhNtVersion = 0x0350;
@@ -196,6 +200,35 @@ NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self)
               WhFindModule("ntoskrnl.exe")->Base, WhFindModule("hal.dll")->Base);
     }
     return STATUS_SUCCESS;
+}
+
+/* A system module's bytes that MmIsAddressValid calls not valid but that a
+ * read at PASSIVE_LEVEL brings in: inside the image and in a section that is
+ * not discardable. At a boot start NT 3.51's kernel export directory read
+ * as not valid, so that NtBuildNumber and KeTickCount were not found and the
+ * host took the system for 3.1; it starts on a page it shares with the
+ * pageable PAGEKD and PAGEPO sections (the likely cause, inferred). */
+static BOOLEAN residentOnTouch(WH_MODULE *module, ULONG rva, ULONG bytes)
+{
+    PIMAGE_NT_HEADERS nt;
+    PIMAGE_SECTION_HEADER section;
+    char name[9];
+    ULONG i;
+    if (module->Hosted || KeGetCurrentIrql() != PASSIVE_LEVEL || rva + bytes < rva || rva + bytes > module->Size) return FALSE;
+    nt = headers(module->Base);
+    if (!nt) return FALSE;
+    section = IMAGE_FIRST_SECTION(nt);
+    if (!readable(section, nt->FileHeader.NumberOfSections * sizeof(*section))) return FALSE;
+    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        ULONG size = section->Misc.VirtualSize ? section->Misc.VirtualSize : section->SizeOfRawData;
+        if (rva < section->VirtualAddress || rva + bytes > section->VirtualAddress + size) continue;
+        if (section->Characteristics & IMAGE_SCN_MEM_DISCARDABLE) return FALSE;
+        WhCopy(name, section->Name, 8);
+        name[8] = 0;
+        WhLog("host: %s: %x not valid, read in its section %s\n", module->Name, rva, name);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 /* follow: whether an export that is a forwarder is followed. A lookup that
@@ -215,7 +248,7 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
     dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
     if (!dir->VirtualAddress || !dir->Size) return NULL;
     exp = (PIMAGE_EXPORT_DIRECTORY)(module->Base + dir->VirtualAddress);
-    if (!readable(exp, sizeof(*exp))) return NULL;
+    if (!readable(exp, sizeof(*exp)) && !residentOnTouch(module, dir->VirtualAddress, sizeof(*exp))) return NULL;
     functions = (PULONG)(module->Base + exp->AddressOfFunctions);
     names = (PULONG)(module->Base + exp->AddressOfNames);
     ordinals = (PUSHORT)(module->Base + exp->AddressOfNameOrdinals);
