@@ -301,7 +301,7 @@ typedef NTSTATUS (NTAPI *WH_SET_INFO)(HANDLE, THREADINFOCLASS, PVOID, ULONG);
 typedef NTSTATUS (NTAPI *WH_DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
 static WH_SET_INFO setInfoThread;
 static WH_DELAY delayThread;
-static BOOLEAN irqlLogged;              /* the above-PASSIVE_LEVEL line, once per boot */
+static volatile LONG irqlLogged;        /* the above-PASSIVE_LEVEL line, once per boot: the first to count it logs */
 
 /* The processor's number at any IRQL, answered where the kernel lacks the
  * name (design record 0045, section 3.7). On NT 3.1, whose kit's layout is
@@ -330,10 +330,17 @@ static ULONG NTAPI keGetCurrentProcessorNumber(VOID)
 }
 
 typedef struct { KAFFINITY mask; } WH_ARRIVE;
+/* One look (section 3.2): the number read at DISPATCH_LEVEL, where the
+ * thread cannot move between the read and the test, then back to
+ * PASSIVE_LEVEL before any wait. */
 static int arriveLook(void *context)
 {
-    ULONG number = keGetCurrentProcessorNumber();
+    KIRQL old;
+    ULONG number;
     ULONG m = ((WH_ARRIVE *)context)->mask;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    number = keGetCurrentProcessorNumber();
+    KeLowerIrql(old);
     return number < 32 && (m >> number) & 1;
 }
 static void arriveWait(void *context)
@@ -354,8 +361,7 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
     count = processorCount(&known);
     if (!known || count == 1) return;   /* one processor, or none known: nothing, as now */
     if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
-        if (!irqlLogged) {
-            irqlLogged = TRUE;
+        if (!irqlLogged && WhInterlockedAdd(&irqlLogged, 1) == 1) {
             WhLog("host: KeSetSystemAffinityThread at IRQL %u, not bound\n", (ULONG)KeGetCurrentIrql());
         }
         return;
