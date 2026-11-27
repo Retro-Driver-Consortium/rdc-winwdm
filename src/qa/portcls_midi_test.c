@@ -4,6 +4,9 @@
  */
 #include <assert.h>
 #include <stdio.h>
+#include <stddef.h>
+
+#define CONTAINING_RECORD(ptr, type, field) ((type *)((char *)(ptr) - offsetof(type, field)))
 
 typedef struct List { struct List *Flink, *Blink; } LIST_ENTRY;
 typedef int NTSTATUS;
@@ -84,6 +87,113 @@ static void checkRetire(unsigned kind, int capture, int head, NTSTATUS status, i
     assert(header.DataUsed == (capture ? (kind == PC_PORT_WAVEPCI ? 4u : 5u) : 0u));
 }
 
+typedef long LONG;
+typedef void VOID, *PVOID;
+#define NTAPI
+#include "../kernel/wkcc.h"
+
+typedef struct Dpc {
+    void (*Run)(struct Dpc *, PVOID, PVOID, PVOID);
+    int Queued;
+} KDPC, *PKDPC;
+
+typedef struct {
+    KDPC Dpc;
+    volatile LONG ServiceState;
+    unsigned References, Queues, Passes, Retirements;
+    int UpdateActive;
+    PC_PIN Pin;
+    LIST_ENTRY Done;
+} PC_GROUP, *PSERVICEGROUP;
+
+static void groupAddRef(PSERVICEGROUP group)
+{
+    assert(group->References);
+    ++group->References;
+}
+
+static void groupRelease(PSERVICEGROUP group)
+{
+    assert(group->References && (group->References > 1 || !group->Dpc.Queued));
+    --group->References;
+}
+
+static void KeInsertQueueDpc(PKDPC dpc, PVOID a, PVOID b)
+{
+    PC_GROUP *group = CONTAINING_RECORD(dpc, PC_GROUP, Dpc);
+    assert(!dpc->Queued && group->References && !a && !b);
+    dpc->Queued = 1;
+    ++group->Queues;
+}
+
+static void groupServiceMembers(PC_GROUP *group);
+#include "../host/pcservice.h"
+
+static void fakeMidiUpdate(PC_GROUP *group)
+{
+    PC_PIN *pin = &group->Pin;
+    PC_PACKET *packet;
+    assert(!group->UpdateActive);
+    if (pin->Packets.Flink == &pin->Packets) return;
+
+    group->UpdateActive = 1;
+    packet = CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link);
+    /* The miniport's Write notifies before the outer update uses packet again. */
+    groupRequestService(group);
+    groupRequestService(group);
+    assert(pin->Packets.Flink == &packet->Link && !group->Retirements);
+    retirePacket(pin, packet, &group->Done, STATUS_SUCCESS);
+    ++group->Retirements;
+    group->UpdateActive = 0;
+}
+
+static void groupServiceMembers(PC_GROUP *group)
+{
+    ++group->Passes;
+    fakeMidiUpdate(group);
+}
+
+static void dispatchDpc(PC_GROUP *group)
+{
+    assert(group->Dpc.Queued && !group->UpdateActive);
+    group->Dpc.Queued = 0;
+    group->Dpc.Run(&group->Dpc, group, NULL, NULL);
+}
+
+static void checkWriteNotification(int direct)
+{
+    PC_GROUP group = {0};
+    Port port = {PC_PORT_MIDI};
+    PC_IRP info = {0, 1, STATUS_SUCCESS};
+    IRP irp = {0};
+    PC_PACKET packet = {0};
+    unsigned expected = direct ? 1 : 2;
+    group.Dpc.Run = groupDpc;
+    group.References = 1;
+    group.Pin.Port = &port;
+    group.Pin.Packets.Flink = group.Pin.Packets.Blink = &group.Pin.Packets;
+    group.Done.Flink = group.Done.Blink = &group.Done;
+    irp.Tail.Overlay.DriverContext[0] = &info;
+    packet.Irp = &irp;
+    InsertTailList(&group.Pin.Packets, &packet.Link);
+
+    if (direct) fakeMidiUpdate(&group);
+    else {
+        groupRequestService(&group);
+        groupRequestService(&group);
+    }
+    assert(!group.Passes && group.Queues == 1 && group.References == 2);
+    dispatchDpc(&group);
+    assert(group.Passes == 1 && group.Queues == expected);
+    assert(group.Retirements == 1 && info.Packets == 0);
+    assert(group.Done.Flink == &irp.Tail.Overlay.ListEntry);
+    /* The queued follow-up owns the group even after its caller releases it. */
+    groupRelease(&group);
+    if (!direct) dispatchDpc(&group);
+    assert(group.Passes == expected && group.Retirements == 1);
+    assert(!group.Dpc.Queued && !group.References && group.ServiceState == PC_SERVICE_IDLE);
+}
+
 int main(void)
 {
     assert(pinLimitStatus(PC_PORT_MIDI) == STATUS_SHARING_VIOLATION);
@@ -93,6 +203,8 @@ int main(void)
     checkRetire(PC_PORT_MIDI, 0, 1, STATUS_SUCCESS, 0);
     checkRetire(PC_PORT_MIDI, 1, 1, STATUS_CANCELLED, 0);
     checkRetire(PC_PORT_WAVEPCI, 1, 1, STATUS_CANCELLED, 0);
-    puts("PortCls MIDI pin admission and packet retirement passed.");
+    checkWriteNotification(1);
+    checkWriteNotification(0);
+    puts("PortCls MIDI: 9 cases passed (2 admission, 5 retirement, 2 notification).");
     return 0;
 }

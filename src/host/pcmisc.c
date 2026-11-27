@@ -40,8 +40,9 @@ typedef struct {
     const IServiceGroupVtbl *Vtbl;
     LONG References;
     KSPIN_LOCK Lock;
-    KDPC Dpc;
+    KDPC Dpc, TimerDpc;
     KTIMER Timer;
+    volatile LONG ServiceState;
     PSERVICESINK Members[PC_GROUP_MEMBERS];
     ULONG Count;
     BOOLEAN Delayed;
@@ -66,20 +67,20 @@ static ULONG NTAPI groupRelease(PSERVICEGROUP iface)
     LONG n = WhInterlockedAdd(&g->References, -1);
     if (!n) {
         ULONG i;
-        if (g->Delayed) KeCancelTimer(&g->Timer);
-        KeRemoveQueueDpc(&g->Dpc);
+        if (g->Delayed) {
+            KeCancelTimer(&g->Timer);
+            KeRemoveQueueDpc(&g->TimerDpc);
+        }
         for (i = 0; i < g->Count; ++i) g->Members[i]->lpVtbl->Release(g->Members[i]);
         WhFree(g);
     }
     return (ULONG)n;
 }
 
-static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+static void groupServiceMembers(PC_GROUP *g)
 {
-    PC_GROUP *g = context;
     PSERVICESINK members[PC_GROUP_MEMBERS];
     ULONG count, i;
-    (void)dpc; (void)a; (void)b;
     KeAcquireSpinLockAtDpcLevel(&g->Lock);
     count = g->Count;
     for (i = 0; i < count; ++i) { members[i] = g->Members[i]; members[i]->lpVtbl->AddRef(members[i]); }
@@ -90,16 +91,12 @@ static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     }
 }
 
-static VOID NTAPI groupRequestService(PSERVICEGROUP iface)
+#include "pcservice.h"
+
+static VOID NTAPI groupTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
 {
-    PC_GROUP *g = (PC_GROUP *)iface;
-    if (KeGetCurrentIrql() > DISPATCH_LEVEL) KeInsertQueueDpc(&g->Dpc, NULL, NULL);
-    else {
-        KIRQL old;
-        KeRaiseIrql(DISPATCH_LEVEL, &old);
-        groupDpc(&g->Dpc, g, NULL, NULL);
-        KeLowerIrql(old);
-    }
+    (void)dpc; (void)a; (void)b;
+    groupRequestService((PSERVICEGROUP)context);
 }
 
 static NTSTATUS NTAPI groupAddMember(PSERVICEGROUP iface, PSERVICESINK sink)
@@ -143,7 +140,7 @@ static VOID NTAPI groupRequestDelayed(PSERVICEGROUP iface, ULONGLONG delay)
     LARGE_INTEGER due;
     groupSupportDelayed(iface);
     due.QuadPart = (LONGLONG)delay > 0 ? -(LONGLONG)delay : (LONGLONG)delay;
-    KeSetTimer(&g->Timer, due, &g->Dpc);
+    KeSetTimer(&g->Timer, due, &g->TimerDpc);
 }
 
 static VOID NTAPI groupCancelDelayed(PSERVICEGROUP iface)
@@ -169,6 +166,7 @@ NTSTATUS NTAPI PcNewServiceGroup(PSERVICEGROUP *out, PUNKNOWN outer)
     g->References = 1;
     KeInitializeSpinLock(&g->Lock);
     KeInitializeDpc(&g->Dpc, groupDpc, g);
+    KeInitializeDpc(&g->TimerDpc, groupTimerDpc, g);
     *out = (PSERVICEGROUP)g;
     return STATUS_SUCCESS;
 }

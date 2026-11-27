@@ -4,7 +4,6 @@
 # Every row is a name of WINWDM.386's export tables (src/qa/standin_names.py checks it); whether NT 3.1 to 4.0
 # export them is not asked: this image is not for NT, where src/build/PORTCLS.SYS stays.
 
-hal.dll!KeGetCurrentIrql
 hal.dll!KeLowerIrql
 hal.dll!KeQueryPerformanceCounter
 hal.dll!KeRaiseIrql

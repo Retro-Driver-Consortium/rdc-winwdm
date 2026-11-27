@@ -40,6 +40,36 @@ A stream owns its pin, filter, worker, events, outstanding I/O and buffer queue.
 - Input decodes channel and system messages, running status and interleaved real-time bytes. Return complete packed messages as MIM_DATA and report malformed messages through MIM_ERROR. Copy SysEx bytes across queued MIDIHDRs and return a full buffer or a completed SysEx through MIM_LONGDATA. An interrupted SysEx returns its partial buffer through MIM_LONGERROR. With no queued buffer, discard the remainder of that SysEx until it ends. STOP returns a partially filled input buffer and retains unused headers. RESET also returns unused headers.
 - PREPARE and UNPREPARE follow WinMM's default handling where the driver returns `MMSYSERR_NOTSUPPORTED`. `MODM_OPEN` with `MIDI_IO_COOKED` returns `MMSYSERR_NOTSUPPORTED` before allocation or callback. `MODM_STOP`, `MODM_PAUSE`, `MODM_RESTART`, `MODM_STRMDATA` and `MODM_PROPERTIES` return `MMSYSERR_NOTSUPPORTED` without changing the immediate-output queue or stream state. `MODM_GETPOS` also returns `MMSYSERR_NOTSUPPORTED` and leaves the caller's `MMTIME` untouched because the immediate-output path has no playback cursor. KS write retirement counts transport bytes and does not provide the stream position requested by this message. Microsoft documents the public stream query as [midiStreamPosition](https://learn.microsoft.com/en-us/windows/win32/multimedia/midi-streams). DirectMusic, volume and patch caching are outside the chosen MIDI port interface.
 
+### Hosted PortCls service notifications
+
+In the NT 3.51 QEMU loopback, an inline service notification from a
+miniport Write reentered the host's MIDI update while the outer call
+still owned the current packet. The nested update retired the packet and
+the outer update faulted when it read the event again.
+
+Use the documented [service group DPC](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/service-sink-and-service-group-objects)
+for every immediate request, including requests at or below DISPATCH_LEVEL.
+The request path uses interlocked state and the Windows 2000 DDK
+`wdm.h` DPC interface so it can also be called from an ISR. Each
+group coalesces requests before its first pass and remembers one pending
+pass while callbacks are running. Queue that pass after the callbacks
+return. Keep a group reference from the initial queue through the last
+pass. Timer expiry submits through the same dispatcher. Snapshot the
+group's members under its lock, call them at DISPATCH_LEVEL outside it,
+and keep the existing pin locks, packet handling and polling timers.
+
+WaveCyclic and WavePci use the same dispatcher for miniport and stream
+service, including the WaveCyclic pin update and WavePci mapping
+callbacks. WaveRT uses the pin timer and topology has no Notify method.
+This change applies to the service group shared by WDMHOST and the
+Windows 95 PortCls library.
+
+In the PortCls MIDI host test, have a fake Write notify twice while an
+update holds a packet, then verify one retirement and one deferred pass.
+Cover coalescing before dispatch and release with a pass queued. Rebuild
+and check the imports of WDMHOST and the Windows 95 library. Rerun the
+NT 3.51 and NT 4.0 QEMU duplex wave and MIDI loopback and removal.
+
 ### Installation and build
 
 In `src/installer/desktop.nsi`, run `HOSTCTL midi remove` before any deletion of HOSTCTL.EXE or WDMWAVE.DLL on full NT uninstall. Treat an absent registration as a successful no-op. If restoring `wdmmidi.prev` or removing the owned registration fails, keep the tool, driver and retry state. Clear the backup after successful restoration. Setup stages the DLL and registers the host. Users register MIDI with HOSTCTL after Setup, so Setup rollback leaves Drivers32 registrations alone.

@@ -35,3 +35,39 @@ for NT and 72 for Windows 95.
 The NT 3.1 to 4.0 guest readings in section 4 step 2 remain owed. These
 include the native MIDI coexistence and slot tests that gate primary-slot
 takeover on NT 3.1, and wave playback and capture regressions.
+
+## PortCls service notification reentry
+
+A single NT 3.51 QEMU xHCI duplex run passed PCM playback and capture.
+The WinMM MIDI loopback failed in both directions and the run timed out
+waiting for removal. The WDMHOST fault was in the render update at its
+post-Write access to the current packet. An inline service callback had
+reentered the update and retired that packet. The NT 4.0 run also timed
+out without per-stream verdicts.
+
+The regression in `portcls_midi_test` passed nine cases with Windows
+host GCC and the Makefile flags. A simulated miniport Write requests
+service twice before the update uses its packet again. The test models a
+direct update and a DPC-driven update. It observes one packet retirement
+in each case, one coalesced follow-up for the active DPC, and the queued
+reference surviving the caller's release. The PortCls dispatch test
+passed five cases and the resource test passed 43 checks with
+`-D_TCHAR_DEFINED` for the MinGW host shim. The WinMM MIDI test passed
+337 checks, HOSTCTL passed 86,926 checks, and both WinMM95 host tests
+passed. Of the 94 Makefile C host test executables, 56 passed on the
+Windows host, including the resource test with the shim option. Another
+34 failed to build with the native kit, three required a 32-bit C
+runtime, and `hrundown_test` timed out twice.
+
+`build_msvc.py host class` passed with MSVC 6.0, the Windows 2000 DDK
+headers and NT 4.0 DDK import libraries. `scripts/check-imports.py`
+passed for WDMHOST.SYS (107 imports), Windows 95 PORTCLS.SYS (71) and
+NT PORTCLS.SYS (13), with 88 import checker self-tests passing. The
+Windows 95 stand-in name check, `check-text.py` and `check-lists.py`
+also passed.
+
+The WDMHOST.SYS SHA-256 is
+`456d464417d4d5fb7b7bfbec1afd1053a094ceab9f3d7b67a84555e2b14c8ed0`.
+The local and remote rigs verified the 28-file manifest and passed
+offline preflight for NT 3.51 and NT 4.0. The guest loopback and
+removal reruns with this image are owed.
