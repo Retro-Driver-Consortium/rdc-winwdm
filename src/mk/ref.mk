@@ -7,7 +7,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_TESTS += build/portcls_dispatch_test
+CHECK_TESTS += build/portcls_dispatch_test build/portcls_midi_test
 # The names the stand-ins answer for the RDC USB drivers (design records 0024
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
@@ -27,6 +27,9 @@ build/FEAUDIO/QEMUAUD.INF: installer/QEMUAUD.INF | build
 	awk '{printf "%s\r\n", $$0}' $< > $@
 
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+build/portcls_midi_test: qa/portcls_midi_test.c host/pcpacket.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 # STREAM.SYS's core, the stream class's queues, synchronization, timers and

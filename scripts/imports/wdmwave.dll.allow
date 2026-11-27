@@ -10,6 +10,7 @@ advapi32.dll!RegCloseKey
 advapi32.dll!RegEnumKeyA
 advapi32.dll!RegOpenKeyA
 advapi32.dll!RegQueryValueExA
+advapi32.dll!RegQueryValueExW
 advapi32.dll!StartServiceA
 kernel32.dll!CloseHandle
 kernel32.dll!CreateEventA
@@ -18,6 +19,7 @@ kernel32.dll!CreateThread
 kernel32.dll!DeleteCriticalSection
 kernel32.dll!DeviceIoControl
 kernel32.dll!EnterCriticalSection
+kernel32.dll!GetCurrentThreadId
 kernel32.dll!GetEnvironmentVariableA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
@@ -38,6 +40,7 @@ kernel32.dll!WaitForMultipleObjects
 kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
+kernel32.dll!lstrcmpiW
 kernel32.dll!lstrcpyA
 user32.dll!wsprintfA
 user32.dll!wvsprintfA
