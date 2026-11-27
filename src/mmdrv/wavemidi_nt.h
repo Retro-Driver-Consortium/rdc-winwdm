@@ -259,15 +259,15 @@ static DWORD midiCaps(unsigned capture, UINT id, void *out, DWORD bytes)
     return !ep ? MMSYSERR_BADDEVICEID : !out ? MMSYSERR_INVALPARAM : MMSYSERR_NOERROR;
 }
 
-static HANDLE midiCreatePin(HANDLE filter, ULONG id)
+static DWORD midiCreatePin(HANDLE filter, ULONG id, HANDLE *pin)
 {
     struct { KSPIN_CONNECT Connect; KSDATAFORMAT Format; } request;
     BYTE name[sizeof(pinName) + sizeof(request)];
     USTRING u;
     OBJATTR oa;
     IOSB io;
-    HANDLE pin = NULL;
-    if (!ntCreateFile) return NULL;
+    LONG status;
+    if (!ntCreateFile) return MMSYSERR_ERROR;
     memset(&request, 0, sizeof(request));
     request.Connect.Interface.Set = KSINTERFACESETID_Standard;
     request.Connect.Medium.Set = KSMEDIUMSETID_Standard;
@@ -287,11 +287,34 @@ static HANDLE midiCreatePin(HANDLE filter, ULONG id)
     oa.RootDirectory = filter;
     oa.ObjectName = &u;
     oa.Attributes = 0x40;
-    if (ntCreateFile(&pin, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0) < 0)
-        return NULL;
-    return pin;
+    io.Status = 0;
+    status = ntCreateFile(pin, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
+                          &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    if (status >= 0 && io.Status < 0) status = io.Status;
+    if (status >= 0 && *pin) return MMSYSERR_NOERROR;
+    *pin = NULL;
+    /* Windows 2000 DDK ntstatus.h. */
+    switch ((ULONG)status) {
+    case 0x80000011UL: /* STATUS_DEVICE_BUSY */
+    case 0xc0000043UL: /* STATUS_SHARING_VIOLATION */
+        return MMSYSERR_ALLOCATED;
+    case 0xc0000017UL: /* STATUS_NO_MEMORY */
+    case 0xc0000044UL: /* STATUS_QUOTA_EXCEEDED */
+    case 0xc000009aUL: /* STATUS_INSUFFICIENT_RESOURCES */
+    case 0xc000012dUL: /* STATUS_COMMITMENT_LIMIT */
+        return MMSYSERR_NOMEM;
+    case 0xc000000eUL: /* STATUS_NO_SUCH_DEVICE */
+    case 0xc0000034UL: /* STATUS_OBJECT_NAME_NOT_FOUND */
+    case 0xc000003aUL: /* STATUS_OBJECT_PATH_NOT_FOUND */
+    case 0xc000009dUL: /* STATUS_DEVICE_NOT_CONNECTED */
+    case 0xc00002b6UL: /* STATUS_DEVICE_REMOVED */
+        return MMSYSERR_NOTENABLED;
+    }
+    return MMSYSERR_ERROR;
 }
 #define MIDI_PACKET 512
+#define MIDI_DRAIN_MS 5000
+#define MIDI_COMMAND_MS 16000
 enum { MIDI_IDLE, MIDI_START, MIDI_STOP, MIDI_RESET, MIDI_CLOSE };
 
 typedef struct MIDI_QUEUE {
@@ -309,7 +332,7 @@ typedef struct {
     MIDI_QUEUE *Head, *Tail;
     unsigned Capture, Command, Changing;
     DWORD Result;
-    BOOL Failed, Running, Pending, DropSysEx;
+    BOOL Failed, Running, Pending, DropSysEx, CommandWaiter, StopIncomplete;
     KSSTREAM_HEADER Header;
     OVERLAPPED Io;
     BYTE Packet[MIDI_PACKET];
@@ -377,10 +400,12 @@ static void midiInput(void *context, unsigned kind, unsigned long data, unsigned
 static void midiCapturePacket(MIDI_STREAM *s)
 {
     ULONG offset, used = s->Header.DataUsed;
+    DWORD time = s->Elapsed;
     if (s->Header.Size != sizeof(s->Header) || s->Header.Data != s->Packet ||
         s->Header.FrameExtent != sizeof(s->Packet) || used > sizeof(s->Packet)) goto malformed;
     for (offset = 0; offset < used;) {
         ULONG size = midiEventSize(s->Packet + offset, used - offset);
+        if (used - offset >= sizeof(DWORD)) time += midiWord(s->Packet + offset);
         if (!size) goto malformed;
         offset += size;
     }
@@ -395,6 +420,7 @@ static void midiCapturePacket(MIDI_STREAM *s)
     return;
 
 malformed:
+    s->Elapsed = time;
     if (s->Parser.SysEx) midiInput(s, MIDI_SYSEX_ABORT, 0, s->Elapsed);
     memset(&s->Parser, 0, sizeof(s->Parser));
     midiCallback(s, MIM_ERROR, 0, s->Elapsed);
@@ -420,25 +446,37 @@ static BOOL midiIssue(MIDI_STREAM *s, DWORD length)
     return ok || s->Pending;
 }
 
-static BOOL midiStopIo(MIDI_STREAM *s)
+static BOOL midiRetireIo(MIDI_STREAM *s)
 {
-    BOOL stopped = setState(s->Pin, KSSTATE_STOP);
     DWORD bytes;
-    if (s->Pending) {
-        if (WaitForSingleObject(s->Io.hEvent, 0) != WAIT_OBJECT_0) {
-            typedef BOOL (WINAPI *CANCELIO)(HANDLE);
-            typedef LONG (WINAPI *NTCANCELIO)(HANDLE, IOSB *);
-            CANCELIO cancel = (CANCELIO)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "CancelIo");
-            if (!cancel || !cancel(s->Pin)) {
-                NTCANCELIO ntCancel = (NTCANCELIO)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCancelIoFile");
-                IOSB io;
-                if (ntCancel) ntCancel(s->Pin, &io);
-            }
-        }
-        GetOverlappedResult(s->Pin, &s->Io, &bytes, TRUE);
-        s->Pending = FALSE;
+    s->Pending = FALSE;
+    return GetOverlappedResult(s->Pin, &s->Io, &bytes, FALSE);
+}
+
+static BOOL midiStopIo(MIDI_STREAM *s, BOOL capture)
+{
+    BOOL stopped;
+
+    if (s->Pending && WaitForSingleObject(s->Io.hEvent, 0) == WAIT_OBJECT_0) {
+        if (midiRetireIo(s) && capture) midiCapturePacket(s);
     }
+    stopped = setState(s->Pin, KSSTATE_STOP);
     s->Running = FALSE;
+    if (!s->Pending) return stopped;
+
+    if (WaitForSingleObject(s->Io.hEvent, 0) != WAIT_OBJECT_0) {
+        typedef BOOL (WINAPI *CANCELIO)(HANDLE);
+        typedef LONG (WINAPI *NTCANCELIO)(HANDLE, IOSB *);
+        CANCELIO cancel = (CANCELIO)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "CancelIo");
+        if (!cancel || !cancel(s->Pin)) {
+            NTCANCELIO ntCancel = (NTCANCELIO)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCancelIoFile");
+            IOSB io;
+            if (ntCancel) ntCancel(s->Pin, &io);
+        }
+    }
+    /* Keep the request storage and pin owned until the kernel retires it. */
+    if (WaitForSingleObject(s->Io.hEvent, MIDI_DRAIN_MS) != WAIT_OBJECT_0) return FALSE;
+    if (midiRetireIo(s) && capture) midiCapturePacket(s);
     return stopped;
 }
 
@@ -496,15 +534,13 @@ static void midiOutputDone(MIDI_STREAM *s)
 
 static BOOL midiResetWrite(MIDI_STREAM *s, DWORD length)
 {
-    DWORD bytes;
     if (!midiIssue(s, midiWriteEvent(s, length))) return FALSE;
     if (!s->Pending) return TRUE;
-    if (WaitForSingleObject(s->Io.hEvent, 5000) != WAIT_OBJECT_0) {
-        midiStopIo(s);
+    if (WaitForSingleObject(s->Io.hEvent, MIDI_DRAIN_MS) != WAIT_OBJECT_0) {
+        midiStopIo(s, FALSE);
         return FALSE;
     }
-    s->Pending = FALSE;
-    return GetOverlappedResult(s->Pin, &s->Io, &bytes, FALSE);
+    return midiRetireIo(s);
 }
 
 static BOOL midiSilence(MIDI_STREAM *s)
@@ -554,20 +590,23 @@ static void midiFail(MIDI_STREAM *s)
     EnterCriticalSection(&s->Lock);
     s->Failed = TRUE;
     LeaveCriticalSection(&s->Lock);
-    midiStopIo(s);
-    midiReturnAll(s, TRUE, FALSE);
+    midiStopIo(s, FALSE);
+    if (!s->Pending) midiReturnAll(s, TRUE, FALSE);
 }
 
-static void midiTransition(MIDI_STREAM *s, unsigned command)
+static DWORD midiTransition(MIDI_STREAM *s, unsigned command)
 {
     BOOL ok = !s->Failed;
     if (command == MIDI_START) {
+        if (s->StopIncomplete) return MIDIERR_NOTREADY;
         if (ok && !s->Running) {
             s->Elapsed = 0;
             ok = midiRun(s);
         }
     } else {
-        ok = midiStopIo(s) && ok;
+        ok = midiStopIo(s, s->Capture && !s->Failed) && ok;
+        s->StopIncomplete = s->Pending;
+        if (s->StopIncomplete) return MIDIERR_NOTREADY;
         midiReturnAll(s, !ok, ok && command == MIDI_STOP);
         if (command != MIDI_CLOSE) {
             memset(&s->Parser, 0, sizeof(s->Parser));
@@ -577,8 +616,7 @@ static void midiTransition(MIDI_STREAM *s, unsigned command)
         }
     }
     if (!ok && command != MIDI_CLOSE && !s->Failed) midiFail(s);
-    s->Result = ok || command == MIDI_CLOSE ? MMSYSERR_NOERROR : MMSYSERR_NOTENABLED;
-    SetEvent(s->Changed);
+    return ok || command == MIDI_CLOSE ? MMSYSERR_NOERROR : MMSYSERR_NOTENABLED;
 }
 
 static DWORD WINAPI midiWorker(LPVOID context)
@@ -596,17 +634,22 @@ static DWORD WINAPI midiWorker(LPVOID context)
         s->Command = MIDI_IDLE;
         LeaveCriticalSection(&s->Lock);
         if (command != MIDI_IDLE) {
-            /* START on a running input stream must preserve its read. */
-            if (!(command == MIDI_START && s->Running)) complete = FALSE;
-            midiTransition(s, command);
-            if (command == MIDI_CLOSE) return 0;
+            if (command != MIDI_START) {
+                if (complete && s->Capture) midiCapturePacket(s);
+                complete = FALSE;
+            }
+            s->Result = midiTransition(s, command);
+            SetEvent(s->Changed);
+            if (command == MIDI_CLOSE && s->Result == MMSYSERR_NOERROR) return 0;
             continue;
         }
         if (s->Pending && WaitForSingleObject(events[1], 0) == WAIT_OBJECT_0) {
-            DWORD bytes;
-            s->Pending = FALSE;
-            complete = GetOverlappedResult(s->Pin, &s->Io, &bytes, FALSE);
-            if (!complete) midiFail(s);
+            BOOL ok = midiRetireIo(s);
+            if (s->Running) {
+                complete = ok;
+                if (!ok) midiFail(s);
+            } else if (s->Failed) midiReturnAll(s, TRUE, FALSE);
+            else if (ok && s->Capture) midiCapturePacket(s);
         }
         if (complete) {
             complete = FALSE;
@@ -661,8 +704,11 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
             if (filter == INVALID_HANDLE_VALUE) {
                 DWORD error = GetLastError();
                 if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ep->Stale = TRUE;
+                else if (error == ERROR_SHARING_VIOLATION || error == ERROR_BUSY) status = MMSYSERR_ALLOCATED;
+                else if (error == ERROR_NOT_ENOUGH_MEMORY || error == ERROR_OUTOFMEMORY) status = MMSYSERR_NOMEM;
+                else status = MMSYSERR_ERROR;
             } else if (midiPinFlow(filter, ep->Pin) != capture + 1 || !midiSameEntry(ep)) ep->Stale = TRUE;
-            else pin = midiCreatePin(filter, ep->Pin);
+            else status = midiCreatePin(filter, ep->Pin, &pin);
         }
     }
     LeaveCriticalSection(&enumLock);
@@ -692,6 +738,7 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
         }
         status = MMSYSERR_NOMEM;
     }
+    else status = MMSYSERR_ERROR;
     if (!capture) setState(pin, KSSTATE_STOP);
     midiDestroy(s, FALSE);
     return status;
@@ -740,15 +787,25 @@ static DWORD midiCommand(MIDI_STREAM *s, unsigned command)
     }
     /* A synchronous command issued on the callback thread cannot wait
      * for itself. WinMM callbacks may add buffers and signal the client. */
-    if (s->Changing || GetCurrentThreadId() == s->ThreadId) {
+    if (s->CommandWaiter || (s->Changing && s->Changing != command) ||
+        GetCurrentThreadId() == s->ThreadId) {
         LeaveCriticalSection(&s->Lock);
         return MIDIERR_NOTREADY;
     }
-    s->Changing = s->Command = command;
-    SetEvent(s->Wake);
+    /* A timed-out caller can collect the same command's result on retry. */
+    s->CommandWaiter = TRUE;
+    if (!s->Changing) {
+        s->Changing = s->Command = command;
+        SetEvent(s->Wake);
+    }
     LeaveCriticalSection(&s->Lock);
-    WaitForSingleObject(s->Changed, INFINITE);
-    if (command == MIDI_CLOSE) {
+    if (WaitForSingleObject(s->Changed, MIDI_COMMAND_MS) != WAIT_OBJECT_0) {
+        EnterCriticalSection(&s->Lock);
+        s->CommandWaiter = FALSE;
+        LeaveCriticalSection(&s->Lock);
+        return MIDIERR_NOTREADY;
+    }
+    if (command == MIDI_CLOSE && s->Result == MMSYSERR_NOERROR) {
         WaitForSingleObject(s->Thread, INFINITE);
         midiDestroy(s, TRUE);
         return MMSYSERR_NOERROR;
@@ -756,6 +813,7 @@ static DWORD midiCommand(MIDI_STREAM *s, unsigned command)
     EnterCriticalSection(&s->Lock);
     result = s->Result;
     s->Changing = MIDI_IDLE;
+    s->CommandWaiter = FALSE;
     LeaveCriticalSection(&s->Lock);
     return result;
 }

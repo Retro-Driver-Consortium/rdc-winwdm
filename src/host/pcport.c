@@ -7,6 +7,8 @@
 NTKERNELAPI PVOID NTAPI MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);
 NTKERNELAPI VOID NTAPI MmUnmapLockedPages(PVOID base, PMDL mdl);
 
+#include "pcpacket.h"
+
 extern const GUID KSPROPSETID_Pin, KSPROPSETID_Topology, KSPROPSETID_Connection, KSPROPSETID_Audio,
     KSDATAFORMAT_TYPE_AUDIO, KSDATAFORMAT_SUBTYPE_PCM, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX, KSCATEGORY_AUDIO;
 static const GUID eventConnection = {STATIC_KSEVENTSETID_Connection};
@@ -448,7 +450,10 @@ NTSTATUS PcPinCreate(PC_FILTER *filter, PIRP irp, PFILE_OBJECT file)
     if (!NT_SUCCESS(status)) { WhLog("portcls: connect request rejected %x\n", status); return status; }
     format = (PKSDATAFORMAT)(connect + 1);
     descriptor = (const PCPIN_DESCRIPTOR *)((const UCHAR *)port->Description->Pins + connect->PinId * port->Description->PinSize);
-    if (port->Instances[connect->PinId] >= descriptor->MaxFilterInstanceCount) { ExFreePool(connect); return STATUS_UNSUCCESSFUL; }
+    if (port->Instances[connect->PinId] >= descriptor->MaxFilterInstanceCount) {
+        ExFreePool(connect);
+        return pinLimitStatus(port->Kind);
+    }
     pin = WhAlloc(NonPagedPool, sizeof(*pin));
     if (!pin) { ExFreePool(connect); return STATUS_INSUFFICIENT_RESOURCES; }
     pin->Format = WhAlloc(NonPagedPool, format->FormatSize);
@@ -641,32 +646,6 @@ static void finishIrps(LIST_ENTRY *done)
         IoCompleteRequest(irp, IO_SOUND_INCREMENT);
         if (eos) PcSignalEvents(pin, &eventConnection, KSEVENT_CONNECTION_ENDOFSTREAM);
     }
-}
-
-/* Caller holds pin->Lock. */
-static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTATUS status)
-{
-    PC_IRP *info = packet->Irp->Tail.Overlay.DriverContext[0];
-    if (info->Capture) {
-        packet->Header->DataUsed = pin->Port->Kind == PC_PORT_WAVEPCI ? packet->Done : packet->Offset;
-        if (packet->Header->DataUsed > packet->Length) packet->Header->DataUsed = packet->Length;
-    }
-    /* A canceled MIDI head owns the partial event cursor. The next
-     * packet starts at byte zero, including the first write after STOP. */
-    if (!NT_SUCCESS(status) && pin->Port->Kind == PC_PORT_MIDI &&
-        !pin->Capture && pin->Packets.Flink == &packet->Link) {
-        pin->MidiSub = 0;
-        pin->MidiTimed = FALSE;
-    }
-    RemoveEntryList(&packet->Link);
-    if (packet->Mdl) {
-        if (packet->System) MmUnmapLockedPages(packet->System, packet->Mdl);
-        MmUnlockPages(packet->Mdl);
-        IoFreeMdl(packet->Mdl);
-    }
-    if (!NT_SUCCESS(status)) info->Status = status;
-    if (!--info->Packets) InsertTailList(done, &packet->Irp->Tail.Overlay.ListEntry);
-    WhFree(packet);
 }
 
 static void cancelPackets(PC_PIN *pin, NTSTATUS status)

@@ -27,6 +27,9 @@ static HANDLE WINAPI fakeFile(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD
 static BOOL WINAPI fakeClose(HANDLE);
 static BOOL WINAPI fakeIo(HANDLE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
 static BOOL WINAPI fakeResult(HANDLE, LPOVERLAPPED, LPDWORD, BOOL);
+static DWORD WINAPI fakeWaitOne(HANDLE, DWORD);
+static DWORD WINAPI fakeWaitMany(DWORD, const HANDLE *, BOOL, DWORD);
+static FARPROC WINAPI fakeProc(HMODULE, LPCSTR);
 static LONG WINAPI fakeOpen(HKEY, LPCSTR, PHKEY);
 static LONG WINAPI fakeEnum(HKEY, DWORD, LPSTR, DWORD);
 static LONG WINAPI fakeCloseKey(HKEY);
@@ -37,6 +40,9 @@ static LONG WINAPI fakeQueryWide(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWOR
 #define CloseHandle fakeClose
 #define DeviceIoControl fakeIo
 #define GetOverlappedResult fakeResult
+#define WaitForSingleObject fakeWaitOne
+#define WaitForMultipleObjects fakeWaitMany
+#define GetProcAddress fakeProc
 #define RegOpenKeyA fakeOpen
 #define RegEnumKeyA fakeEnum
 #define RegCloseKey fakeCloseKey
@@ -60,6 +66,9 @@ static LONG WINAPI fakeQueryWide(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWOR
 #undef CloseHandle
 #undef DeviceIoControl
 #undef GetOverlappedResult
+#undef WaitForSingleObject
+#undef WaitForMultipleObjects
+#undef GetProcAddress
 #undef RegOpenKeyA
 #undef RegEnumKeyA
 #undef RegCloseKey
@@ -87,8 +96,18 @@ typedef struct {
     DWORD issuer, state, failState, starts, reads, writes, cancels, packetBytes[16];
     BYTE sent[2048];
     unsigned sentBytes, callbackCount;
-    BOOL holdWrites, removed, wrongIssuer, badFormat;
-    struct { DWORD msg; DWORD_PTR data; DWORD time; } call[32];
+    LONG pinStatus, pinIoStatus;
+    unsigned holdAtWrite;
+    BOOL holdWrites, removed, wrongIssuer, badFormat, stallStop, blockStop, blockingResult;
+    HANDLE releaseStop, waitingRead;
+    unsigned cancelAttempts;
+    BYTE readyRead[32];
+    DWORD readyBytes;
+    struct {
+        DWORD msg, time, flags;
+        DWORD_PTR data, callback, instance;
+        HANDLE handle;
+    } call[32];
 } FakeHost;
 static FakeHost host;
 
@@ -199,10 +218,12 @@ static LONG WINAPI fakePin(PHANDLE pin, ACCESS_MASK access, OBJATTR *object, IOS
 {
     KSDATAFORMAT format;
     const BYTE *p = (const BYTE *)object->ObjectName->Buffer;
-    (void)access; (void)io; (void)alloc; (void)attrs; (void)share; (void)disp; (void)opts; (void)ea; (void)bytes;
+    (void)access; (void)alloc; (void)attrs; (void)share; (void)disp; (void)opts; (void)ea; (void)bytes;
     memcpy(&format, p + sizeof(pinName) - sizeof(WCHAR) + sizeof(KSPIN_CONNECT), sizeof(format));
     if (format.FormatSize != sizeof(format) || format.SampleSize ||
         memcmp(&format.MajorFormat, &midiSignature, sizeof(midiSignature))) host.badFormat = TRUE;
+    io->Status = host.pinIoStatus;
+    if (host.pinStatus || host.pinIoStatus) return host.pinStatus;
     *pin = host.pin = CreateEvent(NULL, FALSE, FALSE, NULL);
     return 0;
 }
@@ -216,6 +237,55 @@ static void fakeComplete(DWORD result)
     SetEvent(io->hEvent);
 }
 
+/* Wake can win even when the read is already complete. */
+static DWORD WINAPI fakeWaitMany(DWORD count, const HANDLE *events, BOOL all, DWORD timeout)
+{
+    DWORD result;
+    if (count == 2) {
+        EnterCriticalSection(&host.lock);
+        if (host.readHeader) SetEvent(host.waitingRead);
+        LeaveCriticalSection(&host.lock);
+    }
+    result = WaitForMultipleObjects(count, events, all, timeout);
+    if (count == 2) {
+        EnterCriticalSection(&host.lock);
+        ResetEvent(host.waitingRead);
+        if (result == WAIT_OBJECT_0 && host.readHeader && host.readyBytes) {
+            memcpy(host.readHeader->Data, host.readyRead, host.readyBytes);
+            host.readHeader->DataUsed = host.readyBytes;
+            host.readyBytes = 0;
+            fakeComplete(ERROR_SUCCESS);
+        }
+        LeaveCriticalSection(&host.lock);
+    }
+    return result;
+}
+
+static DWORD WINAPI fakeWaitOne(HANDLE event, DWORD timeout)
+{
+    if (timeout == MIDI_DRAIN_MS && host.stallStop) timeout = 30;
+    if (timeout == MIDI_COMMAND_MS && host.blockStop) timeout = 100;
+    return WaitForSingleObject(event, timeout);
+}
+
+static BOOL WINAPI fakeCancel(HANDLE pin)
+{
+    (void)pin;
+    ++host.cancelAttempts;
+    return FALSE;
+}
+
+static FARPROC WINAPI fakeProc(HMODULE module, LPCSTR name)
+{
+    if (!strcmp(name, "CancelIo")) {
+        union { BOOL (WINAPI *cancel)(HANDLE); FARPROC proc; } entry;
+        entry.cancel = fakeCancel;
+        return entry.proc;
+    }
+    if (!strcmp(name, "NtCancelIoFile")) return NULL;
+    return GetProcAddress(module, name);
+}
+
 static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID out,
                           DWORD outSize, LPDWORD used, LPOVERLAPPED io)
 {
@@ -224,6 +294,8 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
     if (code == IOCTL_KS_PROPERTY) {
         KSPROPERTY *p = in;
         if (h == host.pin) {
+            if (*(DWORD *)out == KSSTATE_STOP && host.blockStop)
+                WaitForSingleObject(host.releaseStop, INFINITE);
             EnterCriticalSection(&host.lock);
             if (host.failState && *(DWORD *)out == host.failState) {
                 LeaveCriticalSection(&host.lock);
@@ -231,7 +303,7 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
                 return FALSE;
             }
             host.state = *(DWORD *)out;
-            if (host.state == KSSTATE_STOP && host.pending) {
+            if (host.state == KSSTATE_STOP && host.pending && !host.stallStop) {
                 ++host.cancels;
                 if (host.issuer != GetCurrentThreadId()) host.wrongIssuer = TRUE;
                 fakeComplete(ERROR_OPERATION_ABORTED);
@@ -278,7 +350,7 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
         }
         if (host.writes < 16) host.packetBytes[host.writes] = count;
         ++host.writes;
-        if (!host.holdWrites) {
+        if (!host.holdWrites && host.writes != host.holdAtWrite) {
             LeaveCriticalSection(&host.lock);
             return TRUE;
         }
@@ -298,7 +370,7 @@ static BOOL WINAPI fakeIo(HANDLE h, DWORD code, LPVOID in, DWORD inSize, LPVOID 
 static BOOL WINAPI fakeResult(HANDLE h, LPOVERLAPPED io, LPDWORD bytes, BOOL wait)
 {
     (void)h;
-    if (wait) WaitForSingleObject(io->hEvent, INFINITE);
+    if (wait) host.blockingResult = TRUE;
     *bytes = sizeof(KSSTREAM_HEADER);
     if (io->Internal) SetLastError((DWORD)io->Internal);
     return !io->Internal;
@@ -308,10 +380,13 @@ static BOOL WINAPI fakeCallback(DWORD_PTR f, DWORD flags, HANDLE handle, DWORD m
                                 DWORD_PTR instance, DWORD_PTR data, DWORD_PTR time)
 {
     unsigned i;
-    (void)f; (void)flags; (void)handle; (void)instance;
     EnterCriticalSection(&host.lock);
     i = host.callbackCount++;
     if (i < sizeof(host.call) / sizeof(host.call[0])) {
+        host.call[i].callback = f;
+        host.call[i].flags = flags;
+        host.call[i].handle = handle;
+        host.call[i].instance = instance;
         host.call[i].msg = msg;
         host.call[i].data = data;
         host.call[i].time = (DWORD)time;
@@ -365,16 +440,32 @@ static void initHeader(MIDIHDR *h, void *data, DWORD len)
     h->dwFlags = MHDR_PREPARED | MHDR_DONE;
 }
 
+/* Windows 2000 DDK mmddk.h dispatch numbers. */
+enum {
+    TEST_MODM_PREPARE = 5, TEST_MODM_UNPREPARE = 6, TEST_MODM_GETPOS = 17,
+    TEST_MIDM_PREPARE = 57, TEST_MIDM_UNPREPARE = 58
+};
+
+static void checkRouting(const MIDI_OPEN *client, DWORD flags)
+{
+    unsigned i;
+    for (i = 0; i < host.callbackCount; ++i) {
+        CHECK(host.call[i].callback == client->Callback && host.call[i].flags == HIWORD(flags) &&
+              host.call[i].handle == client->Handle && host.call[i].instance == client->Instance);
+    }
+}
+
 static void outputTests(void)
 {
-    MIDI_OPEN client = {0};
+    const MIDI_OPEN client = {(HANDLE)(UINT_PTR)0x1234, 0x2345, 0x3456};
+    const DWORD flags = CALLBACK_FUNCTION | 1;
     DWORD_PTR slot = 0;
     MIDIHDR a, b, c;
     MMTIME position;
     BYTE longMessage[700], pending[3] = {0xf0, 1, 0xf7};
     unsigned cutoff, n, i;
 
-    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, 0) == MMSYSERR_NOERROR);
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
     if (!slot) return;
     CHECK(!host.badFormat && host.state == KSSTATE_RUN && host.call[0].msg == MOM_OPEN);
     memset(longMessage, 1, sizeof(longMessage));
@@ -401,11 +492,14 @@ static void outputTests(void)
     CHECK(modMessage(1, MODM_LONGDATA, slot, (DWORD_PTR)&c, sizeof(c)) == MMSYSERR_NOERROR);
     CHECK(modMessage(1, MODM_CLOSE, slot, 0, 0) == MIDIERR_STILLPLAYING);
     memset(&position, 0xab, sizeof(position));
-    for (i = 17; i <= 21; ++i) {
+    for (i = TEST_MODM_GETPOS; i <= 21; ++i) {
         CHECK(modMessage(1, i, slot, (DWORD_PTR)&position, sizeof(position)) == MMSYSERR_NOTSUPPORTED);
         CHECK(host.state == KSSTATE_RUN && (b.dwFlags & MHDR_INQUEUE) && host.pending);
     }
     CHECK(modMessage(1, 14, slot, 0, 0) == MMSYSERR_NOTSUPPORTED);
+    CHECK(modMessage(1, TEST_MODM_PREPARE, slot, (DWORD_PTR)&b, sizeof(b)) == MMSYSERR_NOTSUPPORTED);
+    CHECK(modMessage(1, TEST_MODM_UNPREPARE, slot, (DWORD_PTR)&b, sizeof(b)) == MMSYSERR_NOTSUPPORTED);
+    CHECK((b.dwFlags & (MHDR_PREPARED | MHDR_INQUEUE | MHDR_DONE)) == (MHDR_PREPARED | MHDR_INQUEUE));
     for (i = 0; i < sizeof(position); ++i) CHECK(((BYTE *)&position)[i] == 0xab);
     EnterCriticalSection(&host.lock);
     host.holdWrites = FALSE;
@@ -442,7 +536,24 @@ static void outputTests(void)
     CHECK(modMessage(1, MODM_DATA, slot, 0xf8, 0) == MMSYSERR_NOTENABLED);
     CHECK(modMessage(1, MODM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
     CHECK(host.callbackCount == 7 && host.call[6].msg == MOM_CLOSE && !host.pin);
+    checkRouting(&client, flags);
     host.removed = host.holdWrites = FALSE;
+    host.callbackCount = 0;
+
+    slot = 0;
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
+    if (!slot) return;
+    host.holdAtWrite = host.writes + 2;
+    cutoff = host.sentBytes;
+    CHECK(modMessage(1, MODM_LONGDATA, slot, (DWORD_PTR)&a, sizeof(a)) == MMSYSERR_NOERROR);
+    CHECK(WaitForSingleObject(host.submitted, 3000) == WAIT_OBJECT_0);
+    CHECK(((MIDI_STREAM *)slot)->Head->Offset == 504 && (a.dwFlags & MHDR_INQUEUE));
+    CHECK(modMessage(1, MODM_RESET, slot, 0, 0) == MMSYSERR_NOERROR);
+    CHECK(host.callbackCount == 2 && host.call[1].msg == MOM_DONE && host.call[1].data == (DWORD_PTR)&a);
+    CHECK(host.sentBytes == cutoff + sizeof(longMessage) + 48 && !host.pending);
+    CHECK(modMessage(1, MODM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
+    CHECK(host.callbackCount == 3 && host.call[2].msg == MOM_CLOSE);
+    checkRouting(&client, flags);
     host.callbackCount = 0;
 }
 
@@ -452,19 +563,23 @@ static void inputTests(void)
     static const BYTE second[] = {0x70, 0x41, 0x7f, 0xf0, 1, 0xf8, 2, 3};
     static const BYTE third[] = {0xf7, 0xf0, 6, 0xf6};
     static const BYTE partial[] = {0xf0, 9};
-    MIDI_OPEN client = {0};
+    const MIDI_OPEN client = {(HANDLE)(UINT_PTR)0x4567, 0x5678, 0x6789};
+    const DWORD flags = CALLBACK_EVENT | 1;
     DWORD_PTR slot = 0;
     MIDIHDR a, b, c, d;
     BYTE bytes[16], packet[64];
     DWORD count;
 
-    CHECK(midMessage(0, MIDM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, 0) == MMSYSERR_NOERROR);
+    CHECK(midMessage(0, MIDM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
     if (!slot) return;
     CHECK(host.state == KSSTATE_STOP && host.call[0].msg == MIM_OPEN);
     initHeader(&a, bytes, 3);
     initHeader(&b, bytes + 3, 4);
     initHeader(&c, bytes + 7, 4);
     initHeader(&d, bytes + 11, 5);
+    CHECK(midMessage(0, TEST_MIDM_PREPARE, slot, (DWORD_PTR)&a, sizeof(a)) == MMSYSERR_NOTSUPPORTED);
+    CHECK(midMessage(0, TEST_MIDM_UNPREPARE, slot, (DWORD_PTR)&a, sizeof(a)) == MMSYSERR_NOTSUPPORTED);
+    CHECK(a.dwFlags == (MHDR_PREPARED | MHDR_DONE));
     CHECK(midMessage(0, MIDM_ADDBUFFER, slot, (DWORD_PTR)&a, sizeof(a)) == MMSYSERR_NOERROR);
     CHECK(midMessage(0, MIDM_ADDBUFFER, slot, (DWORD_PTR)&b, sizeof(b)) == MMSYSERR_NOERROR);
     CHECK(midMessage(0, MIDM_ADDBUFFER, slot, (DWORD_PTR)&c, sizeof(c)) == MMSYSERR_NOERROR);
@@ -488,17 +603,116 @@ static void inputTests(void)
           bytes[4] == 0xf7 && bytes[7] == 0xf0 && bytes[8] == 6);
 
     CHECK(midMessage(0, MIDM_ADDBUFFER, slot, (DWORD_PTR)&a, sizeof(a)) == MMSYSERR_NOERROR);
-    feed(packet, testRecord(packet, 3, partial, sizeof(partial)));
     CHECK(WaitForSingleObject(host.submitted, 3000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(host.waitingRead, 3000) == WAIT_OBJECT_0);
+    EnterCriticalSection(&host.lock);
+    host.readyBytes = testRecord(host.readyRead, 3, partial, sizeof(partial));
+    LeaveCriticalSection(&host.lock);
     CHECK(midMessage(0, MIDM_STOP, slot, 0, 0) == MMSYSERR_NOERROR);
     CHECK(host.state == KSSTATE_STOP && !host.pending && !host.wrongIssuer);
     CHECK(host.callbackCount == 9 && host.call[8].msg == MIM_LONGDATA && host.call[8].data == (DWORD_PTR)&d &&
           host.call[8].time == 11 && d.dwBytesRecorded == 2 && (a.dwFlags & MHDR_INQUEUE));
+    CHECK(midMessage(0, MIDM_START, slot, 0, 0) == MMSYSERR_NOERROR);
+    CHECK(WaitForSingleObject(host.submitted, 3000) == WAIT_OBJECT_0);
+    count = host.cancels;
     CHECK(midMessage(0, MIDM_RESET, slot, 0, 0) == MMSYSERR_NOERROR);
+    CHECK(host.cancels == count + 1 && !host.pending && !host.wrongIssuer);
     CHECK(host.callbackCount == 10 && host.call[9].msg == MIM_LONGDATA &&
           host.call[9].data == (DWORD_PTR)&a && !a.dwBytesRecorded && (a.dwFlags & MHDR_DONE));
     CHECK(midMessage(0, MIDM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
     CHECK(host.callbackCount == 11 && host.call[10].msg == MIM_CLOSE && !host.pin);
+    checkRouting(&client, flags);
+    host.callbackCount = 0;
+}
+
+static void inputErrorTests(void)
+{
+    static const BYTE noBuffer[] = {0xf0, 1, 0xf8};
+    static const BYTE withBuffer[] = {2, 0xf7, 0xf0, 3, 0xf7};
+    static const BYTE clock[] = {0xf8};
+    const MIDI_OPEN client = {(HANDLE)(UINT_PTR)0x789a, 0x89ab, 0x9abc};
+    const DWORD flags = CALLBACK_FUNCTION | 1;
+    DWORD_PTR slot = 0;
+    MIDIHDR header;
+    BYTE packet[64], data[8];
+    DWORD length;
+
+    CHECK(midMessage(0, MIDM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
+    if (!slot) return;
+    CHECK(midMessage(0, MIDM_START, slot, 0, 0) == MMSYSERR_NOERROR);
+    word(packet, 7);
+    word(packet + 4, 4);
+    feed(packet, 8);
+    CHECK(waitForCallbacks(2));
+    CHECK(host.call[1].msg == MIM_ERROR && host.call[1].time == 7);
+
+    length = testRecord(packet, 2, clock, sizeof(clock));
+    word(packet + length, 3);
+    feed(packet, length + 4);
+    CHECK(waitForCallbacks(3));
+    CHECK(host.call[2].msg == MIM_ERROR && host.call[2].time == 12);
+
+    feed(packet, testRecord(packet, 4, noBuffer, sizeof(noBuffer)));
+    CHECK(waitForCallbacks(4));
+    CHECK(host.call[3].msg == MIM_DATA && host.call[3].data == 0xf8 && host.call[3].time == 16);
+    initHeader(&header, data, sizeof(data));
+    CHECK(midMessage(0, MIDM_ADDBUFFER, slot, (DWORD_PTR)&header, sizeof(header)) == MMSYSERR_NOERROR);
+    feed(packet, testRecord(packet, 5, withBuffer, sizeof(withBuffer)));
+    CHECK(waitForCallbacks(5));
+    CHECK(host.call[4].msg == MIM_LONGDATA && host.call[4].data == (DWORD_PTR)&header && host.call[4].time == 21);
+    CHECK(header.dwBytesRecorded == 3 && data[0] == 0xf0 && data[1] == 3 && data[2] == 0xf7);
+    CHECK(midMessage(0, MIDM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
+    checkRouting(&client, flags);
+    host.callbackCount = 0;
+}
+
+static void timeoutTests(void)
+{
+    const MIDI_OPEN client = {(HANDLE)(UINT_PTR)0xaaaa, 0xbbbb, 0xcccc};
+    const DWORD flags = CALLBACK_FUNCTION | 1;
+    const UINT commands[] = {MIDM_STOP, MIDM_RESET, MIDM_CLOSE};
+    unsigned i;
+    for (i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        DWORD_PTR slot = 0;
+        unsigned attempts = host.cancelAttempts;
+        CHECK(midMessage(0, MIDM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
+        if (!slot) return;
+        CHECK(midMessage(0, MIDM_START, slot, 0, 0) == MMSYSERR_NOERROR);
+        CHECK(WaitForSingleObject(host.submitted, 3000) == WAIT_OBJECT_0);
+        host.stallStop = TRUE;
+        CHECK(midMessage(0, commands[i], slot, 0, 0) == MIDIERR_NOTREADY);
+        CHECK(host.pending == &((MIDI_STREAM *)slot)->Io && host.pin && host.cancelAttempts == attempts + 1);
+        CHECK(!host.blockingResult && host.callbackCount == 1);
+        CHECK(midMessage(0, MIDM_START, slot, 0, 0) == MIDIERR_NOTREADY);
+        EnterCriticalSection(&host.lock);
+        host.stallStop = FALSE;
+        fakeComplete(ERROR_OPERATION_ABORTED);
+        LeaveCriticalSection(&host.lock);
+        CHECK(midMessage(0, commands[i], slot, 0, 0) == MMSYSERR_NOERROR);
+        if (commands[i] != MIDM_CLOSE)
+            CHECK(midMessage(0, MIDM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
+        CHECK(!host.pin && host.callbackCount == 2 && host.call[1].msg == MIM_CLOSE);
+        checkRouting(&client, flags);
+        host.callbackCount = 0;
+    }
+
+    {
+        DWORD_PTR slot = 0;
+        CHECK(midMessage(0, MIDM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&client, flags) == MMSYSERR_NOERROR);
+        if (!slot) return;
+        CHECK(midMessage(0, MIDM_START, slot, 0, 0) == MMSYSERR_NOERROR);
+        CHECK(WaitForSingleObject(host.submitted, 3000) == WAIT_OBJECT_0);
+        host.blockStop = TRUE;
+        CHECK(midMessage(0, MIDM_CLOSE, slot, 0, 0) == MIDIERR_NOTREADY);
+        CHECK(host.pin && host.callbackCount == 1);
+        CHECK(midMessage(0, MIDM_RESET, slot, 0, 0) == MIDIERR_NOTREADY);
+        SetEvent(host.releaseStop);
+        CHECK(midMessage(0, MIDM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
+        host.blockStop = FALSE;
+        CHECK(!host.pin && host.callbackCount == 2 && host.call[1].msg == MIM_CLOSE);
+        checkRouting(&client, flags);
+        host.callbackCount = 0;
+    }
 }
 
 static void transportTests(void)
@@ -512,6 +726,8 @@ static void transportTests(void)
     InitializeCriticalSection(&host.lock);
     host.submitted = CreateEvent(NULL, FALSE, FALSE, NULL);
     host.callbacks = CreateEvent(NULL, FALSE, FALSE, NULL);
+    host.releaseStop = CreateEvent(NULL, FALSE, FALSE, NULL);
+    host.waitingRead = CreateEvent(NULL, TRUE, FALSE, NULL);
     LibMain(NULL, DLL_PROCESS_ATTACH, NULL);
     driverCallback = fakeCallback;
     ntCreateFile = fakePin;
@@ -540,18 +756,35 @@ static void transportTests(void)
     CHECK(modMessage(2, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_BADDEVICEID);
     CHECK(DriverProc(0, NULL, DRV_FREE_, 0, 0) == 1);
     CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 2 && host.starts == 1);
-    host.failState = KSSTATE_PAUSE;
+    host.pinStatus = (LONG)0x80000011UL; /* STATUS_DEVICE_BUSY */
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_ALLOCATED);
+    host.pinStatus = 0;
+    host.pinIoStatus = (LONG)0xc0000043UL; /* STATUS_SHARING_VIOLATION */
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_ALLOCATED);
+    host.pinIoStatus = 0;
+    host.pinStatus = (LONG)0xc000009aUL; /* STATUS_INSUFFICIENT_RESOURCES */
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_NOMEM);
+    host.pinStatus = (LONG)0xc000009dUL; /* STATUS_DEVICE_NOT_CONNECTED */
     CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_NOTENABLED);
+    host.pinStatus = (LONG)0xc0000022UL; /* STATUS_ACCESS_DENIED */
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_ERROR);
+    host.pinStatus = 0;
+    host.failState = KSSTATE_PAUSE;
+    CHECK(modMessage(1, MODM_OPEN, (DWORD_PTR)&slot, (DWORD_PTR)&open, 0) == MMSYSERR_ERROR);
     CHECK(!slot && !host.callbackCount && !host.pin && !host.filter[3] && host.state == KSSTATE_STOP);
     host.failState = 0;
     outputTests();
     inputTests();
+    inputErrorTests();
+    timeoutTests();
     CHECK(DriverProc(0, NULL, DRV_FREE_, 0, 0) == 1);
     CHECK(!midiEnumerated);
     CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 2 && host.starts == 2 && !midiEndpoint(0, 0)->Stale);
     LibMain(NULL, DLL_PROCESS_DETACH, NULL);
     CloseHandle(host.submitted);
     CloseHandle(host.callbacks);
+    CloseHandle(host.releaseStop);
+    CloseHandle(host.waitingRead);
     DeleteCriticalSection(&host.lock);
 }
 #else

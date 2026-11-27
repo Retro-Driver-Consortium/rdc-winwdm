@@ -84,6 +84,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hostctl_lib.h"
+#include "hostctl_midi_profile.h"
 
 #include "../include/wkvercap.h"
 #define WH_LEVEL_CONSTANTS_ONLY
@@ -2357,30 +2358,6 @@ static int waveDriver(const char *action)
     return 0;
 }
 
-
-static int midiProfileRead(void *context, const char *name, char *value, unsigned capacity)
-{
-    static const char key[] = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32";
-    HKEY h;
-    DWORD type, bytes = capacity;
-    LONG result;
-    (void)context;
-    value[0] = 0;
-    /* Query the mapped key directly to distinguish absence from read errors. */
-    result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
-    if (result == ERROR_FILE_NOT_FOUND) return 1;
-    if (result != ERROR_SUCCESS) return 0;
-    result = RegQueryValueEx(h, name, NULL, &type, (BYTE *)value, &bytes);
-    RegCloseKey(h);
-    if (result == ERROR_FILE_NOT_FOUND) return 1;
-    return result == ERROR_SUCCESS && type == REG_SZ && bytes && value[bytes - 1] == 0;
-}
-
-static int midiProfileWrite(void *context, const char *name, const char *value)
-{
-    (void)context;
-    return WritePrivateProfileString("Drivers32", name, value, "system.ini");
-}
 
 /* A wave client can have the very same DLL mapped when MIDI is added. */
 static int midiSameFile(const char *from, const char *to)

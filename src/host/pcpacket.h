@@ -1,0 +1,34 @@
+/* PortCls stream pin admission and packet retirement.
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+static NTSTATUS pinLimitStatus(unsigned kind)
+{
+    return kind == PC_PORT_MIDI ? STATUS_DEVICE_BUSY : STATUS_UNSUCCESSFUL;
+}
+
+/* Caller holds pin->Lock. */
+static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTATUS status)
+{
+    PC_IRP *info = packet->Irp->Tail.Overlay.DriverContext[0];
+    if (info->Capture) {
+        packet->Header->DataUsed = pin->Port->Kind == PC_PORT_WAVEPCI ? packet->Done : packet->Offset;
+        if (packet->Header->DataUsed > packet->Length) packet->Header->DataUsed = packet->Length;
+    }
+    /* A canceled MIDI head owns the partial event cursor. The next
+     * packet starts at byte zero, including the first write after STOP. */
+    if (!NT_SUCCESS(status) && pin->Port->Kind == PC_PORT_MIDI &&
+        !pin->Capture && pin->Packets.Flink == &packet->Link) {
+        pin->MidiSub = 0;
+        pin->MidiTimed = FALSE;
+    }
+    RemoveEntryList(&packet->Link);
+    if (packet->Mdl) {
+        if (packet->System) MmUnmapLockedPages(packet->System, packet->Mdl);
+        MmUnlockPages(packet->Mdl);
+        IoFreeMdl(packet->Mdl);
+    }
+    if (!NT_SUCCESS(status)) info->Status = status;
+    if (!--info->Packets) InsertTailList(done, &packet->Irp->Tail.Overlay.ListEntry);
+    WhFree(packet);
+}

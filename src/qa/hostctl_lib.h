@@ -838,7 +838,9 @@ static int HcMidiRegister(const HcMidiProfile *p, int remove, int primaryOnly, i
     if (!p->read(c, HC_MIDI_SLOT, slot, sizeof(slot))) return HC_MIDI_FAILED;
     if (slot[0]) {
         for (i = 0; i < 10 && !hcSame(slots[i], slot); ++i) {}
-        if (i == 10 || !p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
+        if (i == 10 && remove) return HC_MIDI_OK;
+        old[0] = 0;
+        if (i < 10 && !p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
         if (!remove && hcSame(old, HC_MIDI_DLL))
             return p->place(c) ? HC_MIDI_OK : HC_MIDI_FAILED;
         if (!p->read(c, HC_MIDI_PREV, backup, sizeof(backup))) return HC_MIDI_FAILED;

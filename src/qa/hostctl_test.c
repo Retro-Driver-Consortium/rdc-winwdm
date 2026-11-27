@@ -1677,6 +1677,81 @@ static void midiRegistration(void)
 }
 
 
+/* Substitute the profile APIs underneath the same adapter HOSTCTL uses. */
+enum { ERROR_SUCCESS, ERROR_FILE_NOT_FOUND = 2, ERROR_ACCESS_DENIED = 5 };
+static MidiProfile mappedProfile;
+static unsigned long profileError;
+static const char *oversize;
+
+static void SetLastError(unsigned long error)
+{
+    profileError = error;
+}
+
+static unsigned long GetLastError(void)
+{
+    return profileError;
+}
+
+static unsigned long GetPrivateProfileString(const char *section, const char *key, const char *fallback,
+                                             char *value, unsigned capacity, const char *file)
+{
+    char stored[HC_MIDI_VALUE];
+    CHECK(!strcmp(section, "Drivers32") && !strcmp(file, "system.ini"));
+    if (oversize && !strcmp(key, oversize)) {
+        memset(value, 'x', capacity - 1);
+        value[capacity - 1] = 0;
+        return capacity - 1;
+    }
+    if (!midiRead(&mappedProfile, key, stored, sizeof(stored))) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        strcpy(value, fallback);
+    } else if (!stored[0]) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        strcpy(value, fallback);
+    } else strcpy(value, stored);
+    return (unsigned long)strlen(value);
+}
+
+static int WritePrivateProfileString(const char *section, const char *key, const char *value, const char *file)
+{
+    CHECK(!strcmp(section, "Drivers32") && !strcmp(file, "system.ini"));
+    return midiWrite(&mappedProfile, key, value);
+}
+
+#include "hostctl_midi_profile.h"
+
+static void midiMapping(void)
+{
+    HcMidiProfile profile = {&mappedProfile, midiProfileRead, midiProfileWrite, midiPlaceTest};
+    char (*v)[HC_MIDI_VALUE] = mappedProfile.values;
+    strcpy(v[0], "native.dll");
+    strcpy(v[12], HC_MIDI_DLL);
+    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK);
+    CHECK(!strcmp(v[0], "native.dll") && !strcmp(v[1], HC_MIDI_DLL) && !strcmp(v[10], "midi1"));
+    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    CHECK(!v[1][0] && !v[10][0] && !strcmp(v[12], HC_MIDI_DLL));
+
+    strcpy(v[10], "wave");
+    strcpy(v[11], "old.dll");
+    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    CHECK(!strcmp(v[0], "native.dll") && !strcmp(v[10], "wave") &&
+          !strcmp(v[11], "old.dll") && !strcmp(v[12], HC_MIDI_DLL));
+    oversize = HC_MIDI_SLOT;
+    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK && !strcmp(v[0], "native.dll"));
+    oversize = NULL;
+
+    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_OK && !strcmp(v[10], "midi1") && !v[11][0]);
+    CHECK(HcMidiRegister(&profile, 1, 0, 0) == HC_MIDI_OK);
+    mappedProfile.failRead = "midi";
+    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[10][0]);
+    mappedProfile.failRead = NULL;
+    oversize = "midi";
+    CHECK(HcMidiRegister(&profile, 0, 0, 0) == HC_MIDI_FAILED && !v[10][0]);
+    oversize = NULL;
+}
+
+
 /* Setup only stages the driver. Uninstall must leave the kit available when
  * its registration transaction cannot finish. */
 static void midiInstaller(void)
@@ -1721,6 +1796,7 @@ int main(int argc, char **argv)
     wdm120InUse();
     hostRegistration();
     midiRegistration();
+    midiMapping();
     midiInstaller();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
