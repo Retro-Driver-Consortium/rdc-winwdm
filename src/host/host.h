@@ -68,6 +68,7 @@ typedef struct WH_DRIVER {
     NTSTATUS Status;                   /* written to HostStatus once every stack is started */
     BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
+    volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
 } WH_DRIVER;
 
 typedef struct WH_EXTENSION {

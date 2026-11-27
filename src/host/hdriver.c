@@ -8,6 +8,8 @@
  * to the hosted driver's device list. */
 #include "host.h"
 #include "hdevqueue.h"
+#include "hshutdown.h"
+#include "../include/wk_boot.h"
 
 NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
 
@@ -175,11 +177,19 @@ NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT object, ULONG extensionSize, PUNI
     WhStartRecord(*device, (DQ_START *)((PUCHAR)(*device)->DeviceExtension + extraAt));
     if (!driver) return status;
     WhAdoptDevice(object, *device);
-    if (name && name->Length && name->Length < 47 * sizeof(WCHAR)) {
+    if (name && name->Length) {
         WCHAR copy[48];
-        WhCopy(copy, name->Buffer, name->Length);
-        copy[name->Length / sizeof(WCHAR)] = 0;
-        WhRecordDeviceName(*device, copy);
+        ULONG bytes = name->Length < sizeof(copy) ? name->Length : sizeof(copy) - sizeof(WCHAR);
+        WhCopy(copy, name->Buffer, bytes);
+        copy[bytes / sizeof(WCHAR)] = 0;
+        /* A shared port can be made in DriverEntry before any node exists.
+         * Keep the role even if the provider is later closed or deleted. */
+        if ((type == FILE_DEVICE_CONTROLLER &&
+             WhShutdownIdSuffix((const WH_WCHAR *)copy, "\\device\\scsiport")) ||
+            WhIdEqual((const WH_WCHAR *)copy, (const WH_WCHAR *)WK_BOOT_PROVIDER_NAME))
+            WK_XCHG(&driver->ShutdownStorageRole, 1);
+        if (name->Length < 47 * sizeof(WCHAR))
+            WhRecordDeviceName(*device, copy);
     }
     return status;
 }

@@ -1268,18 +1268,31 @@ static int shutdownStorage(void *node)
 {
     WH_NODE *n = node;
     PDEVICE_OBJECT d;
+    WH_DRIVER *driver;
     KIRQL old;
-    int storage = 0;
+    ULONG i;
+    int storageType = 0, storageRole = n->Function && n->Function->ShutdownStorageRole;
+
+    for (i = 0; i < n->LowerCount && !storageRole; ++i)
+        storageRole = n->Lower[i]->ShutdownStorageRole != 0;
+    for (i = 0; i < n->UpperCount && !storageRole; ++i)
+        storageRole = n->Upper[i]->ShutdownStorageRole != 0;
     KeAcquireSpinLock(&treeLock, &old);
     for (d = n->Pdo; d; d = d->AttachedDevice) {
         if (d->DeviceType == FILE_DEVICE_MASS_STORAGE || d->DeviceType == FILE_DEVICE_DISK ||
             d->DeviceType == FILE_DEVICE_CD_ROM || d->DeviceType == FILE_DEVICE_TAPE) {
-            storage = 1;
+            storageType = 1;
+            break;
+        }
+        /* The PDO's owner serves the parent bus, not this function. */
+        if (d != n->Pdo && (driver = WhDriverFromObject(d->DriverObject)) && driver->ShutdownStorageRole) {
+            storageRole = 1;
             break;
         }
     }
     KeReleaseSpinLock(&treeLock, old);
-    return storage;
+    return WhShutdownIsStorage((const WH_WCHAR *)n->HardwareIds, (const WH_WCHAR *)n->CompatibleIds,
+                               storageType, storageRole);
 }
 
 static int shutdownPower(void *context, void *node)

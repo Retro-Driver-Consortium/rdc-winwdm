@@ -22,10 +22,38 @@ static void checkClaim(void)
     CHECK(claimed == 1);
 }
 
+static const WH_WCHAR interfaceIds[] = {
+    'U','S','B','\\','V','I','D','_','1','2','3','4','&','M','I','_','0','1',0,
+    'u','S','b','\\','C','l','a','s','s','_','0','8','&','S','u','b','C','l','a','s','s','_','0','6',
+    '&','P','r','o','t','_','5','0',0,0
+};
+static const WH_WCHAR storageIds[] = {'U','S','B','\\','C','L','A','S','S','_','0','8',0,0};
+static const WH_WCHAR compositeIds[] = {'U','S','B','\\','C','O','M','P','O','S','I','T','E',0,0};
+static const WH_WCHAR ecmIds[] = {
+    'U','S','B','\\','C','l','a','s','s','_','0','2','&','S','u','b','C','l','a','s','s','_','0','6',0,0
+};
+
+static void checkStorage(void)
+{
+    static const WH_WCHAR longerClass[] = {'U','S','B','\\','C','L','A','S','S','_','0','8','0',0,0};
+    static const WH_WCHAR wrongBus[] = {'P','C','I','\\','C','L','A','S','S','_','0','8',0,0};
+    static const WH_WCHAR shortId[] = {'U','S','B','\\',0,0};
+
+    CHECK(WhShutdownIsStorage(0, interfaceIds, 0, 0));
+    CHECK(WhShutdownIsStorage(storageIds, 0, 0, 0));
+    CHECK(WhShutdownIsStorage(0, 0, 1, 0));
+    CHECK(WhShutdownIsStorage(0, 0, 0, 1));
+    CHECK(!WhShutdownIsStorage(compositeIds, ecmIds, 0, 0));
+    CHECK(!WhShutdownIsStorage(longerClass, wrongBus, 0, 0));
+    CHECK(!WhShutdownIsStorage(shortId, 0, 0, 0));
+    CHECK(!WhShutdownIsStorage(0, 0, 0, 0));
+}
+
 typedef struct NODE {
     struct NODE *Parent, *Child, *Sibling, *Next;
     unsigned char Protected;
-    int Storage, Unanswered;
+    const WH_WCHAR *Ids;
+    int StorageRole, Unanswered;
 } NODE;
 
 typedef struct {
@@ -37,7 +65,11 @@ static void *parent(void *node) { return ((NODE *)node)->Parent; }
 static void *child(void *node) { return ((NODE *)node)->Child; }
 static void *sibling(void *node) { return ((NODE *)node)->Sibling; }
 static void *next(void *node) { return ((NODE *)node)->Next; }
-static int storage(void *node) { return ((NODE *)node)->Storage; }
+static int storage(void *node)
+{
+    NODE *n = node;
+    return WhShutdownIsStorage(0, n->Ids, 0, n->StorageRole);
+}
 static unsigned char *protectedFlag(void *node) { return &((NODE *)node)->Protected; }
 static int power(void *context, void *node)
 {
@@ -50,6 +82,32 @@ static int power(void *context, void *node)
 
 static const WH_TREE_OPS tree = { child, sibling, parent };
 static const WH_SHUTDOWN_OPS shutdownOps = { next, storage, protectedFlag, power };
+
+static void checkComposite(void)
+{
+    NODE controller = {0}, composite = {0}, disk = {0}, nic = {0};
+    DISPATCH sent = {{0}, 0};
+
+    controller.Child = controller.Next = &composite;
+    composite.Parent = &controller;
+    composite.Ids = compositeIds;
+    composite.Child = composite.Next = &disk;
+    disk.Parent = nic.Parent = &composite;
+    disk.Sibling = disk.Next = &nic;
+    disk.Ids = interfaceIds;
+    nic.Ids = ecmIds;
+    WhShutdownOrder(&tree, &shutdownOps, &controller, &sent);
+    CHECK(sent.Count == 1 && sent.Sent[0] == &nic);
+    CHECK(controller.Protected && composite.Protected && disk.Protected && !nic.Protected);
+
+    /* The boot provider's role also protects its path without class IDs. */
+    disk.Ids = 0;
+    disk.StorageRole = 1;
+    sent.Count = 0;
+    WhShutdownOrder(&tree, &shutdownOps, &controller, &sent);
+    CHECK(sent.Count == 1 && sent.Sent[0] == &nic);
+    CHECK(controller.Protected && composite.Protected && disk.Protected && !nic.Protected);
+}
 
 static void checkWalk(void)
 {
@@ -77,7 +135,8 @@ static void checkWalk(void)
     volume.Parent = &disk;
     otherController.Child = &otherNic;
     otherNic.Parent = &otherController;
-    disk.Storage = 1;
+    disk.Ids = storageIds;
+    nic.Ids = otherNic.Ids = ecmIds;
 
     WhShutdownOrder(&tree, &shutdownOps, &disk, &sent);
     CHECK(sent.Count == 3);
@@ -88,7 +147,7 @@ static void checkWalk(void)
 
     /* Remove the storage role and simulate a leaf whose wait expires.
      * Its ancestors stay live and its sibling gets the notice. */
-    disk.Storage = 0;
+    disk.Ids = 0;
     volume.Unanswered = 1;
     sent.Count = 0;
     WhShutdownOrder(&tree, &shutdownOps, &disk, &sent);
@@ -110,6 +169,8 @@ static void checkWalk(void)
 int main(void)
 {
     checkClaim();
+    checkStorage();
+    checkComposite();
     checkWalk();
     printf("hshutdown: %u checks, %u failures\n", checks, failures);
     return failures != 0;

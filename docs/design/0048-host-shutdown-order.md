@@ -27,14 +27,35 @@ queueing the worker. The worker signals shutdown events, runs a targeted power
 pass and saves the log. The caller waits at most 120 seconds. A second notice
 cannot queue another worker after that wait expires.
 
-A node is a storage node if an object in its attached stack, including the PDO,
-has device type `FILE_DEVICE_MASS_STORAGE`, `FILE_DEVICE_DISK`,
-`FILE_DEVICE_CD_ROM` or `FILE_DEVICE_TAPE` (Windows 2000 DDK's
-`inc/ddk/ntddk.h` DeviceType declaration and type definitions). The attached
-front end in `rdc-usb-class-drivers` at the commit in section 1 creates a
-`FILE_DEVICE_MASS_STORAGE` FDO in `src/basic/storage/rdcumswd.c`. Its separate
-native SCSI port uses `FILE_DEVICE_CONTROLLER` in `rdcumsnp.c`; a controller
-device type alone says nothing about whether the controller carries storage.
+A node is a storage node if either ID list contains `USB\Class_08` with
+an optional subclass and protocol suffix, matched without regard to case.
+The host supplies these compatible IDs for WINUSB PDOs in `hpnp.c` and
+queries both lists on hosted bus children. A composite interface can carry
+the class ID on a child node.
+
+An object in the attached stack, including the PDO, also identifies storage
+if it has type `FILE_DEVICE_MASS_STORAGE`, `FILE_DEVICE_DISK`,
+`FILE_DEVICE_CD_ROM` or `FILE_DEVICE_TAPE` (Windows 2000 DDK
+`inc/ddk/ntddk.h`, DeviceType declaration and type definitions). A hosted
+driver that successfully creates a `FILE_DEVICE_CONTROLLER` named
+`\Device\ScsiPort*` or the record 0035 provider device
+`\Device\WdmHostImages` records a storage role for the rest of that
+system start. Protect nodes using that driver as a function driver or
+filter, including drivers found on the attached stack above the PDO.
+This driver-wide rule covers a shared port created before any node exists
+and keeps protection if a boot device object is later deleted. For example,
+`rdcumsnp.c` at the commit in section 1 makes a shared SCSI port in
+DriverEntry, outside the PDO's attached chain.
+
+The native `rdcuboot.sys` image provider
+(`rdc-usb-windows`, commit `94023517290cdbd407939fa3df7c2811776a11fe`,
+`src/ntboot/rdcuboot.c`, SHA-256
+`e15efe9ee462ca8952c6af59b3eb3d8579314d957a94e8095d539ba6da83cdd7`)
+offers images and arranges for NT's disk class to scan. Record 0035
+passes image names and a request to start drivers. It carries no disk
+node identity. The hosted boot disk's USB class, SCSI port or attached
+device type identifies its storage path.
+
 Protect each storage node, every ancestor on which it depends, and every
 descendant below the storage node. A storage node's siblings are eligible.
 In particular, a NIC sharing a controller with a disk is told and their
@@ -66,7 +87,9 @@ containment at the reachable Windows 95 exit is unaffected.
 ## 4. Tests
 
 Run the host test for the one-shot claim predicate and fake dispatch through
-the production shutdown walk. Check mixed storage and NIC branches,
+the production shutdown walk. Check USB mass-storage IDs, a
+composite parent with a mass-storage child and a CDC-ECM sibling, the
+attached storage types, and the SCSI port and boot provider roles. Check
 storage-free controllers, nested hubs, descendants of a storage node, and
 ancestor protection after an unanswered request. The source entry check
 verifies that the ordinary dispatch claims the work before queueing it.
