@@ -8,7 +8,6 @@
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmcpu.h"
-#include "../include/wkvouch.h"
 #include "haffinity.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
@@ -25,7 +24,7 @@ static PVOID currentThread(void)
 }
 
 /* The processor count with whether it was read (design record 0045, section
- * 3.3 point 2): 0 and FALSE where *KeNumberProcessors is absent or not
+ * 3.1): 0 and FALSE where *KeNumberProcessors is absent or not
  * positive. */
 static ULONG processorCount(BOOLEAN *known)
 {
@@ -305,7 +304,7 @@ static volatile LONG irqlLogged;        /* the above-PASSIVE_LEVEL line, once pe
 
 /* The processor's number at any IRQL, answered where the kernel lacks the
  * name (design record 0045, section 3.7). On NT 3.1, whose kit's layout is
- * not read here, 0: its one processor is 0 whenever the word is given. */
+ * not read here, 0: its supported Standard PC HAL has processor 0. */
 static ULONG NTAPI keGetCurrentProcessorNumber(VOID)
 {
     if (WhNtVersion < 0x0350) return 0;
@@ -349,7 +348,7 @@ static void arriveWait(void *context)
     LARGE_INTEGER delay;
     (void)context;
     delay.QuadPart = -1;                /* the shortest relative interval */
-    if (delayThread) delayThread(KernelMode, FALSE, &delay);   /* absent: the looks go on with no wait (no word is given then) */
+    if (delayThread) delayThread(KernelMode, FALSE, &delay);   /* absent: the looks go on with no wait */
 }
 
 /* The caller on a processor of the mask, at PASSIVE_LEVEL (section 3.1). */
@@ -379,42 +378,6 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
         if (!WhAffinityArrive(arriveLook, arriveWait, &arrive, &waits))
             WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits, on processor %u\n", m, waits, arrive.last);
     }
-}
-
-/* ---------------------------------------------------- the host's word */
-
-/* WkHostVouch (section 3.3): points 1 to 4 kept from the start, point 5
- * looked at each call. */
-static int vouchPoints14;
-static int vouchPicPoints;              /* section 3.9 */
-static PEPROCESS (NTAPI *vouchCurrentProcess)(VOID);
-static PEPROCESS *vouchInitialProcess;  /* the data's address */
-
-/* Every name the library's fake-IRQ path asks for (section 2's list; the
- * optional ones aside, as point 4 says), and KeGetCurrentProcessorNumber. The ISA
- * claim's routines are not here: the host promises nothing about the claim
- * (section 3.3, "What version 1 promises"). */
-static const char *const vouchNames[] = {
-    "PsGetVersion", "KeSetSystemAffinityThread", "KeQueryActiveProcessors",
-    "PsCreateSystemThread", "PsTerminateSystemThread", "ObfReferenceObject",
-    "ObfDereferenceObject", "ZwClose", "KeGetCurrentThread",
-    "KeGetCurrentProcessorNumber", NULL
-};
-static int vouchLibraryNames(void)
-{
-    const char *const *name;
-    for (name = vouchNames; *name; ++name)
-        if (!WhResolveImport("ntoskrnl.exe", *name)) return 0;
-    return 1;
-}
-
-static int vouchCallerIsSystem(void)
-{
-    return vouchCurrentProcess() == *vouchInitialProcess;
-}
-static ULONG NTAPI WkHostVouch(ULONG service)
-{
-    return WhVouchAnswer(service, vouchPoints14, vouchPicPoints, vouchCallerIsSystem);
 }
 
 /* PsCreateSystemThread answered on NT 3.1 to 4.0 (section 3.6): the caller's
@@ -466,23 +429,8 @@ typedef char whObjectAttributesFits[sizeof(WH_OBJECT_ATTRIBUTES) == sizeof(OBJEC
  * processor count are known and before any hosted image's entry runs. */
 void WhAffinityInit(void)
 {
-    WH_VOUCH_INPUTS in;
-    BOOLEAN known;
     setInfoThread = (WH_SET_INFO)WhSystemRoutine("ZwSetInformationThread");
     delayThread = (WH_DELAY)WhSystemRoutine("KeDelayExecutionThread");
-    vouchCurrentProcess = (PEPROCESS (NTAPI *)(VOID))WhSystemRoutine("IoGetCurrentProcess");
-    vouchInitialProcess = (PEPROCESS *)WhSystemRoutine("PsInitialSystemProcess");
-    in.NtVersion = WhNtVersion;
-    in.Count = processorCount(&known);
-    in.CountKnown = known;
-    in.CallerIsSystem = 0;              /* point 5, looked at each call, not here */
-    in.ZwSetInfoFound = setInfoThread != NULL;
-    in.KeDelayFound = delayThread != NULL;
-    in.PsCreateFound = WhSystemRoutine("PsCreateSystemThread") != NULL;
-    in.ProcessNamesFound = vouchCurrentProcess != NULL && vouchInitialProcess != NULL;
-    in.LibraryNamesFound = vouchLibraryNames();
-    vouchPoints14 = WhVouchPoints14(&in);
-    vouchPicPoints = WhVouchPicPoints(&in);
 }
 
 /* ----------------------------------------------------------- stack limits */
@@ -981,7 +929,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("ExIsProcessorFeaturePresent", exIsProcessorFeaturePresent),
     E("KeTestSpinLock", keTestSpinLock), E("KeTryToAcquireSpinLockAtDpcLevel", keTryToAcquireSpinLockAtDpcLevel),
     E("KeQueryActiveProcessors", keQueryActiveProcessors), E("KeSetSystemAffinityThread", keSetSystemAffinityThread),
-    E("KeGetCurrentProcessorNumber", keGetCurrentProcessorNumber), E("WkHostVouch", WkHostVouch),
+    E("KeGetCurrentProcessorNumber", keGetCurrentProcessorNumber),
     E("KeRegisterBugCheckCallback", keRegisterBugCheckCallback), E("KeDeregisterBugCheckCallback", keDeregisterBugCheckCallback),
     E("IoGetStackLimits", ioGetStackLimits), E("IoGetInitialStack", ioGetInitialStack), E("IoWithinStackLimits", ioWithinStackLimits),
     E("IoForwardIrpSynchronously", ioForwardIrpSynchronously), E("IoSetCompletionRoutineEx", ioSetCompletionRoutineEx),

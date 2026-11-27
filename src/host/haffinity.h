@@ -1,6 +1,6 @@
-/* Pure pieces of the processor-affinity and host's-word work of design
+/* Pure pieces of the processor-affinity work of design
  * record 0045: the arrival loop (section 3.2), the active-processors mask
- * (section 3.4), the word's rule (section 3.3) and the attributes copy and
+ * (section 3.4) and the attributes copy and
  * forwarding (section 3.6). Nothing here touches the system, so the build
  * host's test (qa/haffinity_test.c) compiles it with the host compiler.
  *
@@ -38,64 +38,6 @@ static __inline int WhAffinityArrive(WH_AFFINITY_LOOK look, WH_AFFINITY_WAIT wai
     }
     if (waits) *waits = 16;
     return 0;
-}
-
-/* The word's inputs (section 3.3): points 1 to 4 kept from the start, the
- * System-process look of point 5 at each call. */
-typedef struct {
-    unsigned long NtVersion;     /* the host's version word, 0x0310..0x0400 */
-    int CountKnown;              /* *KeNumberProcessors read and positive */
-    unsigned long Count;         /* the count's value, 0 when not known */
-    int ZwSetInfoFound;          /* ZwSetInformationThread resolves */
-    int KeDelayFound;            /* KeDelayExecutionThread resolves */
-    int PsCreateFound;           /* PsCreateSystemThread resolves */
-    int ProcessNamesFound;       /* IoGetCurrentProcess and PsInitialSystemProcess resolve */
-    int LibraryNamesFound;       /* every name the library asks for resolves, KeGetCurrentProcessorNumber among them */
-    int CallerIsSystem;          /* point 5: the caller is in the System process */
-} WH_VOUCH_INPUTS;
-
-/* Points 1 to 4, kept from the start. */
-static __inline int WhVouchPoints14(const WH_VOUCH_INPUTS *in)
-{
-    int point1, point2, point3;
-    /* Point 1: NT 3.1 to 4.0. None of those kernels exports
-     * KeSetSystemAffinityThread, so the record's "a kernel that exports it
-     * gives no word" cannot arise. */
-    point1 = in->NtVersion >= 0x0310 && in->NtVersion <= 0x0400;
-    /* Point 2: the count read and positive, and 1 or the system service is
-     * there. */
-    point2 = in->CountKnown && (in->Count == 1 || in->ZwSetInfoFound);
-    /* Point 3: every routine the host's answers here call resolves; the
-     * service and the delay only when the count is above 1. */
-    point3 = (in->Count <= 1 || (in->ZwSetInfoFound && in->KeDelayFound))
-             && in->PsCreateFound && in->ProcessNamesFound;
-    return point1 && point2 && point3 && in->LibraryNamesFound;
-}
-
-/* The word: points 1 to 4 and, at the call, the caller in the System process. */
-static __inline int WhVouchWord(const WH_VOUCH_INPUTS *in)
-{
-    return WhVouchPoints14(in) && in->CallerIsSystem;
-}
-
-/* The PIC word's points (section 3.9): the affinity word's points 1 to 4
- * and one processor, kept from the start. */
-static __inline int WhVouchPicPoints(const WH_VOUCH_INPUTS *in)
-{
-    return WhVouchPoints14(in) && in->Count == 1;
-}
-
-/* The answer to WkHostVouch(service) (sections 3.3 and 3.9), from the
- * points kept at the start for each word and the System-process look of
- * point 5: 1 for service 1 (WK_VOUCH_AFFINITY) or 2 (WK_VOUCH_PIC) when
- * that word's points and point 5 hold, 0 otherwise and for any other
- * service. The look is asked for only when the word's points hold, so the
- * routines it calls are known to resolve. */
-typedef int (*WH_CALLER_IS_SYSTEM)(void);
-static __inline unsigned long WhVouchAnswer(unsigned long service, int points14, int picPoints, WH_CALLER_IS_SYSTEM callerIsSystem)
-{
-    int points = service == 1 ? points14 : service == 2 ? picPoints : 0;
-    return points && callerIsSystem() ? 1UL : 0UL;
 }
 
 /* OBJECT_ATTRIBUTES' six 32-bit fields as the pure header sees them: the
