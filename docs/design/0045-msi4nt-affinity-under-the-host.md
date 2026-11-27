@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 530 to 535 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Its code is not written yet.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 530 to 535 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Its code is written and host-tested (`docs/testing/host-affinity.md`); its guest readings are owed (section 5).
 
 **Roadmap:** task 4.8 (release 1), new. The maintainers decided that msi4nt's WDM build is to serve MSI and MSI-X on NT 3.1, 3.5, 3.51 and 4.0 when it runs under `WDMHOST.SYS`, instead of refusing there (maintainers: "Do option 1"). msi4nt's own side of that decision is its design record 12; this record is the host's side.
 
