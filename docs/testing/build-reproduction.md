@@ -156,3 +156,104 @@ None of the ten reproduces the placed bytes; each difference has a recorded caus
 - **`WDMWAVE.DLL`** differs in toolchain and in source. This build uses Open Watcom 2 and the run time of `src/rt` (the `w32` rule); the placed 35840-byte file needs the earlier sources and the build that made them, which is not recorded: the MinGW-w64 build of section 7 did not reproduce it (36352 bytes from `main` as placed), nor did the rebuild of `dev`'s file with that toolchain (36352 bytes, section 4).
 
 So the ten outputs are built with the recorded toolchains and compared, and none of them reproduces `bin/`'s bytes; roadmap task 0.7 stays open. The Explorer installer and the release archive, which hold these files, are not built here; the installer's compile check, with dummy inputs, is [installer-compile-check.md](installer-compile-check.md).
+
+## 12. Historical release build directly on Windows
+
+One recorded run from fresh `git archive` exports of `82aa76b` (the 31 placed files) and `1cd3d6e` (the three refreshed host files). Both commits predate `build_msvc.py` and `build_w32.py` and use the rules in their `src/Makefile`. Git was run with `-c core.autocrlf=false`: the import's 272 source-tree files matched their Git blobs, and the refresh retained the CRLF conversion specified by its own `.gitattributes`. An initial export used the installed Git defaults and converted 211 files of the import to CRLF. The hashes below are from the replacement exports. No Make, WSL or MSYS2 was used.
+
+| Tool | Version | Source and executable |
+|---|---|---|
+| Git for Windows | 2.54.0.windows.1 | Scoop Git distribution, `git.exe` |
+| CPython for Windows | 3.14.4 | Scoop Python distribution, `python.exe` |
+| Open Watcom for Windows x64 | 2.0 beta | Windows installation from [Open Watcom](https://github.com/open-watcom/open-watcom-v2), `binnt64/wcc.exe`, `wcc386.exe`, `wlink.exe` and `wrc.exe` (binary hashes below) |
+| NASM for Windows | 3.02 | The Windows kit in section 11, `nasm.exe`, same SHA-256 |
+| JWlink for Windows | 1.9beta 13 | The Windows build in section 11, `jwlink.exe`, same SHA-256 |
+| NSIS for Windows | 3.11 | [NSIS Windows ZIP](https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11.zip/download), SHA-256 `c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1`, root `makensis.exe` with stock data |
+| 7-Zip for Windows x64 | 26.00 | Installed 7-Zip distribution, `7z.exe` |
+
+| Open Watcom executable | SHA-256 |
+|---|---|
+| `wcc.exe` | `35936e76d3320649e316c1978aace0537e353aa55a3b1d22d5628f3de60fd595` |
+| `wcc386.exe` | `593d8963a93e544fa60b45b4f2138e5cdb17fc0039c2024cfee0fc0f5894c9d9` |
+| `wlink.exe` | `6a369145ad66069691dd01a7fae45e44223d030fbf8597cbc7d22dde9f7bf50d` |
+| `wrc.exe` | `6a2b02f1ac131323d939b46e08f980dc6f883b3b9222cadb78b5c7a7ae353241` |
+
+The four Windows executables match the `binnt64/` members of the section 1 snapshot archive, `ow-snapshot.tar.xz` from Open Watcom commit `7fc05beace33da698a26e252e02c639c6e470620` (SHA-256 `89e90b7544cf3ea4a38124ec4c104a5027f31101405d7115c3f833daa465bb48`).
+
+Commands ran from the exported `src` directory except `release.py`, which ran from the exported project root. Python ran each tool directly. The standalone commands had 30-second limits, the GUI driver had 90 seconds and the NSIS driver had 60 seconds. No step timed out.
+
+- Set `WATCOM` to the Windows Open Watcom kit, put `binnt64` on `PATH` and set `INCLUDE` to the kit's `h/nt;h` for the NT tools. Compile `qa/hostctl.c`, `qa/wave_client.c` and `qa/guest_check.c` with `wcc386 -zq -bt=nt -3r -fo=<object>`, adding `-i=include` for the last. Link them with `wlink system nt option quiet runtime console=3.10 name <output> file <object>` and `library advapi32` or `library winmm` for `HOSTCTL.EXE` or `WAVETEST.EXE`, respectively. For `KITCHK.EXE` use `system nt_win` and `runtime windows=3.10`. For the wave DLL use the `build/WDMWAVE.DLL` recipe: `wcc386` with `-bd -ox -wx -we` in addition to the common flags, `wlink @mmdrv/wdmwave.lnk name build/WDMWAVE.DLL file build/wdmwave.obj` and `python installer/pe_checksum.py build/WDMWAVE.DLL`.
+- Ran the import's `installer/build_gui.py`. Its first run built the Win16 programs and stopped at the first missing VMM image. The wrapper below let the same compiler, linker and resource commands build the NT3 programs. Python wrote the INF with CRLF as the `build/FEAUDIO/QEMUAUD.INF` rule does.
+- `nasm -f win32 kernel/vxd.asm -o build/vxd.obj` assembled successfully. `jwlink @kernel/vxd.lnk name build/WINWDM.386 option map=build/WINWDM.map file build/target600.o` stopped at missing MinGW objects. A standalone Windows i686 MinGW-w64 kit matching the compiler, binutils and headers of section 1 was unavailable. The attempt to reach the WinLibs distribution through GitHub from Windows Python was refused. The build commands that still need that kit are the historical `CC32` and `CROSS` recipes for the NT and VMM objects, the host, the class drivers and both libraries. Sections 1, 2, 4 and 7 give the prior results with the recorded Ubuntu toolchains.
+- `makensis /V2 installer/desktop.nsi`, with slash conversion in quoted relative paths for Windows, stopped at missing `build/NT3/W100.SYS`. Native mtools was unavailable. The floppy recipe in `installer/mkmedia.sh` uses `mformat`, `mmd` and `mcopy` and also needs the Explorer installer, both Program Manager editions with their drivers, and the host files. Both `python qa/check_media.py` and `python src/installer/release.py WINWDM-X86.zip` stopped at the missing `build/WINWDM.IMA`. The first command ran from the exported `src` directory and the second from the project root.
+
+To repeat the GUI step on the `82aa76b` export, set `WATCOM` to the kit directory, prepend its `binnt64` directory to `PATH`, and create `build` if absent (`New-Item -ItemType Directory -Force build` in PowerShell). Save the following as `gui_only.py` in a scratch directory and run `python <path-to-gui_only.py>` from the exported `src` directory. It uses `runpy` to run the original build driver and replaces `shutil.copy2` only in that Python process. Present files are copied as usual. For each absent driver it prints the filename and continues, leaving the driver unstaged. The original build driver's compiler, linker and resource invocations run unchanged.
+
+```python
+import runpy
+import shutil
+from pathlib import Path
+
+copy2 = shutil.copy2
+def copy_built_image(src, dst):
+    if Path(src).is_file():
+        return copy2(src, dst)
+    print("Deferred missing driver:", Path(src).name)
+shutil.copy2 = copy_built_image
+runpy.run_path("installer/build_gui.py", run_name="__main__")
+```
+
+### 12.1 SHA-256 results
+
+The exported reference files matched the size and SHA-256 in [`releases/1.1-pre.md`](../../releases/1.1-pre.md) for all 34 entries. The table gives the raw hashes where a build produced a file. For PE comparisons, the normalised check zeroed the COFF link timestamp and the export and resource-directory timestamps where present. It recomputed a populated, valid PE checksum after zeroing those fields for the checksum-bearing wave DLL. The comparison then checked the entire file. No timestamp field was identified in the Win16 NE images.
+
+| File in `bin/` | Built bytes | Built SHA-256 | Result |
+|---|---:|---|---|
+| `AUDIO/KS.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `AUDIO/PORTCLS.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `DESKTOP/SETUP.EXE` | - | - | Missing installer inputs |
+| `FEAUDIO/QEMUAUD.INF` | 751 | `4ee8594a39721cf6f9df743a8e3405b918928d82439f126ccb0aef8fa5fd2c2d` | Exact |
+| `HOST/HOSTCTL.EXE` | 67584 | `9994f29ade008d43ad8961165f926ceec1ffffb7820eb2bbfe199bebdfd00d3f` | Timestamp match (COFF) |
+| `HOST/WAVETEST.EXE` | 45056 | `1fe8706924c39b8719a5c35e32007139c7fe2bf5d10055beedf509543ef21e53` | Timestamp match (COFF) |
+| `HOST/WDMHOST.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `HOST/WDMWAVE.DLL` | 36352 | `24248be82140231a2012952e44f88c799180af6f79d5ae110fff43f218ed6da6` | Different linked payload |
+| `KITCHK.EXE` | 33280 | `86492408525e2f0faa81e4ca1aefc74136e783a5891f2fe825a3cede441e67cc` | Timestamp match (COFF) |
+| `NT3/INFO.EXE` | 34304 | `7592300864082e6df6aadac47fe40c17bc616e056c6de8b7b5f3ce33d800c800` | Timestamp match (COFF and six resource directories) |
+| `NT3/SETUP.EXE` | 44032 | `dd255c33b56103f0ffd4aa697dfc47fc03999a5b6e40f804e09b7cf1997d42d3` | Timestamp match (COFF and six resource directories) |
+| `NT3/UNINST.EXE` | 43520 | `1c154f66fb1fd963b1dfbd6fdf616703a213d3e5fabc789b091e3554faed1ef1` | Timestamp match (COFF and six resource directories) |
+| `NT3/W100.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `NT3/W105.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `NT3/W110.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `NT3/W120.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `NT3/W130.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `NT3/WINWDM.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `USB/USBD.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/INFO.EXE` | 7034 | `c39aae44249b5dc881460ab85dc3d28cb74168ccb671878cb1b6946964fa9e9d` | Embedded path and layout |
+| `WIN3/SETUP.EXE` | 28888 | `d90d9fb646ed6e08b84b9235d1f91e47e1520ce660a254c80ccd18c56e466ced` | Embedded path and different code |
+| `WIN3/UNINST.EXE` | 28508 | `c08807f3671ee0b440e98656d8f5b1fa39c50d72210cb2e83e9ec774d0eae035` | Embedded path and different code |
+| `WIN3/W100.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/W105.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/W110.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/W120.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/W130.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WIN3/WINWDM.386` | - | - | Missing i686 MinGW-w64 kit |
+| `WINWDM.IMA` | - | - | Missing media tools and inputs |
+| `libwinwdm-vmm.a` | - | - | Missing i686 MinGW-w64 kit |
+| `libwinwdm.a` | - | - | Missing i686 MinGW-w64 kit |
+
+The three refreshed host files at `1cd3d6e`:
+
+| File in `bin/` | Built bytes | Built SHA-256 | Result |
+|---|---:|---|---|
+| `HOST/HOSTCTL.EXE` | 70656 | `a23b59a455b3a1e46053c63ec23be9b7ca0d12d350b8579f00f0f68c3c385bd5` | Timestamp match (COFF) |
+| `HOST/WDMHOST.SYS` | - | - | Missing i686 MinGW-w64 kit |
+| `HOST/WDMWAVE.DLL` | 36352 | `24248be82140231a2012952e44f88c799180af6f79d5ae110fff43f218ed6da6` | Timestamp match (COFF and export, checksum recomputed) |
+
+Placed files: **1 exact, 6 timestamp-normalised, 4 differing after normalisation, 20 unbuilt**. Refreshed files: **2 timestamp-normalised, 1 unbuilt**. An unbuilt row has no normalised result.
+
+- The Win16 `INFO.EXE` is eight bytes larger than the placed file, and `SETUP.EXE` and `UNINST.EXE` are ten bytes larger each. Each rebuilt NE image embeds the Windows link path in its nonresident name table where the placed image embeds a Linux path. `INFO.EXE` has matching code and data segments and resources. `SETUP.EXE` and `UNINST.EXE` have matching resource bytes but differ in 3,340 and 3,337 bytes of their code segments respectively, and three bytes of data each. The exact original Win16 tool build is unknown, so the cause of the segment differences is unresolved.
+- The placed `HOST/WDMWAVE.DLL` differs in size and code and data sections. The same Windows Watcom build matches the refreshed DLL after normalisation, and the source file changed only in its licence comment between the two commits. This leaves the provenance of the smaller placed payload unresolved.
+- Prior comparisons in sections 2 and 7 identify a binutils change for the NT and class images and `libwinwdm.a`. Section 7 also records differences in `libwinwdm-vmm.a`, and the six placed VMM images predate the loader already present in the import (section 11). Those findings come from the earlier builds.
+- Extracted the placed NSIS and FAT12 images with 7-Zip. The installer embeds the six SYS and six VMM payloads from the placed tree, but its `HOSTCTL.EXE` and `WDMHOST.SYS` are 67,072 and 176,128 bytes, against the loose files' 67,584 and 184,320 bytes. Its two ANSI plugins have different hashes from the stock NSIS kit used for the compile attempt. Thus rebuilding with the loose host files and stock NSIS data would have payload differences that timestamps cannot remove. All 23 executables extracted from the floppy are byte-identical to the corresponding placed files, and its `README.TXT` matches `DISK.TXT` converted to CRLF. The floppy carries the placed installer and the Win16 programs whose rebuilt payloads differ. Timestamp-only normalisation cannot reconcile those members.
+
+Task 0.7 remains open for a complete rebuild and comparison, including the outstanding driver and library outputs, the original installer inputs and the historical floppy. The recorded matches and differences do not establish byte reproduction of the full release.
