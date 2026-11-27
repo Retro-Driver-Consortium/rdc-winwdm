@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0046 records the source diagnosis and proposed unload rule. This is a policy test only: production removal, rundown, loader reclamation and reload are not connected to it. The reported guest finding is not fixed by this patch.
+Design record 0047 records the source diagnosis and proposed unload rule. This is a policy test only: production removal, rundown, loader reclamation and reload are not connected to it. The reported guest finding is not fixed by this patch.
 
 ## Native test
 
@@ -21,7 +21,7 @@ The test is registered in `src/mk/nt.mk`'s CHECK_TESTS. The requested WSL invoca
 
 Not read in a guest. No driver image was built with the driver compiler. No import list changed: the isolated header calls only its supplied callbacks and adds no kernel imports.
 
-The native test does not establish that production code accounts for outstanding IRPs, class or filter dependencies, driver-object references or every callback. Those missing facts are detailed in design record 0046, "Runtime integration still required". Neither the fake mapping release nor the fresh policy proves a real image reload. NT 3.1, 3.5, 3.51 and 4.0 removal and replug, including open handles, pending IRPs, filter dependencies and WKNDIS retained instances, remain owed.
+The native test does not establish that production code accounts for outstanding IRPs, class or filter dependencies, driver-object references or every callback. Those missing facts are detailed in design record 0047, "Runtime integration still required". Neither the fake mapping release nor the fresh policy proves a real image reload. NT 3.1, 3.5, 3.51 and 4.0 removal and replug, including open handles, pending IRPs, filter dependencies and WKNDIS retained instances, remain owed.
 
 ## Repository checks
 

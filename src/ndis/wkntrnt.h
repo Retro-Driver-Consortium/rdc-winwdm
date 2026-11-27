@@ -16,6 +16,26 @@
 
 #define WKT_PIECES 16U                   /* buffers of a packet given to the host as they are */
 
+/* NT 3.1 has no NDIS spin lock exports. The Windows 2000 DDK's
+ * ndis.h, NDIS_SPIN_LOCK and USE_KLOCKS macros, use a KSPIN_LOCK followed
+ * by KIRQL, as WKN_SPIN_LOCK does on x86. Keep that layout for EthCreateFilter.
+ * Use the original HAL entry points, not the DDK's later fastcall aliases
+ * (kernel/nt_legacy.h; the NT 3.1 hal.exp catalog).
+ */
+#if defined(WKT_NT31)
+#ifdef _MSC_VER
+#undef KeAcquireSpinLock
+#undef KeReleaseSpinLock
+NTHALAPI VOID NTAPI KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL oldIrql);
+NTHALAPI VOID NTAPI KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL oldIrql);
+#endif
+void WktNtAcquireLock(WKN_SPIN_LOCK *lock);
+void WktNtReleaseLock(WKN_SPIN_LOCK *lock);
+#else
+#define WktNtAcquireLock NdisAcquireSpinLock
+#define WktNtReleaseLock NdisReleaseSpinLock
+#endif
+
 /* One translator instance on NT: the shared part, its lock, the file
  * object of \Device\WkNdis it keeps referenced while it holds the host,
  * and the frame a packet of more buffers than WKT_PIECES is gathered in,

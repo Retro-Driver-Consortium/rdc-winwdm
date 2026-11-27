@@ -1,7 +1,10 @@
 # wkndis31.sys.allow: the imports of src/build/WKNDIS31.SYS, the NDIS 3.0 MAC translator for NT 3.1 (design record 0030, section 3.7; scripts/check-imports.py; the format in README.md here).
-# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
-# Whether the systems it runs on export each name is not read by this check (README.md here). Every name but the one marked is in RLTKLAN 1.1's import lists of its NT 3.1 MAC (record 0030, section 2); the one marked is not read in any export list held.
+# Updated from the source for kernel spin locks; the rebuilt image remains to be checked.
+# All remaining names checked against NT 3.1 exports (docs/testing/import-lists.md, section 9).
+# The original acquire/release names are HAL exports; initialization is an NTOSKRNL export.
 
+hal.dll!KeAcquireSpinLock
+hal.dll!KeReleaseSpinLock
 ndis.sys!EthChangeFilterAddresses
 ndis.sys!EthCreateFilter
 ndis.sys!EthDeleteFilter
@@ -10,14 +13,11 @@ ndis.sys!EthFilterAdjust
 ndis.sys!EthFilterIndicateReceive
 ndis.sys!EthFilterIndicateReceiveComplete
 ndis.sys!EthNoteFilterOpenAdapter
-ndis.sys!NdisAcquireSpinLock
 ndis.sys!NdisAllocateMemory
-ndis.sys!NdisAllocateSpinLock
 ndis.sys!NdisCloseConfiguration
 ndis.sys!NdisCompleteCloseAdapter
 ndis.sys!NdisDeregisterAdapter
 ndis.sys!NdisFreeMemory
-ndis.sys!NdisFreeSpinLock
 ndis.sys!NdisInitializeTimer
 ndis.sys!NdisInitializeWrapper
 ndis.sys!NdisOpenConfiguration
@@ -25,11 +25,11 @@ ndis.sys!NdisQueryBuffer
 ndis.sys!NdisReadConfiguration
 ndis.sys!NdisRegisterAdapter
 ndis.sys!NdisRegisterMac
-ndis.sys!NdisReleaseSpinLock
 ndis.sys!NdisSetTimer
 ndis.sys!NdisTerminateWrapper
-ntoskrnl.exe!DbgPrint   not in those lists: the translator's messages
+ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!IoGetDeviceObjectPointer
 ntoskrnl.exe!KeCancelTimer
 ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeSpinLock
 ntoskrnl.exe!ObDereferenceObject

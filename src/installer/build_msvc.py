@@ -358,7 +358,7 @@ class Build:
                           self.exports_def('kernel/portcls95.def', 'portcls95-msvc.def'))
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
-    HOST_SOURCES = ['hmain', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
+    HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',

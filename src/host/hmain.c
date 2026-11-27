@@ -2,6 +2,7 @@
  * Drivers key, runs their entry points and starts their devices. */
 #include "host.h"
 #include "hpure.h"
+#include "hmsihlpr.h"
 #include "../include/wk_boot.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -197,6 +198,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
 
 static NTSTATUS NTAPI hostDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
+    if (WhMsiDevice(device)) return WhMsiDispatch(irp);
     if (device == control) return controlDispatch(device, irp);
     if (WhPdoFromDevice(device)) return WhPdoDispatch(device, irp);
     return WhInvalidRequest(device, irp);
@@ -523,8 +525,10 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     RtlInitUnicodeString(&name, L"\\Device\\WdmHost");
     status = IoCreateDevice(driver, 0, &name, FILE_DEVICE_UNKNOWN, 0, FALSE, &control);
     if (!NT_SUCCESS(status)) { WhWdmExit(); return status; }
+    status = WhMsiCreate(driver);
+    if (!NT_SUCCESS(status)) { IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
     status = WhCreateBusDriver(hostDispatch);
-    if (!NT_SUCCESS(status)) { IoDeleteDevice(control); WhWdmExit(); return status; }
+    if (!NT_SUCCESS(status)) { WhMsiDelete(); IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
     /* Nothing below fails the host's load. */
     WhTickInit();
     WhBusInit();
@@ -535,9 +539,14 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);
     status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
-    if (!NT_SUCCESS(status)) return STATUS_SUCCESS;
+    if (!NT_SUCCESS(status)) {
+        /* No settings can be read; the initialized default tables apply. */
+        WhMsiReady();
+        return STATUS_SUCCESS;
+    }
     deleteTree(root, L"Interfaces");
     WhLevelBegin(root);
+    WhMsiReady();
     if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
         for (index = 0;; ++index) {
             UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];

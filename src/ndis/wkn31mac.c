@@ -15,6 +15,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#define WKT_NT31
 #include "wkntrnt.h"
 #include "wknimage.h"
 
@@ -114,10 +115,10 @@ static void WKT_API closeAction(WKT_HANDLE binding)
 {
     OPEN *o = binding;
     ADAPTER *a = o->Adapter;
-    NdisReleaseSpinLock(&a->FilterLock);
+    WktNtReleaseLock(&a->FilterLock);
     NdisCompleteCloseAdapter(o->BindingContext, WKN_SUCCESS);
     WktNtFree(o, sizeof(*o));
-    NdisAcquireSpinLock(&a->FilterLock);
+    WktNtAcquireLock(&a->FilterLock);
 }
 
 /* ------------------------------------------------------------ the MAC's handlers */
@@ -137,15 +138,15 @@ static WKT_STATUS WKT_API openAdapter(WKT_STATUS *openError, WKT_HANDLE *macBind
     zero(o, sizeof(*o));
     o->Adapter = a;
     o->BindingContext = bindingContext;
-    NdisAcquireSpinLock(&a->FilterLock);
+    WktNtAcquireLock(&a->FilterLock);
     if (!EthNoteFilterOpenAdapter(a->Filter, o, bindingContext, &o->FilterHandle)) {
-        NdisReleaseSpinLock(&a->FilterLock);
+        WktNtReleaseLock(&a->FilterLock);
         WktNtFree(o, sizeof(*o));
         return WKN_RESOURCES;
     }
     o->Next = a->Opens;
     a->Opens = o;
-    NdisReleaseSpinLock(&a->FilterLock);
+    WktNtReleaseLock(&a->FilterLock);
     *selected = i;
     *macBinding = o;
     return WKN_SUCCESS;
@@ -156,7 +157,7 @@ static WKT_STATUS WKT_API closeAdapter(WKT_HANDLE macBinding)
     OPEN *o = macBinding, **link;
     ADAPTER *a = o->Adapter;
     WKT_STATUS s;
-    NdisAcquireSpinLock(&a->FilterLock);
+    WktNtAcquireLock(&a->FilterLock);
     for (link = &a->Opens; *link && *link != o; link = &(*link)->Next) {}
     if (*link) *link = o->Next;
     s = EthDeleteFilterOpenAdapter(a->Filter, o->FilterHandle, NULL);
@@ -164,7 +165,7 @@ static WKT_STATUS WKT_API closeAdapter(WKT_HANDLE macBinding)
         o->Next = a->Opens;
         a->Opens = o;
     }
-    NdisReleaseSpinLock(&a->FilterLock);
+    WktNtReleaseLock(&a->FilterLock);
     if (s == WKT_CLOSING_INDICATING) return WKN_PENDING;        /* closeAction completes it */
     if (s == WKN_SUCCESS) WktNtFree(o, sizeof(*o));
     return s;
@@ -201,7 +202,7 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
         /* the open's own setting */
         unsigned long n;
         WKN_U8 filter[4], *from = filter;
-        NdisAcquireSpinLock(&a->FilterLock);
+        WktNtAcquireLock(&a->FilterLock);
         if (r->Oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) {
             filter[0] = (WKN_U8)o->Filter; filter[1] = (WKN_U8)(o->Filter >> 8);
             filter[2] = (WKN_U8)(o->Filter >> 16); filter[3] = (WKN_U8)(o->Filter >> 24);
@@ -219,7 +220,7 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
             done = n;
             s = WKN_SUCCESS;
         }
-        NdisReleaseSpinLock(&a->FilterLock);
+        WktNtReleaseLock(&a->FilterLock);
     } else if (r->RequestType != WKT_REQUEST_SET) {
         s = WkTrQuery(&a->Nt.Core, r->Oid, r->InformationBuffer, r->InformationBufferLength, &done, &needed);
     } else if (o && r->Oid == WKT_OID_GEN_CURRENT_PACKET_FILTER) {
@@ -230,10 +231,10 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
             value = (unsigned long)b[0] | ((unsigned long)b[1] << 8) | ((unsigned long)b[2] << 16) | ((unsigned long)b[3] << 24);
             if (value & ~0x2FUL) s = WKN_NOT_SUPPORTED;
             else {
-                NdisAcquireSpinLock(&a->FilterLock);
+                WktNtAcquireLock(&a->FilterLock);
                 s = EthFilterAdjust(a->Filter, o->FilterHandle, r, (unsigned)value, TRUE);
                 if (s == WKN_SUCCESS) o->Filter = value;
-                NdisReleaseSpinLock(&a->FilterLock);
+                WktNtReleaseLock(&a->FilterLock);
                 done = 4;
             }
         }
@@ -241,7 +242,7 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
         if (r->InformationBufferLength % 6) { needed = (r->InformationBufferLength / 6 + 1) * 6; s = WKT_INVALID_LENGTH; }
         else if (r->InformationBufferLength > WKT_MULTICAST_MAX * 6) s = WKN_MULTICAST_FULL;
         else {
-            NdisAcquireSpinLock(&a->FilterLock);
+            WktNtAcquireLock(&a->FilterLock);
             s = EthChangeFilterAddresses(a->Filter, o->FilterHandle, r, r->InformationBufferLength / 6,
                 (char (*)[6])r->InformationBuffer, TRUE);
             if (s == WKN_SUCCESS) {
@@ -249,7 +250,7 @@ static WKT_STATUS answer(ADAPTER *a, OPEN *o, WKT_REQUEST *r)
                 for (i = 0; i < r->InformationBufferLength; ++i) o->Multicast[i] = b[i];
                 o->MulticastLength = r->InformationBufferLength;
             }
-            NdisReleaseSpinLock(&a->FilterLock);
+            WktNtReleaseLock(&a->FilterLock);
             done = r->InformationBufferLength;
         }
     } else {
@@ -287,9 +288,6 @@ static void retire(ADAPTER *a)
 /* An adapter whose instance claimed nothing: its timer never set. */
 static void freeAdapter(ADAPTER *a)
 {
-    NdisFreeSpinLock(&a->FilterLock);
-    NdisFreeSpinLock(&a->Nt.GatherLock);
-    NdisFreeSpinLock(&a->Nt.Lock);
     WktNtFree(a, sizeof(*a));
 }
 
@@ -304,9 +302,9 @@ static WKT_STATUS WKT_API addAdapter(WKT_HANDLE macContext, WKT_HANDLE configura
     if (!a) return WKN_RESOURCES;
     zero(a, sizeof(*a));
     WktNtSettings(configuration, 0, &settings);
-    NdisAllocateSpinLock(&a->Nt.Lock);
-    NdisAllocateSpinLock(&a->Nt.GatherLock);
-    NdisAllocateSpinLock(&a->FilterLock);
+    KeInitializeSpinLock((PKSPIN_LOCK)&a->Nt.Lock.SpinLock);
+    KeInitializeSpinLock((PKSPIN_LOCK)&a->Nt.GatherLock.SpinLock);
+    KeInitializeSpinLock((PKSPIN_LOCK)&a->FilterLock.SpinLock);
     a->Nt.Sys.Context = a;
     a->Nt.Sys.Lock = WktNtLock;
     a->Nt.Sys.Unlock = WktNtUnlock;

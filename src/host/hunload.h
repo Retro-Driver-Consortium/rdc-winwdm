@@ -1,4 +1,4 @@
-/* Hosted image unload policy (design record 0046).
+/* Hosted image unload policy (design record 0047).
  * The owner serializes transitions and blocker snapshots. Unknown lifetime
  * evidence prevents reclamation; HostDevices is not such evidence.
  *

@@ -320,6 +320,21 @@ Roadmap task 0.10: what replaces the runtime in the Win16 and Win32 programs (de
 
 No Microsoft file is tracked: no driver, no DDK header, no install media. `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` of a release (its `bin/AUDIO` and `bin/USB`) are WINWDM's own builds with the framework's names (`AGENTS.md`, "No framework file of Windows is copied").
 
+## The MSI4HLPR protocol
+
+Design record 0046 reads msi4nt's design records 15 and 16, msi4nt.h's
+MSI4HLPR version 1 declarations and MsgIrqpHelperLook, and msi4hlpr.c's
+HelperDispatch as interface documentation. The supplied read-only copies
+have SHA-256 `1828d76f487f12b861f716e9b26f02f33039274733ae685b0b563f9dec3beb56`
+(msi4nt.h) and `e77be85c577e8b49b6ab79a5035d189485c4a2e8a9abb31f26f673eaeb1e8bb1`
+(msi4hlpr.c). No repository commit was supplied with these copies. No
+reference file is tracked. Facts taken: device name, IOCTL code, magic,
+version, field order, x86 sizes, rejection statuses and order, and the
+callable Unicode lookup signature and lifetime expected by the client.
+`src/host/hmsihlpr.h` declares these facts with WK_MSIHLPR names;
+`src/host/hmsihlpr.c` and its pure core are newly written, with no copied
+implementation body. No MSI4HLPR.SYS binary is added to the release.
+
 ## Keeping this record true
 
 A commit that adds code from elsewhere, takes a declaration or fact from another project, adds a notice to `licenses/`, or changes a licence statement updates the section it concerns here in the same commit.

@@ -13,8 +13,24 @@
 NTKERNELAPI VOID NTAPI ObDereferenceObject(PVOID object);
 #endif
 
-void WktNtLock(void *context) { NdisAcquireSpinLock(&((WKT_NT *)context)->Lock); }
-void WktNtUnlock(void *context) { NdisReleaseSpinLock(&((WKT_NT *)context)->Lock); }
+#if defined(WKT_NT31)
+void WktNtAcquireLock(WKN_SPIN_LOCK *lock)
+{
+    KIRQL oldIrql;
+    /* Publish the saved IRQL only after acquiring ownership: a contender
+     * must not overwrite the current owner's saved IRQL while spinning. */
+    KeAcquireSpinLock((PKSPIN_LOCK)&lock->SpinLock, &oldIrql);
+    lock->OldIrql = oldIrql;
+}
+
+void WktNtReleaseLock(WKN_SPIN_LOCK *lock)
+{
+    KeReleaseSpinLock((PKSPIN_LOCK)&lock->SpinLock, lock->OldIrql);
+}
+#endif
+
+void WktNtLock(void *context) { WktNtAcquireLock(&((WKT_NT *)context)->Lock); }
+void WktNtUnlock(void *context) { WktNtReleaseLock(&((WKT_NT *)context)->Lock); }
 
 /* \Device\WkNdis, made by the host when its first miniport registers: its
  * extension starts with the anchor (wkndisif.h). The file object is kept
@@ -135,7 +151,7 @@ WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet)
         WKT_STATUS s;
         unsigned at = 0;
         if (total > WKT_ETH_FRAME_MAX) return WKN_FAILURE;
-        NdisAcquireSpinLock(&n->GatherLock);
+        WktNtAcquireLock(&n->GatherLock);
         for (b = packet->Private.Head; b; b = nextBuffer(b)) {
             WKN_PTR address;
             unsigned length, i;
@@ -146,7 +162,7 @@ WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet)
         whole.Data = n->Gather;
         whole.Length = at;
         s = WkTrSend(&n->Core, &whole, 1);
-        NdisReleaseSpinLock(&n->GatherLock);
+        WktNtReleaseLock(&n->GatherLock);
         return s;
     }
     return WkTrSend(&n->Core, pieces, count);

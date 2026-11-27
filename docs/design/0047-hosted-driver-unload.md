@@ -1,8 +1,8 @@
-# 0046: Hosted driver unload after final removal
+# 0047: Hosted driver unload after final removal
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; questions 538 to 543 remain open in the wwrel roadmap fragment. The isolated policy is implemented for testing; runtime image reclamation is not enabled.
+**Status:** proposed; questions 544 to 549 remain open in the wwrel2 roadmap fragment. The isolated policy is implemented for testing; runtime image reclamation is not enabled.
 
 ## Diagnosis
 
