@@ -13,7 +13,7 @@ Run from src/, as make check runs it. Three checks, then the reader's own cases:
 2. portcls.sys on Windows 95: kernel/portcls95.def, the exports of the
    Windows 95 PORTCLS.SYS, names every name of the host's table
    WhPortClsExports (host/pcadapter.c) and no other (question 258), among them
-   the eight portcls.sys names rdc-usb-class-drivers' rdcuuac1.sys imports
+   the eight portcls.sys names rdc-usb-function-drivers' rdcuuac1.sys imports
    (its scripts/imports/rdcuuac1.imports at commit 50ddbfe; design record
    0025, section 3.6).
 3. Every import of that image (scripts/imports/win95-portcls.sys.allow) is a
@@ -44,7 +44,7 @@ STREAM = ("StreamClassRegisterAdapter", "StreamClassDeviceNotification", "Stream
 RDCUUSBD = ("USBD_CalculateUsbBandwidth", "USBD_CreateConfigurationRequest", "USBD_CreateConfigurationRequestEx",
             "USBD_Debug_LogEntry", "USBD_GetInterfaceLength", "USBD_GetUSBDIVersion",
             "USBD_ParseConfigurationDescriptor", "USBD_ParseConfigurationDescriptorEx", "USBD_ParseDescriptors")
-# rdc-usb-class-drivers scripts/imports/rdcuuac1.imports (50ddbfe), lines 49 to 56.
+# rdc-usb-function-drivers scripts/imports/rdcuuac1.imports (50ddbfe), lines 49 to 56.
 RDCUUAC1 = ("PcAddAdapterDevice", "PcInitializeAdapterDriver", "PcNewPort", "PcNewServiceGroup",
             "PcRegisterAdapterPowerManagement", "PcRegisterPhysicalConnection", "PcRegisterSubdevice",
             "PcRequestNewPowerState")

@@ -12,7 +12,7 @@
  * keys it is given to the build host's authenticator in frames of
  * wkwlwire.h, which compares them with its own.
  *
- * Its form, the shape rdc-usb-class-drivers' CDC-ECM test miniport gave the
+ * Its form, the shape rdc-usb-function-drivers' CDC-ECM test miniport gave the
  * host's tests (docs/testing/ndis-host.md, "rdcutnet-shape"), nothing of it
  * copied: an NDIS 5.0 miniport, serialized, its time-outs ignored, its
  * indications and its sends' resources given from its own timer, which the

@@ -2172,7 +2172,7 @@ static void sLifecycle(void *x)
     noLeaks();
 }
 
-/* The shape of rdc-usb-class-drivers' CDC-ECM test miniport, the host's
+/* The shape of rdc-usb-function-drivers' CDC-ECM test miniport, the host's
  * first client: serialized NDIS 5.0, its packet and request time-outs
  * ignored, every indication and send completion made from its own miniport
  * timer, which its bus side sets with NdisSetTimer at 0 ms; its halt cancels
