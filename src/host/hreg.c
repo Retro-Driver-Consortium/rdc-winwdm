@@ -5,6 +5,7 @@
  * Calls made directly by the system and other drivers are not observed. */
 #include "host.h"
 #include "htree.h"
+#include "haffinity.h"
 NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
     KPROCESSOR_MODE mode, PVOID *object, POBJECT_HANDLE_INFORMATION information);
 static KSPIN_LOCK regSpin;
@@ -95,8 +96,57 @@ NTSYSAPI NTSTATUS NTAPI ZwQueryKey(HANDLE handle, KEY_INFORMATION_CLASS kind, PV
 #define rawZwQueryKey ZwQueryKey
 NTSYSAPI NTSTATUS NTAPI ZwQueryValueKey(HANDLE handle, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS kind, PVOID buffer, ULONG length, PULONG result);
 #define rawZwQueryValueKey ZwQueryValueKey
-#define rawZwOpenKey ZwOpenKey
-#define rawZwCreateKey ZwCreateKey
+/* The kernel's ZwCreateKey and ZwOpenKey take the caller's
+ * OBJECT_ATTRIBUTES. OBJ_KERNEL_HANDLE (0x200) has no meaning before
+ * Windows 2000: the host clears it on a copy before the kernel sees it, as
+ * for PsCreateSystemThread (design record 0045, section 3.6). */
+/* The forwarding's context: the arguments besides the attributes. */
+typedef struct {
+    PHANDLE Result;
+    ACCESS_MASK Access;
+} WH_OPEN_KEY_CTX;
+static long openKeyCall(void *context, void *attributes)
+{
+    WH_OPEN_KEY_CTX *ctx = (WH_OPEN_KEY_CTX *)context;
+    return ZwOpenKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes);
+}
+static NTSTATUS NTAPI hostZwOpenKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    WH_OPEN_KEY_CTX ctx;
+    ctx.Result = result;
+    ctx.Access = access;
+    return (NTSTATUS)WhAttributesForward(openKeyCall, &ctx,
+        (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
+}
+typedef struct {
+    PHANDLE Result;
+    ACCESS_MASK Access;
+    ULONG Title;
+    PUNICODE_STRING ClassName;
+    ULONG Options;
+    PULONG Disposition;
+} WH_CREATE_KEY_CTX;
+static long createKeyCall(void *context, void *attributes)
+{
+    WH_CREATE_KEY_CTX *ctx = (WH_CREATE_KEY_CTX *)context;
+    return ZwCreateKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
+        ctx->Title, ctx->ClassName, ctx->Options, ctx->Disposition);
+}
+static NTSTATUS NTAPI hostZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+                                      ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition)
+{
+    WH_CREATE_KEY_CTX ctx;
+    ctx.Result = result;
+    ctx.Access = access;
+    ctx.Title = title;
+    ctx.ClassName = className;
+    ctx.Options = options;
+    ctx.Disposition = disposition;
+    return (NTSTATUS)WhAttributesForward(createKeyCall, &ctx,
+        (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
+}
+#define rawZwOpenKey hostZwOpenKey
+#define rawZwCreateKey hostZwCreateKey
 #include "../kernel/wdmregwrap.h"
 static NTSTATUS NTAPI regZwClose(HANDLE handle)
 {

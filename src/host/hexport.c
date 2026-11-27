@@ -9,7 +9,7 @@
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
-extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExports[];
+extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExports[], WhPsCreateOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 
@@ -74,6 +74,12 @@ PVOID WhResolveImport(const char *module, const char *name)
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
         if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;
+        /* PsCreateSystemThread is the one exception to the kernel's routine
+         * first: on NT 3.1 to 4.0 the host answers it to clear
+         * OBJ_KERNEL_HANDLE, which those kernels lack, on a copy before the
+         * kernel sees it (design record 0045, section 3.6); on a kernel of 5
+         * or later the kernel's routine is found as now. */
+        if (WhNtVersion < 0x0500 && (p = lookup(WhPsCreateOverride, name))) return p;
         if ((p = lookup(halBusData, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */

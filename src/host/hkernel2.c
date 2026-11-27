@@ -8,8 +8,13 @@
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmcpu.h"
+#include "../include/wkvouch.h"
+#include "haffinity.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
+
+#undef KeGetCurrentIrql
+NTHALAPI KIRQL NTAPI KeGetCurrentIrql(VOID);
 
 typedef PVOID (NTAPI *GETTHREAD)(VOID);
 static PVOID currentThread(void)
@@ -19,10 +24,21 @@ static PVOID currentThread(void)
     return get ? get() : NULL;
 }
 
-static ULONG processors(void)
+/* The processor count with whether it was read (design record 0045, section
+ * 3.3 point 2): 0 and FALSE where *KeNumberProcessors is absent or not
+ * positive. */
+static ULONG processorCount(BOOLEAN *known)
 {
     PCCHAR count = WhSystemRoutine("KeNumberProcessors");
-    return count && *count > 0 ? (ULONG)*count : 1;
+    if (known) *known = count && *count > 0;
+    return count && *count > 0 ? (ULONG)*count : 0;
+}
+
+static ULONG processors(void)
+{
+    BOOLEAN known;
+    ULONG n = processorCount(&known);
+    return known ? n : 1;
 }
 
 /* Interrupt-safe global lock for the list primitives (uniprocessor hosts). */
@@ -275,8 +291,199 @@ static BOOLEAN __fastcall keTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock)
 {
     return processors() == 1 || !WK_XCHG((volatile LONG *)lock, 1);
 }
-static KAFFINITY NTAPI keQueryActiveProcessors(VOID) { ULONG n = processors(); return n >= 32 ? ~0UL : (1UL << n) - 1; }
-static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity) { (void)affinity; }
+static KAFFINITY NTAPI keQueryActiveProcessors(VOID) { return WhAffinityMask(processors()); }
+
+/* ------------------------------------------------------- processor affinity */
+
+/* The system service that binds a thread (no NT 3.1 kernel exports it) and
+ * the wait of the arrival loop, resolved once at the host's start. */
+typedef NTSTATUS (NTAPI *WH_SET_INFO)(HANDLE, THREADINFOCLASS, PVOID, ULONG);
+typedef NTSTATUS (NTAPI *WH_DELAY)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER);
+static WH_SET_INFO setInfoThread;
+static WH_DELAY delayThread;
+static volatile LONG irqlLogged;        /* the above-PASSIVE_LEVEL line, once per boot: the first to count it logs */
+
+/* The processor's number at any IRQL, answered where the kernel lacks the
+ * name (design record 0045, section 3.7). On NT 3.1, whose kit's layout is
+ * not read here, 0: its one processor is 0 whenever the word is given. */
+static ULONG NTAPI keGetCurrentProcessorNumber(VOID)
+{
+    if (WhNtVersion < 0x0350) return 0;
+#if defined(_MSC_VER)
+    {
+        ULONG number = 0;
+        /* NT 4.0 DDK ntddk.h, line 4329: KeGetCurrentProcessorNumber reads
+         * `movzx eax, _PCR KPCR.Number`; KPCR.Number (line 4128) is the byte
+         * at offset 0x51 of the processor control region, which fs addresses
+         * on x86. */
+        __asm { movzx eax, byte ptr fs:[0x51] }
+        __asm { mov number, eax }
+        return number;
+    }
+#else
+    {
+        unsigned long number;
+        __asm__ volatile ("movzbl %%fs:0x51, %0" : "=r"(number));
+        return number;
+    }
+#endif
+}
+
+typedef struct { KAFFINITY mask; ULONG last; } WH_ARRIVE;   /* last: the processor the latest look found */
+/* One look (section 3.2): the number read at DISPATCH_LEVEL, where the
+ * thread cannot move between the read and the test, then back to
+ * PASSIVE_LEVEL before any wait. */
+static int arriveLook(void *context)
+{
+    KIRQL old;
+    ULONG number;
+    ULONG m = ((WH_ARRIVE *)context)->mask;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    number = keGetCurrentProcessorNumber();
+    KeLowerIrql(old);
+    ((WH_ARRIVE *)context)->last = number;
+    return number < 32 && (m >> number) & 1;
+}
+static void arriveWait(void *context)
+{
+    LARGE_INTEGER delay;
+    (void)context;
+    delay.QuadPart = -1;                /* the shortest relative interval */
+    if (delayThread) delayThread(KernelMode, FALSE, &delay);   /* absent: the looks go on with no wait (no word is given then) */
+}
+
+/* The caller on a processor of the mask, at PASSIVE_LEVEL (section 3.1). */
+static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
+{
+    ULONG count, waits;
+    BOOLEAN known;
+    KAFFINITY m;
+    NTSTATUS status;
+    count = processorCount(&known);
+    if (!known || count == 1) return;   /* one processor, or none known: nothing, as now */
+    if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
+        if (!irqlLogged && WhInterlockedAdd(&irqlLogged, 1) == 1) {
+            WhLog("host: KeSetSystemAffinityThread at IRQL %u, not bound\n", (ULONG)KeGetCurrentIrql());
+        }
+        return;
+    }
+    m = affinity & WhAffinityMask(count);
+    if (!m) { WhLog("host: KeSetSystemAffinityThread with no running processor (mask %x)\n", affinity); return; }
+    if (!setInfoThread) { WhLog("host: KeSetSystemAffinityThread: no ZwSetInformationThread, not bound\n"); return; }
+    status = setInfoThread(NtCurrentThread(), ThreadAffinityMask, &m, sizeof(KAFFINITY));
+    if (!NT_SUCCESS(status)) { WhLog("host: KeSetSystemAffinityThread bind -> %x\n", status); return; }
+    {
+        WH_ARRIVE arrive;
+        arrive.mask = m;
+        arrive.last = 0;
+        if (!WhAffinityArrive(arriveLook, arriveWait, &arrive, &waits))
+            WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits, on processor %u\n", m, waits, arrive.last);
+    }
+}
+
+/* ---------------------------------------------------- the host's word */
+
+/* WkHostVouch (section 3.3): points 1 to 4 kept from the start, point 5
+ * looked at each call. */
+static int vouchPoints14;
+static int vouchPicPoints;              /* section 3.9 */
+static PEPROCESS (NTAPI *vouchCurrentProcess)(VOID);
+static PEPROCESS *vouchInitialProcess;  /* the data's address */
+
+/* Every name the library's fake-IRQ path asks for (section 2's list; the
+ * optional ones aside, as point 4 says), and KeGetCurrentProcessorNumber. The ISA
+ * claim's routines are not here: the host promises nothing about the claim
+ * (section 3.3, "What version 1 promises"). */
+static const char *const vouchNames[] = {
+    "PsGetVersion", "KeSetSystemAffinityThread", "KeQueryActiveProcessors",
+    "PsCreateSystemThread", "PsTerminateSystemThread", "ObfReferenceObject",
+    "ObfDereferenceObject", "ZwClose", "KeGetCurrentThread",
+    "KeGetCurrentProcessorNumber", NULL
+};
+static int vouchLibraryNames(void)
+{
+    const char *const *name;
+    for (name = vouchNames; *name; ++name)
+        if (!WhResolveImport("ntoskrnl.exe", *name)) return 0;
+    return 1;
+}
+
+static int vouchCallerIsSystem(void)
+{
+    return vouchCurrentProcess() == *vouchInitialProcess;
+}
+static ULONG NTAPI WkHostVouch(ULONG service)
+{
+    return WhVouchAnswer(service, vouchPoints14, vouchPicPoints, vouchCallerIsSystem);
+}
+
+/* PsCreateSystemThread answered on NT 3.1 to 4.0 (section 3.6): the caller's
+ * OBJECT_ATTRIBUTES copied, OBJ_KERNEL_HANDLE cleared there, the kernel's
+ * routine then called with the copy. Reached before the kernel's export
+ * (hexport.c), the one stated exception. */
+typedef NTSTATUS (NTAPI *WH_CREATE_SYSTEM_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
+/* The forwarding's context: the kernel's routine and the arguments besides
+ * the attributes. */
+typedef struct {
+    WH_CREATE_SYSTEM_THREAD Create;
+    PHANDLE Thread;
+    ULONG Access;
+    HANDLE Process;
+    PCLIENT_ID Client;
+    PKSTART_ROUTINE Start;
+    PVOID Context;
+} WH_PS_CREATE_CTX;
+static long psCreateCall(void *context, void *attributes)
+{
+    WH_PS_CREATE_CTX *ctx = (WH_PS_CREATE_CTX *)context;
+    return ctx->Create(ctx->Thread, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
+                       ctx->Process, ctx->Client, ctx->Start, ctx->Context);
+}
+static NTSTATUS NTAPI psCreateSystemThread(PHANDLE thread, ULONG access, POBJECT_ATTRIBUTES attributes,
+                                           HANDLE process, PCLIENT_ID client, PKSTART_ROUTINE start, PVOID context)
+{
+    WH_PS_CREATE_CTX ctx;
+    ctx.Create = (WH_CREATE_SYSTEM_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    ctx.Thread = thread;
+    ctx.Access = access;
+    ctx.Process = process;
+    ctx.Client = client;
+    ctx.Start = start;
+    ctx.Context = context;
+    return (NTSTATUS)WhAttributesForward(ctx.Create ? psCreateCall : NULL, &ctx,
+                                         (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
+}
+
+const WH_EXPORT WhPsCreateOverride[] = {
+    { "PsCreateSystemThread", (PVOID)psCreateSystemThread },
+    { NULL, NULL }
+};
+
+/* The OBJECT_ATTRIBUTES-shaped block the pure header copies is the DDK's. */
+typedef char whObjectAttributesFits[sizeof(WH_OBJECT_ATTRIBUTES) == sizeof(OBJECT_ATTRIBUTES) ? 1 : -1];
+
+/* Resolved once at the host's start, after the kernel's version and the
+ * processor count are known and before any hosted image's entry runs. */
+void WhAffinityInit(void)
+{
+    WH_VOUCH_INPUTS in;
+    BOOLEAN known;
+    setInfoThread = (WH_SET_INFO)WhSystemRoutine("ZwSetInformationThread");
+    delayThread = (WH_DELAY)WhSystemRoutine("KeDelayExecutionThread");
+    vouchCurrentProcess = (PEPROCESS (NTAPI *)(VOID))WhSystemRoutine("IoGetCurrentProcess");
+    vouchInitialProcess = (PEPROCESS *)WhSystemRoutine("PsInitialSystemProcess");
+    in.NtVersion = WhNtVersion;
+    in.Count = processorCount(&known);
+    in.CountKnown = known;
+    in.CallerIsSystem = 0;              /* point 5, looked at each call, not here */
+    in.ZwSetInfoFound = setInfoThread != NULL;
+    in.KeDelayFound = delayThread != NULL;
+    in.PsCreateFound = WhSystemRoutine("PsCreateSystemThread") != NULL;
+    in.ProcessNamesFound = vouchCurrentProcess != NULL && vouchInitialProcess != NULL;
+    in.LibraryNamesFound = vouchLibraryNames();
+    vouchPoints14 = WhVouchPoints14(&in);
+    vouchPicPoints = WhVouchPicPoints(&in);
+}
 
 /* ----------------------------------------------------------- stack limits */
 
@@ -774,6 +981,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("ExIsProcessorFeaturePresent", exIsProcessorFeaturePresent),
     E("KeTestSpinLock", keTestSpinLock), E("KeTryToAcquireSpinLockAtDpcLevel", keTryToAcquireSpinLockAtDpcLevel),
     E("KeQueryActiveProcessors", keQueryActiveProcessors), E("KeSetSystemAffinityThread", keSetSystemAffinityThread),
+    E("KeGetCurrentProcessorNumber", keGetCurrentProcessorNumber), E("WkHostVouch", WkHostVouch),
     E("KeRegisterBugCheckCallback", keRegisterBugCheckCallback), E("KeDeregisterBugCheckCallback", keDeregisterBugCheckCallback),
     E("IoGetStackLimits", ioGetStackLimits), E("IoGetInitialStack", ioGetInitialStack), E("IoWithinStackLimits", ioWithinStackLimits),
     E("IoForwardIrpSynchronously", ioForwardIrpSynchronously), E("IoSetCompletionRoutineEx", ioSetCompletionRoutineEx),

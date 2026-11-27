@@ -207,7 +207,7 @@ NTOSKRNL.EXE,PoSetPowerState,yes,host,host,host,host
 NTOSKRNL.EXE,PoStartNextPowerIrp,yes,host,host,host,host
 NTOSKRNL.EXE,ProbeForRead,,system,host,host,host
 NTOSKRNL.EXE,ProbeForWrite,,system,system,system,system
-NTOSKRNL.EXE,PsCreateSystemThread,yes,system,system,system,system
+NTOSKRNL.EXE,PsCreateSystemThread,yes,host,host,host,host
 NTOSKRNL.EXE,PsTerminateSystemThread,yes,system,system,system,system
 NTOSKRNL.EXE,qsort,yes,host,system,system,system
 NTOSKRNL.EXE,rand,yes,host,system,system,system
