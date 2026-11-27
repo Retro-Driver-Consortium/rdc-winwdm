@@ -467,12 +467,20 @@ typedef struct {
     PDEVICE_OBJECT Device;
     WH_WORKITEM_ROUTINE Routine;
     PVOID Context;
+    WH_DRIVER *Owner;
+    BOOLEAN Referenced;
 } WH_WORKITEM;
 
 static VOID NTAPI workItemThunk(PVOID context)
 {
     WH_WORKITEM *w = context;
-    w->Routine(w->Device, w->Context);
+    PDEVICE_OBJECT device = w->Device;
+    WH_DRIVER *owner = w->Owner;
+    BOOLEAN referenced = w->Referenced;
+    /* The callback can free or requeue the work item. */
+    w->Routine(device, w->Context);
+    if (referenced) ObDereferenceObject(device);
+    WhDropDriverWork(owner);
 }
 
 static PVOID NTAPI ioAllocateWorkItem(PDEVICE_OBJECT device)
@@ -489,6 +497,8 @@ static VOID NTAPI ioQueueWorkItem(PVOID item, WH_WORKITEM_ROUTINE routine, WORK_
     WH_WORKITEM *w = item;
     w->Routine = routine;
     w->Context = context;
+    w->Owner = WhHoldDriverWork((PVOID)routine);
+    w->Referenced = (BOOLEAN)NT_SUCCESS(ObReferenceObjectByPointer(w->Device, 0, NULL, KernelMode));
     w->Item.WorkerRoutine = workItemThunk;
     w->Item.Parameter = w;
     w->Item.List.Flink = NULL;

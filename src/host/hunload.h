@@ -14,6 +14,8 @@
 #define WH_UNLOAD_CLAIMED 1
 #define WH_UNLOAD_CALLING 2
 #define WH_UNLOAD_UNMAPPED 3
+#define WH_UNLOAD_RESIDENT 4
+#define WH_UNLOAD_RELOADING 5
 
 #define WH_UNLOAD_NEW 0
 #define WH_UNLOAD_ADDING 1
@@ -35,6 +37,23 @@ typedef struct {
     WH_UNLOAD *Owner;
     unsigned int Phase;
 } WH_UNLOAD_DEVICE;
+
+typedef struct {
+    unsigned int DeviceObjects, PendingIrps, Work;
+    int ReferencesUnknown, IrpsUnknown, WorkUnknown;
+} WH_UNLOAD_RUNDOWN;
+
+static __inline void WhUnloadHold(unsigned int *count, int *unknown)
+{
+    if (*count == UINT_MAX) *unknown = 1;
+    else ++*count;
+}
+
+static __inline void WhUnloadDrop(unsigned int *count, int *unknown)
+{
+    if (*count) --*count;
+    else *unknown = 1;
+}
 
 typedef struct {
     int RundownKnown, DependenciesKnown;
@@ -95,6 +114,25 @@ static __inline int WhUnloadRemoveEnd(WH_UNLOAD *s, WH_UNLOAD_DEVICE *d)
     return 1;
 }
 
+static __inline int WhUnloadRemoveFinish(WH_UNLOAD *s, WH_UNLOAD_DEVICE *d,
+    int completed)
+{
+    if (completed) return WhUnloadRemoveEnd(s, d);
+    if (s->Phase != WH_UNLOAD_LOADED || d->Owner != s ||
+        d->Phase != WH_UNLOAD_REMOVING) return 0;
+    d->Phase = WH_UNLOAD_ACTIVE;
+    --s->Removing;
+    return 0;
+}
+
+static __inline void WhUnloadSnapshot(const WH_UNLOAD_RUNDOWN *r, WH_UNLOAD_BLOCKERS *b)
+{
+    b->RundownKnown = !r->ReferencesUnknown && !r->IrpsUnknown && !r->WorkUnknown;
+    b->DeviceObjects = r->DeviceObjects != 0;
+    b->PendingIrps = r->PendingIrps != 0;
+    b->Work = r->Work != 0;
+}
+
 /* Claim and admission use the same owner lock. Blockers must be sampled
  * with that lock held and their producers must honor the closed admission
  * after a successful claim. A stale, unlocked snapshot is insufficient.
@@ -112,11 +150,28 @@ static __inline int WhUnloadClaim(WH_UNLOAD *s, int hasUnload,
     return 1;
 }
 
+/* The service record survives the mapping. Failed mapping attempts leave
+ * it available for a later request; an entered generation owns fresh state. */
+static __inline int WhUnloadReloadBegin(WH_UNLOAD *s)
+{
+    if (s->Phase != WH_UNLOAD_UNMAPPED) return 0;
+    s->Phase = WH_UNLOAD_RELOADING;
+    return 1;
+}
+
+static __inline void WhUnloadReloadEnd(WH_UNLOAD *s, int hasObject)
+{
+    if (s->Phase != WH_UNLOAD_RELOADING) return;
+    s->Phase = hasObject ? WH_UNLOAD_LOADED : WH_UNLOAD_UNMAPPED;
+    s->Devices = s->Adding = s->Removing = 0;
+    s->Removed = 0;
+}
+
 typedef struct {
     void (*Lock)(void *context);
     void (*Unlock)(void *context);
     void (*Unload)(void *context);
-    void (*FreeImage)(void *context);
+    int (*FreeImage)(void *context);
 } WH_UNLOAD_OPS;
 
 /* The claim survives both callbacks. Neither runs under the owner lock;
@@ -134,9 +189,11 @@ static __inline int WhUnloadRun(WH_UNLOAD *s,
     s->Phase = WH_UNLOAD_CALLING;
     ops->Unlock(context);
     ops->Unload(context);
-    ops->FreeImage(context);
-    ops->Lock(context);
-    s->Phase = WH_UNLOAD_UNMAPPED;
+    {
+        int freed = ops->FreeImage(context);
+        ops->Lock(context);
+        s->Phase = freed ? WH_UNLOAD_UNMAPPED : WH_UNLOAD_RESIDENT;
+    }
     ops->Unlock(context);
     return 1;
 }

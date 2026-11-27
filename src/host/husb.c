@@ -186,20 +186,22 @@ static void startHosted(WH_USB_DEVICE *d)
 {
     WH_DRIVER *driver = driverOf(d->Match);
     WH_USBDEV *u;
-    PDEVICE_OBJECT pdo;
+    PDEVICE_OBJECT pdo = NULL;
     ULONG i, slot = WH_USB_MAX;
+    NTSTATUS status;
     for (i = 0; i < WH_USB_MAX; ++i) {
         if (usbHosted[i] && usbHosted[i]->Id == d->Id && !usbHosted[i]->Gone) return;
         if (!usbHosted[i] && slot == WH_USB_MAX) slot = i;
     }
-    if (!driver || slot == WH_USB_MAX || !driver->Object->DriverExtension->AddDevice) return;
+    if (!driver || slot == WH_USB_MAX || !driver->CanAdd) return;
     u = WhAlloc(NonPagedPool, sizeof(*u));
     if (!u) return;
     WhZero(u, sizeof(*u));
     u->Id = d->Id;
     u->Speed = d->Speed;
     usbHosted[slot] = u;
-    if (NT_SUCCESS(WhPnpStartUsb(driver, d->Id, d->Vid, d->Pid, d->BcdDevice, d->Class, d->SubClass, d->Protocol, u, &pdo)))
+    status = WhPnpStartUsb(driver, d->Id, d->Vid, d->Pid, d->BcdDevice, d->Class, d->SubClass, d->Protocol, u, &pdo);
+    if (NT_SUCCESS(status) || (status == STATUS_DEVICE_NOT_READY && pdo))
         u->Pdo = WhPdoFromDevice(pdo);
 }
 

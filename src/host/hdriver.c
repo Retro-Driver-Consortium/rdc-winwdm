@@ -25,8 +25,62 @@ NTSTATUS NTAPI WhInvalidRequest(PDEVICE_OBJECT device, PIRP irp)
 WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object)
 {
     WH_DRIVER *d;
-    for (d = WhDrivers; d; d = d->Next) if (d->Object == object) return d;
+    for (d = WhDrivers; d; d = d->Next) if (object && d->Object == object) return d;
     return NULL;
+}
+
+WH_DRIVER *WhHoldDriverIrp(PDEVICE_OBJECT device)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver = WhDriverFromObject(device->DriverObject);
+    if (driver) WhUnloadHold(&driver->Rundown.PendingIrps, &driver->Rundown.IrpsUnknown);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return driver;
+}
+
+void WhDropDriverIrp(WH_DRIVER *driver, BOOLEAN pending)
+{
+    KIRQL old;
+    BOOLEAN check;
+    if (!driver) return;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    if (pending) driver->Rundown.IrpsUnknown = 1;
+    WhUnloadDrop(&driver->Rundown.PendingIrps, &driver->Rundown.IrpsUnknown);
+    check = driver->Ready && driver->Unload.Removed && !driver->Unload.Devices &&
+        !driver->Rundown.IrpsUnknown && !driver->Rundown.PendingIrps;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (check) WhRequestUnload();
+}
+
+WH_DRIVER *WhHoldDriverWork(PVOID routine)
+{
+    WH_DRIVER *d;
+    KIRQL old;
+    ULONG_PTR address = (ULONG_PTR)routine;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (d = WhDrivers; d; d = d->Next) {
+        WH_MODULE *image = d->Image;
+        if (image && address - (ULONG_PTR)image->Base < image->Size) {
+            WhUnloadHold(&d->Rundown.Work, &d->Rundown.WorkUnknown);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return d;
+}
+
+void WhDropDriverWork(WH_DRIVER *driver)
+{
+    KIRQL old;
+    BOOLEAN check;
+    if (!driver) return;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    WhUnloadDrop(&driver->Rundown.Work, &driver->Rundown.WorkUnknown);
+    check = driver->Ready && driver->Unload.Removed && !driver->Unload.Devices && !driver->Rundown.Work;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (check) WhRequestUnload();
 }
 
 PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object)
@@ -97,6 +151,22 @@ NTSTATUS WhCreateDriver(WH_DRIVER *driver)
     return STATUS_SUCCESS;
 }
 
+void WhDestroyDriver(WH_DRIVER *driver)
+{
+    WH_EXTENSION *extension = driver->Extensions;
+    PVOID block = driver->ObjectBlock;
+    driver->Object = NULL;
+    driver->ObjectBlock = NULL;
+    driver->Extensions = NULL;
+    driver->Devices = 0;
+    while (extension) {
+        WH_EXTENSION *next = extension->Next;
+        WhFree(extension);
+        extension = next;
+    }
+    WhFree(block);
+}
+
 /* The owner of the host's physical device objects: PnP and power IRPs to a
  * PDO must find a dispatch routine even where the kernel's own driver object
  * ends before IRP_MJ_PNP (NT 3.1). */
@@ -119,11 +189,19 @@ void WhAdoptDevice(PDRIVER_OBJECT object, PDEVICE_OBJECT device)
     KeAcquireSpinLock(&WhGlobalLock, &old);
     {
         PDEVICE_OBJECT *link = &WhHostDriver->DeviceObject;
+        WH_DRIVER *driver = WhDriverFromObject(object);
         while (*link && *link != device) link = &(*link)->NextDevice;
         if (*link) *link = device->NextDevice;
         device->NextDevice = object->DeviceObject;
         object->DeviceObject = device;
         device->DriverObject = object;
+        if (driver) {
+            /* An NT device can retain its driver pointer after deletion was
+             * requested. Native dispatch can enter it without a host thunk. */
+            driver->Rundown.ReferencesUnknown = 1;
+            driver->Rundown.IrpsUnknown = 1;
+            WhUnloadHold(&driver->Rundown.DeviceObjects, &driver->Rundown.ReferencesUnknown);
+        }
     }
     KeReleaseSpinLock(&WhGlobalLock, old);
 }

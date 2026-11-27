@@ -42,13 +42,15 @@ typedef struct {
     PVOID Address;
 } WH_EXPORT;
 
+#include "hunload.h"
+
 typedef struct WH_MODULE {
     struct WH_MODULE *Next;
     char Name[WH_MAX_NAME];            /* lower-case base name */
     PUCHAR Base;
     ULONG Size;
     PVOID Allocation;                  /* host-mapped images only */
-    BOOLEAN Hosted;
+    BOOLEAN Hosted, Pinned, Retiring, WorkUnknown;
     /* The level its IoIsWdmVersionAvailable import is bound to, and why
      * (design record 0006, section 3; htree.h's WH_WHY_ and WH_NOTE_). */
     USHORT Level;
@@ -66,6 +68,11 @@ typedef struct WH_DRIVER {
     PWCHAR HardwareIds;                /* REG_MULTI_SZ, upper case */
     ULONG Devices;
     NTSTATUS Status;                   /* written to HostStatus once every stack is started */
+    WH_UNLOAD Unload;
+    WH_UNLOAD_RUNDOWN Rundown;         /* under WhGlobalLock */
+    BOOLEAN InboundAttachment;         /* no ownership contract for the consumer */
+    BOOLEAN CanAdd;                    /* retained when the mapping is gone */
+    BOOLEAN ReloadRequested;          /* under WhGlobalLock */
     BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
 } WH_DRIVER;
@@ -138,6 +145,8 @@ typedef struct WH_NODE {
     WH_DRIVER *Function;               /* NULL: no function driver (raw) */
     WH_DRIVER *Lower[WH_MAX_FILTERS], *Upper[WH_MAX_FILTERS];
     ULONG LowerCount, UpperCount;
+    WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
+    BOOLEAN ReloadWait;
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN EnumPending;               /* bus relations to be asked */
@@ -163,7 +172,6 @@ typedef struct WH_NODE {
 
 extern PDRIVER_OBJECT WhHostDriver;
 extern UNICODE_STRING WhHostRegistryPath;
-extern WH_MODULE *WhModules;
 extern WH_DRIVER *WhDrivers;
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base);
 extern KEVENT WhInterfaceLock;         /* a change of an interface, and a registration's look at them */
@@ -222,6 +230,17 @@ VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
 
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
+void WhDestroyDriver(WH_DRIVER *driver);
+void WhRetireModule(WH_MODULE *module);
+void WhQueueReload(void);
+void WhRequestUnload(void);
+WH_DRIVER *WhHoldDriverIrp(PDEVICE_OBJECT device);
+void WhDropDriverIrp(WH_DRIVER *driver, BOOLEAN pending);
+void WhReloadDrivers(void);
+void WhQueueReloadRetry(void);
+WH_DRIVER *WhHoldDriverWork(PVOID routine);
+void WhDropDriverWork(WH_DRIVER *driver);
+NTSTATUS WhSendRemove(PDEVICE_OBJECT device, BOOLEAN *completed, BOOLEAN *pending);
 WH_DRIVER *WhDriverFromObject(PDRIVER_OBJECT object);
 PDRIVER_OBJECT WhRealDriver(PDRIVER_OBJECT object);
 NTSTATUS NTAPI WhIoCreateDevice(PDRIVER_OBJECT driver, ULONG extension, PUNICODE_STRING name,

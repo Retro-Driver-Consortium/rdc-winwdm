@@ -262,18 +262,68 @@ static void reportAll(HANDLE drivers)
     }
 }
 
+static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOLEAN first)
+{
+    WCHAR path[300];
+    char name[WH_MAX_NAME];
+    UNICODE_STRING image;
+    PIMAGE_NT_HEADERS nt;
+    WH_ENTRY entry;
+    ULONG bytes = 4, type;
+    KIRQL old;
+    NTSTATUS status;
+    imagePath(path, 300, value);
+    RtlInitUnicodeString(&image, path);
+    baseName(name, value);
+    WhLog("host: loading %S from %Z\n", driver->Service, &image);
+    WhPortQuirks = 0;
+    if (NT_SUCCESS(WhQueryValue(key, L"PortQuirks", &type, &WhPortQuirks, &bytes)) && WhPortQuirks)
+        WhLog("host: %S port quirks %x\\n", driver->Service, WhPortQuirks);
+    WhLevelForImage(key, driver->Service);
+    status = WhLoadImage(&image, name, &driver->Image);
+    WhPortQuirks = 0;
+    if (!NT_SUCCESS(status)) {
+        WhLog("host: %S image failed %x\\n", driver->Service, status);
+        return status;
+    }
+    status = WhCreateDriver(driver);
+    if (!NT_SUCCESS(status)) {
+        driver->Image = NULL;          /* the loader still owns its cache */
+        return status;
+    }
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    WhZero(&driver->Rundown, sizeof(driver->Rundown));
+    driver->ReloadRequested = FALSE;
+    driver->InboundAttachment = FALSE;
+    driver->Rundown.WorkUnknown = driver->Image->WorkUnknown;
+    if (first) {
+        driver->Next = WhDrivers;
+        WhDrivers = driver;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    /* Entry can call back into the host. Publish the object before entry,
+     * but keep AddDevice closed until entry has returned successfully. */
+    nt = (PIMAGE_NT_HEADERS)(driver->Image->Base + ((PIMAGE_DOS_HEADER)driver->Image->Base)->e_lfanew);
+    entry = (WH_ENTRY)(driver->Image->Base + nt->OptionalHeader.AddressOfEntryPoint);
+    driver->Object->DriverInit = (PDRIVER_INITIALIZE)entry;
+    status = entry(driver->Object, &driver->RegistryPath);
+    WhLog("host: %S DriverEntry -> %x\n", driver->Service, status);
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    driver->Status = status;
+    WhUnloadReloadEnd(&driver->Unload, TRUE);
+    driver->CanAdd = NT_SUCCESS(status) && driver->Object->DriverExtension->AddDevice != NULL;
+    driver->Ready = (BOOLEAN)NT_SUCCESS(status);
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return status;
+}
+
 static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
 {
-    WCHAR value[260], path[300];
+    WCHAR value[260];
     ULONG bytes = sizeof(value) - 2, type, start = 3, startBytes = 4;
     HANDLE key;
     WH_DRIVER *driver;
-    UNICODE_STRING image;
-    char name[WH_MAX_NAME];
     NTSTATUS status;
-    WH_ENTRY entry;
-    PIMAGE_NT_HEADERS nt;
-    PWCHAR ids;
     status = WhOpenKey(&key, drivers, service, FALSE);
     if (!NT_SUCCESS(status)) return status;
     if (NT_SUCCESS(WhQueryValue(key, L"Start", &type, &start, &startBytes)) && start == 4) { ZwClose(key); return STATUS_SUCCESS; }
@@ -317,48 +367,13 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
         driver->HardwareIds[bytes / 2 + 1] = 0;
         for (p = driver->HardwareIds; *p || p[1]; ++p) if (*p >= 'a' && *p <= 'z') *p -= 32;
     } else { WhFree(driver->HardwareIds); driver->HardwareIds = NULL; }
-    imagePath(path, 300, value);
-    RtlInitUnicodeString(&image, path);
-    baseName(name, value);
-    WhLog("host: loading %S from %Z\n", service, &image);
-    bytes = 4;
-    WhPortQuirks = 0;
-    if (NT_SUCCESS(WhQueryValue(key, L"PortQuirks", &type, &WhPortQuirks, &bytes)) && WhPortQuirks)
-        WhLog("host: %S port quirks %x\n", service, WhPortQuirks);
-    WhLevelForImage(key, service);
-    status = WhLoadImage(&image, name, &driver->Image);
-    WhPortQuirks = 0;
-    if (NT_SUCCESS(status)) status = WhCreateDriver(driver);
-    else WhLog("host: %S image failed %x\n", service, status);
-    if (!NT_SUCCESS(status)) {
-        /* Not published: its names and IDs go; an image already mapped stays
-         * a module of the host, found by name at the next try. */
-        report(key, status, 0);
-        ZwClose(key);
+    status = loadGeneration(driver, key, value, TRUE);
+    if (!driver->Object) {
         WhFree(driver->HardwareIds);
         WhFree(driver->RegistryPath.Buffer);
         WhFree(driver->DriverName.Buffer);
         WhFree(driver);
-        return status;
     }
-    /* Published before its entry point runs, so that the routines it calls
-     * find its driver object; matched to a device only once that entry has
-     * returned success: its IDs are kept aside until then and Ready set
-     * (design record 0035, section 3). */
-    ids = driver->HardwareIds;
-    driver->HardwareIds = NULL;
-    driver->Next = WhDrivers;
-    WhDrivers = driver;
-    nt = (PIMAGE_NT_HEADERS)(driver->Image->Base + ((PIMAGE_DOS_HEADER)driver->Image->Base)->e_lfanew);
-    entry = (WH_ENTRY)(driver->Image->Base + nt->OptionalHeader.AddressOfEntryPoint);
-    driver->Object->DriverInit = (PDRIVER_INITIALIZE)entry;
-    status = entry(driver->Object, &driver->RegistryPath);
-    WhLog("host: %S DriverEntry -> %x\n", service, status);
-    driver->Status = status;
-    if (NT_SUCCESS(status)) {
-        driver->HardwareIds = ids;
-        driver->Ready = TRUE;
-    } else WhFree(ids);                /* not matched to any device: its entry point refused */
     report(key, status, 0);
     ZwClose(key);
     return status;
@@ -368,6 +383,71 @@ static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
 
 static KEVENT hostNewLock;             /* the start's loading, or one hostNew */
 static PKTHREAD hostNewOwner;          /* the thread holding it, against re-entry */
+
+static void wakeReloads(void)
+{
+    WH_DRIVER *d;
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (d = WhDrivers; d; d = d->Next)
+        if (d->ReloadRequested && d->Unload.Phase == WH_UNLOAD_UNMAPPED) break;
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    if (d) WhQueueReload();
+}
+
+/* Called by the PnP worker with no PnP lock. An existing boot load
+ * will wake the worker after it releases hostNewLock. */
+void WhReloadDrivers(void)
+{
+    LARGE_INTEGER zero;
+    WH_DRIVER *d;
+    HANDLE root = NULL;
+    BOOLEAN retry = FALSE;
+    zero.QuadPart = 0;
+    if (KeWaitForSingleObject(&hostNewLock, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
+    hostNewOwner = KeGetCurrentThread();
+    for (d = WhDrivers; d; d = d->Next) {
+        KIRQL old;
+        BOOLEAN load;
+        KeAcquireSpinLock(&WhGlobalLock, &old);
+        load = (BOOLEAN)(d->ReloadRequested && WhUnloadReloadBegin(&d->Unload));
+        if (load) d->ReloadRequested = FALSE;
+        KeReleaseSpinLock(&WhGlobalLock, old);
+        if (load) {
+            HANDLE key;
+            WCHAR value[260];
+            ULONG bytes = sizeof(value) - sizeof(WCHAR), type;
+            NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
+            if (!root) {
+                status = WhOpenKey(&root, NULL, WhHostRegistryPath.Buffer, FALSE);
+                if (NT_SUCCESS(status)) WhLevelBegin(root);
+                else root = NULL;
+            }
+            if (root && NT_SUCCESS(WhOpenKey(&key, NULL, d->RegistryPath.Buffer, FALSE))) {
+                status = WhQueryValue(key, L"ImagePath", &type, value, &bytes);
+                if (NT_SUCCESS(status)) {
+                    value[bytes / sizeof(WCHAR)] = 0;
+                    status = loadGeneration(d, key, value, FALSE);
+                    if (d->Object) retry = TRUE;
+                }
+                report(key, status, 0);
+                ZwClose(key);
+            }
+            KeAcquireSpinLock(&WhGlobalLock, &old);
+            d->Status = status;
+            WhUnloadReloadEnd(&d->Unload, FALSE);
+            KeReleaseSpinLock(&WhGlobalLock, old);
+        }
+    }
+    if (root) {
+        WhLevelEnd();
+        ZwClose(root);
+    }
+    hostNewOwner = NULL;
+    KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    if (retry) WhQueueReloadRetry();
+    wakeReloads();
+}
 
 static ULONG bootValue(HANDLE root, PCWSTR name)
 {
@@ -490,6 +570,7 @@ static NTSTATUS hostNewRequest(PIRP irp)
     status = hostNew(&loaded);
     hostNewOwner = NULL;
     KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    wakeReloads();
     irp->IoStatus.Information = loaded;
     return status;
 }
@@ -586,5 +667,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     status = hostStart(driver, registryPath);
     hostNewOwner = NULL;
     KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+    if (NT_SUCCESS(status)) wakeReloads();
     return status;
 }

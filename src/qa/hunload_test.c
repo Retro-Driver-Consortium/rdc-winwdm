@@ -1,5 +1,5 @@
 /* Native tests of the hosted unload policy, design record 0047.
- * These exercise the policy and executor, not production PnP wiring.
+ * Native fixtures exercise the shared policy and executor.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -19,7 +19,7 @@ typedef struct {
     WH_UNLOAD_DEVICE DuringUnload;
     pthread_mutex_t Lock;
     int Held, Calls, Frees, Order;
-    int Bad, AddAccepted, NestedAccepted;
+    int Bad, AddAccepted, NestedAccepted, KeepImage;
 } FAKE;
 
 static const WH_UNLOAD_OPS ops;
@@ -53,12 +53,14 @@ static void unload(void *context)
     f->Order = 2;
 }
 
-static void freeImage(void *context)
+static int freeImage(void *context)
 {
     FAKE *f = context;
     if (f->Held || f->State.Phase != WH_UNLOAD_CALLING || f->Order != 2 || f->Calls != 1) f->Bad = 1;
+    if (f->KeepImage) return 0;
     ++f->Frees;
     f->Order = 3;
+    return 1;
 }
 
 static const WH_UNLOAD_OPS ops = { ownerLock, ownerUnlock, unload, freeImage };
@@ -217,6 +219,17 @@ static void reload(void)
     removed(&old.State, &a);
     CHECK(WhUnloadClaim(&old.State, 1, 1, &clear));
     CHECK(WhUnloadRun(&old.State, &ops, &old));
+    CHECK(WhUnloadReloadBegin(&old.State));
+    CHECK(!WhUnloadReloadBegin(&old.State));
+    CHECK(!WhUnloadAddBegin(&old.State, &b));
+    WhUnloadReloadEnd(&old.State, 0);
+    CHECK(old.State.Phase == WH_UNLOAD_UNMAPPED);
+    CHECK(WhUnloadReloadBegin(&old.State));
+    WhUnloadReloadEnd(&old.State, 1);
+    CHECK(old.State.Phase == WH_UNLOAD_LOADED && !old.State.Removed);
+    CHECK(!WhUnloadClaim(&old.State, 1, 1, &clear));
+    CHECK(!WhUnloadRemoveFinish(&old.State, &a, 1));
+    CHECK(!WhUnloadAddBegin(&old.State, &a));
     CHECK(!WhUnloadRemoveEnd(&fresh.State, &a));
     CHECK(!WhUnloadAddBegin(&fresh.State, &a));
     added(&fresh.State, &b);
@@ -282,10 +295,86 @@ static void racedAddition(void)
     fakeEnd(&f);
 }
 
+static void removalAndRundown(void)
+{
+    WH_UNLOAD s = { 0 };
+    WH_UNLOAD_DEVICE lower = { 0 }, function = { 0 }, upper = { 0 };
+    WH_UNLOAD_RUNDOWN r = { 0 };
+    WH_UNLOAD_BLOCKERS b = clear;
+    added(&s, &lower);
+    added(&s, &function);
+    CHECK(WhUnloadAddBegin(&s, &upper));
+    CHECK(WhUnloadAddEnd(&s, &upper, 0));   /* partial construction */
+    CHECK(WhUnloadRemoveBegin(&s, &lower));
+    CHECK(WhUnloadRemoveBegin(&s, &function));
+    CHECK(!WhUnloadRemoveBegin(&s, &upper));
+    CHECK(!WhUnloadRemoveFinish(&s, &lower, 0));    /* no IRP allocated */
+    CHECK(!WhUnloadRemoveFinish(&s, &function, 0));
+    CHECK(s.Devices == 2 && !s.Removing && !s.Removed);
+    CHECK(WhUnloadRemoveBegin(&s, &lower));
+    CHECK(WhUnloadRemoveBegin(&s, &function));
+    CHECK(WhUnloadRemoveFinish(&s, &lower, 1));
+    CHECK(WhUnloadRemoveFinish(&s, &function, 1));
+    CHECK(!WhUnloadRemoveFinish(&s, &function, 1));
+
+    WhUnloadHold(&r.DeviceObjects, &r.ReferencesUnknown);
+    WhUnloadHold(&r.PendingIrps, &r.IrpsUnknown);
+    WhUnloadHold(&r.Work, &r.WorkUnknown);
+    WhUnloadSnapshot(&r, &b);
+    CHECK(b.RundownKnown && b.DeviceObjects && b.PendingIrps && b.Work);
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    WhUnloadDrop(&r.DeviceObjects, &r.ReferencesUnknown);
+    WhUnloadDrop(&r.PendingIrps, &r.IrpsUnknown);
+    WhUnloadDrop(&r.Work, &r.WorkUnknown);
+    WhUnloadSnapshot(&r, &b);
+    CHECK(b.RundownKnown && !b.DeviceObjects && !b.PendingIrps && !b.Work);
+    b.Dependents = 1;                      /* shared image or escaped export */
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    b.Dependents = 0;
+    r.ReferencesUnknown = 1;               /* delete requested, object may live */
+    WhUnloadSnapshot(&r, &b);
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    r.ReferencesUnknown = 0;
+    r.IrpsUnknown = 1;                     /* pending completion may still execute */
+    WhUnloadSnapshot(&r, &b);
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    r.IrpsUnknown = 0;
+    r.WorkUnknown = 1;
+    WhUnloadSnapshot(&r, &b);
+    CHECK(!WhUnloadClaim(&s, 1, 1, &b));
+    r.WorkUnknown = 0;
+    WhUnloadSnapshot(&r, &b);
+    CHECK(WhUnloadClaim(&s, 1, 1, &b));
+}
+
+static void retainedAfterCallback(void)
+{
+    FAKE f;
+    WH_UNLOAD_DEVICE d = { 0 }, later = { 0 };
+    fakeInit(&f);
+    added(&f.State, &d);
+    removed(&f.State, &d);
+    f.KeepImage = 1;
+    CHECK(WhUnloadClaim(&f.State, 1, 1, &clear));
+    CHECK(WhUnloadRun(&f.State, &ops, &f));
+    CHECK(f.State.Phase == WH_UNLOAD_RESIDENT && f.Calls == 1 && !f.Frees);
+    CHECK(!WhUnloadRun(&f.State, &ops, &f));
+    CHECK(!WhUnloadAddBegin(&f.State, &later));
+    fakeEnd(&f);
+}
+
 static void overflow(void)
 {
     WH_UNLOAD s = { 0 };
     WH_UNLOAD_DEVICE d = { 0 };
+    unsigned int count = UINT_MAX;
+    int unknown = 0;
+    WhUnloadHold(&count, &unknown);
+    CHECK(count == UINT_MAX && unknown);
+    count = 0;
+    unknown = 0;
+    WhUnloadDrop(&count, &unknown);
+    CHECK(!count && unknown);
     s.Devices = UINT_MAX;
     CHECK(!WhUnloadAddBegin(&s, &d));
     CHECK(!d.Owner && !d.Phase && !s.Adding && s.Devices == UINT_MAX);
@@ -295,6 +384,7 @@ int main(void)
 {
     lastDevice(); twoDevices(); blockers(); additionWins();
     failedAddition(); reload(); racedAddition(); overflow();
+    removalAndRundown(); retainedAfterCallback();
     printf("hunload_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
