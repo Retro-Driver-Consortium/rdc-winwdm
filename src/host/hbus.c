@@ -24,6 +24,7 @@
 #include "host.h"
 #include "hdevqueue.h"
 #include "htree.h"
+#include "hshutdown.h"
 #include "hpure.h"
 #include "hrundown.h"
 #include "../kernel/wdmsvc.h"
@@ -1260,17 +1261,34 @@ NTSTATUS WhNodeRescan(ULONG number)
 
 /* --------------------------------------------------------------- shutdown */
 
-/* At the system's shutdown (the host's IRP_MJ_SHUTDOWN): every started
- * stack gets IRP_MN_SET_POWER for PowerSystemShutdown, children before
- * their parents, each waited for, so that a host controller driver halts
- * its controller and hands it back as on Windows 2000. A stack that does
- * not answer in time is passed over rather than holding the shutdown. */
-void WhShutdown(void)
+static void *shutdownNext(void *node) { return ((WH_NODE *)node)->NextAll; }
+
+static int shutdownPower(void *context, void *node)
+{
+    WH_NODE *n = node;
+    ULONG *count = context;
+    POWER_STATE s;
+    NTSTATUS status;
+    if (n->State != WH_NODE_STARTED) return 1;
+    s.SystemState = PowerSystemShutdown;
+    status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
+    WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
+    ++*count;
+    /* A stack without a power handler is finished. A timed-out stack
+     * can still need its ancestors, even though STATUS_TIMEOUT is positive. */
+    return (NT_SUCCESS(status) && status != STATUS_TIMEOUT && status != STATUS_PENDING) ||
+           status == STATUS_NOT_SUPPORTED || status == STATUS_INVALID_DEVICE_REQUEST;
+}
+
+void WhShutdown(BOOLEAN postFlush)
 {
     LARGE_INTEGER wait;
-    WH_NODE *root, *n;
     NTSTATUS locked;
     ULONG count = 0;
+    if (!WhShutdownPowerAllowed(postFlush)) {
+        WhLog("host: early shutdown: hosted stacks left available for disk flush\n");
+        return;
+    }
     wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
     locked = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait);
     if (locked != STATUS_SUCCESS) {
@@ -1280,18 +1298,8 @@ void WhShutdown(void)
         WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
         return;
     }
-    for (root = allNodes; root; root = root->NextAll) {
-        if (root->Parent) continue;
-        for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n)) {
-            POWER_STATE s;
-            NTSTATUS status;
-            if (n->State != WH_NODE_STARTED) continue;
-            s.SystemState = PowerSystemShutdown;
-            status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
-            WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
-            ++count;
-        }
-    }
+    if (!WhShutdownOrder(&treeOps, allNodes, shutdownNext, shutdownPower, &count))
+        WhLog("host: shutdown: child power request failed, roots left available\n");
     WhLog("host: shutdown: %u stack(s) told\n", count);
     KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
 }

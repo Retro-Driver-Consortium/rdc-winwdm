@@ -1,0 +1,6 @@
+<!-- question 541 -->
+541. **When the host powers down hosted stacks** (release 1; design record 0048; follow-up to question 19). (a) Only after the native file systems and disk class have finished their shutdown and flush, requiring a verified post-flush signal and a resident dispatch path before enabling a late pass; (b) order the ordinary registrations to put the host after the file systems. **Recommended: (a)**. The order of ordinary registrations does not guarantee that final disk I/O has completed.
+<!-- question 542 -->
+542. **Shutdown on NT without a last-chance notification** (release 1; design record 0048). (a) Keep the ordinary notification for thread signaling and the saved log, and leave the hosted transport available for native storage shutdown and reset; (b) queue a delayed controller power-down from the ordinary notification. **Recommended: (a)**. No delay proves the final flush has completed.
+<!-- question 543 -->
+543. **A hosted stack that fails to answer at shutdown** (release 1; design record 0048). (a) Keep the remaining ancestors available, continue with other trees' non-root devices, and omit the root power pass; (b) continue with every ancestor once its child's wait expires. **Recommended: (a)**. An outstanding request may still need its parent.

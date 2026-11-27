@@ -313,7 +313,7 @@ NTSTATUS WhNodeRescan(ULONG number);
 PVOID WhNodeTarget(PDEVICE_OBJECT device);
 NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
-void WhShutdown(void);
+void WhShutdown(BOOLEAN postFlush);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
