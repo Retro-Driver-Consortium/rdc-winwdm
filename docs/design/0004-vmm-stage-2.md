@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and its last change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and the prior agreed change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3.9.1 is proposed, pending independent agreement. Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
 
 ## 1. What this record is
 
@@ -104,6 +104,149 @@ Pool is the VMM's locked heap (`_HeapAllocate` without `HEAPSWAP`), paged and no
 - **Starting,** in Windows 98 SE's order (rdc-usb-windows `src/ntwdm/wdmpnp.c`, read for its order, nothing taken): `AddDevice`; `IRP_MN_FILTER_RESOURCE_REQUIREMENTS`; `IRP_MN_START_DEVICE` with raw and translated lists built from CONFIGMG's allocated configuration (`CM_Get_Alloc_Log_Conf`): memory windows as `CmResourceTypeMemory`, ports as `CmResourceTypePort`, the IRQ as `CmResourceTypeInterrupt`, level-sensitive and shared for PCI; `IRP_MN_QUERY_CAPABILITIES`; `IRP_MN_QUERY_PNP_DEVICE_STATE`; `IRP_MN_QUERY_DEVICE_RELATIONS` for `BusRelations`.
 - **Children.** `IoInvalidateDeviceRelations` queues a `BusRelations` query to the PnP thread. For a new child PDO it sends `QUERY_ID` (device, instance, hardware and compatible ids), `QUERY_CAPABILITIES` and `QUERY_DEVICE_TEXT`, and creates a child devnode under the parent's (`CM_Create_DevNode`, the id `<bus>\<device id>\<instance id>`; a child whose instance id is unique only among its siblings, its capabilities' `UniqueID` FALSE or not answered, has the instance id qualified with its parent as `<hash>&<instance id>`, `<hash>` the 32-bit FNV-1a of the parent's devnode id in eight hexadecimal digits, as Windows 2000 qualifies such an id and `WDMHOST.SYS` folds the parent's key into the child's: the root hubs of the three UHCI companions of an ICH9, each answering instance id `0`, are then three devnodes, where one id three times failed the second and third `CM_Create_DevNode` with `CR_ALREADY_SUCH_DEVNODE`; `src/kernel/vxd_pnpid.c`, `WkPnpChildDevnodeId`), writing `HardwareID` and `CompatibleIDs` to its hardware key. CONFIGMG then installs the device the usual way: an INF that names `*WDMKIT` gives the child back to WINWDM through `PNP_NEW_DEVNODE`, and stage 2 matches the devnode to its PDO and loads the function driver there, as above, with no resources. A child no longer reported is sent `IRP_MN_REMOVE_DEVICE` (or `SURPRISE_REMOVAL` first, when it vanished) and its devnode removed (`CM_Remove_SubTree`).
 - **Stopping and removal:** CONFIGMG's answer is the stack's. `CONFIG_TEST` sends `IRP_MN_QUERY_STOP_DEVICE` or `IRP_MN_QUERY_REMOVE_DEVICE` (a removal's to the children first) and a refusal vetoes CONFIGMG's stop or removal (`CR_REMOVE_VETOED`), with the cancels sent where the query was agreed; `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2` query removal the same way and, agreed, stop every started stack of the subtree, children first, since the devnode must stop using its configuration there (98 SE DDK), `CONFIG_TEST_FAILED` sends the cancels, `CONFIG_STOP` sends `IRP_MN_STOP_DEVICE` (querying first if no query was agreed) and `CONFIG_REMOVE` `IRP_MN_REMOVE_DEVICE`, children first. These run in the PnP thread while CONFIGMG's call waits: the caller drives passes until the PnP thread has answered, or, called back from the PnP thread's own CONFIGMG call (the running thread's identity checked), the request is served at once; inside a dispatch pass nothing can wait, and the request is refused for CONFIGMG to try again. After 10 s the caller withdraws the request and answers a veto, unless it is a PREREMOVE that has begun stopping: that one is committed before its first `IRP_MN_STOP_DEVICE`, and its caller waits for the stops however long they take and answers success, so CONFIGMG is never told of a veto for a subtree that ends up stopped. The PnP thread skips a withdrawn request it has not begun, and one it finishes late is logged, with an agreed query cancelled again; the waiting record has two owners and the last frees it. A stopped stack keeps its FDO: the next `CONFIG_START` sends `IRP_MN_START_DEVICE` alone. A relations request queued before its node stopped or went is dropped, and a failed `BusRelations` answer leaves the children as they are. An image stays loaded for the session once mapped, `DriverUnload` is not called, and a later devnode naming it gets `AddDevice` on it (section 3.15, R3).
+
+#### 3.9.1 Native devnode removal after a scheduler pass
+
+Proposed, pending independent agreement.
+
+Task 6.7's Windows 95 OSR2 USB network reading stopped inside
+`CM_Remove_SubTree` after the adapter's WDM removal IRP and its target
+notification returned. The VMM clock advanced, but the active WINWDM pass
+never returned, so driver timers, DPCs and threads could no longer run. The
+trace ended before the native miniport entered Halt. A separate UHCI serial
+reading stopped at the same stage of unplug and displayed fatal exception
+0D. The faulting instruction and the precise native wait are unknown.
+
+When BusRelations loses a child, the PnP thread retires its WDM stack
+and target notifications, children first, and drops its PDO reference
+and allocated IDs. The stable node record keeps the device ID, native
+handle and a flag for the native removal still owed. Ordinary PnP work
+continues while CONFIGMG owes delivery. The existing VMM global event
+submits native work to CM_Call_At_Appy_Time after a scheduler pass has
+returned, so even inline delivery is outside the pass. The Windows 95
+DDK's PNP.DOC describes
+`CONFIGMG_Call_At_Appy_Time` as asynchronous, callable at interrupt time
+and reentrant. This covers submission from a global-event callback outside
+the pass. The callback tells CONFIGMG it is appy time. See PNP.DOC,
+"Processing System Broadcasts from a VxD", for the shell broadcast's
+application-time requirement and the periods when appy events are not
+processed. The appy-time calls in this path are:
+
+- The gateway calls `CONFIGMG_Query_Remove_SubTree` and
+  `CONFIGMG_Remove_SubTree`. Native PnP calls `CONFIGMG_Get_Device_ID` to
+  validate the handle before removal or reenumeration. Reenumeration calls
+  `CONFIGMG_Register_Enumerator` if needed and then
+  `CONFIGMG_Reenumerate_DevNode`.
+- If CONFIGMG delivers CONFIG_ENUMERATE inline, the enumerator calls
+  `CONFIGMG_Create_DevNode`, `CONFIGMG_Locate_DevNode` if the duplicate
+  result supplies no handle, and `CONFIGMG_Write_Registry_Value` for the
+  child's IDs and description. For an NDIS translator it can also call
+  `CONFIGMG_Read_Registry_Value` for Driver and write WkNdisAddress.
+  If CONFIGMG also starts the device-loader path inline, PNP_NEW_DEVNODE
+  uses Get_Device_ID, Read_Registry_Value, `CONFIGMG_Get_DevNode_Status`
+  and `CONFIGMG_Register_Device_Driver`. A CONFIG_START for a root would
+  also use `CONFIGMG_Get_Alloc_Log_Conf`.
+
+The Windows 95 DDK's PNP.DOC service entries and INC32/CONFIGMG.H give
+the interfaces. PNP.DOC describes Reenumerate_DevNode and Locate_DevNode
+as asynchronous and reentrant, and describes Create_DevNode as a call
+from CONFIG_ENUMERATE followed by a driver load after the handler returns.
+Remove_SubTree may report CR_NOT_SYSTEM_VM. The service entries and the
+enumerator sequence do not establish the actual callback contexts and
+timing on each guest. For removal INC32/CONFIGMG.H defines
+`CM_REMOVE_UI_NOT_OK` (1) in `CM_REMOVE_BITS`, although PNP.DOC's removal
+entry says to pass zero. The code uses the header's no-UI flag, as the
+gateway does (record 0029, section 3.6). Record 0029's reading 6 gives
+Windows 95 OSR2 evidence for gateway query and removal, with separate
+retail evidence of the fault in the Win32 caller's context.
+
+Only one appy callback may be outstanding across native work and the
+gateway. An accepted native submission keeps its slot until delivery,
+even when appy time is unavailable for longer than the old delivery
+budget. A gateway call during that time returns STATUS_DEVICE_BUSY.
+If the gateway already owns the slot, it can finish its removal and
+drive any owed WDM teardown. Releasing gateway ownership wakes the PnP
+thread so it can submit native work that accumulated meanwhile. Separate
+callback tags identify native work and the gateway.
+
+The native callback checks the saved nonzero devnode against the node
+and CONFIGMG's device ID. Removal requires a removed node and skips a
+handle already assigned to a live node. Success or an absent or invalid
+handle retires the old handle and records reenumeration owed for the
+parent, even while it is stopped. Each retirement clears the native
+removal flag with the handle, including gateway success and CONFIG_REMOVE
+on an already removed node. An unsuccessful removal submission or call
+keeps the flag and handle for a retry after
+one second. If delivery never comes or
+CONFIGMG keeps refusing removal, the old devnode cannot start and a
+same-ID replacement cannot start until that devnode is retired. If
+Create_DevNode reports CR_ALREADY_SUCH_DEVNODE for the owed handle, the
+replacement leaves the handle with the retired node. CONFIG_START on
+that old node returns CR_FAILURE. CONFIG_REMOVE re-entry succeeds without
+dispatching another WDM removal. Other synchronous requests are refused
+during the native call itself, and the PnP thread does not begin work
+during that call. DPCs, timers and other threads can still run.
+
+Disconnect reenumeration and enumerator registration share the appy
+slot and wait for the descendant removals to retire. Only a started node
+is eligible for submission, and the callback checks the node's state,
+handle and device ID again. If a stop precedes delivery, the result
+does not consume an attempt. Successful restart makes the debt eligible
+again, even if the relations pass finds the same child PDO. While the
+parent is started, refused submissions and failed deliveries or calls
+are attempted up to three times, with 20 ms between attempts and the
+final CONFIGRET logged. A later bus change can request reenumeration
+again. A missing or invalid devnode retires the request.
+
+For an orderly CONFIG_REMOVE initiated by
+CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
+stacks. The Windows 95 DDK INC32/CONFIGMG.H describes CONFIG_REMOVE as a
+notification for each node up the branch. CONFIGMG's synchronous callback
+therefore needs only to wait for WDM stack removal. When CONFIG_REMOVE
+retires a handle after surprise teardown, it clears the removal debt
+and lets any already owed parent reenumeration proceed. This orderly
+notification does not itself request a parent reenumeration. If a
+surviving parent has no outstanding request and its enumerator skipped a
+same-ID replacement while the old handle was still owed, a later bus
+change can request enumeration again.
+
+Shutdown stops publication of native work. A callback delivered after
+shutdown does no native work. A call already running keeps its slot
+until it returns.
+WINWDM is a static VxD and does not unload its hosted images during removal.
+The existing bounded shutdown leaves a busy root and its subtree to exit
+containment if active work has not drained. Windows 98 and Me use the same
+handoff when hosting through WINWDM's CONFIGMG backend, where the scheduler
+dependency is the same. Their native NTKERN path is outside this backend.
+Windows 3.x uses the in-process tree, with no native call to defer.
+
+The host PnP life test models inline and deferred delivery, submission
+refusal, transient removal failure, a recycled handle, gateway overlap,
+callback re-entry, ordinary PnP progress while delivery is delayed,
+same-ID replug and shutdown before delivery and during a native call.
+It checks parent stop and restart before appy submission, before child
+removal completes, and after parent reenumeration is queued. It checks
+that CONFIG_REMOVE during a native removal retry lets the parent's owed
+reenumeration proceed without retrying child removal, and that a
+successful gateway removal clears a descendant's retry when CONFIGMG
+omits the child's handler. It also exercises the Windows 3.x in-process
+removal branch.
+
+Guest confirmation is owed on Windows 95 OSR2 and retail, and on Windows
+98 and Me when exercising the WINWDM CONFIGMG backend. Trace submission
+after the scheduler pass, child-first native removal without UI,
+scheduler progress during the call (including inline appy delivery from
+the global event), and reenumeration to a fresh devnode and stack start
+on replug. Trace the appy-time CONFIGMG calls above, including nested
+enumeration and its registry accesses, the duplicate lookup, enumerator
+registration, and when the new devnode is delivered. Stop and restart
+the parent with the same-ID replacement waiting for a devnode and verify
+that the replacement starts after restart. Hold the device installer wizard
+open past three seconds, unplug and replug the same ID before closing
+it, and verify that the late appy callback retires the old devnode and
+allows the new stack to start. Also exercise gateway removal before and
+during a queued native callback. On OSR2 confirm network traffic
+resumes after replug and, separately, that UHCI serial I/O resumes.
 
 ### 3.10 Power and shutdown
 

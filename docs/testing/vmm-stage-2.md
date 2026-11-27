@@ -94,3 +94,108 @@ The same image, a fresh overlay over the first release's base. The floppy put a 
 ### 4.6 Windows 95 OSR2 again, at commit `ce27b2b`
 
 `WINWDM.386` SHA-256 `a3bcba56fec30e2c4cbc8a3226c02e474a7865c88898978a03aeb7356ef9cf92` (commit `ce27b2b`), a fresh overlay over the OSR2 base set up as in section 4.4, one boot. Read: the same sequence as section 4.4, from `PNP_NEW_DEVNODE` to the tablet's devnode `USB\VID_0627&PID_0001\28754-0000:00:05.0-1`, and "WINWDM: hosted interrupt claimed" once. Evidence: `docs/testing/evidence/vmm-stage-2-osr2-xhci-interrupt-claimed.txt`. As before, stop, removal, PREREMOVE, restart and shutdown are read by `vmm_pnplife_test` only; the first release was not run again.
+
+## 5. Removal after the scheduler pass
+
+For design record 0004, section 3.9.1, `build_msvc.py vmm` built the VMM
+images with MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM and JWlink.
+The MSVC self-tests passed. All nine VMM images passed their import lists.
+The native surface check, text check and lists check passed.
+
+The PnP life model exercised a refused appy submission, delivery during an
+active pass, CONFIGMG's callbacks during removal, DPC progress with the PnP
+worker parked, a queued replug with the same device ID and shutdown with
+an appy callback still queued. This was a Windows host run using fibers
+in place of the test's POSIX contexts and separate invocations in place of
+fork. The main lifecycle path passed 962 checks and both new isolated
+scenarios passed. The initial run timed out in six existing isolated
+scenarios. Two also timed out in the initial comparison with the
+unchanged tree (`eb540d4`), `shutdownStacks` and `shutdownBusy`. The four
+initially run only against the changed tree were `shutdownTelling`,
+`shutdownDuringApm`, `shutdownStartDuring` and `shutdownMajorLateCase`.
+Forty-nine other host suites ran successfully with native Windows GCC.
+
+The follow-up MSVC 6.0 build and all nine VMM import checks passed, along
+with check-text and check-lists. The Windows fiber harness passed the 962
+main-path checks and all six isolated unplug scenarios, including
+persistent removal failure, expired callbacks, a changed parent devnode
+ID and overlap with gateway removal. The six shutdown scenarios were also
+run from an earlier fixture point, with the same controller setup and
+per-case reset as the forked tests. All six passed on both the unchanged
+tree and the follow-up tree, as did `shutdownAtCheckpoint`. The original
+Windows harness timeouts were separate from the shutdown assertions.
+The standard `make check` could not start under MSYS2 or WSL because of
+sandbox access errors. The guest readings in record 0004, section 3.9.1,
+are still owed.
+
+With a single appy slot, the MSVC 6.0 VMM rebuild and self-tests passed,
+as did the import checks on all nine images, the VMM entry check,
+check-text and check-lists. The Windows fiber harness passed 970
+main-path checks and nine isolated unplug cases. They covered refusal and inline
+delivery, delivery inside a pass, removal that failed three times before
+succeeding, delivery held for more than four simulated seconds, and
+same-ID replug while the old devnode still existed. The model returned
+CR_ALREADY_SUCH_DEVNODE, checked that the old CONFIG_START failed, and
+started the replacement after native removal. It also checked shutdown
+before delivery and during native removal, a changed parent ID, a same-ID handle recycled
+to a live node, the in-process Windows 3.x branch, and gateway overlap.
+All seven existing isolated shutdown cases passed in the fiber harness
+from the earlier fixture point. The standalone PnP model passed 56
+checks. The standard POSIX lifecycle binary
+could not be run because MSYS2 make could not create its signal pipe
+and WSL denied access.
+
+The MSVC 6.0 VMM rebuild and self-tests, all nine VMM import checks,
+the VMM entry check, check-text and check-lists passed after the
+stop/restart fix. The Windows fiber harness passed 970 main-path
+checks, 11 isolated unplug cases and all seven existing shutdown cases
+from the earlier fixture point. Both new cases failed against the
+prior driver: a parent stop before child removal and a parent stop
+after reenumeration was queued. Both passed with the fix and started
+the replacement after restart. The standalone PnP model passed 56
+checks.
+
+At `3baa636`, the Windows fiber harness passed 13 isolated unplug
+cases. The two added cases covered a parent stop before appy submission
+and successful gateway removal while a descendant's native removal
+was waiting to retry. Each case failed when its corresponding driver
+guard or state clearing was removed.
+
+A Windows fiber run with the CONFIG_REMOVE case passed 970 main-path
+checks, 14 isolated unplug cases, and all seven existing shutdown cases
+from the earlier fixture point. The new case retired a devnode during
+the retry interval, then checked that the parent's owed reenumeration
+started a same-ID replacement without another removal attempt. It failed
+when the removal flag and retry deadline were left set. The main path
+used per-check tracing after the untraced fiber run timed out. The
+standard POSIX target could not start because MSYS2 make could not
+create its signal pipe and WSL denied access. The standalone PnP model
+passed 56 checks. The MSVC 6.0 VMM rebuild, all nine import checks, the
+VMM entry test, check-text and check-lists passed.
+
+The first build (`3a4ca58`) was read in two single Windows 95 OSR2 QEMU
+runs.
+
+- `wwrel3-w95-usbnet-1` (xHCI USB networking). The earlier scheduler
+  stall did not recur during the replug. The unplug reached WINWDM,
+  the old WKNDIS95 miniport halted, and the hosted adapter came back
+  with a fresh devnode. The batch was still at DOS CHOICE when the rig
+  timed out, leaving the post-replug ping and TCP/IP rebind unread.
+- `wwrel3-w95-ser-uhci-1` (UHCI FTDI serial). The guest passed 26 of
+  27 rig checks. COM3 refused an open with error 31 while the adapter
+  was away, reopened and was served again after replug, and the session
+  reached SR RUN-END. The sole miss was the rig's pending-read check.
+  Replaying the saved output with the corrected check passed all 27.
+  A write while the adapter was away, bytes received before removal,
+  and Windows shutdown were unread.
+
+The remaining guest readings are owed. In the delayed-appy case, leave the
+device installation wizard open beyond three seconds, unplug and replug
+the same device, and verify that closing the wizard lets appy remove
+the retired devnode and lets the replacement start. On Windows 95 retail
+and OSR2, and Windows 98 and Me using WINWDM's CONFIGMG backend, trace the
+full appy-time call set in record 0004, section 3.9.1, including inline
+enumeration, registry accesses and new devnode delivery. Verify that
+passes and DPCs continue if appy delivery is inline and the native call
+is still outstanding. Verify that a parent restart resumes reenumeration
+and starts the same-ID replacement after a stop with native work queued.

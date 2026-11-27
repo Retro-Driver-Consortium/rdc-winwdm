@@ -19,6 +19,7 @@
 #include <sys/wait.h>
 #include <ucontext.h>
 #include "vxd_pnp.h"
+#include "vxd_tree.h"
 #include "wk_gate.h"
 #include "../include/wkdevcap.h"
 
@@ -283,20 +284,36 @@ WK_CONFIGRET WkCmLocateDevNode(WK_DEVNODE *devnode, const char *id, unsigned lon
     int i;
     (void)flags;
     for (i = 0; i < devnodeCount; ++i)
-        if (!strcmp(devnodes[i].Id, id)) { *devnode = (WK_DEVNODE)(i + 1); return WK_CR_SUCCESS; }
+        if (!devnodes[i].Removed && !strcmp(devnodes[i].Id, id)) { *devnode = (WK_DEVNODE)(i + 1); return WK_CR_SUCCESS; }
     return 0x0D;
 }
 WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags)
 {
     (void)flags;
-    if (!dn(devnode)) return WK_CR_INVALID_DEVNODE;
+    if (!dn(devnode) || dn(devnode)->Removed) return WK_CR_INVALID_DEVNODE;
     strncpy(buffer, dn(devnode)->Id, length);
     return WK_CR_SUCCESS;
 }
+static int alreadyDevnodes;
+static WK_DEVNODE recycleDevnode;
 WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags)
 {
     (void)flags;
-    *devnode = newDevnode(id, parent);
+    WK_DEVNODE existing;
+    if (WkCmLocateDevNode(&existing, id, flags) == WK_CR_SUCCESS) {
+        ++alreadyDevnodes;
+        *devnode = 0;                  /* the caller must locate the existing handle */
+        return WK_CR_ALREADY_SUCH_DEVNODE;
+    }
+    if (recycleDevnode) {
+        DEVNODE_ *recycled = dn(recycleDevnode);
+        CHECK(recycled->Removed);
+        memset(recycled, 0, sizeof(*recycled));
+        strncpy(recycled->Id, id, sizeof(recycled->Id) - 1);
+        recycled->Parent = parent;
+        *devnode = recycleDevnode;
+        recycleDevnode = 0;
+    } else *devnode = newDevnode(id, parent);
     return WK_CR_SUCCESS;
 }
 static int subtreesRemoved, terminations;
@@ -314,9 +331,21 @@ static void terminate(WK_DEVNODE handle)
     }
 }
 static int inAppy, removalCallsInAppy, removalCallsOutside;
+static void (*nativeProbe)(WK_DEVNODE);
+static WK_CONFIGRET removeResult;
+static int removeAttempts, localRemovals;
 WK_CONFIGRET WkCmRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
 {
-    if (flags) { if (inAppy) ++removalCallsInAppy; else ++removalCallsOutside; }
+    if (WkTree->CallAtAppyTime) {
+        CHECK(inAppy && !WkSchedInPass() && flags == 1);
+        ++removalCallsInAppy;
+    } else {
+        CHECK(!inAppy && WkSchedInPass() && flags == 0);
+        ++localRemovals;
+    }
+    ++removeAttempts;
+    if (nativeProbe) nativeProbe(devnode);
+    if (removeResult != WK_CR_SUCCESS) return removeResult;
     ++subtreesRemoved;
     terminate(devnode);
     return WK_CR_SUCCESS;
@@ -360,18 +389,27 @@ WK_CONFIGRET WkCmQueryRemoveSubTree(WK_DEVNODE devnode, unsigned long flags)
 /* CONFIGMG's appy time: the event is kept, and served while the caller
  * waits on its semaphore, as another thread would serve it; the two
  * removal calls are counted where they are made. */
-static WK_CMAPPYHANDLER appyHandler;
-static unsigned long appyRef;
-static int appyScheduled, appyServed, appyRefuse;
+static struct {
+    WK_CMAPPYHANDLER Handler;
+    unsigned long Ref;
+} appySlot;
+static int appyCount, appyInline;
+static void deliverAppy(void);
+static void (*beforeAppyWait)(void);
+static int appyScheduled, appyServed, appyRefuse, appyAttempts;
 static ULONG semaphoreTokens[8];
 static int semaphoresOut;
 WK_CONFIGRET WkCmCallAtAppyTime(WK_CMAPPYHANDLER handler, unsigned long refData, unsigned long flags)
 {
-    CHECK(flags == 0 && !appyHandler);
-    if (appyRefuse) return WK_CR_FAILURE;
+    CHECK(flags == 0 && !WkSchedInPass());
+    ++appyAttempts;
+    CHECK(!appyCount && !inAppy);
+    if (appyRefuse || appyCount) return WK_CR_FAILURE;
     ++appyScheduled;
-    appyHandler = handler;
-    appyRef = refData;
+    appySlot.Handler = handler;
+    appySlot.Ref = refData;
+    appyCount = 1;
+    if (appyInline) deliverAppy();
     return WK_CR_SUCCESS;
 }
 ULONG WkPlatSemaphoreCreate(VOID)
@@ -383,16 +421,24 @@ ULONG WkPlatSemaphoreCreate(VOID)
 }
 VOID WkPlatSemaphoreDestroy(ULONG s) { semaphoreTokens[s] = 0; --semaphoresOut; }
 VOID WkPlatSemaphoreSignal(ULONG s) { ++semaphoreTokens[s]; }
+static void deliverAppy(void)
+{
+    WK_CMAPPYHANDLER handler;
+    unsigned long refData;
+    int wasInAppy = inAppy;
+    if (!appyCount) return;
+    handler = appySlot.Handler;
+    refData = appySlot.Ref;
+    appyCount = 0;
+    ++appyServed;
+    inAppy = 1;
+    handler(refData);
+    inAppy = wasInAppy;
+}
 VOID WkPlatSemaphoreWait(ULONG s)
 {
-    if (semaphoreTokens[s] == 1 && appyHandler) {
-        WK_CMAPPYHANDLER handler = appyHandler;
-        appyHandler = NULL;
-        ++appyServed;
-        inAppy = 1;
-        handler(appyRef);
-        inAppy = 0;
-    }
+    if (beforeAppyWait) beforeAppyWait();
+    while (semaphoreTokens[s] == 1 && appyCount) deliverAppy();
     CHECK(semaphoreTokens[s] > 1);     /* a wait no one would end */
     if (semaphoreTokens[s] > 1) --semaphoreTokens[s];
 }
@@ -404,9 +450,11 @@ WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER han
     dn(devnode)->Ref = refData;
     return WK_CR_SUCCESS;
 }
+static int registerEnumerators, reenumerations;
 WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
 {
     (void)flags;
+    ++registerEnumerators;
     dn(devnode)->Enumerator = handler;
     return WK_CR_SUCCESS;
 }
@@ -414,6 +462,7 @@ static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumera
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
     (void)flags;
+    ++reenumerations;
     if (dn(devnode)->Enumerator) dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
     if (crossRoot && crossRoot != devnode) {
         DEVNODE_ *d = dn(crossRoot);
@@ -926,7 +975,11 @@ PVOID WkLoaderLookupTest(const char *name)
 static void drain(void)
 {
     int i;
-    for (i = 0; i < 40; ++i) WkSchedPass();
+    for (i = 0; i < 40; ++i) {
+        WkSchedPass();
+        WkPnpSubmitNative();
+        deliverAppy();
+    }
 }
 
 static PDEVICE_OBJECT pdoName(const char *text, PDEVICE_OBJECT *resolved)
@@ -1202,7 +1255,7 @@ static void gatewayDriverless(int failFirst)
     } else CHECK(poolFails == 0);
     drain();
     autoTick = 0;
-    CHECK(appyScheduled == 1 && appyServed == 1 && semaphoresOut == 0 && !appyHandler);
+    CHECK(appyScheduled == 1 && appyServed == 1 && semaphoresOut == 0 && !appyCount);
     CHECK(dn(child)->Removed && !dn(root)->Removed && subtreesRemoved == removedBefore + 1);
     CHECK(childPdo && ext(childPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
     CHECK(WkPnpGateNodes(NULL, 0) == n - 1);
@@ -1786,6 +1839,377 @@ static void shutdownMajorLateCase(void)
     CHECK(ext(fA[0])->ShutdownMajorDone == 1 && ext(fA[0])->Shutdowns == 1);
 }
 
+static WK_DEVNODE unplugRoot, unplugChild;
+static PDEVICE_OBJECT unplugFdo, unplugPdo;
+static int unplugDpcRan;
+
+static VOID unplugDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    ++unplugDpcRan;
+}
+
+static VOID unplugAppyInPass(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    deliverAppy();
+}
+
+static void unplugNativeProbe(WK_DEVNODE devnode)
+{
+    KDPC dpc;
+    int before = ext(unplugFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
+    CHECK(devnode == unplugChild && !dn(devnode)->Removed);
+    if (devnode != unplugChild) return;
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+    CHECK(config_(devnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+    CHECK(config_(devnode, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(config_(unplugRoot, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_REMOVE_VETOED);
+    /* The replacement has the same instance ID. CONFIGMG must not see it
+     * until this removal has returned and the PnP worker can run again. */
+    CHECK(makeChild(unplugFdo) != NULL);
+    ext(ext(unplugFdo)->Child)->Instance = ext(unplugPdo)->Instance;
+    WkPnpInvalidateRelations(ext(unplugFdo)->Lower, BusRelations);
+    WvKeInitializeDpc(&dpc, unplugDpc, NULL);
+    WvKeInsertQueueDpc(&dpc, NULL, NULL);
+    WkSchedPass();
+    CHECK(unplugDpcRan == 1);
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == before);
+}
+
+static void submitUnplug(void)
+{
+    ext(unplugFdo)->ChildPresent = 0;
+    WkPnpInvalidateRelations(ext(unplugFdo)->Lower, BusRelations);
+    WkSchedPass();
+    WkPnpSubmitNative();
+}
+
+static void replugSameId(void)
+{
+    CHECK(makeChild(unplugFdo) != NULL);
+    ext(ext(unplugFdo)->Child)->Instance = ext(unplugPdo)->Instance;
+    WkPnpInvalidateRelations(ext(unplugFdo)->Lower, BusRelations);
+    WkSchedPass();
+}
+
+static void startReplacement(WK_DEVNODE replacement)
+{
+    CHECK(replacement && !strcmp(dn(replacement)->Id, dn(unplugChild)->Id));
+    if (!replacement) return;
+    CHECK(WkPnpNewDevnode(replacement, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(replacement, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(ext(ext(unplugFdo)->Child)->Counts[IRP_MN_START_DEVICE] == 1);
+}
+
+static void unplugAndReplug(void)
+{
+    KDPC dpc;
+    WK_DEVNODE replacement;
+    int attempts = appyAttempts, removed = subtreesRemoved;
+    appyRefuse = 1;
+    submitUnplug();
+    WkSchedPass();
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1 && !dn(unplugChild)->Removed);
+    CHECK(subtreesRemoved == removed && appyAttempts == attempts + 1);
+    appyRefuse = 0;
+    clockMs += 1001;
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount && appyAttempts == attempts + 2);
+    WvKeInitializeDpc(&dpc, unplugAppyInPass, NULL);
+    WvKeInsertQueueDpc(&dpc, NULL, NULL);
+    WkSchedPass();
+    CHECK(!appyCount && subtreesRemoved == removed);
+    clockMs += 1001;
+    WkSchedPass();
+    nativeProbe = unplugNativeProbe;
+    appyInline = 1;
+    WkPnpSubmitNative();
+    nativeProbe = NULL;
+    CHECK(!appyCount && appyAttempts == attempts + 3);
+    CHECK(dn(unplugChild)->Removed && subtreesRemoved == removed + 1);
+    drain();
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+}
+
+static void checkStaleReplug(void)
+{
+    int duplicates = alreadyDevnodes;
+    replugSameId();
+    CHECK(alreadyDevnodes == duplicates + 1);
+    CHECK(childOf(unplugRoot) == unplugChild);
+    CHECK(config_(unplugChild, WK_CONFIG_START, 0) == WK_CR_FAILURE);
+    CHECK(ext(ext(unplugFdo)->Child)->Counts[IRP_MN_START_DEVICE] == 0);
+}
+
+static void unplugRemovalFails(void)
+{
+    int i, attempts = removeAttempts;
+    WK_DEVNODE replacement;
+    debugText[0] = 0;
+    removeResult = WK_CR_REMOVE_VETOED;
+    submitUnplug();
+    for (i = 0; i < 3; ++i) {
+        CHECK(appyCount == 1);
+        deliverAppy();
+        WkSchedPass();
+        clockMs += 1001;
+        WkSchedPass();
+        WkPnpSubmitNative();
+    }
+    CHECK(removeAttempts == attempts + 3 && !dn(unplugChild)->Removed);
+    CHECK(strstr(debugText, "native removal still owed, CONFIGRET") != NULL);
+    checkStaleReplug();
+    CHECK(config_(unplugRoot, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    removeResult = WK_CR_SUCCESS;
+    drain();
+    CHECK(dn(unplugChild)->Removed && !appyCount);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+}
+
+static void unplugDeliveryDelayed(void)
+{
+    int i, attempts = appyAttempts, removals = removeAttempts;
+    WK_DEVNODE replacement;
+    submitUnplug();
+    for (i = 0; i < 4; ++i) {
+        clockMs += 1001;
+        WkSchedPass();
+        WkPnpSubmitNative();
+        CHECK(appyCount == 1 && appyAttempts == attempts + 1);
+    }
+    CHECK(removeAttempts == removals);
+    checkStaleReplug();
+    CHECK(config_(unplugRoot, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+    drain();
+    CHECK(removeAttempts == removals + 1 && dn(unplugChild)->Removed && !appyCount);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+}
+
+typedef enum {
+    STOP_BEFORE_REMOVAL, STOP_BEFORE_SUBMIT, STOP_AFTER_SUBMIT
+} UNPLUG_STOP_POINT;
+
+static void checkUnplugAcrossStop(UNPLUG_STOP_POINT stopPoint)
+{
+    int attempts, enums;
+    WK_DEVNODE replacement;
+    submitUnplug();
+    CHECK(appyCount == 1);
+    checkStaleReplug();
+    if (stopPoint != STOP_BEFORE_REMOVAL) {
+        deliverAppy();
+        WkSchedPass();
+        if (stopPoint == STOP_AFTER_SUBMIT) WkPnpSubmitNative();
+        CHECK(appyCount == (stopPoint == STOP_AFTER_SUBMIT) && dn(unplugChild)->Removed);
+    }
+    CHECK(config_(unplugRoot, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_STOP_DEVICE] == 1);
+    attempts = appyAttempts;
+    enums = reenumerations;
+    if (stopPoint == STOP_BEFORE_SUBMIT) {
+        WkPnpSubmitNative();
+        CHECK(!appyCount && appyAttempts == attempts);
+    }
+    drain();
+    CHECK(dn(unplugChild)->Removed && !childOf(unplugRoot));
+    CHECK(!appyCount && appyAttempts == attempts && reenumerations == enums);
+
+    CHECK(config_(unplugRoot, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_START_DEVICE] == 2);
+    CHECK(appyAttempts == attempts + 1 && reenumerations == enums + 1);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+}
+
+static void unplugStopBeforeRemoval(void)
+{
+    checkUnplugAcrossStop(STOP_BEFORE_REMOVAL);
+}
+
+static void unplugStopBeforeEnum(void)
+{
+    checkUnplugAcrossStop(STOP_AFTER_SUBMIT);
+}
+
+static void unplugStopBeforeSubmit(void)
+{
+    checkUnplugAcrossStop(STOP_BEFORE_SUBMIT);
+}
+
+static void unplugHandleRecycled(void)
+{
+    int removals = removeAttempts;
+    submitUnplug();
+    CHECK(appyCount == 1);
+    /* CONFIGMG already retired and recycled the number without notifying
+     * the old handler. The new live owner even has the same device ID. */
+    dn(unplugChild)->Removed = 1;
+    recycleDevnode = unplugChild;
+    replugSameId();
+    CHECK(!recycleDevnode && childOf(unplugRoot) == unplugChild);
+    startReplacement(unplugChild);
+    CHECK(removeAttempts == removals && !dn(unplugChild)->Removed);
+}
+
+static void unplugConfigRemoveDuringRetry(void)
+{
+    WK_DEVNODE replacement;
+    int attempts = appyAttempts, removals = removeAttempts, enums;
+
+    appyRefuse = 1;
+    submitUnplug();
+    WkSchedPass();
+    CHECK(!appyCount && appyAttempts == attempts + 1);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1 && !dn(unplugChild)->Removed);
+    checkStaleReplug();
+
+    CHECK(config_(unplugChild, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    dn(unplugChild)->Removed = 1;
+    appyRefuse = 0;
+    enums = reenumerations;
+    clockMs += 1001;
+    drain();
+    CHECK(reenumerations == enums + 1 && appyAttempts == attempts + 2);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+
+    CHECK(!appyCount && appyAttempts == attempts + 2 && removeAttempts == removals);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1 && childOf(unplugRoot) == replacement);
+}
+
+static void unplugTree31(void)
+{
+    WK_TREE local = WkTreeCm95;
+    int attempts = appyAttempts, removals = localRemovals;
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
+    submitUnplug();
+    CHECK(localRemovals == removals + 1 && dn(unplugChild)->Removed);
+    CHECK(appyAttempts == attempts && !appyCount);
+    replugSameId();
+    startReplacement(childOf(unplugRoot));
+    CHECK(appyAttempts == attempts && !appyCount);
+    WkTree = &WkTreeCm95;
+}
+
+static void unplugParentHandleChanged(void)
+{
+    int enums = reenumerations, registers = registerEnumerators;
+    submitUnplug();
+    deliverAppy();
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && dn(unplugChild)->Removed);
+    strcpy(dn(unplugRoot)->Id, "ROOT\\OTHER");
+    deliverAppy();
+    drain();
+    CHECK(reenumerations == enums && registerEnumerators == registers);
+    CHECK(config_(unplugRoot, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
+}
+
+static void unplugBeforeGateCallback(void)
+{
+    int attempts = appyAttempts;
+    CHECK(appyCount == 1);
+    submitUnplug();
+    clockMs += 11000;
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && appyAttempts == attempts);
+}
+
+static void unplugWhileGateQueued(void)
+{
+    ULONG result;
+    int queries = queryRemoves, removed = subtreesRemoved;
+    ext(unplugFdo)->VetoRemove = 1;
+    beforeAppyWait = unplugBeforeGateCallback;
+    CHECK(WkPnpGateRemove(dn(unplugRoot)->Id, &result) == STATUS_SUCCESS);
+    beforeAppyWait = NULL;
+    CHECK(result == WK_CR_REMOVE_VETOED && semaphoresOut == 0);
+    CHECK(queryRemoves == queries + 1 && subtreesRemoved == removed && !appyCount);
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1);
+    CHECK(WkPnpGateRemove(dn(unplugRoot)->Id, &result) == STATUS_DEVICE_BUSY);
+    drain();
+    CHECK(dn(unplugChild)->Removed && subtreesRemoved == removed + 1 && !appyCount);
+}
+
+static void unplugBeforeGateSuccess(void)
+{
+    ULONG result;
+    int attempts = appyAttempts, removed = subtreesRemoved, enums = reenumerations;
+    appyRefuse = 1;
+    submitUnplug();
+    WkSchedPass();
+    CHECK(!appyCount && appyAttempts == attempts + 1 && !dn(unplugChild)->Removed);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+
+    /* Exercise the gateway sweep when CONFIGMG removes a child without
+     * invoking its handler. */
+    dn(unplugChild)->Handler = NULL;
+    appyRefuse = 0;
+    CHECK(WkPnpGateRemove(dn(unplugRoot)->Id, &result) == STATUS_SUCCESS);
+    CHECK(result == WK_CR_SUCCESS && semaphoresOut == 0);
+    CHECK(dn(unplugRoot)->Removed && dn(unplugChild)->Removed);
+    CHECK(subtreesRemoved == removed + 1 && appyAttempts == attempts + 2);
+    clockMs += 1001;
+    drain();
+    CHECK(!appyCount && appyAttempts == attempts + 2 && reenumerations == enums);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+}
+
+static void shutdownWithQueuedUnplug(void)
+{
+    int removed = subtreesRemoved;
+    ext(unplugFdo)->ChildPresent = 0;
+    WkPnpInvalidateRelations(ext(unplugFdo)->Lower, BusRelations);
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount && !dn(unplugChild)->Removed);
+    autoTick = 1;
+    WkPnpShutdown();
+    autoTick = 0;
+    deliverAppy();
+    WkPnpSubmitNative();
+    CHECK(!appyCount && subtreesRemoved == removed && ext(unplugFdo)->Shutdowns == 1);
+}
+
+static void shutDownInNativeCall(WK_DEVNODE devnode)
+{
+    (void)devnode;
+    CHECK(config_(unplugRoot, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    WkSchedPass();
+    CHECK(ext(unplugFdo)->Shutdowns == 0);
+}
+
+static void shutdownWithRunningUnplug(void)
+{
+    submitUnplug();
+    CHECK(appyCount == 1);
+    nativeProbe = shutDownInNativeCall;
+    deliverAppy();
+    nativeProbe = NULL;
+    CHECK(dn(unplugChild)->Removed);
+    autoTick = 1;
+    WkPnpShutdown();
+    autoTick = 0;
+    CHECK(ext(unplugFdo)->Shutdowns == 1);
+}
+
 static void shutdownCases(void)
 {
     startController(&sA, fA, 0);
@@ -1925,6 +2349,27 @@ int main(void)
     CHECK(rb->Counts[IRP_MN_REMOVE_DEVICE] == 0);
     rb->VetoRemove = 0;
 
+    unplugRoot = b;
+    unplugChild = childB;
+    unplugFdo = rootB;
+    unplugPdo = rb->Child;
+    WkObjectReference(unplugPdo);       /* inspect the retired PDO across late delivery */
+    inChild(unplugAndReplug, "with a refused appy submission and a queued replug");
+    inChild(unplugRemovalFails, "with persistent native removal failure");
+    inChild(unplugDeliveryDelayed, "with late appy delivery and a same-ID replug");
+    inChild(unplugStopBeforeRemoval, "with parent stop before native child removal");
+    inChild(unplugStopBeforeEnum, "with parent stop before native reenumeration");
+    inChild(unplugStopBeforeSubmit, "with parent stop before appy submission");
+    inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
+    inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
+    inChild(unplugConfigRemoveDuringRetry, "with CONFIG_REMOVE during a native removal retry");
+    inChild(unplugTree31, "with the Windows 3.x in-process removal branch");
+    inChild(unplugWhileGateQueued, "with gateway removal and surprise removal overlapping");
+    inChild(unplugBeforeGateSuccess, "with gateway removal during a native removal retry");
+    inChild(shutdownWithQueuedUnplug, "with native removal queued at shutdown");
+    inChild(shutdownWithRunningUnplug, "with native removal running at shutdown");
+    WkObjectDereference(unplugPdo);
+
     /* A relations request queued while the root answers, for a child the
      * answer drops: served after the child is gone, it is dropped. */
     rb->InvalidateChild = 1;
@@ -1998,15 +2443,18 @@ int main(void)
 
         /* CONFIG_PREREMOVE: the removal queried, then every stack of the
          * subtree stopped, children first; CONFIG_REMOVE then removes them,
-         * Remove_SubTree's own callbacks finding the child already gone. */
+         * CONFIGMG walking its own subtree. */
         stops[0] = 0;
         removals[0] = 0;
         before = terminations;
         CHECK(config_(c, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
         CHECK(!strcmp(stops, "cr") && rc->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 2 &&
               ext(f[1])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 2);
-        CHECK(config_(c, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
-        CHECK(!strcmp(removals, "cr") && terminations == before + 1);
+        {
+            int native = subtreesRemoved;
+            terminate(c);
+            CHECK(!strcmp(removals, "cr") && terminations == before + 2 && subtreesRemoved == native);
+        }
         CHECK(ext(ra->Child)->Counts[IRP_MN_REMOVE_DEVICE] == 0);      /* another controller's child untouched */
     }
     /* A vetoed PREREMOVE leaves everything started, the agreed told to cancel. */
@@ -2089,8 +2537,7 @@ int main(void)
     }
     /* A deep cancel: three levels agree to a removal below a root that then
      * refuses; every level that agreed hears CANCEL_REMOVE. Then the removal
-     * goes through, driven to the grandchild by Remove_SubTree's callbacks
-     * with each REMOVE_DEVICE sent once. */
+     * goes through with each REMOVE_DEVICE sent once. */
     {
         WK_DEVNODE e;
         PDEVICE_OBJECT f[3];
@@ -2270,7 +2717,7 @@ int main(void)
     /* And a dynamic removal of root A takes its child down first. */
     removals[0] = 0;
     strcpy(removals, "cr");
-    CHECK(config_(a, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    terminate(a);
     CHECK(!strcmp(removals, "crcr") && dn(childA)->Removed && !pdoName("\\Device\\WinWdmPdo001", &resolved));
 
     /* CONFIG_SHUTDOWN sends shutdown power to every started stack, once,

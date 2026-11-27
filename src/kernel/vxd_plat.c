@@ -153,6 +153,7 @@ VOID WK_CDECL WkPlatOnEvent(VOID)
     passEvent = 0;
     tellFs();
     WkSchedPass();
+    WkPnpSubmitNative();
 }
 
 VOID WkPlatArmTimer(ULONG milliseconds)
