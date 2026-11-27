@@ -60,16 +60,18 @@ reads both words from the supplied pointer. This is a static reading.
 ## Guest readings
 
 Single emulator readings on Windows NT 4.0 SP1 (`halmps`, 2 CPUs) and
-Windows NT 3.51 used the unchanged msi4nt 1.0.0 sample at `3596f53`.
+Windows NT 3.51 (Standard PC HAL) used the unchanged msi4nt 1.0.0
+sample at `3596f53`.
 With `WDMHOST.SYS` built from the earlier rdc-winwdm head `bc6a8cc`,
 which lacks section 3.9, both guests stopped with `STOP 0x1E`.
 With `WDMHOST.SYS` built from rdc-winwdm `290bb96`, which includes the
 FSD builder fix, `hostctl start` and `START_DEVICE` passed on both.
 
 On each guest at `290bb96`, the sample's own path through the host-owned
-`\Device\Msi4Hlpr` delivered 1000/1000 MSI interrupts and the INTx
-fallback delivered 1000/1000 interrupts. Each mode had zero lost,
-duplicate or late interrupts. MSI arrived at vector `0xB2` on CPU0 on
-NT 4.0 and vector `0x3A` on CPU0 on NT 3.51. The
+`\Device\Msi4Hlpr` delivered 1000/1000 interrupts on the fake-IRQ path
+(msi4nt's MSI-mode delivery on these systems). The INTx fallback also
+delivered 1000/1000 interrupts. Each mode had zero lost, duplicate or
+late interrupts. The sample recorded the fake IRQ at vector `b2` on CPU0
+on NT 4.0 and the fake IRQ at vector `3a` on CPU0 on NT 3.51. The
 [helper device test record](msi4nt-helper-device.md#guest-readings)
 records the companion helper collision observation.

@@ -58,10 +58,12 @@ sample at `3596f53` and `WDMHOST.SYS` built from rdc-winwdm `290bb96`.
 On both guests, `hostctl start` and `START_DEVICE` passed. The sample used
 its own helper query path through the host-owned `\Device\Msi4Hlpr`.
 
-| Guest | MSI interrupts | MSI vector and processor | INTx fallback interrupts | Lost / duplicate / late (each mode) |
+The fake-IRQ path is msi4nt's MSI-mode delivery on these systems.
+
+| Guest | Fake-IRQ interrupts | Fake IRQ and processor | INTx fallback interrupts | Lost / duplicate / late (each mode) |
 |---|---|---|---|---|
-| Windows NT 4.0 SP1, `halmps`, 2 CPUs | 1000/1000 | `0xB2`, CPU0 | 1000/1000 | 0 / 0 / 0 |
-| Windows NT 3.51 | 1000/1000 | `0x3A`, CPU0 | 1000/1000 | 0 / 0 / 0 |
+| Windows NT 4.0 SP1, `halmps`, 2 CPUs | 1000/1000 | The fake IRQ at vector `b2`, CPU0 | 1000/1000 | 0 / 0 / 0 |
+| Windows NT 3.51, Standard PC HAL | 1000/1000 | The fake IRQ at vector `3a`, CPU0 | 1000/1000 | 0 / 0 / 0 |
 
 With WDMHOST from the earlier rdc-winwdm head `bc6a8cc`, which lacks
 design record 0005, section 3.9, both guests stopped with `STOP 0x1E`.
