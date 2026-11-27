@@ -297,9 +297,23 @@ static void setupStep(World *w, int who)
     case 0:
         if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
         w->mark = 1; w->held[who] = 1; return;
-    case 1: w->record = 1; w->stubs = 1; return;
+    case 1:   /* the look for the three files: one there stops it */
+        if (w->stubs) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
+        return;
+    case 2:   /* the record, then the files; a file there fails the move,
+               * and the cleanup, with none moved, drops the record */
+        if (w->stubs) w->record = 0;
+        else { w->record = 1; w->stubs = 1; }
+        return;
     default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
     }
+}
+
+/* The first party: an uninstaller, or for kind 5 a second setup. */
+static void firstStep(World *w, int kind)
+{
+    if (kind == 5) setupStep(w, 0);
+    else uninstallStep(w, 0);
 }
 
 static void adoptStep(World *w, int who)
@@ -329,12 +343,13 @@ static void releaseStep(World *w, int who, int fails)
 }
 
 /* The second party: 0 an uninstaller, 1 an adoption, 2 a release that
- * succeeds, 3 a release that fails and is rolled back, 4 setup. */
+ * succeeds, 3 a release that fails and is rolled back, 4 and 5 setup (5
+ * with a setup as the first party too). */
 static void otherStep(World *w, int kind)
 {
     if (kind == 0) uninstallStep(w, 1);
     else if (kind == 1) adoptStep(w, 1);
-    else if (kind == 4) setupStep(w, 1);
+    else if (kind >= 4) setupStep(w, 1);
     else releaseStep(w, 1, kind == 3);
 }
 
@@ -345,15 +360,15 @@ static void wdm120Orders(int kind)
         World w;
         int i;
         memset(&w, 0, sizeof(w));
-        w.stubs = w.record = kind != 4;
+        w.stubs = w.record = kind != 4 && kind != 5;
         w.adopted = kind == 2 || kind == 3;
         for (i = 0; i < 10 && !(w.done[0] && w.done[1]); ++i) {
             int who = (order >> i) & 1;
             if (w.done[who]) who = !who;
-            if (who == 0) uninstallStep(&w, 0);
+            if (who == 0) firstStep(&w, kind);
             else otherStep(&w, kind);
         }
-        while (!w.done[0]) uninstallStep(&w, 0);
+        while (!w.done[0]) firstStep(&w, kind);
         while (!w.done[1]) otherStep(&w, kind);
         CHECK(!(w.adopted && !w.stubs));
         CHECK(!(w.stubs && !w.record));
@@ -364,7 +379,7 @@ static void wdm120Orders(int kind)
 static void wdm120Interleave(void)
 {
     int kind;
-    for (kind = 0; kind <= 4; ++kind) wdm120Orders(kind);
+    for (kind = 0; kind <= 5; ++kind) wdm120Orders(kind);
 }
 
 /* The import walk and the first-import-outside-a-list rule (record 0039,

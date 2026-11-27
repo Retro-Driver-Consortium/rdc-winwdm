@@ -983,7 +983,9 @@ static int wdm120Mark(void)
     LONG r;
     int result = wdm120Take(&r);
     if (result == HC_MARK_MADE) printf("wdm120 mark: made\n");
-    else if (result == HC_MARK_TAKEN) printf("wdm120 mark: setup, a removal, an adoption or a release holds it\n");
+    else if (result == HC_MARK_TAKEN)
+        printf("wdm120 mark: setup, a removal, an adoption or a release holds it (the key HKEY_LOCAL_MACHINE\\%s)\n",
+               WDM120_MARK_KEY);
     else printf("wdm120 mark: cannot be made, error %ld\n", r);
     return result;
 }
@@ -1017,7 +1019,9 @@ static int wdm120Stubs(int argc, char **argv)
     held = wdm120Take(&r);
     if (held != HC_MARK_MADE) {
         if (held == HC_MARK_TAKEN)
-            printf("wdm120 %s: the kit is being installed or removed, or another adoption or release is under way; nothing changed\n", argv[3]);
+            printf("wdm120 %s: the kit is being installed or removed, or another adoption or release is under way; nothing changed. "
+                   "If none is running, delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor, then try again.\n",
+                   argv[3], WDM120_MARK_KEY);
         else
             printf("wdm120 %s: cannot make the kit's mark, error %ld; nothing changed\n", argv[3], r);
         return 1;
