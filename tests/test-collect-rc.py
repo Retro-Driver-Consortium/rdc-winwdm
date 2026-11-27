@@ -94,6 +94,36 @@ class CollectRc(unittest.TestCase):
         self.assertIn("WKNDIS95.INF", got)
         self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1 + 1)
 
+    def test_desktop_present(self):
+        files = {"DESKTOP/SETUP.EXE": b"desktop setup",
+                 "DESKTOP/INFO.EXE": b"desktop info"}
+        for name, data in files.items():
+            write(self.build, name, data)
+        write(self.build, "DESKTOP/setup.obj", b"left out")
+        out = os.path.join(self.tmp, "rc")
+        code, so, se = self.run_main("--build", self.build, "--out", out)
+        self.assertEqual(code, 0, se)
+        self.assertNotIn("DESKTOP was not collected", so)
+        self.assertNotIn("DESKTOP/setup.obj", self.names(out))
+        with open(os.path.join(out, "MANIFEST.TXT"), "rb") as f:
+            rows = f.read().decode("ascii").split("\r\n")[2:-1]
+        for name, data in files.items():
+            with open(os.path.join(out, *name.split("/")), "rb") as f:
+                self.assertEqual(f.read(), data)
+            self.assertIn("%s\t%d\t%s" % (name, len(data), hashlib.sha256(data).hexdigest()), rows)
+        self.assertEqual(len(rows), len(cr.REQUIRED) + 3 + 1 + len(files))
+
+    def test_desktop_absent(self):
+        out = os.path.join(self.tmp, "rc")
+        code, so, se = self.run_main("--build", self.build, "--out", out)
+        self.assertEqual(code, 0, se)
+        self.assertEqual(se, "")
+        notices = [line for line in so.splitlines() if "DESKTOP" in line]
+        self.assertEqual(notices, ["collect_rc: DESKTOP was not collected; "
+                                   "make package makes it (ANSI NSIS, on Linux)"])
+        self.assertFalse(os.path.exists(os.path.join(out, "DESKTOP")))
+        self.assertIn("MANIFEST.TXT", self.names(out))
+
     def test_manifest(self):
         out = os.path.join(self.tmp, "rc")
         self.assertEqual(self.run_main("--build", self.build, "--out", out)[0], 0)
@@ -180,7 +210,8 @@ class CollectRc(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_out_inside_a_collected_folder(self):
-        for sub in ("NT3", "kitload"):
+        write(self.build, "DESKTOP/SETUP.EXE", b"desktop setup")
+        for sub in ("NT3", "kitload", "DESKTOP"):
             before = self.names(self.build)
             code, so, se = self.run_main("--build", self.build, "--out", os.path.join(self.build, sub))
             self.assertEqual(code, 1, sub)

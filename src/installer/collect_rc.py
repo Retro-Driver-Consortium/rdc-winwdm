@@ -14,12 +14,13 @@ wrote to (default: <src>/build); --out is made again each run (default:
 collected.
 
 What it takes: each upper-case-named .SYS, .386, .EXE, .DLL, .INF and .TXT file
-of the build folder, and of its NT3, WIN3, WIN95, kitload and fsdiag folders
+of the build folder, and of its NT3, WIN3, WIN95, DESKTOP, kitload and fsdiag folders
 (the compiler's intermediate files, the link maps and the host tests, which
 have lower-case names, are left out), written flat for the top folder and by
 folder name for the others, so that a name is looked up by file name in
 either; and <src>/ndis/wkndis95.inf as WKNDIS95.INF, the Windows 95 NDIS INF,
-which no build group copies.
+which no build group copies. DESKTOP is optional: make package makes it
+with ANSI NSIS on Linux; when absent, one line says it was not collected.
 
 It stops with exit 1, before it writes anything, when a file of this list is not
 there: WDMHOST.SYS, WINWDM.SYS and WINWDM.386; kitload/WINWDM.386 and
@@ -52,7 +53,7 @@ import shutil
 import sys
 
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.inf', '.txt')
-FOLDERS = ('NT3', 'WIN3', 'WIN95', 'kitload', 'fsdiag')
+FOLDERS = ('NT3', 'WIN3', 'WIN95', 'DESKTOP', 'kitload', 'fsdiag')
 MANIFEST = 'MANIFEST.TXT'
 MEDIUM_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}')
 # Names Windows reads as devices, with or without an extension.
@@ -200,6 +201,8 @@ def main(argv=None):
             raise SystemExit('collect_rc: --medium wants NAME=FILE: %s' % m)
         media.append((name, path))
     n = collect(a.src, build, out, media)
+    if not os.path.isdir(os.path.join(build, 'DESKTOP')):
+        print('collect_rc: DESKTOP was not collected; make package makes it (ANSI NSIS, on Linux)')
     print('collect_rc: %s holds %d files; manifest %s' % (out, n, os.path.join(out, MANIFEST)))
     return 0
 
