@@ -36,6 +36,7 @@ NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByPointer(PVOID object, ACCESS_MASK 
 static KSPIN_LOCK treeLock;
 static WH_NODE *allNodes, *lastNode;
 static ULONG nextNumber;
+static volatile long bootStorageArrived;
 static KEVENT pnpMutex;                /* a synchronisation event: signalled while free */
 static WORK_QUEUE_ITEM pnpWork;
 static BOOLEAN workQueued;
@@ -577,6 +578,11 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT pdo, WH_PDO *hostPdo)
     return n;
 }
 
+BOOLEAN WhBootStorageArrived(void)
+{
+    return (BOOLEAN)WK_LOAD(&bootStorageArrived);
+}
+
 ULONG WhNodesMade(BOOLEAN *pending)
 {
     KIRQL old;
@@ -984,6 +990,10 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_CAPABILITIES, &caps, NULL, NULL))) { n->Caps = caps; n->HaveCaps = TRUE; }
     status = WhSendPnp(n->Pdo, IRP_MN_START_DEVICE, raw, translated, NULL);
     WhLog("host: node %u %S start device -> %x\n", n->Number, n->Function ? n->Function->Service : L"(raw)", status);
+    if (WhBootStorageStarted(n->DeviceId,
+                             n->Function && WK_LOAD(&n->Function->BootScsiPort),
+                             NT_SUCCESS(status)))
+        WK_XCHG(&bootStorageArrived, 1);
     if (!NT_SUCCESS(status)) {
         /* A restarted bus driver keeps its children while stopped: when its
          * start fails they go first, surprise-removed and removed, before

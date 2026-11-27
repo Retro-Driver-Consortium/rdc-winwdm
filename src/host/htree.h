@@ -38,6 +38,19 @@ typedef WK_U64 WH_U64;
 
 WH_U32 WhMultiLength(const WH_WCHAR *multi);   /* characters, both NULs included */
 int WhIdEqual(const WH_WCHAR *a, const WH_WCHAR *b);
+
+/* Prefixes are lowercase ASCII. Return the first character after a match. */
+static __inline const WH_WCHAR *WhIdSuffix(const WH_WCHAR *id, const char *prefix)
+{
+    if (!id) return 0;
+    for (; *prefix; ++prefix, ++id) {
+        WH_WCHAR c = *id;
+        if (c >= 'A' && c <= 'Z') c = (WH_WCHAR)(c + ('a' - 'A'));
+        if (c != (unsigned char)*prefix) return 0;
+    }
+    return id;
+}
+
 /* The rank of the best of a device's IDs that a driver's list names: the
  * position of a hardware ID, or WH_RANK_COMPATIBLE plus the position of a
  * compatible ID, as Windows 2000's setup orders them; WH_RANK_NONE when no

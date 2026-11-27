@@ -16,7 +16,8 @@
  * WK_BOOT_IOCTL_HOST, to the host's device \Device\WdmHost, no buffers:
  * every driver under the host's Drivers key that is not loaded is loaded
  * and its devices started, then the host waits as at its start (its values
- * BootQuietMs and BootWaitMs). IoStatus.Information: the number loaded.
+ * BootQuietMs and BootWaitMs, or BootDiskWaitMs for a USB boot volume).
+ * IoStatus.Information: the number loaded.
  *
  * No kernel call and no C library here: the declarations only, which a
  * provider of another repository restates.

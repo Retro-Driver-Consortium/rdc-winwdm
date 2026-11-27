@@ -482,14 +482,8 @@ static ULONG bootValue(HANDLE root, PCWSTR name)
     return value;
 }
 
-/* After drivers were loaded at a start at which the class drivers come
- * next (a boot start, text-mode Setup): until no node has been made and no
- * PnP work is pending or running for BootQuietMs, at most BootWaitMs in
- * all. A bounded heuristic: a device its controller has not reported yet
- * is not seen. Both values read at each wait; either absent or 0, no wait.
- * Elapsed time from the performance counter, which the system's clock
- * being set does not move; each requested step at most 50 ms and no more
- * than what is left of the total (the system may return from it later). */
+/* Use the performance counter so adjustments to the system clock
+ * cannot shorten or extend either boot wait. */
 static ULONG elapsedMs(LARGE_INTEGER began, LARGE_INTEGER frequency)
 {
     LARGE_INTEGER now = KeQueryPerformanceCounter(NULL);
@@ -504,13 +498,46 @@ static ULONG elapsedMs(LARGE_INTEGER began, LARGE_INTEGER frequency)
     return ms >= (LONGLONG)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (ULONG)ms;
 }
 
+/* Both entry paths hold hostNewLock. A provider request can use the
+ * remainder of the initial budget if it loaded more drivers. */
+static void bootDiskWait(ULONG preset)
+{
+    static LARGE_INTEGER began, frequency;
+    static ULONG total;
+    ULONG now, step;
+    int result;
+    KEVENT never;
+    LARGE_INTEGER wait;
+    if (!total) {
+        began = KeQueryPerformanceCounter(&frequency);
+        total = preset;
+        WhLog("host: USB boot disk wait (%u ms)\n", total);
+    }
+    KeInitializeEvent(&never, NotificationEvent, FALSE);
+    for (;;) {
+        now = frequency.QuadPart > 0 ? elapsedMs(began, frequency) : total;
+        result = WhBootDiskResult(total, now, WhBootStorageArrived());
+        if (result != WH_BOOT_DISK_WAIT) break;
+        step = total - now < 50 ? total - now : 50;
+        wait.QuadPart = -WK_S64C(10) * 1000 * (LONGLONG)step;
+        KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, &wait);
+    }
+    WhLog("host: USB boot %s (%u ms)\n",
+          result == WH_BOOT_DISK_STARTED ? "storage started" : "disk timeout", now);
+}
+
+/* The ordinary tree policy only sees work the host knows about. */
 static void bootWait(HANDLE root)
 {
-    ULONG quiet = bootValue(root, L"BootQuietMs"), total = bootValue(root, L"BootWaitMs");
+    ULONG disk = WhBootDiskBudget(bootValue(root, L"BootDiskWaitMs"));
+    ULONG quiet, total;
     ULONG now = 0, last = 0, made, seen, step;
     BOOLEAN pending;
     KEVENT never;
     LARGE_INTEGER began, frequency, wait;
+    if (disk) { bootDiskWait(disk); return; }
+    quiet = bootValue(root, L"BootQuietMs");
+    total = bootValue(root, L"BootWaitMs");
     if (!quiet || !total) return;
     KeInitializeEvent(&never, NotificationEvent, FALSE);
     began = KeQueryPerformanceCounter(&frequency);

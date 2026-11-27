@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0035; questions 378 to 382. Host-only: nothing here was run in a guest. The readings are rdc-usb-windows's task 19.5-R (text-mode Setup from its driver disk, a first start from a USB disk), named in the note to task 4.6.
+Design record 0035; questions 378 to 382. The original host tests are below, followed by the NT 4.0 cold-start
+reading of the USB disk wait. The text-mode Setup readings are covered by
+rdc-usb-windows's task 19.5-R, named in the note to task 4.6.
 
 ## The pure pieces
 
@@ -24,3 +26,91 @@ Altered copies of `host/hpure.h`, each built and run against the same test:
 ## Not covered
 
 The request's locking, the retry of nodes with no driver, the wait's loop and the boot start run only in a guest; the host test covers their pure decisions alone.
+
+## USB boot disk wait (record 0035, section 4.1)
+
+`build_msvc.py host` built `WDMHOST.SYS` from the working tree based on
+`b3219d779f709ba27d77feda03d608dcca2b6a02` with MSVC 6.0, the Windows
+2000 DDK headers and NT 4.0 DDK libraries. The built changes are in
+rdc-winwdm commit `73e99b3`. The image is 245,760 bytes, SHA-256
+`5e76c9ec865ee7009fc1efd7ded85c3929309e23f08750278ef4086ba1895a77`.
+The import check passed for the image (107 imports, 88 reader self-tests).
+The linker repeated the LNK4078 warning for multiple .data section attributes.
+
+The native Windows `hpure_test` passed all 1,003 checks. The 19 USB wait
+checks cover the cap, exit conditions, SCSI port suffixes and storage arrival.
+The arrival cases cover a mixed-case USB device ID, absence of the port,
+a failed start, a PCI ID, the bare USB prefix, an empty ID and a null ID.
+The executable used a fixed low image base because its mapping model
+represents an address as an unsigned long. `hshutdown_test` passed all 47
+checks after the device ID prefix helper moved.
+
+Each of seven altered copies of `src/host/hpure.h` built and was rejected
+by `hpure_test`.
+
+| Alteration | Failed checks |
+|---|---:|
+| Ignore the preset cap | 1 |
+| Time out only after the deadline | 1 |
+| Ignore arrival at the deadline | 1 |
+| Accept a nondecimal SCSI port suffix | 1 |
+| Ignore whether the start succeeded | 1 |
+| Ignore whether the driver created a numbered SCSI port | 1 |
+| Ignore the device ID | 4 |
+
+`make check` stopped before the suites ran because MSYS make could not
+create its signal pipe (Win32 error 5). Native Windows runs passed 56 of
+the target's 94 C suites, including `hpure_test`. The runner could not
+build 37 suites, and `hrundown_test` timed out twice. `wavemidi_test`
+failed three checks in the parallel run and passed all 337 in a retry.
+Seventeen of the 18 script self-tests passed. The remaining
+`pldrprobe_check_test.py` requires working make. The five MSVC self-test
+programs passed all 687 checks. The text, lists, kits and fragments checks
+passed. The four repository script-test suites passed 101 cases and
+skipped two.
+
+### NT 4.0 cold starts
+
+Two sets of five cold starts per controller in QEMU, on two hosts. Each
+start used a fresh copy of the same installed NT 4.0 FAT16 image and kept
+its original `BOOT.INI`. The USB cases had one disk on root port 1 and
+no IDE disk. The EHCI controller had three UHCI companions. The fix used
+the `WDMHOST.SYS` image above with `BootDiskWaitMs` set to 25,000.
+The same `rdcuboot.sys` (SHA-256
+`bed31afab103781bc67891e4d277ff8c0f4da9a7d7f440e9f995d6ca1f87a212`)
+was used for every start. A serial `READY 1` from the pre-logon service
+counted as a boot. STOP codes were read from the guest screen.
+
+| Controller | Boots, first set | Boots, second set | Guest storage-start exit, first and second sets (ms) |
+|---|---:|---:|---|
+| UHCI | 5/5 | 5/5 | 852-11,460 and 1,758-2,299 |
+| EHCI | 5/5 | 5/5 | 529-2,039 and 672-895 |
+| xHCI | 5/5 | 5/5 | 0 in all ten |
+
+All 30 USB starts booted with the 25,000 ms preset and no bugchecks,
+USB timeouts or ordinary tree exits. UHCI and EHCI exercised delayed
+arrival, with the LUN line printed before the storage-start exit.
+All ten xHCI starts booted with storage already started when the wait
+began, showing that the new wait still allows xHCI to boot in the
+no-delay case. The local debug-port captures show the successful storage
+start before the wait. Both sets show the wait exit at 0 ms and the
+buffered LUN line printed afterward in the same boot. A separate direct
+LUN marker that times the probe itself was unavailable on xHCI.
+
+Both xHCI queue jobs reported `pass=False` on all five starts and
+exited with status 1 because their check required the LUN line before
+the wait exit. The pass flags were re-judged offline for the no-delay
+case using the serial `READY 1` marker, the 0 ms wait exit and the
+buffered LUN line in the same boot.
+
+The old UHCI control used the earlier `WDMHOST.SYS` (SHA-256
+`e0008b37892dd161346e7091e4513581d42f10ff360a042b94510be26e2d4af6`)
+and the 4,000 ms quiet period with a 10,000 ms total. One of five
+cold starts booted. The other four ended in STOP 0x7B after quiet exits
+at 4,177, 4,160, 4,086 and 4,055 ms, with no LUN line. The passing
+start printed its LUN before the 4,821 ms quiet exit.
+
+With the revised host and an IDE system disk plus a separate UHCI disk,
+`BootDiskWaitMs` was absent. Both starts booted, with ordinary tree waits
+of 5,497 and 5,389 ms and zero USB-wait markers. The USB disk missing
+with the 25,000 ms wait enabled remains to be read in a guest.

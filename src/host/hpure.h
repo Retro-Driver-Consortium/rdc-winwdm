@@ -9,6 +9,7 @@
 
 #include "../kernel/wkcc.h"
 #include "../kernel/wdmpages.h"
+#include "htree.h"
 
 /* The number of an interface link, \DosDevices\WDMIF<number>, and nothing
  * else; FALSE (0) for any other text. */
@@ -578,6 +579,40 @@ static __inline int WhBootWaitDone(unsigned long quietMs, unsigned long waitMs, 
     if ((unsigned long)(now - began) >= waitMs) return 1;
     if (pending) return 0;
     return (unsigned long)(now - lastChange) >= quietMs;
+}
+
+/* Leave time for the boot provider to finish its own 30 s start wait. */
+#define WH_BOOT_DISK_MAX_MS 25000UL
+static __inline unsigned long WhBootDiskBudget(unsigned long preset)
+{
+    return preset > WH_BOOT_DISK_MAX_MS ? WH_BOOT_DISK_MAX_MS : preset;
+}
+
+enum { WH_BOOT_DISK_WAIT, WH_BOOT_DISK_STARTED, WH_BOOT_DISK_TIMEOUT };
+
+static __inline int WhBootDiskResult(unsigned long total, unsigned long now, int storageStarted)
+{
+    if (storageStarted) return WH_BOOT_DISK_STARTED;
+    return now >= total ? WH_BOOT_DISK_TIMEOUT : WH_BOOT_DISK_WAIT;
+}
+
+/* Hosted USB functions use the USB\VID_ device ID prefix. The SCSI
+ * port can already exist while the storage function is probing units. */
+static __inline int WhBootStorageStarted(const unsigned short *id, int numberedPort, int started)
+{
+    const unsigned short *suffix;
+    if (!started || !numberedPort) return 0;
+    suffix = WhIdSuffix(id, "usb\\vid_");
+    return suffix && *suffix;
+}
+
+/* The suffix after \Device\ScsiPort must be a nonempty decimal number. */
+static __inline int WhBootPortNumbered(const unsigned short *suffix)
+{
+    if (!suffix || !*suffix) return 0;
+    for (; *suffix; ++suffix)
+        if (*suffix < '0' || *suffix > '9') return 0;
+    return 1;
 }
 
 /* The base of the image that holds the address routine (hload.c, the
