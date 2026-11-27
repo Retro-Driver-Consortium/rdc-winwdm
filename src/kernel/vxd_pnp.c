@@ -1929,6 +1929,21 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
             if (WkUnicodeToAnsi(&d, ids, sizeof(ids)))
                 WkTree->WriteRegistryValue(devnode, NULL, "DeviceDesc", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
         }
+        /* A WKNDIS\ADAPTER node tells WKNDIS95.SYS which adapter it stands
+         * for: Windows 95 OSR2's NDIS.VXD reads a miniport's configuration
+         * from the node's software key and refuses NdisWriteConfiguration,
+         * so the translator reads this value there (design record 0030,
+         * section 3.8; question 520). Written before CONFIGMG starts the new
+         * node, and only into an installed node's key (a Driver value in its
+         * hardware key), so that no software key is made here. */
+        {
+            char address[13];
+            unsigned long bytes = sizeof(ids);
+            if (WkPnpNdisNodeAddress(node->IdDevice, node->IdInstance, address, sizeof(address))
+                    && WkTree->ReadRegistryValue(devnode, NULL, "Driver", WK_REG_SZ, ids, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS)
+                plog("%s: WkNdisAddress %s, %lx", node->DeviceId, address, WkTree->WriteRegistryValue(devnode, NULL, "WkNdisAddress",
+                    WK_REG_SZ, address, length(address) + 1, WK_CM_REGISTRY_SOFTWARE));
+        }
     }
     return WK_CR_SUCCESS;
 }

@@ -53,6 +53,14 @@ ULONG WkPnpIdHash(const char *text);
  * on the machine. FALSE when it does not fit. */
 BOOLEAN WkPnpChildDevnodeId(PCWSTR deviceId, PCWSTR instanceId, const char *parentId, PSTR out, ULONG bytes);
 
+/* The value WINWDM.386 writes into the software key of a WKNDIS\ADAPTER
+ * node, WkNdisAddress, for WKNDIS95.SYS to read by NdisReadConfiguration
+ * (design record 0030, section 3.8; question 520): TRUE, and out the
+ * instance id's twelve hexadecimal digits in upper case, when deviceId is
+ * WKNDIS\ADAPTER (in either case) and instanceId is the adapter's address
+ * as src/ndis/wkndisnode.c gives it; FALSE for any other child. */
+BOOLEAN WkPnpNdisNodeAddress(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes);
+
 /* A REG_MULTI_SZ as Windows 95's comma-separated HardwareID value. */
 BOOLEAN WkPnpMultiToComma(PCWSTR multi, PSTR out, ULONG bytes);
 

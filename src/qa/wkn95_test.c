@@ -9,9 +9,12 @@
  *
  * Checks: the NDIS 3.0 registration; the node's address read from its id;
  * the host found by WINWDM's descriptor, refused without its signature,
- * version or Find; the node found by the instance's mark, the mark cleared,
- * a node of another device or two nodes with the mark refused; the adapter
- * found by the node's address and claimed exactly by its number; sends
+ * version or Find; the node's address read from its configuration's
+ * WkNdisAddress (counted with or without its NUL), a malformed or absent
+ * value falling back to the only adapter the tree's WKNDIS\ADAPTER nodes
+ * name, refused with two adapters' nodes and no value, the configuration
+ * written never; the adapter found by the node's address and claimed
+ * exactly by its number; sends
  * copied and completed to the system only from the timer and in the order
  * given, a full table refused for resources and released by a completion, a
  * send the host refuses failed at once; requests passed and completed from
@@ -79,36 +82,53 @@ W95STATUS NdisAllocateMemory(void **p, unsigned length, unsigned flags, WKN_U32 
 }
 void NdisFreeMemory(void *p, unsigned length, unsigned flags) { (void)flags; memset(p, 0xDD, length); free(p); --allocations; }
 
-/* The configuration NDIS.VXD opens: the key of the node this
- * initialization is for (configNode), its software branch. */
+/* The configuration NDIS.VXD opens: the software key of the node this
+ * initialization is for (configNode), which reads and is never written, as
+ * Windows 95 OSR2's NDIS.VXD was read to do (design record 0030, section
+ * 3.8). Value: WkNdisAddress as WINWDM.386 writes it, NULL or "" for none. */
 #define NODES 8
-typedef struct { const char *Id; int Parent; char Mark[2][40]; } FNODE;   /* Mark[0] software, [1] hardware */
+typedef struct { const char *Id; int Parent; const char *Value; } FNODE;
 static FNODE tree[NODES];
 static unsigned treeCount;
-static int configNode = -1, configBranch, configTwice = -1;
-static unsigned marksWritten;
+static int configNode = -1, configOpen, configReads, configFails;
+static int valueCountsNul;               /* the string's length counts its NUL */
+static W95PARAMETER readParameter;
+static unsigned short readBuffer[40];
 void NdisOpenConfiguration(W95STATUS *s, W95HANDLE *h, W95HANDLE wrapperContext)
 {
-    *s = wrapperContext == (W95HANDLE)&tree ? WKN_SUCCESS : WKN_FAILURE;
+    CHECK(!configOpen);
+    *s = !configFails && wrapperContext == (W95HANDLE)&tree ? WKN_SUCCESS : WKN_FAILURE;
     *h = (W95HANDLE)&configNode;
+    if (*s == WKN_SUCCESS) configOpen = 1;
 }
-void NdisWriteConfiguration(W95STATUS *s, W95HANDLE h, W95STRING *k, W95PARAMETER *v)
+void NdisReadConfiguration(W95STATUS *s, W95PARAMETER **v, W95HANDLE h, W95STRING *k, int type)
 {
-    char key[40], value[40];
+    char key[40];
+    const char *value;
     unsigned i;
-    (void)h;
+    CHECK(configOpen && h == (W95HANDLE)&configNode && type == W95_PARAMETER_STRING);
+    ++configReads;
     for (i = 0; i < k->Length / 2 && i < 39; ++i) key[i] = (char)((unsigned short *)k->Buffer)[i];
     key[i] = 0;
-    for (i = 0; i < v->ParameterData.StringData.Length / 2 && i < 39; ++i) value[i] = (char)((unsigned short *)v->ParameterData.StringData.Buffer)[i];
-    value[i] = 0;
     *s = WKN_FAILURE;
-    if (strcmp(key, "WkNdisNode") || v->ParameterType != W95_PARAMETER_STRING || configNode < 0) return;
-    strcpy(tree[configNode].Mark[configBranch], value);
-    if (configTwice >= 0) strcpy(tree[configTwice].Mark[configBranch], value);
-    ++marksWritten;
+    value = configNode >= 0 ? tree[configNode].Value : NULL;
+    if (strcmp(key, "WkNdisAddress") || !value || !value[0]) return;
+    memset(readBuffer, 0xEE, sizeof(readBuffer));
+    for (i = 0; value[i] && i < 39; ++i) readBuffer[i] = (unsigned char)value[i];
+    readBuffer[i] = 0;
+    readParameter.ParameterType = W95_PARAMETER_STRING;
+    readParameter.ParameterData.StringData.Length = (unsigned short)((i + (valueCountsNul ? 1 : 0)) * 2);
+    readParameter.ParameterData.StringData.MaximumLength = (unsigned short)(i * 2 + 2);
+    readParameter.ParameterData.StringData.Buffer = readBuffer;
+    *v = &readParameter;
     *s = WKN_SUCCESS;
 }
-void NdisCloseConfiguration(W95HANDLE h) { (void)h; }
+void NdisCloseConfiguration(W95HANDLE h)
+{
+    CHECK(configOpen && h == (W95HANDLE)&configNode);
+    configOpen = 0;
+    memset(readBuffer, 0xEE, sizeof(readBuffer));   /* NDIS's to take back */
+}
 void NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, W95HANDLE h, void *fn, void *ctx) { (void)t; (void)h; timerFn = fn; timerCtx = ctx; timerArmed = 0; }
 void NdisSetTimer(WKN_NDIS_TIMER *t, unsigned ms) { (void)t; CHECK(ms == 0); timerArmed = 1; ++timerSets; }
 void NdisMCancelTimer(WKN_MINIPORT_TIMER *t, W95BOOL *c) { (void)t; if (cancelMisses) { *c = 0; return; } *c = (W95BOOL)timerArmed; timerArmed = 0; }
@@ -211,13 +231,20 @@ void *Wkn95GetDdb(const char *name) { CHECK(!memcmp(name, "WDMKIT  ", 8)); retur
 unsigned long Wkn95Lock(void) { CHECK(!locked); locked = 1; return 0x200; }
 void Wkn95Unlock(unsigned long flags) { CHECK(locked && flags == 0x200); locked = 0; }
 
-/* Devnode n + 1 is tree[n]; root is tree[0]. */
+/* Devnode n + 1 is tree[n]; root is tree[0]. "None" is CR_NO_SUCH_DEVNODE,
+ * as CONFIGMG answers; cmFail makes one service fail (CR_FAILURE) for one
+ * devnode: 'c' child, 's' sibling, 'p' parent, 'i' device id. */
+static char cmFail;
+static W95DEVNODE cmFailNode;
+static int cmFails(char op, W95DEVNODE dn) { return cmFail == op && cmFailNode == dn; }
 static unsigned long cmBad(W95DEVNODE dn) { return dn < 1 || dn > treeCount; }
 unsigned long Wkn95CmLocate(W95DEVNODE *dn, const char *id, unsigned long f) { (void)f; CHECK(!id); *dn = 1; return 0; }
 unsigned long Wkn95CmParent(W95DEVNODE *p, W95DEVNODE dn, unsigned long f)
 {
     (void)f;
-    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    if (cmFails('p', dn)) return 0x13;
+    if (cmBad(dn)) return 0x05;
+    if (tree[dn - 1].Parent < 0) return 0x0D;
     *p = (W95DEVNODE)tree[dn - 1].Parent + 1;
     return 0;
 }
@@ -225,35 +252,26 @@ unsigned long Wkn95CmChild(W95DEVNODE *c, W95DEVNODE dn, unsigned long f)
 {
     unsigned i;
     (void)f;
+    if (cmFails('c', dn)) return 0x13;
     for (i = 0; i < treeCount; ++i) if (tree[i].Parent == (int)dn - 1) { *c = i + 1; return 0; }
-    return 0x13;
+    return 0x0D;
 }
 unsigned long Wkn95CmSibling(W95DEVNODE *s, W95DEVNODE dn, unsigned long f)
 {
     unsigned i;
     (void)f;
-    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    if (cmFails('s', dn)) return 0x13;
+    if (cmBad(dn)) return 0x05;
+    if (tree[dn - 1].Parent < 0) return 0x0D;
     for (i = dn; i < treeCount; ++i) if (tree[i].Parent == tree[dn - 1].Parent) { *s = i + 1; return 0; }
-    return 0x13;
+    return 0x0D;
 }
 unsigned long Wkn95CmDeviceId(W95DEVNODE dn, char *b, unsigned long length, unsigned long f)
 {
     (void)f;
+    if (cmFails('i', dn)) return 0x13;
     if (cmBad(dn) || strlen(tree[dn - 1].Id) >= length) return 0x1A;
     strcpy(b, tree[dn - 1].Id);
-    return 0;
-}
-unsigned long Wkn95CmReadValue(W95DEVNODE dn, const char *sub, const char *name, unsigned long type, void *b,
-    unsigned long *length, unsigned long flags)
-{
-    const char *v;
-    CHECK(!sub && type == W95_REG_SZ && flags <= 1);
-    if (cmBad(dn) || strcmp(name, "WkNdisNode")) return 0x13;
-    v = tree[dn - 1].Mark[flags == W95_REGISTRY_SOFTWARE ? 0 : 1];
-    if (!v[0]) return 0x13;
-    if (strlen(v) + 1 > *length) return 0x1A;
-    strcpy(b, v);
-    *length = (unsigned long)strlen(v) + 1;
     return 0;
 }
 
@@ -355,7 +373,9 @@ static void freshTree(void)
     tree[2].Id = "USB\\VID_0B95&PID_7720\\5&1"; tree[2].Parent = 1;
     tree[3].Id = "WKNDIS\\ADAPTER\\02004C4F4F50"; tree[3].Parent = 2;
     tree[4].Id = "USB\\VID_0BDA&PID_8152\\5&2"; tree[4].Parent = 1;
-    tree[5].Id = "wkndis\\adapter\\525400abcdef"; tree[5].Parent = 4;
+    tree[5].Id = "WKNDIS\\ADAPTER\\8A74049E&525400ABCDEF"; tree[5].Parent = 4;   /* qualified, as WINWDM.386 makes it */
+    tree[3].Value = "02004C4F4F50";
+    tree[5].Value = "525400abcdef";
     tree[6].Id = "ROOT\\NET\\0000"; tree[6].Parent = 0;
     treeCount = 7;
 }
@@ -373,7 +393,7 @@ static void freshWorld(void)
     memset(ddb, 0, sizeof(ddb));
     memcpy(ddb + 0x2C, &p, sizeof(p));
     haveDdb = 1; vmmVersion = 0x400; failAllocate = 0;
-    configNode = 5; configBranch = 0; configTwice = -1;
+    configNode = 5; configFails = 0; valueCountsNul = 0; configReads = 0; cmFail = 0; cmFailNode = 0;
     findAnswer = claimAnswer = WKN_SUCCESS;
     sendAnswer = requestAnswer = resetAnswer = WKN_PENDING;
     claimed = released = 0; findCalls = 0; errorLogs = 0; givenCount = 0; sentCount = 0; sendCookies = 0;
@@ -444,9 +464,28 @@ static void pure(void)
     CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\02004C4F4G50", a));
     CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTERS\\02004C4F4F50", a));
     CHECK(!Wkn95NodeAddress("USB\\VID_0B95&PID_7720\\5&1", a));
+    /* qualified by WINWDM.386's hash of the parent */
+    CHECK(Wkn95NodeAddress("WKNDIS\\ADAPTER\\8A74049E&525400123456", a) && a[0] == 0x52 && a[5] == 0x56);
+    CHECK(Wkn95NodeAddress("wkndis\\adapter\\8a74049e&525400abcdef", a) && a[3] == 0xAB);
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\8A74049G&525400123456", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\8A7404&525400123456", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\8A74049E&52540012345", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\8A74049E", a));
+    CHECK(!Wkn95NodeAddress("WKNDIS\\ADAPTER\\", a));
+    CHECK(Wkn95TextAddress("525400123456", a) && a[2] == 0x00 && a[5] == 0x56);
+    CHECK(!Wkn95TextAddress("5254001234", a) && !Wkn95TextAddress("5254001234567", a) && !Wkn95TextAddress("52540012345Z", a));
     CHECK(Wkn95MacOptions(0x8000038FUL | 0x10) == 0x0F);
     CHECK(Wkn95MacOptions(0x8UL) == 0x0D);
     CHECK(Wkn95Status(WKN_ADAPTER_REMOVED) == WKN_FAILURE && Wkn95Status(WKN_REQUEST_ABORTED) == WKN_REQUEST_ABORTED);
+}
+
+/* An initialization expected to claim: halted only when it did, so that a
+ * failed one is reported, not halted. */
+static int claimedThen(void)
+{
+    W95STATUS s = initialize();
+    CHECK(s == WKN_SUCCESS);
+    return s == WKN_SUCCESS;
 }
 
 static void initializeFailures(void)
@@ -471,12 +510,40 @@ static void initializeFailures(void)
     CHECK(initialize() == WKN_FAILURE);
     freshWorld(); table.Size = sizeof(WKN_HOST_INTERFACE) - sizeof(void *);
     CHECK(initialize() == WKN_FAILURE && !findCalls);
-    /* a node of another device holds the mark: no node of ours */
+    /* no value (a node of another device's key) and two adapters' nodes: none claimed */
     freshWorld(); configNode = 4;
     CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorCode == W95_ERROR_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
-    /* two nodes hold it: not trusted */
-    freshWorld(); configTwice = 3;
-    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2);
+    CHECK(configReads == 1 && !configOpen);
+    /* a malformed value, two adapters' nodes: none claimed */
+    freshWorld(); tree[5].Value = "525400ABCDE";
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
+    freshWorld(); tree[5].Value = "525400ABCDEF0";
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
+    /* the configuration not opened, two adapters' nodes: none claimed */
+    freshWorld(); configFails = 1;
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls && !configOpen);
+    /* no value, and a walk CONFIGMG cut short (which could hide the other
+     * adapter's node): none claimed, whichever service failed and where */
+    {
+        static const struct { char Op; W95DEVNODE Node; } cut[] = {
+            { 'c', 2 }, { 's', 3 }, { 'p', 4 }, { 'i', 5 }, { 'c', 1 }, { 's', 5 }, { 'p', 6 }
+        };
+        unsigned i;
+        for (i = 0; i < sizeof(cut) / sizeof(cut[0]); ++i) {
+            freshWorld(); tree[5].Value = ""; tree[3].Id = "ROOT\\NET\\0001";
+            cmFail = cut[i].Op; cmFailNode = cut[i].Node;
+            CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls && !claimed);
+        }
+        /* the same failure with the value there: not walked, claimed */
+        freshWorld(); cmFail = 'c'; cmFailNode = 2;
+        if (claimedThen()) {
+            CHECK(!memcmp(foundAddress, nodeAddress[1], 6));
+            halt();
+        }
+    }
+    /* no WKNDIS\ADAPTER node at all, and no value */
+    freshWorld(); tree[5].Value = ""; tree[3].Id = "ROOT\\NET\\0001"; tree[5].Id = "ROOT\\NET\\0002";
+    CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
     freshWorld(); findAnswer = WKN_ADAPTER_NOT_FOUND;
     CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 3);
     freshWorld(); claimAnswer = WKN_ADAPTER_NOT_FOUND;
@@ -498,19 +565,46 @@ static void initializeFailures(void)
 static void initializeFound(void)
 {
     freshWorld();
-    /* the mark in the hardware branch is found as well */
-    configNode = 3; configBranch = 1;
-    CHECK(initialize() == WKN_SUCCESS);
-    CHECK(!memcmp(foundAddress, nodeAddress[0], 6) && claimHasNumber && claimNumber == 3 && claimExact);
-    CHECK(tree[3].Mark[1][0] == 0 && marksWritten >= 2);   /* the mark cleared again */
-    halt();
-    CHECK(released);
+    /* each node's value names its own adapter, the other node beside it */
+    configNode = 3;
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[0], 6) && claimHasNumber && claimNumber == 3 && claimExact);
+        CHECK(configReads == 1 && !configOpen);
+        halt();
+        CHECK(released);
+    }
     freshWorld();
-    CHECK(initialize() == WKN_SUCCESS);
-    CHECK(!memcmp(foundAddress, nodeAddress[1], 6) && claimNumber == 7 && claimExact && claimInstance > 0);
-    CHECK(tree[5].Mark[0][0] == 0);
-    CHECK(!timerArmed && !ndisOutside);
-    halt();
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[1], 6) && claimNumber == 7 && claimExact && claimInstance > 0);
+        CHECK(!timerArmed && !ndisOutside && !configOpen);
+        halt();
+    }
+    /* the value's length counting its NUL */
+    freshWorld(); valueCountsNul = 1;
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[1], 6));
+        halt();
+    }
+    /* no value (installed and started without a restart), one adapter's
+     * node in the tree: that adapter, taken from the qualified id */
+    freshWorld(); tree[5].Value = ""; tree[3].Id = "ROOT\\NET\\0001";
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[1], 6) && claimExact);
+        halt();
+    }
+    /* no value, two nodes of one adapter (a stopped adapter's node beside
+     * its new one): that adapter */
+    freshWorld(); tree[5].Value = ""; tree[3].Id = "WKNDIS\\ADAPTER\\525400ABCDEF";
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[1], 6));
+        halt();
+    }
+    /* a malformed value, one adapter's node: that node */
+    freshWorld(); tree[5].Value = "XYZ"; tree[3].Id = "ROOT\\NET\\0001";
+    if (claimedThen()) {
+        CHECK(!memcmp(foundAddress, nodeAddress[1], 6));
+        halt();
+    }
 }
 
 static unsigned char payload[8][100];

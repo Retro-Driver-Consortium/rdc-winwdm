@@ -48,7 +48,7 @@ Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentContr
 | `BusType` | REG_DWORD | 0 | for the system's NDIS, which is told the adapter is on no bus of the machine; the adapter does not read it; leave it |
 | `BusNumber` | REG_DWORD | 0 | for the system's NDIS; the adapter does not read it; leave it |
 
-The Windows 95 adapter has no values of its own to set.
+The Windows 95 adapter has no values of its own to set. WINWDM writes one value into the adapter's driver key (`HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Net\` and the adapter's four-digit number) each time the adapter appears, once its driver is installed: `WkNdisAddress` (REG_SZ), the adapter's permanent hardware address in twelve hexadecimal digits, by which `WKNDIS95.SYS` finds the hosted adapter it stands for. Leave it; it is written again each time. With one hosted adapter the value is not needed; with two, an adapter installed while the system runs starts after the next restart.
 
 ## Limiting the NDIS version reported
 

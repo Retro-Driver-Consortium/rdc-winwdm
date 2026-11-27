@@ -1,7 +1,8 @@
 /* Host test of the pure parts of the stage-2 Plug and Play manager
  * (src/kernel/vxd_pnpid.c; design record 0004, section 3.9): resource lists
  * and requirements from a devnode's configuration, PCI ids, Windows 95 PCI
- * device ids, devnode ids and the comma form of id lists.
+ * device ids, devnode ids, the comma form of id lists and the WkNdisAddress
+ * value of a WKNDIS\ADAPTER child (design record 0030, section 3.8).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -166,13 +167,38 @@ int main(void)
         m[0] = 0; m[1] = 0;
         CHECK(WkPnpMultiToComma(m, out, sizeof(out)) && !strcmp(out, "") && WkPnpMultiLength(m) == 2);
     }
+    {
+        /* WkNdisAddress for a WKNDIS\ADAPTER child (record 0030, section 3.8) */
+        WCHAR a[40], b[40];
+        char out[13];
+        wide("WKNDIS\\ADAPTER", a);
+        wide("525400abcdef", b);
+        CHECK(WkPnpNdisNodeAddress(a, b, out, sizeof(out)) && !strcmp(out, "525400ABCDEF"));
+        wide("wkndis\\adapter", a);
+        CHECK(WkPnpNdisNodeAddress(a, b, out, sizeof(out)) && !strcmp(out, "525400ABCDEF"));
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, 12));
+        CHECK(!WkPnpNdisNodeAddress(NULL, b, out, sizeof(out)) && !WkPnpNdisNodeAddress(a, NULL, out, sizeof(out)));
+        wide("525400ABCDE", b);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+        wide("525400ABCDEF0", b);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+        wide("525400ABCDEG", b);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+        wide("525400ABCDEF", b);
+        wide("WKNDIS\\ADAPTERS", a);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+        wide("WKNDIS\\ADAPTE", a);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+        wide("USB\\RDCUUHCI_ROOT_HUB", a);
+        CHECK(!WkPnpNdisNodeAddress(a, b, out, sizeof(out)));
+    }
 
     if (failures) {
         printf("FAIL: %d of %d Plug and Play checks\n", failures, checks);
         return 1;
     }
     printf("PASS: %d Plug and Play checks: raw and translated resource lists and requirements from CONFIGMG "
-           "configurations, Windows 95 PCI device ids, NT's PCI hardware and compatible ids, devnode ids and "
-           "comma lists.\n", checks);
+           "configurations, Windows 95 PCI device ids, NT's PCI hardware and compatible ids, devnode ids, "
+           "comma lists and a WKNDIS\\ADAPTER child's WkNdisAddress.\n", checks);
     return 0;
 }

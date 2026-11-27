@@ -83,7 +83,6 @@ typedef char w95CharsSize[sizeof(void *) != 4 || sizeof(W95CHARS) == WKN_CHARS30
 
 static W95HANDLE wrapper;
 static int nextInstance;
-static unsigned nextCookie;
 
 static void zero(void *p, unsigned long n) { unsigned char *b = p; while (n--) *b++ = 0; }
 static void copy(void *d, const void *s, unsigned long n) { unsigned char *a = d; const unsigned char *b = s; while (n--) *a++ = *b++; }
@@ -98,25 +97,36 @@ static int hexValue(char c)
     return -1;
 }
 
+int Wkn95TextAddress(const char *text, unsigned char address[6])
+{
+    unsigned i;
+    unsigned char out[6];
+    for (i = 0; i < 6; ++i) {
+        int h = hexValue(text[2 * i]), l = h < 0 ? -1 : hexValue(text[2 * i + 1]);
+        if (h < 0 || l < 0) return 0;
+        out[i] = (unsigned char)(h * 16 + l);
+    }
+    if (text[12]) return 0;
+    copy(address, out, 6);
+    return 1;
+}
+
 int Wkn95NodeAddress(const char *id, unsigned char address[6])
 {
     static const char prefix[] = "WKNDIS\\ADAPTER\\";
     unsigned i;
-    unsigned char out[6];
     for (i = 0; prefix[i]; ++i) {
         char c = id[i];
         if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
         if (c != prefix[i]) return 0;
     }
     id += i;
-    for (i = 0; i < 6; ++i) {
-        int h = hexValue(id[2 * i]), l = h < 0 ? -1 : hexValue(id[2 * i + 1]);
-        if (h < 0 || l < 0) return 0;
-        out[i] = (unsigned char)(h * 16 + l);
-    }
-    if (id[12]) return 0;
-    copy(address, out, 6);
-    return 1;
+    /* WINWDM.386 qualifies an instance id with its parent's hash, eight
+     * hexadecimal digits and '&' (kernel/vxd_pnpid.c, WkPnpChildDevnodeId),
+     * since the child does not say its id is unique. */
+    for (i = 0; i < 8 && hexValue(id[i]) >= 0; ++i) ;
+    if (i == 8 && id[8] == '&') id += 9;
+    return Wkn95TextAddress(id, address);
 }
 
 unsigned long Wkn95MacOptions(unsigned long fromMiniport)
@@ -382,97 +392,94 @@ static const WKN_HOST_INTERFACE *findHost(void)
     return anchor->Table;
 }
 
-static int sameText(const char *a, const char *b)
+/* The address of the one adapter the WKNDIS\ADAPTER nodes of CONFIGMG's
+ * tree name: 1 and *address set when every such node names the same
+ * address (a stopped adapter's node may wait beside its new one, of the
+ * same id), 0 when there is none or two addresses. */
+static int onlyNode(unsigned char address[6])
 {
-    while (*a && *a == *b) ++a, ++b;
-    return *a == *b;
-}
-
-/* Whether a node's key (software or hardware) holds the instance's mark. */
-static int marked(W95DEVNODE dn, const char *mark)
-{
-    char value[32];
-    unsigned long n, branch;
-    for (branch = 0; branch < 2; ++branch) {
-        n = sizeof(value) - 1;
-        if (Wkn95CmReadValue(dn, 0, "WkNdisNode", W95_REG_SZ, value, &n,
-                branch ? W95_REGISTRY_HARDWARE : W95_REGISTRY_SOFTWARE) == W95_CR_SUCCESS && n < sizeof(value)) {
-            value[n] = 0;
-            if (sameText(value, mark)) return 1;
-        }
-    }
-    return 0;
-}
-
-/* The WKNDIS\ADAPTER nodes of CONFIGMG's tree whose key holds the mark:
- * their number, the address of the last in *address. */
-static unsigned walk(const char *mark, unsigned char address[6])
-{
-    W95DEVNODE dn, next;
+    W95DEVNODE root, dn, next;
     unsigned matches = 0, visits = 0;
+    unsigned long r;
     char id[200];
-    if (Wkn95CmLocate(&dn, 0, 0) != W95_CR_SUCCESS) return 0;
+    /* Only a whole walk is trusted: a node CONFIGMG failed to give could be
+     * the other adapter's, so any answer but CR_NO_SUCH_DEVNODE's "none"
+     * ends the walk with nothing found. */
+    if (Wkn95CmLocate(&root, 0, 0) != W95_CR_SUCCESS) return 0;
+    dn = root;
     for (;;) {
         unsigned char at[6];
         zero(id, sizeof(id));
-        if (Wkn95CmDeviceId(dn, id, sizeof(id) - 1, 0) == W95_CR_SUCCESS && Wkn95NodeAddress(id, at) && marked(dn, mark)) {
+        if (Wkn95CmDeviceId(dn, id, sizeof(id) - 1, 0) != W95_CR_SUCCESS) return 0;
+        if (Wkn95NodeAddress(id, at)) {
+            unsigned i;
+            for (i = 0; matches && i < 6 && at[i] == address[i]; ++i) ;
+            if (matches && i < 6) return 0;
             ++matches;
             copy(address, at, 6);
         }
         if (++visits > 4096) return 0;   /* a tree that never ends: nothing trusted */
-        if (Wkn95CmChild(&next, dn, 0) == W95_CR_SUCCESS) { dn = next; continue; }
+        r = Wkn95CmChild(&next, dn, 0);
+        if (r == W95_CR_SUCCESS) { dn = next; continue; }
+        if (r != W95_CR_NO_SUCH_DEVNODE) return 0;
         for (;;) {
-            if (Wkn95CmSibling(&next, dn, 0) == W95_CR_SUCCESS) { dn = next; break; }
-            if (Wkn95CmParent(&next, dn, 0) != W95_CR_SUCCESS) return matches;
+            if (dn == root) return matches > 0;
+            r = Wkn95CmSibling(&next, dn, 0);
+            if (r == W95_CR_SUCCESS) { dn = next; break; }
+            if (r != W95_CR_NO_SUCH_DEVNODE || Wkn95CmParent(&next, dn, 0) != W95_CR_SUCCESS) return 0;
             dn = next;
         }
     }
 }
 
-static void writeMark(W95HANDLE configuration, const char *mark, W95STATUS *status)
+/* The value WkNdisAddress of the instance's configuration, which NDIS.VXD
+ * reads from the node's software key: 1 and *address set when it is there
+ * as twelve hexadecimal digits. */
+static int configuredAddress(W95HANDLE wrapperContext, unsigned char address[6])
 {
-    static const unsigned short keyword[] = { 'W','k','N','d','i','s','N','o','d','e',0 };
-    unsigned short wide[32];
+    static const unsigned short keyword[] = { 'W','k','N','d','i','s','A','d','d','r','e','s','s',0 };
+    W95HANDLE configuration = 0;
+    W95PARAMETER *value = 0;
     W95STRING k;
-    W95PARAMETER v;
-    unsigned i;
-    for (i = 0; mark[i] && i < 31; ++i) wide[i] = (unsigned char)mark[i];
-    wide[i] = 0;
+    W95STATUS s = WKN_FAILURE;
+    char text[13];
+    int found = 0;
+    NdisOpenConfiguration(&s, &configuration, wrapperContext);
+    if (s != WKN_SUCCESS) return 0;
     k.Length = (unsigned short)(sizeof(keyword) - 2);
     k.MaximumLength = (unsigned short)sizeof(keyword);
     k.Buffer = (void *)keyword;
-    zero(&v, sizeof(v));
-    v.ParameterType = W95_PARAMETER_STRING;
-    v.ParameterData.StringData.Length = (unsigned short)(i * 2);
-    v.ParameterData.StringData.MaximumLength = (unsigned short)(i * 2 + 2);
-    v.ParameterData.StringData.Buffer = wide;
-    NdisWriteConfiguration(status, configuration, &k, &v);
+    NdisReadConfiguration(&s, &value, configuration, &k, W95_PARAMETER_STRING);
+    /* The value is NDIS's until the configuration is closed: read first. */
+    if (s == WKN_SUCCESS && value && value->ParameterType == W95_PARAMETER_STRING) {
+        const W95STRING *v = &value->ParameterData.StringData;
+        unsigned i, n = v->Length / 2;
+        /* A counted string, its NUL not counted, as OSR2's NDIS.VXD gives
+         * DriverDesc; a NUL counted is taken too. */
+        if (n == 13 && v->Buffer && !((const unsigned short *)v->Buffer)[12]) n = 12;
+        if (n == 12 && v->Buffer) {
+            for (i = 0; i < 12; ++i) {
+                unsigned short c = ((const unsigned short *)v->Buffer)[i];
+                text[i] = c < 128 ? (char)c : '?';
+            }
+            text[12] = 0;
+            found = Wkn95TextAddress(text, address);
+        }
+    }
+    NdisCloseConfiguration(configuration);
+    return found;
 }
 
-/* Which node the system initializes this instance for (question 267): a
- * mark of the instance's own written into its configuration, which NDIS.VXD
- * keeps in that node's key, then found among the WKNDIS\ADAPTER nodes; the
- * node's id gives the address. 1 when exactly one node holds the mark. */
-static int nodeOf(W95A *a, W95HANDLE wrapperContext, unsigned char address[6])
+/* Which node the system initializes this instance for (question 520): the
+ * address WINWDM.386 writes into an installed WKNDIS\ADAPTER node's
+ * software key (kernel/vxd_pnp.c, WkPnpEnumHandler), read from the
+ * instance's configuration; where it is not there (a node installed and
+ * started without a restart, its value not yet written), the address of the
+ * only adapter the tree's WKNDIS\ADAPTER nodes name. 0 when neither gives
+ * one: with two adapters' nodes, no value means no claim. */
+static int nodeOf(W95HANDLE wrapperContext, unsigned char address[6])
 {
-    static const char hex[] = "0123456789ABCDEF";
-    char mark[24];
-    unsigned long v = (unsigned long)a ^ ((unsigned long)++nextCookie << 20);
-    W95HANDLE configuration = 0;
-    W95STATUS s = WKN_FAILURE;
-    unsigned i, found = 0;
-    copy(mark, "WKN95-", 6);
-    for (i = 0; i < 8; ++i) mark[6 + i] = hex[(v >> (28 - 4 * i)) & 15];
-    mark[14] = '-';
-    for (i = 0; i < 4; ++i) mark[15 + i] = hex[(nextCookie >> (12 - 4 * i)) & 15];
-    mark[19] = 0;
-    NdisOpenConfiguration(&s, &configuration, wrapperContext);
-    if (s != WKN_SUCCESS) return 0;
-    writeMark(configuration, mark, &s);
-    if (s == WKN_SUCCESS) found = walk(mark, address);
-    writeMark(configuration, "", &s);    /* no mark left for another boot to find */
-    NdisCloseConfiguration(configuration);
-    return found == 1;
+    return configuredAddress(wrapperContext, address) || onlyNode(address);
 }
 
 /* ------------------------------------------------------------ the miniport's handlers */
@@ -511,7 +518,7 @@ static W95STATUS W95API mpInitialize(W95STATUS *openError, unsigned *selected, i
     NdisMSetAttributes(handle, a, 0, 0);  /* not a bus master; NdisInterfaceInternal */
     /* The timer before the claim: the host's callbacks set it from then on. */
     NdisMInitializeTimer(&a->Timer, handle, (void *)timerFunction, a);
-    if (!nodeOf(a, wrapperContext, address)) reason = 2;
+    if (!nodeOf(wrapperContext, address)) reason = 2;
     else if (host->Find(address, &number) != WKN_SUCCESS) reason = 3;
     else if ((s = host->Claim(a->Instance, 1, number, 1, &a->Client, &a->Adapter)) != WKN_SUCCESS) reason = 4;
     if (reason) {
