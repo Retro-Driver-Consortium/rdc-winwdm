@@ -55,3 +55,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | agreed | 6.10 |
 | [0044](0044-ndis-51-beside-ndis-50.md) | NDIS 5.1 miniports on Windows 98, Me and 2000, beside the systems' own NDIS | agreed | 6.10 |
 | [0045](0045-msi4nt-affinity-under-the-host.md) | The processor affinity a hosted msi4nt image needs on NT 3.1 to 4.0, and the host's word for it | agreed | 4.8 |
+| [0046](0046-msi4nt-helper-device.md) | The host answers the MSI4HLPR device protocol with its hosted routine resolver | proposed | 4.9 |

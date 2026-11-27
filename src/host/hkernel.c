@@ -1,6 +1,7 @@
 /* NT kernel and HAL services that WDM drivers import but NT 3.1 - 4.0 lack,
  * plus small runtime helpers shared by the host. */
 #include "host.h"
+#include "hmsihlpr.h"
 #include "htree.h"
 
 #undef ExAllocatePoolWithTag
@@ -592,11 +593,7 @@ static PVOID NTAPI mmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, 
 
 static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
-    char text[WH_MAX_NAME];
-    ULONG i;
-    for (i = 0; i < name->Length / 2u && i + 1 < sizeof(text); ++i) text[i] = (char)name->Buffer[i];
-    text[i] = 0;
-    return WhResolveImport("ntoskrnl.exe", text);
+    return WhMsiHostedRoutine(name);
 }
 
 static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR message)
