@@ -1,5 +1,5 @@
 ; WKNDIS95.SYS's calls of the VMM and CONFIGMG on Windows 95 (design record
-; 0030, sections 3.5 and 3.8; questions 267 and 268): Windows 95's NDIS.VXD
+; 0030, sections 3.5 and 3.8; questions 268 and 520): Windows 95's NDIS.VXD
 ; gives an image of the NT format NDIS.SYS's names only, so the rest is
 ; reached as a VxD reaches it, by int 20h and the service's dword, which
 ; the VMM's dynamic link turns into a call or, with the jump bit (8000h), a
@@ -25,7 +25,6 @@ VXDJMP _Wkn95CmParent,    00330003h  ; _CONFIGMG_Get_Parent
 VXDJMP _Wkn95CmChild,     00330004h  ; _CONFIGMG_Get_Child
 VXDJMP _Wkn95CmSibling,   00330005h  ; _CONFIGMG_Get_Sibling
 VXDJMP _Wkn95CmDeviceId,  00330007h  ; _CONFIGMG_Get_Device_ID
-VXDJMP _Wkn95CmReadValue, 0033003Eh  ; _CONFIGMG_Read_Registry_Value
 
 global _Wkn95VmmVersion, _Wkn95GetDdb, _Wkn95Lock, _Wkn95Unlock
 

@@ -21,7 +21,7 @@ ndis.sys!NdisMSetAttributes
 ndis.sys!NdisMSetInformationComplete
 ndis.sys!NdisOpenConfiguration
 ndis.sys!NdisQueryBuffer
+ndis.sys!NdisReadConfiguration
 ndis.sys!NdisSetTimer
 ndis.sys!NdisTerminateWrapper
-ndis.sys!NdisWriteConfiguration
 ndis.sys!NdisWriteErrorLogEntry

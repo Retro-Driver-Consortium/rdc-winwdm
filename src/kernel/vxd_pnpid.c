@@ -283,6 +283,28 @@ BOOLEAN WkPnpDevnodeId(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes
     return devnodeId(deviceId, NULL, instanceId, out, bytes);
 }
 
+BOOLEAN WkPnpNdisNodeAddress(PCWSTR deviceId, PCWSTR instanceId, PSTR out, ULONG bytes)
+{
+    static const char id[] = "WKNDIS\\ADAPTER";
+    ULONG i;
+    if (!deviceId || !instanceId || bytes < 13) return FALSE;
+    for (i = 0; id[i]; ++i) {
+        WCHAR c = deviceId[i];
+        if (c >= 'a' && c <= 'z') c = (WCHAR)(c - 32);
+        if (c != (WCHAR)id[i]) return FALSE;
+    }
+    if (deviceId[i]) return FALSE;
+    for (i = 0; i < 12; ++i) {
+        WCHAR c = instanceId[i];
+        if (c >= 'a' && c <= 'f') c = (WCHAR)(c - 32);
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return FALSE;
+        out[i] = (char)c;
+    }
+    if (instanceId[12]) return FALSE;
+    out[12] = 0;
+    return TRUE;
+}
+
 ULONG WkPnpIdHash(const char *text)
 {
     ULONG h = 2166136261UL;

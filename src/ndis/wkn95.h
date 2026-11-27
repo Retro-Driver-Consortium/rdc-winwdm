@@ -78,7 +78,7 @@ void W95API NdisMSetAttributes(W95HANDLE handle, void *context, W95BOOL busMaste
 W95STATUS W95API NdisAllocateMemory(void **address, unsigned length, unsigned flags, WKN_U32 highestLow, long highestHigh);
 void W95API NdisFreeMemory(void *address, unsigned length, unsigned flags);
 void W95API NdisOpenConfiguration(W95STATUS *status, W95HANDLE *configuration, W95HANDLE wrapperContext);
-void W95API NdisWriteConfiguration(W95STATUS *status, W95HANDLE configuration, W95STRING *keyword, W95PARAMETER *value);
+void W95API NdisReadConfiguration(W95STATUS *status, W95PARAMETER **value, W95HANDLE configuration, W95STRING *keyword, int type);
 void W95API NdisCloseConfiguration(W95HANDLE configuration);
 void W95API NdisMInitializeTimer(WKN_MINIPORT_TIMER *timer, W95HANDLE handle, void *function, void *context);
 void W95API NdisSetTimer(WKN_NDIS_TIMER *timer, unsigned ms);
@@ -100,9 +100,6 @@ void W95CDECL NdisWriteErrorLogEntry(W95HANDLE handle, unsigned long code, unsig
 
 typedef unsigned long W95DEVNODE;
 #define W95_CR_SUCCESS 0UL
-#define W95_REG_SZ 1UL
-#define W95_REGISTRY_HARDWARE 0UL
-#define W95_REGISTRY_SOFTWARE 1UL
 
 /* Get_VMM_Version's AH.AL; Get_DDB of an eight-character name, 0 when none. */
 unsigned W95CDECL Wkn95VmmVersion(void);
@@ -113,16 +110,19 @@ unsigned long W95CDECL Wkn95CmParent(W95DEVNODE *parent, W95DEVNODE devnode, uns
 unsigned long W95CDECL Wkn95CmChild(W95DEVNODE *child, W95DEVNODE devnode, unsigned long flags);
 unsigned long W95CDECL Wkn95CmSibling(W95DEVNODE *sibling, W95DEVNODE devnode, unsigned long flags);
 unsigned long W95CDECL Wkn95CmDeviceId(W95DEVNODE devnode, char *buffer, unsigned long length, unsigned long flags);
-unsigned long W95CDECL Wkn95CmReadValue(W95DEVNODE devnode, const char *subkey, const char *name,
-    unsigned long type, void *buffer, unsigned long *length, unsigned long flags);
 /* Interrupts off on the one processor of Windows 95, and back as they were. */
 unsigned long W95CDECL Wkn95Lock(void);
 void W95CDECL Wkn95Unlock(unsigned long flags);
 
 /* ------------------------------------------------------------ the translator's pure parts */
 
+/* An address written as twelve hexadecimal digits, in either case, and
+ * nothing after: 1 and address set, or 0. */
+int Wkn95TextAddress(const char *text, unsigned char address[6]);
 /* The permanent address of a node's device id, WKNDIS\ADAPTER\ and twelve
- * hexadecimal digits (wkndisnode.c), in either case: 1 and address set, or 0. */
+ * hexadecimal digits (wkndisnode.c), in either case, the digits qualified or
+ * not by WINWDM.386's eight digits of the parent's hash and '&'
+ * (kernel/vxd_pnpid.c, WkPnpChildDevnodeId): 1 and address set, or 0. */
 int Wkn95NodeAddress(const char *id, unsigned char address[6]);
 /* OID_GEN_MAC_OPTIONS as the system's NDIS 3.1 is given it: the miniport's
  * bits that NDIS 3.1 defines, with copy look-ahead and transfers that do not
