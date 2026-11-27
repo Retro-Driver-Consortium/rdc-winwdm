@@ -341,7 +341,7 @@ static void arriveWait(void *context)
     LARGE_INTEGER delay;
     (void)context;
     delay.QuadPart = -1;                /* the shortest relative interval */
-    delayThread(KernelMode, FALSE, &delay);
+    if (delayThread) delayThread(KernelMode, FALSE, &delay);   /* absent: the looks go on with no wait (no word is given then) */
 }
 
 /* The caller on a processor of the mask, at PASSIVE_LEVEL (section 3.1). */
@@ -381,15 +381,14 @@ static int vouchPoints14;
 static PEPROCESS (NTAPI *vouchCurrentProcess)(VOID);
 static PEPROCESS *vouchInitialProcess;  /* the data's address */
 
-/* Every name the library's fake-IRQ path asks for (section 2's list, the
- * optional ones among them), and KeGetCurrentProcessorNumber. The ISA
+/* Every name the library's fake-IRQ path asks for (section 2's list; the
+ * optional ones aside, as point 4 says), and KeGetCurrentProcessorNumber. The ISA
  * claim's routines are not here: the host promises nothing about the claim
  * (section 3.3, "What version 1 promises"). */
 static const char *const vouchNames[] = {
     "PsGetVersion", "KeSetSystemAffinityThread", "KeQueryActiveProcessors",
     "PsCreateSystemThread", "PsTerminateSystemThread", "ObfReferenceObject",
-    "ObfDereferenceObject", "ZwClose", "KeGetCurrentThread", "ZwCreateKey",
-    "ZwSetValueKey", "KeQuerySystemTime", "KeQueryInterruptTime",
+    "ObfDereferenceObject", "ZwClose", "KeGetCurrentThread",
     "KeGetCurrentProcessorNumber", NULL
 };
 static int vouchLibraryNames(void)
