@@ -63,7 +63,19 @@ for name, subsystem in host.items():
     require(struct.unpack_from("<H", data, opt + 68)[0] == subsystem, name + " subsystem")
     shipped["HOST/" + name] = data
     count += 1
-require(count == 24, "expected 24 executable files, found %d" % count)
+for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
+    path = "WIN95/" + name
+    require((build / path).is_file(), path + " is missing")
+    data = (build / path).read_bytes()
+    if name.endswith(".DRV"):
+        require(len(data) >= 64 and data[:2] == b"MZ", path + " DOS header")
+        ne, = struct.unpack_from("<I", data, 0x3c)
+        require(ne <= len(data) - 64 and data[ne:ne + 2] == b"NE", path + " NE header")
+        require(data[ne + 13] & 0x80, path + " NE library flag")
+        require(data[ne + 62:ne + 64] == bytes((0, 4)), path + " Windows version")
+        count += 1
+    shipped[path] = data
+require(count == 25, "expected 25 executable files, found %d" % count)
 
 for name in ("kit.ico", "remove.ico"):
     data = (root / "resources" / name).read_bytes()
@@ -83,4 +95,4 @@ if len(sys.argv) > 1:
         for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
     print("PASS: the archive holds all %d files of the three editions and the host, and the text beside them." % len(shipped))
-print("PASS: all twenty-four executable files of the three edition folders and the host are built, loader headers and 16-color icons.")
+print("PASS: all twenty-five executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")

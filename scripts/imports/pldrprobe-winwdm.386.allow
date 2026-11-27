@@ -7,6 +7,7 @@
 
 vxd-0001!0000   Get_VMM_Version
 vxd-0001!0001   Get_Cur_VM_Handle: EBX
+vxd-0001!0003   Get_Sys_VM_Handle (Win16 audio PM)
 vxd-0001!000e   VMM Schedule_Global_Event (Windows 3.0+)
 vxd-0001!0012   VMM Cancel_Global_Event
 vxd-0001!0025   Create_Semaphore: EAX = handle, carry on error
@@ -24,6 +25,9 @@ vxd-0001!0055   VMM _PageFree
 vxd-0001!0061   _CopyPageTable(page, count, buffer, flags)
 vxd-0001!0063   _LinPageLock(page, count, flags)
 vxd-0001!0064   _LinPageUnLock(page, count, flags)
+vxd-0001!0067   _PageCheckLinRange (Win16 audio PM)
+vxd-0001!006e   _SelectorMapFlat (Win16 audio PM)
+vxd-0001!007b   _GetDescriptor (Win16 audio PM)
 vxd-0001!006c   _MapPhysToLinear(physical, bytes, flags)
 vxd-0001!0076   _Allocate_GDT_Selector(DescDWORD1, DescDWORD2, flags)
 vxd-0001!0077   _Free_GDT_Selector(selector, flags)

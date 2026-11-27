@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed under the maintainers' blanket decision (roadmap question 11). The revised design awaits independent agreement. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
+**Status:** agreed under the maintainers' blanket decision (roadmap question 11). Independent review agreed the revised design. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
 
 ## 1. Scope and sources
 
@@ -10,9 +10,9 @@ This record is roadmap task 5.4. It is the rdc-winwdm half of rdc-usb-function-d
 
 Sources read are rdc-winwdm at `22b9875` (`src/mmdrv/wdmwave.c`, `src/qa/hostctl.c`, `src/host/pcport.c`, `src/host/hpnp.c`, `src/kernel/vxd.asm`, `src/gui/probe.c`, `src/include/protocol.h`, `src/mk/gui.mk`, `src/mk/bld.mk`, `src/installer/build_msvc.py`, `src/installer/build_w32.py`, `src/installer/desktop.nsi`, `src/installer/release.py`, `src/qa/check_media.py`, `src/qa/evidence/host-midi-wavert.txt`, `src/qa/evidence/win98se-ichaud-native.txt` and `docs/using/wdmhost-keys.md`), and rdc-usb-function-drivers at `03163bd343c5279446a2e562e777d19888dd924e` (records 0050 and 0020 and `src/class/midi/rdcumdwd.cpp`). The Windows 2000 DDK 5.00.2195 headers `mmddk.h`, `mmsystem.h`, `ks.h` and `ksmedia.h` specify the x86 messages and structures. Microsoft's [MIDI stream data format](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/midi-stream-data-format), [KSMUSICFORMAT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ksmedia/ns-ksmedia-ksmusicformat) and [MIDI messages](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/audio-device-messages-for-midi) describe the format and callbacks. The upstream record describes WINUSB 1.4-pre's pattern of a WinMM front end over a table of transport calls. This design uses that pattern with hosted KS as the transport.
 
-Windows 95 sources read for this amendment include the [Programmer's Guide to Microsoft Windows 95](https://www.bitsavers.org/pdf/microsoft/windows_95/Programmers_Guide_to_Microsoft_Windows_95_1995.pdf), article 1, pages 6-7, the DDK's [module-definition file](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AE1.HTM), [INF install sections](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S23C6.HTM) and [software device installation](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AD0.HTM), and Microsoft KB Q180578. The DDK 4.00 disc archive and SHA-256 are in `docs/references/README.md`, "NDIS". Its `INC16/MMDDK.H`, MMEDIA samples (including the MIDI INF and MSSNDSYS) and VMM service declarations were not read for this amendment. Confirm the proposed Win16 ABI, INF and service assumptions against those files and record their hashes before implementation. The [Windows 3.0 DDK Virtual Device Adaptation Guide](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/), sections 19.3 and 19.6.3, documents the selector and page services used to specify the proposed validation.
+Windows 95 sources read for this amendment include the [Programmer's Guide to Microsoft Windows 95](https://www.bitsavers.org/pdf/microsoft/windows_95/Programmers_Guide_to_Microsoft_Windows_95_1995.pdf), article 1, pages 6-7, the DDK's [module-definition file](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AE1.HTM), [INF install sections](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S23C6.HTM) and [software device installation](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AD0.HTM), and Microsoft KB Q180578. The DDK 4.00 disc archive and SHA-256 are in `docs/references/README.md`, "NDIS". The [Windows 95 reading](../testing/winmm95.md) identifies the Win16 ABI, INF and VMM files and records their hashes. The [Windows 3.0 DDK Virtual Device Adaptation Guide](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/), sections 19.3 and 19.6.3, documents the selector and page services used to specify the proposed validation.
 
-No build, host test, emulator or real-machine reading was run for this record. The NT 3.1 MIDI slot behavior, the Windows 95 static WDMKIT binding and legacy registration, Win16 callback context and client-exit cleanup, and the end-to-end hosted wave and MIDI paths remain unread in guests.
+No build, host test, emulator or real-machine reading was run during the design review. The NT 3.1 MIDI slot behavior, the Windows 95 static WDMKIT binding and legacy registration, Win16 callback context and client-exit cleanup, and the end-to-end hosted wave and MIDI paths remain unread in guests.
 
 ### What stays
 
@@ -97,7 +97,7 @@ Stage WDMWAV16.DRV and WDMWAV16.INF in the Windows 95 audio payload in `src/inst
 
 ### Windows 95 installation and removal
 
-Desktop Setup stages the MEDIA-class INF beside WDMWAV16.DRV. In Plug and Play mode, after installing the static VxD and restarting as needed, the user opens Control Panel, Add New Hardware, chooses manual selection, selects the multimedia class, and uses Have Disk to select WDMWAV16.INF and the kit's model. This creates one root devnode for `ROOT\WDMWINMM`. Setup writes the instance's `Driver` link to its MEDIA class driver key. HKR in DDInstall refers to that software key under `HKLM\System\CurrentControlSet\Services\Class\MEDIA`. DDInstall.HW would target the hardware key. The proposed Plug and Play section is:
+Desktop Setup stages the MEDIA-class INF beside WDMWAV16.DRV. In Plug and Play mode, after installing the static VxD and restarting as needed, the user opens Control Panel, Add New Hardware, chooses manual selection, selects the multimedia class, and uses Have Disk to select WDMWAV16.INF and the kit's model. This creates one root devnode for `ROOT\WDMWINMM`. Setup writes the instance's `Driver` link to its MEDIA class driver key. HKR in DDInstall refers to that software key under `HKLM\System\CurrentControlSet\Services\Class\MEDIA`. DDInstall.HW targets the hardware key. The Plug and Play section for the guest reading is:
 
 ```ini
 [Version]
@@ -115,6 +115,12 @@ ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
 CopyFiles=WdmWinmm.Copy
 AddReg=WdmWinmm.AddReg
 
+[WdmWinmm.Install.HW]
+AddReg=WdmWinmm.Hardware
+
+[WdmWinmm.Hardware]
+HKR,,DevLoader,,mmdevldr.vxd
+
 [DestinationDirs]
 WdmWinmm.Copy=11
 
@@ -122,7 +128,6 @@ WdmWinmm.Copy=11
 WDMWAV16.DRV
 
 [WdmWinmm.AddReg]
-HKR,,DevLoader,,mmdevldr.vxd
 HKR,Drivers,SubClasses,,"wave,midi"
 HKR,Drivers\wave,Driver,,WDMWAV16.DRV
 HKR,Drivers\midi,Driver,,WDMWAV16.DRV

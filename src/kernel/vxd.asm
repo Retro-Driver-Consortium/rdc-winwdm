@@ -7,6 +7,7 @@ global _WkDescriptor, _WkCodeStart
 extern _WkVxdStart, _WkVxdStop, _WkVxdOpen, _WkVxdClose, _WkVxdQuery
 extern _WkTargetVersion, _WkMatchTarget
 extern _WkRunEvent
+extern _WkAudioPm
 extern _WkVxdStack, _WkVxdDeferred, _WkVxdPci
 %ifdef WK_KIT_LOAD
 extern _WkVxdLoad                  ; test builds only (design record 0029, section 8)
@@ -238,7 +239,10 @@ control_body:
     ret
 
 ; VMM supplies EBP = Client_Reg_Struc. Return the result through client AX.
-; This entry point accepts no addresses or lengths from the caller.
+; Legacy queries and AUDIO_VERSION take no addresses or lengths. Audio
+; 5751h..5758h take a bounded, versioned request at client DS:SI in the
+; System VM. WkAudioPm checks and copies it; no selector or address escapes
+; the synchronous call (design record 0049, section 3).
 pm_api_entry:
     SEH_ENTER
     call pm_api
@@ -254,9 +258,39 @@ pm_api:
     jmp .reply
 .test_pci:
     cmp word [ebp+28], 5743h
-    jne .control
+    jne .test_audio
     call pci_query
     jmp .signature
+.test_audio:
+    movzx eax, word [ebp+28]
+    cmp eax, 5750h
+    jb .control
+    cmp eax, 5758h
+    ja .control
+    test dword [ebp+2ch], 20000h     ; EFLAGS.VM, before reading client DS
+    jnz .audio_denied
+    mov edx, ebx                    ; VMM supplies the calling VM in EBX
+    push edx
+    VMMINT 00010003h                ; Get_Sys_VM_Handle -> EBX
+    pop edx
+    cmp ebx, edx
+    jne .audio_denied
+    push ebx
+    movzx ecx, word [ebp+4]         ; Client_SI
+    push ecx
+    movzx ecx, word [ebp+3ch]       ; Client_DS
+    push ecx
+    movzx eax, word [ebp+28]
+    push eax
+    call _WkAudioPm
+    add esp, 16
+    jmp .reply
+.audio_denied:
+    movzx eax, word [ebp+28]
+    sub eax, 5750h
+    setnz al                       ; VERSION: 0, requests: WK_AUDIO_INVALID
+    movzx eax, al
+    jmp .reply
 .control:
     call _WkVxdQuery
     test eax, eax

@@ -445,6 +445,17 @@ BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
     return TRUE;
 }
 
+ULONG WK_CDECL WkVmmPageCheckLinRange(ULONG page, ULONG count, ULONG flags);
+
+BOOLEAN WkPlatAudioCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
+{
+    ULONG first, count;
+    if (!bytes || address < WK_ARENA_LOW || bytes > WK_ARENA_HIGH ||
+        address > WK_ARENA_HIGH - bytes) return FALSE;
+    count = spanOf((PVOID)address, bytes, &first);
+    return WkVmmPageCheckLinRange(first, count, 0) == count && WkPlatCallerLock(address, bytes, write);
+}
+
 VOID WkPlatCallerUnlock(ULONG_PTR address, ULONG bytes)
 {
     if (bytes) WkPlatUnlockPages((PVOID)address, bytes);
@@ -662,10 +673,16 @@ void WK_CDECL WkStage2Kernel32Initialized(void)
     WkFileKernel32();
 }
 
+BOOLEAN WkAudioAvailable(VOID)
+{
+    return started && WkPlatKind() == WK_PLATFORM_95;
+}
+
 void WK_CDECL WkStage2Exit(void)
 {
     ULONG token;
     if (!started) return;
+    WkAudioShutdown();
     WkPnpShutdown();
     /* Record 0038, section 3.3: masked, the gate closed, then the
      * containment, with no pass between. */

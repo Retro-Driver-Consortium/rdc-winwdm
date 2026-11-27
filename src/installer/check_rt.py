@@ -25,7 +25,7 @@ RUNTIME = {"wkrt32.lib", "wkrt16.lib"}
 
 def norm(path, base):
     path = path.replace("\\", "/")
-    if not posixpath.isabs(path):
+    if not posixpath.isabs(path) and not re.match(r"^[A-Za-z]:/", path):
         path = posixpath.join(base, path)
     return posixpath.normpath(path)
 
@@ -100,7 +100,10 @@ def selftest():
         if got != want:
             print("check_rt selftest case %d: %d faults, want %d" % (i, got, want))
             bad += 1
-    print("check_rt selftest: %d cases, %d failures" % (len(cases), bad))
+    if check("Module: C:\\src\\build\\audio.obj(audio.obj)", "C:/src")[2]:
+        print("check_rt selftest: absolute Windows object in the build")
+        bad += 1
+    print("check_rt selftest: %d cases, %d failures" % (len(cases) + 1, bad))
     return 1 if bad else 0
 
 

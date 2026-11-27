@@ -16,7 +16,7 @@ WPA_PACKAGE = build/WPADET.EXE build/WKWPA.EXE build/WKWPASVC.EXE build/DESKTOP/
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \
     build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
-    $(NDIS_PACKAGE) $(WPA_PACKAGE)
+    build/WIN95/WDMWAV16.DRV build/WIN95/WDMWAV16.INF $(NDIS_PACKAGE) $(WPA_PACKAGE)
 	python3 installer/build_gui.py --ndis --wpa
 	mkdir -p build/DESKTOP
 	makensis -V2 -DWITH_NDIS -DWITH_WPA installer/desktop.nsi
@@ -50,17 +50,17 @@ tree-check:
 	python3 -I -B ../scripts/check-text.py
 	python3 -I -B ../scripts/check-lists.py
 	python3 -I -B ../scripts/check-kits.py
-NE_LE_IMAGES = build/W16CHECK.EXE build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
+NE_LE_IMAGES = build/W16CHECK.EXE build/WIN95/WDMWAV16.DRV build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
     $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKW120.VXD \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/W16CHECK.EXE \
     build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKNDIS.SYS build/W120/WKW120.SYS build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/WAVETEST.EXE build/KITCHK.EXE
+    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
 	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
-	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE
+	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE build/WIN95/WDMWAV16.DRV
 check-imports:
 	@images="$(wildcard $(NE_LE_IMAGES))"; missing="$(filter-out $(wildcard $(NE_LE_IMAGES)),$(NE_LE_IMAGES))"; \
 	if [ -n "$$missing" ]; then echo "check-imports: not built, not read: $$missing"; fi; \

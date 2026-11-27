@@ -1,0 +1,15 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+LIBRARY WDMWAV16
+EXETYPE WINDOWS
+PROTMODE
+CODE FIXED PRELOAD
+DATA FIXED SINGLE PRELOAD
+HEAPSIZE 2048
+EXPORTS
+    WEP          @1
+    DriverProc   @2
+    wodMessage   @3
+    widMessage   @4
+    modMessage   @5
+    midMessage   @6

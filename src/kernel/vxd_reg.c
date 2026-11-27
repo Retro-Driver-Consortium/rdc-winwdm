@@ -606,6 +606,23 @@ NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handl
     return handleOf(key, root, "", subkey ? subkey : "", handle);
 }
 
+BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes)
+{
+    WK_HKEY key;
+    ULONG type, size, i;
+    PUCHAR data;
+    BOOLEAN copied = FALSE;
+    if (!bytes || !keyOfHandle(handle, &key) ||
+        !NT_SUCCESS(readValue(key, name, &type, &data, &size))) return FALSE;
+    if (type == REG_SZ && size && data[0]) {
+        for (i = 0; i < size && i + 1 < bytes && data[i]; ++i) out[i] = (CHAR)data[i];
+        out[i] = 0;
+        copied = TRUE;
+    }
+    WkPoolFree(data);
+    return copied;
+}
+
 static PVOID regObject(HANDLE handle)
 {
     WK_KEY *key = recordOfHandle(handle);

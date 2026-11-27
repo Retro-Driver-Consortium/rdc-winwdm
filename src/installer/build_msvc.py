@@ -902,7 +902,7 @@ class Build:
         w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib', 'hal.lib')]
         self.link('WKNWPAP.SYS', objs, w2k)
 
-    VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
+    VMM1 = [('vxd_io', 'kernel/vxd_io.c'), ('vxd_audio', 'kernel/vxd_audio.c'), ('vxd_control', 'kernel/control.c'), ('vxd_queue', 'kernel/queue.c'),
             ('vxd_csq', 'kernel/csq.c'), ('vxd_remove_lock', 'kernel/remove_lock.c'), ('vxd_irp', 'kernel/irp.c'),
             ('vxd_resident', 'kernel/resident.c'), ('vxd_worker', 'kernel/vxd_worker.c'),
             ('vxd_loader', 'kernel/vxd_loader.c'), ('vxd_pci_device', 'kernel/pci_device.c'),

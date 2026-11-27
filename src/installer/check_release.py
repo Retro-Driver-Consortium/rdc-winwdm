@@ -36,12 +36,15 @@ def check(ok, what):
 def stub(edition, name, subsystem=None):
     """A file with the headers check_media.py reads for NAME of EDITION."""
     data = bytearray(1024)
-    if edition == "WIN3":
+    if edition in ("WIN3", "WIN95"):
         data[0x3c:0x40] = struct.pack("<I", 0x80)
         kind = b"LE" if name.endswith(".386") else b"NE"
         data[0x80:0x82] = kind
         if kind == b"NE":
-            data[0x80 + 62:0x80 + 64] = bytes((0, 3))
+            data[0x80 + 62:0x80 + 64] = bytes((0, 4 if edition == "WIN95" else 3))
+        if edition == "WIN95":
+            data[:2] = b"MZ"
+            data[0x80 + 13] = 0x80
         return bytes(data)
     data[0x3c:0x40] = struct.pack("<I", 0x80)
     data[0x80:0x84] = b"PE\0\0"
@@ -97,6 +100,8 @@ def build_tree(root, leave_out=None):
         put(relative, b"fake")
     for name, subsystem in (("WDMHOST.SYS", 1), ("HOSTCTL.EXE", 3), ("WDMWAVE.DLL", 2), ("WAVETEST.EXE", 3), ("STREAM.SYS", 1)):
         put(name, stub("NT3", name, subsystem))
+    put("WIN95/WDMWAV16.DRV", stub("WIN95", "WDMWAV16.DRV"))
+    put("WIN95/WDMWAV16.INF", b"fixture")
     return src
 
 
@@ -121,7 +126,11 @@ def selftest():
             check("WINWDM/bin/HOST/STREAM.SYS" in z.namelist(), "the archive holds bin/HOST/STREAM.SYS")
         code, out = run(os.path.join(src, "qa", "check_media.py"), archive)
         check(code == 0, "check_media.py passes over the archive: " + out.strip())
-        check("twenty-four" in out, "check_media.py counts 24 files: " + out.strip())
+        check("twenty-five" in out, "check_media.py counts 25 files: " + out.strip())
+
+        with zipfile.ZipFile(archive) as z:
+            for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
+                check("WINWDM/bin/WIN95/" + name in z.namelist(), "the archive holds " + name)
 
         # The archive without the file is refused.
         broken = os.path.join(root, "out", "broken.zip")
@@ -152,6 +161,15 @@ def selftest():
         code, out = run(os.path.join(src, "qa", "check_media.py"))
         check(code != 0, "check_media.py refuses a build without STREAM.SYS")
 
+    for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
+        path = "WIN95/" + name
+        with tempfile.TemporaryDirectory() as root:
+            src = build_tree(root, leave_out=path)
+            code, out = run(os.path.join(src, "installer", "release.py"))
+            check(code != 0 and name in out, "release.py requires " + name)
+            code, out = run(os.path.join(src, "qa", "check_media.py"))
+            check(code != 0 and name in out, "check_media.py requires " + name)
+
     # The Explorer installer's script.
     text = open(os.path.join(SRC, "installer", "desktop.nsi"), "rb").read().decode("ascii").replace("\r\n", "\n")
     lines = text.split("\n")
@@ -175,7 +193,7 @@ def selftest():
     if failures:
         print("FAIL: %d of the checks failed" % len(failures))
         return 1
-    print("PASS: release staging, the media check and the installer script place STREAM.SYS.")
+    print("PASS: release staging and media checks cover STREAM.SYS and the Windows 95 audio pair.")
     return 0
 
 
