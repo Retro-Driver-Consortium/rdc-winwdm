@@ -108,8 +108,22 @@ worker parked, a queued replug with the same device ID and shutdown with
 an appy callback still queued. This was a Windows host run using fibers
 in place of the test's POSIX contexts and separate invocations in place of
 fork. The main lifecycle path passed 962 checks and both new isolated
-scenarios passed. Six existing isolated scenarios timed out in the ported
-harness. Two of those also timed out on the unchanged tree. Forty-nine
-other host suites ran successfully with native Windows GCC. The standard
-`make check` runner was unavailable in the sandbox.
-The Windows 95 OSR2 network and UHCI serial guest readings are still owed.
+scenarios passed. The initial run timed out in six existing isolated
+scenarios. Two also timed out in the initial comparison with the
+unchanged tree (`eb540d4`), `shutdownStacks` and `shutdownBusy`. The four
+initially run only against the changed tree were `shutdownTelling`,
+`shutdownDuringApm`, `shutdownStartDuring` and `shutdownMajorLateCase`.
+Forty-nine other host suites ran successfully with native Windows GCC.
+
+The follow-up MSVC 6.0 build and all nine VMM import checks passed, along
+with check-text and check-lists. The Windows fiber harness passed the 962
+main-path checks and all six isolated unplug scenarios, including
+persistent removal failure, expired callbacks, a recycled parent devnode
+and overlap with gateway removal. The six shutdown scenarios were also
+run from an earlier fixture point, with the same controller setup and
+per-case reset as the forked tests. All six passed on both the unchanged
+tree and the follow-up tree, as did `shutdownAtCheckpoint`. The original
+Windows harness timeouts were separate from the shutdown assertions.
+The standard `make check` could not start under MSYS2 or WSL because of
+sandbox access errors. The guest readings in record 0004, section 3.9.1,
+are still owed.

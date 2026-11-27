@@ -120,29 +120,54 @@ reading stopped at the same stage of unplug and displayed fatal exception
 When BusRelations loses a child, the PnP thread keeps the WDM removal and
 target notifications on its own stack, children first. It marks each child
 removed before asking for native removal and keeps its node, PDO reference
-and IDs until the native call completes. The PnP thread waits on a WINWDM
-event. The existing VMM global event submits the work to
-`CM_Call_At_Appy_Time` after a scheduler pass has returned, as the Windows
-95 DDK's PNP.DOC requires appy time for a VxD broadcasting device changes
-(see record 0029, section 3.6). An inline appy callback can therefore run
-outside the pass. Reenumeration caused by the disconnect goes through the
-same handoff, including enumerator registration. Native NDIS teardown can
-run scheduler-dependent work while the PnP thread remains parked.
-A failed global-event allocation, a refused appy submission or delivery
-during another active pass is retried after a scheduler delay. Native
-removal is retried on failure until it succeeds, the devnode is gone or
-shutdown begins. These retries park the PnP thread while the rest of the
-scheduler can run.
+and IDs through the handoff. The PnP thread waits on a WINWDM event. The
+existing VMM global event submits the work to `CM_Call_At_Appy_Time`
+after a scheduler pass has returned, so even inline delivery is outside
+the pass. The Windows 95 DDK's PNP.DOC describes
+`CONFIGMG_Call_At_Appy_Time` as asynchronous, callable at interrupt time
+and reentrant. This covers submission from a global-event callback outside
+the pass. The callback tells CONFIGMG it is appy time. See PNP.DOC,
+"Processing System Broadcasts from a VxD", for the shell broadcast's
+application-time requirement and the periods when appy events are not
+processed. PNP.DOC describes `CONFIGMG_Reenumerate_DevNode` as asynchronous
+and reentrant, and `CONFIGMG_Remove_SubTree` may report `CR_NOT_SYSTEM_VM`.
+For removal the Windows 95 DDK's INC32/CONFIGMG.H defines
+`CM_REMOVE_UI_NOT_OK` (1) in `CM_REMOVE_BITS`, although PNP.DOC's removal
+entry says to pass zero. The code uses the header's no-UI flag, as the
+gateway does (record 0029, section 3.6). Record 0029's reading 6 gives
+Windows 95 OSR2 evidence for gateway query and removal, with separate
+retail evidence of the fault in the Win32 caller's context.
 
-The old child is retired before creating replacements from the same
+Disconnect reenumeration and enumerator registration use the same handoff.
+Each request gets at most three attempts, up to one second per submission
+and delivery, with 20 ms between attempts. A failed global-event allocation,
+a refused submission, missing delivery, delivery during a pass or a failed
+CONFIGMG call consumes an attempt. Success or an absent or invalid handle
+ends the request. Each attempt has its own callback reference so stale
+deliveries cannot enter CONFIGMG, finish a later attempt or signal its
+worker. A callback already executing keeps the record until it returns.
+On exhaustion WINWDM logs the last CONFIGRET or the delivery timeout and
+releases the worker. For removal the WDM teardown finishes and the old
+native handle is forgotten even if CONFIGMG kept the devnode. On
+reenumeration failure the parent stays started for later bus work.
+
+The old WDM child is retired before creating replacements from the same
 relations result. A repeated relations request queues behind the parked
 worker. CONFIGMG re-entry for the removed node succeeds without dispatching
-another removal. If CONFIGMG retires that devnode before delivery, the
-callback skips it. Before calling CONFIGMG the callback checks the device ID
-of the handle it was given. Synchronous requests for other nodes are
-refused while the worker is parked, so a native callback cannot wait on the worker awaiting
-its return. A synchronous request already waiting for the worker can
-withdraw once the worker parks. For an orderly CONFIG_REMOVE initiated by
+another removal. At delivery the callback requires the same nonzero
+devnode and device ID, a removed node for removal, and a started node for
+reenumeration. Removal skips a handle already assigned to a live WINWDM
+node. Synchronous requests for other nodes are refused while the worker is
+parked, so a native callback cannot wait on the worker awaiting its return.
+A synchronous request already waiting for the worker can withdraw once the
+worker parks. A gateway removal already queued owns submission priority.
+If the PnP worker parks meanwhile, its appy callback returns
+`CR_REMOVE_VETOED` and wakes the caller. A gateway removal arriving after
+the worker parks gets `STATUS_DEVICE_BUSY`. Native retries can run after
+the gateway releases ownership. Expired callbacks may still be delivered
+while other callbacks are queued and are ignored by reference.
+
+For an orderly CONFIG_REMOVE initiated by
 CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
 stacks. The Windows 95 DDK INC32/CONFIGMG.H describes CONFIG_REMOVE as a
 notification for each node up the branch. CONFIGMG's synchronous callback
@@ -158,11 +183,22 @@ handoff when hosting through WINWDM's CONFIGMG backend, where the scheduler
 dependency is the same. Their native NTKERN path is outside this backend.
 Windows 3.x uses the in-process tree, with no native call to defer.
 
-The host PnP life test will model deferred appy execution, queue refusal,
-callback re-entry, scheduler progress with the worker parked, a queued
-replug and shutdown before callback delivery. Guest confirmation is a
-Windows 95 OSR2 unplug/replug reading with network traffic and, separately,
-UHCI serial I/O resuming after the new device is started.
+The host PnP life test models deferred delivery, refusal, expiry and late
+delivery, persistent CONFIGRETs, retired or recycled handles, overlap with
+gateway removal, callback re-entry, scheduler progress with the worker
+parked, same-ID replug and shutdown before delivery.
+
+Guest confirmation is owed on Windows 95 OSR2 and retail, and on Windows
+98 and Me when exercising the WINWDM CONFIGMG backend. The trace must
+show the global event submit after the scheduler pass returns, delivery
+of the live appy reference, successful child-first native removal without
+UI while scheduler work progresses, and the callback return followed by
+parent reenumeration and a fresh devnode and stack start on replug. Also
+exercise a gateway request overlapping the parked worker and delayed appy
+delivery to confirm that accepted callbacks preserve their references and
+the caller and worker resume. On OSR2 confirm network traffic resumes
+after replug and, separately, that UHCI serial I/O resumes. Host model
+results do not establish these guest contexts.
 
 ### 3.10 Power and shutdown
 
