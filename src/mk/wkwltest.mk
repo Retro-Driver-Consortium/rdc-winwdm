@@ -6,7 +6,7 @@
 CHECK_TESTS += build/wkwlpure_test
 # check-imports (run by check) holds the image to its list and to the
 # export catalogs its systems line names, once build_msvc.py has made it.
-NE_LE_IMAGES += build/WKWLTEST.SYS
+NE_LE_IMAGES += build/WKWLTEST.SYS build/ndis51/WKWLTEST.SYS
 build/wkwlpure_test: qa/wkwltest/wkwlpure_test.c qa/wkwltest/wkwlpure.c qa/wkwltest/wkwlpure.h qa/wkwltest/wkwlwire.h mk/wkwltest.mk | build
 	$(CC) -std=gnu99 -O2 -Wall -Wextra -Werror $(filter %.c,$^) -o $@
 
