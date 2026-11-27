@@ -31,8 +31,9 @@ The request's locking, the retry of nodes with no driver, the wait's loop and th
 
 `build_msvc.py host` built `WDMHOST.SYS` from the working tree based on
 `b3219d779f709ba27d77feda03d608dcca2b6a02` with MSVC 6.0, the Windows
-2000 DDK headers and NT 4.0 DDK libraries. The image is 245,760 bytes,
-SHA-256 `5e76c9ec865ee7009fc1efd7ded85c3929309e23f08750278ef4086ba1895a77`.
+2000 DDK headers and NT 4.0 DDK libraries. The built changes are in
+rdc-winwdm commit `73e99b3`. The image is 245,760 bytes, SHA-256
+`5e76c9ec865ee7009fc1efd7ded85c3929309e23f08750278ef4086ba1895a77`.
 The import check passed for the image (107 imports, 88 reader self-tests).
 The linker repeated the LNK4078 warning for multiple .data section attributes.
 
@@ -86,14 +87,21 @@ counted as a boot. STOP codes were read from the guest screen.
 | EHCI | 5/5 | 5/5 | 529-2,039 and 672-895 |
 | xHCI | 5/5 | 5/5 | 0 in all ten |
 
-All 30 USB starts selected the 25,000 ms wait and exited on storage
-arrival, with no bugchecks, USB timeouts or ordinary tree exits. The
-UHCI and EHCI traces print the LUN line before the storage-start exit.
-The local xHCI debug-port captures show the storage function's successful
-start before the wait. Both sets show the storage-start latch read at
-0 ms and the buffered LUN line printed afterward in the same boot. The
-captures establish the order of those messages. A separate direct LUN
-line that times the probe itself was unavailable on xHCI.
+All 30 USB starts booted with the 25,000 ms preset and no bugchecks,
+USB timeouts or ordinary tree exits. UHCI and EHCI exercised delayed
+arrival, with the LUN line printed before the storage-start exit.
+All ten xHCI starts booted with storage already started when the wait
+began, showing that the new wait still allows xHCI to boot in the
+no-delay case. The local debug-port captures show the successful storage
+start before the wait. Both sets show the wait exit at 0 ms and the
+buffered LUN line printed afterward in the same boot. A separate direct
+LUN marker that times the probe itself was unavailable on xHCI.
+
+Both xHCI queue jobs reported `pass=False` on all five starts and
+exited with status 1 because their check required the LUN line before
+the wait exit. The pass flags were re-judged offline for the no-delay
+case using the serial `READY 1` marker, the 0 ms wait exit and the
+buffered LUN line in the same boot.
 
 The old UHCI control used the earlier `WDMHOST.SYS` (SHA-256
 `e0008b37892dd161346e7091e4513581d42f10ff360a042b94510be26e2d4af6`)

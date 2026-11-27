@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its questions (section 7) are roadmap questions 378 to 382: 378 to 381 each decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice, and recorded as delegated; 382 lists the names, drafts for the maintainers.
+**Status:** section 4.1 agreed as recorded below. The rest is proposed pending independent review (`AGENTS.md`, "How work is done"). Its questions (section 7) are roadmap questions 378 to 382: 378 to 381 each decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice, and recorded as delegated; 382 lists the names, drafts for the maintainers.
 
 ## 1. What this record is
 
@@ -31,10 +31,16 @@ rdc-usb-windows's task 19.5 puts NT 3.1 to 4.0 on a USB disk through text-mode S
 
 ### 4.1. Waiting for a USB boot disk
 
-**Status:** proposed. The USB boot disk wait has been read in NT 4.0
-emulator cold starts with UHCI, EHCI and xHCI, and the IDE control passed
-(`docs/testing/host-at-system-start.md`). The missing-disk timeout is
-still owed. Agreement requires an independent review.
+**Status:** agreed under the maintainers' blanket decision (roadmap
+question 11), an independent review before merge agreeing with the USB
+disk wait design once its hosted-controller scope and USB ID predicate
+were clarified. The review found no blocking defect.
+
+NT 4.0 emulator cold starts exercised delayed storage arrival on UHCI
+and EHCI. All ten xHCI starts booted with storage already started when
+the wait began, covering the no-delay case, and both IDE control starts
+booted with the ordinary tree wait (`docs/testing/host-at-system-start.md`).
+The missing-disk timeout is owed under task 4.6-R.
 
 - In the NT 4.0 UHCI cold-start readings, two waits ended on quiet at 4,636 and 4,113 ms after a connected port reset successfully. Neither trace had a USB address, child, or SCSI LUN before STOP 0x7B. A passing start logged the LUN before the 4,799 ms quiet exit. The host's PnP counters cannot see the controller work between reset and reporting the child.
 - The installer or boot provider for a system whose NT volume is on hosted USB storage sets `BootDiskWaitMs` (REG_DWORD) in the host's service key. Set it only when a driver hosted by WDMHOST owns the boot disk's controller. Leave it unset for a WINUSB-owned controller: the WINUSB bridge starts after the initial wait, so storage on that controller cannot satisfy it. Recommended value and maximum are 25,000 ms, leaving room under the native provider's separate 30 s wait. Missing, mistyped or zero selects the existing quiet-and-total policy. The provider can carry images on a system booting from IDE or SCSI, so its presence alone says nothing about the NT volume. The generic text-mode Setup and disk-on-IDE presets retain `BootQuietMs` 4,000 and `BootWaitMs` 10,000, as recorded in rdc-usb-windows, record 0068, question 1930 (see the source list below).
