@@ -411,6 +411,14 @@ def supplement2000_source(text):
     done_at = tail.find('w120_clean_done:')
     if done_at < 0 or unmark not in tail[done_at:] or 'StrCmp $Wdm120Held "1"' not in tail[done_at:]:
         faults.append("setup's cleanup does not give back the kit's mark after the files")
+    # The cleanup's removal of the record: its value first, checked alone,
+    # then its count, so that a failure leaves the record whole.
+    order = ['w120_clean_record:', 'ClearErrors', 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"']
+    cleaned_all = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
+    at_rec = [k for k in range(len(cleaned_all)) if cleaned_all[k:k + 3] == order]
+    if not at_rec or len(cleaned_all) < at_rec[0] + 5 or not re.fullmatch(r'IfErrors \w+', cleaned_all[at_rec[0] + 3]) or \
+            cleaned_all[at_rec[0] + 4] != 'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"':
+        faults.append("setup's cleanup does not remove the record's value, checked, before its count")
     # Each of setup's deletes of the key checked, so that a mark left is told.
     cleaned = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
     for where in (setup, cleaned):

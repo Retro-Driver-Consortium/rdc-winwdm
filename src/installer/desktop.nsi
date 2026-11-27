@@ -814,10 +814,19 @@ Function Wdm120Cleanup
   RMDir "$SYSDIR\WKW120"
   IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept
   w120_clean_record:
+  ; The record's value first, checked alone, then its count: a record that
+  ; cannot be removed stays whole, its count with it, and removing the kit
+  ; reads it and finds the files gone; a count left without the record names
+  ; nothing (HOSTCTL wdm120 placed answers no record).
+  ClearErrors
   DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+  IfErrors w120_clean_record_kept
   DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
   StrCpy $Wdm120Placed ""
   Goto w120_clean_done
+  w120_clean_record_kept:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The kit's record of the WDM 1.20 supplement could not be removed. It is kept whole, and removing the kit takes it away." /SD IDOK
+    Goto w120_clean_done
   w120_clean_kept:
     ; The record kept names the files the run still owns: the count is set
     ; to the files actually moved, the claim of a move that failed taken

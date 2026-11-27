@@ -293,6 +293,13 @@ class Supplement2000(unittest.TestCase):
             self.assertIn(old, text)
             self.assertIn("the uninstaller does not remove and check the record once the stubs are gone",
                           cn.supplement2000_source(text.replace(old, new, 1)))
+        # The cleanup's record: its count removed first, or the value unchecked.
+        for old, new in (('  IfErrors w120_clean_record_kept\n', ''),
+                         ('  ClearErrors\n  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n  IfErrors w120_clean_record_kept\n  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n',
+                          '  ClearErrors\n  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n  IfErrors w120_clean_record_kept\n')):
+            self.assertIn(old, text)
+            self.assertIn("setup's cleanup does not remove the record's value, checked, before its count",
+                          cn.supplement2000_source(text.replace(old, new, 1)))
         # Setup's look for the three files before its hold.
         look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'
         self.assertIn(look, text)
