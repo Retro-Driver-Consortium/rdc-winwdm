@@ -329,7 +329,7 @@ static ULONG NTAPI keGetCurrentProcessorNumber(VOID)
 #endif
 }
 
-typedef struct { KAFFINITY mask; } WH_ARRIVE;
+typedef struct { KAFFINITY mask; ULONG last; } WH_ARRIVE;   /* last: the processor the latest look found */
 /* One look (section 3.2): the number read at DISPATCH_LEVEL, where the
  * thread cannot move between the read and the test, then back to
  * PASSIVE_LEVEL before any wait. */
@@ -341,6 +341,7 @@ static int arriveLook(void *context)
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     number = keGetCurrentProcessorNumber();
     KeLowerIrql(old);
+    ((WH_ARRIVE *)context)->last = number;
     return number < 32 && (m >> number) & 1;
 }
 static void arriveWait(void *context)
@@ -374,8 +375,9 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
     {
         WH_ARRIVE arrive;
         arrive.mask = m;
+        arrive.last = 0;
         if (!WhAffinityArrive(arriveLook, arriveWait, &arrive, &waits))
-            WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits\n", m, waits);
+            WhLog("host: KeSetSystemAffinityThread did not arrive on mask %x after %u waits, on processor %u\n", m, waits, arrive.last);
     }
 }
 

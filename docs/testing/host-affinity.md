@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0045, section 5; questions 530 to 535. Host only: no guest reading has been taken; the guest readings are task 4.8-R (`docs/roadmap.md`; design record 0045, section 5).
+Design record 0045, section 5; questions 530 to 537. Host only: no guest reading has been taken; the guest readings are task 4.8-R (`docs/roadmap.md`; design record 0045, section 5).
 
 ## The pure pieces
 
@@ -27,4 +27,4 @@ Design record 0045, section 5; questions 530 to 535. Host only: no guest reading
 
 ## Not read
 
-No guest reading has been taken: nothing of this ran under the host in a guest. The guest readings are task 4.8-R (design record 0045, section 5): rdc-usb-windows's `rdcuxhci.sys` in interrupt mode 4 with the new msi4nt under the host on NT 4.0 `halapic.dll` with one processor and `halmps.dll` with two, and its refusal on `hal.dll`; NT 3.51 and NT 3.5 on an APIC-mode HAL only if such a system starts on QEMU.
+No guest reading has been taken: nothing of this ran under the host in a guest. The guest readings are task 4.8-R (design record 0045, section 5): rdc-usb-windows's `rdcuxhci.sys` in interrupt mode 4 with the new msi4nt under the host on NT 4.0 `halapic.dll` with one processor and `halmps.dll` with two; through msi4nt's PIC-mode path (its record 13) with both words given on NT 4.0 `hal.dll` and on NT 3.1, NT 3.5 and NT 3.51 on Standard PC, with the controller's line private, sustained counted deliveries, the recovery after an earlier level-sensitive connect and the refusals of that record's section 5; the refusal on `hal.dll` only under a host without the PIC word; NT 3.51 and NT 3.5 on an APIC-mode HAL only if such a system starts on QEMU.
