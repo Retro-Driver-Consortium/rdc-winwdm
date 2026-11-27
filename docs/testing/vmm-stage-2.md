@@ -118,8 +118,8 @@ Forty-nine other host suites ran successfully with native Windows GCC.
 The follow-up MSVC 6.0 build and all nine VMM import checks passed, along
 with check-text and check-lists. The Windows fiber harness passed the 962
 main-path checks and all six isolated unplug scenarios, including
-persistent removal failure, expired callbacks, a recycled parent devnode
-and overlap with gateway removal. The six shutdown scenarios were also
+persistent removal failure, expired callbacks, a changed parent devnode
+ID and overlap with gateway removal. The six shutdown scenarios were also
 run from an earlier fixture point, with the same controller setup and
 per-case reset as the forked tests. All six passed on both the unchanged
 tree and the follow-up tree, as did `shutdownAtCheckpoint`. The original
@@ -127,3 +127,25 @@ Windows harness timeouts were separate from the shutdown assertions.
 The standard `make check` could not start under MSYS2 or WSL because of
 sandbox access errors. The guest readings in record 0004, section 3.9.1,
 are still owed.
+
+With a single appy slot, the MSVC 6.0 VMM rebuild and self-tests passed,
+as did the import checks on all nine images, the VMM entry check,
+check-text and check-lists. The Windows fiber harness passed 970
+main-path checks and nine isolated unplug cases. They covered refusal and inline
+delivery, delivery inside a pass, removal that failed three times before
+succeeding, delivery held for more than four simulated seconds, and
+same-ID replug while the old devnode still existed. The model returned
+CR_ALREADY_SUCH_DEVNODE, checked that the old CONFIG_START failed, and
+started the replacement after native removal. It also checked shutdown
+before delivery and during native removal, a changed parent ID, a same-ID handle recycled
+to a live node, the in-process Windows 3.x branch, and gateway overlap.
+All seven existing isolated shutdown cases passed in the fiber harness
+from the earlier fixture point. The standalone PnP model passed 56
+checks. The standard POSIX lifecycle binary
+could not be run because MSYS2 make could not create its signal pipe
+and WSL denied access.
+
+The guest readings are still owed. In the delayed-appy case, leave the
+device installation wizard open beyond three seconds, unplug and replug
+the same device, and verify that closing the wizard lets appy remove
+the retired devnode and lets the replacement start.
