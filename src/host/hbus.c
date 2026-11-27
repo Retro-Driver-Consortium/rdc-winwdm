@@ -1446,7 +1446,9 @@ NTSTATUS WhNodeRemove(ULONG number)
             if (n == root) break;
             if (subtreeOpen(n)) continue;
             if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
-            if (n->State != WH_NODE_REMOVED) removeOne(n);
+            if (n->State != WH_NODE_REMOVED ||
+                WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])))
+                removeOne(n);
             forget(n);                         /* its parent's driver deletes it with the parent */
         }
         if (subtreeOpen(root)) holdBelow(root, subtreeOpen(root), WH_NODE_REMOVED);

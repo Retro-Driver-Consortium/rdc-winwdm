@@ -62,7 +62,7 @@ typedef struct {
 } WH_UNLOAD_BLOCKERS;
 
 /* Zero initialization describes a new, successfully loaded image. The
- * entry-failure path must not enter this policy. Admission precedes the
+ * entry-failure path must not admit devices. Admission precedes the
  * actual AddDevice call so it cannot race past an unload claim. */
 static __inline int WhUnloadAddBegin(WH_UNLOAD *s, WH_UNLOAD_DEVICE *d)
 {
@@ -160,8 +160,8 @@ static __inline int WhUnloadClaim(WH_UNLOAD *s, int hasUnload,
     return 1;
 }
 
-/* The service record survives the mapping. Mapping and entry failures
- * leave it available for a later request with fresh state. */
+/* The service record survives the mapping. Only an unmapped service can
+ * begin a new generation. */
 static __inline int WhUnloadReloadBegin(WH_UNLOAD *s)
 {
     if (s->Phase != WH_UNLOAD_UNMAPPED) return 0;
@@ -175,6 +175,19 @@ static __inline void WhUnloadReloadEnd(WH_UNLOAD *s, int entered)
     s->Phase = entered ? WH_UNLOAD_LOADED : WH_UNLOAD_UNMAPPED;
     s->Devices = s->Adding = s->Removing = 0;
     s->Removed = 0;
+}
+
+/* A failed entry can still have outstanding references. Only a clear
+ * snapshot under the owner lock permits detaching the image for cleanup. */
+static __inline int WhUnloadReloadFailed(WH_UNLOAD *s, const WH_UNLOAD_BLOCKERS *b)
+{
+    if (s->Phase != WH_UNLOAD_RELOADING) return 0;
+    if (!b->RundownKnown || b->DeviceObjects || b->PendingIrps || b->Work || b->Retained) {
+        s->Phase = WH_UNLOAD_RESIDENT;
+        return 0;
+    }
+    WhUnloadReloadEnd(s, 0);
+    return 1;
 }
 
 typedef struct {

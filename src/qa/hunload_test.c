@@ -245,14 +245,41 @@ static void failedReloadEntry(void)
     WH_UNLOAD s = { WH_UNLOAD_UNMAPPED, 0, 0, 0, 0 };
     WH_UNLOAD_DEVICE d = { 0 };
     CHECK(WhUnloadReloadBegin(&s));
-    /* Mapping succeeded and DriverEntry was called, but entry failed. */
-    CHECK(s.Phase == WH_UNLOAD_RELOADING);
-    WhUnloadReloadEnd(&s, 0);
+    CHECK(WhUnloadReloadFailed(&s, &clear));
     CHECK(s.Phase == WH_UNLOAD_UNMAPPED && !s.Devices && !s.Removed);
     CHECK(!WhUnloadAddBegin(&s, &d));
     CHECK(WhUnloadReloadBegin(&s));
     WhUnloadReloadEnd(&s, 1);
     added(&s, &d);
+}
+
+static void retainedAfterFailedReloadEntry(void)
+{
+    unsigned int i;
+    for (i = 0; i < 7; ++i) {
+        WH_UNLOAD s = { WH_UNLOAD_UNMAPPED, 0, 0, 0, 0 };
+        WH_UNLOAD_DEVICE d = { 0 };
+        WH_UNLOAD_RUNDOWN r = { 0 };
+        WH_UNLOAD_BLOCKERS b = clear;
+        switch (i) {
+        case 0: r.DeviceObjects = 1; break;
+        case 1: r.PendingIrps = 1; break;
+        case 2: r.Work = 1; break;
+        case 3: r.ReferencesUnknown = 1; break;
+        case 4: r.IrpsUnknown = 1; break;
+        case 5: r.WorkUnknown = 1; break;
+        default: b.Retained = 1; break;
+        }
+        WhUnloadSnapshot(&r, &b);
+        CHECK(WhUnloadReloadBegin(&s));
+        CHECK(!WhUnloadReloadFailed(&s, &b));
+        CHECK(s.Phase == WH_UNLOAD_RESIDENT);
+        WhUnloadReloadEnd(&s, 0);             /* caller's failure fallback */
+        CHECK(!WhUnloadReloadFailed(&s, &clear));
+        CHECK(s.Phase == WH_UNLOAD_RESIDENT);
+        CHECK(!WhUnloadReloadBegin(&s));
+        CHECK(!WhUnloadAddBegin(&s, &d));
+    }
 }
 
 typedef struct {
@@ -418,6 +445,7 @@ int main(void)
     failedAddition(); reload(); racedAddition(); overflow();
     removalAndRundown(); retainedAfterCallback();
     removedNodeWithLiveMembership(); failedReloadEntry();
+    retainedAfterFailedReloadEntry();
     printf("hunload_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

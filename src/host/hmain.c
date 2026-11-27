@@ -273,6 +273,7 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     KIRQL old;
     NTSTATUS status;
     BOOLEAN entered;
+    WH_MODULE *retired = NULL;
     imagePath(path, 300, value);
     RtlInitUnicodeString(&image, path);
     baseName(name, value);
@@ -312,20 +313,31 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     status = entry(driver->Object, &driver->RegistryPath);
     WhLog("host: %S DriverEntry -> %x\n", driver->Service, status);
     entered = (BOOLEAN)NT_SUCCESS(status);
-    if (!first && !entered) {
-        WhDestroyDriver(driver);
-        WhRetireModule(driver->Image);
-        driver->Image = NULL;
-    }
     KeAcquireSpinLock(&WhGlobalLock, &old);
     driver->Status = status;
     if (!first) {
-        if (entered) driver->Image->Loading = FALSE;
-        WhUnloadReloadEnd(&driver->Unload, entered);
+        if (entered) {
+            driver->Image->Loading = FALSE;
+            WhUnloadReloadEnd(&driver->Unload, TRUE);
+        } else {
+            WH_UNLOAD_BLOCKERS b = { 0 };
+            WhUnloadSnapshot(&driver->Rundown, &b);
+            b.DeviceObjects = b.DeviceObjects || driver->Object->DeviceObject != NULL;
+            b.Retained = driver->Extensions != NULL || driver->InboundAttachment ||
+                driver->Image->Pinned;
+            if (WhUnloadReloadFailed(&driver->Unload, &b)) {
+                retired = driver->Image;
+                driver->Image = NULL;
+            }
+        }
     }
     if (entered) driver->CanAdd = driver->Object->DriverExtension->AddDevice != NULL;
     driver->Ready = entered;
     KeReleaseSpinLock(&WhGlobalLock, old);
+    if (retired) {
+        WhDestroyDriver(driver);
+        WhRetireModule(retired);
+    }
     return status;
 }
 

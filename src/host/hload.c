@@ -1046,8 +1046,8 @@ NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
     return loadImage(path, name, out, FALSE);
 }
 
-/* Reserve the name while DriverEntry runs, so failure can discard the
- * generation without a consumer retaining an export from it. */
+/* Reserve the name and keep exports private until DriverEntry succeeds.
+ * A failed entry can leave the reservation and mapping resident. */
 NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
 {
     return loadImage(path, name, out, TRUE);
