@@ -83,8 +83,8 @@ static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
     return HC_PLACED_BASE + (int)count->value;
 }
 
-/* The kit's mark for its WDM 1.20 stubs, the key Wdm120Busy under the
- * kit's key, held by the uninstaller from before its scan for an adopted
+/* The kit's mark for its WDM 1.20 stubs, the key Software\WdmKit\Wdm120Busy
+ * in HKEY_LOCAL_MACHINE, outside the kit's key, held by the uninstaller from before its scan for an adopted
  * driver until the stubs are deleted, and by HOSTCTL wdm120 adopt through
  * its checks and its write: one of them at a time. Its take, from the
  * create of the key: 0 when this call made it (the caller holds the mark),

@@ -24,9 +24,9 @@ Var Wdm120Count
 Var Wdm120Held
 ; How to clear a mark left by a setup, removal, adoption or release that was
 ; cut off.
-!define W120STALE "If none is running, delete the key Wdm120Busy under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then try again."
+!define W120STALE "If none is running, delete the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy with the registry editor, then try again."
 ; Told when setup cannot take its mark away.
-!define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key Wdm120Busy under HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
+!define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -78,6 +78,10 @@ Page custom TargetPage TargetLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
+; The kit's mark for the WDM 1.20 stubs on Windows 2000 (HOSTCTL wdm120
+; mark), outside the kit's key, so that the uninstaller can remove that key
+; and the record in it while it still holds the mark.
+!define W120MARK "Software\WdmKit\Wdm120Busy"
 !define VXD "System\CurrentControlSet\Services\VxD\WDMKIT"
 ; The WDM 1.20 supplement's static VxD on Windows 98 and Me (design record
 ; 0039, section 5, step 6).
@@ -716,7 +720,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120L.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120U.SYS"
       ClearErrors
-      DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+      DeleteRegKey HKLM "${W120MARK}"
       StrCpy $Wdm120Held ""
       IfErrors 0 +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
@@ -769,7 +773,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
   ; the user told to adopt.
   StrCmp $Wdm120Held "1" 0 w120_done
     ClearErrors
-    DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+    DeleteRegKey HKLM "${W120MARK}"
     StrCpy $Wdm120Held ""
     IfErrors 0 +2
       MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
@@ -832,7 +836,7 @@ Function Wdm120Cleanup
   ; are taken back.
   StrCmp $Wdm120Held "1" 0 w120_clean_end
     ClearErrors
-    DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+    DeleteRegKey HKLM "${W120MARK}"
     StrCpy $Wdm120Held ""
     IfErrors 0 w120_clean_end
       MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
@@ -841,7 +845,7 @@ FunctionEnd
 ; A stopped uninstall gives back the kit's mark it took, never another's.
 Function un.onUninstFailed
   StrCmp $Wdm120Held "1" 0 +2
-    DeleteRegKey HKLM "${ARP}\Wdm120Busy"
+    DeleteRegKey HKLM "${W120MARK}"
 FunctionEnd
 ; A failed install takes back the NDIS files of the run, when the NDIS
 ; component is built, and the supplement of the run, in every build.
@@ -895,7 +899,7 @@ Section "Uninstall"
     ; read, which NSIS's own reads do not: exit 0 none, 100 + the count of
     ; files moved, anything else (or HOSTCTL failing to start) unsure.
     ; The kit's mark for the stubs, taken first of all and held until the
-    ; kit's key goes, the record and the mark with it: a key that HOSTCTL
+    ; kit's key and the record in it are gone: a key that HOSTCTL
     ; wdm120 mark creates only if it is not there (exit 0), and that setup,
     ; HOSTCTL wdm120 adopt and release take the same way while they work, so
     ; that the record is read, the scan made, the stubs deleted and the
@@ -1091,9 +1095,12 @@ Section "Uninstall"
     DeleteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate"
     wdm120_ini_kept:
   ${EndIf}
-  ; The kit's key, its record and the uninstaller's mark with it.
+  ; The kit's key and its record, and only then the uninstaller's mark.
   DeleteRegKey HKLM "${ARP}"
-  StrCpy $Wdm120Held ""
+  StrCmp $Wdm120Held "1" 0 +4
+    DeleteRegKey HKLM "${W120MARK}"
+    DeleteRegKey /ifempty HKLM "Software\WdmKit"
+    StrCpy $Wdm120Held ""
   ClearErrors
   Delete "$INSTDIR\INFO.EXE"
   IfErrors 0 info_removed

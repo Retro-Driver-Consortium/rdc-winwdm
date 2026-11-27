@@ -958,7 +958,7 @@ static int wdm120Placed(void)
     return result;
 }
 
-#define WDM120_MARK_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\Wdm120Busy"
+#define WDM120_MARK_KEY "Software\\WdmKit\\Wdm120Busy"
 
 /* The kit's mark for its WDM 1.20 stubs, made only if it is not there
  * (HcWdm120Mark): taken by the uninstaller for its scan and deletes and by

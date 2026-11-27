@@ -380,7 +380,7 @@ def supplement2000_source(text):
     # alone going on) from before the record until the option's end, where
     # it gives it back and only then tells the user to adopt; its cleanup
     # gives it back after the files.
-    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Busy"'
+    unmark = 'DeleteRegKey HKLM "${W120MARK}"'
     take = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0"
     setup = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     held = False
@@ -506,7 +506,7 @@ def supplement2000_source(text):
             faults.append("the uninstaller deletes %s outside its count" % name)
     # The removal's mark written before the scan, taken away on every abort
     # after it.
-    unmark = 'DeleteRegKey HKLM "${ARP}\\Wdm120Busy"'
+    unmark = 'DeleteRegKey HKLM "${W120MARK}"'
     marker = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5"
     mark = body.find(marker)
     if mark < 0 or at < 0 or mark > at:
@@ -526,12 +526,14 @@ def supplement2000_source(text):
         ok_label = m_ok.group(1) + ':' if m_ok else None
         if ok_label not in after or after[after.index(ok_label) + 1:][:1] != ['StrCpy $Wdm120Held "1"']:
             faults.append("the uninstaller does not record that it holds the kit's mark")
-        if unmark in body:
+        whole = 'DeleteRegKey HKLM "${ARP}"'
+        if unmark in body[:max(body.find(whole), 0)]:
             faults.append("the uninstaller gives back the kit's mark before it removes the record")
         ends = [x.strip() for x in body[body.find('wdm120_scan_done:'):].split("\n")]
-        if 'DeleteRegKey HKLM "${ARP}"' not in ends or \
-                ends[ends.index('DeleteRegKey HKLM "${ARP}"') + 1:][:1] != ['StrCpy $Wdm120Held ""']:
-            faults.append("the uninstaller does not end its hold with the kit's key")
+        if whole not in ends or ends[ends.index(whole) + 1:][:4] != [
+                'StrCmp $Wdm120Held "1" 0 +4', unmark, 'DeleteRegKey /ifempty HKLM "Software\\WdmKit"',
+                'StrCpy $Wdm120Held ""']:
+            faults.append("the uninstaller does not end its hold after the kit's key")
         failed = re.search(r'^Function un\.onUninstFailed$(.*?)^FunctionEnd$', text, re.M | re.S)
         lines_f = [x.strip() for x in failed.group(1).split("\n") if x.strip()] if failed else []
         if lines_f[:2] != ['StrCmp $Wdm120Held "1" 0 +2', unmark]:

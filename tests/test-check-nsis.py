@@ -251,7 +251,7 @@ class Supplement2000(unittest.TestCase):
                              '    StrCpy $Wdm120Moved "3"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
         self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
         self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
-            text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n',
+            text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${W120MARK}"\n',
                          '  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n')))
         self.assertIn("setup does not tell when it cannot take its mark away", cn.supplement2000_source(
             text.replace('    IfErrors 0 w120_clean_end\n', '')))
@@ -273,11 +273,14 @@ class Supplement2000(unittest.TestCase):
             text.replace('    wdm120_marked:\n    StrCpy $Wdm120Held "1"\n', '    wdm120_marked:\n')))
         for label in ('    wdm120_mark_failed:\n', '    wdm120_none:\n', '    wdm120_scan_keep:\n'):
             self.assertIn("the uninstaller gives back the kit's mark before it removes the record", cn.supplement2000_source(
-                text.replace(label, label + '      DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n')))
-        self.assertIn("the uninstaller does not end its hold with the kit's key", cn.supplement2000_source(
-            text.replace('  DeleteRegKey HKLM "${ARP}"\n  StrCpy $Wdm120Held ""\n', '  DeleteRegKey HKLM "${ARP}"\n')))
+                text.replace(label, label + '      DeleteRegKey HKLM "${W120MARK}"\n')))
+        self.assertIn("the uninstaller does not end its hold after the kit's key", cn.supplement2000_source(
+            text.replace('  StrCmp $Wdm120Held "1" 0 +4\n    DeleteRegKey HKLM "${W120MARK}"\n', '  StrCmp $Wdm120Held "1" 0 +4\n')))
+        end = '  StrCmp $Wdm120Held "1" 0 +4\n    DeleteRegKey HKLM "${W120MARK}"\n'
+        self.assertIn("the uninstaller gives back the kit's mark before it removes the record", cn.supplement2000_source(
+            text.replace('  DeleteRegKey HKLM "${ARP}"\n' + end, end + '  DeleteRegKey HKLM "${ARP}"\n')))
         self.assertIn("a stopped uninstall does not give back the kit's mark", cn.supplement2000_source(
-            text.replace('Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    DeleteRegKey HKLM "${ARP}\\Wdm120Busy"\n',
+            text.replace('Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    DeleteRegKey HKLM "${W120MARK}"\n',
                          'Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    Nop\n')))
         # Setup's look for the three files before its hold.
         look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'

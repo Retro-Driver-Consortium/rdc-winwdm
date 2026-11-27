@@ -266,8 +266,8 @@ static void wdm120MarkCases(void)
 /* An uninstaller with a second party in every order of their steps. The
  * uninstaller: take the mark (stop if not made), read the kit's record,
  * scan under the record (an adopted driver: take the mark away and stop),
- * delete the stubs the record names, take the mark away and remove the
- * kit with its record. Setup: take the mark (stop if not made), write the
+ * delete the stubs the record names, remove the kit with its record, take
+ * the mark away. Setup: take the mark (stop if not made), write the
  * record and place the stubs, take the mark away. The adoption: take the
  * mark (stop if not made), check the stubs and write (HcWdm120 refuses
  * when one is missing), take the mark away. A step fails to take the mark
@@ -287,7 +287,8 @@ static void uninstallStep(World *w, int who)
         if (w->read[who] && w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
         return;
     case 3: if (w->read[who]) w->stubs = 0; return;
-    default: w->mark = 0; w->held[who] = 0; w->record = 0; w->done[who] = 1; return;
+    case 4: w->record = 0; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
     }
 }
 
@@ -355,14 +356,14 @@ static void otherStep(World *w, int kind)
 
 static void wdm120Orders(int kind)
 {
-    unsigned order, orders = 1u << 10;
+    unsigned order, orders = 1u << 12;
     for (order = 0; order < orders; ++order) {
         World w;
         int i;
         memset(&w, 0, sizeof(w));
         w.stubs = w.record = kind != 4 && kind != 5;
         w.adopted = kind == 2 || kind == 3;
-        for (i = 0; i < 10 && !(w.done[0] && w.done[1]); ++i) {
+        for (i = 0; i < 12 && !(w.done[0] && w.done[1]); ++i) {
             int who = (order >> i) & 1;
             if (w.done[who]) who = !who;
             if (who == 0) firstStep(&w, kind);
