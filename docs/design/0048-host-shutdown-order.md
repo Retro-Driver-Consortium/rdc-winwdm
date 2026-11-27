@@ -1,8 +1,8 @@
-# 0048 - Flush hosted storage before stopping its controller
+# 0048 - Keep hosted storage live and notify other stacks early
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed, pending independent re-review. Roadmap questions 541 to 543 and 550 to 551 are open.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with questions 541 to 543 and 550 to 551 (`docs/roadmap.md`, "Open questions"). The recommended options are decided under the maintainers' standing instruction and recorded as delegated.
 
 **Changes:** record 0003 section 3.6 (the NT shutdown walk), record 0038 section 4 (the NT shutdown sentence), and record 0043 section 3.2 (which NT stacks receive shutdown power).
 
@@ -24,8 +24,9 @@ The same kernel export directories, including NT 4.0 SP6a UP and MP, carry `IoRe
 
 The ordinary WDMHOST control-device notice claims its work atomically before
 queueing the worker. The worker signals shutdown events, runs a targeted power
-pass and saves the log. The caller waits at most 120 seconds. A second notice
-cannot queue another worker after that wait expires.
+pass and saves the log. The caller waits at most 120 seconds. The pass can
+continue into phase 1 after that wait expires. A second notice cannot queue
+another worker.
 
 A node is a storage node if either ID list contains `USB\Class_08` with
 an optional subclass and protocol suffix, matched without regard to case.
@@ -78,7 +79,7 @@ there is no cheap point after the flush to stop the controller schedule,
 disable bus mastering or mask its interrupts. Keeping the storage transport
 live through the HAL reset on restart can leave in-flight bus-master DMA
 writing memory across reset and BIOS POST, and interrupts can arrive after
-the HAL resets. The proposal accepts that exposure pending a real-machine
+the HAL resets. This record accepts that exposure pending a real-machine
 restart reading. It relies on successful native flush leaving the storage
 work quiescent and on restart firmware retaking the controller. Neither
 guarantees containment of outstanding DMA or interrupts. Record 0038's
@@ -86,13 +87,17 @@ containment at the reachable Windows 95 exit is unaffected.
 
 ## 4. Tests
 
-Run the host test for the one-shot claim predicate and fake dispatch through
-the production shutdown walk. Check USB mass-storage IDs, a
-composite parent with a mass-storage child and a CDC-ECM sibling, the
-attached storage types, and the SCSI port and boot provider roles. Check
-storage-free controllers, nested hubs, descendants of a storage node, and
-ancestor protection after an unanswered request. The source entry check
-verifies that the ordinary dispatch claims the work before queueing it.
+The host test exercises the one-shot claim and storage predicates. It
+supplies IDs and flags for attached storage types and driver storage roles
+directly to the storage predicate. It runs the production shutdown walk
+with a fake dispatch and checks which nodes are told and in what order.
+The cases cover a composite parent with a mass-storage child and a CDC-ECM
+sibling, storage-free controllers, nested hubs, descendants of a storage
+node, and ancestor protection after an unanswered request. The host test
+does not exercise fact gathering in `shutdownStorage` or the
+`IoCreateDevice` role hook. The source entry check verifies that the ordinary
+dispatch claims the work before queueing it and that the worker calls the
+shutdown pass.
 
 For the guest reading, repeat the two-start write on an NT 4.0 UHCI USB
 system disk and verify the file contents after reboot. Read the shutdown
