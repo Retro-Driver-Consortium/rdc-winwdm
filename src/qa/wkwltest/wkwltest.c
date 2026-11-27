@@ -52,6 +52,25 @@
 #include "wkwlpure.h"
 #include "../../kernel/wkcc.h"
 
+#ifdef WKWLTEST_51
+/* The Windows XP DDK's ndis.h extends the 2000 DDK's NDIS 5.0
+ * characteristics with these seven slots. MSVC's -Gz supplies stdcall. */
+typedef struct {
+    NDIS_MINIPORT_CHARACTERISTICS V50;
+    VOID (*CancelSendPacketsHandler)(NDIS_HANDLE, PVOID);
+    VOID (*PnPEventNotifyHandler)(NDIS_HANDLE, int, PVOID, ULONG);
+    VOID (*AdapterShutdownHandler)(NDIS_HANDLE);
+    PVOID Reserved[4];
+} WKWL_CHARS51;
+
+typedef char WkwlChars50Size[sizeof(NDIS_MINIPORT_CHARACTERISTICS) == 0x60 ? 1 : -1];
+typedef char WkwlChars51Size[sizeof(WKWL_CHARS51) == 0x7c ? 1 : -1];
+
+__declspec(dllimport) UINT NdisGetVersion(VOID);
+#define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
+#define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
+#endif
+
 #define WKWL_TAG        'LWKW'
 #define WKWL_RX         4
 #define WKWL_TX         8
@@ -124,6 +143,12 @@ static void say(const char *what, ULONG value)
     for (bit = 28; bit >= 0; bit -= 4) WkCcOutByte(0xE9, (UCHAR)digits[(value >> bit) & 15]);
     WkCcOutByte(0xE9, (UCHAR)10);
 }
+
+#ifdef WKWLTEST_51
+#include "wkwlreg51.h"
+#else
+#define registrationAttributes 0
+#endif
 
 /* ----- USB ----- */
 
@@ -602,6 +627,33 @@ static void release(WKWL_ADAPTER *a, BOOLEAN keep)
     NdisFreeMemory(a, sizeof(*a), 0);
 }
 
+#ifdef WKWLTEST_51
+static ULONG autoJoin(NDIS_HANDLE wrapperContext)
+{
+    (void)wrapperContext;
+    return 5;                  /* wkwl-open, without a supplicant or a registry setting */
+}
+
+static VOID shutdown(NDIS_HANDLE context)
+{
+    (void)context;
+    say("AdapterShutdownHandler", 0);
+}
+
+static VOID pnpEvent(NDIS_HANDLE context, int event, PVOID information, ULONG length)
+{
+    WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
+
+    if (event == WKWL_SURPRISE_REMOVED) {
+        NdisAcquireSpinLock(&a->Lock);
+        a->Gone = TRUE;
+        NdisReleaseSpinLock(&a->Lock);
+        say("surprise removal", 0);
+    } else if (event == WKWL_POWER_PROFILE && information && length == sizeof(ULONG)) {
+        say("power profile", *(ULONG *)information);
+    }
+}
+#else
 static ULONG autoJoin(NDIS_HANDLE wrapperContext)
 {
     static NDIS_STRING name = NDIS_STRING_CONST("AutoJoin");
@@ -616,6 +668,7 @@ static ULONG autoJoin(NDIS_HANDLE wrapperContext)
     NdisCloseConfiguration(config);
     return v;
 }
+#endif
 
 static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDIUM media, UINT mediaCount,
                               NDIS_HANDLE handle, NDIS_HANDLE wrapperContext)
@@ -633,8 +686,8 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     if (NdisAllocateMemoryWithTag((PVOID *)&a, sizeof(*a), WKWL_TAG) != NDIS_STATUS_SUCCESS) return NDIS_STATUS_RESOURCES;
     zero(a, sizeof(*a));
     a->Handle = handle;
-    NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT | NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT,
-                         NdisInterfaceInternal);
+    NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT |
+                         NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT | registrationAttributes, NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
     say("initialize, the device below", (ULONG)a->Next);
     if (!a->Next) {
@@ -771,6 +824,10 @@ static NDIS_STATUS query(NDIS_HANDLE context, NDIS_OID oid, PVOID buf, ULONG len
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     WKWL_U32 done, need;
     NDIS_STATUS st = (NDIS_STATUS)WkwlQuery(&a->Radio, oid, (WKWL_U8 *)buf, length, &done, &need);
+#ifdef WKWLTEST_51
+    if (oid == OID_GEN_DRIVER_VERSION && st == NDIS_STATUS_SUCCESS)
+        ((PUCHAR)buf)[0] = 1;   /* The low byte of the major/minor USHORT. */
+#endif
     *written = done;
     *needed = need;
     return st;
@@ -868,22 +925,39 @@ static NDIS_STATUS transfer(PNDIS_PACKET packet, PUINT transferred, NDIS_HANDLE 
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
     NDIS_HANDLE wrapper;
-    NDIS_MINIPORT_CHARACTERISTICS c;
+#ifdef WKWLTEST_51
+    WKWL_CHARS51 chars;
+    PNDIS_MINIPORT_CHARACTERISTICS c = &chars.V50;
+#else
+    NDIS_MINIPORT_CHARACTERISTICS chars;
+    PNDIS_MINIPORT_CHARACTERISTICS c = &chars;
+#endif
     NDIS_STATUS st;
+#ifdef WKWLTEST_51
+    UINT version = NdisGetVersion();
+    say("NdisGetVersion", version);
+#endif
     NdisMInitializeWrapper(&wrapper, driver, path, NULL);
     if (!wrapper) return STATUS_UNSUCCESSFUL;
-    zero(&c, sizeof(c));
-    c.MajorNdisVersion = 5;
-    c.MinorNdisVersion = 0;
-    c.HaltHandler = halt;
-    c.InitializeHandler = initialize;
-    c.QueryInformationHandler = query;
-    c.ResetHandler = reset;
-    c.SendHandler = send;
-    c.SetInformationHandler = set;
-    c.TransferDataHandler = transfer;
-    st = NdisMRegisterMiniport(wrapper, &c, sizeof(c));
+    zero(&chars, sizeof(chars));
+    c->MajorNdisVersion = 5;
+#ifdef WKWLTEST_51
+    chars.PnPEventNotifyHandler = pnpEvent;
+    chars.AdapterShutdownHandler = shutdown;
+#endif
+    c->HaltHandler = halt;
+    c->InitializeHandler = initialize;
+    c->QueryInformationHandler = query;
+    c->ResetHandler = reset;
+    c->SendHandler = send;
+    c->SetInformationHandler = set;
+    c->TransferDataHandler = transfer;
+#ifdef WKWLTEST_51
+    st = registerMiniport51(wrapper, &chars, version);
+#else
+    st = NdisMRegisterMiniport(wrapper, c, sizeof(chars));
     say("registered", (ULONG)st);
+#endif
     if (st != NDIS_STATUS_SUCCESS) {
         NdisTerminateWrapper(wrapper, NULL);
         return STATUS_UNSUCCESSFUL;
