@@ -5,6 +5,7 @@
  * Calls made directly by the system and other drivers are not observed. */
 #include "host.h"
 #include "htree.h"
+#include "haffinity.h"
 NTKERNELAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TYPE type,
     KPROCESSOR_MODE mode, PVOID *object, POBJECT_HANDLE_INFORMATION information);
 static KSPIN_LOCK regSpin;
@@ -95,8 +96,25 @@ NTSYSAPI NTSTATUS NTAPI ZwQueryKey(HANDLE handle, KEY_INFORMATION_CLASS kind, PV
 #define rawZwQueryKey ZwQueryKey
 NTSYSAPI NTSTATUS NTAPI ZwQueryValueKey(HANDLE handle, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS kind, PVOID buffer, ULONG length, PULONG result);
 #define rawZwQueryValueKey ZwQueryValueKey
-#define rawZwOpenKey ZwOpenKey
-#define rawZwCreateKey ZwCreateKey
+/* The kernel's ZwCreateKey and ZwOpenKey take the caller's
+ * OBJECT_ATTRIBUTES. OBJ_KERNEL_HANDLE (0x200) has no meaning before
+ * Windows 2000: the host clears it on a copy before the kernel sees it, as
+ * for PsCreateSystemThread (design record 0045, section 3.6). */
+static NTSTATUS NTAPI hostZwOpenKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
+{
+    OBJECT_ATTRIBUTES copy;
+    return ZwOpenKey(result, access, (POBJECT_ATTRIBUTES)WhAttributesCopy((const WH_OBJECT_ATTRIBUTES *)attributes,
+        WhNtVersion, (WH_OBJECT_ATTRIBUTES *)&copy));
+}
+static NTSTATUS NTAPI hostZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+                                      ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition)
+{
+    OBJECT_ATTRIBUTES copy;
+    return ZwCreateKey(result, access, (POBJECT_ATTRIBUTES)WhAttributesCopy((const WH_OBJECT_ATTRIBUTES *)attributes,
+        WhNtVersion, (WH_OBJECT_ATTRIBUTES *)&copy), title, className, options, disposition);
+}
+#define rawZwOpenKey hostZwOpenKey
+#define rawZwCreateKey hostZwCreateKey
 #include "../kernel/wdmregwrap.h"
 static NTSTATUS NTAPI regZwClose(HANDLE handle)
 {

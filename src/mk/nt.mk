@@ -8,7 +8,7 @@
 
 CHECK_SELFTESTS += qa/hwdm_test.py
 
-CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test
+CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
@@ -43,6 +43,10 @@ build/hlog_test: qa/hlog_test.c host/hlog.c | build
 
 build/hpure_test: qa/hpure_test.c qa/hpure_io_tests.h host/hiopure.h host/hpure.h kernel/wdmpages.h kernel/wdmmodhook.h include/wkdevcap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $< -o $@
+
+# The affinity and host's-word pure pieces of design record 0045.
+build/haffinity_test: qa/haffinity_test.c host/haffinity.h kernel/wkcc.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 # The USBD routines of the host's table WhUsbdExports, as the host builds
 # them (design record 0024, section 3.6).

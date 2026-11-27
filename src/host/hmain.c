@@ -20,6 +20,7 @@
 typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
                               WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
 ULONG WhKernel2SelfTest(void);
+void WhAffinityInit(void);
 ULONG WhWdmSelfTest(void);
 NTSTATUS WhWdmInit(VOID);
 VOID WhWdmExit(VOID);
@@ -509,6 +510,10 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhKernelInit();
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) { WhLog("host: the kernel and the HAL not found -> %x\n", status); return status; }
+    /* The affinity routines and the host's word, computed once after the
+     * kernel's version and the processor count are known and before any
+     * hosted image's entry runs (design record 0045, sections 3.1 and 3.3). */
+    WhAffinityInit();
     status = WhPortClsInit();
     if (!NT_SUCCESS(status)) return status;
     /* Without its thread no interface would be told of: the host does not

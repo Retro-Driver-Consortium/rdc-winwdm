@@ -40,6 +40,12 @@ Source-built x86 NT drivers can call `IoConnectInterruptEx` and `IoDisconnectInt
 
 [Driver and source-level interface](../../src/kernel/interrupt.c)
 
+### `WkHostVouch` under the host
+
+A hosted driver on NT 3.1 to 4.0 learns that it runs under `WDMHOST.SYS`, and what the host vouches for, by resolving `WkHostVouch` through its resolver (`MmGetSystemRoutineAddress`); no such kernel exports the name, so a found name means this host. Include `src/include/wkvouch.h` for `WK_VOUCH_AFFINITY` and the `WK_HOST_VOUCH` type. `WkHostVouch(WK_VOUCH_AFFINITY)` returns 1 only when the running system is NT 3.1 to 4.0, its processor count is read and is 1 or the kernel exports `ZwSetInformationThread`, every name the library's fake-IRQ path asks for resolves (`KeGetCurrentProcessorNumber`, which the host answers, among them), and the caller is in the System process. Any other service returns 0.
+
+Version 1 promises, for a caller at `PASSIVE_LEVEL` on a thread that is bound and never reverted: `KeSetSystemAffinityThread` with a non-empty mask of running processors returns with the thread on a processor of that mask, or, when the system service failed or the thread did not arrive within the waits, returns having logged it, the thread's affinity then unspecified; `KeQueryActiveProcessors` answers the processors that run, numbered from 0; `KeGetCurrentProcessorNumber` answers the current processor's number at any IRQL; `OBJ_KERNEL_HANDLE` is cleared on a copy before the kernel sees it; and the call that asked for the word was made in the System process. It promises nothing about the HAL, the ISA claim, or the process of a later call.
+
 ### PortCls on native NT
 
 The optional x86 driver `bin/AUDIO/PORTCLS.SYS` provides `PcGetTimeInterval`, `PcNewInterruptSync`, `PcNewResourceList` and `PcNewResourceSublist`. The resource objects copy raw and translated descriptors, preserve their association, and support bounded sublists.
