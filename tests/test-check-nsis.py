@@ -182,6 +182,142 @@ class Approximate(unittest.TestCase):
                           'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
 
 
+class Supplement2000(unittest.TestCase):
+    def test_tracked_script(self):
+        with open(os.path.join(ROOT, "src", "installer", "desktop.nsi"), encoding="ascii", newline="") as f:
+            text = f.read()
+        self.assertEqual(cn.supplement2000_source(text), [])
+        text = text.replace("\r\n", "\n")
+        # The record after the files; the scan not under the record; the
+        # deletes before the scan; the deletes without the record.
+        moved = text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n', '', 1).replace(
+            '    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs',
+            '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs')
+        self.assertTrue(cn.supplement2000_source(moved))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCpy $Wdm120Record "2"\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace('    StrCmp $1 0 wdm120_scan_clear\n', '')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1", 'Nop')))
+        # The error going on, the keep block not stopping, a stub deleted
+        # before the scan, the scan after another component's removal, and a
+        # delete not bounded by the kit's count.
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IfErrors wdm120_scan_keep\n', '    IfErrors wdm120_scan_done\n')))
+        self.assertIn("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record",
+                      cn.supplement2000_source(text.replace(
+                          '      SetErrorLevel 2\n      Abort\n    wdm120_scan_clear:',
+                          '      SetErrorLevel 2\n    wdm120_scan_clear:')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            'Section "Uninstall"\n', 'Section "Uninstall"\n  Delete "$SYSDIR\\drivers\\WKW120L.SYS"\n')))
+        scan_block = text[text.index('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed'):
+                          text.index('    wdm120_scan_done:\n  ${EndIf}\n') + len('    wdm120_scan_done:\n  ${EndIf}\n')]
+        late = text.replace(scan_block, '').replace('  info_closed:\n', '  info_closed:\n' + scan_block)
+        self.assertTrue(cn.supplement2000_source(late))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n', '')))
+        # The count read again after the scan; the record's read error
+        # going on; the count's read error going on.
+        self.assertIn("the uninstaller deletes WKW120.SYS without its record", cn.supplement2000_source(text.replace(
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n',
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n    ReadRegDWORD $Wdm120Count HKLM "${ARP}" "Wdm120Moved"\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IfErrors wdm120_record_unread\n', '    IfErrors wdm120_scan_done\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0\n',
+            '    IntCmp $0 100 wdm120_record_ok wdm120_scan_done 0\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n',
+            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '      SetErrorLevel 2\n      Abort\n    wdm120_count_read:', '      SetErrorLevel 2\n    wdm120_count_read:')))
+        # Something else done between the scan and the deletes.
+        self.assertTrue(cn.supplement2000_source(text.replace(
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n',
+            '    StrCmp $Wdm120Record "2" 0 wdm120_scan_done\n    Sleep 1000\n')))
+        # The removal's mark not written, written after the scan, or kept on
+        # an abort; a stub's deletion not confirmed.
+        self.assertIn("the uninstaller does not mark the removal before its scan", cn.supplement2000_source(
+            text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5\n", '')))
+        # Setup's hold of the mark: not taken, going on when another holds
+        # it, the adoption told before it is given back, the cleanup keeping it.
+        self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
+            text.replace('    StrCmp $0 0 w2k_marked\n', '    Goto w2k_marked\n')))
+        self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
+            text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0\n", '')))
+        told = ('    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed.')
+        moved = text.replace('    StrCpy $Wdm120Moved "3"\n    Goto w2k_placed\n',
+                             '    StrCpy $Wdm120Moved "3"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
+        self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
+        self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
+            text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${W120MARK}"\n',
+                         '  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n')))
+        self.assertIn("setup does not tell when it cannot take its mark away", cn.supplement2000_source(
+            text.replace('    IfErrors 0 w120_clean_end\n', '')))
+        self.assertIn("setup does not tell when it cannot take its mark away", cn.supplement2000_source(
+            text.replace('    StrCpy $Wdm120Held ""\n    IfErrors 0 +2\n', '    StrCpy $Wdm120Held ""\n')))
+        placed = "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n"
+        early = text.replace(placed, '').replace('  ${If} ${IsWin2000}\n    ; The WDM 1.20 stubs this kit placed',
+                                                 '  ${If} ${IsWin2000}\n' + placed + '    ; The WDM 1.20 stubs this kit placed')
+        self.assertNotEqual(early, text)
+        self.assertIn("the uninstaller reads the record before it takes the kit's mark", cn.supplement2000_source(early))
+        # Another removal's mark: an exit other than 0 going on, or its stop
+        # taking the mark away.
+        self.assertIn("the uninstaller does not stop when it cannot own the removal's mark", cn.supplement2000_source(
+            text.replace('    StrCmp $5 0 wdm120_marked\n', '    Goto wdm120_marked\n')))
+        # The uninstaller's hold: not recorded, given back in the section
+        # before the kit's key goes, not ended with the key, or not given back
+        # on a stop.
+        self.assertIn("the uninstaller does not record that it holds the kit's mark", cn.supplement2000_source(
+            text.replace('    wdm120_marked:\n    StrCpy $Wdm120Held "1"\n', '    wdm120_marked:\n')))
+        for label in ('    wdm120_mark_failed:\n', '    wdm120_none:\n', '    wdm120_scan_keep:\n'):
+            self.assertIn("the uninstaller gives back the kit's mark before it removes the record", cn.supplement2000_source(
+                text.replace(label, label + '      DeleteRegKey HKLM "${W120MARK}"\n')))
+        self.assertIn("the uninstaller does not end its hold after the kit's key", cn.supplement2000_source(
+            text.replace('  StrCmp $Wdm120Held "1" 0 +4\n    DeleteRegKey HKLM "${W120MARK}"\n', '  StrCmp $Wdm120Held "1" 0 +4\n')))
+        end = '  StrCmp $Wdm120Held "1" 0 +4\n    DeleteRegKey HKLM "${W120MARK}"\n'
+        self.assertIn("the uninstaller gives back the kit's mark before it removes the record", cn.supplement2000_source(
+            text.replace('  DeleteRegKey HKLM "${ARP}"\n' + end, end + '  DeleteRegKey HKLM "${ARP}"\n')))
+        self.assertIn("a stopped uninstall does not give back the kit's mark", cn.supplement2000_source(
+            text.replace('Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    DeleteRegKey HKLM "${W120MARK}"\n',
+                         'Function un.onUninstFailed\n  StrCmp $Wdm120Held "1" 0 +2\n    Nop\n')))
+        # The record's removal after the stubs: the value gone, unchecked, not
+        # stopping, or its count removed before it or under the same check.
+        for old, new in (('    DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n    IfErrors 0 wdm120_record_gone\n', '    IfErrors 0 wdm120_record_gone\n'),
+                         ('    IfErrors 0 wdm120_record_gone\n', '    Goto wdm120_record_gone\n'),
+                         ('      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 stubs were deleted, but the kit\'s record of them could not be removed, so the kit was kept. Remove the kit again." /SD IDOK\n      SetErrorLevel 2\n      Abort\n    wdm120_record_gone:\n', '    wdm120_record_gone:\n'),
+                         ('    DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n    IfErrors 0 wdm120_record_gone\n',
+                          '    DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n    DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n    IfErrors 0 wdm120_record_gone\n'),
+                         ('    wdm120_record_gone:\n    DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n', '    wdm120_record_gone:\n')):
+            self.assertIn(old, text)
+            self.assertIn("the uninstaller does not remove and check the record once the stubs are gone",
+                          cn.supplement2000_source(text.replace(old, new, 1)))
+        # The cleanup's record: its count removed first, or the value unchecked.
+        for old, new in (('  IfErrors w120_clean_record_kept\n', ''),
+                         ('  ClearErrors\n  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n  IfErrors w120_clean_record_kept\n  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n',
+                          '  ClearErrors\n  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"\n  DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"\n  IfErrors w120_clean_record_kept\n')):
+            self.assertIn(old, text)
+            self.assertIn("setup's cleanup does not remove the record's value, checked, before its count",
+                          cn.supplement2000_source(text.replace(old, new, 1)))
+        # Setup's look for the three files before its hold.
+        look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'
+        self.assertIn(look, text)
+        self.assertIn("setup looks for the 2000 stubs before it holds the kit's mark", cn.supplement2000_source(
+            text.replace('  ${ElseIf} ${IsWin2000}\n', '  ${ElseIf} ${IsWin2000}\n' + look + '    ${EndIf}\n', 1)
+                .replace('    w2k_marked:\n    StrCpy $Wdm120Held "1"\n' + look, '    w2k_marked:\n    StrCpy $Wdm120Held "1"\n    ${If} 1 = 1\n')))
+        self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
+            text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
+        # Each count guard removed or its threshold changed.
+        for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+            line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)
+            self.assertIn(line, text)
+            self.assertTrue(cn.supplement2000_source(text.replace(
+                line, '      Delete "$SYSDIR\\drivers\\%s"\n' % name)))
+            self.assertTrue(cn.supplement2000_source(text.replace(
+                line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 3 + 1)))))
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="nsis-parent-")

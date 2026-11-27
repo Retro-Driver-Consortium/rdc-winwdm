@@ -14,6 +14,12 @@
  *   HOSTCTL wdm120 release SERVICE
  *   HOSTCTL wdm120 inuse       the WDM 1.20 loader stubs (Windows 2000 only),
  *                            mirroring the ndis51 forms above
+ *   HOSTCTL wdm120 placed      the kit's record of the stubs it placed on
+ *                            Windows 2000, for the uninstaller: exit 0 none,
+ *                            100 + the count of files moved, 2 unreadable
+ *   HOSTCTL wdm120 mark        the uninstaller's take of the kit's mark for
+ *                            the stubs, made only if not there (adopt takes
+ *                            it too): exit 0 made, 1 there, 2 failed
  *
  *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
  *                            several /inf options may be given; the hardware
@@ -918,17 +924,79 @@ static int wdm120InUse(void)
     return result;
 }
 
+/* One REG_DWORD of KEY as hostctl_lib.h's HcWdm120Placed takes it. */
+static void readDword(HKEY key, const char *name, HcDword *d)
+{
+    DWORD type = 0, size = 4, value = 0;
+    LONG r = RegQueryValueEx(key, name, NULL, &type, (BYTE *)&value, &size);
+    d->found = r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    d->type = type; d->size = size; d->value = value;
+}
+
+/* HOSTCTL wdm120 placed: the kit's record of the WDM 1.20 stubs it placed on
+ * Windows 2000, as an exit code for the uninstaller (hostctl_lib.h,
+ * HcWdm120Placed): 0 none, 100 + the count of files moved, 2 unsure. */
+static int wdm120Placed(void)
+{
+    HKEY h;
+    HcDword record, count;
+    LONG r;
+    int key, result;
+    memset(&record, 0, sizeof(record));
+    memset(&count, 0, sizeof(count));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &h);
+    key = r == ERROR_SUCCESS ? 0 : r == ERROR_FILE_NOT_FOUND ? 1 : -1;
+    if (key == 0) {
+        readDword(h, "Wdm120Supplement", &record);
+        readDword(h, "Wdm120Moved", &count);
+        RegCloseKey(h);
+    }
+    result = HcWdm120Placed(key, &record, &count);
+    if (result == HC_PLACED_NONE) printf("wdm120 placed: no record of the kit's\n");
+    else if (result == HC_PLACED_UNSURE) printf("wdm120 placed: the kit's record cannot be read\n");
+    else printf("wdm120 placed: %d of the supplement and its stubs\n", result - HC_PLACED_BASE);
+    return result;
+}
+
+#define WDM120_MARK_KEY "Software\\WdmKit\\Wdm120Busy"
+
+/* The kit's mark for its WDM 1.20 stubs, made only if it is not there
+ * (HcWdm120Mark): taken by the uninstaller for its scan and deletes and by
+ * HOSTCTL wdm120 adopt for its checks and write, so that the two never run
+ * at once. ERROR gets the create's result. */
+static int wdm120Take(LONG *error)
+{
+    HKEY h;
+    DWORD disposition = 0;
+    LONG r = RegCreateKeyEx(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, 0, NULL, REG_OPTION_NON_VOLATILE,
+                            KEY_READ, NULL, &h, &disposition);
+    if (r == ERROR_SUCCESS) RegCloseKey(h);
+    *error = r;
+    return HcWdm120Mark(r == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY,
+                        r == ERROR_SUCCESS && disposition == REG_OPENED_EXISTING_KEY);
+}
+
+/* HOSTCTL wdm120 mark: the uninstaller's take of the mark: exit 0 made, 1
+ * there already, 2 failed. */
+static int wdm120Mark(void)
+{
+    LONG r;
+    int result = wdm120Take(&r);
+    if (result == HC_MARK_MADE) printf("wdm120 mark: made\n");
+    else if (result == HC_MARK_TAKEN)
+        printf("wdm120 mark: setup, a removal, an adoption or a release holds it (the key HKEY_LOCAL_MACHINE\\%s)\n",
+               WDM120_MARK_KEY);
+    else printf("wdm120 mark: cannot be made, error %ld\n", r);
+    return result;
+}
+
 /* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
  * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
+static int wdm120Apply(const char *name, int release);
 static int wdm120Stubs(int argc, char **argv)
 {
-    AdoptionKeys keys;
-    HcAdoption ops;
-    char service[512], drivers[MAX_PATH];
-    const char *why;
     LONG r;
-    UINT length;
-    int release, result;
+    int release, held, result;
     if ((GetVersion() & 0xff) != 5) {
         printf("wdm120 adopt, release and inuse are for Windows 2000\n");
         return 2;
@@ -942,11 +1010,47 @@ static int wdm120Stubs(int argc, char **argv)
     if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
         printf("wdm120: invalid service name\n"); return 1;
     }
+    /* An adoption or a release holds the kit's mark through its checks,
+     * its writes and their rollback, as setup holds it while it places the
+     * stubs and the uninstaller through its scan and deletes: an adoption
+     * either ends before the uninstaller's scan, which then finds it, or
+     * starts after the stubs are deleted, and HcWdm120 refuses it; and no
+     * release's rollback lands between the scan and the deletes. */
+    held = wdm120Take(&r);
+    if (held != HC_MARK_MADE) {
+        if (held == HC_MARK_TAKEN)
+            printf("wdm120 %s: the kit is being installed or removed, or another adoption or release is under way; nothing changed. "
+                   "If none is running, delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor, then try again.\n",
+                   argv[3], WDM120_MARK_KEY);
+        else
+            printf("wdm120 %s: cannot make the kit's mark, error %ld; nothing changed\n", argv[3], r);
+        return 1;
+    }
+    result = wdm120Apply(argv[3], release);
+    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);
+    if (r != ERROR_SUCCESS) {
+        printf("wdm120: cannot take away the kit's mark, error %ld; delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor\n",
+               r, WDM120_MARK_KEY);
+        return 1;
+    }
+    return result;
+}
+
+/* The adoption or release of one service, its checks and its write. */
+static int wdm120Apply(const char *name, int release)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int result;
     memset(&keys, 0, sizeof(keys));
     keys.desc = &HcWdm120Desc;
-    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, name);
     r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
-    if (r) { printf("wdm120: cannot open service %s, error %ld\n", argv[3], r); return 1; }
+    if (r) { printf("wdm120: cannot open service %s, error %ld\n", name, r); return 1; }
     r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
     if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
         printf("wdm120: cannot open Parameters, error %ld\n", r);
@@ -968,7 +1072,7 @@ static int wdm120Stubs(int argc, char **argv)
         if (r) printf("wdm120: cannot remove new Parameters key, error %ld\n", r);
     }
     RegCloseKey(keys.service);
-    printf("wdm120 %s: %s\n", argv[3], why);
+    printf("wdm120 %s: %s\n", name, why);
     return result == 1 ? 0 : 1;
 }
 
@@ -1217,6 +1321,8 @@ static int wdm120(int argc, char **argv)
     int hostIoctl;
     if (argc > 2 && (!stricmp(argv[2], "adopt") || !stricmp(argv[2], "release") || !stricmp(argv[2], "inuse")))
         return wdm120Stubs(argc, argv);
+    if (argc == 3 && !stricmp(argv[2], "placed")) return wdm120Placed();
+    if (argc == 3 && !stricmp(argv[2], "mark")) return wdm120Mark();
     hostIoctl = HcWdm120Key(GetVersion() & 0xff, &key);
     if (argc == 2) {
         if (hostIoctl) {
@@ -1245,7 +1351,7 @@ static int wdm120(int argc, char **argv)
         return 0;
     }
     choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;
-    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse\n"); return 2; }
+    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse | placed | mark\n"); return 2; }
     result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
     if (result != ERROR_SUCCESS) {
         if (hostIoctl) return fail("open WDMHOST key");

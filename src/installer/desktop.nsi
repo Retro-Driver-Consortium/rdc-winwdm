@@ -11,8 +11,22 @@ Var TargetBox
 ; The section's description, chosen by the system in Wdm120Option: the
 ; description macro expands to an If of its own and cannot sit in one.
 Var Wdm120Text
-; Whether this run placed the WDM 1.20 supplement on Windows 98 or Me.
+; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
+; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS and WKW120U.SYS, in
+; that order, this run moved into System32\Drivers.
+Var Wdm120Moved
+; The uninstaller's reading of the 2000 record and of its count, taken once,
+; before anything is removed, and used for every later step.
+Var Wdm120Record
+Var Wdm120Count
+; On Windows 2000, 1 while this run holds the kit's mark for the stubs.
+Var Wdm120Held
+; How to clear a mark left by a setup, removal, adoption or release that was
+; cut off.
+!define W120STALE "If none is running, delete the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy with the registry editor, then try again."
+; Told when setup cannot take its mark away.
+!define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 Var HostMade
 !include "Sections.nsh"
 !ifdef WITH_NDIS
@@ -42,18 +56,18 @@ SetCompressor zlib
 !insertmacro MUI_PAGE_WELCOME
 ; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
 ; images are in the build. The approximate WDM choice is built always and
-; offered on Windows 95, 98, Me and NT 4.0. The page's top text has room for a few lines, so the
+; offered on Windows 95, 98, Me, NT 4.0 and 2000. The page's top text has room for a few lines, so the
 ; option's full text is its description, shown when it is pointed at. The
 ; option's texts are drafts for the maintainers (record 0040, 5.2).
 !ifdef WITH_NDIS
 !ifdef WITH_WPA
 ; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !endif
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me and NT 4.0, is off by default: point to it to read what it does."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default: point to it to read what it does."
 !endif
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
@@ -64,6 +78,10 @@ Page custom TargetPage TargetLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
+; The kit's mark for the WDM 1.20 stubs on Windows 2000 (HOSTCTL wdm120
+; mark), outside the kit's key, so that the uninstaller can remove that key
+; and the record in it while it still holds the mark.
+!define W120MARK "Software\WdmKit\Wdm120Busy"
 !define VXD "System\CurrentControlSet\Services\VxD\WDMKIT"
 ; The WDM 1.20 supplement's static VxD on Windows 98 and Me (design record
 ; 0039, section 5, step 6).
@@ -641,7 +659,12 @@ FunctionEnd
 ; key; the kit's key records that this kit placed them (Wdm120Supplement),
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
-; found and the option is not set.
+; found and the option is not set. On Windows 2000 the choice places the
+; supplement and the loader stubs WKW120L.SYS and WKW120U.SYS in
+; System32\Drivers (design record 0039, section 3.2), never over a file
+; already there, each first written whole under a name of this run's in the
+; kit's folder and then moved, under the same record; a driver is adopted
+; afterwards with HOSTCTL wdm120 adopt SERVICE.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
   StrCpy $Wdm120Placed ""
   ${If} ${IsWin95}
@@ -677,16 +700,111 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
       Return
     w120_placed:
+  ${ElseIf} ${IsWin2000}
+    ; Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
+    ; when this run made it) from before the first file until it ends or
+    ; its cleanup has run, so that no adoption is made through stubs a
+    ; failed setup then takes back.
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $0
+    IfErrors w2k_unmarked
+    StrCmp $0 0 w2k_marked
+    w2k_unmarked:
+      MessageBox MB_OK|MB_ICONSTOP "A removal of the kit or an adoption through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs, so they were not installed and Report WDM 1.20 was not set. WDM is installed. ${W120STALE}" /SD IDOK
+      Return
+    w2k_marked:
+    StrCpy $Wdm120Held "1"
+    ; The three files looked for under the mark, so that another setup
+    ; cannot place them between the look and this run's record.
+    ${If} ${FileExists} "$SYSDIR\drivers\WKW120.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120L.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120U.SYS"
+      ClearErrors
+      DeleteRegKey HKLM "${W120MARK}"
+      StrCpy $Wdm120Held ""
+      IfErrors 0 +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS or WKW120U.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    ${EndIf}
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2
+    IfErrors w2k_failed
+    StrCpy $Wdm120Placed "2"
+    StrCpy $Wdm120Moved "0"
+    ; The count is claimed in the record before each move, so that the
+    ; record never names fewer files than the kit may have placed.
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 0
+    IfErrors w2k_failed
+    SetOutPath "$INSTDIR"
+    File /oname=WKW120.TMP "../build/W120/WKW120.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 1
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120.TMP" "$SYSDIR\drivers\WKW120.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "1"
+    File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 2
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120L.TMP" "$SYSDIR\drivers\WKW120L.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "2"
+    File /oname=WKW120U.TMP "../build/W120/WKW120U.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 3
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "3"
+    Goto w2k_placed
+    w2k_failed:
+      Call Wdm120Cleanup
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      Return
+    w2k_placed:
   ${EndIf}
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
   IfErrors 0 +2
     Abort "The approximate WDM choice could not be saved."
+  ; Nothing of the option's left to fail: the mark goes, and only then is
+  ; the user told to adopt.
+  StrCmp $Wdm120Held "1" 0 w120_done
+    ClearErrors
+    DeleteRegKey HKLM "${W120MARK}"
+    StrCpy $Wdm120Held ""
+    IfErrors 0 +2
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
+  w120_done:
 SectionEnd
 
-; Take back the supplement this run placed on Windows 98 or Me: the VxD's
-; key, the files and the folder, then the kit's record of them.
+; Take back the supplement this run placed: on Windows 98 or Me the VxD's
+; key, the files and the folder, on Windows 2000 the files this run moved
+; into System32\Drivers alone; then the kit's record of them, kept while
+; anything the run placed is still there, so that the uninstaller can take
+; it back later.
 Function Wdm120Cleanup
+  StrCmp $Wdm120Placed "2" 0 w120_clean_9x
+  Delete "$INSTDIR\WKW120.TMP"
+  Delete "$INSTDIR\WKW120L.TMP"
+  Delete "$INSTDIR\WKW120U.TMP"
+  IntCmp $Wdm120Moved 3 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120U.SYS"
+  IntCmp $Wdm120Moved 2 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120L.SYS"
+  IntCmp $Wdm120Moved 1 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120.SYS"
+  IntCmp $Wdm120Moved 3 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120U.SYS" w120_clean_kept
+  IntCmp $Wdm120Moved 2 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120L.SYS" w120_clean_kept
+  IntCmp $Wdm120Moved 1 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120.SYS" w120_clean_kept
+  Goto w120_clean_record
+  w120_clean_9x:
   StrCmp $Wdm120Placed "1" 0 w120_clean_done
   DeleteRegValue HKLM "${W120VXD}" "StaticVxD"
   DeleteRegKey /ifempty HKLM "${W120VXD}"
@@ -694,9 +812,49 @@ Function Wdm120Cleanup
   Delete "$SYSDIR\WKW120\WKW120.SYS"
   Delete "$SYSDIR\WKW120\WKD*.SYS"
   RMDir "$SYSDIR\WKW120"
+  IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept
+  w120_clean_record:
+  ; The record's value first, checked alone, then its count: a record that
+  ; cannot be removed stays whole, its count with it, and removing the kit
+  ; reads it and finds the files gone; a count left without the record names
+  ; nothing (HOSTCTL wdm120 placed answers no record).
+  ClearErrors
   DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+  IfErrors w120_clean_record_kept
+  DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
   StrCpy $Wdm120Placed ""
+  Goto w120_clean_done
+  w120_clean_record_kept:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The kit's record of the WDM 1.20 supplement could not be removed. It is kept whole, and removing the kit takes it away." /SD IDOK
+    Goto w120_clean_done
+  w120_clean_kept:
+    ; The record kept names the files the run still owns: the count is set
+    ; to the files actually moved, the claim of a move that failed taken
+    ; back. If that write fails too, the record may claim one more file than
+    ; was moved, never fewer, and the files are named for the user.
+    StrCmp $Wdm120Placed "2" 0 w120_clean_kept_note
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
+    IfErrors 0 w120_clean_kept_note
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
+      Goto w120_clean_done
+    w120_clean_kept_note:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
   w120_clean_done:
+  ; The mark setup took before its first file, given back once the files
+  ; are taken back.
+  StrCmp $Wdm120Held "1" 0 w120_clean_end
+    ClearErrors
+    DeleteRegKey HKLM "${W120MARK}"
+    StrCpy $Wdm120Held ""
+    IfErrors 0 w120_clean_end
+      MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
+  w120_clean_end:
+FunctionEnd
+; A stopped uninstall gives back the kit's mark it took, never another's.
+Function un.onUninstFailed
+  StrCmp $Wdm120Held "1" 0 +2
+    DeleteRegKey HKLM "${W120MARK}"
 FunctionEnd
 ; A failed install takes back the NDIS files of the run, when the NDIS
 ; component is built, and the supplement of the run, in every build.
@@ -713,6 +871,7 @@ Function Wdm120Option
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
   ${ElseIf} ${IsWin98}
   ${OrIf} ${IsWinME}
+  ${OrIf} ${IsWin2000}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On this system the WDM 1.20 services it lacks are added, and some of them are approximations that do less than Windows XP does. Leave this off unless a driver needs WDM 1.20."
   ${Else}
     StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
@@ -721,6 +880,7 @@ Function Wdm120Option
   ${AndIfNot} ${IsWin95}
   ${AndIfNot} ${IsWin98}
   ${AndIfNot} ${IsWinME}
+  ${AndIfNot} ${IsWin2000}
     SectionSetText ${SecWdm120} ""
     SectionSetFlags ${SecWdm120} 0
   ${EndIf}
@@ -733,6 +893,105 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"
+  ${If} ${IsWin2000}
+    ; The WDM 1.20 stubs this kit placed are shared by every driver adopted
+    ; through them, by hand after the install. Before anything is deleted,
+    ; before any component is removed, HOSTCTL walks the services for one
+    ; still adopted (its Parameters' WkW120Image, or its ImagePath naming a
+    ; stub); exit 0 alone lets the stubs and the kit go, any other exit or
+    ; HOSTCTL failing to start keeps everything (design record 0039, section
+    ; 3.2).
+    ; A record absent is no supplement of the kit's; a record present but
+    ; unreadable, or its count unreadable, leaves the kit unable to tell its
+    ; files from another's, so everything is kept.
+    ; HOSTCTL reads the record, telling an absent value from one it cannot
+    ; read, which NSIS's own reads do not: exit 0 none, 100 + the count of
+    ; files moved, anything else (or HOSTCTL failing to start) unsure.
+    ; The kit's mark for the stubs, taken first of all and held until the
+    ; kit's key and the record in it are gone: a key that HOSTCTL
+    ; wdm120 mark creates only if it is not there (exit 0), and that setup,
+    ; HOSTCTL wdm120 adopt and release take the same way while they work, so
+    ; that the record is read, the scan made, the stubs deleted and the
+    ; record removed with none of them under way, and one removal at a time
+    ; holds it. A removal that finds it there stops, leaving it to its
+    ; holder; a stop after it is taken gives it back (un.onUninstFailed).
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $5
+    IfErrors wdm120_mark_failed
+    StrCmp $5 0 wdm120_marked
+    wdm120_mark_failed:
+      MessageBox MB_OK|MB_ICONSTOP "Another removal of the kit, its setup, or an adoption or release through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs as being removed, so the kit was kept. ${W120STALE}" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_marked:
+    StrCpy $Wdm120Held "1"
+    StrCpy $Wdm120Record ""
+    StrCpy $Wdm120Count ""
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 placed' $0
+    IfErrors wdm120_record_unread
+    StrCmp $0 0 wdm120_none
+    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0
+    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread
+    wdm120_record_ok:
+    StrCpy $Wdm120Record "2"
+    IntOp $Wdm120Count $0 - 100
+    Goto wdm120_count_read
+    wdm120_none:
+      ; No record: nothing of the option's to remove.
+      Goto wdm120_scan_done
+    wdm120_record_unread:
+      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_count_read:
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $1
+    IfErrors wdm120_scan_keep
+    StrCmp $1 0 wdm120_scan_clear
+    wdm120_scan_keep:
+      MessageBox MB_OK|MB_ICONSTOP "A driver is still adopted through the WDM 1.20 loader stubs, or the services could not be read, so the kit and its stubs were kept. Release each adopted driver with HOSTCTL wdm120 release SERVICE, then remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_scan_clear:
+    ; No driver adopted, and none can be while the mark is there: the stubs
+    ; the kit moved there (by the count read above) are deleted at once, not
+    ; at the next start, before anything else of the kit; one still there
+    ; keeps the kit, its record and HOSTCTL, for removing it again.
+    StrCmp $Wdm120Record "2" 0 wdm120_scan_done
+    IntCmp $Wdm120Count 3 0 +2 0
+      Delete "$SYSDIR\drivers\WKW120U.SYS"
+    IntCmp $Wdm120Count 2 0 +2 0
+      Delete "$SYSDIR\drivers\WKW120L.SYS"
+    IntCmp $Wdm120Count 1 0 +2 0
+      Delete "$SYSDIR\drivers\WKW120.SYS"
+    IntCmp $Wdm120Count 3 0 +2 0
+      IfFileExists "$SYSDIR\drivers\WKW120U.SYS" wdm120_delete_kept
+    IntCmp $Wdm120Count 2 0 +2 0
+      IfFileExists "$SYSDIR\drivers\WKW120L.SYS" wdm120_delete_kept
+    IntCmp $Wdm120Count 1 0 +2 0
+      IfFileExists "$SYSDIR\drivers\WKW120.SYS" wdm120_delete_kept
+    ; The stubs gone, their record goes, still under the mark and while
+    ; HOSTCTL and the uninstaller remain: the record's value first, checked
+    ; alone, so that a failure keeps the kit with the record whole, and
+    ; removing it again finds the stubs gone and finishes; then the count,
+    ; which without the record names nothing (HOSTCTL wdm120 placed answers
+    ; no record) and goes with the kit's key if it stays.
+    ClearErrors
+    DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"
+    IfErrors 0 wdm120_record_gone
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 stubs were deleted, but the kit's record of them could not be removed, so the kit was kept. Remove the kit again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_record_gone:
+    DeleteRegValue HKLM "${ARP}" "Wdm120Moved"
+    Goto wdm120_scan_done
+    wdm120_delete_kept:
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement or a loader stub could not be deleted from the system's DRIVERS folder, so the kit and its record were kept. Remove the kit again after the next start." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    wdm120_scan_done:
+  ${EndIf}
 !ifdef WITH_WPA
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
     ClearErrors
@@ -859,7 +1118,12 @@ Section "Uninstall"
     DeleteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate"
     wdm120_ini_kept:
   ${EndIf}
+  ; The kit's key and its record, and only then the uninstaller's mark.
   DeleteRegKey HKLM "${ARP}"
+  StrCmp $Wdm120Held "1" 0 +4
+    DeleteRegKey HKLM "${W120MARK}"
+    DeleteRegKey /ifempty HKLM "Software\WdmKit"
+    StrCpy $Wdm120Held ""
   ClearErrors
   Delete "$INSTDIR\INFO.EXE"
   IfErrors 0 info_removed

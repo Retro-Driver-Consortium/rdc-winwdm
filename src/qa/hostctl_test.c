@@ -220,6 +220,173 @@ static void wdm120Key(void)
     CHECK(HcWdm120Key(6, &key) == 0 && !strcmp(key, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"));
 }
 
+/* HOSTCTL wdm120 placed's answer from the kit's record (record 0039,
+ * section 3.2): absent is none, a record of 2 with a count 0 to 3 is 100 +
+ * the count, anything unreadable or out of form unsure. */
+static void wdm120PlacedCases(void)
+{
+    HcDword rec = { 1, 4, 4, 2 }, cnt = { 1, 4, 4, 3 }, d;
+    CHECK(HcWdm120Placed(1, &rec, &cnt) == HC_PLACED_NONE);
+    CHECK(HcWdm120Placed(-1, &rec, &cnt) == HC_PLACED_UNSURE);
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE + 3);
+    cnt.value = 0;
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE);
+    cnt.value = 4;
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_UNSURE);
+    cnt.value = 1;
+    d = rec; d.found = 0;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_NONE);
+    d = rec; d.found = -1;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.type = 3;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.size = 8;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = rec; d.value = 1;
+    CHECK(HcWdm120Placed(0, &d, &cnt) == HC_PLACED_UNSURE);
+    d = cnt; d.found = 0;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+    d = cnt; d.found = -1;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+    d = cnt; d.type = 1;
+    CHECK(HcWdm120Placed(0, &rec, &d) == HC_PLACED_UNSURE);
+}
+
+/* The kit's mark taken twice: the first makes it and holds it, the second
+ * finds it there and stops; a failed create stops too. */
+static void wdm120MarkCases(void)
+{
+    int marks = 0, first, second;
+    first = HcWdm120Mark(marks == 0, marks != 0); ++marks;
+    second = HcWdm120Mark(marks == 0, marks != 0);
+    CHECK(first == HC_MARK_MADE && second == HC_MARK_TAKEN);
+    CHECK(HcWdm120Mark(0, 0) == HC_MARK_FAILED);
+}
+
+/* An uninstaller with a second party in every order of their steps. The
+ * uninstaller: take the mark (stop if not made), read the kit's record,
+ * scan under the record (an adopted driver: take the mark away and stop),
+ * delete the stubs the record names, remove the kit with its record, take
+ * the mark away. Setup: take the mark (stop if not made), write the
+ * record and place the stubs, take the mark away. The adoption: take the
+ * mark (stop if not made), check the stubs and write (HcWdm120 refuses
+ * when one is missing), take the mark away. A step fails to take the mark
+ * only through HcWdm120Mark. At the end no driver is adopted with its stubs
+ * gone, no stub is left without the record that names it, and the mark is
+ * not left. */
+typedef struct { int mark, stubs, record, adopted, fails; int step[2], held[2], done[2], read[2]; } World;
+
+static void uninstallStep(World *w, int who)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: w->read[who] = w->record; return;
+    case 2:
+        if (w->read[who] && w->adopted) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
+        return;
+    case 3: if (w->read[who]) w->stubs = 0; return;
+    case 4:   /* the record's removal; a failure stops it, the mark given back */
+        if (w->fails && who == 0) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; return; }
+        w->record = 0; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+static void setupStep(World *w, int who)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1:   /* the look for the three files: one there stops it */
+        if (w->stubs) { w->mark = 0; w->held[who] = 0; w->done[who] = 1; }
+        return;
+    case 2:   /* the record, then the files; a file there fails the move,
+               * and the cleanup, with none moved, drops the record */
+        if (w->stubs) w->record = 0;
+        else { w->record = 1; w->stubs = 1; }
+        return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+/* The first party: an uninstaller, or for kind 5 a second setup. */
+static void firstStep(World *w, int kind)
+{
+    if (kind == 5) setupStep(w, 0);
+    else uninstallStep(w, 0);
+}
+
+static void adoptStep(World *w, int who)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: if (w->stubs) w->adopted = 1; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+/* A release of an adopted driver: take the mark (stop if not made), its
+ * first writes (the driver no longer adopted), a later write that may fail
+ * and roll them back (adopted again), take the mark away. */
+static void releaseStep(World *w, int who, int fails)
+{
+    switch (w->step[who]++) {
+    case 0:
+        if (HcWdm120Mark(!w->mark, w->mark) != HC_MARK_MADE) { w->done[who] = 1; return; }
+        w->mark = 1; w->held[who] = 1; return;
+    case 1: w->adopted = 0; return;
+    case 2: if (fails) w->adopted = 1; return;
+    default: w->mark = 0; w->held[who] = 0; w->done[who] = 1; return;
+    }
+}
+
+/* The second party: 0 an uninstaller, 1 an adoption, 2 a release that
+ * succeeds, 3 a release that fails and is rolled back, 4 and 5 setup (5
+ * with a setup as the first party too), 6 setup with an uninstaller whose
+ * removal of the record fails. */
+static void otherStep(World *w, int kind)
+{
+    if (kind == 0) uninstallStep(w, 1);
+    else if (kind == 1) adoptStep(w, 1);
+    else if (kind >= 4) setupStep(w, 1);
+    else releaseStep(w, 1, kind == 3);
+}
+
+static void wdm120Orders(int kind)
+{
+    unsigned order, orders = 1u << 12;
+    for (order = 0; order < orders; ++order) {
+        World w;
+        int i;
+        memset(&w, 0, sizeof(w));
+        w.stubs = w.record = kind < 4;
+        w.fails = kind == 6;
+        w.adopted = kind == 2 || kind == 3;
+        for (i = 0; i < 12 && !(w.done[0] && w.done[1]); ++i) {
+            int who = (order >> i) & 1;
+            if (w.done[who]) who = !who;
+            if (who == 0) firstStep(&w, kind);
+            else otherStep(&w, kind);
+        }
+        while (!w.done[0]) firstStep(&w, kind);
+        while (!w.done[1]) otherStep(&w, kind);
+        CHECK(!(w.adopted && !w.stubs));
+        CHECK(!(w.stubs && !w.record));
+        CHECK(w.mark == 0);
+    }
+}
+
+static void wdm120Interleave(void)
+{
+    int kind;
+    for (kind = 0; kind <= 6; ++kind) wdm120Orders(kind);
+}
+
 /* The import walk and the first-import-outside-a-list rule (record 0039,
  * section 3.2) over the same synthetic images. */
 typedef struct { char names[4][32]; int count; } Walk;
@@ -575,6 +742,21 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
+    /* wdm120 adopt holds the kit's mark through its checks and write, made
+     * only if not there, and takes it away after. */
+    CHECK(strstr(text, "disposition == REG_CREATED_NEW_KEY") != NULL &&
+          strstr(text, "disposition == REG_OPENED_EXISTING_KEY") != NULL);
+    {
+        const char *take = strstr(text, "    held = wdm120Take(&r);");
+        const char *refuse = strstr(text, "    if (held != HC_MARK_MADE) {");
+        const char *apply = strstr(text, "    result = wdm120Apply(argv[3], release);");
+        const char *away = strstr(text, "    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);");
+        CHECK(take != NULL && refuse != NULL && apply != NULL && away != NULL &&
+              take < refuse && refuse < apply && apply < away);
+        /* The one call of the change, for adopt and release alike. */
+        CHECK(apply != NULL && strstr(apply + 14, "wdm120Apply(argv[3]") == NULL &&
+              strstr(text, "wdm120Apply(argv[3]") == apply + 13);
+    }
     /* wdm120 on 2000, the bare form: a key that is not there reads as off,
      * one that cannot be opened or a value that cannot be read is reported. */
     CHECK(strstr(text, "if (result == ERROR_FILE_NOT_FOUND) { printf(\"WdmApproximate is off.\\n\"); return 0; }") != NULL);
@@ -1404,6 +1586,9 @@ int main(int argc, char **argv)
 {
     imports();
     wdm120Key();
+    wdm120PlacedCases();
+    wdm120MarkCases();
+    wdm120Interleave();
     foreignImports();
     placement();
     adoption();

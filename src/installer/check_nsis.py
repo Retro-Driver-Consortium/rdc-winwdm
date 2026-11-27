@@ -356,6 +356,221 @@ def supplement_source(text, section, uninstaller):
     return faults
 
 
+def supplement2000_source(text):
+    """The supplement on Windows 2000 (design record 0039, section 3.2;
+    record 0042, section 4.7): the kit's record (Wdm120Supplement 2) written
+    in the option section's Windows 2000 block before any of the three files
+    is placed; the uninstaller's scan for an adopted driver (HOSTCTL wdm120
+    inuse, exit 0 alone going on) under that record, before the files are
+    deleted, and the deletes under the record too."""
+    faults = []
+    text = text.replace(chr(13) + chr(10), chr(10))
+    section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$',
+                        text, re.M | re.S)
+    uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
+    if not section or not uninstaller:
+        return ["no option section or no Uninstall section in the source"]
+    body = section.group(1)
+    block_at = body.find('${ElseIf} ${IsWin2000}')
+    mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2')
+    files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS")]
+    if block_at < 0 or not (block_at < mark) or min(files) < 0 or not all(mark < f for f in files):
+        faults.append("the kit's record of the 2000 supplement is not written in its block before its files")
+    # Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
+    # alone going on) from before the record until the option's end, where
+    # it gives it back and only then tells the user to adopt; its cleanup
+    # gives it back after the files.
+    unmark = 'DeleteRegKey HKLM "${W120MARK}"'
+    take = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0"
+    setup = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
+    held = False
+    if take in setup and 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2' in setup:
+        i = setup.index(take)
+        m_err = re.fullmatch(r'IfErrors (\w+)', setup[i + 1]) if i + 2 < len(setup) else None
+        m_ok = re.fullmatch(r'StrCmp \$0 0 (\w+)', setup[i + 2]) if i + 2 < len(setup) else None
+        if (m_err and m_ok and setup[i + 3:i + 4] == [m_err.group(1) + ':'] and
+                (m_ok.group(1) + ':') in setup):
+            stop = setup[i + 3:setup.index(m_ok.group(1) + ':')]
+            ok_at = setup.index(m_ok.group(1) + ':')
+            held = ('Return' in stop and unmark not in stop and block_at < body.find(take) and
+                    setup[ok_at + 1:ok_at + 2] == ['StrCpy $Wdm120Held "1"'] and
+                    ok_at < setup.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2'))
+    if not held:
+        faults.append("setup does not hold the kit's mark before it places the 2000 stubs")
+    look = '${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"'
+    looks = [k for k, l in enumerate(setup) if l == look]
+    if not looks or 'w2k_marked:' not in setup or looks[0] < setup.index('w2k_marked:'):
+        faults.append("setup looks for the 2000 stubs before it holds the kit's mark")
+    adopt = [k for k, l in enumerate(setup) if l.startswith('MessageBox') and 'wdm120 adopt SERVICE' in l]
+    saved = [k for k, l in enumerate(setup) if l == 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1']
+    gone = [k for k, l in enumerate(setup) if l == unmark]
+    if not (adopt and saved and gone and saved[-1] < gone[-1] and all(gone[-1] < k for k in adopt)):
+        faults.append("setup tells the user to adopt before it gives back the kit's mark")
+    cleanup = re.search(r'^Function Wdm120Cleanup$(.*?)^FunctionEnd$', text, re.M | re.S)
+    tail = cleanup.group(1) if cleanup else ''
+    done_at = tail.find('w120_clean_done:')
+    if done_at < 0 or unmark not in tail[done_at:] or 'StrCmp $Wdm120Held "1"' not in tail[done_at:]:
+        faults.append("setup's cleanup does not give back the kit's mark after the files")
+    # The cleanup's removal of the record: its value first, checked alone,
+    # then its count, so that a failure leaves the record whole.
+    order = ['w120_clean_record:', 'ClearErrors', 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"']
+    cleaned_all = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
+    at_rec = [k for k in range(len(cleaned_all)) if cleaned_all[k:k + 3] == order]
+    if not at_rec or len(cleaned_all) < at_rec[0] + 5 or not re.fullmatch(r'IfErrors \w+', cleaned_all[at_rec[0] + 3]) or \
+            cleaned_all[at_rec[0] + 4] != 'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"':
+        faults.append("setup's cleanup does not remove the record's value, checked, before its count")
+    # Each of setup's deletes of the key checked, so that a mark left is told.
+    cleaned = [l.strip() for l in tail.split("\n") if l.strip() and not l.strip().startswith(";")]
+    for where in (setup, cleaned):
+        for k, l in enumerate(where):
+            if l == unmark and not (where[k - 1:k] == ['ClearErrors'] and
+                                    any(x.startswith('IfErrors') for x in where[k + 1:k + 4])):
+                faults.append("setup does not tell when it cannot take its mark away")
+                break
+    body = uninstaller.group(1)
+    lines = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
+    scan = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1"
+    placed = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0"
+    ok = False
+    if scan in lines:
+        i = lines.index(scan)
+        guard = lines[max(0, i - 24):i]
+        m_err = re.fullmatch(r'IfErrors (\w+)', lines[i + 1]) if i + 1 < len(lines) else None
+        m_ok = re.fullmatch(r'StrCmp \$1 0 (\w+)', lines[i + 2]) if i + 2 < len(lines) else None
+        if (placed in guard and 'StrCpy $Wdm120Record "2"' in guard and m_err and m_ok and
+                m_err.group(1) != m_ok.group(1)):
+            # The error and any other exit fall into the keep block, which
+            # stops the uninstall, before the label that goes on.
+            keep, done = m_err.group(1) + ':', m_ok.group(1) + ':'
+            if keep in lines and done in lines and i + 2 < lines.index(keep) < lines.index(done):
+                block = lines[lines.index(keep):lines.index(done)]
+                ok = lines.index(keep) == i + 3 and any(b == 'Abort' or b.startswith('Abort ') for b in block)
+    if not ok:
+        faults.append("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record")
+    # Before the scan HOSTCTL wdm120 placed reads the record and its count:
+    # its failure to start and every answer but 0 (no record) and 100 to 103
+    # (the record and its count) fall into a block that aborts; the record's
+    # variable set and the count taken from the answer.
+    pre = lines[:lines.index(scan)] if scan in lines else []
+    ok = False
+    if pre.count(placed) == 1:
+        p = pre.index(placed)
+        tail = pre[p + 1:p + 8]
+        m_err = re.fullmatch(r'IfErrors (\w+)', tail[0]) if tail else None
+        if m_err and len(tail) >= 7:
+            unread = m_err.group(1)
+            m_none = re.fullmatch(r'StrCmp \$0 0 (\w+)', tail[1])
+            m_lo = re.fullmatch(r'IntCmp \$0 100 (\w+) (\w+) 0', tail[2])
+            m_hi = re.fullmatch(r'IntCmp \$0 103 (\w+) (\w+) (\w+)', tail[3])
+            if m_none and m_lo and m_hi and m_lo.group(2) == unread and m_hi.group(3) == unread and \
+                    m_lo.group(1) == m_hi.group(1) == m_hi.group(2) and \
+                    tail[4] == m_lo.group(1) + ':' and tail[5] == 'StrCpy $Wdm120Record "2"' and \
+                    tail[6] == 'IntOp $Wdm120Count $0 - 100' and (unread + ':') in pre:
+                u = pre.index(unread + ':')
+                rest = pre[u:]
+                end = next((k for k, x in enumerate(rest[1:], 1) if x.endswith(':')), len(rest))
+                ok = u > p + 6 and any(b == 'Abort' or b.startswith('Abort ') for b in rest[:end])
+    if not ok:
+        faults.append("the uninstaller does not stop when the 2000 record or its count cannot be read")
+    # The scan before any component is removed: before the first Delete or
+    # RMDir and before another component's uninstaller is run.
+    at = body.find(scan)
+    firsts = [body.find(x) for x in ('Delete ', 'RMDir ', '\\UNINST.EXE"')]
+    firsts = [x for x in firsts if x >= 0]
+    if at < 0 or (firsts and at > min(firsts)):
+        faults.append("the uninstaller removes something before its scan for an adopted driver")
+    for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS"):
+        delete = body.find('Delete "$SYSDIR\\drivers\\%s"' % name)
+        if delete < 0 or at < 0 or at > delete:
+            faults.append("the uninstaller deletes %s before its scan" % name)
+            continue
+        before = body[:delete]
+        if not re.search(r'StrCmp \$Wdm120Record "2" 0 \w+', before[at:]) or \
+                '"Wdm120Moved"' in before[at:]:
+            faults.append("the uninstaller deletes %s without its record" % name)
+            continue
+        # The deletes right after the scan: nothing but the record's test
+        # and the count guards between the scan's label and them.
+        between = [x.strip() for x in body[at:delete].split("\n")]
+        between = [x for x in between if x and not x.startswith(";")]
+        tail = between[between.index('Abort') + 1:] if 'Abort' in between else between
+        if any(not (x.endswith(':') or x.startswith('StrCmp $Wdm120Record') or x.startswith('IntCmp $Wdm120Count')
+                    or x.startswith('Delete "$SYSDIR\\drivers\\WKW120')) for x in tail):
+            faults.append("the uninstaller does not delete %s right after its scan" % name)
+        # Deleted at once, its removal confirmed: a file still there jumps
+        # to a block that aborts, before the kit's key goes.
+        check = body.find('IfFileExists "$SYSDIR\\drivers\\%s" ' % name, delete)
+        m = re.match(r'IfFileExists "[^"]+" (\w+)', body[check:]) if check >= 0 else None
+        kept = body.find(m.group(1) + ':', check) if m else -1
+        block = [x.strip() for x in body[kept:].split("\n")[1:6]] if kept >= 0 else []
+        if not m or not any(x == 'Abort' or x.startswith('Abort ') for x in block) or \
+                body.find('DeleteRegKey HKLM "${ARP}"') < kept:
+            faults.append("the uninstaller does not keep the kit when %s cannot be deleted" % name)
+        # Each delete behind its own count: the file the kit moved first,
+        # second or third, deleted only when the count reaches it.
+        count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
+        guard = before.rstrip().split("\n")[-1].strip()
+        if guard != 'IntCmp $Wdm120Count %d 0 +2 0' % count:
+            faults.append("the uninstaller deletes %s outside its count" % name)
+    # The removal's mark written before the scan, taken away on every abort
+    # after it.
+    unmark = 'DeleteRegKey HKLM "${W120MARK}"'
+    marker = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $5"
+    mark = body.find(marker)
+    if mark < 0 or at < 0 or mark > at:
+        faults.append("the uninstaller does not mark the removal before its scan")
+    else:
+        # The mark made by HOSTCTL, which owns it only on exit 0: its error
+        # and any other exit fall into a block that aborts without taking
+        # the mark away (another removal's); every later abort takes it away.
+        after = [x.strip() for x in body[mark:].split("\n")]
+        m_err = re.fullmatch(r'IfErrors (\w+)', after[1]) if len(after) > 2 else None
+        m_ok = re.fullmatch(r'StrCmp \$5 0 (\w+)', after[2]) if len(after) > 2 else None
+        if not (m_err and m_ok and after[3:4] == [m_err.group(1) + ':']):
+            faults.append("the uninstaller does not stop when it cannot own the removal's mark")
+        # Held from the mark until the kit's key goes with the record, given
+        # back on a stop by un.onUninstFailed, and never taken away in the
+        # section itself.
+        ok_label = m_ok.group(1) + ':' if m_ok else None
+        if ok_label not in after or after[after.index(ok_label) + 1:][:1] != ['StrCpy $Wdm120Held "1"']:
+            faults.append("the uninstaller does not record that it holds the kit's mark")
+        whole = 'DeleteRegKey HKLM "${ARP}"'
+        # The record's two values removed under the mark once the stubs are
+        # confirmed gone, the removal checked and its failure stopping the
+        # uninstall, so that the record never outlives the stubs unnoticed.
+        code = [x for x in after if x and not x.startswith(';')]
+        # The record's value removed and checked alone before its count, so
+        # that a failure leaves the record whole for another removal.
+        gone = ['ClearErrors', 'DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"', 'IfErrors 0 wdm120_record_gone']
+        at_gone = [k for k in range(len(code)) if code[k:k + 3] == gone]
+        block = []
+        for x in code[at_gone[0] + 3:] if at_gone else []:
+            if x.endswith(':'):
+                break
+            block.append(x)
+        rest = code[at_gone[0] + 3 + len(block):][:3] if at_gone else []
+        if not at_gone or not code[at_gone[0] - 1].startswith('IfFileExists "$SYSDIR\\drivers\\WKW120.SYS"') or \
+                not any(x == 'Abort' or x.startswith('Abort ') for x in block) or \
+                rest != ['wdm120_record_gone:', 'DeleteRegValue HKLM "${ARP}" "Wdm120Moved"', 'Goto wdm120_scan_done']:
+            faults.append("the uninstaller does not remove and check the record once the stubs are gone")
+        if unmark in body[:max(body.find(whole), 0)]:
+            faults.append("the uninstaller gives back the kit's mark before it removes the record")
+        ends = [x.strip() for x in body[body.find('wdm120_scan_done:'):].split("\n")]
+        if whole not in ends or ends[ends.index(whole) + 1:][:4] != [
+                'StrCmp $Wdm120Held "1" 0 +4', unmark, 'DeleteRegKey /ifempty HKLM "Software\\WdmKit"',
+                'StrCpy $Wdm120Held ""']:
+            faults.append("the uninstaller does not end its hold after the kit's key")
+        failed = re.search(r'^Function un\.onUninstFailed$(.*?)^FunctionEnd$', text, re.M | re.S)
+        lines_f = [x.strip() for x in failed.group(1).split("\n") if x.strip()] if failed else []
+        if lines_f[:2] != ['StrCmp $Wdm120Held "1" 0 +2', unmark]:
+            faults.append("a stopped uninstall does not give back the kit's mark")
+        # The record read under the mark, so that no setup changes it between
+        # the read and the record's removal.
+        if body.find(placed) < mark:
+            faults.append("the uninstaller reads the record before it takes the kit's mark")
+    return faults
+
+
 def check(makensis, build, scratch):
     prepare(scratch, build)
     roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
@@ -363,7 +578,7 @@ def check(makensis, build, scratch):
     hashes = {}
     faults = 0
     source = open(os.path.join(HERE, "desktop.nsi"), "rb").read().decode("latin-1")
-    for fault in approximate_source(source):
+    for fault in approximate_source(source) + supplement2000_source(source):
         print("  FAIL " + fault)
         faults += 1
     for label, defines, script in BUILDS:

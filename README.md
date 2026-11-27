@@ -45,7 +45,7 @@ The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provi
 
 Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
 
-On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 on every host is the target and is release 2 (roadmap task 1.5).
+On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 is reported by the user's choice, with approximations where a service is not exact, on Windows 95 and NT 3.1 to 4.0, and on Windows 2000 to the drivers adopted through its loader stubs. On Windows 98, 98 Second Edition and Millennium Edition the same choice installs a supplement beside the system's own WDM that adds the WDM 1.20 services the system lacks; those systems report their own level, 1.0, 1.0 and 1.05. On Windows 3.x WDM 1.20 is release 2 (roadmap task 1.5).
 
 ### NDIS levels
 

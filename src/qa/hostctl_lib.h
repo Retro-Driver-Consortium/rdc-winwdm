@@ -57,6 +57,50 @@ static int HcWdm120Key(unsigned major, const char **key)
     return 1;
 }
 
+/* HOSTCTL wdm120 placed: what the kit's record says it placed on Windows
+ * 2000 (record 0039, section 3.2), for the uninstaller, whose own registry
+ * reads cannot tell an absent value from one it may not read. Each read is
+ * given as found: KEY 0 the key opened, 1 not there, -1 any other failure;
+ * a value as 1 read (its type, size and number), 0 not there, -1 any other
+ * failure. Exit 0: no record of the kit's (no key, or no Wdm120Supplement);
+ * 100 + N: the record (Wdm120Supplement a REG_DWORD 2) and its count N of
+ * WKW120.SYS, WKW120L.SYS and WKW120U.SYS moved (Wdm120Moved, a REG_DWORD 0
+ * to 3); 2 anything else, which leaves the kit unable to tell its files. */
+#define HC_PLACED_NONE 0
+#define HC_PLACED_UNSURE 2
+#define HC_PLACED_BASE 100
+typedef struct { int found; unsigned long type, size, value; } HcDword;
+
+static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
+{
+    if (key == 1) return HC_PLACED_NONE;
+    if (key != 0) return HC_PLACED_UNSURE;
+    if (record->found == 0) return HC_PLACED_NONE;
+    if (record->found != 1 || record->type != 4 || record->size != 4 || record->value != 2)
+        return HC_PLACED_UNSURE;
+    if (count->found != 1 || count->type != 4 || count->size != 4 || count->value > 3)
+        return HC_PLACED_UNSURE;
+    return HC_PLACED_BASE + (int)count->value;
+}
+
+/* The kit's mark for its WDM 1.20 stubs, the key Software\WdmKit\Wdm120Busy
+ * in HKEY_LOCAL_MACHINE, outside the kit's key, held by the uninstaller from before its scan for an adopted
+ * driver until the stubs are deleted, and by HOSTCTL wdm120 adopt through
+ * its checks and its write: one of them at a time. Its take, from the
+ * create of the key: 0 when this call made it (the caller holds the mark),
+ * 1 when it was there already (another holds it), 2 when the create failed.
+ * A key's create tells the two apart in one step, which a value's write
+ * cannot. */
+#define HC_MARK_MADE 0
+#define HC_MARK_TAKEN 1
+#define HC_MARK_FAILED 2
+static int HcWdm120Mark(int created, int existed)
+{
+    if (created) return HC_MARK_MADE;
+    if (existed) return HC_MARK_TAKEN;
+    return HC_MARK_FAILED;
+}
+
 /* The byte a PE32 image has at a relative virtual address once loaded, as the
  * loader maps it: a section covers its virtual size (its raw size when that
  * is zero); the first raw-size bytes of it come from the file and the rest,

@@ -62,6 +62,42 @@ def selftest():
     assert '!insertmacro MUI_PAGE_COMPONENTS' in text
     assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
     assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
+    assert '${AndIfNot} ${IsWin2000}' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
+    assert 'File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"' in section.group(1)
+    # The failed install's cleanup on 2000 deletes only the files the run
+    # moved, each behind its count, and keeps the record while one of them
+    # is still there.
+    at = text.index('Function Wdm120Cleanup')
+    cleanup = text[at:text.index('FunctionEnd', at)].replace('\r\n', '\n')
+    for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+        assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)) in cleanup
+        assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    IfFileExists "$SYSDIR\\drivers\\%s" w120_clean_kept\n'
+                % (count, name)) in cleanup
+    assert cleanup.index('w120_clean_kept\n') < cleanup.index('  w120_clean_record:')
+    # Kept, the record's count is written again for the files still owned,
+    # its failure told with the files named.
+    kept = cleanup[cleanup.index('  w120_clean_kept:'):]
+    assert ('    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved\n    IfErrors 0 w120_clean_kept_note\n'
+            '      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, '
+            'and the kit\'s record') in kept
+    # The count claimed before each move, never after it.
+    w2k = section.group(1)[section.group(1).index('${ElseIf} ${IsWin2000}'):].replace('\r\n', '\n')
+    for count, name in ((1, 'WKW120'), (2, 'WKW120L'), (3, 'WKW120U')):
+        claim = w2k.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" %d\n' % count)
+        move = w2k.index('Rename "$INSTDIR\\%s.TMP"' % name)
+        assert claim < move
+        assert move < w2k.index('StrCpy $Wdm120Moved "%d"' % count)
+    # The uninstall stops, everything kept, when the count cannot be read.
+    uninstall = text[text.index('Section "Uninstall"'):].replace('\r\n', '\n')
+    count_read = uninstall.index("ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n    IfErrors wdm120_record_unread\n")
+    # A record present but unreadable stops it too; HOSTCTL tells an absent
+    # record (0) from the record and its count (100 + N) and from unsure.
+    assert uninstall.index('    wdm120_record_unread:') < uninstall.index('Abort\n    wdm120_count_read:')
+    assert 'IntOp $Wdm120Count $0 - 100\n' in uninstall
+    assert count_read < uninstall.index("ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 inuse' $1")
+    assert 'Abort\n    wdm120_count_read:' in uninstall
+    assert cleanup.count('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"') == 1
+    assert cleanup.index('  w120_clean_record:') < cleanup.index('DeleteRegValue HKLM "${ARP}" "Wdm120Supplement"')
     # A failed install takes back the supplement in every build: the
     # failure callback outside every conditional block, its call of the
     # cleanup outside its own.
