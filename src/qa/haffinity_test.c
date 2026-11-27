@@ -223,6 +223,54 @@ static void attributesForward(void)
     CHECK(status == unsupported && forwardCalls == 0 && forwardPointer == &a);
 }
 
+/* The PIC word (section 3.9) and the answer per service. */
+static int systemCaller, systemLooks;
+static int callerIsSystem(void) { ++systemLooks; return systemCaller; }
+static void picWord(void)
+{
+    WH_VOUCH_INPUTS in;
+    memset(&in, 0, sizeof(in));
+    in.NtVersion = 0x0400;
+    in.CountKnown = 1;
+    in.Count = 1;
+    in.PsCreateFound = 1;
+    in.ProcessNamesFound = 1;
+    in.LibraryNamesFound = 1;
+    CHECK(WhVouchPoints14(&in) && WhVouchPicPoints(&in));
+    in.NtVersion = 0x0310;
+    CHECK(WhVouchPicPoints(&in));
+    in.NtVersion = 0x0500;
+    CHECK(!WhVouchPicPoints(&in));             /* no affinity points: no PIC word */
+    in.NtVersion = 0x0351;
+    in.Count = 2;
+    CHECK(!WhVouchPicPoints(&in));             /* two processors and no service: neither */
+    in.ZwSetInfoFound = 1;
+    in.KeDelayFound = 1;
+    CHECK(WhVouchPoints14(&in) && !WhVouchPicPoints(&in));   /* the affinity word only */
+    in.Count = 1;
+    in.LibraryNamesFound = 0;
+    CHECK(!WhVouchPicPoints(&in));
+    in.CountKnown = 0;
+    in.Count = 0;
+    in.LibraryNamesFound = 1;
+    CHECK(!WhVouchPicPoints(&in));
+
+    systemCaller = 1;
+    systemLooks = 0;
+    CHECK(WhVouchAnswer(1, 1, 1, callerIsSystem) == 1);
+    CHECK(WhVouchAnswer(2, 1, 1, callerIsSystem) == 1);
+    CHECK(WhVouchAnswer(2, 1, 0, callerIsSystem) == 0);
+    CHECK(WhVouchAnswer(1, 0, 1, callerIsSystem) == 0);
+    CHECK(systemLooks == 2);                   /* asked only when the points hold */
+    CHECK(WhVouchAnswer(0, 1, 1, callerIsSystem) == 0);
+    CHECK(WhVouchAnswer(3, 1, 1, callerIsSystem) == 0);
+    CHECK(WhVouchAnswer(0xffffffffUL, 1, 1, callerIsSystem) == 0);
+    CHECK(systemLooks == 2);
+    systemCaller = 0;
+    CHECK(WhVouchAnswer(1, 1, 1, callerIsSystem) == 0);
+    CHECK(WhVouchAnswer(2, 1, 1, callerIsSystem) == 0);
+}
+
 int main(void)
 {
     maskCut();
@@ -230,7 +278,8 @@ int main(void)
     wordRule();
     attributesCopy();
     attributesForward();
+    picWord();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the host's affinity and word pure pieces: the mask cut, the arrival loop, the word's rule, the attributes copy and forward.\n", checks);
+    printf("PASS: %d checks of the host's affinity and word pure pieces: the mask cut, the arrival loop, the words' rules, the attributes copy and forward.\n", checks);
     return 0;
 }

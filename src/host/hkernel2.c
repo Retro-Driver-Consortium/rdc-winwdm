@@ -384,6 +384,7 @@ static VOID NTAPI keSetSystemAffinityThread(KAFFINITY affinity)
 /* WkHostVouch (section 3.3): points 1 to 4 kept from the start, point 5
  * looked at each call. */
 static int vouchPoints14;
+static int vouchPicPoints;              /* section 3.9 */
 static PEPROCESS (NTAPI *vouchCurrentProcess)(VOID);
 static PEPROCESS *vouchInitialProcess;  /* the data's address */
 
@@ -405,10 +406,13 @@ static int vouchLibraryNames(void)
     return 1;
 }
 
+static int vouchCallerIsSystem(void)
+{
+    return vouchCurrentProcess() == *vouchInitialProcess;
+}
 static ULONG NTAPI WkHostVouch(ULONG service)
 {
-    if (service != WK_VOUCH_AFFINITY || !vouchPoints14) return 0;
-    return vouchCurrentProcess() == *vouchInitialProcess ? 1 : 0;
+    return WhVouchAnswer(service, vouchPoints14, vouchPicPoints, vouchCallerIsSystem);
 }
 
 /* PsCreateSystemThread answered on NT 3.1 to 4.0 (section 3.6): the caller's
@@ -476,6 +480,7 @@ void WhAffinityInit(void)
     in.ProcessNamesFound = vouchCurrentProcess != NULL && vouchInitialProcess != NULL;
     in.LibraryNamesFound = vouchLibraryNames();
     vouchPoints14 = WhVouchPoints14(&in);
+    vouchPicPoints = WhVouchPicPoints(&in);
 }
 
 /* ----------------------------------------------------------- stack limits */

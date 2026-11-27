@@ -78,6 +78,26 @@ static __inline int WhVouchWord(const WH_VOUCH_INPUTS *in)
     return WhVouchPoints14(in) && in->CallerIsSystem;
 }
 
+/* The PIC word's points (section 3.9): the affinity word's points 1 to 4
+ * and one processor, kept from the start. */
+static __inline int WhVouchPicPoints(const WH_VOUCH_INPUTS *in)
+{
+    return WhVouchPoints14(in) && in->Count == 1;
+}
+
+/* The answer to WkHostVouch(service) (sections 3.3 and 3.9), from the
+ * points kept at the start for each word and the System-process look of
+ * point 5: 1 for service 1 (WK_VOUCH_AFFINITY) or 2 (WK_VOUCH_PIC) when
+ * that word's points and point 5 hold, 0 otherwise and for any other
+ * service. The look is asked for only when the word's points hold, so the
+ * routines it calls are known to resolve. */
+typedef int (*WH_CALLER_IS_SYSTEM)(void);
+static __inline unsigned long WhVouchAnswer(unsigned long service, int points14, int picPoints, WH_CALLER_IS_SYSTEM callerIsSystem)
+{
+    int points = service == 1 ? points14 : service == 2 ? picPoints : 0;
+    return points && callerIsSystem() ? 1UL : 0UL;
+}
+
 /* OBJECT_ATTRIBUTES' six 32-bit fields as the pure header sees them: the
  * layout the DDK gives the structure on x86. */
 typedef struct {
