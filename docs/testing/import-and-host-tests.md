@@ -41,3 +41,9 @@ What was read when the tree was imported and the standards added (roadmap tasks 
 **Planted faults,** in a scratch clone, each caught with exit 1: a C file with LF endings; a C file with a UTF-8 section sign (caught as two bytes); a CR LF added to `src/installer/DISK.TXT`, which is kept with LF; the `eol=lf` line of `src/qa/w9x_boot.py` removed from `.gitattributes` (and `.gitattributes`, rewritten with LF by the edit, caught too); `src/qa/host_vm.py` removed from git while still named in the exceptions. Two more, which the first version of the check let through with exit 0: `src/installer/mkmedia.sh` deleted from the working tree but not from git, and `src/qa/w9x_boot.py` marked `-text` in `.gitattributes`; the check was given an exception check with six cases of its own, and both were then caught with exit 1.
 
 **Before the normalisation,** the tree as placed had LF endings in 219 of its 230 text files (CRLF in the other 11), and bytes above 0x7F in `README.md` (25 characters), `src/qa/RESULTS.md` (73), `src/qa/evidence/win98fe-usb-native.txt` (1) and `licenses/MinGW-w64.txt` (8 characters in contributors' names).
+
+## 4. Release entry writer
+
+**Run:** `python tests/test-write-release-entry.py`, the host tests of `scripts/write-release-entry.py`, on fabricated release archives and a collected-file manifest, using Python 3.14 on Windows. Like `tests/test-collect-rc.py`, these tests use temporary fixtures; no guest or release build is run.
+
+**Observed:** 21 tests passed: ASCII and CRLF output, sorted file rows, archive and member hashes, unchanged input bytes, corrupted and missing checksums refused before writing, overwrite refusal and `--force`, version and commit validation, the default repository commit, custom output, collected manifest rows, and an index link added only with `--index` and not duplicated. Invalid archives, checksum duplicates, unsafe names and input overwrite attempts were also refused.

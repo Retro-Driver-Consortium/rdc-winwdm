@@ -47,7 +47,7 @@ What exists now, as the tree arrived (`src`, `licenses`; its `bin` since removed
 | `releases` | What each release held: each file's name, size and SHA-256 and the commit that holds it, the imported tree's `bin/` the first entry (task 0.11) |
 | `licenses` | The third-party notices of what the built files carry |
 | `scripts` | The checks of this repository |
-| `tests` | The host tests of the scripts: `test-check-nsis.py`, `test-collect-rc.py` and `test-gather-fragments.py` |
+| `tests` | The host tests of the scripts: `test-check-nsis.py`, `test-collect-rc.py`, `test-write-release-entry.py` and `test-gather-fragments.py` |
 | `fragments` | Each lane's additions to the shared lists, one file per list, gathered by `scripts/gather-fragments.py` (design record 0032) |
 | `docs` | Roadmap, design records, test records, issues, provenance, references |
 | `external`, `tools` | Local reference mirrors and toolchains, git-ignored except a README |
