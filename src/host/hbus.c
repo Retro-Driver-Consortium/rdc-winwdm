@@ -1,5 +1,5 @@
 /* The host's device tree (design record 0003): bus relations, child
- * enumeration, filters, removal, restart and shutdown for hosted stacks.
+ * enumeration, filters, removal and restart for hosted stacks.
  *
  * NT 3.1 - 4.0 have no Plug and Play manager, so WDMHOST.SYS is one for the
  * stacks it hosts, in the manner of Windows 2000's: a stack that reports
@@ -10,8 +10,8 @@
  * filters attached from the UpperFilters and LowerFilters values its INF
  * settings write, and a start; a child no longer reported is surprise-
  * removed and removed, its own children first. Removal and restart on
- * request (HOSTCTL eject and restart) and the system's shutdown walk the
- * tree the same way, children before parents.
+ * request (HOSTCTL eject and restart) walk the tree the same way, children
+ * before parents.
  *
  * Every PnP request is sent from a system thread at PASSIVE_LEVEL with the
  * PnP lock held, one at a time, as Windows 2000 serialises them; the tree's
@@ -24,7 +24,6 @@
 #include "host.h"
 #include "hdevqueue.h"
 #include "htree.h"
-#include "hshutdown.h"
 #include "hpure.h"
 #include "hrundown.h"
 #include "../kernel/wdmsvc.h"
@@ -1257,51 +1256,6 @@ NTSTATUS WhNodeRescan(ULONG number)
     WhPnpRun();
     WhPnpUnlock();
     return status;
-}
-
-/* --------------------------------------------------------------- shutdown */
-
-static void *shutdownNext(void *node) { return ((WH_NODE *)node)->NextAll; }
-
-static int shutdownPower(void *context, void *node)
-{
-    WH_NODE *n = node;
-    ULONG *count = context;
-    POWER_STATE s;
-    NTSTATUS status;
-    if (n->State != WH_NODE_STARTED) return 1;
-    s.SystemState = PowerSystemShutdown;
-    status = WhSendPowerTimed(n->Pdo, SystemPowerState, s, PowerActionShutdown, 10);
-    WhLog("host: node %u shutdown power -> %x\n", n->Number, status);
-    ++*count;
-    /* A stack without a power handler is finished. A timed-out stack
-     * can still need its ancestors, even though STATUS_TIMEOUT is positive. */
-    return (NT_SUCCESS(status) && status != STATUS_TIMEOUT && status != STATUS_PENDING) ||
-           status == STATUS_NOT_SUPPORTED || status == STATUS_INVALID_DEVICE_REQUEST;
-}
-
-void WhShutdown(BOOLEAN postFlush)
-{
-    LARGE_INTEGER wait;
-    NTSTATUS locked;
-    ULONG count = 0;
-    if (!WhShutdownPowerAllowed(postFlush)) {
-        WhLog("host: early shutdown: hosted stacks left available for disk flush\n");
-        return;
-    }
-    wait.QuadPart = -WK_S64C(10) * 1000 * 1000 * 10;  /* 10 s */
-    locked = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &wait);
-    if (locked != STATUS_SUCCESS) {
-        /* The tree may be changing under a request that does not finish:
-         * walking it unlocked could reach freed nodes, so the power-down is
-         * left out rather than done unsafely. */
-        WhLog("host: shutdown: PnP lock busy for 10 s, stacks not told\n");
-        return;
-    }
-    if (!WhShutdownOrder(&treeOps, allNodes, shutdownNext, shutdownPower, &count))
-        WhLog("host: shutdown: child power request failed, roots left available\n");
-    WhLog("host: shutdown: %u stack(s) told\n", count);
-    KeSetEvent(&pnpMutex, IO_NO_INCREMENT, FALSE);
 }
 
 /* ------------------------------------------------------------ the tree as text */

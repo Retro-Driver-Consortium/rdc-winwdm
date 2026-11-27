@@ -3,4 +3,8 @@
 <!-- question 542 -->
 542. **Shutdown on NT without a last-chance notification** (release 1; design record 0048). (a) Keep the ordinary notification for thread signaling and the saved log, and leave the hosted transport available for native storage shutdown and reset; (b) queue a delayed controller power-down from the ordinary notification. **Recommended: (a)**. No delay proves the final flush has completed.
 <!-- question 543 -->
-543. **A hosted stack that fails to answer at shutdown** (release 1; design record 0048). (a) Keep the remaining ancestors available, continue with other trees' non-root devices, and omit the root power pass; (b) continue with every ancestor once its child's wait expires. **Recommended: (a)**. An outstanding request may still need its parent.
+543. **A hosted stack that fails to answer in a future verified late pass** (release 1; design record 0048). (a) Keep the remaining ancestors available, continue with other trees' non-root devices, and omit the root power pass; (b) continue with every ancestor once its child's wait expires. **Recommended: (a)**. An outstanding request may still need its parent.
+<!-- question 550 -->
+550. **The controller power pass on legacy NT** (release 1; design record 0048). (a) Remove the uncalled pass and leave the hosted transport available through native storage shutdown and platform reset; (b) send a synthetic shutdown to the hosted disk stacks from the ordinary notification, then stop their controllers. **Recommended: (a)**. The ordinary notification is drained before the file systems' final writes.
+<!-- question 551 -->
+551. **A duplicate ordinary shutdown notice** (release 1; design record 0048). (a) Claim the existing event and saved-log work once, before queueing; (b) schedule the work for every notice. **Recommended: (a)**. A bounded wait can expire while the original worker is still running.

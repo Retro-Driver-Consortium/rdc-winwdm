@@ -295,7 +295,7 @@ NTSTATUS WhSendPower(PDEVICE_OBJECT device, UCHAR minor, POWER_STATE_TYPE type, 
     return status;
 }
 
-/* Requests that must not hold up the system (its shutdown). The request is
+/* For PnP requests with a bounded wait, the request is
  * sent from a work item, so that a driver that blocks in its dispatch
  * routine holds up that work item and not the waiter, and the waiter waits
  * for its completion at most the given time, from before the request is
@@ -375,22 +375,6 @@ NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT device, UCHAR minor, PVOID arg1, PVOID ar
     s->Parameters.Others.Argument1 = arg1;
     s->Parameters.Others.Argument2 = arg2;
     return sendTimed(t, irp, seconds, information);
-}
-
-NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds)
-{
-    PDEVICE_OBJECT t = top(device);
-    PIRP irp = IoAllocateIrp((CCHAR)(t->StackSize + 1), FALSE);
-    PIO_STACK_LOCATION s;
-    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
-    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
-    s = IoGetNextIrpStackLocation(irp);
-    s->MajorFunction = IRP_MJ_POWER;
-    s->MinorFunction = IRP_MN_SET_POWER;
-    s->Parameters.Power.Type = type;
-    s->Parameters.Power.State = state;
-    s->Parameters.Power.ShutdownType = action;
-    return sendTimed(t, irp, seconds, NULL);
 }
 
 static PWCHAR dupMulti(PCWSTR multi)

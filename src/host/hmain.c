@@ -2,6 +2,7 @@
  * Drivers key, runs their entry points and starts their devices. */
 #include "host.h"
 #include "hpure.h"
+#include "hshutdown.h"
 #include "../include/wk_boot.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -35,6 +36,7 @@ WH_DRIVER *WhDrivers;
 ULONG WhNtVersion;
 KSPIN_LOCK WhGlobalLock;
 static PDEVICE_OBJECT control;
+static volatile long shutdownClaimed;
 
 /* The log as it stood at the early shutdown notice, kept in the registry
  * for HOSTCTL log /saved. */
@@ -113,8 +115,7 @@ static NTSTATUS shutdownEarly(ULONG unused)
 {
     (void)unused;
     WhShutdownEvents();
-    /* The ordinary notification precedes file-system flush. */
-    WhShutdown(FALSE);
+    WhLog("host: early shutdown: hosted stacks left available for disk flush\n");
     saveLog();
     return STATUS_SUCCESS;
 }
@@ -179,8 +180,10 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
             status = STATUS_INVALID_DEVICE_REQUEST;
         }
     } else if (s->MajorFunction == IRP_MJ_SHUTDOWN) {
-        /* Bound the wait for hosted threads and the early log save. */
-        if (inSystem(shutdownEarly, 0, 120) == STATUS_TIMEOUT) WhLog("host: shutdown: not done in 120 s, going on\n");
+        /* A worker can outlive its caller when the wait expires. */
+        if (WhClaimShutdownNotice(&shutdownClaimed) &&
+            inSystem(shutdownEarly, 0, 120) == STATUS_TIMEOUT)
+            WhLog("host: shutdown: not done in 120 s, going on\n");
     } else if (s->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL &&
                s->Parameters.DeviceIoControl.IoControlCode == WK_BOOT_IOCTL_HOST) {
         /* A boot provider's request (design record 0035, section 3), from a

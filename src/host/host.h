@@ -245,7 +245,6 @@ WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);
 NTSTATUS WhSendPower(PDEVICE_OBJECT top, UCHAR minor, POWER_STATE_TYPE type, POWER_STATE state);
 NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
-NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
@@ -281,7 +280,7 @@ BOOLEAN WhPubPending(void);
 void WhPubRun(void);
 void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node);
 
-/* hbus.c: the device tree, bus relations, removal, restart and shutdown */
+/* hbus.c: the device tree, bus relations, removal and restart */
 NTSTATUS WhBusInit(void);
 WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device);   /* any device of a stack; referenced */
 void WhNodeRelease(WH_NODE *node);
@@ -313,7 +312,6 @@ NTSTATUS WhNodeRescan(ULONG number);
 PVOID WhNodeTarget(PDEVICE_OBJECT device);
 NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
-void WhShutdown(BOOLEAN postFlush);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);

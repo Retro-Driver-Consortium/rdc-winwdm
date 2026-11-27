@@ -97,7 +97,10 @@ def check(src=SRC):
     assert "WkSchedCreateThread" in body(pnp, "WkPnpInitialize")
     assert "beginShutdown();" in body(pnp, "WkPnpShutdown")
     assert "WkSchedShutdown(pnpThreadObject);" in body(pnp, "shutdownAll")
-    assert "WhShutdownEvents();" in body((src / "host/hmain.c").read_text(), "shutdownAll")
+    host = (src / "host/hmain.c").read_text()
+    assert "WhShutdownEvents();" in body(host, "shutdownEarly")
+    dispatch = body(host, "controlDispatch").split("IRP_MJ_SHUTDOWN", 1)[1]
+    assert re.search(r"WhClaimShutdownNotice\(&shutdownClaimed\)\s*&&\s*inSystem\(shutdownEarly,", dispatch)
     assert "WhRuntimeAvailable()" in body((src / "host/hexport.c").read_text(), "WhResolveImport")
 
     # Detect new indirect driver invocations, including a new member name.
