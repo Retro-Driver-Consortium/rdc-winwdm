@@ -65,6 +65,8 @@ W95STATUS NdisMRegisterMiniport(W95HANDLE w, W95CHARS *c, unsigned length)
 }
 static void *attributesContext;
 void NdisMSetAttributes(W95HANDLE h, void *ctx, W95BOOL busMaster, int type) { (void)h; (void)busMaster; (void)type; attributesContext = ctx; }
+static int interruptsRegistered;
+W95STATUS NdisMRegisterInterrupt(void) { ++interruptsRegistered; return 1; }
 static int failAllocate;
 W95STATUS NdisAllocateMemory(void **p, unsigned length, unsigned flags, WKN_U32 lo, long hi)
 {
@@ -424,10 +426,12 @@ static void registration(void)
     CHECK(DriverEntry((void *)1, (void *)2) == WKN_SUCCESS);
     CHECK(charsLength == sizeof(W95CHARS));
     CHECK(chars.MajorNdisVersion == 3 && chars.MinorNdisVersion == 0);
-    CHECK(chars.CheckForHangHandler && chars.DisableInterruptHandler && chars.EnableInterruptHandler && chars.HaltHandler &&
-          chars.HandleInterruptHandler && chars.InitializeHandler && chars.ISRHandler && chars.QueryInformationHandler &&
+    CHECK(chars.CheckForHangHandler && chars.HaltHandler && chars.InitializeHandler && chars.QueryInformationHandler &&
           chars.ReconfigureHandler && chars.ResetHandler && chars.SendHandler && chars.SetInformationHandler &&
           chars.TransferDataHandler);
+    /* No interrupt is registered, so none of its handlers may be given to the system's NDIS. */
+    CHECK(interruptsRegistered == 0);
+    CHECK(!chars.DisableInterruptHandler && !chars.EnableInterruptHandler && !chars.HandleInterruptHandler && !chars.ISRHandler);
 }
 
 static void pure(void)

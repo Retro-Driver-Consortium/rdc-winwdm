@@ -169,15 +169,6 @@ static WKT_STATUS WKT_API transfer(WKN_PACKET *packet, unsigned *transferred, PV
 /* The host watches the miniport (record 0030, section 3.7). */
 static WKN_U8 WKT_API checkForHang(PVOID context) { (void)context; return FALSE; }
 
-/* No interrupt: present for a system's NDIS that calls them. */
-static VOID WKT_API isr(WKN_U8 *recognized, WKN_U8 *queue, PVOID context)
-{
-    (void)context;
-    *recognized = FALSE;
-    *queue = FALSE;
-}
-static VOID WKT_API noInterrupt(PVOID context) { (void)context; }
-
 static WKT_STATUS WKT_API reconfigure(WKT_STATUS *openError, PVOID context, WKT_HANDLE configuration)
 {
     (void)context; (void)configuration;
@@ -194,12 +185,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     c.MajorNdisVersion = 3;
     c.MinorNdisVersion = 0;
     c.CheckForHangHandler = (WKN_PTR)checkForHang;
-    c.DisableInterruptHandler = (WKN_PTR)noInterrupt;
-    c.EnableInterruptHandler = (WKN_PTR)noInterrupt;
+    /* No interrupt is registered (no NdisMRegisterInterrupt), so the four
+     * interrupt handlers stay NULL: NT 4.0's NDIS.SYS calls
+     * KeSynchronizeExecution on the miniport's interrupt object around a
+     * reset or halt for each non-NULL Disable or Enable handler, and that
+     * object is NULL here (record 0030, section 3.7). */
     c.HaltHandler = (WKN_PTR)halt;
-    c.HandleInterruptHandler = (WKN_PTR)noInterrupt;
     c.InitializeHandler = (WKN_PTR)initialize;
-    c.ISRHandler = (WKN_PTR)isr;
     c.QueryInformationHandler = (WKN_PTR)query;
     c.ReconfigureHandler = (WKN_PTR)reconfigure;
     c.ResetHandler = (WKN_PTR)reset;
