@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the merge agreeing: it came, with every change it has had, by the merge `8521808`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 3.8 and the rows of section 3.6 that name it, its third part, are such a change, agreed so, an independent review agreeing with the design. Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it was merged into `dev`, the independent review held before the merge agreeing: it came, with every change it has had, by the merge `8521808`, whose message says "an independent review found no remaining defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"); section 3.8 and the rows of section 3.6 that name it, its third part, are such a change, agreed so, an independent review agreeing with the design. Its choices were taken by the recommended option and are recorded as delegated (section 6), not as the maintainers' picks. Section 3.7 and what sections 3.3 to 3.6 say of it are its second part; section 3.8 and the rows of section 3.6 that name it are its third. Section 3.9 is a later change, proposed until agreed by independent review.
 
 ## 1. What this record is
 
@@ -148,18 +148,18 @@ The old asynchronous builder copies the offset through the pointer on
 the paths used for reads, writes, PnP and power. The synchronous
 builder calls it. For every major function, pass a local zero LARGE_INTEGER
 when the caller supplies NULL and pass a supplied pointer through unchanged.
-For reads and writes this gives hosted device stacks byte offset zero. File
-system stacks can use a missing offset to mean the current file position.
+For reads and writes this gives hosted device stacks byte offset zero.
 
 On the x86 NT 3.1, 3.5, 3.51 and 4.0 SP1 images inspected, flush and shutdown
 skip buffer processing. PnP and power reach it even with a NULL buffer and
 zero length: buffered devices request a zero-byte pool allocation and
 direct-I/O devices still reach MDL allocation and, on success, page probing.
-For precisely this buffer and length pair on PnP and power, ask the system
-builder for the bufferless flush path and restore the caller's major
-function in the next stack location on success. The synchronous builder
-adds its event and queues the IRP in the same way for these majors. The
-caller supplies the PnP or power parameters before sending the IRP.
+For a zero-length PnP or power request, pass a NULL buffer to the system
+builder on the bufferless flush path, even if the caller supplied a buffer.
+Restore the caller's major function in the next stack location on success.
+The synchronous builder adds its event and queues the IRP in the same way
+for these majors. The caller supplies the PnP or power parameters before
+sending the IRP.
 
 The native test covers the offset and major function selection. The image
 import check covers the two added kernel imports. A guest reading will
@@ -168,11 +168,11 @@ direct-I/O device.
 
 ## 4. What changes, what stays
 
-New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5; with the second part `kernel/wdmnotify.c`, `wdmnotify.h` and `host/hpure.h`. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, the critical region on NT 3.1, and, with the second part, what the rows of section 3.6's second table say was done. With the third part: `host/hbus.c` and `hkernel2.c` as section 3.8 says, `kernel/wdmnotify.c` with the structure's checks as a routine of their own (`WkNotifyCustomCheck`), which the VMM backend calls as before; the test driver `WKBUS.SYS` (`src/qa/bus_test.c`) and `HOSTCTL.EXE` with the steps of section 5. Section 3.9 also changes the binding of both FSD builders on the driver host. The images' versions, names and reported levels stay.
+New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5; with the second part `kernel/wdmnotify.c`, `wdmnotify.h` and `host/hpure.h`; with section 3.9, `src/host/hfsdpure.h` and `src/qa/hfsdpure_test.c`. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, the critical region on NT 3.1, and, with the second part, what the rows of section 3.6's second table say was done. With the third part: `host/hbus.c` and `hkernel2.c` as section 3.8 says, `kernel/wdmnotify.c` with the structure's checks as a routine of their own (`WkNotifyCustomCheck`), which the VMM backend calls as before; the test driver `WKBUS.SYS` (`src/qa/bus_test.c`) and `HOSTCTL.EXE` with the steps of section 5. Section 3.9 also changes the binding of both FSD builders on the driver host. The images' versions, names and reported levels stay.
 
 ## 5. How it is tested
 
-- **Host tests** (`make check`): `wdmrtl_test` (the portable run time), `vmm_wdm_test` (sections 3.3 and 3.4 over the real scheduler, objects and I/O manager), `vmm_reg_test` (the registry services), `vmm_obj_test` (directories), `vmm_dma_test`, `vmm_mem_test` (`MmProbeAndLockProcessPages`), `vmm_pnplife_test` (interfaces and notification over the real Plug and Play manager), `wdmsvc_test` (the shared services with real threads, and paged memory that cannot be touched under the lock), `hpure_test` (the host's links), and the surface tool's self-test.
+- **Host tests** (`make check`): `wdmrtl_test` (the portable run time), `vmm_wdm_test` (sections 3.3 and 3.4 over the real scheduler, objects and I/O manager), `vmm_reg_test` (the registry services), `vmm_obj_test` (directories), `vmm_dma_test`, `vmm_mem_test` (`MmProbeAndLockProcessPages`), `vmm_pnplife_test` (interfaces and notification over the real Plug and Play manager), `wdmsvc_test` (the shared services with real threads, and paged memory that cannot be touched under the lock), `hpure_test` (the host's links), the surface tool's self-test, and `src/qa/hfsdpure_test.c` (offset selection and zero-length PnP and power requests with and without a supplied buffer).
 - **Names:** `wdm_level_surface.py cover` for the VMM backend, `host_resolve.py` for the host on each NT release.
 - **Guests, on QEMU:** `WKW110.SYS`, a driver that imports all 354 names and calls a selection through its own import table, under the host on NT 3.1, 3.5, 3.51 and 4.0, with the host's own self-test; on Windows 95 the same driver, which stage 2 must refuse naming what is left, and `WKW110V.SYS`, the same checks with the names stage 2 supplies. The structured exceptions are in `WKW110.SYS`, taken by a frame of the thread's own chain as a compiler's `__try` has it. NT 4.0 with its multiprocessor kernel and two processors as well.
 - **The third part, on QEMU** (read: `docs/testing/wdm-110-notify.md`, sections 1 to 7; on NT 3.1 a child added after the bus's start could not be made, so its steps were read on the children made at the start): `WKBUS.SYS`'s control device watches its children as a driver that opened them would (`HOSTCTL busctl watch`, `veto`, `custom`, `async`, `refuse`), under the host on NT 3.1, 3.5, 3.51 and 4.0: a surprise removal with the file open, a refusal by a registration, a refusal by the stack, an orderly removal, custom events of both forms and what `IoReportTargetDeviceChange` refuses, each read from the host's log and the driver's lines in it; and the same steps under the host as it was before, on NT 4.0. `vmm_pnplife_test` checks the structure's refusals through the VMM backend. The host's side has no host test: `hbus.c` runs only over the NT kernel.

@@ -382,7 +382,7 @@ static PIRP NTAPI ioBuildAsynchronousFsdRequest(ULONG major, PDEVICE_OBJECT devi
                                                PLARGE_INTEGER offset, PIO_STATUS_BLOCK iosb)
 {
     LARGE_INTEGER zero;
-    ULONG buildMajor = WhFsdBuildMajor(major, buffer, length);
+    ULONG buildMajor = WhFsdBuildMajor(major, &buffer, length);
     PIRP irp = IoBuildAsynchronousFsdRequest(buildMajor, device, buffer, length,
                                             WhFsdOffset(offset, &zero), iosb);
     if (irp && major != buildMajor)
@@ -396,7 +396,7 @@ static PIRP NTAPI ioBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT devic
                                               PIO_STATUS_BLOCK iosb)
 {
     LARGE_INTEGER zero;
-    ULONG buildMajor = WhFsdBuildMajor(major, buffer, length);
+    ULONG buildMajor = WhFsdBuildMajor(major, &buffer, length);
     PIRP irp = IoBuildSynchronousFsdRequest(buildMajor, device, buffer, length,
                                            WhFsdOffset(offset, &zero), event, iosb);
     if (irp && major != buildMajor)

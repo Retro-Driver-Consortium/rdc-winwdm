@@ -28,7 +28,8 @@ int main(void)
     };
     LARGE_INTEGER offset, scratch;
     size_t i;
-    char buffer = 0;
+    char data = 0;
+    PVOID buffer;
 
     offset.QuadPart = -0x100000001LL;
     scratch.QuadPart = -1;
@@ -42,10 +43,17 @@ int main(void)
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         ULONG major = cases[i].major;
-        CHECK(WhFsdBuildMajor(major, NULL, 0) == cases[i].bufferless);
-        CHECK(WhFsdBuildMajor(major, NULL, 1) == major);
-        CHECK(WhFsdBuildMajor(major, &buffer, 0) == major);
+        buffer = NULL;
+        CHECK(WhFsdBuildMajor(major, &buffer, 0) == cases[i].bufferless);
+        CHECK(buffer == NULL);
         CHECK(WhFsdBuildMajor(major, &buffer, 1) == major);
+        CHECK(buffer == NULL);
+        buffer = &data;
+        CHECK(WhFsdBuildMajor(major, &buffer, 0) == cases[i].bufferless);
+        CHECK(buffer == (cases[i].bufferless == major ? &data : NULL));
+        buffer = &data;
+        CHECK(WhFsdBuildMajor(major, &buffer, 1) == major);
+        CHECK(buffer == &data);
     }
     printf("hfsdpure: %d checks, %d failed\n", checks, failures);
     return failures != 0;

@@ -13,12 +13,14 @@ static PLARGE_INTEGER WhFsdOffset(PLARGE_INTEGER offset, PLARGE_INTEGER zero)
     return zero;
 }
 
-static ULONG WhFsdBuildMajor(ULONG major, const void *buffer, ULONG length)
+static ULONG WhFsdBuildMajor(ULONG major, PVOID *buffer, ULONG length)
 {
     /* These requests have no data transfer, but legacy builders try to
      * allocate a buffer or MDL for them according to the device flags. */
-    if (!buffer && !length && (major == IRP_MJ_PNP || major == IRP_MJ_POWER))
+    if (!length && (major == IRP_MJ_PNP || major == IRP_MJ_POWER)) {
+        *buffer = NULL;
         return IRP_MJ_FLUSH_BUFFERS;
+    }
     return major;
 }
 

@@ -70,6 +70,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_resolve
+
 SRC = Path(__file__).resolve().parents[1]
 SURFACE_CSV = SRC.parent / "docs" / "testing" / "wdm-120-surface" / "wdm120-surface.csv"
 STATE_CSV = SRC.parent / "docs" / "testing" / "wdm-120-surface" / "wdm120-state.csv"
@@ -338,8 +341,6 @@ def cover(level, floor, out, src=SRC, shared=None):
 def resolve(exports, path, src=SRC):
     """Rewrite the four NT columns of the CSV at path by host_resolve.py's
     order over the systems' files in exports and the host's tables of src."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import host_resolve
     saved = host_resolve.HOST, host_resolve.KERNEL
     host_resolve.HOST, host_resolve.KERNEL = str(Path(src) / "host"), str(Path(src) / "kernel")
     try:
@@ -587,7 +588,7 @@ def _table(kind, name, entries):
 
 HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
-                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride")
+                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride")
 
 
 class _Tree:
@@ -683,7 +684,6 @@ def _expect(failures, *parts):
 
 
 def selftest():
-    import host_resolve
     probe = "apcIds[] = { { 0x10, 0x20, 0x30, 1 }\n};"
     assert host_resolve.apc_identity(probe, 0x10, 0x20)
     assert not host_resolve.apc_identity(probe, 0x10, 0x21)

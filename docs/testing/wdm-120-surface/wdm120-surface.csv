@@ -97,10 +97,10 @@ NTOSKRNL.EXE,IoAllocateMdl,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoAllocateWorkItem,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoAttachDevice,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoAttachDeviceToDeviceStack,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,IoBuildAsynchronousFsdRequest,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,IoBuildAsynchronousFsdRequest,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoBuildDeviceIoControlRequest,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoBuildPartialMdl,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,IoBuildSynchronousFsdRequest,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,IoBuildSynchronousFsdRequest,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoCancelIrp,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoCheckShareAccess,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoConnectInterrupt,yes,yes,yes,host,host,host,host

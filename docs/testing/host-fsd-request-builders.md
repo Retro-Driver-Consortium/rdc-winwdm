@@ -44,3 +44,15 @@ reads both words from the supplied pointer. This is a static reading.
   errors or lacked the 32-bit C runtime, and the rundown test timed out.
   The Linux test environment was unavailable.
 - The repository text and shared-list checks passed.
+
+## Zero-length buffer handling
+
+- The native `hfsdpure_test` passed all 54 checks, including PnP and power
+  requests with a non-NULL buffer and zero length.
+- `wdm_level_surface.py cover` and `resolve` regenerated both FSD builder
+  rows using the XP and Windows 2000 DDK libraries and all four systems'
+  export files. The host supplies both names on every listed NT release.
+  The surface self-test passed with a writable scratch directory, and
+  `levelcheck` passed for all 466 names.
+- The MSVC 6.0 host build and the import allowlist check passed again.
+  `WDMHOST.SYS` has 107 imports. The text and list checks passed.
