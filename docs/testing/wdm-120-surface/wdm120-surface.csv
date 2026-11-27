@@ -309,7 +309,7 @@ NTOSKRNL.EXE,PoStartNextPowerIrp,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoUnregisterSystemState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,ProbeForRead,yes,yes,yes,system,host,host,host
 NTOSKRNL.EXE,ProbeForWrite,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,PsCreateSystemThread,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,PsCreateSystemThread,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PsTerminateSystemThread,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,qsort,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,rand,yes,yes,yes,host,system,system,system
