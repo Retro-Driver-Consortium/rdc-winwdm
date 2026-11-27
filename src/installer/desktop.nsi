@@ -1068,6 +1068,16 @@ Section "Uninstall"
   ${EndIf}
 !endif
   ${If} ${IsNT}
+    ; MIDI registration is made by HOSTCTL after Setup. Keep the kit and
+    ; the retry state if the registration cannot be removed.
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" midi remove' $0
+    IfErrors midi_keep
+    StrCmp $0 0 midi_removed
+    midi_keep:
+      ; Draft wording.
+      Abort "The MIDI registration could not be removed. The kit was retained."
+    midi_removed:
     ; Remove the host service this kit marked as its own, before its files
     ; go. A service another install made is left, as is the file beside it.
     ClearErrors

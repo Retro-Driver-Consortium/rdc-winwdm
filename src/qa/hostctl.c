@@ -2357,6 +2357,89 @@ static int waveDriver(const char *action)
     return 0;
 }
 
+
+static int midiProfileRead(void *context, const char *name, char *value, unsigned capacity)
+{
+    static const char key[] = "Software\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32";
+    HKEY h;
+    DWORD type, bytes = capacity;
+    LONG result;
+    (void)context;
+    value[0] = 0;
+    /* Query the mapped key directly to distinguish absence from read errors. */
+    result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
+    if (result == ERROR_FILE_NOT_FOUND) return 1;
+    if (result != ERROR_SUCCESS) return 0;
+    result = RegQueryValueEx(h, name, NULL, &type, (BYTE *)value, &bytes);
+    RegCloseKey(h);
+    if (result == ERROR_FILE_NOT_FOUND) return 1;
+    return result == ERROR_SUCCESS && type == REG_SZ && bytes && value[bytes - 1] == 0;
+}
+
+static int midiProfileWrite(void *context, const char *name, const char *value)
+{
+    (void)context;
+    return WritePrivateProfileString("Drivers32", name, value, "system.ini");
+}
+
+/* A wave client can have the very same DLL mapped when MIDI is added. */
+static int midiSameFile(const char *from, const char *to)
+{
+    HANDLE a, b;
+    BYTE left[1024], right[1024];
+    DWORD n, m;
+    int same = 0;
+    a = CreateFile(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (a == INVALID_HANDLE_VALUE) return 0;
+    b = CreateFile(to, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (b != INVALID_HANDLE_VALUE) {
+        while (ReadFile(a, left, sizeof(left), &n, NULL) &&
+               ReadFile(b, right, sizeof(right), &m, NULL) && n == m &&
+               !memcmp(left, right, n)) {
+            if (!n) { same = 1; break; }
+        }
+        CloseHandle(b);
+    }
+    CloseHandle(a);
+    return same;
+}
+
+static int midiPlace(void *context)
+{
+    char from[MAX_PATH], to[MAX_PATH], *base;
+    DWORD n;
+    (void)context;
+    n = GetModuleFileName(NULL, from, sizeof(from));
+    if (!n || n >= sizeof(from) || !(base = strrchr(from, '\\')) ||
+        sizeof(from) - (base + 1 - from) < sizeof(HC_MIDI_DLL)) return 0;
+    strcpy(base + 1, "WDMWAVE.DLL");
+    n = GetSystemDirectory(to, sizeof(to));
+    if (!n || n >= sizeof(to) || sizeof(to) - n < sizeof("\\WDMWAVE.DLL")) return 0;
+    strcat(to, "\\WDMWAVE.DLL");
+    return midiSameFile(from, to) || CopyFile(from, to, FALSE);
+}
+
+static int midiDriver(int remove)
+{
+    static const HcMidiProfile profile = {NULL, midiProfileRead, midiProfileWrite, midiPlace};
+    HANDLE mutex = CreateMutex(NULL, FALSE, "WdmKitDrivers32Midi");
+    DWORD wait;
+    int result;
+    if (!mutex) return fail("CreateMutex");
+    wait = WaitForSingleObject(mutex, INFINITE);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return fail("wait for Drivers32 MIDI");
+    }
+    /* NT 3.1 primary-slot takeover awaits the reading in record 0049. */
+    result = HcMidiRegister(&profile, remove, (GetVersion() & 0xffff) == 0x0a03, 0);
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    if (result == HC_MIDI_FULL) printf("no free [Drivers32] MIDI entry\n");
+    if (result == HC_MIDI_FAILED) printf("could not update [Drivers32] MIDI registration\n");
+    return result != HC_MIDI_OK;
+}
+
 static int usage(void)
 {
     printf("HOSTCTL ndis51 adopt SERVICE\n"
@@ -2366,6 +2449,7 @@ static int usage(void)
            "HOSTCTL wdm120 release SERVICE\n"
            "HOSTCTL wdm120 inuse\n"
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
+           "HOSTCTL midi install|remove | midi [reference]\n"
            "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
@@ -2467,7 +2551,11 @@ int main(int argc, char **argv)
         printLog();
         return strstr(text, "RESULT PASS") ? 0 : 1;
     }
-    if (!stricmp(argv[1], "midi")) return miditest(argc > 2 ? argv[2] : "Uart");
+    if (!stricmp(argv[1], "midi")) {
+        if (argc > 2 && !stricmp(argv[2], "install")) return midiDriver(0);
+        if (argc > 2 && !stricmp(argv[2], "remove")) return midiDriver(1);
+        return miditest(argc > 2 ? argv[2] : "Uart");
+    }
     if (!stricmp(argv[1], "kstest")) return kstest(argc > 2 ? argv[2] : "Wave", argc > 3 ? (ULONG)atol(argv[3]) : 48000);
     printf("unknown command %s\n", argv[1]);
     return usage();

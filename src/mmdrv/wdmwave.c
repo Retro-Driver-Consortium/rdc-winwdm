@@ -1,4 +1,4 @@
-/* WDMWAVE.DLL - WinMM wave driver for native NT 3.1 - 4.0 that plays and
+/* WDMWAVE.DLL - WinMM wave and MIDI driver for native NT 3.1 - 4.0. It plays and
  * records through the Kernel Streaming filters of the WINWDM driver host
  * (WDMHOST.SYS), so ordinary waveOut/waveIn programs use hosted, unchanged
  * PortCls drivers.
@@ -10,7 +10,8 @@
  * owns a KS pin and a worker thread that converts between the application's
  * PCM format and the pin's (channels, 8/16 bit, sample rate by linear
  * interpolation), keeps up to PACKETS stream requests in flight and returns
- * the wave headers in order with WOM_DONE / WIM_DATA.
+ * the wave headers in order with WOM_DONE / WIM_DATA. The Drivers32 midiN
+ * entries use modMessage and midMessage over the hosted KS MIDI pins.
  *
  * Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -68,7 +69,7 @@ typedef struct {
     DWORD dwInstance;
 } OPENDESC;
 
-typedef BOOL (WINAPI *DRIVERCALLBACK)(DWORD, DWORD, HANDLE, DWORD, DWORD, DWORD, DWORD);
+typedef BOOL (WINAPI *DRIVERCALLBACK)(DWORD_PTR, DWORD, HANDLE, DWORD, DWORD_PTR, DWORD_PTR, DWORD_PTR);
 typedef LRESULT (WINAPI *DEFDRIVERPROC)(DWORD, HANDLE, UINT, LPARAM, LPARAM);
 
 /* ----------------------------------------------------- Kernel Streaming */
@@ -940,10 +941,26 @@ DWORD APIENTRY widMessage(UINT id, UINT message, DWORD user, DWORD p1, DWORD p2)
     return MMSYSERR_NOTSUPPORTED;
 }
 
+#include "wavemidi_nt.h"
+
 LRESULT APIENTRY DriverProc(DWORD id, HANDLE driver, UINT message, LPARAM p1, LPARAM p2)
 {
     switch (message) {
-    case DRV_LOAD_: case DRV_FREE_: case DRV_OPEN_: case DRV_CLOSE_: case DRV_ENABLE_: case DRV_DISABLE_:
+    case DRV_LOAD_:
+        EnterCriticalSection(&enumLock);
+        ++driverLoads;
+        LeaveCriticalSection(&enumLock);
+        return 1;
+    case DRV_FREE_:
+        EnterCriticalSection(&enumLock);
+        if (driverLoads && !--driverLoads) {
+            midiForget();
+            nOut = -1;
+            nIn = 0;
+        }
+        LeaveCriticalSection(&enumLock);
+        return 1;
+    case DRV_OPEN_: case DRV_CLOSE_: case DRV_ENABLE_: case DRV_DISABLE_:
     case DRV_INSTALL_: case DRV_REMOVE_:
         return 1;
     case DRV_QUERYCONFIGURE_: return 0;
@@ -966,6 +983,11 @@ BOOL APIENTRY LibMain(HANDLE module, DWORD reason, LPVOID reserved)
             traceFile = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
         driverCallback = (DRIVERCALLBACK)GetProcAddress(GetModuleHandle("WINMM.DLL"), "DriverCallback");
         ntCreateFile = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        midiForget();
+        if (traceFile != INVALID_HANDLE_VALUE) CloseHandle(traceFile);
+        DeleteCriticalSection(&traceLock);
+        DeleteCriticalSection(&enumLock);
     }
     return TRUE;
 }

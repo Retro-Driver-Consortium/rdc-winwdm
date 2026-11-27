@@ -810,4 +810,63 @@ static int HcHostUnregister(const HcHost *ops, const char *drivers)
     return HC_HOST_REMOVED;
 }
 
+
+/* Drivers32 transactions (record 0049). A slot marker identifies the one
+ * installed by this command. Keep it until all removal writes succeed. */
+#define HC_MIDI_SLOT "wdmmidi.slot"
+#define HC_MIDI_PREV "wdmmidi.prev"
+#define HC_MIDI_DLL "wdmwave.dll"
+#define HC_MIDI_VALUE 260
+enum { HC_MIDI_OK, HC_MIDI_FULL, HC_MIDI_FAILED };
+
+typedef struct {
+    void *context;
+    int (*read)(void *, const char *, char *, unsigned);
+    int (*write)(void *, const char *, const char *);
+    int (*place)(void *);
+} HcMidiProfile;
+
+static int HcMidiRegister(const HcMidiProfile *p, int remove, int primaryOnly, int takeover)
+{
+    static const char *slots[] = {
+        "midi", "midi1", "midi2", "midi3", "midi4", "midi5", "midi6", "midi7", "midi8", "midi9"
+    };
+    char slot[HC_MIDI_VALUE], old[HC_MIDI_VALUE], backup[HC_MIDI_VALUE];
+    void *c = p->context;
+    int i, selected = -1, freeSlot = -1;
+
+    if (!p->read(c, HC_MIDI_SLOT, slot, sizeof(slot))) return HC_MIDI_FAILED;
+    if (slot[0]) {
+        for (i = 0; i < 10 && !hcSame(slots[i], slot); ++i) {}
+        if (i == 10 || !p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
+        if (!remove && hcSame(old, HC_MIDI_DLL))
+            return p->place(c) ? HC_MIDI_OK : HC_MIDI_FAILED;
+        if (!p->read(c, HC_MIDI_PREV, backup, sizeof(backup))) return HC_MIDI_FAILED;
+        if (remove && hcSame(old, HC_MIDI_DLL) &&
+            !p->write(c, slots[i], !i && backup[0] ? backup : NULL)) return HC_MIDI_FAILED;
+        if ((backup[0] && !p->write(c, HC_MIDI_PREV, NULL)) ||
+            !p->write(c, HC_MIDI_SLOT, NULL)) return HC_MIDI_FAILED;
+    }
+    if (remove) return HC_MIDI_OK;
+
+    for (i = 0; i < (primaryOnly ? 1 : 10); ++i) {
+        if (!p->read(c, slots[i], old, sizeof(old))) return HC_MIDI_FAILED;
+        if (!old[0]) { freeSlot = i; break; }
+    }
+    selected = freeSlot;
+    if (selected < 0 && primaryOnly && takeover && !hcSame(old, HC_MIDI_DLL)) selected = 0;
+    if (selected < 0) return HC_MIDI_FULL;
+    if (!p->place(c) || !p->write(c, HC_MIDI_SLOT, slots[selected])) return HC_MIDI_FAILED;
+    if (freeSlot < 0 && !p->write(c, HC_MIDI_PREV, old)) {
+        p->write(c, HC_MIDI_SLOT, NULL);
+        return HC_MIDI_FAILED;
+    }
+    if (!p->write(c, slots[selected], HC_MIDI_DLL)) {
+        /* Leave the marker for retry if the backup could not be cleared. */
+        if (freeSlot >= 0 || p->write(c, HC_MIDI_PREV, NULL)) p->write(c, HC_MIDI_SLOT, NULL);
+        return HC_MIDI_FAILED;
+    }
+    return HC_MIDI_OK;
+}
+
 #endif

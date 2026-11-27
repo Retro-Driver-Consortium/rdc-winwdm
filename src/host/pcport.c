@@ -651,6 +651,13 @@ static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTA
         packet->Header->DataUsed = pin->Port->Kind == PC_PORT_WAVEPCI ? packet->Done : packet->Offset;
         if (packet->Header->DataUsed > packet->Length) packet->Header->DataUsed = packet->Length;
     }
+    /* A canceled MIDI head owns the partial event cursor. The next
+     * packet starts at byte zero, including the first write after STOP. */
+    if (!NT_SUCCESS(status) && pin->Port->Kind == PC_PORT_MIDI &&
+        !pin->Capture && pin->Packets.Flink == &packet->Link) {
+        pin->MidiSub = 0;
+        pin->MidiTimed = FALSE;
+    }
     RemoveEntryList(&packet->Link);
     if (packet->Mdl) {
         if (packet->System) MmUnmapLockedPages(packet->System, packet->Mdl);

@@ -26,6 +26,9 @@ unchanged WDM .SYS drivers (for example PortCls audio drivers):
   HOST\HOSTCTL install NAME C:\DRIVERS\NAME.SYS /inf C:\DRIVERS\NAME.INF
   HOST\HOSTCTL start
   HOST\HOSTCTL wave install    (WinMM waveOut/waveIn through the host)
+  HOST\HOSTCTL midi install    (WinMM midiOut/midiIn through the host)
+  HOST\HOSTCTL midi remove     (remove the kit's WinMM MIDI registration)
+  HOST\HOSTCTL midi [reference] (test a hosted KS MIDI filter, default Uart)
   HOST\HOSTCTL boot            (start the host with the system)
 
 The Explorer installer copies these files to WINWDM\HOST on NT 4.0.

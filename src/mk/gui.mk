@@ -167,16 +167,19 @@ build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 
-CHECK_TESTS += build/hostctl_test
-build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl.c | build
+CHECK_TESTS += build/hostctl_test build/wavemidi_test
+build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/wavemidi_test.c -o $@
+
+build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl.c installer/desktop.nsi | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
 
 build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
-# WinMM wave driver (user mode) that plays and records through the host.
-build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
+# WinMM wave and MIDI driver (user mode) through the NT host.
+build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
 	$(W32CC) -bd -ox -wx -we -fo=build/wdmwave.obj $<
 	wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=build/WDMWAVE.map \
 	    name $@ file $(RT_DLL32),build/wdmwave.obj library $(RT32)
