@@ -21,6 +21,8 @@ MODULE!SYMBOL   notes to the end of the line
 - `MODULE!SYMBOL`: the module and the imported name, as `ntoskrnl.exe!IoCreateDevice`. The module is matched without case, as the loader matches it; the name exactly. An import by ordinal is written `MODULE!#n`, with `n` in decimal and no leading zero. A row may appear once.
 - Notes: optional, to the end of the line.
 
+For PE images, `KNOWN_ORDINAL_ALIASES` in `scripts/check-imports.py` maps documented module and ordinal pairs to export names before comparison, counting both forms together once. The list row stays by name: `comctl32.dll!InitCommonControls`. Ordinal 17 is accepted because comctl32's `.def` export list documents it as `InitCommonControls` in every version. A table row may be added only when the ordinal and its name are documented.
+
 The other two forms (question 123):
 
 - **A Win16 program (NE):** its imports are the relocation records of its segments that name an imported ordinal or an imported name. The module is the name in its module reference table, in lower case and with no extension, as `kernel`, `user`, `gdi`: `user!#1` or `user!MessageBox`.

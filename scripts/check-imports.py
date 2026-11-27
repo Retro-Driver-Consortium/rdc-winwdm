@@ -72,6 +72,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(HERE, "imports")
 
+# Only documented, module-specific ordinal aliases belong here.
+KNOWN_ORDINAL_ALIASES = {("comctl32.dll", 17): "InitCommonControls"}
+
 
 class Fault(Exception):
     pass
@@ -399,7 +402,10 @@ def imports(data):
         if not names:
             result.add((module, None))
         result.update((module, n) for n in names)
-    return result
+    # Keep lists by name when a documented ordinal denotes the same export.
+    return {(module, KNOWN_ORDINAL_ALIASES.get((module, int(name[1:])), name)
+             if name is not None and name.startswith("#") else name)
+            for module, name in result}
 
 
 def parse_list(text):
@@ -686,6 +692,28 @@ def self_test():
         ("named and ordinal imports",
          lambda: imports(make_pe({"NTOSKRNL.exe": ["IoCreateDevice", 7]})),
          {("ntoskrnl.exe", "IoCreateDevice"), ("ntoskrnl.exe", "#7")}),
+        ("a known PE ordinal matches the named row",
+         lambda: compare(imports(make_pe({"COMCTL32.DLL": [17]})),
+                         parse_list("comctl32.dll!InitCommonControls\r\n")), []),
+        ("the named PE import matches the named row",
+         lambda: compare(imports(make_pe({"comctl32.dll": ["InitCommonControls"]})),
+                         parse_list("comctl32.dll!InitCommonControls\r\n")), []),
+        ("both PE forms count once and match the named row",
+         lambda: compare(imports(make_pe({"comctl32.dll": [17, "InitCommonControls"]})),
+                         parse_list("comctl32.dll!InitCommonControls\r\n")), []),
+        ("an unknown PE ordinal is still unlisted",
+         lambda: compare(imports(make_pe({"comctl32.dll": [18]})), set()),
+         ["imports comctl32.dll!#18, which its list does not hold"]),
+        ("a known ordinal in another PE module is still unlisted",
+         lambda: compare(imports(make_pe({"kernel32.dll": [17]})), set()),
+         ["imports kernel32.dll!#17, which its list does not hold"]),
+        ("a known delay ordinal and a regular name count once",
+         lambda: imports(make_pe({"comctl32.dll": ["InitCommonControls"]},
+                                 delay={"comctl32.dll": [17]})),
+         {("comctl32.dll", "InitCommonControls")}),
+        ("PE aliases do not apply to NE imports",
+         lambda: imports(make_ne([(1, 1, 17)], modules=("COMCTL32.DLL",))),
+         {("comctl32.dll", "#17")}),
         ("two modules",
          lambda: len(imports(make_pe({"hal.dll": ["KfRaiseIrql"], "ntoskrnl.exe": ["KeBugCheck"]}))), 2),
         ("no import table", lambda: imports(make_pe()), set()),
