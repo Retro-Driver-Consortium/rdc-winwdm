@@ -100,6 +100,7 @@ void W95CDECL NdisWriteErrorLogEntry(W95HANDLE handle, unsigned long code, unsig
 
 typedef unsigned long W95DEVNODE;
 #define W95_CR_SUCCESS 0UL
+#define W95_CR_NO_SUCH_DEVNODE 0x0DUL    /* no child, sibling or parent (CONFIGMG.H) */
 
 /* Get_VMM_Version's AH.AL; Get_DDB of an eight-character name, 0 when none. */
 unsigned W95CDECL Wkn95VmmVersion(void);

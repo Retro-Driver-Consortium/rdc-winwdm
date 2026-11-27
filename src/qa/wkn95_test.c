@@ -231,13 +231,20 @@ void *Wkn95GetDdb(const char *name) { CHECK(!memcmp(name, "WDMKIT  ", 8)); retur
 unsigned long Wkn95Lock(void) { CHECK(!locked); locked = 1; return 0x200; }
 void Wkn95Unlock(unsigned long flags) { CHECK(locked && flags == 0x200); locked = 0; }
 
-/* Devnode n + 1 is tree[n]; root is tree[0]. */
+/* Devnode n + 1 is tree[n]; root is tree[0]. "None" is CR_NO_SUCH_DEVNODE,
+ * as CONFIGMG answers; cmFail makes one service fail (CR_FAILURE) for one
+ * devnode: 'c' child, 's' sibling, 'p' parent, 'i' device id. */
+static char cmFail;
+static W95DEVNODE cmFailNode;
+static int cmFails(char op, W95DEVNODE dn) { return cmFail == op && cmFailNode == dn; }
 static unsigned long cmBad(W95DEVNODE dn) { return dn < 1 || dn > treeCount; }
 unsigned long Wkn95CmLocate(W95DEVNODE *dn, const char *id, unsigned long f) { (void)f; CHECK(!id); *dn = 1; return 0; }
 unsigned long Wkn95CmParent(W95DEVNODE *p, W95DEVNODE dn, unsigned long f)
 {
     (void)f;
-    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    if (cmFails('p', dn)) return 0x13;
+    if (cmBad(dn)) return 0x05;
+    if (tree[dn - 1].Parent < 0) return 0x0D;
     *p = (W95DEVNODE)tree[dn - 1].Parent + 1;
     return 0;
 }
@@ -245,20 +252,24 @@ unsigned long Wkn95CmChild(W95DEVNODE *c, W95DEVNODE dn, unsigned long f)
 {
     unsigned i;
     (void)f;
+    if (cmFails('c', dn)) return 0x13;
     for (i = 0; i < treeCount; ++i) if (tree[i].Parent == (int)dn - 1) { *c = i + 1; return 0; }
-    return 0x13;
+    return 0x0D;
 }
 unsigned long Wkn95CmSibling(W95DEVNODE *s, W95DEVNODE dn, unsigned long f)
 {
     unsigned i;
     (void)f;
-    if (cmBad(dn) || tree[dn - 1].Parent < 0) return 0x13;
+    if (cmFails('s', dn)) return 0x13;
+    if (cmBad(dn)) return 0x05;
+    if (tree[dn - 1].Parent < 0) return 0x0D;
     for (i = dn; i < treeCount; ++i) if (tree[i].Parent == tree[dn - 1].Parent) { *s = i + 1; return 0; }
-    return 0x13;
+    return 0x0D;
 }
 unsigned long Wkn95CmDeviceId(W95DEVNODE dn, char *b, unsigned long length, unsigned long f)
 {
     (void)f;
+    if (cmFails('i', dn)) return 0x13;
     if (cmBad(dn) || strlen(tree[dn - 1].Id) >= length) return 0x1A;
     strcpy(b, tree[dn - 1].Id);
     return 0;
@@ -382,7 +393,7 @@ static void freshWorld(void)
     memset(ddb, 0, sizeof(ddb));
     memcpy(ddb + 0x2C, &p, sizeof(p));
     haveDdb = 1; vmmVersion = 0x400; failAllocate = 0;
-    configNode = 5; configFails = 0; valueCountsNul = 0; configReads = 0;
+    configNode = 5; configFails = 0; valueCountsNul = 0; configReads = 0; cmFail = 0; cmFailNode = 0;
     findAnswer = claimAnswer = WKN_SUCCESS;
     sendAnswer = requestAnswer = resetAnswer = WKN_PENDING;
     claimed = released = 0; findCalls = 0; errorLogs = 0; givenCount = 0; sentCount = 0; sendCookies = 0;
@@ -468,6 +479,15 @@ static void pure(void)
     CHECK(Wkn95Status(WKN_ADAPTER_REMOVED) == WKN_FAILURE && Wkn95Status(WKN_REQUEST_ABORTED) == WKN_REQUEST_ABORTED);
 }
 
+/* An initialization expected to claim: halted only when it did, so that a
+ * failed one is reported, not halted. */
+static int claimedThen(void)
+{
+    W95STATUS s = initialize();
+    CHECK(s == WKN_SUCCESS);
+    return s == WKN_SUCCESS;
+}
+
 static void initializeFailures(void)
 {
     int media[1] = { 1 };
@@ -502,6 +522,25 @@ static void initializeFailures(void)
     /* the configuration not opened, two adapters' nodes: none claimed */
     freshWorld(); configFails = 1;
     CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls && !configOpen);
+    /* no value, and a walk CONFIGMG cut short (which could hide the other
+     * adapter's node): none claimed, whichever service failed and where */
+    {
+        static const struct { char Op; W95DEVNODE Node; } cut[] = {
+            { 'c', 2 }, { 's', 3 }, { 'p', 4 }, { 'i', 5 }, { 'c', 1 }, { 's', 5 }, { 'p', 6 }
+        };
+        unsigned i;
+        for (i = 0; i < sizeof(cut) / sizeof(cut[0]); ++i) {
+            freshWorld(); tree[5].Value = ""; tree[3].Id = "ROOT\\NET\\0001";
+            cmFail = cut[i].Op; cmFailNode = cut[i].Node;
+            CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls && !claimed);
+        }
+        /* the same failure with the value there: not walked, claimed */
+        freshWorld(); cmFail = 'c'; cmFailNode = 2;
+        if (claimedThen()) {
+            CHECK(!memcmp(foundAddress, nodeAddress[1], 6));
+            halt();
+        }
+    }
     /* no WKNDIS\ADAPTER node at all, and no value */
     freshWorld(); tree[5].Value = ""; tree[3].Id = "ROOT\\NET\\0001"; tree[5].Id = "ROOT\\NET\\0002";
     CHECK(initialize() == WKN_ADAPTER_NOT_FOUND && lastErrorValue == 2 && !findCalls);
@@ -521,15 +560,6 @@ static void initializeFailures(void)
     freshWorld(); failAllocate = 1;
     CHECK(initialize() == WKN_RESOURCES);
     CHECK(allocations == before);
-}
-
-/* An initialization expected to claim: halted only when it did, so that a
- * failed one is reported, not halted. */
-static int claimedThen(void)
-{
-    W95STATUS s = initialize();
-    CHECK(s == WKN_SUCCESS);
-    return s == WKN_SUCCESS;
 }
 
 static void initializeFound(void)

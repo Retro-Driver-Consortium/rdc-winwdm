@@ -398,14 +398,20 @@ static const WKN_HOST_INTERFACE *findHost(void)
  * same id), 0 when there is none or two addresses. */
 static int onlyNode(unsigned char address[6])
 {
-    W95DEVNODE dn, next;
+    W95DEVNODE root, dn, next;
     unsigned matches = 0, visits = 0;
+    unsigned long r;
     char id[200];
-    if (Wkn95CmLocate(&dn, 0, 0) != W95_CR_SUCCESS) return 0;
+    /* Only a whole walk is trusted: a node CONFIGMG failed to give could be
+     * the other adapter's, so any answer but CR_NO_SUCH_DEVNODE's "none"
+     * ends the walk with nothing found. */
+    if (Wkn95CmLocate(&root, 0, 0) != W95_CR_SUCCESS) return 0;
+    dn = root;
     for (;;) {
         unsigned char at[6];
         zero(id, sizeof(id));
-        if (Wkn95CmDeviceId(dn, id, sizeof(id) - 1, 0) == W95_CR_SUCCESS && Wkn95NodeAddress(id, at)) {
+        if (Wkn95CmDeviceId(dn, id, sizeof(id) - 1, 0) != W95_CR_SUCCESS) return 0;
+        if (Wkn95NodeAddress(id, at)) {
             unsigned i;
             for (i = 0; matches && i < 6 && at[i] == address[i]; ++i) ;
             if (matches && i < 6) return 0;
@@ -413,10 +419,14 @@ static int onlyNode(unsigned char address[6])
             copy(address, at, 6);
         }
         if (++visits > 4096) return 0;   /* a tree that never ends: nothing trusted */
-        if (Wkn95CmChild(&next, dn, 0) == W95_CR_SUCCESS) { dn = next; continue; }
+        r = Wkn95CmChild(&next, dn, 0);
+        if (r == W95_CR_SUCCESS) { dn = next; continue; }
+        if (r != W95_CR_NO_SUCH_DEVNODE) return 0;
         for (;;) {
-            if (Wkn95CmSibling(&next, dn, 0) == W95_CR_SUCCESS) { dn = next; break; }
-            if (Wkn95CmParent(&next, dn, 0) != W95_CR_SUCCESS) return matches > 0;
+            if (dn == root) return matches > 0;
+            r = Wkn95CmSibling(&next, dn, 0);
+            if (r == W95_CR_SUCCESS) { dn = next; break; }
+            if (r != W95_CR_NO_SUCH_DEVNODE || Wkn95CmParent(&next, dn, 0) != W95_CR_SUCCESS) return 0;
             dn = next;
         }
     }
