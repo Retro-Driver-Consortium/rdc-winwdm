@@ -13,7 +13,7 @@ The host is an ordinary kernel driver service. `HOSTCTL install` makes it with t
 | Value | Type | Value written | What it does |
 |---|---|---|---|
 | `Type` | REG_DWORD | 1 | a kernel driver |
-| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto`; 0 for a boot start, as text-mode Setup is expected to make the service from a driver disk (below, "The system's start") | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
+| `Start` | REG_DWORD | 3 by `HOSTCTL install`; 1 by `HOSTCTL boot`, 2 by `HOSTCTL boot auto`; 0 for a boot start, as text-mode Setup is expected to make the service from a driver disk (below, "The system's start") | 3: started on demand (`HOSTCTL start`, or `WDMWAVE.DLL` the first time a program asks for wave or MIDI devices); 1: started with the system, so that its drivers' devices are there before anyone logs on; 2: started by the Service Control Manager |
 | `ErrorControl` | REG_DWORD | 1 | the system goes on if the host does not start |
 | `ImagePath` | REG_EXPAND_SZ | `\SystemRoot\System32\drivers\WDMHOST.SYS` | the host's file, where `HOSTCTL install` copies it |
 | `DisplayName` | REG_SZ | `WINWDM driver host` | its display name, as the Service Control Manager keeps it |

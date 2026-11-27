@@ -24,6 +24,7 @@ kernel32.dll!CloseHandle
 kernel32.dll!CopyFileA
 kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA
+kernel32.dll!CreateMutexA
 kernel32.dll!CreateSemaphoreA
 kernel32.dll!CreateThread
 kernel32.dll!DeleteFileA
@@ -47,6 +48,7 @@ kernel32.dll!GetVersion
 kernel32.dll!MoveFileA
 kernel32.dll!MoveFileExA
 kernel32.dll!ReadFile
+kernel32.dll!ReleaseMutex
 kernel32.dll!ResetEvent
 kernel32.dll!SetFileAttributesA
 kernel32.dll!SetFilePointer
