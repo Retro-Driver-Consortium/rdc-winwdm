@@ -1,6 +1,6 @@
 /* Host test of the pure pieces of the affinity and host's-word work (design
  * record 0045): the arrival loop, the mask cut, the word's rule and the
- * attributes copy (src/host/haffinity.h).
+ * attributes copy and forward (src/host/haffinity.h).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -153,13 +153,84 @@ static void attributesCopy(void)
     CHECK(out == &copy && copy.Attributes == 0);
 }
 
+/* WhAttributesForward's fake native routine: records the pointer and the
+ * block it was given, and returns a chosen status. */
+static long forwardStatus;
+static int forwardCalls;
+static void *forwardPointer;
+static WH_OBJECT_ATTRIBUTES forwardSaw;
+static long forwardCall(void *context, void *attributes)
+{
+    (void)context;
+    ++forwardCalls;
+    forwardPointer = attributes;
+    if (attributes) forwardSaw = *(const WH_OBJECT_ATTRIBUTES *)attributes;
+    else memset(&forwardSaw, 0, sizeof(forwardSaw));
+    return forwardStatus;
+}
+
+static void attributesForward(void)
+{
+    WH_OBJECT_ATTRIBUTES a, backup;
+    long status;
+    long unsupported = (long)0xC00000BBL;   /* STATUS_NOT_SUPPORTED */
+    long notFound = (long)0xC0000034L;      /* STATUS_OBJECT_NAME_NOT_FOUND */
+    const unsigned long copyVersions[] = { 0x0310UL, 0x0350UL, 0x0351UL, 0x0400UL };
+    const unsigned long passVersions[] = { 0x0500UL, 0x0501UL };
+    size_t i;
+
+    memset(&a, 0xa5, sizeof(a));
+    a.Attributes = 0x200UL | 0x1UL | 0x80000000UL;
+    backup = a;
+
+    /* NULL attributes forwarded as NULL, and called. */
+    forwardCalls = 0; forwardPointer = &a; forwardStatus = 0;
+    status = WhAttributesForward(forwardCall, NULL, NULL, 0x0400);
+    CHECK(status == 0 && forwardCalls == 1 && forwardPointer == NULL);
+
+    /* Below 5: the native routine sees a different pointer with 0x200 cleared
+     * and the other fields and bits kept; the caller's block is unchanged. */
+    for (i = 0; i < sizeof(copyVersions) / sizeof(copyVersions[0]); ++i) {
+        forwardCalls = 0; forwardPointer = NULL; forwardStatus = 0;
+        status = WhAttributesForward(forwardCall, NULL, &a, copyVersions[i]);
+        CHECK(status == 0 && forwardCalls == 1);
+        CHECK(forwardPointer != NULL && forwardPointer != (void *)&a);
+        CHECK(forwardSaw.Attributes == (a.Attributes & ~0x200UL));
+        CHECK(forwardSaw.Length == a.Length && forwardSaw.RootDirectory == a.RootDirectory &&
+              forwardSaw.ObjectName == a.ObjectName && forwardSaw.SecurityDescriptor == a.SecurityDescriptor &&
+              forwardSaw.SecurityQualityOfService == a.SecurityQualityOfService);
+        CHECK(memcmp(&a, &backup, sizeof(a)) == 0);
+    }
+
+    /* 5 or later: the caller's own pointer is passed. */
+    for (i = 0; i < sizeof(passVersions) / sizeof(passVersions[0]); ++i) {
+        forwardCalls = 0; forwardPointer = NULL; forwardStatus = 0;
+        status = WhAttributesForward(forwardCall, NULL, &a, passVersions[i]);
+        CHECK(status == 0 && forwardCalls == 1);
+        CHECK(forwardPointer == (void *)&a);
+        CHECK(forwardSaw.Attributes == a.Attributes);
+        CHECK(memcmp(&a, &backup, sizeof(a)) == 0);
+    }
+
+    /* A failure status comes back unchanged. */
+    forwardCalls = 0; forwardStatus = notFound;
+    status = WhAttributesForward(forwardCall, NULL, &a, 0x0400);
+    CHECK(status == notFound && forwardCalls == 1);
+
+    /* A NULL call: STATUS_NOT_SUPPORTED, nothing called. */
+    forwardCalls = 0; forwardPointer = &a;
+    status = WhAttributesForward(NULL, NULL, &a, 0x0400);
+    CHECK(status == unsupported && forwardCalls == 0 && forwardPointer == &a);
+}
+
 int main(void)
 {
     maskCut();
     arrival();
     wordRule();
     attributesCopy();
+    attributesForward();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the host's affinity and word pure pieces: the mask cut, the arrival loop, the word's rule, the attributes copy.\n", checks);
+    printf("PASS: %d checks of the host's affinity and word pure pieces: the mask cut, the arrival loop, the word's rule, the attributes copy and forward.\n", checks);
     return 0;
 }

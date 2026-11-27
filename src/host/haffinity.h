@@ -1,8 +1,8 @@
 /* Pure pieces of the processor-affinity and host's-word work of design
  * record 0045: the arrival loop (section 3.2), the active-processors mask
- * (section 3.4), the word's rule (section 3.3) and the attributes copy
- * (section 3.6). Nothing here touches the system, so the build host's test
- * (qa/haffinity_test.c) compiles it with the host compiler.
+ * (section 3.4), the word's rule (section 3.3) and the attributes copy and
+ * forwarding (section 3.6). Nothing here touches the system, so the build
+ * host's test (qa/haffinity_test.c) compiles it with the host compiler.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -100,6 +100,20 @@ static __inline void *WhAttributesCopy(const WH_OBJECT_ATTRIBUTES *attributes, u
     *copy = *attributes;
     copy->Attributes &= ~0x200UL;
     return copy;
+}
+
+/* The forwarding the three wrappers of section 3.6 share (PsCreateSystemThread
+ * in hkernel2.c, ZwOpenKey and ZwCreateKey in hreg.c): the caller's attributes
+ * through WhAttributesCopy into a local block, then call(context, that block)
+ * and the native routine's status back unchanged. A NULL call is answered
+ * 0xC00000BB (STATUS_NOT_SUPPORTED) with nothing called: a wrapper whose
+ * native routine did not resolve. */
+typedef long (*WH_ATTR_CALL)(void *context, void *attributes);
+static __inline long WhAttributesForward(WH_ATTR_CALL call, void *context, const WH_OBJECT_ATTRIBUTES *attributes, unsigned long ntVersion)
+{
+    WH_OBJECT_ATTRIBUTES copy;
+    if (!call) return 0xC00000BBL;
+    return call(context, WhAttributesCopy(attributes, ntVersion, &copy));
 }
 
 #endif

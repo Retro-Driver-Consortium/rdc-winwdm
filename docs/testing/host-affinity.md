@@ -6,12 +6,13 @@ Design record 0045, section 5; questions 530 to 535. Host only: no guest reading
 
 ## The pure pieces
 
-`src/qa/haffinity_test.c` over `src/host/haffinity.h`, built with the build host's compiler at the Makefile's flags (`-std=c11 -Wall -Wextra -Werror -O2`, `src/mk/nt.mk`) and run by `make check`: 43 checks, 0 failures. Its four parts:
+`src/qa/haffinity_test.c` over `src/host/haffinity.h`, built with the build host's compiler at the Makefile's flags (`-std=c11 -Wall -Wextra -Werror -O2`, `src/mk/nt.mk`) and run by `make check`: 74 checks, 0 failures. Its five parts:
 
 - the mask cut (`WhAffinityMask`, section 3.4): none for 0, the low n bits for n below 32, every bit at 32 or more; the caller's mask and the active mask;
 - the arrival loop (`WhAffinityArrive`, section 3.2): arrival at once, after one wait and after 16 waits (17 looks), never; each call's count its own; the waits pointer untouched when not asked for;
 - the word's rule (`WhVouchPoints14`, `WhVouchWord`, section 3.3): 1 only when the version is NT 3.1 to 4.0, the count is read and is 1 or the system service is present, the delay and `PsCreateSystemThread` and the process names are found, and the library's names are found (points 1 to 4), and the caller is in the System process (point 5); each input turned off in turn fails it;
 - the attributes copy (`WhAttributesCopy`, section 3.6): a NULL pointer passes through; on a kernel of 5 or later the caller's block unchanged and the storage not written; below 5 a copy with `OBJ_KERNEL_HANDLE` (0x200) cleared and every other field and bit kept, the caller's block never written.
+- the forwarding the three wrappers share (`WhAttributesForward`, section 3.6; `PsCreateSystemThread` in `host/hkernel2.c`, `ZwOpenKey` and `ZwCreateKey` in `host/hreg.c`): through a fake native routine, NULL attributes forwarded as NULL; below 5 the routine given the copy, `OBJ_KERNEL_HANDLE` cleared and the rest kept, the caller's block unchanged byte for byte; on 5 and 5.1 the caller's own block; the routine's failure returned unchanged; a routine not resolved answered `STATUS_NOT_SUPPORTED` with nothing called.
 
 `make check` as a whole passes.
 

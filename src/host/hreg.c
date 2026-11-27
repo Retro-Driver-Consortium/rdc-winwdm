@@ -100,18 +100,50 @@ NTSYSAPI NTSTATUS NTAPI ZwQueryValueKey(HANDLE handle, PUNICODE_STRING name, KEY
  * OBJECT_ATTRIBUTES. OBJ_KERNEL_HANDLE (0x200) has no meaning before
  * Windows 2000: the host clears it on a copy before the kernel sees it, as
  * for PsCreateSystemThread (design record 0045, section 3.6). */
+/* The forwarding's context: the arguments besides the attributes. */
+typedef struct {
+    PHANDLE Result;
+    ACCESS_MASK Access;
+} WH_OPEN_KEY_CTX;
+static long openKeyCall(void *context, void *attributes)
+{
+    WH_OPEN_KEY_CTX *ctx = (WH_OPEN_KEY_CTX *)context;
+    return ZwOpenKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes);
+}
 static NTSTATUS NTAPI hostZwOpenKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
-    OBJECT_ATTRIBUTES copy;
-    return ZwOpenKey(result, access, (POBJECT_ATTRIBUTES)WhAttributesCopy((const WH_OBJECT_ATTRIBUTES *)attributes,
-        WhNtVersion, (WH_OBJECT_ATTRIBUTES *)&copy));
+    WH_OPEN_KEY_CTX ctx;
+    ctx.Result = result;
+    ctx.Access = access;
+    return (NTSTATUS)WhAttributesForward(openKeyCall, &ctx,
+        (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
+}
+typedef struct {
+    PHANDLE Result;
+    ACCESS_MASK Access;
+    ULONG Title;
+    PUNICODE_STRING ClassName;
+    ULONG Options;
+    PULONG Disposition;
+} WH_CREATE_KEY_CTX;
+static long createKeyCall(void *context, void *attributes)
+{
+    WH_CREATE_KEY_CTX *ctx = (WH_CREATE_KEY_CTX *)context;
+    return ZwCreateKey(ctx->Result, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
+        ctx->Title, ctx->ClassName, ctx->Options, ctx->Disposition);
 }
 static NTSTATUS NTAPI hostZwCreateKey(PHANDLE result, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
                                       ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition)
 {
-    OBJECT_ATTRIBUTES copy;
-    return ZwCreateKey(result, access, (POBJECT_ATTRIBUTES)WhAttributesCopy((const WH_OBJECT_ATTRIBUTES *)attributes,
-        WhNtVersion, (WH_OBJECT_ATTRIBUTES *)&copy), title, className, options, disposition);
+    WH_CREATE_KEY_CTX ctx;
+    ctx.Result = result;
+    ctx.Access = access;
+    ctx.Title = title;
+    ctx.ClassName = className;
+    ctx.Options = options;
+    ctx.Disposition = disposition;
+    return (NTSTATUS)WhAttributesForward(createKeyCall, &ctx,
+        (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
 }
 #define rawZwOpenKey hostZwOpenKey
 #define rawZwCreateKey hostZwCreateKey

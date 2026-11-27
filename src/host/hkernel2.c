@@ -416,16 +416,36 @@ static ULONG NTAPI WkHostVouch(ULONG service)
  * routine then called with the copy. Reached before the kernel's export
  * (hexport.c), the one stated exception. */
 typedef NTSTATUS (NTAPI *WH_CREATE_SYSTEM_THREAD)(PHANDLE, ULONG, POBJECT_ATTRIBUTES, HANDLE, PCLIENT_ID, PKSTART_ROUTINE, PVOID);
+/* The forwarding's context: the kernel's routine and the arguments besides
+ * the attributes. */
+typedef struct {
+    WH_CREATE_SYSTEM_THREAD Create;
+    PHANDLE Thread;
+    ULONG Access;
+    HANDLE Process;
+    PCLIENT_ID Client;
+    PKSTART_ROUTINE Start;
+    PVOID Context;
+} WH_PS_CREATE_CTX;
+static long psCreateCall(void *context, void *attributes)
+{
+    WH_PS_CREATE_CTX *ctx = (WH_PS_CREATE_CTX *)context;
+    return ctx->Create(ctx->Thread, ctx->Access, (POBJECT_ATTRIBUTES)attributes,
+                       ctx->Process, ctx->Client, ctx->Start, ctx->Context);
+}
 static NTSTATUS NTAPI psCreateSystemThread(PHANDLE thread, ULONG access, POBJECT_ATTRIBUTES attributes,
                                            HANDLE process, PCLIENT_ID client, PKSTART_ROUTINE start, PVOID context)
 {
-    WH_CREATE_SYSTEM_THREAD create = (WH_CREATE_SYSTEM_THREAD)WhSystemRoutine("PsCreateSystemThread");
-    OBJECT_ATTRIBUTES copy;
-    if (!create) return STATUS_NOT_SUPPORTED;
-    return create(thread, access,
-                  (POBJECT_ATTRIBUTES)WhAttributesCopy((const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion,
-                                                       (WH_OBJECT_ATTRIBUTES *)&copy),
-                  process, client, start, context);
+    WH_PS_CREATE_CTX ctx;
+    ctx.Create = (WH_CREATE_SYSTEM_THREAD)WhSystemRoutine("PsCreateSystemThread");
+    ctx.Thread = thread;
+    ctx.Access = access;
+    ctx.Process = process;
+    ctx.Client = client;
+    ctx.Start = start;
+    ctx.Context = context;
+    return (NTSTATUS)WhAttributesForward(ctx.Create ? psCreateCall : NULL, &ctx,
+                                         (const WH_OBJECT_ATTRIBUTES *)attributes, WhNtVersion);
 }
 
 const WH_EXPORT WhPsCreateOverride[] = {
