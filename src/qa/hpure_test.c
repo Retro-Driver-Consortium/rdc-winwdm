@@ -840,6 +840,194 @@ static void bootStart(void)
     CHECK(WhBootWaitDone(0, 10000, 0, 7, 7, 1) && WhBootWaitDone(0, 10000, 0, 0, 0, 1));
 }
 
+/* Memory as the system's high addresses: a span read from a buffer that
+ * stands at base; a read outside it fails, as the scan never needs one. */
+typedef struct { unsigned long Base, Size; unsigned char *Bytes; int Reads; } FAKE_MEMORY;
+static int readFake(void *context, unsigned long address, void *out, unsigned long bytes)
+{
+    FAKE_MEMORY *m = context;
+    ++m->Reads;
+    if (address < m->Base || address - m->Base > m->Size || bytes > m->Size - (address - m->Base)) return 0;
+    memcpy(out, m->Bytes + (address - m->Base), bytes);
+    return 1;
+}
+static void putImage(unsigned char *at, int lfanew, unsigned int size)
+{
+    at[0] = 'M';
+    at[1] = 'Z';
+    memcpy(at + 0x3c, &lfanew, 4);
+    memcpy(at + lfanew, "PE\0\0", 4);
+    memcpy(at + lfanew + 4 + 20 + 56, &size, 4);
+}
+
+/* A system as the host finds its kernel and HAL in it: whether its own
+ * record reads, what the loader's list gives, what a scan finds. */
+typedef struct {
+    int RecordReads, ListGives[2], ScanFinds[2];
+    int Found[2], Walked, Scanned[2], ReadOfRecord;
+} FAKE_SYSTEM;
+static int fakeReadable(void *context, void *record)
+{
+    FAKE_SYSTEM *s = context;
+    (void)record;
+    ++s->ReadOfRecord;
+    return s->RecordReads;
+}
+static void fakeWalk(void *context, void *record)
+{
+    FAKE_SYSTEM *s = context;
+    (void)record;
+    ++s->Walked;
+    s->Found[0] |= s->ListGives[0];
+    s->Found[1] |= s->ListGives[1];
+}
+static int fakeFound(void *context, int hal) { return ((FAKE_SYSTEM *)context)->Found[hal]; }
+static void fakeScan(void *context, int hal)
+{
+    FAKE_SYSTEM *s = context;
+    ++s->Scanned[hal];
+    s->Found[hal] |= s->ScanFinds[hal];
+}
+static unsigned findIn(FAKE_SYSTEM *s, void *section)
+{
+    WH_SYSTEM_MODULES_OPS ops;
+    ops.Context = s;
+    ops.Readable = fakeReadable;
+    ops.Walk = fakeWalk;
+    ops.Found = fakeFound;
+    ops.Scan = fakeScan;
+    return WhSystemModules(&ops, section);
+}
+
+/* The kernel and the HAL at a boot start (design record 0035, section 5):
+ * the driver object's DriverSection NULL and DriverStart 0, as NT 3.51 and
+ * 4.0 give a boot driver in its DriverEntry; the scan finds both and the
+ * host goes on. With a record, the list first and the scan only for what
+ * it lacked (NT 3.1's record gives neither). */
+static void systemModules(void)
+{
+    static unsigned char memory[0x6000];
+    FAKE_MEMORY m;
+    FAKE_SYSTEM s;
+    struct { void *DriverSection, *DriverStart; } object = { NULL, NULL };
+    unsigned long size = 0;
+    int record = 0;
+    unsigned how;
+
+    memset(&s, 0, sizeof(s));
+    s.RecordReads = 1;
+    s.ListGives[0] = s.ListGives[1] = 1;
+    s.ScanFinds[0] = s.ScanFinds[1] = 1;
+    how = findIn(&s, object.DriverSection);
+    CHECK(how == (WH_MODS_NO_RECORD | WH_MODS_SCAN_KERNEL | WH_MODS_SCAN_HAL));
+    CHECK(!s.ReadOfRecord && !s.Walked && s.Scanned[0] == 1 && s.Scanned[1] == 1 && s.Found[0] && s.Found[1]);
+    CHECK(object.DriverStart == NULL);
+
+    memset(&s, 0, sizeof(s));
+    s.ScanFinds[0] = s.ScanFinds[1] = 1;
+    how = findIn(&s, &record);
+    CHECK(how == (WH_MODS_NO_RECORD | WH_MODS_SCAN_KERNEL | WH_MODS_SCAN_HAL) && s.ReadOfRecord == 1 && !s.Walked);
+
+    memset(&s, 0, sizeof(s));
+    s.RecordReads = 1;
+    s.ListGives[0] = s.ListGives[1] = 1;
+    how = findIn(&s, &record);
+    CHECK(how == WH_MODS_LIST && s.Walked == 1 && !s.Scanned[0] && !s.Scanned[1]);
+
+    memset(&s, 0, sizeof(s));
+    s.RecordReads = 1;
+    s.ListGives[0] = 1;
+    s.ScanFinds[1] = 1;
+    how = findIn(&s, &record);
+    CHECK(how == (WH_MODS_LIST | WH_MODS_SCAN_HAL) && !s.Scanned[0] && s.Scanned[1] == 1);
+
+    memset(&s, 0, sizeof(s));
+    s.RecordReads = 1;
+    s.ScanFinds[0] = s.ScanFinds[1] = 1;
+    how = findIn(&s, &record);
+    CHECK(how == (WH_MODS_LIST | WH_MODS_SCAN_KERNEL | WH_MODS_SCAN_HAL));
+
+    memset(&s, 0, sizeof(s));
+    s.ScanFinds[0] = 1;
+    how = findIn(&s, NULL);
+    CHECK((how & WH_MODS_INCOMPLETE) && (how & WH_MODS_NO_RECORD) && s.Scanned[1] == 1);
+    memset(&s, 0, sizeof(s));
+    s.ScanFinds[1] = 1;
+    CHECK(findIn(&s, NULL) & WH_MODS_INCOMPLETE);
+
+    /* The scan: an image at 0x80001000 of 0x4000 bytes, a routine inside it
+     * at its fourth page; a page above the header that looks like an MZ
+     * header but whose image does not reach the routine is passed over. */
+    memset(memory, 0, sizeof(memory));
+    m.Base = 0x80000000UL;
+    m.Size = sizeof(memory);
+    m.Bytes = memory;
+    m.Reads = 0;
+    putImage(memory + 0x1000, 0x80, 0x4000);
+    putImage(memory + 0x3000, 0xc8, 0x1000);
+    CHECK(WhScanImage(0x80004123UL, readFake, &m, &size) == 0x80001000UL && size == 0x4000);
+    size = 7;
+    /* Its header's image ends before the routine: none found. */
+    CHECK(WhScanImage(0x80005123UL, readFake, &m, &size) == 0 && size == 7);
+    CHECK(WhScanImage(0x80005000UL, readFake, &m, &size) == 0 && WhScanImage(0x80004fffUL, readFake, &m, &size) == 0x80001000UL);
+    /* A routine on the header's own page; a routine below 0x80000000. */
+    CHECK(WhScanImage(0x80001ffcUL, readFake, &m, &size) == 0x80001000UL);
+    CHECK(WhScanImage(0x7ffff000UL, readFake, &m, &size) == 0);
+    /* A header whose e_lfanew is past 0x0f00, or negative, or whose
+     * signature is not PE: not an image. */
+    memset(memory, 0, sizeof(memory));
+    putImage(memory + 0x1000, 0xf04, 0x4000);
+    CHECK(WhScanImage(0x80002000UL, readFake, &m, &size) == 0);
+    memset(memory, 0, sizeof(memory));
+    putImage(memory + 0x1000, 0x80, 0x4000);
+    memory[0x1080] = 'N';
+    CHECK(WhScanImage(0x80002000UL, readFake, &m, &size) == 0);
+    memset(memory, 0, sizeof(memory));
+    putImage(memory + 0x1000, 0x80, 0x4000);
+    record = -8;
+    memcpy(memory + 0x103c, &record, 4);
+    CHECK(WhScanImage(0x80002000UL, readFake, &m, &size) == 0);
+    /* A page that does not read is passed over, the walk going on below it. */
+    memset(memory, 0, sizeof(memory));
+    putImage(memory, 0x80, 0x7000);
+    m.Base = 0x80001000UL;
+    m.Reads = 0;
+    CHECK(WhScanImage(0x80007100UL, readFake, &m, &size) == 0x80001000UL && size == 0x7000 && m.Reads > 6);
+    /* An image below 0x80000000 is not the system's: the walk stops there. */
+    m.Base = 0x7fffe000UL;
+    CHECK(WhScanImage(0x80000100UL, readFake, &m, &size) == 0);
+}
+
+/* NT 3.51's kernel as a boot start read it: the export directory at a0680
+ * in .edata, on a page shared with the pageable PAGEKD and PAGEPO; INIT
+ * discardable (the section table of its NTOSKRNL.EXE). */
+static void touchSections(void)
+{
+    static const WH_SECTION_SPAN kernel[] = {
+        { 0x340, 0x3d4d7, 0x68000020 },     /* .text */
+        { 0x9d6c0, 0x2f57, 0x60000020 },    /* PAGEKD */
+        { 0xa0640, 0x8, 0x60000020 },       /* PAGEPO */
+        { 0xa0680, 0x654c, 0x40000040 },    /* .edata */
+        { 0xa9300, 0x110ae, 0xe2000020 },   /* INIT */
+    };
+    const unsigned long n = sizeof(kernel) / sizeof(kernel[0]), size = 0xbbb80;
+    CHECK(WhTouchSection(0, 1, 0xa0680, 40, size, kernel, n) == 3);
+    CHECK(WhTouchSection(0, 1, 0xa0680 + 0x654c - 40, 40, size, kernel, n) == 3);
+    /* A hosted image, a raised IRQL: never. */
+    CHECK(WhTouchSection(1, 1, 0xa0680, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 0, 0xa0680, 40, size, kernel, n) == -1);
+    /* Discardable INIT; across the end of .edata; outside every section. */
+    CHECK(WhTouchSection(0, 1, 0xa9300, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680 + 0x654c - 39, 40, size, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa7000, 4, size, kernel, n) == -1);
+    /* Past the image's end, a length past it, no bytes. */
+    CHECK(WhTouchSection(0, 1, 0xa0680, 40, 0xa0680 + 39, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680, 0xffffffffUL, 0xffffffffUL, kernel, n) == -1);
+    CHECK(WhTouchSection(0, 1, 0xa0680, 0, size, kernel, n) == -1);
+    /* A pageable code section is read the same way. */
+    CHECK(WhTouchSection(0, 1, 0x9d6c0, 4, size, kernel, n) == 1);
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -857,6 +1045,8 @@ int main(void)
     dependencies();
     sehImages();
     streamLock();
+    systemModules();
+    touchSections();
     treeFields();
     treeLines();
     pageRanges();
@@ -887,6 +1077,6 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid.\n", checks);
     return 0;
 }
