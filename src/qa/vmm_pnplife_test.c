@@ -1994,23 +1994,31 @@ static void unplugDeliveryDelayed(void)
     startReplacement(replacement);
 }
 
-static void checkUnplugAcrossStop(int enumQueued)
+typedef enum {
+    STOP_BEFORE_REMOVAL, STOP_BEFORE_SUBMIT, STOP_AFTER_SUBMIT
+} UNPLUG_STOP_POINT;
+
+static void checkUnplugAcrossStop(UNPLUG_STOP_POINT stopPoint)
 {
     int attempts, enums;
     WK_DEVNODE replacement;
     submitUnplug();
     CHECK(appyCount == 1);
     checkStaleReplug();
-    if (enumQueued) {
+    if (stopPoint != STOP_BEFORE_REMOVAL) {
         deliverAppy();
         WkSchedPass();
-        WkPnpSubmitNative();
-        CHECK(appyCount == 1 && dn(unplugChild)->Removed);
+        if (stopPoint == STOP_AFTER_SUBMIT) WkPnpSubmitNative();
+        CHECK(appyCount == (stopPoint == STOP_AFTER_SUBMIT) && dn(unplugChild)->Removed);
     }
     CHECK(config_(unplugRoot, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
     CHECK(ext(unplugFdo)->Counts[IRP_MN_STOP_DEVICE] == 1);
     attempts = appyAttempts;
     enums = reenumerations;
+    if (stopPoint == STOP_BEFORE_SUBMIT) {
+        WkPnpSubmitNative();
+        CHECK(!appyCount && appyAttempts == attempts);
+    }
     drain();
     CHECK(dn(unplugChild)->Removed && !childOf(unplugRoot));
     CHECK(!appyCount && appyAttempts == attempts && reenumerations == enums);
@@ -2026,12 +2034,17 @@ static void checkUnplugAcrossStop(int enumQueued)
 
 static void unplugStopBeforeRemoval(void)
 {
-    checkUnplugAcrossStop(0);
+    checkUnplugAcrossStop(STOP_BEFORE_REMOVAL);
 }
 
 static void unplugStopBeforeEnum(void)
 {
-    checkUnplugAcrossStop(1);
+    checkUnplugAcrossStop(STOP_AFTER_SUBMIT);
+}
+
+static void unplugStopBeforeSubmit(void)
+{
+    checkUnplugAcrossStop(STOP_BEFORE_SUBMIT);
 }
 
 static void unplugHandleRecycled(void)
@@ -2106,6 +2119,30 @@ static void unplugWhileGateQueued(void)
     CHECK(WkPnpGateRemove(dn(unplugRoot)->Id, &result) == STATUS_DEVICE_BUSY);
     drain();
     CHECK(dn(unplugChild)->Removed && subtreesRemoved == removed + 1 && !appyCount);
+}
+
+static void unplugBeforeGateSuccess(void)
+{
+    ULONG result;
+    int attempts = appyAttempts, removed = subtreesRemoved, enums = reenumerations;
+    appyRefuse = 1;
+    submitUnplug();
+    WkSchedPass();
+    CHECK(!appyCount && appyAttempts == attempts + 1 && !dn(unplugChild)->Removed);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
+
+    /* Exercise the gateway sweep when CONFIGMG removes a child without
+     * invoking its handler. */
+    dn(unplugChild)->Handler = NULL;
+    appyRefuse = 0;
+    CHECK(WkPnpGateRemove(dn(unplugRoot)->Id, &result) == STATUS_SUCCESS);
+    CHECK(result == WK_CR_SUCCESS && semaphoresOut == 0);
+    CHECK(dn(unplugRoot)->Removed && dn(unplugChild)->Removed);
+    CHECK(subtreesRemoved == removed + 1 && appyAttempts == attempts + 2);
+    clockMs += 1001;
+    drain();
+    CHECK(!appyCount && appyAttempts == attempts + 2 && reenumerations == enums);
+    CHECK(ext(unplugPdo)->Counts[IRP_MN_REMOVE_DEVICE] == 1);
 }
 
 static void shutdownWithQueuedUnplug(void)
@@ -2295,10 +2332,12 @@ int main(void)
     inChild(unplugDeliveryDelayed, "with late appy delivery and a same-ID replug");
     inChild(unplugStopBeforeRemoval, "with parent stop before native child removal");
     inChild(unplugStopBeforeEnum, "with parent stop before native reenumeration");
+    inChild(unplugStopBeforeSubmit, "with parent stop before appy submission");
     inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
     inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
     inChild(unplugTree31, "with the Windows 3.x in-process removal branch");
     inChild(unplugWhileGateQueued, "with gateway removal and surprise removal overlapping");
+    inChild(unplugBeforeGateSuccess, "with gateway removal during a native removal retry");
     inChild(shutdownWithQueuedUnplug, "with native removal queued at shutdown");
     inChild(shutdownWithRunningUnplug, "with native removal running at shutdown");
     WkObjectDereference(unplugPdo);

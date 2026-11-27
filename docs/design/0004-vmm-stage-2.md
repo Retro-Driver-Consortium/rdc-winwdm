@@ -173,9 +173,10 @@ The native callback checks the saved nonzero devnode against the node
 and CONFIGMG's device ID. Removal requires a removed node and skips a
 handle already assigned to a live node. Success or an absent or invalid
 handle retires the old handle and records reenumeration owed for the
-parent, even while it is stopped. Gateway success clears the native
-removal flag with each handle it retires. An unsuccessful removal
-submission or removal call keeps the flag and handle for a retry after
+parent, even while it is stopped. Each retirement clears the native
+removal flag with the handle, including gateway success and CONFIG_REMOVE
+on an already removed node. An unsuccessful removal submission or call
+keeps the flag and handle for a retry after
 one second. If delivery never comes or
 CONFIGMG keeps refusing removal, the old devnode cannot start and a
 same-ID replacement cannot start until that devnode is retired. If

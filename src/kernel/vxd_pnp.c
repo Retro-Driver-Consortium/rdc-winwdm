@@ -2036,8 +2036,11 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
             /* Another native removal may retire the handle while our appy
              * request is queued. Our own callback still owns its handle. */
             if (!subFunction && node->Devnode == devnode &&
-                !(nativePnp.State == NATIVE_RUNNING && nativePnp.Node == node))
+                !(nativePnp.State == NATIVE_RUNNING && nativePnp.Node == node)) {
                 node->Devnode = 0;
+                node->NativeRemoveOwed = FALSE;
+                node->NativeRetryAt = 0;
+            }
             return WK_CR_SUCCESS;
         case WK_CONFIG_START:
             return WK_CR_FAILURE;
