@@ -43,7 +43,12 @@ subkey has SubClasses set to wave,midi and Drivers\wave and Drivers\midi
 each hold Driver=WDMWAV16.DRV. The INF copies the driver to the Windows
 system folder. The static WDMKIT serves the PM audio API.
 
-For a guest removal reading, close the clients and remove the presentation
-devnode in Device Manager before removing the kit. Check that its MEDIA
-registration is released and the hosted hardware and static VxD remain
-present. This test registration is owned by the hardware wizard.
+For a guest removal reading, close the clients and remove the kit through
+Add/Remove Programs. Setup uses the INF's WkWinmm95 marker to identify its
+MEDIA registration. It asks Windows to remove the presentation devnode,
+checks that the devnode is gone, and clears the associated MEDIA class
+and subclass keys before removing the driver. It saves the class link in
+MediaClass under HKLM\Software\WdmKit\Winmm95 so a stopped removal can
+resume. If the devnode is still in use, close the clients and retry. The
+system copy follows the same restart procedure as the legacy path.
+Check that the hosted hardware and static VxD remain present.

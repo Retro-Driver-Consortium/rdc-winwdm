@@ -16,7 +16,9 @@
 
 #define NTAPI
 #define FASTCALL
+#ifndef __cdecl
 #define __cdecl
+#endif
 #define IN
 #define OUT
 #define OPTIONAL

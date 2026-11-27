@@ -11,6 +11,9 @@ import sys
 SRC = Path(__file__).resolve().parents[1]
 DRIVER = "WDMWAV16.DRV"
 SYSTEM_COPY = "SYSTEM\\" + DRIVER
+ROOT_KEY = r"Enum\ROOT\WDMWINMM"
+CLASS_KEY = r"System\CurrentControlSet\Services\Class\MEDIA\0003"
+NATIVE_CLASS = r"System\CurrentControlSet\Services\Class\MEDIA\0000"
 
 
 class Setup:
@@ -26,10 +29,36 @@ class Setup:
         self.profile = {"wave": "native-wave.drv", "midi": "native-midi.drv"}
         self.native = self.profile.copy()
         self.registry = {}
+        self.keys = {}
+        self.remove_veto = False
+        self.setupx_deletes_class = False
         self.devnode = self.locked = self.reboot = self.error = False
         self.files = {"KIT\\AUDIO\\" + DRIVER}
         self.pending = ["[rename]\r\n", "NUL=OTHER.DRV\r\n"]
         self.fail = None
+
+    def media(self, marker=DRIVER):
+        self.devnode = True
+        self.files.add(SYSTEM_COPY)
+        self.keys[ROOT_KEY + r"\0000"] = {"Driver": r"MEDIA\0003"}
+        self.keys[CLASS_KEY] = {"WkWinmm95": marker}
+        self.keys[CLASS_KEY + r"\Drivers\wave"] = {"Driver": DRIVER}
+        self.keys[CLASS_KEY + r"\Drivers\midi"] = {"Driver": DRIVER}
+        self.keys[NATIVE_CLASS] = {"Driver": "native-wave.drv"}
+
+    def remove_media(self, cmd):
+        executable = SYSTEM_COPY if SYSTEM_COPY in self.files else "KIT\\AUDIO\\" + DRIVER
+        actual = self.expand(cmd)
+        assert actual == f'"WINDOWS\\RUNDLL.EXE" {executable},REMOVEMEDIA 0000', actual
+        assert self.registry["MediaClass"] == r"MEDIA\0003"
+        if not self.remove_veto:
+            self.devnode = False
+            del self.keys[ROOT_KEY + r"\0000"]
+            if self.setupx_deletes_class:
+                self.delete_class()
+
+    def delete_class(self):
+        self.keys = {k: v for k, v in self.keys.items() if k != CLASS_KEY and not k.startswith(CLASS_KEY + "\\")}
 
     def expand(self, value):
         value = re.sub(r"\$\{(\w+)\}", lambda m: self.constants[m[1]], value)
@@ -43,6 +72,10 @@ class Setup:
         for _ in range(200):
             if at == len(code):
                 return
+            if code[at].startswith("ExecWait "):
+                self.remove_media(code[at].split("'", 2)[1])
+                at += 1
+                continue
             parts = re.findall(r'"([^"]*)"|([^\s"]+)', code[at])
             at += 1
             if not parts or code[at - 1].endswith(":"):
@@ -59,6 +92,8 @@ class Setup:
                 self.values[var] = a[1][:int(a[2])] if len(a) > 2 else a[1]
             elif op == "StrCmp":
                 jump = a[2] if a[0].lower() == a[1].lower() else (a[3] if len(a) > 3 else "0")
+            elif op == "StrLen":
+                self.values[var] = str(len(a[1]))
             elif op == "IntOp":
                 self.values[var] = str(int(a[1]) + int(a[3]))
                 assert a[2] == "+"
@@ -71,15 +106,32 @@ class Setup:
             elif op == "IfErrors":
                 jump = a[0] if self.error else (a[1] if len(a) > 1 else "0")
                 self.error = False
-            elif op == "EnumRegKey":
-                self.values[var] = "0000" if self.devnode else ""
+            elif op in ("EnumRegKey", "EnumRegValue"):
+                if op == "EnumRegValue":
+                    names = list(self.keys.get(a[2], {}))
+                else:
+                    prefix = a[2] + "\\"
+                    names = sorted({k[len(prefix):].split("\\", 1)[0]
+                                    for k in self.keys if k.startswith(prefix)})
+                    if a[2] == ROOT_KEY and self.devnode and not names:
+                        names = ["0000"]
+                index = int(a[3])
+                self.values[var] = names[index] if index < len(names) else ""
             elif op.startswith("ReadReg"):
-                self.values[var] = self.registry.get(a[3], "")
-                self.error |= a[3] not in self.registry
+                key = self.registry if a[2] == self.constants["WINMM95"] else self.keys.get(a[2], {})
+                self.values[var] = key.get(a[3], "")
+                self.error |= a[3] not in key
             elif op.startswith("WriteReg"):
+                assert a[1] == self.constants["WINMM95"]
                 self.registry[a[2]] = a[3]
             elif op == "DeleteRegKey":
-                self.registry.clear()
+                if a[1] == self.constants["WINMM95"]:
+                    self.registry.clear()
+                elif a[1] == self.fail:
+                    self.error = True
+                else:
+                    assert a[1] == CLASS_KEY
+                    self.delete_class()
             elif op == "ReadINIStr":
                 self.values[var] = self.profile.get(a[3], "")
             elif op == "WriteINIStr":
@@ -169,7 +221,51 @@ def selftest():
     setup.pending.pop()
     setup.run("Winmm95Remove")
     assert not setup.error and not setup.registry
-    print("winmm95_setup_test: staged INF, legacy gate, aliases, rollback and reboot retry passed")
+    assert 'HKR,,WkWinmm95,,WDMWAV16.DRV' in raw
+    assert "Call un.Winmm95RemoveMedia\n    IfErrors keep\n    Call un.Winmm95Remove" in desktop
+    setup = Setup()
+    setup.media(marker="foreign")
+    setup.run("un.Winmm95RemoveMedia")
+    assert setup.error and setup.devnode and CLASS_KEY in setup.keys and not setup.registry
+    assert SYSTEM_COPY in setup.files
+
+    setup = Setup()
+    setup.media()
+    setup.keys[ROOT_KEY + r"\0001"] = {"Driver": r"MEDIA\0004"}
+    setup.run("un.Winmm95RemoveMedia")
+    assert setup.error and setup.devnode and not setup.registry
+
+    setup = Setup()
+    setup.media()
+    setup.remove_veto = True
+    setup.run("un.Winmm95RemoveMedia")
+    assert setup.error and setup.devnode and setup.registry["MediaClass"] == r"MEDIA\0003"
+    setup.remove_veto = False
+    setup.fail = CLASS_KEY
+    setup.run("un.Winmm95RemoveMedia")
+    assert setup.error and not setup.devnode and CLASS_KEY in setup.keys and SYSTEM_COPY in setup.files
+    setup.fail = None
+    setup.run("un.Winmm95RemoveMedia")
+    assert not setup.error and set(setup.keys) == {NATIVE_CLASS}
+    setup.run("Winmm95Remove")
+    assert not setup.error and not setup.registry and SYSTEM_COPY not in setup.files
+    assert setup.profile == setup.native
+
+    setup = Setup()
+    setup.media()
+    setup.setupx_deletes_class = True
+    setup.locked = True
+    setup.files.add("WINDOWS\\WININIT.INI")
+    setup.run("un.Winmm95RemoveMedia")
+    assert not setup.error and set(setup.keys) == {NATIVE_CLASS}
+    setup.run("Winmm95Remove")
+    assert not setup.error and setup.reboot and setup.registry["Pending"] == SYSTEM_COPY
+    setup.files.remove(SYSTEM_COPY)
+    setup.pending.pop()
+    setup.run("un.Winmm95RemoveMedia")
+    setup.run("Winmm95Remove")
+    assert not setup.error and not setup.registry and set(setup.keys) == {NATIVE_CLASS}
+    print("winmm95_setup_test: staged INF, legacy and MEDIA removal, rollback and reboot retry passed")
 
 
 if __name__ == "__main__":

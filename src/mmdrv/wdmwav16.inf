@@ -35,6 +35,7 @@ WdmWinmm.Copy=11
 WDMWAV16.DRV
 
 [WdmWinmm.AddReg]
+HKR,,WkWinmm95,,WDMWAV16.DRV
 HKR,Drivers,SubClasses,,"wave,midi"
 HKR,Drivers\wave,Driver,,WDMWAV16.DRV
 HKR,Drivers\midi,Driver,,WDMWAV16.DRV

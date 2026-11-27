@@ -21,6 +21,7 @@ static const BYTE *captureData;
 static UINT captureBytes;
 static WK_AUDIO_U32 captureTime;
 static UINT callbackAfterClose;
+static STREAM *waitingStream;
 static WAVEFMT format = { 1, 1, 11025, 22050, 2, 16, 0 };
 
 static HGLOBAL GlobalAlloc(UINT options, UINT bytes)
@@ -54,10 +55,15 @@ static UINT mmTaskCreate(WK_TASKPROC proc, HTASK *out, DWORD data)
     window = &window;
     return 0;
 }
-static void mmTaskYield(void) { assert(0); }
+static void mmTaskYield(void)
+{
+    assert(waitingStream && waitingStream->PumpWaiting);
+    waitingStream->PumpWaiting = waitingStream->Busy = FALSE;
+    waitingStream = NULL;
+}
 static void PostMessage(HWND h, UINT m, WPARAM w, LPARAM l)
 { (void)h; (void)w; (void)l; assert(m == WM_CLOSE); window = task = NULL; }
-static HTASK GetCurrentTask(void) { return task; }
+static HTASK GetCurrentTask(void) { return waitingStream ? NULL : task; }
 static BOOL RegisterClass(const WNDCLASS *wc) { assert(wc->lpfnWndProc == windowProc); return TRUE; }
 static void UnregisterClass(const char *c, HINSTANCE i) { (void)c; (void)i; }
 
@@ -312,6 +318,53 @@ static void waveConversion(void)
     assert(widMessage(0, 53, handle, 0, 0) == MMSYSERR_NOERROR);
 }
 
+static void pumpContention(void)
+{
+    WK_WAVE_OPEN16 wave = { 0, &format, 0, 0, 0, 0 };
+    DWORD handle;
+    STREAM *s;
+    assert(wodMessage(0, 5, (DWORD)&handle, (DWORD)&wave, 0) == MMSYSERR_NOERROR);
+    s = &streams[handle & 255];
+    s->Busy = s->PumpWaiting = TRUE;
+    assert(wodMessage(0, 12, handle, 0, 0) == MMSYSERR_ALLOCATED);
+    waitingStream = s;
+    assert(wodMessage(0, 12, handle, 0, 0) == MMSYSERR_NOERROR && !waitingStream);
+    assert(wodMessage(0, 6, handle, 0, 0) == MMSYSERR_NOERROR);
+}
+
+static void interruptedSysEx(void)
+{
+    static const BYTE partial[] = { 0xf0, 1, 2 };
+    WK_MIDI_OPEN16 midi = { 0 };
+    char data[8], spare[8];
+    WAVEHDR first = { data, sizeof(data), 0, MHDR_PREPARED };
+    WAVEHDR second = { spare, sizeof(spare), 0, MHDR_PREPARED };
+    DWORD handle;
+    unsigned action, before;
+    for (action = 61; action <= 62; ++action) {
+        assert(midMessage(0, 55, (DWORD)&handle, (DWORD)&midi, 0) == MMSYSERR_NOERROR);
+        assert(midMessage(0, 59, handle, (DWORD)&first, 0) == MMSYSERR_NOERROR);
+        assert(midMessage(0, 59, handle, (DWORD)&second, 0) == MMSYSERR_NOERROR);
+        assert(midMessage(0, 60, handle, 0, 0) == MMSYSERR_NOERROR);
+        captureData = partial;
+        captureBytes = sizeof(partial);
+        captureTime = 31;
+        pumpStream(&streams[handle & 255]);
+        before = eventCount;
+        assert(midMessage(0, action, handle, 0, 0) == MMSYSERR_NOERROR);
+        assert(first.dwBytesRecorded == sizeof(partial) && !memcmp(data, partial, sizeof(partial)));
+        assert(events[before].Message == MIM_LONGERROR && events[before].Time == 31);
+        assert(events[before].Value == (DWORD)&first);
+        if (action == 61) {
+            assert(eventCount == before + 1 && (second.dwFlags & MHDR_INQUEUE));
+            assert(midMessage(0, 62, handle, 0, 0) == MMSYSERR_NOERROR);
+        }
+        assert(eventCount == before + 2 && events[before + 1].Message == MIM_LONGDATA);
+        assert(events[before + 1].Value == (DWORD)&second && !second.dwBytesRecorded);
+        assert(midMessage(0, 56, handle, 0, 0) == MMSYSERR_NOERROR);
+    }
+}
+
 static void timestamps(void)
 {
     static const BYTE first[] = { 0x90, 60 }, second[] = { 0xf8, 127, 61 }, third[] = { 0 };
@@ -352,6 +405,8 @@ void WkWinmm95Win16Test(void)
     headers();
     waveConversion();
     timestamps();
+    interruptedSysEx();
+    pumpContention();
     assert(DriverProc(0, NULL, DRV_FREE, 0, 0));
     assert(directions[WK_AUDIO_WAVE_OUT].Frozen);
     assert(DriverProc(0, NULL, DRV_FREE, 0, 0));

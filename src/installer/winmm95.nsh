@@ -4,6 +4,8 @@
 
 !define WINMM95 "Software\WdmKit\Winmm95"
 !define WINMM95_ROOT "Enum\ROOT\WDMWINMM"
+!define WINMM95_CLASS "System\CurrentControlSet\Services\Class"
+Var Winmm95MediaClass
 !define WINMM95_DRIVER "WDMWAV16.DRV"
 Var Winmm95Made
 Var Winmm95Wave
@@ -53,13 +55,13 @@ FunctionEnd
 
 !macro Winmm95Remove PREFIX
 Function ${PREFIX}Winmm95Remove
-  ; A lab devnode belongs to the hardware wizard while its binding is gated.
+  ; The uninstaller removes the MEDIA presentation before the system copy.
   EnumRegKey $0 HKLM "${WINMM95_ROOT}" 0
   StrCmp $0 "" 0 retry
   ClearErrors
   ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
-  IfErrors done
-  StrCmp $0 1 0 done
+  IfErrors media
+  StrCmp $0 1 0 media
   ; Delete only aliases which still name the owned driver.
   ReadRegStr $Winmm95Midi HKLM "${WINMM95}" "Midi"
   ReadRegStr $Winmm95Wave HKLM "${WINMM95}" "Wave"
@@ -75,7 +77,10 @@ Function ${PREFIX}Winmm95Remove
   StrCmp $0 "${WINMM95_DRIVER}" 0 driver
   ClearErrors
   DeleteINIStr "$WINDIR\SYSTEM.INI" "drivers" "$Winmm95Wave"
-  IfErrors retry
+  IfErrors retry driver
+  media:
+  ReadRegStr $0 HKLM "${WINMM95}" "MediaClass"
+  StrCmp $0 "" done
   driver:
   ReadRegStr $0 HKLM "${WINMM95}" "Pending"
   StrCmp $0 "" delete
@@ -118,6 +123,64 @@ FunctionEnd
 !insertmacro Winmm95Remove ""
 !insertmacro Winmm95Remove "un."
 
+Function un.Winmm95RemoveMedia
+  ; Save the exact marked class link before SETUPX removes the instance.
+  ; A retry can then finish after the devnode or class key has vanished.
+  ReadRegStr $Winmm95MediaClass HKLM "${WINMM95}" "MediaClass"
+  EnumRegKey $1 HKLM "${WINMM95_ROOT}" 0
+  StrCmp $1 "" class
+  EnumRegKey $0 HKLM "${WINMM95_ROOT}" 1
+  StrCmp $0 "" 0 retry
+  ReadRegStr $2 HKLM "${WINMM95_ROOT}\$1" "Driver"
+  StrCpy $0 $2 6
+  StrCmp $0 "MEDIA\" 0 retry
+  StrLen $0 $2
+  StrCmp $0 10 0 retry
+  StrCmp $Winmm95MediaClass "" check_class
+  StrCmp $Winmm95MediaClass $2 0 retry
+  check_class:
+  ReadRegStr $0 HKLM "${WINMM95_CLASS}\$2" "WkWinmm95"
+  StrCmp $0 "${WINMM95_DRIVER}" 0 retry
+  ReadRegStr $0 HKLM "${WINMM95_CLASS}\$2\Drivers\wave" "Driver"
+  StrCmp $0 "${WINMM95_DRIVER}" 0 retry
+  ReadRegStr $0 HKLM "${WINMM95_CLASS}\$2\Drivers\midi" "Driver"
+  StrCmp $0 "${WINMM95_DRIVER}" 0 retry
+  ClearErrors
+  WriteRegStr HKLM "${WINMM95}" "MediaClass" "$2"
+  IfErrors retry
+  StrCpy $Winmm95MediaClass $2
+  ClearErrors
+  StrCpy $0 "$SYSDIR\${WINMM95_DRIVER}"
+  IfFileExists "$0" short_path
+  StrCpy $0 "$INSTDIR\AUDIO\${WINMM95_DRIVER}"
+  short_path:
+  GetFullPathName /SHORT $0 "$0"
+  IfErrors retry
+  StrCmp $0 "" retry
+  ExecWait '"$WINDIR\RUNDLL.EXE" $0,REMOVEMEDIA $1'
+  IfErrors retry
+  EnumRegKey $0 HKLM "${WINMM95_ROOT}" 0
+  StrCmp $0 "" 0 retry
+  class:
+  StrCmp $Winmm95MediaClass "" done
+  ReadRegStr $0 HKLM "${WINMM95_CLASS}\$Winmm95MediaClass" "WkWinmm95"
+  StrCmp $0 "${WINMM95_DRIVER}" delete
+  ; SETUPX may already have deleted the class key.
+  EnumRegValue $0 HKLM "${WINMM95_CLASS}\$Winmm95MediaClass" 0
+  StrCmp $0 "" 0 retry
+  EnumRegKey $0 HKLM "${WINMM95_CLASS}\$Winmm95MediaClass" 0
+  StrCmp $0 "" done retry
+  delete:
+  ClearErrors
+  DeleteRegKey HKLM "${WINMM95_CLASS}\$Winmm95MediaClass"
+  IfErrors retry
+  done:
+  ClearErrors
+  Return
+  retry:
+  SetErrors
+FunctionEnd
+
 Function Winmm95Alias
   ; $0 is wave or midi. Return the first unused alias or an empty $2.
   StrCpy $1 0
@@ -145,6 +208,8 @@ Function Winmm95Install
   DeleteRegKey HKLM "${WINMM95}"
   IfErrors failed
   no_pending:
+  ReadRegStr $0 HKLM "${WINMM95}" "MediaClass"
+  StrCmp $0 "" 0 failed
   IfFileExists "$SYSDIR\${WINMM95_DRIVER}" failed
   ReadRegDWORD $0 HKLM "${WINMM95}" "Owned"
   StrCmp $0 1 failed

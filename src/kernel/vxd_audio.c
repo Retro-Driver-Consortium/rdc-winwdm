@@ -5,12 +5,16 @@
  */
 #define _KSDDK_
 #include "vxd_host.h"
+#ifdef WK_AUDIO_HOST_TEST
+#include "../qa/winmm95_ks.h"
+#else
 #include <ks.h>
 #include <windef.h>
 #include <tchar.h>
 #define NOBITMAP
 #include <mmreg.h>
 #include <ksmedia.h>
+#endif
 #include "vxd_audio_pm.h"
 
 #define AUDIO_STREAMS 32
@@ -498,7 +502,8 @@ static ULONG queuePacket(STREAM *s, WK_AUDIO_REQUEST *r)
 static ULONG pollPacket(STREAM *s, WK_AUDIO_REQUEST *r)
 {
     PACKET *p = s->Packets[s->First];
-    ULONG n, result = WK_AUDIO_OK, delta = 0, padded = 0;
+    WK_AUDIO_U32 n, delta = 0, padded = 0;
+    ULONG result = WK_AUDIO_OK;
     PUCHAR source;
     r->TimeMs = 0;
     if (!s->Count || !p->Done.Header.SignalState) return WK_AUDIO_EMPTY;
@@ -577,24 +582,25 @@ static ULONG execute(ULONG op, WK_AUDIO_REQUEST *r)
     }
 }
 
-static VOID NTAPI callThread(PVOID argument)
+/* Only scheduler threads take admission. A PM caller waits on its VMM
+ * semaphore while its worker sleeps here behind a call or PnP removal. */
+static BOOLEAN takeCall(BOOLEAN fromPm)
 {
-    CALL *call = argument;
-    call->Result = execute(call->Operation, call->Request);
-    call->Done = TRUE;
-    WkPlatSemaphoreSignal(call->Semaphore);
-}
-
-static BOOLEAN takeCall(VOID)
-{
-    ULONG token = WkPlatDisable();
-    BOOLEAN taken = !closing && !working;
-    if (taken) {
-        working = TRUE;
-        WvKeInitializeEvent(&released, NotificationEvent, FALSE);
+    for (;;) {
+        ULONG token = WkPlatDisable();
+        if (fromPm && closing) {
+            WkPlatRestore(token);
+            return FALSE;
+        }
+        if (!working) {
+            working = TRUE;
+            WvKeInitializeEvent(&released, NotificationEvent, FALSE);
+            WkPlatRestore(token);
+            return TRUE;
+        }
+        WkPlatRestore(token);
+        WvKeWaitForSingleObject(&released, Executive, KernelMode, FALSE, NULL);
     }
-    WkPlatRestore(token);
-    return taken;
 }
 
 static VOID endCall(VOID)
@@ -603,6 +609,18 @@ static VOID endCall(VOID)
     working = FALSE;
     WvKeSetEvent(&released, 0, FALSE);
     WkPlatRestore(token);
+}
+
+static VOID NTAPI callThread(PVOID argument)
+{
+    CALL *call = argument;
+    call->Result = WK_AUDIO_UNAVAILABLE;
+    if (takeCall(TRUE)) {
+        call->Result = execute(call->Operation, call->Request);
+        endCall();
+    }
+    call->Done = TRUE;
+    WkPlatSemaphoreSignal(call->Semaphore);
 }
 
 static ULONG runCall(PVOID argument)
@@ -636,8 +654,8 @@ static BOOLEAN clientCopy(ULONG vm, ULONG selector, ULONG offset, PVOID privateD
         return FALSE;
     }
     if (transfer) {
-        if (write) copy((PVOID)address, privateData, bytes);
-        else copy(privateData, (const VOID *)address, bytes);
+        if (write) copy((PVOID)(ULONG_PTR)address, privateData, bytes);
+        else copy(privateData, (const VOID *)(ULONG_PTR)address, bytes);
     }
     WkPlatCallerUnlock(address, bytes);
     return TRUE;
@@ -662,10 +680,6 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
         request->Header.Version == header.Version && request->Header.Size == header.Size &&
         WkAudioRequestExtent(request) &&
         (!reply || clientCopy(vm, selector, offset, request, header.Size, TRUE, FALSE))) {
-        if (!takeCall()) {
-            WkPoolFree(request);
-            return WK_AUDIO_BUSY;
-        }
         call.Operation = operation;
         call.Result = WK_AUDIO_NO_MEMORY;
         call.Request = request;
@@ -675,12 +689,12 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
         if (result == WK_AUDIO_OK && reply && !clientCopy(vm, selector, offset, request, header.Size, TRUE, TRUE)) {
             if (operation == WK_VXD_AUDIO_OPEN) {
                 call.Operation = WK_VXD_AUDIO_CLOSE;
+                call.Result = WK_AUDIO_NO_MEMORY;
                 call.Done = FALSE;
                 WkSchedEntry(runCall, &call);
             }
             result = WK_AUDIO_INVALID;
         }
-        endCall();
     }
     WkPoolFree(request);
     return result;
@@ -691,17 +705,8 @@ ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm
 VOID WkAudioRemove(PDEVICE_OBJECT pdo)
 {
     unsigned i;
-    ULONG token;
     if (!WkAudioAvailable()) return;
-    for (;;) {
-        token = WkPlatDisable();
-        if (!working) break;
-        WkPlatRestore(token);
-        WvKeWaitForSingleObject(&released, Executive, KernelMode, FALSE, NULL);
-    }
-    working = TRUE;
-    WvKeInitializeEvent(&released, NotificationEvent, FALSE);
-    WkPlatRestore(token);
+    takeCall(FALSE);
     for (i = 0; i < AUDIO_STREAMS; ++i)
         if (streams[i].Pdo == pdo) closeStream(&streams[i]);
     endCall();
@@ -711,10 +716,10 @@ static VOID NTAPI shutdownThread(PVOID argument)
 {
     CALL *call = argument;
     unsigned i;
-    while (working)
-        WvKeWaitForSingleObject(&released, Executive, KernelMode, FALSE, NULL);
+    takeCall(FALSE);
     for (i = 0; i < AUDIO_STREAMS; ++i)
         if (streams[i].Pdo) closeStream(&streams[i]);
+    endCall();
     call->Done = TRUE;
     WkPlatSemaphoreSignal(call->Semaphore);
 }

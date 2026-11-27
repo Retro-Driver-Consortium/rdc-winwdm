@@ -1042,6 +1042,8 @@ Section "Uninstall"
     StrCmp $1 $0 info_closed close_info
   info_closed:
   ${If} ${IsWin95}
+    Call un.Winmm95RemoveMedia
+    IfErrors keep
     Call un.Winmm95Remove
     IfErrors keep
   ${EndIf}

@@ -52,6 +52,8 @@ GROUP is one of:
     wkwltest  WKWLTEST.SYS, the test miniport of the supplicant's emulator
               readings (design record 0036, section 5), a test build only and
               not part of the whole build
+    wkwltest51  ndis51/WKWLTEST.SYS, the 5.1 variant for task 6.10-R, a test
+                build only and not part of the whole build
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
@@ -119,7 +121,6 @@ class Build:
         # Absolute: compiles run in src and links in the object folder.
         self.msvc = os.path.abspath(args.msvc)
         self.w2k = os.path.abspath(args.w2kddk)
-        self.nt4 = os.path.abspath(args.nt4ddk)
         self.nasm = os.path.abspath(args.nasm) if args.nasm else None
         self.jwlink = os.path.abspath(args.jwlink) if args.jwlink else None
         self.watcom = os.path.abspath(args.watcom) if args.watcom else None
@@ -149,7 +150,7 @@ class Build:
                         # excpt.h and stdarg.h, which the 2000 DDK leaves to the
                         # compiler; headers only, no library of it is linked.
                         '-I' + os.path.join(self.msvc, 'VC98', 'INCLUDE')]
-        self.nt4lib = os.path.join(self.nt4, 'lib', 'i386', 'free')
+        self.nt4lib = os.path.join(os.path.abspath(args.nt4ddk), 'lib', 'i386', 'free') if args.nt4ddk else None
         # Windows looks for the program on the caller's PATH, not the child's.
         self.tool = dict((t, os.path.join(self.msvc, 'VC98', 'BIN', t.upper() + '.EXE')) for t in ('cl', 'link', 'lib'))
 
@@ -1112,7 +1113,10 @@ class Build:
                               os.path.join(self.src, 'installer', 'mkdetect.py'), detect])
         return path
 
-    def group_wkwltest(self):
+    def group_wkwltest51(self):
+        self.group_wkwltest(ndis51=True)
+
+    def group_wkwltest(self, ndis51=False):
         """WKWLTEST.SYS, the test miniport of the supplicant's emulator
         readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
         a test build only, never part of a release, so not in the whole build:
@@ -1122,11 +1126,23 @@ class Build:
         scripts/imports/wkwltest.sys.allow by naming it to check-imports.py."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'wkwltest'), exist_ok=True)
-        objs = [self.cc('wkwltest/wkwltest', 'qa/wkwltest/wkwltest.c', self.ddk()),
+        name = 'wkwltest/wkwltest'
+        flags = []
+        image = 'WKWLTEST.SYS'
+        if ndis51:
+            name += '51'
+            flags.append('-DWKWLTEST_51')
+            image = 'ndis51/' + image
+            for top in (self.out, self.logs):
+                os.makedirs(os.path.join(top, 'ndis51'), exist_ok=True)
+        objs = [self.cc(name, 'qa/wkwltest/wkwltest.c', self.ddk(flags)),
                 self.cc('wkwltest/wkwlpure', 'qa/wkwltest/wkwlpure.c', self.driver())]
         self.check_compiled()
         libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
-        self.link('WKWLTEST.SYS', objs, libs)
+        if ndis51:
+            libs.append(self.import_lib('wkwltest/version', 'ndis.sys',
+                                        ['NdisGetVersion@0'], undecorate=True))
+        self.link(image, objs, libs)
 
     def group_wpavxd(self):
         """WKNWPA.VXD, the supplicant's door on Windows 98 first edition, SE
@@ -1234,7 +1250,7 @@ def main(argv):
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',
-                                                 'w120', 'wkwltest'])
+                                                 'w120', 'wkwltest', 'wkwltest51'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
@@ -1245,6 +1261,8 @@ def main(argv):
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     if args.groups == ['w32']:
         need = []
+    elif set(args.groups) <= {'wkwltest', 'wkwltest51'}:
+        need = need[:2]  # Both test images link only 2000 DDK libraries.
     if 'w32' in args.groups and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
         print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)
         return 1

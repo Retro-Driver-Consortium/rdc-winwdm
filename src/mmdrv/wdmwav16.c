@@ -51,7 +51,7 @@ typedef struct {
     DWORD Id, Direction, Callback, Instance, Serial, HandleId;
     HANDLE Device;
     UINT Flags;
-    BOOL Live, Running, Busy, Draining, Failed;
+    BOOL Live, Running, Busy, Draining, Failed, PumpWaiting;
     WAVEFMT Client, Pin;
     RESAMPLER Convert;
     WK_WAVE_POSITION Position;
@@ -94,6 +94,9 @@ static HTASK task;
 static HWND window;
 static UINT loads, handles;
 static BOOL taskStarted, timerReady, pumping;
+#ifndef WK_WINMM16_HOST_TEST
+static BOOL mediaRemoving;
+#endif
 static DWORD nextSerial;
 
 static BOOL isMidi(UINT d) { return d >= WK_AUDIO_MIDI_OUT; }
@@ -145,6 +148,61 @@ static UINT pm(UINT code, WK_AUDIO_REQUEST *r)
     }
     return result;
 }
+
+/* Windows 95 DDK INC16/SETUPX.H: DEVICE_INFO through szRegSubkey,
+ * DiGetClassDevs, DiDestroyDeviceInfoList and DiCallClassInstaller. */
+#pragma pack(push, 1)
+typedef struct setupDevice {
+    UINT Size;
+    struct setupDevice FAR *Next;
+    char Description[256];
+    DWORD Devnode, Registry;
+    char Key[256];
+} SETUP_DEVICE;
+#pragma pack(pop)
+
+typedef UINT (FAR PASCAL *GET_CLASS_DEVICES)(SETUP_DEVICE FAR * FAR *, LPCSTR, HWND, int);
+typedef UINT (FAR PASCAL *DESTROY_DEVICE_LIST)(SETUP_DEVICE FAR *);
+typedef UINT (FAR PASCAL *CALL_CLASS_INSTALLER)(UINT, SETUP_DEVICE FAR *);
+
+void CALLBACK __loadds RemoveMedia(HWND owner, HINSTANCE module, LPSTR arg, int show)
+{
+    static const char prefix[] = "Enum\\ROOT\\WDMWINMM\\";
+    char key[sizeof(prefix) + 4];
+    SETUP_DEVICE FAR *list = NULL, FAR *device;
+    HINSTANCE setup;
+    GET_CLASS_DEVICES getDevices;
+    DESTROY_DEVICE_LIST destroyList;
+    CALL_CLASS_INSTALLER install;
+    UINT i;
+    (void)module;
+    (void)show;
+    if (handles || mediaRemoving) return;
+    memcpy(key, prefix, sizeof(prefix) - 1);
+    for (i = 0; i < 4; ++i) {
+        if (arg[i] < '0' || arg[i] > '9') return;
+        key[sizeof(prefix) - 1 + i] = arg[i];
+    }
+    if (arg[i]) return;
+    key[sizeof(key) - 1] = 0;
+    setup = LoadLibrary("SETUPX.DLL");
+    if ((UINT)setup < 32) return;
+    getDevices = (GET_CLASS_DEVICES)GetProcAddress(setup, "DIGETCLASSDEVS");
+    destroyList = (DESTROY_DEVICE_LIST)GetProcAddress(setup, "DIDESTROYDEVICEINFOLIST");
+    install = (CALL_CLASS_INSTALLER)GetProcAddress(setup, "DICALLCLASSINSTALLER");
+    mediaRemoving = TRUE;
+    if (getDevices && destroyList && install && !getDevices(&list, "MEDIA", owner, 0)) {
+        for (device = list; device; device = device->Next) {
+            if (device->Size >= sizeof(*device) && !lstrcmpi(device->Key, key)) {
+                if (!handles) install(5, device); /* DIF_REMOVE */
+                break;
+            }
+        }
+    }
+    if (list && destroyList) destroyList(list);
+    FreeLibrary(setup);
+    mediaRemoving = FALSE;
+}
 #endif
 
 static void request(WK_AUDIO_REQUEST *r, UINT direction, UINT bytes)
@@ -170,13 +228,22 @@ static UINT status(UINT answer)
     }
 }
 
+static UINT streamPm(STREAM *s, UINT operation, WK_AUDIO_REQUEST *r)
+{
+    UINT answer;
+    s->PumpWaiting = task && GetCurrentTask() == task;
+    answer = pm(operation, r);
+    s->PumpWaiting = FALSE;
+    return answer;
+}
+
 static UINT control(STREAM *s, UINT operation, UINT state)
 {
     WK_AUDIO_REQUEST r;
     request(&r, (UINT)s->Direction, 0);
     r.Stream = s->Id;
     r.State = state;
-    return pm(operation, &r);
+    return streamPm(s, operation, &r);
 }
 
 static void notify(const STREAM *s, UINT message, DWORD p1, DWORD p2)
@@ -244,7 +311,7 @@ static UINT queue(STREAM *s, IO *io, UINT bytes, BUFFER *b, DWORD consumed)
     io->R.Stream = s->Id;
     if (++s->Serial == 0) ++s->Serial;
     io->R.Packet = s->Serial;
-    result = pm(WK_VXD_AUDIO_QUEUE, &io->R);
+    result = streamPm(s, WK_VXD_AUDIO_QUEUE, &io->R);
     if (result != WK_AUDIO_OK) return result;
     p = &s->Packets[(s->First + s->Count++) % PACKETS];
     p->Number = io->R.Packet;
@@ -321,7 +388,7 @@ static UINT retire(STREAM *s)
     PACKET *p = &s->Packets[s->First];
     request(&io->R, d, isInput(d) ? WK_AUDIO_MAX_DATA : 0);
     io->R.Stream = s->Id;
-    answer = pm(WK_VXD_AUDIO_POLL, &io->R);
+    answer = streamPm(s, WK_VXD_AUDIO_POLL, &io->R);
     if (answer != WK_AUDIO_OK) return answer;
     if (io->R.Packet) {
         if (io->R.Packet != p->Number) return WK_AUDIO_IO_ERROR;
@@ -428,7 +495,8 @@ static UINT cancel(STREAM *s, BOOL all, BOOL resume)
     s->First = s->Count = 0;
     if (!isMidi(d)) resetConverter(s);
     if (all) memset(&s->Position, 0, sizeof(s->Position));
-    if (isInput(d) && s->Head && s->Head->Used) finish(s, finished[d], s->SysExTime);
+    if (isInput(d) && s->Head && s->Head->Used)
+        finish(s, d == WK_AUDIO_MIDI_IN ? MIM_LONGERROR : finished[d], s->SysExTime);
     while (all && s->Head) finish(s, finished[d], 0);
     memset(&s->Midi, 0, sizeof(s->Midi));
     if (resume && !s->Failed) {
@@ -548,6 +616,11 @@ static BOOL freeze(UINT d)
     if (bytes && !pins) { release(io); return FALSE; }
     if (bytes) memcpy(pins, io->Data, bytes);
     release(io);
+    /* Another caller may have frozen the IDs while our request was asleep. */
+    if (!c->Enabled || c->Frozen) {
+        release(pins);
+        return c->Enabled && c->Frozen;
+    }
     c->Pins = pins;
     c->Count = bytes / sizeof(*pins);
     c->Frozen = TRUE;
@@ -852,7 +925,12 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
     if (action == MSG_OTHER) return MMSYSERR_NOTSUPPORTED;
     if (action == MSG_COUNT) return (!c->Pnp || p1 == c->Devnode) && freeze(d) ? c->Count : 0;
     if (action == MSG_CAPS) return caps(d, dev, p1, p2);
-    if (action == MSG_OPEN) return open(d, dev, user, p1, p2);
+    if (action == MSG_OPEN) {
+#ifndef WK_WINMM16_HOST_TEST
+        if (mediaRemoving) return MMSYSERR_NOTENABLED;
+#endif
+        return open(d, dev, user, p1, p2);
+    }
     if (i >= STREAMS) return MMSYSERR_INVALHANDLE;
     s = &streams[i];
     if (!s->Id || s->Direction != d || s->HandleId != user) return MMSYSERR_INVALHANDLE;
@@ -861,6 +939,10 @@ static DWORD dispatch(UINT d, UINT dev, UINT message, UINT action, DWORD user, D
         return add(s, p1, action == MSG_DATA);
     }
     if (action == MSG_POSITION) return position(s, (LPMMTIME)p1, p2);
+    /* Wait only while the pump is in the transport. A callback reentering
+     * this stream still sees Busy and cannot wait for its own return. */
+    while (s->PumpWaiting && GetCurrentTask() != task) mmTaskYield();
+    if (!s->Id || s->HandleId != user) return MMSYSERR_INVALHANDLE;
     if (action == MSG_CLOSE && queuedHeaders(s))
         return isMidi(d) ? WK_MIDIERR_STILLPLAYING : WAVERR_STILLPLAYING;
     if (s->Busy) return MMSYSERR_ALLOCATED;
