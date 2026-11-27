@@ -31,8 +31,8 @@ static ULONG NTAPI release(IResourceList *iface)
     RESOURCES *r = object(iface);
     ULONG refs = ExInterlockedAddUlong(&r->References, (ULONG)-1, &r->ReferencesLock) - 1;
     if (!refs) {
-        ExFreePool(r->Raw);
-        ExFreePool(r->Translated);
+        if (r->Raw) ExFreePool(r->Raw);
+        if (r->Translated) ExFreePool(r->Translated);
         ExFreePool(r);
     }
     return refs;
@@ -98,8 +98,14 @@ static PCM_PARTIAL_RESOURCE_DESCRIPTOR findType(RESOURCES *r, CM_RESOURCE_TYPE t
                                                 BOOLEAN wantRaw, PULONG total)
 {
     ULONG i, j, seen = 0;
-    PCM_FULL_RESOURCE_DESCRIPTOR cooked = r->Translated->List, original = r->Raw->List;
+    PCM_FULL_RESOURCE_DESCRIPTOR cooked, original;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR result = NULL;
+    if (!r->Translated) {
+        if (total) *total = 0;
+        return NULL;
+    }
+    cooked = r->Translated->List;
+    original = r->Raw->List;
     lock(r);
     for (i = 0; i < r->Translated->Count; ++i) {
         for (j = 0; j < cooked->PartialResourceList.Count; ++j) {
@@ -181,9 +187,10 @@ static RESOURCES *allocate(POOL_TYPE pool, ULONG cookedSize, ULONG rawSize)
 {
     RESOURCES *r = ExAllocatePool(NonPagedPool, sizeof(*r));
     if (!r) return NULL;
-    r->Translated = ExAllocatePool(pool, cookedSize);
-    r->Raw = ExAllocatePool(pool, rawSize);
-    if (!r->Translated || !r->Raw) {
+    r->Translated = r->Raw = NULL;
+    if (cookedSize) r->Translated = ExAllocatePool(pool, cookedSize);
+    if (rawSize) r->Raw = ExAllocatePool(pool, rawSize);
+    if ((cookedSize && !r->Translated) || (rawSize && !r->Raw)) {
         if (r->Translated) ExFreePool(r->Translated);
         if (r->Raw) ExFreePool(r->Raw);
         ExFreePool(r);
@@ -206,6 +213,17 @@ NTSTATUS NTAPI PcNewResourceList(PRESOURCELIST *out, PUNKNOWN outer, POOL_TYPE p
     if (!out) return STATUS_INVALID_PARAMETER;
     *out = NULL;
     if (outer) return STATUS_NOT_SUPPORTED;
+    /* A device with no hardware resources (a USB function, a child of a bus
+     * driver) is started with both lists NULL; it gets an empty list whose
+     * lists are NULL. One list without the other is refused. */
+    if (!cooked || !original) {
+        if (cooked || original) return STATUS_INVALID_PARAMETER;
+        r = allocate(pool, 0, 0);
+        if (!r) return STATUS_INSUFFICIENT_RESOURCES;
+        r->Entries = r->Capacity = 0;
+        *out = &r->Interface;
+        return STATUS_SUCCESS;
+    }
     status = measure(cooked, &a, &count);
     if (!NT_SUCCESS(status)) return status;
     status = measure(original, &b, &rawCount);
