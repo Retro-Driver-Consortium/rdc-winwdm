@@ -105,6 +105,65 @@ Pool is the VMM's locked heap (`_HeapAllocate` without `HEAPSWAP`), paged and no
 - **Children.** `IoInvalidateDeviceRelations` queues a `BusRelations` query to the PnP thread. For a new child PDO it sends `QUERY_ID` (device, instance, hardware and compatible ids), `QUERY_CAPABILITIES` and `QUERY_DEVICE_TEXT`, and creates a child devnode under the parent's (`CM_Create_DevNode`, the id `<bus>\<device id>\<instance id>`; a child whose instance id is unique only among its siblings, its capabilities' `UniqueID` FALSE or not answered, has the instance id qualified with its parent as `<hash>&<instance id>`, `<hash>` the 32-bit FNV-1a of the parent's devnode id in eight hexadecimal digits, as Windows 2000 qualifies such an id and `WDMHOST.SYS` folds the parent's key into the child's: the root hubs of the three UHCI companions of an ICH9, each answering instance id `0`, are then three devnodes, where one id three times failed the second and third `CM_Create_DevNode` with `CR_ALREADY_SUCH_DEVNODE`; `src/kernel/vxd_pnpid.c`, `WkPnpChildDevnodeId`), writing `HardwareID` and `CompatibleIDs` to its hardware key. CONFIGMG then installs the device the usual way: an INF that names `*WDMKIT` gives the child back to WINWDM through `PNP_NEW_DEVNODE`, and stage 2 matches the devnode to its PDO and loads the function driver there, as above, with no resources. A child no longer reported is sent `IRP_MN_REMOVE_DEVICE` (or `SURPRISE_REMOVAL` first, when it vanished) and its devnode removed (`CM_Remove_SubTree`).
 - **Stopping and removal:** CONFIGMG's answer is the stack's. `CONFIG_TEST` sends `IRP_MN_QUERY_STOP_DEVICE` or `IRP_MN_QUERY_REMOVE_DEVICE` (a removal's to the children first) and a refusal vetoes CONFIGMG's stop or removal (`CR_REMOVE_VETOED`), with the cancels sent where the query was agreed; `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2` query removal the same way and, agreed, stop every started stack of the subtree, children first, since the devnode must stop using its configuration there (98 SE DDK), `CONFIG_TEST_FAILED` sends the cancels, `CONFIG_STOP` sends `IRP_MN_STOP_DEVICE` (querying first if no query was agreed) and `CONFIG_REMOVE` `IRP_MN_REMOVE_DEVICE`, children first. These run in the PnP thread while CONFIGMG's call waits: the caller drives passes until the PnP thread has answered, or, called back from the PnP thread's own CONFIGMG call (the running thread's identity checked), the request is served at once; inside a dispatch pass nothing can wait, and the request is refused for CONFIGMG to try again. After 10 s the caller withdraws the request and answers a veto, unless it is a PREREMOVE that has begun stopping: that one is committed before its first `IRP_MN_STOP_DEVICE`, and its caller waits for the stops however long they take and answers success, so CONFIGMG is never told of a veto for a subtree that ends up stopped. The PnP thread skips a withdrawn request it has not begun, and one it finishes late is logged, with an agreed query cancelled again; the waiting record has two owners and the last frees it. A stopped stack keeps its FDO: the next `CONFIG_START` sends `IRP_MN_START_DEVICE` alone. A relations request queued before its node stopped or went is dropped, and a failed `BusRelations` answer leaves the children as they are. An image stays loaded for the session once mapped, `DriverUnload` is not called, and a later devnode naming it gets `AddDevice` on it (section 3.15, R3).
 
+#### 3.9.1 Native devnode removal after a scheduler pass
+
+Agreed under the maintainers' blanket decision, with independent review.
+
+Task 6.7's Windows 95 OSR2 USB network reading stopped inside
+`CM_Remove_SubTree` after the adapter's WDM removal IRP and its target
+notification returned. The VMM clock advanced, but the active WINWDM pass
+never returned, so driver timers, DPCs and threads could no longer run. The
+trace ended before the native miniport entered Halt. A separate UHCI serial
+reading stopped at the same stage of unplug and displayed fatal exception
+0D. The faulting instruction and the precise native wait are unknown.
+
+When BusRelations loses a child, the PnP thread keeps the WDM removal and
+target notifications on its own stack, children first. It marks each child
+removed before asking for native removal and keeps its node, PDO reference
+and IDs until the native call completes. The PnP thread waits on a WINWDM
+event. The existing VMM global event submits the work to
+`CM_Call_At_Appy_Time` after a scheduler pass has returned, as the Windows
+95 DDK's PNP.DOC requires appy time for a VxD broadcasting device changes
+(see record 0029, section 3.6). An inline appy callback can therefore run
+outside the pass. Reenumeration caused by the disconnect goes through the
+same handoff, including enumerator registration. Native NDIS teardown can
+run scheduler-dependent work while the PnP thread remains parked.
+A failed global-event allocation, a refused appy submission or delivery
+during another active pass is retried after a scheduler delay. Native
+removal is retried on failure until it succeeds, the devnode is gone or
+shutdown begins. These retries park the PnP thread while the rest of the
+scheduler can run.
+
+The old child is retired before creating replacements from the same
+relations result. A repeated relations request queues behind the parked
+worker. CONFIGMG re-entry for the removed node succeeds without dispatching
+another removal. If CONFIGMG retires that devnode before delivery, the
+callback skips it. Before calling CONFIGMG the callback checks the device ID
+of the handle it was given. Synchronous requests for other nodes are
+refused while the worker is parked, so a native callback cannot wait on the worker awaiting
+its return. A synchronous request already waiting for the worker can
+withdraw once the worker parks. For an orderly CONFIG_REMOVE initiated by
+CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
+stacks. The Windows 95 DDK INC32/CONFIGMG.H describes CONFIG_REMOVE as a
+notification for each node up the branch. CONFIGMG's synchronous callback
+therefore needs only to wait for WDM stack removal.
+
+Shutdown stops publication of new native work, abandons submissions that
+have not begun native work and retains the active request until it returns.
+A late submission has a static record and does no work during shutdown.
+WINWDM is a static VxD and does not unload its hosted images during removal.
+The existing bounded shutdown leaves a busy root and its subtree to exit
+containment if active work has not drained. Windows 98 and Me use the same
+handoff when hosting through WINWDM's CONFIGMG backend, where the scheduler
+dependency is the same. Their native NTKERN path is outside this backend.
+Windows 3.x uses the in-process tree, with no native call to defer.
+
+The host PnP life test will model deferred appy execution, queue refusal,
+callback re-entry, scheduler progress with the worker parked, a queued
+replug and shutdown before callback delivery. Guest confirmation is a
+Windows 95 OSR2 unplug/replug reading with network traffic and, separately,
+UHCI serial I/O resuming after the new device is started.
+
 ### 3.10 Power and shutdown
 
 At start each stack is told system S0 (`IRP_MN_SET_POWER`, `PowerSystemWorking`; `src/kernel/vxd_pnp.c`, after `IRP_MN_QUERY_PNP_DEVICE_STATE`); no device power IRP is sent: a started device is taken to be in D0 (as on NT, where no D0 IRP follows a start either: from NT's documented power model, not read in a kit's help file here), and a driver that owns its stack's power policy asks for a device state itself (`PoRequestPowerIrp`). The readings of `docs/testing/vmm-stage-2.md`, section 4.1, started `rdcuxhci.sys` so. (This sentence once said "system S0 and device D0"; the code never sent D0.) At CONFIGMG's `CONFIG_SHUTDOWN` or `System_Exit`, whichever comes first, once, each started stack, children first, is sent `IRP_MN_SET_POWER` for `PowerSystemShutdown`, so a host controller driver halts its controller and hands it back, as Windows 98 SE does; the VxD drives passes until the IRPs complete or 5 seconds pass. `PoRequestPowerIrp` builds the device power IRP and sends it from the work thread, never inline, and calls the requester's completion; `PoStartNextPowerIrp` has nothing to release on one processor; `PoSetPowerState` records the state and returns the previous one.

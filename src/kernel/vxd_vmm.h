@@ -27,6 +27,7 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CR_DEFAULT           0x00000001UL
 #define WK_CR_OUT_OF_MEMORY     0x00000002UL
 #define WK_CR_INVALID_DEVNODE   0x00000005UL
+#define WK_CR_NO_SUCH_DEVNODE   0x0000000DUL
 #define WK_CR_NO_SUCH_VALUE     0x00000025UL
 #define WK_CR_BUFFER_SMALL      0x0000001AUL
 #define WK_CR_FAILURE           0x00000013UL
@@ -218,6 +219,7 @@ void WkPnpInitialize(void);
 WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType);
 void WkPnpInitComplete(void);
 void WkPnpShutdown(void);
+void WkPnpSubmitNative(void);
 /* System_Exit, after WkPnpShutdown, interrupts masked and the interrupt gate
  * closed: each root whose own stack did not complete its shutdown with
  * success has bus mastering cleared (design record 0038, section 3.4). */

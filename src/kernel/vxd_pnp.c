@@ -130,6 +130,26 @@ static BOOLEAN initialized, filesReady;
 static volatile LONG shutdownBegun;     /* record 0038, section 3.3 */
 static ULONG nodeCount, interfaceCount;
 
+/* One handoff at a time, owned by the PnP thread (record 0004, 3.9.1).
+ * The appy callback may survive cancellation during System_Exit. */
+enum { NATIVE_IDLE, NATIVE_SUBMIT, NATIVE_QUEUED, NATIVE_RUNNING, NATIVE_DONE };
+static struct {
+    WK_NODE *Node;
+    KEVENT Event;
+    BOOLEAN Reenumerate;
+    volatile UCHAR State;
+    WK_CONFIGRET Result;
+} nativePnp;
+static BOOLEAN gateNative;
+
+VOID __cdecl WkPnpAppyRemove(unsigned long refData);
+#ifdef WK_HOST_TEST
+#define appyRemove WkPnpAppyRemove
+#else
+VOID __cdecl WkSehAppyThunk(unsigned long refData);
+#define appyRemove WkSehAppyThunk
+#endif
+
 static const GUID busInterfaceStandard = { 0x496b8280, 0x6f25, 0x11d0, { 0xbe, 0xaf, 0x08, 0x00, 0x2b, 0xe2, 0x09, 0x2f } };
 static const GUID busTypePci = { 0xc8ebdfb0, 0xb510, 0x11d0, { 0x80, 0xe5, 0x00, 0xa0, 0xc9, 0x25, 0x42, 0xe3 } };
 
@@ -921,11 +941,66 @@ static VOID freeNodeIds(WK_NODE *node)
 
 static VOID nodeInterfacesGone(WK_NODE *node);
 
+static VOID finishNativePnp(WK_CONFIGRET result)
+{
+    nativePnp.Result = result;
+    nativePnp.State = NATIVE_DONE;
+    WvKeSetEvent(&nativePnp.Event, 0, FALSE);
+}
+
+/* VMM global event, after its scheduler pass. The appy service is free
+ * to call back inline, so even submission must be outside the pass. */
+VOID WkPnpSubmitNative(VOID)
+{
+    WK_CONFIGRET result;
+    if (nativePnp.State != NATIVE_SUBMIT || shutdownBegun || gateNative || WkSchedInPass()) return;
+    nativePnp.State = NATIVE_QUEUED;
+    result = WkTree->CallAtAppyTime(appyRemove, 0, 0);
+    if (result != WK_CR_SUCCESS && nativePnp.State == NATIVE_QUEUED)
+        finishNativePnp(result);
+}
+
+static VOID nativePnpRequest(WK_NODE *node, BOOLEAN reenumerate)
+{
+    LARGE_INTEGER retry;
+    WK_CONFIGRET result, last = WK_CR_SUCCESS;
+    nativePnp.Node = node;
+    nativePnp.Reenumerate = reenumerate;
+    retry.QuadPart = -200000;           /* 20 ms */
+    do {
+        if (shutdownBegun) break;
+        WvKeClearEvent(&nativePnp.Event);
+        nativePnp.State = NATIVE_SUBMIT;
+        do {
+            PLARGE_INTEGER timeout = NULL;
+            if (nativePnp.State == NATIVE_SUBMIT) {
+                /* Global-event allocation can fail without a notification. */
+                WkPlatRequestPass();
+                timeout = &retry;
+            }
+            WvKeWaitForSingleObject(&nativePnp.Event, Executive, KernelMode, FALSE, timeout);
+        } while (nativePnp.State != NATIVE_DONE);
+        result = nativePnp.Result;
+        if (shutdownBegun || result == WK_CR_SUCCESS || result == WK_CR_INVALID_DEVNODE || result == WK_CR_NO_SUCH_DEVNODE)
+            break;
+        if (result != last)
+            plog("%s: %s deferred, CONFIGRET %lx", node->DeviceId, reenumerate ? "reenumeration" : "native removal", result);
+        last = result;
+        /* Reenumeration itself logs CONFIGMG's result, as on arrival. */
+        WvKeClearEvent(&nativePnp.Event);
+        WvKeWaitForSingleObject(&nativePnp.Event, Executive, KernelMode, FALSE, &retry);
+    } while (TRUE);
+    nativePnp.State = NATIVE_IDLE;
+    nativePnp.Node = NULL;
+}
+
 static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
 {
     WK_NODE *child;
-    for (child = nodes; child; child = child->Next)
+    for (child = nodes; child; child = child->Next) {
         if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
+        if (surprise && shutdownBegun) return;
+    }
     if (node->State == NODE_STARTED || node->State == NODE_STOPPED) {
         if (surprise) plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
@@ -936,7 +1011,12 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
     WkNoticeDrop(node);
     node->State = NODE_REMOVED;
     WkNotifyTarget(node, WK_TARGET_COMPLETE);
-    if (node->Devnode && node->Parent) WkTree->RemoveSubTree(node->Devnode, 0);
+    if (node->Devnode && node->Parent) {
+        if (!WkTree->CallAtAppyTime) WkTree->RemoveSubTree(node->Devnode, 0);
+        else if (surprise) nativePnpRequest(node, FALSE);
+        /* For CONFIG_REMOVE, CONFIGMG itself is removing the subtree. */
+        node->Devnode = 0;
+    }
     if (node->Pdo) {
         if (node->OwnPdo) WvIoDeleteDevice(node->Pdo);
         else WkObjectDereference(node->Pdo);   /* the relations' reference */
@@ -1007,6 +1087,24 @@ WK_CONFIGRET __cdecl WkSehEnumThunk(unsigned long function, unsigned long subFun
 #define enumHandler WkSehEnumThunk
 #endif
 
+static VOID reenumerateNode(WK_NODE *node)
+{
+    if (!node->Enumerator) {
+        WK_CONFIGRET r = WkTree->RegisterEnumerator(node->Devnode, enumHandler, WK_CM_REGISTER_ENUMERATOR_SOFTWARE);
+        node->Enumerator = r == WK_CR_SUCCESS;
+        plog("%s: Register_Enumerator %lx", node->DeviceId, r);
+    }
+    plog("%s: Reenumerate_DevNode %lx", node->DeviceId, WkTree->ReenumerateDevNode(node->Devnode, WK_CM_REENUMERATE_NORMAL));
+}
+
+static WK_NODE *childOfPdo(WK_NODE *parent, PDEVICE_OBJECT pdo)
+{
+    WK_NODE *child;
+    for (child = nodes; child; child = child->Next)
+        if (child->Parent == parent && child->Pdo == pdo && child->State != NODE_REMOVED) return child;
+    return NULL;
+}
+
 static VOID relations(WK_NODE *node)
 {
     PIRP irp;
@@ -1014,7 +1112,7 @@ static VOID relations(WK_NODE *node)
     PDEVICE_RELATIONS list;
     NTSTATUS status;
     WK_NODE *child;
-    BOOLEAN changed = FALSE;
+    BOOLEAN changed = FALSE, removed = FALSE;
     ULONG i;
     /* A request queued before the node stopped or went is stale now. */
     if (node->State != NODE_STARTED || !node->Pdo) return;
@@ -1031,31 +1129,35 @@ static VOID relations(WK_NODE *node)
         if (child->Parent == node) child->Present = FALSE;
     if (list) {
         for (i = 0; i < list->Count; ++i) {
-            for (child = nodes; child; child = child->Next)
-                if (child->Parent == node && child->Pdo == list->Objects[i] && child->State != NODE_REMOVED) break;
+            child = childOfPdo(node, list->Objects[i]);
             if (child) {
                 child->Present = TRUE;
                 WkObjectDereference(list->Objects[i]);
-            } else {
-                newChild(node, list->Objects[i]);
-                changed = TRUE;
+                list->Objects[i] = NULL;
             }
         }
-        WkPoolFree(list);
     }
-    for (child = nodes; child; child = child->Next)
+    for (child = nodes; child && !shutdownBegun; child = child->Next)
         if (child->Parent == node && !child->Present && child->State != NODE_REMOVED) {
             plog("%s: gone", child->DeviceId);
             removeNode(child, TRUE);
-            changed = TRUE;
+            changed = removed = TRUE;
         }
-    if (changed && node->Devnode) {
-        if (!node->Enumerator) {
-            WK_CONFIGRET r = WkTree->RegisterEnumerator(node->Devnode, enumHandler, WK_CM_REGISTER_ENUMERATOR_SOFTWARE);
-            node->Enumerator = r == WK_CR_SUCCESS;
-            plog("%s: Register_Enumerator %lx", node->DeviceId, r);
-        }
-        plog("%s: Reenumerate_DevNode %lx", node->DeviceId, WkTree->ReenumerateDevNode(node->Devnode, WK_CM_REENUMERATE_NORMAL));
+    if (list) {
+        for (i = 0; i < list->Count; ++i)
+            if (list->Objects[i]) {
+                if (shutdownBegun || childOfPdo(node, list->Objects[i]))
+                    WkObjectDereference(list->Objects[i]);
+                else {
+                    newChild(node, list->Objects[i]);
+                    changed = TRUE;
+                }
+            }
+        WkPoolFree(list);
+    }
+    if (!shutdownBegun && changed && node->Devnode) {
+        if (removed && WkTree->CallAtAppyTime) nativePnpRequest(node, TRUE);
+        else reenumerateNode(node);
     }
 }
 
@@ -1603,6 +1705,8 @@ static VOID beginShutdown(VOID)
     bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
     shutdownDeadline = WkPlatMilliseconds() + bound;
     shutdownBegun = 1;
+    if (nativePnp.State == NATIVE_SUBMIT || nativePnp.State == NATIVE_QUEUED)
+        finishNativePnp(WK_CR_FAILURE);
     plog("shutdown begun: %lu started stack(s), waited for up to %lu s", started, bound / 1000);
     if (shutdownThreadObject) WvKeSetEvent(&shutdownEvent, 0, FALSE);
 }
@@ -1795,13 +1899,16 @@ static VOID NTAPI pnpThread(PVOID context)
  * outlive), it is served at once; outside a dispatch pass the caller
  * drives passes until the PnP thread has served it; inside a pass nothing
  * can wait, and the request is refused (STATUS_DEVICE_BUSY), so that
- * CONFIGMG tries again later. After 10 s the caller withdraws it. */
+ * CONFIGMG tries again later. A native handoff also refuses the request
+ * since the worker is parked. After 10 s the caller withdraws it. */
 static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 {
     WK_SYNC *sync;
     NTSTATUS status;
+    ULONGLONG deadline;
     ULONG token;
     if (shutdownBegun) return STATUS_CANCELLED;   /* record 0038, section 3.3 */
+    if (nativePnp.Node) return STATUS_DEVICE_BUSY;
     if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument);
     if (WkSchedInPass()) {
         plog("%s: request %u refused inside a pass", node ? node->DeviceId : "-", kind);
@@ -1815,16 +1922,20 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         WkPoolFree(sync);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    if (!WkSchedRunUntil(&sync->Done, 10000)) {
+    deadline = WkSchedInterruptTime() + (ULONGLONG)10000 * 10000;
+    while (!sync->Done && !nativePnp.Node && WkSchedInterruptTime() < deadline) WkSchedPass();
+    if (!sync->Done) {
         BOOLEAN committed;
         token = WkPlatDisable();
         committed = sync->Committed != 0;
         if (!committed) sync->Withdrawn = 1;
         WkPlatRestore(token);
         if (!committed) {
-            plog("%s: request %u not served within 10 s, withdrawn", node ? node->DeviceId : "-", kind);
+            BOOLEAN parked = nativePnp.Node != NULL;
+            plog("%s: request %u %s, withdrawn", node ? node->DeviceId : "-", kind,
+                parked ? "blocked by native removal" : "not served within 10 s");
             releaseSync(sync);
-            return STATUS_IO_TIMEOUT;
+            return parked ? STATUS_DEVICE_BUSY : STATUS_IO_TIMEOUT;
         }
         /* Committed (a PREREMOVE that has begun stopping): its answer is
          * waited for, late or not. */
@@ -1846,6 +1957,20 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     WK_NODE *node = (WK_NODE *)refData;
     NTSTATUS status;
     (void)flags;
+    /* The native call can re-enter before its waiting worker can run. */
+    if (node->State == NODE_REMOVED) {
+        switch (function) {
+        case WK_CONFIG_REMOVE:
+            /* Another native removal may retire the handle while our appy
+             * request is queued. Our own callback still owns its handle. */
+            if (!subFunction && !(nativePnp.State == NATIVE_RUNNING && nativePnp.Node == node))
+                node->Devnode = 0;
+            return WK_CR_SUCCESS;
+        case WK_CONFIG_START: case WK_CONFIG_TEST: case WK_CONFIG_PREREMOVE:
+        case WK_CONFIG_PREREMOVE2: case WK_CONFIG_TEST_FAILED: case WK_CONFIG_STOP:
+            return WK_CR_SUCCESS;
+        }
+    }
     switch (function) {
     case WK_CONFIG_START:
         zero(&node->Config, sizeof(node->Config));
@@ -1873,7 +1998,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_SHUTDOWN:
         beginShutdown();
-        waitShutdown();
+        if (nativePnp.State != NATIVE_RUNNING) waitShutdown();
         return WK_CR_SUCCESS;
     case WK_CONFIG_APM: {
         /* Record 0038, section 3.1. */
@@ -1955,6 +2080,8 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
     unsigned long bytes = sizeof(driver), status = 0, problem = 0;
     WK_CONFIGRET r;
     if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
+    for (node = nodes; node; node = node->Next)
+        if (node->Parent && node->State == NODE_REMOVED && node->Devnode == devnode) return WK_CR_FAILURE;
     id[0] = 0;
     WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
     id[sizeof(id) - 1] = 0;
@@ -1998,6 +2125,7 @@ VOID WkPnpInitialize(VOID)
     initialized = TRUE;
     requests.Flink = requests.Blink = &requests;
     WvKeInitializeEvent(&requestEvent, SynchronizationEvent, FALSE);
+    WvKeInitializeEvent(&nativePnp.Event, SynchronizationEvent, FALSE);
     {
         static const WCHAR name[] = { '\\','D','r','i','v','e','r','\\','W','i','n','W','d','m','P','n','p',0 };
         ULONG i;
@@ -2690,18 +2818,33 @@ static ULONG removeSubtree(WK_NODE *node, WK_DEVNODE devnode)
 
 VOID __cdecl WkPnpAppyRemove(unsigned long refData)
 {
-    WK_GATE_REMOVAL *r = (WK_GATE_REMOVAL *)(ULONG_PTR)refData;
-    r->Result = removeSubtree(r->Node, r->Devnode);
-    r->Done = 1;
-    WkPlatSemaphoreSignal(r->Semaphore);
+    if (refData) {
+        WK_GATE_REMOVAL *r = (WK_GATE_REMOVAL *)(ULONG_PTR)refData;
+        gateNative = TRUE;
+        r->Result = (nativePnp.Node || WkSchedInPass()) ? WK_CR_REMOVE_VETOED : removeSubtree(r->Node, r->Devnode);
+        gateNative = FALSE;
+        r->Done = 1;
+        WkPlatSemaphoreSignal(r->Semaphore);
+    } else if (nativePnp.State == NATIVE_QUEUED && !shutdownBegun) {
+        WK_NODE *node = nativePnp.Node;
+        WK_CONFIGRET result = WK_CR_FAILURE;
+        if (!WkSchedInPass() && !gateNative) {
+            nativePnp.State = NATIVE_RUNNING;
+            if (nativePnp.Reenumerate) {
+                reenumerateNode(node);
+                result = WK_CR_SUCCESS;
+            } else if (node->Devnode) {
+                char id[sizeof(node->DeviceId)];
+                result = WkTree->GetDeviceID(node->Devnode, id, sizeof(id), 0);
+                if (result == WK_CR_SUCCESS) {
+                    id[sizeof(id) - 1] = 0;
+                    result = same(id, node->DeviceId) ? WkTree->RemoveSubTree(node->Devnode, 0) : WK_CR_INVALID_DEVNODE;
+                }
+            } else result = WK_CR_INVALID_DEVNODE;
+        }
+        finishNativePnp(result);
+    }
 }
-
-#ifdef WK_HOST_TEST
-#define appyRemove WkPnpAppyRemove
-#else
-VOID __cdecl WkSehAppyThunk(unsigned long refData);
-#define appyRemove WkSehAppyThunk
-#endif
 
 /* The removal at appy time where the tree has it, else in this thread; a
  * CONFIGRET, or WK_CR_OUT_OF_MEMORY with no semaphore. */
@@ -2741,7 +2884,7 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
     for (node = nodes; node; node = node->Next)
         if (gateHosted(node) && node->Devnode && same(node->DeviceId, deviceId)) break;
     if (!node) return STATUS_OBJECT_NAME_NOT_FOUND;
-    if (gateRemoving) return STATUS_DEVICE_BUSY;
+    if (gateRemoving || nativePnp.Node) return STATUS_DEVICE_BUSY;
     gateRemoving = TRUE;
     devnode = node->Devnode;
     result = removeAtAppyTime(node, devnode);

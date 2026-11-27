@@ -94,3 +94,22 @@ The same image, a fresh overlay over the first release's base. The floppy put a 
 ### 4.6 Windows 95 OSR2 again, at commit `ce27b2b`
 
 `WINWDM.386` SHA-256 `a3bcba56fec30e2c4cbc8a3226c02e474a7865c88898978a03aeb7356ef9cf92` (commit `ce27b2b`), a fresh overlay over the OSR2 base set up as in section 4.4, one boot. Read: the same sequence as section 4.4, from `PNP_NEW_DEVNODE` to the tablet's devnode `USB\VID_0627&PID_0001\28754-0000:00:05.0-1`, and "WINWDM: hosted interrupt claimed" once. Evidence: `docs/testing/evidence/vmm-stage-2-osr2-xhci-interrupt-claimed.txt`. As before, stop, removal, PREREMOVE, restart and shutdown are read by `vmm_pnplife_test` only; the first release was not run again.
+
+## 5. Removal after the scheduler pass
+
+For design record 0004, section 3.9.1, `build_msvc.py vmm` built the VMM
+images with MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM and JWlink.
+The MSVC self-tests passed. All nine VMM images passed their import lists.
+The native surface check, text check and lists check passed.
+
+The PnP life model exercised a refused appy submission, delivery during an
+active pass, CONFIGMG's callbacks during removal, DPC progress with the PnP
+worker parked, a queued replug with the same device ID and shutdown with
+an appy callback still queued. This was a Windows host run using fibers
+in place of the test's POSIX contexts and separate invocations in place of
+fork. The main lifecycle path passed 962 checks and both new isolated
+scenarios passed. Six existing isolated scenarios timed out in the ported
+harness. Two of those also timed out on the unchanged tree. Forty-nine
+other host suites ran successfully with native Windows GCC. The standard
+`make check` runner was unavailable in the sandbox.
+The Windows 95 OSR2 network and UHCI serial guest readings are still owed.
