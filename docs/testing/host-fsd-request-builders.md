@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The WDMHOST fix in design record 0005, section 3.9, was not read in a guest.
+This record covers the WDMHOST fix in design record 0005, section 3.9.
 
 ## Kernel inspection
 
@@ -56,3 +56,22 @@ reads both words from the supplied pointer. This is a static reading.
   `levelcheck` passed for all 466 names.
 - The MSVC 6.0 host build and the import allowlist check passed again.
   `WDMHOST.SYS` has 107 imports. The text and list checks passed.
+
+## Guest readings
+
+Single emulator readings on Windows NT 4.0 SP1 (`halmps`, 2 CPUs) and
+Windows NT 3.51 (Standard PC HAL) used the unchanged msi4nt 1.0.0
+sample at `3596f53`.
+With `WDMHOST.SYS` built from the earlier rdc-winwdm head `bc6a8cc`,
+which lacks section 3.9, both guests stopped with `STOP 0x1E`.
+With `WDMHOST.SYS` built from rdc-winwdm `290bb96`, which includes the
+FSD builder fix, `hostctl start` and `START_DEVICE` passed on both.
+
+On each guest at `290bb96`, the sample's own path through the host-owned
+`\Device\Msi4Hlpr` delivered 1000/1000 interrupts on the fake-IRQ path
+(msi4nt's MSI-mode delivery on these systems). The INTx fallback also
+delivered 1000/1000 interrupts. Each mode had zero lost, duplicate or
+late interrupts. The sample recorded the fake IRQ at vector `b2` on CPU0
+on NT 4.0 and the fake IRQ at vector `3a` on CPU0 on NT 3.51. The
+[helper device test record](msi4nt-helper-device.md#guest-readings)
+records the companion helper collision observation.

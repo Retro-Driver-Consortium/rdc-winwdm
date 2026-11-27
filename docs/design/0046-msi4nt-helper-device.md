@@ -84,7 +84,9 @@ An unloadable helper with no pointer lifetime protocol would be unsafe.
 STATUS_OBJECT_NAME_COLLISION from IoCreateDevice is logged through
 WhLog and treated as a skipped helper: host startup continues without
 owning or changing the existing device. Other helper creation failures
-fail host startup. If the next startup step fails, delete any helper we
+fail host startup.
+If WDMHOST already owns `\Device\Msi4Hlpr`, the standalone `MSI4HLPR.SYS` fails in `DriverEntry` with `STATUS_OBJECT_NAME_COLLISION` (`0xC0000035`). WDMHOST already serves msi4nt at that endpoint, so the collision needs no action and the standalone helper should be left uninstalled when using WDMHOST.
+If the next startup step fails, delete any helper we
 created and the control device and stop the notice thread.
 The helper stays DO_DEVICE_INITIALIZING until the last fallible startup
 step has succeeded and WhLevelBegin has set up the level policy, before
@@ -119,13 +121,9 @@ strict helper versus tolerant hosted conversion, including trailing NUL,
 MaximumLength, odd lengths, byte casts and truncation; the pure creation
 decision skips STATUS_OBJECT_NAME_COLLISION but not other failures.
 Compile it under CHECK_TESTS using the host compiler with warnings fatal.
-Run text and gathered-list checks. The MSVC kernel build and binary import
-verification remain owed. docs/testing/msi4nt-helper-device.md records
-only what is run. Not read in a guest. Owed: on NT 3.1, 3.5, 3.51 and 4.0,
-load a hosted msi4nt client with no MSI4HLPR.SYS installed; inspect reply,
-call the resolver for host and system names, unknown NULL, MSI delivery
-and teardown under the library's own admission checks; collision and
-startup rollback; verify no host unload while pointers can remain.
+Run text and gathered-list checks. The
+[helper device test record](../testing/msi4nt-helper-device.md) records
+the guest readings on NT 3.51 and NT 4.0 and the checks still owed.
 
 ## 8. Questions
 
