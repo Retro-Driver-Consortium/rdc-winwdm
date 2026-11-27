@@ -41,6 +41,9 @@ Run from src/, as make check runs it. The checks:
    NDIS-layer check there and keeps it under ElseIf for NT and Windows 95,
    never a bare IsNT or Else.
 
+5. Neither the NT 3.1 MAC nor its shared NT helper source names any of the
+   four NDIS spin lock routines absent from NT 3.1's NDIS.SYS.
+
 Then each check is run over altered copies of the files, every one of which
 must fail. A file's names and structure are checked, not what the systems'
 network setup does with them, which is read in a guest. Exit 0 when every
@@ -425,10 +428,20 @@ def check_host(t, fail):
         fail("desktop.nsi: the uninstaller does not unregister the host service")
 
 
+def check_nt31_locks(t, fail):
+    # The NT 3.1 image must not depend on NDIS spin lock exports, including
+    # through its shared NT helpers. Kernel locks keep the filter's ABI.
+    for key in ("mac", "ntcfg"):
+        for operation in ("Allocate", "Free", "Acquire", "Release"):
+            name = "Ndis" + operation + "SpinLock"
+            if re.search(r"\b" + name + r"\b", t[key]):
+                fail("%s: NT 3.1 does not export %s" % (FILES[key], name))
+
+
 def run(t):
     problems = []
     for check in (check_oemsetup, check_wkndis95, check_installers,
-                  check_supplicant_gates, check_host):
+                  check_supplicant_gates, check_host, check_nt31_locks):
         check(t, problems.append)
     return problems
 
@@ -521,6 +534,14 @@ def selftest():
         caught = run(alter(t, key, old, new))
         print("  altered copy %-40s %s" % (name, "caught" if caught else "NOT CAUGHT"))
         ok = ok and bool(caught)
+    for key in ("mac", "ntcfg"):
+        for operation in ("Allocate", "Free", "Acquire", "Release"):
+            u = dict(t)
+            u[key] += "\r\nNdis" + operation + "SpinLock(&lock);\r\n"
+            caught = run(u)
+            print("  altered copy %s Ndis%sSpinLock %s" %
+                  (FILES[key], operation, "caught" if caught else "NOT CAUGHT"))
+            ok = ok and bool(caught)
     # The inuse scan moved after the stubs are deleted: it then runs too late
     # to keep them. Built by two replacements (one replace cannot move a line),
     # and held to the same failure as the altered copies.

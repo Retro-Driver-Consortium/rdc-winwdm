@@ -81,3 +81,8 @@ CHECK_TESTS += build/wkn51_test
 
 build/wkn51_test: qa/wkn51_test.c qa/wkn51_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
+
+# The NT 3.1 MAC and its shared NT helpers over kernel lock and NDIS fakes.
+CHECK_TESTS += build/wkn31mac_test
+build/wkn31mac_test: qa/wkn31mac_test.c ndis/wkn31mac.c ndis/wkntrnt.c ndis/wkntrnt.h ndis/wkntrabi.h ndis/wkntr.h ndis/wknimage.h ndis/wkndisabi.h ndis/wkndisif.h qa/wkndis_host/ntddk.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -fshort-wchar -Iqa/wkndis_host -Indis -Iqa $< -o $@

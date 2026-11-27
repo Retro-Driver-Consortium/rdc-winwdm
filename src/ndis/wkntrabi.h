@@ -3,8 +3,9 @@
  * MAC characteristics they register, and the few structures they read.
  * Declared here, not taken from a DDK's ndis.h, so that no macro reaches a
  * structure of the system's NDIS whose layout on NT 3.1 to 4.0 no held
- * source gives (question 274); every name below is a routine NDIS.SYS
- * exports, and every layout a fact of the Windows 2000 DDK's ndis.h, read
+ * source gives (question 274); names used by each translator must be
+ * exported on its target (NT 3.1 has no NDIS spin lock routines). Every
+ * layout is a fact of the Windows 2000 DDK's ndis.h, read
  * for facts only (docs/references/README.md, "NDIS"), with the NT 3.1 MAC
  * characteristics as RLTKLAN 1.1 records them (record 0030, section 2).
  * For the i386 images only.
