@@ -240,6 +240,21 @@ static void reload(void)
     fakeEnd(&fresh); fakeEnd(&old);
 }
 
+static void failedReloadEntry(void)
+{
+    WH_UNLOAD s = { WH_UNLOAD_UNMAPPED, 0, 0, 0, 0 };
+    WH_UNLOAD_DEVICE d = { 0 };
+    CHECK(WhUnloadReloadBegin(&s));
+    /* Mapping succeeded and DriverEntry was called, but entry failed. */
+    CHECK(s.Phase == WH_UNLOAD_RELOADING);
+    WhUnloadReloadEnd(&s, 0);
+    CHECK(s.Phase == WH_UNLOAD_UNMAPPED && !s.Devices && !s.Removed);
+    CHECK(!WhUnloadAddBegin(&s, &d));
+    CHECK(WhUnloadReloadBegin(&s));
+    WhUnloadReloadEnd(&s, 1);
+    added(&s, &d);
+}
+
 typedef struct {
     FAKE *Owner;
     WH_UNLOAD_DEVICE Device;
@@ -347,6 +362,23 @@ static void removalAndRundown(void)
     CHECK(WhUnloadClaim(&s, 1, 1, &b));
 }
 
+static void removedNodeWithLiveMembership(void)
+{
+    WH_UNLOAD s = { 0 };
+    WH_UNLOAD_DEVICE members[2] = { { 0 }, { 0 } };
+    added(&s, &members[1]);
+    CHECK(WhUnloadRemoveBegin(&s, &members[1]));
+    CHECK(WhUnloadNeedsRemove(members, 2));          /* REMOVING */
+    CHECK(!WhUnloadRemoveFinish(&s, &members[1], 0));
+    /* The node has been marked removed after an incomplete final REMOVE.
+     * Subtree teardown still sends final REMOVE for its live membership. */
+    CHECK(WhUnloadNeedsRemove(members, 2));          /* ACTIVE */
+    CHECK(WhUnloadRemoveBegin(&s, &members[1]));
+    CHECK(WhUnloadRemoveFinish(&s, &members[1], 1));
+    CHECK(!WhUnloadNeedsRemove(members, 2));
+    CHECK(!s.Devices && !s.Removing && s.Removed);
+}
+
 static void retainedAfterCallback(void)
 {
     FAKE f;
@@ -385,6 +417,7 @@ int main(void)
     lastDevice(); twoDevices(); blockers(); additionWins();
     failedAddition(); reload(); racedAddition(); overflow();
     removalAndRundown(); retainedAfterCallback();
+    removedNodeWithLiveMembership(); failedReloadEntry();
     printf("hunload_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

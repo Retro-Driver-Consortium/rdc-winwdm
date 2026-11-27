@@ -1100,9 +1100,10 @@ static void removeAll(WH_NODE *root, BOOLEAN withRoot)
         next = WhPostOrderNext(&treeOps, root, n);
         if (!withRoot && n == root) break;
         if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
-        if (n->State != WH_NODE_REMOVED) {
+        if (n->State != WH_NODE_REMOVED ||
+            WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0]))) {
             NTSTATUS status;
-            tellGone(n);
+            if (n->State != WH_NODE_REMOVED) tellGone(n);
             status = finalRemove(n);
             WhLog("host: node %u remove -> %x\n", n->Number, status);
         }

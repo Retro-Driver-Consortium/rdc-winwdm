@@ -13,9 +13,9 @@ gcc -std=c11 -Wall -Wextra -Werror -O2 -pthread src/qa/hunload_test.c -o src/bui
 src/build/hunload_test.exe
 ```
 
-`hunload_test` passed 227 checks. The fixtures exercise partial stack construction, REMOVE allocation failure and retry, duplicate and stale tokens, aggregate object, IRP and work counts, unresolved rundown and dependency evidence, and fresh admission after a failed and a successful reload attempt. They also check both AddDevice and unload race orders and one callback before release, including retention when a callback leaves unresolved work. The fixtures exercise the policy and executor with simulated driver callbacks.
+`hunload_test` passed 248 checks. The fixtures exercise partial stack construction, REMOVE allocation failure and retry for an already removed node with live membership, duplicate and stale tokens, aggregate object, IRP and work counts, unresolved rundown and dependency evidence, and admission after reload mapping failure, entry failure and a successful retry. They also check both AddDevice and unload race orders and one callback before release, including retention when a callback leaves unresolved work. The fixtures exercise the policy and executor with simulated driver callbacks.
 
-Of 87 C host-test targets attempted with native GCC, 48 passed. Of the other 39, 35 failed to compile or link, three needed the unavailable 32-bit C runtime, and `hrundown_test` timed out both in the suite and on a separate run. The separate 32-bit NDIS layout compile passed. Of 17 script self-tests, 15 passed using inherited permissions for temporary directories. The hosted fallback still failed to compile with the native pointer widths, and the loader probe could not launch its checker.
+Of 87 C host-test targets attempted with native GCC, 48 passed. Of the other 39, 35 failed to compile or link, three needed the unavailable 32-bit C runtime, and `hrundown_test` timed out. The separate 32-bit NDIS layout compile passed. Of 17 script self-tests, 15 passed using inherited permissions for temporary directories. The hosted fallback still failed to compile with the native pointer widths, and the loader probe could not launch its checker.
 
 ## Driver host
 

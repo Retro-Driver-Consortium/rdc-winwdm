@@ -272,23 +272,26 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     ULONG bytes = 4, type;
     KIRQL old;
     NTSTATUS status;
+    BOOLEAN entered;
     imagePath(path, 300, value);
     RtlInitUnicodeString(&image, path);
     baseName(name, value);
     WhLog("host: loading %S from %Z\n", driver->Service, &image);
     WhPortQuirks = 0;
     if (NT_SUCCESS(WhQueryValue(key, L"PortQuirks", &type, &WhPortQuirks, &bytes)) && WhPortQuirks)
-        WhLog("host: %S port quirks %x\\n", driver->Service, WhPortQuirks);
+        WhLog("host: %S port quirks %x\n", driver->Service, WhPortQuirks);
     WhLevelForImage(key, driver->Service);
-    status = WhLoadImage(&image, name, &driver->Image);
+    status = first ? WhLoadImage(&image, name, &driver->Image) :
+        WhLoadFreshImage(&image, name, &driver->Image);
     WhPortQuirks = 0;
     if (!NT_SUCCESS(status)) {
-        WhLog("host: %S image failed %x\\n", driver->Service, status);
+        WhLog("host: %S image failed %x\n", driver->Service, status);
         return status;
     }
     status = WhCreateDriver(driver);
     if (!NT_SUCCESS(status)) {
-        driver->Image = NULL;          /* the loader still owns its cache */
+        if (!first) WhRetireModule(driver->Image);
+        driver->Image = NULL;
         return status;
     }
     KeAcquireSpinLock(&WhGlobalLock, &old);
@@ -308,11 +311,20 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     driver->Object->DriverInit = (PDRIVER_INITIALIZE)entry;
     status = entry(driver->Object, &driver->RegistryPath);
     WhLog("host: %S DriverEntry -> %x\n", driver->Service, status);
+    entered = (BOOLEAN)NT_SUCCESS(status);
+    if (!first && !entered) {
+        WhDestroyDriver(driver);
+        WhRetireModule(driver->Image);
+        driver->Image = NULL;
+    }
     KeAcquireSpinLock(&WhGlobalLock, &old);
     driver->Status = status;
-    WhUnloadReloadEnd(&driver->Unload, TRUE);
-    driver->CanAdd = NT_SUCCESS(status) && driver->Object->DriverExtension->AddDevice != NULL;
-    driver->Ready = (BOOLEAN)NT_SUCCESS(status);
+    if (!first) {
+        if (entered) driver->Image->Loading = FALSE;
+        WhUnloadReloadEnd(&driver->Unload, entered);
+    }
+    if (entered) driver->CanAdd = driver->Object->DriverExtension->AddDevice != NULL;
+    driver->Ready = entered;
     KeReleaseSpinLock(&WhGlobalLock, old);
     return status;
 }
@@ -428,7 +440,7 @@ void WhReloadDrivers(void)
                 if (NT_SUCCESS(status)) {
                     value[bytes / sizeof(WCHAR)] = 0;
                     status = loadGeneration(d, key, value, FALSE);
-                    if (d->Object) retry = TRUE;
+                    if (NT_SUCCESS(status)) retry = TRUE;
                 }
                 report(key, status, 0);
                 ZwClose(key);

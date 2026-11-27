@@ -61,7 +61,10 @@ static void baseName(char *out, PCWSTR name, ULONG chars)
     out[n] = 0;
 }
 
-static WH_MODULE *addModule(const char *name, PUCHAR base, ULONG size, BOOLEAN hosted)
+static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
+
+static WH_MODULE *addModule(const char *name, PUCHAR base, ULONG size, BOOLEAN hosted,
+    BOOLEAN loading)
 {
     WH_MODULE *m = WhAlloc(NonPagedPool, sizeof(*m)), **tail = &WhModules;
     KIRQL old;
@@ -70,6 +73,13 @@ static WH_MODULE *addModule(const char *name, PUCHAR base, ULONG size, BOOLEAN h
     m->Base = base;
     m->Size = size;
     m->Hosted = hosted;
+    m->Loading = loading;
+    if (hosted) {
+        m->Allocation = base;
+        m->Level = (USHORT)linkLevel;
+        m->Why = (UCHAR)linkWhy;
+        m->Notes = (UCHAR)linkNotes;
+    }
     KeAcquireSpinLock(&WhGlobalLock, &old);
     while (*tail) tail = &(*tail)->Next;
     *tail = m;
@@ -92,7 +102,7 @@ WH_MODULE *WhFindModule(const char *name)
     WH_MODULE *m;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     m = findModule(name);
-    if (m && m->Retiring) m = NULL;
+    if (m && (m->Retiring || m->Loading)) m = NULL;
     if (m && m->Hosted) m->Pinned = TRUE;
     KeReleaseSpinLock(&WhGlobalLock, old);
     return m;
@@ -143,7 +153,7 @@ static void scanModule(const char *name, PVOID routine)
     ULONG size = 0;
     unsigned long base = WhScanImage((unsigned long)(ULONG_PTR)routine, readResident, NULL, &size);
     if (!base) { WhLog("host: %s not found by address scan from %p\n", name, routine); return; }
-    addModule(name, (PUCHAR)(ULONG_PTR)base, size, FALSE);
+    addModule(name, (PUCHAR)(ULONG_PTR)base, size, FALSE, FALSE);
     WhLog("host: %s found at %p by address scan\n", name, (PVOID)(ULONG_PTR)base);
 }
 
@@ -165,7 +175,7 @@ static void walkLoaderList(void *context, void *record)
             WhCopy(name, "ntoskrnl.exe", 13);
         if (!WhStrICmp(name, "halmps.dll") || !WhStrICmp(name, "halapic.dll") || !WhStrICmp(name, "halaacpi.dll"))
             WhCopy(name, "hal.dll", 8);
-        if (!WhFindModule(name)) addModule(name, e->DllBase, e->SizeOfImage, FALSE);
+        if (!WhFindModule(name)) addModule(name, e->DllBase, e->SizeOfImage, FALSE, FALSE);
     }
 }
 
@@ -480,7 +490,6 @@ static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
  * a driver's entry under Drivers, and in the host's key for the system; the
  * mark LevelsPending and IgnoreLevels in the host's key. Set by
  * WhLevelForImage, read when the image is linked, as WhPortQuirks is. */
-static unsigned linkLevel = WH_LEVEL_HOST, linkWhy, linkNotes;
 /* WdmMaxLevel, the maximum reported level (record 0006, section 13): its value,
  * and the level the host reports with it in force (WH_LEVEL_HOST without one).
  * It is a level setting like the others: ignored when they are. */
@@ -669,18 +678,48 @@ static void put(PCHAR out, ULONG capacity, ULONG *used, const char *text)
     while (*text && *used < capacity) out[(*used)++] = *text++;
 }
 
-/* Whether hosted image u imports from module m: read from u's import
- * descriptors, which stay mapped with the image, so that every user is
- * found however many libraries it imports. */
-static BOOLEAN importsFrom(WH_MODULE *u, WH_MODULE *m)
+typedef struct {
+    char Name[WH_MAX_NAME];
+    ULONG Next;                       /* next module, past this one's imports */
+    USHORT Level;
+    UCHAR Why;
+} WH_LEVEL_ROW;
+
+/* A module row is followed by the names in its import descriptors. Copy
+ * both while retirement is excluded so formatting needs no image pointers. */
+static ULONG levelRows(WH_LEVEL_ROW *rows, ULONG count)
 {
-    PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)(u->Base + ((PIMAGE_DOS_HEADER)u->Base)->e_lfanew);
-    PIMAGE_DATA_DIRECTORY dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    PIMAGE_IMPORT_DESCRIPTOR d;
-    if (u == m || !dir->VirtualAddress || !dir->Size) return FALSE;
-    for (d = (PIMAGE_IMPORT_DESCRIPTOR)(u->Base + dir->VirtualAddress); d->Name; ++d)
-        if (!WhStrICmp((const char *)(u->Base + d->Name), m->Name)) return TRUE;
-    return FALSE;
+    WH_MODULE *m;
+    ULONG used = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (m = WhModules; m; m = m->Next) {
+        PIMAGE_NT_HEADERS nt;
+        PIMAGE_DATA_DIRECTORY dir;
+        ULONG module;
+        if (!m->Hosted || m->Retiring || m->Loading) continue;
+        module = used++;
+        nt = (PIMAGE_NT_HEADERS)(m->Base + ((PIMAGE_DOS_HEADER)m->Base)->e_lfanew);
+        dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (dir->VirtualAddress && dir->Size) {
+            PIMAGE_IMPORT_DESCRIPTOR d;
+            for (d = (PIMAGE_IMPORT_DESCRIPTOR)(m->Base + dir->VirtualAddress); d->Name; ++d) {
+                const char *name = (const char *)(m->Base + d->Name);
+                SIZE_T length = WhStrLen(name);
+                if (length >= WH_MAX_NAME) continue;  /* cannot match a module name */
+                if (used < count) WhCopy(rows[used].Name, name, length + 1);
+                ++used;
+            }
+        }
+        if (module < count) {
+            WhCopy(rows[module].Name, m->Name, sizeof(m->Name));
+            rows[module].Level = m->Level;
+            rows[module].Why = m->Why;
+            rows[module].Next = used;
+        }
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
+    return used;
 }
 
 static const char *levelName(unsigned level)
@@ -692,9 +731,9 @@ static const char *levelName(unsigned level)
  * The wording is record 0006, section 9's draft. */
 ULONG WhLevelText(PCHAR out, ULONG capacity)
 {
-    WH_MODULE *m, *u;
-    ULONG used = 0;
-    KIRQL old;
+    WH_LEVEL_ROW *rows;
+    ULONG used = 0, count, copied, i, j;
+    unsigned reported = (capLevel < implementedLevel && !levelsIgnored) ? capLevel : implementedLevel;
     if (levelsMarkFound) put(out, capacity, &used, "Level settings were ignored: the last start did not finish.\r\n");
     else if (capLevel < implementedLevel && !levelsIgnored) {
         put(out, capacity, &used, "Maximum reported WDM level: ");
@@ -705,29 +744,43 @@ ULONG WhLevelText(PCHAR out, ULONG capacity)
     put(out, capacity, &used, levelName(implementedLevel));
     put(out, capacity, &used, WhApproximate ? " (WdmApproximate in force)\r\n" :
         approximateRequested ? " (WdmApproximate ignored)\r\n" : " (WdmApproximate off)\r\n");
-    KeAcquireSpinLock(&WhGlobalLock, &old);
-    for (m = WhModules; m; m = m->Next) {
-        if (!m->Hosted || m->Retiring) continue;
+    if (used == capacity) return used;
+    count = levelRows(NULL, 0);
+    if (!count) return used;
+    for (;;) {
+        if (count > MAXULONG / sizeof(*rows)) return used;
+        rows = WhAlloc(NonPagedPool, count * sizeof(*rows));
+        if (!rows) return used;
+        copied = levelRows(rows, count);
+        if (copied <= count) break;
+        WhFree(rows);
+        count = copied;
+    }
+    for (i = 0; i < copied && used < capacity; i = rows[i].Next) {
+        const WH_LEVEL_ROW *m = &rows[i];
         put(out, capacity, &used, m->Name);
         put(out, capacity, &used, "   ");
         put(out, capacity, &used, levelName(m->Level));
         put(out, capacity, &used, m->Why == WH_WHY_OWN ? " (its own setting" : m->Why == WH_WHY_SYSTEM ? " (the system-wide setting" : m->Why == WH_WHY_CAP ? " (the maximum reported level" : " (automatic");
-        {
-            unsigned reported = (capLevel < implementedLevel && !levelsIgnored) ? capLevel : implementedLevel;
-            if (m->Level != reported) {
-                put(out, capacity, &used, "; the host reports ");
-                put(out, capacity, &used, levelName(reported));
-            }
+        if (m->Level != reported) {
+            put(out, capacity, &used, "; the host reports ");
+            put(out, capacity, &used, levelName(reported));
         }
         put(out, capacity, &used, ")\r\n");
-        for (u = WhModules; u; u = u->Next)
-            if (u->Hosted && !u->Retiring && importsFrom(u, m)) {
-                put(out, capacity, &used, "    a library, used by ");
-                put(out, capacity, &used, u->Name);
-                put(out, capacity, &used, "\r\n");
+        for (j = 0; j < copied && used < capacity; j = rows[j].Next) {
+            ULONG k;
+            if (j == i) continue;
+            for (k = j + 1; k < rows[j].Next; ++k) {
+                if (!WhStrICmp(rows[k].Name, m->Name)) {
+                    put(out, capacity, &used, "    a library, used by ");
+                    put(out, capacity, &used, rows[j].Name);
+                    put(out, capacity, &used, "\r\n");
+                    break;
+                }
             }
+        }
     }
-    KeReleaseSpinLock(&WhGlobalLock, old);
+    WhFree(rows);
     return used;
 }
 
@@ -924,7 +977,8 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
     return missing ? STATUS_PROCEDURE_NOT_FOUND : STATUS_SUCCESS;
 }
 
-NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
+static NTSTATUS loadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out,
+    BOOLEAN fresh)
 {
     PVOID file;
     ULONG size, imageSize, i;
@@ -938,7 +992,7 @@ NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
     *out = NULL;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     module = findModule(name);
-    if (module && !module->Retiring) {
+    if (module && !fresh && !module->Retiring && !module->Loading) {
         if (module->Hosted) module->Pinned = TRUE;
         *out = module;
     }
@@ -968,12 +1022,8 @@ NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
     mapped = (PIMAGE_NT_HEADERS)(image + dos->e_lfanew);
     status = relocate(image, mapped, imageSize);
     if (!NT_SUCCESS(status)) goto bad;
-    module = addModule(name, image, imageSize, TRUE);
+    module = addModule(name, image, imageSize, TRUE, fresh);
     if (!module) { status = STATUS_INSUFFICIENT_RESOURCES; goto bad; }
-    module->Allocation = image;
-    module->Level = (USHORT)linkLevel;
-    module->Why = (UCHAR)linkWhy;
-    module->Notes = (UCHAR)linkNotes;
     status = link(module, mapped, path);
     if (!NT_SUCCESS(status)) {
         unlinkModule(module);
@@ -989,6 +1039,18 @@ bad:
 done:
     WhFree(file);
     return status;
+}
+
+NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
+{
+    return loadImage(path, name, out, FALSE);
+}
+
+/* Reserve the name while DriverEntry runs, so failure can discard the
+ * generation without a consumer retaining an export from it. */
+NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out)
+{
+    return loadImage(path, name, out, TRUE);
 }
 
 PIMAGE_NT_HEADERS WhImageHeaders(PVOID base) { return headers(base); }

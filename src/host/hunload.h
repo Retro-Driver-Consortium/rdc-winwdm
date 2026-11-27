@@ -125,6 +125,16 @@ static __inline int WhUnloadRemoveFinish(WH_UNLOAD *s, WH_UNLOAD_DEVICE *d,
     return 0;
 }
 
+static __inline int WhUnloadNeedsRemove(const WH_UNLOAD_DEVICE *members,
+    unsigned int count)
+{
+    unsigned int i;
+    for (i = 0; i < count; ++i)
+        if (members[i].Phase == WH_UNLOAD_ACTIVE ||
+            members[i].Phase == WH_UNLOAD_REMOVING) return 1;
+    return 0;
+}
+
 static __inline void WhUnloadSnapshot(const WH_UNLOAD_RUNDOWN *r, WH_UNLOAD_BLOCKERS *b)
 {
     b->RundownKnown = !r->ReferencesUnknown && !r->IrpsUnknown && !r->WorkUnknown;
@@ -150,8 +160,8 @@ static __inline int WhUnloadClaim(WH_UNLOAD *s, int hasUnload,
     return 1;
 }
 
-/* The service record survives the mapping. Failed mapping attempts leave
- * it available for a later request; an entered generation owns fresh state. */
+/* The service record survives the mapping. Mapping and entry failures
+ * leave it available for a later request with fresh state. */
 static __inline int WhUnloadReloadBegin(WH_UNLOAD *s)
 {
     if (s->Phase != WH_UNLOAD_UNMAPPED) return 0;
@@ -159,10 +169,10 @@ static __inline int WhUnloadReloadBegin(WH_UNLOAD *s)
     return 1;
 }
 
-static __inline void WhUnloadReloadEnd(WH_UNLOAD *s, int hasObject)
+static __inline void WhUnloadReloadEnd(WH_UNLOAD *s, int entered)
 {
     if (s->Phase != WH_UNLOAD_RELOADING) return;
-    s->Phase = hasObject ? WH_UNLOAD_LOADED : WH_UNLOAD_UNMAPPED;
+    s->Phase = entered ? WH_UNLOAD_LOADED : WH_UNLOAD_UNMAPPED;
     s->Devices = s->Adding = s->Removing = 0;
     s->Removed = 0;
 }

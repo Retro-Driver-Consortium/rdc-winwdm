@@ -50,7 +50,7 @@ typedef struct WH_MODULE {
     PUCHAR Base;
     ULONG Size;
     PVOID Allocation;                  /* host-mapped images only */
-    BOOLEAN Hosted, Pinned, Retiring, WorkUnknown;
+    BOOLEAN Hosted, Pinned, Retiring, Loading, WorkUnknown;
     /* The level its IoIsWdmVersionAvailable import is bound to, and why
      * (design record 0006, section 3; htree.h's WH_WHY_ and WH_NOTE_). */
     USHORT Level;
@@ -190,6 +190,7 @@ WH_MODULE *WhFindModule(const char *name);
 PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal);
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
+NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
 NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
 /* The override of the level an image is told (design record 0006): read the
  * host key's values once at the start, choose for each image before it is
