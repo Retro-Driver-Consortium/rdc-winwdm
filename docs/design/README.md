@@ -49,7 +49,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0037](0037-published-pci-functions.md) | Published PCI functions and the buses behind a walked bridge: the driver host's side of PCI hot plug on NT 3.1 to 4.0 | agreed | 4.7 |
 | [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 4.6 |
 | [0039](0039-wdm-120-beside-a-native-wdm.md) | WDM 1.20 beside a system's own WDM: Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
-| [0040](0040-wdm-120-remaining-names.md) | WDM 1.20: the remaining names on WINWDM.386 and WDMHOST.SYS | proposed | 1.5 |
+| [0040](0040-wdm-120-remaining-names.md) | WDM 1.20: the remaining names on WINWDM.386 and WDMHOST.SYS | agreed | 1.5 |
 | [0041](0041-wdm-120-supplement-names.md) | WDM 1.20 supplement names: what WKW120.SYS gives on Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
 | [0042](0042-wdm-120-opt-in.md) | The WDM 1.20 opt-in on Windows 95 and beside the system's own WDM on Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
 | [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | agreed | 6.10 |

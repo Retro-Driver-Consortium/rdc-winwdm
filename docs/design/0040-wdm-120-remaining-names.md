@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Questions 427 to 449; questions 440, 446 and 447 answered by the maintainers (section 5.1).
+**Status:** Agreed (maintainers: "Agree it as is"). Questions 427 to 449; questions 440, 446 and 447 answered by the maintainers (section 5.1), the others taken by their recommended options under that agreement.
 
 **Roadmap:** task 1.5.
 
