@@ -1994,6 +1994,46 @@ static void unplugDeliveryDelayed(void)
     startReplacement(replacement);
 }
 
+static void checkUnplugAcrossStop(int enumQueued)
+{
+    int attempts, enums;
+    WK_DEVNODE replacement;
+    submitUnplug();
+    CHECK(appyCount == 1);
+    checkStaleReplug();
+    if (enumQueued) {
+        deliverAppy();
+        WkSchedPass();
+        WkPnpSubmitNative();
+        CHECK(appyCount == 1 && dn(unplugChild)->Removed);
+    }
+    CHECK(config_(unplugRoot, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_STOP_DEVICE] == 1);
+    attempts = appyAttempts;
+    enums = reenumerations;
+    drain();
+    CHECK(dn(unplugChild)->Removed && !childOf(unplugRoot));
+    CHECK(!appyCount && appyAttempts == attempts && reenumerations == enums);
+
+    CHECK(config_(unplugRoot, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_START_DEVICE] == 2);
+    CHECK(appyAttempts == attempts + 1 && reenumerations == enums + 1);
+    replacement = childOf(unplugRoot);
+    CHECK(replacement != unplugChild);
+    startReplacement(replacement);
+}
+
+static void unplugStopBeforeRemoval(void)
+{
+    checkUnplugAcrossStop(0);
+}
+
+static void unplugStopBeforeEnum(void)
+{
+    checkUnplugAcrossStop(1);
+}
+
 static void unplugHandleRecycled(void)
 {
     int removals = removeAttempts;
@@ -2253,6 +2293,8 @@ int main(void)
     inChild(unplugAndReplug, "with a refused appy submission and a queued replug");
     inChild(unplugRemovalFails, "with persistent native removal failure");
     inChild(unplugDeliveryDelayed, "with late appy delivery and a same-ID replug");
+    inChild(unplugStopBeforeRemoval, "with parent stop before native child removal");
+    inChild(unplugStopBeforeEnum, "with parent stop before native reenumeration");
     inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
     inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
     inChild(unplugTree31, "with the Windows 3.x in-process removal branch");

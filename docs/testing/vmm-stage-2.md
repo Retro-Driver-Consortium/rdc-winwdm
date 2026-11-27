@@ -145,7 +145,23 @@ checks. The standard POSIX lifecycle binary
 could not be run because MSYS2 make could not create its signal pipe
 and WSL denied access.
 
+The MSVC 6.0 VMM rebuild and self-tests, all nine VMM import checks,
+the VMM entry check, check-text and check-lists passed after the
+stop/restart fix. The Windows fiber harness passed 970 main-path
+checks, 11 isolated unplug cases and all seven existing shutdown cases
+from the earlier fixture point. Both new cases failed against the
+prior driver: a parent stop before child removal and a parent stop
+after reenumeration was queued. Both passed with the fix and started
+the replacement after restart. The standalone PnP model passed 56
+checks.
+
 The guest readings are still owed. In the delayed-appy case, leave the
 device installation wizard open beyond three seconds, unplug and replug
 the same device, and verify that closing the wizard lets appy remove
-the retired devnode and lets the replacement start.
+the retired devnode and lets the replacement start. On Windows 95 retail
+and OSR2, and Windows 98 and Me using WINWDM's CONFIGMG backend, trace the
+full appy-time call set in record 0004, section 3.9.1, including inline
+enumeration, registry accesses and new devnode delivery. Verify that
+passes and DPCs continue if appy delivery is inline and the native call
+is still outstanding. Verify that a parent restart resumes reenumeration
+and starts the same-ID replacement after a stop with native work queued.

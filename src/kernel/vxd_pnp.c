@@ -926,6 +926,7 @@ static VOID startNode(WK_NODE *node)
         return;
     }
     node->State = NODE_STARTED;
+    if (node->NativeEnumAttempts) nativeWorkDue = TRUE;
     if (!node->Parent && node->PciKnown && node->OwnPdo) {
         WkPciRead(node->Bus, node->Device, node->Function, 4, &node->StartCommand, 2);
         WkPciRead(node->Bus, node->Device, node->Function, 0x10, &node->StartBar0, 4);
@@ -967,6 +968,11 @@ VOID WkPnpSubmitNative(VOID)
         WkPlatRestore(token);
         return;
     }
+    if (nativePnp.Reenumerate && nativePnp.Node->State != NODE_STARTED) {
+        nativePnp.State = NATIVE_IDLE;
+        WkPlatRestore(token);
+        return;
+    }
     nativePnp.State = NATIVE_QUEUED;
     WkPlatRestore(token);
     result = WkTree->CallAtAppyTime(appyRemove, NATIVE_APPY_REF, 0);
@@ -976,7 +982,7 @@ VOID WkPnpSubmitNative(VOID)
 
 static VOID oweNativeEnum(WK_NODE *node)
 {
-    if (!node || node->State != NODE_STARTED || !node->Devnode) return;
+    if (!node || node->State == NODE_REMOVED || !node->Devnode) return;
     node->NativeEnumAttempts = NATIVE_ATTEMPTS;
     node->NativeRetryAt = 0;
     nativeWorkDue = TRUE;
@@ -1003,9 +1009,11 @@ static BOOLEAN serveNativePnp(VOID)
             result == WK_CR_NO_SUCH_DEVNODE;
         node = nativePnp.Node;
         if (nativePnp.Reenumerate) {
-            if (retired) node->NativeEnumAttempts = 0;
-            else if (node->NativeEnumAttempts) {
-                if (--node->NativeEnumAttempts) node->NativeRetryAt = WkPlatMilliseconds() + 20;
+            /* This completion is served before a queued restart. A stop
+             * that prevented delivery must preserve the attempts. */
+            if (node->State == NODE_STARTED && node->NativeEnumAttempts) {
+                if (retired) node->NativeEnumAttempts = 0;
+                else if (--node->NativeEnumAttempts) node->NativeRetryAt = WkPlatMilliseconds() + 20;
                 else plog("%s: reenumeration abandoned, CONFIGRET %lx", node->DeviceId, result);
             }
         } else if (retired || !node->Devnode) {
@@ -1028,7 +1036,8 @@ static BOOLEAN serveNativePnp(VOID)
     nativeWorkDue = FALSE;
     now = WkPlatMilliseconds();
     for (node = nodes; node; node = node->Next) {
-        if (!node->NativeRemoveOwed && !node->NativeEnumAttempts) continue;
+        if (!node->NativeRemoveOwed &&
+            (!node->NativeEnumAttempts || node->State != NODE_STARTED)) continue;
         nativeWorkDue = TRUE;
         if (node->NativeRetryAt && (LONG)(now - node->NativeRetryAt) < 0) continue;
         if (nativeDescendantOwed(node)) continue;
@@ -2979,7 +2988,10 @@ NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet)
          * here as CONFIG_REMOVE removes one (the PDO sent REMOVE_DEVICE),
          * the devnodes CONFIGMG let go forgotten first. */
         for (other = nodes; other; other = other->Next)
-            if ((other->State != NODE_REMOVED || other->NativeRemoveOwed) && within(other, node)) other->Devnode = 0;
+            if ((other->State != NODE_REMOVED || other->NativeRemoveOwed) && within(other, node)) {
+                other->Devnode = 0;
+                other->NativeRemoveOwed = FALSE;
+            }
         if (node->State != NODE_REMOVED && !shutdownBegun) {
             /* Owed, for the PnP thread to serve: a flag, which takes no
              * memory, since no later removal could name the node now; it

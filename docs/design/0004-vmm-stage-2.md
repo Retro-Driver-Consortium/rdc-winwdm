@@ -130,9 +130,30 @@ and reentrant. This covers submission from a global-event callback outside
 the pass. The callback tells CONFIGMG it is appy time. See PNP.DOC,
 "Processing System Broadcasts from a VxD", for the shell broadcast's
 application-time requirement and the periods when appy events are not
-processed. PNP.DOC describes `CONFIGMG_Reenumerate_DevNode` as asynchronous
-and reentrant, and `CONFIGMG_Remove_SubTree` may report `CR_NOT_SYSTEM_VM`.
-For removal the Windows 95 DDK's INC32/CONFIGMG.H defines
+processed. The appy-time calls in this path are:
+
+- The gateway calls `CONFIGMG_Query_Remove_SubTree` and
+  `CONFIGMG_Remove_SubTree`. Native PnP calls `CONFIGMG_Get_Device_ID` to
+  validate the handle before removal or reenumeration. Reenumeration calls
+  `CONFIGMG_Register_Enumerator` if needed and then
+  `CONFIGMG_Reenumerate_DevNode`.
+- If CONFIGMG delivers CONFIG_ENUMERATE inline, the enumerator calls
+  `CONFIGMG_Create_DevNode`, `CONFIGMG_Locate_DevNode` if the duplicate
+  result supplies no handle, and `CONFIGMG_Write_Registry_Value` for the
+  child's IDs and description. For an NDIS translator it can also call
+  `CONFIGMG_Read_Registry_Value` for Driver and write WkNdisAddress.
+  If CONFIGMG also starts the device-loader path inline, PNP_NEW_DEVNODE
+  uses Get_Device_ID, Read_Registry_Value, `CONFIGMG_Get_DevNode_Status`
+  and `CONFIGMG_Register_Device_Driver`. A CONFIG_START for a root would
+  also use `CONFIGMG_Get_Alloc_Log_Conf`.
+
+The Windows 95 DDK's PNP.DOC service entries and INC32/CONFIGMG.H give
+the interfaces. PNP.DOC describes Reenumerate_DevNode and Locate_DevNode
+as asynchronous and reentrant, and describes Create_DevNode as a call
+from CONFIG_ENUMERATE followed by a driver load after the handler returns.
+Remove_SubTree may report CR_NOT_SYSTEM_VM. The service entries and the
+enumerator sequence do not establish the actual callback contexts and
+timing on each guest. For removal INC32/CONFIGMG.H defines
 `CM_REMOVE_UI_NOT_OK` (1) in `CM_REMOVE_BITS`, although PNP.DOC's removal
 entry says to pass zero. The code uses the header's no-UI flag, as the
 gateway does (record 0029, section 3.6). Record 0029's reading 6 gives
@@ -151,9 +172,11 @@ callback tags identify native work and the gateway.
 The native callback checks the saved nonzero devnode against the node
 and CONFIGMG's device ID. Removal requires a removed node and skips a
 handle already assigned to a live node. Success or an absent or invalid
-handle retires the old handle and schedules reenumeration of the started
-parent. An unsuccessful submission or removal leaves the flag and handle
-in place for another attempt after one second. If delivery never comes or
+handle retires the old handle and records reenumeration owed for the
+parent, even while it is stopped. Gateway success clears the native
+removal flag with each handle it retires. An unsuccessful removal
+submission or removal call keeps the flag and handle for a retry after
+one second. If delivery never comes or
 CONFIGMG keeps refusing removal, the old devnode cannot start and a
 same-ID replacement cannot start until that devnode is retired. If
 Create_DevNode reports CR_ALREADY_SUCH_DEVNODE for the owed handle, the
@@ -164,10 +187,15 @@ during the native call itself, and the PnP thread does not begin work
 during that call. DPCs, timers and other threads can still run.
 
 Disconnect reenumeration and enumerator registration share the appy
-slot and wait for the descendant removals to retire. Reenumeration checks that the node is still started and owns the
-handle and device ID. It gives up after three refused submissions or
-failed deliveries or calls, logging the final CONFIGRET. The parent
-stays started and a later bus change can ask for reenumeration again.
+slot and wait for the descendant removals to retire. Only a started node
+is eligible for submission, and the callback checks the node's state,
+handle and device ID again. If a stop precedes delivery, the result
+does not consume an attempt. Successful restart makes the debt eligible
+again, even if the relations pass finds the same child PDO. While the
+parent is started, refused submissions and failed deliveries or calls
+are attempted up to three times, with 20 ms between attempts and the
+final CONFIGRET logged. A later bus change can request reenumeration
+again. A missing or invalid devnode retires the request.
 
 For an orderly CONFIG_REMOVE initiated by
 CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
@@ -189,14 +217,20 @@ The host PnP life test models inline and deferred delivery, submission
 refusal, transient removal failure, a recycled handle, gateway overlap,
 callback re-entry, ordinary PnP progress while delivery is delayed,
 same-ID replug and shutdown before delivery and during a native call.
-It also exercises the
-Windows 3.x in-process removal branch.
+It checks parent stop and restart both before child removal completes
+and after parent reenumeration is queued. It also exercises the Windows
+3.x in-process removal branch.
 
 Guest confirmation is owed on Windows 95 OSR2 and retail, and on Windows
 98 and Me when exercising the WINWDM CONFIGMG backend. Trace submission
 after the scheduler pass, child-first native removal without UI,
-scheduler progress during the call, and reenumeration to a fresh
-devnode and stack start on replug. Hold the device installer wizard
+scheduler progress during the call (including inline appy delivery from
+the global event), and reenumeration to a fresh devnode and stack start
+on replug. Trace the appy-time CONFIGMG calls above, including nested
+enumeration and its registry accesses, the duplicate lookup, enumerator
+registration, and when the new devnode is delivered. Stop and restart
+the parent with the same-ID replacement waiting for a devnode and verify
+that the replacement starts after restart. Hold the device installer wizard
 open past three seconds, unplug and replug the same ID before closing
 it, and verify that the late appy callback retires the old devnode and
 allows the new stack to start. Also exercise gateway removal before and
