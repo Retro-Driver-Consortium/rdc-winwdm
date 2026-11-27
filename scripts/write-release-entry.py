@@ -57,13 +57,17 @@ def archive_rows(stream):
             if member.is_dir() or not member.filename.startswith("WINWDM/bin/"):
                 continue
             name = safe_name(member.filename[len("WINWDM/"):])
-            if name not in sums:
+            expected = sums.pop(name, None)
+            if expected is None:
                 raise ValueError("missing SHA256SUMS line: " + name)
             with archive.open(member) as data:
                 h = digest(data)
-            if h != sums[name]:
+            if h != expected:
                 raise ValueError("SHA256SUMS mismatch: " + name)
             rows.append((name, member.file_size, h))
+        for name in sums:
+            if name.startswith("bin/"):
+                raise ValueError("missing archive member: " + name)
         if not rows:
             raise ValueError("archive has no WINWDM/bin/ files")
         return sorted(rows)
