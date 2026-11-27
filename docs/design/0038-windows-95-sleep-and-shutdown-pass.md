@@ -68,6 +68,42 @@ An APM standby is proposed as `PowerSystemSleeping1` and an APM suspend as `Powe
 - **Who waits.** `CONFIG_SHUTDOWN` and `System_Exit` each wait, driving passes, until the pass has ended and every shutdown IRP given up on has completed, or until (N + 2) x 10 s + 5 s from the shutdown's beginning, N being the started stacks and the registrations for `IRP_MJ_SHUTDOWN` counted then, whichever comes first; the extra 10 s is the wait for the request in service. So while any shutdown IRP is still out, the containment of section 3.4 comes no earlier than that whole bound, at least 35 s with one stack. A `CONFIG_SHUTDOWN` that comes inside a dispatch pass or on a WINWDM thread cannot wait: it begins the shutdown and returns, and `System_Exit` waits. A second call finds the shutdown begun, and waits or returns. The bound holds as section 2 says: for stacks that pend or wait, and while the clock advances.
 - **Then, in `WkStage2Exit`, in this order with no pass between:** `WkPnpShutdown` returns once the pass has ended or its bound is reached, the hosted interrupts served throughout; interrupts are masked; the interrupt gate is closed (section 3.5); the containment of section 3.4 is made and read back; the time-outs and the event are cancelled, as today; the rest of the exit; interrupts are restored.
 
+#### 3.3.1 Shutdown and reboot preremove (proposed, task 6.10-R)
+
+In a single Windows 95 OSR2 emulator reading (`wwrel4-wkwl-osr2-2`,
+`debugcon.log` and `shutdown-offset.txt`), the USB Ethernet function and
+root hub received query-remove and stop IRPs after the shutdown boundary.
+The shutdown pass then counted only the PCI controller as started. The
+function's NDIS 5.1 shutdown handler was missing after that boundary.
+WKNDIS halts and withdraws the adapter on stop, so sending power to a
+stopped stack would be too late. The trace identifies the WDM sequence;
+it does not identify which native preremove message caused it.
+
+The Windows 95 DDK's `INC32/CONFIGMG.H` (SHA-256 in section 2,
+lines 1301 to 1306) and the Windows 98 SE DDK's `CONFIGMG.H` (SHA-256
+in section 2, lines 1635 to 1640) give the same removal subfunctions:
+dynamic removal is 0, shutdown is 1 and reboot is 2. Acknowledge
+shutdown and reboot in both `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2`
+without querying or stopping the hosted subtree. Log the native function
+and subfunction for preremove so a guest trace can confirm the message.
+The existing once-only pass sends power to started
+stacks, children before parents, at `CONFIG_SHUTDOWN` or `System_Exit`.
+
+Dynamic preremove retains its query, veto and stop behavior. The
+`CONFIG_REMOVE` exit guard, appy-time CONFIGMG removal (record 0004
+section 3.9.1), and WKNDIS halt path remain as before. The change applies
+only to devnodes handled by WINWDM on the CONFIGMG backend. Windows 98
+and Me's native WDM and NDIS paths and the NT host are outside that path.
+
+Exercise both preremove messages with both exit subfunctions in the PnP
+lifecycle host test. Check that no query-remove or stop occurs and that
+`CONFIG_SHUTDOWN` followed by `System_Exit` sends one shutdown power IRP
+per started stack, child before parent. Retain the existing dynamic
+removal tests. For the OSR2 emulator rerun, require one WKWLTEST shutdown
+handler marker after the saved boundary, with the USB function told
+before the hub and controller. Read the native preremove message in
+the same trace. A guest reading of the change is owed.
+
 ### 3.4 What is contained (question 416)
 
 Contained, in `WkStage2Exit` only (section 3.3): every root whose own stack (the stack on the root's devnode, the controller's) has not completed its shutdown IRP with success at that moment: its IRP is still out, it answered with a failure, it was refused before its IRP was sent, it was not reached, it had a power IRP still out, or it was left out with the request in service. Every node not removed is held to it from the shutdown's beginning, so a start that finishes during the wait for the request in service is held to it too. It is decided then, not at the stack's 10 s: a stack passed over at its bound whose IRP completes with success before the containment is counted as answered, its late completion recording it; and a root whose own stack has sent its own PDO a device power IRP for D1 to D3 since the shutdown began is not contained either, its driver having stopped its controller: the host PDO's power dispatch records that IRP on receipt, before it completes it, on the sender's thread with no wait between (agreed with rdc-usb-windows' lane `wt/xhcis5`). A root whose own stack completed its shutdown with success is not contained though a node below it was passed over: under the interface of section 3.8 its driver has then stopped its controller, and may have handed it to the firmware, whose use of the function a later write would break (agreed with rdc-usb-windows' lane `wt/xhcis5`). Containing a root is a read, change and write of its PCI command register, two bytes at offset 4, each transfer checked to have moved two bytes, `PCI_ENABLE_BUS_MASTER` (bit 2) cleared and `PCI_DISABLE_LEVEL_INTERRUPT` (bit 10, the WDK 7.1's `inc/ddk/wdm.h`, line 27443, SHA-256 `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d`) set, a function that does not implement it being taken to ignore the write and read it as 0 (inferred; the PCI specification is not read here), memory and I/O decoding left on, then read back: the log says contained when bit 2 reads clear, and not contained, with the value read, when it does not or a transfer was short. A root that is not a PCI function of the host's own PDO (its instance id did not parse as PCI) cannot be contained: logged as not contained.
