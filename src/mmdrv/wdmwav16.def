@@ -13,3 +13,4 @@ EXPORTS
     widMessage   @4
     modMessage   @5
     midMessage   @6
+    REMOVEMEDIA  @7
