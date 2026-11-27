@@ -55,6 +55,10 @@ VXDCALL _WkVmmHeapFree, 00010051h, 2    ; _HeapFree(address, flags)
 VXDCALL _WkVmmPageFree, 00010055h, 2    ; _PageFree(handle, flags)
 VXDCALL _WkVmmCopyPageTable, 00010061h, 4    ; _CopyPageTable(page, count, buffer, flags)
 VXDCALL _WkVmmMapPhysToLinear, 0001006Ch, 3    ; _MapPhysToLinear(physical, bytes, flags)
+VXDCALL _WkVmmPageCheckLinRange, 00010067h, 3
+VXDCALL _WkVmmSelectorMapFlat, 0001006Eh, 3
+; _GetDescriptor(selector, VM, flags) returns EDX:EAX.
+VXDCALL _WkVmmGetDescriptor, 0001007Bh, 3
 VXDCALL _WkVmmLinPageLock, 00010063h, 3    ; _LinPageLock(page, count, flags)
 VXDCALL _WkVmmLinPageUnLock, 00010064h, 3    ; _LinPageUnLock(page, count, flags)
 VXDCALL _WkVmmPageReserve, 0001011Dh, 3    ; _PageReserve(page, count, flags)

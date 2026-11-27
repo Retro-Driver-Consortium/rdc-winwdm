@@ -16,6 +16,7 @@
 #include "wdmnotify.h"
 #include "vxd_seh.h"
 #include "wk_gate.h"
+#include "wk_audio.h"
 #include "../include/wkdevcap.h"
 #include "vxd_plat31.h"
 
@@ -68,6 +69,7 @@ typedef struct _WK_NODE {
     PWSTR IdDevice, IdInstance, IdHardware, IdCompatible, Description;
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCaps;                  /* the stack answered the last IRP_MN_QUERY_CAPABILITIES */
+    BOOLEAN AudioRemoving;
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     BOOLEAN NativeRemoveOwed;          /* WDM stack gone, CONFIGMG still owns the handle */
     UCHAR NativeEnumAttempts;
@@ -121,6 +123,7 @@ typedef struct _WK_INTERFACE {
     UNICODE_STRING Device;             /* \Device\WinWdmIf<n>, the PDO's name for it */
     PDEVICE_OBJECT Pdo;                /* NULL while its device is gone */
     BOOLEAN Enabled;
+    ULONG AudioInstance, AudioGeneration;
 } WK_INTERFACE;
 
 static WK_NODE *nodes;
@@ -938,6 +941,13 @@ static VOID startNode(WK_NODE *node)
     queue(REQUEST_RELATIONS, node);
 }
 
+/* Hide the filter before waiting for its established streams to drain. */
+static VOID retireNodeAudio(WK_NODE *node)
+{
+    node->AudioRemoving = TRUE;
+    if (node->Pdo) WkAudioRemove(node->Pdo);
+}
+
 static VOID freeNodeIds(WK_NODE *node)
 {
     WkPoolFree(node->IdDevice);
@@ -1059,11 +1069,15 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         if (surprise && shutdownBegun) return;
     }
     if (node->State == NODE_STARTED || node->State == NODE_STOPPED) {
+        retireNodeAudio(node);
         if (surprise) plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
         if (node->Image && node->Image->Devices) --node->Image->Devices;
-    } else if (node->Pdo && !node->OwnPdo)
-        plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    } else {
+        retireNodeAudio(node);
+        if (node->Pdo && !node->OwnPdo)
+            plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    }
     nodeInterfacesGone(node);
     WkNoticeDrop(node);
     node->State = NODE_REMOVED;
@@ -2449,6 +2463,7 @@ static NTSTATUS NTAPI ioRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     n = ++interfaceCount;
+    entry->AudioInstance = n;
     number[0] = (char)('0' + n / 100 % 10);
     number[1] = (char)('0' + n / 10 % 10);
     number[2] = (char)('0' + n % 10);
@@ -2585,13 +2600,11 @@ static NTSTATUS NTAPI ioGetDeviceInterfaceAlias(PUNICODE_STRING link, CONST GUID
 /* The key is named by what the interface is, not by its link, whose number
  * changes between boots, under Control\DeviceClasses\{class}, where Windows
  * 98 keeps its own: ##WDMIF#device#id#reference\Device Parameters. */
-static NTSTATUS NTAPI ioOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+static NTSTATUS openInterfaceKey(WK_INTERFACE *entry, BOOLEAN create, PHANDLE key)
 {
-    WK_INTERFACE *entry = interfaceOf(link);
     char guidText[40], *path;
     ULONG bytes, start, i;
     NTSTATUS status;
-    (void)access;
     if (!key) return STATUS_INVALID_PARAMETER;
     *key = NULL;
     if (!entry || !entry->DeviceId[0]) return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -2613,7 +2626,7 @@ static NTSTATUS NTAPI ioOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACC
     }
     for (i = start; path[i]; ++i) if (path[i] == '\\') path[i] = '#';
     append(path, bytes, "\\Device Parameters");
-    status = WkRegOpenAnsi(WK_HKEY_LOCAL_MACHINE, path, TRUE, key);
+    status = WkRegOpenAnsi(WK_HKEY_LOCAL_MACHINE, path, create, key);
     WkPoolFree(path);
     return status;
 }
@@ -2621,6 +2634,12 @@ static NTSTATUS NTAPI ioOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACC
 /* ------------------------------------------------------------------ */
 /* Notification                                                        */
 /* ------------------------------------------------------------------ */
+
+static NTSTATUS NTAPI ioOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MASK access, PHANDLE key)
+{
+    (void)access;
+    return openInterfaceKey(interfaceOf(link), TRUE, key);
+}
 
 static NTSTATUS NTAPI ioRegisterPlugPlayNotification(ULONG category, ULONG flags, PVOID data,
     PDRIVER_OBJECT driver, PVOID routine, PVOID context, PVOID *result)
@@ -2693,6 +2712,7 @@ static NTSTATUS NTAPI ioSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN en
             WkNoticeDiscard(notice);
             return status;
         }
+        ++entry->AudioGeneration;
         entry->Enabled = TRUE;
         if (WkNoticeArrival(notice, node, (BOOLEAN)(!node || node->State == NODE_STARTED))) noticesPending();
     } else if (!enable && entry->Enabled)
@@ -2791,6 +2811,54 @@ NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference)
         }
     }
     return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+/* The list is append-only. Category aliases of a live filter have the same
+ * PDO and reference. Keep the first enabled entry's identity and generation. */
+PDEVICE_OBJECT WkPnpAudioFilter(ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference)
+{
+    WK_INTERFACE *entry, *alias;
+    WK_NODE *node;
+    PDEVICE_OBJECT pdo;
+    ULONG i, n;
+    for (entry = interfaces; entry; entry = entry->Next) {
+        HANDLE key;
+        BOOLEAN friendly = FALSE;
+        if (entry->AudioInstance <= after || !entry->Enabled || !entry->Pdo) continue;
+        node = nodeOfPdo(entry->Pdo);
+        if (!node || node->State != NODE_STARTED || node->RemoveOwed || node->AudioRemoving) continue;
+        for (alias = interfaces; alias != entry; alias = alias->Next)
+            if (alias->Enabled && alias->Pdo == entry->Pdo && same(alias->Reference, entry->Reference)) break;
+        if (alias != entry) continue;
+        pin->Instance = entry->AudioInstance;
+        pin->Generation = entry->AudioGeneration;
+        n = length(entry->Reference);
+        zero(pin->Name, sizeof(pin->Name));
+        for (i = 0; i < sizeof(pin->Name) - 1 && i < n; ++i) pin->Name[i] = entry->Reference[i];
+        pin->Name[i] = 0;
+        reference->Buffer = n ? entry->Link.Buffer + entry->Link.Length / sizeof(WCHAR) - n - 1 : NULL;
+        reference->Length = reference->MaximumLength = n ? (USHORT)((n + 1) * sizeof(WCHAR)) : 0;
+        pdo = entry->Pdo;
+        WkObjectReference(pdo);
+        if (NT_SUCCESS(openInterfaceKey(entry, FALSE, &key))) {
+            ULONG_PTR value;
+            UCHAR kind;
+            friendly = WkRegReadString(key, "FriendlyName", pin->Name, sizeof(pin->Name));
+            if (WkHandleRemove(key, &kind, &value) && kind == WK_HANDLE_KEY) WkRegCloseKey(value);
+        }
+        if (!friendly && node->Devnode) {
+            char fallback[sizeof(pin->Name)];
+            unsigned long bytes = sizeof(fallback);
+            zero(fallback, sizeof(fallback));
+            if (WkTree->ReadRegistryValue(node->Devnode, NULL, "FriendlyName", WK_REG_SZ,
+                    fallback, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS && fallback[0]) {
+                copy(pin->Name, fallback, sizeof(pin->Name) - 1);
+                pin->Name[sizeof(pin->Name) - 1] = 0;
+            }
+        }
+        return pdo;
+    }
+    return NULL;
 }
 
 /* As IoGetDeviceInterfaces lists them, in ANSI, without \??\ (section 3.5). */

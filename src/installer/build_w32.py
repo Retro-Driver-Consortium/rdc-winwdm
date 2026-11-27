@@ -207,9 +207,11 @@ class W32:
         obj = os.path.join(self.out, 'wdmwave.obj')
         dll = os.path.join(self.out, 'WDMWAVE.DLL')
         self.cc('WDMWAVE', os.path.join('mmdrv', 'wdmwave.c'), obj, ['-bd', '-ox', '-wx', '-we'])
+        pcm = os.path.join(self.out, 'wavepcm32.obj')
+        self.cc('wavepcm32', os.path.join('mmdrv', 'wavepcm.c'), pcm, ['-bd', '-ox', '-wx', '-we'])
         self.run('WDMWAVE-link', [self.tool('wlink'), '@mmdrv/wdmwave.lnk', 'option',
                                   'nodefaultlibs,dosseg,map=' + os.path.join(self.out, 'WDMWAVE.map'),
-                                  'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj,
+                                  'name', dll, 'file', os.path.join(self.out, 'rt', 'dll32.obj') + ',' + obj + ',' + pcm,
                                   'library', lib])
         self.run('WDMWAVE-checksum', [sys.executable, '-I', '-B', os.path.join('installer', 'pe_checksum.py'), dll])
         built.append(dll)
@@ -231,7 +233,27 @@ class W32:
                                    os.path.join(self.out, 'W16CHECK.map'),
                                    'name', exe, 'file', ','.join([os.path.join(self.out, 'rt', 'gui16.obj')] + objs),
                                    'library', lib])
-        return [exe]
+        return [exe, self.win16_audio(lib)]
+
+    def win16_audio(self, lib):
+        startup = os.path.join(self.out, 'rt', 'dll16.obj')
+        self.run('rt16-dll16', [self.nasm, '-f', 'obj', os.path.join('rt', 'rtstart16dll.asm'),
+                                '-o', startup])
+        objects = [startup]
+        for stem in ('wdmwav16', 'wavepcm'):
+            obj = os.path.join(self.out, stem + '-16.obj')
+            self.cc16(stem + '-16', os.path.join('mmdrv', stem + '.c'), obj,
+                      ['-bd', '-zu', '-3', '-i=include', '-wx', '-we'])
+            objects.append(obj)
+        output = os.path.join(self.out, 'WIN95')
+        os.makedirs(output, exist_ok=True)
+        driver = os.path.join(output, 'WDMWAV16.DRV')
+        self.run('WDMWAV16-link', [self.tool('wlink'), '@mmdrv/wdmwav16.lnk', 'name', driver,
+                                   'option', 'map=' + os.path.join(output, 'WDMWAV16.map'),
+                                   'file', ','.join(objects), 'library', lib])
+        shutil.copyfile(os.path.join(self.src, 'mmdrv', 'wdmwav16.inf'),
+                        os.path.join(output, 'WDMWAV16.INF'))
+        return driver
 
     def gui(self):
         """The Setup, Info and Uninstall programs of build/WIN3 (Win16, NE) and

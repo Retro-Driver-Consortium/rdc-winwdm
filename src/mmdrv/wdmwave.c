@@ -20,6 +20,7 @@
 #include <mmsystem.h>
 #include <winioctl.h>
 #include <string.h>
+#include "wavepcm.h"
 
 /* ------------------------------------------------ driver interface (mmddk) */
 #define DRV_LOAD_ 1
@@ -85,9 +86,6 @@ typedef struct { KSPROPERTY Interface; KSPROPERTY Medium; ULONG PinId; HANDLE Pi
 typedef struct { ULONG FormatSize, Flags, SampleSize, Reserved; GUID MajorFormat, SubFormat, Specifier; } KSDATAFORMAT;
 typedef struct { KSDATAFORMAT DataRange; ULONG MaximumChannels, MinimumBitsPerSample, MaximumBitsPerSample,
                  MinimumSampleFrequency, MaximumSampleFrequency; } KSDATARANGE_AUDIO;
-#pragma pack(push, 1)
-typedef struct { WORD wFormatTag, nChannels; DWORD nSamplesPerSec, nAvgBytesPerSec; WORD nBlockAlign, wBitsPerSample, cbSize; } WAVEFMT;
-#pragma pack(pop)
 typedef struct { KSDATAFORMAT DataFormat; WAVEFMT WaveFormatEx; UCHAR Pad[6]; } KSDATAFORMAT_WAVE;
 typedef struct { LONGLONG Time; ULONG Numerator, Denominator; } KSTIME;
 typedef struct { ULONG Size, TypeSpecificFlags; KSTIME PresentationTime; LONGLONG Duration;
@@ -123,14 +121,6 @@ typedef struct {
     ULONG Pin;
     ULONG MinRate, MaxRate, MaxChannels, MinBits, MaxBits;
 } ENDPOINT;
-
-/* Linear-interpolation sample-rate converter over 16-bit stereo frames. */
-typedef struct {
-    ULONG Step;                        /* source frames per output frame, 16.16 */
-    ULONG Phase;                       /* position between A and B, 16.16; >= 65536: advance */
-    int A[2], B[2];
-    int Have;                          /* source frames read so far (0, 1, 2+) */
-} RESAMPLER;
 
 typedef struct {
     KSSTREAM_HEADER Header;
@@ -419,79 +409,6 @@ static void callback(STREAM *s, DWORD message, DWORD param)
         driverCallback(s->Callback, HIWORD(s->Flags), (HANDLE)s->Handle, message, s->Instance, param, 0);
 }
 
-/* ------------------------------------------------------- conversion */
-
-static int readFrame(const BYTE *p, const WAVEFMT *f, int out[2])
-{
-    if (f->wBitsPerSample == 16) {
-        out[0] = ((const short *)p)[0];
-        out[1] = f->nChannels == 2 ? ((const short *)p)[1] : out[0];
-    } else {
-        out[0] = ((int)p[0] - 128) << 8;
-        out[1] = f->nChannels == 2 ? ((int)p[1] - 128) << 8 : out[0];
-    }
-    return f->nBlockAlign;
-}
-
-static void writeFrame(BYTE *p, const WAVEFMT *f, const int in[2])
-{
-    if (f->wBitsPerSample == 16) {
-        if (f->nChannels == 2) { ((short *)p)[0] = (short)in[0]; ((short *)p)[1] = (short)in[1]; }
-        else ((short *)p)[0] = (short)((in[0] + in[1]) / 2);
-    } else {
-        if (f->nChannels == 2) { p[0] = (BYTE)((in[0] >> 8) + 128); p[1] = (BYTE)((in[1] >> 8) + 128); }
-        else p[0] = (BYTE)((((in[0] + in[1]) / 2) >> 8) + 128);
-    }
-}
-
-static void resetResampler(RESAMPLER *r, ULONG from, ULONG to)
-{
-    memset(r, 0, sizeof(*r));
-    r->Step = (ULONG)(((ULONGLONG)from << 16) / to);
-    r->Phase = 0;
-}
-
-/* Converts from *srcBytes of source PCM into at most dstBytes of target
- * PCM. Returns the target bytes written; *srcBytes returns the source
- * bytes consumed. The volume (left in the low word) scales the output. */
-static ULONG convert(RESAMPLER *r, const BYTE *src, ULONG *srcBytes, const WAVEFMT *sf,
-                     BYTE *dst, ULONG dstBytes, const WAVEFMT *df, DWORD volume)
-{
-    ULONG used = 0, made = 0, have = *srcBytes;
-    ULONG lv = LOWORD(volume), rv = HIWORD(volume);
-    for (;;) {
-        int o[2];
-        /* Advance the source until the output position lies between A and B. */
-        while (r->Have < 2 || r->Phase >= 65536) {
-            int f[2];
-            if (used + sf->nBlockAlign > have) goto out;
-            used += readFrame(src + used, sf, f);
-            if (r->Have == 0) { r->A[0] = f[0]; r->A[1] = f[1]; r->Have = 1; }
-            else if (r->Have == 1) { r->B[0] = f[0]; r->B[1] = f[1]; r->Have = 2; }
-            else {
-                r->A[0] = r->B[0]; r->A[1] = r->B[1];
-                r->B[0] = f[0]; r->B[1] = f[1];
-                r->Phase -= 65536;
-            }
-        }
-        if (made + df->nBlockAlign > dstBytes) break;
-        /* |B - A| < 65536 and Phase / 2 < 32768: the products fit in 32 bits. */
-        o[0] = r->A[0] + (((r->B[0] - r->A[0]) * (int)(r->Phase >> 1)) >> 15);
-        o[1] = r->A[1] + (((r->B[1] - r->A[1]) * (int)(r->Phase >> 1)) >> 15);
-        if (lv != 0xffff) o[0] = (int)(o[0] * (int)(lv >> 1) >> 15);
-        if (rv != 0xffff) o[1] = (int)(o[1] * (int)(rv >> 1) >> 15);
-        writeFrame(dst + made, df, o);
-        made += df->nBlockAlign;
-        r->Phase += r->Step;
-    }
-out:
-    *srcBytes = used;
-    return made;
-}
-
-/* ------------------------------------------------------------ render */
-
-/* Fills one request from the queued headers. Caller holds the lock. */
 static ULONG fillRender(STREAM *s, PACKET *k)
 {
     ULONG made = 0, client = 0;
@@ -503,7 +420,7 @@ static ULONG fillRender(STREAM *s, PACKET *k)
             s->LoopStart = h;
             s->LoopsLeft = h->dwLoops ? h->dwLoops - 1 : 0;
         }
-        made += convert(&s->Rs, (const BYTE *)h->lpData + s->FillOffset, &used, &s->Client,
+        made += WkPcmConvert(&s->Rs, (const BYTE *)h->lpData + s->FillOffset, &used, &s->Client,
                         k->Data + made, s->PacketBytes - made, &s->Device, s->Volume);
         s->FillOffset += used;
         client += used;
@@ -586,7 +503,7 @@ static void deliverCapture(STREAM *s, const BYTE *data, ULONG bytes)
         h = s->Head;
         LeaveCriticalSection(&s->Lock);
         if (!h) return;                                    /* no buffer: data is dropped */
-        made = convert(&s->Rs, data, &used, &s->Device, (BYTE *)h->lpData + h->dwBytesRecorded,
+        made = WkPcmConvert(&s->Rs, data, &used, &s->Device, (BYTE *)h->lpData + h->dwBytesRecorded,
                        h->dwBufferLength - h->dwBytesRecorded, &s->Client, 0xffffffffUL);
         h->dwBytesRecorded += made;
         s->ClientDone += made;
@@ -644,7 +561,7 @@ static DWORD WINAPI worker(LPVOID context)
                 moveState(s->Pin, state, KSSTATE_PAUSE); state = KSSTATE_PAUSE;
                 break;
             case CMD_RESTART: case CMD_START:
-                if (s->Capture) resetResampler(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
+                if (s->Capture) WkPcmReset(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
                 moveState(s->Pin, state, KSSTATE_RUN); state = KSSTATE_RUN;
                 break;
             case CMD_STOP:                                 /* waveInStop */
@@ -660,7 +577,7 @@ static DWORD WINAPI worker(LPVOID context)
                     s->Fill = NULL; s->FillOffset = 0; s->LoopStart = NULL;
                     LeaveCriticalSection(&s->Lock);
                     retireRender(s, NULL);
-                    resetResampler(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
+                    WkPcmReset(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
                 }
                 s->ClientDone = s->ClientQueued = 0;
                 state = KSSTATE_PAUSE;
@@ -777,8 +694,8 @@ static DWORD openStream(BOOL capture, UINT id, DWORD *user, OPENDESC *desc, DWOR
         s->Packet[i].Data = (BYTE *)GlobalAlloc(GPTR, s->PacketBytes);
         s->Packet[i].Ov.hEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
     }
-    if (capture) resetResampler(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
-    else resetResampler(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
+    if (capture) WkPcmReset(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
+    else WkPcmReset(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
     InitializeCriticalSection(&s->Lock);
     s->Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
     s->Done = CreateEvent(NULL, TRUE, FALSE, NULL);

@@ -34,6 +34,7 @@ outputs += [Path("NT3") / name for name in ("WKWPA.EXE", "WKWPASVC.EXE")]
 outputs.append(Path("DESKTOP/SETUP.EXE"))
 outputs.append(Path("AUDIO/PORTCLS.SYS"))
 outputs.append(Path("AUDIO/KS.SYS"))
+outputs += [Path("WIN95") / name for name in ("WDMWAV16.DRV", "WDMWAV16.INF")]
 outputs.append(Path("USB/USBD.SYS"))
 outputs.append(Path("FEAUDIO/QEMUAUD.INF"))
 outputs += [Path("HOST") / name for name in ("WDMHOST.SYS", "HOSTCTL.EXE", "WDMWAVE.DLL", "WAVETEST.EXE", "STREAM.SYS")]

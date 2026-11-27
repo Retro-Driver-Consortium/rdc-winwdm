@@ -45,7 +45,7 @@ CHECK_TESTS += build/rt_test
 # Every program of the package and of this fragment read by check_rt.py.
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
+    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
     build/STRMTEST.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
@@ -53,7 +53,7 @@ RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.
 gui: kernel rt
 	python3 installer/build_gui.py
 rt-check: gui $(RT_PROGRAMS)
-	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map \
+	python3 -I -B installer/check_rt.py --root . $(patsubst %.EXE,%.map,$(filter %.EXE,$(RT_PROGRAMS))) build/WDMWAVE.map build/WIN95/WDMWAV16.map \
 	    $(foreach p,WIN3/INFO WIN3/SETUP WIN3/UNINST NT3/INFO NT3/SETUP NT3/UNINST NT3/NTSVC,build/obj/$(p)/link.map)
 
 build/rt/32 build/rt/16:
@@ -168,8 +168,9 @@ build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 
 CHECK_TESTS += build/hostctl_test build/wavemidi_test
-build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/wavemidi_test.c -o $@
+build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< mmdrv/wavepcm.c -o $@
 
 build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl.c installer/desktop.nsi | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
@@ -179,10 +180,11 @@ build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h | bui
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
 # WinMM wave and MIDI driver (user mode) through the NT host.
-build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
+build/WDMWAVE.DLL: mmdrv/wdmwave.c mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h mmdrv/wdmwave.lnk rt/wkrt.h $(RT32) $(RT_DLL32) | build
 	$(W32CC) -bd -ox -wx -we -fo=build/wdmwave.obj $<
+	$(W32CC) -bd -ox -wx -we -fo=build/wavepcm32.obj mmdrv/wavepcm.c
 	wlink @mmdrv/wdmwave.lnk option nodefaultlibs,dosseg,map=build/WDMWAVE.map \
-	    name $@ file $(RT_DLL32),build/wdmwave.obj library $(RT32)
+	    name $@ file $(RT_DLL32),build/wdmwave.obj,build/wavepcm32.obj library $(RT32)
 	python3 installer/pe_checksum.py $@
 
 # The Win32 client of the VMM backend's PE loader test (WKLOADT.SYS, mk/v95.mk).
@@ -216,3 +218,31 @@ build/QAAGENT.EXE: qa/qaagent.c | build
 	$(W32_CON) name $@ option map=build/QAAGENT.map file build/qaagent.obj library $(RT32),advapi32
 
 CHECK_SELFTESTS += qa/nsis_option_test.py
+
+build/rt/dll16.obj: rt/rtstart16dll.asm | build
+	mkdir -p build/rt
+	nasm -f obj $< -o $@
+
+build/WIN95/WDMWAV16.DRV: mmdrv/wdmwav16.c mmdrv/wdmwav16.def mmdrv/wdmwav16.lnk \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h mmdrv/midibytes.h mmdrv/winmm16.h \
+    include/wk_audio.h include/protocol.h $(RT16) build/rt/dll16.obj | build
+	mkdir -p build/WIN95
+	$(W16CC) -3 -bd -zu -i=include -wx -we -fo=build/wdmwav16-16.obj $<
+	$(W16CC) -3 -bd -zu -i=include -wx -we -fo=build/wavepcm-16.obj mmdrv/wavepcm.c
+	wlink @mmdrv/wdmwav16.lnk name $@ option map=build/WIN95/WDMWAV16.map \
+	    file build/rt/dll16.obj,build/wdmwav16-16.obj,build/wavepcm-16.obj library $(RT16)
+
+build/WIN95/WDMWAV16.INF: mmdrv/wdmwav16.inf | build
+	mkdir -p build/WIN95
+	cp $< $@
+
+CHECK_SELFTESTS += qa/winmm95_setup_test.py
+CHECK_TESTS += build/winmm95_test build/winmm95_ks_test
+build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdrv/wdmwav16.c \
+    mmdrv/wavepcm.c mmdrv/wavepcm.h mmdrv/wavepos.h \
+    mmdrv/midibytes.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
+	$(CC) -Iinclude -std=c99 -Wall -Wextra -Werror -O2 $(filter-out mmdrv/wdmwav16.c,$(filter %.c,$^)) -o $@
+
+build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/ntddk.h \
+    kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
+	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@

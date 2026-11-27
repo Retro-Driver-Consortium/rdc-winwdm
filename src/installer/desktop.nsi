@@ -6,6 +6,7 @@ Unicode false
 !include "WinVer.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
+!include "winmm95.nsh"
 Var Target
 Var TargetBox
 ; The section's description, chosen by the system in Wdm120Option: the
@@ -219,12 +220,29 @@ Section "WDM software driver and WINWDM Info"
     ; The stream class library, found by WINWDM.386 in its own folder.
     File "../build/STREAM.SYS"
     IfErrors failed
+    ${If} ${IsWin95}
+      SetOutPath "$INSTDIR\AUDIO"
+      File "../build/WIN95/WDMWAV16.DRV"
+      File "../build/WIN95/WDMWAV16.INF"
+      SetOutPath "$INSTDIR"
+      IfErrors failed
+    ${EndIf}
     ReadRegStr $0 HKLM "${VXD}" "StaticVxD"
     StrCmp $0 "" +2
       Goto failed
     ClearErrors
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
+    ${If} ${IsWin95}
+      ; The client-exit reading gates legacy registration in ordinary Setup.
+      ${GetParameters} $0
+      ClearErrors
+      ${GetOptions} $0 "/Winmm95Test" $1
+      IfErrors winmm95_staged
+      Call Winmm95Install
+      IfErrors rollback
+      winmm95_staged:
+    ${EndIf}
   ${EndIf}
   ClearErrors
   WriteUninstaller "$INSTDIR\UNINST.EXE"
@@ -247,6 +265,12 @@ Section "WDM software driver and WINWDM Info"
         Abort "The host service could not be removed. Driver files were retained."
       rollback_host_kept:
     ${EndIf}
+    ${If} ${IsWin95}
+    ${AndIf} $Winmm95Made == 1
+      Call Winmm95Remove
+      IfErrors 0 +2
+        Abort
+    ${EndIf}
     DeleteRegKey HKLM "${ARP}"
     ${If} ${IsNT}
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
@@ -263,6 +287,9 @@ Section "WDM software driver and WINWDM Info"
     Delete "$INSTDIR\WINWDM.SYS"
     Delete "$INSTDIR\PORTCLS.SYS"
     Delete "$INSTDIR\STREAM.SYS"
+    Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
+    Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
+    RMDir "$INSTDIR\AUDIO"
     Delete "$INSTDIR\NTSVC.EXE"
     Delete "$INSTDIR\HOST\*.*"
     RMDir "$INSTDIR\HOST"
@@ -1014,6 +1041,12 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
+  ${If} ${IsWin95}
+    Call un.Winmm95RemoveMedia
+    IfErrors keep
+    Call un.Winmm95Remove
+    IfErrors keep
+  ${EndIf}
 !ifdef WITH_NDIS
   ${If} ${IsNT}
     ; Release an NDIS 5.1 miniport the install adopted, and find any miniport
@@ -1144,6 +1177,9 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
   Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
   Delete /REBOOTOK "$INSTDIR\STREAM.SYS"
+  Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
+  Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
+  RMDir "$INSTDIR\AUDIO"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
   ${If} ${IsNT}
     ; Unregister the WinMM driver; a running host stays until restart.

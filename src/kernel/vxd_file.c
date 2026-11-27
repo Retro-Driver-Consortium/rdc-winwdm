@@ -1144,6 +1144,19 @@ NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULON
     return status;
 }
 
+NTSTATUS WkFileOpenPin(PFILE_OBJECT filter, PCUNICODE_STRING name, PFILE_OBJECT *pin)
+{
+    WK_FILE *related = (WK_FILE *)filter, *opened = NULL;
+    ULONG_PTR information;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    status = openHostedFile(filter->DeviceObject, related, name, related->Granted, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL,
+        KernelMode, &information, &opened);
+    if (NT_SUCCESS(status)) *pin = &opened->File;
+    return status;
+}
+
 /* IRP_MJ_CLEANUP when the program's handle closes, once, with the IRP
  * reserved at the open; CLOSE follows at the last reference. */
 VOID WkFileCleanupDevice(PVOID object)

@@ -314,6 +314,7 @@ BOOLEAN WkAnsiToUnicode(PCSTR source, PWSTR target, ULONG bytes, PUSHORT lengthB
 /* A registry handle for root\subkey (subkey ANSI, under a platform root
  * such as WK_HKEY_LOCAL_MACHINE), created when create is TRUE. */
 NTSTATUS WkRegOpenAnsi(WK_HKEY root, PCSTR subkey, BOOLEAN create, PHANDLE handle);
+BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes);
 /* What a WK_HANDLE_KEY handle held, given back (ZwClose). */
 VOID WkRegCloseKey(ULONG_PTR value);
 
@@ -493,6 +494,11 @@ typedef struct {
 /* A W32_DEVICEIOCONTROL call: a Win32 error (0 for success) or WK_GATE_PASS.
  * DIOC_OPEN and DIOC_CLOSEHANDLE are seen and always passed on. */
 ULONG WkGateControl(WK_DIOC *p);
+BOOLEAN WkAudioAvailable(VOID);
+VOID WkAudioShutdown(VOID);
+VOID WkAudioRemove(PDEVICE_OBJECT pdo);
+BOOLEAN WkPlatAudioCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write);
+ULONG WK_CDECL WkAudioPm(ULONG operation, ULONG selector, ULONG offset, ULONG vm);
 ULONG WK_CDECL WkStage2Control(WK_DIOC *p);   /* called from vxd.asm */
 
 /* For the gateway (vxd_file.c, vxd_hio.c). OpenDevice: a file object for
@@ -505,6 +511,8 @@ ULONG WK_CDECL WkStage2Control(WK_DIOC *p);   /* called from vxd.asm */
  * follows at its last reference. */
 NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULONG access,
     VOID (*closed)(PVOID context), PVOID context, PVOID *file, PULONG granted);
+struct _FILE_OBJECT;
+NTSTATUS WkFileOpenPin(struct _FILE_OBJECT *filter, PCUNICODE_STRING name, struct _FILE_OBJECT **pin);
 VOID WkFileCleanupDevice(PVOID file);   /* a FILE_OBJECT WkFileOpenDevice gave */
 BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 

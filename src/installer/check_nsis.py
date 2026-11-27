@@ -107,6 +107,7 @@ def prepare(scratch, build):
             text = PATH.sub(lambda m: '"' + m.group(1).replace("/", "\\") + '"', text)
         with open(os.path.join(installer, script), "wb") as f:
             f.write(text.encode("latin-1"))
+    shutil.copyfile(os.path.join(HERE, "winmm95.nsh"), os.path.join(installer, "winmm95.nsh"))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
     link(os.path.join(SRC, "ndis"), os.path.join(scratch, "ndis"))
