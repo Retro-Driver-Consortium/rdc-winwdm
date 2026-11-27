@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0035; questions 378 to 382. Host-only: nothing here was run in a guest. The readings are rdc-usb-windows's task 19.5-R (text-mode Setup from its driver disk, a first start from a USB disk), named in the note to task 4.6.
+Design record 0035; questions 378 to 382. The original host tests are below, followed by the NT 4.0 cold-start
+reading of the USB disk wait. The text-mode Setup readings are covered by
+rdc-usb-windows's task 19.5-R, named in the note to task 4.6.
 
 ## The pure pieces
 
@@ -66,8 +68,41 @@ programs passed all 687 checks. The text, lists, kits and fragments checks
 passed. The four repository script-test suites passed 101 cases and
 skipped two.
 
-The revised wait has yet to be read in a guest. Repeat cold starts
-on NT 4.0 UHCI with one hosted USB disk, then read the missing disk
-and IDE controls. Use the storage trace that writes the LUN line
-directly to the debug console when checking its order against the
-host marker. The normal storage log can drain after the event.
+### NT 4.0 cold starts
+
+Two sets of five cold starts per controller in QEMU, on two hosts. Each
+start used a fresh copy of the same installed NT 4.0 FAT16 image and kept
+its original `BOOT.INI`. The USB cases had one disk on root port 1 and
+no IDE disk. The EHCI controller had three UHCI companions. The fix used
+the `WDMHOST.SYS` image above with `BootDiskWaitMs` set to 25,000.
+The same `rdcuboot.sys` (SHA-256
+`bed31afab103781bc67891e4d277ff8c0f4da9a7d7f440e9f995d6ca1f87a212`)
+was used for every start. A serial `READY 1` from the pre-logon service
+counted as a boot. STOP codes were read from the guest screen.
+
+| Controller | Boots, first set | Boots, second set | Guest storage-start exit, first and second sets (ms) |
+|---|---:|---:|---|
+| UHCI | 5/5 | 5/5 | 852-11,460 and 1,758-2,299 |
+| EHCI | 5/5 | 5/5 | 529-2,039 and 672-895 |
+| xHCI | 5/5 | 5/5 | 0 in all ten |
+
+All 30 USB starts selected the 25,000 ms wait and exited on storage
+arrival, with no bugchecks, USB timeouts or ordinary tree exits. The
+UHCI and EHCI traces print the LUN line before the storage-start exit.
+The local xHCI debug-port captures show the storage function's successful
+start before the wait. Both sets show the storage-start latch read at
+0 ms and the buffered LUN line printed afterward in the same boot. The
+captures establish the order of those messages. A separate direct LUN
+line that times the probe itself was unavailable on xHCI.
+
+The old UHCI control used the earlier `WDMHOST.SYS` (SHA-256
+`e0008b37892dd161346e7091e4513581d42f10ff360a042b94510be26e2d4af6`)
+and the 4,000 ms quiet period with a 10,000 ms total. One of five
+cold starts booted. The other four ended in STOP 0x7B after quiet exits
+at 4,177, 4,160, 4,086 and 4,055 ms, with no LUN line. The passing
+start printed its LUN before the 4,821 ms quiet exit.
+
+With the revised host and an IDE system disk plus a separate UHCI disk,
+`BootDiskWaitMs` was absent. Both starts booted, with ordinary tree waits
+of 5,497 and 5,389 ms and zero USB-wait markers. The USB disk missing
+with the 25,000 ms wait enabled remains to be read in a guest.
