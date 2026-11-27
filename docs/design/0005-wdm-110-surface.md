@@ -133,9 +133,42 @@ What section 3.6 left on NT for target devices, in `src/host/hbus.c` and `hkerne
 - **`IoReportTargetDeviceChangeAsynchronous`** (not a name of 1.10's `wdm.lib`; the host had it, telling nobody and never calling the caller's routine): up to DISPATCH_LEVEL, checked at the call as the synchronous form is, the structure copied, its `Size` bytes into memory that is never paged, so that the caller may free its own once the call returns, and queued. The host's PnP work tells the queued events in order, with the PnP lock held, each followed by the caller's routine with its context at PASSIVE_LEVEL. The routine is called as `__stdcall`: the Windows 2000 DDK's `wdm.h` declares it with no convention and its `bin/i386mk.inc` builds with `/Gz`, and mingw-w64's `wdm.h` declares it `NTAPI`. Since a PnP request is sent with the lock held, an event a driver queues while it handles IRP_MN_REMOVE_DEVICE or IRP_MN_SURPRISE_REMOVAL is told after that request has returned, as the routine's page says. Without memory for the copy the call fails with `STATUS_INSUFFICIENT_RESOURCES` and nothing is queued.
 - **Left:** hardware profiles, as section 3.6 has them. A query is not refused for handles still open on the device once the routines have answered, which 4.4.2 says the PnP manager does ("If handles remain open on the device, the PnP Manager cannot remove the device"). The VMM backend tells of a removal's completion after the node's IRP_MN_REMOVE_DEVICE (`removeNode` in `src/kernel/vxd_pnp.c`), not before it as 4.4.3 has it; it is not changed here.
 
+### 3.9 FSD request builders on the driver host
+
+For NT 3.1 to 4.0, the hosted `ntoskrnl.exe` lookup in `WhResolveImport`
+binds `IoBuildSynchronousFsdRequest` and `IoBuildAsynchronousFsdRequest`
+to host overrides before reading the kernel's exports. The wrappers call
+their respective kernel routines through WDMHOST's own imports. This keeps
+the system's IRP allocation, status block, and synchronous event and
+thread-queue handling. Windows 2000 and later use the native exports.
+
+The Windows 2000 DDK's `wdm.h` declares the optional StartingOffset for
+both builders. The kit's x86 build uses the stdcall convention.
+The old asynchronous builder copies the offset through the pointer on
+the paths used for reads, writes, PnP and power. The synchronous
+builder calls it. For every major function, pass a local zero LARGE_INTEGER
+when the caller supplies NULL and pass a supplied pointer through unchanged.
+For reads and writes this gives hosted device stacks byte offset zero. File
+system stacks can use a missing offset to mean the current file position.
+
+On the x86 NT 3.1, 3.5, 3.51 and 4.0 SP1 images inspected, flush and shutdown
+skip buffer processing. PnP and power reach it even with a NULL buffer and
+zero length: buffered devices request a zero-byte pool allocation and
+direct-I/O devices still reach MDL allocation and, on success, page probing.
+For precisely this buffer and length pair on PnP and power, ask the system
+builder for the bufferless flush path and restore the caller's major
+function in the next stack location on success. The synchronous builder
+adds its event and queues the IRP in the same way for these majors. The
+caller supplies the PnP or power parameters before sending the IRP.
+
+The native test covers the offset and major function selection. The image
+import check covers the two added kernel imports. A guest reading will
+exercise the failing PnP start path and verify the returned IRPs on a
+direct-I/O device.
+
 ## 4. What changes, what stays
 
-New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5; with the second part `kernel/wdmnotify.c`, `wdmnotify.h` and `host/hpure.h`. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, the critical region on NT 3.1, and, with the second part, what the rows of section 3.6's second table say was done. With the third part: `host/hbus.c` and `hkernel2.c` as section 3.8 says, `kernel/wdmnotify.c` with the structure's checks as a routine of their own (`WkNotifyCustomCheck`), which the VMM backend calls as before; the test driver `WKBUS.SYS` (`src/qa/bus_test.c`) and `HOSTCTL.EXE` with the steps of section 5. The images' versions, names and reported levels stay.
+New: `src/kernel/wdmrtl.c`, `wdmrtl.h`, `wdmsvc.c`, `wdmsvc.h`, `vxd_wdm.c`, `src/host/hwdm.c`, and the tests of section 5; with the second part `kernel/wdmnotify.c`, `wdmnotify.h` and `host/hpure.h`. Changed: the loader's and the host's lookup order's tail, `vxd_mem.c` and `vxd_reg.c` by one service each, `hkernel2.c` and `hpnp.c` as section 3.5 says, `hkernel.c` losing its formatter. A name an image resolved before resolves to the same routine, but for the formats on NT 3.1 to 3.51, the VMM backend's remove locks, the critical region on NT 3.1, and, with the second part, what the rows of section 3.6's second table say was done. With the third part: `host/hbus.c` and `hkernel2.c` as section 3.8 says, `kernel/wdmnotify.c` with the structure's checks as a routine of their own (`WkNotifyCustomCheck`), which the VMM backend calls as before; the test driver `WKBUS.SYS` (`src/qa/bus_test.c`) and `HOSTCTL.EXE` with the steps of section 5. Section 3.9 also changes the binding of both FSD builders on the driver host. The images' versions, names and reported levels stay.
 
 ## 5. How it is tested
 

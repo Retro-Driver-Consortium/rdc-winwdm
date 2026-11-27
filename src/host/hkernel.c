@@ -1,6 +1,7 @@
 /* NT kernel and HAL services that WDM drivers import but NT 3.1 - 4.0 lack,
  * plus small runtime helpers shared by the host. */
 #include "host.h"
+#include "hfsdpure.h"
 #include "hmsihlpr.h"
 #include "htree.h"
 
@@ -375,6 +376,39 @@ static VOID NTAPI keQueryTickCountShim(PLARGE_INTEGER count)
 }
 
 /* ------------------------------------------------------------------ Io */
+
+static PIRP NTAPI ioBuildAsynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device,
+                                               PVOID buffer, ULONG length,
+                                               PLARGE_INTEGER offset, PIO_STATUS_BLOCK iosb)
+{
+    LARGE_INTEGER zero;
+    ULONG buildMajor = WhFsdBuildMajor(major, buffer, length);
+    PIRP irp = IoBuildAsynchronousFsdRequest(buildMajor, device, buffer, length,
+                                            WhFsdOffset(offset, &zero), iosb);
+    if (irp && major != buildMajor)
+        IoGetNextIrpStackLocation(irp)->MajorFunction = (UCHAR)major;
+    return irp;
+}
+
+static PIRP NTAPI ioBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device,
+                                              PVOID buffer, ULONG length,
+                                              PLARGE_INTEGER offset, PKEVENT event,
+                                              PIO_STATUS_BLOCK iosb)
+{
+    LARGE_INTEGER zero;
+    ULONG buildMajor = WhFsdBuildMajor(major, buffer, length);
+    PIRP irp = IoBuildSynchronousFsdRequest(buildMajor, device, buffer, length,
+                                           WhFsdOffset(offset, &zero), event, iosb);
+    if (irp && major != buildMajor)
+        IoGetNextIrpStackLocation(irp)->MajorFunction = (UCHAR)major;
+    return irp;
+}
+
+const WH_EXPORT WhFsdOverride[] = {
+    { "IoBuildAsynchronousFsdRequest", (PVOID)ioBuildAsynchronousFsdRequest },
+    { "IoBuildSynchronousFsdRequest", (PVOID)ioBuildSynchronousFsdRequest },
+    { NULL, NULL }
+};
 
 static NTSTATUS NTAPI ioWmiRegistrationControl(PDEVICE_OBJECT device, ULONG action)
 {

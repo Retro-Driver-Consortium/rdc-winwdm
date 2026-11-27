@@ -32,7 +32,9 @@ ntoskrnl.exe!IoAllocateAdapterChannel
 ntoskrnl.exe!IoAllocateErrorLogEntry
 ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoAllocateMdl
+ntoskrnl.exe!IoBuildAsynchronousFsdRequest
 ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IoBuildSynchronousFsdRequest
 ntoskrnl.exe!IoCallDriver
 ntoskrnl.exe!IoCompleteRequest
 ntoskrnl.exe!IoConnectInterrupt

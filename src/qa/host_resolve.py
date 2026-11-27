@@ -96,6 +96,7 @@ def resolve(exports, names):
     first = (host_table("WhKernelOverride") | host_table("halBusData") | host_table("WhIo120Override") |
              host_table("WhRegistryOverride") | host_table("WhMdlOverride") | host_table("WkSdExports") |
              host_table("WhPsCreateOverride"))  # before the kernel's below NT 5, so on all four
+    fsd = host_table("WhFsdOverride")
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     nt31 = host_table("WhNt31Override")          # before the kernel's on NT 3.1
@@ -126,6 +127,8 @@ def resolve(exports, names):
             if seh3 and name in seh and full.lower().startswith("ntoskrnl.exe!"):
                 where[full] = "host"
             elif name == "KeAreApcsDisabled" and apc:
+                where[full] = "host"
+            elif name in fsd and full.lower().startswith("ntoskrnl.exe!"):
                 where[full] = "host"
             elif name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
                 where[full] = "host"

@@ -74,3 +74,7 @@ build/devqueue_test: qa/devqueue_test.c kernel/devqueue.c host/hdevqueue.h kerne
 # MSI4HLPR query and Unicode lookup, design record 0046.
 build/hmsihlpr_test: qa/hmsihlpr_test.c host/hmsihlpr.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/hfsdpure_test
+build/hfsdpure_test: qa/hfsdpure_test.c host/hfsdpure.h qa/vmm_hio_host/ntddk.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
