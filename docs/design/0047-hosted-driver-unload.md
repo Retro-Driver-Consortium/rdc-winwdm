@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; questions 544 to 549 remain open in the wwrel2 roadmap fragment. The isolated policy is implemented for testing; runtime image reclamation is not enabled.
+**Status:** proposed; questions 544 to 549 remain open in the wwrel2 roadmap fragment. The isolated policy is implemented for testing. Runtime image reclamation awaits independent agreement and implementation.
 
 ## Diagnosis
 
@@ -43,7 +43,7 @@ Blockers are facts supplied by the runtime owner, not counters inferred from Hos
 
 ## Retained instances and dependencies
 
-- Design record 0030, sections 3.3, 3.4d and 3.9, task 6.4: WKNDIS keeps the translator's instance over withdrawal and return; halted records are retained. Its wrapper does not install DriverUnload; its registered miniport unload handler is kept and never called (question 345). These images remain loaded, and no NDIS halt or retained record is reinterpreted as permission to reclaim them.
+- Design record 0030, sections 3.3, 3.4c and 3.9, task 6.4: keep WKNDIS and the hosted miniport mappings resident. `wkndis.c` stores translator instances separately from adapters. Withdrawal drains the departing adapter, delivers Withdrawn and halts the adapter. The retained instance accepts Returned for a ready adapter with the same permanent address and receives a new claim handle. The NT translator can then replay its settings. The registered miniport record also survives. `NdisMRegisterMiniport` installs dispatch and AddDevice functions without setting DriverUnload. `NdisMRegisterUnloadHandler` keeps a separate NDIS handler that is never called (question 345). `WhNdisLookup` caches the WKNDIS module for the host's lifetime. Keep that module and the miniports pinned by their NDIS registrations, including the miniport whose driver object owns the translator anchor. A halt releases an adapter's resources while preserving these image and instance lifetimes.
 - STOP and restart keep device objects and, for buses, children (`WhNodeRestart`, record 0003). Their memberships remain live across STOP. HostDevices reaching zero here is not eligibility.
 - A surprise-removed subtree with open handles stays in WH_WAIT_SUBTREE or WH_WAIT_BELOW (records 0005 and 0037). Membership is not released until final REMOVE completes, including deferred device deletion and references still held afterward.
 - Dependency libraries initialized through DllInitialize stay resident as specified by records 0020 and 0033. An imported provider cannot be reclaimed merely because it has no function devices. Class and filter dependencies include imported providers and retained callbacks or registrations, not only the configured stack's driver counts.
@@ -61,10 +61,17 @@ The source does not yet provide enough ownership information to enable safe recl
 
 Consequently, this patch implements the pure state machine and tests but does not connect it to final removal or free any production image. Enabling a callback from countStack, IoDeleteDevice or removeOne without the above ownership work would introduce execution from freed memory. This is an incomplete runtime fix, explicitly held rather than treating missing counts as zero.
 
-The eventual integration must cover every final REMOVE path, failed AddDevice and failed START cleanup, process deferred candidates on existing PASSIVE_LEVEL PnP work after each release, and reload the service on a later addition. A pending blocker has no timeout that forces unload. It must preserve resident libraries and the kept-instance cases above. Import lists change only if that implementation adds imports.
+## Proposed integration points
+
+- Reserve membership in `hbus.c:addOne` for each function or filter AddDevice call, with independent tokens for the same service on different nodes. Track the bus driver's ownership of its child PDOs through device-object bookkeeping. Account separately for the special USB bridge attachment path in `husb.c`.
+- Route the five final REMOVE sends in `hbus.c` through a common membership boundary. Wait for `WhSendPnp` and its synchronous completion path. An IRP allocation failure has no completion and must leave the lifetime claim intact. A completion event by itself cannot establish rundown on another processor because code that issued completion may still be running.
+- Account for detached and deferred-delete objects until the last reference is released. Inventory dispatch, completions, work, timers, callbacks and native registrations before asserting known rundown. A path with no release contract keeps its image resident. A pending blocker has no timeout that forces unload.
+- Track which mappings own imports, including forwarded exports. Keep providers with retained routine addresses or an untracked consumer resident. More than one service can share a base-name mapping today. Reclaim a shared mapping only when the final owner releases it and lookup can no longer publish an address from it.
+- Recheck claims on the existing PASSIVE_LEVEL system work path after releases. Close AddDevice admission with the claim, invoke DriverUnload outside spin locks, then retire the mapping and object. Keep the service configuration for reload and reapply the original image, level and port settings. Serialize load and unload without taking `hostNewLock` beneath the PnP lock. Recheck node and service identity after any lock drop for load or unload.
+- Exercise allocation failure before dispatch, partial stack construction, asynchronous completion followed by executing driver code, a deferred object deletion, a forwarded import, two services sharing a mapping, and both AddDevice race orders through host tests. Keep existing import lists unless the implementation needs a new import.
 
 ## Validation
 
 The native test compiles the same pure header with warnings as errors. It exercises final-removal completion, two devices, no unload routine, each blocker, unknown ownership, deferred work, duplicate removal, failed addition, a new addition before the unload claim, a claim before a new addition, and fresh state after unmapping. Callback and mapping-release ordering is checked through a fake runtime. It does not substitute for runtime integration tests.
 
-The guest reading remains owed: final remove, deferred work, open handles, class and filter consumers, concurrent additions, repeated replug and the retained NDIS instance on NT 3.1, 3.5, 3.51 and 4.0. The image has not been built with the driver compiler and is not read in a guest. See `docs/testing/hosted-driver-unload.md`.
+The guest reading remains owed: final remove, deferred work, open handles, class and filter consumers, concurrent additions, repeated replug and the retained NDIS instance on NT 3.1, 3.5, 3.51 and 4.0. See `docs/testing/hosted-driver-unload.md` for host checks and the integration limits.
