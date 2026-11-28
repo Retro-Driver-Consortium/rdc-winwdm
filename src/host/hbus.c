@@ -70,16 +70,11 @@ typedef struct WH_NAME {
     BOOLEAN Dedicated;
 } WH_NAME;
 
-typedef struct WH_STORAGE_UNIT {
-    WH_NAME *Port;
-    ULONG Node;
-    UCHAR Path, Target, Lun;
-} WH_STORAGE_UNIT;
 NTKERNELAPI NTSTATUS NTAPI ObQueryNameString(PVOID object, POBJECT_NAME_INFORMATION name,
     ULONG bytes, PULONG needed);
 
 static WH_NAME *names;
-static WH_STORAGE_UNIT storageUnits[WH_INV_UNIT_MAX];  /* under treeLock */
+static WH_INV_REGISTRATION storageUnits[WH_INV_UNIT_MAX];  /* under treeLock */
 static ULONGLONG storageChanges;                      /* under treeLock */
 /* A legacy class object can retain the old numeric address after a
  * port is removed. Do not join that number again during this boot. */
@@ -342,22 +337,22 @@ static WH_NAME *inventoryFindPort(PDEVICE_OBJECT port)
 {
     WH_NAME *name;
     for (name = names; name && name->Device != port; name = name->Next) ;
-    if (!name || name->PortNumber >= WH_INV_ADDRESS_PORTS || retiredPorts[name->PortNumber]) return NULL;
+    if (!name || !WhInventoryPortAvailable(name->PortNumber, retiredPorts)) return NULL;
     return name;
 }
 
 BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port)
 {
     WH_NAME *name;
+    unsigned int changes = 0;
+    BOOLEAN found;
     KIRQL old;
     KeAcquireSpinLock(&treeLock, &old);
     name = inventoryFindPort(port);
-    if (name && name->Dedicated) {
-        name->Dedicated = FALSE;
-        ++storageChanges;
-    }
+    found = (BOOLEAN)WhInventorySharePort(name ? &name->Dedicated : NULL, &changes);
+    storageChanges += changes;
     KeReleaseSpinLock(&treeLock, old);
-    return name != NULL;
+    return found;
 }
 
 NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
@@ -366,10 +361,9 @@ NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
     WH_NAME *name;
     WH_NODE *node;
     PDEVICE_OBJECT attached;
-    WH_STORAGE_UNIT *entry = NULL, *freeEntry = NULL;
-    ULONG i;
+    unsigned int changes = 0;
+    int result = WH_INV_UNIT_INVALID;
     KIRQL old;
-    NTSTATUS status = STATUS_NO_SUCH_DEVICE;
     if (!function || !port || KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_PARAMETER;
 
     /* The provider can call during START_DEVICE on its own executor.
@@ -377,49 +371,24 @@ NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
     KeAcquireSpinLock(&treeLock, &old);
     for (node = allNodes; node && node->FunctionDevice != function; node = node->NextAll) ;
     name = inventoryFindPort(port);
-    if (!node || !name) goto done;
-    for (attached = node->Pdo->AttachedDevice; attached && attached != function;
-         attached = attached->AttachedDevice) ;
-    if (!attached || port->DriverObject != attached->DriverObject) goto done;
-
-    if (name->Dedicated) {
-        name->Dedicated = FALSE;
-        ++storageChanges;
+    if (node && name) {
+        for (attached = node->Pdo->AttachedDevice; attached && attached != function;
+             attached = attached->AttachedDevice) ;
+        result = WhInventoryUpdateUnit(storageUnits, name, &name->Dedicated, node->Number,
+            function, attached, attached ? port->DriverObject : NULL,
+            attached ? attached->DriverObject : NULL,
+            path, target, lun, publish, &changes);
+        storageChanges += changes;
     }
-    for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
-        WH_STORAGE_UNIT *unit = &storageUnits[i];
-        if (!unit->Port && !freeEntry) freeEntry = unit;
-        if (unit->Port == name && unit->Node == node->Number && unit->Path == path &&
-            unit->Target == target && unit->Lun == lun) { entry = unit; break; }
-    }
-    status = STATUS_SUCCESS;
-    if (!publish) {
-        if (entry) { entry->Port = NULL; ++storageChanges; }
-    } else if (!entry) {
-        if (!freeEntry) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
-        freeEntry->Node = node->Number;
-        freeEntry->Path = path;
-        freeEntry->Target = target;
-        freeEntry->Lun = lun;
-        freeEntry->Port = name;
-        ++storageChanges;
-    }
-done:
     KeReleaseSpinLock(&treeLock, old);
-    return status;
+    if (result == WH_INV_UNIT_OK) return STATUS_SUCCESS;
+    if (result == WH_INV_UNIT_FULL) return STATUS_INSUFFICIENT_RESOURCES;
+    return STATUS_NO_SUCH_DEVICE;
 }
 
 static void retirePort(WH_NAME *name)
 {
-    ULONG i;
-    if (name->PortNumber < WH_INV_ADDRESS_PORTS) {
-        retiredPorts[name->PortNumber] = TRUE;
-        for (i = 0; i < WH_INV_UNIT_MAX; ++i)
-            if (storageUnits[i].Port == name) {
-                storageUnits[i].Port = NULL;
-                ++storageChanges;
-            }
-    }
+    storageChanges += WhInventoryRetirePort(storageUnits, name, name->PortNumber, retiredPorts);
     name->PortNumber = WK_HOST_INV_UNKNOWN;
 }
 
@@ -1020,11 +989,7 @@ static NTSTATUS finalRemove(WH_NODE *n)
     status = WhSendRemove(n->Pdo, &completed, &pending);
     KeAcquireSpinLock(&treeLock, &treeIrql);
     n->FunctionDevice = NULL;
-    for (i = 0; i < WH_INV_UNIT_MAX; ++i)
-        if (storageUnits[i].Port && storageUnits[i].Node == n->Number) {
-            storageUnits[i].Port = NULL;
-            ++storageChanges;
-        }
+    storageChanges += WhInventoryRemoveNodeUnits(storageUnits, n->Number);
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (bus) {
         if (pending) bus->Rundown.IrpsUnknown = 1;
@@ -1894,7 +1859,11 @@ static BOOLEAN inventoryQueryAddress(ULONG disk, PFILE_OBJECT file,
     if (!request) return FALSE;
     irp = IoAllocateIrp(device->StackSize, FALSE);
     if (!irp) { WhFree(request); return FALSE; }
-    ObReferenceObjectByPointer(file, 0, NULL, KernelMode);
+    if (!NT_SUCCESS(ObReferenceObjectByPointer(file, 0, NULL, KernelMode))) {
+        IoFreeIrp(irp);
+        WhFree(request);
+        return FALSE;
+    }
     request->File = file;
     request->Irp = irp;
     request->Disk = disk;
@@ -2016,11 +1985,12 @@ static BOOLEAN inventoryStorage(WH_INV_STORAGE *storage, const WK_HOST_INV_CONTR
                 name->StorageNode, name->Dedicated);
     }
     for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
-        const WH_STORAGE_UNIT *unit = &storageUnits[i];
+        const WH_INV_REGISTRATION *unit = &storageUnits[i];
+        const WH_NAME *registeredPort = unit->Port;
         WH_INV_UNIT *row;
         ULONG port;
-        if (!unit->Port) continue;
-        port = unit->Port->PortNumber;
+        if (!registeredPort) continue;
+        port = registeredPort->PortNumber;
         if (storage->Ports[port].Count != 1) continue;
         row = &storage->Units[storage->Count++];
         row->Port = port;

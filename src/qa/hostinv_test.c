@@ -258,6 +258,70 @@ static void compatibility(void)
     assert(code == WK_IOCTL_HOST_CONTROLLERS_V2 && busyHost.V1Calls == 0 && busyHost.V2Calls == 1);
 }
 
+static void registrations(void)
+{
+    WH_INV_REGISTRATION units[WH_INV_UNIT_MAX] = {0};
+    unsigned char retired[WH_INV_ADDRESS_PORTS] = {0};
+    unsigned char dedicated = 1, otherDedicated = 0;
+    int port = 0, otherPort = 0, function = 0, otherFunction = 0, driver = 0, otherDriver = 0;
+    unsigned int changes = 0, i;
+
+    assert(WhInventoryPortAvailable(2, retired));
+    assert(!WhInventoryPortAvailable(WK_HOST_INV_UNKNOWN, retired));
+    assert(!WhInventorySharePort(NULL, &changes) && !changes);
+    assert(WhInventorySharePort(&dedicated, &changes) && !dedicated && changes == 1);
+    assert(WhInventorySharePort(&dedicated, &changes) && changes == 1);
+
+    dedicated = 1;
+    changes = 0;
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, NULL, &driver, NULL, 1, 2, 3, 1, &changes) == WH_INV_UNIT_INVALID);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &otherFunction, &driver, &driver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_INVALID);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &function, &driver, &otherDriver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_INVALID);
+    assert(dedicated && !changes && !units[0].Port);
+
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &function, &driver, &driver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_OK);
+    assert(!dedicated && changes == 2 && units[0].Port == &port && units[0].Node == 33);
+    assert(units[0].Path == 1 && units[0].Target == 2 && units[0].Lun == 3);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &function, &driver, &driver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_OK);
+    assert(changes == 2 && !units[1].Port);
+
+    /* Keep both claims so the disk join can reject the conflict. */
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 46,
+        &otherFunction, &otherFunction, &driver, &driver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_OK);
+    assert(changes == 3 && units[0].Node == 33 && units[1].Port == &port && units[1].Node == 46);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &function, &driver, &driver, 1, 2, 3, 0, &changes) == WH_INV_UNIT_OK);
+    assert(changes == 4 && !units[0].Port && units[1].Port == &port);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 33,
+        &function, &function, &driver, &driver, 1, 2, 3, 0, &changes) == WH_INV_UNIT_OK);
+    assert(changes == 4);
+
+    for (i = 0; i < WH_INV_UNIT_MAX - 1; ++i)
+        assert(WhInventoryUpdateUnit(units, &otherPort, &otherDedicated, 33,
+            &function, &function, &driver, &driver, 0, (unsigned char)i, 0, 1, &changes) == WH_INV_UNIT_OK);
+    assert(changes == 4 + WH_INV_UNIT_MAX - 1);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 46,
+        &otherFunction, &otherFunction, &driver, &driver, 1, 2, 3, 1, &changes) == WH_INV_UNIT_OK);
+    assert(WhInventoryUpdateUnit(units, &port, &dedicated, 46,
+        &otherFunction, &otherFunction, &driver, &driver, 1, 2, 4, 1, &changes) == WH_INV_UNIT_FULL);
+    assert(changes == 4 + WH_INV_UNIT_MAX - 1);
+
+    assert(WhInventoryRetirePort(units, &port, 2, retired) == 1);
+    assert(!WhInventoryPortAvailable(2, retired) && WhInventoryPortAvailable(3, retired));
+    assert(!units[1].Port && units[0].Port == &otherPort);
+    assert(WhInventoryUpdateUnit(units, &otherPort, &otherDedicated, 46,
+        &otherFunction, &otherFunction, &driver, &driver, 0, 0, 0, 1, &changes) == WH_INV_UNIT_OK);
+    assert(WhInventoryRemoveNodeUnits(units, 33) == WH_INV_UNIT_MAX - 1);
+    assert(units[1].Port == &otherPort && units[1].Node == 46);
+    assert(WhInventoryRemoveNodeUnits(units, 46) == 1);
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i) assert(!units[i].Port);
+}
+
 static void sharedDisks(void)
 {
     WH_INV_STORAGE before = {0}, after;
@@ -379,6 +443,7 @@ int main(void)
     compatibility();
     disks();
     sharedDisks();
+    registrations();
     puts("WDMHOST controller inventory checks passed");
     return 0;
 }
