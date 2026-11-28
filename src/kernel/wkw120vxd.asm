@@ -26,8 +26,13 @@ _WkW120Descriptor:
     dw 0300h, 0                   ; DDB_SDK_Version, DDB_Req_Device_Number
     db 0, 0                       ; DDB_Dev_Major_Version, DDB_Dev_Minor_Version
     dw 0                          ; DDB_Flags
-    db 'WKW120  '                 ; DDB_Name
+%ifdef WK_N51_VXD
+    db 'WKN51   '
+    dd 54002001h, control, 0, 0   ; after NDIS.VXD (record 0044, section 3.3.1)
+%else
+    db 'WKW120  '
     dd 16210000h, control, 0, 0   ; DDB_Init_Order, control, V86 and PM entries
+%endif
     dd 0, 0, 0, 0, 0              ; the reference data and service tables
 
 ; The control procedure: Device_Init runs the table list, Kernel32_Initialized
