@@ -306,8 +306,10 @@ standby without WINWDM installed (`run-debugcon.log` lines 2 to 5).
 On normal suspend it showed the same event 2 and two state 4
 reports (lines 6 to 8), with no state 2 within 300 seconds.
 The `run-final.png` captures from both legs show the same garbled
-text-mode display. The separate retail control,
-`rel1r-3.5r-rtm-bare-r1`, also stalled on normal suspend.
+text-mode display. The separate retail control's queue log
+(`rel1r-3.5r-rtm-bare-r1.log`, lines 5 to 6) reports that standby
+reached BIOS state 1 and normal suspend failed to reach BIOS state 2
+without WINWDM.
 
 The OSR2 normal-suspend row reads as Windows 95 behaviour in this
 QEMU configuration ([issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md)).

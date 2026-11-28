@@ -1,4 +1,4 @@
-# 0003 - Windows 95 OSR2 stalls on normal APM suspend
+# 0003 - Windows 95 retail and OSR2 stall on normal APM suspend
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -7,15 +7,21 @@ Task 3.5-R records the OSR2 normal-suspend row as an observed Windows 95 stall.
 
 ## On what
 
-The two Windows 95 OSR2 runs used QEMU's `qemu-system-i386` with
+The two Windows 95 OSR2 runs used the rig's `qemu-system-i386`
+([QEMU 11.1.0](../testing/portcls-library-reading.md)) with
 `-machine pc,usb=off -cpu pentium -m 64 -vga std -rtc base=localtime -net none -icount shift=2`,
-an IDE boot disk and the `APM.ROM` test BIOS. The single bare control,
-`rel1r-3.5r-osr2-bare-r1`, ran without WINWDM installed and without the
-WKCMPOW test stacks. The hosted comparison, `rel1r-3.5r-osr2-suspend-r4`,
-used the same APM ROM with the WINWDM CONFIGMG trace build and
+an IDE boot disk and the `APM.ROM` test BIOS. Both booted Windows 95
+OSR2 (4.00.1111) from an overlay of `dos-win95-osr2.img` (SHA-256
+`61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`).
+The single bare OSR2 control, `rel1r-3.5r-osr2-bare-r1`, ran without
+WINWDM installed and without the WKCMPOW test stacks. The hosted
+comparison, `rel1r-3.5r-osr2-suspend-r4`, used the same APM ROM with the
+WINWDM CONFIGMG trace build and
 `pci-testdev` devices at slots 5 and 6 for its two test stacks.
-A separate Windows 95 retail control, `rel1r-3.5r-rtm-bare-r1`,
-also ran without WINWDM.
+The single retail control, `rel1r-3.5r-rtm-bare-r1`, ran without WINWDM
+and booted Windows 95 retail (4.00.950) from an overlay of
+`win95-rtm-first.img` (SHA-256
+`bde84ebf320c6aa289fda5997825e0f5d661740f63b20419cdae5f04639f6712`).
 
 ## What was observed
 
@@ -23,7 +29,7 @@ In the bare control's `run-debugcon.log` (lines 2 to 8),
 `APMROM: event 9` led to `APMROM: state 1` (standby), followed
 by `APMROM: event B` (resume). After `APMROM: event 2` (normal
 system suspend), the only further lines were two
-`APMROM: state 4` reports (request still being processed).
+`APMROM: state 4` reports.
 The control waited 300 seconds without reaching BIOS state 2.
 
 The hosted comparison's `run-debugcon.log` (lines 68 to 70)

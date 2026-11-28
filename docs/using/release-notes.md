@@ -53,7 +53,7 @@ See [Release 1 readings owed](../testing/release-1-readings.md) for the owed rea
 
 ### Windows 95 behaviour
 
-- **Normal APM suspend on Windows 95 OSR2.** Windows can stall while entering normal system suspend under QEMU with an APM BIOS and emulated VGA, including on a system without WINWDM. See [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+- **Normal APM suspend on Windows 95 retail and OSR2.** Windows can stall while entering normal system suspend under QEMU with an APM BIOS and emulated VGA, including on a system without WINWDM. See [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
 
 ## Release 2
 
