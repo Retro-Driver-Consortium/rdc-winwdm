@@ -20,7 +20,10 @@ Provider=%RDC%
 %WKWLTEST.Desc%=WKWLTEST.ndi, USB\VID_0525&PID_A4A2
 
 ; Windows 98 Second Edition and ME: NDIS.VXD loads the miniport, an NT-form
-; image (NTMPDriver), through NTKERN.
+; image (NTMPDriver), through NTKERN. The Win9x net class uses
+; NDIS\MajorNdisVersion and NDIS\MinorNdisVersion for binding metadata.
+; The XP DDK e100bex sample's net557ex.inf declares the ndis3 route
+; and 3.10 metadata separately from the miniport's characteristics.
 [WKWLTEST.ndi]
 AddReg=WKWLTEST.reg9x, WKWLTEST.params
 CopyFiles=WKWLTEST.files9x
@@ -48,13 +51,15 @@ HKR,,DevLoader,,*ndis
 HKR,,DeviceVxDs,,WKWLTEST.SYS
 HKR,,NTMPDriver,,WKWLTEST.SYS
 HKR,,EnumPropPages,,"netdi.dll,EnumPropPages"
-HKR,,MajorNdisVersion,1,05
-HKR,,MinorNdisVersion,1,00
+HKR,NDIS,LogDriverName,,WKWLTEST
+HKR,NDIS,MajorNdisVersion,1,03
+HKR,NDIS,MinorNdisVersion,1,0A
+HKR,Ndi\Install,ndis3,,WKWLTEST.install9x
 HKR,Ndi,DeviceID,,"USB\VID_0525&PID_A4A2"
 HKR,Ndi,HelpText,,%WKWLTEST.Help%
-HKR,Ndi\Interfaces,DefUpper,,"ndis2,ndis3"
+HKR,Ndi\Interfaces,DefUpper,,"ndis3"
 HKR,Ndi\Interfaces,DefLower,,"ethernet"
-HKR,Ndi\Interfaces,UpperRange,,"ndis2,ndis3"
+HKR,Ndi\Interfaces,UpperRange,,"ndis3"
 HKR,Ndi\Interfaces,LowerRange,,"ethernet"
 
 [WKWLTEST.regnt]
@@ -72,6 +77,9 @@ HKR,Ndi\params\AutoJoin,default,,"0"
 HKR,Ndi\params\AutoJoin,min,,"0"
 HKR,Ndi\params\AutoJoin,max,,"6"
 HKR,,AutoJoin,0,"0"
+
+[WKWLTEST.install9x]
+CopyFiles=WKWLTEST.files9x
 
 [WKWLTEST.files9x]
 WKWLTEST.SYS

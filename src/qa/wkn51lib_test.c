@@ -1,0 +1,138 @@
+/* The native NDIS supplement over the Second Edition and Me buffer mappers.
+ * Design record 0044, sections 3.2 and 3.3.1.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../ndis/wkn51.h"
+#include "../kernel/wkw120vxd.h"
+
+long WK51_API WkN51Initialize(void);
+void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
+PVOID WK51_API routineAddress(PUNICODE_STRING);
+VOID WK51_API firstBuffer(WKN_PACKET *, PMDL *, PVOID *, unsigned *, unsigned *, unsigned);
+VOID WK51_API copyPackets(WKN_PACKET *, unsigned, unsigned, WKN_PACKET *, unsigned, unsigned *, unsigned);
+
+static unsigned checks, failures, initialized, legacyMaps, safeMaps, lastPriority;
+static PMDL unmappable;
+
+#define CHECK(test) do { ++checks; if (!(test)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #test); } } while (0)
+
+VOID KeInitializeSpinLock(KSPIN_LOCK *value) { *value = 0; ++initialized; }
+VOID KeAcquireSpinLock(KSPIN_LOCK *value, KIRQL *old) { (void)value; *old = 0; }
+VOID KeReleaseSpinLock(KSPIN_LOCK *value, KIRQL old) { (void)value; (void)old; }
+VOID NdisAllocateSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
+VOID NdisFreeSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
+VOID NdisAcquireSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
+VOID NdisReleaseSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
+LONG NdisInterlockedIncrement(PLONG value) { return ++*value; }
+ULONG NdisAllocateMemoryWithTag(PVOID *address, unsigned size, ULONG tag)
+{ (void)tag; *address = malloc(size); return *address ? WK51_OK : WK51_RESOURCES; }
+VOID NdisFreeMemory(PVOID address, unsigned size, unsigned flags)
+{ (void)size; (void)flags; free(address); }
+
+VOID NdisQueryBuffer(PMDL mdl, PVOID *address, unsigned *length)
+{
+    ++legacyMaps;
+    *address = mdl->Address;
+    *length = mdl->ByteCount;
+}
+
+VOID NdisQueryBufferSafe(PMDL mdl, PVOID *address, unsigned *length, unsigned priority)
+{
+    ++safeMaps;
+    lastPriority = priority;
+    *address = mdl == unmappable ? NULL : mdl->Address;
+    *length = mdl->ByteCount;
+}
+
+static PVOID lookup(const char *name)
+{
+    WCHAR wide[128];
+    unsigned i;
+    UNICODE_STRING query;
+    /* Length counts the name alone. The next character is deliberately set. */
+    for (i = 0; name[i]; ++i) wide[i] = (WCHAR)name[i];
+    wide[i] = '!';
+    query.Buffer = wide;
+    query.Length = (USHORT)(i * sizeof(WCHAR));
+    query.MaximumLength = query.Length + sizeof(WCHAR);
+    return routineAddress(&query);
+}
+
+static void checkPublication(void)
+{
+    static int version, lookupRoutine, excluded;
+    static const WKW120_REGISTERED names[] = {
+        { "ndis.sys", "NdisGetRoutineAddress", &lookupRoutine },
+        { "ndis.sys", "NdisGetVersion", &version },
+        { "ndis.sys", "NdisQueryBufferSafe", &excluded },
+    };
+    CHECK(WkN51Initialize() == 0);
+    CHECK(initialized == 1);
+    CHECK(lookup("NdisGetVersion") == NULL);
+    WkW120SetRegistered(names, 2);
+    CHECK(lookup("NdisGetRoutineAddress") == &lookupRoutine);
+    CHECK(lookup("NdisGetVersion") == &version);
+    CHECK(lookup("NdisQueryBufferSafe") == NULL);
+    CHECK(lookup("ndisgetversion") == NULL);
+    WkW120SetRegistered(names + 1, 1);
+    CHECK(lookup("NdisGetRoutineAddress") == NULL);
+    CHECK(lookup("NdisGetVersion") == &version);
+    WkW120SetRegistered(NULL, 0);
+    CHECK(lookup("NdisGetVersion") == NULL);
+}
+
+static void checkMapping(void)
+{
+    char a[] = "abc", b[] = "def", target[6] = "-----";
+    MDL tail = { NULL, 3, b }, head = { &tail, 3, a };
+    MDL destination = { NULL, 5, target };
+    WKN_PACKET source = {0}, output = {0};
+    PMDL first = &tail;
+    PVOID address = target;
+    unsigned length = 99, total = 99, done;
+
+    firstBuffer(&source, &first, &address, &length, &total, 17);
+    CHECK(!first && !address && !length && !total);
+    CHECK(!legacyMaps && !safeMaps);
+
+    source.Private.Head = &head;
+    output.Private.Head = &destination;
+    unmappable = &head;
+    firstBuffer(&source, &first, &address, &length, &total, 17);
+    CHECK(first == &head && length == 3 && total == 6);
+#ifdef WK51_QUERY_SAFE
+    CHECK(address == NULL && safeMaps == 1 && !legacyMaps && lastPriority == 17);
+#else
+    CHECK(address == a && legacyMaps == 1 && !safeMaps);
+#endif
+
+    unmappable = &tail;
+    copyPackets(&output, 0, 5, &source, 1, &done, 23);
+#ifdef WK51_QUERY_SAFE
+    CHECK(done == 2 && !memcmp(target, "bc---", 5));
+    CHECK(safeMaps == 5 && !legacyMaps && lastPriority == 23);
+    unmappable = NULL;
+    copyPackets(&output, 0, 5, &source, 1, &done, 31);
+    CHECK(safeMaps == 9 && !legacyMaps && lastPriority == 31);
+#else
+    CHECK(legacyMaps == 5 && !safeMaps);
+#endif
+    CHECK(done == 5 && !memcmp(target, "bcdef", 5));
+}
+
+int main(void)
+{
+    checkPublication();
+    checkMapping();
+#ifdef WK51_QUERY_SAFE
+    printf("wkn51 library (safe mapper): %u checks, %u failures\n", checks, failures);
+#else
+    printf("wkn51 library (legacy mapper): %u checks, %u failures\n", checks, failures);
+#endif
+    return failures ? 1 : 0;
+}

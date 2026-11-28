@@ -1,15 +1,39 @@
-/* Windows 2000 loader stub; design record 0044, sections 3.2, 3.4 and 3.5.
+/* Native NDIS supplements and the Windows 2000 loader stub.
+ * Design record 0044, sections 3.2 to 3.5.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "wkn51.h"
 
+#ifdef WK51_9X
+#include "../kernel/wkw120vxd.h"
+#define WK51_LIBRARY
+#else
+#define WK51_LIBRARY static
+#endif
+
+static KSPIN_LOCK lock;
+static VOID copy(PVOID d, const VOID *s, unsigned long n)
+{ PUCHAR q = d; const UCHAR *p = s; while (n--) *q++ = *p++; }
+static int equal(const char *a, const char *b, int fold)
+{
+    unsigned x, y;
+    do {
+        x = (unsigned char)*a++; y = (unsigned char)*b++;
+        if (fold) { if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; }
+        if (x != y) return 0;
+    } while (x);
+    return 1;
+}
+static VOID packetStatus(WKN_PACKET *p, ULONG status)
+{ ((WKN_PACKET_OOB *)((PUCHAR)p + p->Private.NdisPacketOobOffset))->Status = (LONG)status; }
+
+#ifndef WK51_9X
 #define WK51_TAG 0x31356b57UL
 /* One service loads one miniport image. All its adapters share the
  * registered characteristics, but never an adapter's lifetime or state. */
 static WK51_CHARS chars;
-static KSPIN_LOCK lock;
 static PDRIVER_DISPATCH systemPnp, initialPnp;
 static BOOLEAN deserialized;
 static VOID (*systemUnload)(PDRIVER_OBJECT);
@@ -30,18 +54,6 @@ enum { INITIALIZING, LIVE, REMOVING, HALTING };
 
 static VOID zero(PVOID p, unsigned long n)
 { PUCHAR q = p; while (n--) *q++ = 0; }
-static VOID copy(PVOID d, const VOID *s, unsigned long n)
-{ PUCHAR q = d; const UCHAR *p = s; while (n--) *q++ = *p++; }
-static int equal(const char *a, const char *b, int fold)
-{
-    unsigned x, y;
-    do {
-        x = (unsigned char)*a++; y = (unsigned char)*b++;
-        if (fold) { if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; }
-        if (x != y) return 0;
-    } while (x);
-    return 1;
-}
 static WK51_ADAPTER *find(PVOID key, int byHandle)
 {
     WK51_ADAPTER *a;
@@ -251,8 +263,6 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
     /* Without an adapter entry there is no NDIS handle for a completion. */
     return r;
 }
-static VOID packetStatus(WKN_PACKET *p, ULONG status)
-{ ((WKN_PACKET_OOB *)((PUCHAR)p + p->Private.NdisPacketOobOffset))->Status = (LONG)status; }
 static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
 {
     int ok; unsigned i; WK51_ADAPTER *a = take(c, 0, 0, &ok);
@@ -265,6 +275,7 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
     }
     if (a) drop(a, ok);
 }
+
 static VOID WK51_API returns(PVOID c, WKN_PACKET *packet)
 { int ok; WK51_ADAPTER *a = take(c, 0, 1, &ok); if (a) { chars.ReturnPacketHandler(c, packet); drop(a, ok); } }
 static ULONG WK51_API transfer(WKN_PACKET *packet, unsigned *done, PVOID c, PVOID receive, unsigned offset, unsigned n)
@@ -317,6 +328,8 @@ VOID WK51_API Wk51SetTimerEx(WKN_NDIS_TIMER *t, unsigned ms, PVOID c)
         m->MiniportTimerContext = c; NdisMSetTimer(m, ms);
     } else { t->Dpc.DeferredContext = c; NdisSetTimer(t, ms); }
 }
+#endif /* !WK51_9X */
+
 /* The supplement uses the system's packet and buffer layout only where
  * the DDK exposes it to miniports. No system allocator's size is guessed. */
 typedef struct WK51_POOL {
@@ -331,7 +344,7 @@ VOID WK51_API NdisAllocateSpinLock(WKN_SPIN_LOCK *);
 VOID WK51_API NdisFreeSpinLock(WKN_SPIN_LOCK *);
 VOID WK51_API NdisAcquireSpinLock(WKN_SPIN_LOCK *);
 VOID WK51_API NdisReleaseSpinLock(WKN_SPIN_LOCK *);
-static PVOID WK51_API createPool(USHORT size, USHORT offset, ULONG tag, PVOID init)
+WK51_LIBRARY PVOID WK51_API createPool(USHORT size, USHORT offset, ULONG tag, PVOID init)
 {
     WK51_POOL *p; KIRQL old;
     if (!Wk51PoolValid(size, offset)) return NULL;
@@ -341,7 +354,7 @@ static PVOID WK51_API createPool(USHORT size, USHORT offset, ULONG tag, PVOID in
     Wk51PoolInit(&p->Pure, size, offset, tag, init, ++serial); p->Next = pools; pools = p;
     KeReleaseSpinLock(&lock, old); return p;
 }
-static PUCHAR WK51_API allocateBlock(PVOID handle)
+WK51_LIBRARY PUCHAR WK51_API allocateBlock(PVOID handle)
 {
     WK51_POOL *p = handle;
     PUCHAR b; PVOID allocation;
@@ -353,7 +366,7 @@ static PUCHAR WK51_API allocateBlock(PVOID handle)
     if (p->Pure.Init) ((VOID (WK51_API *)(PUCHAR, ULONG))p->Pure.Init)(b, p->Pure.BlockSize);
     return b;
 }
-static VOID WK51_API freeBlock(PUCHAR b)
+WK51_LIBRARY VOID WK51_API freeBlock(PUCHAR b)
 {
     WK51_POOL *p, *owner; KIRQL old;
     if (!b) return;
@@ -365,7 +378,7 @@ static VOID WK51_API freeBlock(PUCHAR b)
     }
     KeReleaseSpinLock(&lock, old);
 }
-static VOID WK51_API destroyPool(PVOID handle)
+WK51_LIBRARY VOID WK51_API destroyPool(PVOID handle)
 {
     WK51_POOL *p = handle, **at; PUCHAR b; KIRQL old;
     KeAcquireSpinLock(&lock, &old);
@@ -375,28 +388,40 @@ static VOID WK51_API destroyPool(PVOID handle)
     while ((b = Wk51PoolDrain(&p->Pure)) != NULL) NdisFreeMemory(Wk51BlockAllocation(b), (unsigned)Wk51BlockBytes(&p->Pure), 0);
     NdisFreeSpinLock(&p->Lock); NdisFreeMemory(p, sizeof(*p), 0);
 }
-static UCHAR WK51_API partialId(VOID)
+WK51_LIBRARY UCHAR WK51_API partialId(VOID)
 { return Wk51PartialCancelId((ULONG)NdisInterlockedIncrement(&cancelCounter) - 1); }
-static VOID WK51_API setCancel(WKN_PACKET *p, PVOID id) { (void)p; (void)id; }
-static PVOID WK51_API getCancel(WKN_PACKET *p) { (void)p; return NULL; }
-static VOID WK51_API cancelSend(PVOID h, PVOID id) { (void)h; (void)id; }
-static ULONG WK51_API pending(PVOID h, PULONG count) { (void)h; *count = 0; return WK51_FAILURE; }
-static PVOID WK51_API packetStack(WKN_PACKET *p, PBOOLEAN remaining) { (void)p; *remaining = FALSE; return NULL; }
-static ULONG WK51_API notify(PVOID h, PVOID event) { (void)h; (void)event; return WK51_OK; }
-static VOID WK51_API setStatus(WKN_PACKET *p, ULONG s, PVOID h, ULONG code) { (void)h; (void)code; packetStatus(p, s); }
+WK51_LIBRARY VOID WK51_API setCancel(WKN_PACKET *p, PVOID id) { (void)p; (void)id; }
+WK51_LIBRARY PVOID WK51_API getCancel(WKN_PACKET *p) { (void)p; return NULL; }
+WK51_LIBRARY VOID WK51_API cancelSend(PVOID h, PVOID id) { (void)h; (void)id; }
+WK51_LIBRARY ULONG WK51_API pending(PVOID h, PULONG count) { (void)h; *count = 0; return WK51_FAILURE; }
+WK51_LIBRARY PVOID WK51_API packetStack(WKN_PACKET *p, PBOOLEAN remaining) { (void)p; *remaining = FALSE; return NULL; }
+WK51_LIBRARY ULONG WK51_API notify(PVOID h, PVOID event) { (void)h; (void)event; return WK51_OK; }
+WK51_LIBRARY VOID WK51_API setStatus(WKN_PACKET *p, ULONG s, PVOID h, ULONG code) { (void)h; (void)code; packetStatus(p, s); }
+#ifndef WK51_9X
 static PVOID WK51_API packetPool(WKN_PACKET *p) { return p->Private.Pool; }
-static ULONG WK51_API alignment(VOID) { return 64; }
-static ULONG WK51_API version(VOID) { return 0x00050000; }
-static VOID WK51_API firstBuffer(WKN_PACKET *p, PMDL *first, PVOID *va, unsigned *length, unsigned *total, unsigned priority)
+#endif
+WK51_LIBRARY ULONG WK51_API alignment(VOID) { return 64; }
+WK51_LIBRARY ULONG WK51_API version(VOID) { return 0x00050000; }
+static VOID queryBuffer(PMDL buffer, PVOID *address, unsigned *length, unsigned priority)
+{
+#if defined(WK51_9X) && !defined(WK51_QUERY_SAFE)
+    (void)priority;
+    NdisQueryBuffer(buffer, address, length);
+#else
+    NdisQueryBufferSafe(buffer, address, length, priority);
+#endif
+}
+
+WK51_LIBRARY VOID WK51_API firstBuffer(WKN_PACKET *p, PMDL *first, PVOID *va, unsigned *length, unsigned *total, unsigned priority)
 {
     PMDL b; unsigned ignored;
     *first = p->Private.Head; *va = NULL; *length = *total = 0;
     if (!*first) return;
-    NdisQueryBufferSafe(*first, va, &ignored, priority);
+    queryBuffer(*first, va, &ignored, priority);
     *length = (unsigned)MmGetMdlByteCount(*first);
     for (b = *first; b; b = b->Next) *total += (unsigned)MmGetMdlByteCount(b);
 }
-static VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned bytes, WKN_PACKET *s, unsigned soff, unsigned *done, unsigned priority)
+WK51_LIBRARY VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned bytes, WKN_PACKET *s, unsigned soff, unsigned *done, unsigned priority)
 {
     PMDL dm = d->Private.Head, sm = s->Private.Head;
     *done = 0;
@@ -404,7 +429,7 @@ static VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned bytes, W
     while (sm && soff >= MmGetMdlByteCount(sm)) { soff -= (unsigned)MmGetMdlByteCount(sm); sm = sm->Next; }
     while (dm && sm && bytes) {
         PVOID dv, sv; unsigned dl, sl, n;
-        NdisQueryBufferSafe(dm, &dv, &dl, priority); NdisQueryBufferSafe(sm, &sv, &sl, priority);
+        queryBuffer(dm, &dv, &dl, priority); queryBuffer(sm, &sv, &sl, priority);
         if (!dv || !sv) break;
         dl -= doff; sl -= soff; n = dl < sl ? dl : sl; if (n > bytes) n = bytes;
         copy((PUCHAR)dv + doff, (PUCHAR)sv + soff, n);
@@ -413,19 +438,56 @@ static VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned bytes, W
         if (soff == MmGetMdlByteCount(sm)) { sm = sm->Next; soff = 0; }
     }
 }
+#ifdef WK51_9X
+static const WKW120_REGISTERED *published;
+static unsigned long publishedCount;
+
+NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    (void)driver;
+    (void)path;
+    return STATUS_SUCCESS;
+}
+
+long WK51_API WkN51Initialize(void)
+{
+    KeInitializeSpinLock(&lock);
+    return 0;
+}
+
+void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *names, unsigned long count)
+{
+    published = names;
+    publishedCount = count;
+}
+#else
 static PVOID tableAddress(const WKPB_ENTRY *table, unsigned long count, const char *name)
 { unsigned long i; for (i = 0; i < count; ++i) if (equal(table[i].Name, name, 0)) return table[i].Address; return NULL; }
-static PVOID WK51_API routineAddress(PUNICODE_STRING name)
+#endif
+
+WK51_LIBRARY PVOID WK51_API routineAddress(PUNICODE_STRING name)
 {
-    char ascii[128]; unsigned i, n = name->Length / sizeof(WCHAR); PVOID p;
+    char ascii[128]; unsigned i, n;
+    if (!name || !name->Buffer) return NULL;
+    n = name->Length / sizeof(WCHAR);
     if (n >= sizeof(ascii) || name->Length % sizeof(WCHAR)) return NULL;
     for (i = 0; i < n; ++i) { if (name->Buffer[i] > 127 || !name->Buffer[i]) return NULL; ascii[i] = (char)name->Buffer[i]; }
     ascii[n] = 0;
-    p = tableAddress(Wk51Overrides, Wk51OverrideCount, ascii);
-    if (!p) p = tableAddress(Wk51Supplement, Wk51SupplementCount, ascii);
-    if (!p) p = tableAddress(Wk51SystemNdis, Wk51SystemNdisCount, ascii);
-    return p;
+#ifdef WK51_9X
+    for (i = 0; i < publishedCount; ++i)
+        if (equal(published[i].Name, ascii, 0)) return published[i].Address;
+    return NULL;
+#else
+    {
+        PVOID p = tableAddress(Wk51Overrides, Wk51OverrideCount, ascii);
+        if (!p) p = tableAddress(Wk51Supplement, Wk51SupplementCount, ascii);
+        if (!p) p = tableAddress(Wk51SystemNdis, Wk51SystemNdisCount, ascii);
+        return p;
+    }
+#endif
 }
+
+#ifndef WK51_9X
 #define E(n, f) { n, (PVOID)f }
 const WKPB_ENTRY Wk51Overrides[] = {
     E("NdisMRegisterMiniport", Wk51Register), E("NdisMSetAttributes", Wk51AttributesLegacy), E("NdisMSetAttributesEx", Wk51Attributes),
@@ -561,3 +623,4 @@ failed:
     return STATUS_DRIVER_UNABLE_TO_LOAD;
 }
 #endif
+#endif /* !WK51_9X */
