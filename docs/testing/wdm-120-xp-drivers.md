@@ -50,10 +50,10 @@ corresponding setup media libraries. The HAL catalog covers both drivers'
 HAL imports on all three systems.
 
 `USBSTOR.SYS` also imports XP's `NTOSKRNL.EXE!MmHighestUserAddress`
-data symbol. The 9x catalog has no row for it. The supplement's native
-table does not cover that symbol or the USBD export. The table above
-records the confirmed static gaps. A guest's loader may stop at the first
-unresolved import.
+data symbol. The 9x catalog has no row for it. The original supplement's native
+table covered neither import. The readings below follow the later data
+export and USBD alias. A guest's loader may stop at the first unresolved
+import.
 
 ## Emulator readings
 
@@ -63,8 +63,9 @@ to the device's NTKERN devnode, retaining the existing auxiliary media
 loader and drivers when present. The supplemented legs used the Explorer
 installer's WDM 1.20 component. The test build preselected that component
 for a silent install and used the component's existing install code.
-The payload, including all 125 detector images, was read back from
-individual First Edition and Me overlays.
+The initial option payload, including all 125 detector images, was read
+back from individual First Edition and Me overlays. The subsequent data
+and class-library probes bring the detector count to 127.
 
 A separate probe mapped the two complete XP binaries and single-import
 images through the native PE loader. It did not call either XP driver's
@@ -120,7 +121,9 @@ The Me USB-only leg used the branch's unaltered VxD. It also logged
 the option. The mark was 1 at the later probe's `Device_Init` and
 absent at `Kernel32_Initialized`. The two XP images still returned -9,
 and the static query still accepted 1.05 as its highest tested minor.
-The lookup image remained unavailable. The installed image has the `ntoskrnl.exe` and `hal.dll` descriptors and an extra `HAL.dll` descriptor, detailed below.
+The lookup image remained unavailable. The installed image had the
+`ntoskrnl.exe` and `hal.dll` descriptors and an extra `HAL.dll`
+descriptor, detailed below.
 The original loader service returns an undefined DLL error without
 the module name
 (`inc/win_me/vxdldr.h` from the XP DDK, SHA-256
@@ -459,8 +462,12 @@ after installing the supplement. The INF installation returned
 success. The following cold start still gave exception 06, at
 `0xC14FE2E4`. A separate ACPI-disabled run reached the desktop
 but enumerated no ES1370 target. It gives no comparison of
-audio function. The Second Edition audio setup restart gave
-exception 0E at `0028:A6840FED`, before the devnode check.
+audio function. A run without the Sound Blaster emulation
+companion did not complete the native class file-copy wizard
+or reach the device report. The Second Edition audio fixture logged
+its supplement setup restart and then encountered exception 0E at
+`0028:A6840FED`, before the XP driver install or devnode check on
+that run.
 A retry that attached audio after supplement setup reached the
 wizard with the XP INF selected. Its display was corrupted and
 it did not progress to the fixture report.
@@ -469,8 +476,17 @@ With more enumeration restarts allowed and both targets
 attached after supplement setup, First Edition's wizard
 identified the UHCI controller and the XP ES1370 test device.
 The wizard stopped at exception 0E (`0028:A50CC683`) before a
-start reading. That leg establishes audio target discovery.
-The UHCI discovery alone gives no USB mass-storage child result.
+start reading. That leg establishes audio target discovery. A separate
+combined leg handled three enumeration restarts after staging PCI and
+stopped after accepting another restart prompt, this one in the XP ES1370
+wizard. The fixture logged no supplement or XP device installation stage.
+
+The USB-only retry then enumerated the UHCI controller, its
+root hub and the QEMU mass-storage child. The fixture selected
+the XP USBSTOR INF and SetupAPI returned success. The final
+boot was at its startup screen when the run ended. A retry from that
+post-install disk reached the Safe Mode desktop and produced neither a
+supplement probe nor a device report.
 
 On the delayed Second Edition USB hardware leg, the native
 `NTMAPHLP.PDR` repeatedly reported an invalid dynamic VxD call
@@ -481,7 +497,8 @@ driver for `USBSTOR\GenDisk`. The matching `SBP2.INF`
 attaches `NTMAP.SYS` as an upper filter for its storage device.
 The original USB fixture had no mapper filter. The error
 occurred after the alias and PE map passed, and before the
-fixture could report XP devnode start or file I/O.
+fixture could report XP devnode start or file I/O. That run's final
+screen was still at the firmware's hard-disk boot message.
 
 For the retry, the fixture's device software key set the
 bulk transport flag to 1, and its hardware install section
@@ -508,23 +525,64 @@ cold boot reached the late probe, and XP USBSTOR mapped with
 the native USBD provider retained. The desktop was visible,
 but the post-restart fixture wrote no device or function
 report. The pre-restart node's problem 0 describes the driver
-running before the INF was applied.
+running before the INF was applied. The separate Me USB run that reached
+the desktop before its own driver installation reported neither a fixture
+stage nor a device result. Its early and late full-image probes returned
+-9 before setup.
 
-The status below is for the unchanged XP driver images. The
-level refers to the OS's WDM query. "Class libraries" means a
-native PE map with the matching class dependencies retained,
-without a call to the target's entry point.
+Two further Me USB runs reached the supplement setup restart without
+reaching the fixture's XP INF installation stage. The hot-attach run
+never reached its trigger to reconnect the storage child. Its final
+screen showed the desktop, with no fixture stage or device report. The
+mapper trial used the Second Edition-style INF and staged Me's own
+`NTMAP.SYS`. Windows reported exception 0D at `0028:00000003`
+after restarting and stalled at New Hardware Found. The hot-attach run's
+screen handler had also issued repeated Skip File commands while the
+fixture was waiting. The two runs' late
+full-image probes returned -12 without the native class provider retained.
+The cause of the exception was not established.
+
+The final USB retries resumed from copies of the two post-install guest
+disks. Both saved installation reports named the XP INF and recorded
+SetupAPI success. Readback of both disks matched the branch supplement
+hashes above and the original XP USBSTOR hash. The First Edition copy
+used Normal as its startup menu default. The Me fixture booted with
+the UHCI controller and deferred attaching the storage child until
+the desktop report began.
+
+First Edition still entered Safe Mode. The desktop reading recorded the
+supplement registry key and enabled option, but no USB target. The debug
+channel had no supplement probe output. This leaves the normal-start
+result unread. The reason that the saved guest still entered Safe Mode
+after the boot-menu change was not established.
+
+Me reached the desktop and accepted the storage attach request. The
+completed device report showed the UHCI controller and root hub both
+started with problem 0. It found no mass-storage child in the sampling
+window, so there was no XP devnode start or file I/O to check. The reason
+the child was absent at the sample was not established. Before the
+desktop attach, the early PE probe returned -12 naming the unavailable
+USBD provider. The later probe mapped the complete XP image and both
+level queries returned 1.05. All six question 502 names and the separate
+remove-lock name were refused with -9 at both callbacks.
+
+The status below combines the probes and hardware legs for each unchanged
+XP image. The level is the highest WDM minor accepted by the OS query.
+Without the supplement those values come from the static query. With it,
+the static and lookup queries agreed. "Mapped" describes the separate
+native PE probe, which did not call the target's entry point. "Class
+libraries" means the probe retained the matching native dependencies.
 
 | System | Driver | Without supplement: PE / start / function / level | With supplement: PE / start / function / level |
 |---|---|---|---|
-| 98 FE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
+| 98 FE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / INF installed, retry in Safe Mode / unread / 1.00 |
 | 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / target found, wizard fault 0E / unread / 1.00 |
 | 98 SE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / started, problem 0 / read and verified write / 1.00 |
 | 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / INF installed, start unread / unread / 1.00 |
-| Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / INF installed, start unread / unread / 1.05 |
+| Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / INF installed, no child at retry sample / unread / 1.05 |
 | Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / fault 06, isolation fault 0E / unread / 1.05 |
 
-The USB read by the native Me driver remains a control.
-The Second Edition leg verified USB file read and write through XP
-USBSTOR. The other USB I/O and the XP ES1370MP playback and capture
-still require a reading. Task 1.5-R remains open.
+The native Me USB read is a device and media control. Second Edition
+verified XP USBSTOR start and file read and write. First Edition and Me
+still need XP USBSTOR start and I/O readings. XP ES1370MP start, playback
+and capture remain unread on all three systems. Task 1.5-R remains open.
