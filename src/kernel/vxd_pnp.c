@@ -1381,6 +1381,10 @@ static WK_CONFIGRET reenumerateNode(WK_NODE *node)
         node->Enumerator = registration == WK_CR_SUCCESS;
         plog("%s: Register_Enumerator %lx", node->DeviceId, registration);
     }
+#ifdef WK_CM_TRACE
+    plog("%s: Reenumerate_DevNode enter parent %lx pass %u thread %u irql %u",
+        node->DeviceId, node->Devnode, WkSchedInPass(), WkSchedInThread(), WkIrql);
+#endif
     result = WkTree->ReenumerateDevNode(node->Devnode, WK_CM_REENUMERATE_NORMAL);
     plog("%s: Reenumerate_DevNode %lx", node->DeviceId, result);
     return result == WK_CR_SUCCESS ? registration : result;
@@ -2354,15 +2358,28 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
 {
     WK_NODE *owner, *node;
     (void)subFunction; (void)child; (void)flags;
+#ifdef WK_CM_TRACE
+    plog("enum callback enter parent %lx child %lx function %lx subfunction %lx flags %lx",
+        parent, child, function, subFunction, flags);
+#endif
     if (function != WK_CONFIG_ENUMERATE) return WK_CR_DEFAULT;
     owner = nodeOfDevnode(parent);
+#ifdef WK_CM_TRACE
+    plog("enum callback parent %lx: owner %s", parent, owner ? owner->DeviceId : "(none)");
+#endif
     if (!owner) return WK_CR_SUCCESS;
     for (node = nodes; node; node = node->Next) {
         WK_DEVNODE devnode = 0;
         WK_CONFIGRET r;
         char ids[400];
         if (node->Parent != owner || node->State == NODE_REMOVED || node->Devnode || !node->DeviceId[0]) continue;
+#ifdef WK_CM_TRACE
+        plog("%s: Create_DevNode enter parent %lx", node->DeviceId, parent);
+#endif
         r = WkTree->CreateDevNode(&devnode, node->DeviceId, parent, WK_CM_CREATE_DEVNODE_NORMAL);
+#ifdef WK_CM_TRACE
+        plog("%s: Create_DevNode returned %lx, devnode %lx", node->DeviceId, r, devnode);
+#endif
         if (r == WK_CR_ALREADY_SUCH_DEVNODE) {
             WK_NODE *old;
             if (!devnode) WkTree->LocateDevNode(&devnode, node->DeviceId, 0);
@@ -2403,6 +2420,9 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
                     WK_REG_SZ, address, length(address) + 1, WK_CM_REGISTRY_SOFTWARE));
         }
     }
+#ifdef WK_CM_TRACE
+    plog("enum callback done parent %lx", parent);
+#endif
     return WK_CR_SUCCESS;
 }
 

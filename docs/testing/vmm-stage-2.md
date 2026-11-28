@@ -291,3 +291,33 @@ was not logged.
 
 Section 5 lists the outstanding interactive timing and parent-restart
 checks. The forced hold exercises the interval before native submission.
+
+## Windows 95 OSR2 storage child enumeration
+
+A saved QEMU xHCI storage reading with WINWDM from commit
+`979c50d469025bf2eed4ab220b8dcfb63df07c04` shows the USB function
+start, one GenDisk PDO in BusRelations and a successful CONFIGMG
+reenumeration request. The result of Create_DevNode and the IOS
+port driver's entry are both absent. A fault-injection control
+using the same WINWDM image reached both and read the disk before
+injection. The function-driver record is
+`docs/testing/storage-upper-side-95.md`, "The storage batch's
+launch during child installation".
+
+The `cmtrace/WINWDM.386` diagnostic image records the reenumeration
+call with the parent handle and scheduler context. It records the
+enumerator's arguments, parent lookup and normal completion, and
+prints the child's Create_DevNode entry and immediate return.
+The latter precedes any lookup of a devnode that already exists.
+Compare the parent handle to tell a callback for the USB function
+from callbacks for its controller and hub.
+
+The VMM build linked the diagnostic image. The host PnP lifecycle
+suite passed 1,538 checks with the trace enabled and the same count
+in the ordinary build. The checks exercise hosted child creation
+through a model of CONFIGMG.
+
+Guest reading owed on a clean OSR2 base with the default empty IDE
+CD-ROM present. Retain the debug console, COM1 and screens to
+locate the gap between the request, enumeration callback,
+Create_DevNode and IOS attachment.
