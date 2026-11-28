@@ -52,8 +52,9 @@ exported, the default bindings kept unchanged by the option, no held name
 (question 502) bound on a 98-family system, and a set marked complete only
 where every absent name is bound.
 
-The self-test runs over a synthetic native.csv and common set and checks the
-written files, and each refusal.
+The self-test checks the files and refusals from synthetic inputs, including
+an excluded boot dependency. It also checks the tracked catalog's reduced
+boot import set and tests the linked-image rules with synthetic images.
 
 The linked image is held to the list (design record 0042, section 4.6):
 --check-image reads the export directory of the WKW120.SYS the build
