@@ -1374,14 +1374,7 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
     }
     if (!WkAvsArmCancel(request)) return WkAvsReturnRequest(request, STATUS_CANCELLED);
     status = WkAvsCapture(request);
-    if (NT_SUCCESS(status)) {
-        AVS_OBJECT *processing = NULL;
-        if (object->Type == AvsPin && (code == IOCTL_KS_RESET_STATE ||
-            (code == IOCTL_KS_PROPERTY && WkAvsStateProperty(request))))
-            processing = WkAvsProcessingOwner(object);
-        if (processing) WkAvsLock(&processing->Processing);
+    if (NT_SUCCESS(status))
         status = request->Inner->Cancel ? STATUS_CANCELLED : WkAvsAutomation(request);
-        if (processing) WkAvsUnlock(&processing->Processing);
-    }
     return WkAvsReturnRequest(request, status);
 }

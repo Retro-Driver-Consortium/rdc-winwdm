@@ -275,6 +275,7 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
             NTSTATUS status;
             if ((ULONG)next > KSSTATE_RUN) return STATUS_INVALID_PARAMETER;
             if (next == previous) return STATUS_SUCCESS;
+            WkAvsDrainProcessing(object);
             status = d && d->SetDeviceState ? d->SetDeviceState(pin, next, previous) : STATUS_SUCCESS;
             if (status == STATUS_PENDING) return STATUS_INVALID_DEVICE_STATE;
             if (NT_SUCCESS(status)) {
@@ -302,15 +303,6 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
         return WkAvsGetFraming(request);
     }
     return STATUS_NOT_FOUND;
-}
-
-BOOLEAN WkAvsStateProperty(AVS_REQUEST *request)
-{
-    PKSPROPERTY property = request->Input;
-    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(request->Inner);
-    return stack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(*property) &&
-           property->Id == KSPROPERTY_CONNECTION_STATE && property->Flags == KSPROPERTY_TYPE_SET &&
-           WkAvsGuid(&property->Set, &connectionSet);
 }
 
 static ULONG standardFlags(AVS_OBJECT *object, PKSPROPERTY p)
@@ -369,6 +361,7 @@ NTSTATUS WkAvsReset(AVS_REQUEST *request)
     if (reset != KSRESET_BEGIN && reset != KSRESET_END) return STATUS_INVALID_PARAMETER;
     pin = &request->Object->Public.Pin;
     if (pin->ResetState != reset) {
+        WkAvsDrainProcessing(request->Object);
         pin->ResetState = reset;
         if (pin->Descriptor->Dispatch && pin->Descriptor->Dispatch->Reset)
             pin->Descriptor->Dispatch->Reset(pin);

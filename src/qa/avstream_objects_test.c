@@ -5,6 +5,7 @@
  */
 #include "../kernel/ks_avstream_private.h"
 #include "kern.h"
+#include "avstream_video.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -377,7 +378,7 @@ static VOID completePending(NTSTATUS status, ULONG bytes)
     K_Settle();
 }
 
-static VOID begin(VOID)
+static VOID beginWithDescriptor(const KSDEVICE_DESCRIPTOR *descriptor)
 {
     K_Init();
     assert(!AvsReferences && !AvsIrps);
@@ -390,8 +391,10 @@ static VOID begin(VOID)
     device = NULL;
     pending = NULL;
     addStatus = startStatus = filterStatus = pinStatus = formatStatus = closeStatus = pinCloseStatus = STATUS_SUCCESS;
-    assert(KsInitializeDriver(driver, NULL, &deviceDescriptor) == STATUS_SUCCESS);
+    assert(KsInitializeDriver(driver, NULL, descriptor) == STATUS_SUCCESS);
 }
+
+static VOID begin(VOID) { beginWithDescriptor(&deviceDescriptor); }
 
 static VOID attach(VOID)
 {
@@ -1223,6 +1226,7 @@ static VOID streamPointers(VOID)
     *(PULONG)clone->Context = 71;
     assert(KsStreamPointerAdvanceOffsets(leading, 0, 4, FALSE) == STATUS_SUCCESS);
     assert(leading->OffsetOut.Count == 9 && leading->OffsetOut.Remaining == 5);
+    assert(KsStreamPointerGetIrp(leading, &atFirst, &atLast) == irp && atFirst && !atLast);
     assert(clone->OffsetOut.Remaining == 9);
     assert(KsPinGetAvailableByteCount(live, NULL, &out) == STATUS_SUCCESS && out == 16);
     assert(KsStreamPointerAdvanceOffsets(leading, 0, 5, FALSE) == STATUS_SUCCESS);
@@ -1230,13 +1234,20 @@ static VOID streamPointers(VOID)
     assert(!leading->OffsetOut.Remaining);
     assert(KsStreamPointerAdvanceOffsets(leading, 0, 0, FALSE) == STATUS_SUCCESS);
     assert(leading->OffsetOut.Remaining == 11);
-    KsStreamPointerAdvanceOffsetsAndUnlock(leading, 0, 11, FALSE);
+    KsStreamPointerAdvanceOffsetsAndUnlock(leading, 0, 3, FALSE);
+    leading = KsPinGetLeadingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED);
+    assert(leading && KsStreamPointerGetIrp(leading, NULL, NULL) == later);
+    assert(leading->OffsetOut.Remaining == 8);
+    KsStreamPointerAdvanceOffsetsAndUnlock(leading, 0, 8, FALSE);
     assert(!KsPinGetLeadingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED));
     trailing = KsPinGetTrailingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED);
     assert(trailing && KsStreamPointerGetIrp(trailing, NULL, NULL) == irp);
+    assert(KsStreamPointerAdvanceOffsets(trailing, 0, 1, TRUE) == STATUS_SUCCESS);
+    assert(KsStreamPointerGetIrp(trailing, &atFirst, &atLast) == irp && !atFirst && atLast);
     assert(KsStreamPointerAdvanceOffsets(trailing, 0, 0, TRUE) == STATUS_SUCCESS);
-    assert(KsStreamPointerAdvanceOffsets(trailing, 0, 0, TRUE) == STATUS_SUCCESS);
-    KsStreamPointerUnlock(trailing, TRUE);
+    assert(KsStreamPointerGetIrp(trailing, NULL, NULL) == later);
+    KsStreamPointerAdvanceOffsetsAndUnlock(trailing, 0, 1, TRUE);
+    assert(!KsPinGetTrailingEdgeStreamPointer(live, KSSTREAM_POINTER_STATE_LOCKED));
     K_Settle();
     assert(!irp->Completed && !later->Completed);
     KsStreamPointerDelete(clone);
@@ -1268,9 +1279,29 @@ static VOID streamPointers(VOID)
     end();
 }
 
+static VOID NTAPI attemptVideo(PKSPIN pin)
+{
+    AVS_VIDEO *video = pin->Context;
+    ULONG calls = video->Calls;
+    assert(WkAvsObject(pin)->Processing.Owner != K_ThreadCurrent());
+    KsPinAcquireProcessingMutex(pin);
+    KsPinReleaseProcessingMutex(pin);
+    KsPinAttemptProcessing(pin, FALSE);
+    assert(video->Calls == calls);
+}
+
+static NTSTATUS NTAPI setVideoState(PKSPIN pin, KSSTATE next, KSSTATE old)
+{
+    (void)old;
+    if (next == KSSTATE_RUN) attemptVideo(pin);
+    return STATUS_SUCCESS;
+}
+
 static VOID countedVideo(VOID)
 {
-    const KSPIN_DISPATCH callbacks = {.Process = WkAvsVideoProcess};
+    const KSPIN_DISPATCH callbacks = {
+        .Process = WkAvsVideoProcess, .Reset = attemptVideo, .SetDeviceState = setVideoState
+    };
     KSPIN_DESCRIPTOR_EX desc = pins[0];
     FILE_OBJECT filter, pin;
     WCHAR path[128];
@@ -1282,6 +1313,10 @@ static VOID countedVideo(VOID)
     };
     PIRP read;
     PKSPIN live;
+    KSRESET reset = KSRESET_BEGIN;
+    KSSTREAM_HEADER shortFrame = {
+        .Size = sizeof(shortFrame), .Data = samples[0], .FrameExtent = AVS_VIDEO_BYTES - 1
+    };
     unsigned frame, i;
     desc.Dispatch = &callbacks;
     desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY | KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING |
@@ -1295,11 +1330,12 @@ static VOID countedVideo(VOID)
     read = streamIo(&pin, FALSE, headers, sizeof(headers), UserMode);
     setState(&pin, KSSTATE_PAUSE);
     KsPinAttemptProcessing(live, FALSE);
-    assert(!video.Calls);
-    setState(&pin, KSSTATE_RUN);
     K_Settle();
     assert(!video.Calls);
     KsPinGetAndGate(live)->Count = 0;
+    setState(&pin, KSSTATE_RUN);
+    K_Settle();
+    assert(!video.Calls);
     KsPinAttemptProcessing(live, TRUE);
     K_Settle();
     assert(!video.Calls && !read->Completed);
@@ -1319,6 +1355,17 @@ static VOID countedVideo(VOID)
                headers[frame].Duration == 333333 && (headers[frame].OptionsFlags & flags) == flags);
         for (i = 0; i < AVS_VIDEO_BYTES; ++i) assert(samples[frame][i] == frame + 1 + i);
     }
+    expect(ioctl(&pin, IOCTL_KS_RESET_STATE, &reset, sizeof(reset), NULL, 0, KernelMode),
+           STATUS_SUCCESS, 0);
+    read = streamIo(&pin, FALSE, &shortFrame, sizeof(shortFrame), UserMode);
+    K_Settle();
+    assert(!read->Completed && video.Calls == 2);
+    reset = KSRESET_END;
+    expect(ioctl(&pin, IOCTL_KS_RESET_STATE, &reset, sizeof(reset), NULL, 0, KernelMode),
+           STATUS_SUCCESS, 0);
+    K_Settle();
+    expect(read, STATUS_BUFFER_TOO_SMALL, 0);
+    assert(video.Calls == 3 && video.Frames == 2 && !K_MdlLive());
     read = streamIo(&pin, FALSE, headers, sizeof(headers), KernelMode);
     setState(&pin, KSSTATE_STOP);
     K_Settle();
@@ -1354,9 +1401,25 @@ static NTSTATUS NTAPI processFilter(PKSFILTER filter, PKSPROCESSPIN_INDEXENTRY i
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS NTAPI setFilterPinState(PKSPIN pin, KSSTATE next, KSSTATE old)
+{
+    PKSFILTER filter = KsPinGetParentFilter(pin);
+    ULONG calls = filterRuns;
+    (void)old;
+    if (next == KSSTATE_RUN) {
+        assert(WkAvsObject(filter)->Processing.Owner != K_ThreadCurrent());
+        KsFilterAcquireProcessingMutex(filter);
+        KsFilterReleaseProcessingMutex(filter);
+        KsFilterAttemptProcessing(filter, FALSE);
+        assert(filterRuns == calls);
+    }
+    return STATUS_SUCCESS;
+}
+
 static VOID filterStreaming(VOID)
 {
     const KSFILTER_DISPATCH callbacks = {.Process = processFilter};
+    const KSPIN_DISPATCH pinCallbacks = {.SetDeviceState = setFilterPinState};
     KSPIN_DESCRIPTOR_EX desc[3] = {pins[0], pins[0], pins[0]};
     KSFILTER_DESCRIPTOR filterDesc = filterDescriptor;
     const KSFILTER_DESCRIPTOR *list[] = {&filterDesc};
@@ -1368,13 +1431,16 @@ static VOID filterStreaming(VOID)
                              .DataUsed = 3, .OptionsFlags = KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM};
     KSSTREAM_HEADER output = {.Size = sizeof(output), .Data = target, .FrameExtent = sizeof(target)};
     PIRP read, write;
+    PKSSTREAM_POINTER leading, trailing, clone;
     LONG in, out;
     ULONG i;
     desc[0].PinDescriptor.DataFlow = KSPIN_DATAFLOW_IN;
     desc[0].InstancesNecessary = desc[1].InstancesNecessary = 1;
-    desc[1].Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
+    desc[1].Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY | KSPIN_FLAG_DISTINCT_TRAILING_EDGE |
+                    KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
     desc[2].Flags = KSPIN_FLAG_FRAMES_NOT_REQUIRED_FOR_PROCESSING;
-    for (i = 0; i < 3; ++i) desc[i].Dispatch = NULL;
+    desc[0].Dispatch = desc[2].Dispatch = NULL;
+    desc[1].Dispatch = &pinCallbacks;
     filterDesc.Dispatch = &callbacks;
     filterDesc.PinDescriptorsCount = 3;
     filterDesc.PinDescriptors = desc;
@@ -1399,30 +1465,31 @@ static VOID filterStreaming(VOID)
     K_Settle();
     assert(filterRuns == 1 && !read->Completed && !write->Completed);
     assert(KsPinGetAvailableByteCount(pin[0].FsContext, &in, &out) == STATUS_SUCCESS && in == 3 && !out);
+    leading = KsPinGetLeadingEdgeStreamPointer(pin[1].FsContext, KSSTREAM_POINTER_STATE_LOCKED);
+    assert(leading && KsStreamPointerClone(leading, NULL, 0, &clone) == STATUS_SUCCESS);
+    KsStreamPointerUnlock(leading, FALSE);
+    assert(KsPinGetAvailableByteCount(pin[1].FsContext, &in, &out) == STATUS_SUCCESS && !in && out == 8);
     invalidProcessBytes = FALSE;
     KsFilterAcquireProcessingMutex(filter.FsContext);
     KsFilterAttemptProcessing(filter.FsContext, TRUE);
     KsFilterReleaseProcessingMutex(filter.FsContext);
     K_Settle();
     expect(write, STATUS_SUCCESS, 3);
+    assert(!read->Completed && clone->OffsetOut.Remaining == 8);
+    assert(KsPinGetAvailableByteCount(pin[1].FsContext, &in, &out) == STATUS_SUCCESS && !in && !out);
+    trailing = KsPinGetTrailingEdgeStreamPointer(pin[1].FsContext, KSSTREAM_POINTER_STATE_LOCKED);
+    assert(trailing && KsStreamPointerGetIrp(trailing, NULL, NULL) == read);
+    KsStreamPointerUnlock(trailing, TRUE);
+    K_Settle();
+    assert(!read->Completed);
+    KsStreamPointerDelete(clone);
+    K_Settle();
     expect(read, STATUS_SUCCESS, sizeof(output));
     assert(filterRuns == 2 && output.DataUsed == 3 && !memcmp(source, target, 3) && !K_MdlLive());
     for (i = 0; i < 3; ++i) expect(send(IRP_MJ_CLOSE, 0, &pin[i]), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
-
-typedef struct {
-    NTSTATUS (NTAPI *Query)(PIKSREFERENCECLOCK, const GUID *, PVOID *);
-    ULONG (NTAPI *AddRef)(PIKSREFERENCECLOCK);
-    ULONG (NTAPI *Release)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *Time)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *Physical)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *Correlated)(PIKSREFERENCECLOCK, PLONGLONG);
-    LONGLONG (NTAPI *CorrelatedPhysical)(PIKSREFERENCECLOCK, PLONGLONG);
-    NTSTATUS (NTAPI *Resolution)(PIKSREFERENCECLOCK, PKSRESOLUTION);
-    NTSTATUS (NTAPI *State)(PIKSREFERENCECLOCK, PKSSTATE);
-} TEST_CLOCK;
 
 static VOID relativeFile(PFILE_OBJECT file, PFILE_OBJECT pin, WCHAR *path,
                          PCWSTR prefix, const VOID *data, ULONG bytes)
@@ -1454,7 +1521,6 @@ static VOID clockAndDiscontinuity(VOID)
     KSSTATE state;
     HANDLE handle = &clock;
     PIKSREFERENCECLOCK reference;
-    const TEST_CLOCK *vtable;
     LONGLONG time;
     KSSTREAM_HEADER sample = {.Size = sizeof(sample)};
     PKSSTREAM_POINTER pointer;
@@ -1478,11 +1544,10 @@ static VOID clockAndDiscontinuity(VOID)
     expect(ioctl(&pin, IOCTL_KS_PROPERTY, &master, sizeof(master), &handle, sizeof(handle), KernelMode),
            STATUS_SUCCESS, 0);
     assert(KsPinGetReferenceClockInterface(pin.FsContext, &reference) == STATUS_SUCCESS);
-    memcpy(&vtable, reference, sizeof(vtable));
 
     setState(&pin, KSSTATE_RUN);
     K_Advance(1000);
-    assert(vtable->Correlated(reference, &time) == 10000 && time == 10010000);
+    assert(reference->lpVtbl->GetCorrelatedTime(reference, &time) == 10000 && time == 10010000);
     setState(&pin, KSSTATE_PAUSE);
     KeInitializeEvent(&signal, NotificationEvent, FALSE);
     mark.EventData.NotificationType = KSEVENTF_EVENT_OBJECT;
@@ -1491,8 +1556,8 @@ static VOID clockAndDiscontinuity(VOID)
     expect(ioctl(&clock, IOCTL_KS_ENABLE_EVENT, &eventId, sizeof(eventId), &mark, sizeof(mark), KernelMode),
            STATUS_SUCCESS, 0);
     K_Advance(5000);
-    assert(vtable->Time(reference) == 10000 && vtable->Physical(reference) == 60000 && !signal.State);
-    assert(vtable->State(reference, &state) == STATUS_SUCCESS && state == KSSTATE_PAUSE);
+    assert(reference->lpVtbl->GetTime(reference) == 10000 && reference->lpVtbl->GetPhysicalTime(reference) == 60000 && !signal.State);
+    assert(reference->lpVtbl->GetState(reference, &state) == STATUS_SUCCESS && state == KSSTATE_PAUSE);
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     pointer = KsPinGetLeadingEdgeStreamPointer(pin.FsContext, KSSTREAM_POINTER_STATE_LOCKED);
     assert(pointer);
@@ -1503,7 +1568,7 @@ static VOID clockAndDiscontinuity(VOID)
 
     setState(&pin, KSSTATE_RUN);
     K_Advance(1000);
-    assert(vtable->Time(reference) == 20000 && signal.State);
+    assert(reference->lpVtbl->GetTime(reference) == 20000 && signal.State);
     sample.OptionsFlags = 0;
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     pointer = KsPinGetLeadingEdgeStreamPointer(pin.FsContext, KSSTREAM_POINTER_STATE_LOCKED);
@@ -1513,14 +1578,14 @@ static VOID clockAndDiscontinuity(VOID)
     expect(irp, STATUS_SUCCESS, sizeof(sample));
     assert(sample.OptionsFlags == KSSTREAM_HEADER_OPTIONSF_TIMEVALID && sample.PresentationTime.Time == 20000);
     setState(&pin, KSSTATE_STOP);
-    assert(!vtable->Time(reference));
+    assert(!reference->lpVtbl->GetTime(reference));
     handle = NULL;
     expect(ioctl(&pin, IOCTL_KS_PROPERTY, &master, sizeof(master), &handle, sizeof(handle), KernelMode),
            STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &clock), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
-    assert(vtable->State(reference, &state) == STATUS_DEVICE_NOT_READY);
-    assert(vtable->Release(reference) == 0);
+    assert(reference->lpVtbl->GetState(reference, &state) == STATUS_DEVICE_NOT_READY);
+    assert(reference->lpVtbl->Release(reference) == 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
@@ -1584,12 +1649,12 @@ static VOID allocatorFraming(VOID)
     setupFilter(&filter, L"GLOBAL");
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
     assert(KsFilterCreatePinFactory(filter.FsContext, &desc, &id) == STATUS_SUCCESS);
-    setupPinId(&pin, &filter, path, id);
+    setupPinTo(&pin, &filter, path, id, NULL, &range);
     expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_NOT_SUPPORTED, 0);
     desc.Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
     framing.FramingItem[0].MemoryType = (GUID){.Data1 = 0x45535641};
     assert(KsFilterCreatePinFactory(filter.FsContext, &desc, &id) == STATUS_SUCCESS);
-    setupPinId(&pin, &filter, path, id);
+    setupPinTo(&pin, &filter, path, id, NULL, &range);
     expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_NOT_SUPPORTED, 0);
     framing.FramingItem[0].MemoryType = memory;
     for (custom = 0; custom < 2; ++custom) {
@@ -1652,6 +1717,100 @@ static VOID allocatorFraming(VOID)
     end();
 }
 
+static VOID streamQueueLimits(VOID)
+{
+    static UCHAR data[3][12 * 1024 * 1024];
+    KSSTREAM_HEADER frames[2][32] = {0};
+    KSSTREAM_HEADER large[] = {
+        {.Size = sizeof(large[0]), .Data = data[0], .FrameExtent = sizeof(data[0])},
+        {.Size = sizeof(large[0]), .Data = data[1], .FrameExtent = sizeof(data[1])},
+        {.Size = sizeof(large[0]), .Data = data[2], .FrameExtent = sizeof(data[2])}
+    };
+    KSSTREAM_HEADER empty = {.Size = sizeof(empty)};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    PIRP first, second, extra;
+    ULONG i;
+
+    desc.Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, path, &desc);
+    for (i = 0; i < 32; ++i) frames[0][i] = frames[1][i] = empty;
+    first = streamIo(&pin, FALSE, frames[0], sizeof(frames[0]), KernelMode);
+    second = streamIo(&pin, FALSE, frames[1], sizeof(frames[1]), KernelMode);
+    assert(!first->Completed && !second->Completed);
+    expect(streamIo(&pin, FALSE, &empty, sizeof(empty), KernelMode), STATUS_INSUFFICIENT_RESOURCES, 0);
+    K_CancelIrp(first);
+    K_Settle();
+    expect(first, STATUS_CANCELLED, 0);
+    extra = streamIo(&pin, FALSE, &empty, sizeof(empty), KernelMode);
+    assert(!extra->Completed);
+    K_CancelIrp(second);
+    K_CancelIrp(extra);
+    K_Settle();
+    expect(second, STATUS_CANCELLED, 0);
+    expect(extra, STATUS_CANCELLED, 0);
+
+    first = streamIo(&pin, FALSE, &large[0], sizeof(large[0]), KernelMode);
+    second = streamIo(&pin, FALSE, &large[1], sizeof(large[1]), KernelMode);
+    assert(!first->Completed && !second->Completed);
+    expect(streamIo(&pin, FALSE, &large[2], sizeof(large[2]), KernelMode), STATUS_INSUFFICIENT_RESOURCES, 0);
+    K_CancelIrp(first);
+    K_Settle();
+    expect(first, STATUS_CANCELLED, 0);
+    extra = streamIo(&pin, FALSE, &large[2], sizeof(large[2]), KernelMode);
+    assert(!extra->Completed);
+    K_CancelIrp(second);
+    K_CancelIrp(extra);
+    K_Settle();
+    expect(second, STATUS_CANCELLED, 0);
+    expect(extra, STATUS_CANCELLED, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID allocatorLimits(VOID)
+{
+    const GUID allocator = {STATIC_KSMETHODSETID_StreamAllocator};
+    KSIDENTIFIER method = {.Set = allocator, .Id = KSMETHOD_STREAMALLOCATOR_ALLOC, .Flags = KSMETHOD_TYPE_SEND};
+    KSALLOCATOR_FRAMING create = {.OptionsFlags = KSALLOCATOR_OPTIONF_SYSTEM_MEMORY, .PoolType = NonPagedPool};
+    FILE_OBJECT filter, pin, alloc[2];
+    WCHAR path[128], allocPath[2][128];
+    ULONG cap, i, j, count;
+    PVOID frame;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, path);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    for (cap = 0; cap < 2; ++cap) {
+        /* Each file remains below its own frame limit at global rejection. */
+        create.FrameSize = cap ? 16 * 1024 * 1024 : 16;
+        create.Frames = cap ? 2 : 33;
+        count = cap ? 1 : 32;
+        for (i = 0; i < 2; ++i) {
+            relativeFile(&alloc[i], &pin, allocPath[i], KSSTRING_Allocator L"\\", &create, sizeof(create));
+            expect(send(IRP_MJ_CREATE, 0, &alloc[i]), STATUS_SUCCESS, 0);
+            for (j = 0; j < count; ++j)
+                expect(ioctl(&alloc[i], IOCTL_KS_METHOD, &method, sizeof(method), &frame, sizeof(frame), KernelMode),
+                       STATUS_SUCCESS, sizeof(frame));
+        }
+        expect(ioctl(&alloc[1], IOCTL_KS_METHOD, &method, sizeof(method), &frame, sizeof(frame), KernelMode),
+               STATUS_INSUFFICIENT_RESOURCES, 0);
+        expect(send(IRP_MJ_CLOSE, 0, &alloc[0]), STATUS_SUCCESS, 0);
+        expect(ioctl(&alloc[1], IOCTL_KS_METHOD, &method, sizeof(method), &frame, sizeof(frame), KernelMode),
+               STATUS_SUCCESS, sizeof(frame));
+        expect(send(IRP_MJ_CLOSE, 0, &alloc[1]), STATUS_SUCCESS, 0);
+    }
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 static ULONG clockSets, clockCancels;
 
 static BOOLEAN NTAPI setClockTimer(PKSPIN pin, PKTIMER timer, LARGE_INTEGER due, PKDPC dpc)
@@ -1695,7 +1854,6 @@ static VOID customClock(VOID)
     KEVENT signal;
     KSEVENT_TIME_INTERVAL interval = {0};
     PIKSREFERENCECLOCK reference;
-    const TEST_CLOCK *vtable;
     KSRESOLUTION resolution;
     LONGLONG time;
     callbacks.Clock = &clockOps;
@@ -1706,8 +1864,7 @@ static VOID customClock(VOID)
     expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
     openEditedPin(&filter, &pin, path, &desc);
     assert(KsPinGetReferenceClockInterface(pin.FsContext, &reference) == STATUS_SUCCESS);
-    memcpy(&vtable, reference, sizeof(vtable));
-    assert(vtable->Resolution(reference, &resolution) == STATUS_SUCCESS);
+    assert(reference->lpVtbl->GetResolution(reference, &resolution) == STATUS_SUCCESS);
     assert(resolution.Granularity == 20 && resolution.Error == 30);
     setState(&pin, KSSTATE_RUN);
     relativeFile(&clock, &pin, clockPath, KSSTRING_Clock L"\\", &create, sizeof(create));
@@ -1721,13 +1878,13 @@ static VOID customClock(VOID)
            STATUS_SUCCESS, 0);
     K_Advance(1000);
     assert(signal.State && clockSets == 2);
-    assert(vtable->Correlated(reference, &time) == 5000 && time == 10010000);
+    assert(reference->lpVtbl->GetCorrelatedTime(reference, &time) == 5000 && time == 10010000);
     KeClearEvent(&signal);
     K_Advance(1000);
     assert(signal.State && clockSets == 3);
     expect(send(IRP_MJ_CLOSE, 0, &clock), STATUS_SUCCESS, 0);
     assert(clockCancels == 1);
-    assert(vtable->Release(reference) == 0);
+    assert(reference->lpVtbl->Release(reference) == 0);
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
@@ -1751,6 +1908,8 @@ int main(void)
     clockAndDiscontinuity();
     customClock();
     allocatorFraming();
+    streamQueueLimits();
+    allocatorLimits();
     puts("avstream_objects_test: stream pointers, frame dispatch, filter selection, clocks and framing passed");
     puts("avstream_objects_test: lifetimes, callbacks, descriptors, formats, controls, events and workers passed");
     return 0;
