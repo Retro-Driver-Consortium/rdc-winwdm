@@ -1,0 +1,22 @@
+REGEDIT4
+
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Bind the QEMU PCI test device at 00:05.0 on the disposable 1.4-R guest.
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\USB\0000]
+"DriverDesc"="WKNOTIFY hosted by WINWDM"
+"DevLoader"="*WDMKIT"
+"NTMPDriver"="WKNOTIFY.SYS"
+
+[HKEY_LOCAL_MACHINE\Enum\PCI\VEN_1B36&DEV_0005\BUS_00&DEV_05&FUNC_00]
+"Class"="USB"
+"Driver"="USB\\0000"
+"DeviceDesc"="QEMU PCI test device"
+"Mfg"="QEMU"
+"HardwareID"="PCI\\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00,PCI\\VEN_1B36&DEV_0005"
+"CompatibleIDs"="PCI\\VEN_1B36&DEV_0005&REV_00,PCI\\VEN_1B36&DEV_0005,PCI\\VEN_1B36"
+"ConfigFlags"=hex:00,00,00,00
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WDMKIT]
+"StaticVxD"="C:\\WINDOWS\\WINWDM\\WINWDM.386"

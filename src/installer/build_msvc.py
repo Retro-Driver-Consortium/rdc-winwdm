@@ -21,6 +21,8 @@ GROUP is one of:
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
               group's memory object first
+    rel1probes  WKNOTIFY.SYS, WKSTOP.SYS, WKSHARE.SYS, WKCLASS.SYS,
+                WKUSBD.SYS and WKMISS.SYS, the hosted release 1 probes
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, and the exception
               frame of host/hstrlock.asm, by qa/strlock_w32.c, each built as a
@@ -64,8 +66,12 @@ GROUP is one of:
               RUN-*.TXT files copied from their tracked paths, all into the same
               folder as the images
 
-With no GROUP the whole build runs: every group, in the order above with
-w32 last.
+    info-probe  QAINFO.EXE, the instrumented Info for the 0.10-R target
+                reading, built separately with Open Watcom 2
+
+With no GROUP the whole build runs: nt, class, host, tests, rel1probes,
+selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32 and w120.
+Run wkwltest, wkwltest51 and info-probe explicitly for their QA readings.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -102,7 +108,8 @@ from kits import tools_kit, tools_file  # noqa: E402
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
 ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32', 'w120', 'ndis51vxd']
-WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'ndis51vxd', 'wpavxd', 'w32', 'w120']
+WHOLE = ['nt', 'class', 'host', 'tests', 'rel1probes', 'selftest', 'vmm', 'wkw120vxd',
+         'ndis', 'ndis51vxd', 'wpavxd', 'w32', 'w120']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -622,6 +629,26 @@ class Build:
         self.link_def('WKLVLIB.SYS', o['WKLVLIB'], lib('ntoskrnl.lib'), [('WkLevelAsk@0', '_WkLevelAsk@0')])
         self.link_def('WKLIBT.SYS', o['WKLIBT'], lib('ntoskrnl.lib'),
                       [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue'), ('WkltPoke', 'WkltPoke')])
+
+    def group_rel1probes(self):
+        """Hosted test images for release 1 readings 1.4-R, 1.6-R and 4.6-R."""
+        nt = os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib')
+        probes = [('WKSHARE', []), ('WKCLASS', ['-DWK_PROBE_CLASS']),
+                  ('WKUSBD', ['-DWK_PROBE_USBD']), ('WKMISS', ['-DWK_PROBE_MISSING']),
+                  ('WKSTOP', ['-DWK_PROBE_STOP'])]
+        objs = {
+            name: self.cc(name.lower(), 'qa/rel1_host_probe.c', self.ddk(flags))
+            for name, flags in probes
+        }
+        objs['WKNOTIFY'] = self.cc('wknotify', 'qa/target_notify_drv.c', self.ddk())
+        self.check_compiled()
+        usbd = self.import_lib('rel1-usbd', 'USBD.SYS',
+                               ['USBD_CalculateUsbBandwidth@12', 'USBD_Debug_LogEntry@16'],
+                               undecorate=True)
+        absent = self.import_lib('rel1-absent', 'WKABSENT.SYS', ['WkMissingProbe'])
+        dependencies = {'WKUSBD': [usbd], 'WKMISS': [absent]}
+        for name, obj in objs.items():
+            self.link(name + '.SYS', [obj], [nt] + dependencies.get(name, []))
 
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
@@ -1485,36 +1512,40 @@ def main(argv):
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',
-                                                 'w120', 'wkwltest', 'wkwltest51', 'ndis51vxd'])
+                                                 'w120', 'wkwltest', 'wkwltest51', 'ndis51vxd',
+                                                 'rel1probes', 'info-probe'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
+    if 'info-probe' in args.groups and args.groups != ['info-probe']:
+        p.error('run info-probe separately')
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
     need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc, WK_MSVC6 or tools/MSVC600'),
             (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk, WK_W2KDDK or tools/ntddk'),
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
-    if args.groups == ['w32']:
+    if args.groups in (['w32'], ['info-probe']):
         need = []
-    elif set(args.groups) <= {'wkwltest', 'wkwltest51'}:
-        need = need[:2]  # Both test images link only 2000 DDK libraries.
-    if 'w32' in args.groups and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
+    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'rel1probes'}:
+        need = need[:2]  # These test images link only 2000 DDK libraries.
+    if {'w32', 'info-probe'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
         print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)
         return 1
     for root, probe, how in need:
         if not root or not os.path.isfile(os.path.join(root, probe)):
             print('build_msvc: no %s under %r (%s)' % (probe, root, how))
             return 1
-    if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
+    if set(args.groups) & (set(ASSEMBLING) | {'info-probe'}) and not (args.nasm and os.path.isfile(args.nasm)):
         print('build_msvc: no NASM at %r (--nasm, WK_NASM or tools/nasm/nasm.exe)' % args.nasm)
         return 1
-    if args.groups == ['w32']:
+    if args.groups in (['w32'], ['info-probe']):
         # Open Watcom only: no MSVC state to set up.
         import build_w32
         w = build_w32.W32(args.src, args.out, args.watcom, args.nasm)
-        for path in w.all() + w.copies():
+        paths = [w.info_probe()] if args.groups == ['info-probe'] else w.all() + w.copies()
+        for path in paths:
             print('build_msvc: wrote %s' % path)
-        print('build_msvc: w32 done')
+        print('build_msvc: %s done' % args.groups[0])
         return 0
     b = Build(args)
     for g in args.groups:

@@ -1,0 +1,21 @@
+# wknotify.sys.allow: release 1 guest QA only (scripts/check-imports.py).
+
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoRegisterPlugPlayNotification
+ntoskrnl.exe!IoReportTargetDeviceChange
+ntoskrnl.exe!IoUnregisterPlugPlayNotification
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!ObfReferenceObject
+ntoskrnl.exe!PoCallDriver
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!memset

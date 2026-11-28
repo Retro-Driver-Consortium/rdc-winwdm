@@ -420,30 +420,43 @@ static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
     char driver[100];
     unsigned long bytes = sizeof(driver);
     ULONG i, separators = 0;
-    if (!node->Devnode) return FALSE;
-    if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS) {
+    WK_CONFIGRET result;
+    if (!node->Devnode) {
+        plog("%s: software key: no devnode", node->DeviceId);
+        return FALSE;
+    }
+    result = WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE);
+    if (result == WK_CR_SUCCESS) {
         key[size - 1] = 0;
         return TRUE;
     }
+    plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)result);
     if (!WkTree->DeviceFilters) return FALSE;
-    if (WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
-            WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+    driver[0] = 0;
+    result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
+        WK_CM_REGISTRY_HARDWARE);
+    if (result != WK_CR_SUCCESS) {
+        plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
         return FALSE;
+    }
     driver[sizeof(driver) - 1] = 0;
     /* <class>\<instance>: one separator, neither part empty. */
     for (i = 0; driver[i]; ++i) {
         if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
                 (driver[i] == '.' && driver[i + 1] == '.'))
-            return FALSE;
+            goto form;
         if (driver[i] == '\\') {
-            if (!i || separators++ || !driver[i + 1]) return FALSE;
+            if (!i || separators++ || !driver[i + 1]) goto form;
         }
     }
-    if (!separators) return FALSE;
+    if (!separators) goto form;
     key[0] = 0;
     append(key, size, "System\\CurrentControlSet\\Services\\Class\\");
     append(key, size, driver);
     return TRUE;
+form:
+    plog("%s: software key: Driver value \"%s\" is not <class>\\<instance>", node->DeviceId, driver);
+    return FALSE;
 }
 
 static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
@@ -2617,7 +2630,10 @@ static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, AC
     *handle = NULL;
     if (!node || !node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
     if (type & PLUGPLAY_REGKEY_DRIVER) {
-        if (!softwareKey(node, key, sizeof(key))) return STATUS_INVALID_DEVICE_REQUEST;
+        if (!softwareKey(node, key, sizeof(key))) {
+            plog("%s: IoOpenDeviceRegistryKey(driver) has no software key", node->DeviceId);
+            return STATUS_INVALID_DEVICE_REQUEST;
+        }
     } else if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
         return STATUS_INVALID_DEVICE_REQUEST;
     key[sizeof(key) - 1] = 0;

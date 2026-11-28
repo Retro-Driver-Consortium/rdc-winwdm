@@ -6,6 +6,11 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Roadmap:** tasks 3.6 and 3.6-R, required for the Win32 portions of 5.3-R and 5.5-R. This record owns the one Windows 95 protocol used by both the STREAM.SYS client in [0033](0033-stream-class-library.md), sections 7 and 8, and AVSTEST in [0050](0050-avstream.md), section 5. It amends [0029](0029-vmm-win32-gateway.md) as specified in sections 2 through 5.
 
+The video operations are implemented in the QA `WINWDM.386` image.
+Release images refuse them pending enablement under roadmap question 323.
+The [gateway test record](../testing/gateway-stream-pins.md) records the
+host checks and the guest readings still owed.
+
 ## 1. What changes and what stays
 
 Add one video operation set to WDMKIT for hosted capture filter opens, relative pin opens, a bounded subset of KS properties and capture reads. Extend the gateway, SDK header, Win32 client helper and gateway host and guest tests. Both class providers receive the same standard KS requests through the same transport. The existing interface enumeration, handle and cleanup machinery, and Windows 95 address checks are shared. The existing level 1 wire layout, codes, ordinary control timeout and generic METHOD_NEITHER refusal continue to apply. Kernel callers use the hosted I/O manager directly, and the NT and native WDM clients keep their native KS paths. The transport serves system-memory capture; indirect KS handles, custom allocators, mapped hardware buffers, stream writes, overlapped DIOC, events and arbitrary properties are outside this operation set.

@@ -12,6 +12,38 @@ static const TARGET targets[] = { WK_WDM_TARGETS(WK_ROW) };
 static char kit[MAX_PATH];
 static FILE *logFile;
 
+/* The QA build records the exact string passed to DrawText by Info. */
+static int checkInfo(const char *version)
+{
+    static const char path[]="C:\\WDMQA\\INFO.TXT";
+    char expected[72], actual[72];
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION child;
+    DWORD code=1;
+    BOOL matched=FALSE;
+    FILE *report;
+    DeleteFileA(path);
+    memset(&startup,0,sizeof(startup));
+    startup.cb=sizeof(startup);
+    if (!CreateProcessA("A:\\QAINFO.EXE",NULL,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) return 0;
+    if (WaitForSingleObject(child.hProcess,30000UL)!=WAIT_OBJECT_0) {
+        TerminateProcess(child.hProcess,1);
+    } else if (GetExitCodeProcess(child.hProcess,&code) && !code) {
+        report=fopen(path,"rb");
+        if (report) {
+            size_t bytes=fread(actual,1,sizeof(actual)-1,report);
+            actual[bytes]=0;
+            sprintf(expected,"Active WDM target %s",version);
+            matched=!strcmp(actual,expected);
+            fprintf(logFile,"Info painted: %s\n",actual);
+            fclose(report);
+        }
+    }
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return matched;
+}
+
 static HWND waitForButton(const char *title, const char *caption)
 {
     DWORD start=GetTickCount();
@@ -119,24 +151,104 @@ static int installAndTest(int choice)
     return runDiagnostic(targets[choice].label,name);
 }
 
+/* The NDIS build has a components page before the target page. A second
+ * source folder omits WKNDIS.SYS to exercise the copy rollback. */
+static HWND openNdisSetup(const char *exe, BOOL select)
+{
+    HWND window, box;
+    if (WinExec(exe,SW_SHOW)<=31) return NULL;
+    window=waitForButton("WINWDM Setup","&Next >");
+    if (!window) return NULL;
+    SendMessageA(window,WM_COMMAND,111,0);
+    box=GetDlgItem(window,115);
+    if (!box || !IsWindowVisible(box) || SendMessageA(box,BM_GETCHECK,0,0)!=BST_UNCHECKED)
+        return NULL;
+    if (select) SendMessageA(box,BM_SETCHECK,BST_CHECKED,0);
+    SendMessageA(window,WM_COMMAND,111,0);
+    return waitForButton("WINWDM Setup","&Install");
+}
+
+static int dismissInstallMessage(HWND setup)
+{
+    DWORD start=GetTickCount();
+    do {
+        HWND dialog=FindWindowA("#32770","WINWDM");
+        if (dialog && GetWindow(dialog,GW_OWNER)==setup) {
+            PostMessageA(dialog,WM_COMMAND,IDOK,0);
+            return 1;
+        }
+        Sleep(100);
+    } while (GetTickCount()-start<30000UL);
+    return 0;
+}
+
+static int kitFile(const char *leaf, BOOL present)
+{
+    char path[MAX_PATH];
+    sprintf(path,"%s\\%s",kit,leaf);
+    return (GetFileAttributesA(path)!=(DWORD)-1)==present;
+}
+
+static int checkNdis(BOOL present)
+{
+    char host[MAX_PATH];
+    if (!GetSystemDirectoryA(host,sizeof(host)-25)) return 0;
+    strcat(host,"\\drivers\\WKNDIS.SYS");
+    return (GetFileAttributesA(host)!=(DWORD)-1)==present &&
+        kitFile("NDIS\\OEMSETUP.INF",present) && kitFile("NDIS\\WKNDIS3.SYS",present) &&
+        kitFile("NDIS\\WKNDIS31.SYS",present);
+}
+
+static int ndisCycle(void)
+{
+    int i;
+    for (i=0;i<3;++i) {
+        HWND setup=openNdisSetup(i==2 ? "A:\\FAIL\\SETUP.EXE" : "A:\\NT3\\SETUP.EXE",i!=0);
+        if (!setup) return 0;
+        PostMessageA(setup,WM_COMMAND,111,0);
+        if (i && !dismissInstallMessage(setup)) return 0;
+        if (i==2) {
+            PostMessageA(setup,WM_CLOSE,0,0);
+            if (!kitFile("WINWDM.SYS",FALSE) || !checkNdis(FALSE)) return 0;
+            fputs("PASS forced NDIS copy failure rolled back the NT3 wizard\n",logFile);
+        } else {
+            setup=waitForButton("WINWDM Setup","&Finish");
+            if (!setup || !kitFile("WINWDM.SYS",TRUE) || !checkNdis(i!=0)) return 0;
+            SendMessageA(setup,WM_COMMAND,111,0);
+            if (!removeThroughWizard() || !kitFile("WINWDM.SYS",FALSE) || !checkNdis(FALSE)) return 0;
+            fprintf(logFile,"PASS NDIS %s files and cleanup\n",i ? "on" : "off by default");
+        }
+    }
+    return 1;
+}
+
 int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)
 {
     char marker[MAX_PATH];
-    int i,ok=1;
+    int i,ok=1,info=!lstrcmpiA(args,"/infocycle"),ndis=!lstrcmpiA(args,"/ndis-cycle");
     DWORD length=GetWindowsDirectoryA(kit,sizeof(kit));
     (void)app;(void)previous;(void)show;
     if (!length || length>sizeof(kit)-26) return 2;
     strcat(kit,"\\WINWDM");
     if (!lstrcmpiA(args,"/remove")) return removeThroughWizard() ? 0 : 1;
-    if (lstrcmpiA(args,"/cycle")) return 2;
+    if (!info && !ndis && lstrcmpiA(args,"/cycle")) return 2;
     sprintf(marker,"%s\\KIT.ID",kit);
     if (GetFileAttributesA(marker)!=(DWORD)-1) return 2;
     CreateDirectoryA("C:\\WDMQA",NULL);
+    if (ndis) {
+        logFile=fopen("C:\\WDMQA\\NDISQA.TXT","w");
+        if (!logFile) return 2;
+        ok=ndisCycle();
+        fprintf(logFile,"NDIS wizard cycle %s\n",ok ? "PASS" : "FAIL");
+        fclose(logFile);
+        return ok ? 0 : 1;
+    }
     if (!CopyFileA("A:\\KITCHK.EXE","C:\\WDMQA\\KITCHK.EXE",FALSE)) return 2;
     logFile=fopen("C:\\WDMQA\\TARGETS.TXT","w");
     if (!logFile) return 2;
     for (i=0;ok && i<WK_TARGET_COUNT;++i) {
         ok=installAndTest(i);
+        if (ok && info) ok=checkInfo(targets[i].label);
         if (ok) {
             fputs("Installed kernel matches the selected image. Live PCI diagnostic passed.\n",logFile);
             if (i+1<WK_TARGET_COUNT) ok=removeThroughWizard();

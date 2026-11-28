@@ -37,7 +37,7 @@ W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10
 
 .PHONY: rt rt-check
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
-package: rt
+package: rt build/WKLVREG.EXE
 CHECK_SELFTESTS += installer/check_rt.py
 CHECK_SELFTESTS += installer/check_release.py
 CHECK_TESTS += build/rt_test
@@ -46,7 +46,7 @@ CHECK_TESTS += build/rt_test
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
-    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE
+    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE build/WKLVREG.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -95,7 +95,7 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
 W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
-    STRMTEST AVSTEST
+    STRMTEST AVSTEST WKLVREG
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
@@ -109,6 +109,10 @@ build/UNTEST.EXE: qa/desktop_remove.c | build
 build/PMCHECK.EXE: qa/program_manager_check.c include/wdm_target.h | build
 	$(W32CC) -i=include -fo=build/program_manager_check.obj $<
 	$(W32_WIN) name $@ option map=build/PMCHECK.map file build/program_manager_check.obj library $(RT32)
+
+build/WKLVREG.EXE: qa/level_registry.c | build
+	$(W32CC) $(RT_WARN) -fo=build/level_registry.obj $<
+	$(W32_CON) name $@ option map=build/WKLVREG.map file build/level_registry.obj library $(RT32),advapi32
 
 build/HDALOAD.EXE: qa/wdmhda_load.c | build
 	$(W32CC) -fo=build/wdmhda_load.obj $<

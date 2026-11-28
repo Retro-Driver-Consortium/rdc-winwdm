@@ -111,7 +111,7 @@ HOSTCTL wave install
 HOSTCTL boot
 ```
 
-`HOSTCTL wave install` registers `WDMWAVE.DLL` as a WinMM wave driver, so each render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device. With WINUSB's NT driver (`winusbnt.sys`, a separate package) installed, the host also gives a USB device whose ID a hosted driver's INF lists a USB physical device object and turns its URBs into WINUSB calls; not done are selective suspend, surprise removal of the stack and a fuller KS / AVStream layer. On Windows 95 and 98, `WINWDM.386` has a PE loader for WDM driver images whose first stage is in the test image only. Everything about the host, the commands and the loader: [docs/using/wdm-driver-host.md](docs/using/wdm-driver-host.md).
+`HOSTCTL wave install` registers `WDMWAVE.DLL` as a WinMM wave driver, so each render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device. With WINUSB's NT driver (`winusbnt.sys`, a separate package), the host can give a matching USB device a physical device object, translate its URBs and send surprise removal on disconnect. Controller selective suspend remains outside the bridge's scope. Hosted KS provides AVStream capture services for selected x86 Windows XP minidrivers on NT. `AVSTEST.EXE` uses raw KS on NT. Windows 95 release images refuse WDMKIT video operations. Capture through the NT bridge from a UVC camera such as the Brio 100 requires a WINUSB provider with client interface version 5. The optional WDM supplement provides AVStream bindings for selected drivers on systems with native WDM. On Windows 95 and 98, the stage-1 driver image loader control is available in the test build of WINWDM.386. See [the driver host guide](docs/using/wdm-driver-host.md) and [AVStream capture drivers](docs/using/avstream.md).
 
 ## Known limitations
 
@@ -155,7 +155,7 @@ AGENTS.md       Maintainer and AI agent guide
 
 ## Documentation
 
-Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
+Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [AVStream capture drivers](docs/using/avstream.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
 
 ## AI usage
 
