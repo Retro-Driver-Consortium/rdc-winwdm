@@ -31,13 +31,10 @@ VOID NTAPI KsCompletePendingRequest(PIRP);
 const WH_EXPORT WhKsExports[] = {
     E(KsCreatePin), E(KsValidateConnectRequest), E(KsPinDataIntersection), E(KsPinPropertyHandler),
     E(KsTopologyPropertyHandler), E(KsCompletePendingRequest),
-#define WK_AVS_HOST_2(name) { #name, (PVOID)name },
-#define WK_AVS_HOST_3(name)
-#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) WK_AVS_HOST_##step(name)
+    E(KsPinGetTrailingEdgeStreamPointer), E(KsStreamPointerLock),
+#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) { #name, (PVOID)name },
 #include "../kernel/ks_avstream_exports.inc"
 #undef WK_AVS_EXPORT
-#undef WK_AVS_HOST_3
-#undef WK_AVS_HOST_2
     { NULL, NULL }
 };
 

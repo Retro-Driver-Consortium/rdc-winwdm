@@ -18,6 +18,7 @@ static const KSDEVICE_DESCRIPTOR defaultDevice = { NULL, 0, NULL, KSDEVICE_DESCR
 static const CHAR fileTag = 0;
 static const WCHAR defaultRef[] = L"GLOBAL";
 static const WCHAR clockName[] = KSSTRING_Clock L"\\";
+static const WCHAR allocatorName[] = KSSTRING_Allocator L"\\";
 
 static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp);
 static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp);
@@ -150,6 +151,7 @@ VOID WkAvsDereference(AVS_OBJECT *object)
     WkAvsFree(object->Connect);
     WkAvsFreeRequest(object->CloseReserve);
     if (object->Type == AvsPin) WkAvsFree(object->Public.Pin.ConnectionFormat);
+    if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     for (i = 0; i < object->LinkCount; ++i)
         if (object->Links[i].Buffer) RtlFreeUnicodeString(&object->Links[i]);
     WkAvsFree(object->Links);
@@ -185,6 +187,9 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
         InitializeListHead(&object->BagItems);
     }
     KeInitializeEvent(&object->Idle, NotificationEvent, TRUE);
+    WkAvsInitStreaming(object);
+    WkAvsInitClock(object);
+    InitializeListHead(&object->AllocatorFrames);
     if (parent) WkAvsReference(parent);
     switch (type) {
     case AvsDevice: object->Public.Device.Bag = object; break;
@@ -888,20 +893,27 @@ static BOOLEAN sameName(PUNICODE_STRING name, PCUNICODE_STRING reference)
     return RtlEqualUnicodeString(&input, reference, TRUE);
 }
 
-static BOOLEAN isClockCreate(PUNICODE_STRING name)
+static const UCHAR *relativeCreate(PUNICODE_STRING name, PCWSTR classname, ULONG bytes)
 {
     UNICODE_STRING prefix = *name, expected;
-    KSCLOCK_CREATE create;
-    RtlInitUnicodeString(&expected, clockName);
-    if (!prefix.Buffer || prefix.Length > prefix.MaximumLength || (prefix.Length & 1)) return FALSE;
+    RtlInitUnicodeString(&expected, classname);
+    if (!prefix.Buffer || prefix.Length > prefix.MaximumLength || (prefix.Length & 1)) return NULL;
     if (prefix.Length && prefix.Buffer[0] == L'\\') {
         ++prefix.Buffer;
         prefix.Length -= sizeof(WCHAR);
     }
-    if (prefix.Length != expected.Length + sizeof(create)) return FALSE;
+    if (prefix.Length != expected.Length + bytes) return NULL;
     prefix.Length = expected.Length;
-    if (!RtlEqualUnicodeString(&prefix, &expected, TRUE)) return FALSE;
-    RtlCopyMemory(&create, (const UCHAR *)prefix.Buffer + prefix.Length, sizeof(create));
+    if (!RtlEqualUnicodeString(&prefix, &expected, TRUE)) return NULL;
+    return (const UCHAR *)prefix.Buffer + prefix.Length;
+}
+
+static BOOLEAN isClockCreate(PUNICODE_STRING name)
+{
+    KSCLOCK_CREATE create;
+    const UCHAR *data = relativeCreate(name, clockName, sizeof(create));
+    if (!data) return FALSE;
+    RtlCopyMemory(&create, data, sizeof(create));
     return !create.CreateFlags;
 }
 
@@ -953,6 +965,7 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
             if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
             object->Connected = NT_SUCCESS(status);
         }
+        if (NT_SUCCESS(status)) status = WkAvsPrepareStreaming(object, request->Outer->RequestorMode);
     }
     if (NT_SUCCESS(status)) {
         WkAvsReference(object); /* file ownership */
@@ -960,7 +973,7 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
         request->File->FsContext = object;
         request->File->FsContext2 = (PVOID)&fileTag;
     } else {
-        if (object->Created && object->Type != AvsClock) {
+        if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
             AVS_REQUEST *rollback = object->CloseReserve;
             object->CloseReserve = NULL;
             WkAvsBindRequest(rollback, object, request->Outer, finishRollback);
@@ -1021,7 +1034,7 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
             return STATUS_NO_MATCH;
     }
     live->ConnectionIsExternal = object->Peer && !WkAvsFromFile(object->Peer);
-    return STATUS_SUCCESS;
+    return WkAvsPrepareStreaming(object, irp->RequestorMode);
 }
 
 static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION stack)
@@ -1053,6 +1066,7 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
     AVS_OBJECT *device = referenceDevice(fdo), *object = NULL, *parent;
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     PFILE_OBJECT file = stack->FileObject;
+    const UCHAR *allocator = NULL;
     AVS_REQUEST *request = NULL;
     NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
     if (!device) return WkAvsComplete(irp, STATUS_DELETE_PENDING);
@@ -1064,6 +1078,11 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
         if (parent && parent->Device == device && !parent->Cleaning) {
             if (parent->Type == AvsPin && isClockCreate(&file->FileName)) {
                 object = newObject(AvsClock, parent);
+                status = object ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+            } else if (parent->Type == AvsPin &&
+                       (allocator = relativeCreate(&file->FileName, allocatorName,
+                                                   sizeof(KSALLOCATOR_FRAMING))) != NULL) {
+                object = newObject(AvsAllocator, parent);
                 status = object ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
             } else if (parent->Type == AvsFilter) {
                 object = newObject(AvsPin, parent);
@@ -1108,6 +1127,10 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
                 const KSFILTER_DISPATCH *d = object->Public.Filter.Descriptor->Dispatch;
                 request->Inner->Tail.Overlay.DriverContext[0] = &object->Parent->CreateItem;
                 if (d && d->Create) status = d->Create(&object->Public.Filter, request->Inner);
+            } else if (object->Type == AvsAllocator) {
+                KSALLOCATOR_FRAMING framing;
+                RtlCopyMemory(&framing, allocator, sizeof(framing));
+                status = WkAvsInitializeAllocator(object, &framing, irp->RequestorMode);
             }
         }
         WkAvsUnlock(&filter->Control);
@@ -1124,6 +1147,7 @@ static VOID cleanFile(AVS_OBJECT *object)
     WkAvsLock(&object->Filter->Control);
     object->Cleaning = TRUE;
     WkAvsUnlock(&object->Filter->Control);
+    WkAvsCloseClock(object);
     WkAvsRemoveEvents(object);
     WkAvsCancelRequests(object);
 }
@@ -1194,7 +1218,7 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
         PKSFILTER filter = &object->Public.Filter;
         const KSFILTER_DISPATCH *d = filter->Descriptor->Dispatch;
         if (d && d->Close) status = d->Close(filter, request->Inner);
-    }
+    } else if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     WkAvsUnlock(&object->Filter->Control);
     return WkAvsReturnRequest(request, status);
 }
@@ -1229,9 +1253,16 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
 {
     AVS_OBJECT *object = WkAvsFromIrp(irp);
     AVS_REQUEST *request;
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status;
+    ULONG code;
     (void)fdo;
     if (!object) return WkAvsComplete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    if (stack->MajorFunction != IRP_MJ_DEVICE_CONTROL)
+        return WkAvsComplete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    code = stack->Parameters.DeviceIoControl.IoControlCode;
+    if (code == IOCTL_KS_READ_STREAM || code == IOCTL_KS_WRITE_STREAM)
+        return WkAvsStreamIo(object, irp, (BOOLEAN)(code == IOCTL_KS_WRITE_STREAM));
     request = WkAvsNewRequest(object, irp, WkAvsFinishControl);
     if (!request) return WkAvsComplete(irp, STATUS_INSUFFICIENT_RESOURCES);
     if (!WkAvsAdmit(request)) {
@@ -1240,7 +1271,14 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
     }
     if (!WkAvsArmCancel(request)) return WkAvsReturnRequest(request, STATUS_CANCELLED);
     status = WkAvsCapture(request);
-    if (NT_SUCCESS(status))
+    if (NT_SUCCESS(status)) {
+        AVS_OBJECT *processing = NULL;
+        if (object->Type == AvsPin && (code == IOCTL_KS_RESET_STATE ||
+            (code == IOCTL_KS_PROPERTY && WkAvsStateProperty(request))))
+            processing = WkAvsProcessingOwner(object);
+        if (processing) WkAvsLock(&processing->Processing);
         status = request->Inner->Cancel ? STATUS_CANCELLED : WkAvsAutomation(request);
+        if (processing) WkAvsUnlock(&processing->Processing);
+    }
     return WkAvsReturnRequest(request, status);
 }

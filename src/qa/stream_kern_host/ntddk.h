@@ -18,6 +18,8 @@
 #include <string.h>
 
 #define NTAPI
+#define NTKERNELAPI
+#define FIELD_OFFSET(type, field) offsetof(type, field)
 #define FASTCALL
 #define __stdcall
 #define __cdecl
@@ -50,6 +52,10 @@ typedef union _LARGE_INTEGER {
     struct { ULONG LowPart; LONG HighPart; } u;
     LONGLONG QuadPart;
 } LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS;
+
+ULONG KeQueryTimeIncrement(void);
+VOID KeQuerySystemTime(PLARGE_INTEGER time);
+LARGE_INTEGER RtlExtendedIntegerMultiply(LARGE_INTEGER number, LONG multiplier);
 
 typedef struct _GUID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } GUID;
 #define IsEqualGUID(a, b) (memcmp((a), (b), sizeof(GUID)) == 0)

@@ -378,6 +378,8 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
     else if (code == IOCTL_KS_ENABLE_EVENT) kind = AvsEvent;
     else return STATUS_INVALID_DEVICE_REQUEST;
     if (input < sizeof(*id)) return STATUS_INVALID_BUFFER_SIZE;
+    if (object->Type == AvsAllocator && kind == AvsMethod) return WkAvsAllocatorMethod(request, id);
+    if (object->Type == AvsClock && kind == AvsEvent) return WkAvsClockEvent(request, id);
     op = id->Flags & ~KSPROPERTY_TYPE_TOPOLOGY;
     if (op != KSPROPERTY_TYPE_SETSUPPORT && op != KSPROPERTY_TYPE_BASICSUPPORT &&
         !(kind == AvsProperty && (op == KSPROPERTY_TYPE_GET || op == KSPROPERTY_TYPE_SET)) &&

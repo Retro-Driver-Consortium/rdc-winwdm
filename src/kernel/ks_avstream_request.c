@@ -12,7 +12,7 @@ NTSTATUS WkAvsComplete(PIRP irp, NTSTATUS status)
     return status;
 }
 
-static VOID unmap(PMDL mdl, PVOID mapped)
+VOID WkAvsUnmap(PMDL mdl, PVOID mapped)
 {
     if (!mdl) return;
     if (mapped) MmUnmapLockedPages(mapped, mdl);
@@ -20,8 +20,8 @@ static VOID unmap(PMDL mdl, PVOID mapped)
     IoFreeMdl(mdl);
 }
 
-static NTSTATUS map(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
-                    PMDL *mdl, PVOID *mapped, PVOID *result)
+NTSTATUS WkAvsMap(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
+                  PMDL *mdl, PVOID *mapped, PVOID *result)
 {
 #ifndef WK_AVS_EARLY_NT
     PMDL pages;
@@ -34,6 +34,10 @@ static NTSTATUS map(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPER
     return STATUS_INVALID_USER_BUFFER;
 #else
     if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+#ifndef WK_AVS_TEST
+    if ((ULONG_PTR)address >= 0x7fff0000UL || length > 0x7fff0000UL - (ULONG_PTR)address)
+        return STATUS_INVALID_USER_BUFFER;
+#endif
     pages = IoAllocateMdl(address, length, FALSE, FALSE, NULL);
     if (!pages) return STATUS_INSUFFICIENT_RESOURCES;
     AvsProbePages(pages, mode, operation);
@@ -43,7 +47,7 @@ static NTSTATUS map(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPER
     }
     va = MmMapLockedPages(pages, KernelMode);
     if (!va) {
-        unmap(pages, NULL);
+        WkAvsUnmap(pages, NULL);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     *mdl = pages;
@@ -70,11 +74,11 @@ NTSTATUS WkAvsCapture(AVS_REQUEST *request)
         PVOID mapped = NULL, address;
         request->Input = WkAvsAlloc(input);
         if (!request->Input) return STATUS_INSUFFICIENT_RESOURCES;
-        status = map(outer->Parameters.DeviceIoControl.Type3InputBuffer, input, irp->RequestorMode,
+        status = WkAvsMap(outer->Parameters.DeviceIoControl.Type3InputBuffer, input, irp->RequestorMode,
                      IoReadAccess, &mdl, &mapped, &address);
         if (!NT_SUCCESS(status)) return status;
         RtlCopyMemory(request->Input, address, input);
-        unmap(mdl, mapped);
+        WkAvsUnmap(mdl, mapped);
     }
     if (output) {
         ULONG code = outer->Parameters.DeviceIoControl.IoControlCode;
@@ -85,7 +89,7 @@ NTSTATUS WkAvsCapture(AVS_REQUEST *request)
         }
         request->Output = WkAvsAlloc(output);
         if (!request->Output) return STATUS_INSUFFICIENT_RESOURCES;
-        status = map(irp->UserBuffer, output, irp->RequestorMode, readOnly ? IoReadAccess : IoModifyAccess,
+        status = WkAvsMap(irp->UserBuffer, output, irp->RequestorMode, readOnly ? IoReadAccess : IoModifyAccess,
                      &request->OutMdl, &request->OutMap, &request->OutAddress);
         if (!NT_SUCCESS(status)) return status;
         RtlCopyMemory(request->Output, request->OutAddress, output);
@@ -111,7 +115,8 @@ AVS_REQUEST *WkAvsAllocateRequest(VOID)
 VOID WkAvsFreeRequest(AVS_REQUEST *request)
 {
     if (!request) return;
-    unmap(request->OutMdl, request->OutMap);
+    WkAvsFreeStream(request);
+    WkAvsUnmap(request->OutMdl, request->OutMap);
     WkAvsFree(request->Output);
     WkAvsFree(request->Input);
     IoFreeIrp(request->Inner);
@@ -132,12 +137,15 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 {
     PIRP outer = request->Outer;
     AVS_OBJECT *object = request->Object;
+    BOOLEAN streaming = request->StreamCompleting;
     disarmCancel(request);
     if (request->Finish) status = request->Finish(request, status);
     if (status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
     WkAvsFreeRequest(request);
+    if (status != STATUS_PENDING) WkAvsComplete(outer, status);
+    if (streaming) WkAvsStreamReturned(object);
     WkAvsDereference(object);
-    return status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
+    return status;
 }
 
 static VOID NTAPI finishWork(PVOID context)
@@ -277,7 +285,8 @@ static VOID cancelInner(AVS_REQUEST *request)
 {
     BOOLEAN queue;
     KIRQL old;
-    IoCancelIrp(request->Inner);
+    if (request->Cancel) request->Cancel(request);
+    else IoCancelIrp(request->Inner);
     KeAcquireSpinLock(&request->Lock, &old);
     request->CancelRunning = FALSE;
     queue = ready(request);
@@ -321,7 +330,7 @@ BOOLEAN WkAvsArmCancel(AVS_REQUEST *request)
     return !cancelled;
 }
 
-VOID WkAvsCancelRequests(AVS_OBJECT *object)
+VOID WkAvsCancelRequestsOfType(AVS_OBJECT *object, BOOLEAN streamOnly)
 {
     for (;;) {
         AVS_REQUEST *request = NULL;
@@ -329,10 +338,15 @@ VOID WkAvsCancelRequests(AVS_OBJECT *object)
         WkAvsLock(&object->Filter->Control);
         for (link = object->Requests.Flink; link != &object->Requests; link = link->Flink) {
             AVS_REQUEST *candidate = CONTAINING_RECORD(link, AVS_REQUEST, Link);
-            if (claimCancel(candidate)) { request = candidate; break; }
+            if ((!streamOnly || candidate->Stream) && claimCancel(candidate)) { request = candidate; break; }
         }
         WkAvsUnlock(&object->Filter->Control);
         if (!request) return;
         cancelInner(request);
     }
+}
+
+VOID WkAvsCancelRequests(AVS_OBJECT *object)
+{
+    WkAvsCancelRequestsOfType(object, FALSE);
 }

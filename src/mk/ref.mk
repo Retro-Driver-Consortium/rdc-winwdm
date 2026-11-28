@@ -69,15 +69,15 @@ CHECK_TESTS += build/avstream_bind_test
 CHECK_SELFTESTS += qa/avstream_imports.py
 build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h host/hpure.h host/htree.h \
     kernel/wkpe.h kernel/wkcc.h kernel/wdmmodhook.h kernel/wdmpages.h \
-    kernel/ks_avstream_bind.c kernel/ks_avstream_bind.h kernel/ks_avstream_exports.inc | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< kernel/ks_avstream_bind.c -o $@
+    kernel/ks_avstream_exports.inc | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 # The production AVStream object and dispatch paths over the deterministic
 # stream test kernel, including its fault injection and checked locks.
 AVS_TEST_SOURCES = $(wildcard kernel/ks_avstream_*.c)
-AVS_TEST_SOURCES := $(filter-out kernel/ks_avstream_stubs.c kernel/ks_avstream_bind.c,$(AVS_TEST_SOURCES))
 CHECK_TESTS += build/avstream_objects_test
-build/avstream_objects_test: qa/avstream_objects_test.c qa/avstream_kern.c qa/stream_kern.c $(AVS_TEST_SOURCES) \
+build/avstream_objects_test: qa/avstream_objects_test.c qa/avstream_video.c qa/avstream_video.h \
+    qa/avstream_kern.c qa/stream_kern.c $(AVS_TEST_SOURCES) \
     kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h \
     kernel/ks_avstream_exports.inc kernel/nt_legacy.h \
     qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
