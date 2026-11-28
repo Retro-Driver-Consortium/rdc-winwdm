@@ -33,6 +33,7 @@ Written into <out> (default <src>/build), beside the kernel images:
                                             images from <out> and so is not run (and says so)
                                             when they are not there
     WKBUS.INF WKFILT.INF WKSTRM.INF         copied from src/qa/wkbus.inf, wkfilt.inf and wkstrm.inf
+    WKSCSIT.INF                             copied from src/qa/wkscsit.inf
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
     RUN-NOTIFY.TXT RUN-NOTIFY31.TXT         copied from docs/testing/wdm-110-notify/run-notify.txt, run-notify31.txt
 The run time libraries and their objects are written to <out>/rt, the objects
@@ -82,6 +83,7 @@ W16CHECK_C = ['qa/win16_target_check.c', 'gui/probe.c', 'gui/target.c']
 COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKFILT.INF', 'src/qa/wkfilt.inf'),
           ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
+          ('WKSCSIT.INF', 'src/qa/wkscsit.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]

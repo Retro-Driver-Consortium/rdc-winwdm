@@ -478,6 +478,7 @@ class Build:
         for image, probe in (('WKSADPT', []), ('WKSPCI', ['-DWK_SCSI_PCI']), ('WKSCTRL', ['-DWK_SCSI_CONTROL'])):
             o[image] = [d(image.lower(), 'qa/scsi_registration.c', '-DWK_SCSI_DESCRIPTOR_SIZE=80', '-DWK_SCSI_ADAPT', *probe)]
         o['WKUSBT'] = [d('wkusbt', 'qa/usb_test_drv.c')]
+        o['WKSCSIT'] = [d('wkscsit', 'qa/usb_scsi_drv.c')]
         o['WKBUS'] = [d('wkbus', 'qa/bus_test.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -542,6 +543,7 @@ class Build:
             ('WKSADPT', [winwdm], lib('scsiport.lib')), ('WKSPCI', [winwdm], lib('scsiport.lib')),
             ('WKSCTRL', [winwdm], lib('scsiport.lib')),
             ('WKUSBT', [], lib('ntoskrnl.lib', 'usbd.lib')),
+            ('WKSCSIT', [], lib('ntoskrnl.lib')),
             ('WKBUS', [], lib('ntoskrnl.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
