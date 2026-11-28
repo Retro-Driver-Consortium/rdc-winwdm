@@ -394,6 +394,7 @@ def check_installers(t, fail):
         fail("desktop.nsi: Me does not select the native layer")
     win98 = nsi_block(section, "${ElseIf} ${IsWin98}", "${ElseIfNot}")
     if not has(win98, "StrCmp", "$LevelSystem", '"WIN98SE"', "ndis51_vxd",
+               "StrCmp", "$NdisValue", '"0x500"', "0", "ndis_unavailable",
                "StrCpy", "$0", "$NdisStates", "1",
                "StrCmp", "$0", '"O"', "ndis51_vxd", "ndis_unavailable"):
         fail("desktop.nsi: First Edition must use its reading gate")
@@ -590,8 +591,8 @@ ALTERED = (
     ("the First Edition library is installed on SE and Me", "nsi",
      '    ${If} $LevelSystem == "WIN98"\r\n      File "../build/N51/WKN50F.SYS"',
      '    ${If} $LevelSystem == "WIN98SE"\r\n      File "../build/N51/WKN50F.SYS"'),
-    ("the First Edition path runs routed setup", "nsi",
-     '    StrCmp $LevelSystem "WIN98" ndis_installed\r\n', ""),
+    ("the First Edition payload installs at the native default", "nsi",
+     'StrCmp $NdisValue "0x500" 0 ndis_unavailable', ""),
     ("the First Edition library is left at rollback", "nsi",
      '    Delete "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
     ("the First Edition library is left at removal", "nsi",

@@ -15,6 +15,8 @@ typedef struct WK50_DRIVER {
     LIST_ENTRY Link;
     PDRIVER_OBJECT Driver;
     ULONG Devices;
+    BOOLEAN Unloading;
+    PDRIVER_UNLOAD NativeUnload;
     PDRIVER_DISPATCH Native[IRP_MJ_MAXIMUM_FUNCTION + 1];
 } WK50_DRIVER;
 
@@ -64,8 +66,8 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT device, PIRP irp)
             dispatch = control->Dispatch[major];
         } else {
             owner = findDriver(device->DriverObject);
-            /* The I/O manager may have fetched this thunk just before the
-             * last control device was removed and its slot restored. */
+            /* Forward native requests using the live device supplied by the
+             * I/O manager. Control requests must drain before deregistration. */
             dispatch = owner ? owner->Native[major] : device->DriverObject->MajorFunction[major];
         }
         KeReleaseSpinLock(&dispatchLock, old);
@@ -77,6 +79,8 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT device, PIRP irp)
     return STATUS_INVALID_DEVICE_REQUEST;
 }
 
+static VOID NTAPI unloadControl(PDRIVER_OBJECT driver);
+
 static void attachControl(WK50_DEVICE *control, WK50_DRIVER *owner)
 {
     PDRIVER_OBJECT driver = owner->Driver;
@@ -84,6 +88,8 @@ static void attachControl(WK50_DEVICE *control, WK50_DRIVER *owner)
     KIRQL old;
     KeAcquireSpinLock(&dispatchLock, &old);
     if (!owner->Devices++) {
+        owner->NativeUnload = driver->DriverUnload;
+        driver->DriverUnload = unloadControl;
         InsertTailList(&drivers, &owner->Link);
         for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) {
             owner->Native[i] = driver->MajorFunction[i];
@@ -95,24 +101,68 @@ static void attachControl(WK50_DEVICE *control, WK50_DRIVER *owner)
     KeReleaseSpinLock(&dispatchLock, old);
 }
 
+/* Called with the changes mutex and dispatch lock held. */
+static void detachDriver(WK50_DRIVER *owner)
+{
+    PDRIVER_OBJECT driver = owner->Driver;
+    unsigned i;
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i)
+        if (driver->MajorFunction[i] == dispatchControl)
+            driver->MajorFunction[i] = owner->Native[i];
+    if (driver->DriverUnload == unloadControl)
+        driver->DriverUnload = owner->NativeUnload;
+    RemoveEntryList(&owner->Link);
+}
+
 static void deleteControl(WK50_DEVICE *control)
 {
     WK50_DRIVER *owner = control->Owner;
-    PDRIVER_OBJECT driver = owner->Driver;
-    PDEVICE_OBJECT device = control->Device;
-    unsigned i;
+    BOOLEAN detach;
     KIRQL old;
     KeAcquireSpinLock(&dispatchLock, &old);
     RemoveEntryList(&control->Link);
-    if (!--owner->Devices) {
-        for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i)
-            if (driver->MajorFunction[i] == dispatchControl)
-                driver->MajorFunction[i] = owner->Native[i];
-        RemoveEntryList(&owner->Link);
-    }
+    detach = !--owner->Devices && !owner->Unloading;
+    if (detach) detachDriver(owner);
     KeReleaseSpinLock(&dispatchLock, old);
-    if (!owner->Devices) ExFreePool(owner);
-    IoDeleteDevice(device);
+    if (detach) ExFreePool(owner);
+    IoDeleteDevice(control->Device);
+}
+
+static NTSTATUS unlinkControl(WK50_DEVICE *control)
+{
+    if (control->Alias.Length) return IoDeleteSymbolicLink(&control->Alias);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI unloadControl(PDRIVER_OBJECT driver)
+{
+    WK50_DRIVER *owner;
+    PDRIVER_UNLOAD nativeUnload;
+    PLIST_ENTRY entry, next;
+    KIRQL old;
+    KeWaitForSingleObject(&changes, Executive, KernelMode, FALSE, NULL);
+    owner = findDriver(driver);
+    if (owner) owner->Unloading = TRUE;
+    nativeUnload = owner ? owner->NativeUnload : driver->DriverUnload;
+    KeReleaseMutex(&changes, FALSE);
+
+    /* Native teardown may call deregistration with the hooks still installed. */
+    if (nativeUnload && nativeUnload != unloadControl) nativeUnload(driver);
+    if (!owner) return;
+
+    KeWaitForSingleObject(&changes, Executive, KernelMode, FALSE, NULL);
+    for (entry = devices.Flink; entry != &devices; entry = next) {
+        WK50_DEVICE *control = CONTAINING_RECORD(entry, WK50_DEVICE, Link);
+        next = entry->Flink;
+        if (control->Owner != owner) continue;
+        unlinkControl(control);
+        deleteControl(control);
+    }
+    KeAcquireSpinLock(&dispatchLock, &old);
+    detachDriver(owner);
+    KeReleaseSpinLock(&dispatchLock, old);
+    ExFreePool(owner);
+    KeReleaseMutex(&changes, FALSE);
 }
 
 static int validName(const UNICODE_STRING *name)
@@ -144,6 +194,11 @@ NTSTATUS __stdcall WkN50RegisterDevice(PVOID wrapper, PUNICODE_STRING name,
 
     KeWaitForSingleObject(&changes, Executive, KernelMode, FALSE, NULL);
     owner = findDriver(driver);
+    if ((owner && owner->Unloading) ||
+        !driver->MajorFunction[IRP_MJ_CREATE]) {
+        status = STATUS_INVALID_DEVICE_STATE;
+        goto done;
+    }
     if (!owner) {
         owner = ExAllocatePoolWithTag(NonPagedPool, sizeof(*owner), WK50_TAG);
         if (!owner) {
@@ -152,6 +207,7 @@ NTSTATUS __stdcall WkN50RegisterDevice(PVOID wrapper, PUNICODE_STRING name,
         }
         owner->Driver = driver;
         owner->Devices = 0;
+        owner->Unloading = FALSE;
     }
     status = IoCreateDevice(driver, sizeof(*control) + length, name, FILE_DEVICE_NETWORK,
         0, FALSE, &device);
@@ -192,8 +248,7 @@ NTSTATUS __stdcall WkN50DeregisterDevice(PVOID handle)
     KeWaitForSingleObject(&changes, Executive, KernelMode, FALSE, NULL);
     control = findDevice(handle);
     if (control) {
-        status = STATUS_SUCCESS;
-        if (control->Alias.Length) status = IoDeleteSymbolicLink(&control->Alias);
+        status = unlinkControl(control);
         if (NT_SUCCESS(status) || status == STATUS_OBJECT_NAME_NOT_FOUND) {
             deleteControl(control);
             status = STATUS_SUCCESS;

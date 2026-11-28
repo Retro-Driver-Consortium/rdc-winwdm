@@ -229,14 +229,38 @@ int main(void)
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     WkW120VxdDeviceInit();
-    CHECK(strstr(logText, "WKN51: native gate absent: NdisMRegisterDevice"));
-    CHECK(!strstr(logText, "native gate could not be determined"));
-    CHECK(loads == 3 && !libraries && !added);
+    CHECK(strstr(logText, "WKN51: native gate absent: NdisMRegisterMiniport"));
+    CHECK(!strstr(logText, "could not be determined"));
+    CHECK(loads == 4 && !libraries && !added);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     detectors[WKN50_MINIPORT] = 0;
     WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: native gate absent: NdisIMRegisterDevice"));
+    CHECK(loads == 4 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "detector failed (could not be determined): NdisMRegisterMiniport"));
+    CHECK(loads == 4 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = 0;
+    detectors[WKN50_IM_DEVICE] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "detector failed (could not be determined): NdisIMRegisterDevice"));
+    CHECK(loads == 4 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN51_SAFE_QUERY] = 0;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "unexpected native gate present: NdisQueryBufferSafe"));
     CHECK(loads == 4 && !libraries && !added);
 
     reset();

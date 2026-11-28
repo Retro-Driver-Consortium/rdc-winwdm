@@ -56,7 +56,7 @@ These catalog readings used files on the build host. Whether each name resolves 
 A build-host reading of the three `NDIS.VXD` files in section 1 confirmed
 their SHA-256s and decoded the name arrays referenced by the call sites
 that pass `NDIS.SYS`. The direct-call scan in `vxd_export_tables.py tables`
-prints no row for these two images. Use its `le_modules` and `LE` readers
+prints no row for these three images. Use its `le_modules` and `LE` readers
 instead, which apply the internal LE pointer fixups. The locations below
 are object-relative hexadecimal offsets. The module operand is the
 fixup on the immediate pointer to `NDIS.SYS` in the call's argument
@@ -65,7 +65,7 @@ ordinal base 1.
 
 | System | Module operand (object:offset) | Array object | Name pointers | Ordinal indices | Address pointers | Count |
 |---|---|---|---|---|---|---|
-| Windows 98 First Edition | See section 15 of the host record | 6 | 1484 | 1278 | 18A0 | 261 |
+| Windows 98 First Edition | not read | 6 | 1484 | 1278 | 18A0 | 261 |
 | Windows 98 Second Edition | 7:035D | 6 | 1A40 | 1814 | 1EA4 | 277 |
 | Windows Me | 6:03CA | 5 | 1B98 | 1978 | 1FD8 | 272 |
 
@@ -103,7 +103,9 @@ The First Edition array in section 5 matches all 261 names in
 and zero-based offsets in LE object 4, `NdisInitializeWrapper` starts
 at 6CD0h and stores its second argument (the driver object) at byte
 zero of the returned wrapper at 6DF2h. `NdisMRegisterMiniport`
-reads it back at 6AC9h. The `NDIS_HANDLE` declaration in the
+reads it back at 6AC9h and writes driver-object offset 38h at 6AD9h.
+The x86 `DRIVER_OBJECT` in the Windows 2000 DDK's `ntddk.h` places
+`MajorFunction[IRP_MJ_CREATE]` at that offset. The `NDIS_HANDLE` declaration in the
 Windows 2000 DDK's `ndis.h` gives no public accessor for that object.
 
 The native `NdisIMRegisterDevice` and `NdisIMDeregisterDevice` targets

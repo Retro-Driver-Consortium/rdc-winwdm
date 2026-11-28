@@ -300,11 +300,15 @@ Function TargetPage
     ${EndIf}
   ${EndIf}
   Pop $0
-  ${If} $NdisReason != ""
-    StrCpy $0 "$NdisReason."
-    ${If} $LevelSystem == "WIN98"
-      StrCpy $0 "NDIS 4.1 is the default. 5.0: $NdisReason. 5.1 is unavailable."
+  ${If} $LevelSystem == "WIN98"
+    ; Draft wording for the maintainers.
+    ${If} $NdisReason != ""
+      StrCpy $0 "NDIS 4.1 is the default. 5.0: $NdisReason."
+    ${Else}
+      StrCpy $0 "NDIS 5.0 supports only miniports that avoid the missing imports listed in the NDIS guide."
     ${EndIf}
+  ${ElseIf} $NdisReason != ""
+    StrCpy $0 "$NdisReason."
   ${ElseIf} $NdisEnabled != 1
     StrCpy $0 "Select the NDIS layer on the previous page to choose an NDIS level."
   ${Else}

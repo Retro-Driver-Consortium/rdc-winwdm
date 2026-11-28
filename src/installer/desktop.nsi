@@ -361,6 +361,7 @@ Section /o "NDIS layer (optional)" SecNdis
     Goto ndis51_vxd
   ${ElseIf} ${IsWin98}
     StrCmp $LevelSystem "WIN98SE" ndis51_vxd
+    StrCmp $NdisValue "0x500" 0 ndis_unavailable
     StrCpy $0 $NdisStates 1
     StrCmp $0 "O" ndis51_vxd ndis_unavailable
   ${ElseIfNot} ${IsWin95}
@@ -1161,6 +1162,12 @@ Function RefreshNdisAvailability
 FunctionEnd
 
 Function ApplyLevelComponents
+!ifdef WITH_NDIS
+  ${If} $LevelSystem == "WIN98"
+  ${AndIf} $NdisValue != 0x500
+    !insertmacro UnselectSection ${SecNdis}
+  ${EndIf}
+!endif
   !insertmacro UnselectSection ${SecWdm120}
   ${If} $NativeWdm != ""
   ${AndIf} $Target != $NativeWdm

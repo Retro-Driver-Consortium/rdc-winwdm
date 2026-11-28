@@ -740,13 +740,18 @@ Build `ndis51vxd wkwltestfe w32` with
 `ndisfe/WKWLTEST.SYS`, with `src/qa/wkwltest/wkwltest.inf` and
 `WKWLCANC.EXE`. Use an overlay of the stock Windows 98 retail
 `w98fe-base.img` and save the debug console and network capture.
-No guest reading has been made for the supplement yet.
+No guest reading has been made for the supplement yet. Use a single
+adapter. The fixture uses one fixed control-device and link name, so
+a second adapter's registration would collide. Control registration
+is the last step that can make fixture initialization return failure.
 
 1. Confirm the shipping Setup rejects `/S /NDIS /NDISLEVEL=5.0`
    on First Edition. For the reading build alone, set `NDIS98FE`
    to `offered` in a scratch copy of `levels.json`, regenerate
    the Setup policy and build the NDIS Desktop installer. Install
-   with those switches. Verify the owned static VxD registration
+   with those switches. In the reading build also verify `/S /NDIS`
+   alone selects the native default and installs no FE supplement.
+   Verify the owned static VxD registration after explicit 5.0 installation
    points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
    `WKN50F.SYS` and the detectors.
 2. Reboot and check the debug console for selection of `WKN50F.SYS`
@@ -768,7 +773,25 @@ No guest reading has been made for the supplement yet.
    control deregistration, and `WKWLCANC /fe` to fail opening the old
    link. Reattach and require successful initialization, control open
    and close, and traffic again.
-5. Remove the fixture from Network settings, uninstall the test kit
+5. Test unload separately on a disposable overlay. Build a scratch
+   copy of the fixture that omits its halt-time control deregistration.
+   With a debugger, pause `WKWLCANC /fe` before its CloseHandle call,
+   unplug, and require halt while the control handle is still open.
+   Resume the probe and require cleanup and close. Then remove the
+   fixture and observe provider unload cleanup after any native unload
+   callback,
+   and require the link and device to disappear and the driver's dispatch
+   and unload slots to be restored before unload returns. Reinstall and
+   verify the control name can be registered again.
+6. Check one refused import. In a scratch copy of the FE fixture replace
+   the comparison against `NdisBufferLength(b)` with a comparison
+   against `NdisMRemoveMiniport(a->Handle)` and add
+   `NdisMRemoveMiniport@4` to the build's FE NDIS import library.
+   Verify the resulting PE import
+   and attempt to load that fixture on its own overlay. Require failed
+   binding before DriverEntry, with no adapter or control device. A
+   matching control build with the normal import must load.
+7. Remove the fixture from Network settings, uninstall the test kit
    and restart. Require the owned VxD registration and FE files to be
    gone and the native networking configuration to be intact.
 

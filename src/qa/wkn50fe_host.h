@@ -6,6 +6,7 @@
 #include "wkndis_host/ntddk.h"
 
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
+#define STATUS_INVALID_DEVICE_STATE ((NTSTATUS)0xC0000184)
 typedef struct { int Held; } KMUTEX;
 void KeInitializeMutex(KMUTEX *mutex, ULONG level);
 LONG KeReleaseMutex(KMUTEX *mutex, BOOLEAN wait);

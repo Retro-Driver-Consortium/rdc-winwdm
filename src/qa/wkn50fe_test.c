@@ -18,7 +18,8 @@ long WkN50Initialize(void);
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
-static unsigned allocated, created, linked, completed;
+static unsigned allocated, created, linked, completed, unloaded;
+static PVOID unloadDeregister;
 static NTSTATUS createError, linkError, unlinkError;
 static int failPool;
 static WCHAR oldAlias;
@@ -102,6 +103,17 @@ static NTSTATUS controlRequest(PDEVICE_OBJECT device, PIRP irp)
     return 200;
 }
 
+static void nativeUnload(PDRIVER_OBJECT driver)
+{
+    CHECK(driver->DriverUnload != nativeUnload);
+    ++unloaded;
+    if (unloadDeregister) {
+        CHECK(!WkN50DeregisterDevice(unloadDeregister));
+        CHECK(driver->DriverUnload != nativeUnload);
+        if (failures) exit(1);
+    }
+}
+
 int main(void)
 {
     DRIVER_OBJECT driver = {0}, unrelated = {0};
@@ -122,7 +134,15 @@ int main(void)
     mdl.ByteCount = 53;
     mdl.ByteOffset = 7;
     CHECK(WkN50BufferLength(&mdl) == 53);
+    CHECK(WkN50RegisterDevice(&wrapper, &name, NULL, table, &first, &firstHandle) ==
+          STATUS_INVALID_DEVICE_STATE);
+    CHECK(!first && !firstHandle && !allocated && !created);
+    driver.DriverUnload = unrelated.DriverUnload = nativeUnload;
+    CHECK(WkN50RegisterDevice(&wrapper, &name, NULL, table, &first, &firstHandle) ==
+          STATUS_INVALID_DEVICE_STATE);
+    CHECK(!first && !firstHandle && !allocated && !created);
     driver.MajorFunction[IRP_MJ_CREATE] = nativeRequest;
+    unrelated.MajorFunction[IRP_MJ_CREATE] = nativeRequest;
     driver.MajorFunction[IRP_MJ_POWER] = nativeRequest;
     driver.MajorFunction[IRP_MJ_PNP] = nativeRequest;
     table[IRP_MJ_CREATE] = controlRequest;
@@ -142,6 +162,7 @@ int main(void)
     CHECK(WkN50RegisterDevice(&wrapper, &name, &alias, table, &first, &firstHandle) == linkError);
     CHECK(!first && !firstHandle && !allocated && !created && !linked);
     CHECK(driver.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
+    CHECK(driver.DriverUnload == nativeUnload);
     linkError = 0;
     if (failures) return 1;
 
@@ -179,8 +200,36 @@ int main(void)
     CHECK(driver.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
     CHECK(fetched(&adapter, &irp) == 100);
     CHECK(!WkN50DeregisterDevice(thirdHandle));
-    CHECK(!unrelated.MajorFunction[IRP_MJ_CREATE]);
-    CHECK(!allocated && !created && !linked);
+    CHECK(unrelated.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
+    CHECK(driver.DriverUnload == nativeUnload && unrelated.DriverUnload == nativeUnload);
+    CHECK(!allocated && !created && !linked && !unloaded);
+
+    ln[0] = 'L';
+    table[IRP_MJ_CREATE] = controlRequest;
+    CHECK(!WkN50RegisterDevice(&wrapper, &name, &alias, table, &first, &firstHandle));
+    CHECK(!WkN50RegisterDevice(&wrapper, &name, NULL, table, &second, &secondHandle));
+    CHECK(!WkN50RegisterDevice(&secondWrapper, &name, NULL, table, &third, &thirdHandle));
+    if (failures) return 1;
+    unlinkError = STATUS_UNSUCCESSFUL;
+    CHECK(WkN50DeregisterDevice(firstHandle) == unlinkError);
+    unlinkError = 0;
+    unloadDeregister = secondHandle;
+    driver.DriverUnload(&driver);
+    CHECK(unloaded == 1 && allocated == 1 && created == 1 && !linked);
+    CHECK(driver.DriverUnload == nativeUnload && driver.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
+    CHECK(unrelated.MajorFunction[IRP_MJ_CREATE](third, &irp) == 200);
+    unloadDeregister = thirdHandle;
+    unrelated.DriverUnload(&unrelated);
+    CHECK(unloaded == 2 && !allocated && !created && !linked);
+    CHECK(unrelated.DriverUnload == nativeUnload && unrelated.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
+
+    driver.DriverUnload = NULL;
+    CHECK(!WkN50RegisterDevice(&wrapper, &name, &alias, table, &first, &firstHandle));
+    CHECK(driver.DriverUnload && allocated == 1 && created == 1 && linked == 1);
+    if (failures) return 1;
+    driver.DriverUnload(&driver);
+    CHECK(unloaded == 2 && !allocated && !created && !linked);
+    CHECK(!driver.DriverUnload && driver.MajorFunction[IRP_MJ_CREATE] == nativeRequest);
     printf("wkn50fe: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }
