@@ -68,6 +68,17 @@ Design record 0031, section 5, marks "the installer's wording" as a whole as a d
 | `src/ndis/wkndis95.inf:52`, `:62-63` | Source disk name and `[Strings]` | "WINWDM NDIS folder"; "WINWDM network adapter"; "Retro Driver Consortium" | the same | Open |
 | `src/ndis/wkndisnode.c:34` | The device description reported until the INF gives one | "The device's description until its INF gives one: a draft wording." | design record 0030, section 3.8 | Open |
 
+The following DESKTOP level-page and install details wording is open for
+maintainer approval.
+
+| Where | Draft text |
+|---|---|
+| `src/installer/desktop.nsi` (base section) | "Kept the WDM reporting settings of the existing WDMHOST service." |
+| `src/installer/desktop.nsi` (NDIS section) | "Kept the NDIS reporting settings of the existing WDMHOST service." |
+| `src/installer/levels.json` (`ndis51_9x_setup_reason`) | "Use HOSTCTL ndis51 version after adopting the adapter" |
+| `src/installer/levels.json` (`gates`) | "pending WDM 1.20 fixes and readings (502/503)"; "pending a First Edition provider"; "pending NDIS 5.1 completion" |
+| `docs/using/maximum-level.md` (The setting); `docs/using/ndis.md` (Choosing the reported NDIS level) | The updated descriptions of the NT 4.0 kept settings and of selecting 5.1 reporting on Windows 98 SE, Me and 2000. |
+
 ## 4. Setting names and command output
 
 `docs/using/wdmhost-keys.md` is accepted as drafted (its line 5; task 4.5, `docs/roadmap.md:159`), and `docs/testing/ticks-sweep.md:9-16` reads `WdmLevel` and record 0006's level settings among the clauses it accepted; the level settings were in the page when it was accepted. The rows below mark that page's wording accepted and carry design record 0006's own labels, which no acceptance covers, in a row of their own.
