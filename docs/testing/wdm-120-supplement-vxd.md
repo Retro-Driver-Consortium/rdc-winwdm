@@ -95,3 +95,14 @@ Each is a copy of `src` with the one change, its one test built and run under WS
 19 of 19 caught.
 
 The library's side of the option (its approximations, exported for the option names, and `IoIsWdmVersionAvailable`'s answer) is record 0042's step 2, in `WKW120.SYS`; until it is in, a load with the option finds the option names unexported and the library's tables are not registered, logged.
+
+## Native loader at Device_Init
+
+Single Windows 98 First Edition, Second Edition and Millennium
+Edition cold starts with the original supplement found the native
+kernel and HAL tables available when the VxD ran. The loader
+could not bind the forwarder from `ntoskrnl.exe!IoWMIAllocateInstanceIds`
+to `WMIDRV.sys` until a later callback. The library now omits four
+unused WMI forwarders and the VxD still registers before CONFIGMG.
+See record 0041, section 3.1, and `wdm-120-xp-drivers.md` for
+the loader readings and the unchanged level gate.

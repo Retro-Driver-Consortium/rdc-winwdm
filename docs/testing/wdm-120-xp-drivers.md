@@ -120,9 +120,9 @@ The Me USB-only leg used the branch's unaltered VxD. It also logged
 the option. The mark was 1 at the later probe's `Device_Init` and
 absent at `Kernel32_Initialized`. The two XP images still returned -9,
 and the static query still accepted 1.05 as its highest tested minor.
-The lookup image remained unavailable. The installed library's two
-import modules are `ntoskrnl.exe` and `hal.dll`. The return code
-identifies an undefined DLL and gives no module name
+The lookup image remained unavailable. The installed library imports from `ntoskrnl.exe` and `hal.dll`.
+The original loader service returns an undefined DLL error without
+the module name
 (`inc/win_me/vxdldr.h` from the XP DDK, SHA-256
 `88b404b981799f8e2db0fab89bf38a36e0a4e0b9350407f7c4c49e2cf18ad2a4`).
 
@@ -165,3 +165,54 @@ that tried registration at `Init_Complete` exited before the later
 level probe and the desktop report. Neither experiment established
 a working registration point within the sequence of design record
 0039, section 3.5. Task 1.5-R and the name holds remain open.
+
+### Unresolved module at Device_Init
+
+Single cold restarts on each of Windows 98 First Edition, Second
+Edition and Me reproduced -12 with the same installed image.
+The PE import directory of that image contains three descriptors
+with the literal names and counts below. The seven names in the
+third descriptor duplicate names from the second.
+
+| Import descriptor | Entries |
+|---|---:|
+| `ntoskrnl.exe` | 364 |
+| `hal.dll` | 37 |
+| `HAL.dll` | 7 |
+
+At `Device_Init` at order `0x16210001`, a single import of
+`ntoskrnl.exe!IoIsWdmVersionAvailable` and a single import of
+`hal.dll!KeGetCurrentIrql` both bound on each system.
+`_PELDR_LoadModule2` (service `27h:12h`) mapping the whole
+supplement at the same callback reported -12 and filled the
+unresolved-library and unresolved-import buffers with `WMIDRV.sys`
+and `IoWMIAllocateInstanceIds` on all three. At
+`Kernel32_Initialized`, the same image mapped and each of the four
+WMI imports bound in a single-name probe. The loader can bind the
+ordinary kernel and HAL tables at the early callback and fails
+when it follows the WMI forwarder. The readings bracket when
+`WMIDRV.sys` becomes available to the PE loader.
+
+Read the raw PE32 import directory at data-directory index 1.
+Each descriptor's Name RVA selects its literal DLL spelling,
+and its import lookup table gives the count up to a zero thunk.
+Inspect `NTKERN.VXD` from the same edition's setup media for
+the adjacent strings `WMIDRV.IoWMIAllocateInstanceIds` and
+`IoWMIAllocateInstanceIds`, each followed by a zero byte. The
+other three adjacent pairs are
+`WMIDRV.IoWMIRegistrationControl` / `IoWMIRegistrationControl`,
+`WMIDRV.IoWMISuggestInstanceName` / `IoWMISuggestInstanceName`,
+and `WMIDRV.IoWmiWriteEvent` / `IoWMIWriteEvent`. The same
+pairs appear in the three media files:
+
+| Guest | SHA-256 of `NTKERN.VXD` |
+|---|---|
+| 98 FE | `2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60` |
+| 98 SE | `fc635ee394f3bde5823c6b900e5ca4739a3f326b8fa611beb9122a0fc54e672e` |
+| Me | `ab2d01dd05f9dbd3c09970c4b69702826701c166684a53b72f221ee19a66b950` |
+
+Design record 0041, section 3.1, excludes the four WMI pairs
+from the supplement's boot imports. The linked image passes the
+397-name import allow list. The original image fails that check
+on the four WMI imports. A copy of the generator with one WMI
+import restored fails its self-test at 398 pairs.
