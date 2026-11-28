@@ -53,7 +53,7 @@ typedef struct {
     long (*Map)(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
         unsigned char **base, unsigned long *mappedSize, unsigned long *pages, unsigned long *missing);
     void (*Unmap)(void *context, unsigned long pages);
-    long (*Initialize)(void *context, void *routine);
+    long (*Initialize)(void *context, const WK_LIBRARY *library, void *routine);
     void (*Log)(void *context, const char *library, const char *what);
 } WK_LIB_CALLS;
 
@@ -313,7 +313,7 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
         return 0;
     }
     if (routine) {
-        status = calls->Initialize(context, routine);
+        status = calls->Initialize(context, library, routine);
         if (WK_LIB_FAILED(status)) {
             /* Its code has run: the mapping is kept, the library is not used. */
             library->State = WK_LIB_REFUSED;

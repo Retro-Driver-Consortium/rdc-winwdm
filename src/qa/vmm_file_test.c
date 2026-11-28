@@ -129,6 +129,29 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 VOID WkPlatFileWorkerWake(VOID) { ++wakes; }
 static void runWorker(void) { if (serveFn && !workerHeld) serveFn(); }
 
+static LONG nativeProbe(PVOID context)
+{
+    CHECK(!WkSchedInThread());
+    ++*(int *)context;
+    return 167;
+}
+
+static void jobNativeTooEarly(void)
+{
+    int count = 0, previousWakes = wakes;
+    LONG result = 123;
+    CHECK(!WkFileCallNative(nativeProbe, &count, &result));
+    CHECK(count == 0 && result == 123 && wakes == previousWakes);
+}
+
+static void jobNative(void)
+{
+    int count = 0;
+    LONG result = 0;
+    CHECK(WkFileCallNative(nativeProbe, &count, &result));
+    CHECK(count == 1 && result == 167);
+}
+
 /* IFSMgr: files in memory, INT 21h's errors. */
 #define MAXFILES 32
 #define MAXOPEN 16
@@ -998,6 +1021,7 @@ int main(void)
     workerHeld = 1;
     WkFileStart();
     CHECK(workerStarts == 0 && serveFn == NULL);
+    inThread(jobNativeTooEarly);           /* requested, not made */
     CHECK(NT_SUCCESS(WkSchedCreateThread(pendingOpen, NULL, NULL)));
     for (i = 0; i < 20; ++i) WkSchedPass();
     CHECK(pendingStatus == 1);
@@ -1007,6 +1031,7 @@ int main(void)
     CHECK(workerStarts == 1 && serveFn == NULL);
     for (i = 0; i < 20 && pendingStatus == 1; ++i) WkSchedPass();
     CHECK(pendingStatus == STATUS_NOT_SUPPORTED);
+    inThread(jobNativeTooEarly);              /* refused, back to WORKER_NONE */
     WkFileKernel32();
     CHECK(workerStarts == 1);                 /* none asked for: nothing made */
     /* Between Init_Complete and Kernel32_Initialized an image is read
@@ -1023,9 +1048,13 @@ int main(void)
     CHECK(workerStarts == 2);                 /* made once */
     direct = 0;
     calls = 0;
+    workerHeld = 1;
     inThread(jobImage);                       /* made, not yet run: still direct */
     CHECK(direct == 4 && calls == 4 && imageBytes == 7);
+    inThread(jobNativeTooEarly);              /* made, not yet run */
+    workerHeld = 0;
     runWorker();                              /* its first run, as it starts */
+    inThread(jobNative);
     direct = 0;
     calls = 0;
     inThread(jobImage);

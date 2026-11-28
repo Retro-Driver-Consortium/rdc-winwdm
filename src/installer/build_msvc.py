@@ -295,7 +295,7 @@ class Build:
                     external = line.split('@', 1)[0]
                 rows.append((external, internal, data))
         rows.sort(key=lambda r: r[0].encode('ascii'))
-        # Append the new KS names after the established legacy ordinals.
+        # Append extra names after the established legacy ordinals.
         rows.extend(sorted(extra, key=lambda r: r[0].encode('ascii')))
         path = os.path.join(self.obj, name)
         with open(path, 'w', encoding='ascii', newline='\r\n') as f:
@@ -746,7 +746,9 @@ class Build:
         hal.lib; its exports from src/ndis/wkndis.def under the names GNU ld
         gives them with --kill-at (stdcall names undecorated, WkNdisAnchor as
         DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them). The
-        image is held to scripts/imports/wkndis.sys.allow by make imports."""
+        private Windows 95 WkNdisSetBootLevels export follows the existing
+        ordinals (record 0006, section 13.4). The image is held to
+        scripts/imports/wkndis.sys.allow by make imports."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'ndis'), exist_ok=True)
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
@@ -771,7 +773,8 @@ class Build:
         # backends; the 2000 DDK's library predates its declaration.
         w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
                                   ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
-        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
+        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def(
+            'ndis/wkndis.def', 'wkndis-msvc.def', [('WkNdisSetBootLevels', 'WkNdisSetBootLevels@8', '')]))
         self.group_ndis95()
         self.group_ndis_nt()
         self.group_wpap()
