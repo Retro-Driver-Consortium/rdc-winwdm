@@ -484,8 +484,10 @@ static NTSTATUS setFactory(AVS_OBJECT *factory, BOOLEAN enable)
             WkAvsTraceValue("AVStream: IoRegisterDeviceInterface NTSTATUS=0x", one);
             if (!NT_SUCCESS(one)) { status = one; break; }
         }
+        if (!enable) WkAvsTraceValue("AVStream: disabling interface category Data1=0x", d->Categories[i].Data1);
         one = AvsEnable(link, enable);
         if (enable) WkAvsTraceValue("AVStream: IoSetDeviceInterfaceState NTSTATUS=0x", one);
+        else WkAvsTraceValue("AVStream: interface disable NTSTATUS=0x", one);
         if (!NT_SUCCESS(one)) {
             status = one;
             if (enable) break;
@@ -1013,6 +1015,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status = STATUS_SUCCESS;
     UCHAR minor = stack->MinorFunction;
+    if (minor == IRP_MN_SURPRISE_REMOVAL) WkAvsTrace("AVStream: SURPRISE_REMOVAL dispatch entered\r\n");
+    if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: REMOVE_DEVICE dispatch entered\r\n");
     if (!device) return WkAvsComplete(irp, STATUS_DELETE_PENDING);
     ks = &device->Public.Device;
     d = ks->Descriptor->Dispatch;
@@ -1133,9 +1137,12 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         }
         irp->IoStatus.Status = STATUS_SUCCESS;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
+        if (minor == IRP_MN_SURPRISE_REMOVAL)
+            WkAvsTraceValue("AVStream: lower SURPRISE_REMOVAL NTSTATUS=0x", status);
         if (minor == IRP_MN_REMOVE_DEVICE) {
             AVS_FDO *ext = fdo->DeviceExtension;
             KIRQL old;
+            WkAvsTraceValue("AVStream: lower REMOVE_DEVICE NTSTATUS=0x", status);
             KeAcquireSpinLock(&ext->Lock, &old);
             ext->Object = NULL;
             KeReleaseSpinLock(&ext->Lock, old);

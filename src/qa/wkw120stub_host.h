@@ -63,6 +63,8 @@ typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct DRIVER_OBJECT *, PDEVICE_OBJECT);
 typedef NTSTATUS (*PDRIVER_DISPATCH)(PDEVICE_OBJECT, PIRP);
 typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION;
 #define IRP_MN_START_DEVICE 0
+#define IRP_MN_REMOVE_DEVICE 2
+#define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IRP_MJ_PNP 0x1b
 #define IoGetCurrentIrpStackLocation(irp) (irp)
 typedef struct DRIVER_OBJECT {

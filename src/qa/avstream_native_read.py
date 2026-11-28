@@ -110,7 +110,9 @@ def guest_batch(system):
     if system == "98se":
         capture += " /native-inline-pin"
     # Let Me's camera installation enter PnP before the first SetupAPI query.
-    settle = " /settle" if system == "me" else ""
+    settle_attach = " /settle" if system == "me" else ""
+    # Keep the Win9x SetupAPI scan out of the initial unplug dispatch.
+    settle_remove = "" if nt else " /settle"
     lines = [r"echo checking staged files>A:\PREP.RUN"]
     for path in driver_files(system) + (r"C:\AVSTEST.EXE", r"C:\AVSUVC.INF"):
         lines.append(rf"if not exist {path} goto badprep")
@@ -128,7 +130,7 @@ def guest_batch(system):
         r"echo PASS>A:\PREP.OK",
         r"if exist A:\SMOKE.IN goto end",
         r"echo waiting for capture interface>A:\READ.RUN",
-        client + rf" /wait-interface present{settle} >A:\WAIT.TXT",
+        client + rf" /wait-interface present{settle_attach} >A:\WAIT.TXT",
         r"if errorlevel 1 goto nointerface",
         client + r" /native-status >A:\DEVICE.TXT",
         "set AVSREAD=FAIL",
@@ -144,7 +146,7 @@ def guest_batch(system):
         r"if errorlevel 1 goto badread",
         r"echo waiting for interface removal>A:\REMOVED.RUN",
         r"echo %AVSREAD%>A:\READ.OK",
-        client + r" /wait-interface absent >A:\REMOVE.TXT",
+        client + rf" /wait-interface absent{settle_remove} >A:\REMOVE.TXT",
         r"if errorlevel 1 goto badremove",
         r"echo DONE>A:\DONE.TXT",
         "goto end",
@@ -605,6 +607,31 @@ def smoke_desktop(a, q, proc):
     return False
 
 
+def camera_on_usb_bus(usb):
+    return any(line.rstrip().endswith(", ID: camera") for line in usb.splitlines())
+
+
+def detach_camera(a, q):
+    before = q.hmp(a.port, "info usb")
+    (a.run / "usb-before-removal.txt").write_text(before, encoding="ascii")
+    if not camera_on_usb_bus(before):
+        print("FAIL camera absent from QEMU USB bus before device_del")
+        return False
+    q.qmp(a.port, "device_del", {"id": "camera"})
+    print("QMP accepted camera removal")
+    deadline = time.monotonic() + 10
+    while True:
+        after = q.hmp(a.port, "info usb")
+        (a.run / "usb-after-removal.txt").write_text(after, encoding="ascii")
+        if not camera_on_usb_bus(after):
+            print("QMP confirmed camera gone from QEMU USB bus")
+            return True
+        if time.monotonic() >= deadline:
+            print("FAIL camera remained on QEMU USB bus after device_del")
+            return False
+        time.sleep(0.5)
+
+
 def reading(a, q, floppy, disk, overlay, boot):
     if boot:
         with guest(a, q, overlay, disk, boot) as proc:
@@ -640,13 +667,16 @@ def reading(a, q, floppy, disk, overlay, boot):
                 (a.run / "capture-registers.txt").write_text(registers, encoding="ascii")
             except (OSError, q.QmpError) as err:
                 print(f"FAIL saving guest registers: {err}")
-        (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
-        q.qmp(a.port, "device_del", {"id": "camera"})
-        print("QMP accepted camera removal")
-        if get(floppy, disk, "REMOVED.RUN").strip() != "waiting for interface removal":
+        armed = get(floppy, disk, "REMOVED.RUN").strip() == "waiting for interface removal"
+        unplugged = detach_camera(a, q)
+        if not armed:
             return False
-        return wait_file(a, q, proc, floppy, disk, "DONE.TXT", 135, "REMOVED.RUN",
-                         success="DONE") == "DONE"
+        timeout = 135 if a.system == "w2k" else 155
+        done = wait_file(a, q, proc, floppy, disk, "DONE.TXT", timeout, "REMOVED.RUN", success="DONE")
+        if not done and proc.poll() is None:
+            registers = q.hmp(a.port, "info registers")
+            (a.run / "removal-registers.txt").write_text(registers, encoding="ascii")
+        return unplugged and done == "DONE"
 
 
 
@@ -773,6 +803,9 @@ def queue_id_matches(system, job_id):
 
 
 def selftest():
+    assert camera_on_usb_bus("  Device 0.2, Port 1, Speed 12 Mb/s, Product USB Redirection Device, ID: camera\r\n")
+    assert not camera_on_usb_bus("  Device 0.2, Port 1, Speed 12 Mb/s, Product USB Redirection Device, ID: camera2\n")
+    assert not camera_on_usb_bus("")
     assert marker_status("\0" * 6, "PASS") == ""
     assert marker_status("PA\0\0\r\n", "PASS") == ""
     assert marker_status("PASS\r\n", "PASS") == "PASS"
@@ -798,7 +831,9 @@ def selftest():
         assert commands.index(b"/lifecycle") < commands.index(b"set AVSREAD=PASS") < commands.index(b":attached")
         assert commands.index(b":attached") < commands.index(b"ATTACHED.TXT") < commands.index(b"REMOVED.RUN")
         assert commands.index(b"REMOVED.RUN") < commands.index(b"echo %AVSREAD%>A:\\READ.OK")
+        assert commands.index(b"echo %AVSREAD%>A:\\READ.OK") < commands.index(b"/wait-interface absent")
         assert commands.index(b"/wait-interface absent") < commands.index(b"echo DONE>A:\\DONE.TXT")
+        assert (b"/wait-interface absent /settle" in commands) == (system != "w2k")
         if system != "w2k":
             keys = win9x_registry()
             assert keys[CAMERA_NODE]["Driver"] == r"MEDIA\0099"

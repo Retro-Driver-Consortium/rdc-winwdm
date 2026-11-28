@@ -380,6 +380,68 @@ The host issues the detach after the guest reports that it is ready.
 The removal check requires the pre-detach match and a successful
 post-detach scan with the interface absent.
 
+The thirteenth jobs are each a single QEMU reading of commit
+`c4a02a7b` on the native PIIX3 UHCI controller. Both obtained an active
+capture interface and read eight changing 38400-byte YUY2 frames at
+160 x 120. The simulator used UVC 1.0 full-speed isochronous transfers
+on streaming alternate 5. Neither client reported valid frame
+timestamps. The Second Edition run bound the private AVStream group.
+Me bound its native KS group. Its trace ends with
+`WKW120: native KS Start callback NTSTATUS=0x00000000` and
+`WKW120: native START dispatch NTSTATUS=0x00000000`.
+
+| Job | Last lifecycle steps in CYCLE.TXT and the batch |
+|---|---|
+| `avs-9x-98se-13` | `PASS CancelIo on issuing thread`, `PASS STOP with another thread's read pending`, `PASS read after restart`, `PASS close from another thread`, and `AVSTEST: PASS 8 of 8 frames`. The batch's next process found the active camera in ATTACHED.TXT, then it wrote `READ.OK: PASS`. |
+| `avs-9x-me-13` | `payload changed between 7 consecutive frame pairs`, `FAIL expected cancellation, status 00000000 bytes 0`, and `AVSTEST: FAIL 8 of 8 frames`. The run stopped at the cancellation verdict, before the pending STOP, restart and pending close subtests. The client reached its final summary after cleanup without a close error, and the batch's next process found the active camera in ATTACHED.TXT before it wrote `READ.OK: FAIL`. |
+
+Both queue logs then say `QMP accepted camera removal`,
+`REMOVED.RUN: waiting for interface removal`, and
+`FAIL waiting for DONE.TXT: timed out after 135s`. Neither evidence
+floppy yielded REMOVE.TXT or DONE.TXT. The Second Edition timeout
+screen says `A fatal exception 0E has occurred at 0028:C00312EE.`
+Me's says `Error: 0E : 0028 : C0030BA2`. Both screens were waiting
+for a key. The timeout measures how long the host waited while the
+guests were faulted. The simulator logged `interrupt_receiving` with
+`"start": false` before the detach, and its `disconnected` line
+appeared at QEMU shutdown. The QMP reply establishes that QEMU
+accepted the request. The saved monitor inventory was taken before
+removal. The traces did not instrument the removal dispatch or
+interface disable in this build, so these readings cannot establish
+whether SURPRISE_REMOVAL, REMOVE_DEVICE, or interface disable ran.
+
+## Fourteenth rig
+
+The native Win9x cancellation check also reads the Win32
+`GetOverlappedResult` result while the pin is open. The first test
+reads it on the issuing thread after its completion event signals
+and before the thread exits. A cancelled completion still requires
+zero bytes and either `ERROR_OPERATION_ABORTED` or the existing
+native `STATUS_CANCELLED` witness. A zero status with zero bytes
+alone still fails. The closed-pin test retains its existing native
+completion check.
+[Win32 GetOverlappedResult contract](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult)
+
+On the 98 family the batch gives unplug processing 20 seconds before
+it enters SetupAPI, so its first scan no longer starts at the same
+marker that triggers detach. The host saves the USB bus inventory
+before and after `device_del` and requires the camera to leave that
+inventory. This establishes emulator-side removal. The guest-side
+verdict still requires an active pre-detach match and a successful
+post-detach scan that finds no active camera. The host allows 155
+seconds for the added 20-second guest delay and saves registers if
+DONE.TXT does not arrive. The client reports close success and the
+start of the post-detach scan. The trace build records surprise and
+final remove dispatch in both providers' paths and brackets the
+private provider's interface disable call. On Me, the post-detach
+SetupAPI scan supplies the interface witness.
+A host smoke run with the same simulator and QEMU UHCI controller
+observed the camera in the USB inventory before device_del and absent
+after it.
+[QEMU QMP device_del contract](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-device-del)
+
+## Running the rig
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

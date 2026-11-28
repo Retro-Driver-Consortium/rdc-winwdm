@@ -168,11 +168,17 @@ static NTSTATUS Wk120NativeAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 static NTSTATUS Wk120NativePnp(PDEVICE_OBJECT device, PIRP irp)
 {
     WK120_STATE *state = Wk120Get(device->DriverObject);
-    int start = IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_START_DEVICE;
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
     NTSTATUS status;
-    if (start) state->api->Log("WKW120: native START dispatch entered\r\n");
+    if (minor == IRP_MN_START_DEVICE) state->api->Log("WKW120: native START dispatch entered\r\n");
+    if (minor == IRP_MN_SURPRISE_REMOVAL) state->api->Log("WKW120: native SURPRISE_REMOVAL dispatch entered\r\n");
+    if (minor == IRP_MN_REMOVE_DEVICE) state->api->Log("WKW120: native REMOVE_DEVICE dispatch entered\r\n");
     status = state->nativePnp(device, irp);
-    if (start) WkAvsTraceValue("WKW120: native START dispatch NTSTATUS=0x", status);
+    if (minor == IRP_MN_START_DEVICE) WkAvsTraceValue("WKW120: native START dispatch NTSTATUS=0x", status);
+    if (minor == IRP_MN_SURPRISE_REMOVAL)
+        WkAvsTraceValue("WKW120: native SURPRISE_REMOVAL dispatch NTSTATUS=0x", status);
+    if (minor == IRP_MN_REMOVE_DEVICE)
+        WkAvsTraceValue("WKW120: native REMOVE_DEVICE dispatch NTSTATUS=0x", status);
     return status;
 }
 

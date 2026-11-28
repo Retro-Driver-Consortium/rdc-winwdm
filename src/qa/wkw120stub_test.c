@@ -165,7 +165,7 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 
 #ifdef WKW120_9X
 static int activeLeases, indeterminateKs, unloadLeases;
-static int addTraces, startTraces;
+static int addTraces, startTraces, surpriseTraces, removeTraces;
 
 static int WK_CDECL resolve9x(const char *module, const char *name, unsigned long *leases, void **out)
 {
@@ -204,6 +204,8 @@ static void WK_CDECL log9x(const char *line)
 {
     if (!strcmp(line, "WKW120: native AddDevice entered\r\n")) ++addTraces;
     if (!strcmp(line, "WKW120: native START dispatch entered\r\n")) ++startTraces;
+    if (!strcmp(line, "WKW120: native SURPRISE_REMOVAL dispatch entered\r\n")) ++surpriseTraces;
+    if (!strcmp(line, "WKW120: native REMOVE_DEVICE dispatch entered\r\n")) ++removeTraces;
 }
 
 const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi)
@@ -535,7 +537,7 @@ static void fresh(void)
 #ifdef WKW120_9X
     CHECK(activeLeases == 0);
     indeterminateKs = unloadLeases = 0;
-    addTraces = startTraces = 0;
+    addTraces = startTraces = surpriseTraces = removeTraces = 0;
     targetAdd = NULL;
     targetPnp = NULL;
 #else
@@ -843,6 +845,8 @@ static NTSTATUS fakeNativeAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 static NTSTATUS fakeNativePnp(PDEVICE_OBJECT device, PIRP irp)
 {
     CHECK(device == &nativeDevice && irp == &nativeIrp && startTraces == 1);
+    if (irp->MinorFunction == IRP_MN_SURPRISE_REMOVAL) CHECK(surpriseTraces == 1 && removeTraces == 0);
+    if (irp->MinorFunction == IRP_MN_REMOVE_DEVICE) CHECK(surpriseTraces == 1 && removeTraces == 1);
     return irp->MinorFunction == IRP_MN_START_DEVICE ? 0x103 : STATUS_UNSUCCESSFUL;
 }
 
@@ -977,7 +981,12 @@ static void nativePnpCases(void)
     CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == 0x103);
     nativeIrp.MinorFunction = 1;
     CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
-    CHECK(addTraces == 1 && startTraces == 1);
+    CHECK(surpriseTraces == 0 && removeTraces == 0);
+    nativeIrp.MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    nativeIrp.MinorFunction = IRP_MN_REMOVE_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    CHECK(addTraces == 1 && startTraces == 1 && surpriseTraces == 1 && removeTraces == 1);
     object.DriverUnload(&object);
 
     fresh();

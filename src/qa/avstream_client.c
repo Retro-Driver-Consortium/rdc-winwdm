@@ -305,6 +305,8 @@ static int nativeStatus(void)
     return 0;
 }
 
+static void flushDiagnostics(void);
+
 static int waitInterface(const char *target, DWORD delay)
 {
     char path[MAX_PATH];
@@ -315,6 +317,10 @@ static int waitInterface(const char *target, DWORD delay)
     else if (!stricmp(target, "absent")) want = 0;
     else return 2;
     if (delay) Sleep(delay);
+    if (!want) {
+        printf("starting post-detach SetupAPI scan\n");
+        flushDiagnostics();
+    }
     for (attempt = 0; attempt < 60; ++attempt) {
         next = 0;
         found = nativePath(&captureCategory, FALSE, &next, path, sizeof(path));
@@ -966,8 +972,32 @@ typedef struct {
     READ *Read;
     ULONG Extent;
     CANCEL_IO Cancel;
-    BOOL CancelRequested;
+    BOOL CancelRequested, Cancelled;
 } READ_THREAD;
+
+static BOOL drainCancelled(const TRANSPORT *transport, READ *read, HANDLE pin)
+{
+    DWORD got = 0, error = ERROR_SUCCESS;
+    LONG status;
+
+    if (pin) {
+        /* Win32 reports the outcome of a pending DeviceIoControl while
+         * the handle is valid. Keep the native status for diagnosis. */
+        if (WaitForSingleObject(read->Ov.hEvent, WAIT_MS) != WAIT_OBJECT_0) timedOut("capture read");
+        if (!GetOverlappedResult(pin, &read->Ov, &got, FALSE)) error = GetLastError();
+    }
+    if (error == ERROR_OPERATION_ABORTED && got == 0 &&
+        read->Ov.InternalHigh == 0) {
+        CloseHandle(read->Ov.hEvent);
+        read->Issued = FALSE;
+        return TRUE;
+    }
+    status = transport->Wait(read, &got);
+    if (status == STATUS_CANCELLED && got == 0) return TRUE;
+    printf("FAIL expected cancellation, status %08lx bytes %lu\n", (ULONG)status, got);
+    if (pin) printf("Win32 overlapped completion error %lu\n", error);
+    return FALSE;
+}
 
 static DWORD WINAPI issueRead(void *context)
 {
@@ -979,19 +1009,9 @@ static DWORD WINAPI issueRead(void *context)
         WaitForSingleObject(worker->Read->Ov.hEvent, 0) == WAIT_TIMEOUT) {
         worker->CancelRequested = worker->Cancel(worker->Pin);
         if (!worker->CancelRequested) printf("FAIL CancelIo error %lu\n", GetLastError());
-        else if (WaitForSingleObject(worker->Read->Ov.hEvent, WAIT_MS) != WAIT_OBJECT_0)
-            timedOut("CancelIo completion before issuing thread exit");
+        else worker->Cancelled = drainCancelled(worker->Transport, worker->Read, worker->Pin);
     }
     return 0;
-}
-
-static BOOL drainCancelled(const TRANSPORT *transport, READ *read)
-{
-    DWORD got;
-    LONG status = transport->Wait(read, &got);
-    if (status == STATUS_CANCELLED && got == 0) return TRUE;
-    printf("FAIL expected cancellation, status %08lx bytes %lu\n", (ULONG)status, got);
-    return FALSE;
 }
 
 static BOOL videoLifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG pin, ULONG extent)
@@ -1010,10 +1030,10 @@ static BOOL videoLifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *r
     Sleep(200);
     ok = WkVideoPoll(&read->Video, 0, 1, &metadata) == ERROR_TIMEOUT &&
          WkVideoPoll(&other.Video, 0, 1, &metadata) == ERROR_TIMEOUT &&
-         !WkVideoCancel(&read->Video) && drainCancelled(transport, read) &&
+         !WkVideoCancel(&read->Video) && drainCancelled(transport, read, NULL) &&
          WkVideoPoll(&other.Video, 0, 1, &metadata) == ERROR_TIMEOUT;
     if (ok) printf("PASS targeted cancellation with two WDMKIT reads held\n");
-    if (!setState(transport, capture->Pin, KS_STOP) || !drainCancelled(transport, &other)) ok = FALSE;
+    if (!setState(transport, capture->Pin, KS_STOP) || !drainCancelled(transport, &other, NULL)) ok = FALSE;
     if (!ok) {
         if (other.Video.Handle) WkVideoRelease(&other.Video, FALSE);
         return FALSE;
@@ -1089,7 +1109,7 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
     worker.Extent = extent;
     for (test = 0; test < 3; ++test) {
         worker.Cancel = test == 0 ? cancel : NULL;
-        worker.CancelRequested = FALSE;
+        worker.CancelRequested = worker.Cancelled = FALSE;
         if (!setState(transport, capture->Pin, KS_PAUSE) ||
             !setState(transport, capture->Pin, KS_ACQUIRE)) return FALSE;
         worker.Ready = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -1100,19 +1120,19 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
             pending = read->Issued && WaitForSingleObject(read->Ov.hEvent, 0) == WAIT_TIMEOUT;
             if (pending && test == 1) {
                 ok = setState(transport, capture->Pin, KS_STOP);
-                if (ok) ok = drainCancelled(transport, read);
+                if (ok) ok = drainCancelled(transport, read, native9x ? capture->Pin : NULL);
             } else if (pending && test == 2) {
                 ok = transport->Close(capture->Pin);
                 if (ok) {
                     capture->Pin = NULL;
-                    ok = drainCancelled(transport, read);
+                    ok = drainCancelled(transport, read, NULL);
                 }
             } else ok = pending;
             SetEvent(worker.Release);
             if (WaitForSingleObject(thread, WAIT_MS) != WAIT_OBJECT_0) timedOut("read thread exit");
             CloseHandle(thread);
-            if (read->Issued && !drainCancelled(transport, read)) ok = FALSE;
-            if (worker.Cancel && !worker.CancelRequested) ok = FALSE;
+            if (read->Issued && !drainCancelled(transport, read, NULL)) ok = FALSE;
+            if (worker.Cancel && (!worker.CancelRequested || !worker.Cancelled)) ok = FALSE;
             if (!pending) printf("FAIL lifecycle read was not held in ACQUIRE\n");
         } else {
             printf("FAIL start read thread error %lu\n", GetLastError());
@@ -1255,8 +1275,12 @@ finish:
                 !setState(transport, capture.Pin, KS_STOP)) ok = FALSE;
         }
         if (!transport->Close(capture.Pin)) ok = FALSE;
+        else if (options->Native) printf("capture pin closed\n");
     }
-    if (capture.Filter && !transport->Close(capture.Filter)) ok = FALSE;
+    if (capture.Filter) {
+        if (!transport->Close(capture.Filter)) ok = FALSE;
+        else if (options->Native) printf("capture filter closed\n");
+    }
     for (i = 0; i < QUEUE_DEPTH; ++i) {
         if (reads[i].Issued) transport->Wait(&reads[i], &got);
         if (reads[i].Data) VirtualFree(reads[i].Data, 0, MEM_RELEASE);
@@ -1265,6 +1289,7 @@ finish:
         if (WaitForSingleObject(closer, WAIT_MS) != WAIT_OBJECT_0) timedOut("filter close completion");
         CloseHandle(closer);
         if (!filterClose.Closed) ok = FALSE;
+        else if (options->Native) printf("capture filter closed\n");
     }
     if (filterClose.Entered) CloseHandle(filterClose.Entered);
     return ok;
@@ -1327,7 +1352,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !stricmp(argv[1], "/native-status")) return nativeStatus();
     if (argc >= 2 && !stricmp(argv[1], "/wait-interface")) {
         if (argc == 3) return waitInterface(argv[2], 0);
-        if (argc == 4 && !stricmp(argv[2], "present") && !stricmp(argv[3], "/settle"))
+        if (argc == 4 && !stricmp(argv[3], "/settle"))
             return waitInterface(argv[2], 20000);
         return 2;
     }
