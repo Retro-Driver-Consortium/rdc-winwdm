@@ -272,54 +272,72 @@ resumes after replug and, separately, that UHCI serial I/O resumes.
 
 #### Windows 95 boot starts deferred for the software key
 
-Amendment status: proposed, awaiting independent review. This is the
-lane's decision, pending maintainers' confirmation.
+Amendment status: proposed, awaiting independent review.
 
 A Windows 95 CONFIG_START continues to return after queuing the start.
 When the hosted PnP thread resolves the software key for first stack
 assembly, it defers the start only if the lookup returns ERROR_LOCK_FAILED
-and the native worker was not serving requests when the lookup began.
-The deferral happens before DriverEntry, filter selection and AddDevice.
-The PnP thread leaves the request pending without holding a CONFIGMG
-waiter. Successful lookups, permanent key errors on the initial path,
-other hosts and restarts of an existing stack follow their normal paths.
+and the native worker was pending when the lookup began. The deferral
+precedes DriverEntry, filter selection and AddDevice. It holds no
+CONFIGMG waiter. Successful lookups, errors on the initial path with
+no worker available or with a worker already serving, other key errors,
+other hosts and existing stacks follow their normal paths.
 
 Keep one deferred start per owned devnode and start generation. A
-duplicate CONFIG_START for the same live request updates its resource
-assignment without scheduling a second replay. When the worker first
-serves requests, it wakes the hosted PnP thread. That thread requeues
-the pending start once through its ordinary serialized request flow.
-At replay, verify that CONFIGMG still names the same owned devnode and
-device instance, that the start is current, and that shutdown has not
-begun. Reread its allocated logical configuration from CONFIGMG and use
-that assignment for the replay. Accept an empty assignment only when
-CONFIGMG reports that no allocated configuration exists and the node
-needs no assigned resources. An invalid handle, a changed identity, or
-a failure to validate resources ends the pending attempt before use.
+duplicate CONFIG_START for the same attempt can update its resource
+assignment. When the worker first serves requests, it wakes the hosted
+PnP thread, which queues one replay in its ordinary request flow.
+Recheck that the handle is still bound to the hosted node, that
+CM_Get_Device_ID returns the same instance, and that no retirement or
+replacement of the start has intervened. Reject a different nonzero
+driver reference when CONFIGMG supplies one, or an invalid devnode
+answer. For other reference read failures or a zero value, use the
+live local binding and the CONFIGMG instance ID. The Windows 95 DDK's INC32/CONFIGMG.H declares
+Get_Device_Driver_Private_DWord with a devnode, output DWORD and flags,
+and INC32/CONFIGMG.INC lists it at slot 0048 (see section 3.11).
+The earlier trace image required a matching reference and replayed
+both stacks in all four
+[retail emulator readings](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown).
+Read the amended image's returned value and result on the rerun.
 
-An accepted stop or preremove cancels the deferred start. Removal
-also cancels pending starts for the affected subtree. Shutdown discards
-all deferred starts and suppresses replay. A query on its own does not
-cancel a deferred start. A later, distinct CONFIG_START can make a new
-attempt on a still-owned node. A queued replay carries the start
-generation and is discarded if that generation has been cancelled or
-replaced.
+Reread an installed root's allocated logical configuration. A root
+whose accepted allocation was empty may replay with an empty successful
+allocation or with CR_NO_MORE_LOG_CONF. Reject an allocation that
+vanished or became empty after resources were assigned, any other
+allocation error, and counts outside CMCONFIG's bounds. Hosted children
+keep their normal resourceless path and skip the allocation call.
 
-If no worker is offered, creation fails, or the worker does not enter its
-service loop within ten seconds of deferral, the PnP thread clears the
-pending start and records a terminal start failure. A retry that cannot
-resolve the key also ends the attempt. The start leaves no assembled
-stack in these cases. CONFIGMG has already received its asynchronous
-answer. Log the failure on the hosted node and do not retry it
-automatically.
+An accepted stop or preremove retires a deferred start that has yet to
+run. A stop queued behind a replay stops the stack in ordinary request
+order. Shutdown and reboot preremove retire pending starts in their
+subtree and keep existing stacks for the shutdown power pass. Removal
+and shutdown cancel pending starts for their affected nodes. A query
+leaves pending starts eligible. A later CONFIG_START can make a new
+attempt on a still-owned node. A stale replay cannot retire or start a
+replacement generation.
 
-Exercise deferral without a CONFIGMG waiter, one replay from the hosted
-PnP thread, stop/removal/shutdown cancellation, stale node and resource
-checks, worker creation failure and expiry, software-key retry failure,
-and unaffected startup. Use the four Windows 95 retail CONFIGMG power
-legs to verify the recovered Enum binding and Mode for both nodes,
-successful AddDevice and START_DEVICE, and each requested power outcome.
-Use OSR2 to check normal startup ordering.
+Pending starts wait for the worker's readiness or refusal notification
+or for cancellation, without a wall-clock deadline. If the worker
+never reports either outcome, the pending request holds no waiter and
+is discarded when its node is stopped or removed or when shutdown begins.
+A refused worker, invalid node or resources, failure to queue the replay,
+or unresolved software key on retry ends the attempt. Without the key,
+replay could omit class filters and send an unusable registry path to
+the function driver. The retail reading reached AddDevice that way and
+failed before START_DEVICE. Report these terminal failures in the hosted
+node state and log, as for ordinary asynchronous start failures.
+CONFIGMG has already accepted CONFIG_START. The Windows 95 DDK's
+Set_Private_Problem passes private data to the class installer
+(DDK Plug and Play help, CONFIGMG_Set_Private_Problem). The hosted
+failure report does not set a CONFIGMG problem code.
+
+Exercise readiness racing with lookup, prolonged boot, refused and
+absent workers, resource and identity checks, retry failure, and
+cancellation. In the four retail CONFIGMG power legs, read the VMM
+clock at Init_Complete, Kernel32_Initialized and the worker's first
+service pass. Check the driver reference result, successful software-key
+retry, Mode, AddDevice, START_DEVICE and each power outcome. Use OSR2
+to check normal startup ordering.
 
 ### 3.10 Power and shutdown
 

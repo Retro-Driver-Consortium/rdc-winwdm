@@ -69,6 +69,7 @@ typedef struct {
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
     int DriverRefReadFails, DriverRefUnwritten, RegisterFails, NoNtDriver;
     unsigned Registrations, DriverRefReads;
+    unsigned long OtherDriverRef;
 } DEVNODE_;
 
 static DEVNODE_ *dn(WK_DEVNODE handle);
@@ -87,7 +88,8 @@ static const char *enumDriver;
 static ULONG enumDriverBytes, enumDriverType;
 static int enumAttempts, enumOpens, enumQueries, enumCloses;
 static LONG enumOpenError;
-static int readyDuringLookup, resourceReads;
+static int readyDuringLookup, resourceReads, emptyAllocation;
+static void (*onWorkerEnumLookup)(void);
 static WK_DEVNODE deferredNode;
 static WK_CONFIGRET resourceError;
 static ULONG replayMemory;
@@ -128,12 +130,14 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
         return WK_ERROR_FILE_NOT_FOUND;
     }
     if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19") ||
-        !strncmp(key, "Enum\\MODEL\\WORKER\\", sizeof("Enum\\MODEL\\WORKER\\") - 1)) {
+        !strncmp(key, "Enum\\MODEL\\WORKER\\", sizeof("Enum\\MODEL\\WORKER\\") - 1) ||
+        (deferredNode && !strcmp(key, "Enum\\MODEL\\CHILD\\15B2263D&1"))) {
         ++enumAttempts;
         if (readyDuringLookup) {
             readyDuringLookup = 0;
             enumOpenError = WK_ERROR_SUCCESS;
             setFileWorkerStatus(WK_FILE_WORKER_READY);
+            if (onWorkerEnumLookup) onWorkerEnumLookup();
             return WK_ERROR_LOCK_FAILED;
         }
         if (enumOpenError) return enumOpenError;
@@ -268,8 +272,14 @@ VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &
 /* Allocation number poolFailAt from here fails, or every one with -1;
  * poolFails counts the failures. */
 static int poolFailAt, poolFails;
+static void (*onPoolAllocate)(void);
 PVOID WkPoolAllocate(SIZE_T n)
 {
+    if (onPoolAllocate) {
+        void (*hook)(void) = onPoolAllocate;
+        onPoolAllocate = NULL;
+        hook();
+    }
     if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) { ++poolFails; return NULL; }
     ++blocksOut;
     return calloc(1, n);
@@ -668,6 +678,7 @@ WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned lo
     if (devnode == deferredNode) {
         ++resourceReads;
         if (resourceError) return resourceError;
+        if (emptyAllocation) return WK_CR_SUCCESS;
     }
     memset(c, 0, sizeof(*c));
     c->wNumMemWindows = 1;
@@ -768,7 +779,7 @@ WK_CONFIGRET WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsign
     if (!d) return WK_CR_INVALID_DEVNODE;
     ++d->DriverRefReads;
     if (d->DriverRefReadFails) return WK_CR_FAILURE;
-    if (!d->DriverRefUnwritten) *refData = d->Ref;
+    if (!d->DriverRefUnwritten) *refData = d->OtherDriverRef ? d->OtherDriverRef : d->Ref;
     return WK_CR_SUCCESS;
 }
 
@@ -2671,9 +2682,11 @@ static void deferredStartCases(void)
 {
     static const char link[] = "MODEL\\9900";
     static const char lower[] = "lfilter.sys\0";
-    enum { RESUME, STOP, PREREMOVE, REMOVE, EXPIRE, UNAVAILABLE, RETRY_FAIL,
-        STALE, OWNER_CHANGED, RESOURCE_FAIL, NO_ALLOCATION, RESOURCELESS, READY_RACE,
-        READY_LOCK, PERMANENT, OTHER_HOST, SHUTDOWN };
+    enum { RESUME, STOP, STOP_PENDING, PREREMOVE, PREREMOVE_SHUTDOWN, PREREMOVE_REBOOT,
+        REMOVE, SLOW_BOOT, UNAVAILABLE, QUEUE_FAIL, RETRY_FAIL, STALE, OWNER_CHANGED,
+        OWNER_ZERO, OWNER_UNREADABLE, RESOURCE_FAIL, NO_ALLOCATION, LOST_ALLOCATION,
+        RESOURCELESS, EMPTY_SUCCESS, CHILD, ABSENT, READY_RACE, READY_LOCK, PERMANENT,
+        OTHER_HOST, SHUTDOWN };
     unsigned scenario;
 
     enumDriver = link;
@@ -2686,12 +2699,18 @@ static void deferredStartCases(void)
         WK_DEVNODE devnode;
 
         id[sizeof(id) - 2] += (char)scenario;
-        devnode = filterNode(id);
+        if (scenario == CHILD) {
+            devnode = childOf(1);
+            CHECK(devnode && WkPnpNewDevnode(devnode, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        } else
+            devnode = filterNode(id);
         deferredNode = devnode;
         resourceReads = 0;
         resourceError = scenario == RESOURCELESS ? WK_CR_NO_MORE_LOG_CONF : WK_CR_SUCCESS;
+        emptyAllocation = scenario == EMPTY_SUCCESS;
         replayMemory = 0;
-        fileWorkerStatus = scenario == READY_LOCK ? WK_FILE_WORKER_READY : WK_FILE_WORKER_PENDING;
+        fileWorkerStatus = scenario == READY_LOCK ? WK_FILE_WORKER_READY :
+            scenario == ABSENT ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_PENDING;
         enumOpenError = scenario == PERMANENT ? WK_ERROR_FILE_NOT_FOUND : WK_ERROR_LOCK_FAILED;
         readyDuringLookup = scenario == READY_RACE;
         vmmVersion = scenario == OTHER_HOST ? 0x040A : 0x0400;
@@ -2703,16 +2722,17 @@ static void deferredStartCases(void)
         CHECK(config_(devnode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
         CHECK(enumAttempts == attemptsBefore && addDevices == addsBefore);
         drain();
-        if (scenario == READY_LOCK || scenario == PERMANENT || scenario == READY_RACE ||
-                scenario == OTHER_HOST) {
+        if (scenario == READY_LOCK || scenario == ABSENT || scenario == PERMANENT ||
+                scenario == READY_RACE || scenario == OTHER_HOST) {
             CHECK(addDevices == addsBefore + 1);
+            CHECK((strstr(debugText, "start deferred for software key") != NULL) == (scenario == READY_RACE));
             CHECK((strstr(debugText, "resuming deferred start") != NULL) == (scenario == READY_RACE));
             filterEnd(devnode);
             continue;
         }
         CHECK(strstr(debugText, "start deferred for software key") != NULL);
         CHECK(enumAttempts == attemptsBefore + 1 && addDevices == addsBefore && filesOpened == opensBefore);
-        CHECK(resourceReads == 1);
+        CHECK(resourceReads == (scenario == CHILD ? 0 : 1));
         CHECK(config_(devnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
 
         if (scenario == RESUME) {
@@ -2720,22 +2740,33 @@ static void deferredStartCases(void)
             CHECK(resourceReads == 2 && enumAttempts == attemptsBefore + 1 && addDevices == addsBefore);
             replayMemory = 0xfebd0000;
         }
-        if (scenario == EXPIRE) {
-            clockMs += 10001;
+        if (scenario == SLOW_BOOT) {
+            clockMs += 60000;
             drain();
-            CHECK(strstr(debugText, "native worker deadline expired") != NULL);
+            CHECK(addDevices == addsBefore && enumAttempts == attemptsBefore + 1);
+            CHECK(strstr(debugText, "deferred start failed") == NULL);
         }
         if (scenario == STALE) strcpy(dn(devnode)->Id, "MODEL\\WORKER\\REUSED");
-        if (scenario == OWNER_CHANGED) dn(devnode)->DriverRefUnwritten = 1;
+        if (scenario == OWNER_CHANGED) dn(devnode)->OtherDriverRef = 1;
+        if (scenario == OWNER_ZERO) dn(devnode)->DriverRefUnwritten = 1;
+        if (scenario == OWNER_UNREADABLE) dn(devnode)->DriverRefReadFails = 1;
         if (scenario == RESOURCE_FAIL) resourceError = WK_CR_INVALID_DEVNODE;
         if (scenario == NO_ALLOCATION) resourceError = WK_CR_NO_MORE_LOG_CONF;
+        if (scenario == LOST_ALLOCATION) emptyAllocation = 1;
 
+        if (scenario == STOP_PENDING) CHECK(config_(devnode, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+        if (scenario == REMOVE) CHECK(config_(devnode, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE_SHUTDOWN)
+            CHECK(config_(devnode, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE_REBOOT)
+            CHECK(config_(devnode, WK_CONFIG_PREREMOVE2, WK_CONFIG_REMOVE_REBOOT) == WK_CR_SUCCESS);
         enumOpenError = scenario == RETRY_FAIL ? WK_ERROR_LOCK_FAILED : WK_ERROR_SUCCESS;
-        setFileWorkerStatus(scenario == UNAVAILABLE ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_READY);
-        /* The cancellation request is ahead of any queued replay. */
+        setFileWorkerStatus(scenario == UNAVAILABLE || scenario == REMOVE ?
+            WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_READY);
+        if (scenario == QUEUE_FAIL) poolFailAt = 1;
+        /* These calls queue cancellation before the scheduler serves the worker's wake. */
         if (scenario == STOP) CHECK(config_(devnode, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
         if (scenario == PREREMOVE) CHECK(config_(devnode, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
-        if (scenario == REMOVE) CHECK(config_(devnode, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
         if (scenario == SHUTDOWN) WkPnpShutdown();
         drain();
 
@@ -2743,25 +2774,79 @@ static void deferredStartCases(void)
             CHECK(addDevices == addsBefore + 1 && !strcmp(addOrder, "lF"));
             CHECK(strstr(debugText, "resuming deferred start") != NULL && resourceReads == 3);
             CHECK(ext(fdos[fdoCount - 1])->RawMemory == replayMemory);
-        } else if (scenario == RESOURCELESS) {
-            CHECK(addDevices == addsBefore + 1 && resourceReads == 2);
+        } else if (scenario == RESOURCELESS || scenario == EMPTY_SUCCESS || scenario == CHILD) {
+            CHECK(addDevices == addsBefore + 1 && resourceReads == (scenario == CHILD ? 0 : 2));
             CHECK(ext(fdos[fdoCount - 1])->RawMemory == 0);
+        } else if (scenario == SLOW_BOOT || scenario == OWNER_ZERO || scenario == OWNER_UNREADABLE) {
+            CHECK(addDevices == addsBefore + 1 && enumAttempts == attemptsBefore + 2);
         } else {
             CHECK(addDevices == addsBefore && filesOpened == opensBefore);
             CHECK(enumAttempts == attemptsBefore + 1 +
-                (scenario == RETRY_FAIL || scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION));
+                (scenario == RETRY_FAIL || scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION ||
+                    scenario == LOST_ALLOCATION));
         }
         if (scenario == RETRY_FAIL) CHECK(strstr(debugText, "software key retry failed") != NULL);
         if (scenario == UNAVAILABLE) CHECK(strstr(debugText, "native worker unavailable") != NULL);
+        if (scenario == REMOVE) CHECK(strstr(debugText, "deferred start failed") == NULL);
         if (scenario == STALE || scenario == OWNER_CHANGED) CHECK(strstr(debugText, "invalid devnode") != NULL);
-        if (scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION)
+        if (scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION || scenario == LOST_ALLOCATION)
             CHECK(strstr(debugText, "invalid devnode or allocated resources") != NULL);
-        if (scenario == STOP) {
+        if (scenario == QUEUE_FAIL) CHECK(strstr(debugText, "could not queue replay") != NULL);
+        if (scenario == STOP || scenario == STOP_PENDING || scenario == QUEUE_FAIL) {
             filterStart(devnode);
             CHECK(addDevices == addsBefore + 1);  /* a later CONFIG_START is a new attempt */
         }
         if (scenario != REMOVE && scenario != SHUTDOWN) filterEnd(devnode);
     }
+}
+
+static WK_DEVNODE startCheckpoint;
+
+static void queueStartCheckpoint(void)
+{
+    onWorkerEnumLookup = NULL;
+    CHECK(config_(startCheckpoint, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+}
+
+static void replaceQueuedStart(void)
+{
+    CHECK(config_(deferredNode, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+    fileWorkerStatus = WK_FILE_WORKER_PENDING;
+    readyDuringLookup = 1;
+    onWorkerEnumLookup = queueStartCheckpoint;
+    CHECK(config_(deferredNode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+}
+
+static void deferredStartGeneration(void)
+{
+    const char *checkpoint, *resumed;
+    int addsBefore = addDevices;
+
+    vmmVersion = 0x0400;
+    startCheckpoint = filterNode("MODEL\\CHECKPOINT\\ORDER");
+    deferredNode = filterNode("MODEL\\WORKER\\REPLACE");
+    fileWorkerStatus = WK_FILE_WORKER_PENDING;
+    enumDriver = "MODEL\\9900";
+    enumDriverBytes = (ULONG)strlen(enumDriver) + 1;
+    enumDriverType = 1;
+    enumOpenError = WK_ERROR_LOCK_FAILED;
+    filterStart(deferredNode);
+    CHECK(addDevices == addsBefore);
+
+    /* While allocating the old replay, retire it and queue the replacement
+     * before the old request is posted. The replacement defers again and
+     * queues the checkpoint before its own replay. */
+    debugText[0] = 0;
+    onPoolAllocate = replaceQueuedStart;
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
+    drain();
+    checkpoint = strstr(debugText, "MODEL\\CHECKPOINT\\ORDER: START_DEVICE");
+    resumed = strstr(debugText, "MODEL\\WORKER\\REPLACE: resuming deferred start");
+    if (!checkpoint || !resumed || checkpoint >= resumed || addDevices != addsBefore + 2)
+        fprintf(stderr, "Start generation trace:\n%s", debugText);
+    CHECK(addDevices == addsBefore + 2 && checkpoint && resumed && checkpoint < resumed);
+    filterEnd(deferredNode);
+    filterEnd(startCheckpoint);
 }
 
 static void deviceFilterCases(void)
@@ -3336,6 +3421,7 @@ int main(void)
     inChild(deviceFilters, "with device and class filters");
     inChild(deviceFilterCases, "with filter lists of each type, no class key and failing filters");
     inChild(deferredStartCases, "with Windows 95 software-key deferral and replay");
+    inChild(deferredStartGeneration, "with a queued replay from an old start generation");
 
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */

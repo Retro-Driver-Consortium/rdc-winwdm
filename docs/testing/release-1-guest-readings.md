@@ -371,7 +371,21 @@ After `Init_Complete`, the same log shows both CONFIGMG errors and failed
 `AddDevice` calls (lines 9-29). The OSR2 enumdump job reported a successful export. Its
 export files were not available with the local artifacts.
 
-The direct Enum lookup in record 0051 awaits the retail `-r6` readings.
+The four retail `-r8` emulator jobs reached the direct Enum lookup
+in record 0051. Their queue logs show RegOpenKey returning
+ERROR_LOCK_FAILED (0xA7), followed by the failed AddDevice.
+
+The four retail `-r9` emulator jobs used the `fe31ed4a` trace image
+(SHA-256 prefix `e8684f08f4cdb129`). DOS readback matched the staged
+image. Both PCI stacks replayed and reached START_DEVICE in each job.
+The replay's successful private-DWORD calls passed the driver-reference
+match that image required. The WKCMPOW log read Mode 0 for the observer and
+the selected Mode for the affected stack. The veto leg passed its power
+checks, including a later suspend and resume. The critical and suspend
+legs missed the BIOS state 2 marker. The no-answer leg passed over the
+pending shutdown requests and missed the containment completion marker.
+The queue logs for `rel1r-3.5r-rtm-{critical,noanswer,suspend,veto}-r9`
+hold the traces. The amended image and its boot timing trace remain owed.
 The xHCI configuration, shutdown and restart to MS-DOS, and OSR2
 hosted reboot trace remain owed.
 

@@ -1037,7 +1037,11 @@ int main(void)
     for (i = 0; i < 20; ++i) WkSchedPass();
     CHECK(pendingStatus == 1);
     workerCreate = 0;
-    WkFileKernel32();
+    {
+        int changes = workerChanges;
+        WkFileKernel32();
+        CHECK(WkFileWorkerStatus() == WK_FILE_WORKER_ABSENT && workerChanges == changes + 1);
+    }
     workerCreate = 1;
     CHECK(workerStarts == 1 && serveFn == NULL);
     for (i = 0; i < 20 && pendingStatus == 1; ++i) WkSchedPass();

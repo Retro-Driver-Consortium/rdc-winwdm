@@ -95,7 +95,9 @@ continue as in record 0004. Stopping and restarting reuse the attached stack.
 
 ## Failure and verification
 
-Missing filter values mean an empty list. A devnode whose software key
+Missing filter values mean an empty list. The deferred Windows 95 boot
+start described in [record 0004](0004-vmm-stage-2.md#windows-95-boot-starts-deferred-for-the-software-key)
+ends the attempt if its software-key retry fails. On the ordinary path, a devnode whose software key
 cannot be found, or whose class key cannot be opened for want of it, has no
 class key and so no class filters; it still starts, and so does one whose
 class key fails to open for any other reason. Reject malformed data and a

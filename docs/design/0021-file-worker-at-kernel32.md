@@ -42,8 +42,7 @@ On Windows 95, `WkImageFileOpen`, `WkImageFileSize`, `WkImageFileRead` and `WkIm
 
 #### Native worker readiness and Windows 95 boot starts
 
-Amendment status: proposed, awaiting independent review. This is the
-lane's decision, pending maintainers' confirmation.
+Amendment status: proposed, awaiting independent review.
 
 The worker publishes readiness as it first enters its service loop,
 before it waits on the semaphore. That transition wakes the hosted PnP
@@ -55,11 +54,10 @@ select filters or call driver entry points.
 
 On replay, the hosted PnP thread can use the existing native-worker
 registry retry in its normal registry wrappers. Refused creation wakes
-the PnP thread to retire pending starts. A deferral deadline also wakes
-it if the worker never runs. Cancellation or expiry retires that
-attempt even if the worker subsequently enters its service loop. The
-file worker's creation schedule and other registry calls retain their
-existing behavior.
+the PnP thread to retire pending starts. A worker that has yet to run
+holds no CONFIGMG waiter. Cancellation retires the attempt even if the
+worker subsequently enters its service loop. Record 0004, section 3.9
+sets out the retail timing and registry readings owed.
 
 ## 4. What changes, what stays
 
