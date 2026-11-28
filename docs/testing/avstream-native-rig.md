@@ -74,6 +74,15 @@ The fourth runs stopped before camera attachment:
 | `avs-9x-me-4` | The Windows 98 boot floppy reached `AVS DOS registry import`, then the screen said `Incorrect MS-DOS version` when it ran Me's Regedit. The run ended at `DOS.OK: FAIL`. |
 | `avs-9x-98se-4` | `DOS.OK: PASS` was followed by `FAIL waiting for PREP.OK: timed out after 240s`. The screen showed `Add New Hardware Wizard` for the `Intel 82371SB PCI to USB Universal Host Controller` with `Next >` focused. The new rig was waiting for RunOnce while native controller setup was waiting for input. |
 
+The fifth runs all reached `PREP.OK: PASS` and enumerated the camera on
+the native USB controller. None demonstrated an active capture interface.
+
+| Job | Saved QEMU observation |
+|---|---|
+| `avs-9x-w2k-5` | `guest exited (0)` while waiting for `READ.OK`. The SYSTEM hive preserves `ImagePath=System32\DRIVERS\WKW120A.SYS` for `AVSUVC`, the camera devnode and a `#GLOBAL` registration under `KSCATEGORY_CAPTURE`. It has no camera interface under `KSCATEGORY_VIDEO`. The saved SetupAPI log contains no camera entry. `AutoReboot` was enabled. No trace records entry into the stub or which KS provider was selected. |
+| `avs-9x-98se-5` | `FAIL timed out waiting for native camera interface to be present`. DOS exported `NTMPDriver=WKW1209.SYS`. The boot log and setup log match the seed, and the capture debug port is empty. The staged target exists in `SYSTEM`, while the stub requests `\SystemRoot\System32\Drivers\USBVIDEO.SYS`. No trace establishes entry into the stub or the private KS provider. |
+| `avs-9x-me-5` | SetupAPI selected `Camera` in `oemavs.inf` and reported `Interfaces installed.` The root setup log still records the camera under `[Not configured]`. The timeout screen shows `Error: 0D : 0028 : 00000003`. The USB model records configuration 1 and streaming alternate 0. Neither the error screen nor those transactions identify a native KS callback or establish that the driver completed its entry. |
+
 The unattended preparation follows the offline FAT staging in the
 [XP driver readings](wdm-120-xp-drivers.md) and the DOS registry import
 in the stream installer rig. A private raw seed holds the binaries,
@@ -101,7 +110,18 @@ Regedit reported `Unable to open registry (1,016) - A:\CLASSES.DAT`.
 The known `INST_0` camera receives its native loader settings before
 enumeration.
 On Me this is intended to avoid the interactive class installation path
-that faulted in the third reading. The runtime outcome remains open.
+that faulted in the third reading. The fifth reading still faulted
+during device setup.
+
+The sixth runs put the camera image in both `SYSTEM` and
+`SYSTEM32\DRIVERS` on the 98 family. Their private seed starts the
+supplement with a `device=` line in the existing `[386Enh]` section of
+`SYSTEM.INI`. The Windows 2000 seed disables automatic restart after a
+stop so the rig can retain the screen. The `WK_AVS_QEMU_TRACE=1` build of
+the supplement and its stubs logs image read, KS provider selection,
+target entry status, private `KsInitializeDriver`, `AddDevice`,
+`StartDevice`, and interface registration and enabling through the
+emulator's debug port. Me continues to use its own AVStream provider.
 
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
@@ -115,7 +135,10 @@ waits for a matching interface before starting capture and requires a
 successful SetupAPI scan without the interface after removal.
 
 `AVSTEST /native` enumerates the system's capture interfaces through
-SetupAPI and selects the simulated camera's USB instance. On Windows
+SetupAPI and selects the active interfaces of the simulated camera's
+USB instance. `AVSTEST /native-status` records CONFIGMG devnode flags and
+problem numbers when the guest can answer, and the registered capture
+and video interfaces with their SetupAPI flags. On Windows
 2000 it reuses the NT pin-open path. The Windows 98 family resolves
 `KsCreatePin` from the guest's KSUSER.DLL, then issues the same raw KS
 property and stream requests through Win32. The pin-open contract and
@@ -145,10 +168,11 @@ configuration`. Its desktop screen still showed `Found New Hardware`
 for `Communications Port`. The live path
 requires the queue's owner, job ID and port.
 Each run keeps `inputs.json`, `result.json`, guest setup and capture
-logs, the supplement's debug-port output on the 98 family, and the
-USB model's protocol observations. Windows 2000 records the staged
-service configuration. Its selected KS provider remains unread by
-this rig. Removal here follows the lifecycle test with the pin
+logs, the supplement's debug-port output, and the USB model's protocol
+observations. The host copies the available SetupAPI and 98-family boot
+and setup logs from the overlay after QEMU exits. Windows 2000 also
+records the staged service configuration. Removal here follows the
+lifecycle test with the pin
 closed. Removal with a pending read, power transitions, clean
 missing-group controls, a native KS audio control, and a second
 capture driver remain separate readings.

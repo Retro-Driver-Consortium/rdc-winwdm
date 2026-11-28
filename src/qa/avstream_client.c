@@ -94,6 +94,7 @@ static const GUID connectionSet = {0x1d58c920,0xac9b,0x11cf,{0xa5,0xd6,0x28,0xdb
 static const GUID standardInterface = {0x1a8766a0,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}};
 static const GUID standardMedium = {0x4747b320,0x62ce,0x11cf,{0xa5,0xd6,0x28,0xdb,4,0xc1,0,0}};
 static const GUID captureCategory = {0x65e8773d,0x8f56,0x11d0,{0xa3,0xb9,0,0xa0,0xc9,0x22,0x31,0x96}};
+static const GUID videoCategory = {0x6994ad05,0x93ef,0x11d0,{0xa3,0xcc,0,0xa0,0xc9,0x22,0x31,0x96}};
 static const GUID video = {AVS_VIDEO_GUID};
 static const GUID videoInfo = {AVS_VIDEOINFO_GUID};
 static const GUID videoInfo2 = {0xf72a76a0,0xeb0a,0x11d0,{0xac,0xe4,0,0,0xc0,0xcc,0x16,0xba}};
@@ -150,7 +151,13 @@ static BOOL regValue(HKEY key, const char *name, DWORD type, void *data, DWORD s
 /* Use SetupAPI only on the native test path. NT 3.x and 4.0 can
  * continue to run the client with the hosted interface registry. */
 /* Return 1 for a match, 0 for a clean end, or -1 for an incomplete scan. */
-static int nativePath(DWORD *next, char *path, size_t capacity)
+static BOOL isNativeCamera(const char *id)
+{
+    size_t prefix = sizeof(NATIVE_CAMERA_ID) - 1;
+    return !strnicmp(id, NATIVE_CAMERA_ID, prefix) && (id[prefix] == '\\' || id[prefix] == '&');
+}
+
+static int nativePath(const GUID *category, BOOL installed, DWORD *next, char *path, size_t capacity)
 {
     HMODULE api = LoadLibraryA("SETUPAPI.DLL");
     HDEVINFO (WINAPI *get)(const GUID *, PCSTR, HWND, DWORD);
@@ -168,7 +175,6 @@ static int nativePath(DWORD *next, char *path, size_t capacity)
     int found = -1;
     BOOL incomplete = FALSE;
     DWORD error;
-    size_t prefix = sizeof(NATIVE_CAMERA_ID) - 1;
 
     if (!api) {
         printf("FAIL load SetupAPI error %lu\n", GetLastError());
@@ -185,14 +191,15 @@ static int nativePath(DWORD *next, char *path, size_t capacity)
         printf("FAIL native SetupAPI interface functions unavailable\n");
         goto done;
     }
-    list = get(&captureCategory, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    list = get(category, NULL, NULL, DIGCF_DEVICEINTERFACE | (installed ? 0 : DIGCF_PRESENT));
     if (list == INVALID_HANDLE_VALUE) {
         printf("FAIL query native capture interfaces error %lu\n", GetLastError());
         goto done;
     }
     iface.cbSize = sizeof(iface);
-    while (enumerate(list, NULL, &captureCategory, *next, &iface)) {
+    while (enumerate(list, NULL, category, *next, &iface)) {
         ++*next;
+        if (!installed && !(iface.Flags & SPINT_ACTIVE)) continue;
         device.cbSize = sizeof(device);
         data->cbSize = sizeof(*data);
         if (!detail(list, &iface, data, sizeof(buffer), NULL, &device) ||
@@ -201,14 +208,17 @@ static int nativePath(DWORD *next, char *path, size_t capacity)
             incomplete = TRUE;
             continue;
         }
-        if (strnicmp(id, NATIVE_CAMERA_ID, prefix) || (id[prefix] != '\\' && id[prefix] != '&'))
+        if (!isNativeCamera(id))
             continue;
         if (strlen(data->DevicePath) >= capacity) {
             incomplete = TRUE;
             continue;
         }
         strcpy(path, data->DevicePath);
-        printf("native capture devnode %s path %s\n", id, path);
+        if (installed)
+            printf("registered interface devnode %s flags %08lx path %s\n", id, iface.Flags, path);
+        else
+            printf("native capture devnode %s path %s\n", id, path);
         found = 1;
         break;
     }
@@ -225,6 +235,64 @@ done:
     return found;
 }
 
+static void nativeDevnode(void)
+{
+    HMODULE api = LoadLibraryA("SETUPAPI.DLL"), cm = LoadLibraryA("CFGMGR32.DLL");
+    HDEVINFO (WINAPI *get)(const GUID *, PCSTR, HWND, DWORD);
+    BOOL (WINAPI *enumerate)(HDEVINFO, DWORD, PSP_DEVINFO_DATA);
+    BOOL (WINAPI *instance)(HDEVINFO, PSP_DEVINFO_DATA, PSTR, DWORD, PDWORD);
+    BOOL (WINAPI *destroy)(HDEVINFO);
+    DWORD (WINAPI *status)(PULONG, PULONG, DWORD, ULONG);
+    HDEVINFO list;
+    SP_DEVINFO_DATA device;
+    char id[MAX_PATH];
+    DWORD i, cr;
+    ULONG flags, problem;
+    if (!api || !cm) goto done;
+    get = (void *)GetProcAddress(api, "SetupDiGetClassDevsA");
+    enumerate = (void *)GetProcAddress(api, "SetupDiEnumDeviceInfo");
+    instance = (void *)GetProcAddress(api, "SetupDiGetDeviceInstanceIdA");
+    destroy = (void *)GetProcAddress(api, "SetupDiDestroyDeviceInfoList");
+    status = (void *)GetProcAddress(cm, "CM_Get_DevNode_Status");
+    if (!get || !enumerate || !instance || !destroy || !status) goto done;
+    list = get(NULL, "USB", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (list == INVALID_HANDLE_VALUE) goto done;
+    device.cbSize = sizeof(device);
+    for (i = 0; enumerate(list, i, &device); ++i) {
+        if (!instance(list, &device, id, sizeof(id), NULL) || !isNativeCamera(id)) continue;
+        flags = problem = 0;
+        cr = status(&flags, &problem, device.DevInst, 0);
+        printf("CONFIGMG devnode %s result %lu status %08lx problem %lu\n", id, cr, flags, problem);
+    }
+    printf("USB devnode scan ended with error %lu\n", GetLastError());
+    destroy(list);
+done:
+    if (cm) FreeLibrary(cm);
+    if (api) FreeLibrary(api);
+}
+
+static int nativeStatus(void)
+{
+    const GUID *categories[] = {&captureCategory, &videoCategory};
+    const char *names[] = {"KSCATEGORY_CAPTURE", "KSCATEGORY_VIDEO"};
+    char path[MAX_PATH];
+    DWORD i, next;
+    int found;
+    BOOL matched;
+    nativeDevnode();
+    for (i = 0; i < sizeof(categories) / sizeof(categories[0]); ++i) {
+        printf("%s\n", names[i]);
+        next = 0;
+        matched = FALSE;
+        do {
+            found = nativePath(categories[i], TRUE, &next, path, sizeof(path));
+            if (found > 0) matched = TRUE;
+        } while (found > 0);
+        if (!matched && !found) printf("no matching interface\n");
+    }
+    return 0;
+}
+
 static int waitInterface(const char *target)
 {
     char path[MAX_PATH];
@@ -236,7 +304,7 @@ static int waitInterface(const char *target)
     else return 2;
     for (attempt = 0; attempt < 60; ++attempt) {
         next = 0;
-        found = nativePath(&next, path, sizeof(path));
+        found = nativePath(&captureCategory, FALSE, &next, path, sizeof(path));
         if (found < 0) return 1;
         if (found == want) {
             if (!found) printf("no more matching native camera capture interfaces\n");
@@ -359,7 +427,7 @@ static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
         return FALSE;
     }
     if (options->Native) {
-        int found = nativePath(&capture->NextInterface, path, sizeof(path));
+        int found = nativePath(&captureCategory, FALSE, &capture->NextInterface, path, sizeof(path));
         if (found != 1) {
             if (!found) printf("no more matching native camera capture interfaces\n");
             return FALSE;
@@ -1193,6 +1261,7 @@ int main(int argc, char **argv)
     BOOL ok;
     if (argc == 3 && !stricmp(argv[1], "/stage-inf")) return stageInf(argv[2]);
     if (argc == 2 && !stricmp(argv[1], "/check-service")) return checkNativeService();
+    if (argc == 2 && !stricmp(argv[1], "/native-status")) return nativeStatus();
     if (argc == 3 && !stricmp(argv[1], "/wait-interface")) return waitInterface(argv[2]);
     memset(&options, 0, sizeof(options));
     options.Frames = 8;

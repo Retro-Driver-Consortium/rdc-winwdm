@@ -15,6 +15,7 @@
 #include "../include/wkvercap.h"
 #include "../kernel/pebind.h"
 #include "../kernel/wkw120ask.h"
+#include "../kernel/ks_avstream_trace.h"
 
 #define WK120_TAG 0x30326b77UL
 
@@ -186,7 +187,10 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     status = ZwReadFile(handle, NULL, NULL, NULL, &io, *file, *size, NULL, NULL);
     if (NT_SUCCESS(status) && io.Information != *size) status = STATUS_DRIVER_UNABLE_TO_LOAD;
 done:
-    if (!NT_SUCCESS(status)) DbgPrint("WKW120: file/registry failure NTSTATUS=0x%08lx\n", status);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("WKW120: file/registry failure NTSTATUS=0x%08lx\n", status);
+        WkAvsTraceValue("WKW120: file/registry failure NTSTATUS=0x", status);
+    }
     if (handle) ZwClose(handle);
     if (parameters) ZwClose(parameters);
     if (service) ZwClose(service);
@@ -323,6 +327,8 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
     if (ret == WKPB_OK) {
 #ifdef WKW120_9X
         state->api->Log("WKW120: native KS group bound\r\n");
+#else
+        WkAvsTrace("WKW120: native KS group bound\r\n");
 #endif
         return ret;
     }
@@ -350,6 +356,7 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
         state->api->Log("WKW120: private AVStream group bound\r\n");
 #else
         DbgPrint("WKW120: private AVStream group bound\n");
+        WkAvsTrace("WKW120: private AVStream group bound\r\n");
 #endif
     }
     return ret;
@@ -399,6 +406,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     WKPB_RESOLVER resolvers[WK120_RESOLVERS];
     unsigned count;
 
+    WkAvsTrace("WKW120: AVStream stub DriverEntry\r\n");
     state = Wk120Alloc(d);
     if (!state) return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -417,12 +425,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     ((VOID (__stdcall *)(PVOID))WkW120SetSystemLookup)((PVOID)MmGetSystemRoutineAddress);
     ((VOID (__stdcall *)(ULONG))WkW120SetOptions)(opted);
     status = ((NTSTATUS (__stdcall *)(void))WkW120Initialize)();
+    WkAvsTraceValue("WKW120: supplement initialization NTSTATUS=0x", status);
     if (!NT_SUCCESS(status)) return status;
 #endif
 
     status = readImage(path, &file, &fileSize);
     zero(&result, sizeof(result));
     if (!NT_SUCCESS(status)) goto failed;
+    WkAvsTrace("WKW120: target image read\r\n");
     imageBytes = WkPbImageSize(file, fileSize);
     if (!imageBytes) goto failed;
     state->image = ExAllocatePoolWithTag(NonPagedPool, imageBytes, WK120_TAG);
@@ -440,6 +450,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
                  resolvers, count, &result) != WKPB_OK) goto failed;
 #endif
     ExFreePool(file); file = NULL;
+    WkAvsTrace("WKW120: calling AVStream target DriverEntry\r\n");
 
 #ifdef WKW120_TEST
     if (result.EntryRva == Wk120TestEntryRva)
@@ -452,6 +463,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!validEntry(result.EntryRva, imageBytes)) goto failed;
     status = ((NTSTATUS (*)(PDRIVER_OBJECT, PUNICODE_STRING))(state->image + result.EntryRva))(d, path);
 #endif
+    WkAvsTraceValue("WKW120: AVStream target DriverEntry NTSTATUS=0x", status);
     if (!NT_SUCCESS(status)) { freeMapping(state); return status; }
 #ifdef WKW120_9X
     state->api->Log("WKW120: AVStream target DriverEntry completed\r\n");
@@ -467,6 +479,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 failed:
     DbgPrint("WKW120: load refused module=%s name=%s ordinal=%u status=%d\n",
              result.Module, result.Name, result.Ordinal, result.Status);
+    WkAvsTraceValue("WKW120: load refused binder status=0x", result.Status);
+    if (result.Module[0]) {
+        WkAvsTrace(result.Module);
+        WkAvsTrace("!");
+        WkAvsTrace(result.Name);
+        WkAvsTrace("\r\n");
+    }
 #ifdef WKW120_9X
     state->api->Log("WKW120: AVStream probe load refused\r\n");
     if (result.Module[0]) {

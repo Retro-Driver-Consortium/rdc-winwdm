@@ -581,6 +581,7 @@ void WK_CDECL WkW120VxdDeviceInit(void)
     wkN51Log("selected library: ", entry.Library);
     WkW120VxdRun(&loader, &entry, 1);
 #else
+    WkW120Debug("WKW120: Device_Init\r\n");
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
     wkAddUsbdAlias(option);
 #ifdef WK_AVS_9X

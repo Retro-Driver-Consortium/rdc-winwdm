@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "ks_avstream_private.h"
+#include "ks_avstream_trace.h"
 
 typedef struct {
     KSPIN_LOCK Lock;
@@ -479,9 +480,12 @@ static NTSTATUS setFactory(AVS_OBJECT *factory, BOOLEAN enable)
         if (enable && !link->Buffer) {
             one = AvsRegister(factory->Device->Public.Device.PhysicalDeviceObject, &d->Categories[i],
                               &factory->Reference, link);
+            WkAvsTraceValue("AVStream: category Data1=0x", d->Categories[i].Data1);
+            WkAvsTraceValue("AVStream: IoRegisterDeviceInterface NTSTATUS=0x", one);
             if (!NT_SUCCESS(one)) { status = one; break; }
         }
         one = AvsEnable(link, enable);
+        if (enable) WkAvsTraceValue("AVStream: IoSetDeviceInterfaceState NTSTATUS=0x", one);
         if (!NT_SUCCESS(one)) {
             status = one;
             if (enable) break;
@@ -666,6 +670,7 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     AVS_DRIVER *extension = NULL;
     NTSTATUS status;
     (void)path;
+    WkAvsTrace("AVStream: KsInitializeDriver\r\n");
     if (!driver || !driver->DriverExtension) return STATUS_INVALID_PARAMETER;
     if (!descriptor) descriptor = &defaultDevice;
     if (descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION ||
@@ -686,6 +691,7 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     driver->MajorFunction[IRP_MJ_POWER] = dispatchPower;
     driver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = dispatchPass;
     driver->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = dispatchPass;
+    WkAvsTrace("AVStream: KsInitializeDriver completed\r\n");
     return STATUS_SUCCESS;
 }
 
@@ -698,6 +704,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     PKSDEVICE ks;
     NTSTATUS status;
     ULONG i;
+    WkAvsTrace("AVStream: AddDevice\r\n");
     if (!extension || !pdo) return STATUS_INVALID_PARAMETER;
     device = newObject(AvsDevice, NULL);
     if (!device) return STATUS_INSUFFICIENT_RESOURCES;
@@ -730,8 +737,10 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         }
     }
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    WkAvsTrace("AVStream: AddDevice completed\r\n");
     return STATUS_SUCCESS;
 failure:
+    WkAvsTraceValue("AVStream: AddDevice failed NTSTATUS=0x", status);
     while (!IsListEmpty(&device->Children)) removeFactory(KsGetFirstChild(device));
     if (ks->NextDeviceObject) AvsDetach(ks->NextDeviceObject);
     if (ks->FunctionalDeviceObject) AvsDeleteDevice(ks->FunctionalDeviceObject);
@@ -956,6 +965,7 @@ static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
     if (WkAvsDeviceReady(device)) resumePins(device);
     KeSetEvent(&device->StartIdle, IO_NO_INCREMENT, FALSE);
     WkAvsUnlock(&device->Control);
+    WkAvsTraceValue("AVStream: StartDevice completed NTSTATUS=0x", status);
     return status;
 }
 
@@ -1018,6 +1028,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     }
     switch (minor) {
     case IRP_MN_START_DEVICE:
+        WkAvsTrace("AVStream: StartDevice\r\n");
     {
         AVS_REQUEST *request = NULL;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);

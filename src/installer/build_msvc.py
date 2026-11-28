@@ -891,7 +891,7 @@ class Build:
                     ['-DWK_W120', '-DUSBD_CreateConfigurationRequestEx=WkW120BuildUsbRequest'])),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
-        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'])
+        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'] + self.avstream_trace())
         objs += [self.cc('W120/' + n, 'kernel/%s.c' % n, avs) for n in
                  ('ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_native') + self.AVSTREAM_SOURCES]
         self.check_compiled()
@@ -1058,6 +1058,10 @@ class Build:
             f.write(header + symbols + strings)
         return path
 
+    @staticmethod
+    def avstream_trace():
+        return ['-DWK_AVS_QEMU_TRACE'] if os.environ.get('WK_AVS_QEMU_TRACE') == '1' else []
+
     def group_w120stub(self):
         """Loader stubs (records 0039 and 0050): the L build uses kernel
         and HAL, the U build adds USBD and the A build adds KS as well.
@@ -1071,7 +1075,7 @@ class Build:
         mkavstream.write_table(ks_table, ks_names)
         ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
         for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
-                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'])):
+                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'] + self.avstream_trace())):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
             objs.append(self.wkw120stub_aliases(suffix != 'l', suffix == 'a'))
@@ -1087,7 +1091,7 @@ class Build:
             self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
 
         probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
-                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X']))
+                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X'] + self.avstream_trace()))
         bridge = self.import_lib('W120/wkw120-bridge', 'wkavs9x.sys', ['WkAvs9xApi'])
         self.check_compiled()
         self.link(os.path.join('W120', 'WKW1209.SYS'), [probe] + shared, [bridge] + libs[1:3])

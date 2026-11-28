@@ -12,6 +12,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -68,7 +69,7 @@ def camera_inf(system):
 
 KIT_OPTION = r"Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
 RUN_ONCE = r"Microsoft\Windows\CurrentVersion\RunOnce"
-VXD_KEY = r"System\CurrentControlSet\Services\VxD\WKW120"
+VXD_PATH = r"C:\WINDOWS\SYSTEM\WKW120\WKW120.VXD"
 CAMERA_NODE = r"Enum\USB\VID_046D&PID_094C\INST_0"
 MEDIA_KEY = r"System\CurrentControlSet\Services\Class\MEDIA\0099"
 NT_STUBS = ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS")
@@ -91,7 +92,6 @@ def win9x_registry(system):
     # without a serial string. Use the standard MEDIA class and its loader.
     loader = {"DevLoader": "*NTKERN", "NTMPDriver": image}
     sections = {
-        VXD_KEY: {"StaticVxD": r"C:\WINDOWS\SYSTEM\WKW120\WKW120.VXD"},
         "Software\\" + KIT_OPTION: {"WdmApproximate": 1, "Wdm120Supplement": 1},
         MEDIA_KEY: dict(loader, DriverDesc="AVStream test camera", InfPath="OEMAVS.INF",
                         InfSection="Camera", ProviderName="Retro Driver Consortium QA"),
@@ -129,7 +129,8 @@ def guest_batch(system):
         r"if exist A:\SMOKE.IN goto end",
         r"echo waiting for capture interface>A:\READ.RUN",
         client + r" /wait-interface present >A:\WAIT.TXT",
-        r"if errorlevel 1 goto badread",
+        r"if errorlevel 1 goto nointerface",
+        client + r" /native-status >A:\DEVICE.TXT",
         r"echo reading frames>>A:\READ.RUN",
         client + r" /native /frames 8 >A:\CAPTURE.TXT",
         r"if errorlevel 1 goto badread",
@@ -145,6 +146,7 @@ def guest_batch(system):
         r"echo DONE>A:\DONE.TXT",
         "goto end",
         ":badprep", r"echo FAIL>A:\PREP.OK", "goto end",
+        ":nointerface", client + r" /native-status >A:\DEVICE.TXT",
         ":badread", r"echo FAIL>A:\READ.OK", "goto end",
         ":badremove", r"echo FAIL>A:\DONE.TXT", ":end",
     ]
@@ -159,12 +161,12 @@ def driver_files(system):
     supplement = tuple(f"{folder}\\WKW120\\{name}" for name in (
         "WKW120.VXD", "WKW120.SYS", "WKW1209.SYS"))
     drivers = r"C:\WINDOWS\SYSTEM32\DRIVERS"
+    # Keep both native search locations available. The adoption stub
+    # opens its target by an explicit System32\Drivers path.
+    camera = (drivers + r"\USBVIDEO.SYS", folder + r"\USBVIDEO.SYS")
     if system == "me":
-        return supplement + (drivers + r"\USBVIDEO.SYS",)
-    # NTKERN's native installation uses SYSTEM. The 32-bit drivers
-    # directory also carries the INF destination used by the rig.
-    return supplement + (drivers + r"\WKW1209.SYS", folder + r"\WKW1209.SYS",
-                         folder + r"\USBVIDEO.SYS")
+        return supplement + camera
+    return supplement + camera + (drivers + r"\WKW1209.SYS", folder + r"\WKW1209.SYS")
 
 
 def volume_path(path):
@@ -190,6 +192,17 @@ def fat_put(fs, path, payload):
         raise ValueError(f"FAT readback differs at {path}")
 
 
+def win9x_system_ini(payload):
+    entry = ("device=" + VXD_PATH).encode("ascii")
+    if entry.lower() in payload.lower():
+        raise ValueError("guest SYSTEM.INI already starts WKW120")
+    payload, matched = re.subn(rb"^\[386Enh\][ \t]*\r?\n", lambda m: m[0] + entry + b"\r\n",
+                               payload, count=1, flags=re.I | re.M)
+    if not matched:
+        raise ValueError("guest SYSTEM.INI has no 386Enh section")
+    return payload
+
+
 def prepare_win9x(a, raw, files):
     from pyfatfs.PyFatFS import PyFatFS
     offset, _ = partition(raw)
@@ -202,6 +215,11 @@ def prepare_win9x(a, raw, files):
         for path, payload in files.items():
             fat_put(fs, path, payload)
         fat_put(fs, "/WINDOWS/INF/OEMAVS.INF", files["/AVSUVC.INF"])
+        ini = "/WINDOWS/SYSTEM.INI"
+        files[ini] = win9x_system_ini(fs.readbytes(ini))
+        fs.writebytes(ini, files[ini])
+        if fs.readbytes(ini) != files[ini]:
+            raise ValueError("FAT readback differs at " + ini)
 
 
 class NtTools:
@@ -314,6 +332,16 @@ def prepare_nt(a, raw, files):
     nt.run("ntfscp", volume_arg, nt.path(software), software_path)
     if nt.run("ntfscat", volume_arg, software_path) != software.read_bytes():
         raise ValueError(f"NTFS hive readback differs at {software_path}")
+    system = a.run / "SYSTEM"
+    system_path = config + "/system"
+    system.write_bytes(nt.run("ntfscat", volume_arg, system_path))
+    default = int(nt.values(system, r"\Select")["Default"].split(":", 1)[1], 16)
+    nt.set_values(system, rf"\ControlSet{default:03d}\Control\CrashControl", {
+        "AutoReboot": "dword:0x00000000",
+    })
+    nt.run("ntfscp", volume_arg, nt.path(system), system_path)
+    if nt.run("ntfscat", volume_arg, system_path) != system.read_bytes():
+        raise ValueError(f"NTFS hive readback differs at {system_path}")
     with raw.open("r+b") as disk, volume.open("rb") as copy:
         disk.seek(offset)
         copy_volume(copy, disk, length)
@@ -328,7 +356,7 @@ def dos_media(a, floppy, disk, media):
 
     edit = r"REGEDIT.EXE /L:SYSTEM.DAT /R:USER.DAT"
     exports = {
-        "VXD.REG": VXD_KEY, "MEDIA.REG": MEDIA_KEY, "CAMERA.REG": CAMERA_NODE,
+        "MEDIA.REG": MEDIA_KEY, "CAMERA.REG": CAMERA_NODE,
         "RUNONCE.REG": "Software\\" + RUN_ONCE,
     }
     commands = [
@@ -460,6 +488,7 @@ def guest(a, q, overlay, disk, boot=None):
                  "-drive", f"file={disk},format=raw,if=floppy,index=1,cache=writethrough"]
     else:
         args += ["-drive", f"file={disk},format=raw,if=floppy,index=0,cache=writethrough",
+                 "-d", "cpu_reset,guest_errors",
                  "-device", "piix3-usb-uhci,id=uhci",
                  "-chardev", f"socket,id=uvc,host=127.0.0.1,port={a.port + 1},server=off"]
         if a.system == "98fe":
@@ -574,7 +603,7 @@ def reading(a, q, floppy, disk, overlay, boot):
         with guest(a, q, overlay, disk, boot) as proc:
             if wait_file(a, q, proc, floppy, disk, "DOS.OK", 90, "DOS.RUN") != "PASS":
                 return False
-        for name, value in (("VXD.REG", "WKW120.VXD"), ("MEDIA.REG", "NTMPDriver"),
+        for name, value in (("MEDIA.REG", "NTMPDriver"),
                             ("CAMERA.REG", "0099"), ("RUNONCE.REG", "AVSREAD.BAT")):
             if value.lower() not in get(floppy, disk, name).lower():
                 raise RuntimeError(f"DOS registry verification failed for {name}")
@@ -626,14 +655,41 @@ def frame_witness(client, events):
 
 def save_guest_logs(a, floppy, disk):
     logs = {}
-    for name in ("DOS.RUN", "DOS.OK", "VXD.REG", "MEDIA.REG", "CAMERA.REG", "RUNONCE.REG",
-                 "PREP.RUN", "PREP.OK", "INF.TXT", "SERVICE.TXT", "WAIT.TXT",
+    for name in ("DOS.RUN", "DOS.OK", "MEDIA.REG", "CAMERA.REG", "RUNONCE.REG",
+                 "PREP.RUN", "PREP.OK", "INF.TXT", "SERVICE.TXT", "WAIT.TXT", "DEVICE.TXT",
                  "CAPTURE.TXT", "CYCLE.TXT", "ATTACHED.TXT", "REMOVE.TXT",
                  "READ.RUN", "READ.OK", "REMOVED.RUN", "DONE.TXT"):
         logs[name] = get(floppy, disk, name)
         if logs[name]:
             (a.run / name).write_bytes(logs[name].encode("latin-1"))
     return logs
+
+
+def save_setup_logs(a, overlay):
+    # A stop during PnP can prevent the batch from copying any log. Read
+    # the last on-disk state after QEMU has released its private overlay.
+    with tempfile.TemporaryDirectory(dir=a.run) as temp:
+        raw = Path(temp) / "disk.raw"
+        tool = a.qemu.with_name("qemu-img.exe")
+        subprocess.run([str(tool), "convert", "-f", "qcow2", "-O", "raw", str(overlay), str(raw)], check=True)
+        offset, length = partition(raw)
+        if a.system == "w2k":
+            nt = NtTools(a.nt_tools)
+            volume = raw.with_name("ntfs.raw")
+            with raw.open("rb") as disk, volume.open("xb") as copy:
+                disk.seek(offset)
+                copy_volume(disk, copy, length)
+            log = nt.run("ntfscat", nt.path(volume), "/WINNT/setupapi.log")
+            (a.run / "SETUPAPI.LOG").write_bytes(log)
+        else:
+            from pyfatfs.PyFatFS import PyFatFS
+            with PyFatFS(str(raw), offset=offset, read_only=True) as fat:
+                for name in ("SETUPAPI.LOG", "SETUPLOG.TXT", "BOOTLOG.TXT"):
+                    for folder in ("/WINDOWS/", "/"):
+                        path = folder + name
+                        if fat.exists(path):
+                            (a.run / name).write_bytes(fat.readbytes(path))
+                            break
 
 
 def result(a, logs, completed):
@@ -661,9 +717,15 @@ def result(a, logs, completed):
         checks["adopted service selected WKW120A.SYS"] = (
             "PASS AVSUVC service configuration" in logs["SERVICE.TXT"]
         )
-    elif a.system in ("98fe", "98se"):
-        checks["VXDLDR private group bound"] = "WKW120: private AVStream group bound" in debug
-        checks["camera entry completed"] = "WKW120: AVStream target DriverEntry completed" in debug
+    else:
+        checks["supplement VxD initialized"] = "WKW120: Device_Init" in debug
+    if a.system != "me":
+        checks["private AVStream group bound"] = "WKW120: private AVStream group bound" in debug
+        checks["camera entry completed"] = "WKW120: AVStream target DriverEntry NTSTATUS=0x00000000" in debug
+        checks["private AVStream device started"] = all(line in debug for line in (
+            "AVStream: KsInitializeDriver completed", "AVStream: AddDevice completed",
+            "AVStream: StartDevice completed NTSTATUS=0x00000000",
+        ))
     else:
         checks["native camera used without private KS retry"] = (
             checks["native camera capture interface"] and
@@ -701,6 +763,11 @@ def selftest():
             assert keys[MEDIA_KEY]["NTMPDriver"] == ("USBVIDEO.SYS" if system == "me" else "WKW1209.SYS")
             assert any(path.endswith("\\" + keys[MEDIA_KEY]["NTMPDriver"]) for path in driver_files(system))
             assert (MEDIA_KEY + r"\Parameters" in keys) == (system != "me")
+            assert r"C:\WINDOWS\SYSTEM32\DRIVERS\USBVIDEO.SYS" in driver_files(system)
+            assert r"C:\WINDOWS\SYSTEM\USBVIDEO.SYS" in driver_files(system)
+        assert b"/native-status >A:\\DEVICE.TXT" in commands
+    ini = b"[boot]\r\nshell=Explorer.exe\r\n[386Enh]\r\n[drivers]\r\n"
+    assert win9x_system_ini(ini) == ini.replace(b"[386Enh]\r\n", crlf(["[386Enh]", "device=" + VXD_PATH]))
     client = "\n".join(["video 160 x -120 bits 16 compression 32595559 sample 38400 image 38400",
                          *(f"frame {n} bytes 38400 checksum {n:08x}" for n in range(1, FRAMES + 1)),
                          f"AVSTEST: PASS {FRAMES} of {FRAMES} frames"])
@@ -763,6 +830,10 @@ def main():
             checks["DOS registry import"] = logs["DOS.OK"].strip() == "PASS"
         (a.run / "result.json").write_text(json.dumps({"checks": checks}, indent=2) + "\n", encoding="ascii")
         return 0 if all(checks.values()) else 1
+    try:
+        save_setup_logs(a, overlay)
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        print(f"FAIL saving on-disk setup logs: {err}")
     return result(a, logs, completed)
 
 
