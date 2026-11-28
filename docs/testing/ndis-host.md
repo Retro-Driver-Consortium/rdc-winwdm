@@ -748,10 +748,10 @@ is the last step that can make fixture initialization return failure.
 1. Confirm the shipping Setup rejects `/S /NDIS /NDISLEVEL=5.0`
    on First Edition. For the reading build alone, set `NDIS98FE`
    to `offered` in a scratch copy of `levels.json`, regenerate
-   the Setup policy and build the NDIS Desktop installer. Install
-   with those switches. In the reading build also verify `/S /NDIS`
-   alone selects the native default and installs no FE supplement.
-   After explicit 5.0 installation, verify the owned static VxD
+   the Setup policy and build the NDIS Desktop installer. First run
+   `/S /NDIS` alone on a clean overlay and require the native default
+   with no FE supplement installed. Then install with
+   `/S /NDIS /NDISLEVEL=5.0` and verify the owned static VxD
    registration points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
    `WKN50F.SYS` and the detectors.
 2. Reboot and check the debug console for selection of `WKN50F.SYS`
