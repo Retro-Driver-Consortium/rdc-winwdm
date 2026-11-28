@@ -9,7 +9,7 @@
  *   GATETEST hold <name>                  WKGATE_HOLD, cancelled at 30 s
  *   GATETEST holdclose <name>             WKGATE_HOLD, its handle closed by a second thread after 2 s
  *   GATETEST threads <name>               two threads with a held control each
- *   GATETEST two <name> <name>            two handles bound at once, each echoed
+ *   GATETEST two <name> <name|interface>  two handles bound at once, each echoed
  *   GATETEST reuse <name>                 a handle closed and a new one opened and bound
  *   GATETEST child <name>                 a child process binds a handle and ends without closing
  *   GATETEST interfaces <guid> [all]      the interfaces of a class
@@ -56,6 +56,20 @@ static HANDLE gateOpen(const char *name, DWORD access)
     }
     printf("open %s: bound (handle %08lx)\n", name, (DWORD)h);
     return h;
+}
+
+static BOOL gateInterface(char *name, DWORD capacity)
+{
+    const WK_GATE_INTERFACES_REQUEST request = {0x6c2e7a31, 0x4d0b, 0x4f57,
+        {0x9a,0x3e,0x57,0x47,0x4b,0x47,0x41,0x54}, 0};
+    HANDLE h = kit();
+    DWORD got;
+    BOOL ok;
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    ok = DeviceIoControl(h, WK_GATE_INTERFACES, (void *)&request, sizeof(request),
+                         name, capacity, &got, NULL);
+    CloseHandle(h);
+    return ok && got > 2 && got <= capacity && name[0] && !name[got - 1];
 }
 
 static void gateClose(HANDLE h)
@@ -204,14 +218,24 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!stricmp(what, "two") && argc > 3) {
+        char name[WK_GATE_NAME_CHARS + 2];
+        int failed;
+        const char *second = argv[3];
+        if (!stricmp(second, "interface")) {
+            if (!gateInterface(name, sizeof(name))) return 1;
+            second = name;
+        }
         if ((h = gateOpen(argv[2], 0)) == INVALID_HANDLE_VALUE) return 1;
-        if ((h2 = gateOpen(argv[3], 0)) == INVALID_HANDLE_VALUE) return 1;
-        echo(h, "first");
-        echo(h2, "second");
-        echo(h, "first again");
+        if ((h2 = gateOpen(second, 0)) == INVALID_HANDLE_VALUE) {
+            gateClose(h);
+            return 1;
+        }
+        failed = echo(h, "first");
+        failed |= echo(h2, "second");
+        failed |= echo(h, "first again");
         gateClose(h2);
         gateClose(h);
-        return 0;
+        return failed;
     }
     if (!stricmp(what, "reuse") && argc > 2) {
         if ((h = gateOpen(argv[2], 0)) == INVALID_HANDLE_VALUE) return 1;
