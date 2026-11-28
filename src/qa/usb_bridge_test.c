@@ -37,6 +37,7 @@ static DRIVER_OBJECT hostDriver, busDriver;
 PDRIVER_OBJECT WhHostDriver = &hostDriver, WhBusDriver = &busDriver;
 
 BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge);
+void WhUsbRefreshMatches(void);
 
 ULONG WhWcsLen(PCWSTR text)
 {
@@ -1681,6 +1682,12 @@ int main(void)
     arrivalRundown();
     K_Settle();
     WhUsbBridgeStop(FALSE);
+    K_RejectLevelZeroMutex = 1;
+    assert(WhUsbTestStart(&bridge));
+    WhUsbRefreshMatches();
+    WhUsbBridgeStop(TRUE);
+    WhUsbBridgeStop(FALSE);
+    K_RejectLevelZeroMutex = 0;
     negotiation();
     functionPaths();
     assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld() && linksCreated == linkDeletes);

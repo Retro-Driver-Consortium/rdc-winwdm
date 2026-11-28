@@ -62,7 +62,10 @@ static struct {
     KEVENT CallsIdle, TransfersIdle;
 } usbUsers[2];
 static KEVENT usbWorkIdle;
-static KMUTEX usbRegistrationLock;
+/* This guard spans passive-level I/O and provider calls. NT 3.1 rejects
+ * a level-zero KMUTEX even against the thread's initial level of zero.
+ * A synchronization event serializes callers without changing IRQL. */
+static KEVENT usbRegistrationLock;
 static WH_USB_DEVICE usbDevices[WH_USB_MAX];
 /* Kept out of WH_USB_DEVICE, whose layout is part of HOSTCTL's interface. */
 static ULONG usbGeneration[WH_USB_MAX], nextGeneration;
@@ -191,7 +194,7 @@ void WhUsbRefreshMatches(void)
 {
     KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
     if (functionsRegistered) refreshMatches();
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
 }
 
 BOOLEAN WhUsbAcquire(WH_USBDEV *u, BOOLEAN function)
@@ -641,7 +644,7 @@ void WhUsbBridgeInit(void)
 {
     ULONG i;
     KeInitializeSpinLock(&usbLock);
-    KeInitializeMutex(&usbRegistrationLock, 0);
+    KeInitializeEvent(&usbRegistrationLock, SynchronizationEvent, TRUE);
     for (i = 0; i < 2; ++i) {
         KeInitializeEvent(&usbUsers[i].CallsIdle, NotificationEvent, TRUE);
         KeInitializeEvent(&usbUsers[i].TransfersIdle, NotificationEvent, TRUE);
@@ -679,7 +682,7 @@ NTSTATUS WhUsbBridgeStart(void)
             status = STATUS_NOT_SUPPORTED;
         }
     }
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
     return status;
 }
 #endif
@@ -724,7 +727,7 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     }
     KeWaitForSingleObject(&usbUsers[TRUE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsOnly) {
-        KeReleaseMutex(&usbRegistrationLock, FALSE);
+        KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
         return;
     }
     if (usbRegistered) {
@@ -739,7 +742,7 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     if (usbFile) ObDereferenceObject(usbFile);
     usbFile = NULL;
 #endif
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
 }
 
 #ifndef WK_HUSB_TEST

@@ -84,6 +84,7 @@ static ULONGLONG now;                   /* 100 ns ticks */
 static LIST_ENTRY dpcQueue, timerList, workQueue;
 static KEVENT workEvent;
 static long spinHeld;
+int K_RejectLevelZeroMutex;
 static long poolLive, mdlLive, mdlLocked, mdlMapped, workLive, ifaceLive;
 static int initialized;
 
@@ -383,6 +384,8 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     PKMUTEX mutex = ev->Magic == K_MAGIC_MUTEX ? object : NULL;
     (void)reason; (void)mode; (void)alertable; (void)timeout;
     if (mutex && mutex->Owner == current) { ++mutex->Depth; return STATUS_SUCCESS; }
+    if (mutex && K_RejectLevelZeroMutex && !mutex->Level)
+        K_Violation("NT 3.1 mutex wait at level zero");
     if (ev->Magic != K_MAGIC_EVENT && !mutex) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
     if (current->Irql >= DISPATCH_LEVEL) K_Violation("a wait at IRQL %u in thread %s", current->Irql, current->Name);
     while (!ev->State && !current->Granted) {
