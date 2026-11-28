@@ -356,6 +356,7 @@ failed:
         return error(w,"Could not remove the approximate WDM choice. Run Uninstall to retry.");
     if (optionMarked && remove(optionPath))
         return error(w,"Could not remove the approximate WDM marker. Run Uninstall to retry.");
+    /* Draft wording for the maintainers. */
     if (arpOpened && !unregisterUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Run Uninstall to retry.");
 #endif
@@ -452,6 +453,7 @@ BOOL WkUninstall(HWND w)
         if (!WkApproximateChoice(FALSE)) return error(w,"Could not remove the approximate WDM choice.");
         if (remove(to)) return error(w,"Could not remove the approximate WDM marker.");
     }
+    /* Draft wording for the maintainers. */
     if (hasAddRemovePrograms() && !unregisterUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Retry the removal.");
 #endif

@@ -14,6 +14,7 @@ The rule behind the list is `AGENTS.md:77`: the wizards, Info, the installers an
 
 | Where | What it is | Draft text, briefly | Marked by | Status |
 |---|---|---|---|---|
+| `README.md:72` and `docs/using/install.md:5` | NT 4.0 Program Manager installation and removal | Run `NT3\SETUP.EXE`. Remove WINWDM from the program group or through Control Panel's Add/Remove Programs. | the draft marker on each page | Open |
 | `docs/using/ndis.md:5` | The NDIS layer page: what Setup installs, adding an adapter, the values read, removal | "The wording is a draft for the maintainers." | task 7.4 (`docs/roadmap.md:215`, "the wording is a draft"); design record 0031, section 5 (`docs/design/0031-desktop-installer-components.md:87`) | Open |
 | `docs/using/vmm-gateway.md:5` | The gateway for Win32 programs on Windows 95, `\\.\WDMKIT` | "A draft for the maintainers (accepted as drafted, for wording)." | the page's own line; design record 0029 | Accepted as drafted, for wording |
 | `docs/using/vmm-libraries.md:5` | Libraries for drivers hosted by `WINWDM.386` | "A draft for the maintainers: the wording is not approved." | design record 0020, section 3.3 (`docs/design/0020-vmm-module-lookup.md:45`) | Open |
@@ -46,9 +47,11 @@ Design record 0031, section 5, marks "the installer's wording" as a whole as a d
 | `src/gui/gui.c:123-126` | The NT 3.x wizard's components page | "Choose components"; "WDM is always installed."; "The NDIS layer is optional and is not selected by default." | design record 0031, section 3.2 ("The wizard's wording is the same draft as desktop.nsi's") | Open |
 | `src/gui/gui.c:260` | The wizard's component checkbox | "NDIS layer (optional)" | design record 0031, sections 3.2 and 5 | Open |
 | `src/gui/gui.c:109-140` | The wizard's pages and completion text | "Install the driver and restart Windows if prompted."; "The driver and WINWDM Info are installed." | design record 0031, sections 3.2 and 5 | Open |
-| `src/gui/install.c:183-185` | The wizard's after-install NDIS message | "To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder ..." | design record 0031, section 3.5; the source line's own comment, "the wording is a draft"; question 296 | Open |
-| `src/gui/install.c:102` | The wizard's host-already-present message | "WKNDIS.SYS is already in the system's DRIVERS folder. Remove it, then run Setup again." | question 295; design record 0031, section 3.5 | Open |
-| `src/gui/install.c:104`, `:114-134`, `:192-249` | The wizard's other messages | "Setup could not finish..."; "The kit is already installed..."; "Setup needs an empty WINWDM folder under Windows." | design record 0031, sections 3.2 and 5 | Open |
+| `src/gui/install.c:346-349` | The wizard's after-install NDIS message | "To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder ..." | design record 0031, section 3.5; the source line's own comment, "the wording is a draft"; question 296 | Open |
+| `src/gui/install.c:204` | The wizard's host-already-present message | "WKNDIS.SYS is already in the system's DRIVERS folder. Remove it, then run Setup again." | question 295; design record 0031, section 3.5 | Open |
+| `src/gui/install.c:206`, `:237-260`, `:356-465` | The wizard's other messages | "Setup could not finish..."; "The kit is already installed..."; "Setup needs an empty WINWDM folder under Windows." | design record 0031, sections 3.2 and 5 | Open |
+| `src/gui/install.c:361` | Setup rollback could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Run Uninstall to retry." | the source comment | Open |
+| `src/gui/install.c:458` | Uninstall could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Retry the removal." | the source comment | Open |
 | `src/installer/DISK.TXT:1-33`, staged as `README.TXT` | The text beside the edition folders | "There is no installation disk: copy the folder for this computer..."; "Choose the WDM target in Setup: 1.00, ..." | question 167 (`docs/roadmap.md:326`, "the wording a draft"); question 133 | Open |
 
 ## 3. INF strings and the Windows 95 device description

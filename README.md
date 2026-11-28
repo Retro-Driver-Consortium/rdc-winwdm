@@ -69,19 +69,22 @@ On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports besid
 
 ## Installation
 
+The NT 4.0 Program Manager installation and removal wording is a draft for the maintainers.
+
 There is no installation disk. The kit comes from a release archive or from a build, never from the source tree: installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages, and the source tree holds none. Copy the folder for the Windows guest, with everything in it, to the guest by any means, and run its installer there. What each release held is recorded in [releases](releases/).
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
 | Windows 3.0 or 3.1x in 386 enhanced mode (`WIN3`) | `WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
+| Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
 | Windows 95, 98 FE or NT 4.0 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
 
 Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 6.0 is the default. Setup installs one target-specific kernel image under the standard driver filename. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
 
 On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
 
-To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then open the WINWDM group and run its Uninstall (Windows 3.x and NT 3.x, from Program Manager), or remove the kit through Control Panel, Add/Remove Programs (Explorer guests).
+To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then follow the removal steps for your installer in the table above.
 
 ## Using it
 

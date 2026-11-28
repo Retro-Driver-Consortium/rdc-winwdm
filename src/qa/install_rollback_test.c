@@ -1146,6 +1146,11 @@ static void caseArpVersions(void)
     check(!arpCreates && !arpWrites && !arpDeletes,"NT 3.51 never touches the ARP entry");
 
     reset();
+    osVersion=0xC0000004UL;
+    check(runInstall(FALSE,FALSE) && WkUninstall(0),"the host cycle succeeds with a Windows 95 version");
+    check(!arpCreates && !arpWrites && !arpDeletes,"Windows 95 never touches the NT wizard's ARP entry");
+
+    reset();
     osVersion=0x00040004UL;
     windowsDir="C:\\Windows NT";
     check(runInstall(FALSE,FALSE),"NT 4.0 install succeeds");
