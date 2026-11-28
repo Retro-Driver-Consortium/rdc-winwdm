@@ -35,6 +35,7 @@
 #if defined(_MSC_VER) || defined(WK_HUSB_TEST)
 #define WH_USB_OFFSET(tag, field, x86, wide) \
     typedef char WH_USB_ ## field[FIELD_OFFSET(struct tag, field) == (sizeof(PVOID) == 4 ? x86 : wide) ? 1 : -1]
+WH_USB_OFFSET(_URB_CONTROL_TRANSFER, SetupPacket, 72, 128);
 WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, RequestTypeReservedBits, 72, 128);
 WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, Request, 73, 129);
 WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, Value, 74, 130);
@@ -602,7 +603,10 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     if (u->Gone) { urb->UrbHeader.Status = USBD_STATUS_DEV_NOT_RESPONDING; return STATUS_DEVICE_NOT_CONNECTED; }
     /* WINUSB's v3/v4 client contract permits elevated IRQL only after the
      * first accepted submission on this endpoint. A new pipe starts cold. */
-    if (!pipe.Submitted && KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if (!pipe.Submitted && KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        urb->UrbHeader.Status = USBD_STATUS_REQUEST_FAILED;
+        return STATUS_INVALID_DEVICE_STATE;
+    }
     w = WhAlloc(NonPagedPool, sizeof(*w) + (n ? n - 1 : 0) * sizeof(UC_ISO_PACKET));
     if (!w) return STATUS_INSUFFICIENT_RESOURCES;
     WhZero(w, sizeof(*w));

@@ -48,9 +48,6 @@ How each part sits beside GPL-2.0-or-later is the maintainers' to judge; on the 
 ## Declarations and facts taken from other projects
 
 - **`src/host/pcwavert.h`:** "The WaveRT interfaces of portcls.h, which declares them only for NTDDI_VISTA and later (the host is built for 0x0500): lines 1745-1979 of mingw-w64 portcls.h." (its lines 1 and 2). The mingw-w64 version those lines were read at is not named.
-The following attribution applies to the imported tree.
-
-- **`src/host/husb.c`:** "The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same author), version 3." (its lines 22 and 23). WINUSB's repository and commit are not named. The "same author" is ages2001, WINUSB's author (maintainers: "Yes, ages2001"; put to them as: "rdc-winwdm husb.c follows winusbcli.h of WINUSB, 'same author'. Is WINUSB's author (the 'same author') ages2001?").
 - **`src/host/husb_bridge.h`:** WINUSB 1.4-pre's `src/nt/src/winusbcli.h`
   gives the version 3 and 4 table, device and transfer layouts, speed and
   status values, and the IRQL rules for submission. The reference is the
@@ -83,7 +80,7 @@ The following attribution applies to the imported tree.
 
 ## Authorship
 
-"ages2001", named in `src/mmdrv/wdmwave.c` as its original author, is WINUSB's author: rdc-usb-windows's `docs/legal-provenance.md` quotes its `README.md`, "This repository started life from https://github.com/yeokm1/xhci98/ and https://github.com/ages2001/WINusb". So the "same author" of WINUSB that `src/host/husb.c` names is ages2001. WINWDM's authors (maintainers: "Winwdm initial idea came from yeokm1. Coauthored by yeokm1 and ages2001."): the initial idea came from yeokm1, and WINWDM is coauthored by yeokm1 and ages2001. The copyright holder is the Retro Driver Consortium ("The licence statements, as they stand"); this names the authors only (roadmap question 10, answered). The maintainers have since named ages2001 and yeokm1 as contributors in the notices ("The contributors named", above).
+"ages2001", named in `src/mmdrv/wdmwave.c` as its original author, is WINUSB's author: rdc-usb-windows's `docs/legal-provenance.md` quotes its `README.md`, "This repository started life from https://github.com/yeokm1/xhci98/ and https://github.com/ages2001/WINusb". The imported `src/host/husb.c` referred to WINUSB's author as the "same author", meaning ages2001 (maintainers: "Yes, ages2001"; put to them as: "rdc-winwdm husb.c follows winusbcli.h of WINUSB, 'same author'. Is WINUSB's author (the 'same author') ages2001?"). WINWDM's authors (maintainers: "Winwdm initial idea came from yeokm1. Coauthored by yeokm1 and ages2001."): the initial idea came from yeokm1, and WINWDM is coauthored by yeokm1 and ages2001. The copyright holder is the Retro Driver Consortium ("The licence statements, as they stand"); this names the authors only (roadmap question 10, answered). The maintainers have since named ages2001 and yeokm1 as contributors in the notices ("The contributors named", above).
 
 ## Code that may come in
 

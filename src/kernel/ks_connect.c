@@ -2,6 +2,12 @@
 #define _KSDDK_
 #include "nt_legacy.h"
 #include <ks.h>
+#ifdef WK_AVS_NATIVE
+/* The supplement already imports the kernel's byte comparison. */
+#undef IsEqualGUID
+#define IsEqualGUID(a, b) (RtlCompareMemory((a), (b), sizeof(GUID)) == sizeof(GUID))
+#endif
+
 
 static const WCHAR pinName[] = KSSTRING_Pin L"\\";
 #define PIN_PREFIX_BYTES (sizeof(pinName) - sizeof(WCHAR))

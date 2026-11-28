@@ -1840,6 +1840,7 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
     if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
     pdo = device->DeviceExtension;
     usb = (WH_USBDEV *)(pdo + 1);
+    WhZero(usb, sizeof(*usb));
     pdo->UsbId = usbId;
     pdo->Usb = usb;
     usb->Id = usbId;

@@ -1,0 +1,18 @@
+# Windows 98-family NTKERN loader probe (design record 0050).
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# systems: w98fe w98se me
+# own: wkavs9x.sys
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoAllocateDriverObjectExtension
+ntoskrnl.exe!IoGetDriverObjectExtension
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile
+ntoskrnl.exe!ZwOpenKey
+ntoskrnl.exe!ZwQueryInformationFile
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!ZwReadFile
+wkavs9x.sys!WkAvs9xApi

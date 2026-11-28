@@ -477,7 +477,7 @@ def check_systems(rows, systems, catalog, own=()):
         for module, name in sorted(rows):
             if module in own:
                 continue
-            files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp",
+            files = {"ndis.sys": "ndis.exp", "usbd.sys": "usbd.exp", "ks.sys": "ks.exp",
                      "ntoskrnl.exe": "ntoskrnl.exp", "hal.dll": "hal.exp"}
             filename = files.get(module)
             names = catalog(system, filename) if filename else None

@@ -23,6 +23,7 @@ const WK_TREE WkTreeCm95 = {
     WkCmReenumerateDevNode,
     WkCmQueryRemoveSubTree,
     WkCmCallAtAppyTime,
+    1,
 };
 
 const WK_TREE *WkTree = &WkTreeCm95;

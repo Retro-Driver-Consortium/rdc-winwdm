@@ -322,6 +322,7 @@ const WK_TREE WkTree31 = {
     reenumerateDevNode,
     queryRemoveSubTree,
     NULL,
+    0,
 };
 
 /* --------------------------------------------- handing a node over */

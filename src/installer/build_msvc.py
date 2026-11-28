@@ -116,6 +116,17 @@ LINK_DRIVER = ['-nologo', '-driver', '-subsystem:native,3.10', '-osversion:3.10'
                '-base:0x10000', '-align:4096', '-filealign:4096', '-fixed:no', '-nodefaultlib', '-release']
 
 
+def wkw120_alias_pairs(decorated):
+    aliases = []
+    for symbol in decorated:
+        # Preserve the IAT prefix when removing the calling convention.
+        parsed = re.fullmatch(r'(__imp_)?[_@]([A-Za-z_]\w*)@\d+', symbol)
+        if not parsed:
+            raise SystemExit('build_msvc: invalid WKW120 boot import alias %r' % symbol)
+        aliases.append((symbol, (parsed[1] or '') + '_' + parsed[2]))
+    return aliases
+
+
 class Build:
     def __init__(self, args):
         self.src = os.path.abspath(args.src)
@@ -517,6 +528,7 @@ class Build:
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
+        o['WKCMPOW'] = [d('wkcmpow', 'qa/cm_power.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         # Compiled with __try, importing _except_handler3 (design record 0007).
@@ -579,6 +591,7 @@ class Build:
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKCMPOW', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
@@ -822,8 +835,7 @@ class Build:
         supplement's forms in kernel/wkw120.c, its approximations under the
         option in kernel/wkw120opt.c (design record 0042, section 4.4), and
         the portable files whose export tables hold the rest, linked as the
-        NT images are, entry DriverEntry, against the 2000 DDK's libraries
-        and the generated import libraries of the common set."""
+        NT images are, entry DriverEntry, against the generated import libraries of the boot set."""
         for top in (self.obj, self.logs, self.out):
             os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
         out = os.path.join(self.out, 'W120')
@@ -843,14 +855,20 @@ class Build:
                 self.cc('W120/wdmsd', 'kernel/wdmsd.c', self.driver()),
                 self.cc('W120/bitmap', 'kernel/bitmap.c', self.driver()),
                 self.cc('W120/csq', 'kernel/csq.c', self.nt()),
+                self.cc('W120/usbd_legacy', 'kernel/usbd_legacy.c', self.nt(
+                    ['-DWK_W120', '-DUSBD_CreateConfigurationRequestEx=WkW120BuildUsbRequest'])),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
+        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'])
+        objs += [self.cc('W120/' + n, 'kernel/%s.c' % n, avs) for n in
+                 ('ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_native') + self.AVSTREAM_SOURCES]
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
+        objs.append(self.asm_def('W120/wkseh-offset', 'kernel/wkseh.asm', 'WK_SEH_OFFSET_ONLY'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
-        w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
+        aliases = self.wkw120boot_aliases()
         # No discardable section (record 0039, section 3.5): the import
         # descriptors the driver link puts in INIT are merged into .rdata; the
         # linked image's section flags are checked below (.reloc, read only
@@ -861,7 +879,7 @@ class Build:
         self.run(os.path.join('W120', 'WKW120.SYS'), [self.tool['link']] + LINK_DRIVER +
                  ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
                   '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
-                  '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
+                  '-map:' + base + '.map', '-out:' + path] + objs + [aliases] + common_imports)
         finish_image(path)
         check_no_discardable(path)
         # The linked image's export directory held to the generated list
@@ -870,7 +888,7 @@ class Build:
                  os.path.join(self.src, 'installer', 'mkw120sys.py'), '--out', out, '--check-image', path])
         self.group_w120stub()
 
-    def wkw120stub_aliases(self, usb):
+    def wkw120stub_aliases(self, usb, avs):
         # The usbd cdecl and decorated names, connected as the NDIS 5.1
         # stub's aliases are (COFF weak aliases, without /alternatename), from
         # the generated file's import-alias comments.
@@ -882,6 +900,112 @@ class Build:
         # through these aliases (record 0042, section 4.9).
         aliases += [('__imp__' + n, '__imp_' + n) for n in
                     ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
+        if avs:
+            aliases.append(('__imp__WkW120AvsAddress', '__imp_WkW120AvsAddress'))
+        name = 'W120/wkw120stubaliases' + ('a' if avs else 'u' if usb else '')
+        return self.weak_alias_object(name, [(local, target) for local, target in aliases
+                                             if usb or 'USBD_' not in target])
+
+    def wkw120boot_aliases(self):
+        # The x86 spellings used by the 2000 DDK declarations. Map each
+        # decorated call or import pointer to the generated import library
+        # instead of pulling in another set of IAT cells (0041, section 3.2).
+        decorated = (
+            '_KeGetCurrentThread@0',
+            '_ZwCreateEvent@20',
+            '__imp_@ExAcquireFastMutex@4',
+            '__imp_@ExInterlockedPopEntrySList@8',
+            '__imp_@ExInterlockedPushEntrySList@12',
+            '__imp_@ExReleaseFastMutex@4',
+            '__imp_@ExReleaseResourceLite@4',
+            '__imp_@IofCallDriver@8',
+            '__imp_@KefAcquireSpinLockAtDpcLevel@4',
+            '__imp_@KefReleaseSpinLockFromDpcLevel@4',
+            '__imp_@KfAcquireSpinLock@4',
+            '__imp_@KfLowerIrql@4',
+            '__imp_@KfRaiseIrql@4',
+            '__imp_@KfReleaseSpinLock@8',
+            '__imp_@ObfDereferenceObject@4',
+            '__imp_@ObfReferenceObject@4',
+            '__imp__ExAcquireResourceSharedLite@8',
+            '__imp__ExAllocatePool@8',
+            '__imp__ExAllocatePoolWithTag@12',
+            '__imp__ExFreePool@4',
+            '__imp__ExQueueWorkItem@8',
+            '__imp__IoAcquireCancelSpinLock@4',
+            '__imp__IoAllocateDriverObjectExtension@16',
+            '__imp__IoAllocateErrorLogEntry@8',
+            '__imp__IoAllocateIrp@8',
+            '__imp__IoAllocateMdl@20',
+            '__imp__IoAttachDeviceToDeviceStack@8',
+            '__imp__IoBuildDeviceIoControlRequest@36',
+            '__imp__IoBuildSynchronousFsdRequest@28',
+            '__imp__IoCancelIrp@4',
+            '__imp__IoCompleteRequest@8',
+            '__imp__IoConnectInterrupt@44',
+            '__imp__IoCreateDevice@28',
+            '__imp__IoDeleteDevice@4',
+            '__imp__IoDetachDevice@4',
+            '__imp__IoDisconnectInterrupt@4',
+            '__imp__IoFreeIrp@4',
+            '__imp__IoFreeMdl@4',
+            '__imp__IoGetDriverObjectExtension@8',
+            '__imp__IoGetRelatedDeviceObject@4',
+            '__imp__IoInitializeIrp@12',
+            '__imp__IoIsWdmVersionAvailable@8',
+            '__imp__IoOpenDeviceInterfaceRegistryKey@12',
+            '__imp__IoRegisterDeviceInterface@16',
+            '__imp__IoReleaseCancelSpinLock@4',
+            '__imp__IoReportTargetDeviceChange@8',
+            '__imp__IoSetDeviceInterfaceState@8',
+            '__imp__IoWriteErrorLogEntry@4',
+            '__imp__KeBugCheckEx@20',
+            '__imp__KeCancelTimer@4',
+            '__imp__KeDelayExecutionThread@12',
+            '__imp__KeGetCurrentIrql@0',
+            '__imp__KeInitializeDpc@12',
+            '__imp__KeInitializeEvent@12',
+            '__imp__KeInitializeMutex@8',
+            '__imp__KeInitializeTimer@4',
+            '__imp__KeInsertQueueDpc@12',
+            '__imp__KeQueryInterruptTime@0',
+            '__imp__KeQuerySystemTime@4',
+            '__imp__KeQueryTimeIncrement@0',
+            '__imp__KeReleaseMutex@8',
+            '__imp__KeReleaseSemaphore@16',
+            '__imp__KeRemoveQueueDpc@4',
+            '__imp__KeResetEvent@4',
+            '__imp__KeSetEvent@12',
+            '__imp__KeSetTimer@16',
+            '__imp__KeWaitForSingleObject@20',
+            '__imp__MmAllocateContiguousMemory@12',
+            '__imp__MmFreeContiguousMemory@4',
+            '__imp__MmGetPhysicalAddress@4',
+            '__imp__MmMapLockedPages@8',
+            '__imp__MmProbeAndLockPages@12',
+            '__imp__MmUnlockPages@4',
+            '__imp__MmUnmapLockedPages@8',
+            '__imp__ObDereferenceObject@4',
+            '__imp__ObReferenceObjectByHandle@24',
+            '__imp__ObReferenceObjectByPointer@16',
+            '__imp__PoCallDriver@8',
+            '__imp__PoStartNextPowerIrp@4',
+            '__imp__RtlCompareMemory@12',
+            '__imp__RtlDeleteRegistryValue@12',
+            '__imp__RtlEqualUnicodeString@12',
+            '__imp__RtlExtendedIntegerMultiply@12',
+            '__imp__RtlFreeUnicodeString@4',
+            '__imp__RtlInitUnicodeString@8',
+            '__imp__RtlQueryRegistryValues@20',
+            '__imp__ZwClose@4',
+            '__imp__ZwCreateFile@44',
+            '__imp__ZwOpenKey@12',
+            '__imp__ZwQueryValueKey@24',
+            '__imp__ZwSetValueKey@24',
+        )
+        return self.weak_alias_object('W120/wkw120commonaliases', wkw120_alias_pairs(decorated))
+
+    def weak_alias_object(self, name, aliases):
         strings = bytearray(b'\0\0\0\0')
         symbols = bytearray()
         def symbol(name, storage, aux):
@@ -889,39 +1013,50 @@ class Build:
             strings.extend(name.encode('ascii') + b'\0')
             return struct.pack('<IIIhHBB', 0, offset, 0, 0, 0, storage, aux)
         for local, target in aliases:
-            if not usb and 'USBD_' in target:
-                continue
             index = len(symbols) // 18
             symbols.extend(symbol(local, 105, 1))
             symbols.extend(struct.pack('<II10x', index + 2, 3))
             symbols.extend(symbol(target, 2, 0))
         struct.pack_into('<I', strings, 0, len(strings))
         header = struct.pack('<HHIIIHH', 0x14c, 0, 0, 20, len(symbols) // 18, 0, 0)
-        path = os.path.join(self.obj, 'W120', 'wkw120stubaliases' + ('u' if usb else '') + '.obj')
+        path = os.path.join(self.obj, name + '.obj')
         with open(path, 'wb') as f:
             f.write(header + symbols + strings)
         return path
 
     def group_w120stub(self):
-        """The Windows 2000 loader stubs (design record 0039, sections 3.2 and
-        3.4): WKW120L.SYS (no usbd.sys) and WKW120U.SYS (-DWKW120_USBD). The
-        generated import tables are tracked; the build never regenerates them.
-        Each links the binder, the stub, and the import library of WKW120.SYS
-        (its .def's -implib), the U build usbd.lib as well."""
+        """Loader stubs (records 0039 and 0050): the L build uses kernel
+        and HAL, the U build adds USBD and the A build adds KS as well.
+        The 98-family probe uses the VxD's private VXDLDR bridge."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
         shared = [self.cc('W120/pebind120', 'kernel/pebind.c', self.ddk())]
-        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD'])):
+        import mkavstream
+        ks_names = mkavstream.common()
+        ks_table = os.path.join(self.obj, 'W120', 'wkw120stubks.c')
+        mkavstream.write_table(ks_table, ks_names)
+        ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
+        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
+                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'])):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
-            objs.append(self.wkw120stub_aliases(suffix == 'u'))
+            objs.append(self.wkw120stub_aliases(suffix != 'l', suffix == 'a'))
             libs = [os.path.join(self.out, 'W120', 'WKW120.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'hal.lib')]
-            if suffix == 'u':
+            if suffix != 'l':
                 libs.append(os.path.join(self.w2k, 'libfre', 'i386', 'usbd.lib'))
+            if suffix == 'a':
+                objs.append(self.cc('W120/wkw120stubks', ks_table, self.ddk(['-Ikernel'])))
+                libs.append(ks_lib)
             self.check_compiled()
             self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
+
+        probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
+                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X']))
+        bridge = self.import_lib('W120/wkw120-bridge', 'wkavs9x.sys', ['WkAvs9xApi'])
+        self.check_compiled()
+        self.link(os.path.join('W120', 'WKW1209.SYS'), [probe] + shared, [bridge] + libs[1:3])
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -1082,7 +1217,7 @@ class Build:
         winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe'):
+            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -1104,6 +1239,10 @@ class Build:
         res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
+        # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
+        cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
+                           'kernel/vxd_' + part + '.c', vmm('-DWK_CM_TRACE'))
+                   for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
         kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
@@ -1118,7 +1257,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat, probe] + kit:
+        for o in res + [fs_plat, probe] + kit + cmtrace:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -1152,6 +1291,10 @@ class Build:
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])
+        cm = self.vmm_lnk('vxd-msvc-cmtrace.lnk',
+                          [('vxd2_' + part + '.res.obj', 'cmtrace/vxd2_' + part + '.res.obj')
+                           for part in ('pnp', 'plat')])
+        self.jwlink_vxd('cmtrace/WINWDM.386', cm, targets['600'])
         pl = self.vmm_lnk('vxd-msvc-pldrprobe.lnk', [('vxd.obj', 'pldrprobe/vxd.obj')],
                           ['pldrprobe/pldrprobe.res.obj'])
         self.jwlink_vxd('pldrprobe/WINWDM.386', pl, targets['600'])
@@ -1170,7 +1313,11 @@ class Build:
         gen = os.path.join(self.obj, 'wkw120names.c')
         self.run('wkw120list', [sys.executable, '-I', '-B',
                                 os.path.join(self.src, 'installer', 'wkw120list.py'), gen])
-        flags = self.driver([NO_COMDAT, '-I' + os.path.join(self.src, 'kernel')])
+        self.run('mkavstream-probes', [sys.executable, '-I', '-B',
+            os.path.join(self.src, 'installer', 'mkavstream.py'), 'probe9x',
+            os.path.join(self.obj, 'wkavs9x_names.h'), os.path.join(self.out, 'detect')])
+        flags = self.driver([NO_COMDAT, '-DWK_AVS_9X', '-I' + self.obj,
+                             '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('wkw120names', gen, flags)
         core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
         plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)

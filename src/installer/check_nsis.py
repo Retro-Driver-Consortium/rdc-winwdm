@@ -334,6 +334,9 @@ def supplement_source(text, section, uninstaller):
     first_file = section.find('File "../build/WKW120.VXD"')
     if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):
         faults.append("the kit's record of the supplement is not written before its files")
+    probe = 'File "../build/W120/WKW1209.SYS"'
+    if section.count(probe) != 1 or not (first_file < section.find(probe) < at):
+        faults.append("the staged AVStream probe must be inside the optional 98-family block")
     lines = [l.strip() for l in uninstaller.split("\n") if l.strip() and not l.strip().startswith(";")]
     remove = 'DeleteRegValue HKLM "${W120VXD}" "StaticVxD"'
     ok = False
@@ -349,7 +352,8 @@ def supplement_source(text, section, uninstaller):
                 if label in tail:
                     block = tail[:tail.index(label)]
                     ok = all(any(x in b for b in block) for x in
-                             ('$SYSDIR\\WKW120\\WKW120.SYS', '$SYSDIR\\WKW120\\WKD*.SYS', 'RMDir /REBOOTOK "$SYSDIR\\WKW120"'))
+                             ('$SYSDIR\\WKW120\\WKW120.SYS', '$SYSDIR\\WKW120\\WKW1209.SYS',
+                              '$SYSDIR\\WKW120\\WKD*.SYS', 'RMDir /REBOOTOK "$SYSDIR\\WKW120"'))
     if not ok:
         faults.append("the uninstaller does not take the supplement back under the kit's record")
     elif uninstaller.find('DeleteRegKey HKLM "${ARP}"') < uninstaller.find(remove):
@@ -360,7 +364,7 @@ def supplement_source(text, section, uninstaller):
 def supplement2000_source(text):
     """The supplement on Windows 2000 (design record 0039, section 3.2;
     record 0042, section 4.7): the kit's record (Wdm120Supplement 2) written
-    in the option section's Windows 2000 block before any of the three files
+    in the option section's Windows 2000 block before any of the four files
     is placed; the uninstaller's scan for an adopted driver (HOSTCTL wdm120
     inuse, exit 0 alone going on) under that record, before the files are
     deleted, and the deletes under the record too."""
@@ -374,7 +378,7 @@ def supplement2000_source(text):
     body = section.group(1)
     block_at = body.find('${ElseIf} ${IsWin2000}')
     mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2')
-    files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS")]
+    files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS")]
     if block_at < 0 or not (block_at < mark) or min(files) < 0 or not all(mark < f for f in files):
         faults.append("the kit's record of the 2000 supplement is not written in its block before its files")
     # Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
@@ -449,7 +453,7 @@ def supplement2000_source(text):
     if not ok:
         faults.append("the uninstaller's scan for an adopted driver does not keep the kit under the 2000 record")
     # Before the scan HOSTCTL wdm120 placed reads the record and its count:
-    # its failure to start and every answer but 0 (no record) and 100 to 103
+    # its failure to start and every answer but 0 (no record) and 100 to 104
     # (the record and its count) fall into a block that aborts; the record's
     # variable set and the count taken from the answer.
     pre = lines[:lines.index(scan)] if scan in lines else []
@@ -462,7 +466,7 @@ def supplement2000_source(text):
             unread = m_err.group(1)
             m_none = re.fullmatch(r'StrCmp \$0 0 (\w+)', tail[1])
             m_lo = re.fullmatch(r'IntCmp \$0 100 (\w+) (\w+) 0', tail[2])
-            m_hi = re.fullmatch(r'IntCmp \$0 103 (\w+) (\w+) (\w+)', tail[3])
+            m_hi = re.fullmatch(r'IntCmp \$0 104 (\w+) (\w+) (\w+)', tail[3])
             if m_none and m_lo and m_hi and m_lo.group(2) == unread and m_hi.group(3) == unread and \
                     m_lo.group(1) == m_hi.group(1) == m_hi.group(2) and \
                     tail[4] == m_lo.group(1) + ':' and tail[5] == 'StrCpy $Wdm120Record "2"' and \
@@ -480,7 +484,7 @@ def supplement2000_source(text):
     firsts = [x for x in firsts if x >= 0]
     if at < 0 or (firsts and at > min(firsts)):
         faults.append("the uninstaller removes something before its scan for an adopted driver")
-    for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS"):
+    for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS"):
         delete = body.find('Delete "$SYSDIR\\drivers\\%s"' % name)
         if delete < 0 or at < 0 or at > delete:
             faults.append("the uninstaller deletes %s before its scan" % name)
@@ -509,7 +513,7 @@ def supplement2000_source(text):
             faults.append("the uninstaller does not keep the kit when %s cannot be deleted" % name)
         # Each delete behind its own count: the file the kit moved first,
         # second or third, deleted only when the count reaches it.
-        count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3}[name]
+        count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3, "WKW120A.SYS": 4}[name]
         guard = before.rstrip().split("\n")[-1].strip()
         if guard != 'IntCmp $Wdm120Count %d 0 +2 0' % count:
             faults.append("the uninstaller deletes %s outside its count" % name)
@@ -719,9 +723,12 @@ def dummy_inputs(build):
         sys.path.insert(0, HERE)
         try:
             import wkw120list
+            from mkavstream import detector_numbers
         finally:
             sys.path.pop(0)
+        names.add("detect/WKDUSBD.SYS")
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
+        names.update("detect/WKD%05d.SYS" % number for number in detector_numbers())
         patterns.discard("detect/WKD*.SYS")
     if "N51/detect/WKD*.SYS" in patterns:
         sys.path.insert(0, HERE)

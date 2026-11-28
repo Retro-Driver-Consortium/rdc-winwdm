@@ -64,8 +64,8 @@ static int HcWdm120Key(unsigned major, const char **key)
  * a value as 1 read (its type, size and number), 0 not there, -1 any other
  * failure. Exit 0: no record of the kit's (no key, or no Wdm120Supplement);
  * 100 + N: the record (Wdm120Supplement a REG_DWORD 2) and its count N of
- * WKW120.SYS, WKW120L.SYS and WKW120U.SYS moved (Wdm120Moved, a REG_DWORD 0
- * to 3); 2 anything else, which leaves the kit unable to tell its files. */
+ * WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS moved (Wdm120Moved, a REG_DWORD 0
+ * to 4); 2 anything else, which leaves the kit unable to tell its files. */
 #define HC_PLACED_NONE 0
 #define HC_PLACED_UNSURE 2
 #define HC_PLACED_BASE 100
@@ -78,7 +78,7 @@ static int HcWdm120Placed(int key, const HcDword *record, const HcDword *count)
     if (record->found == 0) return HC_PLACED_NONE;
     if (record->found != 1 || record->type != 4 || record->size != 4 || record->value != 2)
         return HC_PLACED_UNSURE;
-    if (count->found != 1 || count->type != 4 || count->size != 4 || count->value > 3)
+    if (count->found != 1 || count->type != 4 || count->size != 4 || count->value > 4)
         return HC_PLACED_UNSURE;
     return HC_PLACED_BASE + (int)count->value;
 }
@@ -365,7 +365,7 @@ typedef struct {
     int (*exists)(void *, const char *);
     /* The module rule (record 0039, section 3.2): the first imported module
      * outside the allowed set, into OUT (HC_IMPORT_CAP bytes); 1 found, 0
-     * none, -1 unreadable. NULL when the scheme has no rule. */
+     * none, 2 KS imported with no foreign module, -1 unreadable. NULL when the scheme has no rule. */
     int (*foreign)(void *, const char *, char *out, int outCap);
 } HcAdoption;
 
@@ -432,8 +432,8 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
 {
     HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
     HcValue start, other[2];
-    int order[3], i, n = 0, usb = 0, rollback = 1;
-    const char *name, *stub;
+    int order[3], i, n = 0, usb, rollback = 1;
+    const char *name, *stub = NULL, *avsStub = "WKW120A.SYS";
     char path[HC_PATH_CAP], module[HC_IMPORT_CAP];
     *why = "cannot read service values";
     memset(before, 0, sizeof(before));
@@ -465,7 +465,7 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
         *why = "ImagePath is not a supported driver path";
         if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
         *why = "service is already adopted";
-        if (hcSame(name, d->stubL) || hcSame(name, d->stubU) ||
+        if (hcSame(name, avsStub) || hcSame(name, d->stubL) || hcSame(name, d->stubU) ||
             (d->otherStubL && hcSame(name, d->otherStubL)) ||
             (d->otherStubU && hcSame(name, d->otherStubU)) ||
             before[1].present || before[2].present ||
@@ -482,10 +482,16 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
         }
         *why = "driver image cannot be read as PE32";
         if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
+        stub = usb ? d->stubU : d->stubL;
         if (d->checkImports) {
             int fr = ops->foreign(ops->context, path, module, sizeof(module));
             *why = "driver image cannot be read as PE32";
             if (fr < 0) return 0;
+            if (fr == 2) {
+                *why = "the AVStream loader stub requires a driver importing ks.sys and usbd.sys";
+                if (!usb) return 0;
+                stub = avsStub;
+            }
             if (fr == 1) {
                 hcWhy2("the driver image imports ", module);
                 strcat(hcWhy, ", which is not supported");
@@ -493,7 +499,6 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
                 return 0;
             }
         }
-        stub = usb ? d->stubU : d->stubL;
         if (!hcJoin(path, drivers, stub) || !ops->exists(ops->context, path)) {
             if (d->supplement) {
                 hcWhy2("required ", stub);
@@ -528,7 +533,7 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
     if (n == 3) {
         if (release) *why = "released; original ImagePath restored";
         else {
-            hcWhy2("adopted through ", usb ? d->stubU : d->stubL);
+            hcWhy2("adopted through ", stub);
             strcat(hcWhy, "; original ImagePath saved");
             *why = hcWhy;
         }
@@ -612,11 +617,11 @@ static void hcAppend(char *out, int capacity, const char *text)
 }
 
 /* Whether PATH's last component is one of the two loader stubs. */
-static int hcIsStubPathOf(const char *path, const char *stubL, const char *stubU)
+static int hcIsStubPathOf(const char *path, const char *stubL, const char *stubU, const char *stubA)
 {
     const char *leaf = path, *p;
     for (p = path; *p; ++p) if (*p == '\\' || *p == '/' || *p == ':') leaf = p + 1;
-    return hcSame(leaf, stubL) || hcSame(leaf, stubU);
+    return hcSame(leaf, stubL) || hcSame(leaf, stubU) || (stubA && hcSame(leaf, stubA));
 }
 
 /* Walks the services for an adopted service of one scheme. NAMES receives
@@ -624,7 +629,7 @@ static int hcIsStubPathOf(const char *path, const char *stubL, const char *stubU
  * receives the first unreadable key or value, or stays empty. The result is
  * HC_INUSE_NONE when none is left, HC_INUSE_FOUND when one or more remain,
  * HC_INUSE_UNREADABLE when a key or value could not be read. */
-static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU,
+static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU, const char *stubA,
                        const char *imageValue, char *names, int namesCapacity,
                        char *what, int whatCapacity)
 {
@@ -654,7 +659,7 @@ static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU,
         }
         if (r == 1) {
             value[sizeof(value) - 1] = 0;
-            if (hcIsStubPathOf(value, stubL, stubU)) {
+            if (hcIsStubPathOf(value, stubL, stubU, stubA)) {
                 ops->closeKeys(ops->context);
                 if (found) hcAppend(names, namesCapacity, " ");
                 hcAppend(names, namesCapacity, name);
@@ -691,14 +696,14 @@ static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU,
 static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
                          char *what, int whatCapacity)
 {
-    return HcInUseCore(ops, "WKN51.SYS", "WKN51U.SYS", "WkNdis51Image",
+    return HcInUseCore(ops, "WKN51.SYS", "WKN51U.SYS", NULL, "WkNdis51Image",
                        names, namesCapacity, what, whatCapacity);
 }
 
 static int HcWdm120InUse(const HcInuse *ops, char *names, int namesCapacity,
                          char *what, int whatCapacity)
 {
-    return HcInUseCore(ops, "WKW120L.SYS", "WKW120U.SYS", "WkW120Image",
+    return HcInUseCore(ops, "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS", "WkW120Image",
                        names, namesCapacity, what, whatCapacity);
 }
 

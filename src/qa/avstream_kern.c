@@ -17,6 +17,24 @@ unsigned AvsIrps;
 unsigned AvsFailIrpAt;
 unsigned AvsReferences;
 unsigned AvsCacheWrites;
+unsigned AvsMapFaultAt;
+BOOLEAN AvsSemaphoreLimit;
+
+NTSTATUS WkAvsTestNativeMap(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION op, PVOID *mapped)
+{
+    MmProbeAndLockPages(mdl, mode, op);
+    if (!(mdl->MdlFlags & MDL_PAGES_LOCKED)) return STATUS_INVALID_USER_BUFFER;
+    if (AvsMapFaultAt && !--AvsMapFaultAt) return STATUS_ACCESS_VIOLATION;
+    *mapped = MmMapLockedPages(mdl, KernelMode);
+    return *mapped ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+NTSTATUS WkAvsTestNativeSemaphore(PVOID target, KPRIORITY increment, LONG adjustment)
+{
+    if (AvsSemaphoreLimit) return STATUS_SEMAPHORE_LIMIT_EXCEEDED;
+    KeReleaseSemaphore(target, increment, adjustment, FALSE);
+    return STATUS_SUCCESS;
+}
 
 ULONG KeQueryTimeIncrement(void) { return 10000; }
 VOID KeQueryTickCount(PLARGE_INTEGER ticks) { ticks->QuadPart = K_Now() / KeQueryTimeIncrement(); }
