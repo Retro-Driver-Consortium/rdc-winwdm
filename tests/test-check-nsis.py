@@ -179,6 +179,14 @@ class Approximate(unittest.TestCase):
             '  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n', '')))
         self.assertTrue(cn.approximate_source(section + uninstaller.replace(
             '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n', '')))
+        probe = '    File "../build/W120/WKW1209.SYS"\n'
+        static_vxd = '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
+        for changed in (section.replace(probe, ''), section.replace(probe + static_vxd, static_vxd + probe)):
+            self.assertIn("the staged AVStream probe must be inside the optional 98-family block",
+                          cn.approximate_source(changed + uninstaller))
+        self.assertIn("the uninstaller does not take the supplement back under the kit's record",
+                      cn.approximate_source(section + uninstaller.replace(
+                          '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n', '')))
         self.assertIn("the uninstaller removes the kit's key before the supplement",
                       cn.approximate_source(section + uninstaller.replace(
                           'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
@@ -190,6 +198,11 @@ class Supplement2000(unittest.TestCase):
             text = f.read()
         self.assertEqual(cn.supplement2000_source(text), [])
         text = text.replace("\r\n", "\n")
+        self.assertIn("the kit's record of the 2000 supplement is not written in its block before its files",
+                      cn.supplement2000_source(text.replace(
+                          '    File /oname=WKW120A.TMP "../build/W120/WKW120A.SYS"\n', '')))
+        self.assertIn("the uninstaller deletes WKW120A.SYS before its scan",
+                      cn.supplement2000_source(text.replace('      Delete "$SYSDIR\\drivers\\WKW120A.SYS"\n', '')))
         # The record after the files; the scan not under the record; the
         # deletes before the scan; the deletes without the record.
         moved = text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n', '', 1).replace(
@@ -302,22 +315,31 @@ class Supplement2000(unittest.TestCase):
             self.assertIn(old, text)
             self.assertIn("setup's cleanup does not remove the record's value, checked, before its count",
                           cn.supplement2000_source(text.replace(old, new, 1)))
-        # Setup's look for the three files before its hold.
-        look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'
-        self.assertIn(look, text)
-        self.assertIn("setup looks for the 2000 stubs before it holds the kit's mark", cn.supplement2000_source(
-            text.replace('  ${ElseIf} ${IsWin2000}\n', '  ${ElseIf} ${IsWin2000}\n' + look + '    ${EndIf}\n', 1)
-                .replace('    w2k_marked:\n    StrCpy $Wdm120Held "1"\n' + look, '    w2k_marked:\n    StrCpy $Wdm120Held "1"\n    ${If} 1 = 1\n')))
+        # Each of the four file checks must run under setup's mark.
+        looks = ('    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120L.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120U.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120A.SYS"\n')
+        fault = "setup does not check all 2000 stubs under the kit's mark before its record"
+        block = ''.join(looks)
+        self.assertIn(block, text)
+        for look in looks:
+            replacement = '    ${If} 1 = 1\n' if look == looks[0] else ''
+            self.assertIn(fault, cn.supplement2000_source(text.replace(look, replacement)))
+        early = text.replace(block, '    ${If} 1 = 1\n').replace(
+            '  ${ElseIf} ${IsWin2000}\n', '  ${ElseIf} ${IsWin2000}\n' + block + '    ${EndIf}\n', 1)
+        self.assertIn(fault, cn.supplement2000_source(early))
         self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
             text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
         # Each count guard removed or its threshold changed.
-        for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+        for count, name in ((4, 'WKW120A.SYS'), (3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
             line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)
             self.assertIn(line, text)
-            self.assertTrue(cn.supplement2000_source(text.replace(
+            fault = "the uninstaller deletes %s outside its count" % name
+            self.assertIn(fault, cn.supplement2000_source(text.replace(
                 line, '      Delete "$SYSDIR\\drivers\\%s"\n' % name)))
-            self.assertTrue(cn.supplement2000_source(text.replace(
-                line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 3 + 1)))))
+            self.assertIn(fault, cn.supplement2000_source(text.replace(
+                line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 4 + 1)))))
 
 
 class Scratch(unittest.TestCase):
@@ -429,6 +451,7 @@ class Scratch(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    r = unittest.main(exit=False, verbosity=1,
+    argv = sys.argv[:1] if sys.argv[1:] == ["selftest"] else sys.argv
+    r = unittest.main(argv=argv, exit=False, verbosity=1,
                       testRunner=unittest.TextTestRunner(stream=sys.stdout)).result
     sys.exit(0 if r.wasSuccessful() else 1)
