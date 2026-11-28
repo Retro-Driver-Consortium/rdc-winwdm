@@ -49,6 +49,7 @@ ntoskrnl.exe!IoDisconnectInterrupt
 ntoskrnl.exe!IoFileObjectType
 ntoskrnl.exe!IoFreeIrp
 ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IoGetConfigurationInformation
 ntoskrnl.exe!IoGetCurrentProcess
 ntoskrnl.exe!IoGetDeviceObjectPointer
 ntoskrnl.exe!IoGetRelatedDeviceObject
@@ -90,6 +91,7 @@ ntoskrnl.exe!MmProbeAndLockPages
 ntoskrnl.exe!MmUnlockPages
 ntoskrnl.exe!MmUnmapLockedPages
 ntoskrnl.exe!ObDereferenceObject
+ntoskrnl.exe!ObQueryNameString
 ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
 ntoskrnl.exe!PsCreateSystemThread

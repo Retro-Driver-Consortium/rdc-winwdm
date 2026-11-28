@@ -129,7 +129,7 @@ def main():
     files = [args.build / "NT3" / name for name in
              ("WINWDM.SYS", "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS", "W130.SYS",
               "SETUP.EXE", "INFO.EXE", "UNINST.EXE", "NTSVC.EXE")]
-    files.append(args.build / "KITCHK.EXE")
+    files.extend(args.build / name for name in ("KITCHK.EXE", "WDMHOST.SYS", "HOSTCTL.EXE"))
     failed = False
     for path in files:
         required = imports(path)

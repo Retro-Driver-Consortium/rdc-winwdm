@@ -146,6 +146,7 @@ typedef struct WH_NODE {
     PDEVICE_OBJECT Pdo;
     WH_PDO *HostPdo;                   /* the host's own PDO, NULL for a hosted driver's child */
     WH_DRIVER *Function;               /* NULL: no function driver (raw) */
+    PDEVICE_OBJECT FunctionDevice;     /* the function AddDevice attachment, under treeLock */
     WH_DRIVER *Lower[WH_MAX_FILTERS], *Upper[WH_MAX_FILTERS];
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
@@ -280,6 +281,9 @@ PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
 NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
 NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
+BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config);
+BOOLEAN WhPciInventoryOverflow(void);
+NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written, BOOLEAN disks);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,
@@ -351,6 +355,9 @@ PVOID WhNodeTarget(PDEVICE_OBJECT device);
 NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
+BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port);
+NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
+    UCHAR path, UCHAR target, UCHAR lun, BOOLEAN publish);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
 PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target);

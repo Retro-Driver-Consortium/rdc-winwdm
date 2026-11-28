@@ -46,7 +46,7 @@ CHECK_TESTS += build/rt_test
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
-    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE build/WKLVREG.EXE
+    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/CMSS.EXE build/REBOOT95.EXE build/WKLVREG.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -179,7 +179,8 @@ build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdr
 build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h | build
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
+    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
@@ -217,6 +218,11 @@ build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h $(GATE_VIDEO_CLIEN
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
 	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
 
+# Triggers the two appy-time phases of the CONFIGMG reading.
+build/CMSS.EXE: qa/cmss_client.c qa/cmss.h $(RT32) $(RT_GUI32) | build
+	$(W32CC) -wx -we -fo=build/cmss_client.obj $<
+	$(W32_WIN) name $@ option map=build/CMSS.map file build/cmss_client.obj library $(RT32)
+
 # Requests an orderly Windows 95 shutdown for the pending-IRP reading.
 build/CMSHUT.EXE: qa/cm_shutdown.c $(RT32) $(RT_GUI32) | build
 	$(W32CC) -wx -we -fo=build/cm_shutdown.obj $<
@@ -240,7 +246,7 @@ build/QAAGENT.EXE: qa/qaagent.c | build
 	$(W32CC) -fo=build/qaagent.obj $<
 	$(W32_CON) name $@ option map=build/QAAGENT.map file build/qaagent.obj library $(RT32),advapi32
 
-CHECK_SELFTESTS += qa/nsis_option_test.py
+CHECK_SELFTESTS += qa/nsis_option_test.py ../tests/test-check-nsis.py
 
 build/rt/dll16.obj: rt/rtstart16dll.asm | build
 	mkdir -p build/rt
@@ -269,3 +275,15 @@ build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdr
 build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/ntddk.h \
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+CHECK_SELFTESTS += qa/setup_level_policy_test.py
+build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_level_data.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c | build
+	python3 -B $< --storage-source > $@.tmp && mv $@.tmp $@
+build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h | build
+	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

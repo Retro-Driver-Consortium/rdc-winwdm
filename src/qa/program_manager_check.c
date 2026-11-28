@@ -1,14 +1,22 @@
 /* Run A:\\PMCHECK.EXE /cycle in a disposable NT Program Manager guest.
- * The test selects each target through Setup, checks the installed image and
+ * The test selects each release level through Setup, checks the installed image and
  * executes the PCI diagnostic. The last target remains installed for reboot. */
 #include <windows.h>
 #include "wkrt.h"
 #include <string.h>
 #include "wdm_target.h"
 
-typedef struct { const char *label, *file; } TARGET;
-#define WK_ROW(id, value, label, stem) { label, stem },
-static const TARGET targets[] = { WK_WDM_TARGETS(WK_ROW) };
+#define BOX_APPROXIMATE 116
+#define BOX_WDM 130
+
+typedef struct { const char *version, *file, *caption; } TARGET;
+static const TARGET targets[] = {
+    { "1.00", "W100", "WDM 1.00 (Windows 98)" },
+    { "1.05", "W105", "WDM 1.05 (Windows Me)" },
+    { "1.10", "W110", "WDM 1.10 (Windows 2000) (default)" },
+    { "1.20", "W120", "WDM 1.20 (Windows XP) - approximate" }
+};
+#define TARGET_COUNT (sizeof(targets)/sizeof(targets[0]))
 static char kit[MAX_PATH];
 static FILE *logFile;
 
@@ -120,35 +128,43 @@ static int removeThroughWizard(void)
     return 1;
 }
 
-static int installAndTest(int choice)
+static int installAndTest(unsigned choice)
 {
     HWND window,box;
-    int n;
-    char name[40],actual[16];
+    unsigned n;
+    BOOL approximate=choice==WK_INDEX_120;
+    char name[40],actual[64];
     if (WinExec("A:\\NT3\\SETUP.EXE",SW_SHOW)<=31) return 0;
     window=waitForButton("WINWDM Setup","&Next >");
     if (!window) return 0;
     SendMessageA(window,WM_COMMAND,111,0);
-    window=waitForButton("WINWDM Setup","&Install");
+    window=waitForButton("WINWDM Setup","&Next >");
     if (!window) return 0;
-    box=GetDlgItem(window,114);
-    if (!box || !IsWindowVisible(box) ||
-        SendMessageA(box,CB_GETCOUNT,0,0)!=WK_TARGET_COUNT ||
-        SendMessageA(box,CB_GETCURSEL,0,0)!=WK_INDEX_600) return 0;
-    for (n=0;n<WK_TARGET_COUNT;++n) {
-        if (SendMessageA(box,CB_GETLBTEXTLEN,n,0)>=sizeof(actual) ||
-            SendMessageA(box,CB_GETLBTEXT,n,(LPARAM)actual)==CB_ERR ||
-            lstrcmpA(actual,targets[n].label)) return 0;
+    box=GetDlgItem(window,BOX_APPROXIMATE);
+    if (!box || !IsWindowVisible(box) || SendMessageA(box,BM_GETCHECK,0,0)!=BST_UNCHECKED)
+        return 0;
+    if (approximate) SendMessageA(box,BM_SETCHECK,BST_CHECKED,0);
+    SendMessageA(window,WM_COMMAND,111,0);
+    window=waitForButton("WINWDM Setup","&Install");
+    if (!window || GetDlgItem(window,BOX_WDM+TARGET_COUNT)) return 0;
+    for (n=0;n<TARGET_COUNT;++n) {
+        box=GetDlgItem(window,BOX_WDM+n);
+        if (!box || !IsWindowVisible(box) ||
+            !GetWindowTextA(box,actual,sizeof(actual)) || lstrcmpA(actual,targets[n].caption) ||
+            SendMessageA(box,BM_GETCHECK,0,0)!=(n==WK_INDEX_110 ? BST_CHECKED : BST_UNCHECKED) ||
+            !!IsWindowEnabled(box)!=(n!=WK_INDEX_120 || approximate)) return 0;
     }
-    if (SendMessageA(box,CB_SETCURSEL,choice,0)!=choice) return 0;
-    fprintf(logFile,"WDM %s selected in Setup\n",targets[choice].label);
+    box=GetDlgItem(window,BOX_WDM+choice);
+    SendMessageA(window,WM_COMMAND,MAKEWPARAM(BOX_WDM+choice,BN_CLICKED),(LPARAM)box);
+    if (SendMessageA(box,BM_GETCHECK,0,0)!=BST_CHECKED) return 0;
+    fprintf(logFile,"WDM %s selected in Setup\n",targets[choice].version);
     fflush(logFile);
     PostMessageA(window,WM_COMMAND,111,0);
     window=waitForButton("WINWDM Setup","&Finish");
     if (!window || !sameDriver(targets[choice].file)) return 0;
     SendMessageA(window,WM_COMMAND,111,0);
-    sprintf(name,"C:\\WDMQA\\SEL%d.TXT",choice);
-    return runDiagnostic(targets[choice].label,name);
+    sprintf(name,"C:\\WDMQA\\SEL%u.TXT",choice);
+    return runDiagnostic(targets[choice].version,name);
 }
 
 /* The NDIS build has a components page before the target page. A second
@@ -225,7 +241,8 @@ static int ndisCycle(void)
 int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)
 {
     char marker[MAX_PATH];
-    int i,ok=1,info=!lstrcmpiA(args,"/infocycle"),ndis=!lstrcmpiA(args,"/ndis-cycle");
+    unsigned i;
+    int ok=1,info=!lstrcmpiA(args,"/infocycle"),ndis=!lstrcmpiA(args,"/ndis-cycle");
     DWORD length=GetWindowsDirectoryA(kit,sizeof(kit));
     (void)app;(void)previous;(void)show;
     if (!length || length>sizeof(kit)-26) return 2;
@@ -246,12 +263,12 @@ int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)
     if (!CopyFileA("A:\\KITCHK.EXE","C:\\WDMQA\\KITCHK.EXE",FALSE)) return 2;
     logFile=fopen("C:\\WDMQA\\TARGETS.TXT","w");
     if (!logFile) return 2;
-    for (i=0;ok && i<WK_TARGET_COUNT;++i) {
+    for (i=0;ok && i<TARGET_COUNT;++i) {
         ok=installAndTest(i);
-        if (ok && info) ok=checkInfo(targets[i].label);
+        if (ok && info) ok=checkInfo(targets[i].version);
         if (ok) {
             fputs("Installed kernel matches the selected image. Live PCI diagnostic passed.\n",logFile);
-            if (i+1<WK_TARGET_COUNT) ok=removeThroughWizard();
+            if (i+1<TARGET_COUNT) ok=removeThroughWizard();
         }
         fflush(logFile);
     }

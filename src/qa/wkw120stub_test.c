@@ -66,7 +66,7 @@ static int optPresent = 1;
 static int optKeyPresent = 1;
 
 #ifndef WKW120_9X
-/* The kernel's Safe Mode pointer and the word it points at. */
+/* Match the data export of the Windows 2000 kernel. */
 ULONG InitSafeBootMode;
 
 /* The supplement's private exports, recording the order they are called. */
@@ -578,6 +578,7 @@ static void dropMapping(void)
 
 static void optionAndSafeModeCases(void)
 {
+    ULONG mode;
     int before = allocations;
     puts("option_read_and_safe_mode_turn_it_off");
     fresh();
@@ -614,10 +615,12 @@ static void optionAndSafeModeCases(void)
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
     /* Safe Mode turns the option off whatever the setting. */
-    fresh(); InitSafeBootMode = 2;
-    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
-    CHECK(bindCount == 3 && !bindOption);
-    dropMapping();
+    for (mode = 1; mode <= 3; ++mode) {
+        fresh(); InitSafeBootMode = mode;
+        CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+        CHECK(bindCount == 3 && !bindOption);
+        dropMapping();
+    }
     CHECK(allocations == before);
 }
 

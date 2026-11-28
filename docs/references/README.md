@@ -25,18 +25,56 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | Member | SHA-256 | Taken from it |
 |---|---|---|
 | `INC_WIN98_VMM.INC` | `713fa2d33e417ca553ce2aef64681dae26ca756ad90dc9bbd7401a044c5be072` | the device ids and the VMM's service table |
-| `INC_WIN98_VMM.H` | `1c8a6f7637ffa7ba97b095cc543c6bb89092bbc41fa32b5a980870e219fc6727` | the control messages (`PNP_NEW_DEVNODE` 22h), the page allocation flags |
+| `INC_WIN98_VMM.H` | `1c8a6f7637ffa7ba97b095cc543c6bb89092bbc41fa32b5a980870e219fc6727` | the control messages (`PNP_NEW_DEVNODE` 22h, `W32_DEVICEIOCONTROL` 23h), the page allocation flags and `VxD_Desc_Block` |
 | `INC_WIN98_VPICD.INC` | `5ba7515008b9c43f9d72e021fc54711b1340a3559038fba751da75c98af40a82` | VPICD's service table, `VPICD_IRQ_Descriptor` |
 | `INC_WIN98_VPICD.H` | `a17484ca17b0cdad4db6ee4f793a25a70c4bae066eeccb1cc5537048ecc8e645` | the `VPICD_OPT_` options |
-| `INC_WIN98_CONFIGMG.INC` | `c024d6665cbd7c12819f3d523d04b8a305a432b10b1f3c23d340d2560e5ad9f7` | CONFIGMG's service table |
-| `INC_WIN98_CONFIGMG.H` | `e540ecb80a28f16f733be2280a3d99287aea1e9d3e89b473352d8ab40751d999` | `CMCONFIG`, the configuration handler's form, `CONFIG_`, `DLVXD_LOAD_`, `CM_REGISTRY_`, `CR_` and `CM_PROB_` values |
+| `INC_WIN98_CONFIGMG.INC` | `c024d6665cbd7c12819f3d523d04b8a305a432b10b1f3c23d340d2560e5ad9f7` | CONFIGMG's service table, including `_CONFIGMG_Disable_DevNode` (40h) and `_CONFIGMG_Enable_DevNode` (41h) |
+| `INC_WIN98_CONFIGMG.H` | `e540ecb80a28f16f733be2280a3d99287aea1e9d3e89b473352d8ab40751d999` | `CMCONFIG`, the configuration handler's form, `CONFIGMG_VERSION` (040Ah outside `WIN40COMPAT`), `CONFIG_`, `DLVXD_LOAD_`, `CM_REGISTRY_`, `CR_` and `CM_PROB_` values, the ring-0 signatures, `CM_DISABLE_POLITE` and `DN_STARTED` |
+| `INC_WIN98_CFG.H` | `de057bc2469cd6ae91861ca1da2d8e1c8415b1a61ff1bbfc134bc99c76c90780` | devnode status bits used by record 0004's resident devloader amendment |
 | `INC_WIN98_IFSMGR.INC` | `1c3ab49e88b8a52a3a1c61786acbe98cbeabe6d7ac36fd79e032b59deed773a0` | `IFSMgr_Ring0_FileIO`'s number |
 | `INC_WIN98_IFS.H` | `52f04543122759b2dd035652735802850ecbebdad7cefc4e3b188ec7021ecbb8` | the `R0_` file functions |
 | `INC_WIN98_VMMREG.H` | `ab6eacce279df187d458d0cb7b639c8beb23f96d3fb03c4ff21795031017b83d` | the registry services' forms and the predefined keys |
-| `INC_WIN98_VWIN32.H` | `6cb11cc1c498bd920d13a443179b2f07d8146792e5b1b521125f36b82239d651` | `DIOCParams` |
+| `INC_WIN98_VWIN32.H` | `6cb11cc1c498bd920d13a443179b2f07d8146792e5b1b521125f36b82239d651` | `DIOCParams`, including `dioc_IOCtlCode` at byte offset 12 |
 | `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
 | `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
 | `INC_WIN98_CFGMGR32.H` | `a56f58eecaa4ab6a15b10c5770e4c017450daa5351df30e97a6b4e3853c89cb3` | `CR_NO_SUCH_DEVNODE` (0Dh) and `CR_ALREADY_SUCH_DEVNODE` (10h), for design record 0009's tree (`src/kernel/vxd_tree31.c`) |
+
+Record 0004's resident devloader amendment also reads `INC32/CONFIGMG.INC`
+from the Windows 95 DDK (see [provenance](../legal-provenance.md#ndis)).
+Its SHA-256 is `29b832e30e186d4f5c51151c078ba0b84836bc40b06449ea27e3b0b07b2ab07c`.
+It gives `CONFIGMG_VERSION` as 0400h and the CONFIGMG service table.
+
+### Reporting a deferred start failure
+
+The Windows 95 DDK's INC32/CONFIGMG.H (SHA-256
+842f909f1adaa0cc7ec7532481d580cdfbe071a4d9857a37abea2c9701a3abc4)
+and INC32/CONFIGMG.INC omit a public problem-code setter.
+They declare _CONFIGMG_Set_Private_Problem at index 50h, with a driver
+reference value instead of a CM_PROB_ argument. DOCS/PROGUIDE/PNP.DOC
+(SHA-256 5f350a4e3bb2777155745f188fc006a0bc72d6805ea592c708fe41634a039157)
+describes the installer callback that receives the private reference
+and says the service leaves the devnode enabled.
+
+The Windows 98 SE DDK's INC_WIN98_CONFIGMG.INC lists
+_CONFIGMG_Set_DevNode_Problem at index 7Ah, in the 4.1 service group.
+INC_WIN98_CONFIGMG.H declares a DEVNODE followed by the ULONG problem
+and flags. INC_WIN98_CFGMGR32.H defines normal flags as zero, retaining
+an existing problem, and override as one. INC_WIN98_CFG.H labels code
+0Ah (CM_PROB_FAILED_START) Windows 95 only. Native CONFIGMG on Windows
+98 SE returned that code after a failed WDM start in the QEMU reading
+identified in [record 0057](../design/0057-async-start-problem.md).
+
+The CONFIGMG.VXD service counts below were read from the device
+descriptor at the given file offset, using DDB_Service_Table_Size at
+offset 34h from INC_WIN98_VMM.H. Index 7Ah requires a count above 7Ah.
+
+| Installation media | DDB file offset | Service count | CONFIGMG.VXD SHA-256 |
+|---|---|---|---|
+| Windows 95 retail (4.00.950) | 1D9Ch | 5Bh | 05b092cd693b79c1f52e9b29370fdf4471504f23ed7895fcbe5a20bea9122ef4 |
+| Windows 95 OSR2 (4.00.1111) | 1DB4h | 6Dh | 7a52ddb1f73e2b0b711413543371dc46e848ac5f73870c0c1c23b1c339414851 |
+| Windows 98 FE (4.10.1998) | 2FF0h | 7Ch | 14e5da851af083fc44655616aeb2e792451ce905dd8e4ce5c61a940064e23fc0 |
+| Windows 98 SE (4.10.2222) | 31F4h | 7Dh | 568f800c9633f1ebaf48204fe2c5e6b5cffaee25f00191b9c29e762a0e154162 |
+
 
 Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
 
@@ -143,6 +181,21 @@ For NDIS 5.1 (design record 0030, section 3.4e): the Windows XP DDK's `inc/ddk/w
 Each host system's own NDIS documents are not held; the host versions of record 0030, section 3.6, are as RLTKLAN 1.1 states them, cited there with the hashes of its files.
 
 For the supplicant (design record 0036, section 2), read for facts only, nothing tracked or copied: WDK 7.1's `inc/api/ntddndis.h` (the kit above), SHA-256 `8e725bdb64314365435aa30b09b210b4d9bfd8c86e7ac5eead3ff7a9ea785b61`, for the WPA OIDs `OID_802_11_ADD_KEY` to `OID_802_11_PMKID`, `NDIS_802_11_KEY`, the 802.11 status types and authentication request flags, the authentication and encryption modes and `NDIS_ETH_TYPE_802_1X`; its `inc/ddk/ndis.h`, SHA-256 `37ff0dc9b015978834936b8a5dd5b1d9551a66341da1cc85279e1d0ae190867c`, for `NDIS_STATUS_MEDIA_SPECIFIC_INDICATION`; the Windows XP DDK's `inc/wxp/ntddndis.h` (2600.1106, the kit below), SHA-256 `7cb6ffe560cb1d9ad5ba6bac5f210dec399c03ea8cf0db7f8c78e5358ad47c48`, which defines the 802.11 OIDs up to `OID_802_11_RELOAD_DEFAULTS` and no WPA OID; that kit's `src/network/ndis/ndisuio/sys/nuiouser.h`, SHA-256 `4500b56c20ccac27977a4458c033e3fb25d182c822c99e677210a80a10f47036`, for the `IOCTL_NDISUIO_` controls; the Windows 98 DDK's `src/net/ndis3/packet/README.TXT`, SHA-256 `b8e1d4af536ef7088aeec635f395acfb133c387928ff114fcb165f56abea92da`, for its NDIS 3.1 protocol VxD sample. wpa_supplicant 2.11's release archive, `wpa_supplicant-2.11.tar.gz` from https://w1.fi/releases/, SHA-256 `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a`, was read for the same record, its files named there by their hashes; nothing of it is in the tree (`docs/legal-provenance.md`, "The supplicant"). The NDIS version of each Windows release, Windows 98 first edition's 4.1 and SE's and ME's 5.0 among them, is taken from "Overview of NDIS versions", https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions, read for facts only.
+
+For routed 9x NDIS (design record 0044, section 3.2.1), the same
+Windows XP DDK 5.1.2600.1106 archive and mirror named below carry the
+Me-target members `inc/win_me/vpowerd.h` (SHA-256
+`9544bcbc46254443519090a10149075f577d740be72d78d5412a5bc9740c9505`)
+and `inc/win_me/ndis.h` (SHA-256
+`59f0d3c1946ee20859624dd2fe37a8388990e80a0296a619f7b92e2596137e35`).
+Read `POWER_HANDLER`, `PHPL_UNKNOWN`, `PF_POWER_STATUS_CHANGE`,
+`WIN32_SYSTEM_POWER_STATUS`, the `AC_LINE_` values and the
+register and status-query declarations in the first. Read
+`NDIS_MINIPORT_BLOCK.MiniportName` in the second. The Windows 98 SE
+DDK archive above supplies its member `INC_WIN98_VPOWERD.INC`
+(SHA-256 `78f1f67d5d99ad618faa7028b5c21e8ba5b83e992964d0d7cfa8282a69e9af04`)
+for the service ordinals. The listed `INC_WIN98_VMM.INC` gives
+`VPOWERD_DEVICE_ID` as `APM_DEVICE_ID` (0026h).
 
 ## The stream class (roadmap task 5.3)
 

@@ -85,6 +85,7 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
 static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
 static ULONG ndisCap;
 static BOOLEAN capsPublished;
+static ULONG bootIgnoreLevels;
 static BOOLEAN wdmOptedIn;
 
 ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
@@ -126,7 +127,7 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_CAP_KEY);
     wdmLevel = WkVerCapFromText(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn), text, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
-        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.10 or 1.20, ignored: ");
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10 or 1.20, ignored: ");
         WkPlatDebug(text);
         WkPlatDebug("\r\n");
     } else if (notes & WKVC_NOTE_ABOVE) {
@@ -148,35 +149,71 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     }
 }
 
+/* Verify the mirror and capture the override while the native control stack
+ * has the key open. The hosted library may run before the worker starts. */
+static BOOLEAN captureBootLevels(WK_HKEY key)
+{
+    ULONG cap = 0, ignore = 0, type = 0, bytes = sizeof(cap);
+    LONG error = WkPlatRegQueryValue(key, WK_PLAT31_NDIS_CAP_KEY, &type, &cap, &bytes);
+    if (ndisCap ? (error != WK_ERROR_SUCCESS || type != WK_INI31_TYPE_DWORD ||
+                   bytes != sizeof(cap) || cap != ndisCap) : error != WK_ERROR_FILE_NOT_FOUND) {
+        WkPlatDebug("WINWDM: NdisMaxLevel read-back did not match publication; keeping SYSTEM.INI setting\r\n");
+        return FALSE;
+    }
+    bytes = sizeof(ignore);
+    error = WkPlatRegQueryValue(key, "IgnoreLevels", &type, &ignore, &bytes);
+    if (error == WK_ERROR_MORE_DATA ||
+        (error == WK_ERROR_SUCCESS && (type != WK_INI31_TYPE_DWORD || bytes != sizeof(ignore)))) {
+        WkPlatDebug("WINWDM: IgnoreLevels is not a four-byte DWORD, ignored\r\n");
+        ignore = 0;
+    } else if (error == WK_ERROR_FILE_NOT_FOUND) {
+        ignore = 0;
+    } else if (error != WK_ERROR_SUCCESS) {
+        WkPlatDebug("WINWDM: IgnoreLevels read failed; keeping SYSTEM.INI setting\r\n");
+        return FALSE;
+    }
+    bootIgnoreLevels = ignore == 1;
+    return TRUE;
+}
+
+VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
+{
+    *cap = ndisCap;
+    *ignore = bootIgnoreLevels;
+}
+
 VOID WkPlat31PublishCaps(VOID)
 {
     WK_HKEY key;
-    ULONG value;
+    ULONG value = ndisCap;
     LONG error;
+    BOOLEAN captured = TRUE;
     if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
-    if (ndisCap) {
-        value = ndisCap;
-        error = WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
-        if (error == WK_ERROR_SUCCESS) {
-            error = WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, 4);
-            WkPlatRegCloseKey(key);
-        }
-    } else {
-        /* A key that is not there holds nothing stale; a value an earlier start left is taken
-         * away, and its absence is as good as its deletion. */
-        error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
-        if (error == WK_ERROR_FILE_NOT_FOUND) {
-            error = WK_ERROR_SUCCESS;
-        } else if (error == WK_ERROR_SUCCESS) {
+    bootIgnoreLevels = 0;
+    error = ndisCap ? WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key)
+                    : WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
+    if (error == WK_ERROR_SUCCESS) {
+        if (ndisCap) {
+            error = WkPlatRegSetValue(key, WK_PLAT31_NDIS_CAP_KEY, WK_INI31_TYPE_DWORD, &value, sizeof(value));
+        } else {
             error = WkPlatRegDeleteValue(key, WK_PLAT31_NDIS_CAP_KEY);
-            if (error == WK_ERROR_FILE_NOT_FOUND) error = WK_ERROR_SUCCESS;
-            WkPlatRegCloseKey(key);
         }
+        if (!win3x() && (error == WK_ERROR_SUCCESS || (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND))) {
+            captured = captureBootLevels(key);
+            if (!ndisCap && error == WK_ERROR_SUCCESS && captured)
+                WkPlatDebug("WINWDM: stale NdisMaxLevel removed\r\n");
+        }
+        if (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND) error = WK_ERROR_SUCCESS;
+        WkPlatRegCloseKey(key);
+    } else if (!ndisCap && error == WK_ERROR_FILE_NOT_FOUND) {
+        error = WK_ERROR_SUCCESS;
     }
-    /* Done only when it was: a refusal is asked again at the next devnode and at Init_Complete,
-     * and logged each time, since a value left by an earlier start may then still be read. */
-    if (error == WK_ERROR_SUCCESS) capsPublished = TRUE;
-    else WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS; an older value may be left\r\n");
+    if (error == WK_ERROR_SUCCESS) {
+        capsPublished = captured;
+        if (ndisCap && captured) WkPlatDebug("WINWDM: NdisMaxLevel published to the host key\r\n");
+    } else {
+        WkPlatDebug("WINWDM: NdisMaxLevel publication failed; an older value may be left\r\n");
+    }
 }
 
 ULONG WkPlat31Start(VOID)
@@ -215,6 +252,7 @@ VOID WkPlat31TestReset(VOID)
 {
     platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
     wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOptedIn = FALSE;
+    bootIgnoreLevels = 0;
 }
 #endif
 
@@ -283,39 +321,169 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 
 /* VMM 3.x: the settings; otherwise the VMM's registry, as before the
  * platform is chosen. */
+typedef enum {
+    REG_OPEN, REG_CREATE, REG_CLOSE, REG_FLUSH, REG_QUERY, REG_SET,
+    REG_DELETE_VALUE, REG_DELETE_KEY, REG_ENUM_KEY, REG_ENUM_VALUE
+} WK_REG_OPERATION;
+
+typedef struct {
+    WK_REG_OPERATION Operation;
+    WK_HKEY Key;
+    PCSTR Name;
+    WK_HKEY *Opened;
+    ULONG Index, Length, Type;
+    const VOID *Value;
+    PSTR NameBuffer;
+    PULONG NameChars, ReadType;
+    PVOID Data;
+    PULONG Bytes;
+} WK_REG_CALL;
+
+static LONG nativeRegistry(PVOID context)
+{
+    WK_REG_CALL *r = context;
+    switch (r->Operation) {
+    case REG_OPEN: return WkVmmRegOpenKey(r->Key, r->Name, r->Opened);
+    case REG_CREATE: return WkVmmRegCreateKey(r->Key, r->Name, r->Opened);
+    case REG_CLOSE: return WkVmmRegCloseKey(r->Key);
+    case REG_FLUSH: return WkVmmRegFlushKey(r->Key);
+    case REG_QUERY: return WkVmmRegQueryValueEx(r->Key, r->Name, NULL, r->ReadType, r->Data, r->Bytes);
+    case REG_SET: return WkVmmRegSetValueEx(r->Key, r->Name, 0, r->Type, r->Value, r->Length);
+    case REG_DELETE_VALUE: return WkVmmRegDeleteValue(r->Key, r->Name);
+    case REG_DELETE_KEY: return WkVmmRegDeleteKey(r->Key, r->Name);
+    case REG_ENUM_KEY: return WkVmmRegEnumKey(r->Key, r->Index, r->NameBuffer, r->Length);
+    case REG_ENUM_VALUE: return WkVmmRegEnumValue(r->Key, r->Index, r->NameBuffer, r->NameChars, NULL, r->ReadType, r->Data, r->Bytes);
+    }
+    return WK_ERROR_GEN_FAILURE;
+}
+
+static LONG registryCall(WK_REG_CALL *request)
+{
+    LONG error = nativeRegistry(request);
+    if (error == WK_ERROR_LOCK_FAILED && WkSchedInThread()) {
+        /* The hosted scheduler may be refused the registry mutex. A retry
+         * can run in an ordinary VMM thread once the worker has run. */
+        if (!WkFileCallNative(nativeRegistry, request, &error))
+            WkPlatDebug("WINWDM: VMM registry native worker retry skipped\r\n");
+        else if (error == WK_ERROR_SUCCESS)
+            WkPlatDebug("WINWDM: VMM registry retry succeeded on native worker\r\n");
+        else
+            WkPlatDebug("WINWDM: VMM registry retry failed on native worker\r\n");
+    }
+    return error;
+}
+
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
+    WK_REG_CALL request = {0};
+    LONG error;
     if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
-    return WkVmmRegOpenKey(parent, subkey, result);
+    request.Operation = REG_OPEN;
+    request.Key = parent;
+    request.Name = subkey;
+    request.Opened = result;
+    error = registryCall(&request);
+    /* Keep the VMM error and the translated path visible before ZwOpenKey
+     * maps an unfamiliar error to STATUS_UNSUCCESSFUL. */
+    if (error != WK_ERROR_SUCCESS && error != WK_ERROR_FILE_NOT_FOUND) {
+        static const char digits[] = "0123456789abcdef";
+        char code[9];
+        unsigned i;
+        for (i = 0; i < 8; ++i) code[i] = digits[((ULONG)error >> (28 - 4 * i)) & 15];
+        code[8] = 0;
+        WkPlatDebug("WINWDM: VMM _RegOpenKey failed: ");
+        WkPlatDebug(code);
+        WkPlatDebug(" ");
+        WkPlatDebug(subkey ? subkey : "");
+        WkPlatDebug("\r\n");
+    }
+    return error;
 }
+
 LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
+    WK_REG_CALL request = {0};
     if (win3x()) return WkIni31RegCreateKey(parent, subkey, result);
-    return WkVmmRegCreateKey(parent, subkey, result);
+    request.Operation = REG_CREATE;
+    request.Key = parent;
+    request.Name = subkey;
+    request.Opened = result;
+    return registryCall(&request);
 }
-LONG WkPlatRegFlushKey(WK_HKEY key) { return win3x() ? 1 : WkVmmRegFlushKey(key); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : WkVmmRegCloseKey(key); }
+
+static LONG registryKeyCall(WK_REG_OPERATION operation, WK_HKEY key, PCSTR name)
+{
+    WK_REG_CALL request = {0};
+    request.Operation = operation;
+    request.Key = key;
+    request.Name = name;
+    return registryCall(&request);
+}
+
+LONG WkPlatRegFlushKey(WK_HKEY key) { return win3x() ? 1 : registryKeyCall(REG_FLUSH, key, NULL); }
+LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : registryKeyCall(REG_CLOSE, key, NULL); }
+
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {
+    WK_REG_CALL request = {0};
     if (win3x()) return WkIni31RegQueryValue(key, name, type, data, bytes);
-    return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
+    request.Operation = REG_QUERY;
+    request.Key = key;
+    request.Name = name;
+    request.ReadType = type;
+    request.Data = data;
+    request.Bytes = bytes;
+    return registryCall(&request);
 }
+
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
 {
+    WK_REG_CALL request = {0};
     if (win3x()) return WkIni31RegSetValue(key, name, type, data, bytes);
-    return WkVmmRegSetValueEx(key, name, 0, type, data, bytes);
+    request.Operation = REG_SET;
+    request.Key = key;
+    request.Name = name;
+    request.Type = type;
+    request.Value = data;
+    request.Length = bytes;
+    return registryCall(&request);
 }
-LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name) { return win3x() ? WkIni31RegDeleteValue(key, name) : WkVmmRegDeleteValue(key, name); }
-LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey) { return win3x() ? WkIni31RegDeleteKey(parent, subkey) : WkVmmRegDeleteKey(parent, subkey); }
+
+LONG WkPlatRegDeleteValue(WK_HKEY key, PCSTR name)
+{
+    return win3x() ? WkIni31RegDeleteValue(key, name) : registryKeyCall(REG_DELETE_VALUE, key, name);
+}
+
+LONG WkPlatRegDeleteKey(WK_HKEY parent, PCSTR subkey)
+{
+    return win3x() ? WkIni31RegDeleteKey(parent, subkey) : registryKeyCall(REG_DELETE_KEY, parent, subkey);
+}
+
 LONG WkPlatRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars)
 {
+    WK_REG_CALL request = {0};
     if (win3x()) return WkIni31RegEnumKey(key, index, name, chars);
-    return WkVmmRegEnumKey(key, index, name, chars);
+    request.Operation = REG_ENUM_KEY;
+    request.Key = key;
+    request.Index = index;
+    request.NameBuffer = name;
+    request.Length = chars;
+    return registryCall(&request);
 }
+
 LONG WkPlatRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG type, PVOID data, PULONG bytes)
 {
+    WK_REG_CALL request = {0};
     if (win3x()) return WkIni31RegEnumValue(key, index, name, nameChars, type, data, bytes);
-    return WkVmmRegEnumValue(key, index, name, nameChars, NULL, type, data, bytes);
+    request.Operation = REG_ENUM_VALUE;
+    request.Key = key;
+    request.Index = index;
+    request.NameBuffer = name;
+    request.NameChars = nameChars;
+    request.ReadType = type;
+    request.Data = data;
+    request.Bytes = bytes;
+    return registryCall(&request);
 }
 
 /* ------------------------------------------------- the image reads */

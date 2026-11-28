@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record: [0046](../design/0046-msi4nt-helper-device.md), proposed.
+Design record: [0046](../design/0046-msi4nt-helper-device.md), agreed.
 
 ## Native host test
 

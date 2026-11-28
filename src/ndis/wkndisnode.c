@@ -31,7 +31,7 @@ static NODE table[NODE_MAX];
 static BOOLEAN wanted;
 
 static const WCHAR deviceId[] = L"WKNDIS\\ADAPTER";
-/* The device's description until its INF gives one: a draft wording. */
+/* The device's description until its INF gives one: wording approval in roadmap question 566. */
 static const WCHAR description[] = L"WINWDM network adapter";
 
 VOID NTAPI WkNdisNodes(VOID)

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507, 509 to 511 and 560 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 501, 503 to 507, 509 to 511 and 560 are decided by the recommended option under the maintainers' standing instruction. The maintainers decided the `KeReadStateEvent` part of question 502 and question 508 (section 11).
 
 An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511) and the USBD alias in section 4.9 (question 560).
 
@@ -106,15 +106,44 @@ Two forms change: the S-list names `InterlockedPopEntrySList` and `InterlockedPu
 
 Partial among them, each supplied with its limit stated in the user documents: `ExIsProcessorFeaturePresent` (the division errata FALSE while record 0040's question 429 is open); `RtlValidSecurityDescriptor` and `RtlValidRelativeSecurityDescriptor` (record 0040's question 434 open); `RtlHashUnicodeString` (a case-insensitive hash folds A to Z only, where XP's folds by its table; the systems lacking it have no form of their own to disagree with); `MmGetSystemRoutineAddress` on the 98 family (section 3).
 
-### 4.2 Over a field the kit declares: exact once a guest has read it (question 502)
+### 4.2 Event state and guest reading gates (question 502)
 
-Names whose answer is an object the system made, written over a field its kit declares and the system's exported routines:
+These names operate on native objects through the system's exported routines and fields declared by the kit.
 
-- `KeReadStateEvent`: the event's `SignalState` (98 `WDM.H`, 5147). That `NTKERN.VXD` keeps an event's state there as its `KeSetEvent` and `KeResetEvent` change it is not read.
+- `KeReadStateEvent` on 98 FE, 98 SE and ME: poll the native event with
+  `KeWaitForSingleObject(event, Executive, KernelMode, FALSE, &zero)`,
+  where `zero` is a zero-valued `LARGE_INTEGER`. On `STATUS_SUCCESS`, call
+  `KeSetEvent(event, IO_NO_INCREMENT, FALSE)` immediately for either event
+  kind and return one. A timeout returns zero without setting the event.
+  The set restores the signal consumed by a synchronization wait. A
+  notification event that stayed signaled is already set. The r4 emulator
+  readings found `KEVENT.Header.Type` equal to 2 for both kinds on all
+  three systems, and the earlier Type-gated form lost the synchronization
+  signal. See the [question 502 probe record](../testing/wdm-120-q502-probe-plan.md).
+  The calls cover caller-initialized and named events without using the
+  header. The zero timeout and `Wait=FALSE` allow callers at or below
+  DISPATCH_LEVEL ([KeWaitForSingleObject][wait-ddi], [KeSetEvent][set-ddi]).
+  In the brief interval between the wait and the set, a waiter can miss
+  an auto-reset signal or be released by the set. A concurrent clear or
+  reset of either kind can be undone, and a reset of the auto-reset event
+  can report a clear prior state. The table records this form as
+  `partial`. The name is registered on the three systems. Guest readings
+  of this form are pending at PASSIVE_LEVEL and DISPATCH_LEVEL.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family: the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp`: `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.
-- `ZwDeleteValueKey` (section 4.1): that `NTKERN.VXD`'s `RtlDeleteRegistryValue` takes the handle form is not read.
+- `ZwDeleteValueKey` (section 4.1): the native handle form returned success
+  on the 98 family and subsequent queries on that handle returned
+  STATUS_INVALID_HANDLE (question 502). Microsoft documents that
+  [RtlDeleteRegistryValue closes the supplied handle on Windows 98 and Me][rtl-delete-ddi].
+  The wrapper passes the caller's handle directly to it. The probe checks
+  that the value was removed and that the caller's handle survives,
+  as required for [operations on an open registry key][registry-handle-ddi].
+
+[wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
+[set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent
+[rtl-delete-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtldeleteregistryvalue
+[registry-handle-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/using-a-handle-to-a-registry-key-object
 
 ### 4.3 Over the system's objects: not supplied (question 499)
 
@@ -297,12 +326,12 @@ By `table`, the states of the pairs each system lacks, by kind:
 
 | System | Absent | portable exact / partial / none | system-object exact / partial / none | hard exact / none | All exact / partial / none |
 |---|---|---|---|---|---|
-| 98 first edition | 125 | 56 / 5 / 0 | 11 / 1 / 43 | 2 / 7 | 69 / 6 / 50 |
-| 98 Second Edition | 112 | 47 / 5 / 1 | 11 / 1 / 38 | 2 / 7 | 60 / 6 / 46 |
-| Millennium Edition | 109 | 44 / 5 / 1 | 11 / 1 / 38 | 2 / 7 | 57 / 6 / 46 |
+| 98 first edition | 125 | 56 / 5 / 0 | 10 / 2 / 43 | 2 / 7 | 68 / 7 / 50 |
+| 98 Second Edition | 112 | 47 / 5 / 1 | 10 / 2 / 38 | 2 / 7 | 59 / 7 / 46 |
+| Millennium Edition | 109 | 44 / 5 / 1 | 10 / 2 / 38 | 2 / 7 | 56 / 7 / 46 |
 | 2000 (52 on RTM, SP1) | 52 | 18 / 1 / 0 | 6 / 1 / 19 | 0 / 7 | 24 / 2 / 26 |
 
-Six of the names the 98 family is to have exactly wait on the readings of question 502: five of the system-object names and `ZwDeleteValueKey`.
+Five names remain held for question 502: four system-object names and `ZwDeleteValueKey`. `KeReadStateEvent` is registered with the limit in section 4.2 and awaits its own guest reading.
 
 What a driver gets, by the states of the names it imports from those the system lacks: a name recorded `none` is not registered or bound, so a driver importing one does not load (section 5). A name recorded `partial` binds, and the driver runs with that name's stated limit; that is binding, not exact execution. Exact execution, record 0039, section 6's rule, needs every name the driver imports present natively or supplied exactly. That partial names bind by default, each limit stated in the user documents, is this record's proposal (question 499 keeps `none` for the names whose partial form would answer something false); how the opt-in of question 508 widens it is designed apart.
 
@@ -313,7 +342,8 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 - **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `ZwDeleteValueKey`'s copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
 - **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the generator's boot subset against the common catalog (sections 3 and 3.1). The allow-list check compares names in the linked image.
 - **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a flagged name of question 502 detected and not registered, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
-- **Guest readings**, not taken in this lane: on each 98-family system, a failed map by `MmMapLockedPagesSpecifyCache` answered NULL (question 507), the facts of question 502 (an event's `SignalState`, `AllocationFlags` kept by a reuse, a named event opened twice, `RtlDeleteRegistryValue` by handle), the facts of question 505, the detectors' time at a start, a driver importing a name recorded `none` refused by `VXDLDR`; on 2000, the `ProductSuite` strings, an adopted driver's interrupt, packet start, error log and MDL groups, and an install refused for a name recorded `none`.
+- **Event state over a fake system**: both kinds with the observed Type value of 2, the zero-timeout wait arguments, one immediate set after success, and no set after timeout.
+- **Guest readings**, not taken in this lane: on each 98-family system, a failed map by `MmMapLockedPagesSpecifyCache` answered NULL (question 507), the facts of question 502 (public `KeReadStateEvent` binding, a notification event left unchanged and a synchronization event restored, `AllocationFlags` kept by a reuse, a named event opened twice, `RtlDeleteRegistryValue` by handle), the facts of question 505, the detectors' time at a start, a driver importing a name recorded `none` refused by `VXDLDR`; on 2000, the `ProductSuite` strings, an adopted driver's interrupt, packet start, error log and MDL groups, and an install refused for a name recorded `none`.
 
 ## 11. Questions
 
@@ -323,6 +353,16 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 - **500: the hard names** (section 4.6). (a) The registry callbacks, `KeQueryRuntimeThread` and the reserved mappings not supplied on either family, the pages for an MDL exact on the 98 family; (b) the reserved mappings approximated under an option, as the driver host's (record 0040, section 5.1). **Recommended: (a)**: an option for these systems would be the maintainers' to give, as it was for NT 3.1 to 4.0; it can be asked when a driver is found that needs the names.
 - **501: groups bound by the stub on 2000** (section 4.4). (a) The stub's override list widened by the interrupt, packet start, error log and MDL groups, each the supplement's form over the system's own names, for the adopted driver only; (b) the list as record 0039 has it, and the six names the groups serve not supplied on 2000. **Recommended: (a)**: documented parameters and kit-declared structures only, record 0040's host designs, and the system's other drivers keep the system's names.
 - **502: names over a field the kit declares** (section 4.2). (a) Built, but registered or bound only after a guest reading shows the system keeps the field as the kit has it, each held by a flag in the VxD's list until its reading is recorded; (b) registered at once on the kit's declaration alone; (c) not supplied. **Recommended: (a)**: the field is the kit's, so 0039's rule is kept, but the system's use of it is a fact owed, and a name is registered once its answer is known exact.
+  For `KeReadStateEvent`, the maintainers decided (maintainers: "WKW120 supplies KeReadStateEvent on Windows 98 FE, 98 SE and Me using documented calls only. It must NOT read event+8 or any undocumented layout."). Section 4.2 records the approved implementation and the pending guest readings. The recommended option still applies to the other five names.
+  The r4 readings ruled out using the kit's Type field for event state.
+  Section 4.2 specifies the set after every successful poll.
+  The named-event readings under `\BaseNamedObjects` got
+  STATUS_OBJECT_PATH_NOT_FOUND from native ZwCreateEvent on all three
+  systems. NTKERN's namespace lacks that directory. The revised probes
+  use two absolute names directly under the object root, with creation,
+  reopen and wait observations owed. To account for the registry
+  behavior in section 4.2, the revised probe gives each delete call
+  its own handle and keeps a separate handle for queries and cleanup.
 - **503: groups a system splits** (section 4.5). (a) The absent member not supplied where its partners are the system's; (b) the whole group registered where one member is absent, replacing the system's members; (c) the absent member written over the lock's declared fields with its count rule inferred. **Recommended: (a)**: (b) replaces system names, against record 0039, section 3.6, and (c) rests on a rule no kit gives.
 - **504: detectors and refusals** (sections 5, 6). (a) One generated PE of 1024 bytes per listed name, installed in `System\WKW120\`, and on 2000 an install refused for a target importing a name recorded `none`; (b) one image of every name loaded by `_PELDR_LoadModule2`, not read; (c) detector images written by the VxD at run time into a temporary file. **Recommended: (a)**: the design 0039 took, generated with the lists so that they cannot disagree, its cost 75 small files; the refusal at install tells the user before a start fails.
 - **505: the time conversions on the 98 family** (section 4.7). (a) Not supplied until a guest reading shows what `NTKERN.VXD`'s system time is and that `ActiveTimeBias` is kept current; then exact over the registry; (b) supplied now, the system time taken as UTC. **Recommended: (a)**: (b) would be wrong by the bias if the system time is local, as the CMOS clock of these systems is.

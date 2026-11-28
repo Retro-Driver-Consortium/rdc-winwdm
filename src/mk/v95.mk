@@ -111,8 +111,8 @@ build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel
 build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 # Libraries for the loader (docs/design/0020-vmm-module-lookup.md, section 5).
-build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
-	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
+build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_libinit.h kernel/vxd_modlib.h kernel/vxd_plat31.h kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $< -o $@
 
 build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: kernel/wdmfile.h
 # One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).
@@ -122,3 +122,8 @@ build/wdm_shutdown_test: qa/wdm_shutdown_test.c kernel/wdmshutdown.h host/hrunti
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $< -o $@
 # Rebuild users of the scheduler when its shared policy changes.
 $(VMM2_TESTS): kernel/wdmshutdown.h
+
+CHECK_TESTS += build/cmss_test
+CHECK_SELFTESTS += qa/cmss_log.py qa/cmss_abi_test.py
+build/cmss_test: qa/cmss_test.c qa/cmss_vxd.c qa/cmss.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $< -o $@

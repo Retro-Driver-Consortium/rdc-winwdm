@@ -33,8 +33,9 @@ typedef struct WK120_START_SCOPE {
 #include "../kernel/wkavs9x.h"
 __declspec(dllimport) const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi);
 #else
-/* NT 5.0 exports the Safe Mode word at this address. dllimport supplies
- * the IAT indirection (0042, section 4.5; avstream-native-rig.md). */
+/* The Windows 2000 RTM export is the Safe Mode word itself. The kernel
+ * writes 1, 2 or 3 directly to the slot at the export RVA. dllimport
+ * supplies the IAT indirection (0042, section 4.5). */
 extern __declspec(dllimport) ULONG InitSafeBootMode;
 
 /* The supplement's private exports (design record 0042, section 4.9),

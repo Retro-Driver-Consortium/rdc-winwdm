@@ -94,6 +94,14 @@ typedef struct {
                                      ULONG *portStatus);
 } WINUSB_DEV_IF;
 
+typedef struct {
+    ULONG Kind, Number;
+    void *Self;
+    ULONG Magic;
+    const WINUSB_DEV_IF *If;
+} WINUSB_DEV_EXT;
+#define WINUSB_DEV_EXT_MAGIC 0x56444E55UL
+
 #if defined(_MSC_VER)
 #define UC_SIZE(type, bytes) typedef char type##_abi_size[sizeof(type) == (bytes) ? 1 : -1]
 #define UC_OFFSET(type, field, offset) \
@@ -175,7 +183,7 @@ typedef struct {
     UCHAR Speed;
     UC_FUNCTION_TOKEN Function;
     UCHAR InterfaceCount, Alternate[UC_FUNCTION_INTERFACES], ConfigurationValue;
-    KMUTEX Control;
+    KEVENT Control;
     KSPIN_LOCK PipeLock;
     WH_USB_PIPE Pipes[32];
     BOOLEAN ChangingPipes;

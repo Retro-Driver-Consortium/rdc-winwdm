@@ -9,7 +9,7 @@
  * (qa/vercap_test.c), and static so that each image carries what it uses.
  *
  * A level is the version as the kits write it: major in the high byte, minor
- * in the low (WDM 1.0 is 0x100, 1.10 0x110, 1.20 0x120; NDIS 5.0 is 0x500,
+ * in the low (WDM 1.0 is 0x100, 1.05 0x105, 1.10 0x110, 1.20 0x120; NDIS 5.0 is 0x500,
  * 5.1 0x501). What a host reports below the lowest level of its kind does
  * not exist: nothing is below WDM 1.0, and the NDIS host hosts NDIS 5
  * miniports, so nothing is below NDIS 5.0.
@@ -31,7 +31,7 @@
 /* Whether value is one of the levels a cap can name for kind. */
 static __inline int WkVerCapIsLevel(unsigned kind, unsigned long value)
 {
-    if (kind == WKVC_WDM) return value == 0x100UL || value == 0x110UL || value == 0x120UL;
+    if (kind == WKVC_WDM) return value == 0x100UL || value == 0x105UL || value == 0x110UL || value == 0x120UL;
     return value == 0x500UL || value == 0x501UL;
 }
 
@@ -39,11 +39,11 @@ static __inline int WkVerCapIsLevel(unsigned kind, unsigned long value)
 static __inline const char *WkVerCapName(unsigned kind, unsigned long level)
 {
     if (!WkVerCapIsLevel(kind, level)) return "?";
-    if (kind == WKVC_WDM) return level == 0x100UL ? "1.0" : level == 0x110UL ? "1.10" : "1.20";
+    if (kind == WKVC_WDM) return level == 0x100UL ? "1.0" : level == 0x105UL ? "1.05" : level == 0x110UL ? "1.10" : "1.20";
     return level == 0x500UL ? "5.0" : "5.1";
 }
 
-/* A SYSTEM.INI value: the level as text ("1.0", "1.10", "1.20", "5.0",
+/* A SYSTEM.INI value: the level as text ("1.0", "1.05", "1.10", "1.20", "5.0",
  * "5.1") or as the number the registry takes ("0x110"), with blanks round
  * it. 1 and *value when it is a level of kind, else 0 and *value untouched. */
 static __inline int WkVerCapParseText(unsigned kind, const char *text, unsigned long *value)
@@ -73,6 +73,7 @@ static __inline int WkVerCapParseText(unsigned kind, const char *text, unsigned 
             if (!WkVerCapIsLevel(kind, candidate)) continue;
             for (name = WkVerCapName(kind, candidate); *name && *p == *name; ++name, ++p) ;
             if (*name) continue;
+            if (kind == WKVC_WDM && candidate == 0x100UL && *p == '0') ++p;
             while (*p == ' ' || *p == '\t') ++p;
             if (*p) continue;
             v = candidate;

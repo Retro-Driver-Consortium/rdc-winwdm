@@ -30,8 +30,8 @@ prerequisite of a `build/*_test` rule whose target is in `CHECK_TESTS`, in
 `src/Makefile` or one of `src/mk/*.mk`; those are the rows `make check` runs.
 A guest-only test driver built by `build_msvc.py`'s `tests` group (for example
 `qa/ks_property_test.c` in `WKKS.SYS`) is not a host suite and does not cover a
-unit. The `CHECK_SELFTESTS` scripts read images and interfaces; they compile no
-unit and are not counted either.
+unit. The `CHECK_SELFTESTS` scripts, including the installer source and
+stub-compiler checks, compile no C unit and are not counted.
 
 **The totals.** 109 C files are compiled into the shipped images. 47 of them are
 compiled by a host suite the runner runs; 62 are not. The runner has 45 rows.

@@ -542,7 +542,7 @@ in `SYSTEM.INI`, logged early initialization if reached, and was
 set to call the native loader after Kernel32 initialization. The
 last screen was black with a cursor, and the debug log contained
 neither an initialization marker nor a registration result. Both
-harness runs exited 3. The live major-5 registration remains open.
+harness runs exited 3.
 
 An offline inspection used the First Edition `NDIS.VXD` identified
 by its SHA-256 in [the catalog record](ndis-51-catalogs.md). Its
@@ -556,3 +556,243 @@ and minor 0 select a minimum characteristics length of `60h`,
 and the call continues into registration at that length or above.
 An unrecognized version or too-short characteristics block returns
 `C0010005h` (`NDIS_STATUS_BAD_CHARACTERISTICS`).
+
+A later single QEMU reading for task 6.10-R ran the native
+`NdisMRegisterMiniport` probe on Windows 98 First Edition. The call with
+major 5, minor 0 and a `60h`-byte characteristics block returned
+`00000000` (`NDIS_STATUS_SUCCESS`). The probe used native NDIS.
+First Edition still lacks `NdisMRegisterDevice`, which the existing WKN51
+VxD requires before publishing its supplemental exports. Starting a
+First Edition provider and reading miniport binding through it remain open.
+
+## 16. WKN51 native DMA alignment and fixture imports
+
+This records the DMA-alignment build before routed cancellation. MSVC 6.0 built both Windows 2000 stubs, the Windows 98 Second Edition
+and Me libraries, the WKN51 VxD and the NDIS 5.1 WKWLTEST fixture.
+All six images passed their import lists. The WKN51 host tests passed:
+351 stub checks, 18 Second Edition library checks, 20 Me library checks,
+and 691 VxD checks, over fake native NDIS and PE loader services.
+Section 18 gives the counts for the later routed build.
+The stub's routine lookup returned the DMA alignment supplement, and the
+VxD omitted it when the corresponding native detector succeeded.
+The export aliases passed against the XP inventory. The fixture's
+imports were resolved against the supplement tables and six system
+catalogs. Removing the version entry failed each simulated bind.
+Altered copies also caught a wrong DMA requirement and an incorrect
+detector cache index.
+
+The Windows-host attempt at the full suite stopped during compilation:
+the native compiler lacks POSIX headers needed by several harnesses.
+The NDIS package self-test passed. Two desktop installer assertions
+also failed in a baseline check, in the approximate 98-family block
+and the Windows 2000 uninstall record test. The per-driver version
+setting and the remaining work of question 474 have no guest reading.
+
+## 17. Routed 98 SE and Me stub and native packet size
+
+The routed test build compiles the same characteristics translation and
+adapter wrappers as the Windows 2000 stub. The two host builds of
+`wkn51_test.c` check the native 5.0 registration block, the initial AC
+event, surprise removal before native dispatch, rundown, timer contexts
+and the version returned through routine lookup. The 9x build also
+checks the Net class path and delegates native names to a fake PE
+loader. The routed version is 5.1 for DWORD 1 and 5.0 by default.
+
+The fake allocator returns a shuffled order from a preallocated block.
+The size tests check the measured stride, unequal spacing, unequal
+out-of-band offsets, a reserve outside the offset's range, allocation
+failure and release of every live descriptor. The library tests exercise
+the same query with the 98 SE and Me variants. The altered copies check
+the reserve layout, resolver forwarding, registration translation,
+registry decoding, report gating, timer context and event delivery.
+
+The MSVC 6.0 build produces both 2000 stubs, the 98 SE and Me libraries,
+the 9x VxD and routed stub, and both WKWLTEST fixtures. The import
+allowlists pass for these eight images. The native imports of the 9x
+stub pass both system catalogs. Its private resolver import matches the
+VxD's generated table and detector. The 5.1 fixture checks the timer
+and packet-size entries by routine lookup and logs its results at
+debug port E9h. No guest was run. Native 9x driver entry and teardown
+ordering and the packet-pool result on each host remain guest readings.
+
+## 18. Routed version, protocol send cancellation and transport callbacks
+
+`make check` runs both forms of `wkn51_test.c` over fake native NDIS.
+The Windows 2000 and Windows 98 SE/Me forms checked the boot-time default,
+the value decoder with fake type, length and data, and the version import
+and routine address. The 9x form checked relative and machine-prefixed Net
+paths with and without their leading separator. The fake PE loader checked
+the bound companion by module, name and ordinal without a native module
+handle. The host suites bypass the real Zw registry and file calls in
+DriverEntry. Their failure statuses and actual path resolution still need
+guest readings. The shared
+9x library retained its 5.0 answer. `hostctl_test` checked both registry
+paths used by the setter and rejected invalid instance and service names.
+
+The two bindings used the same cancel ID. Two A:X sends aborted, while
+A:Y and B:X completed successfully. A native send still awaiting
+dispatch returned an abort without entering the miniport. The tests
+also exercised cancellation during a serialized send, a native resource
+retry for both single and batch sends, release while native NDIS owns
+a pending send, duplicate dispatch, completion on the wrong adapter,
+a repeated completion, and the XP cancel slot on both shadows.
+Fake AC and battery notifications reached two live adapters; the routed
+9x test checked both an orderly remove and the surprise-before-halt
+fallback. The native descriptor and its slot
+retained their own values. `wkn51vxd_alter.py` caught changes to the
+binding check, ID check, token, cancellation transitions, completion
+mapping and rundown, version and the 9x resolver. Its catalog checks
+also rejected an altered catalog that claimed native TDI deregistration.
+
+MSVC 6.0 built both WKWLTEST variants and all WKN51 images. Open Watcom 2
+built the fixture's `WKWLCANC.EXE` and HOSTCTL. Their import lists passed.
+GCC and Clang each passed 574 NT stub checks, 705 routed 9x stub
+checks, 835 VxD checks, 84 Second Edition and 86 Me library checks,
+and 86,975 HOSTCTL checks. The full Clang run retained the USB bridge
+and VMM hosted I/O failures also reproduced on the merged dev revision. No guests ran. Native entry, both setting values,
+traffic, surprise removal and the two-binding `WKWLCANC` run on each
+target still need guest readings.
+
+## 19. Routed send retirement and Net adoption
+
+The fake native NDIS runs leave sends pending across surprise removal
+and a direct halt. Their completions are left with native NDIS.
+Tests confirm that an old miniport completion cannot complete a native
+packet after surprise retirement, that another adapter's pending send
+survives, and that the same native descriptor can be prepared again.
+After halt a caller can still release its shadow without retaining
+the native descriptor or adapter. Unload frees an unsubmitted shadow
+and a native-queued send that never reached any miniport. The resource
+retry case also checks that cancellation cannot mark a send between
+resource refusal and resubmission.
+
+The fixture cleanup test exercises five-second open, send and close
+timeouts, late completion and a failed close. NDIS-owned state survives
+a timeout. A pending close prevents deregistration and the binding
+handle is used for close only once. HOSTCTL's fake Net registry tests
+include both present and absent DeviceVxDs, refusal of a multi-driver
+value or missing companion, and rollback after every adopt and release
+write. Altered copies exercise retirement, ignored late completion,
+the cancellation guard, the 9x pool-query refusal, fixture waits, and
+Net adoption and release.
+
+MSVC 6.0, NASM and JWlink rebuilt the driver images and both WKWLTEST
+fixtures. Open Watcom 2 built HOSTCTL, WKWLCANC and the NT3 package with
+NDIS and WPA enabled. The package import check passed, including 104
+imports each for Setup and Uninstall. All four NSIS payload checks
+passed. The Windows 98 SE and Me media in [the catalog record](ndis-51-catalogs.md)
+were read offline by extracting ADVAPI32.DLL and KERNEL32.DLL with
+7-Zip starting from WIN98/WIN98_21.CAB and WIN9X/WIN_10.CAB respectively.
+Comparing the HOSTCTL imports against `src/qa/check_nt_imports.py`'s
+PE export reader found all 17 ADVAPI32 and all 39 KERNEL32 names on both.
+The SE DLL hashes in that order are
+`1a6494bab31de2fb76833a3b604ebff95a5d9cd1f16cb1574712b66c8165f09c` and
+`9c8d574f84bfbbb6521dac54d0bfaf7a4c8fee07e468525cdb9da7db418e6c7e`.
+The Me DLL hashes are
+`8ceb4cbb0fa61810b22ce683d9cb6bbc948ff63c0e4b6d4f4c505cdb36c1df69` and
+`8fa6c29b7977af9f1b6c350de0fcd40be6da8e8a5ddefe6ea61dde76eb9888ff`.
+
+GCC 15.2 passed `make check`. GCC and Clang 21.1 each passed 637 NT
+stub checks, 774 routed 9x stub checks, 835 VxD checks, 84 Second
+Edition and 86 Me library checks, 26 fixture cleanup checks, and
+87,047 HOSTCTL checks. The Clang USB bridge and VMM hosted I/O suite
+failures also occurred on the dev baseline at `c635de9d`.
+No guests were run. Native adoption, unplug and orderly-stop
+discrimination, live power changes, and cancellation remain guest
+readings. The fixture reports DMA alignment for comparison with
+the expected x86 value of 1.
+
+## 20. Routed batch allocation and import resolution
+
+The host tests deny allocation of a routed send batch's translation
+array. A serialized miniport's native packet receives
+`NDIS_STATUS_RESOURCES` in its out-of-band status. The deserialized
+case completes the original packet with that status, then resubmits
+the same shadow. Altered copies restore the old completion status or
+retain the shadow's native ownership and the tests catch both.
+
+The fake 9x companion offers the pool query by name and ordinal. The
+stub refuses both while an ordinal from USBD still resolves. The
+companion generator independently refuses NDIS ordinals. The Windows
+2000 fixture reads the pool field through the stub's supplemental
+export. Altered copies cover the 9x resolver, companion generator,
+and both the Windows 2000 export and its return value.
+
+MSVC 6.0 rebuilt the Windows 2000 and 9x stub images and both WKWLTEST
+variants. Open Watcom 2 rebuilt the GUI and HOSTCTL and WKWLCANC, and
+the four NSIS payload checks passed. The two Windows 2000 stubs and
+the routed 9x stub contain changed code. The shared 9x VxD and
+libraries, both WKWLTEST variants and the companion produced identical
+bytes. HOSTCTL and WKWLCANC differ only in PE build metadata.
+
+GCC passed `make check`. Both compilers passed 674 Windows 2000 stub
+checks, 809 routed 9x stub checks, 835 VxD checks, and 84 and 86
+shared-library checks. The Clang USB bridge and VMM hosted I/O
+failures reproduced on the same branch base at `7d7ad85a`.
+The live packet size on 98 SE and Me and two services using the same
+Windows 2000 stub filename remain guest readings (record 0044,
+section 5).
+
+## 21. Windows 98 First Edition supplement reading
+
+Build `ndis51vxd wkwltestfe w32` with
+`src/installer/build_msvc.py`. The fixture is
+`ndisfe/WKWLTEST.SYS`, with `src/qa/wkwltest/wkwltest.inf` and
+`WKWLCANC.EXE`. Use an overlay of the stock Windows 98 retail
+`w98fe-base.img` and save the debug console and network capture.
+No guest reading has been made for the supplement yet. Use a single
+adapter. The fixture uses one fixed control-device and link name, so
+a second adapter's registration would collide. Control registration
+is the last step that can make fixture initialization return failure.
+
+1. Confirm the shipping Setup rejects `/S /NDIS /NDISLEVEL=5.0`
+   on First Edition. For the reading build alone, set `NDIS98FE`
+   to `offered` in a scratch copy of `levels.json`, regenerate
+   the Setup policy and build the NDIS Desktop installer. First run
+   `/S /NDIS` alone on a clean overlay and require the native default
+   with no FE supplement installed. Then install with
+   `/S /NDIS /NDISLEVEL=5.0` and verify the owned static VxD
+   registration points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
+   `WKN50F.SYS` and the detectors.
+2. Reboot and check the debug console for selection of `WKN50F.SYS`
+   and successful publication of `ndis.sys`. Attach QEMU's USB
+   Ethernet fixture (0525:A4A2) to PIIX3 UHCI. Install the test INF
+   and the First Edition SYS through Have Disk. Set AutoJoin to 5
+   (wkwl-open). Restart if Windows requests it.
+3. Require `FE supplement version 00050000`, `registered 00000000`,
+   `FE control registration 00000000` and successful USB start and
+   adapter initialization. The fixture imports the supplement and
+   uses native NDIS for its major-5, minor-0 registration. Run
+   `WKWLCANC /fe` and require exit 0 and the fixture's CREATE and
+   CLOSE markers (00h and 02h). Leave all controls closed for removal.
+4. Renew DHCP on the fixture adapter and capture traffic on that
+   interface. Require the DHCP exchange and an exchange of data
+   packets in both directions, for example request and response
+   to a reachable peer. Unplug the USB device during traffic.
+   Require traffic to stop, the fixture to halt and log successful
+   control deregistration, and `WKWLCANC /fe` to fail opening the old
+   link. Reattach and require successful initialization, control open
+   and close, and traffic again.
+5. Test unload separately on a disposable overlay. Build a scratch
+   copy of the fixture that omits its halt-time control deregistration.
+   With a debugger, pause `WKWLCANC /fe` before its CloseHandle call,
+   unplug, and require halt while the control handle is still open.
+   Resume the probe and require cleanup and close. Then remove the
+   fixture and observe provider unload cleanup after any native unload
+   callback. Require the link and device to disappear and the driver's dispatch
+   and unload slots to be restored before unload returns. Reinstall and
+   verify the control name can be registered again.
+6. Check one refused import. In a scratch copy of the FE fixture, make
+   DriverEntry log the address of `NdisMRemoveMiniport` and return
+   `STATUS_UNSUCCESSFUL` before calling NDIS. Add
+   `NdisMRemoveMiniport@4` to the FE import library if the DDK library
+   does not supply it. Verify the PE imports `ndis.sys!NdisMRemoveMiniport`
+   and attempt to load the fixture on its own overlay. Require failed
+   binding before DriverEntry, with no address log, adapter or control
+   device. The ordinary fixture must load on the same system.
+7. Remove the fixture from Network settings, uninstall the test kit
+   and restart. Require the owned VxD registration and FE files to be
+   gone and the native networking configuration to be intact.
+
+Record the fixture, provider and Setup hashes and the relevant log
+lines for task 6.10-R before changing the shipping Setup gate.

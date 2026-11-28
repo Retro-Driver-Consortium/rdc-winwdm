@@ -14,7 +14,7 @@ wrote to (default: <src>/build); --out is made again each run (default:
 collected.
 
 What it takes: each upper-case-named .SYS, .386, .EXE, .DLL, .DRV, .INF and .TXT file
-of the build folder, and of its NT3, WIN3, WIN95, DESKTOP, kitload and fsdiag folders
+of the build folder, and of its NT3, WIN95, DESKTOP, kitload and fsdiag folders
 (the compiler's intermediate files, the link maps and the host tests, which
 have lower-case names, are left out), written flat for the top folder and by
 folder name for the others, so that a name is looked up by file name in
@@ -53,7 +53,7 @@ import shutil
 import sys
 
 TAKEN = ('.sys', '.386', '.exe', '.dll', '.drv', '.inf', '.txt')
-FOLDERS = ('NT3', 'WIN3', 'WIN95', 'DESKTOP', 'kitload', 'fsdiag')
+FOLDERS = ('NT3', 'WIN95', 'DESKTOP', 'kitload', 'fsdiag')
 MANIFEST = 'MANIFEST.TXT'
 MEDIUM_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}')
 # Names Windows reads as devices, with or without an extension.

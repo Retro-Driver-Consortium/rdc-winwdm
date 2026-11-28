@@ -67,8 +67,21 @@ typedef char WkwlChars50Size[sizeof(NDIS_MINIPORT_CHARACTERISTICS) == 0x60 ? 1 :
 typedef char WkwlChars51Size[sizeof(WKWL_CHARS51) == 0x7c ? 1 : -1];
 
 __declspec(dllimport) UINT NdisGetVersion(VOID);
+__declspec(dllimport) PVOID NdisGetRoutineAddress(PNDIS_STRING);
+typedef VOID (*WKWL_SET_TIMER_EX)(PNDIS_TIMER, UINT, PVOID);
+typedef UINT (*WKWL_PACKET_SIZE)(UINT);
+typedef ULONG (*WKWL_DMA_ALIGNMENT)(NDIS_HANDLE);
+static WKWL_SET_TIMER_EX setTimerEx;
 #define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
+#endif
+
+#ifdef WKWLTEST_FE
+__declspec(dllimport) UINT NdisGetVersion(VOID);
+/* Exercise the loader's function export instead of the DDK macro. */
+#undef NdisBufferLength
+__declspec(dllimport) ULONG NdisBufferLength(PNDIS_BUFFER);
+static NDIS_HANDLE feWrapper;
 #endif
 
 #define WKWL_TAG        'LWKW'
@@ -97,6 +110,9 @@ typedef struct {
 
 typedef struct _WKWL_ADAPTER {
     NDIS_HANDLE Handle;
+#ifdef WKWLTEST_FE
+    NDIS_HANDLE FeControl;
+#endif
     PDEVICE_OBJECT Pdo, Fdo, Next;
     CCHAR StackSize;
     NDIS_SPIN_LOCK Lock;
@@ -146,6 +162,7 @@ static void say(const char *what, ULONG value)
 
 #ifdef WKWLTEST_51
 #include "wkwlreg51.h"
+#include "wkwlcancel.h"
 #else
 #define registrationAttributes 0
 #endif
@@ -649,6 +666,7 @@ static VOID pnpEvent(NDIS_HANDLE context, int event, PVOID information, ULONG le
         a->Gone = TRUE;
         NdisReleaseSpinLock(&a->Lock);
         say("surprise removal", 0);
+        finishProbePackets(a->Handle, NULL, NDIS_STATUS_REQUEST_ABORTED, TRUE);
     } else if (event == WKWL_POWER_PROFILE && information && length == sizeof(ULONG)) {
         say("power profile", *(ULONG *)information);
     }
@@ -667,6 +685,33 @@ static ULONG autoJoin(NDIS_HANDLE wrapperContext)
     if (st == NDIS_STATUS_SUCCESS && p->ParameterType == NdisParameterInteger) v = p->ParameterData.IntegerData;
     NdisCloseConfiguration(config);
     return v;
+}
+#endif
+
+#ifdef WKWLTEST_FE
+static NTSTATUS NTAPI feControl(PDEVICE_OBJECT device, PIRP irp)
+{
+    UCHAR major = IoGetCurrentIrpStackLocation(irp)->MajorFunction;
+    (void)device;
+    say("FE control major", major);
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static NDIS_STATUS registerFeControl(WKWL_ADAPTER *adapter)
+{
+    NDIS_STRING name = NDIS_STRING_CONST("\\Device\\WKN50TEST");
+    NDIS_STRING link = NDIS_STRING_CONST("\\DosDevices\\WKN50TEST");
+    PDRIVER_DISPATCH table[IRP_MJ_MAXIMUM_FUNCTION + 1];
+    PDEVICE_OBJECT device;
+    zero(table, sizeof(table));
+    table[IRP_MJ_CREATE] = feControl;
+    table[IRP_MJ_CLOSE] = feControl;
+    table[IRP_MJ_CLEANUP] = feControl;
+    table[IRP_MJ_READ] = feControl;
+    return NdisMRegisterDevice(feWrapper, &name, &link, table, &device, &adapter->FeControl);
 }
 #endif
 
@@ -689,6 +734,13 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT |
                          NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT | registrationAttributes, NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
+#ifdef WKWLTEST_51
+    {
+        NDIS_STRING name = NDIS_STRING_CONST("NdisMGetDmaAlignment");
+        WKWL_DMA_ALIGNMENT dma = (WKWL_DMA_ALIGNMENT)NdisGetRoutineAddress(&name);
+        if (dma) say("DMA alignment", dma(handle));
+    }
+#endif
     say("initialize, the device below", (ULONG)a->Next);
     if (!a->Next) {
         release(a, FALSE);
@@ -720,13 +772,30 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     /* A test knob (the INF's AutoJoin, 0 by default): network AutoJoin - 1
      * of wkwlpure.c's table joined at once, for a reading with no supplicant. */
     if (join) WkwlAutoJoin(&a->Radio, join - 1);
+#ifdef WKWLTEST_FE
+    st = registerFeControl(a);
+    say("FE control registration", (ULONG)st);
+    if (!NT_SUCCESS(st)) {
+        release(a, FALSE);
+        return NDIS_STATUS_FAILURE;
+    }
+#endif
     for (i = 0; i < WKWL_RX; ++i) submitRx(a, &a->Rx[i]);
     /* The first run of the timer (the HELLO frame, an AutoJoin's connection)
      * comes after MiniportInitialize has returned, not during it. */
     NdisAcquireSpinLock(&a->Lock);
     a->TimerSet = TRUE;
     NdisReleaseSpinLock(&a->Lock);
-    NdisMSetTimer(&a->Timer, 500);
+#ifdef WKWLTEST_51
+    if (setTimerEx) {
+        setTimerEx((PNDIS_TIMER)&a->Timer, 500, a);
+        say("armed TimerEx", 500);
+    } else
+#endif
+        NdisMSetTimer(&a->Timer, 500);
+#ifdef WKWLTEST_51
+    probeAdapter(a->Handle);
+#endif
     say("initialized, AutoJoin", join);
     return NDIS_STATUS_SUCCESS;
 }
@@ -762,6 +831,14 @@ static VOID halt(NDIS_HANDLE context)
     NdisAcquireSpinLock(&a->Lock);
     a->Halting = TRUE;
     NdisReleaseSpinLock(&a->Lock);
+#ifdef WKWLTEST_51
+    finishProbePackets(a->Handle, NULL, NDIS_STATUS_REQUEST_ABORTED, TRUE);
+    if (probe.Control) {
+        NdisAcquireSpinLock(&probe.Lock);
+        if (probe.Adapter == a->Handle) probe.Adapter = NULL;
+        NdisReleaseSpinLock(&probe.Lock);
+    }
+#endif
     /* First the timer, which alone submits reads after the start. Once
      * Halting is set nothing marks it set again, and a firing finds Halting
      * and returns; a completion that marked it before may not have armed it
@@ -816,6 +893,9 @@ static VOID halt(NDIS_HANDLE context)
     /* The last completion set the event under the lock: it has let it go. */
     NdisAcquireSpinLock(&a->Lock);
     NdisReleaseSpinLock(&a->Lock);
+#ifdef WKWLTEST_FE
+    say("FE control deregistration", NdisMDeregisterDevice(a->FeControl));
+#endif
     release(a, abandoned);
 }
 
@@ -861,6 +941,11 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     PVOID va;
     ULONG n = 0;
     WKWL_IO *io;
+#ifdef WKWLTEST_51
+    NDIS_STATUS probeResult;
+    if (holdProbePacket(a->Handle, packet, &probeResult)) return probeResult;
+    probeAdapter(a->Handle);
+#endif
     (void)flags;
     NdisQueryPacket(packet, NULL, &count, &b, &total);
     if (total < 14 || total > 1514) {
@@ -879,6 +964,12 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     }
     while (b && n < total) {
         NdisQueryBuffer(b, &va, &length);
+#ifdef WKWLTEST_FE
+        if (length != NdisBufferLength(b)) {
+            dropTx(a, io);
+            return NDIS_STATUS_FAILURE;
+        }
+#endif
         if (length > total - n) length = total - n;
         copy(io->Buffer + n, va, length);
         n += length;
@@ -935,13 +1026,31 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     NDIS_STATUS st;
 #ifdef WKWLTEST_51
     UINT version = NdisGetVersion();
+    NDIS_STRING versionName = NDIS_STRING_CONST("NdisGetVersion");
+    NDIS_STRING timerName = NDIS_STRING_CONST("NdisSetTimerEx");
+    NDIS_STRING packetSizeName = NDIS_STRING_CONST("NdisPacketSize");
+    WKWL_PACKET_SIZE packetSize = (WKWL_PACKET_SIZE)NdisGetRoutineAddress(&packetSizeName);
+    UINT (*queryVersion)(VOID) = (UINT (*)(VOID))NdisGetRoutineAddress(&versionName);
     say("NdisGetVersion", version);
+    if (queryVersion) say("NdisGetRoutineAddress version", queryVersion());
+    setTimerEx = (WKWL_SET_TIMER_EX)NdisGetRoutineAddress(&timerName);
 #endif
     NdisMInitializeWrapper(&wrapper, driver, path, NULL);
     if (!wrapper) return STATUS_UNSUCCESSFUL;
+#ifdef WKWLTEST_FE
+    feWrapper = wrapper;
+    say("FE supplement version", NdisGetVersion());
+#endif
+#ifdef WKWLTEST_51
+    if (packetSize) {
+        say("packet size (0)", packetSize(0));
+        say("packet size (13)", packetSize(13));
+    }
+#endif
     zero(&chars, sizeof(chars));
     c->MajorNdisVersion = 5;
 #ifdef WKWLTEST_51
+    chars.CancelSendPacketsHandler = cancelProbePackets;
     chars.PnPEventNotifyHandler = pnpEvent;
     chars.AdapterShutdownHandler = shutdown;
 #endif
@@ -962,5 +1071,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         NdisTerminateWrapper(wrapper, NULL);
         return STATUS_UNSUCCESSFUL;
     }
+#ifdef WKWLTEST_51
+    registerProbe(driver, wrapper);
+#endif
     return STATUS_SUCCESS;
 }

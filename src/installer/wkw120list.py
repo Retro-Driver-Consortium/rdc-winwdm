@@ -58,11 +58,9 @@ W120_LEVEL = 4
 # 98-family system with it joins the list as an option name.
 APPROX_FILE = "kernel/wkw120opt.c"
 
-# The names of question 502 (0041, section 4.2): over a field the kit
-# declares, registered only once a guest reading records that the system
-# keeps the field. Detected while the flag is set, never registered.
+# The remaining guest reading gates of question 502 (0041, section 4.2).
+# A name is detected while its flag is set and registered once it clears.
 WAIT_READING = {
-    "KeReadStateEvent",
     "KeRemoveByKeyDeviceQueueIfBusy",
     "IoReuseIrp",
     "IoCreateNotificationEvent",
@@ -246,7 +244,7 @@ def selftest():
         want = [
             ("ntoskrnl.exe", "IoAcquireRemoveLockEx", 1, 0, None),
             ("ntoskrnl.exe", "IoReleaseRemoveLockAndWaitEx", 2, 0, "IoAcquireRemoveLockEx"),
-            ("ntoskrnl.exe", "KeReadStateEvent", 3, W120_HELD, None),
+            ("ntoskrnl.exe", "KeReadStateEvent", 3, 0, None),
             ("hal.dll", "KeFlushWriteBuffer", 4, 0, None),
             ("ntoskrnl.exe", "KeNone", 5, W120_OPTION, None),
             ("ntoskrnl.exe", "IoIsWdmVersionAvailable", 0, W120_LEVEL, None),
@@ -294,7 +292,7 @@ def selftest():
         else:
             return "a short line taken"
     # The tracked native.csv: the default 75 unchanged (74 under ntoskrnl.exe
-    # and KeFlushWriteBuffer under hal.dll, the six question-502 names held
+    # and KeFlushWriteBuffer under hal.dll, the five remaining question-502 names held
     # and the one split name requiring its partner), then the option names,
     # then the level entry (0041, section 7; 0042, sections 4.2 and 4.3).
     real = names(NATIVE, None)

@@ -5,7 +5,7 @@
 ; and WKNDIS.SYS hosts it; the adapter it presents to the system is installed
 ; by the NDIS layer's WKNDIS95.INF, not here. Its 98 Second Edition, ME and
 ; 2000 forms, where the systems' own NDIS loads it, are wkwltest.inf. A test
-; build only, never part of a release. Its strings are drafts.
+; build only, never part of a release. Wording approval: roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

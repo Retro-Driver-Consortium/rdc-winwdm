@@ -51,12 +51,12 @@ Second edition's `NDIS.VXD` adds 16 names to first edition's and drops none: the
 
 These catalog readings used files on the build host. Whether each name resolves on a running system remains open, as do the other Windows 2000 HALs, exports by ordinal only, and the meaning of each table's order.
 
-## 5. Windows 98 Second Edition and Me registration arrays
+## 5. Windows 98 and Me registration arrays
 
-A build-host reading of the two `NDIS.VXD` files in section 1 confirmed
+A build-host reading of the three `NDIS.VXD` files in section 1 confirmed
 their SHA-256s and decoded the name arrays referenced by the call sites
 that pass `NDIS.SYS`. The direct-call scan in `vxd_export_tables.py tables`
-prints no row for these two images. Use its `le_modules` and `LE` readers
+prints no row for these three images. Use its `le_modules` and `LE` readers
 instead, which apply the internal LE pointer fixups. The locations below
 are object-relative hexadecimal offsets. The module operand is the
 fixup on the immediate pointer to `NDIS.SYS` in the call's argument
@@ -65,6 +65,7 @@ ordinal base 1.
 
 | System | Module operand (object:offset) | Array object | Name pointers | Ordinal indices | Address pointers | Count |
 |---|---|---|---|---|---|---|
+| Windows 98 First Edition | not read | 6 | 1484 | 1278 | 18A0 | 261 |
 | Windows 98 Second Edition | 7:035D | 6 | 1A40 | 1814 | 1EA4 | 277 |
 | Windows Me | 6:03CA | 5 | 1B98 | 1978 | 1FD8 | 272 |
 
@@ -78,7 +79,7 @@ confirms the names from section 2 without using the string-run heuristic.
 
 Neither table contains any of the 22 additions in
 [the NDIS 5.1 inventory](wdm-120-ndis51-gap.md#5-ndis-51). Under
-design record 0044, section 3.2, the layer supplies these 17:
+the original design record 0044, section 3.2, the layer supplied these 17:
 `NdisAllocateFromBlockPool`, `NdisCancelSendPackets`,
 `NdisCopyFromPacketToPacketSafe`, `NdisCreateBlockPool`,
 `NdisDestroyBlockPool`, `NdisFreeToBlockPool`,
@@ -87,8 +88,33 @@ design record 0044, section 3.2, the layer supplies these 17:
 `NdisGetSharedDataAlignment`, `NdisGetVersion`,
 `NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`,
 `NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
-`NdisSetPacketStatus`. The five withheld names are
-`NdisDeregisterTdiCallBack`, `NdisGetPoolFromPacket`,
-`NdisMGetDmaAlignment`, `NdisPacketSize` and `NdisSetTimerEx`.
+`NdisSetPacketStatus`. Question 474 adds `NdisMGetDmaAlignment` and `NdisPacketSize` to that
+shared table, for 19 of the 22 additions. The routed stub also supplies
+`NdisSetTimerEx` on 98 SE and Me. The Windows 2000 stub also
+supplies `NdisGetPoolFromPacket`, which both 9x paths refuse. All paths leave
+`NdisDeregisterTdiCallBack` unresolved.
 `NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
 and `NdisMRegisterMiniport`; registration remains with the system.
+
+## 6. First Edition control-device interface
+
+The First Edition array in section 5 matches all 261 names in
+`scripts/imports/systems/w98fe/ndis.exp`. Using the same fixup reader
+and zero-based offsets in LE object 4, `NdisInitializeWrapper` starts
+at 6CD0h and stores its second argument (the driver object) at byte
+zero of the returned wrapper at 6DF2h. `NdisMRegisterMiniport`
+reads it back at 6AC9h and writes driver-object offset 38h at 6AD9h.
+The x86 `DRIVER_OBJECT` in the Windows 2000 DDK's `ntddk.h` places
+`MajorFunction[IRP_MJ_CREATE]` at that offset. The `NDIS_HANDLE` declaration in the
+Windows 2000 DDK's `ndis.h` gives no public accessor for that object.
+
+The native `NdisIMRegisterDevice` and `NdisIMDeregisterDevice` targets
+are 6860h and 6910h. The former obtains a wrapper through byte 78h of
+its first argument, makes a named device and links it to the driver's
+control-device list. It takes six arguments and returns with
+`ret 18h`. The latter removes the entry and calls the same import
+used to delete a device elsewhere in the image. It takes one argument
+and returns with `ret 4`. It makes no separate link deletion call.
+These are observations of the retail binary from section 1. The FE
+provider uses the module-qualified NTKERN name catalog for its own
+device-object calls.
