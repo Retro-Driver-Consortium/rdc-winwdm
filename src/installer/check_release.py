@@ -1,5 +1,5 @@
 """check_release.py - release.py's staging and check_media.py's reading of it,
-run over a fake build: every file of the three editions and the driver host
+run over a fake build: the files of the shipped editions and the driver host
 as a stub with the loader header check_media.py reads, in a copy of the
 tree's script folders, so that no real build is needed.
 
@@ -58,7 +58,7 @@ def stub(edition, name, subsystem=None):
     return bytes(data)
 
 
-def build_tree(root, leave_out=None):
+def build_tree(root, leave_out=None, with_win3=False):
     """A copy of the scripts and a fake build under ROOT/src; returns ROOT/src."""
     src = os.path.join(root, "src")
     os.makedirs(os.path.join(src, "installer"))
@@ -86,7 +86,10 @@ def build_tree(root, leave_out=None):
 
     for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE", "FEAUDIO/QEMUAUD.INF"):
         put(name, b"fake")
-    for edition, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
+    editions = [("NT3", "WINWDM.SYS")]
+    if with_win3:
+        editions.append(("WIN3", "WINWDM.386"))
+    for edition, driver in editions:
         names = ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver]
         names += [stem + os.path.splitext(driver)[1] for stem in ("W100", "W105", "W110", "W120", "W130")]
         for name in names:
@@ -126,11 +129,19 @@ def selftest():
             check("WINWDM/bin/HOST/STREAM.SYS" in z.namelist(), "the archive holds bin/HOST/STREAM.SYS")
         code, out = run(os.path.join(src, "qa", "check_media.py"), archive)
         check(code == 0, "check_media.py passes over the archive: " + out.strip())
-        check("twenty-five" in out, "check_media.py counts 25 files: " + out.strip())
+        check("sixteen" in out, "check_media.py counts 16 executable files: " + out.strip())
 
         with zipfile.ZipFile(archive) as z:
             for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
                 check("WINWDM/bin/WIN95/" + name in z.namelist(), "the archive holds " + name)
+
+        # An older archive may still contain a WIN3 payload.
+        legacy = os.path.join(root, "out", "legacy.zip")
+        shutil.copyfile(archive, legacy)
+        with zipfile.ZipFile(legacy, "a") as z:
+            z.writestr("WINWDM/bin/WIN3/SETUP.EXE", b"old")
+        code, out = run(os.path.join(src, "qa", "check_media.py"), legacy)
+        check(code != 0 and "omits WIN3" in out, "check_media.py refuses a WIN3 archive: " + out.strip())
 
         # The archive without the file is refused.
         broken = os.path.join(root, "out", "broken.zip")
@@ -151,6 +162,22 @@ def selftest():
                 w.writestr(item, data)
         code, out = run(os.path.join(src, "qa", "check_media.py"), other)
         check(code != 0 and "differs" in out, "check_media.py refuses a changed STREAM.SYS: " + out.strip())
+
+    # A full development build and stale staging must yield the same release.
+    with tempfile.TemporaryDirectory() as root:
+        src = build_tree(root, with_win3=True)
+        old = os.path.join(root, "bin", "WIN3")
+        os.makedirs(old)
+        with open(os.path.join(old, "SETUP.EXE"), "wb") as f:
+            f.write(b"old")
+        archive = os.path.join(root, "out", "release.zip")
+        code, out = run(os.path.join(src, "installer", "release.py"), archive)
+        check(code == 0, "release.py stages with WIN3 development outputs: " + out.strip())
+        check(not os.path.exists(old), "bin/WIN3 is removed from old staging")
+        check(os.path.isfile(os.path.join(src, "build", "WIN3", "SETUP.EXE")), "WIN3 development output survives")
+        with zipfile.ZipFile(archive) as z:
+            check(not any(name.startswith("WINWDM/bin/WIN3/") for name in z.namelist()),
+                  "the release archive excludes WIN3 development outputs")
 
     # Not built: nothing is staged, and the check names the file.
     with tempfile.TemporaryDirectory() as root:
@@ -193,7 +220,7 @@ def selftest():
     if failures:
         print("FAIL: %d of the checks failed" % len(failures))
         return 1
-    print("PASS: release staging and media checks cover STREAM.SYS and the Windows 95 audio pair.")
+    print("PASS: release staging and media checks cover STREAM.SYS and the Windows 95 audio pair. Staging and ZIP omit WIN3 with or without WIN3 development outputs.")
     return 0
 
 

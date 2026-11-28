@@ -188,6 +188,10 @@ def main(argv=None):
             stream.seek(0)
             rows = archive_rows(stream)
         collected = manifest_rows(args.manifest) if args.manifest else None
+        if args.version == "1.1":
+            for path, _, _ in rows + (collected or []):
+                if path.lower().startswith(("bin/win3/", "win3/")):
+                    raise ValueError("WINWDM 1.1 excludes WIN3: " + path)
         lines = ["# WINWDM " + args.version, "", NOTICE, "",
                  "What the WINWDM %s release archive holds: the built files under `bin/`." % args.version,
                  "", "Source commit: `%s`." % commit.lower(), "",

@@ -14,12 +14,12 @@ The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers an
 
 | Where | What it is | Draft text, briefly | Marked by | Status |
 |---|---|---|---|---|
-| `README.md:16` | Installer summary | `NT3` (NT 3.1 to 4.0 with Program Manager) | the draft marker in `README.md:72` | Open |
-| `README.md:72` and `docs/using/install.md:5` | NT 4.0 Program Manager installation and removal | Run `NT3\SETUP.EXE`. Remove WINWDM from the program group or through Control Panel's Add/Remove Programs. | the draft marker on each page | Open |
+| `README.md:16` | Installer summary | `NT3` (NT 3.1 to 4.0 with Program Manager) | the draft marker in `README.md:74` | Open |
+| `README.md:74` and `docs/using/install.md:5` | NT 4.0 Program Manager installation and removal | Run `NT3\SETUP.EXE`. Remove WINWDM from the program group or through Control Panel's Add/Remove Programs. | the draft marker on each page | Open |
 | `docs/using/ndis.md:5` | The NDIS layer page: what Setup installs, adding an adapter, the values read, removal | "The wording is a draft for the maintainers." | task 7.4 (`docs/roadmap.md:215`, "the wording is a draft"); design record 0031, section 5 (`docs/design/0031-desktop-installer-components.md:87`) | Open |
 | `docs/using/vmm-gateway.md:5` | The gateway for Win32 programs on Windows 95, `\\.\WDMKIT` | "A draft for the maintainers (accepted as drafted, for wording)." | the page's own line; design record 0029 | Accepted as drafted, for wording |
 | `docs/using/vmm-libraries.md:5` | Libraries for drivers hosted by `WINWDM.386` | "A draft for the maintainers: the wording is not approved." | design record 0020, section 3.3 (`docs/design/0020-vmm-module-lookup.md:45`) | Open |
-| `docs/using/win3x-driver-host.md:5` | The experimental driver host on Windows 3.1 and Windows for Workgroups 3.11 | "The wording is a draft until the maintainers approve it." | question 304 (the experimental host); `AGENTS.md:81` | Open |
+| `docs/using/win3x-driver-host.md:5` | The experimental driver host on Windows 3.1 and Windows for Workgroups 3.11 | "The wording is a draft until the maintainers approve it." | question 304 follow-up (release 2 scope); `AGENTS.md:81` | Open |
 | `docs/using/release-notes.md:5` | The release notes page, including the large-ping limitation on Windows 95 OSR2 and the normal APM suspend limitation on Windows 95 retail and OSR2 | "Their wording is a draft until the maintainers approve it." | the page's own line; `AGENTS.md:81`; no question is named | Open |
 | `docs/using/wdmhost-keys.md:5` | The registry keys `WDMHOST.SYS` reads, and the level settings | "The wording is accepted as drafted (maintainers; roadmap task 4.5)." | task 4.5 (`docs/roadmap.md:159`); `docs/testing/ticks-sweep.md:9-16`, which lists `WdmLevel` and record 0006's level settings among the clauses it accepted | Accepted as drafted |
 
