@@ -82,8 +82,8 @@ sequence. It does not identify which native preremove message caused it.
 
 The Windows 95 DDK's `INC32/CONFIGMG.H` (SHA-256 in section 2,
 lines 1301 to 1306) and the Windows 98 SE DDK's `CONFIGMG.H` (SHA-256
-in section 2, lines 1635 to 1640) give the same removal subfunctions:
-dynamic removal is 0, shutdown is 1 and reboot is 2. For both
+in section 2, lines 1635 to 1640) define the same complete set of removal
+subfunctions: dynamic removal is 0, shutdown is 1 and reboot is 2. For both
 `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2`, use the subfunction alone as
 the system-exit test and return `CR_SUCCESS` for exactly 1 and 2 without
 querying or stopping the hosted subtree. The host logs the message and
@@ -93,7 +93,7 @@ shutdown or restart, and that no `CONFIG_STOP` or `CONFIG_REMOVE(0)` for
 the acknowledged devnode follows before shutdown begins. The former still
 stops a started stack and the latter still removes it before the exit
 pass can reach it. The OSR2 run below gives evidence that neither stopped
-or removed the function before its callback. The native sequence is owed
+nor removed the function before its callback. The native sequence is owed
 a guest reading.
 
 Ordinarily a successful preremove tells CONFIGMG the devnode has stopped
@@ -101,19 +101,23 @@ using its configuration (record 0004, section 3.9). At system exit the
 acknowledged stack still decodes I/O and may bus-master until the power
 pass and any required containment. The early acknowledgement is acceptable
 at system exit on the assumption that CONFIGMG keeps the configuration
-assigned to the stack and nothing else reuses it before the VMM exits. If the exit is cancelled
-after the acknowledgement, the stack keeps running with its existing
-configuration. The acknowledgement creates no state to roll back.
+assigned to the stack and nothing else reuses it before the VMM exits. If
+the exit is cancelled after the acknowledgement, the stack keeps running
+with its existing configuration. The acknowledgement creates no state to
+roll back.
 
 Both messages share the dynamic preremove branch for subfunction 0, with
-its query, veto and stop. Other values besides 1 and 2 also take that
-branch. The existing `CONFIG_REMOVE` guard separately acknowledges every
-nonzero subfunction. The appy-time CONFIGMG removal (record 0004,
-section 3.9.1) still submits dynamic removal, and the WKNDIS halt path
-stays as before.
+its query, veto and stop. The DDK assigns no exit semantics to an unknown
+value. Use the dynamic branch so the stack can veto the request and is
+stopped only after a successful query. The existing `CONFIG_REMOVE` guard
+acknowledges every nonzero subfunction, so an unknown value cannot tear
+down the subtree through that message. The appy-time CONFIGMG removal
+(record 0004, section 3.9.1) still submits dynamic removal, and the WKNDIS
+halt path stays as before.
 
 The same change applies to devnodes WINWDM hosts on the CONFIGMG backend
 on Windows 98 (First and Second Edition) and Me (record 0004, section 3.9.1).
+This scope is provisional because section 3.9.1 is still proposed.
 The matching Windows 98 SE DDK values are the basis for expecting the
 same interpretation of the two exit subfunctions. The delivery sequence
 and outcome on these hosts are unread. Windows 98 and Me's native WDM
@@ -134,7 +138,9 @@ Exercise both preremove messages with both exit subfunctions in the PnP
 lifecycle host test. Check that no query-remove or stop occurs and that
 `CONFIG_SHUTDOWN` followed by `System_Exit` sends one shutdown power IRP
 per started stack, child before parent. Retain the existing dynamic
-removal tests and exercise the dynamic veto for both preremove messages.
+removal tests and exercise the dynamic veto for both preremove messages
+with subfunction 0 and an unknown value. Check that `CONFIG_REMOVE` with
+that unknown value acknowledges the message without removing the stacks.
 For the OSR2 emulator rerun, require one WKWLTEST shutdown handler marker
 after the saved boundary, with the USB function told before the hub and
 controller. Read the native preremove message and subfunction in the

@@ -2498,8 +2498,8 @@ int main(void)
         }
         CHECK(ext(ra->Child)->Counts[IRP_MN_REMOVE_DEVICE] == 0);      /* another controller's child untouched */
     }
-    /* Both dynamic preremove messages honor a veto and cancel the query
-     * without stopping either stack. */
+    /* Both preremove messages honor a dynamic veto, including for a
+     * subfunction outside the DDK's 0, 1 and 2. */
     {
         WK_DEVNODE d;
         PDEVICE_OBJECT f[3];
@@ -2514,6 +2514,17 @@ int main(void)
         CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2 &&
               ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2);
         CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE, 3) == WK_CR_REMOVE_VETOED);
+        CHECK(ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 3 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 3);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE2, 3) == WK_CR_REMOVE_VETOED);
+        CHECK(ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 4 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 4);
+        CHECK(config_(d, WK_CONFIG_REMOVE, 3) == WK_CR_SUCCESS);
+        CHECK(stops[0] == 0 && ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 &&
+              ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(ext(f[0])->Counts[IRP_MN_REMOVE_DEVICE] == 0 &&
+              ext(f[1])->Counts[IRP_MN_REMOVE_DEVICE] == 0);
         ext(f[0])->VetoRemove = 0;
     }
     /* A PREREMOVE whose removal query outlives CONFIGMG's 10 s: CONFIGMG is
