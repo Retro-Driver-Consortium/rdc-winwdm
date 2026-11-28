@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. An independent review agreed with the version-zero descriptor handling in section 3.1 as of commit `dc073ec` and identified the version-2 compatibility rule applied in that section. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
@@ -28,6 +28,13 @@ The legacy KS helpers, PortCls, `WDMWAVE.DLL` and the Stream Class library of re
 Put the new AVStream sources with the KS sources in `src/kernel`. Use one implementation of object, queue and dispatch semantics, built into the hosted NT KS table and the Windows 95 KS library with the suitable WDM primitives. Extend the standalone export build from the same sources on eligible hosts that have no KS provider. Give the Windows 95 image the library initialization and import list that its loader takes. Preserve the five legacy exports and reuse their connect, property and intersection logic where the contracts agree. Build the native-WDM supplement from the same portable parts behind a different WDM adapter (section 4). The native adapter receives real system WDM objects.
 
 `KsInitializeDriver` attaches the device descriptor to the incoming driver object and installs the default AddDevice, IRP and unload entries from the XP contract. AddDevice makes the FDO, attaches to the supplied PDO's stack, and records the next lower device and the original PDO in a `KSDEVICE`. The XP DDK `inc/crt/ks.h` also defines version zero for descriptors predating the `QueryInterface` callback. Accept that version and dispatch only the callbacks present in its table. Publish categories and reference strings only once start and factory creation succeed. Support descriptor-supplied factories and dynamic `KsCreateFilterFactory` calls, including rollback if a callback or interface publication fails.
+
+The later WDK `ks.h` adds `KSDEVICE_DESCRIPTOR_VERSION_2` (`0x110`).
+Accept it using the XP descriptor prefix and treat the later flags as zero,
+as earlier AVStream does. Keep accepting versions zero and `0x100` and
+reject unknown versions. The host fixture starts a version-2 device with
+nonzero flags and verifies its normal factory publication and removal.
+[KSDEVICE_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksdevice_descriptor)
 
 - A `KSDEVICE` owns its filter factories and the WDM stack attachment. A `KSFILTERFACTORY` owns the published identity and descriptor, and creates filter instances. A `KSFILTER` owns the instance's topology, application-facing automation and pin factories derived from its descriptor. A `KSPIN` is a pin instance with an agreed connection format, state, request queue and processing gate. Publish the x86 descriptor, object, `Context` and bag fields with the XP layout. Keep internal references and type tags in private allocations reached from objects the class owns.
 - Associate a filter, pin or clock with the file object that opened it. Use type-checked file/IRP lookup and explicit parent, child and sibling links. `KsGetDevice`, `KsGetFilterFromIrp`, `KsGetPinFromIrp` and the `KsPin*`, `KsFilter*` and `KsDevice*` helpers share this representation. Pass through callback context and status. Pin instances hold references to their filters, so closing a filter handle before its pins cannot free the filter. Count instances while holding the control mutex.

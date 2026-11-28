@@ -454,6 +454,30 @@ static VOID legacyDeviceDescriptor(VOID)
     end();
 }
 
+static VOID versionTwoDeviceDescriptor(VOID)
+{
+    const struct {
+        KSDEVICE_DESCRIPTOR Base;
+        ULONG Flags;
+        PVOID Alignment;
+    } descriptor = { { &deviceDispatch, 1, filters, KSDEVICE_DESCRIPTOR_VERSION_2 }, 1, NULL };
+    const KSDEVICE_DESCRIPTOR unknown = { &deviceDispatch, 1, filters, 0x120 };
+    PDRIVER_OBJECT extraDriver;
+    unsigned previousPostStarts = postStarts;
+
+    beginWithDescriptor(&descriptor.Base);
+    attach();
+    assert(device->Descriptor == &descriptor.Base);
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(device->Started && postStarts == previousPostStarts + 1 && K_InterfacesOn() == 2);
+
+    extraDriver = K_NewDriver();
+    assert(KsInitializeDriver(extraDriver, NULL, &unknown) == STATUS_INVALID_PARAMETER);
+    assert(!extraDriver->DriverExtension->AddDevice);
+    K_DestroyDriver(extraDriver);
+    end();
+}
+
 static VOID setupFilter(PFILE_OBJECT file, PCWSTR name)
 {
     memset(file, 0, sizeof(*file));
@@ -2543,6 +2567,7 @@ static VOID usbLifetime(BOOLEAN surprise)
 int main(void)
 {
     legacyDeviceDescriptor();
+    versionTwoDeviceDescriptor();
     faults();
     lifecycle();
     controls();
