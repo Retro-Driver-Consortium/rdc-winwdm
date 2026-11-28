@@ -40,7 +40,7 @@ Built twice: from `main` as placed (commit `82aa76b`, the import, LF line ending
 
 So the CRLF line endings changed no output built here.
 
-**Not built:** the VMM images (`WINWDM.386` and the `W1xx.386` targets, which need NASM and JWlink), the Win16 and Win32 programs of `src/gui`, `WDMWAVE.DLL`, the NSIS installer, the floppy image and the release archive. Task 0.7 stays open for them.
+**Not built:** the VMM images (`WINWDM.386` and the `W1xx.386` targets, which need NASM and JWlink), the Win16 and Win32 programs of `src/gui`, `WDMWAVE.DLL`, the NSIS installer, the floppy image and the release archive. Section 12.6 records what remains open for task 0.7 after the later builds.
 
 ## 3. The host tests
 
@@ -155,7 +155,7 @@ None of the ten reproduces the placed bytes; each difference has a recorded caus
 - **The six VMM images** differ by source. `bin/WIN3`'s 19457-byte images were built before the VMM backend's PE loader was added and carry none of its strings ([vmm-stage-2.md](vmm-stage-2.md), section 1; `releases/1.1-pre.md`, section 3). This build's images carry the loader and the services added since. No kit is missing for a build of the current sources, but the placed bytes need the sources before the loader and the build that made them, which is not recorded: the recorded GCC, NASM and JWlink toolchain built `main`'s images at 26305 bytes, also not `bin/`'s (section 7).
 - **`WDMWAVE.DLL`** differs in toolchain and in source. This build uses Open Watcom 2 and the run time of `src/rt` (the `w32` rule); the placed 35840-byte file needs the earlier sources and the build that made them, which is not recorded: the MinGW-w64 build of section 7 did not reproduce it (36352 bytes from `main` as placed), nor did the rebuild of `dev`'s file with that toolchain (36352 bytes, section 4).
 
-So the ten outputs are built with the recorded toolchains and compared, and none of them reproduces `bin/`'s bytes; roadmap task 0.7 stays open. The Explorer installer and the release archive, which hold these files, are not built here; the installer's compile check, with dummy inputs, is [installer-compile-check.md](installer-compile-check.md).
+This build produced and compared all ten outputs. Each differed from its placed counterpart. Section 12.6 records the remaining work for task 0.7. The Explorer installer and the release archive, which hold these files, are not built here; the installer's compile check, with dummy inputs, is [installer-compile-check.md](installer-compile-check.md).
 
 ## 12. Historical release build on Windows and WSL
 
@@ -301,16 +301,16 @@ copies of the release files and leave the reference bytes intact.
 | `NT3/W130.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
 | `NT3/WINWDM.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
 | `USB/USBD.SYS` | Toolchain | The section 2 toolchain reproduces the whole file. Binutils 2.45.90 adds a 4,096-byte raw `.rdata` section and changes 12 `.text`, 14 `.edata` and nine `.idata` bytes with the earlier libraries. Only two import-hint bytes change between the two newer-linker builds. |
-| `WIN3/INFO.EXE` | Accepted linker path | The absolute output name is the first NE nonresident name. Substituting the placed length-prefixed name and alignment padding, and correcting the NE name length, segment and resource offsets and first-sector field at `NE+0x38`, matches the whole file for both Windows and WSL. |
-| `WIN3/SETUP.EXE` | Accepted Watcom CRT difference | The same path normalisation leaves 3,340 code bytes and three data bytes. The link map places the entire code residue in Open Watcom's `lib286/win/clibl.lib` contribution. The first changed implementation is in `__lseek.c` at code offset `0x2f61`; downstream code shifts by six bytes before padding realigns it. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. The original Open Watcom v2 Win16 library snapshot is needed; its commit is unknown. |
-| `WIN3/UNINST.EXE` | Accepted Watcom CRT difference | The same path normalisation leaves 3,337 code bytes and three data bytes. The link map and aligned comparison show the same CRT change as Setup, starting in `__lseek.c` at code offset `0x2ea1`. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. Needs the same original Watcom library snapshot. |
+| `WIN3/INFO.EXE` | Embedded linker path | The absolute output name is the first NE nonresident name. Substituting the placed length-prefixed name and alignment padding, and correcting the NE name length, segment and resource offsets and first-sector field at `NE+0x38`, matches the whole file for both Windows and WSL. |
+| `WIN3/SETUP.EXE` | Watcom CRT difference | The same path normalisation leaves 3,340 code bytes and three data bytes. The link map places the entire code residue in Open Watcom's `lib286/win/clibl.lib` contribution. The first changed implementation is in `__lseek.c` at code offset `0x2f61`; downstream code shifts by six bytes before padding realigns it. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. The original Open Watcom v2 Win16 library snapshot is needed; its commit is unknown. |
+| `WIN3/UNINST.EXE` | Watcom CRT difference | The same path normalisation leaves 3,337 code bytes and three data bytes. The link map and aligned comparison show the same CRT change as Setup, starting in `__lseek.c` at code offset `0x2ea1`. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. Needs the same original Watcom library snapshot. |
 | `WIN3/W100.386` | Payload | The `82aa76b` build links `vxd_loader.c` through `kernel/vxd.lnk` and dispatches `WK_IOCTL_LOAD` in `vxd.asm`. The placed image lacks the loader diagnostics. One LE object's virtual size grows from 17,744 to 23,760 bytes, page count from five to six and page-data offset from 1,696 to 2,528. The shipped pre-loader source revision is absent from the imported Git history. |
 | `WIN3/W105.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
 | `WIN3/W110.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
 | `WIN3/W120.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
 | `WIN3/W130.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
 | `WIN3/WINWDM.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. The rebuilt default image exactly matches the hash in the imported first-stage PE-loader evidence. |
-| `WINWDM.IMA` | Accepted container differences and inherited payload differences | mtools 4.0.43 versus 4.0.49, volume serial, FAT dates, allocation and member bytes. The placed image additionally has 140 nonzero bytes in a free sector. See the FAT12 reading below. |
+| `WINWDM.IMA` | Container and inherited payload differences | mtools 4.0.43 versus 4.0.49, volume serial, FAT dates, allocation and member bytes. The placed image additionally has 140 nonzero bytes in a free sector. See the FAT12 reading below. |
 | `libwinwdm-vmm.a` | Toolchain and build recipe | The historical kit reproduces the whole archive using the original Makefile (section 12.5). Switching only binutils to 2.45.90 changes three of four COFF member records and shifts archive index offsets. All four named COFF section bodies agree, and member order and timestamps agree. The initial direct WSL recipe also passed literal `.text$$data` and `.text$$state` to `objcopy`. Make expands those names to `.text$data` and `.text$state`, as in the placed archive. |
 | `libwinwdm.a` | Toolchain | The section 2 toolchain reproduces the whole file. The two binutils 2.45.90 builds match each other exactly. Against the placed archive, five of seven COFF object records differ, while the raw bytes of every named object section agree. Member dates and COFF stamps are zero. The changed COFF record lengths move 32 bytes of the ar index. |
 | `HOST/WDMHOST.SYS` (refreshed) | Toolchain | The original refresh Makefile with the historical GCC and MinGW-w64 kit and binutils 2.45.90 reproduces the whole file (section 12.5). The initial WSL build with the same linker version and the newer MinGW-w64 kit differs by 94 import hints in 96 raw `.idata` bytes, 1,267 raw `.text` bytes, 309 `.eh_fram` bytes and one `.rdata` byte. Import names and order agree. |
@@ -354,8 +354,8 @@ unknown. The wizard bitmap is identical and the embedded `INFO.EXE`,
 `NTSVC.EXE` and `WAVETEST.EXE` differ only by stamps. Between the two GNU linker versions, with the historical headers in the
 section 6 rebuild, the `nsDialogs.dll` differences
 reach `.text`, `.rdata` and `.edata` and `System.dll` also changes `.CRT`,
-`.data` and `.reloc`. The placed stub and plugin builds and the precise
-source revision of the two older host inputs still need to be reproduced.
+`.data` and `.reloc`. Section 12.6 follows up on the stub and plugins and
+records the remaining source and payload gaps for task 0.7.
 
 **FAT12 container.** Boot offset `0x0a` changes from the final digit of
 `MTOO4043` to that of `MTOO4049`; `0x27..0x2a` hold the different serial
@@ -451,11 +451,13 @@ targets and supplies no new comparison for the NSIS or FAT12 containers.
 ### 12.6 Disposition of the 12 remaining differences
 
 The result remains 14 exact, eight timestamp-only and 12 other differences.
-The accepted differences below account for bytes in the comparison. The
-seven standalone payloads are explained as incompatible with the recorded
-source recipes, with the original source revisions still unknown.
+The comparisons below account for the Win16, packaging and plugin
+differences. The six placed VMM images and placed wave DLL require
+different source inputs from those in the recorded recipes. Their
+historical source revisions remain unidentified, as do those of the two
+older host files staged in the installer.
 
-**Accepted Win16 differences.** The first NE nonresident name in
+**Win16 path and library differences.** The first NE nonresident name in
 `WIN3/INFO.EXE` is an absolute linker output path ending in
 `src/build/WIN3/INFO.EXE`. The Windows and WSL rebuilds put their own
 absolute output paths in the same field. The substitution and dependent
@@ -464,19 +466,20 @@ The same adjustment in `WIN3/SETUP.EXE` and `WIN3/UNINST.EXE` confines the
 remaining differences to the Open Watcom Win16 C library. The link maps
 identify `lib286/win/clibl.lib`, the first changed routine `__lseek`, and
 the library's `XI` and `YI` tables. The respective residues are 3,340 and
-3,337 code bytes and three data bytes each. These are accepted as library
-snapshot differences. The historical evidence names Open Watcom v2, and the
-exact historical library snapshot is unrecorded.
+3,337 code bytes and three data bytes each. The historical evidence names
+Open Watcom v2. The exact library snapshot needed to reproduce Setup and
+Uninstall byte for byte remains unidentified.
 
 **Six VMM payloads.** `W100.386`, `W105.386`, `W110.386`, `W120.386`,
 `W130.386` and `WINWDM.386` all use the same recipe at `82aa76b`. Its
 Makefile builds `vxd_loader.res.o`, `kernel/vxd.lnk` links it and
 `kernel/vxd.asm` has an unconditional `WK_IOCTL_LOAD` dispatch branch to
-`_WkVxdLoad`. The scratch `repro4-check.py` checks those exported inputs
-against the Git blobs. Each rebuild has the compare instruction for
-`0x8337201c` at file offset `0xaa3` and the string
-`WINWDM loader: image mapped` at `0x5e8f`. Each placed image lacks both
-markers and has the smaller, five-page LE layout recorded in section 12.3.
+`_WkVxdLoad`. The exported Makefile, link script, assembly and loader
+source were checked byte for byte against their Git blobs. Each rebuild
+has the compare instruction for `0x8337201c` at file offset `0xaa3` and
+the string `WINWDM loader: image mapped` at `0x5e8f`. Each placed image
+lacks both markers and has the smaller, five-page LE layout recorded in
+section 12.3.
 The default rebuild's SHA-256 matches the imported
 [PE-loader reading](../../src/qa/evidence/vmm-pe-loader.txt), and the
 placed default hash matches the earlier
@@ -499,7 +502,7 @@ different input from the recorded trace-enabled recipe. The trial
 isolates one source difference, and the complete earlier wave source
 is unavailable.
 
-**FAT12 container accepted.** All 23 executable members extracted from the
+**FAT12 container differences.** All 23 executable members extracted from the
 placed floppy byte-match their loose copies at `82aa76b`. The other
 member, `README.TXT`, matches the text generated by the recorded recipe.
 The mtools identifier, volume serial, directory times and allocation
@@ -509,21 +512,19 @@ Starting 16 bytes into the placed sector, the 56-byte little-endian
 ELF64 program headers include `PT_DYNAMIC`, two `PT_NOTE` entries,
 `PT_TLS`, `PT_GNU_STACK` and `PT_GNU_RELRO`. The 140 nonzero bytes lie
 outside every FAT file and directory chain. No particular host executable
-or write operation was identified. The
-remaining file-byte differences are inherited from the individual
-payloads, including the nested desktop installer.
+or write operation was identified. The floppy inherits the file-byte
+differences from its payloads, including the nested desktop installer.
 
-**NSIS packaging differences accepted.** The file times, offsets, size field
-and derived CRCs in section 12.3 are packaging differences. The expanded
-instruction stream has identical opcodes and only the described metadata
-operands differ. The 21 records read back as extracted members, plus the
+**NSIS packaging differences.** Section 12.3 accounts for the file times,
+offsets, size field and derived CRCs. The expanded instruction stream
+has identical opcodes and only the described metadata operands differ. The 21 records read back as extracted members, plus the
 icon and uninstaller records, account for the full data block. The six NT
 members can use the exact historical builds in section 12.5, and the six
 VMM files and wave DLL follow the standalone payloads above.
 
-**ANSI plugins accepted as timestamp-only.** The successful single
-`wsl/next3.sh` run (scratch log `wsl/next3c.out`) used the NSIS 3.11 tarball
-and i386 patch of section 6, SCons 4.7.0 from PyPI (wheel SHA-256
+**ANSI plugin timestamp differences.** A single cross-build used the
+NSIS 3.11 tarball and i386 patch of section 6, SCons 4.7.0 from PyPI
+(wheel SHA-256
 `93308e564966760a63a4c1e016b2cc15d07bb40db67b1c907732da0b9e9f8959`)
 and the historical GCC 13.2.0, MinGW-w64 11.0.1 and binutils 2.41.90 kit
 of sections 1 and 2. The cross-build command was
@@ -555,8 +556,8 @@ edits resources and sizes the installer variable section. The placed
 stub has a 77,824-byte `.ndata` virtual size and `.rsrc` at RVA
 `0x52000`. The separately packaged section 12.3 rebuild has those same
 values, matches all 4,096 placed resource bytes and differs across the
-entire stub prefix only in the five recorded PE metadata bytes. The
-`next3.sh` run ends before this packaging step. The byte comparisons
+entire stub prefix only in the five recorded PE metadata bytes. The byte
+comparisons
 support the NSIS 3.11 tarball and GNU compiler family named in the
 imported rebuild matrix. Packaging accounts for the stub differences
 observed in this comparison.
@@ -574,5 +575,9 @@ matching exactly. The smaller embedded HOSTCTL has different `AUTO` and
 staged hashes identify the inputs, but their source revisions and the
 full changes in their payloads are still unknown.
 
-Task 0.7 stays open for those older embedded host payloads.
-`WINWDM.IMA` inherits the installer payload.
+Task 0.7 stays open because the historical source revisions and full
+payload changes remain unknown for the six placed VMM images, the placed
+`WDMWAVE.DLL` and the two older host files embedded in the installer
+(`HOSTCTL.EXE` and `WDMHOST.SYS`). `WINWDM.IMA` inherits the installer
+payload. A byte-for-byte Win16 rebuild also needs the historical Open
+Watcom library snapshot for Setup and Uninstall.
