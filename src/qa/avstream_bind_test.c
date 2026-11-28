@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include "../kernel/ks_avstream_bind.h"
 
 /* Use the loader's x86 PE layouts with host-sized C pointers. */
 typedef uint8_t UCHAR, BOOLEAN, KIRQL, *PUCHAR;
@@ -41,6 +40,8 @@ static WH_MODULE loadedKs = { .Name = "ks.sys" };
 static unsigned moduleLookups, exportLookups, tableLookups;
 static char diagnosis[128];
 static const ULONG ksAddress = 0x12345678;
+static const ULONG initializeAddress = 0x23456789;
+static const ULONG streamAddress = 0x3456789a;
 
 static WH_MODULE *WhFindModule(const char *name)
 {
@@ -52,16 +53,21 @@ static WH_MODULE *WhFindModule(const char *name)
 static PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
 {
     (void)ordinal;
-    assert(module == &loadedKs && !byOrdinal && !strcmp(name, "KsInitializeDriver"));
+    assert(module == &loadedKs && !byOrdinal && !strcmp(name, "KsStreamPointerClone"));
     ++exportLookups;
     return (PVOID)(ULONG_PTR)ksAddress;
 }
 
 static PVOID WhResolveImport(const char *dll, const char *name)
 {
-    assert(!WhStrICmp(dll, "ks.sys") && !strcmp(name, "KsCreatePin"));
+    assert(!WhStrICmp(dll, "ks.sys"));
     ++tableLookups;
-    return (PVOID)(ULONG_PTR)ksAddress;
+    if (!strcmp(name, "KsInitializeDriver"))
+        return (PVOID)(ULONG_PTR)initializeAddress;
+    if (!strcmp(name, "KsCreatePin")) return (PVOID)(ULONG_PTR)ksAddress;
+    if (!strcmp(name, "KsStreamPointerClone")) return (PVOID)(ULONG_PTR)streamAddress;
+    assert(!strcmp(name, "ksStreamPointerClone"));
+    return NULL;
 }
 
 static PVOID WhPortWrap(const char *name, PVOID address)
@@ -108,12 +114,16 @@ typedef struct {
     char dll[sizeof("KS.SYS")];
     struct {
         USHORT hint;
-        char name[sizeof("KsInitializeDriver")];
-    } deferred;
+        char name[sizeof("KsStreamPointerClone")];
+    } stream;
     struct {
         USHORT hint;
         char name[sizeof("KsCreatePin")];
     } legacy;
+    struct {
+        USHORT hint;
+        char name[sizeof("KsInitializeDriver")];
+    } implemented;
 } TEST_IMAGE;
 
 static void checkLink(void)
@@ -124,47 +134,40 @@ static void checkLink(void)
             .Name = offsetof(TEST_IMAGE, dll),
             .FirstThunk = offsetof(TEST_IMAGE, iat),
         }},
-        .lookup = {offsetof(TEST_IMAGE, deferred), offsetof(TEST_IMAGE, legacy)},
-        .iat = {offsetof(TEST_IMAGE, deferred), offsetof(TEST_IMAGE, legacy)},
+        .lookup = {offsetof(TEST_IMAGE, stream), offsetof(TEST_IMAGE, legacy)},
+        .iat = {offsetof(TEST_IMAGE, stream), offsetof(TEST_IMAGE, legacy)},
         .dll = "KS.SYS",
-        .deferred = { .name = "KsInitializeDriver" },
+        .stream = { .name = "KsStreamPointerClone" },
         .legacy = { .name = "KsCreatePin" },
+        .implemented = { .name = "KsInitializeDriver" },
     };
     WH_MODULE driver = { .Name = "camera.sys", .Base = (PUCHAR)&image };
     PIMAGE_DATA_DIRECTORY dir = &image.nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     dir->VirtualAddress = offsetof(TEST_IMAGE, imports);
     dir->Size = sizeof(image.imports);
 
-    /* The deferred import is the sole miss. The linker diagnoses it, keeps
-     * its IAT slot untouched, and continues to resolve the legacy import. */
-    assert(link(&driver, &image.nt, NULL) == STATUS_PROCEDURE_NOT_FOUND);
-    assert(!strcmp(diagnosis, "host: camera.sys: unavailable KS.SYS!KsInitializeDriver (AVStream step 2)\n"));
-    assert(image.iat[0] == offsetof(TEST_IMAGE, deferred) && image.iat[1] == ksAddress);
-    assert(!moduleLookups && !exportLookups && tableLookups == 1);
-
-    /* With only the legacy import, the same table links and logs no error. */
-    image.lookup[0] = offsetof(TEST_IMAGE, legacy);
-    image.lookup[1] = 0;
-    diagnosis[0] = 0;
     assert(link(&driver, &image.nt, NULL) == STATUS_SUCCESS);
-    assert(image.iat[0] == ksAddress && !diagnosis[0]);
+    assert(image.iat[0] == streamAddress && image.iat[1] == ksAddress && !diagnosis[0]);
     assert(!moduleLookups && !exportLookups && tableLookups == 2);
+
+    /* An unknown spelling cannot fall through to a loaded KS provider. */
+    image.stream.name[0] = 'k';
+    image.iat[0] = offsetof(TEST_IMAGE, stream);
+    assert(link(&driver, &image.nt, NULL) == STATUS_PROCEDURE_NOT_FOUND);
+    assert(!strcmp(diagnosis, "host: camera.sys: unresolved KS.SYS!ksStreamPointerClone\n"));
+    assert(image.iat[0] == offsetof(TEST_IMAGE, stream) && image.iat[1] == ksAddress);
+    assert(!moduleLookups && !exportLookups && tableLookups == 4);
+    diagnosis[0] = 0;
+    image.lookup[0] = image.iat[0] = offsetof(TEST_IMAGE, implemented);
+    image.lookup[1] = image.iat[1] = offsetof(TEST_IMAGE, legacy);
+    assert(link(&driver, &image.nt, NULL) == STATUS_SUCCESS);
+    assert(image.iat[0] == initializeAddress && image.iat[1] == ksAddress && !diagnosis[0]);
+    assert(!moduleLookups && !exportLookups && tableLookups == 6);
 }
 
 int main(void)
 {
-    assert(WkAvsDeferredStep("KsInitializeDriver") == 2);
-    assert(WkAvsDeferredStep("KsGetObjectFromFileObject") == 2);
-    assert(WkAvsDeferredStep("_KsEdit") == 2);
-    assert(WkAvsDeferredStep("KsStreamPointerAdvanceOffsetsAndUnlock") == 3);
-    assert(WkAvsDeferredStep("KsPinGetReferenceClockInterface") == 3);
-    assert(WkAvsDeferredStep("KsCreatePin") == 0);
-    assert(WkAvsDeferredStep("KsInitialize") == 0);
-    assert(WkAvsDeferredStep("KsInitializeDriverEx") == 0);
-    assert(WkAvsDeferredStep("ksInitializeDriver") == 0);
-    assert(WkAvsDeferredStep("KsEdit") == 0);
-    assert(WkAvsDeferredStep("") == 0);
     checkLink();
-    puts("avstream_bind_test: exact names, linker refusal and diagnosis, and legacy binding passed");
+    puts("avstream_bind_test: streaming and legacy names bind through the hosted KS table");
     return 0;
 }

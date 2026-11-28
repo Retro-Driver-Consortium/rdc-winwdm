@@ -79,6 +79,9 @@ global %1
 ; ------------------------------------------------------------ VXDLDR
 WKW120_VXDCALL _WkW120PeldrLoadModuleEx, 00270011h, 4    ; _PELDR_LoadModuleEx(module, name, list, flags): VXDLDR.H, service 11h
 WKW120_VXDCALL _WkW120PeldrLoadModule, 00270007h, 3      ; _PELDR_LoadModule(module, name, list)
+%ifndef WK_N51_VXD
+WKW120_VXDCALL _WkW120PeldrGetModuleHandle, 00270008h, 1 ; _PELDR_GetModuleHandle(name)
+%endif
 WKW120_VXDCALL _WkW120PeldrFreeModule, 0027000Eh, 2      ; _PELDR_FreeModule(module, list)
 WKW120_VXDCALL _WkW120PeldrGetProcAddress, 0027000Bh, 3  ; _PELDR_GetProcAddress(module, name, list)
 WKW120_VXDCALL _WkW120PeldrAddExportTable, 0027000Ch, 9  ; _PELDR_AddExportTable

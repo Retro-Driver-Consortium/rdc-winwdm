@@ -689,7 +689,17 @@ void WK_CDECL WkStage2Exit(void)
      * containment, with no pass between. */
     token = WkPlatDisable();
     WkIrqStop();
+#ifdef WK_CM_TRACE
+    {
+        CHAR line[80];
+        format(line, sizeof(line), "WINWDM: interrupt gate closed, clock %lu\r\n", WkPlatMilliseconds());
+        WkPlatDebug(line);
+    }
+#endif
     WkPnpContain();
+#ifdef WK_CM_TRACE
+    WkPlatDebug("WINWDM: containment finished\r\n");
+#endif
     stopping = TRUE;
     if (tickTimeOut) WkVmmCancelTimeOut(tickTimeOut);
     if (passTimeOut) WkVmmCancelTimeOut(passTimeOut);

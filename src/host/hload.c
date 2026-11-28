@@ -8,7 +8,6 @@
 #include "hmodules.h"
 #include "htree.h"
 #include "hpure.h"
-#include "../kernel/ks_avstream_bind.h"
 #ifndef WH_LINK_HOST_TEST
 #include "../include/wkvercap.h"
 #include "../include/wk_boot.h"
@@ -968,12 +967,6 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 if (!address) { WhLog("host: %s: unresolved %s!#%u\n", module->Name, dll, ordinal); ++missing; continue; }
             } else {
                 const char *name = (const char *)(base + *lookup + 2);
-                unsigned step = ksModule ? WkAvsDeferredStep(name) : 0;
-                if (step) {
-                    WhLog("host: %s: unavailable %s!%s (AVStream step %u)\n", module->Name, dll, name, step);
-                    ++missing;
-                    continue;
-                }
                 address = target ? WhModuleExport(target, name, 0, FALSE) : WhResolveImport(dll, name);
                 if (!address) { WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name); ++missing; continue; }
                 if (!target) address = WhPortWrap(name, address);
