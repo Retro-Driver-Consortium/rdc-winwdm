@@ -107,7 +107,7 @@ LEVEL = "IoIsWdmVersionAvailable"
 # The names of question 502, held on the 98 family until their readings
 # (design record 0042, section 4.3); kept beside installer/wkw120list.py's
 # WAIT_READING, which the self-test holds this to.
-HELD98 = frozenset(("KeReadStateEvent", "KeRemoveByKeyDeviceQueueIfBusy", "IoReuseIrp",
+HELD98 = frozenset(("KeRemoveByKeyDeviceQueueIfBusy", "IoReuseIrp",
                     "IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
                     "ZwDeleteValueKey"))
 
@@ -740,13 +740,21 @@ def selftest():
                             "system-object,-,-,none,none,none,exact,e,-\r\n")
         if not _refused(gen, rows, common_rows, out):
             return "took a name with no form and no approximation"
+        # The maintainer-approved event-state form is bound on all three systems.
+        rows = native_of(t, "NTOSKRNL.EXE,KeReadStateEvent,absent,absent,absent,present,present,present,present,"
+                            "system-object,-,kernel/wkw120.c,partial,partial,partial,-,r,-\r\n")
+        sets = binding_sets(rows, ["KeReadStateEvent"])
+        for system in SYSTEMS[:3]:
+            default, opted, complete = sets[system]
+            if default != {"KeReadStateEvent": "kernel/wkw120.c"} or opted != default or not complete:
+                return "the approved event-state form is missing on " + system
         # A held name is bound on no 98-family system and leaves its set
         # incomplete.
-        rows = native_of(t, "NTOSKRNL.EXE,KeReadStateEvent,absent,absent,absent,present,present,present,present,"
-                            "system-object,-,kernel/wkw120.c,exact,exact,exact,-,r,-\r\n")
+        rows = native_of(t, "NTOSKRNL.EXE,IoReuseIrp,absent,absent,absent,present,present,present,present,"
+                            "system-object,-,kernel/irp.c,exact,exact,exact,-,r,-\r\n")
         gen(rows, common_rows, out)
         if "[98 FE] complete=0\r\n" not in text("wkw120-sets.txt") or \
-           "KeReadStateEvent" in text("wkw120-sets.txt"):
+           "IoReuseIrp" in text("wkw120-sets.txt"):
             return "a held name bound or its set complete"
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
