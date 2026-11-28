@@ -188,10 +188,17 @@ during the native call itself, and the PnP thread does not begin work
 during that call. DPCs, timers and other threads can still run.
 
 Disconnect reenumeration and enumerator registration share the appy
-slot and wait for the descendant removals to retire. Only a started node
-is eligible for submission, and the callback checks the node's state,
-handle and device ID again. If a stop precedes delivery, the result
-does not consume an attempt. Successful restart makes the debt eligible
+slot and wait for the descendant removals to retire. If a BusRelations
+change arrives while disconnect reenumeration is already owed and a
+descendant still owes native removal, that change joins the pending
+request. The relations pass neither registers the parent enumerator nor
+calls CONFIGMG reenumeration in this case. The native worker applies the
+descendant gate to the combined request. Other additions are enumerated
+as usual, including initial enumeration and the in-process tree.
+A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
+Only a started node is eligible for submission, and the callback checks
+the node's state, handle and device ID again. If a stop precedes delivery,
+the result does not consume an attempt. Successful restart makes the debt eligible
 again, even if the relations pass finds the same child PDO. While the
 parent is started, refused submissions and failed deliveries or calls
 are attempted up to three times, with 20 ms between attempts and the
@@ -224,6 +231,9 @@ The host PnP life test models inline and deferred delivery, submission
 refusal, transient removal failure, a recycled handle, gateway overlap,
 callback re-entry, ordinary PnP progress while delivery is delayed,
 same-ID replug and shutdown before delivery and during a native call.
+With delivery held, the replug pass issues no parent registration or
+reenumeration. The old devnode retires before native parent reenumeration
+and a successful same-ID replacement start.
 It checks parent stop and restart before appy submission, before child
 removal completes, and after parent reenumeration is queued. It checks
 that CONFIG_REMOVE during a native removal retry lets the parent's owed
