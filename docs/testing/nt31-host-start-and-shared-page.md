@@ -35,10 +35,22 @@ path.
 The registration guard now uses a signalled synchronization event, with
 a nonalertable kernel-mode wait and one signal at each release. The
 Windows 2000 DDK's `ntddk.h` supplies these dispatcher declarations. The
-guard still covers registration, match refresh and teardown at passive
-level. The USB bridge host test models the NT 3.1 initial level and
-checks match refresh plus partial and full teardown. It reported three
-level-zero waits with the old guard and passed with the event.
+guard covers registration, match refresh and teardown at passive level.
+The per-PDO control guard uses the same kind of event to serialize
+control URBs and retirement, including the release of the selected
+configuration. The USB bridge host test models the NT 3.1 initial level
+throughout. It calls the production bridge start routine with a stub
+provider lookup and exercises an absent provider, registration and
+match refresh, whole-device and function control URBs, PDO retirement,
+and partial and full teardown. Guest readings of these paths are owed.
+
+The hosted AVStream path (design record 0050) still uses level-zero
+mutexes for Control, Processing, BagLock and Transition in
+`ks_avstream_objects.c`. NT 3.1 can stop with the same code on the first
+acquisition. AVStream takes nested locks, including device then filter
+control, and exposes lock acquisition to minidrivers. Its lock ordering
+and recursion need separate verification before changing those guards.
+The USB bridge tests provide no AVStream guest coverage.
 
 ## Shared-page reading
 
