@@ -18,7 +18,7 @@ CHECK_SELFTESTS += qa/vxd_export_tables.py
 # The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
 CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).
-CHECK_SELFTESTS += installer/mkw120sys.py
+CHECK_SELFTESTS += installer/mkw120sys.py qa/wkw120_alias_test.py
 # The generator of the 2000 stub's import tables (design record 0039, section 3.2).
 CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py
 # The per-name native table of design record 0041: the tracked native.csv

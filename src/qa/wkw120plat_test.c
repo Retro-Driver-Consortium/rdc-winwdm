@@ -25,6 +25,11 @@ static int loads, loadExs, frees;
 static long loadAnswer, loadExAnswer, addAnswer;
 static int adds, bridgeEnabled, keepTable, haveEntry;
 static const char *workingDetector;
+static int usbdTest, usbdAdds, usbdFailAdd;
+static unsigned long usbdResident, usbdDrivers, usbdSystem, usbdFreed[4];
+static int usbdUndecorated, usbdDecorated, usbdFallback;
+static void *usbdAddress;
+static int decoratedRoutine, fallbackRoutine;
 
 #include "../kernel/wkw120vxd.h"
 void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
@@ -37,11 +42,25 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
     loadList = list;
     loadFlags = flags;
     *module = 1;
+    if (usbdTest) {
+        if (strstr(file, "SYSTEM32")) *module = usbdDrivers;
+        else if (strstr(file, "USBD.SYS")) *module = usbdSystem;
+        else *module = usbdFallback ? 4 : 0;
+        return *module ? 0 : -12;
+    }
     return strstr(file, "WKD") && (!workingDetector || strcmp(file, workingDetector)) ? loadExAnswer : 0;
 }
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
 { (void)list; ++loads; strcpy(loaded, file); *module = 2; return loadAnswer; }
-long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list) { (void)module; (void)list; ++frees; return 0; }
+unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
+{ CHECK(!strcmp(name, "usbd.sys")); return usbdResident; }
+long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
+{
+    (void)list;
+    if (usbdTest && frees < (int)(sizeof(usbdFreed) / sizeof(usbdFreed[0]))) usbdFreed[frees] = module;
+    ++frees;
+    return 0;
+}
 static void *WKW120_STDCALL provider(const char *name)
 { return !strcmp(name, "KsGetParent") ? (void *)0xC0001780UL : NULL; }
 static long WKW120_STDCALL initialize(void) { return 0; }
@@ -50,7 +69,10 @@ void *(WK_CDECL *WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module))(void)
 { return module == 1 && haveEntry ? addressEntry : NULL; }
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
-    (void)module; (void)list;
+    (void)list;
+    if (module == 4 && !strcmp(name, "WkW120BuildUsbRequest")) return &fallbackRoutine;
+    if (usbdUndecorated && !strcmp(name, "USBD_CreateConfigurationRequestEx")) return &decoratedRoutine;
+    if (usbdDecorated && !strcmp(name, "_USBD_CreateConfigurationRequestEx@8")) return &decoratedRoutine;
     if (!bridgeEnabled) return NULL;
     if (!strcmp(name, "WkW120AvsAddress")) return (void *)provider;
     if (!strcmp(name, "WkW120Initialize")) return (void *)initialize;
@@ -60,13 +82,21 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     unsigned long functions, unsigned long names, unsigned long ordinalBase,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
 {
-    (void)list;
-    ++adds;
-    CHECK(!strcmp(module, "wkavs9x.sys"));
-    CHECK(functions == 1 && names == 1 && ordinalBase == 1);
-    CHECK(!strcmp(nameList[0], "WkAvs9xApi") && ordinals[0] == 0 && addresses[0]);
-    if (keepTable) *table = 2;
-    return addAnswer;
+    if (!usbdTest) {
+        ++adds;
+        CHECK(!strcmp(module, "wkavs9x.sys"));
+        CHECK(functions == 1 && names == 1 && ordinalBase == 1);
+        CHECK(!strcmp(nameList[0], "WkAvs9xApi") && ordinals[0] == 0 && addresses[0]);
+        if (keepTable) *table = 2;
+        return addAnswer;
+    }
+    ++usbdAdds;
+    CHECK(functions == 1 && names == 1 && ordinalBase == 1 && !list && ordinals[0] == 0);
+    CHECK(!strcmp(module, "usbd.sys") && !strcmp(nameList[0], "USBD_CreateConfigurationRequestEx"));
+    usbdAddress = addresses[0];
+    if (usbdFailAdd) return -1;
+    *table = 5;
+    return 0;
 }
 long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list) { (void)table; (void)list; return 0; }
 const char *WK_CDECL WkW120ConfigDirectory(void) { return configDir; }
@@ -302,6 +332,95 @@ static void probeCases(void)
     }
 }
 
+static void resetUsbd(void)
+{
+    fresh("C:\\WINDOWS");
+    usbdAdds = usbdFailAdd = 0;
+    usbdUndecorated = usbdDecorated = usbdFallback = 0;
+    usbdResident = usbdDrivers = usbdSystem = 0;
+    usbdAddress = NULL;
+    wkUsbdTable = 0;
+    loadAnswer = -9;
+    logBuf[0] = 0;
+}
+
+static void usbdTests(void)
+{
+    char longDir[249];
+
+    usbdTest = 1;
+    resetUsbd();
+    usbdResident = usbdUndecorated = 1;
+    wkAddUsbdAlias(1);
+    CHECK(loadExs == 0 && frees == 0 && usbdAdds == 0);
+
+    resetUsbd();
+    wkAddUsbdAlias(1);
+    CHECK(loadExs == 2 && frees == 0 && usbdAdds == 0 && loads == 0);
+
+    resetUsbd();
+    usbdSystem = 3;
+    usbdDecorated = 1;
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 2 && loads == 1 && frees == 0 && usbdAdds == 1);
+    CHECK(usbdAddress == &decoratedRoutine && wkUsbdTable == 5);
+
+    resetUsbd();
+    memset(longDir, 'A', sizeof(longDir) - 1);
+    longDir[sizeof(longDir) - 1] = 0;
+    fresh(longDir);
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 0 && loads == 0 && frees == 0 && usbdAdds == 0);
+
+    resetUsbd();
+    usbdDrivers = 1;
+    usbdSystem = 3;
+    usbdDecorated = 1;
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 1 && frees == 0 && usbdAdds == 1 && loads == 1);
+    CHECK(usbdAddress == &decoratedRoutine && wkUsbdTable == 5);
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 1 && usbdAdds == 1);
+
+    resetUsbd();
+    usbdDrivers = 1;
+    usbdSystem = usbdResident = 3;
+    usbdDecorated = 1;
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 2 && frees == 1 && usbdFreed[0] == 1 && usbdAdds == 1);
+    CHECK(usbdAddress == &decoratedRoutine);
+
+    resetUsbd();
+    usbdDrivers = 1;
+    usbdDecorated = 1;
+    loadAnswer = 0;
+    wkAddUsbdAlias(0);
+    CHECK(usbdAdds == 0 && frees == 2 && usbdFreed[0] == 2 && usbdFreed[1] == 1);
+
+    resetUsbd();
+    usbdDrivers = 1;
+    usbdFallback = 1;
+    wkAddUsbdAlias(1);
+    CHECK(usbdAdds == 0 && frees == 1 && loadExs == 1);
+
+    resetUsbd();
+    usbdDrivers = usbdResident = 1;
+    usbdFallback = 1;
+    wkAddUsbdAlias(0);
+    CHECK(usbdAdds == 0 && frees == 1 && loadExs == 1);
+    wkAddUsbdAlias(1);
+    CHECK(usbdAdds == 1 && frees == 1 && loadExs == 3 && usbdAddress == &fallbackRoutine);
+
+    resetUsbd();
+    usbdDrivers = usbdResident = 1;
+    usbdFallback = usbdFailAdd = 1;
+    wkAddUsbdAlias(1);
+    CHECK(usbdAdds == 1 && wkUsbdTable == 0 && frees == 2);
+    CHECK(usbdFreed[0] == 4 && usbdFreed[1] == 1);
+
+    usbdTest = 0;
+}
+
 int main(void)
 {
     unsigned long module = 0;
@@ -341,12 +460,14 @@ int main(void)
     markWrittenTests();
     markFailureTests();
     probeCases();
+    usbdTests();
 
     if (failures) { printf("FAIL: %d of %d WKW120.VXD adapter checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD adapter checks: zeroed heap, the paths under SYSTEM\\WKW120 with and without\n"
         "the directory's backslash, KEEP_INIT as the last argument, a detector refused as absent, nothing\n"
         "loaded when the Windows directory is unknown, empty or too long, the option read (1 on, absent,\n"
         "wrong type, wrong size and off), the mark found giving 0 and deleted at Kernel32_Initialized, the mark\n"
-        "written and flushed giving 1, a write or flush failing giving 0, and the deletion and its flush.\n", checks);
+        "written and flushed giving 1, a write or flush failing giving 0, the deletion and its flush,\n"
+        "the AVStream probe, and the USBD alias and fallback paths.\n", checks);
     return 0;
 }

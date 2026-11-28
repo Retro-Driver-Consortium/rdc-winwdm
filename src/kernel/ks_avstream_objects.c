@@ -1105,6 +1105,14 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     return WkAvsPrepareStreaming(object, irp->RequestorMode);
 }
 
+#ifdef WK_AVS_NATIVE
+/* SeAccessCheck's calling convention and parameters follow the 2000 DDK. */
+typedef BOOLEAN (NTAPI *AVS_ACCESS_CHECK)(PSECURITY_DESCRIPTOR, PSECURITY_SUBJECT_CONTEXT,
+    BOOLEAN, ACCESS_MASK, ACCESS_MASK, PPRIVILEGE_SET *, PGENERIC_MAPPING,
+    KPROCESSOR_MODE, PACCESS_MASK, PNTSTATUS);
+PVOID WkW120AvsAccessCheckRoutine(VOID);
+#endif
+
 static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION stack)
 {
 #if !defined(WK_AVS_VMM) && !defined(WK_AVS_TEST)
@@ -1112,6 +1120,9 @@ static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION 
     ACCESS_MASK granted;
     NTSTATUS status;
     GENERIC_MAPPING mapping = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+#ifdef WK_AVS_NATIVE
+    AVS_ACCESS_CHECK checkAccess;
+#endif
 #endif
     if (!factory->CreateItem.SecurityDescriptor || irp->RequestorMode == KernelMode) return STATUS_SUCCESS;
 #if defined(WK_AVS_VMM) || defined(WK_AVS_TEST)
@@ -1122,7 +1133,14 @@ static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION 
     if (!stack->Parameters.Create.SecurityContext) return STATUS_ACCESS_DENIED;
     access = stack->Parameters.Create.SecurityContext->AccessState;
     if (!access) return STATUS_ACCESS_DENIED;
+#ifdef WK_AVS_NATIVE
+    /* The 98 family has no SeAccessCheck export. */
+    checkAccess = (AVS_ACCESS_CHECK)WkW120AvsAccessCheckRoutine();
+    if (!checkAccess) return STATUS_ACCESS_DENIED;
+    checkAccess(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#else
     SeAccessCheck(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#endif
                   access->RemainingDesiredAccess, access->PreviouslyGrantedAccess,
                   NULL, &mapping, irp->RequestorMode, &granted, &status);
     return status;

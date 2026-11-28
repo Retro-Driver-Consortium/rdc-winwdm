@@ -20,7 +20,7 @@ Record 0040, section 5.2, designed and built the NT option. This record designs 
 - **The supplement** (records 0039 and 0041): `WKW120.SYS`, registered on the 98 family by `WKW120.VXD` for the names detected absent, never over a system name; on 2000 bound by the stubs `WKW120L.SYS` and `WKW120U.SYS` for an adopted driver. `docs/testing/wdm-120-surface/native.csv` gives each absent name's state on each system; the names recorded `none` are 50 on 98 first edition, 46 on Second Edition and Millennium Edition, 26 on 2000 (0041, section 9).
 - **What the probe read** (record 0039, section 2): on the 98 family a table registered later wins over the system's for the same name, so the supplement can register a name over the system's; and `NTKERN.VXD`'s tables are in by a static VxD's `Device_Init` at `UNDEFINED_INIT_ORDER`.
 
-**Not read:** no guest for this record. Each fact owed to a guest is named.
+Each fact still owed to a guest is named. The 98-family boot, mark and level readings are in `docs/testing/wdm-120-xp-drivers.md` (section 4.11 below).
 
 ## 3. Windows 95 (`WINWDM.386`)
 
@@ -147,6 +147,25 @@ Records 0039 and 0041 give `WKW120.SYS` two private exports, `WkW120Initialize` 
 ### 4.10 The readings owed
 
 Not taken in this lane; each is a guest reading, and the names it gates stay held, as section 4.3 says, until it is recorded. On each of 98 first edition, Second Edition and Millennium Edition: a start with the option, one without, and the start after a mark was left (the option ignored, then the mark removed); the mark's write and removal surviving a restart; the base's WDM drivers loaded by `Kernel32_Initialized`; a test driver's static `IoIsWdmVersionAvailable` and its lookup answering together, 1.20 with the option on a system whose set is complete and the system's level otherwise; question 502's facts, each of which ungates its name; on Second Edition and Millennium Edition the remove lock's protocol (the initial count, `RemoveEvent` at zero) with a removal under outstanding acquisitions, which ungates `IoReleaseRemoveLockAndWaitEx`; an advance of an unmapped MDL and its unlock, and a mapped MDL refused by `MmAdvanceMdl` then unmapped, unlocked and freed by the system as usual; an interrupt lock held across the device's interrupt. On 2000: an adopted driver loaded with and without the option, its static `IoIsWdmVersionAvailable` and its lookup answering 1.20 together with the option and 1.10 without; every adopted service unloaded and one loaded again after the setting changed, the new load taking the new setting; a Safe Mode start, minimal and with networking, with an adopted driver admitted by its service name and one admitted by its group, each loaded with the option off whatever the setting. Acceptance for each: the answer this record states, read in the guest's log.
+
+### 4.11 Boot dependencies of the common import table
+
+Record 0041, section 3.1 and question 509, drops four unused WMI
+forwarders from the static imports. `WMIDRV.sys` could not bind the
+first forwarder at the 98-family VxD's `Device_Init`; see
+`docs/testing/wdm-120-xp-drivers.md`. Registration still runs at
+`Device_Init` before CONFIGMG. The mark is still removed at
+`Kernel32_Initialized`. Test a supplied PE import just after
+registration, then the static and lookup levels and the mark at
+`Kernel32_Initialized`. The WMI imports are outside the partial
+lookup on the 98 family. They are native names and do not enter
+the question 502 gates or the opted-in completeness test.
+
+Record 0041, section 3.2 and question 510, also makes the native
+imports used by initialization share the common lookup slots.
+The loader must bind those slots before the VxD calls
+`WkW120Initialize`. The option order and mark lifetime stay as
+described in sections 4.5 and 4.9.
 
 ## 5. What stays
 

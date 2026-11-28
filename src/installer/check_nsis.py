@@ -726,6 +726,7 @@ def dummy_inputs(build):
             from mkavstream import detector_numbers
         finally:
             sys.path.pop(0)
+        names.add("detect/WKDUSBD.SYS")
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
         names.update("detect/WKD%05d.SYS" % number for number in detector_numbers())
         patterns.discard("detect/WKD*.SYS")

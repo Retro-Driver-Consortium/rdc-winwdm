@@ -204,7 +204,7 @@ VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3
 }
 #endif
 
-#ifndef WK_HOST
+#if !defined(WK_HOST) && !defined(WK_W120)
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)

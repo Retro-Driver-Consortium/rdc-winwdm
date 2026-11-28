@@ -924,6 +924,9 @@ static VOID startNode(WK_NODE *node)
     WkPoolFree(rawList);
     WkPoolFree(translatedList);
     plog("%s: START_DEVICE %08lx", node->DeviceId, status);
+#ifdef WK_CM_TRACE
+    if (NT_SUCCESS(status)) plog("%s: started stack number %lu", node->DeviceId, node->Number);
+#endif
     if (!NT_SUCCESS(status)) {
         node->State = NODE_FAILED;
         return;
@@ -1760,6 +1763,9 @@ static VOID shutdownAll(VOID)
         }
     }
     plog("shutdown pass ended: %lu stack(s) told, %lu passed over", told, passed);
+#ifdef WK_CM_TRACE
+    plog("shutdown pass end clock %lu", WkPlatMilliseconds());
+#endif
 }
 
 static VOID NTAPI shutdownThread(PVOID context)
@@ -1789,6 +1795,9 @@ static VOID beginShutdown(VOID)
     bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
     shutdownDeadline = WkPlatMilliseconds() + bound;
     shutdownBegun = 1;
+#ifdef WK_CM_TRACE
+    plog("shutdown clock start %lu deadline %lu", shutdownDeadline - bound, shutdownDeadline);
+#endif
     plog("shutdown begun: %lu started stack(s), waited for up to %lu s", started, bound / 1000);
     if (shutdownThreadObject) WvKeSetEvent(&shutdownEvent, 0, FALSE);
 }
@@ -1808,8 +1817,12 @@ static VOID waitShutdown(VOID)
         settle();
     }
     left = (LONG)(shutdownDeadline - WkPlatMilliseconds());
-    if (left <= 0 || !WkSchedRunUntil(&shutdownSettled, (ULONG)left))
+    if (left <= 0 || !WkSchedRunUntil(&shutdownSettled, (ULONG)left)) {
         plog("shutdown: %s at the whole bound", shutdownEnded ? "a shutdown IRP still out" : "the pass not ended");
+#ifdef WK_CM_TRACE
+        plog("shutdown clock at whole bound %lu", WkPlatMilliseconds());
+#endif
+    }
 }
 
 /* WkStage2Exit, interrupts masked and the interrupt gate closed (section
@@ -2100,9 +2113,18 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     case WK_CONFIG_APM: {
         /* Record 0038, section 3.1. */
         ULONG apm = subFunction & ~WK_CONFIG_APM_UI_ALLOWED;
+#ifdef WK_CM_TRACE
+        plog("%s: CONFIG_APM %lu raw %08lx flags %08lx pass %u thread %u irql %u",
+            node->DeviceId, apm, subFunction, flags, WkSchedInPass(), WkSchedInThread(), WkIrql);
+#endif
         if (!apmTranslated()) return WK_CR_DEFAULT;
         if (shutdownBegun || apm > WK_CONFIG_APM_RESUME_CRITICAL) return WK_CR_SUCCESS;
         status = runSync(REQUEST_APM, NULL, apm);
+#ifdef WK_CM_TRACE
+        plog("CONFIG_APM %lu returned %02x (status %08lx)", apm,
+            apm <= WK_CONFIG_APM_TEST_SUSPEND && !NT_SUCCESS(status) ? WK_CR_APM_VETOED : WK_CR_SUCCESS,
+            status);
+#endif
         if (apm <= WK_CONFIG_APM_TEST_SUSPEND) return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_APM_VETOED;
         if (!NT_SUCCESS(status)) {
             /* Not served: its stacks untold, the phase made good at the next request. */

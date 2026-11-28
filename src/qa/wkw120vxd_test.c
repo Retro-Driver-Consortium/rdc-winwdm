@@ -109,6 +109,7 @@ typedef struct {
 } WORLD;
 
 static WORLD world;
+static unsigned long highestUserAddress = 0x7fffffffUL;
 
 static void *tAlloc(void *c, unsigned long n)
 {
@@ -160,6 +161,7 @@ static void *tResolve(void *c, unsigned long m, const char *n)
     if (!strcmp(n, "WkW120Initialize")) return (void *)tInit;
     if (!strcmp(n, "WkW120SetRegistered")) return world.NoSetter ? NULL : (void *)tSetRegistered;
     if (!strcmp(n, "WkW120SetOptions")) return world.NoSetOptions ? NULL : (void *)tSetOptions;
+    if (!strcmp(n, "MmHighestUserAddress")) return &highestUserAddress;
     if (world.MissingName && !strcmp(n, world.MissingName)) return NULL;
     return (void *)0x60000000UL;
 }
@@ -529,8 +531,27 @@ static void testOptionOnIncomplete(void)
     CHECK(!strcmp(world.Registered[5].Name, "NameH"));
 }
 
+static void testDataExport(void)
+{
+    static const WKW120_NAME names[] = { { "MmHighestUserAddress", 1, 0, -1 } };
+    static const WKW120_ENTRY data[] = {
+        { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", names, 1 },
+    };
+
+    reset(0, 0);
+    world.Present[1] = 1;
+    WkW120VxdRun(&loader, data, 1);
+    CHECK(world.Detects == 1 && world.Adds == 0);
+
+    reset(0, 0);
+    WkW120VxdRun(&loader, data, 1);
+    CHECK(world.Adds == 1 && world.RegisteredCount == 1);
+    CHECK(world.Registered[0].Address == &highestUserAddress);
+}
+
 int main(void)
 {
+    testDataExport();
     testBaseline();
     testSplitName();
     testInitializerFails();

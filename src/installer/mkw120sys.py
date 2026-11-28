@@ -4,7 +4,7 @@ section 4.9).
 
 Reads docs/testing/wdm-120-surface/native.csv (the per-name native table:
 each exported name, its State on the four families, its Over names and its
-Tree) and src/kernel/wkw120.common (the common import set of 401 pairs), and
+Tree) and src/kernel/wkw120.common (401 catalog pairs), and
 writes, into build/W120/:
 
   wkw120x.asm     one jump thunk _W120X_<Name> per exported name, each
@@ -31,7 +31,7 @@ writes, into build/W120/:
                   complete
   wkw120-exports.txt  one exported name a line, the list the VxD's list
                   generator checks against
-  wkw120imp.asm   extern __imp__<Name> for every common pair and the table
+  wkw120imp.asm   extern __imp__<Name> for each boot import and the table
                   of { name string, module index, the import slot } the
                   98-family lookup reads each bound address from
   ntoskrnl.def, hal.def   import-library .def files, LIBRARY and EXPORTS the
@@ -46,21 +46,22 @@ In2000, and served on the 98 family by their approximation; they and the
 override names native.csv does not carry (present on 2000) are exported
 for the 2000 stub's override table, marked Override, the latter never in
 the VxD's 98-family list.
-Every Over name of an exported name must be in the common set.
+Every Over name of an exported name must be in the boot import set.
 
 The binding sets are checked as they are written: every name of every set
 exported, the default bindings kept unchanged by the option, no held name
 (question 502) bound on a 98-family system, and a set marked complete only
 where every absent name is bound.
 
-The self-test runs over a synthetic native.csv and common set and checks the
-written files, and each refusal.
+The self-test checks the files and refusals from synthetic inputs, including
+an excluded boot dependency. It also checks the tracked catalog's reduced
+boot import set and tests the linked-image rules with synthetic images.
 
 The linked image is held to the list (design record 0042, section 4.6):
 --check-image reads the export directory of the WKW120.SYS the build
-linked and refuses it unless its names are exactly wkw120-exports.txt's and
-the private exports, so that a name a binding set needs cannot be
-missing from the image while the generated table has it.
+linked and requires exactly the listed names and the private exports.
+It also requires one import descriptor per module and verifies that the
+loader binds every IAT slot (design record 0041, section 3.2).
 
 Usage, from src/:
   python3 installer/mkw120sys.py [--native CSV] [--common FILE] [--out DIR]
@@ -85,7 +86,18 @@ OUT = os.path.join(SRC, "build", "W120")
 STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
 SYSTEMS = ("98 FE", "98 SE", "ME", "2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
+DATA_EXPORT = "MmHighestUserAddress"
 SUPPLIED = ("exact", "partial")
+
+# NTKERN forwards these to WMIDRV.sys, which cannot bind at Device_Init.
+# Keep the catalog pairs for comparison and omit them from the boot image
+# (design record 0041, section 3.1). No supplied form calls them.
+BOOT_EXCLUDED = frozenset({
+    ("ntoskrnl.exe", "IoWMIAllocateInstanceIds"),
+    ("ntoskrnl.exe", "IoWMIRegistrationControl"),
+    ("ntoskrnl.exe", "IoWMISuggestInstanceName"),
+    ("ntoskrnl.exe", "IoWMIWriteEvent"),
+})
 
 # The approximation's file (design record 0042, section 4.6) and the level
 # name, which native.csv does not carry (section 4.2).
@@ -120,7 +132,8 @@ OVERRIDE_EXTRA = frozenset((
 
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
-           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4))
+           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4),
+           ("WkW120BuildUsbRequest", 8))
 
 # The trees whose names are served by a form of wkw120.c (design record 0041,
 # section 4) or by a portable file's own non-static symbol (remove_lock.c).
@@ -279,6 +292,7 @@ def write_file(path, text):
 
 
 def gen(rows, common, out):
+    common = [pair for pair in common if pair not in BOOT_EXCLUDED]
     common_set = set(common)
     # The names this step supplies: exact, partial or approximated on some
     # family, under ntoskrnl.exe or hal.dll, then the level name, then the
@@ -296,7 +310,7 @@ def gen(rows, common, out):
             if t == "-":
                 continue
             if over_pair(t) not in common_set:
-                raise GenError("%s: Over name %s is not in the common set" % (name, t))
+                raise GenError("%s: Over name %s is not in the boot import set" % (name, t))
 
     # The thunks: one per name, the same ascending order the .def and the
     # table use, so that i names the slot of _W120Target.
@@ -320,6 +334,7 @@ def gen(rows, common, out):
     lines = ["EXPORTS"]
     for name in names:
         lines.append("    %s=W120X_%s" % (name, name))
+    lines.append("    %s=WkW120HighestUserAddress DATA" % DATA_EXPORT)
     for name, bytes_args in PRIVATE:
         lines.append("    %s=_%s@%d" % (name, name, bytes_args))
     write_file(os.path.join(out, "wkw120.def"), "\n".join(lines) + "\n")
@@ -366,12 +381,12 @@ def gen(rows, common, out):
     # The plain export list the VxD's list generator checks against, named so
     # that LINK's own WKW120.exp (the -implib export object) never overwrites
     # it on a case-insensitive build host.
-    write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names))
+    write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names + [DATA_EXPORT]))
 
-    # The import table over the common set.
-    lines = ["; WKW120.SYS's common import set, generated from wkw120.common by",
+    # The import table over the boot set.
+    lines = ["; WKW120.SYS's boot import set, selected from wkw120.common by",
              "; src/installer/mkw120sys.py (design record 0039, section 3.4): one",
-             "; import slot per pair, so that every common name is in the image and",
+             "; import slot per pair, so that every boot import is in the image and",
              "; the 98-family lookup reads each bound address from its slot.", "",
              "        bits    32", "        section .rdata", ""]
     for module, name in common:
@@ -400,57 +415,142 @@ def gen(rows, common, out):
         stem = "ntoskrnl" if module == "ntoskrnl.exe" else "hal"
         write_file(os.path.join(out, stem + ".def"), "\n".join(lines) + "\n")
 
-    return len(names), len(common)
+    return len(names) + 1, len(common)
 
 
 # ---------------------------------------------------------------------------
 # The linked image's export directory
 # ---------------------------------------------------------------------------
 
-def image_exports(data):
-    """The names of a PE32 image's export directory (the PE/COFF
-    specification: the export directory's NumberOfNames at 24 and
-    AddressOfNamePointers at 32), each name pointer an RVA mapped through
-    the section table."""
-    def u16(o):
-        return struct.unpack_from("<H", data, o)[0]
+def image_layout(data):
+    if data[:2] != b"MZ":
+        raise GenError("image: no MZ header")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise GenError("image: no PE signature")
+    sections = struct.unpack_from("<H", data, pe + 6)[0]
+    optional = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    if struct.unpack_from("<H", data, opt)[0] != 0x10B:
+        raise GenError("image: not PE32")
+    table = opt + optional
+    spans = [struct.unpack_from("<III", data, table + 40 * k + 12)
+             for k in range(sections)]
 
+    def offset(rva, size=1):
+        for va, rawsize, raw in spans:
+            relative = rva - va
+            if 0 <= relative and relative + size <= rawsize and raw + relative + size <= len(data):
+                return raw + relative
+        raise GenError("image: RVA %#x outside section data" % rva)
+
+    return opt, optional, offset
+
+
+def image_exports(data):
+    """The names of the export directory of a PE32 image."""
     def u32(o):
         return struct.unpack_from("<I", data, o)[0]
-    try:
-        if data[:2] != b"MZ":
-            raise GenError("image: no MZ header")
-        pe = u32(0x3C)
-        if data[pe:pe + 4] != b"PE\0\0":
-            raise GenError("image: no PE signature")
-        sections, optional = u16(pe + 6), u16(pe + 20)
-        opt = pe + 24
-        if u16(opt) != 0x10B:
-            raise GenError("image: not PE32")
-        export_rva = u32(opt + 96)
-        table = opt + optional
-        spans = []
-        for k in range(sections):
-            e = table + 40 * k
-            vsize, va, rawsize, rawptr = u32(e + 8), u32(e + 12), u32(e + 16), u32(e + 20)
-            spans.append((va, max(vsize, rawsize), rawptr))
 
-        def offset(rva):
-            for va, size, raw in spans:
-                if va <= rva < va + size:
-                    return raw + rva - va
-            raise GenError("image: RVA %#x in no section" % rva)
+    try:
+        opt, optional, offset = image_layout(data)
+        if optional < 104:
+            raise GenError("image: no export directory entry")
+        export_rva = u32(opt + 96)
         if not export_rva:
             return []
-        d = offset(export_rva)
-        count, names = u32(d + 24), offset(u32(d + 32))
+        d = offset(export_rva, 40)
+        count = u32(d + 24)
+        names = offset(u32(d + 32), count * 4)
         out = []
         for k in range(count):
             at = offset(u32(names + 4 * k))
             end = data.index(b"\0", at)
             out.append(data[at:end].decode("ascii"))
         return out
-    except (struct.error, ValueError, UnicodeDecodeError) as e:
+    except (struct.error, ValueError) as e:
+        raise GenError("image: malformed (%s)" % e)
+
+
+def check_data_export(data):
+    """Require a resident data cell with the VMM private address ceiling."""
+    opt, optional, offset = image_layout(data)
+    export_rva, export_size = struct.unpack_from("<II", data, opt + 96)
+    exp = offset(export_rva, 40)
+    functions, count, addresses, names, ordinals = struct.unpack_from("<5I", data, exp + 20)
+    table = offset(names, 4 * count)
+    ordinal_table = offset(ordinals, 2 * count)
+    for index in range(count):
+        at = offset(struct.unpack_from("<I", data, table + 4 * index)[0])
+        if data[at:data.index(b"\0", at)] == DATA_EXPORT.encode("ascii"):
+            ordinal = struct.unpack_from("<H", data, ordinal_table + 2 * index)[0]
+            break
+    else:
+        raise GenError("image: missing " + DATA_EXPORT)
+    if ordinal >= functions:
+        raise GenError("image: invalid data export ordinal")
+    rva = struct.unpack_from("<I", data, offset(addresses + 4 * ordinal, 4))[0]
+    if export_rva <= rva < export_rva + export_size:
+        raise GenError("image: forwarded data export")
+    sections = struct.unpack_from("<H", data, opt - 18)[0]
+    for index in range(sections):
+        at = opt + optional + 40 * index
+        va, raw_size = struct.unpack_from("<II", data, at + 12)
+        if va <= rva and rva + 4 <= va + raw_size:
+            flags = struct.unpack_from("<I", data, at + 36)[0]
+            discardable, executable, writable = 0x02000000, 0x20000000, 0x80000000
+            if flags & (discardable | executable | writable) or \
+               struct.unpack_from("<I", data, offset(rva, 4))[0] != 0x7fffffff:
+                raise GenError("image: invalid contents or section for " + DATA_EXPORT)
+            return
+    raise GenError("image: data export outside the image")
+
+
+def check_boot_imports(data):
+    """Check the IAT layout emitted by the supplement's two import libraries."""
+    try:
+        opt, optional, offset = image_layout(data)
+        if optional < 200:
+            raise GenError("image: no IAT directory entry")
+        imports, size = struct.unpack_from("<II", data, opt + 104)
+        iat, iat_size = struct.unpack_from("<II", data, opt + 192)
+        if not imports or size < 40 or size % 20 or not iat or not iat_size or iat_size % 4:
+            raise GenError("image: invalid import or IAT directory")
+        offset(iat, iat_size)
+        first = offset(imports, size)
+        modules, ranges = [], []
+        for pos in range(first, first + size - 20, 20):
+            lookup, timestamp, chain, name, thunk = struct.unpack_from("<IIIII", data, pos)
+            if not lookup or timestamp or chain or not name or not iat <= thunk < iat + iat_size:
+                raise GenError("image: invalid boot import descriptor")
+            start = offset(name)
+            stop = data.index(b"\0", start)
+            module = data[start:stop].decode("ascii").lower()
+            modules.append(module)
+            end = thunk
+            while end < iat + iat_size:
+                value = struct.unpack_from("<I", data, offset(end, 4))[0]
+                expected = struct.unpack_from("<I", data, offset(lookup + end - thunk, 4))[0]
+                if value != expected:
+                    raise GenError("image: IAT and lookup differ at %#x" % end)
+                end += 4
+                if not value:
+                    break
+            else:
+                raise GenError("image: unterminated IAT for %s" % module)
+            ranges.append((thunk, end))
+        if any(data[first + size - 20:first + size]):
+            raise GenError("image: missing import descriptor terminator")
+        next_slot = iat
+        for start, end in sorted(ranges):
+            if start != next_slot:
+                raise GenError("image: IAT gap or overlap at %#x" % next_slot)
+            next_slot = end
+        if next_slot != iat + iat_size:
+            raise GenError("image: uncovered IAT slots at %#x" % next_slot)
+        if len(modules) != len(set(modules)):
+            raise GenError("image: duplicate boot import module")
+    except (struct.error, ValueError) as e:
         raise GenError("image: malformed (%s)" % e)
 
 
@@ -493,6 +593,42 @@ def synthetic_image(names):
     e = 0x58 + 224
     struct.pack_into("<IIII", head, e + 8, size, va, size, raw)
     return bytes(head) + bytes(section)
+
+
+def synthetic_data_export():
+    """A PE32 export of a read-only cell, with a separate code section."""
+    data = bytearray(synthetic_image([DATA_EXPORT]))
+    opt, raw, va = 0x58, 0x200, 0x1000
+    struct.pack_into("<H", data, 0x46, 2)
+    struct.pack_into("<I", data, opt + 100, 0x80)
+    struct.pack_into("<I", data, opt + 224 + 36, 0x40000040)
+    struct.pack_into("<II", data, raw + 20, 1, 1)
+    struct.pack_into("<I", data, raw + 28, va + 0x80)
+    struct.pack_into("<I", data, raw + 36, va + 0x84)
+    struct.pack_into("<I", data, raw + 0x80, va + 0x88)
+    struct.pack_into("<I", data, raw + 0x88, 0x7fffffff)
+    code_section = opt + 224 + 40
+    struct.pack_into("<IIII", data, code_section + 8, 0x200, 0x2000, 0x200, len(data))
+    struct.pack_into("<I", data, code_section + 36, 0x60000020)
+    data.extend(struct.pack("<I", 0x7fffffff) + bytes(0x1fc))
+    return data
+
+
+def synthetic_imports():
+    """An unbound PE32 image with two descriptors and two IAT ranges."""
+    data = bytearray(synthetic_image(["A"]))
+    opt, raw, va = 0x58, 0x200, 0x1000
+    struct.pack_into("<II", data, opt + 104, va + 0x80, 60)
+    struct.pack_into("<II", data, opt + 192, va + 0xD0, 16)
+    struct.pack_into("<IIIII", data, raw + 0x80, va + 0xC0, 0, 0, va + 0xE0, va + 0xD0)
+    struct.pack_into("<IIIII", data, raw + 0x94, va + 0xC8, 0, 0, va + 0xF0, va + 0xD8)
+    for start in (0xC0, 0xD0):
+        struct.pack_into("<IIII", data, raw + start, va + 0x110, 0, va + 0x118, 0)
+    data[raw + 0xE0:raw + 0xEC] = b"ntoskrnl.exe"
+    data[raw + 0xF0:raw + 0xF7] = b"hal.dll"
+    data[raw + 0x112:raw + 0x114] = b"X\0"
+    data[raw + 0x11A:raw + 0x11C] = b"Y\0"
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +677,7 @@ def selftest():
         rows = native_of(t, good)
         common_rows = read_common(common)
         got = gen(rows, common_rows, out)
-        if got != (7 + len(OVERRIDE_EXTRA), 2):
+        if got != (8 + len(OVERRIDE_EXTRA), 2):
             return "counts %r" % (got,)
 
         def text(name):
@@ -551,7 +687,7 @@ def selftest():
         with open(os.path.join(out, "wkw120-exports.txt"), "rb") as f:
             exp = f.read()
         if exp != (b"HalForm\r\nIoApprox\r\nIoForm\r\nIoLock\r\nIoTable\r\nMmVerify\r\nIoIsWdmVersionAvailable\r\n" +
-                   b"".join(n.encode("ascii") + b"\r\n" for n in sorted(OVERRIDE_EXTRA))):
+                   b"".join(n.encode("ascii") + b"\r\n" for n in sorted(OVERRIDE_EXTRA) + [DATA_EXPORT])):
             return "export list %r" % exp
         # No ordinals: the stub's import library then binds by name, so a
         # changed export set never moves an adopted driver's binding.
@@ -559,7 +695,8 @@ def selftest():
            "    IoIsWdmVersionAvailable=W120X_IoIsWdmVersionAvailable\n" not in text("wkw120.def") or \
            "    IoConnectInterrupt=W120X_IoConnectInterrupt\n" not in text("wkw120.def") or \
            "    WkW120Initialize=_WkW120Initialize@0\n" not in text("wkw120.def") or \
-           " @" in text("wkw120.def"):
+           "    MmHighestUserAddress=WkW120HighestUserAddress DATA\n" not in text("wkw120.def") or \
+           DATA_EXPORT in text("wkw120x.asm") or " @" in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*6]" not in text("wkw120x.asm"):
@@ -593,7 +730,7 @@ def selftest():
                             "system-object,-,kernel/wkw120.c,none,none,none,exact,e,kernel/wkw120opt.c\r\n")
         if not override_out_of_98(rows):
             return "a section 4.4 name with a 98 state is in the 98-family list"
-        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
+        if gen(rows, common_rows, out) != (3 + len(OVERRIDE_EXTRA), 2):
             return "did not export a section 4.4 name"
         if '    { "IoFreeErrorLogEntry", 1, 1, 1, 1 },' not in text("wkw120tab.c") or \
            "ULONG WkW120Complete2000 = 1;" not in text("wkw120tab.c"):
@@ -614,28 +751,24 @@ def selftest():
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
                             "portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f,-\r\n")
-        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
+        if gen(rows, common_rows, out) != (3 + len(OVERRIDE_EXTRA), 2):
             return "did not export a wdmcpu.c name"
-        # An Over name outside the common set is refused.
+        # An Over name outside the boot import set is refused.
         rows = native_of(t, "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,"
                             "portable,KeMissing,kernel/wkw120.c,exact,-,-,-,a,-\r\n")
         if not _refused(gen, rows, common_rows, out):
-            return "took an Over name outside the common set"
+            return "took an Over name outside the boot import set"
+        excluded = native_of(t, good.replace(",KeX,", ",IoWMIWriteEvent,", 1))
+        if not _refused(gen, excluded, common_rows + [("ntoskrnl.exe", "IoWMIWriteEvent")], out):
+            return "a supplied row depends on an excluded WMI forwarder"
+
         # A set name the export list lacks is refused.
         rows = native_of(t, good)
         names = [n for n, r in exported_rows(rows)] + [LEVEL]
         if not _refused(binding_sets, rows, [n for n in names if n != "IoApprox"]):
             return "took a set name not exported"
-    # The tracked native.csv: the export set holds every name the VxD's
-    # list generator (installer/wkw120list.py, read here without its further
-    # entries) registers from WKW120.SYS on the 98 family, the option names
-    # and the level entry among them, and the whole set is the 126 names of
-    # native.csv (each exact, partial or approximated on some family) and the
-    # level name (record 0042, sections 4.2 and 4.3); the 2000 stub's
-    # override names native.csv does not carry come on top. No system is
-    # complete but 2000: the held names keep the 98 family's sets open, and on
-    # 2000 the section 4.4 forms and the approximations bind every absent
-    # name.
+    # Use the same list inputs as the VxD build, including further entries.
+    # The Windows 2000 binding sets still describe the routine inventory.
     tracked = read_native(NATIVE)
     tracked_common = read_common(COMMON)
     exported = [n for n, r in exported_rows(tracked)] + [LEVEL]
@@ -648,11 +781,15 @@ def selftest():
         return "an override name is in the 98-family list"
     if set(wkw120list.WAIT_READING) != HELD98:
         return "the held names differ from installer/wkw120list.py's"
-    names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
+    entries98 = [e for e in wkw120list.names() if e["library"].upper() == "WKW120.SYS"]
+    data_entries = [e for e in entries98 if e["name"] == DATA_EXPORT]
+    if len(data_entries) != 1 or data_entries[0]["module"] != "ntoskrnl.exe":
+        return "the 98-family list lacks the kernel data export"
+    names98 = {e["name"] for e in entries98}
+    if len(names98) != 127 or len(entries98) != len(names98):
+        return "the 98-family supplement list does not have 127 distinct names"
     if len(exported) != 127:
-        return "the export set is %d names, not 127" % len(exported)
-    if len(names98) != 126 or any(n not in exported for n in names98):
-        return "the 98-family names are not all exported"
+        return "the routine set is %d names, not 127" % len(exported)
     sets = binding_sets(tracked, exported)
     if any(sets[s][2] for s in SYSTEMS[:3]):
         return "a 98-family system marked complete while a held name is absent there"
@@ -674,8 +811,60 @@ def selftest():
         return "an image with a name not listed taken"
     if check_image(synthetic_image([]), exported) is None:
         return "an image with no export taken"
+    image = synthetic_imports()
+    check_boot_imports(image)
+    for offset, word, error in (
+        (0x58 + 196, 20, "uncovered IAT slots"),
+        (0x200 + 0xD0, 0x1118, "IAT and lookup differ"),
+        (0x200 + 0xD4, 0x1110, "IAT and lookup differ"),
+        (0x200 + 0xA0, 0x10E0, "duplicate boot import module"),
+    ):
+        changed = bytearray(image)
+        struct.pack_into("<I", changed, offset, word)
+        try:
+            check_boot_imports(changed)
+        except GenError as failure:
+            if error in str(failure):
+                continue
+        return "boot import check did not identify " + error
+    data_image = synthetic_data_export()
+    check_data_export(data_image)
+    for offset, word, error in (
+        (0x280, 0x2000, "invalid contents or section"),
+        (0x280, 0x1040, "forwarded data export"),
+        (0x288, 0, "invalid contents or section"),
+        (0x58 + 224 + 36, 0xC0000040, "invalid contents or section"),
+        (0x58 + 224 + 36, 0x42000040, "invalid contents or section"),
+    ):
+        changed = bytearray(data_image)
+        struct.pack_into("<I", changed, offset, word)
+        try:
+            check_data_export(changed)
+        except GenError as failure:
+            if error in str(failure):
+                continue
+        return "data export check did not identify " + error
+
     with tempfile.TemporaryDirectory() as t:
-        gen(tracked, tracked_common, t)
+        _, count = gen(tracked, tracked_common, t)
+        with open(os.path.join(t, "wkw120-exports.txt"), encoding="ascii") as f:
+            missing = names98 - set(f.read().splitlines())
+        if missing:
+            return "98-family bindings missing from the export list: " + ", ".join(sorted(missing))
+        if count != 397:
+            return "boot import set is %d pairs, wanted 397" % count
+        for module, expected in (("ntoskrnl", 360), ("hal", 37)):
+            with open(os.path.join(t, module + ".def"), encoding="ascii") as f:
+                names = f.read().splitlines()[2:]
+            if len(names) != expected:
+                return "%s boot import definition has %d names, wanted %d" % (module, len(names), expected)
+        for generated in ("ntoskrnl.def", "wkw120imp.asm"):
+            with open(os.path.join(t, generated), encoding="ascii") as f:
+                text = f.read()
+            for name in ("IoWMIAllocateInstanceIds", "IoWMIRegistrationControl",
+                         "IoWMISuggestInstanceName", "IoWMIWriteEvent"):
+                if name in text:
+                    return "%s includes %s, which cannot bind at boot" % (generated, name)
     return None
 
 
@@ -706,13 +895,16 @@ def main(argv):
             with open(os.path.join(a.out, "wkw120-exports.txt"), encoding="ascii") as f:
                 listed = [line.strip() for line in f if line.strip()]
             with open(a.check_image, "rb") as f:
-                failed = check_image(f.read(), listed)
+                data = f.read()
+            check_boot_imports(data)
+            check_data_export(data)
+            failed = check_image(data, listed)
         except (OSError, GenError) as e:
             failed = str(e)
         if failed:
-            print("mkw120sys: %s does not export the list: %s" % (a.check_image, failed))
+            print("mkw120sys: %s failed the linked-image check: %s" % (a.check_image, failed))
             return 1
-        print("mkw120sys: %s exports the %d listed names and the private exports" % (a.check_image, len(listed)))
+        print("mkw120sys: %s covers its boot IAT and exports the %d listed names and the private exports" % (a.check_image, len(listed)))
         return 0
     try:
         os.makedirs(a.out, exist_ok=True)

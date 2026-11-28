@@ -442,12 +442,14 @@ static PVOID portableForm(const char *name)
 /* ------------------------------------------------------------------ */
 
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
+PVOID WkW120AvsAccessCheckRoutine(VOID);
 
 static void everyName(void)
 {
     ULONG i;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == NULL);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     /* The level name is exported, and every approximation the table marks
@@ -460,11 +462,13 @@ static void everyName(void)
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == (PVOID)0x8A00);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1180,8 +1184,11 @@ static int systemLookups;
 static int systemFaults;                /* 2000's search of a name below hal.dll's first */
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
+    static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k' };
     ULONG i;
     ++systemLookups;
+    if (name->Length == sizeof(accessName) && !memcmp(name->Buffer, accessName, sizeof(accessName)))
+        return (PVOID)0x8A00;
     for (i = 0; sBelowHas[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sBelowHas[i]; ++i)
         ;
     if (!sBelowHas[i] && i == name->Length / sizeof(WCHAR))

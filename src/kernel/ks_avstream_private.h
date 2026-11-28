@@ -18,6 +18,12 @@
 #define KeReleaseSpinLock(lock, old) KfReleaseSpinLock(lock, old)
 #endif
 
+#ifdef WK_AVS_NATIVE
+/* The DDK's fastcall WDM entry is in the shared supplement boot set. */
+#undef IoCallDriver
+#define IoCallDriver(device, irp) IofCallDriver(device, irp)
+#endif
+
 #if defined(WK_HOST) || defined(WK_AVS_EARLY_NT)
 #undef KeRaiseIrql
 #undef KeLowerIrql

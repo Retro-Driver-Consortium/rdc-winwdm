@@ -14,13 +14,16 @@
 bits 32
 section .text align=4
 
-global _WkSehCallFrame, _WkSehJumpFrame, _WkSehHead, _WkSehSetHead
-global __global_unwind2, __abnormal_termination, __except_list
-extern _WkSehLocalUnwindHandler
-
 ; The offset of the chain's head in FS, which the compiler's __try code names
 ; (fs:__except_list) and its library defines; an absolute symbol.
+global __except_list
 __except_list equ 0
+
+; WKW120.SYS imports the system's exception handler and needs only the offset.
+%ifndef WK_SEH_OFFSET_ONLY
+global _WkSehCallFrame, _WkSehJumpFrame, _WkSehHead, _WkSehSetHead
+global __global_unwind2, __abnormal_termination
+extern _WkSehLocalUnwindHandler
 
 %ifdef WK_SEH_IMPORT
 extern __imp__RtlUnwind@16
@@ -269,3 +272,4 @@ __abnormal_termination:
     inc eax
 .done:
     ret
+%endif
