@@ -65,6 +65,15 @@ typedef struct {
     void *Data;
     ULONG OptionsFlags;
 } STREAM_HEADER;
+/* The native camera uses the Windows 2000 DDK ksmedia.h extension. */
+typedef struct {
+    ULONG ExtendedHeaderSize, Flags;
+    LONGLONG Picture, Drops;
+    HANDLE DirectDraw, Surface;
+    RECT DrawRect;
+    ULONG Reserved[4];
+} FRAME_INFO;
+typedef struct { STREAM_HEADER Header; FRAME_INFO Info; } VIDEO_HEADER;
 typedef struct { ULONG Min, Max, Step; } FRAME_RANGE;
 typedef struct {
     GUID MemoryType, BusType;
@@ -85,6 +94,7 @@ typedef LONG (WINAPI *NT_CREATE_FILE)(PHANDLE, ACCESS_MASK, NT_ATTRIBUTES *, NT_
 LAYOUT(pin_connect_x86, sizeof(PIN_CONNECT) == 64 && offsetof(PIN_CONNECT, PinToHandle) == 52);
 LAYOUT(data_format_x86, sizeof(DATA_FORMAT) == 64);
 LAYOUT(stream_header_x86, sizeof(STREAM_HEADER) == 48 && offsetof(STREAM_HEADER, Data) == 40);
+LAYOUT(video_header_x86, offsetof(VIDEO_HEADER, Info) == 48 && sizeof(VIDEO_HEADER) == 112);
 LAYOUT(framing_x86, sizeof(FRAMING_ITEM) == 88 && offsetof(FRAMING, Item) == 24);
 LAYOUT(nt_attributes_x86, sizeof(NT_ATTRIBUTES) == 24 && sizeof(NT_STRING) == 8 && sizeof(NT_IO_STATUS) == 8);
 LAYOUT(bitmap_header_x86, sizeof(BITMAPINFOHEADER) == 40);
@@ -119,7 +129,8 @@ typedef struct {
 typedef struct {
     OVERLAPPED Ov;
     WK_VIDEO_READ_HANDLE Video;
-    STREAM_HEADER Header;
+    VIDEO_HEADER Sample;
+    ULONG HeaderBytes;
     BYTE *Data;
     BOOL Issued;
 } READ;
@@ -293,7 +304,7 @@ static int nativeStatus(void)
     return 0;
 }
 
-static int waitInterface(const char *target)
+static int waitInterface(const char *target, DWORD delay)
 {
     char path[MAX_PATH];
     DWORD next;
@@ -302,6 +313,7 @@ static int waitInterface(const char *target)
     if (!stricmp(target, "present")) want = 1;
     else if (!stricmp(target, "absent")) want = 0;
     else return 2;
+    if (delay) Sleep(delay);
     for (attempt = 0; attempt < 60; ++attempt) {
         next = 0;
         found = nativePath(&captureCategory, FALSE, &next, path, sizeof(path));
@@ -519,10 +531,17 @@ static BOOL ntConnect(CAPTURE *capture, ULONG id, const DATA_FORMAT *selected)
     return FALSE;
 }
 
+static void flushDiagnostics(void)
+{
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (GetFileType(output) == FILE_TYPE_DISK) FlushFileBuffers(output);
+}
+
 static void timedOut(const char *what)
 {
     /* The kernel still owns the buffers. Let process teardown cancel I/O. */
     printf("AVSTEST: FAIL waiting for %s\n", what);
+    flushDiagnostics();
     ExitProcess(1);
 }
 
@@ -557,7 +576,7 @@ static BOOL ntSubmit(HANDLE pin, READ *read)
         printf("FAIL create read event error %lu\n", GetLastError());
         return FALSE;
     }
-    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Header, sizeof(read->Header), &got, &read->Ov) ||
+    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Sample, read->HeaderBytes, &got, &read->Ov) ||
         (error = GetLastError()) == ERROR_IO_PENDING) {
         read->Issued = TRUE;
         return TRUE;
@@ -622,14 +641,14 @@ static BOOL videoConnect(CAPTURE *capture, ULONG id, const DATA_FORMAT *selected
 
 static BOOL videoSubmit(HANDLE pin, READ *read)
 {
-    DWORD error = WkVideoSubmit(pin, &read->Video, 0, 1, &read->Header.FrameExtent);
+    DWORD error = WkVideoSubmit(pin, &read->Video, 0, 1, &read->Sample.Header.FrameExtent);
     if (error) printf("FAIL submit read error %lu\n", error);
     return read->Issued = !error;
 }
 
 static LONG videoWait(READ *read, DWORD *got)
 {
-    DWORD error = WkVideoFinish(&read->Video, WAIT_MS, 0, 1, &read->Header, got);
+    DWORD error = WkVideoFinish(&read->Video, WAIT_MS, 0, 1, &read->Sample.Header, got);
     if (error == ERROR_TIMEOUT) {
         WkVideoCancel(&read->Video);
         WkVideoRelease(&read->Video, FALSE);
@@ -857,11 +876,17 @@ static ULONG requestFraming(const TRANSPORT *transport, HANDLE pin, ULONG *exten
 
 static BOOL submit(const TRANSPORT *transport, HANDLE pin, READ *read, ULONG extent)
 {
-    memset(&read->Header, 0, sizeof(read->Header));
+    STREAM_HEADER *header = &read->Sample.Header;
+    memset(&read->Sample, 0, sizeof(read->Sample));
     memset(read->Data + extent, 0xa5, GUARD_BYTES);
-    read->Header.Size = sizeof(read->Header);
-    read->Header.FrameExtent = extent;
-    read->Header.Data = read->Data;
+    if (!read->HeaderBytes) read->HeaderBytes = sizeof(*header);
+    header->Size = read->HeaderBytes;
+    header->FrameExtent = extent;
+    header->Data = read->Data;
+    if (read->HeaderBytes == sizeof(read->Sample)) {
+        read->Sample.Info.ExtendedHeaderSize = sizeof(read->Sample.Info);
+        header->PresentationTime.Numerator = header->PresentationTime.Denominator = 1;
+    }
     return transport->Submit(pin, read);
 }
 
@@ -870,11 +895,11 @@ static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULO
 {
     DWORD got;
     LONG status = transport->Wait(read, &got);
-    const STREAM_HEADER *h = &read->Header;
+    const STREAM_HEADER *h = &read->Sample.Header;
     ULARGE_INTEGER time;
     ULONG i;
 
-    if (status != 0 || got != sizeof(*h) || h->Size != sizeof(*h) || h->Data != read->Data ||
+    if (status != 0 || got != read->HeaderBytes || h->Size != read->HeaderBytes || h->Data != read->Data ||
         h->FrameExtent != extent || !h->DataUsed || h->DataUsed > extent ||
         (fixed && h->DataUsed != fixed) ||
         ((h->OptionsFlags & TIME_VALID) && (!h->PresentationTime.Numerator || !h->PresentationTime.Denominator))) {
@@ -925,7 +950,8 @@ static BOOL saveFrame(const char *path, const READ *read)
         return FALSE;
     }
     ok = WriteFile(file, selected, selected->FormatSize, &got, NULL) && got == selected->FormatSize &&
-        WriteFile(file, read->Data, read->Header.DataUsed, &got, NULL) && got == read->Header.DataUsed;
+        WriteFile(file, read->Data, read->Sample.Header.DataUsed, &got, NULL) &&
+        got == read->Sample.Header.DataUsed;
     if (!CloseHandle(file)) ok = FALSE;
     if (!ok) printf("FAIL save frame to %s\n", path);
     return ok;
@@ -1106,7 +1132,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     READ reads[QUEUE_DEPTH];
     ULONG pin, extent, fixed, depth, i, queued, checksum, previous = 0, changes = 0;
     LONGLONG expectedTime = 0;
-    BOOL ok = FALSE;
+    BOOL ok = FALSE, running = FALSE;
     DWORD got, closerId;
 
     memset(&capture, 0, sizeof(capture));
@@ -1133,6 +1159,11 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
             printf("FAIL allocate frame error %lu\n", GetLastError());
             goto finish;
         }
+    }
+    if (options->Native) {
+        for (i = 0; i < depth; ++i) reads[i].HeaderBytes = sizeof(reads[i].Sample);
+        printf("native video stream header bytes %lu\n", reads[0].HeaderBytes);
+        flushDiagnostics();
     }
     if (options->Lifecycle) {
         /* A filter's final dispatch can wait for the child pin to close. */
@@ -1168,6 +1199,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         ExitProcess(0);
     }
     if (!setState(transport, capture.Pin, KS_PAUSE) || !setState(transport, capture.Pin, KS_RUN)) goto finish;
+    running = TRUE;
     for (queued = 0; queued < depth; ++queued)
         if (!submit(transport, capture.Pin, &reads[queued], extent)) goto finish;
     while (*done < options->Frames) {
@@ -1190,9 +1222,12 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
 
 finish:
     if (capture.Pin) {
-        if (ok && (!setState(transport, capture.Pin, KS_PAUSE) ||
-                   !setState(transport, capture.Pin, KS_ACQUIRE) ||
-                   !setState(transport, capture.Pin, KS_STOP))) ok = FALSE;
+        if (ok || (options->Native && running)) {
+            if (!ok) flushDiagnostics();
+            if (!setState(transport, capture.Pin, KS_PAUSE) ||
+                !setState(transport, capture.Pin, KS_ACQUIRE) ||
+                !setState(transport, capture.Pin, KS_STOP)) ok = FALSE;
+        }
         if (!transport->Close(capture.Pin)) ok = FALSE;
     }
     if (capture.Filter && !transport->Close(capture.Filter)) ok = FALSE;
@@ -1262,7 +1297,12 @@ int main(int argc, char **argv)
     if (argc == 3 && !stricmp(argv[1], "/stage-inf")) return stageInf(argv[2]);
     if (argc == 2 && !stricmp(argv[1], "/check-service")) return checkNativeService();
     if (argc == 2 && !stricmp(argv[1], "/native-status")) return nativeStatus();
-    if (argc == 3 && !stricmp(argv[1], "/wait-interface")) return waitInterface(argv[2]);
+    if (argc >= 2 && !stricmp(argv[1], "/wait-interface")) {
+        if (argc == 3) return waitInterface(argv[2], 0);
+        if (argc == 4 && !stricmp(argv[2], "present") && !stricmp(argv[3], "/settle"))
+            return waitInterface(argv[2], 20000);
+        return 2;
+    }
     memset(&options, 0, sizeof(options));
     options.Frames = 8;
     options.Pin = options.Range = ~0UL;

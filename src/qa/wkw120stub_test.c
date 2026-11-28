@@ -841,6 +841,46 @@ static NTSTATUS fakeNativePnp(PDEVICE_OBJECT device, PIRP irp)
     return irp->MinorFunction == IRP_MN_START_DEVICE ? 0x103 : STATUS_UNSUCCESSFUL;
 }
 
+#ifdef WK_AVS_QEMU_KS_START
+static int ksLockCalls;
+
+static VOID __stdcall fakeKsLock(PVOID device)
+{
+    CHECK(device == &nativeDevice);
+    ++ksLockCalls;
+}
+
+static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descriptor,
+    PWSTR reference, PVOID security, ULONG flags, WK120_KS_FACTORY_POWER sleep,
+    WK120_KS_FACTORY_POWER wake, PVOID *factory)
+{
+    CHECK(device == &nativeDevice && descriptor == &nativeIrp && reference == imageName);
+    CHECK(security == &object && flags == 9 && !sleep && !wake);
+    *factory = device;
+    return STATUS_UNSUCCESSFUL;
+}
+
+static void nativeKsTraceCases(void)
+{
+    WK120_KS_DEVICE_LOCK lock;
+    WK120_KS_FACTORY create;
+    PVOID factory = NULL;
+    lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsAcquireDevice", (PVOID)fakeKsLock);
+    CHECK(lock == Wk120TraceAcquire);
+    lock(&nativeDevice);
+    lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", (PVOID)fakeKsLock);
+    CHECK(lock == Wk120TraceRelease);
+    lock(&nativeDevice);
+    CHECK(ksLockCalls == 2);
+    create = (WK120_KS_FACTORY)Wk120NativeKsAddress("KS.SYS", "KsCreateFilterFactory", (PVOID)fakeKsFactory);
+    CHECK(create == Wk120TraceFactory);
+    CHECK(create(&nativeDevice, &nativeIrp, imageName, &object, 9, NULL, NULL, &factory) == STATUS_UNSUCCESSFUL);
+    CHECK(factory == &nativeDevice);
+    CHECK(Wk120NativeKsAddress("hal.dll", "KsAcquireDevice", (PVOID)fakeKsLock) == (PVOID)fakeKsLock);
+    CHECK(!Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", NULL));
+}
+#endif
+
 static void nativePnpCases(void)
 {
     fresh();
@@ -929,6 +969,9 @@ int main(void)
 #endif
 #ifdef WKW120_9X
     nativePnpCases();
+#ifdef WK_AVS_QEMU_KS_START
+    nativeKsTraceCases();
+#endif
     CHECK(activeLeases == 0);
 #endif
     CHECK(allocations == 0);

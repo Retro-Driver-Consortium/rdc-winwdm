@@ -1647,6 +1647,11 @@ NTSTATUS NTAPI WkW120Initialize(void)
         WkW120InitAvsRoutines(systemLookup);
         WkW120ReadProductSuite();
     }
+#ifdef WK_AVS_QEMU_MAP98
+    /* Qualification only: record 0050 keeps private 98-family user
+     * capture off until the failure behavior of this mapper is read. */
+    else WkW120AvsMapAddress = (PVOID)W120_MmMapLockedPagesSpecifyCache;
+#endif
     WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
     WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);

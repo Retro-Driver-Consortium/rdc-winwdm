@@ -106,6 +106,8 @@ def win9x_registry():
 def guest_batch(system):
     nt = system == "w2k"
     client = r"C:\AVSTEST.EXE"
+    # Let Me's camera installation enter PnP before the first SetupAPI query.
+    settle = " /settle" if system == "me" else ""
     lines = [r"echo checking staged files>A:\PREP.RUN"]
     for path in driver_files(system) + (r"C:\AVSTEST.EXE", r"C:\AVSUVC.INF"):
         lines.append(rf"if not exist {path} goto badprep")
@@ -123,7 +125,7 @@ def guest_batch(system):
         r"echo PASS>A:\PREP.OK",
         r"if exist A:\SMOKE.IN goto end",
         r"echo waiting for capture interface>A:\READ.RUN",
-        client + r" /wait-interface present >A:\WAIT.TXT",
+        client + rf" /wait-interface present{settle} >A:\WAIT.TXT",
         r"if errorlevel 1 goto nointerface",
         client + r" /native-status >A:\DEVICE.TXT",
         r"echo reading frames>>A:\READ.RUN",
@@ -788,6 +790,7 @@ def selftest():
             assert r"C:\WINDOWS\SYSTEM32\DRIVERS\USBVIDEO.SYS" in driver_files(system)
             assert r"C:\WINDOWS\SYSTEM\USBVIDEO.SYS" in driver_files(system)
         assert b"/native-status >A:\\DEVICE.TXT" in commands
+        assert (b"/wait-interface present /settle" in commands) == (system == "me")
     ini = b"[boot]\r\nshell=Explorer.exe\r\n[386Enh]\r\n[drivers]\r\n"
     assert win9x_system_ini(ini) == ini.replace(b"[386Enh]\r\n", crlf(["[386Enh]", "device=" + VXD_PATH]))
     client = "\n".join(["video 160 x -120 bits 16 compression 32595559 sample 38400 image 38400",

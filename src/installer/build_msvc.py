@@ -877,7 +877,7 @@ class Build:
         # set), so without nt_legacy.h, whose stdcall KeAcquireSpinLock the
         # common set does not have.
         ntddk_fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h')]
-        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt()),
+        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt(self.avstream_trace())),
                 self.cc('W120/wkw120opt', 'kernel/wkw120opt.c', self.nt()),
                 self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
                 self.cc('W120/wkw120tab', 'build/W120/wkw120tab.c', self.nt()),
@@ -1067,6 +1067,10 @@ class Build:
             flags.append('-DWK_AVS_QEMU_UHCI')
         if os.environ.get('WK_AVS_QEMU_WPP') == '1':
             flags.append('-DWK_AVS_QEMU_WPP')
+        if os.environ.get('WK_AVS_QEMU_MAP98') == '1':
+            flags.append('-DWK_AVS_QEMU_MAP98')
+        if os.environ.get('WK_AVS_QEMU_KS_START') == '1':
+            flags.append('-DWK_AVS_QEMU_KS_START')
         return flags
 
     def group_w120stub(self):

@@ -232,6 +232,44 @@ START stall. It leaves the system's WMI service running and adds no
 system exports. The rig waits for a complete floppy marker before
 advancing, including when FAT publishes the file before its contents.
 
+The tenth QEMU readings reached these points:
+
+| Guest | Last startup step and first capture failure |
+|---|---|
+| Windows 2000 RTM | `AVStream: IoRegisterDeviceInterface NTSTATUS=0x00000000` and `AVStream: IoSetDeviceInterfaceState NTSTATUS=0x00000000` for capture and video, followed by `AVStream: StartDevice completed NTSTATUS=0x00000000`. SetupAPI records `Device install finished successfully` and the capture and video interfaces have `flags 00000001`. The simulator committed the format and emitted frames. The floppy's data sectors contain `allocator framing items 1 extent 38400 queue 2` and `FAIL submit read error 1784`, although the directory entry for CAPTURE.TXT did not preserve the output. |
+| Windows 98 Second Edition | `AVStream: IoRegisterDeviceInterface NTSTATUS=0x00000000` and `AVStream: IoSetDeviceInterfaceState NTSTATUS=0x00000000` for capture and video, followed by `AVStream: StartDevice completed NTSTATUS=0x00000000`. CONFIGMG reports `result 0 status 19886ace problem 0`. CAPTURE.TXT reports `FAIL pin property 1 on pin 0 error 50 bytes 0`. The simulator never left streaming alternate 0. |
+| Windows Millennium Edition | `WKW120: native AddDevice NTSTATUS=0x00000000`, `WKW120: native START dispatch entered`, and finally `WKW120: UHCI fixture extended native USBDI V0`. SetupAPI records `Interfaces installed.` and SETUPLOG.TXT still lists the camera under `[Not configured]`. The simulator records configuration 1, alternate 0 and the brightness-control requests. No native START return or driver-side interface registration or enable was observed. |
+
+The eleventh rig gives the native UVC client the x86
+`KSSTREAM_HEADER` followed by `KS_FRAME_INFO`, as STRMTEST does using
+Windows 2000 DDK `inc/ksmedia.h`. It checks the returned byte count
+against the size submitted. The private provider traces the minimum
+header size if a request is too short. The client flushes its disk log
+before streaming and before tearing down a failed capture and attempts
+the normal STOP transitions after a read failure from RUN. Error 1784
+alone does not identify the exact failing buffer check.
+
+The private 98-family provider's pin property requests have no native
+`MmMapLockedPagesSpecifyCache` address and return `STATUS_NOT_SUPPORTED`
+when capturing their user buffers. The `WK_AVS_QEMU_MAP98=1` qualification
+build supplies the existing 98-family mapper from record 0041, section
+4.7 to the private provider's guarded capture path. The host fixture
+checks which mapper is selected and exercises the mapping flag and
+failure cleanup. A guest reading that forces the native mapping to
+fail is still owed.
+
+For the Me START stall, the `WK_AVS_QEMU_KS_START=1` build brackets
+`KsAcquireDevice`, `KsReleaseDevice` and `KsCreateFilterFactory` at the
+adopted driver's imports and calls the same resolved native routines.
+The XP DDK `inc/crt/ks.h` declares these calls. The Me KS image in
+[step 6](avstream-step-6.md#media-and-provider-selection) holds its device
+mutex across the minidriver START callback (RVA `0xf336`). Its lock
+entry at RVA `0xfd10` calls `ExAcquireFastMutexUnsafe`. The tenth trace
+cannot establish whether the minidriver attempted that acquisition or
+reached factory creation, so the retry records both boundaries. Me's
+batch also waits 20 seconds before its first SetupAPI scan, which
+can block while installation is in progress.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

@@ -360,6 +360,61 @@ typedef struct {
 } WK120_AVS_BIND;
 
 #ifdef WKW120_9X
+#ifdef WK_AVS_QEMU_KS_START
+/* XP DDK inc/crt/ks.h: these APIs take native KS objects. The
+ * wrapper only brackets the calls and preserves every argument. The
+ * native provider is kept loaded by the adopted image's detector leases. */
+typedef VOID (__stdcall *WK120_KS_DEVICE_LOCK)(PVOID);
+typedef VOID (__stdcall *WK120_KS_FACTORY_POWER)(PVOID, ULONG);
+typedef NTSTATUS (__stdcall *WK120_KS_FACTORY)(PDEVICE_OBJECT, const VOID *, PWSTR,
+    PVOID, ULONG, WK120_KS_FACTORY_POWER, WK120_KS_FACTORY_POWER, PVOID *);
+static WK120_KS_DEVICE_LOCK Wk120NativeAcquire, Wk120NativeRelease;
+static WK120_KS_FACTORY Wk120NativeFactory;
+
+static VOID __stdcall Wk120TraceAcquire(PVOID device)
+{
+    WkAvsTrace("WKW120: native KsAcquireDevice entered\r\n");
+    Wk120NativeAcquire(device);
+    WkAvsTrace("WKW120: native KsAcquireDevice returned\r\n");
+}
+
+static VOID __stdcall Wk120TraceRelease(PVOID device)
+{
+    WkAvsTrace("WKW120: native KsReleaseDevice entered\r\n");
+    Wk120NativeRelease(device);
+    WkAvsTrace("WKW120: native KsReleaseDevice returned\r\n");
+}
+
+static NTSTATUS __stdcall Wk120TraceFactory(PDEVICE_OBJECT device, const VOID *descriptor,
+    PWSTR reference, PVOID security, ULONG flags, WK120_KS_FACTORY_POWER sleep,
+    WK120_KS_FACTORY_POWER wake, PVOID *factory)
+{
+    NTSTATUS status;
+    WkAvsTrace("WKW120: native KsCreateFilterFactory entered\r\n");
+    status = Wk120NativeFactory(device, descriptor, reference, security, flags, sleep, wake, factory);
+    WkAvsTraceValue("WKW120: native KsCreateFilterFactory NTSTATUS=0x", status);
+    return status;
+}
+
+static PVOID Wk120NativeKsAddress(const char *module, const char *name, PVOID address)
+{
+    if (!address || !equal(module, "ks.sys", 1)) return address;
+    if (equal(name, "KsAcquireDevice", 0)) {
+        Wk120NativeAcquire = (WK120_KS_DEVICE_LOCK)address;
+        return (PVOID)Wk120TraceAcquire;
+    }
+    if (equal(name, "KsReleaseDevice", 0)) {
+        Wk120NativeRelease = (WK120_KS_DEVICE_LOCK)address;
+        return (PVOID)Wk120TraceRelease;
+    }
+    if (equal(name, "KsCreateFilterFactory", 0)) {
+        Wk120NativeFactory = (WK120_KS_FACTORY)address;
+        return (PVOID)Wk120TraceFactory;
+    }
+    return address;
+}
+#endif
+
 static PVOID native9x(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WK120_AVS_BIND *bind = context;
@@ -367,6 +422,9 @@ static PVOID native9x(PVOID context, const char *module, const char *name, unsig
     (void)ordinal;
     if (name && bind->State->api->Resolve(module, name, bind->State->leases, &address) < 0)
         bind->Indeterminate = 1;
+#ifdef WK_AVS_QEMU_KS_START
+    address = Wk120NativeKsAddress(module, name, address);
+#endif
 #ifdef WK_AVS_QEMU_UHCI
     if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
         PVOID shim = bind->State->api->PrivateKs("WkAvsUhciCall");

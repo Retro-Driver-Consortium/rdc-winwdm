@@ -1669,6 +1669,23 @@ static VOID captureTransport(VOID)
     }
 
     captureState(&pin, KSSTATE_PAUSE);
+    {
+        struct { KSSTREAM_HEADER Header; UCHAR FrameInfo[64]; } extended;
+        PKSPIN live = pin.FsContext;
+        memset(&extended, 0, sizeof(extended));
+        extended.Header = sample[0];
+        extended.Header.Size = sizeof(extended);
+        live->StreamHeaderSize = sizeof(extended);
+        expect(streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+        assert(!K_MdlLive());
+        first = streamIo(&pin, FALSE, &extended, sizeof(extended), UserMode);
+        assert(!first->Completed && K_MdlLocked() == 2);
+        IoCancelIrp(first);
+        K_Settle();
+        expect(first, STATUS_CANCELLED, 0);
+        assert(!K_MdlLive());
+        live->StreamHeaderSize = sizeof(KSSTREAM_HEADER);
+    }
     first = streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode);
     second = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[1], sizeof(sample[1]), NULL, 0, UserMode);
     assert(!first->Completed && !second->Completed);

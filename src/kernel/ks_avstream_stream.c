@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "ks_avstream_private.h"
+#include "ks_avstream_trace.h"
 
 #define AVS_STREAM_HEADERS 0x10000UL
 #define AVS_STREAM_FRAMES 64
@@ -277,7 +278,12 @@ static NTSTATUS captureFrames(AVS_REQUEST *request, PVOID headerArray, ULONG byt
         if (bytes - offset < sizeof(h) || stream->Count == stream->Capacity)
             return STATUS_INVALID_BUFFER_SIZE;
         RtlCopyMemory(&h, (PUCHAR)request->Input + offset, sizeof(h));
-        if (h.Size < sizeof(h) || h.Size < pin->Public.Pin.StreamHeaderSize || h.Size > bytes - offset ||
+        if (h.Size < pin->Public.Pin.StreamHeaderSize) {
+            WkAvsTraceValue("AVStream: rejected stream header size=0x", h.Size);
+            WkAvsTraceValue("AVStream: required stream header size=0x", pin->Public.Pin.StreamHeaderSize);
+            return STATUS_INVALID_BUFFER_SIZE;
+        }
+        if (h.Size < sizeof(h) || h.Size > bytes - offset ||
             h.DataUsed > h.FrameExtent || h.FrameExtent > AVS_STREAM_BYTES - stream->Bytes)
             return STATUS_INVALID_BUFFER_SIZE;
         if (h.OptionsFlags & KSSTREAM_HEADER_OPTIONSF_LOOPEDDATA) return STATUS_NOT_SUPPORTED;
@@ -383,6 +389,7 @@ NTSTATUS WkAvsStreamIo(AVS_OBJECT *pin, PIRP irp, BOOLEAN write)
     status = captureFrames(request, headers, bytes);
     WkAvsUnlock(&pin->Filter->Control);
     if (!NT_SUCCESS(status)) return WkAvsReturnRequest(request, status);
+    WkAvsTraceValue("AVStream: captured stream header bytes=0x", bytes);
     request->Cancel = cancelStream;
     if (!WkAvsAdmit(request)) return WkAvsReturnRequest(request, STATUS_DELETE_PENDING);
     request->Finish = finishStream;
