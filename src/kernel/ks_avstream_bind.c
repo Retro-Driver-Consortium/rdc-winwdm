@@ -7,7 +7,9 @@ static const struct {
     const char *Name;
     unsigned Step;
 } deferred[] = {
-#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) { #name, step },
+#define WK_AVS_DEFERRED_2(name)
+#define WK_AVS_DEFERRED_3(name) { #name, 3 },
+#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) WK_AVS_DEFERRED_##step(name)
 #include "ks_avstream_exports.inc"
 #undef WK_AVS_EXPORT
 };

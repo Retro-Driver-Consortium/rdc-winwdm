@@ -1,6 +1,7 @@
 /* Export tables for the KS.SYS and USBD.SYS names the host provides. */
 #include "host.h"
 #include <ks.h>
+#include "../kernel/ks_avstream.h"
 #ifdef _MSC_VER
 /* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
 #include <usbdi.h>
@@ -24,10 +25,19 @@ NTSTATUS NTAPI KsPinDataIntersection(PIRP, PKSP_PIN, PVOID, ULONG, const KSPIN_D
 NTSTATUS NTAPI KsPinPropertyHandler(PIRP, PKSPROPERTY, PVOID, ULONG, const KSPIN_DESCRIPTOR *);
 NTSTATUS NTAPI KsTopologyPropertyHandler(PIRP, PKSPROPERTY, PVOID, const KSTOPOLOGY *);
 
+VOID NTAPI KsCompletePendingRequest(PIRP);
+
 #define E(name) { #name, (PVOID)name }
 const WH_EXPORT WhKsExports[] = {
     E(KsCreatePin), E(KsValidateConnectRequest), E(KsPinDataIntersection), E(KsPinPropertyHandler),
-    E(KsTopologyPropertyHandler),
+    E(KsTopologyPropertyHandler), E(KsCompletePendingRequest),
+#define WK_AVS_HOST_2(name) { #name, (PVOID)name },
+#define WK_AVS_HOST_3(name)
+#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) WK_AVS_HOST_##step(name)
+#include "../kernel/ks_avstream_exports.inc"
+#undef WK_AVS_EXPORT
+#undef WK_AVS_HOST_3
+#undef WK_AVS_HOST_2
     { NULL, NULL }
 };
 

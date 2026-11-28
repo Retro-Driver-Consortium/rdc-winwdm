@@ -1,0 +1,338 @@
+/* AVStream callback completion and METHOD_NEITHER capture (record 0050).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "ks_avstream_private.h"
+
+NTSTATUS WkAvsComplete(PIRP irp, NTSTATUS status)
+{
+    irp->IoStatus.Status = status;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static VOID unmap(PMDL mdl, PVOID mapped)
+{
+    if (!mdl) return;
+    if (mapped) MmUnmapLockedPages(mapped, mdl);
+    if (mdl->MdlFlags & MDL_PAGES_LOCKED) MmUnlockPages(mdl);
+    IoFreeMdl(mdl);
+}
+
+static NTSTATUS map(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
+                    PMDL *mdl, PVOID *mapped, PVOID *result)
+{
+#ifndef WK_AVS_EARLY_NT
+    PMDL pages;
+    PVOID va;
+#endif
+    if (!address || (ULONG_PTR)address > ~(ULONG_PTR)0 - length) return STATUS_INVALID_USER_BUFFER;
+    *result = address;
+    if (mode == KernelMode) return STATUS_SUCCESS;
+#ifdef WK_AVS_EARLY_NT
+    return STATUS_INVALID_USER_BUFFER;
+#else
+    if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    pages = IoAllocateMdl(address, length, FALSE, FALSE, NULL);
+    if (!pages) return STATUS_INSUFFICIENT_RESOURCES;
+    AvsProbePages(pages, mode, operation);
+    if (!(pages->MdlFlags & MDL_PAGES_LOCKED)) {
+        IoFreeMdl(pages);
+        return STATUS_INVALID_USER_BUFFER;
+    }
+    va = MmMapLockedPages(pages, KernelMode);
+    if (!va) {
+        unmap(pages, NULL);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    *mdl = pages;
+    *mapped = va;
+    /* Early NT maps the page base. Later kernels can include ByteOffset. */
+    *result = (PUCHAR)((ULONG_PTR)va & ~(ULONG_PTR)(PAGE_SIZE - 1)) + pages->ByteOffset;
+    return STATUS_SUCCESS;
+#endif
+}
+
+NTSTATUS WkAvsCapture(AVS_REQUEST *request)
+{
+    PIRP irp = request->Outer;
+    PIO_STACK_LOCATION outer = IoGetCurrentIrpStackLocation(irp);
+    PIO_STACK_LOCATION inner = IoGetCurrentIrpStackLocation(request->Inner);
+    ULONG input, output;
+    NTSTATUS status;
+    if (outer->MajorFunction != IRP_MJ_DEVICE_CONTROL) return STATUS_INVALID_DEVICE_REQUEST;
+    input = outer->Parameters.DeviceIoControl.InputBufferLength;
+    output = outer->Parameters.DeviceIoControl.OutputBufferLength;
+    if (input > AVS_MAX_BUFFER || output > AVS_MAX_BUFFER) return STATUS_INVALID_BUFFER_SIZE;
+    if (input) {
+        PMDL mdl = NULL;
+        PVOID mapped = NULL, address;
+        request->Input = WkAvsAlloc(input);
+        if (!request->Input) return STATUS_INSUFFICIENT_RESOURCES;
+        status = map(outer->Parameters.DeviceIoControl.Type3InputBuffer, input, irp->RequestorMode,
+                     IoReadAccess, &mdl, &mapped, &address);
+        if (!NT_SUCCESS(status)) return status;
+        RtlCopyMemory(request->Input, address, input);
+        unmap(mdl, mapped);
+    }
+    if (output) {
+        ULONG code = outer->Parameters.DeviceIoControl.IoControlCode;
+        BOOLEAN readOnly = code == IOCTL_KS_ENABLE_EVENT || code == IOCTL_KS_DISABLE_EVENT;
+        if (code == IOCTL_KS_PROPERTY && input >= sizeof(KSPROPERTY)) {
+            PKSPROPERTY property = request->Input;
+            readOnly = (property->Flags & KSPROPERTY_TYPE_SET) != 0;
+        }
+        request->Output = WkAvsAlloc(output);
+        if (!request->Output) return STATUS_INSUFFICIENT_RESOURCES;
+        status = map(irp->UserBuffer, output, irp->RequestorMode, readOnly ? IoReadAccess : IoModifyAccess,
+                     &request->OutMdl, &request->OutMap, &request->OutAddress);
+        if (!NT_SUCCESS(status)) return status;
+        RtlCopyMemory(request->Output, request->OutAddress, output);
+        request->OutLength = output;
+        if (readOnly) request->OutAddress = NULL;
+    }
+    inner->Parameters.DeviceIoControl.Type3InputBuffer = request->Input;
+    request->Inner->UserBuffer = request->Output;
+    request->Inner->AssociatedIrp.SystemBuffer = request->Output;
+    return STATUS_SUCCESS;
+}
+
+AVS_REQUEST *WkAvsAllocateRequest(VOID)
+{
+    AVS_REQUEST *request = WkAvsAlloc(sizeof(*request));
+    if (!request) return NULL;
+    request->Inner = IoAllocateIrp(1, FALSE);
+    if (!request->Inner) { WkAvsFree(request); return NULL; }
+    KeInitializeSpinLock(&request->Lock);
+    return request;
+}
+
+VOID WkAvsFreeRequest(AVS_REQUEST *request)
+{
+    if (!request) return;
+    unmap(request->OutMdl, request->OutMap);
+    WkAvsFree(request->Output);
+    WkAvsFree(request->Input);
+    IoFreeIrp(request->Inner);
+    WkAvsFree(request);
+}
+
+static VOID disarmCancel(AVS_REQUEST *request)
+{
+    KIRQL old;
+    if (!request->CancelArmed) return;
+    IoAcquireCancelSpinLock(&old);
+    IoSetCancelRoutine(request->Outer, NULL);
+    request->Outer->Tail.Overlay.DriverContext[0] = NULL;
+    IoReleaseCancelSpinLock(old);
+}
+
+static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
+{
+    PIRP outer = request->Outer;
+    AVS_OBJECT *object = request->Object;
+    disarmCancel(request);
+    if (request->Finish) status = request->Finish(request, status);
+    if (status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
+    WkAvsFreeRequest(request);
+    WkAvsDereference(object);
+    return status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
+}
+
+static VOID NTAPI finishWork(PVOID context)
+{
+    AVS_REQUEST *request = context;
+    finish(request, request->Inner->IoStatus.Status);
+}
+
+/* Completion and dispatch can cross at DISPATCH_LEVEL, including completion
+ * before the handler has returned STATUS_PENDING. The worker takes over only
+ * after the handler has returned and cancellation has left the child IRP. */
+static BOOLEAN ready(AVS_REQUEST *request)
+{
+    if (!request->Returned || !request->Completed || request->CancelRunning ||
+        request->WorkQueued) return FALSE;
+    request->WorkQueued = TRUE;
+    return TRUE;
+}
+
+static NTSTATUS NTAPI innerDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    AVS_REQUEST *request = context;
+    BOOLEAN queue;
+    KIRQL old;
+    (void)device;
+    (void)irp;
+    KeAcquireSpinLock(&request->Lock, &old);
+    request->Completed = TRUE;
+    queue = ready(request);
+    KeReleaseSpinLock(&request->Lock, old);
+    if (queue) ExQueueWorkItem(&request->Work, DelayedWorkQueue);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+VOID WkAvsBindRequest(AVS_REQUEST *request, AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+{
+    PIRP inner = request->Inner;
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(inner);
+    *next = *IoGetCurrentIrpStackLocation(irp);
+    next->Control = 0;
+    IoSetCompletionRoutine(inner, innerDone, request, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(inner);
+    inner->RequestorMode = irp->RequestorMode;
+    inner->Tail.Overlay.Thread = irp->Tail.Overlay.Thread;
+    inner->Tail.Overlay.OriginalFileObject = next->FileObject;
+    inner->IoStatus.Status = STATUS_SUCCESS;
+    request->Object = object;
+    request->Outer = irp;
+    request->File = next->FileObject;
+    request->Finish = done;
+    ExInitializeWorkItem(&request->Work, finishWork, request);
+    WkAvsReference(object);
+}
+
+AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+{
+    AVS_REQUEST *request = WkAvsAllocateRequest();
+    if (request) WkAvsBindRequest(request, object, irp, done);
+    return request;
+}
+
+AVS_REQUEST *WkAvsRequestFromIrp(PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    return irp->CurrentLocation <= irp->StackCount && stack->CompletionRoutine == innerDone ?
+           stack->Context : NULL;
+}
+
+VOID NTAPI KsCompletePendingRequest(PIRP irp)
+{
+    if (irp && WkAvsRequestFromIrp(irp)) IoCompleteRequest(irp, IO_NO_INCREMENT);
+}
+
+NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
+{
+    KIRQL old;
+    BOOLEAN queue = FALSE, asynchronous;
+    KeAcquireSpinLock(&request->Lock, &old);
+    asynchronous = status == STATUS_PENDING || request->CancelRunning;
+    if (asynchronous) {
+        IoMarkIrpPending(request->Outer);
+        if (status != STATUS_PENDING && !request->Completed) {
+            request->Inner->IoStatus.Status = status;
+            request->Completed = TRUE;
+        }
+        request->Returned = TRUE;
+        queue = ready(request);
+    } else {
+        if (request->Completed) status = request->Inner->IoStatus.Status;
+        request->Completed = TRUE;
+        request->WorkQueued = TRUE;
+    }
+    KeReleaseSpinLock(&request->Lock, old);
+    if (!asynchronous) return finish(request, status);
+    if (queue) ExQueueWorkItem(&request->Work, DelayedWorkQueue);
+    return STATUS_PENDING;
+}
+
+BOOLEAN WkAvsAdmit(AVS_REQUEST *request)
+{
+    AVS_OBJECT *object = request->Object;
+    BOOLEAN admit;
+    WkAvsLock(&object->Device->Control);
+    WkAvsLock(&object->Filter->Control);
+    admit = !object->Cleaning && !object->Device->Removing && object->Device->Public.Device.Started;
+    if (admit) {
+        if (!object->Active++) KeResetEvent(&object->Idle);
+        InsertTailList(&object->Requests, &request->Link);
+    }
+    WkAvsUnlock(&object->Filter->Control);
+    WkAvsUnlock(&object->Device->Control);
+    return admit;
+}
+
+NTSTATUS WkAvsFinishControl(AVS_REQUEST *request, NTSTATUS status)
+{
+    AVS_OBJECT *object = request->Object;
+    ULONG_PTR bytes = request->Inner->IoStatus.Information;
+    if (request->Registration) status = WkAvsFinishEvent(request, status);
+    if (request->OutAddress && NT_SUCCESS(status)) {
+        if (bytes > request->OutLength) {
+            status = STATUS_INVALID_BUFFER_SIZE;
+            request->Inner->IoStatus.Information = 0;
+        } else if (bytes) RtlCopyMemory(request->OutAddress, request->Output, bytes);
+    }
+    WkAvsLock(&object->Filter->Control);
+    RemoveEntryList(&request->Link);
+    if (!--object->Active) {
+        KeSetEvent(&object->Idle, IO_NO_INCREMENT, FALSE);
+        WkAvsScheduleClose(object);
+    }
+    WkAvsUnlock(&object->Filter->Control);
+    return status;
+}
+
+static VOID cancelInner(AVS_REQUEST *request)
+{
+    BOOLEAN queue;
+    KIRQL old;
+    IoCancelIrp(request->Inner);
+    KeAcquireSpinLock(&request->Lock, &old);
+    request->CancelRunning = FALSE;
+    queue = ready(request);
+    KeReleaseSpinLock(&request->Lock, old);
+    if (queue) ExQueueWorkItem(&request->Work, DelayedWorkQueue);
+}
+
+static BOOLEAN claimCancel(AVS_REQUEST *request)
+{
+    KIRQL old;
+    BOOLEAN taken = FALSE;
+    KeAcquireSpinLock(&request->Lock, &old);
+    if (!request->CancelSent && !request->Completed)
+        taken = request->CancelSent = request->CancelRunning = TRUE;
+    KeReleaseSpinLock(&request->Lock, old);
+    return taken;
+}
+
+static VOID NTAPI cancelOuter(PDEVICE_OBJECT device, PIRP irp)
+{
+    AVS_REQUEST *request = irp->Tail.Overlay.DriverContext[0];
+    BOOLEAN taken = claimCancel(request);
+    (void)device;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    if (taken) cancelInner(request);
+}
+
+BOOLEAN WkAvsArmCancel(AVS_REQUEST *request)
+{
+    PIRP irp = request->Outer;
+    KIRQL old;
+    BOOLEAN cancelled;
+    IoAcquireCancelSpinLock(&old);
+    cancelled = irp->Cancel;
+    if (!cancelled) {
+        irp->Tail.Overlay.DriverContext[0] = request;
+        IoSetCancelRoutine(irp, cancelOuter);
+        request->CancelArmed = TRUE;
+    }
+    IoReleaseCancelSpinLock(old);
+    return !cancelled;
+}
+
+VOID WkAvsCancelRequests(AVS_OBJECT *object)
+{
+    for (;;) {
+        AVS_REQUEST *request = NULL;
+        PLIST_ENTRY link;
+        WkAvsLock(&object->Filter->Control);
+        for (link = object->Requests.Flink; link != &object->Requests; link = link->Flink) {
+            AVS_REQUEST *candidate = CONTAINING_RECORD(link, AVS_REQUEST, Link);
+            if (claimCancel(candidate)) { request = candidate; break; }
+        }
+        WkAvsUnlock(&object->Filter->Control);
+        if (!request) return;
+        cancelInner(request);
+    }
+}

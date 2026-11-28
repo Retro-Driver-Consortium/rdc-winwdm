@@ -2,6 +2,9 @@
  * aliases select fastcall entry points which the early kernels do not export. */
 #ifndef WK_NT_LEGACY_H
 #define WK_NT_LEGACY_H
+#ifdef WK_AVS_TEST
+#include <ntddk.h>
+#else
 #ifdef _MSC_VER
 /* The Windows 2000 DDK has no ntifs.h; the one name used from it is
  * declared below (design record 0028, section 6). */
@@ -24,4 +27,5 @@ NTHALAPI VOID NTAPI KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL oldIrql);
 NTKERNELAPI LONG_PTR NTAPI ObDereferenceObject(PVOID object);
 NTSYSAPI NTSTATUS NTAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, PLARGE_INTEGER timeout);
 #define IoSetCancelRoutine(irp,routine) ((PDRIVER_CANCEL)WK_XCHG_PTR(&(irp)->CancelRoutine,(routine)))
+#endif
 #endif

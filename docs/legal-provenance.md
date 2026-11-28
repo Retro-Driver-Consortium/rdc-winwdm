@@ -138,6 +138,15 @@ The kit's source and archive hashes are in [the reference list](references/READM
 | `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
 | `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
 
+The AVStream factory cache writes version 2 "FilterData" for use with the
+Windows SDK's filter mapper contract. [IAMFilterData::CreateFilterData](https://learn.microsoft.com/en-us/windows/win32/api/fil_data/nf-fil_data-iamfilterdata-createfilterdata).
+The byte layout and relative offsets were checked against Wine, repository
+https://github.com/wine-mirror/wine, commit
+`6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987`,
+`dlls/quartz/filtermapper.c`, SHA-256
+`44abdf4d7ea2597d9044a38b54873131637e9be803e83ddcc9853e0ca5e7edb7`.
+The read supplied the record field order, signatures and offsets.
+
 ## The supplicant
 
 Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18).
