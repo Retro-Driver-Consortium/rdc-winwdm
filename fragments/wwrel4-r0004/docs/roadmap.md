@@ -1,0 +1,2 @@
+<!-- note to task 3.2-R -->
+  For design record 0004, section 3.9.1, single Windows 95 OSR2 QEMU serial runs read native removal and same-ID replug with zero forced delay and with the native slot held before submission. The Windows 98 Second Edition and Me WINWDM CONFIGMG readings remain owed: CONFIGMG reported DN_DRIVER_LOADED on the xHCI devnode before WINWDM could start it. The Windows 95 retail run and the remaining timing and restart cases are listed in [VMM stage 2, section 5](testing/vmm-stage-2.md#5-removal-after-the-scheduler-pass).
