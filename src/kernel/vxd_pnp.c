@@ -4,7 +4,7 @@
  * CONFIGMG gives WINWDM.386 the devnodes whose DevLoader is *WDMKIT
  * (PNP_NEW_DEVNODE); WINWDM.386 registers itself as their driver, so that
  * Windows 95 hands the device to nothing else, and starts the WDM driver
- * named by NTMPDriver on a PDO of its own. Everything that sends IRPs runs
+ * stack on its PDO (records 0004 and 0051). Everything that sends IRPs runs
  * in one WINWDM thread, the PnP thread; CONFIGMG's callbacks only queue
  * work for it, since they may not wait.
  *
@@ -21,6 +21,7 @@
 #include "vxd_plat31.h"
 
 #define WK_REG_SZ 1
+#define WK_REG_BINARY 3
 #define WK_NAME_CHARS 64
 
 extern PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG registers);
@@ -45,7 +46,6 @@ typedef struct _WK_IMAGE {
     PDRIVER_OBJECT Driver;
     UNICODE_STRING RegistryPath;
     NTSTATUS EntryStatus;
-    ULONG Devices;
 } WK_IMAGE;
 
 typedef struct _WK_NODE {
@@ -58,9 +58,9 @@ typedef struct _WK_NODE {
     BOOLEAN StartPending;
     BOOLEAN Enumerator;
     BOOLEAN Added;                     /* AddDevice done: the stack exists */
+    BOOLEAN Filtered;                  /* at least one filter was called */
     BOOLEAN QueryStop, QueryRemove;    /* a query the stack agreed to is outstanding */
     UCHAR State;
-    WK_IMAGE *Image;
     char Driver[WK_NAME_CHARS];
     char DeviceId[200];
     WK_CMCONFIG Config;
@@ -410,7 +410,7 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
-static WK_IMAGE *loadImage(WK_NODE *node)
+static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
 {
     static const char *folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
     WK_IMAGE *image;
@@ -422,16 +422,16 @@ static WK_IMAGE *loadImage(WK_NODE *node)
     PVOID entry = NULL;
     NTSTATUS status;
     for (image = images; image; image = image->Next)
-        if (same(image->File, node->Driver)) return image;
+        if (same(image->File, fileName)) return image;
     for (f = 0; f < 2 && !file; ++f) {
         path[0] = 0;
         append(path, sizeof(path), WkWindowsDirectory());
         append(path, sizeof(path), folders[f]);
-        append(path, sizeof(path), node->Driver);
+        append(path, sizeof(path), fileName);
         file = WkImageFileOpen(path);
     }
     if (!file) {
-        plog("%s not found under SYSTEM32\\DRIVERS or SYSTEM", node->Driver);
+        plog("%s not found under SYSTEM32\\DRIVERS or SYSTEM", fileName);
         return NULL;
     }
     plog("loading %s", path);
@@ -444,7 +444,7 @@ static WK_IMAGE *loadImage(WK_NODE *node)
     }
     WkImageFileClose(file);
     if (!bytes || done != size) {
-        plog("%s: read %lu of %lu bytes", node->Driver, done, size);
+        plog("%s: read %lu of %lu bytes", fileName, done, size);
         WkPoolFree(bytes);
         return NULL;
     }
@@ -453,13 +453,13 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         WkPoolFree(bytes);
         return NULL;
     }
-    copy(image->File, node->Driver, length(node->Driver) + 1);
+    copy(image->File, fileName, length(fileName) + 1);
     status = WkLoaderMap(bytes, size, &image->Base, &image->Pages, &image->Size, &entry,
         &imports, &missing, noteMissing, NULL);
     exceptions = WkSehScan(bytes, size, &where);
     WkPoolFree(bytes);
     plog("%s: map status %08lx, %lu bytes at %p, %lu imports, %lu missing",
-        node->Driver, status, image->Size, image->Base, imports, missing);
+        fileName, status, image->Size, image->Base, imports, missing);
     image->Next = images;
     images = image;
     /* With the check narrowed (record 0007, section 4, step 8): an image is
@@ -469,11 +469,11 @@ static WK_IMAGE *loadImage(WK_NODE *node)
      * refused. */
     if (NT_SUCCESS(status) && !missing && WkSehNarrowed()) {
         if (!WkSehIsCovered(image->Pages)) {
-            plog("%s: not run: its range of structured exceptions is not installed", node->Driver);
+            plog("%s: not run: its range of structured exceptions is not installed", fileName);
             return refuse(image, STATUS_NOT_SUPPORTED);
         }
         if (exceptions == WK_SEH_STORES || exceptions == WK_SEH_TABLE) {
-            plog("%s: %s at %08lx; run, the chain of structured exceptions serves it", node->Driver,
+            plog("%s: %s at %08lx; run, the chain of structured exceptions serves it", fileName,
                 exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
                 : "uses structured exceptions, a table of handlers", where);
             exceptions = WK_SEH_NONE;
@@ -484,7 +484,7 @@ static WK_IMAGE *loadImage(WK_NODE *node)
      * 0007, section 3). With the check narrowed only an image the check
      * cannot look through reaches here, and is refused whatever its key says. */
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE && WkSehNarrowed()) {
-        plog("%s: cannot be looked through for structured exceptions at %08lx; not loaded", node->Driver, where);
+        plog("%s: cannot be looked through for structured exceptions at %08lx; not loaded", fileName, where);
         return refuse(image, STATUS_NOT_SUPPORTED);
     }
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
@@ -492,7 +492,7 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         unsigned long bytesRead = sizeof(allow);
         BOOLEAN allowed = WkTree->ReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
             WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
-        plog("%s: %s at %08lx; %s", node->Driver, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
+        plog("%s: %s at %08lx; %s", fileName, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
             : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
             : "cannot be looked through for structured exceptions", where,
             allowed ? "allowed by AllowExceptions" : "not loaded, AllowExceptions is not set");
@@ -508,8 +508,8 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         static const char prefix[] = "\\Driver\\";
         ULONG i, n = 0;
         for (i = 0; prefix[i]; ++i) name[n++] = (WCHAR)prefix[i];
-        for (i = 0; node->Driver[i] && node->Driver[i] != '.' && n < WK_NAME_CHARS + 6; ++i)
-            name[n++] = (WCHAR)node->Driver[i];
+        for (i = 0; fileName[i] && fileName[i] != '.' && n < WK_NAME_CHARS + 6; ++i)
+            name[n++] = (WCHAR)fileName[i];
         name[n] = 0;
         image->Driver = WkIoCreateDriver(name);
     }
@@ -532,10 +532,10 @@ static WK_IMAGE *loadImage(WK_NODE *node)
         image->RegistryPath.Buffer = widen(full);
         image->RegistryPath.Length = (USHORT)(length(full) * sizeof(WCHAR));
         image->RegistryPath.MaximumLength = (USHORT)(image->RegistryPath.Length + sizeof(WCHAR));
-        plog("%s: DriverEntry with %s", node->Driver, full);
+        plog("%s: DriverEntry with %s", fileName, full);
     }
     image->EntryStatus = ((PDRIVER_INITIALIZE)entry)(image->Driver, &image->RegistryPath);
-    plog("%s: DriverEntry returned %08lx", node->Driver, image->EntryStatus);
+    plog("%s: DriverEntry returned %08lx", fileName, image->EntryStatus);
     return image;
 }
 
@@ -829,46 +829,155 @@ static VOID readDescription(WK_NODE *node)
     }
 }
 
+static BOOLEAN addImage(WK_NODE *node, const char *file, const char *kind)
+{
+    WK_IMAGE *image = loadImage(node, file);
+    PDRIVER_ADD_DEVICE addDevice;
+    NTSTATUS status;
+    if (!image || !image->Driver || !NT_SUCCESS(image->EntryStatus)) {
+        plog("%s: %s %s could not load", node->DeviceId, kind ? kind : "function driver", file);
+        return FALSE;
+    }
+    addDevice = image->Driver->DriverExtension->AddDevice;
+    if (!addDevice) {
+        plog("%s: %s %s has no AddDevice", node->DeviceId, kind ? kind : "function driver", file);
+        return FALSE;
+    }
+    status = addDevice(image->Driver, node->Pdo);
+    if (kind) plog("%s: %s %s AddDevice %08lx", node->DeviceId, kind, file, status);
+    else plog("%s: AddDevice %08lx", node->DeviceId, status);
+    return NT_SUCCESS(status);
+}
+
+static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
+{
+    char path[260], *last = NULL, *p;
+    LONG error;
+    WK_CONFIGRET result = WkTree->GetDevNodeKey(node->Devnode, NULL, path, sizeof(path), WK_CM_REGISTRY_SOFTWARE);
+    if (result != WK_CR_SUCCESS) return FALSE;
+    path[sizeof(path) - 1] = 0;
+    for (p = path; *p; ++p) if (*p == '\\') last = p;
+    if (!last || !last[1]) return FALSE;
+    *last = 0;
+    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, key);
+    return error == WK_ERROR_SUCCESS || error == WK_ERROR_FILE_NOT_FOUND;
+}
+
+/* Windows 95 DDK CONFIGMG.H and winreg.h. The 9x filter list is REG_BINARY
+ * containing ANSI image names, with an extra NUL (design record 0051). */
+static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, const WK_HKEY *classKey)
+{
+    char local[128], *list = local;
+    unsigned long capacity = sizeof(local), bytes, i, name;
+    BOOLEAN ok = FALSE, grow;
+    if (classKey && !*classKey) return TRUE;
+    for (;;) {
+        bytes = capacity;
+        if (classKey) {
+            ULONG type = 0, size = capacity;
+            LONG error = WkPlatRegQueryValue(*classKey, value, &type, list, &size);
+            bytes = size;
+            if (error == WK_ERROR_FILE_NOT_FOUND) { ok = TRUE; goto done; }
+            grow = error == WK_ERROR_MORE_DATA;
+            if (!grow && (error != WK_ERROR_SUCCESS || type != WK_REG_BINARY)) goto invalid;
+        } else {
+            WK_CONFIGRET result = WkTree->ReadRegistryValue(node->Devnode, NULL, value,
+                WK_REG_BINARY, list, &bytes, WK_CM_REGISTRY_HARDWARE);
+            if (result == WK_CR_NO_SUCH_VALUE) { ok = TRUE; goto done; }
+            grow = result == WK_CR_BUFFER_SMALL;
+            if (!grow && result != WK_CR_SUCCESS) goto invalid;
+        }
+        if (!grow) break;
+        if (capacity > 0x7fffffffUL) goto invalid;
+        capacity = bytes > capacity ? bytes : capacity * 2;
+        if (list != local) WkPoolFree(list);
+        list = WkPoolAllocate(capacity);
+        if (!list) goto done;
+    }
+    if (bytes < 2 || bytes > capacity || list[bytes - 1] || list[bytes - 2]) goto invalid;
+    /* Validate the whole list before calling any driver it names. */
+    for (i = 0; i < bytes && list[i]; ++i) {
+        name = i;
+        for (; list[i]; ++i) {
+            unsigned char ch = (unsigned char)list[i];
+            if (ch < ' ' || ch > '~' || ch == '\\' || ch == '/' || ch == ':') goto invalid;
+        }
+        if (i - name >= WK_NAME_CHARS || same(list + name, ".") || same(list + name, "..")) goto invalid;
+    }
+    for (; i < bytes; ++i) if (list[i]) goto invalid;
+    for (name = 0; list[name]; name += length(list + name) + 1) {
+        if (!addImage(node, list + name, kind)) goto done;
+        node->Filtered = TRUE;
+    }
+    ok = TRUE;
+    goto done;
+invalid:
+    plog("%s: cannot read %s %s", node->DeviceId, classKey ? "class" : "device", value);
+done:
+    if (list && list != local) WkPoolFree(list);
+    return ok;
+}
+
+static BOOLEAN assembleStack(WK_NODE *node)
+{
+    WK_HKEY classKey = 0;
+    BOOLEAN ok;
+    if (WkTree != &WkTreeCm95) return addImage(node, node->Driver, NULL);
+    if (!openClassKey(node, &classKey)) {
+        plog("%s: cannot open its setup class", node->DeviceId);
+        return FALSE;
+    }
+    node->Filtered = FALSE;
+    ok = addFilters(node, "lower filter", "LowerFilters", NULL)
+        && addFilters(node, "lower filter", "LowerFilters", &classKey)
+        && addImage(node, node->Driver, NULL)
+        && addFilters(node, "upper filter", "UpperFilters", NULL)
+        && addFilters(node, "upper filter", "UpperFilters", &classKey);
+    if (classKey) WkPlatRegCloseKey(classKey);
+    return ok;
+}
+
+static BOOLEAN pdoDeleted(WK_NODE *node)
+{
+    WK_DEVICE_EXTRA *extra = WkIoExtra(node->Pdo);
+    return extra && extra->Deleted;
+}
+
+static BOOLEAN undoAssembly(WK_NODE *node)
+{
+    if (WvIoGetAttachedDevice(node->Pdo) != node->Pdo)
+        plog("%s: incomplete stack REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
+    return WvIoGetAttachedDevice(node->Pdo) == node->Pdo && !pdoDeleted(node);
+}
+
 static VOID startNode(WK_NODE *node)
 {
     NTSTATUS status;
     ULONG raw, translated;
     PCM_RESOURCE_LIST rawList = NULL, translatedList = NULL;
-    PDRIVER_ADD_DEVICE addDevice;
     if (node->State == NODE_STARTED) return;
     if (!filesReady) {
         node->StartPending = TRUE;
         return;
     }
     node->StartPending = FALSE;
-    if (!node->Image) node->Image = loadImage(node);
-    if (!node->Image || !node->Image->Driver || !NT_SUCCESS(node->Image->EntryStatus)) {
-        plog("%s: not started (%s)", node->DeviceId, node->Image ? "DriverEntry or imports failed" : "no image");
-        node->State = NODE_FAILED;
-        return;
-    }
     if (!node->Pdo && !createOwnPdo(node)) {
         node->State = NODE_FAILED;
         return;
     }
     readDescription(node);
-    /* A stopped stack keeps its FDO: a restart is START_DEVICE alone, with
-     * the configuration CONFIGMG gave again. */
+    /* A restart reuses the stack, including its filters. */
     if (!node->Added) {
-        addDevice = node->Image->Driver->DriverExtension->AddDevice;
-        if (!addDevice) {
-            plog("%s: the driver has no AddDevice", node->DeviceId);
+        if (pdoDeleted(node) || !undoAssembly(node)) {
             node->State = NODE_FAILED;
             return;
         }
-        status = addDevice(node->Image->Driver, node->Pdo);
-        plog("%s: AddDevice %08lx", node->DeviceId, status);
-        if (!NT_SUCCESS(status)) {
+        if (!assembleStack(node)) {
+            undoAssembly(node);
             node->State = NODE_FAILED;
             return;
         }
         node->Added = TRUE;
-        ++node->Image->Devices;
     } else
         plog("%s: restart on the existing stack", node->DeviceId);
     raw = WkPnpBuildResources(&node->Config, node->Bus, FALSE, NULL, 0);
@@ -919,6 +1028,8 @@ static VOID startNode(WK_NODE *node)
             IoGetNextIrpStackLocation(irp)->Parameters.StartDevice.AllocatedResources = rawList;
             IoGetNextIrpStackLocation(irp)->Parameters.StartDevice.AllocatedResourcesTranslated = translatedList;
             status = send(node, irp, NULL);
+            if (!NT_SUCCESS(status) && node->Filtered)
+                plog("%s: STOP_DEVICE after failed start %08lx", node->DeviceId, simplePnp(node, IRP_MN_STOP_DEVICE));
         }
     }
     WkPoolFree(rawList);
@@ -1068,15 +1179,12 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
         if (surprise && shutdownBegun) return;
     }
-    if (node->State == NODE_STARTED || node->State == NODE_STOPPED) {
-        retireNodeAudio(node);
-        if (surprise) plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
+    retireNodeAudio(node);
+    if (node->Pdo && !pdoDeleted(node) &&
+            (node->Added || !node->OwnPdo || WvIoGetAttachedDevice(node->Pdo) != node->Pdo)) {
+        if (surprise && (node->State == NODE_STARTED || node->State == NODE_STOPPED))
+            plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
-        if (node->Image && node->Image->Devices) --node->Image->Devices;
-    } else {
-        retireNodeAudio(node);
-        if (node->Pdo && !node->OwnPdo)
-            plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));
     }
     nodeInterfacesGone(node);
     WkNoticeDrop(node);

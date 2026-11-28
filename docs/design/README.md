@@ -60,3 +60,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0048](0048-host-shutdown-order.md) | Keep hosted storage live and notify other stacks early | agreed | 541 to 543, 550 to 551 |
 | [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | proposed | 5.4 |
 | [0050](0050-avstream.md) | AVStream for XP capture minidrivers | proposed | 5.5 |
+| [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | agreed | 3.3-R |

@@ -52,6 +52,51 @@ BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes)
     return FALSE;
 }
 
+/* In ordinary lifecycle cases the class branch has no filters. */
+static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MODEL";
+static const char *filterValues[4];
+static unsigned filterBytes[4];
+static int classOpens, classCloses;
+
+static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
+{
+    if (!filterValues[index]) return WK_ERROR_FILE_NOT_FOUND;
+    if (*length < filterBytes[index]) {
+        *length = filterBytes[index];
+        return WK_ERROR_MORE_DATA;
+    }
+    memcpy(buffer, filterValues[index], filterBytes[index]);
+    *length = filterBytes[index];
+    return WK_ERROR_SUCCESS;
+}
+
+LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
+{
+    CHECK(parent == WK_HKEY_LOCAL_MACHINE && !strcmp(key, classPath));
+    if (!filterValues[1] && !filterValues[3]) return WK_ERROR_FILE_NOT_FOUND;
+    *handle = 123;
+    ++classOpens;
+    return WK_ERROR_SUCCESS;
+}
+
+LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
+{
+    unsigned long length = *bytes;
+    LONG result;
+    CHECK(key == 123 && (!strcmp(name, "LowerFilters") || !strcmp(name, "UpperFilters")));
+    result = filterValue(!strcmp(name, "LowerFilters") ? 1 : 3, data, &length);
+    *type = 3;    /* REG_BINARY */
+    *bytes = length;
+    return result;
+}
+
+LONG WkPlatRegCloseKey(WK_HKEY key)
+{
+    CHECK(key == 123);
+    ++classCloses;
+    return WK_ERROR_SUCCESS;
+}
+
 PDEVICE_OBJECT WkPnpAudioFilter(ULONG after, WK_AUDIO_PIN *pin, UNICODE_STRING *reference);
 static PDEVICE_OBJECT audioRemoveProbe;
 static unsigned audioRemovals;
@@ -188,6 +233,8 @@ unsigned long WkFileOpen(const char *path)
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
     ++filesOpened;
     if (!strcmp(path, tail)) return 7;
+    if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\", 28) && strstr(path + 28, "filter.sys"))
+        return 10;
     /* One more with no structured exceptions, not loaded before (step 8). */
     if (!strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\plain.sys")) return 7;
     /* Plain images for the allocation case, one name for each attempt. */
@@ -199,7 +246,7 @@ unsigned long WkFileOpen(const char *path)
     --filesOpened;
     return 0;
 }
-unsigned long WkFileSize(unsigned long handle) { return handle >= 7 && handle <= 9 ? 256 : 0; }
+unsigned long WkFileSize(unsigned long handle) { return handle >= 7 && handle <= 10 ? 256 : 0; }
 unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes)
 {
     /* An image of one code section, as far as the load check looks. */
@@ -218,6 +265,7 @@ unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buf
     file[0xb8 + 20] = 0xe0;
     file[0xb8 + 36] = 0x20;
     if (handle == 8) memcpy(file + 0xe4, store, sizeof(store));
+    if (handle == 10) file[0x30] = 1;
     if (handle == 9) file[0x40] = 'X';   /* no PE signature */
     memcpy(buffer, file + position, bytes);
     return bytes;
@@ -245,6 +293,7 @@ PVOID WkLoaderLookupTest(const char *name);
 static PVOID shutdownNotice;
 static int shutdownPnpRequests;
 static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
+static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 static UCHAR imageBytes[4096];
 static int maps, unmaps;
 /* When set, the allocation of that number after the next mapping fails. */
@@ -268,7 +317,7 @@ NTSTATUS WkLoaderMap(const UCHAR *file, ULONG size, PUCHAR *base, PULONG handle,
     *handle = lastHandle = 100 + (ULONG)maps;
     if (lastHandle < 100 + HANDLES) coveredHandles[lastHandle - 100] = sehCovered;
     *imageSize = sizeof(imageBytes);
-    *entry = (PVOID)modelEntry;
+    *entry = file[0x30] == 1 ? (PVOID)filterEntry : (PVOID)modelEntry;
     *imports = 12;
     *missing = 0;
     return STATUS_SUCCESS;
@@ -515,6 +564,13 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
         strncpy(buffer, driverFile, *length);
         *length = (unsigned long)strlen(driverFile) + 1;
         return WK_CR_SUCCESS;
+    }
+    if (!strcmp(name, "LowerFilters") || !strcmp(name, "UpperFilters")) {
+        LONG result;
+        CHECK(!subkey && type == 3 && flags == WK_CM_REGISTRY_HARDWARE);
+        result = filterValue(!strcmp(name, "LowerFilters") ? 0 : 2, buffer, length);
+        if (result == WK_ERROR_MORE_DATA) return WK_CR_BUFFER_SMALL;
+        return result == WK_ERROR_SUCCESS ? WK_CR_SUCCESS : WK_CR_NO_SUCH_VALUE;
     }
     if (!strcmp(name, "Driver")) {
         ++driverReads;
@@ -943,10 +999,66 @@ static NTSTATUS NTAPI modelShutdown(PDEVICE_OBJECT device, PIRP irp)
     return complete(irp, STATUS_SUCCESS, 0);
 }
 
+static char addOrder[40];
+static unsigned addCount, filterStarts, filterStops, filterRemoves;
+static int failFilterAdd, failFilterStart, recordAdds;
+static PDEVICE_OBJECT filterPdo;
+
+static NTSTATUS NTAPI filterPnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
+    switch (minor) {
+    case IRP_MN_START_DEVICE:
+        ++filterStarts;
+        if (failFilterStart) return complete(irp, STATUS_UNSUCCESSFUL, 0);
+        break;
+    case IRP_MN_STOP_DEVICE:
+        ++filterStops;
+        break;
+    case IRP_MN_REMOVE_DEVICE:
+        ++filterRemoves;
+        {
+            NTSTATUS status = down(device, irp);
+            ((VOID (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoDetachDevice"))(ext(device)->Lower);
+            WvIoDeleteDevice(device);
+            return status;
+        }
+    }
+    return down(device, irp);
+}
+
+static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    char role = (char)driver->DriverName.Buffer[8];   /* after \Driver\ */
+    PDEVICE_OBJECT device;
+    NTSTATUS status;
+    addOrder[addCount++] = role;
+    if (!filterPdo) filterPdo = pdo;
+    CHECK(pdo == filterPdo);
+    if (role == failFilterAdd) return STATUS_UNSUCCESSFUL;
+    status = WvIoCreateDevice(driver, sizeof(EXT), NULL, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &device);
+    if (!NT_SUCCESS(status)) return status;
+    ext(device)->Lower = WvIoAttachDeviceToDeviceStack(device, pdo);
+    device->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    CHECK(path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
+    driver->DriverExtension->AddDevice = filterAdd;
+    driver->MajorFunction[IRP_MJ_PNP] = filterPnp;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 {
     PDEVICE_OBJECT fdo;
     NTSTATUS status = WvIoCreateDevice(driver, sizeof(EXT), NULL, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &fdo);
+    if (recordAdds) {
+        addOrder[addCount++] = 'F';
+        if (filterPdo) CHECK(pdo == filterPdo);
+    }
     if (!NT_SUCCESS(status)) return status;
     ++addDevices;
     ext(fdo)->Kind = pdo->DriverObject == driver && ext(pdo)->Kind == CHILD_PDO ? CHILD_FDO : ROOT_FDO;
@@ -2287,6 +2399,65 @@ static void shutdownCases(void)
     inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
 }
 
+static void deviceFilters(void)
+{
+    static const char deviceLower[] = "afilter.sys\0bfilter.sys\0";
+    static const char classLower[] = "cfilter.sys\0";
+    static const char deviceUpper[] = "dfilter.sys\0";
+    static const char classUpper[140] = "efilter.sys\0";
+    static const char malformed[] = "dfilter.sys\0broken";
+    static const char missing[] = "missing.sys\0";
+    WK_DEVNODE node = newDevnode("MODEL\\FILTERS\\0", 0);
+
+    filterValues[0] = deviceLower;
+    filterBytes[0] = sizeof(deviceLower);
+    filterValues[1] = classLower;
+    filterBytes[1] = sizeof(classLower);
+    filterValues[2] = malformed;
+    filterBytes[2] = sizeof(malformed);
+    filterValues[3] = classUpper;
+    filterBytes[3] = sizeof(classUpper);
+    recordAdds = 1;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!strcmp(addOrder, "abcF") && filterStarts == 0 && filterRemoves == 3);
+    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+
+    filterValues[2] = missing;
+    filterBytes[2] = sizeof(missing);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!strcmp(addOrder, "abcFabcF") && filterStarts == 0 && filterRemoves == 6);
+
+    filterValues[2] = deviceUpper;
+    filterBytes[2] = sizeof(deviceUpper);
+    failFilterAdd = 'd';
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!strcmp(addOrder, "abcFabcFabcFd") && filterStarts == 0 && filterRemoves == 9);
+
+    failFilterAdd = 0;
+    failFilterStart = 1;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!strcmp(addOrder, "abcFabcFabcFdabcFde") && filterStarts == 1 && filterStops == 5);
+    CHECK(classOpens == 4 && classCloses == 4);
+
+    failFilterStart = 0;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(filterStarts == 6 && addCount == 19);
+    CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    CHECK(filterStops == 10);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(filterStarts == 11 && addCount == 19);
+    CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(filterRemoves == 14 && classOpens == 4 && classCloses == 4);
+}
+
 int main(void)
 {
     WK_DEVNODE a, b, childA, childB;
@@ -2321,6 +2492,8 @@ int main(void)
     CHECK(ra->Kind == ROOT_FDO && ra->Counts[IRP_MN_START_DEVICE] == 1 && ra->RawMemory == 0xfebf0000);
     CHECK(ra->Counts[IRP_MN_FILTER_RESOURCE_REQUIREMENTS] == 1 && ra->Counts[IRP_MN_QUERY_CAPABILITIES] == 1);
     CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
+
+    inChild(deviceFilters, "with device and class filters");
 
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
