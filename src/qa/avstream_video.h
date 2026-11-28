@@ -6,10 +6,12 @@
 #ifndef AVSTREAM_VIDEO_H
 #define AVSTREAM_VIDEO_H
 
-#define AVS_VIDEO_BYTES 12
+#include "avstream_pattern.h"
+
 typedef struct {
     ULONG Calls, Frames;
     BOOLEAN Active, Reentered, AtDispatch;
+    ULONG ChunkBytes;
 } AVS_VIDEO;
 NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin);
 

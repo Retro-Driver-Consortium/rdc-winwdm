@@ -290,9 +290,11 @@ static NTSTATUS basicProperty(AVS_REQUEST *request, const KSPROPERTY_ITEM *item)
     KSPROPERTY_DESCRIPTION desc;
     const ULONG minimum = sizeof(desc.AccessFlags);
     RtlZeroMemory(&desc, sizeof(desc));
+    /* The supported flag and handler occupy the same union. Reading the
+     * flag alone ignores the upper bytes of an aligned handler address. */
     desc.AccessFlags = KSPROPERTY_TYPE_BASICSUPPORT |
-                       (item->GetSupported ? KSPROPERTY_TYPE_GET : 0) |
-                       (item->SetSupported ? KSPROPERTY_TYPE_SET : 0);
+                       (item->GetPropertyHandler ? KSPROPERTY_TYPE_GET : 0) |
+                       (item->SetPropertyHandler ? KSPROPERTY_TYPE_SET : 0);
     desc.DescriptionSize = sizeof(desc);
     if (item->Values && item->Values->PropTypeSet.Set.Data1) desc.PropTypeSet = item->Values->PropTypeSet;
     return WkAvsCopyResult(request->Inner, request->Output, &desc,

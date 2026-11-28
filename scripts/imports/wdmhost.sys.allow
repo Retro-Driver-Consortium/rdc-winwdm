@@ -92,6 +92,7 @@ ntoskrnl.exe!MmUnmapLockedPages
 ntoskrnl.exe!ObDereferenceObject
 ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
+ntoskrnl.exe!PsCreateSystemThread
 ntoskrnl.exe!PsInitialSystemProcess
 ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlAppendUnicodeStringToString

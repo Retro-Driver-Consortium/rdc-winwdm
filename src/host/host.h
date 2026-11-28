@@ -260,9 +260,10 @@ PVOID WhObjectBody(ULONG size);        /* pool memory that ObDereferenceObject l
 /* hpnp.c */
 NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
-                       UCHAR proto, PVOID usb, PDEVICE_OBJECT *out);
+                       UCHAR proto, UCHAR speed, ULONG generation);
 /* husb.c */
 NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp);
+NTSTATUS WhUsbQueryInterface(WH_PDO *pdo, PIO_STACK_LOCATION stack, NTSTATUS unhandled);
 NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp);
 WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);

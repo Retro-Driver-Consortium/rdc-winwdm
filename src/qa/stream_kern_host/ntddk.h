@@ -82,6 +82,8 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002L)
+#define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005L)
+#define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((NTSTATUS)0xC0000047L)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
 #define STATUS_NO_SUCH_DEVICE ((NTSTATUS)0xC000000EL)
 #define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010L)
@@ -228,6 +230,7 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 
 #define IRP_MN_START_DEVICE 0x00
 #define IRP_MN_QUERY_REMOVE_DEVICE 0x01
+#define IRP_MN_QUERY_INTERFACE 0x08
 #define IRP_MN_REMOVE_DEVICE 0x02
 #define IRP_MN_STOP_DEVICE 0x04
 #define IRP_MN_QUERY_STOP_DEVICE 0x05
@@ -267,7 +270,7 @@ typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct _DRIVER_OBJECT *driver, struct _DE
 typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
 typedef VOID (*PKSTART_ROUTINE)(PVOID context);
 
-typedef enum { PowerSystemUnspecified = 0, PowerSystemWorking } SYSTEM_POWER_STATE;
+typedef enum { PowerSystemUnspecified = 0, PowerSystemWorking, PowerSystemSleeping1 } SYSTEM_POWER_STATE;
 typedef enum { PowerDeviceUnspecified = 0, PowerDeviceD0 = 1, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 } DEVICE_POWER_STATE;
 typedef enum { SystemPowerState, DevicePowerState } POWER_STATE_TYPE;
 typedef union _POWER_STATE { SYSTEM_POWER_STATE SystemState; DEVICE_POWER_STATE DeviceState; } POWER_STATE;
@@ -314,6 +317,8 @@ typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Flags, Control;
     union {
         struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
+        struct { PVOID Argument1; } Others;
+        struct { const GUID *InterfaceType; USHORT Size, Version; PVOID Interface, InterfaceSpecificData; } QueryInterface;
         struct { PVOID AllocatedResources; PCM_RESOURCE_LIST AllocatedResourcesTranslated; } StartDevice;
         struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; POWER_ACTION ShutdownType; } Power;
         struct { ULONG Length; FILE_INFORMATION_CLASS FileInformationClass; } QueryFile;

@@ -20,26 +20,69 @@ VOID WkAvsUnmap(PMDL mdl, PVOID mapped)
     IoFreeMdl(mdl);
 }
 
+#if defined(WK_AVS_NATIVE) && !defined(WK_AVS_TEST)
+typedef PVOID (NTAPI *AVS_MAP_SAFE)(PMDL, KPROCESSOR_MODE, MEMORY_CACHING_TYPE,
+                                     PVOID, ULONG, MM_PAGE_PRIORITY);
+PVOID WkW120AvsSafeMapRoutine(VOID);
+
+static NTSTATUS nativeMap(PMDL pages, KPROCESSOR_MODE mode, LOCK_OPERATION operation, PVOID *va)
+{
+    AVS_MAP_SAFE map = (AVS_MAP_SAFE)WkW120AvsSafeMapRoutine();
+    /* Windows 2000 DDK ntddk.h: KernelMode MmMapLockedPages may bugcheck
+     * on exhaustion. Use the non-bugchecking form when the kernel has it. */
+    if (!map) return STATUS_NOT_SUPPORTED;
+    __try {
+        MmProbeAndLockPages(pages, mode, operation);
+        if (pages->MdlFlags & MDL_PAGES_LOCKED)
+            *va = map(pages, KernelMode, MmCached, NULL, FALSE, NormalPagePriority);
+        else
+            return STATUS_INVALID_USER_BUFFER;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+    return *va ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+#endif
+
 NTSTATUS WkAvsMap(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
                   PMDL *mdl, PVOID *mapped, PVOID *result)
 {
 #ifndef WK_AVS_EARLY_NT
     PMDL pages;
-    PVOID va;
+    PVOID va = NULL;
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+    NTSTATUS status;
 #endif
+#endif
+    *mdl = NULL;
+    *mapped = NULL;
+    *result = NULL;
     if (!address || (ULONG_PTR)address > ~(ULONG_PTR)0 - length) return STATUS_INVALID_USER_BUFFER;
-    *result = address;
-    if (mode == KernelMode) return STATUS_SUCCESS;
+    if (mode == KernelMode) {
+        *result = address;
+        return STATUS_SUCCESS;
+    }
 #ifdef WK_AVS_EARLY_NT
     return STATUS_INVALID_USER_BUFFER;
 #else
     if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
-#ifndef WK_AVS_TEST
+#if !defined(WK_AVS_TEST) && !defined(WK_AVS_NATIVE)
     if ((ULONG_PTR)address >= 0x7fff0000UL || length > 0x7fff0000UL - (ULONG_PTR)address)
         return STATUS_INVALID_USER_BUFFER;
 #endif
     pages = IoAllocateMdl(address, length, FALSE, FALSE, NULL);
     if (!pages) return STATUS_INSUFFICIENT_RESOURCES;
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+#ifdef WK_AVS_NATIVE_TEST
+    status = WkAvsTestNativeMap(pages, mode, operation, &va);
+#else
+    status = nativeMap(pages, mode, operation, &va);
+#endif
+    if (!NT_SUCCESS(status)) {
+        WkAvsUnmap(pages, va);
+        return status;
+    }
+#else
     AvsProbePages(pages, mode, operation);
     if (!(pages->MdlFlags & MDL_PAGES_LOCKED)) {
         IoFreeMdl(pages);
@@ -50,6 +93,7 @@ NTSTATUS WkAvsMap(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERAT
         WkAvsUnmap(pages, NULL);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+#endif
     *mdl = pages;
     *mapped = va;
     /* Early NT maps the page base. Later kernels can include ByteOffset. */
@@ -141,11 +185,20 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 {
     PIRP outer = request->Outer;
     AVS_OBJECT *object = request->Object;
-    BOOLEAN streaming = request->StreamCompleting;
+    BOOLEAN streaming = request->StreamCompleting, creating, controlling;
     disarmCancel(request);
     if (request->Finish) status = request->Finish(request, status);
     if (outer && status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
+    creating = request->CreateRundown;
+    controlling = request->ControlRundown;
     WkAvsFreeRequest(request);
+    if (creating) WkAvsCreateDone(object->Device);
+    if (controlling) {
+        AVS_OBJECT *device = object->Device;
+        WkAvsLock(&device->Control);
+        if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
+        WkAvsUnlock(&device->Control);
+    }
     if (streaming) {
         if (outer && status != STATUS_PENDING) WkAvsComplete(outer, status);
         WkAvsStreamReturned(object);
@@ -273,8 +326,13 @@ BOOLEAN WkAvsAdmit(AVS_REQUEST *request)
     BOOLEAN admit;
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
-    admit = !object->Cleaning && !object->Device->Removing && object->Device->Public.Device.Started;
+    admit = !object->Cleaning && WkAvsDeviceReady(object->Device);
     if (admit) {
+        if (!request->Stream) {
+            AVS_OBJECT *device = object->Device;
+            request->ControlRundown = TRUE;
+            if (!device->Controls++) KeResetEvent(&device->ControlIdle);
+        }
         if (!object->Active++) KeResetEvent(&object->Idle);
         InsertTailList(&object->Requests, &request->Link);
     }

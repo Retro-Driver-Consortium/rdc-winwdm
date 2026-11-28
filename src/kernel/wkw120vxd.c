@@ -189,7 +189,7 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
     int option, complete;
 
     if (!count || !loader || !entries) return;
-    option = loader->ReadOption(loader->Ctx) != 0;
+    option = loader->ReadOption && loader->ReadOption(loader->Ctx) != 0;
     nLib = 0;
     for (e = 0; e < count; ++e) {
         for (l = 0; l < e; ++l)

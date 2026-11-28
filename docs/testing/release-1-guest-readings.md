@@ -30,15 +30,27 @@ Names inside `VMM32.VXD` were outside the directory listings.
 
 ## 0.10-R - Desktop Setup and Uninstall
 
-On Windows 95 retail, `rel1r-0.10r-rtm-ide-r2` checked that silent
-Setup placed `WINWDM.386` and `UNINST.EXE` and silent Uninstall removed
-`WINWDM.386`. `INST.TXT` also listed `INFO.EXE`, and `POSTSET.REG`
-recorded the `StaticVxD` value pointing to the installed image.
-There was no `POSTUN.REG` export for that key. The run did not
-itemise folder cleanup or cleanup of other settings, or compare the
-three listed files against the full retail install set. INFOCHK
-confirmed window startup only. The installed target text and the
-OSR2 desktop cycle are owed.
+On Windows 95 retail (`rel1r-0.10r-rtm-ide-r2`) and OSR2
+(`rel1r-0.10r-osr2-ide`), silent Setup placed `WINWDM.386` and
+`UNINST.EXE` and silent Uninstall removed `WINWDM.386`. On both
+editions, `INST.TXT` also listed `INFO.EXE` in the WINWDM folder,
+`POSTSET.REG` recorded the WDMKIT `StaticVxD` value pointing to
+the installed image, and there was no `POSTUN.REG` export for that
+key. The jobs left full install-set comparison, folder cleanup and
+cleanup of other settings unchecked. The retail INFOCHK reading
+confirmed window startup. The installed target text is owed.
+
+On NT 3.50, `rel1r-0.10r-nt35-pci-r2` passed the NT3 Setup and
+Uninstall cycle for all six WDM selections (1.00, 1.05, 1.10, 1.20,
+1.30 and 6.0). The installed kernel matched each selected image and
+the live PCI diagnostic passed each time. The cycle checked cleanup
+between selections.
+
+INFOCHK confirmed window startup on NT 3.1
+(`rel1r-0.10r-nt31-ide-info`), NT 3.51
+(`rel1r-0.10r-nt351-ide-info`) and NT 4.0
+(`rel1r-0.10r-nt40-ide-info`). These jobs ran Info without Setup
+and did not capture the installed target text.
 
 ## 1.3-R - VMM file services
 
@@ -53,9 +65,10 @@ and reread Z, queried a size of one byte, closed the file and opened
 its own device `\Device\Rel1rFile` by name (`run-debugcon.log`,
 lines 11-16).
 
-The worker startup is consistent with the success path through
-`_VWIN32_CreateRing0Thread` in record 0021, section 3.2. A direct
-check of that VWIN32 service on retail remains owed.
+The worker startup shows that VWIN32 exposes
+`_VWIN32_CreateRing0Thread`, as inferred from the success path in
+record 0021, section 3.2. The log records worker creation without
+naming the service.
 
 ## 1.4-R - VMM structured exceptions
 
@@ -82,52 +95,93 @@ jobs reported zero hosted devices. The WDM probe, uncapped baseline,
 invalid and above-level values, and clearing the cap are owed.
 WKNDIS/WKWLTEST, `NdisGetVersion`, 5.1 registration and
 default restoration are owed for the NDIS cap. The per-image
-override, `LevelsPending`, `IgnoreLevels` and Windows 95 cap
-readings are separate checks.
+override, `LevelsPending` and `IgnoreLevels` readings are owed.
 
-## 3.2-R - Windows 95 OSR2 USB keyboard
+On Windows 95 retail (`rel1r-1.6r-rtm-pci`) and OSR2
+(`rel1r-1.6r-osr2-pci`), `WdmMaxLevel` in `[WINWDM]` lowered
+the reported WDM level to 1.0. The hosted probe reported
+`REL1R-LEVEL 1.0=1 1.10=0` (`run-debugcon.log`, lines 1 and 13 in
+each job). The uncapped baseline and invalid and above-level values
+remain owed.
 
-In `rel1r-3.2r-osr2-uhci-kbd-r2`, `WINWDM.386` loaded, the
-controller and root hub started, and the HID class driver and keyboard
-started. Live keyboard input reached Windows programs and the DOS
-box. Two UI focus checks failed outside the keyboard verdict. The
-controller was UHCI. The `rdcuxhci.sys` stage-2, resource and
-interrupt checks, stop and restart, and clean shutdown remain owed.
+## 3.2-R - Windows 95 USB keyboard and removal
 
-**Open.** `rel1r-3.2r-osr2-uhci-remove-r3` logged disconnection,
-surprise removal and successful removal. QEMU showed the keyboard
-reattached, but the guest logged no new UHCI connection or second
-device start during the observation window.
+On OSR2 (`rel1r-3.2r-osr2-uhci-kbd-r2`) and retail
+(`rel1r-3.2r-rtm-uhci-kbd`), the UHCI controller and root hub
+started, the USB keyboard enumerated, and live input reached Windows
+programs and the DOS box through the HID class driver. UI focus
+checks were outside the keyboard verdict.
 
-## 3.3-R - Windows 95 OSR2 FTDI start
+In the OSR2 and retail removal jobs below, the guest logged surprise
+removal and successful `REMOVE_DEVICE`. QEMU confirmed device deletion
+before replug, and the guest logged the new UHCI connection and a
+second successful `START_DEVICE`.
 
-**Open.** In `rel1r-3.3r-osr2-uhci-ftdi-r3`, the FTDI
-0403:6001 device enumerated and `ftdibus.sys` mapped with no
-missing imports. `DriverEntry` and AddDevice returned zero.
-`START_DEVICE` returned c0000001 and no serial echo was
-observed. The cause of the start failure is open.
+| Guest | Job | Evidence in `run-debugcon.log` |
+|---|---|---|
+| Windows 95 OSR2 | `rel1r-3.2r-osr2-uhci-remove-r4` | Initial start at line 94, removal at 108-109, replug at 111 and 125-126, second start at 137 |
+| Windows 95 retail | `rel1r-3.2r-rtm-uhci-remove-r4` | Initial start at line 95, removal at 106-107, replug at 111-126, second start at 138 |
+
+The earlier replug failure came from a stale `WINWDM.386` in the
+rig. The `rdcuxhci.sys` readings and clean shutdown remain owed.
+
+## 3.3-R - Windows 95 USBSTOR and FTDI
+
+On retail (`rel1r-3.3r-rtm-uhci-usbstor`) and OSR2
+(`rel1r-3.3r-osr2-uhci-usbstor`), `WINWDM.386` loaded the
+unchanged outside `USBSTOR.SYS` from `SYSTEM32\DRIVERS` and
+read `USBD.SYS` from the WINWDM folder. USBSTOR mapped 24,576
+bytes with all 54 imports resolved. `DriverEntry`, `AddDevice`
+and `IRP_MN_START_DEVICE` returned zero. The QEMU disk child
+devnode was created. A device operation remains owed.
+
+**Open.** The earlier OSR2 job `rel1r-3.3r-osr2-uhci-ftdi-r3`
+bound `ftdibus.sys` to the FTDI 0403:6001 device and start returned
+`c0000001`. The later jobs used the vendor INF's `ftserial.sys`
+binding and staged the `ftsenum.sys` upper filter. On retail
+(`rel1r-3.3r-rtm-uhci-ftdi-r4`) and OSR2
+(`rel1r-3.3r-osr2-uhci-ftdi-r4`), `ftserial.sys` resolved
+all 86 imports, and `DriverEntry` and `AddDevice` returned zero.
+WINWDM faulted after `AddDevice` and no FTDI device operation was
+observed. VMM filter support was still under development. The OSR2
+filter build (`rel1r-3.3r-osr2-uhci-ftdi-r5`) faulted after
+`AddDevice` before attaching `ftsenum.sys`. The retail filter
+build (`rel1r-3.3r-rtm-uhci-ftdi-r5`) stopped before USB
+enumeration when it could not open the controller's setup class.
 
 ## 4.1-R - NT 3.50 audio removal
 
-**Open.** In `rel1r-4.1r-nt35-uhci-r2`, the USB audio run passed
-playback, capture and the MIDI loop. After surprise removal the host
-logged four open handles and waited. The hold check failed and no
-final removal was logged. The `ICHAUD.SYS` and `ES1370MP.SYS`
-WinMM readings on NT 3.50 and 3.51 are still owed.
+The NT 3.50 USB audio job `rel1r-4.1r-nt35-uhci-r3` passed
+playback, capture, MIDI loopback, stop and the removal hold check
+(`guest/com1.log`, lines 104-130). The earlier USB audio hold
+failure in `rel1r-4.1r-nt35-uhci-r2` is resolved. The WinMM
+playback and capture readings for `ICHAUD.SYS` and `ES1370MP.SYS`
+on NT 3.50 and 3.51 remain owed.
 
-## 4.3-R - NT 4.0 USBSTOR start
+## 4.3-R - NT USBSTOR
 
-On NT 4.0, `rel1r-4.3r-nt40-uhci-usbstor-r2` loaded
-`\SystemRoot\System32\drivers\usbstor.sys` under `WDMHOST.SYS`.
-The host's own routines resolved the `USBD.SYS` imports when
-the file was absent. USBSTOR mapped 24,576 bytes and returned
-zero from `DriverEntry` (`guest/debugcon.log`, lines 13-18).
+Each job loaded the unchanged WDM 1.0 driver `USBSTOR.SYS` from
+Microsoft Windows Me under `WDMHOST.SYS`. The jobs checked import
+resolution and Plug and Play start for the QEMU USB hard drive on
+UHCI. The hosted `WKSCSIT.SYS` probe ran SCSI INQUIRY and READ(10)
+against the USBSTOR child disk PDO.
 
-The QEMU USB hard drive (`USB\VID_46F4&PID_0001`) enumerated
-on UHCI. `AddDevice` and `IRP_MN_START_DEVICE` returned zero,
-and USBSTOR reported a child disk PDO with no hosted function
-driver (`guest/debugcon.log`, lines 74-86). A storage read or write
-remains owed on NT 4.0. NT 3.1, 3.50 and 3.51 remain owed.
+| Guest | Job | Device operation |
+|---|---|---|
+| Windows NT 3.1 | `rel1r-4.3r-nt31-uhci-usbstor-r3` | INQUIRY and READ(10) passed |
+| Windows NT 3.50 | `rel1r-4.3r-nt35-uhci-usbstor-r3` | INQUIRY and READ(10) passed |
+| Windows NT 3.51 | `rel1r-4.3r-nt351-uhci-usbstor-r3` | INQUIRY and READ(10) passed |
+| Windows NT 4.0 | `rel1r-4.3r-nt40-uhci-usbstor-r3` | INQUIRY and READ(10) passed |
+
+The NT 4.0 debug log records the host's `USBD.SYS` import
+answers and a 24,576-byte USBSTOR image, with zero returns from
+`DriverEntry`, `AddDevice` and `IRP_MN_START_DEVICE`. INQUIRY
+returned 36 bytes with vendor QEMU and product QEMU HARDDISK.
+READ(10) returned 512 bytes from seeded LBA 0, beginning with
+`RDC-SCSI-READ-L0`. All four jobs passed the seeded read check.
+
+FTDI's `ftserial.sys` calls the Win9x `VMM_Add_DDB` service
+from `DriverEntry` and is ineligible as an NT driver for 4.3-R.
 
 ## 4.6-R - NT hosted HID and host load
 

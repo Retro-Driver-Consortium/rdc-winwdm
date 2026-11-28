@@ -681,6 +681,35 @@ static BOOLEAN WkW120StrEq(const char *a, const char *b)
     return *a == *b;
 }
 
+/* The 2000 stub records the native lookup before initialization.
+ * These names sort above the unsafe binary-search range (0039, 3.4). */
+static PVOID WkW120AvsMapAddress;
+static PVOID WkW120AvsAccessCheckAddress;
+
+PVOID WkW120AvsSafeMapRoutine(VOID)
+{
+    return WkW120AvsMapAddress;
+}
+
+PVOID WkW120AvsAccessCheckRoutine(VOID)
+{
+    return WkW120AvsAccessCheckAddress;
+}
+
+static VOID WkW120InitAvsRoutines(PVOID lookup)
+{
+    static const WCHAR mapName[] = {
+        'M','m','M','a','p','L','o','c','k','e','d','P','a','g','e','s','S','p','e','c','i','f','y','C','a','c','h','e',0
+    };
+    static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k',0 };
+    UNICODE_STRING name;
+    PVOID (NTAPI *system)(PUNICODE_STRING) = (PVOID (NTAPI *)(PUNICODE_STRING))lookup;
+    RtlInitUnicodeString(&name, mapName);
+    WkW120AvsMapAddress = system(&name);
+    RtlInitUnicodeString(&name, accessName);
+    WkW120AvsAccessCheckAddress = system(&name);
+}
+
 static PVOID WkW120LookupCommon(PCUNICODE_STRING name)
 {
     const WK_W120_IMPORT *e;
@@ -1612,8 +1641,12 @@ NTSTATUS NTAPI WkW120Initialize(void)
         for (i = 0; i < WkW120Count; ++i)
             W120Target[i] = WkW120Choose(&WkW120Table[i], family98);
     }
-    if (systemLookup)
+    WkW120AvsMapAddress = NULL;
+    WkW120AvsAccessCheckAddress = NULL;
+    if (systemLookup) {
+        WkW120InitAvsRoutines(systemLookup);
         WkW120ReadProductSuite();
+    }
     WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
     WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);

@@ -56,7 +56,7 @@ GROUP is one of:
               not part of the whole build
     wkwltest51  ndis51/WKWLTEST.SYS, the 5.1 variant for task 6.10-R, a test
                 build only and not part of the whole build
-    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
               build/NT3's programs (build_w32.py, by the rules of
@@ -408,7 +408,7 @@ class Build:
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
-                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
+                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
@@ -859,9 +859,13 @@ class Build:
                     ['-DWK_W120', '-DUSBD_CreateConfigurationRequestEx=WkW120BuildUsbRequest'])),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
+        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'])
+        objs += [self.cc('W120/' + n, 'kernel/%s.c' % n, avs) for n in
+                 ('ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_native') + self.AVSTREAM_SOURCES]
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
+        objs.append(self.asm_def('W120/wkseh-offset', 'kernel/wkseh.asm', 'WK_SEH_OFFSET_ONLY'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
         aliases = self.wkw120boot_aliases()
@@ -884,7 +888,7 @@ class Build:
                  os.path.join(self.src, 'installer', 'mkw120sys.py'), '--out', out, '--check-image', path])
         self.group_w120stub()
 
-    def wkw120stub_aliases(self, usb):
+    def wkw120stub_aliases(self, usb, avs):
         # The usbd cdecl and decorated names, connected as the NDIS 5.1
         # stub's aliases are (COFF weak aliases, without /alternatename), from
         # the generated file's import-alias comments.
@@ -896,7 +900,9 @@ class Build:
         # through these aliases (record 0042, section 4.9).
         aliases += [('__imp__' + n, '__imp_' + n) for n in
                     ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
-        name = 'W120/wkw120stubaliases' + ('u' if usb else '')
+        if avs:
+            aliases.append(('__imp__WkW120AvsAddress', '__imp_WkW120AvsAddress'))
+        name = 'W120/wkw120stubaliases' + ('a' if avs else 'u' if usb else '')
         return self.weak_alias_object(name, [(local, target) for local, target in aliases
                                              if usb or 'USBD_' not in target])
 
@@ -927,35 +933,77 @@ class Build:
             '__imp__ExFreePool@4',
             '__imp__ExQueueWorkItem@8',
             '__imp__IoAcquireCancelSpinLock@4',
+            '__imp__IoAllocateDriverObjectExtension@16',
             '__imp__IoAllocateErrorLogEntry@8',
+            '__imp__IoAllocateIrp@8',
+            '__imp__IoAllocateMdl@20',
+            '__imp__IoAttachDeviceToDeviceStack@8',
+            '__imp__IoBuildDeviceIoControlRequest@36',
+            '__imp__IoBuildSynchronousFsdRequest@28',
+            '__imp__IoCancelIrp@4',
+            '__imp__IoCompleteRequest@8',
             '__imp__IoConnectInterrupt@44',
             '__imp__IoCreateDevice@28',
             '__imp__IoDeleteDevice@4',
+            '__imp__IoDetachDevice@4',
             '__imp__IoDisconnectInterrupt@4',
+            '__imp__IoFreeIrp@4',
+            '__imp__IoFreeMdl@4',
+            '__imp__IoGetDriverObjectExtension@8',
+            '__imp__IoGetRelatedDeviceObject@4',
             '__imp__IoInitializeIrp@12',
             '__imp__IoIsWdmVersionAvailable@8',
+            '__imp__IoOpenDeviceInterfaceRegistryKey@12',
+            '__imp__IoRegisterDeviceInterface@16',
             '__imp__IoReleaseCancelSpinLock@4',
             '__imp__IoReportTargetDeviceChange@8',
+            '__imp__IoSetDeviceInterfaceState@8',
             '__imp__IoWriteErrorLogEntry@4',
             '__imp__KeBugCheckEx@20',
+            '__imp__KeCancelTimer@4',
             '__imp__KeDelayExecutionThread@12',
             '__imp__KeGetCurrentIrql@0',
+            '__imp__KeInitializeDpc@12',
             '__imp__KeInitializeEvent@12',
+            '__imp__KeInitializeMutex@8',
+            '__imp__KeInitializeTimer@4',
+            '__imp__KeInsertQueueDpc@12',
+            '__imp__KeQueryInterruptTime@0',
+            '__imp__KeQuerySystemTime@4',
             '__imp__KeQueryTimeIncrement@0',
+            '__imp__KeReleaseMutex@8',
+            '__imp__KeReleaseSemaphore@16',
+            '__imp__KeRemoveQueueDpc@4',
+            '__imp__KeResetEvent@4',
             '__imp__KeSetEvent@12',
+            '__imp__KeSetTimer@16',
             '__imp__KeWaitForSingleObject@20',
             '__imp__MmAllocateContiguousMemory@12',
             '__imp__MmFreeContiguousMemory@4',
             '__imp__MmGetPhysicalAddress@4',
             '__imp__MmMapLockedPages@8',
+            '__imp__MmProbeAndLockPages@12',
+            '__imp__MmUnlockPages@4',
             '__imp__MmUnmapLockedPages@8',
+            '__imp__ObDereferenceObject@4',
             '__imp__ObReferenceObjectByHandle@24',
+            '__imp__ObReferenceObjectByPointer@16',
+            '__imp__PoCallDriver@8',
+            '__imp__PoStartNextPowerIrp@4',
+            '__imp__PsCreateSystemThread@28',
+            '__imp__PsTerminateSystemThread@4',
+            '__imp__RtlCompareMemory@12',
             '__imp__RtlDeleteRegistryValue@12',
+            '__imp__RtlEqualUnicodeString@12',
+            '__imp__RtlExtendedIntegerMultiply@12',
+            '__imp__RtlFreeUnicodeString@4',
             '__imp__RtlInitUnicodeString@8',
             '__imp__RtlQueryRegistryValues@20',
             '__imp__ZwClose@4',
+            '__imp__ZwCreateFile@44',
             '__imp__ZwOpenKey@12',
             '__imp__ZwQueryValueKey@24',
+            '__imp__ZwSetValueKey@24',
         )
         return self.weak_alias_object('W120/wkw120commonaliases', wkw120_alias_pairs(decorated))
 
@@ -979,25 +1027,38 @@ class Build:
         return path
 
     def group_w120stub(self):
-        """The Windows 2000 loader stubs (design record 0039, sections 3.2 and
-        3.4): WKW120L.SYS (no usbd.sys) and WKW120U.SYS (-DWKW120_USBD). The
-        generated import tables are tracked; the build never regenerates them.
-        Each links the binder, the stub, and the import library of WKW120.SYS
-        (its .def's -implib), the U build usbd.lib as well."""
+        """Loader stubs (records 0039 and 0050): the L build uses kernel
+        and HAL, the U build adds USBD and the A build adds KS as well.
+        The 98-family probe uses the VxD's private VXDLDR bridge."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
         shared = [self.cc('W120/pebind120', 'kernel/pebind.c', self.ddk())]
-        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD'])):
+        import mkavstream
+        ks_names = mkavstream.common()
+        ks_table = os.path.join(self.obj, 'W120', 'wkw120stubks.c')
+        mkavstream.write_table(ks_table, ks_names)
+        ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
+        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
+                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'])):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
-            objs.append(self.wkw120stub_aliases(suffix == 'u'))
+            objs.append(self.wkw120stub_aliases(suffix != 'l', suffix == 'a'))
             libs = [os.path.join(self.out, 'W120', 'WKW120.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'hal.lib')]
-            if suffix == 'u':
+            if suffix != 'l':
                 libs.append(os.path.join(self.w2k, 'libfre', 'i386', 'usbd.lib'))
+            if suffix == 'a':
+                objs.append(self.cc('W120/wkw120stubks', ks_table, self.ddk(['-Ikernel'])))
+                libs.append(ks_lib)
             self.check_compiled()
             self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
+
+        probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
+                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X']))
+        bridge = self.import_lib('W120/wkw120-bridge', 'wkavs9x.sys', ['WkAvs9xApi'])
+        self.check_compiled()
+        self.link(os.path.join('W120', 'WKW1209.SYS'), [probe] + shared, [bridge] + libs[1:3])
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -1254,7 +1315,11 @@ class Build:
         gen = os.path.join(self.obj, 'wkw120names.c')
         self.run('wkw120list', [sys.executable, '-I', '-B',
                                 os.path.join(self.src, 'installer', 'wkw120list.py'), gen])
-        flags = self.driver([NO_COMDAT, '-I' + os.path.join(self.src, 'kernel')])
+        self.run('mkavstream-probes', [sys.executable, '-I', '-B',
+            os.path.join(self.src, 'installer', 'mkavstream.py'), 'probe9x',
+            os.path.join(self.obj, 'wkavs9x_names.h'), os.path.join(self.out, 'detect')])
+        flags = self.driver([NO_COMDAT, '-DWK_AVS_9X', '-I' + self.obj,
+                             '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('wkw120names', gen, flags)
         core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
         plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)

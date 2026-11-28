@@ -14,7 +14,7 @@ Var TargetBox
 Var Wdm120Text
 ; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
-; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS and WKW120U.SYS, in
+; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS, in
 ; that order, this run moved into System32\Drivers.
 Var Wdm120Moved
 ; The uninstaller's reading of the 2000 record and of its count, taken once,
@@ -761,7 +761,7 @@ FunctionEnd
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
 ; found and the option is not set. On Windows 2000 the choice places the
-; supplement and the loader stubs WKW120L.SYS and WKW120U.SYS in
+; supplement and the loader stubs WKW120L.SYS, WKW120U.SYS and WKW120A.SYS in
 ; System32\Drivers (design record 0039, section 3.2), never over a file
 ; already there, each first written whole under a name of this run's in the
 ; kit's folder and then moved, under the same record; a driver is adopted
@@ -786,6 +786,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     IfErrors w120_failed
     File "../build/WKW120.VXD"
     File "../build/W120/WKW120.SYS"
+    File "../build/W120/WKW1209.SYS"
     File "../build/detect/WKD*.SYS"
     IfErrors w120_failed
     WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
@@ -815,17 +816,18 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       Return
     w2k_marked:
     StrCpy $Wdm120Held "1"
-    ; The three files looked for under the mark, so that another setup
+    ; The four files looked for under the mark, so that another setup
     ; cannot place them between the look and this run's record.
     ${If} ${FileExists} "$SYSDIR\drivers\WKW120.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120L.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120U.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120A.SYS"
       ClearErrors
       DeleteRegKey HKLM "${W120MARK}"
       StrCpy $Wdm120Held ""
       IfErrors 0 +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
-      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS or WKW120U.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS, WKW120U.SYS or WKW120A.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
       Return
     ${EndIf}
     ClearErrors
@@ -859,6 +861,13 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "3"
+    File /oname=WKW120A.TMP "../build/W120/WKW120A.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 4
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120A.TMP" "$SYSDIR\drivers\WKW120A.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "4"
     Goto w2k_placed
     w2k_failed:
       Call Wdm120Cleanup
@@ -892,12 +901,17 @@ Function Wdm120Cleanup
   Delete "$INSTDIR\WKW120.TMP"
   Delete "$INSTDIR\WKW120L.TMP"
   Delete "$INSTDIR\WKW120U.TMP"
+  Delete "$INSTDIR\WKW120A.TMP"
+  IntCmp $Wdm120Moved 4 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120A.SYS"
   IntCmp $Wdm120Moved 3 0 +2 0
     Delete "$SYSDIR\drivers\WKW120U.SYS"
   IntCmp $Wdm120Moved 2 0 +2 0
     Delete "$SYSDIR\drivers\WKW120L.SYS"
   IntCmp $Wdm120Moved 1 0 +2 0
     Delete "$SYSDIR\drivers\WKW120.SYS"
+  IntCmp $Wdm120Moved 4 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120A.SYS" w120_clean_kept
   IntCmp $Wdm120Moved 3 0 +2 0
     IfFileExists "$SYSDIR\drivers\WKW120U.SYS" w120_clean_kept
   IntCmp $Wdm120Moved 2 0 +2 0
@@ -911,6 +925,7 @@ Function Wdm120Cleanup
   DeleteRegKey /ifempty HKLM "${W120VXD}"
   Delete "$SYSDIR\WKW120\WKW120.VXD"
   Delete "$SYSDIR\WKW120\WKW120.SYS"
+  Delete "$SYSDIR\WKW120\WKW1209.SYS"
   Delete "$SYSDIR\WKW120\WKD*.SYS"
   RMDir "$SYSDIR\WKW120"
   IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept
@@ -937,7 +952,7 @@ Function Wdm120Cleanup
     ClearErrors
     WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
     IfErrors 0 w120_clean_kept_note
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
       Goto w120_clean_done
     w120_clean_kept_note:
     MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
@@ -1033,7 +1048,7 @@ Section "Uninstall"
     IfErrors wdm120_record_unread
     StrCmp $0 0 wdm120_none
     IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0
-    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread
+    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_unread
     wdm120_record_ok:
     StrCpy $Wdm120Record "2"
     IntOp $Wdm120Count $0 - 100
@@ -1042,7 +1057,7 @@ Section "Uninstall"
       ; No record: nothing of the option's to remove.
       Goto wdm120_scan_done
     wdm120_record_unread:
-      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
     wdm120_count_read:
@@ -1060,12 +1075,16 @@ Section "Uninstall"
     ; at the next start, before anything else of the kit; one still there
     ; keeps the kit, its record and HOSTCTL, for removing it again.
     StrCmp $Wdm120Record "2" 0 wdm120_scan_done
+    IntCmp $Wdm120Count 4 0 +2 0
+      Delete "$SYSDIR\drivers\WKW120A.SYS"
     IntCmp $Wdm120Count 3 0 +2 0
       Delete "$SYSDIR\drivers\WKW120U.SYS"
     IntCmp $Wdm120Count 2 0 +2 0
       Delete "$SYSDIR\drivers\WKW120L.SYS"
     IntCmp $Wdm120Count 1 0 +2 0
       Delete "$SYSDIR\drivers\WKW120.SYS"
+    IntCmp $Wdm120Count 4 0 +2 0
+      IfFileExists "$SYSDIR\drivers\WKW120A.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 3 0 +2 0
       IfFileExists "$SYSDIR\drivers\WKW120U.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 2 0 +2 0
@@ -1221,6 +1240,7 @@ Section "Uninstall"
     DeleteRegKey /ifempty HKLM "${W120VXD}"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.VXD"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKW120\WKW1209.SYS"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:

@@ -444,6 +444,121 @@ void WK_CDECL WkW120VxdKernel32(void)
 
 #endif
 
+#ifdef WK_AVS_9X
+#include "wkavs9x.h"
+#include "wkavs9x_names.h"
+
+typedef char WK_AVS_LEASE_CAPACITY[(sizeof(wkAvsNames) / sizeof(wkAvsNames[0]) <= WK_AVS_9X_LEASES) ? 1 : -1];
+typedef void *(WKW120_STDCALL *WK_AVS_PROVIDER)(const char *);
+typedef void *(WK_CDECL *WK_AVS_DETECTOR)(void);
+static WK_AVS_PROVIDER wkAvsProvider;
+WK_AVS_DETECTOR WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module);
+
+static int wkAvsNameEqual(const char *a, const char *b, int fold)
+{
+    unsigned x, y;
+    do {
+        x = (unsigned char)*a++;
+        y = (unsigned char)*b++;
+        if (fold) {
+            if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+            if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        }
+        if (x != y) return 0;
+    } while (x);
+    return 1;
+}
+
+static long wkAvsLoadDetector(unsigned short number, unsigned long *handle)
+{
+    char path[280];
+    if (!wkDetectorPath(path, number)) return -1;
+    return WkW120PeldrLoadModuleEx(handle, path, 0, WKW120_PELDR_KEEP_INIT);
+}
+
+static int WK_CDECL wkAvsResolve(const char *module, const char *name, unsigned long *leases, void **out)
+{
+    unsigned i;
+    *out = (void *)0;
+    for (i = 0; i < sizeof(wkAvsNames) / sizeof(wkAvsNames[0]); ++i) {
+        WK_AVS_DETECTOR entry;
+        if (!wkAvsNameEqual(module, wkAvsNames[i].Module, 1) ||
+            !wkAvsNameEqual(name, wkAvsNames[i].Name, 0)) continue;
+        if (!leases[i]) {
+            unsigned long handle = 0;
+            long rc = wkAvsLoadDetector(wkAvsNames[i].Detect, &handle);
+            if (rc == WKW120_PELDR_UNDEFINEDIMPORT && wkAvsNames[i].Alias)
+                rc = wkAvsLoadDetector(wkAvsNames[i].Alias, &handle);
+            if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;
+            if (rc || !handle) return -1;
+            leases[i] = handle;
+        }
+        entry = WkW120PeldrGetEntryPoint(leases[i]);
+        if (!entry) return -1;
+        *out = entry();
+        return *out ? 1 : -1;
+    }
+    return -1;
+}
+
+static void WK_CDECL wkAvsRelease(unsigned long *leases)
+{
+    unsigned i;
+    for (i = 0; i < WK_AVS_9X_LEASES; ++i) {
+        if (leases[i] && WkW120PeldrFreeModule(leases[i], 0))
+            WkW120Debug("WKW120: could not release AVStream detector\r\n");
+        leases[i] = 0;
+    }
+}
+
+static void *WK_CDECL wkAvsPrivateKs(const char *name)
+{
+    return wkAvsProvider(name);
+}
+
+static const WK_AVS_9X_API *WK_CDECL wkAvsApi(unsigned abi)
+{
+    static const WK_AVS_9X_API api = { wkAvsResolve, wkAvsRelease, wkAvsPrivateKs, WkW120Debug };
+    return abi == WK_AVS_9X_ABI ? &api : (const WK_AVS_9X_API *)0;
+}
+
+static long WK_CDECL wkAvsLoad(void *ctx, const char *file, unsigned long *module)
+{
+    long rc;
+    (void)file;
+    rc = wkLoad(ctx, WKW120_SUPPLEMENT, module);
+    if (rc || !*module) return rc ? rc : -1L;
+    wkAvsProvider = (WK_AVS_PROVIDER)wkResolve(ctx, *module, "WkW120AvsAddress");
+    if (wkAvsProvider) {
+        WKW120_INITIALIZER initialize = (WKW120_INITIALIZER)wkResolve(ctx, *module, "WkW120Initialize");
+        if (initialize && !initialize()) return 0;
+    }
+    wkFreeLibrary(ctx, *module);
+    *module = 0;
+    return -1L;
+}
+
+static void *WK_CDECL wkAvsExport(void *ctx, unsigned long module, const char *name)
+{
+    (void)ctx;
+    (void)module;
+    return wkAvsNameEqual(name, "WkAvs9xApi", 0) ? (void *)wkAvsApi : (void *)0;
+}
+
+/* Publish one private entry only after the normal WDM registration. Its
+ * rollback releases its own reference and leaves WDM's tables alone. */
+static void wkInstallAvsProbe(void)
+{
+    static const WKW120_NAME name = { "WkAvs9xApi", WK_AVS_9X_GATE_DETECT, 0, -1 };
+    static const WKW120_ENTRY entry = { WK_AVS_9X_MODULE, "AVStream probe", 0, &name, 1 };
+    static const WKW120_LOADER loader = {
+        (void *)0, wkAllocate, wkFree, wkAvsLoad, wkAvsExport, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, 0
+    };
+    WkW120VxdRun(&loader, &entry, 1);
+}
+#endif
+
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
 #ifndef WK_N51_VXD
@@ -468,5 +583,8 @@ void WK_CDECL WkW120VxdDeviceInit(void)
 #else
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
     wkAddUsbdAlias(option);
+#ifdef WK_AVS_9X
+    wkInstallAvsProbe();
+#endif
 #endif
 }

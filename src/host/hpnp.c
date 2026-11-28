@@ -4,6 +4,7 @@
  * function's raw and translated resources. The PDOs implement the PCI bus
  * driver side of the WDM PnP and power IRPs. */
 #include "host.h"
+#include "husb_bridge.h"
 #include "hpure.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
@@ -570,7 +571,8 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         break;
     }
     case IRP_MN_QUERY_INTERFACE:
-        if (!pdo->UsbId && IsEqualGUID(s->Parameters.QueryInterface.InterfaceType, &busInterfaceStandard) &&
+        if (pdo->UsbId) return WhUsbQueryInterface(pdo, s, status);
+        if (IsEqualGUID(s->Parameters.QueryInterface.InterfaceType, &busInterfaceStandard) &&
             s->Parameters.QueryInterface.Size >= sizeof(BUS_INTERFACE_STANDARD)) {
             PBUS_INTERFACE_STANDARD b = (PBUS_INTERFACE_STANDARD)s->Parameters.QueryInterface.Interface;
             b->Size = sizeof(*b);
@@ -1718,7 +1720,7 @@ static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry)
 /* The PDO object of a table entry (design record 0037, section 3.4): its
  * extension, name, link and IDs, no node. */
 static NTSTATUS createPdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config, ULONG index,
-                                PDEVICE_OBJECT *out)
+                                ULONG extra, PDEVICE_OBJECT *out)
 {
     WCHAR name[32], link[32];
     UNICODE_STRING n, l;
@@ -1728,7 +1730,7 @@ static NTSTATUS createPdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG 
     WhWcsCopy(name, L"\\Device\\WdmPdo", 32); WhWcsAppendDec(name, index, 32);
     WhWcsCopy(link, L"\\DosDevices\\WDMPDO", 32); WhWcsAppendDec(link, index, 32);
     RtlInitUnicodeString(&n, name);
-    status = IoCreateDevice(WhHostDriver, sizeof(WH_PDO), &n, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &device);
+    status = IoCreateDevice(WhHostDriver, sizeof(WH_PDO) + extra, &n, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &device);
     if (!NT_SUCCESS(status)) return status;
     WhAdoptDevice(WhBusDriver, device);
     pdo = device->DeviceExtension;
@@ -1771,7 +1773,7 @@ static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG functi
     index = reserveEntry(locationOf(bus, slot, function));
     KeReleaseSpinLock(&publicationLock, old);
     if (index < 0) return STATUS_INSUFFICIENT_RESOURCES;
-    status = createPdoObject(driver, bus, slot, function, config, (ULONG)index, &device);
+    status = createPdoObject(driver, bus, slot, function, config, (ULONG)index, 0, &device);
     if (NT_SUCCESS(status)) {
         pdo = device->DeviceExtension;
         node = WhNodeCreate(NULL, device, pdo);
@@ -1822,19 +1824,30 @@ static NTSTATUS startStack(WH_PDO *pdo)
  * (husb.c, from its worker thread): USB hardware and compatible IDs as usbhub.sys gives them,
  * no resources; the driver's URBs go to WhUsbInternalControl. */
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
-                       UCHAR proto, PVOID usb, PDEVICE_OBJECT *out)
+                       UCHAR proto, UCHAR speed, ULONG generation)
 {
     static UCHAR none[256];
+    static ULONG nextUsbPdo = WH_MAX_PDOS;
     WCHAR id[80];
     PDEVICE_OBJECT device;
     WH_PDO *pdo;
+    WH_USBDEV *usb;
     NTSTATUS status;
     WhPnpLock();
-    status = createPdo(driver, 0, 0, 0, none, &device);
+    /* A USB arrival has its own PDO name and lifetime. PCI reservations
+     * must stay reusable independently of how often USB devices are moved. */
+    status = createPdoObject(driver, 0, 0, 0, none, nextUsbPdo++, sizeof(*usb), &device);
     if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
     pdo = device->DeviceExtension;
+    usb = (WH_USBDEV *)(pdo + 1);
+    WhZero(usb, sizeof(*usb));
     pdo->UsbId = usbId;
     pdo->Usb = usb;
+    usb->Id = usbId;
+    usb->Speed = speed;
+    usb->Pdo = pdo;
+    KeInitializeMutex(&usb->Control, 0);
+    KeInitializeSpinLock(&usb->PipeLock);
     pdo->Interface = PNPBus;
     pdo->Legacy = FALSE;
     pdo->HardwareIds[0] = pdo->HardwareIds[1] = 0;
@@ -1849,12 +1862,22 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
     WhWcsAppendHex(id, sub, 2, 80); addId(pdo->CompatibleIds, 128, id);
     WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); addId(pdo->CompatibleIds, 128, id);
     WhWcsCopy(pdo->Location, L"WINUSB device ", 64); WhWcsAppendDec(pdo->Location, usbId, 64);
+    pdo->Node = WhNodeCreate(NULL, device, pdo);
+    if (!pdo->Node) {
+        WhUsbRetire(pdo);
+        WhPnpUnlock();
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!WhUsbPublish(pdo, generation)) {
+        WhNodeDepart(pdo->Node);
+        WhPnpUnlock();
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
     nodeFromPdo(pdo);
     status = startStack(pdo);
     WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n", driver->Service, usbId, vid, pid, status);
     WhPnpRun();
     WhPnpUnlock();
-    *out = device;
     return status;
 }
 
@@ -2315,7 +2338,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
         if (!raw) why = WK_PCIPUB_WHY_NO_PDO;
     }
     if (!why && fresh) {
-        if (!NT_SUCCESS(createPdoObject(driver, r->Bus, r->Device, r->Function, probe->Config, (ULONG)index, &device)))
+        if (!NT_SUCCESS(createPdoObject(driver, r->Bus, r->Device, r->Function, probe->Config, (ULONG)index, 0, &device)))
             why = WK_PCIPUB_WHY_NO_PDO;
         else pdo = device->DeviceExtension;
     }
@@ -2521,12 +2544,16 @@ void WhPubRun(void)
 }
 
 /* From WhNodeRelease, at the node's last reference, up to DISPATCH_LEVEL:
- * the published PDO free to take again (record 0037, section 3.1). */
+ * release its association with a published function or a WINUSB PDO. */
 void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node)
 {
     KIRQL old;
+    if (pdo->UsbId) {
+        WhUsbRetire(pdo);
+        return;
+    }
     KeAcquireSpinLock(&publicationLock, &old);
-    if (pdo->Pub.Published && pdo->Node == node) {
+    if (pdo->Node == node && pdo->Pub.Published) {
         pdo->Node = NULL;
         WhPubStep(&pdo->Pub, WH_PUB_RELEASED, &pubQueued);
     }

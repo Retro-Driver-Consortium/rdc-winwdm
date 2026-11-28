@@ -116,8 +116,11 @@ static NTSTATUS signalEvent(AVS_REGISTRATION *r)
         break;
     case KSEVENTF_SEMAPHORE_HANDLE:
     case KSEVENTF_SEMAPHORE_OBJECT:
-#ifdef WK_HOST
-        /* A user can ask for more than the semaphore has room for. */
+#ifdef WK_AVS_NATIVE_TEST
+        return WkAvsTestNativeSemaphore(r->Target, r->Increment, r->Adjustment);
+#elif defined(WK_HOST) || defined(WK_AVS_NATIVE)
+        /* The DDK semaphore limit is checked under the dispatcher lock.
+         * Catch the exception from that check instead of racing it. */
         __try {
             KeReleaseSemaphore(r->Target, r->Increment, r->Adjustment, FALSE);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
