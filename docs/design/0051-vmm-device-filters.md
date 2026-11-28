@@ -15,13 +15,14 @@ its Windows 95 `DevLoader` binding. The device package's INF supplies
 hardware AddReg section or class installation. FTDI's `FTDIBUS.INF`
 (version 1.00.2162, SHA-256
 88A6C456E0727D375C5C524DB40FD39D8BC6E08EF2A22773219562A40D852974, from FTDI's
-Windows 98SE/Me driver package, file `w98se-me/FTDIBUS.INF`, obtained from
-FTDI's driver downloads; no URL was recorded when it was fetched) puts `ftserial.sys` in `NTMPDriver` and `ftsenum.sys` in the
+Windows 98SE/Me driver package, file `w98se-me/FTDIBUS.INF`, the copy
+the tester holds, from FTDI's driver downloads; its URL is not known to this
+record, which is a gap for the maintainers to decide) puts `ftserial.sys` in `NTMPDriver` and `ftsenum.sys` in the
 hardware key's `UpperFilters`, written by the AddReg type 0x00010000, which
 is `REG_MULTI_SZ`. The Windows 95 DDK's `INC32/CONFIGMG.H` (Microsoft Windows
 95 DDK as the tester holds it, SHA-256
-842F909F1ADAA0CC7EC7532481D580CDFBE071A4D9857A37ABEA2C9701A3ABC4; no build
-number or URL was recorded) was read for the service signatures. Neither file is tracked (`AGENTS.md`,
+842F909F1ADAA0CC7EC7532481D580CDFBE071A4D9857A37ABEA2C9701A3ABC4; its build number
+and URL are not known to this record, the same gap) was read for the service signatures. Neither file is tracked (`AGENTS.md`,
 third-party material).
 
 Use the Windows 95 DDK's `CONFIGMG.H`, `CM_Read_Registry_Value` with
@@ -42,25 +43,27 @@ list order and pass the same PDO to each `AddDevice`. A name listed twice, in
 any letter case, or equal to the function driver is attached once, as the NT
 host does.
 
-On Windows 95 retail, `CM_Get_DevNode_Key` with `CM_REGISTRY_SOFTWARE` failed
-for a root-enumerated hosted devnode, where OSR2's did not. Each is a single
-emulator reading, and the run logs are not tracked: in guest job
-rel1r-3.3r-rtm-uhci-ftdi-r5, debug log line 9, the USB controller's devnode
-"cannot open its setup class" (the message of the first version of the class
-lookup, which treated the failure as fatal; OSR2's job r5 got past it); in
-guest job rel1r-3.5r-rtm-veto-r2, debug log lines 15 to 19, "reading Mode
-failed c0000010" and "AddDevice c0000010", the status `IoOpenDeviceRegistryKey`
-returned when the service failed (the OSR2 job rel1r-3.5r-osr2-suspend started
-both stacks, debug log lines 42 to 57). That CONFIGMG still resolves the same key for `CM_Read_Registry_Value`, which
-`WkPnpNewDevnode` uses for `NTMPDriver`, is an assumption the reading is to
-confirm; the fallback is no more than that. On the Windows 95 tree only
-(the one that holds filter lists), when the service fails, the software key,
-for the class lookup, the `RegistryPath` and `IoOpenDeviceRegistryKey` with
-`PLUGPLAY_REGKEY_DRIVER`, is `System\CurrentControlSet\Services\Class\` and
-the devnode's `Driver` value, which must be `<class>\<instance>`: one
-separator and neither part empty. Without such a value there is no software
-key. Reading 3.3-R is to read the `RegistryPath` and the class lookup on both
-editions.
+What the guests show, and what they do not. Two Windows 95 retail guest jobs
+failed where OSR2 jobs did not, each a single emulator reading whose run log
+is not tracked here: job rel1r-3.3r-rtm-uhci-ftdi-r5, debug log line 9, said
+the USB controller's devnode "cannot open its setup class", a message of an
+earlier build whose class lookup failed for several reasons, among them the
+software key's lookup; job rel1r-3.5r-rtm-veto-r2, debug log lines 15 to 19,
+said "reading Mode failed c0000010" and "AddDevice c0000010" from the test
+driver, which reads its Mode value from its driver key. Neither line says
+which call failed, on which build, or that `CM_Get_DevNode_Key` with
+`CM_REGISTRY_SOFTWARE` was it; that is a hypothesis, as is the claim that
+CONFIGMG still resolves the key for `CM_Read_Registry_Value`, which
+`WkPnpNewDevnode` uses for `NTMPDriver`. The host test only models the
+hypothesis. A reading settles it: a retail and an OSR2 guest, one build, with
+the return of `CM_Get_DevNode_Key` logged, and the `RegistryPath` and class
+lookup read on both (reading 3.3-R). Until then the fallback below is a
+hypothesis. On the Windows 95 tree only (the one that holds filter lists),
+when the service fails, the software key, for the class lookup, the
+`RegistryPath` and `IoOpenDeviceRegistryKey` with `PLUGPLAY_REGKEY_DRIVER`,
+is `System\CurrentControlSet\Services\Class\` and the devnode's `Driver`
+value, which must be `<class>\<instance>`: one separator and neither part
+empty. Without such a value there is no software key.
 
 Reuse the VMM image cache, import resolver, and first devnode software
 `RegistryPath` for every hosted image. Existing ownership rules, the
@@ -73,7 +76,8 @@ Missing filter values mean an empty list. A devnode whose software key
 cannot be found, or whose class key cannot be opened for want of it, has no
 class key and so no class filters; it still starts, and so does one whose
 class key fails to open for any other reason. Reject malformed data and a
-list of 32 or more names before any `AddDevice`. At most 31 distinct filters
+list of 32 or more names before any `AddDevice` that list names; a later list
+is read after the earlier ones' drivers have attached. At most 31 distinct filters
 in all, from the four lists, are attached beside the function driver; one
 more fails the assembly after the earlier ones were attached, and they are
 removed as below. Fail
