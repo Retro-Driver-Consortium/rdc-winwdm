@@ -51,11 +51,8 @@ tree-check:
 	python3 -I -B ../scripts/check-lists.py
 	python3 -I -B ../scripts/check-kits.py
 NE_LE_IMAGES = build/W16CHECK.EXE build/WIN95/WDMWAV16.DRV build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
-    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKW120.VXD build/N51/WKN51.VXD \
-    $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
-IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/W16CHECK.EXE \
-    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKSCSIT.SYS build/WKNDIS.SYS build/W120/WKW120.SYS build/HOSTCTL.EXE \
-    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE
+    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKW120.VXD build/N51/WKN51.VXD \n    $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
+IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/CMSHUT.EXE build/W16CHECK.EXE \n    build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WDMHOST.SYS build/WKSCSIT.SYS build/WKNDIS.SYS build/W120/WKW120.SYS build/HOSTCTL.EXE \n    build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
