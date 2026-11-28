@@ -49,6 +49,7 @@ static BOOLEAN groupInterfaces(PUSB_CONFIGURATION_DESCRIPTOR cfg, WH_USB_FUNCTIO
     PUCHAR d = (PUCHAR)cfg + cfg->bLength, end = (PUCHAR)cfg + cfg->wTotalLength;
     ULONG i, interfaces = 0;
     UCHAR seen[256] = {0};
+    USHORT endpointOwner[256] = {0}, interfaceOwner = 0;
     while (d < end) {
         if (end - d < 2 || d[0] < 2 || d[0] > end - d) return FALSE;
         if (d[1] == IAD_TYPE) {
@@ -66,12 +67,21 @@ static BOOLEAN groupInterfaces(PUSB_CONFIGURATION_DESCRIPTOR cfg, WH_USB_FUNCTIO
             }
         } else if (d[1] == USB_INTERFACE_DESCRIPTOR_TYPE) {
             if (d[0] < sizeof(USB_INTERFACE_DESCRIPTOR)) return FALSE;
+            interfaceOwner = (USHORT)(d[2] + 1);
             seen[d[2]] = TRUE;
             if (d[3] == 0) {
                 if (set->Default[d[2]]) return FALSE;
                 set->Default[d[2]] = (PUSB_INTERFACE_DESCRIPTOR)d;
                 ++interfaces;
             }
+        } else if (d[1] == USB_ENDPOINT_DESCRIPTOR_TYPE) {
+            USHORT *owner;
+            /* All functions select on the same physical USB device. An
+             * endpoint address may recur only in the same interface. */
+            if (!interfaceOwner || d[0] < 7 || !(d[2] & 15) || (d[2] & 0x70)) return FALSE;
+            owner = &endpointOwner[d[2]];
+            if (*owner && *owner != interfaceOwner) return FALSE;
+            *owner = interfaceOwner;
         }
         d += d[0];
     }
@@ -187,6 +197,9 @@ static VOID NTAPI retireFunction(PVOID context)
     WH_PDO *pdo = context;
     WH_USB_COMPOSITE_FUNCTION *f = pdo->UsbFunction;
     UNICODE_STRING link;
+    /* Retirement has closed admission. Drain any select already inside. */
+    KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
+    KeReleaseMutex(&f->Select, FALSE);
     ObDereferenceObject(f->Target);
     WhFree(f->View);
     RtlInitUnicodeString(&link, pdo->Link);
@@ -311,7 +324,7 @@ void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online)
     KeReleaseMutex(&f->Select, FALSE);
 }
 
-static BOOLEAN ownsInterface(const WH_USB_COMPOSITE_FUNCTION *f, UCHAR number)
+static BOOLEAN ownsInterface(const WH_USB_COMPOSITE_FUNCTION *f, USHORT number)
 {
     return number >= f->FirstInterface && number - f->FirstInterface < f->InterfaceCount;
 }
@@ -513,8 +526,10 @@ static BOOLEAN allowedControl(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
             ownsInterface(f, (UCHAR)urb->UrbControlGetInterfaceRequest.Interface);
     case URB_FUNCTION_GET_DESCRIPTOR_FROM_INTERFACE:
     case URB_FUNCTION_SET_DESCRIPTOR_TO_INTERFACE:
+        /* The lower URB mapping uses driver-supplied LanguageId for USB
+         * wIndex (the interface here). Index selects the descriptor. */
         return urb->UrbHeader.Length >= sizeof(urb->UrbControlDescriptorRequest) &&
-            ownsInterface(f, (UCHAR)urb->UrbControlDescriptorRequest.LanguageId);
+            ownsInterface(f, urb->UrbControlDescriptorRequest.LanguageId);
     case URB_FUNCTION_GET_STATUS_FROM_INTERFACE:
         return urb->UrbHeader.Length >= sizeof(urb->UrbControlGetStatusRequest) &&
             ownsInterface(f, (UCHAR)urb->UrbControlGetStatusRequest.Index);

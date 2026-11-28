@@ -819,6 +819,13 @@ VOID WkAvsCreateDone(AVS_OBJECT *device)
     WkAvsUnlock(&device->Control);
 }
 
+VOID WkAvsControlDone(AVS_OBJECT *device)
+{
+    WkAvsLock(&device->Control);
+    if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
+    WkAvsUnlock(&device->Control);
+}
+
 /* The device control mutex closes file admission. The spin lock closes
  * processing admission without taking a mutex under a processing mutex. */
 static VOID setProcessing(AVS_OBJECT *device, BOOLEAN open)
@@ -1757,8 +1764,6 @@ static VOID stopClosingPin(AVS_OBJECT *object)
 {
     PKSPIN pin = &object->Public.Pin;
     const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
-    AVS_OBJECT *device = object->Device;
-    if (!device->Public.Device.Started || device->Removing || device->Surprise) return;
     while (pin->DeviceState > KSSTATE_STOP) {
         KSSTATE previous = pin->DeviceState, next = (KSSTATE)(previous - 1);
         NTSTATUS status = STATUS_SUCCESS;
@@ -1784,25 +1789,30 @@ static VOID stopClosingPin(AVS_OBJECT *object)
 static NTSTATUS invokeClose(AVS_REQUEST *request)
 {
     AVS_OBJECT *object = request->Object;
+    AVS_OBJECT *device = object->Device;
     NTSTATUS status = STATUS_SUCCESS;
+    BOOLEAN stop = FALSE;
     KIRQL old;
     AVS_TRACE(("host: AVStream invoke close object %p request %p waiting for events\n", object, request));
     /* The last generator can signal rundown just before leaving EventLock. */
     KeWaitForSingleObject(&object->EventsIdle, Executive, KernelMode, FALSE, NULL);
     KeAcquireSpinLock(&object->EventLock, &old);
     KeReleaseSpinLock(&object->EventLock, old);
-    /* Serialize the state callbacks with PnP stop and removal admission. */
+    /* Admit the descent before quiesce closes the gate. Control rundown
+     * protects the callback even after releasing the device mutex. */
     if (object->Type == AvsPin) {
         AVS_TRACE(("host: AVStream invoke close object %p waiting for device control\n", object));
-        WkAvsLock(&object->Device->Control);
+        WkAvsLock(&device->Control);
+        stop = device->Public.Device.Started && !device->Quiescing && !device->Removing && !device->Surprise;
+        if (stop && !device->Controls++) KeResetEvent(&device->ControlIdle);
+        WkAvsUnlock(&device->Control);
     }
     AVS_TRACE(("host: AVStream invoke close object %p waiting for filter control\n", object));
     WkAvsLock(&object->Filter->Control);
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
         const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
-        stopClosingPin(object);
-        WkAvsUnlock(&object->Device->Control);
+        if (stop) stopClosingPin(object);
         if (d && d->Disconnect && object->Connected) {
             AVS_TRACE(("host: AVStream close Disconnect %p pin %p\n", (PVOID)d->Disconnect, pin));
             d->Disconnect(pin);
@@ -1820,6 +1830,7 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
         if (d && d->Close) status = d->Close(filter, request->Inner);
     } else if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     WkAvsUnlock(&object->Filter->Control);
+    if (stop) WkAvsControlDone(device);
     AVS_TRACE(("host: AVStream invoke close returning request %p status %08lx\n", request, (ULONG)status));
     return WkAvsReturnRequest(request, status);
 }

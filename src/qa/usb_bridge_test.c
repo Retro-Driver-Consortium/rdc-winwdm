@@ -1689,6 +1689,15 @@ static const UCHAR ungroupedConfig[] = {
     9, 4, 3, 0, 0, 0x0e, 1, 3, 0,
     9, 4, 7, 0, 0, 1, 2, 4, 0
 };
+static const UCHAR repeatedEndpointConfig[] = {
+    9, 2, 59, 0, 2, 1, 0, 0x80, 50,
+    9, 4, 0, 0, 0, 0x0e, 2, 0, 0,
+    9, 4, 0, 1, 1, 0x0e, 2, 0, 0,
+    7, 5, 0x81, 1, 0, 4, 1,
+    9, 4, 0, 2, 1, 0x0e, 2, 0, 0,
+    7, 5, 0x81, 1, 0, 4, 1,
+    9, 4, 1, 0, 0, 1, 2, 0, 0
+};
 static const UCHAR *lowerConfig;
 static unsigned lowerReads, lowerSelects, lowerAlternates, lowerFrames, lowerQueries, lowerControls;
 static BOOLEAN lowerFailConfiguration;
@@ -1761,6 +1770,12 @@ static NTSTATUS lowerCompositeDispatch(PDEVICE_OBJECT device, PIRP irp)
         }
         case URB_FUNCTION_CLASS_INTERFACE:
             assert((UCHAR)urb->UrbControlVendorClassRequest.Index == 1);
+            ++lowerControls;
+            break;
+        case URB_FUNCTION_GET_DESCRIPTOR_FROM_INTERFACE:
+        case URB_FUNCTION_SET_DESCRIPTOR_TO_INTERFACE:
+            assert(urb->UrbControlDescriptorRequest.LanguageId == 2);
+            assert(urb->UrbControlDescriptorRequest.Index == 0);
             ++lowerControls;
             break;
         case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:
@@ -1837,6 +1852,9 @@ static void departComposite(void)
 
 static void compositePaths(void)
 {
+    static const USHORT interfaceDescriptors[] = {
+        URB_FUNCTION_GET_DESCRIPTOR_FROM_INTERFACE, URB_FUNCTION_SET_DESCRIPTOR_TO_INTERFACE
+    };
     static const WCHAR videoIds[] = L"USB\\VID_046D&PID_094C&REV_0123&MI_00\0USB\\VID_046D&PID_094C&MI_00\0";
     static const WCHAR videoClass[] = L"USB\\Class_0E&SubClass_01&Prot_03\0USB\\Class_0E&SubClass_01\0USB\\Class_0E\0";
     static const WCHAR audioIds[] = L"USB\\VID_046D&PID_094C&REV_0123&MI_02\0USB\\VID_046D&PID_094C&MI_02\0";
@@ -1847,6 +1865,7 @@ static void compositePaths(void)
     WH_PDO *video, *audio;
     USB_CONFIGURATION_DESCRIPTOR *view;
     UCHAR bytes[sizeof(compositeConfig)], malformed[sizeof(compositeConfig)];
+    UCHAR collision[sizeof(repeatedEndpointConfig)];
     struct _URB_SELECT_CONFIGURATION *sc;
     struct _URB_SELECT_INTERFACE *si;
     PUSBD_INTERFACE_INFORMATION next;
@@ -1854,6 +1873,7 @@ static void compositePaths(void)
     struct _URB_CONTROL_DESCRIPTOR_REQUEST *dr;
     PIRP pending;
     KIRQL old;
+    unsigned i;
     URB urb;
 
     assert(sizeof(compositeConfig) == compositeConfig[2] && sizeof(ungroupedConfig) == ungroupedConfig[2]);
@@ -1939,6 +1959,24 @@ static void compositePaths(void)
     expect(compositeSubmit(video->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
     expect(compositeSubmit(audio->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
     assert(lowerControls == 1);
+    dr = &urb.UrbControlDescriptorRequest;
+    for (i = 0; i < sizeof(interfaceDescriptors) / sizeof(interfaceDescriptors[0]); ++i) {
+        memset(&urb, 0, sizeof(urb));
+        dr->Hdr.Length = sizeof(*dr);
+        dr->Hdr.Function = interfaceDescriptors[i];
+        dr->DescriptorType = 0x22;    /* HID report descriptor */
+        dr->TransferBuffer = bytes;
+        dr->TransferBufferLength = sizeof(bytes);
+        dr->LanguageId = 2;           /* wIndex targets the audio test function */
+        expect(compositeSubmit(audio->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+        expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+        dr->Index = 2;
+        dr->LanguageId = 0;
+        expect(compositeSubmit(audio->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+        dr->LanguageId = 0x102;
+        expect(compositeSubmit(audio->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    }
+    assert(lowerControls == 3);
     memset(&urb, 0, sizeof(urb));
     urb.UrbControlTransfer.Hdr.Length = sizeof(urb.UrbControlTransfer);
     urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
@@ -2002,6 +2040,16 @@ static void compositePaths(void)
     memcpy(malformed, compositeConfig, sizeof(malformed));
     malformed[53] = 1;                /* Overlapping IADs */
     startComposite(malformed, FALSE);
+    assert(!compositeCount && !lowerSelects);
+    departComposite();
+
+    assert(sizeof(repeatedEndpointConfig) == repeatedEndpointConfig[2]);
+    startComposite(repeatedEndpointConfig, TRUE);
+    assert(compositeCount == 2 && lowerSelects == 1);
+    departComposite();
+    memcpy(collision, repeatedEndpointConfig, sizeof(collision));
+    collision[36] = 1;               /* The second alternate now belongs to the other function. */
+    startComposite(collision, FALSE);
     assert(!compositeCount && !lowerSelects);
     departComposite();
 

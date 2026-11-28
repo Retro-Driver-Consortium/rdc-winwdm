@@ -30,13 +30,14 @@ callback contract is documented in
 [PFNKSPINSETDEVICESTATE](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnkspinsetdevicestate).
 The order of KSSTATE is defined in the XP DDK 5.1.2600.1106, inc/crt/ks.h.
 
-Pins on devices already stopping, removed or surprise-removed keep their
-existing PnP teardown. Take device control before filter control to serialize
-the state descent with the publication of PnP stop, removal or surprise
-removal, including a user close racing PnP. Failed creates have never left
-STOP. Explicit state requests, USB status translation and bridge ownership are
-unchanged. AVStream cannot pick a USB interface or change its alternate on
-behalf of an arbitrary minidriver.
+Pins on devices already stopping, removing, surprise-removed or quiescing
+for power keep their ordinary close callbacks without the state descent.
+Admit the descent under device control and count it in control rundown.
+Release device control before calling the minidriver under filter control,
+as in record 0050, section 3.3. Stop, removal and power quiesce wait for
+admitted control work before the device callbacks and lower transition.
+Failed creates have never left STOP. AVStream cannot pick a USB interface
+or change its alternate on behalf of an arbitrary minidriver.
 
 ## 2. Verification
 
@@ -46,6 +47,12 @@ allocation baseline. A fake USB streaming path will reserve an alternate and a
 pipe on ACQUIRE, return both on STOP and reject a second reservation while the
 first is live. The reopened pin must capture a frame and close with all pin
 and streaming resources back at baseline.
+
+Race a close already in its state callback with PnP removal. Verify that
+removal can close admission while the callback holds only filter control,
+and waits for the admitted callback before device teardown. Also close a
+live pin after removal or surprise removal closes admission, and while the
+device is powered down. Those closes must skip the descent.
 
 The NT camera batch will start a fresh AVSTEST capture after CYCLE with the
 same camera and guest boot. REOPEN.TXT must show a successful capture on the

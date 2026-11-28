@@ -102,13 +102,26 @@ unconfigure request leaves the physical configuration selected for siblings.
 Forward transfer IRPs, their cancellation, and USB bus interface queries to
 the physical PDO. WDMHOST removes the function stacks before removing that
 PDO, and each child keeps the referenced transport alive through retirement.
+Reject a configuration before publishing the split if two different
+interfaces describe the same endpoint address in any alternate. Alternates
+of one interface may reuse their endpoint addresses. The split shares one
+physical USB device, so each endpoint address needs an unambiguous owner.
+See the configuration descriptor description in the
+[OpenUSBDI specification](https://www.usb.org/sites/default/files/usbdi10.pdf).
+
+For the interface-recipient descriptor URBs, match the target against USB
+setup wIndex, which the RDC controller takes from LanguageId. Index instead
+selects the descriptor in wValue. See XP DDK 5.1.2600.1106, `inc/wxp/usbdi.h`
+and `inc/ddk/wdm/wxp/usbdlib.h`, and rdc-usb-windows commit `218924bc`,
+`src/wdm/ehci/usbdi.c`, the GET_DESCRIPTOR and SET_DESCRIPTOR cases.
 
 The layout follows the Windows 2000 DDK's `usbdi.h` and `usb100.h`. See
 [USB interface collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/support-for-interface-collections),
 [USB interfaces without collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/enumeration-of-interfaces-not-grouped-in-collections)
 and [configuration selection](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-select-a-configuration-for-a-usb-device).
 Host tests cover IADs, unassociated interfaces, function IDs, descriptor
-views, shared configuration, routing, selection limits and removal. The
+views, shared configuration, interface descriptor routing, endpoint address
+collisions, selection limits and removal. The
 physical Brio on NT 4.0 and NT 3.51 is the guest reading for this path.
 
 ## 4. Beside native WDM (question 557)

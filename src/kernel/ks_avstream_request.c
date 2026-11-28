@@ -211,12 +211,7 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
     controlling = request->ControlRundown;
     WkAvsFreeRequest(request);
     if (creating) WkAvsCreateDone(object->Device);
-    if (controlling) {
-        AVS_OBJECT *device = object->Device;
-        WkAvsLock(&device->Control);
-        if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
-        WkAvsUnlock(&device->Control);
-    }
+    if (controlling) WkAvsControlDone(object->Device);
     if (streaming) {
         if (outer && status != STATUS_PENDING) WkAvsComplete(outer, status);
         WkAvsStreamReturned(object);

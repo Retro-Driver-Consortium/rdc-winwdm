@@ -2994,6 +2994,7 @@ static NTSTATUS NTAPI reopenState(PKSPIN pin, KSSTATE next, KSSTATE previous)
 {
     assert(pin->DeviceState == previous && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
     assert(WkAvsObject(pin)->Filter->Control.Owner == K_ThreadCurrent());
+    assert(WkAvsObject(pin)->Device->Control.Owner != K_ThreadCurrent());
     assert(next == previous + 1 || next + 1 == previous);
     if (previous == KSSTATE_STOP) {
         if (reopenPin.Usb) {
@@ -3111,10 +3112,107 @@ static VOID captureReopen(BOOLEAN usb, BOOLEAN checkIrql)
     end();
 }
 
+static KEVENT *closeStateGate;
+static unsigned closeStateCalls;
+
+static NTSTATUS NTAPI closeRaceState(PKSPIN pin, KSSTATE next, KSSTATE previous)
+{
+    AVS_OBJECT *object = WkAvsObject(pin);
+    if (next != KSSTATE_STOP) return STATUS_SUCCESS;
+    assert(previous == KSSTATE_ACQUIRE && object->Cleaning);
+    assert(object->Filter->Control.Owner == K_ThreadCurrent());
+    assert(object->Device->Control.Owner != K_ThreadCurrent());
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ++closeStateCalls;
+    if (closeStateGate) KeWaitForSingleObject(closeStateGate, Executive, KernelMode, FALSE, NULL);
+    return STATUS_SUCCESS;
+}
+
+static VOID closeDuringPnp(UCHAR minor, BOOLEAN closeFirst)
+{
+    static const KSPIN_DISPATCH callbacks = {.SetDeviceState = closeRaceState};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    AVS_OBJECT *v;
+    KEVENT gate;
+    KT *closer, *remover;
+    unsigned removed = removes;
+    desc.Dispatch = &callbacks;
+    beginStarted();
+    v = WkAvsObject(device);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, name, &desc);
+    setState(&pin, KSSTATE_ACQUIRE);
+    closeStateCalls = 0;
+
+    if (closeFirst) {
+        KeInitializeEvent(&gate, NotificationEvent, FALSE);
+        closeStateGate = &gate;
+        closer = K_Spawn("pin close", closeOnThread, &pin);
+        K_Settle();
+        assert(closeStateCalls == 1 && !K_Ended(closer));
+    } else {
+        /* Let removal publish its admission flag before stopping factories. */
+        WkAvsLock(&v->Transition);
+    }
+    removalIrp = NULL;
+    remover = K_Spawn("PnP teardown", removeDuringProcess, &minor);
+    K_Settle();
+    assert(!K_Ended(remover) && !fdo->Deleted && removes == removed);
+    assert(minor == IRP_MN_REMOVE_DEVICE ? v->Removing : v->Surprise);
+
+    if (closeFirst) {
+        assert(pin.FsContext && !K_Ended(closer) && closeStateCalls == 1 && !v->ControlIdle.State);
+        KeSetEvent(&gate, IO_NO_INCREMENT, FALSE);
+        K_Settle();
+        closeStateGate = NULL;
+        assert(K_Ended(closer));
+    } else {
+        assert(device->Started && !v->Quiescing);
+        expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+        assert(!closeStateCalls);
+        WkAvsUnlock(&v->Transition);
+        K_Settle();
+    }
+    assert(K_Ended(remover) && !pin.FsContext && !filter.FsContext);
+    expect(removalIrp, STATUS_SUCCESS, 0);
+    assert(fdo->Deleted == (minor == IRP_MN_REMOVE_DEVICE));
+    end();
+}
+
+static VOID closePoweredDown(VOID)
+{
+    static const KSPIN_DISPATCH callbacks = {.SetDeviceState = closeRaceState};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    POWER_STATE power;
+    desc.Dispatch = &callbacks;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, name, &desc);
+    setState(&pin, KSSTATE_ACQUIRE);
+    power.DeviceState = PowerDeviceD3;
+    expect(sendPathPower(DevicePowerState, power), STATUS_SUCCESS, 0);
+    assert(device->Started && device->DevicePowerState == PowerDeviceD3);
+    closeStateCalls = 0;
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    assert(!closeStateCalls && !pin.FsContext);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 int main(void)
 {
     captureReopen(TRUE, TRUE);
     captureReopen(FALSE, FALSE);
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
+    closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);
+    closePoweredDown();
     legacyDeviceDescriptor();
     versionTwoDeviceDescriptor();
     faults();
