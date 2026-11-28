@@ -149,6 +149,7 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 
 #ifdef WKW120_9X
 static int activeLeases, indeterminateKs, unloadLeases;
+static int addTraces, startTraces;
 
 static int WK_CDECL resolve9x(const char *module, const char *name, unsigned long *leases, void **out)
 {
@@ -177,7 +178,11 @@ static void WK_CDECL release9x(unsigned long *leases)
     }
 }
 
-static void WK_CDECL log9x(const char *line) { (void)line; }
+static void WK_CDECL log9x(const char *line)
+{
+    if (!strcmp(line, "WKW120: native AddDevice entered\r\n")) ++addTraces;
+    if (!strcmp(line, "WKW120: native START dispatch entered\r\n")) ++startTraces;
+}
 
 const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi)
 {
@@ -296,6 +301,11 @@ static NTSTATUS targetStatus = STATUS_SUCCESS;
 static int targetCalls;
 static VOID (*targetUnload)(PDRIVER_OBJECT);
 static int targetUnloadCalls;
+#ifdef WKW120_9X
+static DRIVER_EXTENSION nativeExtension;
+static PDRIVER_ADD_DEVICE targetAdd;
+static PDRIVER_DISPATCH targetPnp;
+#endif
 static int bindResult = WKPB_OK;
 static char bindModule[64], bindName[128];
 static unsigned bindOrdinal;
@@ -305,6 +315,13 @@ NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     (void)path;
     ++targetCalls;
     if (targetUnload) d->DriverUnload = targetUnload;
+#ifdef WKW120_9X
+    if (targetAdd) {
+        nativeExtension.AddDevice = targetAdd;
+        d->DriverExtension = &nativeExtension;
+    }
+    d->MajorFunction[IRP_MJ_PNP] = targetPnp;
+#endif
     return targetStatus;
 }
 static VOID targetUnloadFn(PDRIVER_OBJECT d)
@@ -496,6 +513,9 @@ static void fresh(void)
 #ifdef WKW120_9X
     CHECK(activeLeases == 0);
     indeterminateKs = unloadLeases = 0;
+    addTraces = startTraces = 0;
+    targetAdd = NULL;
+    targetPnp = NULL;
 #else
     setLookupArg = NULL;
     setOptionsArg = 99;
@@ -783,6 +803,53 @@ static void avsGroupCases(void)
 }
 #endif
 
+#ifdef WKW120_9X
+static DEVICE_OBJECT nativeDevice = { &object };
+static IRP nativeIrp;
+
+static NTSTATUS fakeNativeAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    CHECK(driver == &object && pdo == &nativeDevice && addTraces == 1);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static NTSTATUS fakeNativePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    CHECK(device == &nativeDevice && irp == &nativeIrp && startTraces == 1);
+    return irp->MinorFunction == IRP_MN_START_DEVICE ? 0x103 : STATUS_UNSUCCESSFUL;
+}
+
+static void nativePnpCases(void)
+{
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    targetAdd = fakeNativeAdd;
+    targetPnp = fakeNativePnp;
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverExtension->AddDevice == Wk120NativeAddDevice);
+    CHECK(object.DriverExtension->AddDevice(&object, &nativeDevice) == STATUS_UNSUCCESSFUL);
+    CHECK(object.MajorFunction[IRP_MJ_PNP] == Wk120NativePnp);
+    nativeIrp.MinorFunction = IRP_MN_START_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == 0x103);
+    nativeIrp.MinorFunction = 1;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    CHECK(addTraces == 1 && startTraces == 1);
+    object.DriverUnload(&object);
+
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    bindKsNames[1] = "KsGetParent";
+    targetAdd = fakeNativeAdd;
+    targetPnp = fakeNativePnp;
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverExtension->AddDevice == fakeNativeAdd);
+    CHECK(object.MajorFunction[IRP_MJ_PNP] == fakeNativePnp);
+    object.DriverUnload(&object);
+}
+#endif
+
 int main(void)
 {
 #if defined(WKW120_9X)
@@ -810,6 +877,7 @@ int main(void)
     avsGroupCases();
 #endif
 #ifdef WKW120_9X
+    nativePnpCases();
     CHECK(activeLeases == 0);
 #endif
     CHECK(allocations == 0);

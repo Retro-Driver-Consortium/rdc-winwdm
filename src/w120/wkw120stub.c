@@ -53,6 +53,10 @@ __declspec(dllimport) PVOID __cdecl WkW120AvsAddress(const char *);
 
 #define WK120_RESOLVERS 6
 
+#if defined(WKW120_9X) && (defined(WK_AVS_QEMU_TRACE) || defined(WKW120_TEST))
+#define WK120_TRACE_NATIVE_PNP
+#endif
+
 /* The per-driver state, in a driver object extension of the stub's, so that
  * two adopted services keep their mapping and their unload apart. */
 static UCHAR Wk120ExtensionId;
@@ -62,6 +66,11 @@ typedef struct WK120_STATE {
 #ifdef WKW120_9X
     const WK_AVS_9X_API *api;
     unsigned long leases[WK_AVS_9X_LEASES];
+#endif
+#ifdef WK120_TRACE_NATIVE_PNP
+    int nativeKs;
+    PDRIVER_ADD_DEVICE nativeAddDevice;
+    PDRIVER_DISPATCH nativePnp;
 #endif
 } WK120_STATE;
 
@@ -94,6 +103,43 @@ static WK120_STATE *Wk120Get(PDRIVER_OBJECT d)
 {
     return (WK120_STATE *)IoGetDriverObjectExtension(d, &Wk120ExtensionId);
 }
+
+#ifdef WK120_TRACE_NATIVE_PNP
+/* Observe the adopted driver's WDM dispatch boundary without opening
+ * native KS objects or touching an IRP after handing it to native KS. */
+static NTSTATUS Wk120NativeAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    WK120_STATE *state = Wk120Get(driver);
+    NTSTATUS status;
+    state->api->Log("WKW120: native AddDevice entered\r\n");
+    status = state->nativeAddDevice(driver, pdo);
+    WkAvsTraceValue("WKW120: native AddDevice NTSTATUS=0x", status);
+    return status;
+}
+
+static NTSTATUS Wk120NativePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    WK120_STATE *state = Wk120Get(device->DriverObject);
+    int start = IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_START_DEVICE;
+    NTSTATUS status;
+    if (start) state->api->Log("WKW120: native START dispatch entered\r\n");
+    status = state->nativePnp(device, irp);
+    if (start) WkAvsTraceValue("WKW120: native START dispatch NTSTATUS=0x", status);
+    return status;
+}
+
+static VOID Wk120TraceNativePnp(PDRIVER_OBJECT driver, WK120_STATE *state)
+{
+    if (driver->DriverExtension && driver->DriverExtension->AddDevice) {
+        state->nativeAddDevice = driver->DriverExtension->AddDevice;
+        driver->DriverExtension->AddDevice = Wk120NativeAddDevice;
+    }
+    if (driver->MajorFunction[IRP_MJ_PNP]) {
+        state->nativePnp = driver->MajorFunction[IRP_MJ_PNP];
+        driver->MajorFunction[IRP_MJ_PNP] = Wk120NativePnp;
+    }
+}
+#endif
 
 #ifndef WKW120_9X
 /* The option of design record 0042, section 4.1: REG_DWORD WdmApproximate
@@ -325,6 +371,9 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
 #endif
     ret = WkPbBind(file, fileSize, image, imageSize, (ULONG_PTR)image, resolvers, count + 1, result);
     if (ret == WKPB_OK) {
+#ifdef WK120_TRACE_NATIVE_PNP
+        state->nativeKs = 1;
+#endif
 #ifdef WKW120_9X
         state->api->Log("WKW120: native KS group bound\r\n");
 #else
@@ -467,6 +516,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!NT_SUCCESS(status)) { freeMapping(state); return status; }
 #ifdef WKW120_9X
     state->api->Log("WKW120: AVStream target DriverEntry completed\r\n");
+#endif
+#ifdef WK120_TRACE_NATIVE_PNP
+    if (state->nativeKs) Wk120TraceNativePnp(d, state);
 #endif
 
     /* A NULL unload stays NULL and the mapping is kept. */

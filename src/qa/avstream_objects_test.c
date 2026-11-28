@@ -445,6 +445,33 @@ static VOID end(VOID)
     K_Shutdown();
 }
 
+static VOID deviceDescriptorVersions(VOID)
+{
+    static const ULONG versions[] = {0, KSDEVICE_DESCRIPTOR_VERSION, KSDEVICE_DESCRIPTOR_VERSION_2};
+    KSDEVICE_DESCRIPTOR descriptor = deviceDescriptor;
+    unsigned i;
+
+    for (i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
+        descriptor.Version = versions[i];
+        beginWithDescriptor(&descriptor);
+        attach();
+        assert(device->Descriptor == &descriptor);
+        expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+        assert(K_InterfacesOn() == 2);
+        end();
+    }
+
+    newFixture();
+    descriptor.Version = 0x120;
+    assert(KsInitializeDriver(driver, NULL, &descriptor) == STATUS_INVALID_PARAMETER);
+    assert(!driver->DriverExtension->AddDevice);
+    descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
+    descriptor.FilterDescriptors = NULL;
+    assert(KsInitializeDriver(driver, NULL, &descriptor) == STATUS_INVALID_PARAMETER);
+    assert(!driver->DriverExtension->AddDevice);
+    end();
+}
+
 static VOID setupFilter(PFILE_OBJECT file, PCWSTR name)
 {
     memset(file, 0, sizeof(*file));
@@ -2567,6 +2594,7 @@ static VOID usbLifetime(BOOLEAN surprise)
 
 int main(void)
 {
+    deviceDescriptorVersions();
     faults();
     lifecycle();
     controls();

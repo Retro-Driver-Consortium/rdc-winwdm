@@ -671,13 +671,26 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     NTSTATUS status;
     (void)path;
     WkAvsTrace("AVStream: KsInitializeDriver\r\n");
-    if (!driver || !driver->DriverExtension) return STATUS_INVALID_PARAMETER;
+    if (!driver || !driver->DriverExtension) {
+        WkAvsTrace("AVStream: KsInitializeDriver missing driver extension\r\n");
+        return STATUS_INVALID_PARAMETER;
+    }
     if (!descriptor) descriptor = &defaultDevice;
-    if (descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION ||
-        !WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
-                    sizeof(PVOID), sizeof(PVOID))) return STATUS_INVALID_PARAMETER;
+    WkAvsTraceValue("AVStream: device descriptor version=0x", descriptor->Version);
+    /* XP's ks.h documents version zero. The later KSDEVICE_DESCRIPTOR
+     * contract lets an early provider ignore version 2's Flags tail. */
+    if (descriptor->Version != 0 && descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION &&
+        descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION_2) return STATUS_INVALID_PARAMETER;
+    if (!WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
+                    sizeof(PVOID), sizeof(PVOID))) {
+        WkAvsTraceValue("AVStream: invalid device filter array count=0x", descriptor->FilterDescriptorsCount);
+        return STATUS_INVALID_PARAMETER;
+    }
     status = AvsAllocateDriver(driver, (PVOID)KsInitializeDriver, sizeof(*extension), (PVOID *)&extension);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) {
+        WkAvsTraceValue("AVStream: driver extension allocation NTSTATUS=0x", status);
+        return status;
+    }
     extension->Descriptor = descriptor;
     driver->DriverExtension->AddDevice = addDevice;
     driver->DriverUnload = unload;

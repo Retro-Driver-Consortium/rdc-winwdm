@@ -52,7 +52,19 @@ typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; uintptr_t Information; } IO_S
 typedef struct _KEY_VALUE_PARTIAL_INFORMATION { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION, *PKEY_VALUE_PARTIAL_INFORMATION;
 typedef struct _FILE_STANDARD_INFORMATION { LARGE_INTEGER AllocationSize, EndOfFile; ULONG NumberOfLinks; BOOLEAN DeletePending, Directory; } FILE_STANDARD_INFORMATION, *PFILE_STANDARD_INFORMATION;
 struct DRIVER_OBJECT;
-typedef struct DRIVER_OBJECT { VOID (*DriverUnload)(struct DRIVER_OBJECT *); } DRIVER_OBJECT, *PDRIVER_OBJECT;
+typedef struct { struct DRIVER_OBJECT *DriverObject; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct { UCHAR MinorFunction; } IRP, *PIRP;
+typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct DRIVER_OBJECT *, PDEVICE_OBJECT);
+typedef NTSTATUS (*PDRIVER_DISPATCH)(PDEVICE_OBJECT, PIRP);
+typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION;
+#define IRP_MN_START_DEVICE 0
+#define IRP_MJ_PNP 0x1b
+#define IoGetCurrentIrpStackLocation(irp) (irp)
+typedef struct DRIVER_OBJECT {
+    VOID (*DriverUnload)(struct DRIVER_OBJECT *);
+    DRIVER_EXTENSION *DriverExtension;
+    PDRIVER_DISPATCH MajorFunction[IRP_MJ_PNP + 1];
+} DRIVER_OBJECT, *PDRIVER_OBJECT;
 
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_SUCCESS 0

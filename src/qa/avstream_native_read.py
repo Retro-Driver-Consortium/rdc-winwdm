@@ -620,6 +620,12 @@ def reading(a, q, floppy, disk, overlay, boot):
         passed = wait_file(a, q, proc, floppy, disk, "READ.OK", 240, "READ.RUN") == "PASS"
         if proc.poll() is not None:
             return False
+        if not passed:
+            try:
+                registers = q.hmp(a.port, "info registers")
+                (a.run / "capture-registers.txt").write_text(registers, encoding="ascii")
+            except (OSError, q.QmpError) as err:
+                print(f"FAIL saving guest registers: {err}")
         (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
         q.qmp(a.port, "device_del", {"id": "camera"})
         print("QMP accepted camera removal")
@@ -692,7 +698,8 @@ def save_setup_logs(a, overlay):
 def result(a, logs, completed):
     trace = a.run / "uvcsim.jsonl"
     events = [json.loads(line) for line in trace.read_text(encoding="ascii").splitlines()] if trace.exists() else []
-    debug = "\n".join(path.read_text(encoding="latin-1") for path in sorted(a.run.glob("*-debug.log")))
+    capture_debug = a.run / "capture-debug.log"
+    debug = capture_debug.read_text(encoding="latin-1") if capture_debug.exists() else ""
     checks = {
         "setup and camera INF": logs["PREP.OK"].strip() == "PASS",
         "native camera capture interface": r"native capture devnode usb\vid_046d&pid_094c"
@@ -729,6 +736,8 @@ def result(a, logs, completed):
             "WKW120: native KS group bound" in debug and
             "WKW120: private AVStream group bound" not in debug
         )
+        checks["native AddDevice completed"] = "WKW120: native AddDevice NTSTATUS=0x00000000" in debug
+        checks["native START dispatched"] = "WKW120: native START dispatch entered" in debug
     for label, passed in checks.items():
         print(f"{'PASS' if passed else 'FAIL'} {label}")
     (a.run / "result.json").write_text(json.dumps({"checks": checks}, indent=2) + "\n", encoding="ascii")

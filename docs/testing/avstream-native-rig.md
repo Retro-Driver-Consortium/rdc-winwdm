@@ -148,6 +148,33 @@ the traced probe. It checks the runtime bind against the native KS
 group and requires successful target `DriverEntry`. The cause of the
 sixth run's Me fault is still open.
 
+The seventh QEMU runs each reached the loader stub, read the target
+image and bound its complete KS group.
+
+| Guest | Last step observed |
+|---|---|
+| Windows 2000 RTM | `WKW120: private AVStream group bound`, `AVStream: KsInitializeDriver`, then `WKW120: AVStream target DriverEntry NTSTATUS=0xc000000d`. The timeout screen shows `STOP: 0x00000050` and `PAGE_FAULT_IN_NONPAGED_AREA`. AddDevice and START are unobserved. |
+| Windows 98 Second Edition | `WKW120: private AVStream group bound`, `AVStream: KsInitializeDriver`, then `WKW120: AVStream target DriverEntry NTSTATUS=0xc000000d`. The device reports `result 0 status 088006a4 problem 2`. SetupAPI sees a registered capture interface with `flags 00000000` and no video interface. AddDevice, START and driver-side interface enabling are unobserved. |
+| Windows Millennium Edition | `WKW120: native KS group bound` and `WKW120: AVStream target DriverEntry NTSTATUS=0x00000000`. SetupAPI records `Interfaces installed.`, SETUPLOG.TXT still lists the camera under `[Not configured]`, and the simulator records configuration 1 and streaming alternate 0. The timeout screen shows `Error: 0D : 0028 : 00000003`. The trace cannot distinguish native AddDevice, START or driver-side interface enabling. |
+
+The private initializer accepted only descriptor version `0x100` in
+these readings. XP DDK 5.1.2600.1106 `inc/crt/ks.h` documents zero for
+earlier descriptors. The publisher's [KSDEVICE_DESCRIPTOR contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksdevice_descriptor)
+also permits an early provider to treat `0x110` flags as zero. The
+eighth build accepts both documented versions through the common
+descriptor fields, keeps filter-array validation, and traces the
+version and the failing validation or allocation branch. The seventh
+trace did not record which branch returned the error.
+
+For the native Me binding the eighth trace build observes the adopted
+driver's WDM AddDevice callback and START dispatch. The wrappers use the
+Windows 2000 DDK `ntddk.h` driver dispatch types and current IRP stack
+location, call the native dispatch routines with the original arguments,
+and return their status. A START dispatch returning
+pending is only a dispatch witness. The capture-interface scan still
+requires an active interface. The rig saves the live guest's registers
+before removal if the interface or capture step fails.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone
