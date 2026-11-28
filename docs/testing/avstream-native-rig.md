@@ -305,6 +305,81 @@ The host checks exercise matching calls, calls for another device or
 thread, and calls outside Start. Factory creation and interface
 enablement are still guest checks.
 
+## Twelfth QEMU readings
+
+Windows 2000 RTM job `avs-9x-w2k-12` is a single QEMU emulator
+reading of commit `5052bac6`. The guest used its native UHCI stack and
+the complete private AVStream group. The simulated full-speed UVC 1.0
+camera committed 160 x 120 YUY2 at 38400 bytes per frame, then streamed
+on alternate 5. CAPTURE.TXT recorded
+`payload changed between 7 consecutive frame pairs` and
+`AVSTEST: PASS 8 of 8 frames`. The lifecycle and removal witnesses are
+from CYCLE.TXT and REMOVE.TXT.
+
+```text
+PASS cancel on issuing thread exit
+PASS STOP with another thread's read pending
+PASS read after restart
+PASS close from another thread
+AVSTEST: PASS 8 of 8 frames
+no more matching native camera capture interfaces
+```
+
+The queue log ended with exit 0.
+
+```text
+PASS w2k original camera hash, staged disk and registry inputs, and private overlay
+PREP.OK: PASS
+READ.OK: PASS
+PASS setup and camera INF
+PASS native camera capture interface
+PASS UVC 1.0 full-speed isochronous stream
+PASS eight complete changing frames in the committed format
+PASS capture lifecycle
+PASS camera interface gone after removal
+PASS adopted service selected WKW120A.SYS
+PASS camera entry completed
+PASS private AVStream group bound
+PASS private AVStream device started
+```
+
+The other two jobs are each a single QEMU emulator reading of the same
+commit. The queue logs, CAPTURE.TXT, CYCLE.TXT, READ.RUN and the simulator
+trace show where each check stopped.
+
+| Guest and check | Last step reached |
+|---|---|
+| Windows 98 Second Edition, `avs-9x-98se-12`, stream and frames | `PASS native camera capture interface`. CAPTURE.TXT reached `selected pin 0 format 0`, then `FAIL open native pin 0 error 1784` and `AVSTEST: FAIL 0 of 8 frames`. The simulator stayed on alternate 0 and reported `"frames": 0`. The debug log has no pointer-capture status. |
+| Windows 98 Second Edition, lifecycle and interface removal | The queue recorded `READ.RUN: reading frames`, `READ.OK: FAIL` and `QMP accepted camera removal`. The batch did not enter the lifecycle stage or the post-removal interface scan. |
+| Windows Millennium Edition, `avs-9x-me-12`, lifecycle | CAPTURE.TXT reported `AVSTEST: PASS 8 of 8 frames`. In CYCLE.TXT, `payload changed between 7 consecutive frame pairs` preceded `FAIL expected cancellation, status 00000000 bytes 0` and `AVSTEST: FAIL 8 of 8 frames`. STOP with a pending read, restart and pending close were not reached in this lifecycle run. |
+| Windows Millennium Edition, interface removal | The queue recorded `READ.RUN: reading lifecycle`, `READ.OK: FAIL` and `QMP accepted camera removal`. The post-removal interface scan was not reached. |
+
+## Thirteenth rig
+
+The 98 Second Edition batch selects the client's counted inline
+NtCreateFile pin-open request, already used on 2000. The private provider
+validates the same pin and format through its inline path. The client
+reports the raw NTSTATUS if that request fails. This retry isolates
+native capture from the KSUSER pointer-form pin open that failed in
+round twelve. The cause of that pointer-form failure is unconfirmed.
+
+On native Windows 9x the client now requests cancellation with
+`CancelIo` on the issuing thread and waits for completion before the
+thread exits. It still requires `STATUS_CANCELLED` and zero returned
+bytes. Me's KERNEL32.DLL (SHA-256
+`8fa6c29b7977af9f1b6c350de0fcd40be6da8e8a5ddefe6ea61dde76eb9888ff`)
+exports `CancelIo` at RVA `0x2cec0`. The
+[Win32 CancelIo contract](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio)
+places the cancellation request on the thread that issued the I/O.
+The existing 2000 lifecycle witness still requires cancellation on
+thread exit.
+
+The batch records capture success or failure and independently checks
+interface removal if a pre-detach SetupAPI scan still finds the camera.
+The host issues the detach after the guest reports that it is ready.
+The removal check requires the pre-detach match and a successful
+post-detach scan with the interface absent.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone
@@ -332,10 +407,10 @@ frame byte counts, checksums and any valid timestamps. It compares
 eight changing frames to the UVC commit and requires a nonzero
 streaming alternate. It then tries cancellation, STOP and restart,
 pending close, and interface disappearance following device removal.
-The 98 private provider deliberately refuses user-mode stream buffers
-as described in [step 6](avstream-step-6.md#qualification-and-limits).
-A bind and entry followed by that refusal is evidence for those
-stages only.
+The private 98-family mapping path is enabled for qualification by
+`WK_AVS_QEMU_MAP98=1`. Its user-mode streaming and mapping-failure
+readings are still owed. The default provider's limits are described in
+[step 6](avstream-step-6.md#qualification-and-limits).
 
 `avstream_native_read.py selftest` checks the native INF variants,
 batch staging order, registry settings, frame verdict and queue job IDs.

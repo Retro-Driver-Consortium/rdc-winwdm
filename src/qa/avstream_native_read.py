@@ -106,6 +106,9 @@ def win9x_registry():
 def guest_batch(system):
     nt = system == "w2k"
     client = r"C:\AVSTEST.EXE"
+    capture = client + " /native /frames 8"
+    if system == "98se":
+        capture += " /native-inline-pin"
     # Let Me's camera installation enter PnP before the first SetupAPI query.
     settle = " /settle" if system == "me" else ""
     lines = [r"echo checking staged files>A:\PREP.RUN"]
@@ -128,16 +131,19 @@ def guest_batch(system):
         client + rf" /wait-interface present{settle} >A:\WAIT.TXT",
         r"if errorlevel 1 goto nointerface",
         client + r" /native-status >A:\DEVICE.TXT",
+        "set AVSREAD=FAIL",
         r"echo reading frames>>A:\READ.RUN",
-        client + r" /native /frames 8 >A:\CAPTURE.TXT",
-        r"if errorlevel 1 goto badread",
+        capture + r" >A:\CAPTURE.TXT",
+        r"if errorlevel 1 goto attached",
         r"echo reading lifecycle>>A:\READ.RUN",
-        client + r" /native /frames 8 /lifecycle >A:\CYCLE.TXT",
-        r"if errorlevel 1 goto badread",
+        capture + r" /lifecycle >A:\CYCLE.TXT",
+        r"if errorlevel 1 goto attached",
+        "set AVSREAD=PASS",
+        ":attached",
         client + r" /wait-interface present >A:\ATTACHED.TXT",
         r"if errorlevel 1 goto badread",
         r"echo waiting for interface removal>A:\REMOVED.RUN",
-        r"echo PASS>A:\READ.OK",
+        r"echo %AVSREAD%>A:\READ.OK",
         client + r" /wait-interface absent >A:\REMOVE.TXT",
         r"if errorlevel 1 goto badremove",
         r"echo DONE>A:\DONE.TXT",
@@ -637,8 +643,10 @@ def reading(a, q, floppy, disk, overlay, boot):
         (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
         q.qmp(a.port, "device_del", {"id": "camera"})
         print("QMP accepted camera removal")
-        return passed and wait_file(a, q, proc, floppy, disk, "DONE.TXT", 135, "REMOVED.RUN",
-                                    success="DONE") == "DONE"
+        if get(floppy, disk, "REMOVED.RUN").strip() != "waiting for interface removal":
+            return False
+        return wait_file(a, q, proc, floppy, disk, "DONE.TXT", 135, "REMOVED.RUN",
+                         success="DONE") == "DONE"
 
 
 
@@ -705,6 +713,15 @@ def save_setup_logs(a, overlay):
                             break
 
 
+def lifecycle_witness(client, system):
+    cancel = "PASS cancel on issuing thread exit" if system == "w2k" else "PASS CancelIo on issuing thread"
+    return set(client.splitlines()) >= {
+        cancel, "PASS STOP with another thread's read pending",
+        "PASS read after restart", "PASS close from another thread",
+        f"AVSTEST: PASS {FRAMES} of {FRAMES} frames",
+    }
+
+
 def result(a, logs, completed):
     trace = a.run / "uvcsim.jsonl"
     events = [json.loads(line) for line in trace.read_text(encoding="ascii").splitlines()] if trace.exists() else []
@@ -719,10 +736,7 @@ def result(a, logs, completed):
         and {"probe", "commit", "stream_start", "frame"} <= {e["event"] for e in events}
         and any(e["event"] == "alternate" and e["interface"] == 1 and e["alternate"] > 0 for e in events),
         "eight complete changing frames in the committed format": frame_witness(logs["CAPTURE.TXT"], events),
-        "capture lifecycle": all(line in logs["CYCLE.TXT"] for line in
-                                 ("PASS cancel on issuing thread exit", "PASS STOP with another thread's read pending",
-                                  "PASS read after restart", "PASS close from another thread",
-                                  f"AVSTEST: PASS {FRAMES} of {FRAMES} frames")),
+        "capture lifecycle": lifecycle_witness(logs["CYCLE.TXT"], a.system),
         "camera interface gone after removal": completed and "native capture devnode" in logs["ATTACHED.TXT"] and
         "no more matching native camera capture interfaces" in logs["REMOVE.TXT"] and
         "FAIL native SetupAPI" not in logs["REMOVE.TXT"],
@@ -778,7 +792,12 @@ def selftest():
         assert commands.index(b"echo PASS>A:\\PREP.OK") < commands.index(b"A:\\SMOKE.IN")
         assert commands.index(b"A:\\SMOKE.IN") < commands.index(b"/wait-interface present")
         assert (b"/check-service" in commands) == (system == "w2k")
-        assert commands.index(b"/lifecycle") < commands.index(b"echo PASS>A:\\READ.OK")
+        assert commands.count(b"/native-inline-pin") == (2 if system == "98se" else 0)
+        assert commands.count(b"if errorlevel 1 goto attached") == 2
+        assert commands.index(b"set AVSREAD=FAIL") < commands.index(b"/lifecycle")
+        assert commands.index(b"/lifecycle") < commands.index(b"set AVSREAD=PASS") < commands.index(b":attached")
+        assert commands.index(b":attached") < commands.index(b"ATTACHED.TXT") < commands.index(b"REMOVED.RUN")
+        assert commands.index(b"REMOVED.RUN") < commands.index(b"echo %AVSREAD%>A:\\READ.OK")
         assert commands.index(b"/wait-interface absent") < commands.index(b"echo DONE>A:\\DONE.TXT")
         if system != "w2k":
             keys = win9x_registry()
@@ -803,6 +822,15 @@ def selftest():
     assert not frame_witness(client.replace("bytes 38400", "bytes 38000"), [event])
     assert not frame_witness(client, [dict(event, height=240)])
     assert not frame_witness(re.sub(r"checksum [0-9a-f]{8}", "checksum 00000001", client), [event])
+    explicit = "PASS CancelIo on issuing thread"
+    exit_cancel = "PASS cancel on issuing thread exit"
+    cycle = "\r\n".join([explicit, "PASS STOP with another thread's read pending",
+                         "PASS read after restart", "PASS close from another thread",
+                         f"AVSTEST: PASS {FRAMES} of {FRAMES} frames"])
+    assert lifecycle_witness(cycle, "me")
+    assert not lifecycle_witness(cycle.replace(explicit, exit_cancel), "me")
+    assert lifecycle_witness(cycle.replace(explicit, exit_cancel), "w2k")
+    assert not lifecycle_witness(cycle.replace("PASS CancelIo", "FAIL CancelIo"), "me")
     assert queue_id_matches("w2k", "avs-9x-w2k-4")
     assert not queue_id_matches("w2k", "avs-9x-me-4")
     assert not queue_id_matches("me", "avs-9x-me-4-extra")

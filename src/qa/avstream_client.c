@@ -87,6 +87,7 @@ typedef struct { ULONG Length; HANDLE Root; NT_STRING *Name; ULONG Attributes; v
 typedef struct { LONG Status; ULONG Information; } NT_IO_STATUS;
 /* XP DDK inc/crt/ks.h, user-mode KsCreatePin. */
 typedef DWORD (WINAPI *KS_CREATE_PIN)(HANDLE, PIN_CONNECT *, ACCESS_MASK, PHANDLE);
+typedef BOOL (WINAPI *CANCEL_IO)(HANDLE);
 typedef LONG (WINAPI *NT_CREATE_FILE)(PHANDLE, ACCESS_MASK, NT_ATTRIBUTES *, NT_IO_STATUS *,
                                       PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 
@@ -117,7 +118,7 @@ typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output;
     ULONG Frames, Pin, Range;
-    BOOL Synthetic, Lifecycle, ExitActive, Native;
+    BOOL Synthetic, Lifecycle, ExitActive, Native, InlinePin;
 } OPTIONS;
 typedef struct {
     HANDLE Filter, Pin;
@@ -423,7 +424,7 @@ static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
     char key[64], path[MAX_PATH], driver[64];
     const char *selected = options->Path;
 
-    if (GetVersion() & 0x80000000UL) {
+    if ((GetVersion() & 0x80000000UL) && !options->InlinePin) {
         /* Keep KSUSER loaded through process exit for later pin opens. */
         HMODULE ks = GetModuleHandleA("KSUSER.DLL");
         if (!ks) ks = LoadLibraryA("KSUSER.DLL");
@@ -433,11 +434,13 @@ static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
             return FALSE;
         }
     }
+    if (!ntdll && options->InlinePin) ntdll = LoadLibraryA("NTDLL.DLL");
     if (ntdll) capture->CreateFile = (NT_CREATE_FILE)GetProcAddress(ntdll, "NtCreateFile");
     if (!capture->CreateFile && !capture->CreatePin) {
         printf("FAIL NtCreateFile unavailable\n");
         return FALSE;
     }
+    if (options->InlinePin) printf("native pin open using inline connect data\n");
     if (options->Native) {
         int found = nativePath(&captureCategory, FALSE, &capture->NextInterface, path, sizeof(path));
         if (found != 1) {
@@ -962,6 +965,8 @@ typedef struct {
     HANDLE Pin, Ready, Release;
     READ *Read;
     ULONG Extent;
+    CANCEL_IO Cancel;
+    BOOL CancelRequested;
 } READ_THREAD;
 
 static DWORD WINAPI issueRead(void *context)
@@ -970,7 +975,13 @@ static DWORD WINAPI issueRead(void *context)
     submit(worker->Transport, worker->Pin, worker->Read, worker->Extent);
     SetEvent(worker->Ready);
     WaitForSingleObject(worker->Release, INFINITE);
-    /* NT cancels asynchronous I/O issued by the exiting thread. */
+    if (worker->Cancel && worker->Read->Issued &&
+        WaitForSingleObject(worker->Read->Ov.hEvent, 0) == WAIT_TIMEOUT) {
+        worker->CancelRequested = worker->Cancel(worker->Pin);
+        if (!worker->CancelRequested) printf("FAIL CancelIo error %lu\n", GetLastError());
+        else if (WaitForSingleObject(worker->Read->Ov.hEvent, WAIT_MS) != WAIT_OBJECT_0)
+            timedOut("CancelIo completion before issuing thread exit");
+    }
     return 0;
 }
 
@@ -1054,19 +1065,31 @@ static BOOL videoExitWithWait(const READ *read)
     return FALSE;
 }
 
-static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent)
+static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent,
+                      BOOL native9x)
 {
     READ_THREAD worker;
+    CANCEL_IO cancel = NULL;
     HANDLE thread;
     DWORD id;
     BOOL ok = FALSE, pending;
     unsigned test;
 
+    if (native9x) {
+        /* The 9x lifecycle explicitly requests cancellation on the issuing thread. */
+        cancel = (CANCEL_IO)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "CancelIo");
+        if (!cancel) {
+            printf("FAIL native CancelIo unavailable\n");
+            return FALSE;
+        }
+    }
     worker.Transport = transport;
     worker.Pin = capture->Pin;
     worker.Read = read;
     worker.Extent = extent;
     for (test = 0; test < 3; ++test) {
+        worker.Cancel = test == 0 ? cancel : NULL;
+        worker.CancelRequested = FALSE;
         if (!setState(transport, capture->Pin, KS_PAUSE) ||
             !setState(transport, capture->Pin, KS_ACQUIRE)) return FALSE;
         worker.Ready = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -1089,6 +1112,7 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
             if (WaitForSingleObject(thread, WAIT_MS) != WAIT_OBJECT_0) timedOut("read thread exit");
             CloseHandle(thread);
             if (read->Issued && !drainCancelled(transport, read)) ok = FALSE;
+            if (worker.Cancel && !worker.CancelRequested) ok = FALSE;
             if (!pending) printf("FAIL lifecycle read was not held in ACQUIRE\n");
         } else {
             printf("FAIL start read thread error %lu\n", GetLastError());
@@ -1097,8 +1121,10 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
         if (worker.Release) CloseHandle(worker.Release);
         if (worker.Ready) CloseHandle(worker.Ready);
         if (!ok) return FALSE;
-        printf("PASS %s\n", test == 0 ? "cancel on issuing thread exit" :
-               test == 1 ? "STOP with another thread's read pending" : "close from another thread");
+        if (test == 0) printf("%s\n", cancel ? "PASS CancelIo on issuing thread" :
+                              "PASS cancel on issuing thread exit");
+        else printf("PASS %s\n", test == 1 ? "STOP with another thread's read pending" :
+                    "close from another thread");
         if (test == 1) {
             ULONG checksum;
             if (!setState(transport, capture->Pin, KS_ACQUIRE) || !setState(transport, capture->Pin, KS_PAUSE) ||
@@ -1218,7 +1244,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     printf("payload changed between %lu consecutive frame pairs\n", changes);
     ok = !options->Lifecycle || (transport->Gateway ?
         videoLifecycle(transport, &capture, &reads[0], pin, extent) :
-        lifecycle(transport, &capture, &reads[0], extent));
+        lifecycle(transport, &capture, &reads[0], extent, options->Native && (GetVersion() & 0x80000000UL)));
 
 finish:
     if (capture.Pin) {
@@ -1266,6 +1292,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
     for (i = 1; i < argc; ++i) {
         arg = argv[i];
         if (!stricmp(arg, "/native")) options->Native = TRUE;
+        else if (!stricmp(arg, "/native-inline-pin")) options->InlinePin = TRUE;
         else if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
         else if (!stricmp(arg, "/lifecycle")) options->Lifecycle = TRUE;
         else if (!stricmp(arg, "/exit-active")) options->ExitActive = TRUE;
@@ -1285,6 +1312,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
     }
     return !(options->Driver && options->Path) &&
         !(options->Native && (options->Driver || options->Path)) &&
+        (!options->InlinePin || options->Native) &&
         !(options->ExitActive && (options->Lifecycle || options->Output));
 }
 
@@ -1308,7 +1336,7 @@ int main(int argc, char **argv)
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK | /native] [/pin N] [/format N] [/frames N]\n"
-               "               [/out FILE] [/synthetic] [/lifecycle | /exit-active]\n");
+               "               [/out FILE] [/synthetic] [/lifecycle | /exit-active] [/native-inline-pin]\n");
         return 2;
     }
     {
