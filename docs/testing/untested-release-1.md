@@ -26,6 +26,7 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 - Structured exceptions on the VMM backend: the VMM's own faults and the narrowed load check (steps 7 and 8 of record 0007) were read on Windows 95 OSR2.1 only; Windows 95's first release, any machine, a SafeSEH table on a guest, stage 1's loader with an image that holds them, and a handler of another VxD's while an interrupt is taken with another selector in FS were not read (task 1.4; `docs/testing/vmm-seh-load-check.md`, section 12).
 - The class module that stands in where a system has no PORTCLS of its own was not tried on Windows 95 (task 5.1).
 - The stream class, STREAM.SYS loaded from WINWDM.386's folder with the WKSTRM.SYS and WKSTRMC.SYS test drivers, was not tried on Windows 95 OSR2 (task 5.3; record 0033, section 8, step 6, JOB 3; `ww-strm-osr2`).
+- The proposed AVStream readings in task 5.5-R cover Windows 95 OSR2. Windows 95 retail is outside that guest matrix (record 0050, section 7).
 
 ### Windows 3.1 and Windows for Workgroups 3.11 (experimental)
 
@@ -35,6 +36,7 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 
 ### Windows NT 3.1 to 4.0
 
+- The proposed AVStream readings in task 5.5-R use a synthetic stream on NT 3.1 and 3.50. The XP USB camera capture legs are NT 3.51 and 4.0 (record 0050, section 7).
 - The driver host with the package's audio driver was not tried on Windows NT 3.50 or 3.51 (task 4.1).
 - The setting that lowers the version of the driver interface a hosted driver is told was tried on Windows NT 3.1, 3.50, 3.51 and 4.0, but not on Windows 95; the mark left when a start is stopped while such a driver is loading, and the setting that ignores the level, were not tried (task 1.6).
 - Whether a USB controller is left to WINUSB when WINUSB drives it was not tried on Windows NT 3.1 to 4.0 (task 4.4; `ww-next8-nt40-winusb-beside`).
