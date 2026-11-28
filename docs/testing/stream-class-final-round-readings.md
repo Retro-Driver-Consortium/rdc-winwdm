@@ -284,8 +284,9 @@ unexpected completion statuses. The VMM platform host test checks the
 flags, page numbers and rollback after a failed commit.
 
 The local retry `avs-53s-osr2-3` was a single Windows 95 OSR2 QEMU
-reading and exited 0. The staging manifest names rdc-winwdm commit
-`bfca36da84780ca00017de09f0eb66726692f23e`. The run's `result.json`
+reading and exited 0. The source for the staged OSR2 package is
+available at rdc-winwdm commit
+`da1ede90bb4679a459c6ef83c57818d30af9a752`. The run's `result.json`
 records the hashes of `WINWDM.386`, `STREAM.SYS`, `WKSTRMC.SYS`,
 `WKSTRM.SYS` and `WKBUS.SYS` and the same OSR2 base hash as above.
 
