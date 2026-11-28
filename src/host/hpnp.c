@@ -1088,6 +1088,33 @@ static HANDLE openInterfaceList(void)
     return list;
 }
 
+/* A PortCls adapter's links name its PDO, with a filter reference suffix. */
+void WhDisableDeviceInterfaces(PCWSTR nodeName)
+{
+    ULONG i, chars = (ULONG)WhWcsLen(nodeName);
+    HANDLE list;
+    if (!chars) return;
+    KeWaitForSingleObject(&WhInterfaceLock, Executive, KernelMode, FALSE, NULL);
+    list = openInterfaceList();
+    if (list) {
+        for (i = 0; i < interfaceCount; ++i) {
+            GUID category;
+            ULONG enabled;
+            WCHAR target[160], path[40];
+            UNICODE_STRING link;
+            if (!interfaceEntry(list, i, &category, target, &enabled) || !enabled ||
+                RtlCompareMemory(target, nodeName, chars * sizeof(WCHAR)) != chars * sizeof(WCHAR) ||
+                (target[chars] && target[chars] != L'\\')) continue;
+            WhWcsCopy(path, L"\\DosDevices\\WDMIF", 40);
+            WhWcsAppendDec(path, i, 40);
+            RtlInitUnicodeString(&link, path);
+            setInterfaceState(&link, FALSE);
+        }
+        ZwClose(list);
+    }
+    KeSetEvent(&WhInterfaceLock, IO_NO_INCREMENT, FALSE);
+}
+
 static BOOLEAN guidSame(const GUID *a, const GUID *b) { return RtlCompareMemory(a, b, sizeof(GUID)) == sizeof(GUID); }
 
 /* IoGetDeviceInterfaces: the \DosDevices\WDMIF<n> links of a category; with

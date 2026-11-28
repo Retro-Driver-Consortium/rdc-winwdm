@@ -12,6 +12,7 @@ static NTSTATUS pinLimitStatus(unsigned kind)
 static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTATUS status)
 {
     PC_IRP *info = packet->Irp->Tail.Overlay.DriverContext[0];
+    if (pin->Removed) status = STATUS_DEVICE_REMOVED;
     if (info->Capture) {
         packet->Header->DataUsed = pin->Port->Kind == PC_PORT_WAVEPCI ? packet->Done : packet->Offset;
         if (packet->Header->DataUsed > packet->Length) packet->Header->DataUsed = packet->Length;
@@ -32,4 +33,21 @@ static void retirePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTA
     if (!NT_SUCCESS(status)) info->Status = status;
     if (!--info->Packets) InsertTailList(done, &packet->Irp->Tail.Overlay.ListEntry);
     WhFree(packet);
+}
+
+/* Caller holds pin->Lock. */
+static void queuePacket(PC_PIN *pin, PC_PACKET *packet, LIST_ENTRY *done, NTSTATUS status)
+{
+    InsertTailList(&pin->Packets, &packet->Link);
+    pin->Queued += packet->Length;
+    if (!packet->Length || !NT_SUCCESS(status) || pin->Removed)
+        retirePacket(pin, packet, done, status);
+}
+
+/* Caller holds pin->Lock and has revoked any outstanding mappings. */
+static void retireAllPackets(PC_PIN *pin, LIST_ENTRY *done, NTSTATUS status)
+{
+    while (!IsListEmpty(&pin->Packets))
+        retirePacket(pin, CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link), done, status);
+    pin->MapCount = 0;
 }

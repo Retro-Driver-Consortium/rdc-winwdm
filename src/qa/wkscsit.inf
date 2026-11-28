@@ -1,0 +1,25 @@
+; Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; HOSTCTL binding for the USBSTOR disk child in the 4.3-R fixture.
+
+[Version]
+Signature="$Windows NT$"
+Class=DiskDrive
+ClassGUID={4D36E967-E325-11CE-BFC1-08002BE10318}
+
+[Manufacturer]
+"WINWDM QA"=Models
+
+[Models]
+"USBSTOR SCSI probe"=Probe,USBSTOR\Disk&Ven_QEMU&Prod_QEMU_HARDDISK&Rev_2.5+,GenDisk
+
+[Probe.NT]
+
+[Probe.NT.Services]
+AddService=wkscsit,0x00000002,Probe.Service
+
+[Probe.Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WKSCSIT.SYS

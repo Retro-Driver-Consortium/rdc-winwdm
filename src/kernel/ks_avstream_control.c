@@ -25,30 +25,37 @@ static BOOLEAN matchRange(const KSDATARANGE *a, const KSDATARANGE *b)
            matchGuid(&a->Specifier, &b->Specifier);
 }
 
-const KSDATARANGE *WkAvsMatchFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *format)
+static const KSDATARANGE *nextRange(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *format, PULONG index)
 {
-    ULONG i;
     if (format->FormatSize < sizeof(*format) || format->Reserved ||
         (format->Flags & KSDATAFORMAT_ATTRIBUTES) ||
         !WkAvsArray(pin->DataRanges, pin->DataRangesCount, sizeof(PVOID), sizeof(PVOID))) return NULL;
-    for (i = 0; i < pin->DataRangesCount; ++i) {
-        const KSDATARANGE *range = pin->DataRanges[i];
+    while (*index < pin->DataRangesCount) {
+        const KSDATARANGE *range = pin->DataRanges[(*index)++];
         if (range && range->FormatSize >= sizeof(*range) &&
             !(range->Flags & KSDATARANGE_REQUIRED_ATTRIBUTES) && matchRange(range, format)) return range;
     }
     return NULL;
 }
 
+const KSDATARANGE *WkAvsMatchFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *format)
+{
+    ULONG index = 0;
+    return nextRange(pin, format, &index);
+}
+
 NTSTATUS WkAvsFormat(AVS_OBJECT *object, PKSDATAFORMAT value, ULONG bytes, BOOLEAN commit)
 {
     PKSPIN pin = &object->Public.Pin;
     const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
+    const KSPIN_DESCRIPTOR *descriptor = &pin->Descriptor->PinDescriptor;
     const KSDATARANGE *range;
+    ULONG index = 0;
     PKSDATAFORMAT old = pin->ConnectionFormat, copy;
     NTSTATUS status = STATUS_SUCCESS;
     if (bytes < sizeof(*value) || value->FormatSize < sizeof(*value) || value->FormatSize > bytes)
         return STATUS_INVALID_BUFFER_SIZE;
-    range = WkAvsMatchFormat(&pin->Descriptor->PinDescriptor, value);
+    range = nextRange(descriptor, value, &index);
     if (!range) return STATUS_NO_MATCH;
     if (!commit) return STATUS_SUCCESS;
     copy = WkAvsAlloc(value->FormatSize);
@@ -56,8 +63,12 @@ NTSTATUS WkAvsFormat(AVS_OBJECT *object, PKSDATAFORMAT value, ULONG bytes, BOOLE
     RtlCopyMemory(copy, value, value->FormatSize);
     pin->ConnectionFormat = copy;
     if (d && d->SetDataFormat) {
-        status = d->SetDataFormat(pin, old, NULL, range, NULL);
-        if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
+        do {
+            status = d->SetDataFormat(pin, old, NULL, range, NULL);
+            if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
+            if (status != STATUS_NO_MATCH) break;
+            range = nextRange(descriptor, value, &index);
+        } while (range);
     }
     if (NT_SUCCESS(status)) WkAvsFree(old);
     else {
@@ -264,6 +275,7 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
             NTSTATUS status;
             if ((ULONG)next > KSSTATE_RUN) return STATUS_INVALID_PARAMETER;
             if (next == previous) return STATUS_SUCCESS;
+            WkAvsDrainProcessing(object);
             status = d && d->SetDeviceState ? d->SetDeviceState(pin, next, previous) : STATUS_SUCCESS;
             if (status == STATUS_PENDING) return STATUS_INVALID_DEVICE_STATE;
             if (NT_SUCCESS(status)) {
@@ -291,15 +303,6 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
         return WkAvsGetFraming(request);
     }
     return STATUS_NOT_FOUND;
-}
-
-BOOLEAN WkAvsStateProperty(AVS_REQUEST *request)
-{
-    PKSPROPERTY property = request->Input;
-    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(request->Inner);
-    return stack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(*property) &&
-           property->Id == KSPROPERTY_CONNECTION_STATE && property->Flags == KSPROPERTY_TYPE_SET &&
-           WkAvsGuid(&property->Set, &connectionSet);
 }
 
 static ULONG standardFlags(AVS_OBJECT *object, PKSPROPERTY p)
@@ -358,6 +361,7 @@ NTSTATUS WkAvsReset(AVS_REQUEST *request)
     if (reset != KSRESET_BEGIN && reset != KSRESET_END) return STATUS_INVALID_PARAMETER;
     pin = &request->Object->Public.Pin;
     if (pin->ResetState != reset) {
+        WkAvsDrainProcessing(request->Object);
         pin->ResetState = reset;
         if (pin->Descriptor->Dispatch && pin->Descriptor->Dispatch->Reset)
             pin->Descriptor->Dispatch->Reset(pin);

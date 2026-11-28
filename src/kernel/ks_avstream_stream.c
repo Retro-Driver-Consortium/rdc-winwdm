@@ -513,6 +513,8 @@ static NTSTATUS advance(AVS_POINTER *pointer, ULONG input, ULONG output, BOOLEAN
             }
         }
         describe(pointer);
+        /* XP DDK: offset advancement ejects at exhaustion. Eject also
+         * permits an early advance, including with zero bytes used. */
         if (move && !pointer->Public.Offset->Remaining) eject = TRUE;
     }
     if (eject && !pointer->Notifying) {

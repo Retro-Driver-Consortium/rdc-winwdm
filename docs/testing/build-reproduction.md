@@ -230,76 +230,152 @@ For packaging, the script built the Watcom host clients, staged the rebuilt NT a
 
 The version log covers both MinGW targets. The build commands used the i686 tools, and GCC resolved `as` and `ld` to the installed i686 binutils. The run used Ubuntu's Python 3, Bash, `sh` and GNU coreutils. Their exact versions were outside the capture in `versions.txt` and the build environment could not be queried for this record update. Bash and coreutils run commands, copy and stage inputs, and hash outputs. These steps do not generate the linked payload bytes, though staging times can feed media metadata. Python runs the checked-in GUI build driver and PE checksum script. Those scripts supply the tool commands and checksum calculation, so the Python version remains a provenance gap even where the observed result is accounted for. The build script, command log and version log have SHA-256 `afd9f029b91bcb70a48d98e252df882c221c6feeb5ed9eaaf1fdb3e30ada7e9e`, `056191e4245ba8db7ee4a4a36b5ab09891fd0862907d087639df99b2dfd35c49` and `00a5c32837f27e9a656da5adf5ed384fb647c934e92ad3d362d01c6b0e5718db`, respectively.
 
-### 12.2 Comparison of all 34 entries
+### 12.2 Initial comparison of all 34 entries
 
 Matched the exported reference byte counts and SHA-256 hashes to [the release manifest](../../releases/1.1-pre.md) for all 34 entries. Then compared whole files, using the WSL outputs where published and the Windows outputs for the other entries. The table gives the raw rebuild hashes. For PE images the comparison zeroed the COFF link stamp and the export, resource-directory and debug-directory stamps where present. For populated, valid PE checksums it recomputed the checksum after zeroing the stamps, which removes changes derived from those stamps while preserving checksum validation. For the NSIS installer it also verified the trailing CRC-32 over bytes from offset 512 through the end of the payload and recomputed that CRC after normalisation. For archives it zeroed the ar member dates and the COFF timestamps inside the ordinary object members. The Win16 NE files have no link timestamp field and their NE checksum words are already zero. The VMM images are LE. Paths, headers apart from the stamp and derived checksum fields, and code and data were compared as built.
 
 | Placed file at `82aa76b` | Build | Built bytes | Rebuilt SHA-256 | Result |
 |---|---|---:|---|---|
-| `AUDIO/KS.SYS` | WSL | 58974 | `5cf540dadc761e8d30c3ab00ea7657382e81d37f2544d4a80ee6b77c80f562dd` | Toolchain, embedded CRT paths and payload |
-| `AUDIO/PORTCLS.SYS` | WSL | 69892 | `26abe93e49470395e77f3e024a84fd3fd2358749bd7e8b8fa1d08aca37c5515c` | Toolchain, embedded CRT paths and payload |
-| `DESKTOP/SETUP.EXE` | WSL | 475221 | `fbe2c4e0334b71e963e49afe1e54336aec4e992124e40584b141443579e11fbd` | Stub metadata, bundled payload and checksum |
+| `AUDIO/KS.SYS` | WSL | 58974 | `5cf540dadc761e8d30c3ab00ea7657382e81d37f2544d4a80ee6b77c80f562dd` | Different |
+| `AUDIO/PORTCLS.SYS` | WSL | 69892 | `26abe93e49470395e77f3e024a84fd3fd2358749bd7e8b8fa1d08aca37c5515c` | Different |
+| `DESKTOP/SETUP.EXE` | WSL | 475221 | `fbe2c4e0334b71e963e49afe1e54336aec4e992124e40584b141443579e11fbd` | Different |
 | `FEAUDIO/QEMUAUD.INF` | Windows | 751 | `4ee8594a39721cf6f9df743a8e3405b918928d82439f126ccb0aef8fa5fd2c2d` | Exact |
 | `HOST/HOSTCTL.EXE` | Windows | 67584 | `9994f29ade008d43ad8961165f926ceec1ffffb7820eb2bbfe199bebdfd00d3f` | Timestamps only |
 | `HOST/WAVETEST.EXE` | Windows | 45056 | `1fe8706924c39b8719a5c35e32007139c7fe2bf5d10055beedf509543ef21e53` | Timestamps only |
-| `HOST/WDMHOST.SYS` | WSL | 184320 | `fd4ddd823939f5202a26bd0e5e7afdf8d356d0a99e6cd0684065fb7c5e9eecd8` | Toolchain and payload |
-| `HOST/WDMWAVE.DLL` | WSL | 36352 | `3b7c8d978fbb15db08beb0b60f1c7ea0a87577a565f3a588e1e435eec9e86cf4` | Linked payload |
+| `HOST/WDMHOST.SYS` | WSL | 184320 | `fd4ddd823939f5202a26bd0e5e7afdf8d356d0a99e6cd0684065fb7c5e9eecd8` | Different |
+| `HOST/WDMWAVE.DLL` | WSL | 36352 | `3b7c8d978fbb15db08beb0b60f1c7ea0a87577a565f3a588e1e435eec9e86cf4` | Different |
 | `KITCHK.EXE` | Windows | 33280 | `86492408525e2f0faa81e4ca1aefc74136e783a5891f2fe825a3cede441e67cc` | Timestamps only |
 | `NT3/INFO.EXE` | Windows | 34304 | `7592300864082e6df6aadac47fe40c17bc616e056c6de8b7b5f3ce33d800c800` | Timestamps only |
 | `NT3/SETUP.EXE` | Windows | 44032 | `dd255c33b56103f0ffd4aa697dfc47fc03999a5b6e40f804e09b7cf1997d42d3` | Timestamps only |
 | `NT3/UNINST.EXE` | Windows | 43520 | `1c154f66fb1fd963b1dfbd6fdf616703a213d3e5fabc789b091e3554faed1ef1` | Timestamps only |
-| `NT3/W100.SYS` | WSL | 43753 | `005536b2b0b3206469692054c725ff8057da2930ce1febee29a3cd877650000c` | Toolchain and payload |
-| `NT3/W105.SYS` | WSL | 43753 | `8dac5d287c51a1ff2295cbb26f0a44860b4dccf982f8aa8828e4de924088c05c` | Toolchain and payload |
-| `NT3/W110.SYS` | WSL | 43753 | `93a720ca09efeffb2e50c131f649dd605bb57312d5a439aecc020d8eaa60f509` | Toolchain and payload |
-| `NT3/W120.SYS` | WSL | 43753 | `8383fc04215609b73c06ccb1b5c2fdbf9fdb2906f9b5ebcb526d67e7ada8575f` | Toolchain and payload |
-| `NT3/W130.SYS` | WSL | 43753 | `46a73fa31987958dab384cbfabfdc7b3c2e9558f1ddb99dec47b5863803a281f` | Toolchain and payload |
-| `NT3/WINWDM.SYS` | WSL | 43753 | `55f61f9fc1aed41907d616b0b811f97d4bd0bd0dc1362517e081fe3a11345a5e` | Toolchain and payload |
-| `USB/USBD.SYS` | WSL | 28079 | `adee0a69a84be00a5505fda4bcc66ffef14aa3c5affc0f33dee5c8f7addd24de` | Toolchain and payload |
-| `WIN3/INFO.EXE` | Windows | 7034 | `c39aae44249b5dc881460ab85dc3d28cb74168ccb671878cb1b6946964fa9e9d` | Embedded path and layout |
-| `WIN3/SETUP.EXE` | Windows | 28888 | `d90d9fb646ed6e08b84b9235d1f91e47e1520ce660a254c80ccd18c56e466ced` | Embedded path, layout and payload |
-| `WIN3/UNINST.EXE` | Windows | 28508 | `c08807f3671ee0b440e98656d8f5b1fa39c50d72210cb2e83e9ec774d0eae035` | Embedded path, layout and payload |
-| `WIN3/W100.386` | WSL | 26305 | `f0722bb0ce6d514882eb0a1fee4457f374d0ce83deb7c34d5c021ad9217b4a8f` | Payload includes PE loader |
-| `WIN3/W105.386` | WSL | 26305 | `a84c41cb252e30ad4f95acfa27ac6852020609f9db7e8a41807938aa0dd5a8de` | Payload includes PE loader |
-| `WIN3/W110.386` | WSL | 26305 | `ba6a84a28bd22126c48a414e0003c7da858d177ef66e5eb4f5ebdd3b7de167e0` | Payload includes PE loader |
-| `WIN3/W120.386` | WSL | 26305 | `499ef7fc284f8ef5dff2be1f6410c15b26845502399439cfdf167542d6cf206e` | Payload includes PE loader |
-| `WIN3/W130.386` | WSL | 26305 | `4a2f6a0b87b15643f9ed70835f070811bf5876260234be1726688d871f5cdc7e` | Payload includes PE loader |
-| `WIN3/WINWDM.386` | WSL | 26305 | `3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea` | Payload includes PE loader |
-| `WINWDM.IMA` | WSL | 1474560 | `622e826cacdbeb3232ef9e8d9db32ee82c2f1c72cccb6400a15ab438eacc3cae` | FAT metadata and member payloads |
-| `libwinwdm-vmm.a` | WSL | 10022 | `26592f958ac1dafab2de263197ba9d151feb16a04bf5bc6c5f6bb73f1e098e48` | COFF member payloads |
-| `libwinwdm.a` | WSL | 12002 | `42301d5e03b202a3c6ed2014d4201d4ed6adab232f70d41204cb3ef38c6e7726` | Toolchain and COFF member payloads |
+| `NT3/W100.SYS` | WSL | 43753 | `005536b2b0b3206469692054c725ff8057da2930ce1febee29a3cd877650000c` | Different |
+| `NT3/W105.SYS` | WSL | 43753 | `8dac5d287c51a1ff2295cbb26f0a44860b4dccf982f8aa8828e4de924088c05c` | Different |
+| `NT3/W110.SYS` | WSL | 43753 | `93a720ca09efeffb2e50c131f649dd605bb57312d5a439aecc020d8eaa60f509` | Different |
+| `NT3/W120.SYS` | WSL | 43753 | `8383fc04215609b73c06ccb1b5c2fdbf9fdb2906f9b5ebcb526d67e7ada8575f` | Different |
+| `NT3/W130.SYS` | WSL | 43753 | `46a73fa31987958dab384cbfabfdc7b3c2e9558f1ddb99dec47b5863803a281f` | Different |
+| `NT3/WINWDM.SYS` | WSL | 43753 | `55f61f9fc1aed41907d616b0b811f97d4bd0bd0dc1362517e081fe3a11345a5e` | Different |
+| `USB/USBD.SYS` | WSL | 28079 | `adee0a69a84be00a5505fda4bcc66ffef14aa3c5affc0f33dee5c8f7addd24de` | Different |
+| `WIN3/INFO.EXE` | Windows | 7034 | `c39aae44249b5dc881460ab85dc3d28cb74168ccb671878cb1b6946964fa9e9d` | Different |
+| `WIN3/SETUP.EXE` | Windows | 28888 | `d90d9fb646ed6e08b84b9235d1f91e47e1520ce660a254c80ccd18c56e466ced` | Different |
+| `WIN3/UNINST.EXE` | Windows | 28508 | `c08807f3671ee0b440e98656d8f5b1fa39c50d72210cb2e83e9ec774d0eae035` | Different |
+| `WIN3/W100.386` | WSL | 26305 | `f0722bb0ce6d514882eb0a1fee4457f374d0ce83deb7c34d5c021ad9217b4a8f` | Different |
+| `WIN3/W105.386` | WSL | 26305 | `a84c41cb252e30ad4f95acfa27ac6852020609f9db7e8a41807938aa0dd5a8de` | Different |
+| `WIN3/W110.386` | WSL | 26305 | `ba6a84a28bd22126c48a414e0003c7da858d177ef66e5eb4f5ebdd3b7de167e0` | Different |
+| `WIN3/W120.386` | WSL | 26305 | `499ef7fc284f8ef5dff2be1f6410c15b26845502399439cfdf167542d6cf206e` | Different |
+| `WIN3/W130.386` | WSL | 26305 | `4a2f6a0b87b15643f9ed70835f070811bf5876260234be1726688d871f5cdc7e` | Different |
+| `WIN3/WINWDM.386` | WSL | 26305 | `3e3f140d0ef324ec13e7d8425c8e14a6578c737b081a1c4d2f56cf20b839deea` | Different |
+| `WINWDM.IMA` | WSL | 1474560 | `622e826cacdbeb3232ef9e8d9db32ee82c2f1c72cccb6400a15ab438eacc3cae` | Different |
+| `libwinwdm-vmm.a` | WSL | 10022 | `26592f958ac1dafab2de263197ba9d151feb16a04bf5bc6c5f6bb73f1e098e48` | Different |
+| `libwinwdm.a` | WSL | 12002 | `42301d5e03b202a3c6ed2014d4201d4ed6adab232f70d41204cb3ef38c6e7726` | Different |
 
 | Refreshed file at `1cd3d6e` | Build | Built bytes | Rebuilt SHA-256 | Result |
 |---|---|---:|---|---|
 | `HOST/HOSTCTL.EXE` | Windows | 70656 | `a23b59a455b3a1e46053c63ec23be9b7ca0d12d350b8579f00f0f68c3c385bd5` | Timestamps only |
-| `HOST/WDMHOST.SYS` | WSL | 249856 | `dee07fa945ec3982e2f7711f5d51ec7897ee6b13ad4f16fcf5092a32b39fb9b2` | Linked payload |
+| `HOST/WDMHOST.SYS` | WSL | 249856 | `dee07fa945ec3982e2f7711f5d51ec7897ee6b13ad4f16fcf5092a32b39fb9b2` | Different |
 | `HOST/WDMWAVE.DLL` | WSL | 36352 | `1a0df15d04caab7732dae6f83c636c2ddfff042021ec2faa976b5c07f6e9a578` | Timestamps only |
 
-The placed files account for **1 exact, 6 timestamps only and 24 other differences**. The refreshed host files account for **2 timestamps only and 1 other difference**. The 34 entries are all built and compared.
+In this pass, the placed files account for **1 exact, 6 timestamps only and 24 other differences**. The refreshed host files account for **2 timestamps only and 1 other difference**. Section 12.5 gives the totals after the controlled repeat.
 
-### 12.3 Differences by output
+### 12.3 Causes of the 25 initial differences beyond timestamps
 
-- **Timestamp-only programs.** The two `HOSTCTL.EXE` entries, `HOST/WAVETEST.EXE` and `KITCHK.EXE` differ at the PE COFF link stamp. Each `NT3/*.EXE` in the manifest also differs at six resource-directory stamps. The refreshed WSL `WDMWAVE.DLL` matches after zeroing the COFF stamp and recomputing its PE checksum. The Windows build of the refreshed DLL also matches after normalisation.
-- **`NT3/*.SYS`, `USB/USBD.SYS`, the two `AUDIO/*.SYS` files and the placed `HOST/WDMHOST.SYS`.** All ten WSL PE headers report linker 2.45 where the placed files report 2.41. All ten differ in `.text`, `.rdata` and `.idata`. USBD also differs in `.edata`, and the host in `.eh_fram`. KS and PORTCLS also carry changed debug records and paths for the CRT's `memcmp.c`, referring to MinGW-w64 11.0.1 in the placed files and 13.0.0 in the rebuild. Section 2 records exact matches for all ten with the earlier toolchain. The WSL run changed both binutils and the headers and libraries, so its comparison does not isolate their individual effects.
-- **Refreshed `HOST/WDMHOST.SYS`.** Both files report PE linker 2.45 and have the same size. The differences reach `.text`, `.rdata`, `.idata` and `.eh_fram`; timestamp and checksum normalisation leaves those differences intact. This run used MinGW-w64 13.0.0. Section 4 records the reference hash but the comparison does not isolate which original build input accounts for this delta.
-- **Placed `HOST/WDMWAVE.DLL`.** Both Windows and WSL Open Watcom builds produce 36,352 bytes, against 35,840 placed. The WSL DLL has different `AUTO` and `DGROUP` code and data, exports, imports and relocations. The rebuilt DLL matches the refreshed payload, and the wave source file changed only in its licence comment between the two commits. The inputs that produced the smaller placed DLL are unresolved.
-- **`WIN3/INFO.EXE`.** Its longer absolute link path in the NE nonresident name table changes the table length, offsets and padding. The code and data segments, relocation records and resources match. **`WIN3/SETUP.EXE` and `WIN3/UNINST.EXE`** have the same kind of path and layout difference. Their relocation records and resources match, but 3,340 and 3,337 bytes of their code, respectively, and three bytes of data in each also differ. The WSL Win16 programs staged on the floppy show the same segment-difference counts and another link path. The historical Watcom inputs behind the code and data differences are unresolved.
-- **All six `WIN3/*.386` files.** The 19,457-byte placed images predate the PE loader and have none of its diagnostic strings. All six 26,305-byte rebuilds contain the loader, and their hashes match the first-stage reference builds in [vmm-stage-2.md](vmm-stage-2.md), section 1.
-- **`libwinwdm.a` and `libwinwdm-vmm.a`.** Member names and order match and object timestamps are already zero. The NT archive's `bitmap.o`, `nt_csq.o`, `nt_remove_lock.o`, `nt_dma.o` and `nt_interrupt.o` differ. All four VMM archive objects differ, including the shared `bitmap.o` and the resident CSQ, remove-lock and IRP objects. The changed member lengths also change the archive index offsets. Section 2 records an exact NT archive with the earlier toolchain. Section 12.4 records a different VMM archive with MinGW-w64 11 headers and newer binutils. The exact build inputs for the placed VMM archive remain unresolved.
-- **`DESKTOP/SETUP.EXE`.** Compared all 21 extracted NSIS members with 7-Zip `x -aot`, renaming repeated destination names on extraction to retain each driver variant. Both installers embed the six NT and six VMM drivers of their respective builds. `HOSTCTL.EXE` and `WDMHOST.SYS` in the placed installer are 67,072 and 176,128 bytes, smaller than even the loose placed files (67,584 and 184,320 bytes). The embedded wave DLL changes from 35,840 to 36,352 bytes. Embedded `INFO.EXE`, `NTSVC.EXE` and `WAVETEST.EXE` vary only by stamps. The wizard bitmap matches. The two ANSI plugins, `nsDialogs.dll` and `System.dll`, differ from the section 6 builds. Before the compressed data, the two 98,304-byte stubs differ in the COFF stamp, the linker minor version and the write flag on the `.idata` section. After normalising the PE stamps and recomputing the installer CRC, the stub metadata and embedded payload differences remain.
-- **`WINWDM.IMA`.** Both 1,474,560-byte FAT12 images contain the same 24 named members. The rebuild's 23 executables match their staged WSL files byte for byte. Compared with the placed floppy, `README.TXT` matches, five executables differ only in stamps and 18 differ in payload or NE path and layout. Those differences come from the installer, drivers, wave DLL and Win16 programs above. The boot sector's formatter identifier changes from `MTOO4043` to `MTOO4049`, and the volume serial, directory timestamps and cluster allocation also differ. Free space is 113,664 bytes in the placed image and 34,304 in the rebuild.
+The table assigns each manifest entry one primary result. A payload difference
+means there is positive evidence of a different functional input. Some entries
+with an identified cause still have individual bytes awaiting a historical build
+or an explanation. The scratch readings are reproducible with
+`classify3.py` (PE, COFF and LE sections), `imports3.py` (PE import names and
+hints), `layout3.py` (NE and FAT12), `package3.py` (NSIS records) and
+`watcom3.py` (Win16 link maps and wave trace experiment). The comparisons read
+copies of the release files and leave the reference bytes intact.
 
-Task 0.7 remains open. Its completion criterion is a recorded source build that reproduces all 34 manifest entries byte for byte, with each tool's version and source and a recorded comparison for every entry. Closing on explained differences would require a maintainer decision accepting the specific exceptions and evidence for every accepted difference. The removal of `bin/` was a separate decision under task 0.11.
+| Release entry | Primary result | Byte evidence and historical input |
+|---|---|---|
+| `AUDIO/KS.SYS` | Toolchain | The section 2 toolchain reproduces the whole file. With binutils 2.45.90 and the historical CRT, eight raw bytes each change in `.text` and `.rdata`. The WSL CRT then changes another 143 `.text` bytes, one `.rdata` byte, eight import hints and seven DWARF sections. The latter carry `memcmp.c` paths marked MinGW-w64 11.0.1-3build1 versus 13.0.0-2ubuntu1. |
+| `AUDIO/PORTCLS.SYS` | Toolchain | The section 2 toolchain reproduces the whole file. The newer linker changes eight raw bytes each in `.text` and `.rdata` with the historical CRT. The WSL CRT adds the same `memcmp.c` code, data and debug differences as KS, and changes 13 import hints. |
+| `DESKTOP/SETUP.EXE` | Mixed, residual open | NSIS 3.11 stub metadata, file times, offsets and CRC, plus the bundled driver changes, two distinct host inputs and changed ANSI plugins. See the NSIS reading below. |
+| `HOST/WDMHOST.SYS` (placed) | Toolchain | The section 2 toolchain reproduces the whole file. Binutils 2.45.90 with the historical headers and libraries changes 5,576 raw `.text` bytes and eight `.rdata` bytes. Using the WSL libraries then changes 87 import hints, 310 raw `.eh_fram` bytes and 1,273 raw `.text` bytes between the two 2.45 builds. Imported names and order agree. |
+| `HOST/WDMWAVE.DLL` (placed) | Payload | `src/mmdrv/wdmwave.c` in the import already contains `WDMWAVE_TRACE` initialization and file logging. The rebuild imports `GetEnvironmentVariableA`, `GetTickCount`, `SetFilePointer` and `wvsprintfA` and contains the trace format strings. The placed DLL lacks these. Removing the logger and its six call sites from a scratch copy restores the 35,840-byte size and exactly matches `.idata`. `AUTO`, `DGROUP`, three export-address bytes and `.reloc` still differ in the trial. The placed DLL's full source is unidentified. The only tracked wave source change from the import to the refresh is its licence comment. |
+| `NT3/W100.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Binutils 2.45.90 changes eight raw bytes each in `.text` and `.rdata` with the earlier MinGW-w64 libraries. The later libraries change 30 hints in 31 bytes of `.idata`, preserving names and order. |
+| `NT3/W105.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
+| `NT3/W110.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
+| `NT3/W120.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
+| `NT3/W130.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
+| `NT3/WINWDM.SYS` | Toolchain | Whole-file match with the section 2 toolchain. Same 8/8/31 changed section-byte counts as `W100.SYS`. |
+| `USB/USBD.SYS` | Toolchain | The section 2 toolchain reproduces the whole file. Binutils 2.45.90 adds a 4,096-byte raw `.rdata` section and changes 12 `.text`, 14 `.edata` and nine `.idata` bytes with the earlier libraries. Only two import-hint bytes change between the two newer-linker builds. |
+| `WIN3/INFO.EXE` | Embedded path | The absolute output name is the first NE nonresident name. Substituting the placed length-prefixed name and alignment padding, and correcting the NE name length, segment and resource offsets and first-sector field at `NE+0x38`, matches the whole file for both Windows and WSL. |
+| `WIN3/SETUP.EXE` | Toolchain, historical library needed | The same path normalisation leaves 3,340 code bytes and three data bytes. The link map places the entire code residue in Open Watcom's `lib286/win/clibl.lib` contribution. The first changed implementation is in `__lseek.c` at code offset `0x2f61`; downstream code shifts by six bytes before padding realigns it. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. The original Open Watcom v2 Win16 library snapshot is needed; its commit is unknown. |
+| `WIN3/UNINST.EXE` | Toolchain, historical library needed | The same path normalisation leaves 3,337 code bytes and three data bytes. The link map and aligned comparison show the same CRT change as Setup, starting in `__lseek.c` at code offset `0x2ea1`. The three data bytes are in the CRT's `XI` and `YI` tables. Application code before `_TEXT`, resources and relocation records match. Needs the same original Watcom library snapshot. |
+| `WIN3/W100.386` | Payload | The `82aa76b` build links `vxd_loader.c` through `kernel/vxd.lnk` and dispatches `WK_IOCTL_LOAD` in `vxd.asm`. The placed image lacks the loader diagnostics. One LE object's virtual size grows from 17,744 to 23,760 bytes, page count from five to six and page-data offset from 1,696 to 2,528. The shipped pre-loader source revision is absent from the imported Git history. |
+| `WIN3/W105.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
+| `WIN3/W110.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
+| `WIN3/W120.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
+| `WIN3/W130.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. |
+| `WIN3/WINWDM.386` | Payload | Same loader and LE size, page and offset changes as `W100.386`. The rebuilt default image exactly matches the hash in the imported first-stage PE-loader evidence. |
+| `WINWDM.IMA` | Mixed, residual open | mtools 4.0.43 versus 4.0.49, volume serial, FAT dates, allocation and member bytes. The placed image additionally has 140 nonzero bytes in a free sector. See the FAT12 reading below. |
+| `libwinwdm-vmm.a` | Toolchain and build recipe | The historical kit reproduces the whole archive using the original Makefile (section 12.5). Switching only binutils to 2.45.90 changes three of four COFF member records and shifts archive index offsets. All four named COFF section bodies agree, and member order and timestamps agree. The initial direct WSL recipe also passed literal `.text$$data` and `.text$$state` to `objcopy`. Make expands those names to `.text$data` and `.text$state`, as in the placed archive. |
+| `libwinwdm.a` | Toolchain | The section 2 toolchain reproduces the whole file. The two binutils 2.45.90 builds match each other exactly. Against the placed archive, five of seven COFF object records differ, while the raw bytes of every named object section agree. Member dates and COFF stamps are zero. The changed COFF record lengths move 32 bytes of the ar index. |
+| `HOST/WDMHOST.SYS` (refreshed) | Toolchain | The original refresh Makefile with the historical GCC and MinGW-w64 kit and binutils 2.45.90 reproduces the whole file (section 12.5). The initial WSL build with the same linker version and the newer MinGW-w64 kit differs by 94 import hints in 96 raw `.idata` bytes, 1,267 raw `.text` bytes, 309 `.eh_fram` bytes and one `.rdata` byte. Import names and order agree. |
 
-The INF matches exactly. Section 2 supplies exact builds of the ten placed SYS images and `libwinwdm.a` on the earlier toolchain. The eight timestamp-only entries are accounted for by the verified stamp and checksum normalisation in section 12.2 and still need matching bytes or acceptance of that normalisation. The `WIN3/INFO.EXE` path and layout difference is accounted for by the embedded link path. The six placed `WIN3/*.386` differences are accounted for by the earlier source without the PE loader. Those seven entries still need exact builds or acceptance of the recorded explanations.
+The section 2 historical kit is GCC 13.2.0-6ubuntu1+26.1, binutils
+`2.41.90.20240122-1ubuntu1+11.4` and MinGW-w64 headers and libraries
+11.0.1-3build1. The placed stub and ANSI plugins also report linker 2.41.
+The imported [rebuild matrix](../../src/qa/evidence/rebuild-matrix.txt)
+records NSIS 3.11 with the checked-in i386 patch and SCons 4.7.0, whereas
+section 6 uses SCons 4.8.1 and binutils 2.45.90. For the VMM build the matrix
+names JWlink commit `c1d62bc567324c144da7be7bab9d2bda96aa1bb3`, and the imported
+README reports NASM 2.16.03 for its tested build. Restoring tool versions
+alone leaves the loader inclusion in the imported sources. The Git diff from
+each release commit to its own exported input supplies no source change to
+explain the older payloads. The discrepancies point to binary inputs already
+older than the imported source snapshot.
 
-The following work is still open:
+**NSIS container.** The first 98,304 bytes differ at exactly five offsets.
+`0x88..0x8a` are COFF stamp bytes, `0x9b` is the linker minor version and
+`0x23f` changes the `.idata` section's write flag. The NSIS first header at
+`0x18000` keeps its flags and 25,456-byte expanded header size. Its total
+length changes with the compressed records. Inflating the header shows the
+same layout and 703 identical opcodes. The operand differences are 49
+`EW_EXTRACTFILE` data offsets, 20 pairs of file-time words, and one
+`EW_WRITEUNINSTALLER` data offset. Only `section.size_kb` at expanded offset
+`0x280` differs outside the instruction table. These fields follow NSIS
+3.11's `Source/exehead/fileform.h`. Of 23 data records, 21 match the independent
+7-Zip extraction in each image. The uninstall icon record is identical.
+The uninstaller has identical compressed bytes up to its trailing four-byte
+CRC and an identical expanded header. The outer CRC validates on both images.
 
-- Identify the input that changed the refreshed `HOST/WDMHOST.SYS` linked sections and recover the inputs that produced the smaller placed `HOST/WDMWAVE.DLL`.
-- Recover the Watcom inputs for the placed Win16 setup and uninstall code and data and the link path and layout for all three Win16 programs. Recover the pre-loader source and build inputs needed for exact copies of the six placed VMM images.
-- Recover the build inputs for the placed `libwinwdm-vmm.a` COFF objects and archive index.
-- Reproduce the historical NSIS installer. Recover its distinct embedded host files and the inputs for the changed wave DLL and other bundled files, the two ANSI plugins, and the stub with the placed linker minor version and `.idata` write flag. The COFF timestamp, embedded timestamp-only differences and the derived installer CRC must also match or be covered by an accepted exception.
-- Reproduce the historical FAT12 image. Its members include the placed installer and the other differing payloads above. The rebuilt formatter writes `MTOO4049` where the placed boot sector carries `MTOO4043`. The volume serial and directory timestamps differ independently of member bytes, and the changed member sizes affect cluster allocation and free space. The historical format and copy inputs for those metadata and allocation differences still need to be recovered or the differences accepted.
-- Complete the tool provenance, including the historical inputs above, the missing WSL runtime tool versions and the original refresh assembler evidence.
+Both installers contain the six NT and six VMM builds of their respective
+trees. The installed wave DLL follows the loose DLL. The embedded reference
+`HOSTCTL.EXE` and `WDMHOST.SYS` are the hashes recorded for those files in the
+imported rebuild matrix, and differ from the loose manifest entries even
+before recompilation. The embedded host lacks the loose host's
+`IoGetDeviceObjectPointer` import, which the current `src/host/husb.c` uses
+to open the WINUSB interface. The embedded HOSTCTL retains the loose file's
+imports but has different `AUTO`, `DGROUP` and relocations; its source delta is
+unknown. The wizard bitmap is identical and the embedded `INFO.EXE`,
+`NTSVC.EXE` and `WAVETEST.EXE` differ only by stamps. Between the two GNU linker versions, with the historical headers in the
+section 6 rebuild, the `nsDialogs.dll` differences
+reach `.text`, `.rdata` and `.edata` and `System.dll` also changes `.CRT`,
+`.data` and `.reloc`. The placed stub and plugin builds and the precise
+source revision of the two older host inputs still need to be reproduced.
+
+**FAT12 container.** Boot offset `0x0a` changes from the final digit of
+`MTOO4043` to that of `MTOO4049`; `0x27..0x2a` hold the different serial
+numbers. Those are the only boot-sector changes. Both FAT copies within
+each image agree. The 37 directory entries occur in the same order, with
+differences confined to time and date bytes at entry offsets 14 through 25,
+first cluster at 26 through 27, and file size at 28 through 30. The 24 named
+files include one exact match, five stamp-only matches and 18 differences
+inherited from the installer, drivers, wave DLL and three Win16 programs.
+The changed member sizes move the chains and reduce free space from 113,664
+to 34,304 bytes. Directory and allocated-file slack is zero on both images.
+Free clusters are zero except for 140 nonzero bytes in the placed image's
+last sector at `0x167e00`. The origin of that sector content is unresolved.
+
+Of the 25 initial differences beyond timestamps, 13 are resolved by the
+controlled rebuilds in section 12.5. The other 12 consist of two Win16 CRT
+differences after path normalisation, one embedded NE path, seven confirmed
+payload differences and two mixed container differences with unexplained
+bytes. Task 0.7 stays open. The historical VMM and wave inputs remain
+unidentified, and the NSIS installer still has unexplained payload bytes.
 
 ### 12.4 Recheck of the retained Ubuntu driver and library outputs
 
@@ -331,3 +407,47 @@ names and timestamp fields as their released counterparts. Five of the
 seven COFF objects in `libwinwdm.a` differ, as do three of the four in
 `libwinwdm-vmm.a`, including the shared `bitmap.o`. Section 2 records
 exact matches for the ten drivers and `libwinwdm.a` with binutils 2.41.90.
+
+### 12.5 Controlled rebuild with the historical MinGW-w64 kit
+
+A single run of the scratch script `wsl/next.sh` completed both binutils
+builds. It copied the same two release exports into fresh trees without
+their build outputs and used each export's Makefile. Both builds selected
+the same kit GCC and DDK headers and verified that `cc1`, `libntoskrnl.a`,
+`libhal.a` and `libgcc.a` resolved to that kit. A compiler wrapper and
+linker specs selected the assembler and linker. A probe confirmed the
+assembler for both C and assembly inputs and the linker. Make selected
+`ar`, `objcopy` and `dlltool` through `CROSS`. The build command was
+`make -j4 CC32=<gcc-wrapper> CROSS=<binutils-prefix> DDK_INCLUDE=<kit-ddk> <targets>`
+from the copied `src` directory. The host tools reported Bash 5.3.9,
+Python 3.14.4, GNU coreutils 9.7, GNU Make 4.4.1, GNU tar 1.35 and
+mtools 4.0.49. The script and its completed `next2.out` log have SHA-256
+`6f033c0a0e0fb25d101e907e63e8e99201e04756769be25b9ae8e9c11b962b2d`
+and `6282535d6f4daf3041803bf27577f8f578d3dbd3930a95c0a8a073f027589771`,
+respectively.
+
+Rechecked all 26 comparisons directly against the release copies, whose
+sizes and SHA-256 hashes match the manifest. Every exact result below is a
+whole-file byte match and therefore has the size and SHA-256 in the manifest.
+
+| Release entries | Binutils 2.41.90 | Binutils 2.45.90 |
+|---|---|---|
+| Placed `AUDIO/KS.SYS`, `AUDIO/PORTCLS.SYS`, `HOST/WDMHOST.SYS`, `USB/USBD.SYS` | 4 exact | 4 differ |
+| Placed `NT3/W100.SYS`, `W105.SYS`, `W110.SYS`, `W120.SYS`, `W130.SYS`, `WINWDM.SYS` | 6 exact | 6 differ |
+| Placed `libwinwdm-vmm.a` and `libwinwdm.a` | 2 exact | 2 differ |
+| Refreshed `HOST/WDMHOST.SYS` | Differs | Exact |
+
+All twelve placed outputs with binutils 2.45.90 match the retained builds
+in section 12.4. The VMM SDK archive matches at 9,296 bytes with
+binutils 2.41.90 and the original Makefile. Using binutils 2.41.90 for the
+refresh gives a 249,856-byte `WDMHOST.SYS` with SHA-256
+`1228c16a4b75ed0807f656aed05d0f1097211f877863ba028deb9c7e7b042826`.
+Among the PE section bodies, 8,286 raw `.text` bytes and eight raw
+`.rdata` bytes differ from the exact 2.45.90 build.
+
+Across the 34 manifest entries the best observed whole-file results are
+**14 exact, 8 timestamp-only and 12 other differences**. That is
+**13 exact, 6 timestamp-only and 12 other differences** for the placed
+release, and **1 exact and 2 timestamp-only** for the refresh. The other
+12 retain their causes in section 12.3. This repeat built only the listed
+targets and supplies no new comparison for the NSIS or FAT12 containers.

@@ -8,8 +8,8 @@
 #define _KSDDK_
 #include "../kernel/nt_legacy.h"
 #ifdef WK_AVS_XP_REFERENCE
-/* The XP KS header also declares a user-mode BOOL for an unrelated helper. */
-typedef int BOOL;
+/* The XP KS header enables its COM interfaces after IUnknown. */
+#include <punknown.h>
 #endif
 #include <ks.h>
 #ifndef WK_AVS_XP_REFERENCE
@@ -206,6 +206,19 @@ OFFSET(KSCLOCK_DISPATCH, CancelTimer, 4);
 OFFSET(KSCLOCK_DISPATCH, CorrelatedTime, 8);
 OFFSET(KSCLOCK_DISPATCH, Resolution, 12);
 
+SIZE(IKsReferenceClock, 4);
+OFFSET(IKsReferenceClock, lpVtbl, 0);
+SIZE(IKsReferenceClockVtbl, 36);
+OFFSET(IKsReferenceClockVtbl, QueryInterface, 0);
+OFFSET(IKsReferenceClockVtbl, AddRef, 4);
+OFFSET(IKsReferenceClockVtbl, Release, 8);
+OFFSET(IKsReferenceClockVtbl, GetTime, 12);
+OFFSET(IKsReferenceClockVtbl, GetPhysicalTime, 16);
+OFFSET(IKsReferenceClockVtbl, GetCorrelatedTime, 20);
+OFFSET(IKsReferenceClockVtbl, GetCorrelatedPhysicalTime, 24);
+OFFSET(IKsReferenceClockVtbl, GetResolution, 28);
+OFFSET(IKsReferenceClockVtbl, GetState, 32);
+
 SIZE(KSALLOCATOR_DISPATCH, 16);
 OFFSET(KSALLOCATOR_DISPATCH, InitializeAllocator, 0);
 OFFSET(KSALLOCATOR_DISPATCH, DeleteAllocator, 4);
@@ -292,6 +305,17 @@ extern NTSTATUS __stdcall pinInitAllocator(PKSPIN, PKSALLOCATOR_FRAMING, PVOID *
 extern VOID __stdcall pinDeleteAllocator(PVOID);
 extern PVOID __stdcall pinAlloc(PVOID);
 extern VOID __stdcall pinFree(PVOID, PVOID);
+extern NTSTATUS __stdcall clockQuery(PIKSREFERENCECLOCK, const GUID *const, PVOID *);
+extern ULONG __stdcall clockRef(PIKSREFERENCECLOCK);
+extern LONGLONG __stdcall clockTime(PIKSREFERENCECLOCK);
+extern LONGLONG __stdcall clockCorrelated(PIKSREFERENCECLOCK, PLONGLONG);
+extern NTSTATUS __stdcall clockResolution(PIKSREFERENCECLOCK, PKSRESOLUTION);
+extern NTSTATUS __stdcall clockState(PIKSREFERENCECLOCK, PKSSTATE);
+const IKsReferenceClockVtbl avsClockInterface = {
+    clockQuery, clockRef, clockRef, clockTime, clockTime,
+    clockCorrelated, clockCorrelated, clockResolution, clockState
+};
+
 const KSCLOCK_DISPATCH avsClock = { pinSetTimer, pinCancelTimer, pinTime, pinResolution };
 const KSALLOCATOR_DISPATCH avsAllocator = { pinInitAllocator, pinDeleteAllocator, pinAlloc, pinFree };
 const KSPIN_DISPATCH avsPin = {
