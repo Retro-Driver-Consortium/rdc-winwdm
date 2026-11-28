@@ -75,6 +75,7 @@ VOID WK51_API NdisMGetDeviceProperty(PVOID, PDEVICE_OBJECT *, PDEVICE_OBJECT *, 
 ULONG WK51_API NdisAllocateMemoryWithTag(PVOID *, unsigned, ULONG);
 VOID WK51_API NdisFreeMemory(PVOID, unsigned, unsigned);
 LONG WK51_API NdisInterlockedIncrement(PLONG);
+VOID WK51_API NdisQueryBuffer(PMDL, PVOID *, unsigned *);
 VOID WK51_API NdisQueryBufferSafe(PMDL, PVOID *, unsigned *, unsigned);
 
 extern const WKPB_ENTRY Wk51SystemNdis[];

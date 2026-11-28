@@ -1,0 +1,220 @@
+/* Native NDIS table startup over a fake VMM and PE loader (record 0044).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "wkw120vxd.h"
+#include "wkn51detect.h"
+
+static unsigned checks, failures;
+#define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+
+static long detectors[WKN51_SAFE_QUERY + 1];
+static unsigned loads, libraries, released, initialized, added, published;
+static unsigned publishedCount;
+static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
+static char library[260];
+static char logText[2048];
+static int address;
+
+static long WKW120_STDCALL initialize(void)
+{
+    ++initialized;
+    return 0;
+}
+
+static void WKW120_STDCALL publish(const WKW120_REGISTERED *names, unsigned long count)
+{
+    unsigned i;
+    ++published;
+    publishedCount = (unsigned)count;
+    for (i = 0; i < count; ++i) {
+        CHECK(!strcmp(names[i].Module, "ndis.sys"));
+        CHECK(names[i].Address == &address);
+    }
+}
+
+void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
+{
+    CHECK(flags == 1);
+    return calloc(1, bytes);
+}
+
+void WK_CDECL WkW120HeapFree(void *p, unsigned long flags)
+{
+    (void)flags;
+    free(p);
+}
+
+long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
+    unsigned long list, unsigned long flags)
+{
+    ++libraries;
+    CHECK(!list && flags == 4);
+    strcpy(library, file);
+    if (failLoad) return -12;
+    *module = 20;
+    return 0;
+}
+
+long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
+{
+    unsigned n = 0;
+    const char prefix[] = "C:\\WINDOWS\\SYSTEM\\WKN51\\WKD";
+    ++loads;
+    CHECK(!list && !strncmp(file, prefix, sizeof(prefix) - 1));
+    if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_SAFE_QUERY) return -1;
+    if (!detectors[n]) *module = 10;
+    return detectors[n];
+}
+
+long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
+{
+    CHECK(!list && (module == 10 || module == 20));
+    if (module == 20) ++released;
+    return (module == 20 ? failLibraryFree : failFree) ? -1 : 0;
+}
+
+void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
+{
+    CHECK(module == 20 && !list);
+    if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
+    if (!strcmp(name, WKW120_SET_REGISTERED)) return missingPublish ? NULL : (void *)publish;
+    if (!strcmp(name, WKW120_SET_OPTIONS)) return NULL;
+    if (missingExport && !strcmp(name, WkW120Entries[0].Names[0].Name)) return NULL;
+    return &address;
+}
+
+long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
+    unsigned long functions, unsigned long names, unsigned long base,
+    const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
+{
+    unsigned i;
+    ++added;
+    CHECK(!strcmp(module, "ndis.sys"));
+    CHECK(functions == names && names == WKN51_EXPORT_COUNT - (unsigned)skipSecond);
+    CHECK(base == 1 && !list);
+    for (i = 0; i < names; ++i) {
+        unsigned expect = i + (skipSecond && i >= 1);
+        CHECK(expect < WKN51_EXPORT_COUNT && !strcmp(nameList[i], WkW120Entries[0].Names[expect].Name));
+        CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
+        CHECK(ordinals[i] == i && addresses[i] == &address);
+    }
+    if (failAdd) return -1;
+    *table = 30;
+    return 0;
+}
+
+long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list)
+{
+    (void)table;
+    (void)list;
+    CHECK(0); /* a one-table layer has no earlier table to remove */
+    return 0;
+}
+
+const char *WK_CDECL WkW120ConfigDirectory(void) { return "C:\\WINDOWS"; }
+void WK_CDECL WkW120Debug(const char *message)
+{
+    size_t used = strlen(logText);
+    snprintf(logText + used, sizeof(logText) - used, "%s", message);
+}
+void WK_CDECL WkW120VxdDeviceInit(void);
+
+static void reset(void)
+{
+    unsigned i;
+    for (i = 1; i <= WKN51_SAFE_QUERY; ++i) detectors[i] = -9;
+    detectors[WKN51_NATIVE_NDIS] = 0;
+    loads = libraries = released = initialized = added = published = publishedCount = 0;
+    skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
+    library[0] = logText[0] = 0;
+}
+
+int main(void)
+{
+    reset();
+    WkW120VxdDeviceInit();
+    CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
+    CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
+    CHECK(loads == WKN51_SAFE_QUERY && libraries == 1 && initialized == 1);
+    CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
+
+    reset();
+    detectors[WKN51_SAFE_QUERY] = 0;
+    detectors[2] = 0;
+    skipSecond = 1;
+    WkW120VxdDeviceInit();
+    CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51M.SYS"));
+    CHECK(strstr(logText, "WKN51: selected library: WKN51M.SYS"));
+    CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: native gate absent: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate could not be determined"));
+    CHECK(loads == 1 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: native gate could not be determined: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate absent"));
+    CHECK(loads == 1 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_SAFE_QUERY] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(loads == 2 && !libraries && !added);
+    CHECK(strstr(logText, "WKN51: detector failed: NdisQueryBufferSafe"));
+
+    reset();
+    detectors[2] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(loads == 4 && !libraries && !added);
+    CHECK(strstr(logText, "WKN51: detector failed: NdisCancelSendPackets"));
+
+    reset();
+    failFree = 1;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: could not release detector: ") && strstr(logText, "WKD00018.SYS"));
+    CHECK(strstr(logText, "WKN51: native gate could not be determined: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate absent"));
+    CHECK(loads == 1 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_SAFE_QUERY] = 0;
+    failLoad = 1;
+    WkW120VxdDeviceInit();
+    CHECK(libraries == 1 && !initialized && !added);
+    CHECK(strstr(logText, "load of WKN51M.SYS -12"));
+    CHECK(!strstr(logText, "load of WKN51L.SYS"));
+
+    reset();
+    missingPublish = 1;
+    WkW120VxdDeviceInit();
+    CHECK(libraries == 1 && !initialized && !added && released == 1);
+
+    reset();
+    missingPublish = failLibraryFree = 1;
+    WkW120VxdDeviceInit();
+    CHECK(!added && released == 1);
+    CHECK(strstr(logText, "WKN51: could not release library: WKN51L.SYS"));
+
+    reset();
+    missingExport = 1;
+    WkW120VxdDeviceInit();
+    CHECK(initialized == 1 && !added && released == 1 && !published);
+
+    reset();
+    failAdd = 1;
+    WkW120VxdDeviceInit();
+    CHECK(added == 1 && released == 1 && !published);
+
+    printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
+    return failures != 0;
+}

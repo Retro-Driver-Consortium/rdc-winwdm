@@ -277,6 +277,8 @@ NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROP
     ULONG length, PVOID buffer, PULONG result);
 NTSTATUS NTAPI WhIoRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *category,
     PUNICODE_STRING reference, PUNICODE_STRING link);
+void WhDisableDeviceInterfaces(PCWSTR nodeName);
+void WhPortClsSurprise(PVOID adapter, PCWSTR nodeName);
 NTSTATUS NTAPI WhIoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable);
 NTSTATUS NTAPI WhIoOpenDeviceRegistryKey(PDEVICE_OBJECT device, ULONG type, ACCESS_MASK access, PHANDLE key);
 NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key);
