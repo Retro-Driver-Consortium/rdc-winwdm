@@ -5,8 +5,10 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 Each run below is a single QEMU emulator reading for roadmap task 5.3-R
 and [design record 0033](../design/0033-stream-class-library.md), section 8,
 steps 5 and 6. The runs used overlays of the rig's Windows NT 4.0, Windows
-NT 3.51 and Windows 95 OSR2 bases. The run logs identify the QEMU commands
-and devices but give no QEMU version. The OSR2 base has SHA-256
+NT 3.51 and Windows 95 OSR2 bases. The NT harness resolves
+`qemu-system-i386` on the local rig's PATH, and the OSR2 wrapper specifies
+the same executable. Its `--version` reports QEMU 11.1.0, commit
+`e470268ff4`. The OSR2 base has SHA-256
 `61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`.
 
 ## Build and staging

@@ -6,8 +6,11 @@ Roadmap task 5.1-R and [design record 0025](../design/0025-vmm-stage-2-names.md)
 section 3.6. Each run below is a single QEMU emulator reading on Windows
 95 OSR2. The passing run used the read-only OSR2 base (SHA-256
 `61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`),
-`qemu-xhci` and its emulated `usb-audio` device. The saved command
-identifies QEMU's executable but gives no version.
+`qemu-xhci` and its emulated `usb-audio` device. All three runs used
+the remote rig. The saved command for the passing run identifies
+the remote wrapper's `qemu-system-i386.exe`. Running that executable
+on the remote rig with `--version` reports QEMU 11.1.0, commit
+`e470268ff4`.
 
 ## Passing reading
 
