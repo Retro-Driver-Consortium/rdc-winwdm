@@ -212,8 +212,13 @@ a guest reading.
   To bind the fixture, the Me and 2000 DDK
   layouts both place `NDIS_MINIPORT_BLOCK.MiniportName` at byte 16 on
   x86. Use of that private name is confined to WKWLTEST. The related
-  live 98 SE layout and the binding must still be read. The Me
-  target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
+  9x 5.0 registration reaches native OpenAdapter, which returns
+  C0010006h for the wide name. The two native exports use the name
+  buffer as a NUL-terminated byte string (testing record, section 22).
+  After that refusal the fixture converts the ASCII name to a counted
+  byte string for one retry, keeping the descriptor and buffer through
+  pending completion. Other open failures propagate unchanged.
+  The Me target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
 - `NdisGetPoolFromPacket` is available through the Windows 2000
   stub. The shared and routed 98 SE and Me paths both refuse it.
   The corresponding native pool field remains unread on those hosts.

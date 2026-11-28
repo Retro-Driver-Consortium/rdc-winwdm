@@ -8,10 +8,14 @@
 
 typedef int BOOLEAN, NDIS_STATUS, NDIS_EVENT, LONG;
 typedef unsigned char UCHAR;
+typedef unsigned short USHORT, WCHAR;
+typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } NDIS_STRING;
+typedef struct { USHORT Length, MaximumLength; char *Buffer; } ANSI_STRING;
 typedef unsigned long ULONG;
 typedef void VOID, *NDIS_HANDLE, *PNDIS_PACKET, *PNDIS_BUFFER;
 enum {FALSE, TRUE};
-enum {NDIS_STATUS_SUCCESS, NDIS_STATUS_PENDING, NDIS_STATUS_FAILURE, NDIS_STATUS_BAD_VERSION};
+enum {NDIS_STATUS_SUCCESS, NDIS_STATUS_PENDING, NDIS_STATUS_FAILURE, NDIS_STATUS_BAD_VERSION,
+      NDIS_STATUS_ADAPTER_NOT_FOUND};
 typedef struct { unsigned MajorNdisVersion; } NDIS30_PROTOCOL_CHARACTERISTICS, *PNDIS_PROTOCOL_CHARACTERISTICS;
 typedef struct { unsigned MajorNdisVersion, Extended; } NDIS50_PROTOCOL_CHARACTERISTICS;
 
@@ -78,6 +82,30 @@ static void registration(void)
     CHECK(registerCalls == 1 && protocolVersion[0] == 5 && protocolBytes[0] == sizeof(chars));
 }
 
+static void bindingName(void)
+{
+    WCHAR text[] = {'\\','D','e','v','i','c','e','\\','N','e','t',0};
+    NDIS_STRING wide = {sizeof(text) - sizeof(*text), sizeof(text), text};
+    ANSI_STRING ansi = {0};
+    char storage[sizeof(text) / sizeof(*text)];
+
+    memset(storage, 1, sizeof(storage));
+
+    CHECK(probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
+    CHECK(!memcmp(storage, "\\Device\\Net", sizeof(storage)) && ansi.Buffer == storage &&
+          ansi.Length == sizeof(storage) - 1 && ansi.MaximumLength == sizeof(storage));
+    CHECK(!probeAnsiBinding(NDIS_STATUS_FAILURE, 5, &wide, &ansi, storage, sizeof(storage)));
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 3, &wide, &ansi, storage, sizeof(storage)));
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage) - 1));
+    --wide.Length;
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
+    ++wide.Length;
+    text[8] = 0x014e;
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
+    text[8] = 0;
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
+}
+
 int main(void)
 {
     PROBE_IO io = {0};
@@ -85,6 +113,7 @@ int main(void)
     NDIS_EVENT ready = TRUE;
 
     registration();
+    bindingName();
     CHECK(waitProbe(&ready, TRUE, "", 0) && waited == 0);
     io.Sends[0].Native = io.Sends[0].Shadow = io.Sends[0].Buffer = &io;
     io.Packets = io.Buffers = &io;

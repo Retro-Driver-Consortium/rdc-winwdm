@@ -42,6 +42,26 @@ static NDIS_STATUS registerProbeProtocol(NDIS_HANDLE *protocol,
     return status;
 }
 
+/* The 98 SE and Me protocol open paths compare the name as bytes.
+ * The fixture's native miniport name is supplied in UTF-16. */
+static BOOLEAN probeAnsiBinding(NDIS_STATUS status, unsigned version, const NDIS_STRING *wide,
+                                ANSI_STRING *ansi, char *storage, unsigned capacity)
+{
+    unsigned i, n = wide->Length / sizeof(WCHAR);
+    if (status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5 ||
+        wide->Length % sizeof(WCHAR) || !n || n >= capacity) return FALSE;
+    for (i = 0; i < n; ++i) {
+        WCHAR c = wide->Buffer[i];
+        if (!c || c > 127) return FALSE;
+        storage[i] = (char)c;
+    }
+    storage[n] = 0;
+    ansi->Buffer = storage;
+    ansi->Length = (USHORT)n;
+    ansi->MaximumLength = (USHORT)(n + 1);
+    return TRUE;
+}
+
 /* A failed CREATE can return while NDIS still owns these objects.
  * The next probe reaps them before starting. Unload must drain them
  * before discarding the fixture and its protocol callback code. */

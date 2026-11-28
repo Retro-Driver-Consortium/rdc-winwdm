@@ -176,6 +176,12 @@ STUB_ALTERED = (
 
 
 PROBE_IO_ALTERED = (
+    ("try an ANSI binding on unrelated errors",
+     "status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5", "(void)status, version != 5"),
+    ("omit the ANSI binding terminator",
+     "storage[n] = 0;", "(void)n;"),
+    ("truncate a non-ASCII binding name",
+     "if (!c || c > 127) return FALSE;", "if (!c) return FALSE;"),
     ("stop after a native protocol version refusal",
      "if (status != NDIS_STATUS_BAD_VERSION) return status;", "return status;"),
     ("try native 5.0 on every protocol registration result",

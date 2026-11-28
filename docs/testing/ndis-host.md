@@ -838,5 +838,20 @@ All four CREATE calls reached the probe. The native NDIS layer
 rejected its 3.0 protocol characteristics with C0010004h before the
 first native protocol open. The fixture's 5.0 retry in `99e06ac3`
 passed the host cases for the selected version, block size and
-failure propagation under GCC and Clang. The guest cancellation
-results are recorded separately below as they complete.
+failure propagation under GCC and Clang.
+
+The follow-up 5.0 fixture registered its native protocol on 98 SE and
+Me. The wide adapter name reached `NdisOpenAdapter`, which returned
+C0010006h. To read the two native exports, use the Windows media
+hashes and LE registration arrays in `ndis-51-catalogs.md`, sections
+1 and 5. Match the name to its ordinal index and decode the address
+table's function. With x86 disassembly of LE object 4, the SE entry
+E930h forwards the adapter string pointer unchanged to E180h, which
+passes its buffer to 71B0h. That lookup calls 0400h, which scans one
+byte at a time up to NUL. Me's corresponding offsets are DF30h,
+D790h, 7120h and 03F0h. Each is a single static reading. The native
+open path therefore needs a byte buffer even though the miniport's
+name in the fixture is wide. The fixture retries an adapter-name
+refusal using the same name in ASCII, with a bounded buffer and a
+terminator. The host cases reject an unrelated error, a truncated
+buffer and a name that cannot be represented as ASCII.

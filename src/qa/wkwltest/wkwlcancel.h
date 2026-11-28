@@ -18,7 +18,9 @@ static struct {
     NDIS_EVENT Ready;
     PROBE_IO Io;
     NDIS_STRING BindingName;
+    ANSI_STRING AnsiBindingName;
     WCHAR BindingNameStorage[260];
+    char AnsiBindingNameStorage[260];
     NDIS_MEDIUM Medium;
     UINT Selected;
     NDIS_STATUS OpenError;
@@ -168,6 +170,12 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
         NdisOpenAdapter(&status, &probe.OpenError, &b->Handle, &probe.Selected, &probe.Medium,
                         1, probe.Io.Protocols[opened], b, &probe.BindingName, 0, NULL);
         say("probe native open return", status);
+        if (probeAnsiBinding(status, c.MajorNdisVersion, &probe.BindingName,
+                             &probe.AnsiBindingName, probe.AnsiBindingNameStorage, sizeof(probe.AnsiBindingNameStorage))) {
+            NdisOpenAdapter(&status, &probe.OpenError, &b->Handle, &probe.Selected, &probe.Medium,
+                            1, probe.Io.Protocols[opened], b, (PNDIS_STRING)&probe.AnsiBindingName, 0, NULL);
+            say("probe ANSI open return", status);
+        }
         say("probe native open error", probe.OpenError);
         if (status == NDIS_STATUS_PENDING) {
             b->Opening = TRUE;
