@@ -1433,6 +1433,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 failed:
 #ifdef WK51_ROUTE_9X
     routeStatus("load refused, binder status", result.Status);
+    if (result.Status == WKPB_UNRESOLVED) {
+        routeText("WKN51R: unresolved ");
+        routeText(result.Module);
+        routeText("!");
+        routeText(result.Name);
+        routeText("\n");
+        if (!result.Name[0]) routeStatus("unresolved ordinal", result.Ordinal);
+    }
 #endif
     DbgPrint("WKN51: load refused module=%s name=%s ordinal=%u status=%d\n", result.Module, result.Name, result.Ordinal, result.Status);
     if (file) ExFreePool(file);
