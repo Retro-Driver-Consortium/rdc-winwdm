@@ -166,9 +166,9 @@ saved orderly shutdown boundary.
 | Guest and run log | Result |
 |---|---|
 | NT 4.0, `wwrel4-wkwl-nt40-1.log` | 3 of 3 passed with the staged `dev` binaries from `b3219d779f709ba27d77feda03d608dcca2b6a02`. Single emulator reading. |
-| Windows 95 OSR2, `wwrel4-wkwl-osr2-1.log` | 2 of 3 passed with the staged `dev` binaries. Version and registration and the traffic check passed. The shutdown marker timed out. |
-| Windows 95 OSR2, `wwrel4-wkwl-osr2-2.log` | 2 of 3 passed with the staged `dev` binaries. The rig selected Shut down the computer in Explorer's shutdown dialog and saved the trace offset before confirming. Version and registration and the traffic check passed again. The marker still timed out. The trace showed the USB function and root hub stopped before the shutdown pass, leaving only the PCI controller started. |
-| Windows 95 OSR2, `wwrel4-wkwl-osr2-3.log` | 3 of 3 passed with the corrected shutdown procedure and `WINWDM.386` from `01e13d2`, SHA-256 `0e21c1128a83247d3877bd30fd9d3275d8544325f949be480c77e2bd117d6874`. The rig recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly shutdown request. Single emulator reading of the fix. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-1.log` | 2 of 3 passed with the staged `dev` binaries. Version and registration and the traffic check passed. The shutdown marker timed out. Single emulator reading. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-2.log` | 2 of 3 passed with the staged `dev` binaries. The rig selected Shut down the computer in Explorer's shutdown dialog and saved the trace offset before confirming. Version and registration and the traffic check passed again. The marker still timed out. The trace showed the USB function and root hub stopped before the shutdown pass, leaving only the PCI controller started. Single emulator reading. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-3.log` | 3 of 3 passed using the same Explorer shutdown dialog procedure as run 2, with `WINWDM.386` from `01e13d2`, SHA-256 `0e21c1128a83247d3877bd30fd9d3275d8544325f949be480c77e2bd117d6874`. The rig recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly shutdown request. Single emulator reading of the fix. |
 
 The OSR2 fix keeps the hosted stacks started through shutdown and
 reboot preremove so the shutdown pass can reach them. See
@@ -176,6 +176,10 @@ reboot preremove so the shutdown pass can reach them. See
 
 ### Readings owed for 6.10-R
 
+- **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**
+  A full guest trace is owed to identify the native preremove function
+  and subfunction, count the callbacks, and establish their order
+  relative to the hub and controller. Task 3.5-R covers the reboot reading.
 - **Windows 98 Second Edition loader gate (record 0044, section 3.1).**
   The existing loader probe in record 0039 demonstrated extra export
   table binding. The gate still needs a native NDIS bind/control and
