@@ -22,6 +22,19 @@ int WkSehScan(const unsigned char *file, unsigned long size, unsigned long *wher
 int WkSehNarrowed(void);
 int WkSehIsCovered(unsigned long pages);
 
+/* Limit the diagnostic read to the page at ESP and the known stack top. */
+#define WK_SEH_FAULT_STACK_WORDS 16
+static __inline unsigned long WkSehFaultStackWords(unsigned long esp, unsigned long base)
+{
+    unsigned long bytes = 0x1000UL - (esp & 0xfffUL);
+    if (base) {
+        if (base <= esp) return 0;
+        if (bytes > base - esp) bytes = base - esp;
+    }
+    bytes /= 4;
+    return bytes < WK_SEH_FAULT_STACK_WORDS ? bytes : WK_SEH_FAULT_STACK_WORDS;
+}
+
 /* The descriptor of the chain's segment (design record 0007, section 4,
  * step 2), the two doublewords _Allocate_GDT_Selector takes, in the
  * processor's layout: base the block's linear address, limit 4 KB less 1,
