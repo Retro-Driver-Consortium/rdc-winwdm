@@ -20,6 +20,8 @@
 #define __declspec(x)
 #endif
 #define VOID void
+#define NTAPI __stdcall
+#define FASTCALL
 typedef void *PVOID;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL;
 typedef unsigned short USHORT;
@@ -52,11 +54,29 @@ typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; uintptr_t Information; } IO_S
 typedef struct _KEY_VALUE_PARTIAL_INFORMATION { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION, *PKEY_VALUE_PARTIAL_INFORMATION;
 typedef struct _FILE_STANDARD_INFORMATION { LARGE_INTEGER AllocationSize, EndOfFile; ULONG NumberOfLinks; BOOLEAN DeletePending, Directory; } FILE_STANDARD_INFORMATION, *PFILE_STANDARD_INFORMATION;
 struct DRIVER_OBJECT;
-typedef struct DRIVER_OBJECT { VOID (*DriverUnload)(struct DRIVER_OBJECT *); } DRIVER_OBJECT, *PDRIVER_OBJECT;
+typedef struct { struct DRIVER_OBJECT *DriverObject; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef struct { UCHAR MinorFunction; } IRP, *PIRP;
+typedef void *PCM_RESOURCE_LIST, *PDEVICE_CAPABILITIES;
+typedef ULONG DEVICE_POWER_STATE, SYSTEM_POWER_STATE, POWER_ACTION;
+typedef uintptr_t KSPIN_LOCK, *PKSPIN_LOCK;
+typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct DRIVER_OBJECT *, PDEVICE_OBJECT);
+typedef NTSTATUS (*PDRIVER_DISPATCH)(PDEVICE_OBJECT, PIRP);
+typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION;
+#define IRP_MN_START_DEVICE 0
+#define IRP_MN_REMOVE_DEVICE 2
+#define IRP_MN_SURPRISE_REMOVAL 0x17
+#define IRP_MJ_PNP 0x1b
+#define IoGetCurrentIrpStackLocation(irp) (irp)
+typedef struct DRIVER_OBJECT {
+    VOID (*DriverUnload)(struct DRIVER_OBJECT *);
+    DRIVER_EXTENSION *DriverExtension;
+    PDRIVER_DISPATCH MajorFunction[IRP_MJ_PNP + 1];
+} DRIVER_OBJECT, *PDRIVER_OBJECT;
 
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_SUCCESS 0
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
 #define STATUS_DRIVER_UNABLE_TO_LOAD ((NTSTATUS)0xC000026EL)
 #define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034L)

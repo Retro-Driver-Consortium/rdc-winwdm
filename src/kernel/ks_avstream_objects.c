@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "ks_avstream_private.h"
+#include "ks_avstream_trace.h"
 
 typedef struct {
     KSPIN_LOCK Lock;
@@ -218,6 +219,7 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
         KeInitializeMutex(&object->BagLock, 0);
         KeInitializeMutex(&object->Transition, 0);
         KeInitializeSpinLock(&object->PowerLock);
+        KeInitializeSpinLock(&object->RemovalLock);
         InitializeListHead(&object->PowerQueue);
         KeInitializeEvent(&object->PowerReady, SynchronizationEvent, FALSE);
         KeInitializeEvent(&object->PowerIdle, NotificationEvent, FALSE);
@@ -495,9 +497,14 @@ static NTSTATUS setFactory(AVS_OBJECT *factory, BOOLEAN enable)
         if (enable && !link->Buffer) {
             one = AvsRegister(factory->Device->Public.Device.PhysicalDeviceObject, &d->Categories[i],
                               &factory->Reference, link);
+            WkAvsTraceValue("AVStream: category Data1=0x", d->Categories[i].Data1);
+            WkAvsTraceValue("AVStream: IoRegisterDeviceInterface NTSTATUS=0x", one);
             if (!NT_SUCCESS(one)) { status = one; break; }
         }
+        if (!enable) WkAvsTraceValue("AVStream: disabling interface category Data1=0x", d->Categories[i].Data1);
         one = AvsEnable(link, enable);
+        if (enable) WkAvsTraceValue("AVStream: IoSetDeviceInterfaceState NTSTATUS=0x", one);
+        else WkAvsTraceValue("AVStream: interface disable NTSTATUS=0x", one);
         if (!NT_SUCCESS(one)) {
             status = one;
             if (enable) break;
@@ -682,15 +689,27 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     AVS_DRIVER *extension = NULL;
     NTSTATUS status;
     (void)path;
-    if (!driver || !driver->DriverExtension) return STATUS_INVALID_PARAMETER;
+    WkAvsTrace("AVStream: KsInitializeDriver\r\n");
+    if (!driver || !driver->DriverExtension) {
+        WkAvsTrace("AVStream: KsInitializeDriver missing driver extension\r\n");
+        return STATUS_INVALID_PARAMETER;
+    }
     if (!descriptor) descriptor = &defaultDevice;
-    /* Record 0050: zero predates QueryInterface and the XP path ignores version-2 flags. */
-    if ((descriptor->Version != 0 && descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION &&
-         descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION_2) ||
-        !WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
-                    sizeof(PVOID), sizeof(PVOID))) return STATUS_INVALID_PARAMETER;
+    WkAvsTraceValue("AVStream: device descriptor version=0x", descriptor->Version);
+    /* XP's ks.h documents version zero. The later KSDEVICE_DESCRIPTOR
+     * contract lets an early provider ignore version 2's Flags tail. */
+    if (descriptor->Version != 0 && descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION &&
+        descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION_2) return STATUS_INVALID_PARAMETER;
+    if (!WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
+                    sizeof(PVOID), sizeof(PVOID))) {
+        WkAvsTraceValue("AVStream: invalid device filter array count=0x", descriptor->FilterDescriptorsCount);
+        return STATUS_INVALID_PARAMETER;
+    }
     status = AvsAllocateDriver(driver, (PVOID)KsInitializeDriver, sizeof(*extension), (PVOID *)&extension);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) {
+        WkAvsTraceValue("AVStream: driver extension allocation NTSTATUS=0x", status);
+        return status;
+    }
     extension->Descriptor = descriptor;
     driver->DriverExtension->AddDevice = addDevice;
     driver->DriverUnload = unload;
@@ -704,6 +723,7 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     driver->MajorFunction[IRP_MJ_POWER] = dispatchPower;
     driver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = dispatchPass;
     driver->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = dispatchPass;
+    WkAvsTrace("AVStream: KsInitializeDriver completed\r\n");
     return STATUS_SUCCESS;
 }
 
@@ -716,6 +736,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     PKSDEVICE ks;
     NTSTATUS status;
     ULONG i;
+    WkAvsTrace("AVStream: AddDevice\r\n");
     if (!extension || !pdo) return STATUS_INVALID_PARAMETER;
     device = newObject(AvsDevice, NULL);
     if (!device) return STATUS_INSUFFICIENT_RESOURCES;
@@ -748,8 +769,10 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
         }
     }
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    WkAvsTrace("AVStream: AddDevice completed\r\n");
     return STATUS_SUCCESS;
 failure:
+    WkAvsTraceValue("AVStream: AddDevice failed NTSTATUS=0x", status);
     while (!IsListEmpty(&device->Children)) removeFactory(KsGetFirstChild(device));
     if (ks->NextDeviceObject) AvsDetach(ks->NextDeviceObject);
     if (ks->FunctionalDeviceObject) AvsDeleteDevice(ks->FunctionalDeviceObject);
@@ -981,6 +1004,7 @@ static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
     if (WkAvsDeviceReady(device)) resumePins(device);
     KeSetEvent(&device->StartIdle, IO_NO_INCREMENT, FALSE);
     WkAvsUnlock(&device->Control);
+    WkAvsTraceValue("AVStream: StartDevice completed NTSTATUS=0x", status);
     return status;
 }
 
@@ -1015,18 +1039,25 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status = STATUS_SUCCESS;
     UCHAR minor = stack->MinorFunction;
+    if (minor == IRP_MN_SURPRISE_REMOVAL) WkAvsTrace("AVStream: SURPRISE_REMOVAL dispatch entered\r\n");
+    if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: REMOVE_DEVICE dispatch entered\r\n");
     if (!device) return WkAvsComplete(irp, STATUS_DELETE_PENDING);
     ks = &device->Public.Device;
     d = ks->Descriptor->Dispatch;
     if (minor == IRP_MN_REMOVE_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL) {
+        KIRQL old;
         WkAvsLock(&device->Control);
         if (device->Removing || (device->Surprise && minor == IRP_MN_SURPRISE_REMOVAL)) {
             WkAvsUnlock(&device->Control);
             WkAvsDereference(device);
             return WkAvsComplete(irp, STATUS_DELETE_PENDING);
         }
+        /* Control serializes PnP and admission. Stream completion needs
+         * this one-way state without waiting for the device mutex. */
+        KeAcquireSpinLock(&device->RemovalLock, &old);
         if (minor == IRP_MN_REMOVE_DEVICE) device->Removing = TRUE;
         else device->Surprise = TRUE;
+        KeReleaseSpinLock(&device->RemovalLock, old);
         updateProcessing(device);
         WkAvsUnlock(&device->Control);
     }
@@ -1043,9 +1074,11 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     }
     switch (minor) {
     case IRP_MN_START_DEVICE:
+        WkAvsTrace("AVStream: StartDevice\r\n");
     {
         AVS_REQUEST *request = NULL;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
+        WkAvsTraceValue("AVStream: lower START NTSTATUS=0x", status);
         if (!NT_SUCCESS(status)) break;
         WkAvsLock(&device->Control);
         if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
@@ -1056,9 +1089,12 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             else {
                 device->Starting = TRUE;
                 KeResetEvent(&device->StartIdle);
-                if (d && d->Start) status = d->Start(ks, request->Inner,
-                    stack->Parameters.StartDevice.AllocatedResourcesTranslated,
-                    stack->Parameters.StartDevice.AllocatedResources);
+                if (d && d->Start) {
+                    status = d->Start(ks, request->Inner,
+                        stack->Parameters.StartDevice.AllocatedResourcesTranslated,
+                        stack->Parameters.StartDevice.AllocatedResources);
+                    WkAvsTraceValue("AVStream: minidriver START NTSTATUS=0x", status);
+                }
             }
         }
         WkAvsUnlock(&device->Control);
@@ -1102,12 +1138,20 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         WkAvsUnlock(&device->Control);
 
         quiesce(device);
+        if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: REMOVE_DEVICE quiesced\r\n");
         if (d) {
             if (minor == IRP_MN_STOP_DEVICE && d->Stop) d->Stop(ks, irp);
             if (minor == IRP_MN_SURPRISE_REMOVAL && d->SurpriseRemoval) d->SurpriseRemoval(ks, irp);
         }
         if (minor != IRP_MN_STOP_DEVICE) cleanDevice(device);
         rundown(device, AvsDrain);
+        /* KSFILTERFACTORY's PnP lifetime includes the device Remove
+         * callback. The interfaces and file instances are already closed. */
+        if (minor == IRP_MN_REMOVE_DEVICE && d && d->Remove) {
+            WkAvsTrace("AVStream: minidriver Remove entered\r\n");
+            d->Remove(ks, irp);
+            WkAvsTrace("AVStream: minidriver Remove returned\r\n");
+        }
         WkAvsLock(&device->Control);
         for (factory = KsGetFirstChild(device); factory; factory = next) {
             next = KsGetNextSibling(factory);
@@ -1118,8 +1162,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         }
         WkAvsUnlock(&device->Control);
         if (minor == IRP_MN_REMOVE_DEVICE) {
-            if (d && d->Remove) d->Remove(ks, irp);
             WkAvsDrainBag(device);
+            WkAvsTrace("AVStream: removal bags drained\r\n");
         }
         if (minor != IRP_MN_STOP_DEVICE) {
             KIRQL old;
@@ -1129,10 +1173,14 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             KeWaitForSingleObject(&device->PassIdle, Executive, KernelMode, FALSE, NULL);
         }
         irp->IoStatus.Status = STATUS_SUCCESS;
+        if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: lower REMOVE_DEVICE entered\r\n");
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
+        if (minor == IRP_MN_SURPRISE_REMOVAL)
+            WkAvsTraceValue("AVStream: lower SURPRISE_REMOVAL NTSTATUS=0x", status);
         if (minor == IRP_MN_REMOVE_DEVICE) {
             AVS_FDO *ext = fdo->DeviceExtension;
             KIRQL old;
+            WkAvsTraceValue("AVStream: lower REMOVE_DEVICE NTSTATUS=0x", status);
             KeAcquireSpinLock(&ext->Lock, &old);
             ext->Object = NULL;
             KeReleaseSpinLock(&ext->Lock, old);

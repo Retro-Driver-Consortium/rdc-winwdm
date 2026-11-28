@@ -91,6 +91,7 @@ struct AVS_OBJECT {
     BOOLEAN Created;
     BOOLEAN Connected;
     BOOLEAN Enabled;
+    KSPIN_LOCK RemovalLock;
     BOOLEAN Removing;
     BOOLEAN Starting;
     BOOLEAN Quiescing, Surprise, QueryStop, QueryRemove;

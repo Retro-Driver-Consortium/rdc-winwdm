@@ -569,7 +569,8 @@ The cause of the NT 3.51 pin close fault remains open.
 - `unplug/session.log` records the pending-read marker and QMP `device_del`
   for the simulated camera. AVSTEST creates the marker after verifying
   that a read remains pending in ACQUIRE. `unplug/floppy/UNPLUG.TXT` must show
-  `PASS pending read cancelled on removal: status c0000120 bytes 0` and
+  `PASS pending read cancelled on removal` with zero bytes and status
+  `c0000120` (cancelled) or `c00002b6` (device removed), followed by
   `AVSTEST: PASS unplug`. The host log must show the same USB device depart,
   the capture link disabled and surprise and final removal of the same node.
   `unplug-uvcsim.jsonl` records the simulated camera events for this leg.

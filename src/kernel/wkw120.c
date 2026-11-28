@@ -30,6 +30,9 @@
 #include "wkcc.h"
 #include "wkw120opt.h"
 #include "wkw120ask.h"
+#ifdef WK_AVS_QEMU_MAP98
+#include "ks_avstream_trace.h"
+#endif
 
 /* VMM.H's MAXPRIVATELADDR, the 98-family application's address ceiling.
  * The loader binds the address of this cell, as XP's x86 ntddk.h declares
@@ -698,6 +701,13 @@ PVOID WkW120AvsSafeMapRoutine(VOID)
 {
     return WkW120AvsMapAddress;
 }
+
+#ifdef WK_AVS_QEMU_MAP98
+BOOLEAN WkW120AvsUses9xMapper(VOID)
+{
+    return WkW120AvsMapAddress == (PVOID)W120_MmMapLockedPagesSpecifyCache;
+}
+#endif
 
 PVOID WkW120AvsAccessCheckRoutine(VOID)
 {
@@ -1655,6 +1665,11 @@ NTSTATUS NTAPI WkW120Initialize(void)
         WkW120InitAvsRoutines(systemLookup);
         WkW120ReadProductSuite();
     }
+#ifdef WK_AVS_QEMU_MAP98
+    /* Qualification only: record 0050 keeps private 98-family user
+     * capture off until the failure behavior of this mapper is read. */
+    else WkW120AvsMapAddress = (PVOID)W120_MmMapLockedPagesSpecifyCache;
+#endif
     WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
     WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);

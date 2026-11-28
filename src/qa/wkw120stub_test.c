@@ -22,6 +22,18 @@
 static int checks, failures;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+#ifdef WK_AVS_QEMU_WPP
+static DEVICE_OBJECT wmiDevice;
+static int wmiCalls;
+
+static NTSTATUS __stdcall fakeWmiRegister(PDEVICE_OBJECT device, ULONG action)
+{
+    CHECK(device == &wmiDevice && action == 1);
+    ++wmiCalls;
+    return STATUS_UNSUCCESSFUL;
+}
+#endif
+
 /* ------------------------------------------------------------------ */
 /* The fake systems                                                    */
 /* ------------------------------------------------------------------ */
@@ -137,6 +149,10 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1234;
     if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
         return (PVOID)0x1300;
+#ifdef WK_AVS_QEMU_WPP
+    if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
+        return (PVOID)fakeWmiRegister;
+#endif
     for (i = 0; i < n && first[i] && u->Buffer[i] == first[i]; ++i)
         ;
     if (i < n ? first[i] && u->Buffer[i] < first[i] : first[i] != 0) {
@@ -149,10 +165,17 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 
 #ifdef WKW120_9X
 static int activeLeases, indeterminateKs, unloadLeases;
+static int addTraces, startTraces, surpriseTraces, removeTraces, removeCallbacks, removeReturns;
 
 static int WK_CDECL resolve9x(const char *module, const char *name, unsigned long *leases, void **out)
 {
     unsigned slot;
+#ifdef WK_AVS_QEMU_WPP
+    if (!strcmp(module, "NTOSKRNL.EXE") && !strcmp(name, "IoWMIRegistrationControl")) {
+        *out = (PVOID)fakeWmiRegister;
+        return 1;
+    }
+#endif
     CHECK(!strcmp(module, "KS.SYS"));
     *out = NULL;
     if (!strcmp(name, "KsInitializeDriver")) slot = 0;
@@ -177,7 +200,15 @@ static void WK_CDECL release9x(unsigned long *leases)
     }
 }
 
-static void WK_CDECL log9x(const char *line) { (void)line; }
+static void WK_CDECL log9x(const char *line)
+{
+    if (!strcmp(line, "WKW120: native AddDevice entered\r\n")) ++addTraces;
+    if (!strcmp(line, "WKW120: native START dispatch entered\r\n")) ++startTraces;
+    if (!strcmp(line, "WKW120: native SURPRISE_REMOVAL dispatch entered\r\n")) ++surpriseTraces;
+    if (!strcmp(line, "WKW120: native REMOVE_DEVICE dispatch entered\r\n")) ++removeTraces;
+    if (!strcmp(line, "WKW120: native KS Remove callback entered\r\n")) ++removeCallbacks;
+    if (!strcmp(line, "WKW120: native KS Remove callback returned\r\n")) ++removeReturns;
+}
 
 const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi)
 {
@@ -296,6 +327,11 @@ static NTSTATUS targetStatus = STATUS_SUCCESS;
 static int targetCalls;
 static VOID (*targetUnload)(PDRIVER_OBJECT);
 static int targetUnloadCalls;
+#ifdef WKW120_9X
+static DRIVER_EXTENSION nativeExtension;
+static PDRIVER_ADD_DEVICE targetAdd;
+static PDRIVER_DISPATCH targetPnp;
+#endif
 static int bindResult = WKPB_OK;
 static char bindModule[64], bindName[128];
 static unsigned bindOrdinal;
@@ -305,6 +341,13 @@ NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     (void)path;
     ++targetCalls;
     if (targetUnload) d->DriverUnload = targetUnload;
+#ifdef WKW120_9X
+    if (targetAdd) {
+        nativeExtension.AddDevice = targetAdd;
+        d->DriverExtension = &nativeExtension;
+    }
+    d->MajorFunction[IRP_MJ_PNP] = targetPnp;
+#endif
     return targetStatus;
 }
 static VOID targetUnloadFn(PDRIVER_OBJECT d)
@@ -496,6 +539,10 @@ static void fresh(void)
 #ifdef WKW120_9X
     CHECK(activeLeases == 0);
     indeterminateKs = unloadLeases = 0;
+    addTraces = startTraces = surpriseTraces = removeTraces = 0;
+    removeCallbacks = removeReturns = 0;
+    targetAdd = NULL;
+    targetPnp = NULL;
 #else
     setLookupArg = NULL;
     setOptionsArg = 99;
@@ -731,7 +778,12 @@ static void avsGroupCases(void)
     bindKsNames[1] = "KsGenerateEvent";
     targetUnload = targetUnloadFn;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && avsBinds == 1 && targetCalls == 1);
-    CHECK(boundKs[0] == (PVOID)0x1101 && boundKs[1] == (PVOID)0x1102);
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+    CHECK(boundKs[0] == (PVOID)Wk120FixtureInitialize && Wk120NativeInitialize == (WK120_KS_INITIALIZE)0x1101);
+#else
+    CHECK(boundKs[0] == (PVOID)0x1101);
+#endif
+    CHECK(boundKs[1] == (PVOID)0x1102);
     object.DriverUnload(&object);
     CHECK(targetUnloadCalls == 1 && !imageBuffer);
 #ifdef WKW120_9X
@@ -786,6 +838,251 @@ static void avsGroupCases(void)
 }
 #endif
 
+#ifdef WKW120_9X
+static DEVICE_OBJECT nativeDevice = { &object };
+static IRP nativeIrp;
+
+static NTSTATUS fakeNativeAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    CHECK(driver == &object && pdo == &nativeDevice && addTraces == 1);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static NTSTATUS fakeNativePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    CHECK(device == &nativeDevice && irp == &nativeIrp && startTraces == 1);
+    if (irp->MinorFunction == IRP_MN_SURPRISE_REMOVAL) CHECK(surpriseTraces == 1 && removeTraces == 0);
+    if (irp->MinorFunction == IRP_MN_REMOVE_DEVICE) CHECK(surpriseTraces == 1 && removeTraces == 1);
+    return irp->MinorFunction == IRP_MN_START_DEVICE ? 0x103 : STATUS_UNSUCCESSFUL;
+}
+
+#ifdef WK_AVS_QEMU_KS_START
+static int ksLockCalls;
+static int caller, otherCaller;
+static PVOID currentThread = &caller;
+static KSDEVICE nativeKsDevice, otherKsDevice;
+static const KSDEVICE_DESCRIPTOR *nativeDescriptor;
+
+static PVOID NTAPI fakeCurrentThread(VOID) { return currentThread; }
+static VOID NTAPI fakeInitializeLock(PKSPIN_LOCK lock) { *lock = 0; }
+
+static KIRQL FASTCALL fakeAcquireLock(PKSPIN_LOCK lock)
+{
+    CHECK(!*lock);
+    *lock = 1;
+    return 0;
+}
+
+static VOID FASTCALL fakeReleaseLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    CHECK(*lock && !old);
+    *lock = 0;
+}
+
+static PVOID WK_CDECL fakeStartOps(const char *name)
+{
+    static const WK_AVS_START_OPS ops = {
+        fakeCurrentThread, fakeInitializeLock, fakeAcquireLock, fakeReleaseLock
+    };
+    return !strcmp(name, "WkAvsFixtureStartOps") ? (PVOID)&ops : NULL;
+}
+
+static VOID __stdcall fakeKsLock(PKSDEVICE device)
+{
+    CHECK(device == &nativeKsDevice || device == &otherKsDevice);
+    ++ksLockCalls;
+}
+
+static NTSTATUS NTAPI fakeKsInitialize(PDRIVER_OBJECT driver, PUNICODE_STRING registry,
+                                      const KSDEVICE_DESCRIPTOR *descriptor)
+{
+    CHECK(driver == &object && registry == &path);
+    nativeDescriptor = descriptor;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI fakeKsStart(PKSDEVICE device, PIRP irp,
+                                 PCM_RESOURCE_LIST translated, PCM_RESOURCE_LIST untranslated)
+{
+    CHECK(device == &nativeKsDevice && irp == &nativeIrp);
+    CHECK(translated == &object && untranslated == &nativeDevice);
+    Wk120TraceAcquire(device);
+    Wk120TraceAcquire(&otherKsDevice);
+    Wk120TraceRelease(&otherKsDevice);
+    currentThread = &otherCaller;
+    Wk120TraceAcquire(device);
+    Wk120TraceRelease(device);
+    currentThread = &caller;
+    Wk120TraceRelease(device);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static int targetRemoves;
+
+static VOID NTAPI fakeKsRemove(PKSDEVICE device, PIRP irp)
+{
+    CHECK(device == &nativeKsDevice && irp == &nativeIrp);
+    CHECK(irp->MinorFunction == IRP_MN_REMOVE_DEVICE && removeCallbacks == 1 && !removeReturns);
+    ++targetRemoves;
+}
+
+static NTSTATUS fakeKsRemovePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    CHECK(device == &nativeDevice && irp == &nativeIrp);
+    CHECK(irp->MinorFunction == IRP_MN_REMOVE_DEVICE && !surpriseTraces && removeTraces == 1);
+    nativeDescriptor->Dispatch->Remove(&nativeKsDevice, irp);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI fakeKsQuery(PKSDEVICE device, PIRP irp)
+{
+    (void)device;
+    (void)irp;
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descriptor,
+    PWSTR reference, PVOID security, ULONG flags, WK120_KS_FACTORY_POWER sleep,
+    WK120_KS_FACTORY_POWER wake, PVOID *factory)
+{
+    CHECK(device == &nativeDevice && descriptor == &nativeIrp && reference == imageName);
+    CHECK(security == &object && flags == 9 && !sleep && !wake);
+    *factory = device;
+    return STATUS_UNSUCCESSFUL;
+}
+
+static void nativeKsTraceCases(void)
+{
+    KSDEVICE_DISPATCH dispatch = { .Start = fakeKsStart, .Remove = fakeKsRemove };
+    KSDEVICE_DESCRIPTOR descriptor = { .Dispatch = &dispatch };
+    WK_AVS_9X_API provider = { .PrivateKs = fakeStartOps, .Log = log9x };
+    size_t legacyBytes = offsetof(KSDEVICE_DISPATCH, QueryInterface);
+    void *legacyDispatch = malloc(legacyBytes);
+    WK120_STATE *state;
+    WK120_KS_DEVICE_LOCK lock;
+    WK120_KS_INITIALIZE initialize;
+    WK120_KS_FACTORY create;
+    PVOID factory = NULL;
+    fresh();
+    state = Wk120Alloc(&object);
+    CHECK(state);
+    state->api = &provider;
+    nativeKsDevice.FunctionalDeviceObject = &nativeDevice;
+    otherKsDevice.FunctionalDeviceObject = &nativeDevice;
+    ksLockCalls = 0;
+    lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsAcquireDevice", (PVOID)fakeKsLock);
+    CHECK(lock == Wk120TraceAcquire);
+    lock(&nativeKsDevice);
+    lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", (PVOID)fakeKsLock);
+    CHECK(lock == Wk120TraceRelease);
+    lock(&nativeKsDevice);
+    CHECK(ksLockCalls == 2);
+    initialize = (WK120_KS_INITIALIZE)Wk120NativeKsAddress("KS.SYS", "KsInitializeDriver", (PVOID)fakeKsInitialize);
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS);
+    CHECK(nativeDescriptor != &descriptor && nativeDescriptor->Dispatch != &dispatch);
+    CHECK(nativeDescriptor->Dispatch->Start == Wk120FixtureStart && dispatch.Start == fakeKsStart);
+    CHECK(nativeDescriptor->Dispatch->Remove == Wk120FixtureRemove && dispatch.Remove == fakeKsRemove);
+    CHECK(nativeDescriptor->Dispatch->Start(&nativeKsDevice, &nativeIrp, &object, &nativeDevice) == STATUS_UNSUCCESSFUL);
+    CHECK(ksLockCalls == 6 && !Wk120Get(&object)->starts);
+    Wk120TraceAcquire(&nativeKsDevice);
+    Wk120TraceRelease(&nativeKsDevice);
+    CHECK(ksLockCalls == 8);
+    object.MajorFunction[IRP_MJ_PNP] = fakeKsRemovePnp;
+    Wk120TraceNativePnp(&object, state);
+    targetRemoves = removeTraces = removeCallbacks = removeReturns = 0;
+    nativeIrp.MinorFunction = IRP_MN_REMOVE_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_SUCCESS);
+    CHECK(removeTraces == 1 && removeCallbacks == 1 && removeReturns == 1 && targetRemoves == 1);
+    if (legacyDispatch) {
+        memcpy(legacyDispatch, &dispatch, legacyBytes);
+        descriptor.Dispatch = legacyDispatch;
+        Wk120Get(&object)->dispatch.QueryInterface = fakeKsQuery;
+        CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS &&
+              !nativeDescriptor->Dispatch->QueryInterface);
+        free(legacyDispatch);
+        descriptor.Dispatch = &dispatch;
+    } else CHECK(legacyDispatch);
+    descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
+    dispatch.QueryInterface = fakeKsQuery;
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor != &descriptor);
+    CHECK(nativeDescriptor->Version == KSDEVICE_DESCRIPTOR_VERSION_2);
+    CHECK(nativeDescriptor->Dispatch->Start == Wk120FixtureStart);
+    CHECK(nativeDescriptor->Dispatch->Remove == Wk120FixtureRemove);
+    CHECK(nativeDescriptor->Dispatch->QueryInterface == fakeKsQuery);
+    descriptor.Version++;
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor == &descriptor);
+    create = (WK120_KS_FACTORY)Wk120NativeKsAddress("KS.SYS", "KsCreateFilterFactory", (PVOID)fakeKsFactory);
+    CHECK(create == Wk120TraceFactory);
+    CHECK(create(&nativeDevice, &nativeIrp, imageName, &object, 9, NULL, NULL, &factory) == STATUS_UNSUCCESSFUL);
+    CHECK(factory == &nativeDevice);
+    CHECK(Wk120NativeKsAddress("hal.dll", "KsAcquireDevice", (PVOID)fakeKsLock) == (PVOID)fakeKsLock);
+    CHECK(!Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", NULL));
+    clearExtensions();
+}
+#endif
+
+static void nativePnpCases(void)
+{
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    targetAdd = fakeNativeAdd;
+    targetPnp = fakeNativePnp;
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverExtension->AddDevice == Wk120NativeAddDevice);
+    CHECK(object.DriverExtension->AddDevice(&object, &nativeDevice) == STATUS_UNSUCCESSFUL);
+    CHECK(object.MajorFunction[IRP_MJ_PNP] == Wk120NativePnp);
+    nativeIrp.MinorFunction = IRP_MN_START_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == 0x103);
+    nativeIrp.MinorFunction = 1;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    CHECK(surpriseTraces == 0 && removeTraces == 0);
+    nativeIrp.MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    nativeIrp.MinorFunction = IRP_MN_REMOVE_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_UNSUCCESSFUL);
+    CHECK(addTraces == 1 && startTraces == 1 && surpriseTraces == 1 && removeTraces == 1);
+    object.DriverUnload(&object);
+
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    bindKsNames[1] = "KsGetParent";
+    targetAdd = fakeNativeAdd;
+    targetPnp = fakeNativePnp;
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS);
+    CHECK(object.DriverExtension->AddDevice == fakeNativeAdd);
+    CHECK(object.MajorFunction[IRP_MJ_PNP] == fakeNativePnp);
+    object.DriverUnload(&object);
+}
+#endif
+
+#ifdef WK_AVS_QEMU_WPP
+static void fixtureWmiCases(void)
+{
+    WK120_WMI_REGISTER reg;
+#ifdef WKW120_9X
+    WK120_STATE state = {0};
+    WK120_AVS_BIND bind = {0};
+    state.api = WkAvs9xApi(WK_AVS_9X_ABI);
+    bind.State = &state;
+    reg = (WK120_WMI_REGISTER)native9x(&bind, "NTOSKRNL.EXE", "IoWMIRegistrationControl", 0);
+#else
+    reg = (WK120_WMI_REGISTER)kernelAddress(NULL, "NTOSKRNL.EXE", "IoWMIRegistrationControl", 0);
+#endif
+    CHECK(reg == Wk120FixtureWmiRegister);
+    if (reg != Wk120FixtureWmiRegister) return;
+    CHECK(reg(NULL, WK_WMI_FLAG_CALLBACK | 1) == STATUS_NOT_SUPPORTED);
+    CHECK(reg(NULL, WK_WMI_FLAG_CALLBACK | 2) == STATUS_NOT_SUPPORTED);
+    CHECK(wmiCalls == 0);
+    CHECK(reg(&wmiDevice, 1) == STATUS_UNSUCCESSFUL);
+    CHECK(wmiCalls == 1);
+    CHECK(!Wk120FixtureWmiAddress("NTOSKRNL.EXE", "IoWMIRegistrationControl", NULL));
+    CHECK(Wk120FixtureWmiAddress("hal.dll", "IoWMIRegistrationControl", (PVOID)fakeWmiRegister) ==
+          (PVOID)fakeWmiRegister);
+}
+#endif
+
 int main(void)
 {
 #if defined(WKW120_9X)
@@ -801,6 +1098,9 @@ int main(void)
     optionAndSafeModeCases();
     initializeFailureCases();
 #endif
+#ifdef WK_AVS_QEMU_WPP
+    fixtureWmiCases();
+#endif
     bindRefusedCases();
     targetFailureCases();
     unloadCases();
@@ -813,6 +1113,10 @@ int main(void)
     avsGroupCases();
 #endif
 #ifdef WKW120_9X
+    nativePnpCases();
+#ifdef WK_AVS_QEMU_KS_START
+    nativeKsTraceCases();
+#endif
     CHECK(activeLeases == 0);
 #endif
     CHECK(allocations == 0);

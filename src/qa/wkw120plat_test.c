@@ -291,7 +291,7 @@ static void probeCases(void)
     CHECK(loads == 1 && adds == 1 && frees == 1 && strstr(logBuf, "table of wkavs9x.sys"));
     fresh("C:\\WINDOWS");
     bridgeEnabled = 1;
-    loadAnswer = -9;
+    loadAnswer = WKW120_PELDR_UNDEFINEDDLL;
     keepTable = 1;
     wkInstallAvsProbe();
     CHECK(loads == 1 && adds == 1 && !frees);
@@ -443,6 +443,8 @@ int main(void)
     loadAnswer = 0;
     CHECK(wkDetect(0, 7) == 1 && frees == 1);
     loadAnswer = -2;
+    CHECK(wkDetect(0, 7) == -1 && frees == 1);
+    loadAnswer = WKW120_PELDR_UNDEFINEDDLL;
     CHECK(wkDetect(0, 7) == -1 && frees == 1);
 
     fresh(NULL);

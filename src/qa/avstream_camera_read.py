@@ -217,7 +217,8 @@ def unplug_witness(client, debug, session):
         link and node and usb and
         "AVSTEST read pending in ACQUIRE; unplugging the simulated camera" in session and
         "QMP accepted device_del for camera" in session and
-        "PASS pending read cancelled on removal: status c0000120 bytes 0" in client and
+        re.search(r"^PASS pending read cancelled on removal: status (?:c0000120|c00002b6) bytes 0$",
+                  client, re.M) and
         "AVSTEST: PASS unplug" in client and
         re.search(rf"^host: interface \\DosDevices\\{link} disabled \(0\)$", debug, re.M | re.I) and
         all(line in debug.splitlines() for line in (
@@ -321,6 +322,8 @@ def selftest():
     session = "AVSTEST read pending in ACQUIRE; unplugging the simulated camera\nQMP accepted device_del for camera"
     removal_cases = (
         (unplug_client, unplug_debug, session, True),
+        (unplug_client.replace("c0000120", "c00002b6"), unplug_debug, session, True),
+        (unplug_client.replace("bytes 0", "bytes 1"), unplug_debug, session, False),
         (unplug_client.replace("WDMIF1", "WDMIF0"), unplug_debug, session, False),
         (unplug_client, unplug_debug.replace("WDMIF1 disabled", "WDMIF0 disabled"), session, False),
         (unplug_client, unplug_debug.replace("device 1 removed", "device 2 removed"), session, False),

@@ -15,6 +15,9 @@
 
 extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
 extern BOOLEAN AvsSemaphoreLimit;
+PVOID NTAPI WkW120AvsAddress(const char *name);
+static BOOLEAN use9xMapper;
+BOOLEAN WkW120AvsUses9xMapper(VOID) { return use9xMapper; }
 static PDRIVER_OBJECT lowerDriver, driver;
 static PDEVICE_OBJECT pdo, fdo;
 static PKSDEVICE device;
@@ -24,6 +27,8 @@ static unsigned filterCloses, pinCloses, propertyCalls, methodCalls, eventRemove
 static unsigned sequence, pinClosedAt, filterClosedAt;
 static unsigned postStarts, queryStops, queryRemoves, queryPowers, setPowers, sleeps, wakes;
 static unsigned disconnects, removes;
+static PKSFILTERFACTORY removingFactory;
+static ULONG factoryFrees;
 static BOOLEAN pendProperty, earlyProperty;
 static PKEVENT eventRemoveGate;
 static const KSDATARANGE *retryRanges[2];
@@ -127,7 +132,11 @@ static VOID NTAPI factoryWake(PKSFILTERFACTORY factory, DEVICE_POWER_STATE state
 static VOID NTAPI removeDevice(PKSDEVICE d, PIRP irp)
 {
     assert(d == device && d->FunctionalDeviceObject == fdo);
-    assert(!fdo->Deleted && pdo->AttachedDevice == fdo && !KsGetFirstChild(d));
+    assert(!fdo->Deleted && pdo->AttachedDevice == fdo && !K_InterfacesOn());
+    if (removingFactory) {
+        assert(KsGetFirstChild(d) == removingFactory && !KsGetFirstChild(removingFactory));
+        assert(!factoryFrees && *(ULONG *)removingFactory->Context == 42);
+    }
     assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
     ++removes;
 }
@@ -469,6 +478,7 @@ static VOID versionTwoDeviceDescriptor(VOID)
         ULONG Flags;
         PVOID Alignment;
     } descriptor = { { &deviceDispatch, 1, filters, KSDEVICE_DESCRIPTOR_VERSION_2 }, 1, NULL };
+    KSDEVICE_DESCRIPTOR malformed = descriptor.Base;
     const KSDEVICE_DESCRIPTOR unknown = { &deviceDispatch, 1, filters, 0x120 };
     PDRIVER_OBJECT extraDriver;
     unsigned previousPostStarts = postStarts;
@@ -481,6 +491,9 @@ static VOID versionTwoDeviceDescriptor(VOID)
 
     extraDriver = K_NewDriver();
     assert(KsInitializeDriver(extraDriver, NULL, &unknown) == STATUS_INVALID_PARAMETER);
+    assert(!extraDriver->DriverExtension->AddDevice);
+    malformed.FilterDescriptors = NULL;
+    assert(KsInitializeDriver(extraDriver, NULL, &malformed) == STATUS_INVALID_PARAMETER);
     assert(!extraDriver->DriverExtension->AddDevice);
     K_DestroyDriver(extraDriver);
     end();
@@ -519,6 +532,45 @@ static VOID setupPinTo(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name,
 static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
 {
     setupPinTo(file, parent, name, 0, NULL, &range);
+}
+
+static VOID pinConnect9x(VOID)
+{
+    static const WCHAR prefix[] = KSSTRING_Pin L"\\";
+    static WCHAR inlineName[128];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    UCHAR *request = (UCHAR *)inlineName + sizeof(prefix) - sizeof(WCHAR);
+    ULONG invalid = 0;
+    ULONG size = sizeof(range);
+
+    begin();
+    attach();
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    setupFilter(&filter, L"\\GLOBAL");
+    expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, inlineName);
+    memcpy(name, prefix, sizeof(prefix) - sizeof(WCHAR));
+    memcpy((UCHAR *)name + sizeof(prefix) - sizeof(WCHAR), &request, sizeof(request));
+    pin.FileName.Buffer = name;
+    pin.FileName.Length = pin.FileName.MaximumLength = sizeof(prefix) - sizeof(WCHAR) + sizeof(request);
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    use9xMapper = TRUE;
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_INVALID_BUFFER_SIZE, 0);
+    AvsMapFaultAt = 2;
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_ACCESS_VIOLATION, 0);
+    assert(!AvsMapFaultAt && !pin.FsContext);
+    memcpy(request + sizeof(KSPIN_CONNECT), &invalid, sizeof(invalid));
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    memcpy(request + sizeof(KSPIN_CONNECT), &size, sizeof(size));
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_SUCCESS, 0);
+    use9xMapper = FALSE;
+    expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLEANUP, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    end();
 }
 
 static VOID faults(VOID)
@@ -1398,6 +1450,196 @@ static PIRP streamIo(PFILE_OBJECT pin, BOOLEAN write, PVOID headers, ULONG bytes
     return ioctl(pin, write ? IOCTL_KS_WRITE_STREAM : IOCTL_KS_READ_STREAM, NULL, 0, headers, bytes, mode);
 }
 
+static VOID __cdecl freeRemovingFactoryItem(PVOID item)
+{
+    assert(*(ULONG *)item == 42);
+    ++factoryFrees;
+    WkAvsFree(item);
+}
+
+static VOID removeNativePrivate(BOOLEAN holdRead)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    UCHAR data[16];
+    KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
+    PIRP read = NULL;
+    ULONG *item;
+    unsigned removed = removes, closed = pinCloses;
+
+    beginStarted();
+    use9xMapper = TRUE;
+    removingFactory = KsGetFirstChild(device);
+    item = WkAvsAlloc(sizeof(*item));
+    assert(item);
+    *item = 42;
+    removingFactory->Context = item;
+    factoryFrees = 0;
+    assert(KsAddItemToObjectBag(removingFactory->Bag, item, freeRemovingFactoryItem) == STATUS_SUCCESS);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    if (holdRead) {
+        setState(&pin, KSSTATE_ACQUIRE);
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+    } else {
+        expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+        expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    }
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+    assert(!pin.FsContext && !filter.FsContext);
+    assert(fdo->Deleted && removes == removed + 1 && pinCloses == closed + 1 && factoryFrees == 1);
+    removingFactory = NULL;
+    use9xMapper = FALSE;
+    end();
+}
+
+static PDEVICE_OBJECT nativeFdo;
+static PIRP nativeReadIrp;
+static ULONG nativeSurprises, nativeRemoves;
+static BOOLEAN nativeCompletesOnRemove;
+static PFILE_OBJECT nativePin;
+static UNICODE_STRING nativeLink;
+static const GUID nativeCapture = {0x65e8773d, 0x8f56, 0x11d0, {0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
+
+static VOID NTAPI cancelNativeKsRead(PDEVICE_OBJECT dev, PIRP irp)
+{
+    (void)dev;
+    assert(nativeReadIrp == irp);
+    nativeReadIrp = NULL;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    /* Model the empty successful completion seen after CancelIo on Me. */
+    irp->IoStatus.Information = 0;
+    WkAvsComplete(irp, STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI nativeKsFile(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    assert(dev == nativeFdo && stack->FileObject);
+    if (stack->MajorFunction == IRP_MJ_CREATE) {
+        assert(!nativePin);
+        nativePin = stack->FileObject;
+    } else {
+        assert(nativePin == stack->FileObject && !nativeReadIrp);
+        nativePin = NULL;
+    }
+    return WkAvsComplete(irp, STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI nativeKsRead(PDEVICE_OBJECT dev, PIRP irp)
+{
+    assert(dev == nativeFdo && !nativeReadIrp && nativePin);
+    assert(IoGetCurrentIrpStackLocation(irp)->FileObject == nativePin);
+    nativeReadIrp = irp;
+    if (!nativeCompletesOnRemove) IoSetCancelRoutine(irp, cancelNativeKsRead);
+    IoMarkIrpPending(irp);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI nativeKsPnp(PDEVICE_OBJECT dev, PIRP irp)
+{
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
+    assert(dev == nativeFdo);
+    if (minor == IRP_MN_START_DEVICE) {
+        assert(IoRegisterDeviceInterface(pdo, &nativeCapture, NULL, &nativeLink) == STATUS_SUCCESS);
+        assert(IoSetDeviceInterfaceState(&nativeLink, TRUE) == STATUS_SUCCESS);
+    }
+    if (minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
+        /* The lower provider owns withdrawal. An upper disable would
+         * make this interface inactive before the first removal IRP. */
+        assert(K_InterfacesOn() == !nativeSurprises);
+        if (!nativeSurprises) assert(IoSetDeviceInterfaceState(&nativeLink, FALSE) == STATUS_SUCCESS);
+
+        if (nativeCompletesOnRemove) {
+            PIRP read = nativeReadIrp;
+            assert(read && read->Cancel);
+            nativeReadIrp = NULL;
+            read->IoStatus.Information = 16;
+            WkAvsComplete(read, STATUS_UNSUCCESSFUL);
+        }
+        assert(!nativeReadIrp);
+        if (minor == IRP_MN_SURPRISE_REMOVAL) ++nativeSurprises;
+        else {
+            ++nativeRemoves;
+            nativePin = NULL;
+            RtlFreeUnicodeString(&nativeLink);
+            IoDetachDevice(pdo);
+        }
+    }
+    IoSkipCurrentIrpStackLocation(irp);
+    return IoCallDriver(pdo, irp);
+}
+
+static NTSTATUS NTAPI nativeKsAdd(PDRIVER_OBJECT d, PDEVICE_OBJECT physical)
+{
+    nativeFdo = K_NewPdo(d);
+    assert(IoAttachDeviceToDeviceStack(nativeFdo, physical) == physical);
+    return STATUS_SUCCESS;
+}
+
+static PIRP sendNativeRead(PFILE_OBJECT file)
+{
+    PIRP read = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(read);
+    stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    stack->FileObject = file;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+    assert(K_Send(fdo, read) == STATUS_PENDING && !read->Completed);
+    return read;
+}
+
+static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
+{
+    typedef NTSTATUS (NTAPI *INSTALL_FILTER)(PDRIVER_OBJECT);
+    INSTALL_FILTER install = (INSTALL_FILTER)WkW120AvsAddress("WkAvsInstallNativeFilter");
+    FILE_OBJECT pin = {0};
+    PIRP read;
+
+    K_Init();
+    assert(install);
+    nativeSurprises = nativeRemoves = 0;
+    nativeCompletesOnRemove = FALSE;
+    lowerDriver = K_NewDriver();
+    lowerDriver->MajorFunction[IRP_MJ_PNP] = lower;
+    driver = K_NewDriver();
+    pdo = K_NewPdo(lowerDriver);
+    driver->DriverExtension->AddDevice = nativeKsAdd;
+    driver->MajorFunction[IRP_MJ_PNP] = nativeKsPnp;
+    driver->MajorFunction[IRP_MJ_CREATE] = driver->MajorFunction[IRP_MJ_CLOSE] = nativeKsFile;
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = nativeKsRead;
+    assert(install(driver) == STATUS_SUCCESS);
+    assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
+    fdo = nativeFdo->AttachedDevice;
+    assert(pdo->AttachedDevice == nativeFdo && fdo && fdo->AttachedTo == nativeFdo);
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(K_InterfacesOn() == 1);
+
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    read = sendNativeRead(&pin);
+    K_CancelIrp(read);
+    expect(read, STATUS_CANCELLED, 0);
+    nativeCompletesOnRemove = delayed;
+    read = holdRead ? sendNativeRead(&pin) : NULL;
+    if (!holdRead) expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    if (surprise) {
+        expect(send(IRP_MJ_PNP, IRP_MN_SURPRISE_REMOVAL, NULL), STATUS_SUCCESS, 0);
+        assert(nativeSurprises == 1 && !nativeRemoves && !K_InterfacesOn() && !fdo->Deleted);
+        if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+        read = NULL;
+    }
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+    assert(nativeSurprises == surprise && nativeRemoves == 1 && fdo->Deleted && !K_InterfacesOn());
+    assert(!nativePin && !nativeReadIrp && !nativeFdo->AttachedDevice && !pdo->AttachedDevice);
+    IoDeleteDevice(nativeFdo);
+    end();
+}
+
+
 static VOID openEditedPin(PFILE_OBJECT filter, PFILE_OBJECT pin, WCHAR *path, const KSPIN_DESCRIPTOR_EX *desc)
 {
     ULONG id;
@@ -1907,6 +2149,23 @@ static VOID captureTransport(VOID)
     }
 
     captureState(&pin, KSSTATE_PAUSE);
+    {
+        struct { KSSTREAM_HEADER Header; UCHAR FrameInfo[64]; } extended;
+        PKSPIN live = pin.FsContext;
+        memset(&extended, 0, sizeof(extended));
+        extended.Header = sample[0];
+        extended.Header.Size = sizeof(extended);
+        live->StreamHeaderSize = sizeof(extended);
+        expect(streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+        assert(!K_MdlLive());
+        first = streamIo(&pin, FALSE, &extended, sizeof(extended), UserMode);
+        assert(!first->Completed && K_MdlLocked() == 2);
+        IoCancelIrp(first);
+        K_Settle();
+        expect(first, STATUS_CANCELLED, 0);
+        assert(!K_MdlLive());
+        live->StreamHeaderSize = sizeof(KSSTREAM_HEADER);
+    }
     first = streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode);
     second = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[1], sizeof(sample[1]), NULL, 0, UserMode);
     assert(!first->Completed && !second->Completed);
@@ -2829,7 +3088,7 @@ static VOID usbLifetime(BOOLEAN surprise)
     assert(K_Ended(removal));
     expect(removalIrp, STATUS_SUCCESS, 0);
     if (surprise) expect(queuedWake, STATUS_DELETE_PENDING, 0);
-    expect(callbackRead, STATUS_CANCELLED, 0);
+    expect(callbackRead, STATUS_DEVICE_REMOVED, 0);
     pathIs(surprise ? "gxX" : "grR");
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
@@ -2839,6 +3098,127 @@ static VOID usbLifetime(BOOLEAN surprise)
     }
     end();
     pathIs(surprise ? "rR" : "");
+}
+
+/* USBDI V0 and V1 as seen by the old hub and the adopted client. */
+typedef struct {
+    USHORT Size, Version;
+    PVOID Context;
+    VOID (NTAPI *Reference)(PVOID);
+    VOID (NTAPI *Dereference)(PVOID);
+    VOID (NTAPI *GetVersion)(PVOID, PULONG, PULONG);
+    NTSTATUS (NTAPI *QueryTime)(PVOID, PULONG);
+    NTSTATUS (NTAPI *SubmitIsoOut)(PVOID, PVOID);
+    NTSTATUS (NTAPI *QueryInformation)(PVOID, ULONG, PVOID, PULONG, PULONG);
+    BOOLEAN (NTAPI *IsHighSpeed)(PVOID);
+} TEST_USBDI;
+
+NTSTATUS FASTCALL WkAvsUhciCall(PDEVICE_OBJECT lower, PIRP irp);
+
+static NTSTATUS usbQueryStatus;
+static USHORT usbReplyVersion;
+static unsigned usbQueries, usbReferences;
+static PIRP usbCaller;
+static BOOLEAN usbPend, usbSawCaller;
+
+static VOID NTAPI usbReference(PVOID context) { assert(context == pdo); ++usbReferences; }
+static VOID NTAPI usbDereference(PVOID context) { assert(context == pdo && usbReferences); --usbReferences; }
+static BOOLEAN NTAPI usbHigh(PVOID context) { assert(context == pdo); return TRUE; }
+
+static VOID completeUsbQuery(PVOID context)
+{
+    PIRP irp = context;
+    WkAvsComplete(irp, usbQueryStatus);
+}
+
+static NTSTATUS lowerUsbQuery(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    TEST_USBDI *bus = stack->Parameters.QueryInterface.Interface;
+    ++usbQueries;
+    usbSawCaller = irp == usbCaller;
+    if (!usbSawCaller) assert(!stack->Control);
+    if (!usbSawCaller && NT_SUCCESS(usbQueryStatus)) {
+        bus->Size = usbReplyVersion == 1 ? sizeof(*bus) : FIELD_OFFSET(TEST_USBDI, IsHighSpeed);
+        bus->Version = usbReplyVersion;
+        bus->Context = dev;
+        bus->Reference = usbReference;
+        bus->Dereference = usbDereference;
+        if (usbReplyVersion == 1) bus->IsHighSpeed = usbHigh;
+        bus->Reference(bus->Context);
+    }
+    if (usbPend) {
+        IoMarkIrpPending(irp);
+        K_Spawn("USB query completion", completeUsbQuery, irp);
+        return STATUS_PENDING;
+    }
+    return WkAvsComplete(irp, usbQueryStatus);
+}
+
+static VOID queryUsb(const GUID *type, USHORT version, TEST_USBDI *bus, NTSTATUS expected)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    usbCaller = irp;
+    stack->MajorFunction = IRP_MJ_PNP;
+    stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    stack->Control = 0xe0; /* The caller's SL_INVOKE_* bits. */
+    stack->Parameters.QueryInterface.InterfaceType = type;
+    stack->Parameters.QueryInterface.Size = sizeof(*bus);
+    stack->Parameters.QueryInterface.Version = version;
+    stack->Parameters.QueryInterface.Interface = bus;
+    assert(WkAvsUhciCall(pdo, irp) == expected);
+    expect(irp, expected, 0);
+    assert(!AvsIrps);
+}
+
+static VOID nativeUhciQuery(VOID)
+{
+    static const GUID usbBus = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 0x01, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
+    TEST_USBDI bus;
+
+    newFixture();
+    lowerDriver->MajorFunction[IRP_MJ_PNP] = lowerUsbQuery;
+    memset(&bus, 0, sizeof(bus));
+    usbQueryStatus = STATUS_SUCCESS;
+    queryUsb(&custom, 1, &bus, STATUS_SUCCESS);
+    assert(usbSawCaller && !bus.IsHighSpeed);
+    queryUsb(&usbBus, 0, &bus, STATUS_SUCCESS);
+    assert(usbSawCaller && !bus.IsHighSpeed);
+    usbPend = TRUE;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    usbPend = FALSE;
+    assert(!usbSawCaller && bus.Size == sizeof(bus) && bus.Version == 1 && bus.Context == pdo);
+    assert(bus.Reference == usbReference && bus.Dereference == usbDereference && !bus.IsHighSpeed(bus.Context));
+    bus.Dereference(bus.Context);
+    usbReplyVersion = 1;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(bus.IsHighSpeed == usbHigh && bus.IsHighSpeed(bus.Context));
+    bus.Dereference(bus.Context);
+    usbReplyVersion = 2;
+    queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_STATE);
+    assert(!usbReferences && bus.IsHighSpeed == usbHigh);
+    usbQueryStatus = STATUS_NOT_SUPPORTED;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(AvsReferences == 1 && bus.Context == pdo && !bus.IsHighSpeed(bus.Context));
+    assert(bus.QueryTime(bus.Context, NULL) == STATUS_NOT_SUPPORTED);
+    bus.Dereference(bus.Context);
+    assert(!AvsReferences);
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(AvsReferences == 1);
+    bus.Reference(bus.Context);
+    assert(AvsReferences == 2);
+    bus.Dereference(bus.Context);
+    assert(AvsReferences == 1);
+    bus.Dereference(bus.Context);
+    assert(!AvsReferences);
+    usbQueryStatus = STATUS_INVALID_DEVICE_REQUEST;
+    queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_REQUEST);
+    AvsFailIrpAt = 1;
+    queryUsb(&usbBus, 1, &bus, STATUS_INSUFFICIENT_RESOURCES);
+    assert(usbQueries == 8 && !usbReferences);
+    end();
+    puts("avstream_objects_test: native USBDI pass-through, V0 adaptation and UHCI fallback passed");
 }
 
 /* A v4 provider with one isochronous reservation behind the real USB PDO
@@ -3246,6 +3626,7 @@ static VOID closePoweredDown(VOID)
 
 int main(void)
 {
+    pinConnect9x();
     captureReopen(TRUE, TRUE);
     captureReopen(FALSE, FALSE);
     legacyDeviceDescriptor();
@@ -3267,6 +3648,12 @@ int main(void)
     formatRetry();
     connectedControls();
     removal();
+    removeNativePrivate(FALSE);
+    removeNativePrivate(TRUE);
+    nativeKsBinding(FALSE, FALSE, FALSE);
+    nativeKsBinding(TRUE, FALSE, FALSE);
+    nativeKsBinding(TRUE, TRUE, FALSE);
+    nativeKsBinding(TRUE, FALSE, TRUE);
     streamPointers();
     countedVideo();
     largePinRanges();
@@ -3278,6 +3665,7 @@ int main(void)
     allocatorFraming();
     usbLifetime(TRUE);
     usbLifetime(FALSE);
+    nativeUhciQuery();
     closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
     closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
     closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);

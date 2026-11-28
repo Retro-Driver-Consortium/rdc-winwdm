@@ -245,6 +245,7 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 #define IRP_MN_QUERY_POWER 0x03
 
 #define FILE_DEVICE_KS 0x2f
+#define DO_BUFFERED_IO 0x4
 #define DO_DIRECT_IO 0x10
 #define DO_DEVICE_INITIALIZING 0x80
 #define DO_POWER_PAGABLE 0x2000
@@ -374,6 +375,8 @@ typedef struct _IRP {
 
 typedef struct _DEVICE_OBJECT {
     ULONG Magic;
+    USHORT Size;
+    ULONG Characteristics;
     struct _DRIVER_OBJECT *DriverObject;
     PVOID DeviceExtension;
     ULONG Flags, DeviceType, References;
@@ -428,6 +431,7 @@ void IoDeleteDevice(PDEVICE_OBJECT device);
 PDEVICE_OBJECT IoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 void IoDetachDevice(PDEVICE_OBJECT target);
 NTSTATUS IoRegisterDeviceInterface(PDEVICE_OBJECT pdo, const GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link);
+NTSTATUS IoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT pdo, ULONG flags, PWSTR *links);
 NTSTATUS IoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable);
 void PoStartNextPowerIrp(PIRP irp);
 void PoSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state);

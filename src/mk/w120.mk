@@ -20,7 +20,7 @@ CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).
 CHECK_SELFTESTS += installer/mkw120sys.py qa/wkw120_alias_test.py
 # The generator of the 2000 stub's import tables (design record 0039, section 3.2).
-CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py
+CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py qa/avstream_native_read.py qa/avstream_build_test.py
 # The per-name native table of design record 0041: the tracked native.csv
 # held to the kinds table it was generated from (no catalog is read here).
 .PHONY: nativecheck
@@ -72,7 +72,7 @@ build/fileclass_test: qa/fileclass_test.c kernel/wdmfile.h qa/vmm_file_host/ntdd
 CHECK_TESTS += build/wkw120_test
 build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
 	python3 -I -B installer/mkw120sys.py --out build/W120
-	$(CC) -D_NTDDK_ -DWKW120_TEST_HOOKS -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
+	$(CC) -D_NTDDK_ -DWKW120_TEST_HOOKS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_MAP98 -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
 	    qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wdmcpu.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c -o $@
 
 # WKW120.SYS's approximations under the option (design record 0042, sections
@@ -96,7 +96,7 @@ build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub
 
 # The AVStream bindings over fake 2000 and 98-family resolvers (record 0050).
 CHECK_TESTS += build/avstream_stub_test build/avstream_stub9x_test
-build/avstream_stub9x_test: AVS_STUB_DEFINES = -DWKW120_9X
-build/avstream_stub9x_test: kernel/wkavs9x.h kernel/wkcc.h
+build/avstream_stub9x_test: AVS_STUB_DEFINES = -DWKW120_9X -DWK_AVS_QEMU_KS_START
+build/avstream_stub9x_test: kernel/wkavs9x.h kernel/wkcc.h kernel/ks_avstream_device.h
 build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS $(AVS_STUB_DEFINES) qa/wkw120stub_test.c -o $@
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_WPP $(AVS_STUB_DEFINES) qa/wkw120stub_test.c -o $@

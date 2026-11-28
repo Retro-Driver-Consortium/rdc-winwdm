@@ -618,44 +618,73 @@ void RtlFreeUnicodeString(PUNICODE_STRING s)
 }
 
 #define MAX_IFACE 32
-static struct { PWSTR Buffer; int On; } ifaces[MAX_IFACE];
+static struct { UNICODE_STRING Link; GUID Category; PDEVICE_OBJECT Pdo; int On; } ifaces[MAX_IFACE];
 static int nIfaces, registerCalls;
 long K_InterfacesLive(void) { return ifaceLive; }
 long K_InterfacesOn(void)
 {
     long n = 0;
     int i;
-    for (i = 0; i < nIfaces; ++i) if (ifaces[i].Buffer && ifaces[i].On) ++n;
+    for (i = 0; i < nIfaces; ++i) if (ifaces[i].Link.Buffer && ifaces[i].On) ++n;
     return n;
 }
 
 NTSTATUS IoRegisterDeviceInterface(PDEVICE_OBJECT pdo, const GUID *category, PUNICODE_STRING reference, PUNICODE_STRING link)
 {
     PWSTR b;
-    (void)pdo; (void)category; (void)reference;
+    (void)reference;
     ++registerCalls;
     if (K_FailRegisterInterfaceAt && registerCalls == K_FailRegisterInterfaceAt) return STATUS_UNSUCCESSFUL;
     b = ExAllocatePoolWithTag(PagedPool, 8 * sizeof(WCHAR), 0x4c4b4e49);
     if (!b) return STATUS_INSUFFICIENT_RESOURCES;
-    b[0] = L'\\'; b[1] = L'k'; b[2] = (WCHAR)(L'0' + registerCalls % 10); b[3] = 0;
+    b[0] = L'\\'; b[1] = L'k'; b[2] = (WCHAR)(L'0' + registerCalls / 10 % 10);
+    b[3] = (WCHAR)(L'0' + registerCalls % 10); b[4] = 0;
     link->Buffer = b;
-    link->Length = 3 * sizeof(WCHAR);
+    link->Length = 4 * sizeof(WCHAR);
     link->MaximumLength = 8 * sizeof(WCHAR);
     ++ifaceLive;
-    if (nIfaces < MAX_IFACE) { ifaces[nIfaces].Buffer = b; ifaces[nIfaces].On = 0; ++nIfaces; }
+    if (nIfaces < MAX_IFACE) {
+        ifaces[nIfaces].Link = *link;
+        ifaces[nIfaces].Category = *category;
+        ifaces[nIfaces].Pdo = pdo;
+        ifaces[nIfaces].On = 0;
+        ++nIfaces;
+    }
     return STATUS_SUCCESS;
 }
 NTSTATUS IoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN enable)
 {
     int i;
     for (i = 0; i < nIfaces; ++i)
-        if (ifaces[i].Buffer == link->Buffer) {
-            if (((POOLHEAD *)link->Buffer - 1)->Magic != POOL_LIVE) { K_Violation("an interface state set on a freed link"); return STATUS_UNSUCCESSFUL; }
+        if (((POOLHEAD *)ifaces[i].Link.Buffer - 1)->Magic == POOL_LIVE &&
+            RtlEqualUnicodeString(&ifaces[i].Link, link, FALSE)) {
             ifaces[i].On = enable ? 1 : 0;
             return STATUS_SUCCESS;
         }
     K_Violation("an interface state set on a link not registered");
     return STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS IoGetDeviceInterfaces(const GUID *category, PDEVICE_OBJECT pdo, ULONG flags, PWSTR *links)
+{
+    int i;
+    PWSTR next;
+    ULONG bytes = sizeof(WCHAR);
+    if (flags) return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < nIfaces; ++i)
+        if (ifaces[i].On && ifaces[i].Pdo == pdo &&
+            !memcmp(&ifaces[i].Category, category, sizeof(*category)))
+            bytes += ifaces[i].Link.Length + sizeof(WCHAR);
+    next = *links = ExAllocatePoolWithTag(PagedPool, bytes, 0x4c464e49UL);
+    if (!next) return STATUS_INSUFFICIENT_RESOURCES;
+    for (i = 0; i < nIfaces; ++i)
+        if (ifaces[i].On && ifaces[i].Pdo == pdo &&
+            !memcmp(&ifaces[i].Category, category, sizeof(*category))) {
+            memcpy(next, ifaces[i].Link.Buffer, ifaces[i].Link.Length + sizeof(WCHAR));
+            next += ifaces[i].Link.Length / sizeof(WCHAR) + 1;
+        }
+    *next = 0;
+    return STATUS_SUCCESS;
 }
 
 /* ------------------------------------------------------------- MDLs */
@@ -771,11 +800,13 @@ static int createCalls;
 NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extSize, PUNICODE_STRING name, ULONG type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
 {
     PDEVICE_OBJECT d = NULL;
-    (void)name; (void)characteristics; (void)exclusive;
+    (void)name; (void)exclusive;
     ++createCalls;
     if (K_FailCreateDeviceAt && createCalls == K_FailCreateDeviceAt) return STATUS_INSUFFICIENT_RESOURCES;
     d = calloc(1, sizeof(*d));
     d->Magic = 0x44455631UL;
+    d->Size = (USHORT)(sizeof(*d) + extSize);
+    d->Characteristics = characteristics;
     d->DriverObject = driver;
     d->StackSize = K_IRP_STACK - 1;
     d->DeviceExtension = calloc(1, extSize ? extSize : 1);
@@ -812,6 +843,7 @@ void K_FreeDevices(void)
 PDEVICE_OBJECT IoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
 {
     if (K_FailAttach) return NULL;
+    while (target->AttachedDevice) target = target->AttachedDevice;
     target->AttachedDevice = source;
     source->AttachedTo = target;
     return target;

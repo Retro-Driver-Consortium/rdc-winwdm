@@ -15,6 +15,17 @@
 #include "../include/wkvercap.h"
 #include "../kernel/pebind.h"
 #include "../kernel/wkw120ask.h"
+#include "../kernel/ks_avstream_trace.h"
+
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+#include "../kernel/ks_avstream_device.h"
+typedef struct WK120_START_SCOPE {
+    struct WK120_START_SCOPE *Next;
+    PKSDEVICE Device;
+    PVOID Thread;
+    ULONG Borrows;
+} WK120_START_SCOPE;
+#endif
 
 #define WK120_TAG 0x30326b77UL
 
@@ -23,7 +34,8 @@
 __declspec(dllimport) const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi);
 #else
 /* The Windows 2000 RTM export is the Safe Mode word itself. The kernel
- * writes 1, 2 or 3 directly to the slot at the export RVA. */
+ * writes 1, 2 or 3 directly to the slot at the export RVA. dllimport
+ * supplies the IAT indirection (0042, section 4.5). */
 extern __declspec(dllimport) ULONG InitSafeBootMode;
 
 /* The supplement's private exports (design record 0042, section 4.9),
@@ -52,6 +64,10 @@ __declspec(dllimport) PVOID __cdecl WkW120AvsAddress(const char *);
 
 #define WK120_RESOLVERS 6
 
+#if defined(WKW120_9X) && (defined(WK_AVS_QEMU_TRACE) || defined(WKW120_TEST))
+#define WK120_TRACE_NATIVE_PNP
+#endif
+
 /* The per-driver state, in a driver object extension of the stub's, so that
  * two adopted services keep their mapping and their unload apart. */
 static UCHAR Wk120ExtensionId;
@@ -61,6 +77,20 @@ typedef struct WK120_STATE {
 #ifdef WKW120_9X
     const WK_AVS_9X_API *api;
     unsigned long leases[WK_AVS_9X_LEASES];
+    int nativeKs;
+#endif
+#ifdef WK120_TRACE_NATIVE_PNP
+    PDRIVER_ADD_DEVICE nativeAddDevice;
+    PDRIVER_DISPATCH nativePnp;
+#endif
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+    const WK_AVS_START_OPS *startOps;
+    KSPIN_LOCK startLock;
+    WK120_START_SCOPE *starts;
+    PFNKSDEVICEPNPSTART targetStart;
+    PFNKSDEVICEIRPVOID targetRemove;
+    KSDEVICE_DESCRIPTOR descriptor;
+    KSDEVICE_DISPATCH dispatch;
 #endif
 } WK120_STATE;
 
@@ -79,6 +109,36 @@ static int equal(const char *a, const char *b, int fold)
     return 1;
 }
 
+#ifdef WK_AVS_QEMU_WPP
+/* The XP DDK's wppconfig/rev1/km-init.tpl registers a six-argument
+ * callback with this flag. The Windows 2000 RTM kernel calls it with
+ * four arguments (avstream-native-rig.md). Keep this control local to
+ * the adopted fixture and pass ordinary device registration through. */
+#define WK_WMI_FLAG_CALLBACK 0x80000000UL
+typedef NTSTATUS (__stdcall *WK120_WMI_REGISTER)(PDEVICE_OBJECT, ULONG);
+static WK120_WMI_REGISTER Wk120SystemWmiRegister;
+
+static NTSTATUS __stdcall Wk120FixtureWmiRegister(PDEVICE_OBJECT object, ULONG action)
+{
+    if (action & WK_WMI_FLAG_CALLBACK) {
+        WkAvsTraceValue("WKW120: fixture refused WPP registration action=0x", action);
+        return STATUS_NOT_SUPPORTED;
+    }
+    return Wk120SystemWmiRegister(object, action);
+}
+
+static PVOID Wk120FixtureWmiAddress(const char *module, const char *name, PVOID address)
+{
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IoWMIRegistrationControl", 0)) {
+        /* The resolved routine is in the resident kernel, shared by all
+         * adopted images. Publish it before returning the fixture entry. */
+        Wk120SystemWmiRegister = (WK120_WMI_REGISTER)address;
+        return (PVOID)Wk120FixtureWmiRegister;
+    }
+    return address;
+}
+#endif
+
 static WK120_STATE *Wk120Alloc(PDRIVER_OBJECT d)
 {
     WK120_STATE *state;
@@ -93,6 +153,49 @@ static WK120_STATE *Wk120Get(PDRIVER_OBJECT d)
 {
     return (WK120_STATE *)IoGetDriverObjectExtension(d, &Wk120ExtensionId);
 }
+
+#ifdef WK120_TRACE_NATIVE_PNP
+/* Observe the adopted driver's WDM dispatch boundary without opening
+ * native KS objects or touching an IRP after handing it to native KS. */
+static NTSTATUS Wk120NativeAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
+{
+    WK120_STATE *state = Wk120Get(driver);
+    NTSTATUS status;
+    state->api->Log("WKW120: native AddDevice entered\r\n");
+    status = state->nativeAddDevice(driver, pdo);
+    WkAvsTraceValue("WKW120: native AddDevice NTSTATUS=0x", status);
+    return status;
+}
+
+static NTSTATUS Wk120NativePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    WK120_STATE *state = Wk120Get(device->DriverObject);
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
+    NTSTATUS status;
+    if (minor == IRP_MN_START_DEVICE) state->api->Log("WKW120: native START dispatch entered\r\n");
+    if (minor == IRP_MN_SURPRISE_REMOVAL) state->api->Log("WKW120: native SURPRISE_REMOVAL dispatch entered\r\n");
+    if (minor == IRP_MN_REMOVE_DEVICE) state->api->Log("WKW120: native REMOVE_DEVICE dispatch entered\r\n");
+    status = state->nativePnp(device, irp);
+    if (minor == IRP_MN_START_DEVICE) WkAvsTraceValue("WKW120: native START dispatch NTSTATUS=0x", status);
+    if (minor == IRP_MN_SURPRISE_REMOVAL)
+        WkAvsTraceValue("WKW120: native SURPRISE_REMOVAL dispatch NTSTATUS=0x", status);
+    if (minor == IRP_MN_REMOVE_DEVICE)
+        WkAvsTraceValue("WKW120: native REMOVE_DEVICE dispatch NTSTATUS=0x", status);
+    return status;
+}
+
+static VOID Wk120TraceNativePnp(PDRIVER_OBJECT driver, WK120_STATE *state)
+{
+    if (driver->DriverExtension && driver->DriverExtension->AddDevice) {
+        state->nativeAddDevice = driver->DriverExtension->AddDevice;
+        driver->DriverExtension->AddDevice = Wk120NativeAddDevice;
+    }
+    if (driver->MajorFunction[IRP_MJ_PNP]) {
+        state->nativePnp = driver->MajorFunction[IRP_MJ_PNP];
+        driver->MajorFunction[IRP_MJ_PNP] = Wk120NativePnp;
+    }
+}
+#endif
 
 #ifndef WKW120_9X
 /* The option of design record 0042, section 4.1: REG_DWORD WdmApproximate
@@ -186,7 +289,10 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     status = ZwReadFile(handle, NULL, NULL, NULL, &io, *file, *size, NULL, NULL);
     if (NT_SUCCESS(status) && io.Information != *size) status = STATUS_DRIVER_UNABLE_TO_LOAD;
 done:
-    if (!NT_SUCCESS(status)) DbgPrint("WKW120: file/registry failure NTSTATUS=0x%08lx\n", status);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("WKW120: file/registry failure NTSTATUS=0x%08lx\n", status);
+        WkAvsTraceValue("WKW120: file/registry failure NTSTATUS=0x", status);
+    }
     if (handle) ZwClose(handle);
     if (parameters) ZwClose(parameters);
     if (service) ZwClose(service);
@@ -200,12 +306,23 @@ done:
 static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
+    PVOID address;
     (void)context; (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
-    return MmGetSystemRoutineAddress(&u);
+    address = MmGetSystemRoutineAddress(&u);
+#ifdef WK_AVS_QEMU_UHCI
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
+        PVOID shim = ((PVOID (__stdcall *)(const char *))WkW120AvsAddress)("WkAvsUhciCall");
+        if (shim) return shim;
+    }
+#endif
+#ifdef WK_AVS_QEMU_WPP
+    address = Wk120FixtureWmiAddress(module, name, address);
+#endif
+    return address;
 }
 
 /* The resolver order of design record 0039, section 3.4: the override table
@@ -269,6 +386,156 @@ typedef struct {
 } WK120_AVS_BIND;
 
 #ifdef WKW120_9X
+#ifdef WK_AVS_QEMU_KS_START
+/* Native Me KS holds its non-recursive device mutex while it calls Start.
+ * Borrow that hold for the fixture's matching Acquire/Release calls.
+ * The copied dispatch is supplied only to the adopted driver. */
+typedef VOID (NTAPI *WK120_KS_DEVICE_LOCK)(PKSDEVICE);
+typedef NTSTATUS (NTAPI *WK120_KS_INITIALIZE)(PDRIVER_OBJECT, PUNICODE_STRING, const KSDEVICE_DESCRIPTOR *);
+typedef VOID (__stdcall *WK120_KS_FACTORY_POWER)(PVOID, ULONG);
+typedef NTSTATUS (__stdcall *WK120_KS_FACTORY)(PDEVICE_OBJECT, const VOID *, PWSTR,
+    PVOID, ULONG, WK120_KS_FACTORY_POWER, WK120_KS_FACTORY_POWER, PVOID *);
+static WK120_KS_INITIALIZE Wk120NativeInitialize;
+static WK120_KS_DEVICE_LOCK Wk120NativeAcquire, Wk120NativeRelease;
+static WK120_KS_FACTORY Wk120NativeFactory;
+
+static NTSTATUS NTAPI Wk120FixtureStart(PKSDEVICE device, PIRP irp,
+                                     PCM_RESOURCE_LIST translated, PCM_RESOURCE_LIST untranslated)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    WK120_START_SCOPE scope, **link;
+    KIRQL old;
+    NTSTATUS status;
+    scope.Device = device;
+    scope.Thread = state->startOps->CurrentThread();
+    scope.Borrows = 0;
+    old = state->startOps->AcquireLock(&state->startLock);
+    scope.Next = state->starts;
+    state->starts = &scope;
+    state->startOps->ReleaseLock(&state->startLock, old);
+    WkAvsTrace("WKW120: native KS Start callback entered\r\n");
+    status = state->targetStart(device, irp, translated, untranslated);
+    old = state->startOps->AcquireLock(&state->startLock);
+    for (link = &state->starts; *link != &scope; link = &(*link)->Next) { }
+    *link = scope.Next;
+    state->startOps->ReleaseLock(&state->startLock, old);
+    if (scope.Borrows) WkAvsTrace("WKW120: fixture KS Start returned with unpaired borrows\r\n");
+    WkAvsTraceValue("WKW120: native KS Start callback NTSTATUS=0x", status);
+    return status;
+}
+
+static VOID NTAPI Wk120FixtureRemove(PKSDEVICE device, PIRP irp)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    state->api->Log("WKW120: native KS Remove callback entered\r\n");
+    state->targetRemove(device, irp);
+    state->api->Log("WKW120: native KS Remove callback returned\r\n");
+}
+
+static NTSTATUS NTAPI Wk120FixtureInitialize(PDRIVER_OBJECT driver, PUNICODE_STRING path,
+                                          const KSDEVICE_DESCRIPTOR *descriptor)
+{
+    WK120_STATE *state = Wk120Get(driver);
+    if (state && descriptor && (!descriptor->Version || descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION ||
+        descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION_2) && descriptor->Dispatch) {
+        copy(&state->descriptor, descriptor, sizeof(state->descriptor));
+        /* XP DDK ks.h adds QueryInterface at version 0x100. */
+        zero(&state->dispatch, sizeof(state->dispatch));
+        copy(&state->dispatch, descriptor->Dispatch, descriptor->Version ?
+             sizeof(state->dispatch) : FIELD_OFFSET(KSDEVICE_DISPATCH, QueryInterface));
+        if (state->dispatch.Start && Wk120NativeAcquire && Wk120NativeRelease) {
+            const WK_AVS_START_OPS *ops = state->api->PrivateKs("WkAvsFixtureStartOps");
+            if (!ops) return STATUS_NOT_SUPPORTED;
+            ops->InitializeLock(&state->startLock);
+            state->startOps = ops;
+            state->targetStart = state->dispatch.Start;
+            state->dispatch.Start = Wk120FixtureStart;
+        }
+        if (state->dispatch.Remove) {
+            state->targetRemove = state->dispatch.Remove;
+            state->dispatch.Remove = Wk120FixtureRemove;
+        }
+        state->descriptor.Dispatch = &state->dispatch;
+        descriptor = &state->descriptor;
+    }
+    return Wk120NativeInitialize(driver, path, descriptor);
+}
+
+static BOOLEAN Wk120BorrowStartMutex(PKSDEVICE device, BOOLEAN acquire)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    PVOID thread;
+    WK120_START_SCOPE *scope;
+    BOOLEAN borrowed = FALSE;
+    KIRQL old;
+    if (!state || !state->startOps) return FALSE;
+    thread = state->startOps->CurrentThread();
+    old = state->startOps->AcquireLock(&state->startLock);
+    for (scope = state->starts; scope; scope = scope->Next) {
+        if (scope->Device != device || scope->Thread != thread) continue;
+        if (acquire) {
+            ++scope->Borrows;
+            borrowed = TRUE;
+        } else if (scope->Borrows) {
+            --scope->Borrows;
+            borrowed = TRUE;
+        }
+        break;
+    }
+    state->startOps->ReleaseLock(&state->startLock, old);
+    return borrowed;
+}
+
+static VOID NTAPI Wk120TraceAcquire(PKSDEVICE device)
+{
+    WkAvsTrace("WKW120: native KsAcquireDevice entered\r\n");
+    if (Wk120BorrowStartMutex(device, TRUE))
+        WkAvsTrace("WKW120: fixture borrowed native KS Start mutex\r\n");
+    else Wk120NativeAcquire(device);
+    WkAvsTrace("WKW120: native KsAcquireDevice returned\r\n");
+}
+
+static VOID NTAPI Wk120TraceRelease(PKSDEVICE device)
+{
+    WkAvsTrace("WKW120: native KsReleaseDevice entered\r\n");
+    if (!Wk120BorrowStartMutex(device, FALSE)) Wk120NativeRelease(device);
+    WkAvsTrace("WKW120: native KsReleaseDevice returned\r\n");
+}
+
+static NTSTATUS __stdcall Wk120TraceFactory(PDEVICE_OBJECT device, const VOID *descriptor,
+    PWSTR reference, PVOID security, ULONG flags, WK120_KS_FACTORY_POWER sleep,
+    WK120_KS_FACTORY_POWER wake, PVOID *factory)
+{
+    NTSTATUS status;
+    WkAvsTrace("WKW120: native KsCreateFilterFactory entered\r\n");
+    status = Wk120NativeFactory(device, descriptor, reference, security, flags, sleep, wake, factory);
+    WkAvsTraceValue("WKW120: native KsCreateFilterFactory NTSTATUS=0x", status);
+    return status;
+}
+
+static PVOID Wk120NativeKsAddress(const char *module, const char *name, PVOID address)
+{
+    if (!address || !equal(module, "ks.sys", 1)) return address;
+    if (equal(name, "KsInitializeDriver", 0)) {
+        Wk120NativeInitialize = (WK120_KS_INITIALIZE)address;
+        return (PVOID)Wk120FixtureInitialize;
+    }
+    if (equal(name, "KsAcquireDevice", 0)) {
+        Wk120NativeAcquire = (WK120_KS_DEVICE_LOCK)address;
+        return (PVOID)Wk120TraceAcquire;
+    }
+    if (equal(name, "KsReleaseDevice", 0)) {
+        Wk120NativeRelease = (WK120_KS_DEVICE_LOCK)address;
+        return (PVOID)Wk120TraceRelease;
+    }
+    if (equal(name, "KsCreateFilterFactory", 0)) {
+        Wk120NativeFactory = (WK120_KS_FACTORY)address;
+        return (PVOID)Wk120TraceFactory;
+    }
+    return address;
+}
+#endif
+
 static PVOID native9x(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WK120_AVS_BIND *bind = context;
@@ -276,6 +543,18 @@ static PVOID native9x(PVOID context, const char *module, const char *name, unsig
     (void)ordinal;
     if (name && bind->State->api->Resolve(module, name, bind->State->leases, &address) < 0)
         bind->Indeterminate = 1;
+#ifdef WK_AVS_QEMU_KS_START
+    address = Wk120NativeKsAddress(module, name, address);
+#endif
+#ifdef WK_AVS_QEMU_UHCI
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
+        PVOID shim = bind->State->api->PrivateKs("WkAvsUhciCall");
+        if (shim) return shim;
+    }
+#endif
+#ifdef WK_AVS_QEMU_WPP
+    address = Wk120FixtureWmiAddress(module, name, address);
+#endif
     return address;
 }
 #endif
@@ -322,7 +601,12 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
     ret = WkPbBind(file, fileSize, image, imageSize, (ULONG_PTR)image, resolvers, count + 1, result);
     if (ret == WKPB_OK) {
 #ifdef WKW120_9X
+        state->nativeKs = 1;
+#endif
+#ifdef WKW120_9X
         state->api->Log("WKW120: native KS group bound\r\n");
+#else
+        WkAvsTrace("WKW120: native KS group bound\r\n");
 #endif
         return ret;
     }
@@ -350,6 +634,7 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
         state->api->Log("WKW120: private AVStream group bound\r\n");
 #else
         DbgPrint("WKW120: private AVStream group bound\n");
+        WkAvsTrace("WKW120: private AVStream group bound\r\n");
 #endif
     }
     return ret;
@@ -399,6 +684,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     WKPB_RESOLVER resolvers[WK120_RESOLVERS];
     unsigned count;
 
+    WkAvsTrace("WKW120: AVStream stub DriverEntry\r\n");
     state = Wk120Alloc(d);
     if (!state) return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -417,12 +703,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     ((VOID (__stdcall *)(PVOID))WkW120SetSystemLookup)((PVOID)MmGetSystemRoutineAddress);
     ((VOID (__stdcall *)(ULONG))WkW120SetOptions)(opted);
     status = ((NTSTATUS (__stdcall *)(void))WkW120Initialize)();
+    WkAvsTraceValue("WKW120: supplement initialization NTSTATUS=0x", status);
     if (!NT_SUCCESS(status)) return status;
 #endif
 
     status = readImage(path, &file, &fileSize);
     zero(&result, sizeof(result));
     if (!NT_SUCCESS(status)) goto failed;
+    WkAvsTrace("WKW120: target image read\r\n");
     imageBytes = WkPbImageSize(file, fileSize);
     if (!imageBytes) goto failed;
     state->image = ExAllocatePoolWithTag(NonPagedPool, imageBytes, WK120_TAG);
@@ -440,6 +728,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
                  resolvers, count, &result) != WKPB_OK) goto failed;
 #endif
     ExFreePool(file); file = NULL;
+    WkAvsTraceValue("WKW120: target image base=0x", (ULONG_PTR)state->image);
+    WkAvsTrace("WKW120: calling AVStream target DriverEntry\r\n");
 
 #ifdef WKW120_TEST
     if (result.EntryRva == Wk120TestEntryRva)
@@ -452,9 +742,21 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!validEntry(result.EntryRva, imageBytes)) goto failed;
     status = ((NTSTATUS (*)(PDRIVER_OBJECT, PUNICODE_STRING))(state->image + result.EntryRva))(d, path);
 #endif
+    WkAvsTraceValue("WKW120: AVStream target DriverEntry NTSTATUS=0x", status);
     if (!NT_SUCCESS(status)) { freeMapping(state); return status; }
 #ifdef WKW120_9X
     state->api->Log("WKW120: AVStream target DriverEntry completed\r\n");
+#endif
+#ifdef WK120_TRACE_NATIVE_PNP
+    if (state->nativeKs) Wk120TraceNativePnp(d, state);
+#endif
+#ifdef WKW120_9X
+    if (state->nativeKs) {
+        typedef NTSTATUS (NTAPI *INSTALL_FILTER)(PDRIVER_OBJECT);
+        INSTALL_FILTER install = (INSTALL_FILTER)state->api->PrivateKs("WkAvsInstallNativeFilter");
+        if (!install || !NT_SUCCESS(install(d)))
+            state->api->Log("WKW120: native KS read filter unavailable\r\n");
+    }
 #endif
 
     /* A NULL unload stays NULL and the mapping is kept. */
@@ -467,6 +769,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 failed:
     DbgPrint("WKW120: load refused module=%s name=%s ordinal=%u status=%d\n",
              result.Module, result.Name, result.Ordinal, result.Status);
+    WkAvsTraceValue("WKW120: load refused binder status=0x", result.Status);
+    if (result.Module[0]) {
+        WkAvsTrace(result.Module);
+        WkAvsTrace("!");
+        WkAvsTrace(result.Name);
+        WkAvsTrace("\r\n");
+    }
 #ifdef WKW120_9X
     state->api->Log("WKW120: AVStream probe load refused\r\n");
     if (result.Module[0]) {

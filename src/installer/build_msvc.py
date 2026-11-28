@@ -2,7 +2,8 @@
 (design record 0028, sections 4.1 to 4.8).
 
     python build_msvc.py [--src DIR] [--out DIR] [--msvc DIR] [--w2kddk DIR]
-                         [--nt4ddk DIR] [--nasm FILE] [--watcom DIR] [GROUP...]
+                         [--nt4ddk DIR] [--nasm FILE] [--watcom DIR]
+                         [--avstream-qualification] [GROUP...]
 
 GROUP is one of:
     nt        WINWDM.SYS, W100.SYS to W130.SYS and the SDK's winwdm.lib
@@ -117,6 +118,7 @@ WHOLE = ['nt', 'class', 'host', 'tests', 'rel1probes', 'selftest', 'vmm', 'wkw12
 BASE_FLAGS = ['-nologo', '-c', '-X', '-W3', '-WX', '-Gz', '-Gy', '-Zp8', '-O1', '-Gs99999', '-GX-', '-Zl',
               '-D_X86_=1', '-Di386=1', '-DSTD_CALL', '-DCONDITION_HANDLING=1', '-DNT_UP=1', '-DNT_INST=0',
               '-DWIN32=100', '-D_NT1X_=100', '-DWINNT=1', '-D_WIN32_WINNT=0x0500']
+AVSTREAM_FIXTURES = ('WK_AVS_QEMU_UHCI', 'WK_AVS_QEMU_WPP', 'WK_AVS_QEMU_MAP98', 'WK_AVS_QEMU_KS_START')
 NO_COMDAT = 'no-comdat'
 O1_NO_COMDAT = ['-Og', '-Os', '-Oy', '-Ob1']
 
@@ -147,6 +149,7 @@ class Build:
         self.watcom = os.path.abspath(args.watcom) if args.watcom else None
         self.keep_going = args.keep_going
         self.stream_lock_trace = args.stream_lock_trace
+        self.avstream_flags = args.avstream_flags
         self.usb_bridge_trace = getattr(args, 'usb_bridge_trace', False)
         self.avstream_trace = args.avstream_trace
         self.failed = []
@@ -898,10 +901,10 @@ class Build:
         # set), so without nt_legacy.h, whose stdcall KeAcquireSpinLock the
         # common set does not have.
         ntddk_fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h')]
-        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt()),
+        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt(self.avstream_flags)),
                 self.cc('W120/wkw120opt', 'kernel/wkw120opt.c', self.nt()),
                 self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
-                self.cc('W120/wkw120tab', 'build/W120/wkw120tab.c', self.nt()),
+                self.cc('W120/wkw120tab', os.path.join(out, 'wkw120tab.c'), self.nt()),
                 self.cc('W120/wdmrtl', 'kernel/wdmrtl.c', self.driver()),
                 self.cc('W120/wdmsvc', 'kernel/wdmsvc.c', self.nt()),
                 self.cc('W120/wdmext', 'kernel/wdmext.c', self.driver()),
@@ -912,12 +915,12 @@ class Build:
                     ['-DWK_W120', '-DUSBD_CreateConfigurationRequestEx=WkW120BuildUsbRequest'])),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
-        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'])
+        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'] + self.avstream_flags)
         objs += [self.cc('W120/' + n, 'kernel/%s.c' % n, avs) for n in
                  ('ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_native') + self.AVSTREAM_SOURCES]
         self.check_compiled()
-        objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
-        objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
+        objs.append(self.asm('W120/wkw120x', os.path.join(out, 'wkw120x.asm')))
+        objs.append(self.asm('W120/wkw120imp', os.path.join(out, 'wkw120imp.asm')))
         objs.append(self.asm_def('W120/wkseh-offset', 'kernel/wkseh.asm', 'WK_SEH_OFFSET_ONLY'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
@@ -1002,6 +1005,7 @@ class Build:
             '__imp__IoDisconnectInterrupt@4',
             '__imp__IoFreeIrp@4',
             '__imp__IoFreeMdl@4',
+            '__imp__IoGetDeviceInterfaces@16',
             '__imp__IoGetDriverObjectExtension@8',
             '__imp__IoGetRelatedDeviceObject@4',
             '__imp__IoInitializeIrp@12',
@@ -1092,7 +1096,7 @@ class Build:
         mkavstream.write_table(ks_table, ks_names)
         ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
         for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
-                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'])):
+                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'] + self.avstream_flags)):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
             objs.append(self.wkw120stub_aliases(suffix != 'l', suffix == 'a'))
@@ -1108,7 +1112,7 @@ class Build:
             self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
 
         probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
-                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X']))
+                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X'] + self.avstream_flags))
         bridge = self.import_lib('W120/wkw120-bridge', 'wkavs9x.sys', ['WkAvs9xApi'])
         self.check_compiled()
         self.link(os.path.join('W120', 'WKW1209.SYS'), [probe] + shared, [bridge] + libs[1:3])
@@ -1385,7 +1389,7 @@ class Build:
             os.path.join(self.src, 'installer', 'mkavstream.py'), 'probe9x',
             os.path.join(self.obj, 'wkavs9x_names.h'), os.path.join(self.out, 'detect')])
         flags = self.driver([NO_COMDAT, '-DWK_AVS_9X', '-I' + self.obj,
-                             '-I' + os.path.join(self.src, 'kernel')])
+                             '-I' + os.path.join(self.src, 'kernel')] + self.avstream_flags)
         names = self.cc('wkw120names', gen, flags)
         core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
         plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)
@@ -1551,6 +1555,8 @@ def main(argv):
     p.add_argument('--nt4ddk', default=os.environ.get('WK_NT4DDK') or tools_kit(['nt4ddk'], 'lib/i386/free/ntoskrnl.lib'))
     p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
+    p.add_argument('--avstream-qualification', action='store_true',
+                   help='enable AVStream QEMU fixtures in a separate --out directory')
     p.add_argument('--stream-lock-trace', action='store_true', help='trace overlapping failed stream probes in WDMHOST.SYS')
     p.add_argument('--usb-bridge-trace', action='store_true', help='trace USB scheduling limitations in WDMHOST.SYS')
     p.add_argument('--avstream-trace', action='store_true', help='trace capture requests, USB transfers and pin teardown in WDMHOST.SYS')
@@ -1564,8 +1570,23 @@ def main(argv):
         args.groups = list(WHOLE)
     if 'info-probe' in args.groups and args.groups != ['info-probe']:
         p.error('run info-probe separately')
+    release_out = os.path.join(args.src, 'build')
+    fixtures = [name for name in AVSTREAM_FIXTURES if os.environ.get(name) == '1']
+    args.avstream_flags = []
+    if args.avstream_qualification:
+        if not args.out or set(args.groups) - {'w120', 'wkw120vxd'}:
+            p.error('--avstream-qualification requires --out and the w120 or wkw120vxd groups')
+        release = os.path.normcase(os.path.realpath(release_out))
+        qualification = os.path.normcase(os.path.realpath(args.out))
+        if (os.path.splitdrive(release)[0] == os.path.splitdrive(qualification)[0] and
+                os.path.commonpath((release, qualification)) in (release, qualification)):
+            p.error('AVStream qualification output must be separate from the release build directory')
+        args.avstream_flags = ['-DWK_AVS_QUALIFICATION', '-DWK_AVS_QEMU_TRACE'] + [
+            '-D' + name for name in fixtures]
+    elif fixtures or os.environ.get('WK_AVS_QEMU_TRACE') == '1':
+        p.error('WK_AVS_QEMU_* flags require --avstream-qualification')
     if args.out is None:
-        args.out = os.path.join(args.src, 'build')
+        args.out = release_out
     need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc, WK_MSVC6 or tools/MSVC600'),
             (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk, WK_W2KDDK or tools/ntddk'),
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
