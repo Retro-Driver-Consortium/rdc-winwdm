@@ -22,6 +22,7 @@
 #define WK_ADD_FETCH(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
 #define WH_MAX_PDOS 64
 #define WH_TAG_PDO 0x4f44504bUL
+#define FILE_READ_DATA 0x0001
 #define FILE_DEVICE_BUS_EXTENDER 0x2a
 #define PNPBus ((INTERFACE_TYPE)15)
 #define WH_NODE_STARTED 1
@@ -55,6 +56,10 @@ struct WH_NODE {
 };
 extern PDRIVER_OBJECT WhHostDriver, WhBusDriver;
 extern WH_DRIVER *WhDrivers;
+NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access,
+                                  PFILE_OBJECT *file, PDEVICE_OBJECT *device);
+void WhUsbBridgeInit(void);
+NTSTATUS WhUsbBridgeStart(void);
 ULONG WhWcsLen(PCWSTR string);
 ULONG multiBytes(PCWSTR multi);
 void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity);

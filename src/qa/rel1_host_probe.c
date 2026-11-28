@@ -72,7 +72,11 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 #else
     {
         volatile const KUSER_SHARED_DATA *shared = SharedUserData;
-        DbgPrint("WKSHARE: NT %lu.%lu\n", shared->NtMajorVersion, shared->NtMinorVersion);
+        ULONG major = 0, minor = 0;
+        PsGetVersion(&major, &minor, NULL, NULL);
+        /* On NT 3.x the later layout offsets are only raw readings. */
+        DbgPrint("WKSHARE: shared %lu.%lu, PsGetVersion %lu.%lu\n",
+                 shared->NtMajorVersion, shared->NtMinorVersion, major, minor);
     }
 #endif
     return STATUS_SUCCESS;

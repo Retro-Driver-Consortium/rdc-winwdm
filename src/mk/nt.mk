@@ -91,6 +91,11 @@ CHECK_TESTS += build/hfsdpure_test
 build/hfsdpure_test: qa/hfsdpure_test.c host/hfsdpure.h qa/vmm_hio_host/ntddk.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
+# The hosted probe for roadmap question 20.
+CHECK_TESTS += build/rel1_share_test
+build/rel1_share_test: qa/rel1_share_test.c qa/rel1_host_probe.c qa/stream_kern_host/ntddk.h | build
+	$(CC) -Iqa/stream_kern_host -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
 CHECK_TESTS += build/usb_bridge_test
 build/usb_bridge_test: qa/usb_bridge_test.c host/husb.c host/husb_urb.c host/hpnp_pdo.c host/husb_bridge.h host/hiso.h \
     qa/avstream_kern.c qa/stream_kern.c qa/stream_kern_host/ntddk.h qa/stream_kern_host/kern.h \
