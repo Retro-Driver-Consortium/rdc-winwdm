@@ -317,7 +317,31 @@ suite passed 1,538 checks with the trace enabled and the same count
 in the ordinary build. The checks exercise hosted child creation
 through a model of CONFIGMG.
 
-Guest reading owed on a clean OSR2 base with the default empty IDE
-CD-ROM present. Retain the debug console, COM1 and screens to
-locate the gap between the request, enumeration callback,
-Create_DevNode and IOS attachment.
+A single traced QEMU xHCI reading on a clean OSR2 base with the
+default IDE CD-ROM reached the root hub's CONFIG_ENUMERATE at
+run-debugcon.log:56 and created the USB storage function at lines
+58-60. The storage stack started at line 150 and reported its disk
+PDO at lines 159-166. The enumerator registration and request at
+lines 167-169 succeeded on the storage function's devnode. No
+CONFIG_ENUMERATE for that handle appears after submission. The
+fault control created the disk at line 465. The storage function's
+device-driver registration returned at line 826. Both functions
+loaded from the same software key. The configuration handler
+supplied to registration queues the initial start. The missing
+return line in the traced leg leaves CONFIGMG's native state and
+its reason for omitting delivery unknown.
+
+Record 0056 retries native child publication at appy time while a
+child still lacks its handle. The host PnP lifecycle suite passed
+1,541 checks in both builds. Its added cases deliver an accepted request at appy
+time, deliver the original asynchronously while the retry is
+queued, and leave all requests accepted without publication to
+check the retry bound. The prior implementation fails all three
+added cases. The full host check ran 105 binaries and 27 scripted
+self-tests. The driver build and its 53 image import checks
+passed. The diagnostic callback strings are present in the trace
+image and absent from the shipping image.
+
+The Windows 95 OSR2 guest reading of the updated shipping image
+is owed. Read the disk devnode, the IOS attachment and drive, both
+compares and pull and replug on one boot.

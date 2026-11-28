@@ -73,6 +73,7 @@ typedef struct _WK_NODE {
     BOOLEAN AudioRemoving;
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     BOOLEAN NativeRemoveOwed;          /* WDM stack gone, CONFIGMG still owns the handle */
+    BOOLEAN NativeEnumIfPending;      /* retry only while a child lacks its handle */
     UCHAR NativeEnumAttempts;
     ULONG NativeRetryAt;
     PIRP HeldRemove;                   /* the owed removal's REMOVE_DEVICE, taken before it is served */
@@ -151,6 +152,7 @@ enum { NATIVE_APPY_REF, GATE_APPY_REF };
 static volatile BOOLEAN gateRemoving;
 static BOOLEAN nativeWorkDue;           /* owned by the PnP thread */
 #define NATIVE_ATTEMPTS 3
+#define NATIVE_ENUM_RETRY_MS 20
 
 static BOOLEAN within(const WK_NODE *node, const WK_NODE *top);
 
@@ -1199,6 +1201,7 @@ static VOID oweNativeEnum(WK_NODE *node)
 {
     if (!node || node->State == NODE_REMOVED || !node->Devnode) return;
     node->NativeEnumAttempts = NATIVE_ATTEMPTS;
+    node->NativeEnumIfPending = FALSE;
     node->NativeRetryAt = 0;
     nativeWorkDue = TRUE;
 }
@@ -1209,6 +1212,20 @@ static BOOLEAN nativeDescendantOwed(const WK_NODE *node)
     /* Newest first, so all descendants precede their parent. */
     for (child = nodes; child != node; child = child->Next)
         if (child->NativeRemoveOwed && within(child, node)) return TRUE;
+    return FALSE;
+}
+
+static BOOLEAN canPublishChild(const WK_NODE *child, const WK_NODE *parent)
+{
+    return child->Parent == parent && child->State != NODE_REMOVED &&
+        !child->Devnode && child->DeviceId[0];
+}
+
+static BOOLEAN childPublicationPending(const WK_NODE *parent)
+{
+    const WK_NODE *child;
+    for (child = nodes; child != parent; child = child->Next)
+        if (canPublishChild(child, parent)) return TRUE;
     return FALSE;
 }
 
@@ -1226,9 +1243,18 @@ static BOOLEAN serveNativePnp(VOID)
         if (nativePnp.Reenumerate) {
             /* This completion is served before a queued restart. A stop
              * that prevented delivery must preserve the attempts. */
-            if (node->State == NODE_STARTED && node->NativeEnumAttempts) {
+            if (node->State == NODE_STARTED && node->NativeEnumAttempts &&
+                !nativeDescendantOwed(node)) {
+                if (result == WK_CR_SUCCESS && childPublicationPending(node)) {
+                    /* An accepted submission can still leave the child unpublished. */
+                    node->NativeEnumIfPending = TRUE;
+                    retired = FALSE;
+                }
                 if (retired) node->NativeEnumAttempts = 0;
-                else if (--node->NativeEnumAttempts) node->NativeRetryAt = WkPlatMilliseconds() + 20;
+                else if (--node->NativeEnumAttempts)
+                    node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
+                else if (result == WK_CR_SUCCESS)
+                    plog("%s: child devnode publication still pending", node->DeviceId);
                 else plog("%s: reenumeration abandoned, CONFIGRET %lx", node->DeviceId, result);
             }
         } else if (retired || !node->Devnode) {
@@ -1253,6 +1279,10 @@ static BOOLEAN serveNativePnp(VOID)
     for (node = nodes; node; node = node->Next) {
         if (!node->NativeRemoveOwed &&
             (!node->NativeEnumAttempts || node->State != NODE_STARTED)) continue;
+        if (!node->NativeRemoveOwed && node->NativeEnumIfPending && !childPublicationPending(node)) {
+            node->NativeEnumAttempts = 0;
+            continue;
+        }
         nativeWorkDue = TRUE;
         if (node->NativeRetryAt && (LONG)(now - node->NativeRetryAt) < 0) continue;
         if (nativeDescendantOwed(node)) continue;
@@ -1450,8 +1480,14 @@ static VOID relations(WK_NODE *node)
     }
     if (!shutdownBegun && changed && node->Devnode) {
         if (removed && WkTree->CallAtAppyTime) oweNativeEnum(node);
-        else if (!WkTree->CallAtAppyTime || !node->NativeEnumAttempts ||
-            !nativeDescendantOwed(node)) reenumerateNode(node);
+        else if (!WkTree->CallAtAppyTime || !node->NativeEnumAttempts || !nativeDescendantOwed(node)) {
+            reenumerateNode(node);
+            if (WkTree->CallAtAppyTime && !node->NativeEnumAttempts && childPublicationPending(node)) {
+                oweNativeEnum(node);
+                node->NativeEnumIfPending = TRUE;
+                node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
+            }
+        }
     }
 }
 
@@ -2372,7 +2408,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
         WK_DEVNODE devnode = 0;
         WK_CONFIGRET r;
         char ids[400];
-        if (node->Parent != owner || node->State == NODE_REMOVED || node->Devnode || !node->DeviceId[0]) continue;
+        if (!canPublishChild(node, owner)) continue;
 #ifdef WK_CM_TRACE
         plog("%s: Create_DevNode enter parent %lx", node->DeviceId, parent);
 #endif
@@ -3310,7 +3346,11 @@ static WK_CONFIGRET runNativePnp(VOID)
     if (result != WK_CR_SUCCESS) return result;
     id[sizeof(id) - 1] = 0;
     if (!same(id, node->DeviceId)) return WK_CR_INVALID_DEVNODE;
-    if (nativePnp.Reenumerate) return reenumerateNode(node);
+    if (nativePnp.Reenumerate) {
+        if (nativeDescendantOwed(node)) return WK_CR_FAILURE;
+        if (node->NativeEnumIfPending && !childPublicationPending(node)) return WK_CR_SUCCESS;
+        return reenumerateNode(node);
+    }
     return WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);
 }
 

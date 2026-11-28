@@ -594,12 +594,15 @@ WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler
     dn(devnode)->Enumerator = handler;
     return WK_CR_SUCCESS;
 }
+static WK_DEVNODE heldEnum;
+static int enumAtAppy;
 static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumeration calls inline */
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
     (void)flags;
     ++reenumerations;
-    if (dn(devnode)->Enumerator) dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
+    if (dn(devnode)->Enumerator && (devnode != heldEnum || (inAppy && enumAtAppy)))
+        dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
     if (crossRoot && crossRoot != devnode) {
         DEVNODE_ *d = dn(crossRoot);
         d->Handler(WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE, crossRoot, d->Ref, 0);
@@ -1917,6 +1920,64 @@ static void inChild(void (*scenario)(void), const char *name)
     }
 }
 
+static WK_DEVNODE publishingParent;
+static PDEVICE_OBJECT publishingFdo;
+
+static void startPublication(void)
+{
+    heldEnum = publishingParent;
+    ext(publishingFdo)->Grow = 1;
+    CHECK(makeChild(publishingFdo) != NULL);
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    drain();
+    CHECK(dn(publishingParent)->Enumerator && !childOf(publishingParent) && !appyCount);
+}
+
+static void publicationAtAppy(void)
+{
+    int calls = reenumerations;
+    enumAtAppy = 1;
+    startPublication();
+    CHECK(reenumerations == calls + 1);
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    drain();
+    CHECK(reenumerations == calls + 1);
+    clockMs += 40;
+    drain();
+    CHECK(reenumerations == calls + 2 && childOf(publishingParent) && !appyCount);
+    clockMs += 40;
+    drain();
+    CHECK(reenumerations == calls + 2);
+}
+
+static void publicationBeforeAppy(void)
+{
+    int calls = reenumerations;
+    startPublication();
+    clockMs += 40;
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && reenumerations == calls + 1);
+    /* The original asynchronous request arrives while the retry is queued. */
+    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, publishingParent,
+        publishingParent, 0) == WK_CR_SUCCESS);
+    deliverAppy();
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == calls + 1 && !appyCount);
+}
+
+static void publicationNeverDelivered(void)
+{
+    int i, calls = reenumerations;
+    startPublication();
+    for (i = 0; i < 5; ++i) {
+        clockMs += 40;
+        drain();
+    }
+    CHECK(reenumerations == calls + 4 && !childOf(publishingParent) && !appyCount);
+    CHECK(strstr(debugText, "child devnode publication still pending") != NULL);
+}
+
 static WK_DEVNODE sP, sQ, sR, sS, sA, sT;
 static PDEVICE_OBJECT fP[3], fQ[3], fR[3], fS[3], fA[3], fT[3];
 
@@ -3086,6 +3147,12 @@ int main(void)
     childFdoA = fdos[1];
     CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
+
+    publishingParent = childA;
+    publishingFdo = childFdoA;
+    inChild(publicationAtAppy, "with a child published by an appy retry");
+    inChild(publicationBeforeAppy, "with publication before a queued appy retry");
+    inChild(publicationNeverDelivered, "with child publication still pending after bounded retries");
 
     /* A vetoed stop: CONFIGMG hears the veto, the stack is told to cancel
      * and keeps running. */

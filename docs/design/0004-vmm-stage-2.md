@@ -197,8 +197,9 @@ native worker applies the same descendant gate when it selects the
 combined request. The gate covers descendants at any depth and applies
 regardless of the new child's ID. An outstanding request is required:
 CONFIG_REMOVE can clear the last removal debt without creating a
-reenumeration request. Other additions are enumerated as usual, including
-initial enumeration and the in-process tree.
+reenumeration request. Other additions make their first request in the relations pass, including
+initial enumeration and the in-process tree. On the native tree an
+unpublished child can then use the appy slot under record 0056.
 A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
 Only a started node is eligible for submission, and the callback checks
 the node's state, handle and device ID again. If a stop precedes delivery,
