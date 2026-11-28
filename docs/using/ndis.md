@@ -2,25 +2,26 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. What the optional NDIS layer installs on Windows 95 and Windows NT 3.1 to 4.0, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
+The wording is a draft for the maintainers. What the optional NDIS layer installs, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
 ## Which NDIS 5 drivers it takes
 
-`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.0, and an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged, if the driver asks for that, and that the computer runs on mains power: it is told so on a portable computer running on its battery too, so a driver that saves power on battery does not save it here. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
+`WKNDIS.SYS` takes drivers written for NDIS 5.0, the level of Windows 2000, and drivers for Windows XP that register as NDIS 5.1, so long as they use no service of NDIS 5.1 beyond those of 5.0. A driver that asks is told that NDIS is version 5.1 by default, or 5.0 when a 5.0 ceiling is configured. On either setting, an NDIS 5.1 driver is told, as on Windows XP, when its adapter is unplugged, if the driver asks for that, and that the computer runs on mains power: it is told so on a portable computer running on its battery too, so a driver that saves power on battery does not save it here. A driver that needs a service `WKNDIS.SYS` lacks does not start, and the name it lacks is logged. Drivers for NDIS 6, those for Windows Vista and later, do not run.
 
 ## Installing it
 
-Setup offers the NDIS layer on its components page, not selected by default. Tick it to install it; WDM is installed either way. `DESKTOP\SETUP.EXE /S /NDIS` installs it without the pages. It cannot be added later: remove the kit and install it again with the box ticked.
+The NDIS layer starts unticked on the components page where it is offered. On Windows 95 and NT 3.1 to 4.0, Setup installs the base WINWDM driver in either case. Windows 98, Me and 2000 already supply WDM, and their defaults install no WINWDM components. Tick the NDIS box or run `DESKTOP\SETUP.EXE /S /NDIS` to install the network component where it is offered. To add it to an existing kit, remove the kit and install it again with the box ticked.
 
 | System | What Setup puts where |
 |---|---|
 | Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
 | Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
+| Windows 98 First Edition (DESKTOP) | The system supplies NDIS 4.1. Setup disables the NDIS layer pending a First Edition provider. |
 | Windows 98 Second Edition and Me (`DESKTOP\SETUP.EXE`) | The shared 5.1 supplement and the routed stub in the Windows `SYSTEM\WKN51` folder: `WKN51.VXD`, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and the detectors |
 | Windows 2000 (`DESKTOP\SETUP.EXE`) | `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers` for per-service adoption |
-| Windows 98 First Edition and Windows XP or later | No NDIS supplement |
+| Windows XP or later | No NDIS supplement |
 
 On NT, Setup does not install the NDIS layer if a `WKNDIS.SYS` is already in `System32\Drivers`: it says so, and that file is left as it is. Delete it by hand if it is left from an earlier kit, then run Setup again.
 
@@ -52,6 +53,12 @@ Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentContr
 
 The Windows 95 adapter has no values of its own to set. WINWDM writes one value into the adapter's driver key (`HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Net\` and the adapter's four-digit number) each time the adapter appears, once its driver is installed: `WkNdisAddress` (REG_SZ), the adapter's permanent hardware address in twelve hexadecimal digits, by which `WKNDIS95.SYS` finds the hosted adapter it stands for. Leave it; it is written again each time. With one hosted adapter the value is not needed; with two, an adapter installed while the system runs starts after the next restart.
 
+## Choosing the reported NDIS level
+
+On Windows 95 and NT 3.1 to 4.0, the optional WKNDIS host defaults to NDIS 5.1. Select 5.0 on the Reported levels page or pass `/S /NDIS /NDISLEVEL=5.0` to cap what it reports and accepts. Tick the layer only if the newer adapter driver you plan to install needs it. See [Installing WINWDM](install.md) and [manual limits](maximum-level.md).
+
+On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. Until NDIS 5.1 support is complete, Setup disables 5.1 reporting. On Windows 98 First Edition, NDIS 5.0 is disabled pending readings and NDIS 5.1 is unavailable.
+
 ## Limiting the NDIS version reported
 
 The NDIS layer reports NDIS 5.1 to the NDIS 5 drivers it hosts, and takes the characteristics of a driver that registers 5.0 or 5.1. A setting, `NdisMaxLevel`, can only lower what it reports and takes, for a driver that misbehaves at the newer version: with 5.0 set, the layer reports 5.0 and a driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION`, so that a driver that tries 5.0 next runs as on Windows 2000. The values are 5.0 and 5.1; nothing is below 5.0, since the layer hosts NDIS 5 drivers, and a value above what the layer supports, or that is no NDIS version, is ignored and logged. The value is `NdisMaxLevel` (REG_DWORD, 0x500 or 0x501; `HOSTCTL maxlevel ndis 5.0` writes it) in `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST` on Windows NT, and the line `NdisMaxLevel=5.0` of the `[WINWDM]` section of `SYSTEM.INI` on Windows 95. It is read when the system starts. `docs/using/maximum-level.md` describes it, with the one for the WDM level. It does not change the version of the system's own NDIS that each adapter is presented to (NDIS 3.0 or 4.0).
@@ -68,7 +75,7 @@ Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a dri
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
 - `WkNdis51Image` (REG_SZ) in the service's `Parameters` subkey: the file name of the driver's own `.SYS` in `System32\Drivers`, as its INF installed it, for example `rtwlanu.sys`; a name with no folder.
 
-A routed driver reports NDIS 5.0 by default. To select 5.1, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
+A routed driver reports NDIS 5.0 by default. Setup keeps its 5.1 choice disabled. To select 5.1 manually, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
 
 Restart Windows. To undo adoption and reset the version, run
 `HOSTCTL ndis51 version SERVICE 0` before

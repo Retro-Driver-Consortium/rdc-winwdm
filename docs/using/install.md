@@ -12,17 +12,30 @@ There is no installation disk. The kit comes from a release archive or from a bu
 | --- | --- | --- |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
-| Windows 95, 98 FE or NT 4.0 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
+| Windows 95, 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
-Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page. Setup installs one target-specific kernel image under the standard driver filename. Version 6.0 is the default. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. WINWDM Info queries the active kernel to display the selection.
+DESKTOP and NT3 Setup show the system's native levels and mark the fully supported defaults.
 
-On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which runs NDIS 5 network drivers beside the system's own NDIS. It is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter in the system's network settings from the kit's `NDIS` folder, as [docs/using/ndis.md](ndis.md) describes.
+| System | WDM choices | NDIS choices |
+| --- | --- | --- |
+| Windows 95 retail and OSR2 | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
+| NT 3.1, 3.50, 3.51 and 4.0 | 1.00, 1.05, 1.10 (default); 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
+| Windows 98 First Edition | Native 1.00 (default) | Native 4.1; 5.0 pending a First Edition provider and readings; 5.1 unavailable |
+| Windows 98 Second Edition | Native 1.00 (default) | Native 5.0 (default); 5.1 reporting unavailable |
+| Windows Me | Native 1.05 (default) | Native 5.0 (default); 5.1 reporting unavailable |
+| Windows 2000 | Native 1.10 (default); approximate 1.20 for adopted drivers | Native 5.0 (default); 5.1 reporting unavailable |
 
-On Windows NT, `DESKTOP\SETUP.EXE` also installs the WDM driver host, so that a package that needs the `WDMHOST` service (as rdc-usb-windows does) can install over the kit: it copies `WDMHOST.SYS` into `System32\Drivers` and registers the `WDMHOST` service. A `WDMHOST` service that is already there is left as it was found; a service the kit made is removed with the kit.
+Native defaults need no WINWDM components. The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. For hosted adapters on 95 and NT 3.x/4.0, use the kit's `NDIS` folder when Windows asks for the adapter driver. On 98 SE, Me and 2000 the optional WKN51 supplement adds limited support for 5.1-era drivers while retaining the 5.0 report. See [NDIS](ndis.md).
 
-The 1.x images use two devices with 64-byte extensions for the startup diagnostic and size probe IRPs to the attached stack. The 6.0 image exercises seven devices, a 5,000-byte extension and at least 12 IRP locations. The enhanced-mode 1.x builds reserve four data pages at startup. The 6.0 build reserves sixteen. All can grow the resident pool when the interrupt level permits. Each label identifies the chosen WINWDM target. Availability of individual DDIs and external driver support still depend on the implemented services.
+Both installers accept `/S`, `/WDM=version`, `/NDISLEVEL=version`, `/NDIS` and, on legacy hosts, `/WDM120`. Use `1.00` (or `1.0`), `1.05`, `1.10` or `1.20` for WDM and `5.0` or `5.1` for NDIS where offered. `/WDM120` enables the approximate choices on 95 and NT 3.x/4.0. Pair it with the desired `/WDM=version`; omitting that switch keeps the fully supported default. A level switch for NDIS requires the optional component. Select it with `/NDIS` or, on Windows 2000, `/NDIS51=SERVICE`. Invalid, repeated or unavailable level switches exit with code 2 before installing files, including requests for WDM 1.30 or 6.0.
 
-The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2.
+For example, `SETUP.EXE /S /WDM120 /WDM=1.10 /NDIS /NDISLEVEL=5.0` selects those ceilings on Windows 95. On Windows 2000, use `SETUP.EXE /S /WDM=1.20` to stage WKW120, then adopt the driver as described below. `/NDIS51=SERVICE` selects the separate WKN51 supplement and asks HOSTCTL to adopt that installed adapter service on Windows 2000.
+
+DESKTOP installs and registers WDMHOST on NT 4.0. NT3 stages its choices for `HOSTCTL install` or `HOSTCTL host register` to apply when creating WDMHOST. A host registered earlier keeps its settings. See [maximum-level.md](maximum-level.md) for manual configuration.
+
+WINWDM Info shows the installed diagnostic image target. The maximum settings apply to levels reported by the hosting components.
+
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2 (maintainers; roadmap question 304).
 
 Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
 
@@ -36,19 +49,13 @@ The registration is demand-start. A driver without an unload entry can require a
 
 The wording of this section and of the option is a draft for the maintainers (design record 0040, section 5.2).
 
-`NT3\SETUP.EXE`, as a check box on its components page, and `DESKTOP\SETUP.EXE` on Windows NT 4.0, as a component, offer **Report WDM 1.20 (approximate)**. It is off by default. Setup says of it: "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
-
-Ticked, setup keeps the choice in the kit's own settings, the REG_DWORD `WdmApproximate` = 1 of `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`, and removing the kit removes it. Setup does not install the driver host; `HOSTCTL install`, when it creates the `WDMHOST` service, copies the choice into the host's key, where the host reads it ([wdmhost-keys.md](wdmhost-keys.md)). A host installed before the choice was made keeps its own value. Afterwards `HOSTCTL wdm120 on` and `HOSTCTL wdm120 off` set and remove the host's value, and `HOSTCTL wdm120` shows it and what the running host made of it; a change takes effect at the host's next start.
-
-The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping`, as approximations: no address range is reserved, so a mapping is made only when the driver maps, at another address than the one `MmAllocateMappingAddress` gave, and it can fail for want of address space, which a real reservation rules out; only cached mappings are made. Without the option a driver that imports one of them is not loaded. The names the host supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
-
-With the option in force the host reports WDM 1.20: every name the host supplies is exact or covered by the option. How it combines with the maximum reported level is in [maximum-level.md](maximum-level.md).
+Enable the approximate option on the NT3 Components page or the DESKTOP Reported levels page, then select WDM 1.20. Reserved mappings can fail and some other services are limited. DESKTOP writes the opt-in to the new WDMHOST service. NT3 stages it with the ceilings for HOSTCTL to apply when creating the service. Use `HOSTCTL wdm120 on` or `HOSTCTL wdm120 off` to change it later.
 
 ## The approximate WDM option on Windows 95
 
 The wording of this section and of the option is a draft for the maintainers (design record 0042, section 3.6).
 
-`DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on Windows 95 as on Windows NT 4.0, off by default. Setup says of it: "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
+Enable approximate WDM on the **Reported levels** page to choose WDM 1.05, 1.10 or 1.20.
 
 Ticked, setup writes the line `WdmApproximate=1` into the `[WINWDM]` section of `SYSTEM.INI`, beside `WdmMaxLevel`, and records `WdmApproximate` = 1 in the kit's own settings, the REG_DWORD of `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. Removing the kit takes the `SYSTEM.INI` entry out when that key records it, then removes the key. `WINWDM.386` reads the line when Windows starts; a change takes effect at the next start. Afterwards the line is edited by hand in `SYSTEM.INI` (there is no `HOSTCTL` on Windows 95).
 
@@ -58,7 +65,7 @@ The option supplies three names that Windows 95 does not have as approximations:
 
 The wording of this section and of the option is a draft for the maintainers (design record 0042, section 4.7).
 
-Windows 98, 98 Second Edition and Millennium Edition have a WDM of their own. `DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on them too, off by default. Setup says of it: "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On this system the WDM 1.20 services it lacks are added, and some of them are approximations that do less than Windows XP does. Leave this off unless a driver needs WDM 1.20."
+DESKTOP greys out WDM 1.20 on Windows 98 First Edition, Second Edition and Me pending questions 502 and 503. The supplement details below describe the opt-in when offered.
 
 Ticked, setup installs the WDM 1.20 supplement beside the system's own WDM (design records 0039, 0041 and 0042): `WKW120.VXD`, `WKW120.SYS`, the numbered detector images starting at `WKD00001.SYS`, the `WKDUSBD.SYS` class-library detector, and the staged `WKW1209.SYS` devnode probe, all in `SYSTEM\WKW120` under the Windows folder, the VxD loaded at every start from a key of its own, `StaticVxD` of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WKW120`. It records that it placed them, the REG_DWORD `Wdm120Supplement` = 1, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. A supplement already there (the folder or the VxD's key) is left as found, and the option is not set. Removing the kit takes back the supplement it placed: the VxD's key at once, the files at the next start, since the VxD is loaded until then. Setup leaves each devnode on its current loader.
 
@@ -70,7 +77,7 @@ Afterwards the choice is changed with the registry editor: set the REG_DWORD `Wd
 
 The wording of this section and of the option is a draft for the maintainers (design record 0042, section 4.7; design record 0039, section 3.2; design record 0050, section 4).
 
-`DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on Windows 2000 too, off by default, with the text of Windows 98 and Me above. Ticked, setup places the WDM 1.20 supplement `WKW120.SYS` and its loader stubs `WKW120L.SYS`, `WKW120U.SYS` and `WKW120A.SYS` in `System32\Drivers`, never over a file of those names already there (such a file is left as found, and the option is not set), records that it placed them, the REG_DWORD `Wdm120Supplement` = 2, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`.
+`DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on Windows 2000 too, off by default, with a warning about limited functions. When selected, Setup places the WDM 1.20 supplement `WKW120.SYS` and its loader stubs `WKW120L.SYS`, `WKW120U.SYS` and `WKW120A.SYS` in `System32\Drivers`, never over a file of those names already there (such a file is left as found, and the option is not set), records that it placed them, the REG_DWORD `Wdm120Supplement` = 2, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`.
 
 Windows 2000 keeps its own WDM for every driver; only a driver you adopt is loaded through a stub, which binds the names the system lacks to the supplement's. After installing such a driver, adopt it by its service name:
 

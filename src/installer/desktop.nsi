@@ -1,17 +1,19 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 Unicode false
+SetCompressor zlib
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "WinVer.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
 !include "winmm95.nsh"
-Var Target
-Var TargetBox
-; The section's description, chosen by the system in Wdm120Option: the
-; description macro expands to an If of its own and cannot sit in one.
-Var Wdm120Text
+!include "setup_levels.nsh"
+Var NativeAddon
+Var NativeAddonInstalled
+Var WdmIniWritten
+Var ApproximateIniWritten
+Var NdisIniWritten
 ; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
 ; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS, in
@@ -29,10 +31,12 @@ Var Wdm120Held
 ; Told when setup cannot take its mark away.
 !define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 Var HostMade
+Var KitServiceAttempted
 !include "Sections.nsh"
 !ifdef WITH_NDIS
 Var NdisStarted
 Var NdisHostWritten
+Var NdisCapWritten
 !ifdef WITH_WPA
 Var WpaDescription
 Var WpaFound
@@ -40,7 +44,6 @@ Var WpaFolder
 !endif
 Var Ndis51VxdWritten
 Var Ndis51Written
-Var Ndis51Service
 Var Ndis51Installed
 Var Ndis51Kept
 !endif
@@ -48,33 +51,18 @@ Name "WINWDM"
 OutFile "../build/DESKTOP/SETUP.EXE"
 InstallDir "$WINDIR\WINWDM"
 RequestExecutionLevel admin
-SetCompressor zlib
 !define MUI_ICON "../resources/kit.ico"
 !define MUI_UNICON "../resources/remove.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_WELCOMEPAGE_TITLE "WINWDM"
-!define MUI_WELCOMEPAGE_TEXT "Install the WDM software driver with bitmap, filter and cancel-safe queue support.$\r$\n$\r$\nOpen WINWDM Info from the desktop. Use Add/Remove Programs to remove the kit."
+!define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers and network adapters on this computer."
 !insertmacro MUI_PAGE_WELCOME
-; The NDIS layer is offered only in a build made with /DWITH_NDIS, once its
-; images are in the build. The approximate WDM choice is built always and
-; offered on Windows 95, 98, Me, NT 4.0 and 2000. The page's top text has room for a few lines, so the
-; option's full text is its description, shown when it is pointed at. The
-; option's texts are drafts for the maintainers (record 0040, 5.2).
-!ifdef WITH_NDIS
-!ifdef WITH_WPA
-; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it for hosted adapters on Windows 95 and NT 4.0, or for the NDIS 5.1 supplement on Windows 98 Second Edition, Me and 2000. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
-!else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it for hosted adapters on Windows 95 and NT 4.0, or for the NDIS 5.1 supplement on Windows 98 Second Edition, Me and 2000. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
-!endif
-!else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default: point to it to read what it does."
-!endif
+!define MUI_COMPONENTSPAGE_TEXT_TOP "The NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "Open WINWDM Info from the desktop to check the driver. Windows 95 and 98 need a restart to load the VxD."
+!define MUI_FINISHPAGE_TEXT "If Setup installed components, restart Windows when prompted."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -89,58 +77,32 @@ Page custom TargetPage TargetLeave
 ; 0039, section 5, step 6).
 !define N51VXD "System\CurrentControlSet\Services\VxD\WKN51"
 !define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
+!define HOSTKEY "System\CurrentControlSet\Services\WDMHOST"
 Function .onInit
-  StrCpy $Target "6.0"
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/WDM=" $1
-  IfErrors done
-  StrCmp $1 "1.00" valid
-  StrCmp $1 "1.05" valid
-  StrCmp $1 "1.10" valid
-  StrCmp $1 "1.20" valid
-  StrCmp $1 "1.30" valid
-  StrCmp $1 "6.0" valid
-  MessageBox MB_ICONSTOP|MB_OK "Unknown WDM version. Choose 1.00, 1.05, 1.10, 1.20, 1.30 or 6.0." /SD IDOK
-  SetErrorLevel 2
-  Abort
-  valid:
-    StrCpy $Target $1
-  done:
-  Call Wdm120Option
-!ifdef WITH_NDIS
-  Call NdisOption
+  Call DetectLevelSystem
+  Call ReadLevelSwitches
+  StrCpy $Target $DefaultWdm
+  StrCpy $NdisLevel $DefaultNdis
+  StrCmp $WdmRequested "" +2
+    StrCpy $Target $WdmRequested
+  StrCmp $NdisRequested "" +2
+    StrCpy $NdisLevel $NdisRequested
+  ${If} $Approximate == 1
+  ${AndIf} $NativeWdm != ""
+    Call InvalidLevels
+  ${EndIf}
+  Call ResolveLevels
+  StrCmp $WdmValue "" 0 +2
+    Call InvalidLevels
+  ${If} $NdisRequested != ""
+  ${AndIf} $NdisValue == ""
+    Call InvalidLevels
+  ${EndIf}
+  Call ConfigureLevelComponents
 !ifdef WITH_WPA
   Call WpaOption
   Call WpaDetect
 !endif
-!endif
-FunctionEnd
-
-Function TargetPage
-  !insertmacro MUI_HEADER_TEXT "WDM version" "Choose the WDM target for this computer."
-  nsDialogs::Create 1018
-  Pop $0
-  StrCmp $0 error 0 +2
-    Abort
-  ${NSD_CreateLabel} 0 5u 100% 11u "WDM target version"
-  Pop $0
-  ${NSD_CreateDropList} 0 19u 65% 90u ""
-  Pop $TargetBox
-  ${NSD_CB_AddString} $TargetBox "1.00"
-  ${NSD_CB_AddString} $TargetBox "1.05"
-  ${NSD_CB_AddString} $TargetBox "1.10"
-  ${NSD_CB_AddString} $TargetBox "1.20"
-  ${NSD_CB_AddString} $TargetBox "1.30"
-  ${NSD_CB_AddString} $TargetBox "6.0"
-  ${NSD_CB_SelectString} $TargetBox $Target
-  ${NSD_CreateLabel} 0 44u 100% 32u "The 1.x targets use smaller startup checks. Open WINWDM Info after installation to see the active target."
-  Pop $0
-  nsDialogs::Show
-FunctionEnd
-
-Function TargetLeave
-  ${NSD_GetText} $TargetBox $Target
 FunctionEnd
 
 !macro TargetDriver dir extension
@@ -150,17 +112,17 @@ FunctionEnd
     File /oname=WINWDM.${extension} "../build/${dir}/W105.${extension}"
   ${ElseIf} $Target == "1.10"
     File /oname=WINWDM.${extension} "../build/${dir}/W110.${extension}"
-  ${ElseIf} $Target == "1.20"
-    File /oname=WINWDM.${extension} "../build/${dir}/W120.${extension}"
-  ${ElseIf} $Target == "1.30"
-    File /oname=WINWDM.${extension} "../build/${dir}/W130.${extension}"
   ${Else}
-    File /oname=WINWDM.${extension} "../build/${dir}/WINWDM.${extension}"
+    File /oname=WINWDM.${extension} "../build/${dir}/W120.${extension}"
   ${EndIf}
 !macroend
 
-Section "WDM software driver and WINWDM Info"
-  SectionIn RO
+Section "-WINWDM base"
+  Call PlanNativeAddon
+  ${If} $NativeWdm != ""
+  ${AndIf} $NativeAddon != 1
+    Return
+  ${EndIf}
   StrCpy $INSTDIR "$WINDIR\WINWDM"
   ReadRegStr $0 HKLM "${ARP}" "UninstallString"
   StrCmp $0 "" +2
@@ -175,8 +137,15 @@ Section "WDM software driver and WINWDM Info"
   ClearErrors
   SetOutPath "$INSTDIR"
   ClearErrors
-  File "../build/NT3/INFO.EXE"
-  ${If} ${IsNT}
+  ${If} $NativeWdm != ""
+    ${If} ${IsWin2000}
+      SetOutPath "$INSTDIR\HOST"
+      File "../build/HOSTCTL.EXE"
+      SetOutPath "$INSTDIR"
+      IfErrors failed
+    ${EndIf}
+  ${ElseIf} ${IsNT}
+    File "../build/NT3/INFO.EXE"
     !insertmacro TargetDriver NT3 SYS
     File "../build/NT3/NTSVC.EXE"
     IfErrors failed
@@ -210,11 +179,24 @@ Section "WDM software driver and WINWDM Info"
     WriteRegStr HKLM "${ARP}" "HostService" "1"
     IfErrors rollback
   host_service_kept:
+    ${If} $HostMade == "1"
+      WriteRegDWORD HKLM "${HOSTKEY}" "WdmMaxLevel" $WdmValue
+      IfErrors rollback
+      ${If} $Approximate == 1
+        WriteRegDWORD HKLM "${HOSTKEY}" "WdmApproximate" 1
+        IfErrors rollback
+      ${EndIf}
+    ${ElseIf} $Target != $DefaultWdm
+    ${OrIf} $Approximate == 1
+      Goto failed
+    ${EndIf}
+    StrCpy $KitServiceAttempted "1"
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
     IfErrors rollback
     StrCmp $0 0 +2
       Goto rollback
   ${Else}
+    File "../build/NT3/INFO.EXE"
     !insertmacro TargetDriver . 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
     File "../build/WIN95/PORTCLS.SYS"
@@ -238,6 +220,32 @@ Section "WDM software driver and WINWDM Info"
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
     ${If} ${IsWin95}
+      ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
+      ${If} $0 == ""
+        ClearErrors
+        WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
+        IfErrors rollback
+        StrCpy $WdmIniWritten "1"
+        WriteRegDWORD HKLM "${ARP}" "WdmMaxLevelWritten" 1
+        IfErrors rollback
+      ${Else}
+        DetailPrint "Kept the existing SYSTEM.INI setting WdmMaxLevel=$0."
+      ${EndIf}
+      ${If} $Approximate == 1
+        ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
+        ${If} $0 == ""
+          ClearErrors
+          WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"
+          IfErrors rollback
+          StrCpy $ApproximateIniWritten "1"
+          WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+          IfErrors rollback
+        ${Else}
+          DetailPrint "Kept the existing SYSTEM.INI setting WdmApproximate=$0."
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ${If} ${IsWin95}
       ; The client-exit reading gates legacy registration in ordinary Setup.
       ${GetParameters} $0
       ClearErrors
@@ -250,7 +258,9 @@ Section "WDM software driver and WINWDM Info"
   ${EndIf}
   ClearErrors
   WriteUninstaller "$INSTDIR\UNINST.EXE"
-  CreateShortcut "$DESKTOP\WINWDM Info.lnk" "$INSTDIR\INFO.EXE" "" "$INSTDIR\INFO.EXE" 0
+  ${If} $NativeWdm == ""
+    CreateShortcut "$DESKTOP\WINWDM Info.lnk" "$INSTDIR\INFO.EXE" "" "$INSTDIR\INFO.EXE" 0
+  ${EndIf}
   WriteRegStr HKLM "${ARP}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\UNINST.EXE"'
@@ -258,6 +268,12 @@ Section "WDM software driver and WINWDM Info"
   IfErrors rollback
   Goto finished
   rollback:
+    ${If} $WdmIniWritten == "1"
+      DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
+    ${EndIf}
+    ${If} $ApproximateIniWritten == "1"
+      DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
+    ${EndIf}
     Delete "$DESKTOP\WINWDM Info.lnk"
     ${If} ${IsNT}
       ; Remove the host service this run made, whether or not its mark was
@@ -276,11 +292,14 @@ Section "WDM software driver and WINWDM Info"
         Abort
     ${EndIf}
     DeleteRegKey HKLM "${ARP}"
-    ${If} ${IsNT}
+    ${If} $KitServiceAttempted == "1"
+      ClearErrors
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
-      StrCmp $0 0 +2
+      ${If} ${Errors}
+      ${OrIf} $0 != 0
         Abort "The service is still registered. Driver files were retained."
-    ${Else}
+      ${EndIf}
+    ${ElseIf} ${IsWin95}
       DeleteRegValue HKLM "${VXD}" "StaticVxD"
       DeleteRegKey /ifempty HKLM "${VXD}"
     ${EndIf}
@@ -299,6 +318,7 @@ Section "WDM software driver and WINWDM Info"
     Delete "$INSTDIR\HOST\*.*"
     RMDir "$INSTDIR\HOST"
     RMDir "$INSTDIR"
+    SetErrorLevel 2
     Abort "Setup could not install the driver or register the kit."
   finished:
 SectionEnd
@@ -325,22 +345,24 @@ Section /o "NDIS layer (optional)" SecNdis
   ${If} ${IsWin2000}
     ${If} ${FileExists} "$SYSDIR\drivers\WKN51.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51U.SYS"
-      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS or WKN51U.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS or WKN51U.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed." /SD IDOK
+      SetErrorLevel 2
       Goto ndis_done
     ${EndIf}
   ${ElseIf} ${IsNT}
     ${If} ${FileExists} "$SYSDIR\drivers\WKNDIS.SYS"
-      MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed." /SD IDOK
+      SetErrorLevel 2
       Goto ndis_done
     ${EndIf}
   ${ElseIf} ${IsWinME}
     Goto ndis51_vxd
   ${ElseIf} ${IsWin98}
-    ${AndIf} ${AtLeastBuild} 2222
-    Goto ndis51_vxd
+    ; The SE VxD requires NdisMRegisterDevice, absent on First Edition.
+    StrCmp $LevelSystem "WIN98SE" ndis51_vxd ndis_unavailable
   ${ElseIfNot} ${IsWin95}
-    ; Draft wording for the maintainers. First Edition also reaches this branch.
-    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed. WDM is installed." /SD IDOK
+    ; Draft wording for the maintainers.
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed." /SD IDOK
     Goto ndis_done
   ${EndIf}
   ClearErrors
@@ -390,20 +412,31 @@ Section /o "NDIS layer (optional)" SecNdis
     IfErrors ndis_failed
     StrCmp $Ndis51Service "" ndis51_noadopt
       ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
+      IfErrors ndis_failed
       ${If} $0 == 0
         ClearErrors
         WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
-        IfErrors 0 ndis51_noadopt
-        ; The adoption succeeded but its record could not be written. Undo it,
-        ; so the uninstaller is never left a miniport it cannot name, and if
-        ; the undo fails too, keep the stubs the miniport now loads from for
-        ; the user to release by hand (record 0044, question 466).
+        IfErrors ndis51_undo
+        ${If} $NdisRouteOffered == 1
+          StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
+          Call WriteRoutedNdisVersion
+          IfErrors ndis51_undo
+        ${EndIf}
+        Goto ndis51_noadopt
+        ndis51_undo:
+        ; Keep the stubs if the adoption cannot be undone. The in-use
+        ; scan also finds adopted services whose record could not be saved.
+        ClearErrors
         ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
         IfErrors ndis51_stuck
-        StrCmp $1 0 ndis_failed
+        StrCmp $1 0 0 ndis51_stuck
+        DeleteRegValue HKLM "${ARP}" "Ndis51Service"
+        Goto ndis_failed
         ndis51_stuck:
           StrCpy $Ndis51Kept "1"
           Goto ndis_failed
+      ${Else}
+        Goto ndis_failed
       ${EndIf}
     ndis51_noadopt:
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name. Reporting defaults to 5.0. Run ndis51 version SERVICE 1 with HOSTCTL to enable the 5.1 answer and restart." /SD IDOK
@@ -412,7 +445,28 @@ Section /o "NDIS layer (optional)" SecNdis
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
   ${EndIf}
-  Goto ndis_done
+  ${If} ${IsWinNT4}
+    ${If} $HostMade != "1"
+      Goto ndis_failed
+    ${EndIf}
+    ClearErrors
+    WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
+    IfErrors ndis_failed
+    StrCpy $NdisCapWritten "1"
+  ${ElseIf} ${IsWin95}
+    ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
+    ${If} $0 == ""
+      ClearErrors
+      WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
+      IfErrors ndis_failed
+      StrCpy $NdisIniWritten "1"
+      WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
+      IfErrors ndis_failed
+    ${Else}
+      DetailPrint "Kept the existing SYSTEM.INI setting NdisMaxLevel=$0."
+    ${EndIf}
+  ${EndIf}
+  Goto ndis_installed
   ndis51_vxd:
     ClearErrors
     ReadRegDWORD $1 HKLM "${ARP}" "Ndis51Vxd"
@@ -456,14 +510,26 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis51_registered:
     StrCmp $1 1 ndis51_vxd_ready ndis_unavailable
   ndis51_vxd_ready:
+    ; 9x adoption requires a prepared companion and per-instance stub.
+    ; HOSTCTL writes the choice only if this Net instance is adopted.
+    ${If} $Ndis51Service != ""
+      StrCpy $Ndis51Tool "$SYSDIR\WKN51\HOSTCTL.EXE"
+      Call WriteRoutedNdisVersion
+      IfErrors ndis_failed
+      SetRebootFlag true
+    ${EndIf}
     MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
-    Goto ndis_done
+    Goto ndis_installed
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     Call NdisCleanup
   ndis_unavailable:
-    MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
+    SetErrorLevel 2
+    MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed." /SD IDOK
+    Goto ndis_done
+  ndis_installed:
+    StrCpy $NativeAddonInstalled 1
   ndis_done:
 SectionEnd
 !ifdef WITH_WPA
@@ -492,7 +558,7 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   IfErrors wpa_failed
   ExecWait '"$INSTDIR\WPA\SETUP.EXE" /S' $0
   IfErrors wpa_failed
-  StrCmp $0 0 wpa_done
+  StrCmp $0 0 wpa_installed
   wpa_failed:
     SetOutPath "$INSTDIR"
     Delete /REBOOTOK "$INSTDIR\WPA\SETUP.EXE"
@@ -500,6 +566,9 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
     MessageBox MB_OK|MB_ICONSTOP \
       "WPA setup failed. WDM and the installed NDIS layer were kept." /SD IDOK
     SetErrorLevel 2
+    Goto wpa_done
+  wpa_installed:
+    StrCpy $NativeAddonInstalled 1
   wpa_done:
   SetOutPath "$INSTDIR"
 SectionEnd
@@ -522,14 +591,13 @@ Function WpaOption
   ${GetOptions} $0 "/WPA" $1
   IfErrors done
   ${IfNot} ${SectionIsSelected} ${SecNdis}
+    ${If} $NativeWdm != ""
+      Goto select
+    ${EndIf}
     ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
     StrCmp $2 "" 0 +2
       StrCpy $2 "$WINDIR\WINWDM"
-    ${If} ${IsWin98}
-    ${OrIf} ${IsWinME}
-    ${OrIf} ${IsWin2000}
-      Goto select
-    ${ElseIf} ${IsNT}
+    ${If} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
     ${ElseIf} ${IsWin95}
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
@@ -670,6 +738,15 @@ FunctionEnd
 !endif
 
 Function NdisCleanup
+  ${If} $NdisCapWritten == "1"
+    DeleteRegValue HKLM "${HOSTKEY}" "NdisMaxLevel"
+    StrCpy $NdisCapWritten ""
+  ${EndIf}
+  ${If} $NdisIniWritten == "1"
+    DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
+    DeleteRegValue HKLM "${ARP}" "NdisMaxLevelWritten"
+    StrCpy $NdisIniWritten ""
+  ${EndIf}
   ; Take back only the NDIS files; the WDM component stays as installed. The
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
@@ -717,8 +794,16 @@ Function NdisCleanup
     ${If} $Ndis51Written == "1"
     ${OrIf} $Ndis51Written == "2"
       Delete "$SYSDIR\drivers\WKN51.SYS"
+      IfFileExists "$SYSDIR\drivers\WKN51.SYS" ndis51_clean_kept
     ${EndIf}
+    StrCmp $Ndis51Written "2" 0 ndis51_clean_record
+    IfFileExists "$SYSDIR\drivers\WKN51U.SYS" ndis51_clean_kept
+    ndis51_clean_record:
     DeleteRegValue HKLM "${ARP}" "Ndis51"
+    Goto ndis51_clean_stubs_done
+    ndis51_clean_kept:
+    StrCpy $Ndis51Kept "1"
+    ndis51_clean_stubs_done:
   ${EndIf}
   StrCpy $Ndis51Written ""
   ${If} $NdisHostWritten == "1"
@@ -739,33 +824,12 @@ Function NdisCleanup
   Delete "$INSTDIR\NDIS\WKNDIS95.SYS"
   RMDir "$INSTDIR\NDIS"
 FunctionEnd
-Function NdisOption
-  ; /NDIS on the command line selects the component, so that an unattended
-  ; install (/S) can take it (question 293); without it the component stays
-  ; off, as on the components page. /NDIS51=SERVICE also selects it and names
-  ; the NDIS 5.1 miniport to adopt on Windows 2000 (record 0044, question 466).
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/NDIS" $1
-  ${IfNot} ${Errors}
-    !insertmacro SelectSection ${SecNdis}
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $0 "/NDIS51=" $1
-  ${IfNot} ${Errors}
-    StrCpy $Ndis51Service $1
-    !insertmacro SelectSection ${SecNdis}
-  ${EndIf}
-FunctionEnd
+
 !endif
 
-; Draft wording for the maintainers, record 0040 section 5.2 (NT), record
-; 0042 section 3.6 (Windows 95) and section 4.7 (Windows 98 and Me). On
-; Windows 95 the choice is a line of SYSTEM.INI and a record of the kit's
-; key, which the uninstaller reads. On Windows 98 and Me the choice installs
-; the WDM 1.20 supplement beside the system's own WDM (design record 0039,
-; section 5, step 6): WKW120.VXD, WKW120.SYS and the detector images under
-; System\WKW120, where the VxD loads them, the VxD a static VxD of its own
+; On Windows 98 and Me this section installs the WDM 1.20 supplement beside
+; the system's own WDM (record 0039, section 5, step 6). The loader and detector
+; images go under System\WKW120, and WKW120.VXD has its own static VxD
 ; key; the kit's key records that this kit placed them (Wdm120Supplement),
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
@@ -777,12 +841,7 @@ FunctionEnd
 ; afterwards with HOSTCTL wdm120 adopt SERVICE.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
   StrCpy $Wdm120Placed ""
-  ${If} ${IsWin95}
-    ClearErrors
-    WriteINIStr $WINDIR\SYSTEM.INI "WINWDM" "WdmApproximate" "1"
-    IfErrors 0 +2
-      Abort "The approximate WDM choice could not be saved."
-  ${ElseIf} ${IsWin98}
+  ${If} ${IsWin98}
   ${OrIf} ${IsWinME}
     ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
     StrCmp $0 "" 0 w120_found
@@ -803,12 +862,14 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     SetOutPath "$INSTDIR"
     Goto w120_placed
     w120_found:
-      MessageBox MB_OK|MB_ICONSTOP "A WDM 1.20 supplement is already installed (System\WKW120, or the WKW120 VxD key). It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      SetErrorLevel 2
+      MessageBox MB_OK|MB_ICONSTOP "A WDM 1.20 supplement is already installed (System\WKW120, or the WKW120 VxD key). It was left as found, and Report WDM 1.20 was not set." /SD IDOK
       Return
     w120_failed:
+      SetErrorLevel 2
       SetOutPath "$INSTDIR"
       Call Wdm120Cleanup
-      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set." /SD IDOK
       Return
     w120_placed:
   ${ElseIf} ${IsWin2000}
@@ -821,7 +882,8 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     IfErrors w2k_unmarked
     StrCmp $0 0 w2k_marked
     w2k_unmarked:
-      MessageBox MB_OK|MB_ICONSTOP "A removal of the kit or an adoption through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs, so they were not installed and Report WDM 1.20 was not set. WDM is installed. ${W120STALE}" /SD IDOK
+      SetErrorLevel 2
+      MessageBox MB_OK|MB_ICONSTOP "A removal of the kit or an adoption through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs, so they were not installed and Report WDM 1.20 was not set. ${W120STALE}" /SD IDOK
       Return
     w2k_marked:
     StrCpy $Wdm120Held "1"
@@ -836,7 +898,8 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       StrCpy $Wdm120Held ""
       IfErrors 0 +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
-      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS, WKW120U.SYS or WKW120A.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      SetErrorLevel 2
+      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS, WKW120U.SYS or WKW120A.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set." /SD IDOK
       Return
     ${EndIf}
     ClearErrors
@@ -879,15 +942,21 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     StrCpy $Wdm120Moved "4"
     Goto w2k_placed
     w2k_failed:
+      SetErrorLevel 2
       Call Wdm120Cleanup
-      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The WDM 1.20 supplement could not be installed, and Report WDM 1.20 was not set." /SD IDOK
       Return
     w2k_placed:
   ${EndIf}
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
-  IfErrors 0 +2
-    Abort "The approximate WDM choice could not be saved."
+  ${If} ${Errors}
+    SetErrorLevel 2
+    Call Wdm120Cleanup
+    MessageBox MB_OK|MB_ICONSTOP "The approximate WDM choice could not be saved." /SD IDOK
+    Return
+  ${EndIf}
+  StrCpy $NativeAddonInstalled 1
   ; Nothing of the option's left to fail: the mark goes, and only then is
   ; the user told to adopt.
   StrCmp $Wdm120Held "1" 0 w120_done
@@ -899,6 +968,47 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
   w120_done:
 SectionEnd
+
+Section "-Native add-on result"
+  Call FinishNativeAddon
+SectionEnd
+
+; Native defaults copied no base driver. Remove the registration when every
+; selected add-on failed, unless a partial install still needs the uninstaller.
+Function FinishNativeAddon
+  ${If} $NativeWdm == ""
+  ${OrIf} $NativeAddon != 1
+  ${OrIf} $NativeAddonInstalled == 1
+  ${OrIf} $Wdm120Placed != ""
+    Return
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} $Ndis51Kept != ""
+  ${OrIf} $Ndis51VxdWritten != ""
+    Return
+  ${EndIf}
+!ifdef WITH_WPA
+  IfFileExists "$INSTDIR\WPA\UNINST.EXE" done
+!endif
+  ; Section cleanup already ran. Abort must not run it again against a
+  ; directory that is about to be deleted.
+  StrCpy $NdisStarted ""
+!endif
+  SetErrorLevel 2
+  ClearErrors
+  DeleteRegKey HKLM "${ARP}"
+  IfErrors 0 +2
+    Abort "Could not remove the Add/Remove Programs entry. Run Uninstall to retry."
+  SetOutPath "$WINDIR"
+  Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
+  Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
+  RMDir /REBOOTOK "$INSTDIR\HOST"
+  RMDir /REBOOTOK "$INSTDIR"
+  Abort
+!ifdef WITH_WPA
+  done:
+!endif
+FunctionEnd
 
 ; Take back the supplement this run placed: on Windows 98 or Me the VxD's
 ; key, the files and the folder, on Windows 2000 the files this run moved
@@ -991,32 +1101,92 @@ Function .onInstFailed
   Call Wdm120Cleanup
 FunctionEnd
 
-Function Wdm120Option
-  ${If} ${IsWin95}
-    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows 95 some WDM 1.20 services are approximations: the time conversions take the system time as local time, one processor feature is not tested, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later in SYSTEM.INI, [WINWDM] WdmApproximate."
-  ${ElseIf} ${IsWin98}
-  ${OrIf} ${IsWinME}
-  ${OrIf} ${IsWin2000}
-    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On this system the WDM 1.20 services it lacks are added, and some of them are approximations that do less than Windows XP does. Leave this off unless a driver needs WDM 1.20."
-  ${Else}
-    StrCpy $Wdm120Text "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120."
+Function ConfigureLevelComponents
+  ; Keep the supplement section off in the package header. Only the level
+  ; choice can select it.
+  SectionSetText ${SecWdm120} ""
+  SectionSetFlags ${SecWdm120} 0
+!ifdef WITH_NDIS
+  StrCpy $Ndis51Service $NdisAdoptRequested
+  ${If} $NdisAdoptRequested != ""
+  ${AndIf} $LevelSystem != "WIN2000"
+  ${AndIf} $NdisRouteOffered != 1
+    Call InvalidLevels
   ${EndIf}
-  ${IfNot} ${IsWinNT4}
-  ${AndIfNot} ${IsWin95}
-  ${AndIfNot} ${IsWin98}
-  ${AndIfNot} ${IsWinME}
-  ${AndIfNot} ${IsWin2000}
-    SectionSetText ${SecWdm120} ""
-    SectionSetFlags ${SecWdm120} 0
+  ${If} $NdisRequested == "5.1"
+  ${AndIf} $NdisRouteOffered == 1
+  ${AndIf} $Ndis51Service == ""
+    Call InvalidLevels
+  ${EndIf}
+  Call ValidateNdisTarget
+  IfErrors 0 +2
+    Call InvalidLevels
+  ${If} $NativeNdis == "5.0"
+    SectionSetText ${SecNdis} "WKN51 compatibility for newer network adapters (optional)"
+  ${EndIf}
+  ${If} $LevelSystem == "WIN98"
+    StrCpy $0 $NdisStates 1
+    ${If} $0 == "G"
+      SectionSetText ${SecNdis} ""
+      SectionSetFlags ${SecNdis} 0
+      StrCmp $NdisOptionRequested "" +2
+        Call InvalidLevels
+    ${EndIf}
+  ${EndIf}
+  ${If} $NdisOptionRequested == "1"
+    !insertmacro SelectSection ${SecNdis}
+  ${ElseIf} $NdisRequested != ""
+    Call InvalidLevels
+  ${EndIf}
+!else
+  ${If} $NdisOptionRequested != ""
+    Call InvalidLevels
+  ${EndIf}
+  ${If} $NdisRequested != ""
+    Call InvalidLevels
+  ${EndIf}
+!endif
+  Call ApplyLevelComponents
+FunctionEnd
+
+Function RefreshNdisAvailability
+  StrCpy $NdisEnabled 0
+!ifdef WITH_NDIS
+  ${If} ${SectionIsSelected} ${SecNdis}
+    StrCpy $NdisEnabled 1
+  ${EndIf}
+!endif
+FunctionEnd
+
+Function ApplyLevelComponents
+  !insertmacro UnselectSection ${SecWdm120}
+  ${If} $NativeWdm != ""
+  ${AndIf} $Target != $NativeWdm
+  ${AndIf} $WdmValue != ""
+    !insertmacro SelectSection ${SecWdm120}
   ${EndIf}
 FunctionEnd
-; One description function for every section that has a description.
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+
+Function PlanNativeAddon
+  StrCpy $NativeAddon 0
+  ${If} ${SectionIsSelected} ${SecWdm120}
+    StrCpy $NativeAddon 1
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} ${SectionIsSelected} ${SecNdis}
 !ifdef WITH_WPA
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
+  ${OrIf} ${SectionIsSelected} ${SecWpa}
 !endif
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWdm120} $Wdm120Text
+    StrCpy $NativeAddon 1
+  ${EndIf}
+!endif
+FunctionEnd
+
+!ifdef WITH_WPA
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+!endif
 Section "Uninstall"
   ${If} ${IsWin2000}
     ; The WDM 1.20 stubs this kit placed are shared by every driver adopted
@@ -1202,7 +1372,7 @@ Section "Uninstall"
       ${EndIf}
   ${EndIf}
 !endif
-  ${If} ${IsNT}
+  ${If} ${IsWinNT4}
     ; MIDI registration is made by HOSTCTL after Setup. Keep the kit and
     ; the retry state if the registration cannot be removed.
     ClearErrors
@@ -1231,7 +1401,7 @@ Section "Uninstall"
     IfErrors keep
     StrCmp $0 0 +2
       Goto keep
-  ${Else}
+  ${ElseIf} ${IsWin95}
     DeleteRegValue HKLM "${VXD}" "StaticVxD"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
@@ -1255,6 +1425,14 @@ Section "Uninstall"
     wdm120_supplement_kept:
   ${EndIf}
   ${If} ${IsWin95}
+    ReadRegDWORD $0 HKLM "${ARP}" "WdmMaxLevelWritten"
+    ${If} $0 == 1
+      DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
+    ${EndIf}
+    ReadRegDWORD $0 HKLM "${ARP}" "NdisMaxLevelWritten"
+    ${If} $0 == 1
+      DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
+    ${EndIf}
     ; The SYSTEM.INI entry Setup wrote is taken out only when the kit's key
     ; records that it wrote it (record 0042, section 3.6), before the key goes.
     ClearErrors
@@ -1305,7 +1483,7 @@ Section "Uninstall"
   Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
   RMDir "$INSTDIR\AUDIO"
   Delete /REBOOTOK "$INSTDIR\NTSVC.EXE"
-  ${If} ${IsNT}
+  ${If} ${IsWinNT4}
     ; Unregister the WinMM driver; a running host stays until restart.
     IfFileExists "$INSTDIR\HOST\HOSTCTL.EXE" 0 +2
       ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wave remove'
@@ -1361,3 +1539,5 @@ Section "Uninstall"
     Abort "The driver could not be stopped. Close WINWDM Info and retry."
   done:
 SectionEnd
+
+!insertmacro LevelFunctions

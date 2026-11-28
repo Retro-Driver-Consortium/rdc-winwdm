@@ -21,6 +21,7 @@ import contextlib
 import importlib.util
 import io
 import os
+from pathlib import Path
 import shutil
 import struct
 import sys
@@ -39,9 +40,13 @@ SENTINEL = "keep-me.txt"
 CALLER = b"the caller's file\n"
 LOG = ("Using zlib compression.\n"
        'File: "../build/TEST.BIN" [compress] %d/%d bytes\n'
+       'Section: "-WINWDM base"\n'
+       'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=1\n'
+       'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
+       'WriteINIStr: [WINWDM] WdmApproximate=1 in $WINDIR\\SYSTEM.INI\n'
+       'SectionEnd\n'
        'Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
        'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
-       'WriteINIStr: $WINDIR\\SYSTEM.INI\\WINWDM\\WdmApproximate\\1\n'
        'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
        'SectionEnd\n'
        "Install: 1 page, 1 section, 1 file\n")
@@ -78,12 +83,12 @@ def header(sections):
     return h + strings
 
 
-UNSELECTED = header([("WDM software driver and WINWDM Info", 0x11), (cn.APPROXIMATE, 0)])
+UNSELECTED = header([("-WINWDM base", 0x11), (cn.APPROXIMATE, 0)])
 
 
 class Approximate(unittest.TestCase):
     def test_compiled_option(self):
-        self.assertEqual(cn.section_flags(UNSELECTED), {"WDM software driver and WINWDM Info": 0x11, cn.APPROXIMATE: 0})
+        self.assertEqual(cn.section_flags(UNSELECTED), {"-WINWDM base": 0x11, cn.APPROXIMATE: 0})
         self.assertEqual(cn.section_flags(b"ABCD"), {})
         self.assertEqual(cn.approximate_option(LOG, UNSELECTED), [])
         self.assertEqual(cn.approximate_option(LOG, header([(cn.APPROXIMATE, 1)])),
@@ -105,13 +110,33 @@ class Approximate(unittest.TestCase):
         self.assertTrue(cn.approximate_option(LOG.replace('VxD\\WKW120', 'VxD\\OTHER'), UNSELECTED))
 
     def test_source(self):
-        supplement = ('  ${ElseIf} ${IsWin98}\n  ${OrIf} ${IsWinME}\n'
+        text = (Path(cn.HERE) / "desktop.nsi").read_text()
+        self.assertEqual(cn.approximate_source(text), [])
+        for old, new in (
+            ('${If} ${IsWin95}\n      ReadINIStr', '${If} ${IsWin98}\n      ReadINIStr'),
+            ('${If} $Approximate == 1\n        ReadINIStr', '${If} $Approximate == 0\n        ReadINIStr'),
+            ('WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"', ''),
+            ('DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"', ''),
+            ('IfErrors wdm120_ini_kept', ''),
+            ('StrCmp $0 1 0 wdm120_ini_kept', 'StrCmp $0 1 0 0'),
+            ('"Wdm120Supplement" 1', '"Wdm120Supplement" 0'),
+            ('"StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"', '"Other" "$SYSDIR\\WKW120\\WKW120.VXD"'),
+            ('DeleteRegValue HKLM "${W120VXD}" "StaticVxD"', ''),
+        ):
+            with self.subTest(line=old):
+                self.assertIn(old, text)
+                self.assertTrue(cn.approximate_source(text.replace(old, new)))
+
+    def test_source_fixture(self):
+        supplement = ('  ${If} ${IsWin98}\n  ${OrIf} ${IsWinME}\n'
                       '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n'
                       '    File "../build/WKW120.VXD"\n'
                       '    File "../build/W120/WKW1209.SYS"\n'
                       '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n')
+        ini = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
+        guard = '  ${If} ${IsWin95}\n  ${AndIf} $Approximate == 1\n'
+        base = 'Section "-WINWDM base"\n' + guard + '    ' + ini + '\n  ${EndIf}\nSectionEnd\n'
         section = 'Section /o "Report WDM 1.20 (approximate)" SecWdm120\n'
-        section += '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n'
         section += supplement + '  ${EndIf}\n'
         section += '  WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1\nSectionEnd\n'
         taken = ('  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n'
@@ -145,40 +170,46 @@ class Approximate(unittest.TestCase):
                    '  w120_clean_kept:\n'
                    '  w120_clean_done:\n'
                    'FunctionEnd\n')
-        self.assertEqual(cn.approximate_source(section + cleanup + uninstaller), [])
+        section += cleanup
+        self.assertEqual(cn.approximate_source(base + section + uninstaller), [])
+        self.assertIn("the staged AVStream probe must be inside the optional 98-family block",
+                      cn.approximate_source(base + section.replace('    File "../build/W120/WKW1209.SYS"\n', '') +
+                                            uninstaller))
+        self.assertIn("the uninstaller does not take the supplement back under the kit's record",
+                      cn.approximate_source(base + section + uninstaller.replace(
+                          '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n', '')))
+        self.assertTrue(cn.approximate_source(base.replace(ini, '') + section + uninstaller))
         fault = "setup's cleanup does not take back the files and folder of the placed 98-family supplement"
         for line in cleanup.splitlines(keepends=True):
             if line.lstrip().startswith(('StrCmp $Wdm120Placed "1"', 'Delete ', 'RMDir ', 'IfFileExists ')):
                 with self.subTest(removed=line.strip()):
-                    self.assertIn(fault, cn.approximate_source(section + cleanup.replace(line, '') + uninstaller))
+                    self.assertIn(fault, cn.approximate_source(base + section.replace(cleanup, cleanup.replace(line, '')) + uninstaller))
         probe_delete = '  Delete "$SYSDIR\\WKW120\\WKW1209.SYS"\n'
         early = cleanup.replace(probe_delete, '').replace('  w120_clean_9x:\n', probe_delete + '  w120_clean_9x:\n')
-        self.assertIn(fault, cn.approximate_source(section + early + uninstaller))
-        section += cleanup
-        self.assertTrue(cn.approximate_source(section.replace(
-            'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"', '') + uninstaller))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertIn(fault, cn.approximate_source(base + section.replace(cleanup, early) + uninstaller))
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"\n', '')))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"\n', '')))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'StrCmp $0 1 0 kept\n', '')))
         # Each branch must skip the delete: a comparison falling through on
         # both outcomes, no error test, a jump to another label.
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'StrCmp $0 1 0 kept\n', 'StrCmp $0 1 0 0\n')))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             '  IfErrors kept\n', '')))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'IfErrors kept\n', 'IfErrors elsewhere\n')))
-        # The write in the Else arm of the Windows 95 test.
-        self.assertTrue(cn.approximate_source(section.replace(
-            '    WriteINIStr $WINDIR\\SYSTEM.INI', '  ${Else}\n    WriteINIStr $WINDIR\\SYSTEM.INI') + uninstaller))
-        # The write outside the Windows 95 block, and a second write.
-        self.assertTrue(cn.approximate_source(section.replace(
-            '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n' + supplement + '  ${EndIf}\n',
-            '  ${If} ${IsWin95}\n' + supplement + '  ${EndIf}\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n') + uninstaller))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        # The write in the Else arm, outside both guards, or a second time.
+        self.assertTrue(cn.approximate_source(base.replace('    ' + ini, '  ${Else}\n    ' + ini)
+                                              + section + uninstaller))
+        self.assertTrue(cn.approximate_source(base.replace(guard + '    ' + ini + '\n  ${EndIf}',
+                                                           '  ' + ini)
+                                              + section + uninstaller))
+        self.assertTrue(cn.approximate_source(base.replace(ini, ini + '\n    ' + ini)
+                                              + section + uninstaller))
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'Section "Uninstall"\n', 'Section "Uninstall"\n  WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n')))
         before_key = ('Section "Uninstall"\n'
                       '  ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"\n'
@@ -187,26 +218,26 @@ class Approximate(unittest.TestCase):
                       '  DeleteRegKey HKLM "${ARP}"\n'
                       '  DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"\n'
                       '  kept:\nSectionEnd\n')
-        self.assertTrue(cn.approximate_source(section + before_key))
+        self.assertTrue(cn.approximate_source(base + section + before_key))
         # The supplement (design record 0039, section 5, step 6; record 0042,
         # section 4.7): its VxD key written outside the Windows 98 and Me
         # block, twice, or not at all; the kit's record of it written after
         # its files or not at all; the uninstaller taking it back without the
         # record, leaving its folder, or after the kit's key goes.
-        self.assertTrue(cn.approximate_source(section.replace(supplement, '') + uninstaller))
-        self.assertTrue(cn.approximate_source(section.replace(
+        self.assertTrue(cn.approximate_source(base + section.replace(supplement, '') + uninstaller))
+        self.assertTrue(cn.approximate_source(base + section.replace(
             '  ${EndIf}\n  WriteRegDWORD HKLM "${ARP}" "WdmApproximate"',
             '  ${EndIf}\n  WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
             '  WriteRegDWORD HKLM "${ARP}" "WdmApproximate"').replace(
             '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n', '') + uninstaller))
-        self.assertTrue(cn.approximate_source(section.replace(
+        self.assertTrue(cn.approximate_source(base + section.replace(
             '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n    File "../build/WKW120.VXD"\n',
             '    File "../build/WKW120.VXD"\n    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n') + uninstaller))
-        self.assertTrue(cn.approximate_source(section.replace(
+        self.assertTrue(cn.approximate_source(base + section.replace(
             '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n', '') + uninstaller))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             '  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n', '')))
-        self.assertTrue(cn.approximate_source(section + uninstaller.replace(
+        self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n', '')))
         probe = '    File "../build/W120/WKW1209.SYS"\n'
         static_vxd = '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
@@ -217,11 +248,9 @@ class Approximate(unittest.TestCase):
                       cn.approximate_source(section + uninstaller.replace(
                           '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n', '')))
         self.assertIn("the uninstaller removes the kit's key before the supplement",
-                      cn.approximate_source(section + uninstaller.replace(
+                      cn.approximate_source(base + section + uninstaller.replace(
                           'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
 
-
-class Supplement2000(unittest.TestCase):
     def test_tracked_script(self):
         with open(os.path.join(ROOT, "src", "installer", "desktop.nsi"), encoding="ascii", newline="") as f:
             text = f.read()
@@ -382,6 +411,9 @@ class Supplement2000(unittest.TestCase):
                 line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 4 + 1)))))
 
 
+PROBE_LOG = 'File: "../build/WPADET.EXE"->"$PLUGINSDIR\\WPADET.EXE" [compress] 4 bytes' + "\n"
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="nsis-parent-")
@@ -390,6 +422,8 @@ class Scratch(unittest.TestCase):
             f.write(CALLER)
         with open(os.path.join(self.build, "TEST.BIN"), "wb") as f:
             f.write(b"ABCD")
+        with open(os.path.join(self.build, "WPADET.EXE"), "wb") as f:
+            f.write(b"PROB")
         self.real = cn.compile
 
     def tearDown(self):
@@ -413,15 +447,17 @@ class Scratch(unittest.TestCase):
 
     def test_a_passing_check_keeps_the_callers_files(self):
         def compile_(makensis, scratch, defines, script):
-            data = installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"ABCD", b"uninstaller"])
+            probe = [b"PROB"] if "-DWITH_WPA" in defines else []
+            data = installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"ABCD"] + probe + [b"uninstaller"])
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4)
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn("check_nsis: passed", out)
+        self.assertIn("2 files, 2 matched the build", out)
         self.assertEqual(self.sentinel(), CALLER)
         self.assertEqual(self.children(), [])
 
@@ -433,12 +469,13 @@ class Scratch(unittest.TestCase):
             data = (b"\xef\xbe\xad\xde" + b"NullsoftInst" + b"\0" * 8
                     + (struct.pack("<I", 0x80000000 | len(first)) + first if first else b"")
                     + struct.pack("<I", 0x80000000 | len(deflate(b"ABCD"))) + deflate(b"ABCD")
+                    + (struct.pack("<I", 4) + b"PROB" if "-DWITH_WPA" in defines else b"")
                     + struct.pack("<I", 0x80000000 | len(deflate(b"body"))) + deflate(b"body")
                     + struct.pack("<I", len(b"\xef\xbe\xad\xdeNullsoftInst")) + b"\xef\xbe\xad\xdeNullsoftInst")
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4)
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
@@ -467,12 +504,25 @@ class Scratch(unittest.TestCase):
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"BAD!", b"uninstaller"]))
-            return 0, LOG % (len(deflate(b"BAD!")), 4)
+            return 0, LOG % (len(deflate(b"BAD!")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
         self.assertIn("4 fault(s)", out)
         self.assertEqual(self.sentinel(), CALLER)
+
+    def test_reader_checks_the_probe_in_the_plugin_directory(self):
+        def compile_(makensis, scratch, defines, script):
+            out = os.path.join(self.build, "DESKTOP", "SETUP.EXE")
+            if "-DWITH_WPA" not in defines:
+                return 1, "outside this test"
+            with open(out, "wb") as f:
+                f.write(installer([UNSELECTED, b"ABCD", b"FAIL", b"uninstaller"]))
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + PROBE_LOG
+        cn.compile = compile_
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL WPADET.EXE .*not a built file")
 
     def test_variants_include_standalone_and_both_defines(self):
         self.assertEqual(cn.BUILDS[0], ("wpa-setup", (), "wpasetup.nsi"))

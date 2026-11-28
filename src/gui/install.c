@@ -97,9 +97,12 @@ static BOOL regKeyExists(HKEY root,const char *key)
 #endif
 static const char marker[]="WINWDM software driver 1\r\n";
 
+static BOOL silentInstall;
+
 static BOOL error(HWND w,const char *msg)
 {
-    MessageBox(w,msg,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK); return FALSE;
+    if (!silentInstall) MessageBox(w,msg,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
+    return FALSE;
 }
 static BOOL paths(char *dir,char *driver,char *manifest)
 {
@@ -196,7 +199,8 @@ static BOOL unregisterUninstaller(void)
 }
 #endif
 
-BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate)
+BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate,
+               unsigned wdmLevel, unsigned ndisLevel, BOOL silent)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
 #ifdef WK_NDIS
@@ -210,7 +214,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     BOOL optionWritten=FALSE;
     char optionPath[PATH_CAP];
     BOOL optionMarked=FALSE;
-    BOOL arpOpened=FALSE;
+    BOOL arpOpened=FALSE, levelsSaved=FALSE;
 #endif
 
 #ifdef WK_NDIS
@@ -234,6 +238,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
 #ifdef _WIN32
     optionPath[0]=0;
 #endif
+    silentInstall=silent;
     if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
 #ifdef _WIN32
@@ -338,7 +343,16 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
 #endif
     if (!WkGroup(w,dir,TRUE,wpa)) goto failed;
 #ifdef _WIN32
+    if (wdmLevel) {
+        if (!WkSaveLevels(wdmLevel,ndisLevel)) {
+            why="Setup could not save the reported levels.";
+            goto failed;
+        }
+        levelsSaved=TRUE;
+    }
     if (hasAddRemovePrograms() && !registerUninstaller(dir,&arpOpened)) goto failed;
+#else
+    (void)wdmLevel; (void)ndisLevel;
 #endif
 #ifdef WK_NDIS
     if (ndis) {
@@ -346,7 +360,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
          * the kit's NDIS folder (question 296); the wording is a draft. */
         char note[PATH_CAP+128];
         wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
-        MessageBox(w,note,KIT_TITLE,MB_OK);
+        if (!silentInstall) MessageBox(w,note,KIT_TITLE,MB_OK);
     }
 #endif
     return TRUE;
@@ -356,6 +370,8 @@ failed:
         return error(w,"Could not remove the approximate WDM choice. Run Uninstall to retry.");
     if (optionMarked && remove(optionPath))
         return error(w,"Could not remove the approximate WDM marker. Run Uninstall to retry.");
+    if (levelsSaved && !WkClearPendingLevels())
+        return error(w,"Could not remove the pending reported levels. Run Uninstall to retry.");
     /* Draft wording for the maintainers. */
     if (arpOpened && !unregisterUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Run Uninstall to retry.");
@@ -448,6 +464,7 @@ BOOL WkUninstall(HWND w)
     rmdir(to);
 #endif
 #ifdef _WIN32
+    if (!WkClearPendingLevels()) return error(w,"Could not remove the pending reported levels.");
     wsprintf(to,"%s\\WDM120.ID",dir);
     if (owned(to)) {
         if (!WkApproximateChoice(FALSE)) return error(w,"Could not remove the approximate WDM choice.");

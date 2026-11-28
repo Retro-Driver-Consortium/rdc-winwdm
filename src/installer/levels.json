@@ -1,0 +1,37 @@
+{
+  "wdm": {
+    "1.00": "Windows 98",
+    "1.05": "Windows Me",
+    "1.10": "Windows 2000",
+    "1.20": "Windows XP"
+  },
+  "ndis": {
+    "3.0": "Windows NT 3.1",
+    "3.1": "Windows for Workgroups 3.11/95",
+    "4.0": "Windows NT 4.0/95 OSR2",
+    "4.1": "Windows NT 4.0 SP3/98",
+    "5.0": "Windows 98 SE/Me/2000",
+    "5.1": "Windows XP"
+  },
+  "gates": {
+    "WDM98": ["greyed", "pending WDM 1.20 fixes and readings (502/503)"],
+    "NDIS98FE": ["greyed", "pending a First Edition provider"],
+    "NDIS51": ["greyed", "pending NDIS 5.1 completion"]
+  },
+  "gate_requirements": {
+    "WDM98": "Resolve the question 502 event-state, named-event and registry failures and read the WKW120 supplement on FE, SE and Me (questions 502/503). Setup selects WKW120 when offered.",
+    "NDIS98FE": "Native 5.0 registration passed (task 6.10-R). Supply a provider without the SE VxD's NdisMRegisterDevice dependency, supply or refuse FE's missing imports (0044 section 3.3), and read provider startup and miniport binding and registration on FE. Stage the FE payload and route WIN98 in SecNdis to it with ownership, rollback and removal. Setup currently refuses that branch.",
+    "NDIS51": "Read routed WKN51 reporting on 98 SE/Me and 2000 with the two choices and verify native drivers are unaffected. Setup already uses HOSTCTL ndis51 version to write WkNdis51ReportVersion for the named driver. On 98 SE/Me the Net instance must already be adopted as in record 0044. On 2000 Setup adopts the named service."
+  },
+  "systems": {
+    "WIN95":   ["",     "3.1",  "1.00", "5.1", "OAAA",  "OO"],
+    "WIN95R2": ["",     "4.0",  "1.00", "5.1", "OAAA",  "OO"],
+    "WIN98":   ["1.00", "4.1",  "1.00", "",    "OGGW",  "FG"],
+    "WIN98SE": ["1.00", "5.0",  "1.00", "5.0", "OGGW",  "ON"],
+    "WINME":   ["1.05", "5.0",  "1.05", "5.0", "GOGW",  "ON"],
+    "NT3":     ["",     "3.0",  "1.10", "5.1", "OOOA",  "OO"],
+    "NT4":     ["",     "4.0",  "1.10", "5.1", "OOOA",  "OO"],
+    "NT4SP3":  ["",     "4.1",  "1.10", "5.1", "OOOA",  "OO"],
+    "WIN2000": ["1.10", "5.0",  "1.10", "5.0", "GGOA",  "ON"]
+  }
+}

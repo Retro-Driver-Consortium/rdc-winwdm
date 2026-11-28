@@ -127,9 +127,11 @@ def selftest():
             check(open(staged, "rb").read() == built, "the staged STREAM.SYS is the built file")
         with zipfile.ZipFile(archive) as z:
             check("WINWDM/bin/HOST/STREAM.SYS" in z.namelist(), "the archive holds bin/HOST/STREAM.SYS")
+            for diagnostic in ("WIN3/WINWDM.386", "NT3/WINWDM.SYS", "NT3/W130.SYS"):
+                check("WINWDM/bin/" + diagnostic not in z.namelist(), "the archive excludes " + diagnostic)
         code, out = run(os.path.join(src, "qa", "check_media.py"), archive)
         check(code == 0, "check_media.py passes over the archive: " + out.strip())
-        check("sixteen" in out, "check_media.py counts 16 executable files: " + out.strip())
+        check("fourteen" in out, "check_media.py counts 14 executable files: " + out.strip())
 
         with zipfile.ZipFile(archive) as z:
             for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
@@ -168,8 +170,9 @@ def selftest():
         src = build_tree(root, with_win3=True)
         old = os.path.join(root, "bin", "WIN3")
         os.makedirs(old)
-        with open(os.path.join(old, "SETUP.EXE"), "wb") as f:
-            f.write(b"old")
+        for name in ("SETUP.EXE", "WINWDM.386", "W130.386"):
+            with open(os.path.join(old, name), "wb") as f:
+                f.write(b"old")
         archive = os.path.join(root, "out", "release.zip")
         code, out = run(os.path.join(src, "installer", "release.py"), archive)
         check(code == 0, "release.py stages with WIN3 development outputs: " + out.strip())
@@ -200,10 +203,10 @@ def selftest():
     # The Explorer installer's script.
     text = open(os.path.join(SRC, "installer", "desktop.nsi"), "rb").read().decode("ascii").replace("\r\n", "\n")
     lines = text.split("\n")
-    install = text[text.index('Section "WDM software'):text.index('Section "Uninstall"')]
+    install = text[text.index('Section "-WINWDM base"'):text.index('Section "Uninstall"')]
     uninstall = text[text.index('Section "Uninstall"'):]
-    nt = install[install.index("${If} ${IsNT}"):install.index("${Else}")]
-    w9x = install[install.index("${Else}"):install.index("WriteUninstaller")]
+    nt = install[install.index("${ElseIf} ${IsNT}"):install.index("host_service_kept:")]
+    w9x = install[install.index("!insertmacro TargetDriver . 386"):install.index("WriteUninstaller")]
     check('SetOutPath "$INSTDIR\\HOST"' in nt and nt.index('File "../build/STREAM.SYS"') > nt.index('SetOutPath "$INSTDIR\\HOST"')
           and nt.index('File "../build/STREAM.SYS"') < nt.index('SetOutPath "$INSTDIR"\n    IfErrors failed'),
           "the NT branch puts STREAM.SYS in the HOST folder")

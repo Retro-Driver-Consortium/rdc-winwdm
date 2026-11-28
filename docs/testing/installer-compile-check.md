@@ -107,7 +107,7 @@ python tests/test-check-nsis.py
 - Not read: any run of the installer or the uninstaller in a guest; the components page as shown and the NDIS box's off-by-default state; `/NDIS`; the NDIS section's branches for NT and Windows 95 and its messages; `.onInstFailed` and the rollback; the uninstaller; what the systems' network setup does with the INFs.
 - The WPA supplicant component (task 6.9) has since been added. Section 6 describes its current host check; it was not part of the two earlier builds above.
 
-## 6. WPA component: current host check
+## 6. Earlier WPA component host check
 
 The check now builds `wpasetup.nsi` first and reads it back, then builds
 the desktop installer plain, with `/DWITH_NDIS`, and with both
@@ -123,3 +123,72 @@ The installer self-tests use a stub compiler. NSIS compiles were not run:
 `check_nsis.py --dummy` reported `makensis is not installed or not on PATH`
 for all four variants. No installer or uninstaller was read in a guest;
 record 0036 R10 still owes that reading.
+
+## 7. Reported-level installer payloads
+
+On the Windows build host, make nsis-check ran with Windows makensis from
+the package's built inputs. Each File entry below was read back from the
+installer and matched its build input by size and SHA-256. Repeat entries
+that share a packed block are counted at each File entry.
+
+| Build | Matched File entries |
+|---|---:|
+| Standalone WPA | 6 of 6 |
+| DESKTOP plain | 250 of 250 |
+| DESKTOP with NDIS | 281 of 281 |
+| DESKTOP with NDIS and WPA | 283 of 283 |
+
+The legacy target payloads here are W100, W105, W110 and W120. The installed
+name is WINWDM.SYS or WINWDM.386 according to the backend. The earlier
+counts and source images in section 3 belong to that earlier installer.
+The combined build's hash check includes WPADET.EXE. The stock Windows
+compiler was used for this compile and payload reading. Guest install
+and removal remain to be read.
+
+## 8. Reported-level page and storage host checks
+
+On a Windows host, the DESKTOP policy harness ran 42 switch and component
+cases, six add-on rollback cases and seven page cases with simulated
+Windows identities. At the native defaults on Windows 98 First Edition,
+98 Second Edition, Me and 2000, no optional section was selected and the
+base section returned before installation. The harness used a scratch
+marker at the entrance to the install body. `/WDM120` was refused on
+First Edition and with `/WDM=1.20` on Windows 2000. The explicit 1.20
+selection on Windows 2000 succeeded without `/WDM120`.
+
+The page probe read the radio states and captions from the controls
+created by Setup, and on native hosts also read the native caption, the
+disabled-option reasons and the note about native defaults. On the
+Windows 95 OSR2 path, clearing the approximate opt-in cleared the 1.20
+choice and page leave resolved WDM 1.00.
+
+The NT3 C policy test used simulated NT 3.1, 3.51 and NT 4.0 version
+results, including SP2, SP3 and SP6a. It verified the native caption,
+defaults, availability and switch resolution.
+
+The C storage test compiled the NT3 Setup and HOSTCTL writers and ran them
+against a simulated registry under WSL. It checked the pending and service
+key paths, DWORD sizes and values, preservation and clearing, invalid
+pending values, and rollback on a refused write. These tests run from
+`make check`. Guest wizard and live registry readings remain open.
+
+## 9. Routed NDIS reporting gate
+
+The Windows host policy harness ran from `make check` under WSL. It
+covered 42 policy, six add-on rollback and seven page cases, including
+WPA alone on Windows 98 First Edition, Second Edition, Me and 2000.
+First Edition refused the disabled NDIS component and its 5.0 switch.
+
+The harness also compiled a scratch installer with only the NDIS51 gate
+open. Six switch cases and one page case checked the arguments passed to
+HOSTCTL for 5.0 and 5.1, the target requirement and the absence of writes
+at the native default. The harness recorded the command arguments in a
+scratch file in place of running HOSTCTL. Altered-source checks caught
+either native install path dropping the version command.
+
+With the routed WKN51 payload built, Windows makensis compiled all four
+installer variants. `make nsis-check` matched 6, 250, 286 and 288 File
+entries respectively for standalone WPA, plain DESKTOP, DESKTOP with
+NDIS, and DESKTOP with NDIS and WPA. The NDIS builds include the 9x
+per-driver loader and its HOSTCTL. The three release gates remain closed.
+Guest installation and the resulting per-driver settings remain to be read.

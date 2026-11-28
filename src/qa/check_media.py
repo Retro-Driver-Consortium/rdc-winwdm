@@ -9,11 +9,8 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
-TARGETS = ("W100", "W105", "W110", "W120", "W130")
-files = {"NT3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "WINWDM.SYS"],
+files = {"NT3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS"],
          "DESKTOP": ["SETUP.EXE"]}
-for stem in TARGETS:
-    files["NT3"].append(stem + ".SYS")
 host = {"WDMHOST.SYS": 1, "HOSTCTL.EXE": 3, "WDMWAVE.DLL": 2, "WAVETEST.EXE": 3, "STREAM.SYS": 1}
 
 
@@ -67,7 +64,7 @@ for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
         require(data[ne + 62:ne + 64] == bytes((0, 4)), path + " Windows version")
         count += 1
     shipped[path] = data
-require(count == 16, "expected 16 executable files, found %d" % count)
+require(count == 14, "expected 14 executable files, found %d" % count)
 
 for name in ("kit.ico", "remove.ico"):
     data = (root / "resources" / name).read_bytes()
@@ -90,4 +87,4 @@ if len(sys.argv) > 1:
         for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
     print("PASS: the archive holds %d checked files for NT3, DESKTOP, the host, Windows 95 audio and the kit text. It omits WIN3." % len(shipped))
-print("PASS: all sixteen executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")
+print("PASS: all fourteen executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")

@@ -201,7 +201,10 @@ int WhWdmVersionAvailable(unsigned major, unsigned minor)
     return WhLevelAvailable(WH_LEVEL_HOST, major, minor);
 }
 
-static int isLevel(unsigned value) { return value == WH_LEVEL_10 || value == WH_LEVEL_110 || value == WH_LEVEL_120; }
+static int isLevel(unsigned value)
+{
+    return value == WH_LEVEL_10 || value == WH_LEVEL_105 || value == WH_LEVEL_110 || value == WH_LEVEL_120;
+}
 
 unsigned WhLevelChoose(WH_LEVEL_VALUE own, WH_LEVEL_VALUE system, unsigned host, int ignore,
                        unsigned *why, unsigned *notes)
