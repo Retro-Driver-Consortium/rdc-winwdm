@@ -126,8 +126,11 @@ outside this reading, as described in record 0033, section 8, step 6.
 
 ## Follow-up for probe overlap and installer placement
 
-Each follow-up below is a single QEMU emulator reading from rdc-winwdm
-commit `30d84c07949ae6c02ae7565b2c0f3ae0624b00a2`. Both guests ran the
+Each follow-up below is a single QEMU emulator reading. The first NT 4.0
+and OSR2 follow-ups used rdc-winwdm commit
+`30d84c07949ae6c02ae7565b2c0f3ae0624b00a2`. The OSR2 retry used the
+same installer, client and library images with the restart change from
+commit `c0a50900e564943c0f8ce2ff8540ec6504b98ff0`. Both guests ran the
 Explorer installer silently. Their `result.json` files give these hashes.
 
 | File | SHA-256 |
@@ -181,8 +184,29 @@ once with `STRMTEST.EXE /installed`. `install-serial.log` reported
 The rig stopped the guest while the dialog was open. `run-final.png`
 showed Windows waiting at the ScanDisk prompt after the unclean stop.
 The run boot timed out after 360 seconds and the job exited 2 with empty
-run serial and debug logs. The stage 2 checks with the installer-placed
-library are owed on `avs-53r-osr2-2`.
+run serial and debug logs.
+
+`avs-53r-osr2-2` exited 0 with all 16 rig checks passing on the same
+OSR2 base. The install batch checked that `STREAM.SYS` and `WINWDM.386`
+were absent before setup. `STRMTEST.EXE /installed` reported PASS once
+after comparing the installed library byte for byte with `STREAM.REF`.
+The install boot then waited for the guest's restart before the rig
+booted the same disk with the test PCI devices attached.
+
+| Log | Evidence |
+|---|---|
+| `install-serial.log` | `PASS Explorer installer placed STREAM.SYS beside WINWDM.386` followed by `##INSTALLDONE##` |
+| `host.log` | `install boot: guest completed its restart` |
+| `run-debugcon.log` | `WINWDM: stage 2 started` and `WINWDM loader: library STREAM.SYS loaded, DllInitialize succeeded` |
+| `run-debugcon.log` | `WKSTRM: Low routine at IRQL 0`, `WKSTRM: LowToHigh routine at IRQL 2` and `WKSTRM: SRB_INITIALIZE_DEVICE completed` |
+| `run-debugcon.log` | `WKSTRMC: 12 checks, 0 failed` |
+| `run-serial.log` | `remove: done, CONFIGRET 0` followed by a node list with only the kernel client and `##GATEDONE##` |
+
+The stage 2 boot loaded the installer-placed library and resolved all
+15 `WKSTRM.SYS` imports. `WKSTRMC.SYS` opened the capture filter and
+checked its pin properties and format intersections. At removal the
+minidriver reported 20 ticks, 0 frames and zero overlaps, IRQL faults,
+MDL faults and data faults.
 
 ## Packaging and other coverage limits
 
@@ -190,13 +214,16 @@ The first four NT runs used floppy files and the `INST.TXT` logs show
 `HOSTCTL install` placing `STREAM.SYS` in `System32\Drivers`. The
 follow-up on NT 4.0 exercised the Explorer installer's `HOST` staging
 and the missing-file placement from that folder. Preservation of an
-existing copy remains unread on NT 4.0 and 3.51. Explorer installer
-staging remains unread on NT 3.51. The first Windows 95 rig supplied
-the library beside the VxD itself. Its follow-up verified the
-Explorer installer's copy and timed out before stage 2. The package
-and installer host checks are recorded under task 5.3, step 7.
+existing copy and loading it afterwards remain unread on NT 4.0 and
+3.51. Task 5.3-R remains open for that step 7 check. The NT 3.51 runs
+used floppy-staged kit files. The
+[installation instructions](../using/install.md#install) list the
+Program Manager installer for NT 3.51 and the Explorer installer for
+NT 4.0. The OSR2 retry verified Explorer installer placement and stage
+2 use of that copy. Task 5.3, step 7 records the package and installer
+host checks.
 
-These readings used the test minidriver. They did not exercise
-`uvcm2.sys` with the simulated camera, which record 0033 lists as a
-separate driver reading. The guest ejects also did not cover removal
-with outstanding reads.
+Removal with outstanding reads remains unread on all three guests.
+Windows 95 pin creation, state changes, frame reads, cancellation and
+pin close await the gateway change described in step 6. The separate
+NT 4.0 reading of `uvcm2.sys` with the simulated camera remains owed.
