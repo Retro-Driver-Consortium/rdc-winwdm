@@ -106,11 +106,19 @@ Two forms change: the S-list names `InterlockedPopEntrySList` and `InterlockedPu
 
 Partial among them, each supplied with its limit stated in the user documents: `ExIsProcessorFeaturePresent` (the division errata FALSE while record 0040's question 429 is open); `RtlValidSecurityDescriptor` and `RtlValidRelativeSecurityDescriptor` (record 0040's question 434 open); `RtlHashUnicodeString` (a case-insensitive hash folds A to Z only, where XP's folds by its table; the systems lacking it have no form of their own to disagree with); `MmGetSystemRoutineAddress` on the 98 family (section 3).
 
-### 4.2 Over a field the kit declares: exact once a guest has read it (question 502)
+### 4.2 Over the system's objects: exact once a guest has read it (question 502)
 
-Names whose answer is an object the system made, written over a field its kit declares and the system's exported routines:
+Names whose answer depends on the layout of an object the system made or on the behavior of its exported routines:
 
-- `KeReadStateEvent`: the event's `SignalState` (98 `WDM.H`, 5147). That `NTKERN.VXD` keeps an event's state there as its `KeSetEvent` and `KeResetEvent` change it is not read.
+- `KeReadStateEvent`: one non-consuming read of the native event's aligned
+  32-bit state at byte offset 8 on the 98 family. The [q502 reading and
+  NTKERN layout record](../testing/wdm-120-q502-probe-plan.md#native-event-state)
+  explain why the declared `SignalState` field (98 `WDM.H`, 5147) cannot
+  be used here. Native set, reset and wait can change state. There is no
+  common native read routine, and a wait can consume a synchronization
+  event's signal. The host fixture distinguishes the two offsets. The
+  private export is available for the guest rerun while public lookup
+  continues to hold the name.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family: the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp`: `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.

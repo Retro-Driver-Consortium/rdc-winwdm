@@ -474,10 +474,11 @@ static VOID NTAPI W120_KeFlushWriteBuffer(void)
 #endif
 }
 
-/* 4.2: the kit's DISPATCHER_HEADER SignalState. */
+/* Record 0041, section 4.2: NTKERN's set and reset use the aligned
+ * dword at offset 8. A single load leaves a synchronization event set. */
 static LONG NTAPI W120_KeReadStateEvent(PRKEVENT event)
 {
-    return event->Header.SignalState;
+    return *(const volatile LONG *)((const UCHAR *)event + 8);
 }
 
 /* 4.1: the build's freestanding memset. */

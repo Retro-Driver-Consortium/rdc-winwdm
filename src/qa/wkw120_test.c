@@ -1098,6 +1098,26 @@ static void mapSpecifyCache(void)
     CHECK((mappedFlagsSeen & MDL_MAPPING_CAN_FAIL) == 0);
 }
 
+static void nativeEventState(void)
+{
+    typedef LONG (NTAPI *READ_STATE)(PRKEVENT);
+    READ_STATE readState = (READ_STATE)form("KeReadStateEvent");
+    union {
+        KEVENT Event;
+        LONG Words[4];
+    } event = { 0 };
+
+    CHECK(readState(&event.Event) == 0);
+    /* Native set writes the third word. The DDK field stays clear. */
+    event.Words[2] = 1;
+    CHECK(readState(&event.Event) == 1);
+    CHECK(readState(&event.Event) == 1);
+    /* Native reset clears that word even if the DDK field is nonzero. */
+    event.Words[2] = 0;
+    event.Event.Header.SignalState = 1;
+    CHECK(readState(&event.Event) == 0);
+}
+
 static void events(void)
 {
     typedef PKEVENT (NTAPI *CREATE)(PUNICODE_STRING, PHANDLE);
@@ -1709,6 +1729,7 @@ int main(void)
     deleteValue();
     verifySuite();
     mapSpecifyCache();
+    nativeEventState();
     events();
     forwardSync();
     sdLock();
