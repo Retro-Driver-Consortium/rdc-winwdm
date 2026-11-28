@@ -2530,6 +2530,8 @@ static void deviceFilterCases(void)
     opens = classOpens;
     filterStart(node);
     CHECK(!strcmp(addOrder, "F") && classOpens == opens);
+    CHECK(strstr(debugText, "MODEL\\FILTERS\\1: software key: CM_Get_DevNode_Key 00000013") &&
+        strstr(debugText, "MODEL\\FILTERS\\1: software key: CM_Read_Registry_Value Driver 00000025"));
     filterEnd(node);
     node = filterNode("MODEL\\FILTERS\\2");
     filterValues[0] = classOne;     /* device lower: c */
@@ -2775,7 +2777,9 @@ static void deviceFilterCases(void)
         CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
         for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
             nodeDriver = bad[i];
+            debugText[0] = 0;
             CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+            CHECK(strstr(debugText, "software key: Driver value") && strstr(debugText, "has no software key"));
         }
         {
             WK_TREE local = WkTreeCm95;
