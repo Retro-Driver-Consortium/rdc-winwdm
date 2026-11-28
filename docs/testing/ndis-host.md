@@ -486,12 +486,40 @@ Both captures contained the guest's DHCP Discover and Request, the
 peer's Offer and ACK, and subsequent frames from the guest using
 the assigned address `10.0.2.15`. Second Edition sent an ICMP router
 solicitation and Me sent NetBIOS name-service packets. This reads
-traffic in both directions through the miniport. The harness's
-separate gateway echo check records no echo reply.
+traffic in both directions through the miniport. The harness exited
+3 on both runs because its separate gateway echo check received no
+echo reply.
 
-First Edition stopped at the NDIS initialization protection error in
-the initial PCnet boot. Slowing the emulated clock let a subsequent
-boot reach user mode. The PCI binding attempt did not find the guest's
-PCI enumeration key. A separate fixture created a root network
-devnode and restarted on the same test disk. The hardware wizard
-finished with an unknown device and no registration status.
+## 15. Windows 98 First Edition major-5 registration
+
+The initial QEMU PCnet boot stopped with a protection error while
+initializing NDIS. A slower emulated clock let the guest reach user
+mode. The PCI binding attempt did not find the PCI enumeration key,
+and the root network devnode stayed unknown after restart. The ISA
+NE2000 run selected the test adapter in the Network control panel's
+Have Disk flow and reached the desktop. Its debug log was empty and
+the harness exited 3 without a registration status.
+
+A separate static VxD attempted to load a probe through the Windows
+98 DDK's `_NtKernWin9XLoadDriver` service. The probe imports only
+`NdisInitializeWrapper`, `NdisMRegisterMiniport` and
+`NdisTerminateWrapper`. Neither the normal-clock boot nor the
+slower boot reached the VxD's first debug marker. The normal-clock
+boot displayed the NDIS protection error and the slower boot ended
+on a blank screen. Neither recorded a registration return. A
+desktop launch reached user mode at the slower clock and reported
+error 2 while opening the probe VxD. The debug log had no probe
+output.
+
+An offline inspection used the First Edition `NDIS.VXD` identified
+by its SHA-256 in [the catalog record](ndis-51-catalogs.md). Its
+`NDIS.SYS` table passes 261 name pointers to the PE loader. Using
+one-based LE object numbers and zero-based offsets, object 6 holds
+the ordinal, name and address arrays at `1278h`, `1484h` and
+`18A0h`. The zero-based name index and ordinal-array entry for
+`NdisMRegisterMiniport` are both 72. The relocated address points
+to object 4 at `6970h`. There, with a non-NULL wrapper, major 5
+and minor 0 select a minimum characteristics length of `60h`,
+and the call continues into registration at that length or above.
+An unrecognized version or too-short characteristics block returns
+`C0010005h` (`NDIS_STATUS_BAD_CHARACTERISTICS`).
