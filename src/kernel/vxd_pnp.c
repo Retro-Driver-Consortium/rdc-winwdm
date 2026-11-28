@@ -1037,6 +1037,21 @@ static BOOLEAN undoAssembly(WK_NODE *node)
     return WvIoGetAttachedDevice(node->Pdo) == node->Pdo && !pdoDeleted(node);
 }
 
+static VOID failStart(WK_NODE *node)
+{
+    WK_CONFIGRET result = WK_CR_INVALID_API;
+    if (node->State == NODE_REMOVED || node->RemoveOwed) return;
+    node->StartPending = FALSE;
+    node->State = NODE_FAILED;
+    if (node->Devnode && WkTree->SetDevNodeProblem)
+        result = WkTree->SetDevNodeProblem(node->Devnode, WK_CM_PROB_DEVLOADER_FAILED,
+            WK_CM_SET_DEVNODE_PROBLEM_NORMAL);
+    if (result == WK_CR_INVALID_API)
+        plog("%s: deferred start failed, CONFIGMG problem reporting unavailable", node->DeviceId);
+    else if (result != WK_CR_SUCCESS)
+        plog("%s: deferred start failed, Set_DevNode_Problem returned %08lx", node->DeviceId, result);
+}
+
 static VOID startNode(WK_NODE *node)
 {
     NTSTATUS status;
@@ -1049,23 +1064,23 @@ static VOID startNode(WK_NODE *node)
     }
     node->StartPending = FALSE;
     if (!node->Pdo && !createOwnPdo(node)) {
-        node->State = NODE_FAILED;
+        failStart(node);
         return;
     }
     readDescription(node);
     /* A restart reuses the stack, including its filters. */
     if (pdoDeleted(node)) {
-        node->State = NODE_FAILED;
+        failStart(node);
         return;
     }
     if (!node->Added) {
         if (!undoAssembly(node)) {
-            node->State = NODE_FAILED;
+            failStart(node);
             return;
         }
         if (!assembleStack(node)) {
             undoAssembly(node);
-            node->State = NODE_FAILED;
+            failStart(node);
             return;
         }
         node->Added = TRUE;
@@ -1097,7 +1112,7 @@ static VOID startNode(WK_NODE *node)
         if (!rawList || !translatedList) {
             WkPoolFree(rawList);
             WkPoolFree(translatedList);
-            node->State = NODE_FAILED;
+            failStart(node);
             return;
         }
         WkPnpBuildResources(&node->Config, node->Bus, FALSE, rawList, raw);
@@ -1130,7 +1145,7 @@ static VOID startNode(WK_NODE *node)
     if (NT_SUCCESS(status)) plog("%s: started stack number %lu", node->DeviceId, node->Number);
 #endif
     if (!NT_SUCCESS(status)) {
-        node->State = NODE_FAILED;
+        failStart(node);
         return;
     }
     node->State = NODE_STARTED;
@@ -2287,8 +2302,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     case WK_CONFIG_START:
         zero(&node->Config, sizeof(node->Config));
         if (!node->Parent) WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
-        queue(REQUEST_START, node);
-        return WK_CR_SUCCESS;
+        return queueWithResult(REQUEST_START, node, 0, NULL) ? WK_CR_SUCCESS : WK_CR_OUT_OF_MEMORY;
     case WK_CONFIG_TEST:
         /* The stack decides: a refused query vetoes CONFIGMG's stop or removal. */
         status = runSync(REQUEST_QUERY, node, subFunction == WK_CONFIG_TEST_CAN_REMOVE ? QUERY_REMOVE : QUERY_STOP);
@@ -2551,7 +2565,9 @@ VOID WkPnpInitComplete(VOID)
     filesReady = TRUE;
     plog("Init_Complete: %lu devnode(s) owned", nodeCount);
     for (node = nodes; node; node = node->Next)
-        if (node->StartPending) queue(REQUEST_START, node);
+        if (node->StartPending && node->State != NODE_REMOVED &&
+            !queueWithResult(REQUEST_START, node, 0, NULL))
+            failStart(node);
 }
 
 /* System_Exit: the shutdown begun if CONFIG_SHUTDOWN did not, and waited
