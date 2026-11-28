@@ -429,15 +429,16 @@ library to Me. The VxD was held to its 15-service allowlist. One
 generated list supplied the 17 candidate names and 19 detectors
 (two detectors select the native path and buffer mapper).
 
-The fake-loader test passed 494 checks. It read the native gate,
-the common and safe-buffer library choices, the sorted registration,
-the exclusion of a present name, and the routine lookup publication.
-It also covered unknown detectors, release and load failures, a
-missing export or publication callback, and failed registration. Its
-five altered copies were caught. The NDIS package tests caught four
-additional altered copies for the optional payload, edition gate,
-ownership mark and uninstallation guard. The Windows 2000 stub
-still passed its 350-check host test.
+The fake-loader test passed 526 checks. It covered the native gate
+being absent or indeterminate, the common and safe-buffer library
+choices, sorted registration, exclusion of a present name, and the
+names passed to `WkW120SetRegistered`. It also covered unknown
+detectors, release and load failures, a missing export or publication
+callback, and failed registration. All six altered copies were caught.
+The NDIS package test caught all 84 altered copies, including ten
+for the native payload, edition gate, ownership, per-copy errors,
+rollback and removal. The Windows 2000 stub still passed its
+350-check host test.
 
 The native library was also compiled over host NDIS fakes with each
 buffer mapper. The Second Edition build passed 16 checks and the Me
@@ -445,7 +446,10 @@ build passed 18. Both checked lock initialization, case-sensitive
 lookup bounded by the published table, and replacement and clearing
 of the publication. The packet tests checked the selected mapper,
 the Me priority argument, and a partial copy when a later safe
-mapping failed. Eight altered library copies were caught.
+mapping failed. Eight altered library copies were caught. The generated
+export definition matched 19 expected aliases, including the private
+initializer and publication callback. Two altered definitions with a
+wrong argument width or swapped symbols were caught.
 
 The plain and NDIS-only desktop installers both compiled. The
 payload check matched all 153 and 184 file entries respectively.
